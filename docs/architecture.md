@@ -494,11 +494,14 @@ mismatched compositor and WM reopens this.
 A library call that needs a newer minor than the one agreed returns a
 typed "unsupported" result and logs once.
 
-**Releases and versions.** Packages follow the Haskell PVP (`A.B.C.D`).
-Before the MVP, each milestone close is a release `0.0.0.N`. M0 is
-`0.0.0.1`, M1 `0.0.0.2`, and so on to M4a, `0.0.0.5`. The MVP, the end of
-M4b, is `0.1.0.0`. Rust crates use the semver equivalent: `0.0.N` before
-the MVP, `0.1.0` at it.
+**Releases and versions.** Until the first Hackage upload, the major
+version is `0.0`, which marks a build as not ready for others. Each
+milestone close is an annotated git tag in this repository, and nothing
+else is published. M0 is `0.0.0.1`, M1 `0.0.0.2`, and so on to the MVP at
+the end of M4b, `0.0.0.6`. Rust crates use the semver equivalent, `0.0.N`.
+
+The first Hackage upload is `0.1.0.0`. From then on, versions follow the
+Haskell PVP (`A.B.C.D`) strictly.
 
 The protocol version is its own number and never follows package
 versions.
