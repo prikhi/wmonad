@@ -9,6 +9,7 @@ description:
 
 license: GPL-3.0-or-later
 author: Pavan Rikhi
+maintainer: Pavan Rikhi
 homepage: https://github.com/prikhi/wmonad
 bug-reports: https://github.com/prikhi/wmonad/issues
 category: System
