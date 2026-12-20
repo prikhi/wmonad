@@ -607,7 +607,7 @@ Every queue is bounded, and nothing blocks the compositor's event loop.
 | --- | --- | --- |
 | Cycles in flight | 1 | events coalesce into the next `ManageStart` |
 | Bound keys during a cycle | 64-entry inbox | input held until the cycle ends, released at the soft deadline |
-| Compositor to WM buffer | about 8 MiB | WM treated as hung |
+| Compositor to WM buffer | 32 MiB, two frames at the 16 MiB cap | WM treated as hung |
 | WM log output | 16 KiB per batch, 64 KiB per cycle, 4096-record queue | drop oldest, count in `dropped` |
 | Control socket and log followers | per-client buffer | drop the client, or drop oldest with a notice |
 
