@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Keep the Haskell in docs for people real.
+
+Every ```haskell block in README.md and docs/ (outside docs/agents/) must
+appear, line for line, between `-- snippet: NAME` and `-- end snippet` in a
+file under docs/snippets/; every snippet must be shown by some doc; and
+every snippet file must typecheck with GHC. So a sketch in the docs cannot
+drift from code that compiles. Usage: doc-snippets [repo root]
+"""
+
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+
+root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".")
+problems = []
+
+RULES = "docs/agents/docs-style.md, \"Markdown\""
+
+
+def refuse(where, what, fix):
+    """Record one problem: where it is, what is wrong, how to fix it."""
+    problems.append(f"\ndoc-snippets: {where}: {what}\n\n{fix}")
+
+
+def doc_blocks():
+    """Yield (path, line, text) for each Haskell block in docs for people."""
+    docs = [root / "README.md", *sorted((root / "docs").rglob("*.md"))]
+    for path in docs:
+        if not path.exists() or "agents" in path.relative_to(root).parts:
+            continue
+        lines = path.read_text(encoding="utf-8").splitlines()
+        start = None
+        for number, line in enumerate(lines, 1):
+            if start is None and line.strip() == "```haskell":
+                start = number
+            elif start is not None and line.strip() == "```":
+                yield path, start, "\n".join(lines[start:number - 1]).rstrip()
+                start = None
+
+
+def snippets():
+    """Return {text: (file, name)} for every marked region."""
+    found = {}
+    for path in sorted((root / "docs" / "snippets").glob("*.hs")):
+        text = path.read_text(encoding="utf-8")
+        pattern = r"^-- snippet: (\S+)\n(.*?)^-- end snippet$"
+        for name, body in re.findall(pattern, text, re.M | re.S):
+            found[body.rstrip()] = (path, name)
+    return found
+
+
+def typecheck(path, outdir):
+    """Typecheck one snippet file; return GHC's output on failure."""
+    result = subprocess.run(
+        ["ghc", "-fno-code", "-Wall", "-Werror", "-outputdir", outdir,
+         str(path)],
+        capture_output=True, text=True,
+    )
+    return None if result.returncode == 0 else result.stdout + result.stderr
+
+
+def main():
+    regions = snippets()
+    shown = set()
+    for path, line, block in doc_blocks():
+        where = f"{path.relative_to(root)}:{line}"
+        if block in regions:
+            shown.add(block)
+        else:
+            refuse(where, "this Haskell block is not in any snippet file.",
+                   "Put it between `-- snippet: NAME` and `-- end snippet` "
+                   "in a file under docs/snippets/, with stand-in types so "
+                   "it typechecks, and copy it back here exactly.")
+    for block, (path, name) in regions.items():
+        if block not in shown:
+            refuse(f"{path.relative_to(root)}, snippet {name}",
+                   "no doc shows this snippet.",
+                   "Show it in a doc, or delete it.")
+    with tempfile.TemporaryDirectory() as outdir:
+        for path in sorted((root / "docs" / "snippets").glob("*.hs")):
+            output = typecheck(path, outdir)
+            if output is not None:
+                refuse(str(path.relative_to(root)),
+                       "this snippet file does not typecheck.",
+                       output.strip())
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    if problems:
+        print(f"\nRules: {RULES}\n", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,81 @@
+# Testing
+
+Read this before you write, fix or speed up a test or a benchmark. Paths and
+tools here are the design. Where the code differs, the code and `just` are the
+truth.
+
+## Kinds of test
+
+| Kind                                                         | Runs           |
+| ------------------------------------------------------------ | -------------- |
+| types and lints, and the model's invariant check in debug builds | every commit   |
+| properties and goldens of typed values for the pure model and layouts | pre-push, CI |
+| law tests over every layout, extension and codec             | CI             |
+| the model's update loop against a small reference model, and recorded event traces | CI, long runs nightly |
+| protocol round trips and the shared vector files, from both sides | pre-push, CI   |
+| compositor policy unit tests and proptest                    | pre-push, CI   |
+| the real compositor with a fake WM and test clients in one process | CI             |
+| pixel goldens from the CPU renderer at scale 1 and 2         | CI             |
+| fakes of logind, libseat, journald and the display manager, with wmonad's calls asserted | CI |
+
+There are no VM tests. GPU, NVIDIA, login, lock, suspend and VR checks are
+the owner's manual checklist on their machine (`planning.md`, "Dogfooding").
+
+## Rules
+
+- A bug fix ships a test that fails without the fix. Run it against the code
+  before your fix, and see it fail for the right reason. Paste that failure into
+  your report and the pull request. Red before green is how a reviewer knows a
+  fix or a test is real, not just reported.
+- Every test asserts something about behavior. Before you call a new
+  test done, break the code it covers and watch the test fail. A test that
+  cannot fail proves nothing. Mutation testing exists to find such tests.
+- Each negative test has a positive control beside it: the same setup
+  where the check must pass.
+- Flaky is failing: a test that passes only on retry counts as failing.
+  Do not add retries, sleeps or skips. File a `friction` issue with the seed.
+- No sleeps and no wall clock in tests: use the fake clock and the seeded
+  generator.
+- Some tests wait on something that can hang: a child process, a socket, the
+  compositor fixture. Such a test has a timeout sized to that wait. The CI job's
+  own limit covers the rest. Never raise a timeout to make a test pass.
+- Generators build values through the smart constructors, never the raw
+  constructors.
+- Goldens and assertions compare typed values, not rendered text: the model, the
+  commands, the wire frames. To check an error, assert the fragment that
+  matters, not the whole message.
+- Update goldens and snapshots only through their review command
+  (`cargo insta review`, the tasty golden accept flag), and read the diff
+  before you commit it.
+- Never commit a real trace, log or screenshot from the owner's sessions, and
+  never paste one into an issue, pull request or commit. Test data comes
+  from mocks, synthetic traces or the scripted test environment, and
+  every committed trace says `source: synthetic` in its header.
+
+## Measuring
+
+Coverage and benchmarks are measured, and neither is a target: a number
+is a signal for the reviewer, and nobody reshapes code to move it. A
+target, if one is ever set, comes after the numbers have been watched for
+a while.
+
+- Coverage: hpc for Haskell and `cargo llvm-cov` for Rust, with the
+  change against `master` reported on each pull request.
+- Benchmarks: every hot path has one. The hot paths are a manage cycle, layouts
+  over many windows, codec encode and decode, and the log path. A manage cycle
+  is the compositor sending a batch of events and the WM answering with
+  commands. Use `criterion` or `tasty-bench` in Haskell and `criterion` or
+  `divan` in Rust, with the change against `master` reported on each pull
+  request.
+
+## Turning a bug into a test
+
+1. Find the cause. If the owner hands you a trace from their session,
+   read it on their machine with the replay tool and `wmonad log --event
+   N` (`logging.md`). It never leaves their machine.
+2. Reproduce it synthetically: a model scenario, or a scripted session in
+   the headless compositor with stand-in windows (made-up titles and
+   classes), recorded with `source: synthetic`.
+3. Shrink it with the replay tool's shrinker.
+4. Commit it under `test/traces/` with its expected commands as a golden.
+5. Run it against the code before your fix and confirm it fails.

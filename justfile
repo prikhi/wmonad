@@ -1,0 +1,56 @@
+# Recipes agents and CI run. A recipe whose code does not exist yet fails
+# with a message saying so, never exits 0, so a stub can never read as a
+# pass.
+
+# List the recipes.
+default:
+    @just --list
+
+# Format check, Markdown lint, spelling, rule files, prose, doc snippets,
+# and the checks' own tests and mutation run (pre-push).
+check-fast:
+    treefmt --ci
+    markdownlint-cli2
+    typos
+    python3 -I checks/rule-history
+    python3 -I checks/prose
+    python3 -I checks/doc-snippets
+    bash checks/test-checks
+    python3 -I checks/mutate-checks
+
+# Everything CI runs.
+check:
+    nix flake check
+
+# Rust tests: cargo nextest, one crate or filter.
+test-rust *filter:
+    @just _not-built test-rust
+
+# Haskell tests: cabal test with a tasty pattern.
+test-hs *pattern:
+    @just _not-built test-hs
+
+# Regenerate the codecs from protocol/.
+gen:
+    @just _not-built gen
+
+# Run wmonad nested in a window on your X11 session.
+nested:
+    @just _not-built nested
+
+# Build the docs site.
+docs:
+    @just _not-built docs
+
+# Walk the manual hardware checklist.
+hw-test:
+    @just _not-built hw-test
+
+[private]
+_not-built recipe:
+    @echo "" >&2
+    @echo "{{ recipe }}: not built yet: the code this recipe runs does not exist." >&2
+    @echo "" >&2
+    @echo "A task that needs it waits for the issue that builds it; ask in the issue" >&2
+    @echo "if you cannot tell which one that is. See AGENTS.md, \"Commands\"." >&2
+    @exit 1

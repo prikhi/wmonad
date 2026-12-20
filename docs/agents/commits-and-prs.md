@@ -1,0 +1,89 @@
+# Commits and pull requests
+
+Read this before you write a commit message or open a pull request.
+
+## The commit message
+
+```text
+Match Tags By Window Class
+
+Tag rules could only match a window's title, so a config could not send
+every Firefox window to the web tag. A rule now takes the class as well,
+and configs that matched titles keep working unchanged. Closes #42
+```
+
+- The subject says what the change does. Write it in Title Case, with 72
+  characters or fewer, no full stop and no issue number.
+- After the subject comes a blank line, then the body, in the present
+  tense.
+- In the body, prose says why the change is needed. A list may show what
+  it changes, when there is more than a sentence's worth.
+- A body that is only a list is refused.
+- `Closes #N` or `Fixes #N` goes in the body.
+- A change that breaks configs says so in the body, in plain words. Say
+  what breaks and what a user must change.
+- The author is the human who runs the agent. The owner's agents commit
+  as the owner.
+
+The commit-msg hook checks the form, and its message says what to fix. It
+leaves merge commits and `fixup!` commits alone. To check another message,
+run `bash checks/commit-msg <file>`.
+
+## One change per pull request
+
+Pull requests are squash-merged. Each one becomes one commit on `master`,
+with the message you give the merge. So a pull request holds one logical
+change. Never mix a refactor with a change in behavior. Put a rule-file
+fix in a pull request of its own.
+
+## The owner's agents: branch, pull request, merge
+
+Every change reaches `master` through a pull request. Nobody pushes to
+`master` directly.
+
+1. Work in your own worktree, on a branch named `agent/<N>-<slug>`. `<N>`
+   is the issue number.
+2. Before the branch's first push, tidy it with a rebase onto
+   `origin/master`. Squash your `fixup!` commits in with
+   `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash origin/master`.
+3. Run `just check-fast`. The pre-push hook runs it again.
+4. Write the message for the squash commit to `msg.txt` in your
+   worktree. Follow "The commit message", and do not commit the file.
+   Check it with `bash checks/commit-msg msg.txt`.
+5. Push the branch and open the pull request with `gh pr create`. Use the
+   message's subject as the title. Skip the template, which is for outside
+   contributors. Put these in the body:
+   - what changes for users, and why, with `Closes #N`
+   - the commands you ran and their results
+   - for a bug fix, the output of its test that failed before the fix
+   - what you left out, and the issues you filed for it
+6. Set the pull request to merge when CI passes, with the checked message
+   as the squash commit's subject and body:
+
+   ```sh
+   gh pr merge N --squash --auto --subject "$(head -n 1 msg.txt)" --body "$(tail -n +3 msg.txt)"
+   ```
+
+7. If CI is red, fix it before any new work.
+8. Once a branch is pushed, it is public. Never rebase it or force-push it
+   again. To bring it up to date, merge `master` into it
+   (`git merge origin/master`) and push. Fix mistakes with new commits.
+   The merge commits never reach `master`, because the squash replaces
+   the branch's commits with one commit.
+
+## Outside contributors
+
+- Open a draft pull request from your fork as soon as you start, with
+  `Closes #N` in the body. The draft is your claim. The issue must be one
+  that the owner accepted.
+- Fill in every section of the pull request template.
+- The title becomes the commit subject on `master`, so it follows "The
+  commit message" above.
+- A human answers review comments in their own words.
+
+A pull request is closed without review in these cases:
+
+- Its template is incomplete.
+- Its CI is red.
+- It links no accepted issue, or it widens that issue's scope.
+- Its review replies are generated text.

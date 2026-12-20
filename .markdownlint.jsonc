@@ -1,0 +1,21 @@
+// Markdown rules for pages people read: the README, docs/architecture.md,
+// the docs site and ADRs. Agent-only files under docs/agents/ override it
+// in docs/agents/.markdownlint.jsonc.
+{
+  "default": true,
+  "MD003": { "style": "atx" },
+  "MD004": { "style": "dash" },
+  "MD007": { "indent": 2 },
+  // Prose wraps at 80 columns so diffs and raw reads stay short; tables,
+  // code and headings cannot wrap.
+  "MD013": {
+    "line_length": 80,
+    "tables": false,
+    "code_blocks": false,
+    "headings": false
+  },
+  // A heading may repeat under different parents, never under the same one.
+  "MD024": { "siblings_only": true },
+  // Tables need not be column-aligned: alignment is churn on every edit.
+  "MD060": false
+}

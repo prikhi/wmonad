@@ -1,0 +1,16 @@
+// Which files markdownlint-cli2 lints; the rules are in .markdownlint.jsonc.
+{
+  "globs": ["**/*.md"],
+  "ignores": [
+    "target/**",
+    "dist-newstyle/**",
+    ".stack-work/**",
+    "result/**",
+    "result-*/**",
+    ".direnv/**",
+    ".worktrees/**",
+    // Not pages: a two-line import and a form that starts mid-document.
+    "CLAUDE.md",
+    ".github/pull_request_template.md"
+  ]
+}

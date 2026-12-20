@@ -1,0 +1,112 @@
+# wmonad
+
+A tiling window manager for Wayland, configured in Haskell.
+
+wmonad is for people who like xmonad and want to move to Wayland without
+giving up a config written in a real programming language. In the design,
+your config is a Haskell program, and mod+q reloads it without closing a
+window. A config that crashes rolls back to the last one that worked.
+
+## Status
+
+wmonad is being planned. Nothing runs yet, so there is nothing to
+install, and everything below describes the design, not working
+software. The roadmap is the project's GitHub milestones.
+
+- **What comes first:** a build the maintainer can use every day on
+  their own machine, replacing their xmonad setup: logging in from a
+  display manager, XWayland apps and games, a status bar, suspend and
+  resume, and multiple monitors.
+- **Hardware:** the first target is an NVIDIA card running NVIDIA's open
+  kernel driver. AMD and Intel GPUs should work through the same code,
+  but nobody tests them yet.
+
+## What wmonad aims for
+
+- **Your config is a program.** You write it in Haskell, and the
+  compiler checks it before it runs. Keys are typed values, so a
+  misspelled key is a compile error, not a binding that silently does
+  nothing.
+- **Reloading is safe.** mod+q (the default key) builds your config and
+  swaps it in. Your windows stay open, because they belong to the
+  compositor, not to your config. If the new config fails to build,
+  crashes, or stops answering for two seconds, wmonad goes back to the
+  last config that worked and shows you why.
+- **Predictable first.** The first builds draw a focus border only.
+  Animations, blur, shadows and gaps are not a priority, but nothing in
+  the design rules them out.
+- **Open to inspection.** `wmonad log` will show what the compositor and
+  your config did, and a recorded session can be replayed to find a bug.
+
+## How it works
+
+On Wayland there is no separate X server: the program that draws the
+screen, the compositor, also owns input and every window. wmonad is two
+programs joined by a socket:
+
+```mermaid
+flowchart LR
+    hw["Screen, keyboard<br/>and mouse"] <--> comp
+    apps["Apps<br/>(Wayland and X11)"] <--> comp
+    comp["Compositor<br/>Rust, owns the windows"]
+    comp -- "what happened" --> wm["Window manager<br/>your Haskell config"]
+    wm -- "where windows go" --> comp
+```
+
+- **The compositor** (Rust, built on [Smithay]) owns the screen, input,
+  your windows, and XWayland, which runs X11 apps such as Steam and most
+  games. It runs for the whole session.
+- **The window manager** (Haskell) is your compiled config: pure code that
+  turns events into layout decisions. The compositor restarts it on
+  mod+q, after a crash, or when it stops answering.
+
+Splitting them is what makes reloads safe: a broken config can only take
+down the process that holds no windows. While the window manager
+restarts, the compositor keeps your windows laid out in a plain built-in
+layout. [docs/architecture.md](docs/architecture.md) has the full design.
+
+## Coming from xmonad
+
+wmonad keeps xmonad's ideas: a Haskell config, layouts, rules, and a pure
+model of your windows. The current design does not port xmonad's API or
+xmonad-contrib, so an existing `xmonad.hs` would not compile as is. A
+migration guide would map common xmonad configs to wmonad. Workspaces are
+called tags, and, as in awesome, a window can sit on more than one tag at
+once.
+
+## Install
+
+Not yet. The plan is native packages, starting with the AUR and then deb
+and rpm. You will not need Nix to run wmonad.
+
+## Running and configuring
+
+Not yet. Early builds run nested: inside a window on your existing X11
+session, so you can try wmonad without logging out. Later builds run
+from a display manager or a TTY.
+
+## Inspiration
+
+- [xmonad], whose model, config style and community this project grew
+  out of.
+- [awesome], for tags a window can share and per-tag layouts.
+- [tyrannical], awesome's dynamic tagging: tags created on demand from
+  rules, and windows sent to them by class.
+
+## Contributing
+
+Pull requests from people and from other people's agents are welcome.
+Start from an open issue, read [AGENTS.md](AGENTS.md), and fill in the
+pull request template, which asks whether an AI wrote the change.
+Development uses Nix: `nix develop` gives you the Rust and Haskell
+toolchains and installs the git hooks.
+
+## License
+
+wmonad is licensed under the GNU General Public License, version 3 or
+later. See [COPYING](COPYING).
+
+[xmonad]: https://xmonad.org
+[Smithay]: https://github.com/Smithay/smithay
+[awesome]: https://awesomewm.org
+[tyrannical]: https://github.com/Elv13/tyrannical

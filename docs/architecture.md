@@ -1,0 +1,1421 @@
+# wmonad architecture
+
+This is the design overview of wmonad. It covers what the parts are, how
+they talk to each other, and why they are built that way. It assumes no
+knowledge of the research behind it.
+
+wmonad is two programs. The compositor is the display server: it owns the
+screen, the input devices and every app's window. The window manager (WM)
+is the user's compiled Haskell config. It hears what happens and answers
+with layout decisions. Pressing mod+q replaces the window manager without
+closing a window.
+
+```mermaid
+flowchart LR
+    hw["Screen, keyboard<br/>and mouse"] <--> comp
+    apps["Apps<br/>(Wayland and X11)"] <--> comp
+    comp["Compositor<br/>Rust, owns the windows"]
+    comp -- "what happened" --> wm["Window manager<br/>your Haskell config"]
+    wm -- "where windows go" --> comp
+```
+
+Conventions:
+
+- **Proposal** marks something this plan or the research recommends that
+  the owner has not decided.
+- **(inferred)** marks a conclusion drawn from the sources, not read in
+  them.
+- **unverified** marks a fact nobody has checked.
+- Crate, package, module, file and command names are proposals until the
+  M0 scaffold (the first skeleton of the repository) lands.
+- Milestones `M0`-`M8`, research tracks `R1`-`R4` and side project `S1`
+  are the GitHub milestones of those names.
+- M4 comes in two halves. M4a is "on the metal": wmonad runs on real
+  hardware instead of in a window. M4b is "daily driver": wmonad is ready
+  for everyday use.
+- M0-M4b together are the MVP (minimum viable product). The MVP is the
+  maintainer's daily driver, not a proof of concept.
+
+## 1. Goals and non-goals
+
+**Goals.** wmonad is a tiling window manager for Wayland. It fills
+xmonad's niche: the configuration is a Haskell program, and the result is
+a fast, predictable, keyboard-driven desktop.
+
+The display server is a Rust compositor built on Smithay, a Rust library
+for writing Wayland compositors. The window management policy is a
+Haskell library on Hackage, the Haskell package archive. The library is
+generic enough for anyone's config.
+
+Reloading with mod+q must be as quick and as trusted as in xmonad. A
+broken config must never cost the user their session or their open
+windows.
+
+The project owns its whole stack. Other compositors are references, never
+dependencies. There is no `unsafe` Rust outside two small crates (section
+3). Mechanical checks enforce the project's rules.
+
+wmonad must first run well on the maintainer's daily machine:
+
+- an RTX 4090 with NVIDIA's open modules
+- login through a display manager
+- suspend every day
+- XWayland apps (Steam, games, urxvt). XWayland is the X server that runs
+  older X11 apps inside a Wayland session.
+- the Dina bitmap font wherever wmonad draws text
+
+**Not in the MVP.**
+
+- Nix is the build tool for development and CI only. Users install
+  native packages: AUR (the Arch User Repository) first, then deb and
+  rpm.
+- The MVP draws a focus border only. Animations, blur, shadows and gaps
+  are not a priority. Nothing in the design rules them out, and
+  contributions are welcome.
+- No tabbed window groups in the MVP. The design leaves room for them.
+- No input methods (tools for typing languages such as Chinese or
+  Japanese) or screen readers in the native prompt at first. An external
+  launcher covers those users.
+- HDR, drm-lease for the VR headset, and crisp Dina in XWayland apps at 2x
+  are research tracks, not MVP promises. drm-lease hands a display
+  directly to a program such as a VR runtime.
+
+**Proposal: non-goals.**
+
+- No config in a data language.
+- No one-to-one port of xmonad's API or of its contrib library. Instead,
+  wmonad's own features are fully supported, with a migration guide.
+- No dynamic Rust plugins.
+
+## 2. Process shape
+
+### 2.1 One command, three programs
+
+The user runs one command, `wmonad`, called the front door. It leads to
+three programs:
+
+| Program | Language | Lifetime | Job |
+| --- | --- | --- | --- |
+| `wmonad` front door | Haskell | Picks a generation (a stored config build, section 6), then `execve`s the compositor (same PID) | CLI, builds, generation store, login selection, `doctor`, `msg`, `log` |
+| `wmonad-compositor` | Rust | The whole session | Display, input, outputs, XWayland, safety net, WM supervisor, control socket, log hub |
+| WM child | Haskell (user's compiled config, or the stock WM) | Restartable | Policy: pure model, layouts, rules, keymap, status |
+
+The compositor is the only long-lived process whose failure is fatal to
+the session. It owns the app connections anyway. A config bug can crash
+only the WM.
+
+This answers a weakness of xmonad. There, a bad build can cost the
+session, because xmonad re-executes itself in place and can lose its
+state.
+
+```mermaid
+flowchart TD
+    login["Display manager or TTY"] --> session["wmonad-session<br/>starts the user service"]
+    session --> front["wmonad<br/>picks which config build to run"]
+    front -- "becomes" --> comp["wmonad-compositor<br/>runs for the whole session"]
+    comp -- "starts, watches, restarts" --> wm["Window manager<br/>your compiled config"]
+    comp <--> clients["Apps, bars and scripts"]
+```
+
+What each part holds:
+
+- **The compositor** draws through DRM/KMS (the Linux kernel's display
+  interface) with libseat (which grants access to the devices). When
+  nested, it draws in a window on X11 instead. It also runs XWayland.
+  Beyond that, it holds:
+  - the safety net (section 2.4): reserved keys, deadlines, the fallback
+    layout and the error banner
+  - the supervisor that builds and restarts the WM
+  - the WM's saved state and the latest status
+  - the log hub and the flight recorder (section 4.6)
+  - a control socket for `wmonad msg` and bars
+- **The window manager** is pure update code with a small IO shell. It
+  talks to the compositor over a socket pair on file descriptor 3, in
+  CBOR frames. CBOR is a compact binary data format, similar in spirit to
+  JSON. The WM is restarted on mod+q, a crash or a hang.
+- **Apps, bars and scripts** speak Wayland to the compositor, or send JSON
+  lines over its control socket.
+
+### 2.2 Startup
+
+1. A display manager, or a user at a TTY, runs `wmonad-session`. Any
+   display manager that reads `wayland-sessions` works. `wmonad-session`
+   imports the environment and starts `wmonad.service`, a systemd user
+   service. This is the pattern of niri (another Wayland compositor),
+   copied, not depended on. The compositor signals `READY=1` once its
+   sockets exist.
+2. The front door picks a generation (section 6). It `execve`s the
+   compositor with the WM binary and the fallback list. A stale config
+   never blocks login: the best runnable generation starts, and the
+   compositor rebuilds in the background.
+3. The compositor creates a `CLOEXEC` socketpair (a connected pair of
+   sockets that programs it runs later do not inherit). It spawns the WM
+   with one end as fd 3. It sets `PR_SET_PDEATHSIG` on the WM and watches
+   it via a pidfd.
+4. The two sides exchange `Hello` and `HelloAck`. Then the first manage
+   cycle runs, and it is a full snapshot (section 4.4).
+
+`wmonad --nested` runs the same compositor in a window on an X11 session.
+Milestones M0-M3 happen there. M4a moves to DRM.
+
+### 2.3 What survives a mod+q
+
+mod+q restarts only the WM process. Everything the compositor holds
+stays:
+
+- every Wayland and XWayland client
+- window geometry
+- the WM's state blobs (section 4.4)
+- the last status record, so bars keep their data
+- the log and diagnostic rings, and the log filter
+- the control socket and its clients
+- every autostarted program
+
+The new WM rebuilds its model from the first snapshot plus its blobs. So
+planned reloads and crash restarts share one code path, and every mod+q
+tests the crash path.
+
+### 2.4 The safety net
+
+Some things must work while the WM is broken. They live in Rust, in the
+compositor.
+
+**Reserved chords.** A chord is a key combination. The compositor matches
+the reserved chords before it looks at the WM's bind table:
+
+- VT switching (moving between the Linux virtual terminals)
+- restart WM: the config chooses the chord, mod+q by default
+- quit: the config chooses the chord
+- revert generation: always `C-M-Escape`
+
+Once the config has chosen them, the WM cannot bind or inhibit these
+chords. A keymap that tries fails validation.
+
+Decided: rollback catches a config that crashes or fails to load. It does
+not catch a config that loads fine but binds mod+q away or to nothing.
+That is why one chord stays fixed. The config cannot change or remove
+`C-M-Escape`, which reverts to the last good generation. Before
+generations exist in M2, it restarts the WM with the stock config.
+
+**Deadlines.** One manage cycle is in flight at a time. If the WM has not
+answered after a **soft 100 ms**, the compositor handles that cycle
+itself:
+
+- It applies a built-in **fallback layout** for that cycle: keep
+  geometry, tile new windows in a stock tall layout, focus the new window.
+- It releases held input.
+- It drops a late answer by its sequence number.
+- The next `ManageStart` carries `CycleExpired{seq}`. So the WM keeps its
+  pre-cycle model instead of believing its answer was applied.
+
+No answer for a **hard 2 s**, or three soft misses in 10 s, means the WM
+is hung. The compositor sends SIGTERM, then SIGKILL after 500 ms, and
+respawns the WM with backoff.
+
+The key that triggered a killed cycle is not replayed into the new WM.
+So a hang that the same key always triggers cannot become a crash loop.
+
+These numbers are starting points, to be measured.
+
+**Fallback chain.** Repeated failures step down this chain:
+
+1. the new generation
+2. the last good generation
+3. the stock WM
+4. compositor **safe mode**: the fallback layout plus emergency binds for
+   terminal, rebuild, rollback and exit
+
+The session never ends because of the WM.
+
+**Error banner.** The compositor draws build errors, rollbacks, mismatch
+notices and the WM's typed diagnostics. So they show even when the WM is
+dead. A repeat within 30 s bumps a counter. At most three banners show.
+Warnings only count in the status feed.
+
+### 2.5 Autostart, once per session
+
+The config's autostart list (like xmonad's `spawnOnce`) runs once per
+compositor session.
+
+The WM's startup hook gets a `StartReason` that says why the WM started:
+`ColdStart`, `Reload`, `Rollback`, `CrashRecovery`, `StockFallback` or
+`SafeMode`. Autostart runs only on `ColdStart`, so a mod+q never starts a
+second bar.
+
+The compositor's supervisor spawns every process. The WM only asks: a
+spawn request is an `Effect` (section 5.1). So children never belong to a
+process that mod+q restarts.
+
+XDG autostart (the desktop-standard autostart entries) comes from the
+unit wanting `xdg-desktop-autostart.target`.
+
+### 2.6 Commands
+
+This is the one table of command names, and every other file uses these
+names. An install holds two programs, `wmonad` and `wmonad-compositor`.
+`wmonad-replay` is a developer tool built in the repository and not
+packaged.
+
+| Command | Answered by | Milestone |
+| --- | --- | --- |
+| `wmonad`, `wmonad --nested` | front door: builds the config, then `execve`s the compositor | M0 |
+| `wmonad --drm` | front door: a developer DRM start from a TTY, for the early 4090 smoke checklist. M4a makes DRM the normal start (Proposal) | M1 |
+| `wmonad version` (alias `wmonad --version`) | front door: its own, library, GHC, compositor and protocol family versions, without a running session | M0 |
+| `wmonad msg <request>` | the running compositor, over the control socket. WM-level requests are forwarded with request ids | M0 |
+| `wmonad msg version` | the running session's versions, as negotiated in the hello | M0 |
+| `wmonad msg log-level <target>=<level>` | compositor | M0 |
+| `wmonad log [--follow] [--json] [--event N]` | front door: the live session through the control socket, or the last session's file or journal | M0 |
+| `wmonad build [--json]` | front door. The compositor runs it on mod+q | M0 (store M2) |
+| `wmonad generations ...` | front door | M2 |
+| `wmonad check` | front door | M2 |
+| `wmonad doctor [--fix-pin]` | front door | M2 |
+| `wmonad msg get ...`, `subscribe`, `action`, `barrier` | compositor | M3 |
+| `wmonad preview`, `wmonad repl` | front door | M6 |
+| `wmonad msg explain`, `wmonad msg pick` | compositor, forwarded to the WM | M6 |
+| `wmonad init` | front door | M8 |
+| `<wm binary> --probe` | each built WM binary: prints its protocol range and exits. The front door calls it | M2 |
+| `<wm binary> --check` | each built WM binary: loads the config values (keymap, rules) and prints diagnostics without connecting. The rebuild runs it before switching | M1 |
+| `wmonad-compositor --nested`, `--headless N` | compositor flags that the front door and tests pass. Users run `wmonad --nested` | M0 |
+| `wmonad-replay [--shrink]` | developer tool in the repository, not packaged | M1 |
+
+The compositor learns the WM binary path from the front door as an argv
+flag (Proposal, recorded in the M0 ADR on the front door). An ADR is an
+architecture decision record: a short document that records one
+decision.
+
+## 3. Repository layout
+
+wmonad is one monorepo, public from the first commit. Rust and Haskell
+never link each other. The only shared artifact is the protocol schema,
+so one commit changes the schema, both sides and the docs together.
+
+Names are proposals until the M0 scaffold:
+
+```text
+wmonad/
+  flake.nix nix/            dev shells and checks (dev and CI only)
+  Cargo.toml rust-toolchain.toml clippy.toml deny.toml
+  crates/
+    wmonad-comp/            compositor policy, compat::smithay (safe)
+    wmonad-compositor/      the binary; links comp, backend, spawn (safe)
+    wmonad-backend/         DRM/KMS, EGL, libseat, libc (unsafe allowed)
+    wmonad-spawn/           spawn with extra fds, pre_exec (unsafe allowed)
+    wmonad-proto/           codecs generated from protocol/
+    wmonad-text/            Dina bitmap text, integer scale (seeded M1, full M5)
+    xtask/                  schema code generator, repo checks
+  cabal.project stack.yaml .hlint.yaml fourmolu.yaml
+  haskell/
+    wmonad/                 Hackage package: library WMonad.*, private
+                            sublibraries wmonad:core (pure) and
+                            wmonad:runtime (IO shell), executable `wmonad`
+                            (front door, CLI, build store, stock WM),
+                            generated WMonad/Protocol/Generated/ (committed)
+    wmonad-status/          stopgap bar feeder (M3)
+  protocol/  wmonad.kdl, locks/ (per release), vectors/ (CBOR corpus)
+  resources/ wmonad.desktop, wmonad-session, wmonad.service
+  packaging/ in-repo PKGBUILD (M4a); deb and rpm later
+  test/traces/              shrunk synthetic traces kept as regression tests
+  docs/                     mdBook site, ADRs, docs/agents/
+```
+
+**Split by safety.** Code that needs `unsafe` lives in its own small
+crates, `wmonad-backend` and `wmonad-spawn`. That code covers FFI (calls
+into C libraries), EGL and DRM setup, and `pre_exec` fd passing. Each
+`unsafe` block carries a safety comment. Every other crate has
+`#![forbid(unsafe_code)]`.
+
+The policy crate `wmonad-comp` never imports the two unsafe crates. The
+`wmonad-compositor` binary crate links them.
+
+Third-party crates that hide `unsafe` behind a safe API come from an
+allow list in `docs/agents/rust.md`. As a starting point, the list holds
+Smithay and its stack, `rustix`, `x11rb` and a few more.
+
+**`compat::smithay`.** A Smithay bug or gap gets a tested wrapper in our
+own crate, linked to the upstream issue. The wrapper goes in the backend
+crate if it needs FFI. Coding agents may draft upstream fixes, but
+nothing waits on them.
+
+Known Smithay gaps:
+
+- no X11 role accessor
+- `_NET_ACTIVE_WINDOW` source dropped
+- no tearing control
+- no color management
+- no internal input-method path
+
+Smithay is pinned by git revision. Only the compositor crates may use git
+dependencies, and a cargo-deny rule enforces that.
+
+**Generated code.** `just gen` (proposed) writes Rust into `wmonad-proto`
+and Haskell into `haskell/wmonad/`. The output is committed, so a Hackage
+build never needs Rust. A check regenerates the code and fails on any
+difference.
+
+**Haskell tiers.** `wmonad:core` is the pure model. It depends on no
+`process`, `network`, `unix` or `stm`.
+
+The IO shell lives in a second private sublibrary, `wmonad:runtime`,
+which depends on `wmonad:core`. The shell holds the fd 3 reader and
+writer threads, the framing and the bounded log queue. The public library
+and the executable depend on both sublibraries.
+
+Modules are named `WMonad.*`, like xmonad's `XMonad.*`. Three rules apply
+to them:
+
+- Stable `WMonad.*` follows the PVP, the Haskell Package Versioning
+  Policy.
+- `WMonad.Unstable.*` sits behind a warning category.
+- Configs never import `Internal` modules.
+
+Later packages (proposal):
+
+- `wmonad-batteries`: official extras, released in lockstep
+- `wmonad-test`: helpers for testing a config
+
+**Naming.** The Rust policy crate is `wmonad-comp`, so it is never
+confused with the Haskell sublibrary `wmonad:core`.
+
+**Install.** An install holds two programs, `wmonad-compositor` and
+`wmonad`. `wmonad` contains the stock WM. GHC is needed only to build a
+custom config.
+
+**Toolchains.** The Nix flake drives development and CI. GHC comes from
+its nixpkgs. The Rust toolchain comes from `rust-toolchain.toml`, which
+names one exact release, the newest stable. `Cargo.lock` and `flake.lock`
+are committed. CI's blocking lane builds only from these.
+
+A weekly CI job bumps the Rust toolchain to the newest stable. It does so
+in a pull request that merges when CI is green.
+
+Once there is Haskell code, report-only CI lanes also build against the
+latest Stack LTS and Stack Nightly. These are the GHCs users are likely
+to have. When these lanes start to block is decided later.
+
+Support for building configs with Stack, and publishing the library to
+Hackage, come later. Distro GHCs are older, so native packages will ship
+Haskell binaries built in CI. `wmonad init` will scaffold a
+config project. Until the library is on Hackage (M8), a config gets it
+from git or Nix (section 6.4).
+
+## 4. The protocol
+
+### 4.1 Cycles
+
+wmonad speaks its own protocol between the compositor and the WM. It is
+modeled on the window-management transactions of river, another Wayland
+compositor. Unlike river, it sends one framed message per step.
+
+A manage cycle is one round of these messages:
+
+- `ManageStart{seq, now, events}` (compositor to WM) carries every event
+  since the last cycle. Events include windows opened, closed or changed,
+  requests such as fullscreen, bound keys, outputs and timers.
+- `ManageFinish{seq, commands}` (WM to compositor) carries every
+  decision: configure sizes, focus, close, the bind table, state blobs and
+  the status record. The cycle's log records are sent just before it.
+- `RenderStart{seq, dimensions}` and `RenderFinish{seq, placements}` let
+  the WM place windows after clients acknowledge their sizes. For
+  example, the WM can center a urxvt that chose a size in whole character
+  cells.
+
+The compositor then applies the cycle atomically, in one frame. xmonad,
+by contrast, re-renders after every operation.
+
+```mermaid
+sequenceDiagram
+    participant C as Compositor
+    participant W as Window manager
+    C->>W: ManageStart: what happened (new window, key, output...)
+    alt the WM answers within 100 ms
+        W->>C: ManageFinish: sizes, focus, key bindings, status
+        C->>W: RenderStart: the sizes apps agreed to
+        W->>C: RenderFinish: where each window goes
+        Note over C,W: the compositor shows the whole change in one frame
+    else no answer in 100 ms
+        Note over C,W: the compositor lays windows out with its fallback
+        Note over C,W: still no answer after 2 s: restart the WM
+    end
+```
+
+Only decisions that change what windows are told wait for the WM. These
+never touch the socket:
+
+- popups
+- layer-shell surfaces (bars and overlays that clients draw) and lock
+  surfaces
+- pointer drags, which are a compositor grab that the WM starts and hears
+  the end of
+- ordinary typing
+
+The compositor matches keys against the WM's bind table, so the WM never
+sees what the user types.
+
+Commands are absolute ("geometry is X"). So they are idempotent: applying
+one twice has the same result as applying it once.
+
+The transport is:
+
+- a `SOCK_STREAM` socketpair
+- a 4-byte length prefix
+- a 16 MiB frame cap
+- magic `wmnd` plus an envelope version
+
+Each language hides the transport behind one small framing module, so an
+in-process transport stays possible.
+
+### 4.2 Families and versioning
+
+The hello envelope is frozen. Keys 0-15 of `Hello`, `HelloAck` and
+`HelloRefused` never change meaning, so any build can read any peer's
+hello.
+
+Payloads are grouped into families, and each family is versioned on its
+own. The families are **windows, outputs, input, status, session, log**.
+
+The hello lists every version of every family each side speaks. Both
+sides use the highest version they share. This is Wayland's per-interface
+rule.
+
+Every frame is tagged with its family and version, so streams and replay
+files describe themselves. Within a version, fields are only added, and
+readers skip unknown keys.
+
+The compositor keeps each family's previous version for one release,
+through a generated adapter. The stock WM ships with the compositor, so
+it always matches.
+
+A library call that needs a newer version than the one agreed returns a
+typed "unsupported" result and logs once.
+
+**Releases and versions.** Packages follow the Haskell PVP (`A.B.C.D`).
+Before the MVP, each milestone close is a release `0.0.0.N`. M0 is
+`0.0.0.1`, M1 `0.0.0.2`, and so on to M4a, `0.0.0.5`. The MVP, the end of
+M4b, is `0.1.0.0`. Rust crates use the semver equivalent: `0.0.N` before
+the MVP, `0.1.0` at it.
+
+Protocol family versions are separate numbers and never follow package
+versions.
+
+The schema lock, the one-release adapter window and the adapter expiry
+check all count these releases. So the adapters are built in M2, against
+the `0.0.0.N` releases. Until the first release exists, the schema check
+compares against the lock committed in the same tree.
+
+Proposal: a cycle frame belongs to the session family, and each event or
+command inside it carries its own family tag. The M0 schema ADR settles
+this.
+
+Runtime facts (`xwayland`, `nested`, `drm_lease`, `hdr`) are feature
+names in the hello.
+
+Fields are reserved now for accessibility, input-method preedit and
+commit, and HDR hints. Preedit is the text an input method shows while
+the user is still composing it.
+
+### 4.3 Schema and code generation
+
+`protocol/wmonad.kdl` is the single source of truth. A Rust `xtask`
+generator (a build helper program kept in the repository) emits three
+things, and in M0 that is all it does:
+
+- Rust types with `minicbor` derives
+- Haskell records with `cborg` codecs
+- the shared test vectors
+
+The CDDL (a schema language for CBOR) and the Markdown reference page
+come in M2. The control socket's JSON is hand-written, not generated.
+
+CBOR maps use integer keys. Generic derive encodings (serde, `serialise`)
+are avoided, because the two sides would disagree on the wire.
+
+Checks:
+
+- a schema lock per release, with a compatibility diff
+- golden bytes for the hello (saved expected output to compare against)
+- a vector corpus that each side writes and the other reads
+- fuzzing of the Rust decoder
+- Haskell round-trip properties
+- a cross-version CI matrix
+
+### 4.4 Snapshot, who owns which facts, state blobs
+
+The compositor owns facts: windows, outputs, seats, geometry and lock
+state. The WM owns policy: tags, layouts and focus history.
+
+The compositor tracks what it last sent for each object and sends only
+the differences. For a new WM it resets that record. So the first
+`ManageStart` is a full snapshot, sent through the same code.
+
+The WM stores opaque bytes with the compositor: per window about 4 KiB,
+and one global blob of about 256 KiB. The compositor returns them in the
+snapshot. So state survives mod+q and crashes with no state file.
+
+Unknown windows are adopted and run through the rules with
+`adopted = true`.
+
+### 4.5 The `log` family
+
+Logs have their own family, so log changes never bump `windows` or
+`status`. The family has two messages:
+
+- `LogFilterSet` (compositor to WM), sent after the hello and on every
+  change
+- `LogBatch{records, dropped, filter_gen}` (WM to compositor)
+
+See section 9.
+
+### 4.6 Replay inputs and recording
+
+The Haskell core never reads the clock or a random source. Instead it
+gets them as inputs:
+
+- one monotonic `now` per `ManageStart`
+- a clock record and `rng_seed` in the hello
+- a `ClockChanged` event
+- timers as `SetTimer` and `TimerFired`
+- a wmonad-owned SplitMix64 generator with named streams
+
+File reads and command output also come back as events. All of these
+ship in M0, because adding them later breaks every config that reads time
+through `IO`.
+
+Recording happens in the compositor's framing module. Both directions
+pass through it, and it survives a WM crash. It has two modes:
+
+- a **flight recorder**: a ring buffer, dumped on a crash, deadline miss,
+  invariant failure or request
+- a **full record** mode
+
+Trace files are CBOR sequences of:
+
+- a header: versions, negotiated families, config hash, GHC and RTS
+  flags, `rng_seed`, outputs
+- frames stored verbatim with timestamps
+- markers: WM spawn and exit, fallbacks, deadline misses
+
+Verbatim bytes keep old traces readable with the codec of their recorded
+version.
+
+### 4.7 Backpressure
+
+Every queue is bounded, and nothing blocks the compositor's event loop.
+
+| Where | Bound | On overflow |
+| --- | --- | --- |
+| Cycles in flight | 1 | events coalesce into the next `ManageStart` |
+| Bound keys during a cycle | 64-entry inbox | input held until the cycle ends, released at the soft deadline |
+| Compositor to WM buffer | about 8 MiB | WM treated as hung |
+| WM log output | 16 KiB per batch, 64 KiB per cycle, 4096-record queue | drop oldest, count in `dropped` |
+| Control socket and log followers | per-client buffer | drop the client, or drop oldest with a notice |
+
+## 5. The Haskell model
+
+### 5.1 The pure core
+
+Every event goes through one update function:
+
+```haskell
+-- The update function every event goes through (a proposal).
+update :: Config -> Event -> Model -> (Model, [Effect])
+```
+
+- `Event` is everything the compositor reports, plus internal events:
+  timer fired, task finished, log filter changed.
+- `Model` is abstract. Smart operations keep it valid. One executable
+  check, `validModel`, runs in state-machine tests and debug builds.
+- `Effect` is data: compositor commands, status, log records, spawn
+  requests, timers and `RunIO` tasks.
+
+User actions run in `Act`. `Act` is a pure state monad over the model, an
+effect queue and a trace, with no `IO` and no `MonadIO`. The library
+gives `spawn`-style constructors and a command EDSL (embedded
+domain-specific language: a small language built from Haskell values).
+
+A binding that truly needs IO uses `runIO`. It runs off the loop with a
+timeout and returns its result as an event. IO needed to build the config
+runs once, before the loop. No effect library appears in public types.
+
+This replaces xmonad's `X` monad, where any code can do any IO. It also
+replaces xmonad's blocking nested loops.
+
+Around the core sits a small IO shell. It works like this:
+
+1. A reader thread fills a queue.
+2. The loop folds one batch through `update`.
+3. A guard forces each step under `try` and a time budget. It discards a
+   failed step instead of half-applying it.
+4. One writer thread sends `ManageFinish` ahead of log batches.
+
+Effects reach the compositor only as that cycle's commands.
+
+### 5.2 Windows and tags
+
+A `Place` says where a window lives. A `Slot` is one element in a tag's
+zipper. A zipper is a list with one focused element, the structure xmonad
+uses for its window stacks.
+
+```haskell
+-- A proposal, in an internal module.
+data Place
+    = Tagged !(NonEmpty TagId) !(Maybe Borrow) -- head = primary
+    | Scratch !ScratchName !ScratchVis
+    | Sticky !OutputId
+    | Unplaced
+data Slot
+    = Single !WindowId
+    | Group !GroupId !GroupLayout !(Stack WindowId) -- reserved, not MVP
+```
+
+- A window can carry several tags, in the style of awesome and
+  tyrannical. Each tag keeps its own zipper of slots. So order, focus and
+  master are per tag. Swapping a shared window into master on one tag
+  leaves its other tags alone.
+- Floating, fullscreen, maximized and minimized are states of the window,
+  because a Wayland window has one size and state. The per-tag float
+  layer is a derived view. Floats sit outside the zippers, so focus never
+  lands on them by accident.
+- All of a window's tags are on one output (one monitor).
+- Tags are dynamic, in tyrannical's style. They are created at run time
+  from specs. Volatile tags vanish when empty. Rules can create tags.
+  Tags carry lists of preferred outputs.
+- Outputs are identified by EDID make, model and serial. EDID is the
+  identity data a monitor reports. One pure `reconcile` handles start,
+  hotplug, resume and restart.
+
+**Cross-output pull** is the acceptance test for multiple tags. Toggling a
+tag that lives on another output "pulls" the window. The window records
+the tags and zipper positions it left in `Borrow`. It moves to the target
+output. Toggling again puts it back.
+
+Explicit moves clear `Borrow`. `Borrow` is persisted, so a mod+q between
+pull and return still works.
+
+The test: GIMP on `gfx` (left output) is pulled into `proj` (right). It is
+swapped into master there without touching `gfx`'s order. Then it is
+toggled back to its old place.
+
+Three more rules cover the edge cases:
+
+- A `Borrow` counts as listing its home tags. So a volatile home tag is
+  not destroyed while one of its windows is pulled away.
+- With two tags viewed on one output and a window on both, the order of
+  the tag viewed first wins, then the others.
+- Tags are per output by default. Then a tag's identity is the output
+  plus the tag name, so `toggleTag "proj"` names the focused output's
+  `proj`.
+
+Each of these rules has one property in the M1 or M3 tests.
+
+### 5.3 Layouts and commands
+
+A layout is a pure record with five parts:
+
+- a stable `LayoutName`
+- explicit state
+- a pure `arrange` from the usable rectangle and the tag's resolved tiles
+  to rectangles in integer physical pixels
+- a command handler
+- a versioned state codec
+
+Composition is plain functions (`choose`, `mirror`, `ifWider`, `named`).
+They replace xmonad's type-level `Choose` and its `LayoutModifier` class.
+
+Borders, maximize and `smartBorders` are post-passes, run after the
+layout. Struts (space kept free for bars) come from layer-shell exclusive
+zones.
+
+Commands are a closed `StdCmd` plus named `Custom` commands a layout
+declares. Handlers return `Handled` or `Unhandled reason`. An unhandled
+command is logged and linted, never silently dropped.
+
+Layout state is saved per name and version. So a config edit resets only
+the layout that no longer decodes.
+
+MVP layouts: Tall, Mirror, Full with `ifWider` conditions.
+
+### 5.4 Rules EDSL
+
+Rules are a deep embedding: a rule is a data value that code can inspect,
+not an opaque function. Rules are named and ordered. They are built from
+predicates (`className ==? "Gimp"`, `&&?`, `||?`) and actions (tags,
+float, output).
+
+Several interpreters read the same value:
+
+- the evaluator
+- the lint
+- `explain`
+- hidden bookkeeping (which rule set each field, hit counts)
+
+Each rule has a stable id from its name or its `HasCallStack` location.
+
+Rules return a tag list. Style fields are recomputed when properties
+change. Placement is decided at the first configure, and redone only
+while it is still provisional. In xmonad, by contrast, the manage hook
+runs only once.
+
+Opaque Haskell predicates stay possible as a named escape hatch. The lint
+reports them as "cannot check".
+
+The lint's MVP checks:
+
+- rules that never match
+- shadowed rules
+- one match sending a window to two tags
+
+### 5.5 Keymap
+
+Keys are a typed `Key` value: modifier masks plus an xkb keysym (the name
+of a key's symbol). They are checked at compile time wherever possible.
+There are three ways to write one:
+
+- EDSL combinators (`mod4 .|. shift # xK_h` style, names are proposals).
+  GHC type-checks them, and an unknown keysym name does not compile.
+- A quasiquoter, `[key|M-S-h|]`. It reads xmonad-style syntax and parses
+  it at compile time, so a typo is a compile error with the string's
+  position.
+- A plain string through the `IsString` instance (`"M-S-h"`). This is a
+  convenience, parsed and validated when the config loads. A bad string
+  is a load error. The `--check` run (`wmonad check`) catches it before
+  the generation switches, so it never reaches the running session.
+
+The docs and examples use the combinators and the quasiquoter. Strings
+are for quick edits.
+
+The keymap is a validated opaque value. These fail to load:
+
+- duplicates after xkbcommon normalizing
+- prefix clashes
+- unknown names
+- reserved chords
+
+So a bad keymap blocks the new generation. xmonad instead silently lets
+the later entry win.
+
+The WM pushes the keymap to the compositor as a table with bind ids and
+flags: repeat, on release, allowed when locked. Modes and submaps come
+later, as state the compositor holds.
+
+## 6. Reload and generations
+
+### 6.1 Build and store
+
+The front door owns builds. A build key hashes the config sources, the
+resolved dependencies, the GHC version and the library version.
+
+A successful build becomes an immutable numbered **generation** in
+`$XDG_STATE_HOME/wmonad/generations/N/`. A generation holds:
+
+- the binary
+- `meta.json`: status, tries left, git revision and dirty flag, protocol
+  range, state codec version, parent
+- the build log
+- a source snapshot
+
+`current` and `last-good` are symlinks, flipped atomically. An identical
+build key reuses its generation. The last good binary is never deleted.
+
+Each new binary is probed with `--probe`, which prints its protocol range
+without starting it.
+
+### 6.2 mod+q: build, switch, probation
+
+1. The compositor runs `wmonad build --json` as its own child. The old WM
+   keeps running. A compile or lint failure keeps the old WM and puts the
+   first error on the banner.
+2. On success, the compositor snapshots the WM blobs and sends the old WM
+   `Bye`. It starts generation N with `StartReason = Reload` and marks N
+   `trial`.
+3. **No prompt.** The switch is immediate. Probation follows: a trial
+   period in which a failure rolls back. A crash, failed hello or hard
+   deadline miss during probation rolls back to the previous good
+   generation and restores the snapshot. The banner names both
+   generations. After probation, N becomes `good`.
+
+```mermaid
+sequenceDiagram
+    actor You
+    participant C as Compositor
+    participant Old as Running WM
+    participant New as New WM
+    You->>C: mod+q
+    Note over C,New: build your config while the old WM keeps running
+    alt the build fails
+        C-->>You: banner with the first error
+    else the build works
+        C->>Old: stop
+        C->>New: start, with the saved state
+        alt the new WM crashes or hangs during probation
+            Note over C,Old: roll back to the last good build
+            C-->>You: banner naming both builds
+        else it runs through probation
+            Note over C,New: the new build is marked good
+        end
+    end
+```
+
+Probation length is a setting, 10 s by default. M2 measurements may
+suggest a better default.
+
+### 6.3 Login and crash loops
+
+At login the front door chooses a generation in this order:
+
+1. `current`, if it is not bad and has tries left
+2. else the newest good generation
+3. else the stock WM
+
+The front door decrements the chosen generation's tries before starting
+it. This is systemd-boot's rule: a failure that kills the session still
+counts.
+
+In a session, a run of failures within a short time walks the fallback
+chain of section 2.4.
+
+### 6.4 Version mismatch and `wmonad doctor`
+
+The usual mismatch is a package update while logged in. The running
+compositor is then older than the library a mod+q rebuild uses.
+
+The WM then runs at the highest shared versions. Otherwise the
+compositor falls back to the last compatible good generation or the stock
+WM. Either way it shows a **notice, never a prompt**: "wmonad was updated.
+Restart your session to use the new compositor." It shows once per
+mismatch.
+
+A config pinned to an old Stack snapshot rebuilds to the same old
+protocol, so the notice names the pin. A WM that needs a newer compositor
+gets the stock WM and an upgrade notice.
+
+`wmonad doctor` reports by default: it prints the `stack.yaml` change as
+a diff and exits non-zero. `--fix-pin` edits only the `snapshot:` or
+`resolver:` line. It keeps comments, saves a backup and prints the diff.
+Login never edits files.
+
+**The library before Hackage.** Until M8 a config gets the `wmonad`
+library from git or Nix, in one of three ways:
+
+- a `stack.yaml` `extra-deps` entry with a git URL, a commit and
+  `subdirs: [haskell/wmonad]`
+- a git submodule used as a path dependency
+- a Nix flake input
+
+This works from M2, the first milestone where a real config outside the
+repository runs (issue `M2-library-source`).
+
+The built WM binary reports the library commit it was built from. After
+each build, the front door compares it with the compositor's build
+commit. When they differ, it shows the mismatch notice. `wmonad doctor`
+reports both commits and how to align them.
+
+Proposal: `--fix-pin` also rewrites the `extra-deps` commit line. For a
+submodule or a flake input, `doctor` prints the command instead.
+
+Other checks (proposal):
+
+- `XDG_RUNTIME_DIR` private
+- GHC in the supported set
+- last build log
+- NVIDIA suspend settings
+- XWayland
+- portals
+- protocol versions
+- log locations
+
+### 6.5 Later (M6)
+
+These are wanted, and placed after the MVP:
+
+- `wmonad preview`: a nested compositor running generation N against
+  stand-in windows from a snapshot, with spawns stubbed
+- a one-shot shadow plan: the new binary runs headless on the snapshot
+  and prints binding, tag, migration and placement diffs
+- a REPL attached to the running WM
+- `wmonad msg explain`: answers "why is this window here", from the
+  per-window manage trace plus a traced re-run of the pure layout
+
+Rule ids and the manage trace exist from M1, so these stay cheap.
+
+## 7. Status and bar
+
+After each transaction (one manage cycle, section 4.1) the WM publishes a
+typed `Status` record. It holds:
+
+- tags per output, with state (visible, focused, urgent, occupied)
+- the layout name
+- every window title per tag, in order, with flags and an "also on"
+  marker for shared windows
+
+Publishing is an STM write of the latest record to a `TVar`. STM is
+Haskell's software transactional memory, and a `TVar` is one of its
+shared variables. This write cannot raise on a dead reader or wait on a
+slow one.
+
+Queue-style consumers get a bounded drop-oldest `TBQueue`. In-process
+consumers run as supervised threads, whose exceptions become
+diagnostics.
+
+So no bar can block or kill the WM. In xmonad, crashes of the pipe to
+xmobar are a known failure.
+
+The record also goes to the compositor (status family). The compositor
+caches it and serves JSON lines on the control socket: a snapshot, then
+deltas with sequence numbers. The compositor outlives mod+q, so bars stay
+connected.
+
+Clicks come back as typed ids routed to the WM, never as markup in a
+title. So a title cannot inject a click action.
+
+| Stage | Milestone | Bar |
+| --- | --- | --- |
+| Stopgap | M3 (MVP) | i3bar-river on layer-shell, running `wmonad-status`. It merges WM blocks (tags, layout, one clickable block per title on the tag, focused one highlighted) with `xmobar -TSwaybar` blocks. Clicks call `wmonad msg` |
+| Built-in | M5 | Compositor-drawn Dina bar from styled spans via `wmonad-text`, per-output templates, i3bar-JSON input, outline fallback |
+| Generic | M7 | ext-workspace and foreign-toplevel for Waybar. The SNI tray stays an external layer-shell client |
+
+i3bar-river is an outside program. So it is a temporary dependency, and
+neither the protocol nor the `Status` record relies on it.
+
+## 8. Text rendering
+
+Dina is drawn only from its one good strike (the bitmap set for one pixel
+size), at whole-number multiples:
+
+- k = 1 at scale 1
+- k = 2 at scale 2
+
+So a 4K panel at scale 2 needs no resampling, and nothing is ever
+resampled by a non-integer factor. Fractional scaling is not urgent, but
+nothing may block a 4K monitor.
+
+All compositor-drawn text goes through one safe-Rust crate,
+`wmonad-text`, with no GL or Smithay dependency. It reads bitmap strikes,
+lays out runs in integer physical pixels and rasterizes them. It reads
+OTB fonts via skrifa. It reads BDF fonts with an in-house parser, because
+the existing crate is EPL-2.0.
+
+The compositor draws each texture 1:1 on whole physical pixels with a
+custom render element. It needs its own element because Smithay's stock
+element resamples at fractional scales.
+
+Glyphs Dina lacks fall back to an outline font, snapped to the bitmap
+line height. The fallback uses cosmic-text or swash with harfrust, behind
+a cargo feature. It ships with the built-in bar, so titles never become
+boxes.
+
+Tests:
+
+- ASCII-art goldens
+- properties on advances and positions
+- a GL readback test proving nothing is filtered
+
+**What M1 needs.** The error banner is M1, but the full crate is M5. So
+`wmonad-text` starts in M1 with only its bitmap core and its goldens. The
+core is one embedded bitmap font, ASCII, integer k, and one line with an
+ellipsis. The crate grows in M5: Dina OTB, runs, bar, prompt, fallback.
+
+Dina itself always comes from the system's font package and is never
+bundled. The emergency banner embeds a different, openly licensed bitmap
+font. So the banner works even when no font is installed, and no license
+question sits on the critical path.
+
+The native prompt (M5) is drawn by the compositor and driven by the WM.
+The prompt backend is swappable in the config: native, or an external
+launcher such as `fuzzel --dmenu`.
+
+Research and side tracks for text:
+
+- R3 studies an IME path (input method editor) and AccessKit (an
+  accessibility library) for the native prompt.
+- R4 studies crisp Dina in XWayland apps at 2x. XWayland clients are
+  drawn at 1x and upscaled unless given a scale-1 space.
+- S1 expands Dina's character set after a license check.
+
+## 9. Logging and diagnostics
+
+**One merged stream, owned by the compositor.** A custom `tracing` layer
+turns Rust events into `LogRecord`s for a record hub. WM batches enter the
+hub directly.
+
+A target names where a record comes from. Targets are dotted (`comp.*`,
+`smithay.*`, `wm.*`, `user.*`, `wm.stderr`). Rust targets come from module
+paths.
+
+Each record carries:
+
+- a session-unique sequence number
+- monotonic time
+- level, target and process
+- the message
+- the event id: the cycle's `seq`, unique across WM restarts
+- window ids
+- the generation
+- the source location
+
+**Filter before encoding.** The compositor pushes the level table as
+`LogFilterSet`. The WM treats it as an input event. So the flight
+recorder captures it, and a replay sees the same filter. A disabled
+`logDebug` never builds or forces its message.
+
+**Haskell API.** The API is `WMonad.Log`, with no third-party logging
+dependency. It offers:
+
+- `logError` to `logTrace`, and `logWith`, as pure `Act` actions with
+  `HasCallStack` locations
+- a pure writer for layouts and rules
+- an IO `Logger` (in `wmonad:runtime`) writing through a bounded STM
+  queue
+
+A message that throws becomes a marker plus a warning. It never drops the
+event.
+
+**Priority writer and caps.** Log batches share the socketpair but go
+after `ManageFinish`. A batch holds at most 16 KiB, and a cycle at most
+64 KiB. The queue drops the oldest records and counts the drops. A
+flooding WM gets its filter lowered to `info`.
+
+**CLI.** `wmonad log [--follow] [--json] [--event N] [--filter …]` reads
+the live session, or the last session's file or journal.
+
+`wmonad msg log-level <target>=<level>` changes filters live. The changes
+survive mod+q, not logout. A follower's filter counts only while it is
+connected.
+
+Live changes are for debugging a config or collecting logs for a bug
+report. So there is no saved level file.
+
+**Default level.** The level a session starts with is configurable in two
+places:
+
+- `WMONAD_LOG` in the service's environment, for example in a
+  `systemctl --user edit wmonad.service` drop-in
+- a config option
+
+Precedence, lowest first:
+
+1. built-in default
+2. config option
+3. `WMONAD_LOG`
+4. live `wmonad msg log-level`
+
+The WM sends the config option's directives in its hello (log family),
+and the compositor merges them.
+
+**Sinks.** A sink is a place records are written to.
+
+- M0-M3: colored stderr, a per-session JSONL file (`latest.jsonl`) and an
+  in-memory ring
+- M4b: journald, with `WMONAD_*` fields and a rate cap
+- M6: `explain` prints and accepts event ids
+
+**Where config log lines go.** Lines a config logs (`user.*`) go to
+wmonad's own store by default: the ring and the JSONL file, read with
+`wmonad log`. This is the default because `wmonad log` is easier to find
+than `journalctl`.
+
+A config option, or `WMONAD_USER_LOG` in the service's environment, sends
+them to journald as well, or to journald only. The config option names
+are proposals. `comp.*` and `wm.*` records go to journald from M4b as
+planned.
+
+**Log viewer.** A viewer in the overlay is a later improvement, after the
+feature work (not scheduled). The overlay is the compositor-drawn layer
+that shows the banner and, from M5, the native prompt.
+
+**Replay diffing.** The core's records are a function of its inputs, so
+`wmonad-replay` regenerates them. A difference reveals nondeterminism.
+
+**Bans.**
+
+- hlint bans `Debug.Trace`, `print`, `putStr*` and `hPutStr*` outside the
+  runtime log module and the CLI.
+- clippy denies `println!`, `eprintln!` and `dbg!` outside the stderr sink
+  and CLI output.
+
+Diagnostics are a separate, stronger channel. They are typed values with
+stable codes, kept in a compositor ring that survives WM restarts. They
+are shown on the banner when severe, and mirrored into the log. Logs
+never raise banners.
+
+## 10. Session, input and outputs
+
+**Login.** wmonad ships a standard `wayland-sessions` entry
+(`Exec=wmonad-session`) plus the unit in section 2.2. Any display manager
+that reads `wayland-sessions` lists it, and `wmonad-session` also runs
+from a TTY. Nothing in wmonad depends on LightDM.
+
+LightDM is the MVP's acceptance check. An old LightDM bug made Wayland
+sessions exit after a failed `VT_WAITACTIVE`. That bug is **unverified**
+on current LightDM. M4a tests it first, with greetd as the fallback.
+
+**Seat and VT switch.** wmonad uses Smithay's libseat session, with the
+logind backend. VT switching is a compositor binding, so it works with
+the WM hung. Pause and resume follow niri's sequence, with a debug option
+to force-disable connectors on resume. The WM gets `SessionPaused` and
+`SessionResumed` to drop held-key state.
+
+**Suspend on the 4090** is an MVP gate: outputs, tags and VRR (variable
+refresh rate) must come back. `wmonad doctor` checks the NVIDIA settings:
+
+- `NVreg_UseKernelSuspendNotifiers` for the open modules
+- the sleep services
+- the systemd freeze drop-in
+
+VRR is re-applied per output after resume, behind a flag, for NVIDIA's
+known black-screen case.
+
+**Locking.** The MVP lock key runs `dm-tool lock`. It hands the screen to
+LightDM's greeter on another VT. It should work once VT switching does
+**(inferred**, not tested under Wayland**)**.
+
+It is the MVP lock, the same one the maintainer uses under X11. The MVP
+has no locker work.
+
+It has one caveat. An open LightDM bug
+(<https://bugs.launchpad.net/bugs/1806961>, status Confirmed, read
+2026-12-20) can show the session unlocked when someone switches back to
+the session's own VT. Another VT still asks for a login. wmonad sees only
+a VT pause and resume, so it cannot know a lock happened.
+
+After the MVP (M7), ext-session-lock (the Wayland screen-lock protocol)
+lets the lock key run any external locker (swaylock and others), or a
+native one.
+
+The WM protocol never has an unlock request. The other lock invariants
+come with ext-session-lock in M7:
+
+- While locked, the WM gets no input beyond a pre-registered allowlist.
+- A WM crash or reload while locked changes nothing on screen.
+- New outputs come up blanked.
+
+**Outputs.** Outputs have stable EDID ids. Tags pinned to outputs survive
+hotplug and resume.
+
+Connectors with the DRM `non-desktop` property never reach the WM as
+outputs. A VR headset such as the Bigscreen Beyond 2e is one.
+
+Output config (mode, refresh rate, position, transform, scale, VRR) is
+keyed by EDID identity in the config.
+
+Unplug policy (M4a):
+
+- The tags of a lost output become guests on the focused output and keep
+  their EDID home.
+- They go home when that output returns.
+- A pulled window whose target output vanished returns to its home tags.
+
+A KVM switch (one keyboard, monitor and mouse set shared by several
+computers) makes this a daily event. Every monitor detaches and
+re-attaches, often in another order and sometimes flapping. Windows and
+tags must end up where they were. `reconcile` debounces a burst of output
+events into one pass.
+
+Idle blanking turns outputs off after a configured time. It wakes on
+input and honors idle inhibitors.
+
+**Input settings.** These come from the config, and the compositor
+applies them:
+
+- keyboard repeat, and XKB rules, model, layout and options (M1)
+- libinput pointer settings, and the cursor theme and size (M4a)
+
+**Daily desktop tools (MVP).** The MVP covers these everyday tools.
+
+*Notifications* come from an external layer-shell daemon (mako or dunst)
+started from autostart. Its dismiss keys are bound to its own command
+(M3).
+
+*Screenshots* use a screencopy protocol that grim and slurp support. The
+config binds full-screen, region, and region-then-open-in-an-editor
+variants (M4b). Portals and screen sharing stay M7.
+
+*Night light.* A night light (gammastep or wlsunset) works through
+wlr-gamma-control on the DRM outputs (M4b).
+
+*Password auto-type* (keepassxc, M4b) needs a way for one client to type
+into another. Wayland does not give that by default.
+
+keepassxc 2.8 (October 2026) does Wayland auto-type through XDG desktop
+portals. That this is the RemoteDesktop portal with libei input is
+**(inferred)** and **unverified**. libei is a library for emulated input,
+and EIS is its server side.
+
+Proposal: wmonad offers an EIS endpoint (the pure-Rust `reis` crate)
+behind a minimal RemoteDesktop portal backend. It injects the typed keys
+into the focused window, Wayland or X11 alike.
+
+Until that works, two paths remain. keepassxc run as an X11 client can
+type into X11 windows through XWayland's XTEST **(inferred)**. And
+keepassxc's browser extension fills Firefox with nothing from the
+compositor.
+
+The global auto-type key is a wmonad binding that asks keepassxc to
+start. How keepassxc takes that request (a command, D-Bus or the
+GlobalShortcuts portal) is **unverified**.
+
+**XWayland.** wmonad runs one lazily started XWayland instance, using
+Smithay's own X11 WM. It does not use xwayland-satellite, which drops the
+X11 instance name that urxvt dropdowns match on.
+
+Clipboard and primary selection are bridged both ways between X11 and
+Wayland clients.
+
+Properties reach the model as one neutral record with an X11 branch, so
+X11 never leaks into core types. In xmonad, by contrast, the core types
+are X11 types.
+
+Keys go to XWayland only when an X11 window has focus. An opt-in mode
+covers push-to-talk.
+
+**Research tracks.**
+
+- R1: HDR and color management. Smithay has none, KWin is the reference,
+  and fields are reserved.
+- R2: drm-lease for the headset. It is in scope but not mission critical.
+  VR uses another session until then.
+
+VRR controls beyond restore-on-resume come in M7.
+
+## 11. Testing hooks
+
+**Deterministic core.** `update` is pure and total, with time and
+randomness as inputs. Properties and state-machine tests run on the
+model. They cover:
+
+- `validModel` after each step
+- the tag independence property: an operation on one tag never changes
+  another tag's order
+- codec round trips
+
+**Replay.** Flight-recorder traces replay into the WM alone, exactly. A
+replay reports the first point where it diverges. A shrinker turns a
+failing trace into a regression test under `test/traces/`.
+
+Committed traces come from synthetic or scripted sessions only. Traces,
+logs and screenshots from a real user session never enter the repository.
+
+**Headless compositor.** Real Wayland clients and a fake WM run in one
+test process, asserting text snapshots. Fake WM binaries exercise every
+fallback path. Pixel goldens use the CPU pixman renderer.
+
+**Protocol corpus.** Both languages read every vector. Frames from old
+releases must still decode.
+
+**Nested, session fakes, hardware.** Daily development uses the nested
+backend. There are no VM tests. The session side (logind and libseat,
+sleep inhibitor, display-manager launch, journald) is faked in CI, and
+wmonad's calls to it are asserted. Anything needing the 4090, VR, real
+login, lock or suspend is a manual checklist.
+
+Test rules for contributors are in `docs/agents/testing.md`.
+
+## 12. Extensibility and contrib
+
+Users extend wmonad in Haskell without forking it.
+
+**Narrow, typed hook points.** The hook points are:
+
+- rules
+- layouts
+- named commands
+- `onCommit`: a read-only snapshot after each transaction, replacing
+  xmonad's `logHook`
+- event handlers, whose effects are async and time-limited
+
+**An `Extension` record** (proposal) doubles as a manifest. It lists the
+name, version, required compositor capabilities, state keys, rules,
+commands and documented options.
+
+`extend` applies an extension once by name and records what it claims.
+So `wmonad check` rejects two extensions binding the same key or state.
+
+**Extension state** uses namespaced keys with a lifetime (volatile,
+reload, durable) and a versioned codec. xmonad instead keys extension
+state by type name.
+
+**Tiers** (proposal):
+
+- core `wmonad`
+- `wmonad-batteries`, in the same repository, with an owner and tests per
+  module
+- community `wmonad-ext-*` packages in their authors' repositories,
+  GPL-compatible
+
+**Capabilities come only from the core protocol.** Community packages
+combine capabilities but cannot add them, so they stay pure Haskell. New
+Rust features are in-tree crates behind cargo features. There are no
+dynamic plugins.
+
+**Room for effects, without shipping them.** The core has no compositor
+effects (decided), but nothing may rule them out. Per-window opacity,
+such as xmonad's `FadeInactive`, must stay possible. It could come as a
+small configurable feature, or as an extension example that proves the
+hook points can carry it (not scheduled).
+
+Opacity never applies to a fullscreen window, so direct scanout stays
+possible. Direct scanout shows a window's buffer on screen without the
+compositor redrawing it.
+
+**Room for tabbed groups.** The zipper element has a `Group` constructor
+the MVP never builds, and the codec already tags it. Layouts see resolved
+tiles. So a group can later look like one tile to a layout, as contrib or
+native.
+
+## 13. Security and robustness
+
+**Threat model.** As in niri, unsandboxed programs of the same user are
+trusted, since they can already read the user's files. Protections target
+sandboxed clients, other users and accidents. A buggy config or WM crash
+must never unlock the session or expose anything.
+
+**WM socketpair.**
+
+- It has no path on disk.
+- It is `CLOEXEC`, and only the WM's end is inherited.
+- Spawned processes never inherit it.
+- The first message is checked with `SO_PEERCRED` against the spawned
+  pid.
+- The fd number is never put in an inherited environment variable.
+
+**Control socket.** It lives at
+`$XDG_RUNTIME_DIR/wmonad/$WAYLAND_DISPLAY.sock`:
+
+- in a 0700 directory, with the socket at 0600
+- peer uid checked
+- no `/tmp` fallback
+- non-blocking, with per-client limits
+
+It speaks JSON lines, one request or reply per line. The JSON is
+hand-written, not generated (section 4.3).
+
+It has two roles. `observer` covers queries and events, for bars.
+`controller` covers commands. M0 has only the controller role, for
+`wmonad msg`. The observer role arrives with the M3 status feed.
+
+There is no generic `exec`. Spawning goes through the config's named
+actions.
+
+The compositor answers its own queries while the WM is hung, and forwards
+WM-level ones with request ids.
+
+**Privileged Wayland protocols.**
+
+- They are allowed for unsandboxed clients.
+- They are denied to `security-context-v1` (Flatpak) clients unless their
+  engine is allowlisted.
+- `xwayland_shell_v1` is only for XWayland.
+- Direct screen capture is denied to sandboxed clients.
+
+One filter function decides, with a unit test per global. A global is a
+protocol interface the compositor advertises to clients.
+
+**Untrusted strings.** Titles and app ids never reach a shell. Processes
+get argv vectors. Status clicks are typed ids.
+
+**Robustness.**
+
+- No `unwrap`, `expect` or blocking calls on the Rust event loop.
+- No partial functions in Haskell, plus the step guard (section 5.1).
+- Every queue is bounded (section 4.7).
+- Every persisted format is versioned, with a `codecs.lock` check,
+  because version tags cannot be added after the first release.

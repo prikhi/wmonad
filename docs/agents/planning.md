@@ -1,0 +1,144 @@
+# Planning: issues from claim to close
+
+Read this before you claim, file, triage, block on, finish or close an
+issue.
+
+## Who hands out work
+
+Every one of the owner's agents acts as the owner's account. So "assigned
+to me" cannot tell two agents apart. One dispatcher hands out issue
+numbers: the owner, or one session that the owner runs for it.
+
+- Work only on the issue number you were given. Never pick one yourself.
+- One issue, one branch, one worktree.
+
+An open issue is ready for work, except in these cases:
+
+- It is an epic that is not yet split into tasks.
+- An open issue blocks it.
+- It has the `S-needs-owner` label or the `S-needs-triage` label.
+
+## Claim
+
+- **The owner's agents:** assign the owner, and set the issue's Status to
+  In progress in the wmonad Project. Comment with your session's name and
+  your branch.
+- **Outside contributors:** a draft pull request with `Closes #N` in its
+  body is the claim.
+
+## While you work
+
+- Stay inside the issue's acceptance criteria and its out-of-scope list.
+  Anything else you find becomes a new issue. File it, and name it in
+  your report.
+- **Blocked:** comment on the issue with what blocks you and what you
+  tried. Add the blocked-by link, and stop. Never widen the scope to get
+  unblocked.
+- **A question only the owner can answer:** write it in the issue, add
+  `S-needs-owner`, and stop. Remove the label when the owner answers.
+  Design choices, public names and changes to an ADR are such questions.
+  ADRs are the one-page decision records in `docs/adr/`.
+
+## Done
+
+- CI is green on your pull request, and the pull request merges.
+- Docs change with user-visible behavior.
+- A changed decision gets a new or superseding ADR in `docs/adr/`. Agents
+  propose ADRs. The owner accepts them.
+- Status moves to In review when the pull request opens. It moves to Done
+  when the pull request merges.
+
+## Filing and triage
+
+Agents file and tidy the issues they find, so the owner never has to.
+
+- Search first (`gh issue list --state all --search ...`). Comment on an
+  existing issue rather than filing a duplicate.
+- Link a new issue from the issue or pull request that found it.
+- A new issue starts with the `S-needs-triage` label. Remove the label
+  when the issue has all of these:
+  - an issue type: Task, Feature, Bug, Spike or Decision
+  - an `A-*` area label
+  - the milestone whose goal needs it, if there is one
+  - a place in the wmonad Project, with Status, Priority and, for a task,
+    Size
+- Triage an issue that someone else filed in the same way.
+- Close an exact duplicate with a comment that names the issue you keep.
+- Close an issue that an agent filed when its cause is gone. Say why in a
+  comment.
+- Never close an issue that a person opened. Never close an issue to mark
+  work done: the merged pull request does that.
+
+## Where each fact lives
+
+| Fact                                        | Where                                   |
+| ------------------------------------------- | --------------------------------------- |
+| Milestone                                   | the GitHub milestone                    |
+| Kind of work                                | the issue type                          |
+| Area, risk, waiting (`A-*`, `R-*`, `S-*`)   | labels                                  |
+| Epic and its tasks                          | sub-issues                              |
+| Order of work                               | blocked-by links                        |
+| Status: Todo, In progress, In review, Done  | the Project's Status field              |
+| Priority: P0 to P3                          | the Project's Priority field            |
+| Size: S or M (L means split it first)       | the Project's Size field                |
+| Related, neither blocking nor contained     | a `Related: #N` line in the body        |
+
+What each priority means:
+
+- P0: it breaks the owner's daily session, loses data or is a security
+  hole.
+- P1: the current milestone's demo needs it.
+- P2: the next milestone or two need it.
+- P3: accepted, with no date.
+
+## Friction
+
+File a `friction` issue when something surprised you, a doc was wrong, or
+a check failed and you think it should not have. Use the friction form's
+headings. If a rule file was wrong, fix it too (`maintaining-rules.md`).
+
+A cause that comes back climbs from prose to a check:
+
+1. A rule in a rule file.
+2. A check that fails on its own.
+3. Then the prose goes, because the check's message carries the rule.
+
+A new or changed check is code, so it goes through an issue.
+
+## Milestones
+
+M0 to M4b together are the MVP: the build that the owner uses every day.
+M4 comes in two halves: M4a (on the metal) and M4b (daily driver).
+
+A milestone closes when the owner signs off its demo and has dogfooded the
+build. The research milestones R1 to R4 hold spikes. A spike is a short
+experiment that answers one question. It ends in an ADR, not in code.
+
+## Dogfooding
+
+Dogfooding means the owner runs the milestone's build on their own
+machine, for their own work. It is not the demo and not a test run, so no
+agent can do it for them.
+
+- At a milestone's close, give the owner the dogfooding sheet below. Fill
+  it in from the dogfooding checklist in the GitHub milestone's
+  description.
+- Never tick a dogfooding item. Never write that you dogfooded. Never tick
+  an item that needs the owner's hardware.
+- You may run the automated demo. Report it under its own heading,
+  "Automated demo".
+
+```markdown
+# Dogfooding <milestone>: <name>
+
+Build: <commit>. Run it with: <command>. Logs: `wmonad log`.
+Suggested length: <for example, one working day nested>.
+
+## Try in your normal work (the owner ticks)
+
+- [ ] <item from the milestone's dogfooding checklist>
+
+## Notes (the owner)
+
+<what felt wrong, with the time, so the log lines can be found>
+```

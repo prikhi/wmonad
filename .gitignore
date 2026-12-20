@@ -1,0 +1,7 @@
+target/
+dist-newstyle/
+.stack-work/
+result*
+.direnv/
+.worktrees/
+.pre-commit-config.yaml

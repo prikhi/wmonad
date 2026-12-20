@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Mutation run over checks/: disable one rule at a time and confirm
+checks/test-checks goes red. A mutant that survives is a rule whose tests
+cannot fail, so it proves nothing. Usage: mutate-checks [repo root]"""
+
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+repo = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).parent.parent)
+survivors = []
+
+
+def run_tests(checks_dir):
+    result = subprocess.run(
+        ["bash", str(checks_dir / "test-checks")],
+        capture_output=True, text=True, cwd=checks_dir,
+    )
+    return result.returncode
+
+
+def mutants():
+    """Yield (name, file, mutated text) for every rule in both checks."""
+    commit_msg = (repo / "checks/commit-msg").read_text()
+    calls = [m.start() for m in re.finditer(r"\brefuse \"", commit_msg)]
+    for start in calls:
+        label = commit_msg[start:start + 60].split("\n")[0]
+        yield (f"commit-msg: {label}", "commit-msg",
+               commit_msg[:start] + "true " + commit_msg[start + len("refuse "):])
+    history = (repo / "checks/rule-history").read_text()
+    block = history[history.index("KINDS = ["):history.index("\n]\n")]
+    kinds = re.findall(r'"([a-z][a-z ,-]+)",?\s*\)', block)
+    for kind in kinds:
+        # Make this kind's description unreachable: replace its pattern
+        # tuple with one whose regex never matches.
+        marker = f'"{kind}"'
+        index = history.index(marker)
+        open_paren = history.rindex("\n    (", 0, index) + 5
+        close = history.index(")", index) + 1
+        mutated = (history[:open_paren] + f'(r"(?!x)x", {marker})'
+                   + history[close:])
+        yield (f"rule-history: {kind}", "rule-history", mutated)
+    snippets = (repo / "checks/doc-snippets").read_text()
+    for match in re.finditer(r"\n(\s+)refuse\(", snippets):
+        start = match.start(0) + len(match.group(1)) + 1
+        label = snippets[start:snippets.index("\n", start + 1)].strip()
+        call_end = snippets.index("refuse(", start) + len("refuse(")
+        # Turn this one refusal into a call that records nothing.
+        mutated = (snippets[:start] + "(lambda *_: None)("
+                   + snippets[call_end:])
+        yield (f"doc-snippets: {label[:60]}", "doc-snippets", mutated)
+    prose = (repo / "checks/prose").read_text()
+    for match in re.finditer(r"yield \(where, ", prose):
+        label = prose[match.end():prose.index("\n", match.end())].strip()
+        # Swallow this refusal instead of reporting it.
+        mutated = prose[:match.start()] + "_ = (where, " + prose[match.end():]
+        yield (f"prose: {label[:60]}", "prose", mutated)
+    for old, new in [("STE = (25,", "STE = (26,"), ("ISO = (30,", "ISO = (31,"),
+                     ("6, \"ASD-STE100\")", "7, \"ASD-STE100\")")]:
+        assert prose.count(old) == 1, old
+        yield (f"prose: limit {old} -> {new}", "prose", prose.replace(old, new))
+
+
+killed = 0
+for name, file, text in mutants():
+    with tempfile.TemporaryDirectory() as tmp:
+        checks = pathlib.Path(tmp) / "checks"
+        shutil.copytree(repo / "checks", checks)
+        (checks / file).write_text(text)
+        if run_tests(checks) == 0:
+            survivors.append(name)
+            print(f"SURVIVED {name}")
+        else:
+            killed += 1
+            print(f"killed   {name}")
+
+print(f"\n{killed} killed, {len(survivors)} survived")
+sys.exit(1 if survivors else 0)

@@ -1,0 +1,55 @@
+name: Friction
+description: >-
+  Something surprised an agent or a person: a doc was wrong, a rule was
+  missing, or a check failed when it should not have. A cause that keeps
+  coming back turns from a prose rule into a check
+  (docs/agents/planning.md, "Friction").
+title: "Friction: <What Surprised You>"
+labels: ["S-needs-triage", "friction"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Agents file this themselves, with labels, milestone and the
+        GitHub Project set (docs/agents/planning.md, "Filing and
+        triage").
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: The command, check or doc involved, and what it did.
+    validations:
+      required: true
+  - type: textarea
+    id: wrong-assumption
+    attributes:
+      label: Wrong assumption
+      description: What you believed that turned out false.
+    validations:
+      required: true
+  - type: textarea
+    id: fix
+    attributes:
+      label: Fix applied
+      description: What you did to get past it, or "none".
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed rule or check
+      description: >-
+        One sentence saying what to do, and how firmly: a prose rule, a
+        check that warns, a check that blocks, or none. Name the tool
+        that could catch it.
+    validations:
+      required: true
+  - type: textarea
+    id: repeats
+    attributes:
+      label: Repeat count
+      description: >-
+        Earlier friction issues with the same cause
+        (`gh issue list --label friction --state all`).
+    validations:
+      required: false

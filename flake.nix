@@ -1,0 +1,216 @@
+{
+  description = "wmonad: a Haskell-configured Wayland tiling window manager";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    flake-parts = {
+      url = "github:hercules-ci/flake-parts";
+      inputs.nixpkgs-lib.follows = "nixpkgs";
+    };
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    treefmt-nix = {
+      url = "github:numtide/treefmt-nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    git-hooks = {
+      url = "github:cachix/git-hooks.nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
+
+  outputs =
+    inputs@{ flake-parts, ... }:
+    flake-parts.lib.mkFlake { inherit inputs; } {
+      systems = [ "x86_64-linux" ];
+
+      imports = [
+        inputs.treefmt-nix.flakeModule
+        inputs.git-hooks.flakeModule
+      ];
+
+      perSystem =
+        {
+          config,
+          pkgs,
+          lib,
+          system,
+          ...
+        }:
+        let
+          rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+          inherit (pkgs) haskellPackages;
+
+          # The tools `just check-fast` runs, so the pre-push hook works
+          # outside the dev shell too.
+          checkFastTools = [
+            pkgs.just
+            config.treefmt.build.wrapper
+            pkgs.markdownlint-cli2
+            pkgs.typos
+            pkgs.python3
+            pkgs.git
+            haskellPackages.ghc
+          ];
+        in
+        {
+          _module.args.pkgs = import inputs.nixpkgs {
+            inherit system;
+            overlays = [ inputs.rust-overlay.overlays.default ];
+          };
+
+          treefmt = {
+            projectRootFile = "flake.nix";
+            programs = {
+              rustfmt = {
+                enable = true;
+                package = rustToolchain;
+              };
+              fourmolu = {
+                enable = true;
+                package = haskellPackages.fourmolu;
+              };
+              cabal-gild = {
+                enable = true;
+                package = haskellPackages.cabal-gild;
+              };
+              nixfmt.enable = true;
+            };
+          };
+
+          pre-commit.settings.hooks = {
+            treefmt = {
+              enable = true;
+              package = config.treefmt.build.wrapper;
+            };
+            hlint = {
+              enable = true;
+              package = haskellPackages.hlint;
+            };
+            deadnix.enable = true;
+            statix.enable = true;
+            actionlint.enable = true;
+            markdownlint-cli2 = {
+              enable = true;
+              name = "markdownlint-cli2";
+              entry = lib.getExe pkgs.markdownlint-cli2;
+              files = "\\.md$";
+            };
+            typos = {
+              enable = true;
+              excludes = [ "^COPYING$" ];
+            };
+            commit-msg = {
+              enable = true;
+              name = "commit message";
+              entry = "${pkgs.bash}/bin/bash ${./checks/commit-msg}";
+              stages = [ "commit-msg" ];
+            };
+            prose = {
+              enable = true;
+              name = "plain-language prose";
+              entry = "${lib.getExe pkgs.python3} -I ${./checks/prose} .";
+              files = "\\.md$";
+            };
+            rule-history = {
+              enable = true;
+              name = "no history in rule files";
+              entry = "${lib.getExe pkgs.python3} -I ${./checks/rule-history}";
+              files = "^(AGENTS\\.md|docs/agents/.*\\.md)$";
+            };
+            check-fast = {
+              enable = true;
+              name = "just check-fast";
+              entry = toString (
+                pkgs.writeShellScript "pre-push-check-fast" ''
+                  export PATH=${lib.makeBinPath checkFastTools}:$PATH
+                  exec just check-fast
+                ''
+              );
+              pass_filenames = false;
+              always_run = true;
+              stages = [ "pre-push" ];
+            };
+          };
+
+          checks = {
+            # The table tests of the scripts in checks/, so a check that can
+            # no longer fail turns CI red.
+            check-scripts =
+              pkgs.runCommand "check-scripts"
+                {
+                  nativeBuildInputs = [
+                    pkgs.bash
+                    pkgs.git
+                    pkgs.python3
+                    haskellPackages.ghc
+                  ];
+                }
+                ''
+                  cp -r ${./checks} checks && chmod -R u+w checks
+                  bash checks/test-checks
+                  python3 -I checks/mutate-checks .
+                  touch $out
+                '';
+
+            # Every Markdown file meets its plain-language standard.
+            prose = pkgs.runCommand "prose" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+              cp -r ${./docs} docs && cp ${./README.md} README.md && cp ${./AGENTS.md} AGENTS.md
+              chmod -R u+w docs
+              python3 -I ${./checks/prose} . README.md AGENTS.md $(find docs -name '*.md')
+              touch $out
+            '';
+
+            # The Haskell in the docs for people matches files that typecheck.
+            doc-snippets =
+              pkgs.runCommand "doc-snippets"
+                {
+                  nativeBuildInputs = [
+                    pkgs.python3
+                    haskellPackages.ghc
+                  ];
+                }
+                ''
+                  cp -r ${./docs} docs && cp ${./README.md} README.md
+                  chmod -R u+w docs
+                  python3 -I ${./checks/doc-snippets} .
+                  touch $out
+                '';
+          };
+
+          devShells.default = pkgs.mkShell {
+            inputsFrom = [ config.pre-commit.devShell ];
+            packages = [
+              rustToolchain
+              pkgs.cargo-nextest
+              pkgs.cargo-deny
+              pkgs.cargo-insta
+
+              haskellPackages.ghc
+              pkgs.cabal-install
+              haskellPackages.haskell-language-server
+              haskellPackages.fourmolu
+              haskellPackages.hlint
+              haskellPackages.cabal-gild
+
+              pkgs.nixfmt
+              pkgs.deadnix
+              pkgs.statix
+            ]
+            ++ checkFastTools;
+            shellHook = config.pre-commit.installationScript;
+          };
+
+          # mermaid-cli is large, so the docs tools stay out of the default
+          # shell.
+          devShells.docs = pkgs.mkShell {
+            packages = [
+              pkgs.mdbook
+              pkgs.mermaid-cli
+            ];
+          };
+        };
+    };
+}

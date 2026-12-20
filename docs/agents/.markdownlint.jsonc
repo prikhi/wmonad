@@ -1,0 +1,11 @@
+// Agent-only files are read as raw text, so what only matters once rendered
+// is off.
+{
+  "extends": "../../.markdownlint.jsonc",
+  // A wrap gives a raw-text reader nothing.
+  "MD013": false,
+  // Bare URLs read fine as raw text.
+  "MD034": false,
+  // Quoted output and shell lines need no fence language.
+  "MD040": false
+}

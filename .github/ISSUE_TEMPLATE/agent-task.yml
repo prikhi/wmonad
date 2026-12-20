@@ -1,0 +1,88 @@
+name: Agent task
+description: >-
+  A small, checkable task an agent can finish in one branch. The
+  dispatcher hands it out once every field below is filled in, it has no
+  open blocker, and it does not carry S-needs-owner.
+title: "<What Changes, In Title Case>"
+type: Task
+labels: ["S-needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Write this issue as the prompt an agent will work from. Every
+        acceptance item must be checkable by a command or a named test.
+        Priority and size are fields of the wmonad Project, not of this
+        form: set them there (size S or M; L means split the work
+        first). A related issue that neither blocks nor contains this
+        one goes in a "Related: #N" line under Context. Agents that file
+        from the command line use these same headings.
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: One or two sentences on the user-visible outcome.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: >-
+        Links to the ADR, topic file, spec section or protocol message.
+        Links, not pasted essays.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: A checklist. Each item names the command or test that proves it.
+      value: |
+        - [ ]
+    validations:
+      required: true
+  - type: textarea
+    id: test-plan
+    attributes:
+      label: Test plan
+      description: Exact commands, for example `just test-hs Model.Tags`.
+      render: sh
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Likely files or modules
+      description: A starting point, not a fence.
+    validations:
+      required: true
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: Out of scope
+      description: >-
+        What not to touch. Anything found outside scope becomes a
+        follow-up issue.
+    validations:
+      required: true
+  - type: checkboxes
+    id: risk
+    attributes:
+      label: Risk flags
+      description: Tick every area this task touches.
+      options:
+        - label: unsafe backend code (R-unsafe)
+        - label: wire protocol or the hello (R-protocol)
+        - label: the stable public Haskell API (R-api)
+        - label: licensing or borrowed code
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies
+      description: >-
+        Issues this one is blocked by. Also add them as native blocked-by
+        links; the links are what the dispatcher reads.
+      placeholder: "none"
+    validations:
+      required: true

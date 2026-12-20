@@ -1,0 +1,13 @@
+[default]
+# US spelling everywhere: typos flags British spellings as errors.
+locale = "en-us"
+
+[default.extend-words]
+# libei's Emulated Input Server.
+EIS = "EIS"
+# The Haskell CBOR library.
+serialise = "serialise"
+
+[files]
+# The license text is quoted verbatim.
+extend-exclude = ["COPYING"]
