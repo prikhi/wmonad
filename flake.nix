@@ -247,6 +247,13 @@
               files = "^(AGENTS\\.md|CLAUDE\\.md|docs/agents/)";
               pass_filenames = false;
             };
+            core-reexports = {
+              enable = true;
+              name = "the core stays private";
+              entry = "${lib.getExe pkgs.python3} -I ${./checks/core-reexports}";
+              files = "^haskell/wmonad/";
+              pass_filenames = false;
+            };
             no-em-dash = {
               enable = true;
               name = "no em-dashes in Markdown";

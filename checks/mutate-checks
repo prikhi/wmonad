@@ -63,7 +63,8 @@ def mutants():
         mutated = adr[:start] + "(lambda *_: None)(" + adr[call_end:]
         yield (f"adr: {label[:60]}", "adr", mutated)
     for name in ("budget", "property-caps", "no-sleep", "unsafe-placement",
-                 "agent-files", "no-em-dash", "changelog"):
+                 "agent-files", "no-em-dash", "core-reexports",
+                 "changelog"):
         text = (repo / "checks" / name).read_text()
         for match in re.finditer(r"\n(\s+)refuse\(", text):
             start = match.start(0) + len(match.group(1)) + 1
@@ -75,6 +76,9 @@ def mutants():
         "unsafe-placement": [
             ('return line.split("//", 1)[0]', "return line"),
             ("""line = re.sub(r'"(\\\\.|[^"\\\\])*"', '""', line)""", "pass"),
+        ],
+        "core-reexports": [
+            ('text = re.sub(r"--[^\\n]*", "", text)', "pass"),
         ],
         "changelog": [
             ('    "haskell/wmonad/src/",\n', ""),
