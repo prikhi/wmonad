@@ -92,6 +92,52 @@ caps() {
     expect "$1" "property-caps: $2" $? "$out"
 }
 
+# A small crate tree: wmonad-comp (safe) and wmonad-backend (unsafe).
+# $1 pass or refusal fragment, $2 case name, then path=text pairs that
+# replace or add files.
+unsafecase() {
+    local expected=$1 name=$2 tree=$scratch/crates-tree
+    shift 2
+    rm -rf "$tree" && mkdir -p "$tree/crates/wmonad-comp/src" "$tree/crates/wmonad-backend/src"
+    printf '[package]\nname = "wmonad-comp"\n\n[dependencies]\nsmithay = "1"\n' >"$tree/crates/wmonad-comp/Cargo.toml"
+    printf '//! Policy.\n\n#![forbid(unsafe_code)]\n' >"$tree/crates/wmonad-comp/src/lib.rs"
+    printf '[package]\nname = "wmonad-backend"\n' >"$tree/crates/wmonad-backend/Cargo.toml"
+    printf '//! FFI.\n\npub fn f() {\n    // SAFETY: none needed.\n    unsafe { g() }\n}\n' >"$tree/crates/wmonad-backend/src/lib.rs"
+    for pair in "$@"; do
+        mkdir -p "$tree/$(dirname "${pair%%=*}")"
+        printf '%s' "${pair#*=}" >"$tree/${pair%%=*}"
+    done
+    out=$(python3 -I "$checks/unsafe-placement" "$tree" 2>&1)
+    expect "$expected" "unsafe-placement: $name" $? "$out"
+}
+
+# Rule files of chosen lengths. $1 pass or refusal fragment, $2 case name,
+# then path=lines pairs, or CLAUDE.md=text.
+agentcase() {
+    local expected=$1 name=$2 tree=$scratch/agents-tree
+    shift 2
+    rm -rf "$tree" && mkdir -p "$tree/docs/agents/ref"
+    printf '@AGENTS.md\n' >"$tree/CLAUDE.md"
+    seq 149 >"$tree/AGENTS.md"
+    seq 199 >"$tree/docs/agents/rust.md"
+    for pair in "$@"; do
+        if [[ ${pair%%=*} == CLAUDE.md ]]; then
+            printf '%s' "${pair#*=}" >"$tree/CLAUDE.md"
+        else
+            seq "${pair#*=}" >"$tree/${pair%%=*}"
+        fi
+    done
+    out=$(python3 -I "$checks/agent-files" "$tree" 2>&1)
+    expect "$expected" "agent-files: $name" $? "$out"
+}
+
+# $1 pass or refusal fragment, $2 case name, $3 Markdown text.
+dashes() {
+    printf '%s' "$3" >"$scratch/page.md"
+    out=$(python3 -I "$checks/no-em-dash" "$scratch/page.md" 2>&1)
+    expect "$1" "no-em-dash: $2" $? "$out"
+}
+
 root=$(cd "$checks/.." && pwd)
 
 # $1 case name, $2 hlint config, $3 module text, then every name the
@@ -266,6 +312,31 @@ caps "sets 1001 cases" "proptest with_cases over the limit" props.rs $'ProptestC
 caps "sets 5000 cases" "proptest cases field over the limit" props.rs $'ProptestConfig { cases: 5000, ..Default::default() }\n'
 caps "sets 2000 cases" "hedgehog over the limit" Props.hs $'withTests (2000) prop\n'
 
+unsafecase pass "unsafe only in the backend"
+unsafecase pass "unsafe in a comment or a string" \
+    $'crates/wmonad-comp/src/lib.rs=//! Policy; no unsafe here.\n\n#![forbid(unsafe_code)]\n\nconst S: &str = "unsafe";\n'
+unsafecase "\`unsafe\` in wmonad-comp" "an unsafe block in wmonad-comp" \
+    $'crates/wmonad-comp/src/lib.rs=//! Policy.\n\n#![forbid(unsafe_code)]\n\nfn f() { unsafe { g() } }\n'
+unsafecase "the crate root lacks" "a crate root without forbid" \
+    $'crates/wmonad-comp/src/lib.rs=//! Policy.\n'
+unsafecase "the crate root lacks" "a binary root without forbid" \
+    $'crates/wmonad-compositor/Cargo.toml=[package]\nname = "wmonad-compositor"\n' \
+    $'crates/wmonad-compositor/src/main.rs=fn main() {}\n'
+unsafecase "wmonad-comp depends on wmonad-backend" "wmonad-comp depends on the backend" \
+    $'crates/wmonad-comp/Cargo.toml=[package]\nname = "wmonad-comp"\n\n[dependencies]\nwmonad-backend = { path = "../wmonad-backend" }\n'
+unsafecase "wmonad-comp depends on wmonad-spawn" "a dev-dependency on spawn" \
+    $'crates/wmonad-comp/Cargo.toml=[package]\nname = "wmonad-comp"\n\n[dev-dependencies]\nwmonad-spawn = { path = "../wmonad-spawn" }\n'
+
+agentcase pass "every file under its limit"
+agentcase "the limit is under 150" "AGENTS.md at 150 lines" AGENTS.md=150
+agentcase "the limit is under 200" "a rule file at 200 lines" docs/agents/rust.md=200
+agentcase "the limit is under 200" "a reference file at 200 lines" docs/agents/ref/long.md=200
+agentcase pass "a reference file at 199 lines" docs/agents/ref/long.md=199
+agentcase "not the one line @AGENTS.md" "CLAUDE.md with a rule in it" $'CLAUDE.md=@AGENTS.md\nAlso log less.\n'
+
+dashes pass "a colon instead" $'Two parts: one and two.\n'
+# The em-dash as its UTF-8 bytes, so the case holds in any locale.
+dashes "the line has an em-dash" "an em-dash" $'Two parts \xe2\x80\x94 one and two.\n'
 partials=$'module Fixture where\n\nimport Data.Maybe (fromJust)\nimport System.IO.Unsafe (unsafePerformIO)\nimport Unsafe.Coerce (unsafeCoerce)\n\na = head xs\nb = tail xs\nc = init xs\nd = last xs\ne = xs !! 1\nf = fromJust m\ng = read s\nh = error "no"\ni = undefined\nj = unsafePerformIO io\nk = unsafeCoerce x\n'
 hlintbans "partial functions and unsafe escapes" "$root/.hlint.yaml" "$partials" \
     head tail init last '!!' fromJust read error undefined unsafePerformIO unsafeCoerce
