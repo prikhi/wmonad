@@ -84,6 +84,7 @@ Agents file and tidy the issues they find, so the owner never has to.
   - the milestone whose goal needs it, if there is one
   - a place in the wmonad Project, with Status, Priority and, for a task,
     Size
+- An issue you add to a milestone also blocks the milestone's close issue.
 - Triage an issue that someone else filed in the same way.
 - Close an exact duplicate with a comment that names the issue you keep.
 - Close an issue that an agent filed when its cause is gone. Say why in a
@@ -138,13 +139,14 @@ experiment that answers one question. It ends in an ADR, not in code.
 
 ## Quality pass at each milestone's close
 
-Code written mostly by agents decays in measurable ways: less
-refactoring, more duplicated code, rising complexity. Passing tests do not
-stop it. So each milestone's close runs one pass over the whole codebase.
+Each milestone has a close issue, `Close M<N>: ...`. Every other issue in
+the milestone blocks it, so it runs last. It runs this pass, the rule-file
+review in `maintaining-rules.md` and the dogfooding sheet below.
 
-The pass files issues for what it finds. It fixes nothing itself. It
-records the milestone's size and complexity numbers as the next pass's
-baseline.
+The pass covers the whole codebase, because code written by agents decays:
+less refactoring, more duplication, rising complexity. It files issues for
+what it finds and fixes nothing itself. It records the milestone's size and
+complexity numbers as the next pass's baseline.
 
 The lenses, most valuable first:
 
@@ -174,9 +176,8 @@ Dogfooding means the owner runs the milestone's build on their own
 machine, for their own work. It is not the demo and not a test run, so no
 agent can do it for them.
 
-- At a milestone's close, give the owner the dogfooding sheet below. Fill
-  it in from the dogfooding checklist in the GitHub milestone's
-  description.
+- In the close issue, give the owner the sheet below, filled in from the
+  dogfooding checklist in the GitHub milestone's description.
 - Never tick a dogfooding item. Never write that you dogfooded. Never tick
   an item that needs the owner's hardware.
 - You may run the automated demo. Report it under its own heading,
