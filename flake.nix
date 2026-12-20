@@ -198,6 +198,26 @@
               entry = "${lib.getExe pkgs.python3} -I ${./checks}/property-caps";
               files = "\\.(rs|hs)$";
             };
+            unsafe-placement = {
+              enable = true;
+              name = "unsafe only in its two crates";
+              entry = "${lib.getExe pkgs.python3} -I ${./checks/unsafe-placement}";
+              files = "^crates/";
+              pass_filenames = false;
+            };
+            agent-files = {
+              enable = true;
+              name = "agent rule file lengths";
+              entry = "${lib.getExe pkgs.python3} -I ${./checks/agent-files}";
+              files = "^(AGENTS\\.md|CLAUDE\\.md|docs/agents/)";
+              pass_filenames = false;
+            };
+            no-em-dash = {
+              enable = true;
+              name = "no em-dashes in Markdown";
+              entry = "${lib.getExe pkgs.python3} -I ${./checks/no-em-dash}";
+              files = "\\.md$";
+            };
             check-fast = {
               enable = true;
               name = "just check-fast";

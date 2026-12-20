@@ -22,6 +22,9 @@ _check-fast:
     python3 -I checks/doc-snippets
     python3 -I checks/adr
     python3 -I checks/property-caps
+    python3 -I checks/unsafe-placement
+    python3 -I checks/agent-files
+    python3 -I checks/no-em-dash
     bash checks/test-checks
     python3 -I checks/mutate-checks
 

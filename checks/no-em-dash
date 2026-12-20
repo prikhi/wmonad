@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""Refuse em-dashes in Markdown (docs/agents/docs-style.md).
+
+An em-dash joins thoughts that read better as two sentences or a list.
+Pass files to check them; with none, checks the Markdown files git knows
+about.
+"""
+
+import subprocess
+import sys
+
+EM_DASH = "—"
+
+problems = []
+
+
+def refuse(where, what, fix):
+    """Record one problem: where it is, what is wrong, how to fix it."""
+    problems.append(f"\nno-em-dash: {where}: {what}\n    {fix}")
+
+
+def markdown():
+    """The Markdown files git tracks or would track."""
+    out = subprocess.run(
+        ["git", "ls-files", "-co", "--exclude-standard", "--", "*.md"],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    return out.split()
+
+
+def main(argv):
+    for path in argv[1:] or markdown():
+        with open(path, encoding="utf-8") as handle:
+            for number, line in enumerate(handle, start=1):
+                if EM_DASH in line:
+                    refuse(f"{path}:{number}", "the line has an em-dash.",
+                           "Write two sentences, or use a colon or a list"
+                           " (docs/agents/docs-style.md).")
+    if problems:
+        print("".join(problems), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
