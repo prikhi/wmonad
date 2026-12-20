@@ -57,6 +57,9 @@ Every change reaches `master` through a pull request. Nobody pushes to
    - the commands you ran and their results
    - for a bug fix, the output of its test that failed before the fix
    - what you left out, and the issues you filed for it
+   - for each new dependency, its health: last release and recent commits,
+     number of maintainers, open security advisories and license. Say why
+     no dependency already in use will do.
 6. Set the pull request to merge when CI passes, with the checked message
    as the squash commit's subject and body:
 

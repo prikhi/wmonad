@@ -107,7 +107,9 @@ everywhere. Ask before you:
 
 - Change the major version of the protocol between the compositor and
   the WM (`docs/agents/protocol.md`).
-- Add a crate, a cabal sublibrary or a package.
+- Add a crate, a cabal sublibrary or a package of this repository that
+  `docs/architecture.md` does not list. A new dependency needs no ask
+  (`docs/agents/commits-and-prs.md`).
 - Add `unsafe`, even inside one of the two crates that allow it.
 - Touch licensing. Everything is GPL-3.0-or-later.
 - Adapt code from another project for the first time.
