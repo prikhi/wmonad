@@ -47,6 +47,6 @@ hook and in `just check-fast`.
 
 ## At each milestone's close
 
-Read every rule file against the code as it is. Report each file's length and
+The milestone's close issue runs this review. Read every rule file against the code as it is. Report each file's length and
 the rules that a check now enforces. Group the milestone's friction issues by
 cause. For a cause filed twice or more, propose the check that would catch it.
