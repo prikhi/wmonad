@@ -15,7 +15,7 @@ fully safe.
 | `wmonad-backend`    | DRM/KMS, EGL and libseat setup, anything FFI                  | allowed, audited |
 | `wmonad-spawn`      | spawning children with extra file descriptors                 | allowed, audited |
 | `wmonad-proto`      | codecs generated from `protocol/`                             | forbidden        |
-| `wmonad-text`       | bitmap text at integer scales                                 | forbidden        |
+| `wmonad-text`       | text drawing: bitmap fonts pixel-exact, outline fonts         | forbidden        |
 | `xtask`             | the schema code generator and repository checks               | forbidden        |
 
 Prefer a crate the workspace already uses. A new dependency's pull
