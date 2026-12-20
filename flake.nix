@@ -67,6 +67,7 @@
                 ./Cargo.toml
                 ./Cargo.lock
                 ./crates
+                ./.config/nextest.toml
               ];
             };
             cargoLock.lockFile = ./Cargo.lock;
@@ -164,6 +165,12 @@
               name = "ADR shape";
               entry = "${lib.getExe pkgs.python3} -I ${./checks/adr}";
               files = "^docs/adr/[0-9].*\\.md$";
+            };
+            property-caps = {
+              enable = true;
+              name = "property case caps";
+              entry = "${lib.getExe pkgs.python3} -I ${./checks}/property-caps";
+              files = "\\.(rs|hs)$";
             };
             check-fast = {
               enable = true;

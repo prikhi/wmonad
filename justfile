@@ -7,8 +7,13 @@ default:
     @just --list
 
 # Format check, Markdown lint, spelling, rule files, prose, doc snippets,
-# and the checks' own tests and mutation run (pre-push).
+# and the checks' own tests and mutation run (pre-push), within its time
+# budget (checks/test-budgets.toml).
 check-fast:
+    python3 -I checks/budget check-fast -- just _check-fast
+
+[private]
+_check-fast:
     treefmt --ci
     markdownlint-cli2
     typos
@@ -16,6 +21,7 @@ check-fast:
     python3 -I checks/prose
     python3 -I checks/doc-snippets
     python3 -I checks/adr
+    python3 -I checks/property-caps
     bash checks/test-checks
     python3 -I checks/mutate-checks
 
@@ -26,11 +32,11 @@ check:
 # Rust tests: cargo nextest, one crate or filter. Zero tests only warn
 # while the workspace has none.
 test-rust *filter:
-    cargo nextest run --locked --no-tests=warn {{ filter }}
+    python3 -I checks/budget test-rust -- cargo nextest run --locked --no-tests=warn {{ filter }}
 
 # Haskell tests: cabal test with a tasty pattern.
 test-hs *pattern:
-    TASTY_PATTERN='{{ pattern }}' cabal test all --offline --test-show-details=direct
+    TASTY_PATTERN='{{ pattern }}' python3 -I checks/budget test-hs -- cabal test all --offline --test-show-details=direct
 
 # Regenerate the codecs from protocol/.
 gen:
