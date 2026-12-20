@@ -19,7 +19,7 @@ fully safe.
 | `xtask`             | the schema code generator and repository checks               | forbidden        |
 
 Prefer a crate the workspace already uses. A new dependency's pull
-request says why it is needed.
+request reports its health (`commits-and-prs.md`).
 
 ## Rules
 

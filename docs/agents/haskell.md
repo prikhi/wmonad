@@ -41,6 +41,8 @@ here are the design. Where the code differs, the code is the truth.
 
 ## Code
 
+- Prefer a package the project already uses. A new dependency's pull
+  request reports its health (`commits-and-prs.md`).
 - No partial functions: `head`, `tail`, `init`, `last`, `!!`,
   `fromJust`, `read`, `error`, `undefined`. Use `NonEmpty`, pattern
   matching or `readMaybe`.
