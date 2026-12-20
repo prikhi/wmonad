@@ -1,7 +1,6 @@
 //! The real compositor binary, headless, ended by a quit request on its
 //! control socket.
 
-use std::error::Error;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
@@ -32,8 +31,8 @@ impl Drop for Running {
 }
 
 #[test]
-fn control_quit_ends_the_session_and_removes_the_socket() -> Result<(), Box<dyn Error>> {
-    let runtime = tempfile::tempdir()?;
+fn control_quit_ends_the_session_and_removes_the_socket() {
+    let runtime = tempfile::tempdir().expect("runtime dir");
     let mut child = Command::new(env!("CARGO_BIN_EXE_wmonad-compositor"))
         .args(["--headless", "1"])
         .env("XDG_RUNTIME_DIR", runtime.path())
@@ -42,8 +41,9 @@ fn control_quit_ends_the_session_and_removes_the_socket() -> Result<(), Box<dyn 
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
-        .spawn()?;
-    let stderr = child.stderr.take().ok_or("no stderr pipe")?;
+        .spawn()
+        .expect("spawn the compositor");
+    let stderr = child.stderr.take().expect("stderr pipe");
     let mut running = Running(Some(child));
     let mut log = BufReader::new(stderr);
 
@@ -51,25 +51,28 @@ fn control_quit_ends_the_session_and_removes_the_socket() -> Result<(), Box<dyn 
     let mut line = String::new();
     while !line.contains(LISTENING) {
         line.clear();
-        let read = log.read_line(&mut line)?;
+        let read = log.read_line(&mut line).expect("read the log");
         assert_ne!(read, 0, "the compositor stopped before it listened");
     }
     let path: PathBuf = line
         .split("path=")
         .nth(1)
-        .ok_or("the line names no path")?
+        .expect("the line names the path")
         .trim()
         .into();
     assert!(path.starts_with(runtime.path().join("wmonad")), "{line}");
 
-    let mut control = UnixStream::connect(&path)?;
-    control.write_all(b"{\"request\":\"quit\"}\n")?;
+    let mut control = UnixStream::connect(&path).expect("connect");
+    control
+        .write_all(b"{\"request\":\"quit\"}\n")
+        .expect("write");
     let mut reply = String::new();
-    BufReader::new(&control).read_line(&mut reply)?;
+    BufReader::new(&control)
+        .read_line(&mut reply)
+        .expect("read the reply");
     assert_eq!(reply.trim(), r#"{"reply":"quit"}"#);
 
-    let status = running.wait()?;
+    let status = running.wait().expect("wait for the compositor");
     assert!(status.success(), "{status}");
     assert!(!path.exists(), "the socket is removed on exit");
-    Ok(())
 }
