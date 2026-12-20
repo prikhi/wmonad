@@ -1,0 +1,38 @@
+# cargo-deny: the licenses, crates and sources the shipped crates may use
+# (docs/adr/0006 for licenses, docs/agents/rust.md "Smithay" for git).
+# Dev-dependencies and the unpublished xtask never ship, so the graph
+# leaves them out (docs/src/checks/cfg.md in cargo-deny).
+
+[graph]
+exclude-dev = true
+exclude-unpublished = true
+
+[licenses]
+# Licenses whose code can join a GPL-3.0-or-later program, each one the
+# GNU license list calls GPLv3-compatible
+# (https://www.gnu.org/licenses/license-list.html, read 2026-12-20; its
+# anchor follows each name). Only licenses in use are listed, so a new
+# one fails here until someone checks it.
+allow = [
+  "Apache-2.0",        # apache2
+  "BSD-3-Clause",      # ModifiedBSD
+  "GPL-3.0-or-later",  # wmonad itself
+  "ISC",               # ISC
+  "LGPL-2.1-or-later", # LGPLv2.1
+  "MIT",               # Expat
+  "Unicode-3.0",       # Unicode
+  "Unlicense",         # Unlicense
+  "Zlib",              # ZLib
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "allow"
+# Smithay comes in through the compositor policy crate only.
+deny = [{ crate = "smithay", wrappers = ["wmonad-comp"] }]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = ["https://github.com/Smithay/smithay"]

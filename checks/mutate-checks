@@ -115,6 +115,13 @@ def mutants():
     for lint in re.findall(r'^(\w+) = "deny"$', cargo, re.MULTILINE):
         yield (f"Cargo.toml: {lint} allowed", "Cargo.toml",
                cargo.replace(f'{lint} = "deny"', f'{lint} = "allow"', 1))
+    deny = (repo / "deny.toml").read_text()
+    for old, new in [("exclude-dev = true", "exclude-dev = false"),
+                     (', wrappers = ["wmonad-comp"]', ""),
+                     ('  "MIT",               # Expat\n', "")]:
+        assert deny.count(old) == 1, old
+        yield (f"deny.toml: {old.strip()[:30]} -> {new.strip()[:20]}", "deny.toml",
+               deny.replace(old, new))
     clippy = (repo / "clippy.toml").read_text()
     for key in re.findall(r"^([\w-]+) = true$", clippy, re.MULTILINE):
         yield (f"clippy.toml: {key} off", "clippy.toml",
@@ -132,7 +139,7 @@ def mutants():
 
 
 # Settings outside checks/ that the table tests read from the root.
-ROOT_FILES = ["Cargo.toml", "clippy.toml", ".hlint.yaml"]
+ROOT_FILES = ["Cargo.toml", "clippy.toml", ".hlint.yaml", "deny.toml"]
 
 
 def survives(mutant):

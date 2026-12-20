@@ -109,6 +109,28 @@
             ];
           };
 
+          # Licenses, banned crates and sources of the shipped dependencies
+          # (deny.toml), checked offline against the vendored crates.
+          wmonad-deny = wmonad-crates.overrideAttrs (old: {
+            pname = "wmonad-deny";
+            nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.cargo-deny ];
+            src = lib.fileset.toSource {
+              root = ./.;
+              fileset = lib.fileset.unions [
+                ./Cargo.toml
+                ./Cargo.lock
+                ./crates
+                ./.config/nextest.toml
+                ./deny.toml
+              ];
+            };
+            buildPhase = ''
+              cargo deny --offline check licenses bans sources
+            '';
+            doCheck = false;
+            installPhase = "touch $out";
+          });
+
           # The workspace's clippy lints (Cargo.toml), every warning an error.
           wmonad-clippy = wmonad-crates.overrideAttrs (_: {
             pname = "wmonad-clippy";
@@ -131,6 +153,7 @@
             haskellPackages.ghc
             haskellPackages.hlint
             rustToolchain
+            pkgs.cargo-deny
           ];
         in
         {
@@ -264,7 +287,7 @@
 
           checks = {
             # Building a package runs its test suite.
-            inherit wmonad-crates wmonad-clippy;
+            inherit wmonad-crates wmonad-clippy wmonad-deny;
             inherit (haskellPackages) wmonad;
 
             # The table tests of the scripts in checks/, so a check that can
@@ -279,12 +302,14 @@
                     haskellPackages.ghc
                     haskellPackages.hlint
                     rustToolchain
+                    pkgs.cargo-deny
                   ];
                 }
                 ''
                   cp -r ${./checks} checks && chmod -R u+w checks
                   # The lint settings the table tests read from the root.
                   cp ${./Cargo.toml} Cargo.toml && cp ${./clippy.toml} clippy.toml
+                  cp ${./deny.toml} deny.toml
                   cp ${./.hlint.yaml} .hlint.yaml
                   bash checks/test-checks
                   python3 -I checks/mutate-checks .
