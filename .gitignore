@@ -5,3 +5,6 @@ result*
 .direnv/
 .worktrees/
 .pre-commit-config.yaml
+# The squash message each pull request writes in its worktree
+# (docs/agents/commits-and-prs.md); it is never committed.
+msg.txt
