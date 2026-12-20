@@ -169,7 +169,7 @@
             property-caps = {
               enable = true;
               name = "property case caps";
-              entry = "${lib.getExe pkgs.python3} -I ${./checks/property-caps}";
+              entry = "${lib.getExe pkgs.python3} -I ${./checks}/property-caps";
               files = "\\.(rs|hs)$";
             };
             check-fast = {
