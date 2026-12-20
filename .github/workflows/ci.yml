@@ -32,3 +32,11 @@ jobs:
           restore-prefixes-first-match: nix-${{ runner.os }}-
       - name: nix flake check
         run: nix flake check --print-build-logs
+      # A pull request that changes what users see adds a changelog fragment
+      # (checks/changelog). The checkout is the merge commit, so its first
+      # parent is the base branch; one more commit of history reaches it.
+      - name: Changelog fragment
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --no-tags --deepen=1
+          python3 checks/changelog HEAD^1

@@ -5,6 +5,13 @@
 set -uo pipefail
 
 checks=$(cd "$(dirname "$0")" && pwd)
+
+# A git hook runs this with GIT_DIR and friends pointing at the real
+# repository. The fixtures below make repositories of their own, so drop
+# every such variable first: left set, they would write into the real one.
+while read -r var; do
+    unset "$var"
+done < <(env | sed -n 's/^\(GIT_[A-Z_]*\)=.*/\1/p')
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 failures=0
@@ -247,6 +254,33 @@ denycase() {
     expect "$expected" "cargo-deny: $name" $? "$out"
 }
 
+# A repository with a base commit on master and one commit on a topic
+# branch that adds the given paths. $1 pass or refusal fragment, $2 case
+# name, then the paths.
+changecase() {
+    local repo=$scratch/change-repo expected=$1 name=$2 path
+    shift 2
+    if [[ -n ${GIT_DIR-}${GIT_WORK_TREE-}${GIT_INDEX_FILE-} ]]; then
+        printf 'FAIL changelog: %s: a GIT_ variable is set; refusing to run git\n' "$name"
+        failures=$((failures + 1))
+        return
+    fi
+    rm -rf "$repo" && mkdir -p "$repo"
+    git -C "$repo" init -q -b master
+    printf 'base\n' >"$repo/README.md"
+    git -C "$repo" add -A
+    git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q -m base
+    git -C "$repo" checkout -q -b topic
+    for path in "$@"; do
+        mkdir -p "$repo/$(dirname "$path")"
+        printf 'x\n' >"$repo/$path"
+    done
+    git -C "$repo" add -A
+    git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q -m change
+    out=$(cd "$repo" && python3 -I "$checks/changelog" master 2>&1)
+    expect "$expected" "changelog: $name" $? "$out"
+}
+
 words() { printf 'word %.0s' $(seq "$1"); }
 seven=$'One. Two. Three. Four. Five. Six. Seven.\n'
 
@@ -404,6 +438,15 @@ denycase pass "a GPL-2.0-only dev-dependency never ships" app:MIT:dev=lib lib:GP
 denycase pass "a banned crate as a dev-dependency never ships" app:MIT:dev=smithay smithay:MIT:
 denycase pass "smithay through wmonad-comp" app:MIT:wmonad-comp wmonad-comp:MIT:smithay smithay:MIT:
 denycase "banned" "smithay used directly" app:MIT:smithay smithay:MIT:
+
+nofragment="adds no changelog fragment"
+changecase pass "an internal change" crates/wmonad-comp/src/lib.rs
+changecase pass "a public module with a fragment" haskell/wmonad/src/WMonad.hs changelog.d/42.feature.md
+changecase "$nofragment" "a public module without a fragment" haskell/wmonad/src/WMonad.hs
+changecase "$nofragment" "the front door" haskell/wmonad/app/Main.hs
+changecase "$nofragment" "the protocol" protocol/wmonad.kdl
+changecase "$nofragment" "an example config" examples/minimal/Config.hs
+changecase "$nofragment" "the fragment README is no fragment" haskell/wmonad/src/WMonad.hs changelog.d/README.md
 
 if ((failures)); then
     printf '\n%s case(s) failed.\n' "$failures"
