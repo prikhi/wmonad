@@ -39,6 +39,10 @@ the owner's manual checklist on their machine (`planning.md`, "Dogfooding").
 - Some tests wait on something that can hang: a child process, a socket, the
   compositor fixture. Such a test has a timeout sized to that wait. The CI job's
   own limit covers the rest. Never raise a timeout to make a test pass.
+  - Rust: add an override for the test, by its exact name, to
+    `.config/nextest.toml`, with a `terminate-after`.
+  - Haskell: set a tasty timeout on that test alone. Never set a global
+    `--timeout`.
 - Generators build values through the smart constructors, never the raw
   constructors.
 - Goldens and assertions compare typed values, not rendered text: the model, the
@@ -51,6 +55,19 @@ the owner's manual checklist on their machine (`planning.md`, "Dogfooding").
   never paste one into an issue, pull request or commit. Test data comes
   from mocks, synthetic traces or the scripted test environment, and
   every committed trace says `source: synthetic` in its header.
+
+## Time budgets
+
+- `checks/test-budgets.toml` gives each tier a time budget.
+  `just check-fast`, `just test-rust` and `just test-hs` fail when a run
+  takes more than 150% of it. Fix the slow tests, or move them to a later
+  tier. Raise a budget only in a pull request that says why.
+- A property sets at most `max-cases` cases in its source
+  (`checks/property-caps`). Raise the count for a long run from outside:
+  `PROPTEST_CASES` or `--hedgehog-tests`.
+- CI caches the Nix store in the GitHub Actions cache, which holds 10 GB.
+  An eviction or cache-size error in a CI log is the signal to file an
+  `A-ci` issue for a hosted cache such as cachix.
 
 ## Measuring
 
