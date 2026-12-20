@@ -42,9 +42,10 @@ test-hs *pattern:
 gen:
     @just _not-built gen
 
-# Run wmonad nested in a window on your X11 session.
+# Run the compositor nested in a window on your X11 session. Clients
+# connect through the socket it logs.
 nested:
-    @just _not-built nested
+    cargo run --locked -p wmonad-compositor -- --nested
 
 # Build the docs site.
 docs:

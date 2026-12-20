@@ -56,6 +56,23 @@
             }
           );
 
+          # Libraries the compositor links against.
+          compositorLibs = [ pkgs.libxkbcommon ];
+          # Libraries the nested backend loads at run time: winit's X11 and
+          # Wayland clients, and EGL. EGL runs on Mesa from nixpkgs, because a
+          # Nix binary cannot load the host's driver libraries; on a host
+          # whose GPU Mesa does not drive, that is software rendering.
+          nestedRuntimeLibs = [
+            pkgs.libGL
+            pkgs.libxkbcommon
+            pkgs.wayland
+            pkgs.libx11
+            pkgs.libxcursor
+            pkgs.libxrandr
+            pkgs.libxi
+            pkgs.libxcb
+          ];
+
           # The Cargo workspace, built and tested with the committed lock file.
           # The test flags allow zero tests only while the workspace has none.
           wmonad-crates = rustPlatform.buildRustPackage {
@@ -70,7 +87,16 @@
                 ./.config/nextest.toml
               ];
             };
-            cargoLock.lockFile = ./Cargo.lock;
+            cargoLock = {
+              lockFile = ./Cargo.lock;
+              outputHashes."smithay-0.7.0" = "sha256-19kKXUdS/dTRBUkJJoyauS6znT0I7uQcozA5VeNTyo8=";
+            };
+            buildInputs = compositorLibs;
+            # winit turns on wayland-client's run-time loading of
+            # libwayland-client, which the headless tests' client uses.
+            preCheck = ''
+              export LD_LIBRARY_PATH=${lib.makeLibraryPath [ pkgs.wayland ]}
+            '';
             cargoBuildFlags = [
               "--workspace"
               "--locked"
@@ -243,6 +269,9 @@
 
           devShells.default = pkgs.mkShell {
             inputsFrom = [ config.pre-commit.devShell ];
+            buildInputs = compositorLibs;
+            LD_LIBRARY_PATH = lib.makeLibraryPath nestedRuntimeLibs;
+            __EGL_VENDOR_LIBRARY_FILENAMES = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
             packages = [
               # First, so it comes before the GHC that the Haskell tools pull
               # in: GHC with the wmonad package's dependencies, so cabal
