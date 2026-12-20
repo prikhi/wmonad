@@ -3,6 +3,8 @@
 checks/test-checks goes red. A mutant that survives is a rule whose tests
 cannot fail, so it proves nothing. Usage: mutate-checks [repo root]"""
 
+import concurrent.futures
+import os
 import pathlib
 import re
 import shutil
@@ -89,13 +91,22 @@ def mutants():
         yield (f"prose: limit {old} -> {new}", "prose", prose.replace(old, new))
 
 
-killed = 0
-for name, file, text in mutants():
+def survives(mutant):
+    """Run the table tests against one mutant in its own copy of checks/."""
+    name, file, text = mutant
     with tempfile.TemporaryDirectory() as tmp:
         checks = pathlib.Path(tmp) / "checks"
         shutil.copytree(repo / "checks", checks)
         (checks / file).write_text(text)
-        if run_tests(checks) == 0:
+        return name, run_tests(checks) == 0
+
+
+# Each mutant runs in its own directory, so they run side by side, one per
+# CPU. The results print in the order the mutants were made.
+killed = 0
+with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count()) as pool:
+    for name, survived in pool.map(survives, list(mutants())):
+        if survived:
             survivors.append(name)
             print(f"SURVIVED {name}")
         else:
