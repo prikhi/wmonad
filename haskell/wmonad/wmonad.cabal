@@ -1,0 +1,79 @@
+cabal-version: 3.4
+name: wmonad
+version: 0.0.0.0
+synopsis: A Wayland tiling window manager configured in Haskell
+description:
+  wmonad is a tiling window manager for Wayland. A Rust compositor owns the
+  screen and input, and this package holds the window manager it runs: the
+  library a config imports and the @wmonad@ command.
+
+license: GPL-3.0-or-later
+author: Pavan Rikhi
+homepage: https://github.com/prikhi/wmonad
+bug-reports: https://github.com/prikhi/wmonad/issues
+category: System
+build-type: Simple
+
+source-repository head
+  type: git
+  location: https://github.com/prikhi/wmonad.git
+  subdir: haskell/wmonad
+
+-- -Werror is added only by the flake's build, so warnings never block an
+-- edit and never reach the published package.
+common warnings
+  ghc-options:
+    -Wall
+    -Wcompat
+    -Wpartial-fields
+    -Wmissing-export-lists
+    -Wmissing-deriving-strategies
+    -Wunused-packages
+
+  default-language: GHC2021
+
+library
+  import: warnings
+  hs-source-dirs: src
+  exposed-modules: WMonad
+  build-depends:
+    base >=4.21 && <4.22,
+    wmonad:core,
+    wmonad:runtime,
+
+-- The pure model. It depends on no process, network, unix or stm.
+library core
+  import: warnings
+  visibility: private
+  hs-source-dirs: core
+  exposed-modules: WMonad.Core
+  build-depends: base >=4.21 && <4.22
+
+-- The IO side: the socket reader and writer, framing and the log queue.
+library runtime
+  import: warnings
+  visibility: private
+  hs-source-dirs: runtime
+  exposed-modules: WMonad.Runtime
+  build-depends:
+    base >=4.21 && <4.22,
+    wmonad:core,
+
+executable wmonad
+  import: warnings
+  hs-source-dirs: app
+  main-is: Main.hs
+  build-depends:
+    base >=4.21 && <4.22,
+    wmonad,
+    wmonad:core,
+    wmonad:runtime,
+
+test-suite wmonad-test
+  import: warnings
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is: Main.hs
+  build-depends:
+    base >=4.21 && <4.22,
+    tasty >=1.5 && <1.6,

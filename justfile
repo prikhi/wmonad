@@ -22,13 +22,14 @@ check-fast:
 check:
     nix flake check
 
-# Rust tests: cargo nextest, one crate or filter.
+# Rust tests: cargo nextest, one crate or filter. Zero tests only warn
+# while the workspace has none.
 test-rust *filter:
-    @just _not-built test-rust
+    cargo nextest run --locked --no-tests=warn {{ filter }}
 
 # Haskell tests: cabal test with a tasty pattern.
 test-hs *pattern:
-    @just _not-built test-hs
+    TASTY_PATTERN='{{ pattern }}' cabal test all --offline --test-show-details=direct
 
 # Regenerate the codecs from protocol/.
 gen:

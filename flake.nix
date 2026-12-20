@@ -41,7 +41,46 @@
         }:
         let
           rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
-          inherit (pkgs) haskellPackages;
+          rustPlatform = pkgs.makeRustPlatform {
+            cargo = rustToolchain;
+            rustc = rustToolchain;
+          };
+
+          # The Haskell package set with the wmonad package in it. Its build
+          # adds -Werror, which the cabal file never sets.
+          haskellPackages = pkgs.haskellPackages.extend (
+            hself: _: {
+              wmonad = pkgs.haskell.lib.compose.appendConfigureFlag "--ghc-option=-Werror" (
+                hself.callCabal2nix "wmonad" ./haskell/wmonad { }
+              );
+            }
+          );
+
+          # The Cargo workspace, built and tested with the committed lock file.
+          # The test flags allow zero tests only while the workspace has none.
+          wmonad-crates = rustPlatform.buildRustPackage {
+            pname = "wmonad-crates";
+            version = "0.0.0";
+            src = lib.fileset.toSource {
+              root = ./.;
+              fileset = lib.fileset.unions [
+                ./Cargo.toml
+                ./Cargo.lock
+                ./crates
+              ];
+            };
+            cargoLock.lockFile = ./Cargo.lock;
+            cargoBuildFlags = [
+              "--workspace"
+              "--locked"
+            ];
+            useNextest = true;
+            cargoTestFlags = [
+              "--workspace"
+              "--locked"
+              "--no-tests=warn"
+            ];
+          };
 
           # The tools `just check-fast` runs, so the pre-push hook works
           # outside the dev shell too.
@@ -135,7 +174,16 @@
             };
           };
 
+          packages = {
+            inherit wmonad-crates;
+            inherit (haskellPackages) wmonad;
+          };
+
           checks = {
+            # Building a package runs its test suite.
+            inherit wmonad-crates;
+            inherit (haskellPackages) wmonad;
+
             # The table tests of the scripts in checks/, so a check that can
             # no longer fail turns CI red.
             check-scripts =
@@ -183,23 +231,35 @@
           devShells.default = pkgs.mkShell {
             inputsFrom = [ config.pre-commit.devShell ];
             packages = [
+              # First, so it comes before the GHC that the Haskell tools pull
+              # in: GHC with the wmonad package's dependencies, so cabal
+              # builds from Nix and needs no Hackage download.
+              (haskellPackages.ghcWithPackages (
+                _:
+                with haskellPackages.wmonad.getCabalDeps;
+                libraryHaskellDepends ++ executableHaskellDepends ++ testHaskellDepends
+              ))
+
               rustToolchain
               pkgs.cargo-nextest
               pkgs.cargo-deny
               pkgs.cargo-insta
 
-              haskellPackages.ghc
               pkgs.cabal-install
               haskellPackages.haskell-language-server
               haskellPackages.fourmolu
               haskellPackages.hlint
               haskellPackages.cabal-gild
 
+              # Merges the fragments in changelog.d/ into CHANGELOG.md.
+              pkgs.python3Packages.towncrier
+
               pkgs.nixfmt
               pkgs.deadnix
               pkgs.statix
             ]
-            ++ checkFastTools;
+            # GHC comes first in the list above, with the package's dependencies.
+            ++ lib.remove haskellPackages.ghc checkFastTools;
             shellHook = config.pre-commit.installationScript;
           };
 
