@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""A change that users can see adds a changelog fragment.
+
+Refuses a branch that changes a user-facing path but adds no fragment
+under changelog.d/ (docs/agents/commits-and-prs.md, "Changelog
+fragments"). Other paths are exempt. Usage: changelog BASE, where BASE is
+the branch the change merges into, such as origin/master.
+"""
+
+import subprocess
+import sys
+
+# Paths whose changes users see. The docs site joins this list when it
+# exists.
+USER_FACING = (
+    "haskell/wmonad/src/",
+    "haskell/wmonad/app/",
+    "protocol/",
+    "examples/",
+)
+NOT_FRAGMENTS = {"README.md", "template.jinja", ".markdownlint.jsonc"}
+
+problems = []
+
+
+def refuse(what, fix):
+    """Record one problem: what is wrong, and how to fix it."""
+    problems.append(f"\nchangelog: {what}\n    {fix}")
+
+
+def git(*args):
+    """Run git and return its output."""
+    return subprocess.run(["git", *args], check=True, capture_output=True,
+                          text=True).stdout
+
+
+def main(argv):
+    if len(argv) != 2:
+        print("usage: changelog BASE", file=sys.stderr)
+        return 2
+    base = git("merge-base", argv[1], "HEAD").strip()
+    changed = git("diff", "--name-only", base, "HEAD").split()
+    added = git("diff", "--name-only", "--diff-filter=A", base, "HEAD").split()
+    visible = [p for p in changed if p.startswith(USER_FACING)]
+    fragments = [p for p in added if p.startswith("changelog.d/")
+                 and p.split("/", 1)[1] not in NOT_FRAGMENTS]
+    if visible and not fragments:
+        shown = ", ".join(visible[:3]) + (" and more" if len(visible) > 3 else "")
+        refuse(f"this branch changes what users see ({shown}) but adds no"
+               " changelog fragment.",
+               "Add one with `towncrier create <issue>.<type>.md --content"
+               " '...'`; changelog.d/README.md says how.")
+    if problems:
+        print("".join(problems), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
