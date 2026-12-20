@@ -15,6 +15,7 @@ check-fast:
     python3 -I checks/rule-history
     python3 -I checks/prose
     python3 -I checks/doc-snippets
+    python3 -I checks/adr
     bash checks/test-checks
     python3 -I checks/mutate-checks
 

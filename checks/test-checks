@@ -54,6 +54,22 @@ prose() {
     expect "$1" "prose: $2" $? "$out"
 }
 
+# $1 pass or refusal fragment, $2 case name, $3 ADR text, $4 file name.
+adr() {
+    local dir=$scratch/adr
+    rm -rf "$dir" && mkdir -p "$dir"
+    printf '%s' "$3" >"$dir/${4:-0001-a-decision.md}"
+    out=$(python3 -I "$checks/adr" "$dir/${4:-0001-a-decision.md}" 2>&1)
+    expect "$1" "adr: $2" $? "$out"
+}
+
+# An ADR with every section; $1 replaces the Status line.
+record() {
+    printf '# 1. A decision\n\n## Status\n\n%s\n\n## Context\n\nWhy.\n\n' "${1:-Proposed}"
+    printf '## Decision\n\nDo it.\n\n## Evidence\n\nA source, read 2026-12-20.\n\n'
+    printf '## Alternatives\n\nDo nothing. It loses.\n\n## Consequences\n\nMore.\n'
+}
+
 words() { printf 'word %.0s' $(seq "$1"); }
 seven=$'One. Two. Three. Four. Five. Six. Seven.\n'
 
@@ -117,6 +133,17 @@ snippets pass "agent files are left alone" "$fence" "" docs/agents/rules.md
 snippets "is not in any snippet file" "a block with no snippet" "$fence" ""
 snippets "no doc shows this snippet" "a snippet no doc shows" $'# Page\n' "$good"
 snippets "does not typecheck" "a snippet that does not typecheck" "$fence" "$broken"
+
+adr pass "every section" "$(record)"
+adr pass "accepted" "$(record Accepted)"
+adr pass "superseded" "$(record 'Superseded by 0007')"
+adr pass "a comment does not hide text" "$(record | sed 's/^A source, read 2026-12-20.$/<!-- note --> A source./')"
+adr "file name is not NNNN-kebab-title.md" "a bad file name" "$(record)" "a-decision.md"
+adr "lacks the heading '## Evidence'" "no Evidence heading" "$(record | sed 's/^## Evidence$/## Sources/')"
+adr "the Evidence section is empty" "an empty Evidence section" "$(record | sed '/^A source, read/d')"
+adr "the Alternatives section is empty" "an empty Alternatives section" "$(record | sed 's/^Do nothing. It loses.$/<!-- the simplest alternative -->/')"
+adr "the Status is not one the process knows" "an unknown status" "$(record Maybe)"
+adr "lacks the heading '## Status'" "a heading inside a code fence" "$(record | sed 's/^## Status$/```\n## Status\n```/')"
 
 if ((failures)); then
     printf '\n%s case(s) failed.\n' "$failures"

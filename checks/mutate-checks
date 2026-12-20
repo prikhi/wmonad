@@ -52,6 +52,14 @@ def mutants():
         mutated = (snippets[:start] + "(lambda *_: None)("
                    + snippets[call_end:])
         yield (f"doc-snippets: {label[:60]}", "doc-snippets", mutated)
+    adr = (repo / "checks/adr").read_text()
+    for match in re.finditer(r"\n(\s+)refuse\(", adr):
+        start = match.start(0) + len(match.group(1)) + 1
+        label = adr[start:adr.index("\n", start + 1)].strip()
+        call_end = adr.index("refuse(", start) + len("refuse(")
+        # Turn this one refusal into a call that records nothing.
+        mutated = adr[:start] + "(lambda *_: None)(" + adr[call_end:]
+        yield (f"adr: {label[:60]}", "adr", mutated)
     prose = (repo / "checks/prose").read_text()
     for match in re.finditer(r"yield \(where, ", prose):
         label = prose[match.end():prose.index("\n", match.end())].strip()
