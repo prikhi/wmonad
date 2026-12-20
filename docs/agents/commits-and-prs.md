@@ -36,6 +36,13 @@ with the message you give the merge. So a pull request holds one logical
 change. Never mix a refactor with a change in behavior. Put a rule-file
 fix in a pull request of its own.
 
+## Changelog fragments
+
+A pull request that changes what users can see adds a fragment: one
+small file in `changelog.d/` that tells users about the change. A pull
+request that users cannot see adds none. `changelog.d/README.md` says
+how to name and write a fragment.
+
 ## The owner's agents: branch, pull request, merge
 
 Every change reaches `master` through a pull request. Nobody pushes to
