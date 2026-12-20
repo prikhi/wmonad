@@ -301,7 +301,7 @@ wmonad/
     wmonad-backend/         DRM/KMS, EGL, libseat, libc (unsafe allowed)
     wmonad-spawn/           spawn with extra fds, pre_exec (unsafe allowed)
     wmonad-proto/           codecs generated from protocol/
-    wmonad-text/            Dina bitmap text, integer scale (seeded M1, full M5)
+    wmonad-text/            text drawing: bitmap fonts pixel-exact, outline fonts (from M1)
     xtask/                  schema code generator, repo checks
   cabal.project stack.yaml .hlint.yaml fourmolu.yaml
   haskell/
@@ -970,7 +970,7 @@ title. So a title cannot inject a click action.
 | Stage | Milestone | Bar |
 | --- | --- | --- |
 | Stopgap | M3 (MVP) | i3bar-river on layer-shell, running `wmonad-status`. It merges WM blocks (tags, layout, one clickable block per title on the tag, focused one highlighted) with `xmobar -TSwaybar` blocks. Clicks call `wmonad msg` |
-| Built-in | M5 | Compositor-drawn Dina bar from styled spans via `wmonad-text`, per-output templates, i3bar-JSON input, outline fallback |
+| Built-in | M5 | Compositor-drawn bar in the configured font, from styled spans via `wmonad-text`; per-output templates, i3bar-JSON input, outline fallback |
 | Generic | M7 | ext-workspace and foreign-toplevel for Waybar. The SNI tray stays an external layer-shell client |
 
 i3bar-river is an outside program. So it is a temporary dependency, and
@@ -978,30 +978,48 @@ neither the protocol nor the `Status` record relies on it.
 
 ## 8. Text rendering
 
-Dina is drawn only from its one good strike (the bitmap set for one pixel
-size), at whole-number multiples:
+Every piece of text wmonad draws itself (the bar, the prompt, the error
+banner, popups) goes through one safe-Rust crate, `wmonad-text`. It has no
+GL or Smithay dependency. It lays out runs of text in integer physical
+pixels and rasterizes them.
 
-- k = 1 at scale 1
-- k = 2 at scale 2
+**Fonts are a config value.** A font is a sum type:
 
-So a 4K panel at scale 2 needs no resampling, and nothing is ever
-resampled by a non-integer factor. Fractional scaling is not urgent, but
-nothing may block a 4K monitor.
+- a bitmap font at a whole-number scale, drawn pixel for pixel from one
+  strike (the bitmap set for one pixel size)
+- an outline font (TrueType or OpenType) at a size
 
-All compositor-drawn text goes through one safe-Rust crate,
-`wmonad-text`, with no GL or Smithay dependency. It reads bitmap strikes,
-lays out runs in integer physical pixels and rasterizes them. It reads
-OTB fonts via skrifa. It reads BDF fonts with an in-house parser, because
-the existing crate is EPL-2.0.
+Configurable: which font each surface uses. Default: `monospace`, which
+fontconfig (the font-lookup library) resolves to whatever the system has.
+wmonad bundles no font for this. The owner's config sets Dina, a bitmap
+font.
 
-The compositor draws each texture 1:1 on whole physical pixels with a
-custom render element. It needs its own element because Smithay's stock
-element resamples at fractional scales.
+**Each surface takes its own style.** The bar, the prompt, the error
+banner, the error log and popups each take a font, colors and padding
+from the theme. Configurable: every part of every surface's style.
+Default: one palette shared by all surfaces, and by the borders and the
+bar's tray area.
 
-Glyphs Dina lacks fall back to an outline font, snapped to the bitmap
-line height. The fallback uses cosmic-text or swash with harfrust, behind
-a cargo feature. It ships with the built-in bar, so titles never become
-boxes.
+**Bitmap fonts stay pixel-exact.** This is fixed, because it is the reason
+bitmap fonts exist:
+
+- a bitmap strike is drawn only at whole-number multiples: k = 1 at scale
+  1, k = 2 at scale 2
+- nothing is resampled by a non-integer factor
+- the compositor draws each texture 1:1 on whole physical pixels, with a
+  custom render element, because Smithay's stock element resamples at
+  fractional scales
+
+So a 4K panel at scale 2 needs no resampling. Fractional scaling is not
+urgent, but nothing may block a 4K monitor.
+
+`wmonad-text` reads bitmap fonts in OTB form through skrifa, and in BDF
+form with an in-house parser, because the existing BDF crate is EPL-2.0.
+It draws outline fonts through cosmic-text (a text layout library) and
+swash (a glyph rasterizer). Glyphs a bitmap font lacks fall back to an
+outline font, snapped to the bitmap line height, so titles never become
+boxes. General GUI toolkits were checked: egui, iced and Slint cannot draw
+a bitmap strike pixel-exact, and Dear ImGui can only through C++ FFI.
 
 Tests:
 
@@ -1009,19 +1027,21 @@ Tests:
 - properties on advances and positions
 - a GL readback test proving nothing is filtered
 
-**What M1 needs.** The error banner is M1, but the full crate is M5. So
-`wmonad-text` starts in M1 with only its bitmap core and its goldens. The
-core is one embedded bitmap font, ASCII, integer k, and one line with an
-ellipsis. The crate grows in M5: Dina OTB, runs, bar, prompt, fallback.
+**The error banner's font is fixed.** The banner embeds a small, openly
+licensed bitmap font, so it works even when no font is installed and
+while the user's config is broken. Its text colors follow the theme when
+the theme loads.
 
-Dina itself always comes from the system's font package and is never
-bundled. The emergency banner embeds a different, openly licensed bitmap
-font. So the banner works even when no font is installed, and no license
-question sits on the critical path.
+**What each milestone needs.** M1 starts `wmonad-text` with its bitmap
+core: the embedded banner font, ASCII, integer k, and one line with an
+ellipsis. M3 adds what the basic prompt needs: configured fonts, runs and
+the shared palette. Later milestones add the built-in bar, the outline
+fallback and the rest.
 
-The native prompt (M5) is drawn by the compositor and driven by the WM.
-The prompt backend is swappable in the config: native, or an external
-launcher such as `fuzzel --dmenu`.
+**The prompt.** A basic native prompt arrives in M3: themeable, with tab
+completion from `$PATH` and up and down for history. The compositor draws
+it, and the WM drives it. Configurable: the prompt backend, native or an
+external launcher such as `fuzzel --dmenu`. Default: native.
 
 Research and side tracks for text:
 
@@ -1120,7 +1140,7 @@ planned.
 
 **Log viewer.** A viewer in the overlay is a later improvement, after the
 feature work (not scheduled). The overlay is the compositor-drawn layer
-that shows the banner and, from M5, the native prompt.
+that shows the banner and, from M3, the native prompt.
 
 **Replay diffing.** The core's records are a function of its inputs, so
 `wmonad-replay` regenerates them. A difference reveals nondeterminism.
@@ -1253,9 +1273,20 @@ The global auto-type key is a wmonad binding that asks keepassxc to
 start. How keepassxc takes that request (a command, D-Bus or the
 GlobalShortcuts portal) is **unverified**.
 
-**XWayland.** wmonad runs one lazily started XWayland instance, using
-Smithay's own X11 WM. It does not use xwayland-satellite, which drops the
-X11 instance name that urxvt dropdowns match on.
+**XWayland.** XWayland support is a config value with one constructor
+per mode:
+
+- no XWayland at all
+- started on demand, when the first X11 app opens
+- started with the session
+
+Each mode that runs XWayland takes setup commands, run every time
+XWayland starts, such as `xrdb -merge ~/.Xresources` or `xset +fp` for a
+bitmap font path. Default: started on demand, with no setup commands.
+
+wmonad runs one XWayland instance, using Smithay's own X11 WM. It does not
+use xwayland-satellite, which drops the X11 instance name that some window
+rules match on.
 
 Clipboard and primary selection are bridged both ways between X11 and
 Wayland clients.
