@@ -19,7 +19,7 @@ MONTHS = (
 
 # Each kind of history, with the words the refusal uses for it.
 KINDS = [
-    (r"#\d+", "an issue or pull request number"),
+    (r"#\d+\b", "an issue or pull request number"),
     (r"github\.com/\S+/(issues|pull)/\d+", "a link to an issue or pull request"),
     (r"\b[12]\d{3}-[01]\d-[0-3]\d\b", "a date"),
     (rf"\b({MONTHS}) [12]\d{{3}}\b", "a month and year"),

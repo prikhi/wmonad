@@ -84,6 +84,7 @@ message "the body is only a list" "only a numbered list" $'Fix The Crash\n\n1. o
 rules pass "a plain rule" $'# Rules\n\n- Log through the logger, never print.\n'
 rules pass "history inside a code fence" $'```text\nCloses #42 on 2026-12-20\n```\n'
 rules pass "a decision as a noun" $'- A change to a decision needs an ADR.\n'
+rules pass "a hex color" $'- The background is `#1B1D1E`, the accent #F92672.\n'
 rules pass "a rule about the owner" $'- Ask the owner before you add a crate; the owner merges it.\n'
 rules pass "a milestone named as a fact" $'- M0 to M4b together are the MVP.\n'
 rules pass "until without a schedule" $'- Wait until CI passes.\n'
