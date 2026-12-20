@@ -1,0 +1,77 @@
+name: Bug
+description: >-
+  wmonad did something wrong: a crash, a hang, a window in the wrong
+  place, a wrong message, or a config that stopped working.
+title: "<What Goes Wrong, In Title Case>"
+type: Bug
+labels: ["S-needs-triage", "bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Remove anything private before you post:
+        window titles, file paths, hostnames and log lines you would not
+        share.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw, and the error or banner text if there was one.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: >-
+        The shortest steps that show it, starting from a fresh session.
+        Say if it happens every time or only sometimes.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: wmonad version
+      description: The package version, or the git commit you built from.
+    validations:
+      required: true
+  - type: dropdown
+    id: session
+    attributes:
+      label: How wmonad runs
+      options:
+        - Nested, in a window on X11
+        - On its own, from a display manager or a TTY
+    validations:
+      required: true
+  - type: textarea
+    id: system
+    attributes:
+      label: System
+      description: Distribution, GPU and driver, and the outputs in use.
+    validations:
+      required: false
+  - type: textarea
+    id: config
+    attributes:
+      label: Config
+      description: >-
+        The smallest config that shows the bug, or "stock" for the
+        default config.
+      render: haskell
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines
+      description: The lines around the problem, with private details removed.
+      render: text
+    validations:
+      required: false
