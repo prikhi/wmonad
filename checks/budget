@@ -19,6 +19,11 @@ LIMIT = 1.5
 problems = []
 
 
+def over(took, budget):
+    """True when a run that took `took` seconds broke a `budget`."""
+    return took > LIMIT * budget
+
+
 def refuse(what, fix):
     """Record one problem: what is wrong, and how to fix it."""
     problems.append(f"\nbudget: {what}\n    {fix}")
@@ -42,7 +47,7 @@ def main(argv):
     budget = tiers[tier]
     if code != 0:
         return code
-    if took > LIMIT * budget:
+    if over(took, budget):
         refuse(f"the {tier} tier took {took:.0f} s; its budget is {budget} s"
                f" and the limit is {LIMIT * budget:.0f} s.",
                "Find the slow tests (nextest prints SLOW) and speed them up,"

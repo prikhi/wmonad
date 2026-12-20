@@ -78,7 +78,7 @@ budget() {
     shift 3
     rm -rf "$dir" && mkdir -p "$dir"
     cp "$checks/budget" "$dir/budget"
-    printf '[tiers]\nquick = 60\ntiny = 0.1\n' >"$dir/test-budgets.toml"
+    printf '[tiers]\nquick = 60\nnone = 0\n' >"$dir/test-budgets.toml"
     out=$(python3 -I "$dir/budget" "$tier" -- "$@" 2>&1)
     expect "$expected" "budget: $name" $? "$out"
 }
@@ -168,10 +168,24 @@ adr "the Status is not one the process knows" "an unknown status" "$(record Mayb
 adr "lacks the heading '## Status'" "a heading inside a code fence" "$(record | sed 's/^## Status$/```\n## Status\n```/')"
 
 budget pass "inside the budget" quick true
-budget pass "a little over the budget, under 150%" tiny sleep 0.11
-budget "took" "over 150% of the budget" tiny sleep 0.2
+budget "took" "over a budget of zero" none true
 budget "has no budget" "an unknown tier" nosuch true
 budget "boom" "the command fails" quick sh -c 'echo boom; exit 3'
+
+# The 150% limit itself, on fixed numbers rather than the wall clock.
+limit() { # $1 expected True or False, $2 seconds taken, $3 budget
+    out=$(python3 -I -c 'import importlib.machinery as m, sys
+b = m.SourceFileLoader("budget", sys.argv[1]).load_module()
+print(b.over(float(sys.argv[2]), float(sys.argv[3])))' "$checks/budget" "$2" "$3" 2>&1)
+    if [[ $out == "$1" ]]; then
+        printf 'OK   budget: %s s against %s s is over: %s\n' "$2" "$3" "$1"
+    else
+        printf 'FAIL budget: %s s against %s s: expected %s, got %s\n' "$2" "$3" "$1" "$out"
+        failures=$((failures + 1))
+    fi
+}
+limit False 90 60
+limit True 91 60
 
 caps pass "proptest at the limit" props.rs $'ProptestConfig::with_cases(1000)\n'
 caps pass "hedgehog at the limit" Props.hs $'withTests 1000 prop\n'
