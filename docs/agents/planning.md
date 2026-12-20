@@ -38,6 +38,11 @@ Outside contributors claim an issue with a draft pull request that has
 
 ## While you work
 
+- **Check the premises first.** Before you write code, check the facts
+  your issue rests on: read the ADR or the source it cites. Run a small
+  test when a claim has no evidence. If the evidence contradicts the
+  issue, ask the owner in your session and stop. File an issue for each
+  later issue that the answer changes.
 - Stay inside the issue's acceptance criteria and its out-of-scope list.
   Anything else you find becomes a new issue. File it, and name it in
   your report.
@@ -58,6 +63,10 @@ Outside contributors claim an issue with a draft pull request that has
 - Docs change with user-visible behavior.
 - A changed decision gets a new or superseding ADR in `docs/adr/`. Agents
   propose ADRs. The owner accepts them.
+- An ADR gives its evidence: sources with the date you read them, or
+  measurements. It argues the simplest alternative at its strongest and
+  says why it loses. Thin evidence gets a spike issue before code relies
+  on the decision.
 - Status moves to In review when the pull request opens. It moves to Done
   when the pull request merges.
 
