@@ -1,0 +1,77 @@
+# Report-only lanes against the newest toolchains and dependencies, run
+# weekly and by hand. No lane is a required status. A red lane opens one
+# A-ci issue per lane, or comments on the one already open. A change to
+# this file runs the lanes on its pull request, without filing issues.
+name: Latest
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths: [".github/workflows/latest.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: latest-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lane:
+    name: ${{ matrix.lane }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [stack-lts, stack-nightly, cargo-update, cargo-deny-advisories]
+    steps:
+      # Actions are pinned to a commit; the comment names its release.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - if: startsWith(matrix.lane, 'stack-')
+        uses: haskell-actions/setup@9f3ac506801e8cf9661c4418b85eac599d33e426 # v2.13.1
+        with:
+          enable-stack: true
+          stack-no-global: true
+      # The snapshot on the command line replaces the one in the file.
+      - name: Build and test with the latest Stack snapshot
+        if: startsWith(matrix.lane, 'stack-')
+        env:
+          SNAPSHOT: ${{ matrix.lane == 'stack-lts' && 'lts' || 'nightly' }}
+        run: |
+          printf 'snapshot: nightly\npackages:\n  - haskell/wmonad\n' > stack.yaml
+          stack test --snapshot "$SNAPSHOT"
+
+      - if: startsWith(matrix.lane, 'cargo-')
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Build and test the crates after cargo update
+        if: matrix.lane == 'cargo-update'
+        run: |
+          nix develop -c cargo update
+          nix develop -c cargo nextest run --workspace --no-tests=warn
+      - name: Check the advisory database
+        if: matrix.lane == 'cargo-deny-advisories'
+        run: nix develop -c cargo deny check advisories
+
+      - name: Report the red lane in an issue
+        if: failure() && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LANE: ${{ matrix.lane }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Latest Lane Red: $LANE"
+          open=$(gh issue list --state open --label A-ci --search "in:title $LANE" \
+            --json number,title --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "Still red: $RUN"
+          else
+            gh issue create --title "$title" --label A-ci --label S-needs-triage --body \
+              "The report-only lane \`$LANE\` failed against the newest toolchain or dependencies: $RUN. It blocks nothing. Find the cause in the log and file the fix (docs/agents/planning.md)."
+          fi
