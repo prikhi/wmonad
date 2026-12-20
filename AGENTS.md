@@ -80,8 +80,9 @@ issue that builds it.
   releases. Releases are the owner's.
 - Edit a generated file by hand. Change its source and regenerate it
   (`docs/agents/protocol.md`).
-- Add a dependency whose license cannot be combined with GPL-3.0-or-later
-  code.
+- Link a dependency whose license cannot be combined with GPL-3.0-or-later
+  code into a program or library that wmonad distributes. Build, test and
+  development tools that never ship are exempt.
 - Write `unsafe` outside the two crates that allow it
   (`docs/agents/rust.md`).
 - Print diagnostics instead of logging (`docs/agents/logging.md`).
