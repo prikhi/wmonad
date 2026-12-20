@@ -115,8 +115,8 @@ The levels:
   when it is forced, a guard replaces it with `<log message threw>` and a
   warning diagnostic. The guard keeps the other effects. Do not remove
   that guard.
-- Log changes on the wire go in the `log` family only, never in `windows`
-  or `status`. A version change of any family is ask-first (`AGENTS.md`).
+- Log messages on the wire belong to the `log` family. A change to the
+  protocol's major version is ask-first (`AGENTS.md`).
 
 ## Commands (proposed)
 

@@ -260,7 +260,7 @@ packaged.
 | --- | --- | --- |
 | `wmonad`, `wmonad --nested` | front door: builds the config, then `execve`s the compositor | M0 |
 | `wmonad --drm` | front door: a developer DRM start from a TTY, for the early 4090 smoke checklist. M4a makes DRM the normal start (Proposal) | M1 |
-| `wmonad version` (alias `wmonad --version`) | front door: its own, library, GHC, compositor and protocol family versions, without a running session | M0 |
+| `wmonad version` (alias `wmonad --version`) | front door: its own, library, GHC, compositor and protocol versions, without a running session | M0 |
 | `wmonad msg <request>` | the running compositor, over the control socket. WM-level requests are forwarded with request ids | M0 |
 | `wmonad msg version` | the running session's versions, as negotiated in the hello | M0 |
 | `wmonad msg log-level <target>=<level>` | compositor | M0 |
@@ -464,28 +464,34 @@ The transport is:
 Each language hides the transport behind one small framing module, so an
 in-process transport stays possible.
 
-### 4.2 Families and versioning
+### 4.2 Versioning
 
 The hello envelope is frozen. Keys 0-15 of `Hello`, `HelloAck` and
 `HelloRefused` never change meaning, so any build can read any peer's
 hello.
 
-Payloads are grouped into families, and each family is versioned on its
-own. The families are **windows, outputs, input, status, session, log**.
+The protocol has one version, `major.minor`, and the hello carries each
+side's version. Messages are grouped into families by subject:
+**windows, outputs, input, status, session, log**. A family is a
+namespace in the schema. It has no version of its own.
 
-The hello lists every version of every family each side speaks. Both
-sides use the highest version they share. This is Wayland's per-interface
-rule.
+A minor version adds optional fields or messages. Every field and
+message records the minor it arrived in, its `since`. Within a major
+version, readers skip keys they do not know. A breaking change bumps the
+major version.
 
-Every frame is tagged with its family and version, so streams and replay
-files describe themselves. Within a version, fields are only added, and
-readers skip unknown keys.
+The hello records the agreed version, and so does a trace file's header,
+so streams and replay files describe themselves.
 
-The compositor keeps each family's previous version for one release,
-through a generated adapter. The stock WM ships with the compositor, so
-it always matches.
+On a major mismatch the compositor starts the stock WM, which ships with
+it and always matches, and shows the mismatch notice. Adapters would let
+an older WM keep running across a major change. They would be generated
+from the schema diff, for the messages that changed. They wait for the
+first public release, because until then the stock WM and the owner's
+build always match. The first package update in daily use that leaves a
+mismatched compositor and WM reopens this.
 
-A library call that needs a newer version than the one agreed returns a
+A library call that needs a newer minor than the one agreed returns a
 typed "unsupported" result and logs once.
 
 **Releases and versions.** Packages follow the Haskell PVP (`A.B.C.D`).
@@ -494,17 +500,11 @@ Before the MVP, each milestone close is a release `0.0.0.N`. M0 is
 M4b, is `0.1.0.0`. Rust crates use the semver equivalent: `0.0.N` before
 the MVP, `0.1.0` at it.
 
-Protocol family versions are separate numbers and never follow package
+The protocol version is its own number and never follows package
 versions.
 
-The schema lock, the one-release adapter window and the adapter expiry
-check all count these releases. So the adapters are built in M2, against
-the `0.0.0.N` releases. Until the first release exists, the schema check
-compares against the lock committed in the same tree.
-
-Proposal: a cycle frame belongs to the session family, and each event or
-command inside it carries its own family tag. The M0 schema ADR settles
-this.
+The schema lock counts these releases. Until the first release exists,
+the schema check compares against the lock committed in the same tree.
 
 Runtime facts (`xwayland`, `nested`, `drm_lease`, `hdr`) are feature
 names in the hello.
@@ -556,8 +556,7 @@ Unknown windows are adopted and run through the rules with
 
 ### 4.5 The `log` family
 
-Logs have their own family, so log changes never bump `windows` or
-`status`. The family has two messages:
+Log messages form the `log` family. It has two messages:
 
 - `LogFilterSet` (compositor to WM), sent after the hello and on every
   change
@@ -589,7 +588,7 @@ pass through it, and it survives a WM crash. It has two modes:
 
 Trace files are CBOR sequences of:
 
-- a header: versions, negotiated families, config hash, GHC and RTS
+- a header: versions, the agreed protocol version, config hash, GHC and RTS
   flags, `rng_seed`, outputs
 - frames stored verbatim with timestamps
 - markers: WM spawn and exit, fallbacks, deadline misses

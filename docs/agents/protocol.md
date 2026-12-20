@@ -13,26 +13,25 @@ File names here are the design. Where the code differs, the code is the truth.
 - Work happens in batches: the compositor sends one
   `ManageStart{seq, events}`, the WM answers with one
   `ManageFinish{seq, commands}`. Frames are CBOR.
-- The hello is the first message each side sends: it says which version
-  of each message family the side speaks. Its own shape never changes.
-- Messages are grouped into families (windows, outputs, input, status,
-  session, log), each with its own version. Both sides use the highest
-  version they share, and every frame names its family and version.
-- The compositor keeps the previous version of each family for one
-  release, through a generated adapter. The stock WM (the default config
-  that ships with wmonad) always matches, so it is the fallback.
+- The hello is the first message each side sends: it says which protocol
+  version the side speaks. Its own shape never changes.
+- The protocol has one version, `major.minor`. Messages are grouped into
+  families by subject (windows, outputs, input, status, session, log). A
+  family has no version of its own.
+- On a major mismatch the compositor starts the stock WM (the default
+  config that ships with wmonad), which always matches.
 - On a version mismatch the compositor shows a notice (never a prompt)
   that suggests restarting the session. `wmonad doctor` reports the fix.
 
 ## Rules
 
 - Never edit generated code: change the schema and run `just gen`.
-- Within a family version, only add. A new field is optional, takes the next
-  unused key and records the version it arrived in. Readers skip keys they do
-  not know.
+- Within a major version, only add. A new field or message is optional,
+  takes the next unused key and records the minor it arrived in. Readers skip
+  keys they do not know.
 - Never reuse or renumber a key, remove a required field or change a
-  field's type. Needing to means a new family version: ask first, write
-  a decision record in `docs/adr/` and add the adapter.
+  field's type. Needing to means a new major version: ask first and write
+  a decision record in `docs/adr/`.
 - Never change the hello's shape.
 - Every message has valid and invalid examples in `protocol/vectors/`,
   which both sides decode in their tests. Released vectors are never
