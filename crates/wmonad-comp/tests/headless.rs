@@ -9,6 +9,8 @@
     reason = "the test client's helpers are test code and should fail loudly"
 )]
 
+use std::ffi::OsStr;
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 
 use wayland_client::protocol::{wl_compositor, wl_keyboard, wl_registry, wl_seat, wl_surface};
@@ -201,15 +203,16 @@ impl Client {
     }
 
     /// Open one xdg toplevel and commit it, as a terminal does.
-    fn open_window(&mut self, headless: &mut Headless) {
+    fn open_window(&mut self, headless: &mut Headless) -> xdg_toplevel::XdgToplevel {
         let compositor: wl_compositor::WlCompositor = self.bind("wl_compositor");
         let base: xdg_wm_base::XdgWmBase = self.bind("xdg_wm_base");
         let queue = self.queue.handle();
         let surface = compositor.create_surface(&queue, ());
         let xdg = base.get_xdg_surface(&surface, &queue, ());
-        let _toplevel = xdg.get_toplevel(&queue, ());
+        let toplevel = xdg.get_toplevel(&queue, ());
         surface.commit();
         self.exchange(headless);
+        toplevel
     }
 }
 
@@ -289,4 +292,33 @@ fn reserved_chords_never_reach_the_focused_client() {
         !client.seen.keys.contains(&EVDEV_Q),
         "a reserved chord's key reaches no client"
     );
+}
+
+#[test]
+fn control_dump_state_lists_a_mapped_window() {
+    let runtime = tempfile::tempdir().expect("runtime dir");
+    let mut headless = Headless::new(1).expect("headless");
+    let path = headless
+        .listen_control(runtime.path(), OsStr::new("wayland-test"))
+        .expect("control socket");
+    let mut client = Client::connect(&mut headless);
+    let toplevel = client.open_window(&mut headless);
+    toplevel.set_app_id("stand-in".to_owned());
+    toplevel.set_title("stand-in title".to_owned());
+    client.exchange(&mut headless);
+
+    let mut control = UnixStream::connect(path).expect("connect");
+    control
+        .write_all(b"{\"request\":\"dump-state\"}\n")
+        .expect("write");
+    headless.dispatch().expect("accept");
+    headless.dispatch().expect("answer");
+    let mut line = String::new();
+    BufReader::new(control).read_line(&mut line).expect("reply");
+    let reply: serde_json::Value = serde_json::from_str(&line).expect("JSON");
+    let windows = reply["windows"].as_array().expect("windows");
+    assert_eq!(windows.len(), 1, "{reply}");
+    assert_eq!(windows[0]["app_id"], "stand-in");
+    assert_eq!(windows[0]["title"], "stand-in title");
+    assert!(windows[0]["geometry"]["width"].is_number(), "{reply}");
 }

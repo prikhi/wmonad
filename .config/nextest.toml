@@ -13,3 +13,13 @@ slow-timeout = "30s"
 # [[profile.default.overrides]]
 # filter = 'test(=fixture::starts_and_quits)'
 # slow-timeout = { period = "10s", terminate-after = 3 }
+
+# Waits on the compositor binary's readiness log line and its exit.
+[[profile.default.overrides]]
+filter = 'test(=control_quit_ends_the_session_and_removes_the_socket)'
+slow-timeout = { period = "10s", terminate-after = 3 }
+
+# Reads its reply with a blocking read on the control socket.
+[[profile.default.overrides]]
+filter = 'test(=control_dump_state_lists_a_mapped_window)'
+slow-timeout = { period = "5s", terminate-after = 2 }

@@ -263,6 +263,8 @@ packaged.
 | `wmonad version` (alias `wmonad --version`) | front door: its own, library, GHC, compositor and protocol versions, without a running session | M0 |
 | `wmonad msg <request>` | the running compositor, over the control socket. WM-level requests are forwarded with request ids | M0 |
 | `wmonad msg version` | the running session's versions, as negotiated in the hello | M0 |
+| `wmonad msg quit` | compositor: ends the session | M0 |
+| `wmonad msg dump-state` | compositor: its outputs and windows, with their places and sizes, as JSON | M0 |
 | `wmonad msg log-level <target>=<level>` | compositor | M0 |
 | `wmonad log [--follow] [--json] [--event N]` | front door: the live session through the control socket, or the last session's file or journal | M0 |
 | `wmonad build [--json]` | front door. The compositor runs it on mod+q | M0 (store M2) |
@@ -1426,6 +1428,33 @@ must never unlock the session or expose anything.
 
 It speaks JSON lines, one request or reply per line. The JSON is
 hand-written, not generated (section 4.3).
+
+A request names itself in its `request` field, and nothing else is
+allowed in the object yet:
+
+| Request | Reply |
+| --- | --- |
+| `{"request":"version"}` | `{"reply":"version","compositor":"0.0.0"}` |
+| `{"request":"quit"}` | `{"reply":"quit"}`, then the session ends |
+| `{"request":"dump-state"}` | `{"reply":"dump-state","outputs":[...],"windows":[...]}` |
+
+Each output has a `name` and a `geometry` (`x`, `y`, `width`, `height`).
+Each window has an `app_id`, a `title` and a `geometry`. The app id and
+the title are `null` until the client sets them.
+
+A line the compositor cannot answer gets `{"error":KIND,"message":...}`.
+KIND is one of these:
+
+- `malformed`: the line is not a JSON object with only a string `request`
+  field.
+- `unknown-request`: the compositor does not know the request. The reply
+  names it and lists the known ones.
+- `too-long`: the line has more than 16 KiB. The compositor then closes
+  the connection.
+
+Blank lines get no reply. At most 16 clients connect at once. A client
+with more than 1 MiB of unread replies has stopped reading, and the
+compositor drops it.
 
 It has two roles. `observer` covers queries and events, for bars.
 `controller` covers commands. M0 has only the controller role, for

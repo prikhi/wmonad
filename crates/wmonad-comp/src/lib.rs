@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod chords;
+mod control;
 mod error;
 mod handlers;
 pub mod headless;
@@ -15,4 +16,5 @@ pub mod nested;
 mod outputs;
 mod state;
 
+pub use control::ControlError;
 pub use error::{HeadlessError, NestedError};

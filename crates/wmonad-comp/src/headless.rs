@@ -1,8 +1,9 @@
 //! A backend with no screen: virtual outputs that tests add and remove,
 //! and input that tests inject.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,6 +16,7 @@ use smithay::wayland::socket::ListeningSocketSource;
 use tracing::{info, warn};
 
 use crate::chords::ReservedAction;
+use crate::control::{self, ControlError, ControlSocket};
 use crate::error::HeadlessError;
 use crate::state::{ClientState, Comp, Session};
 
@@ -26,6 +28,7 @@ pub struct Headless {
     event_loop: EventLoop<'static, Session>,
     session: Session,
     next_output: u32,
+    control: Option<ControlSocket>,
 }
 
 impl Headless {
@@ -45,6 +48,7 @@ impl Headless {
             event_loop,
             session: Session { display, comp },
             next_output: 1,
+            control: None,
         };
         for _ in 0..outputs {
             headless.add_output();
@@ -103,6 +107,27 @@ impl Headless {
             .map_err(HeadlessError::Wayland)
     }
 
+    /// Listen for control clients at `<runtime_dir>/wmonad/<display>.sock`,
+    /// in place of any control socket this compositor had, and return the
+    /// socket's path. [`Headless::dispatch`] serves the clients.
+    ///
+    /// # Errors
+    ///
+    /// Fails when `runtime_dir` is not absolute, when `display` cannot be
+    /// part of a file name, or when the directory or the socket cannot be
+    /// made.
+    pub fn listen_control(
+        &mut self,
+        runtime_dir: &Path,
+        display: &OsStr,
+    ) -> Result<PathBuf, ControlError> {
+        self.control = None;
+        let socket = control::listen(&self.event_loop.handle(), runtime_dir, display)?;
+        let path = socket.path().to_owned();
+        self.control = Some(socket);
+        Ok(path)
+    }
+
     /// Handle every pending client request and send the replies, without
     /// waiting.
     ///
@@ -135,11 +160,12 @@ impl Headless {
         action
     }
 
-    /// Listen on a new Wayland socket, run until the quit chord, and return.
+    /// Listen on a new Wayland socket and its control socket, run until the
+    /// quit chord or a quit request, and return.
     ///
     /// # Errors
     ///
-    /// Fails when the socket cannot be created or the event loop fails.
+    /// Fails when a socket cannot be created or the event loop fails.
     pub fn run(mut self) -> Result<(), HeadlessError> {
         let socket = ListeningSocketSource::new_auto()
             .map_err(|e| HeadlessError::Wayland(std::io::Error::other(e)))?;
@@ -153,6 +179,8 @@ impl Headless {
                 }
             })
             .map_err(|e| HeadlessError::EventLoop(e.error))?;
+        self.control =
+            Some(control::listen_in_session(&handle, &name).map_err(HeadlessError::Control)?);
         let poll = self
             .session
             .display
