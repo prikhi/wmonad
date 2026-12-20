@@ -1,0 +1,104 @@
+//! The compositor's state, shared by every backend.
+
+use std::time::Instant;
+
+use smithay::desktop::{PopupManager, Space, Window};
+use smithay::input::keyboard::{Keycode, XkbConfig};
+use smithay::input::{Seat, SeatState};
+use smithay::reexports::calloop::LoopSignal;
+use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
+use smithay::reexports::wayland_server::{Display, DisplayHandle};
+use smithay::wayland::compositor::{CompositorClientState, CompositorState};
+use smithay::wayland::output::OutputManagerState;
+use smithay::wayland::selection::data_device::DataDeviceState;
+use smithay::wayland::shell::xdg::XdgShellState;
+use smithay::wayland::shm::ShmState;
+
+use crate::chords::ReservedChords;
+use crate::outputs::VirtualOutput;
+
+/// Key repeat delay and rate sent to clients.
+const REPEAT_DELAY_MS: i32 = 200;
+const REPEAT_RATE: i32 = 25;
+
+/// The compositor state that Wayland requests and input act on.
+pub(crate) struct Comp {
+    pub(crate) display_handle: DisplayHandle,
+    pub(crate) loop_signal: LoopSignal,
+    pub(crate) started: Instant,
+    pub(crate) space: Space<Window>,
+    pub(crate) popups: PopupManager,
+    pub(crate) compositor_state: CompositorState,
+    pub(crate) xdg_shell_state: XdgShellState,
+    pub(crate) shm_state: ShmState,
+    pub(crate) seat_state: SeatState<Comp>,
+    pub(crate) data_device_state: DataDeviceState,
+    pub(crate) seat: Seat<Comp>,
+    pub(crate) chords: ReservedChords,
+    /// Keys whose press a reserved chord took, so their release is not
+    /// sent to a client that never saw the press.
+    pub(crate) suppressed: Vec<Keycode>,
+    pub(crate) outputs: Vec<VirtualOutput>,
+    /// Kept alive for the `wl_output` and `xdg_output` globals.
+    _output_manager_state: OutputManagerState,
+}
+
+impl Comp {
+    /// The state for a new session on `display`, with one seat that has a
+    /// keyboard and a pointer.
+    pub(crate) fn new(
+        display: &Display<Comp>,
+        loop_signal: LoopSignal,
+    ) -> Result<Self, smithay::input::keyboard::Error> {
+        let dh = display.handle();
+        let mut seat_state = SeatState::new();
+        let mut seat = seat_state.new_wl_seat(&dh, "seat0");
+        seat.add_keyboard(XkbConfig::default(), REPEAT_DELAY_MS, REPEAT_RATE)?;
+        seat.add_pointer();
+        Ok(Self {
+            compositor_state: CompositorState::new::<Self>(&dh),
+            xdg_shell_state: XdgShellState::new::<Self>(&dh),
+            shm_state: ShmState::new::<Self>(&dh, vec![]),
+            data_device_state: DataDeviceState::new::<Self>(&dh),
+            _output_manager_state: OutputManagerState::new_with_xdg_output::<Self>(&dh),
+            display_handle: dh,
+            loop_signal,
+            started: Instant::now(),
+            space: Space::default(),
+            popups: PopupManager::default(),
+            seat_state,
+            seat,
+            chords: ReservedChords::default(),
+            suppressed: Vec::new(),
+            outputs: Vec::new(),
+        })
+    }
+}
+
+/// What the event loop owns: the display, kept beside the state so that
+/// dispatching clients needs no `unsafe`.
+pub(crate) struct Session {
+    pub(crate) display: Display<Comp>,
+    pub(crate) comp: Comp,
+}
+
+impl Session {
+    /// Run every pending client request, then send what is queued.
+    pub(crate) fn dispatch_clients(&mut self) -> std::io::Result<()> {
+        self.display.dispatch_clients(&mut self.comp)?;
+        self.comp.space.refresh();
+        self.comp.popups.cleanup();
+        self.display.flush_clients()
+    }
+}
+
+/// Data the compositor keeps for each connected client.
+#[derive(Default)]
+pub(crate) struct ClientState {
+    pub(crate) compositor_state: CompositorClientState,
+}
+
+impl ClientData for ClientState {
+    fn initialized(&self, _client_id: ClientId) {}
+    fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {}
+}

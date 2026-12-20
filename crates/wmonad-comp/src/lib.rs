@@ -1,4 +1,18 @@
 //! Compositor policy: transactions, deadlines, the fallback layout and the
 //! workarounds for Smithay bugs.
+//!
+//! The nested and headless backends live here too. Both use only Smithay's
+//! safe APIs.
 
 #![forbid(unsafe_code)]
+
+pub mod chords;
+mod error;
+mod handlers;
+pub mod headless;
+mod input;
+pub mod nested;
+mod outputs;
+mod state;
+
+pub use error::{HeadlessError, NestedError};

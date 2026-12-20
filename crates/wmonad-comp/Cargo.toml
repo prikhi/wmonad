@@ -5,3 +5,16 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+
+[dependencies]
+tracing = "0.1.44"
+
+[dependencies.smithay]
+git = "https://github.com/Smithay/smithay"
+rev = "ac5991ed2ac4280bf2af99003f21279dc7a9275f"
+default-features = false
+features = ["wayland_frontend", "desktop", "backend_winit", "renderer_gl"]
+
+[dev-dependencies]
+wayland-client = "0.31.14"
+wayland-protocols = { version = "0.32.13", features = ["client"] }
