@@ -43,11 +43,7 @@ here are the design. Where the code differs, the code is the truth.
 
 - Prefer a package the project already uses. A new dependency's pull
   request reports its health (`commits-and-prs.md`).
-- No partial functions: `head`, `tail`, `init`, `last`, `!!`,
-  `fromJust`, `read`, `error`, `undefined`. Use `NonEmpty`, pattern
-  matching or `readMaybe`.
-- No `unsafePerformIO` or `unsafeCoerce`. Log instead of printing or
-  tracing (`logging.md`).
+- Log instead of printing or tracing (`logging.md`).
 - Explicit import and export lists outside tests. `X.Internal.*` modules
   hold implementation details and only `X` and its own modules import
   them.
@@ -59,7 +55,8 @@ here are the design. Where the code differs, the code is the truth.
   block you while you edit, and never in the published `.cabal` file.
 - Ask before adding a language extension.
 - Format with fourmolu and cabal-gild (`treefmt` runs both).
-- Tests use tasty, tasty-hedgehog and tasty-hunit.
+- Tests use tasty, tasty-hedgehog and tasty-hunit. A test module's name
+  ends in `Test`: `.hlint.yaml` allows partial functions only there.
 
 ## Public API
 

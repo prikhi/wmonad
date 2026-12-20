@@ -23,16 +23,10 @@ request reports its health (`commits-and-prs.md`).
 
 ## Rules
 
-- Every crate root except the two unsafe crates starts with
-  `#![forbid(unsafe_code)]`.
 - Every `unsafe` block has a `// SAFETY:` comment saying why it is sound.
   Ask before you add one. Its issue gets the `R-unsafe` label.
-- Only the unsafe crates depend on `libc` or call FFI. `wmonad-comp` never
-  imports `wmonad-backend` or `wmonad-spawn`. Only the binary links them.
-- No `unwrap`, `expect`, `todo!` or `unimplemented!` outside tests:
-  return errors. Log instead of printing (`logging.md`).
-- Keep clippy's pedantic group on for the workspace. Silence a lint only
-  with `#[expect(lint, reason = "...")]`, never a bare `allow`.
+- Only the unsafe crates depend on `libc` or call FFI.
+- Log instead of printing (`logging.md`).
 - Never block the calloop event loop: no `std::thread::sleep`, no
   blocking file or socket IO, no waiting on the WM. Use calloop timers
   and sources.
