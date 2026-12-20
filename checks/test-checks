@@ -210,6 +210,43 @@ sleeps() {
     expect "$1" "no-sleep: $2" $? "$out"
 }
 
+# A workspace of one crate, checked with the real deny.toml, offline.
+# $1 pass or refusal fragment, $2 case name, then name:license:deps specs:
+# the first is the workspace's crate, the others sit outside it, as
+# crates.io dependencies do. deps is a comma list of path dependencies; a
+# leading "dev=" makes one a dev-dependency.
+denycase() {
+    local expected=$1 name=$2 tree=$scratch/deny-tree spec first=1
+    shift 2
+    rm -rf "$tree" && mkdir -p "$tree/ws" "$tree/ext"
+    for spec in "$@"; do
+        local crate=${spec%%:*} rest=${spec#*:}
+        local license=${rest%%:*} deps=${rest#*:} dep dir up
+        if ((first)); then dir=$tree/ws/$crate up=../../ext; else dir=$tree/ext/$crate up=..; fi
+        mkdir -p "$dir/src"
+        printf '' >"$dir/src/lib.rs"
+        {
+            printf '[package]\nname = "%s"\nversion = "0.0.0"\nedition = "2024"\nlicense = "%s"\n' "$crate" "$license"
+            printf '\n[dependencies]\n'
+            for dep in ${deps//,/ }; do
+                [[ $dep == dev=* ]] || printf '%s = { path = "%s/%s" }\n' "$dep" "$up" "$dep"
+            done
+            printf '\n[dev-dependencies]\n'
+            for dep in ${deps//,/ }; do
+                [[ $dep == dev=* ]] && printf '%s = { path = "%s/%s" }\n' "${dep#dev=}" "$up" "${dep#dev=}"
+            done
+        } >"$dir/Cargo.toml"
+        if ((first)); then
+            printf '[workspace]\nresolver = "3"\nmembers = ["%s"]\n' "$crate" >"$tree/ws/Cargo.toml"
+            first=0
+        fi
+    done
+    cp "$root/deny.toml" "$tree/ws/deny.toml"
+    out=$(cd "$tree/ws" && CARGO_HOME=$scratch/cargo-home cargo generate-lockfile --offline -q 2>&1 &&
+        CARGO_HOME=$scratch/cargo-home cargo deny --offline check licenses bans sources 2>&1)
+    expect "$expected" "cargo-deny: $name" $? "$out"
+}
+
 words() { printf 'word %.0s' $(seq "$1"); }
 seven=$'One. Two. Three. Four. Five. Six. Seven.\n'
 
@@ -361,6 +398,12 @@ sleeps "a test calls std::thread::sleep" "thread::sleep in a test file" crates/x
 sleeps "a test calls std::thread::sleep" "thread::sleep under cfg(test)" crates/x/src/lib.rs $'pub fn f() {}\n#[cfg(test)]\nmod tests {\n    fn t() { std::thread::sleep(d); }\n}\n'
 sleeps "a test calls threadDelay" "threadDelay in a Haskell test" haskell/x/test/ATest.hs $'t = threadDelay 1000\n'
 sleeps "a test calls sleep" "a bare sleep call" crates/x/tests/a.rs $'async fn t() { sleep(d).await; }\n'
+denycase pass "an MIT crate" app:MIT:
+denycase "failed to satisfy license requirements" "a GPL-2.0-only crate" app:MIT:lib lib:GPL-2.0-only:
+denycase pass "a GPL-2.0-only dev-dependency never ships" app:MIT:dev=lib lib:GPL-2.0-only:
+denycase pass "a banned crate as a dev-dependency never ships" app:MIT:dev=smithay smithay:MIT:
+denycase pass "smithay through wmonad-comp" app:MIT:wmonad-comp wmonad-comp:MIT:smithay smithay:MIT:
+denycase "banned" "smithay used directly" app:MIT:smithay smithay:MIT:
 
 if ((failures)); then
     printf '\n%s case(s) failed.\n' "$failures"

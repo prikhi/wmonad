@@ -29,6 +29,7 @@ _check-fast:
     hlint haskell/
     hlint --hint=checks/hlint-core.yaml haskell/wmonad/core
     cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo deny --offline check licenses bans sources
     bash checks/test-checks
     python3 -I checks/mutate-checks
 
