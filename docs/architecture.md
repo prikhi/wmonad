@@ -1013,8 +1013,14 @@ bitmap fonts exist:
 So a 4K panel at scale 2 needs no resampling. Fractional scaling is not
 urgent, but nothing may block a 4K monitor.
 
-`wmonad-text` reads bitmap fonts in OTB form through skrifa, and in BDF
-form with an in-house parser, because the existing BDF crate is EPL-2.0.
+`wmonad-text` reads bitmap fonts in three forms:
+
+- PCF, the common form for bitmap fonts on Linux, gzipped or not, with an
+  in-house parser
+- BDF, with an in-house parser, because the existing BDF crate is EPL-2.0
+- OTB, through skrifa
+
+So a user's installed bitmap font works as it is, with no conversion.
 It draws outline fonts through cosmic-text (a text layout library) and
 swash (a glyph rasterizer). Glyphs a bitmap font lacks fall back to an
 outline font, snapped to the bitmap line height, so titles never become
