@@ -1,0 +1,15 @@
+# Test runner settings for `cargo nextest` (docs/agents/testing.md).
+# Flaky is failing, so nothing retries. A slow test is reported, never
+# killed: only a test that waits on IO gets a timeout, sized to that
+# wait, through an override of its own below.
+
+[profile.default]
+retries = 0
+slow-timeout = "30s"
+
+# A test that waits on a child process, a socket or the compositor
+# fixture gets one override, named by its exact test name, for example:
+#
+# [[profile.default.overrides]]
+# filter = 'test(=fixture::starts_and_quits)'
+# slow-timeout = { period = "10s", terminate-after = 3 }

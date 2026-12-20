@@ -70,6 +70,28 @@ record() {
     printf '## Alternatives\n\nDo nothing. It loses.\n\n## Consequences\n\nMore.\n'
 }
 
+# $1 pass or refusal fragment, $2 case name, $3 tier, then the command.
+# The script runs from a copy beside a test budgets file, so a tier can
+# have a budget small enough to overrun.
+budget() {
+    local dir=$scratch/budget expected=$1 name=$2 tier=$3
+    shift 3
+    rm -rf "$dir" && mkdir -p "$dir"
+    cp "$checks/budget" "$dir/budget"
+    printf '[tiers]\nquick = 60\ntiny = 0.1\n' >"$dir/test-budgets.toml"
+    out=$(python3 -I "$dir/budget" "$tier" -- "$@" 2>&1)
+    expect "$expected" "budget: $name" $? "$out"
+}
+
+# $1 pass or refusal fragment, $2 case name, $3 file name, $4 file text.
+caps() {
+    local dir=$scratch/caps
+    rm -rf "$dir" && mkdir -p "$dir"
+    printf '%s' "$4" >"$dir/$3"
+    out=$(python3 -I "$checks/property-caps" "$dir/$3" 2>&1)
+    expect "$1" "property-caps: $2" $? "$out"
+}
+
 words() { printf 'word %.0s' $(seq "$1"); }
 seven=$'One. Two. Three. Four. Five. Six. Seven.\n'
 
@@ -144,6 +166,19 @@ adr "the Evidence section is empty" "an empty Evidence section" "$(record | sed 
 adr "the Alternatives section is empty" "an empty Alternatives section" "$(record | sed 's/^Do nothing. It loses.$/<!-- the simplest alternative -->/')"
 adr "the Status is not one the process knows" "an unknown status" "$(record Maybe)"
 adr "lacks the heading '## Status'" "a heading inside a code fence" "$(record | sed 's/^## Status$/```\n## Status\n```/')"
+
+budget pass "inside the budget" quick true
+budget pass "a little over the budget, under 150%" tiny sleep 0.11
+budget "took" "over 150% of the budget" tiny sleep 0.2
+budget "has no budget" "an unknown tier" nosuch true
+budget "boom" "the command fails" quick sh -c 'echo boom; exit 3'
+
+caps pass "proptest at the limit" props.rs $'ProptestConfig::with_cases(1000)\n'
+caps pass "hedgehog at the limit" Props.hs $'withTests 1000 prop\n'
+caps pass "no count set" Props.hs $'prop = property $ do pure ()\n'
+caps "sets 1001 cases" "proptest with_cases over the limit" props.rs $'ProptestConfig::with_cases(1_001)\n'
+caps "sets 5000 cases" "proptest cases field over the limit" props.rs $'ProptestConfig { cases: 5000, ..Default::default() }\n'
+caps "sets 2000 cases" "hedgehog over the limit" Props.hs $'withTests (2000) prop\n'
 
 if ((failures)); then
     printf '\n%s case(s) failed.\n' "$failures"

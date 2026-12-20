@@ -1,0 +1,14 @@
+# Wall-time budgets per test tier, in seconds, measured on the owner's
+# machine. checks/budget fails a run that takes more than 150% of its
+# tier's budget. Raise a budget only in a pull request that says why.
+
+[tiers]
+check-fast = 120
+test-rust = 60
+test-hs = 60
+
+# The most cases a property may set in its source. Longer runs raise the
+# count from outside, with PROPTEST_CASES or tasty-hedgehog's
+# --hedgehog-tests, never in the source.
+[properties]
+max-cases = 1000

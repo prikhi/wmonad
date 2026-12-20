@@ -23,5 +23,12 @@ jobs:
       # Actions are pinned to a commit; the comment names its release.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      # Restores the Nix store from the Actions cache and saves it when the
+      # key is new, so a run rebuilds only what changed. GitHub evicts the
+      # least recently used caches past 10 GB (docs/agents/testing.md).
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.lock', 'Cargo.lock', '**/*.cabal') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-
       - name: nix flake check
         run: nix flake check --print-build-logs
