@@ -122,9 +122,10 @@ everywhere. Ask before you:
 Code from niri, Pinnacle, Smithay's examples, xmonad, xmonad-contrib and
 tyrannical may be adapted. Keep its copyright notice in the file, and add
 an entry in `THIRD_PARTY.md`. Never paste code from cosmic-comp, river or
-jay. They are GPL-3.0-only ([cosmic-comp's Cargo.toml], [river's README],
-[jay's Cargo.toml]), and GPL-3.0-only code cannot join GPL-3.0-or-later
-code.
+jay, or from a Pinnacle file marked GPL-3.0-only. Those are GPL-3.0-only
+([cosmic-comp's Cargo.toml], [river's README], [jay's Cargo.toml]). Such
+code would make all of wmonad GPL-3.0-only, which ends the "or later"
+option (`docs/adr/0006-gpl-3-or-later-for-everything.md`).
 
 ## Where to read next
 
