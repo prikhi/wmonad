@@ -105,8 +105,8 @@ ask in the issue.
 Every "ask first" line in any rule file counts. The lines below apply
 everywhere. Ask before you:
 
-- Change the version of a message family in the protocol between the
-  compositor and the WM (`docs/agents/protocol.md`).
+- Change the major version of the protocol between the compositor and
+  the WM (`docs/agents/protocol.md`).
 - Add a crate, a cabal sublibrary or a package.
 - Add `unsafe`, even inside one of the two crates that allow it.
 - Touch licensing. Everything is GPL-3.0-or-later.
