@@ -92,6 +92,78 @@ caps() {
     expect "$1" "property-caps: $2" $? "$out"
 }
 
+root=$(cd "$checks/.." && pwd)
+
+# $1 case name, $2 hlint config, $3 module text, then every name the
+# config must report. A name counts only when hlint's "Found:" shows it.
+hlintbans() {
+    local name=$1 config=$2 text=$3 dir=$scratch/hlint missing=""
+    shift 3
+    rm -rf "$dir" && mkdir -p "$dir"
+    printf '%s' "$text" >"$dir/Fixture.hs"
+    out=$(hlint --hint="$config" "$dir/Fixture.hs" 2>&1)
+    for banned in "$@"; do
+        [[ $out == *"Found:"$'\n'"  $banned"$'\n'* ]] || missing="$missing $banned"
+    done
+    if [[ -z $missing ]]; then
+        printf 'OK   hlint: %s\n' "$name"
+    else
+        printf 'FAIL hlint: %s: not reported:%s\n%s\n' "$name" "$missing" "$out"
+        failures=$((failures + 1))
+    fi
+}
+
+# $1 case name, $2 hlint config, $3 module name, $4 module text: hlint
+# must report nothing.
+hlintclean() {
+    local dir=$scratch/hlint
+    rm -rf "$dir" && mkdir -p "$dir"
+    printf '%s' "$4" >"$dir/$3.hs"
+    out=$(hlint --hint="$2" "$dir/$3.hs" 2>&1)
+    expect pass "hlint: $1" $? "$out"
+}
+
+# A crate that uses the workspace's real lint table and clippy.toml.
+# $1 case name, $2 lib.rs text, then: "pass", or every lint clippy must
+# report as an error.
+clippycase() {
+    local name=$1 text=$2 dir=$scratch/clippy missing=""
+    shift 2
+    rm -rf "$dir" && mkdir -p "$dir/src"
+    {
+        printf '[package]\nname = "fixture"\nversion = "0.0.0"\nedition = "2024"\n\n'
+        printf '[lints]\nworkspace = true\n\n[workspace]\n\n'
+        awk '/^\[workspace\.lints/{p=1} /^\[/ && !/^\[workspace\.lints/{p=0} p' "$root/Cargo.toml"
+    } >"$dir/Cargo.toml"
+    cp "$root/clippy.toml" "$dir/clippy.toml"
+    printf '%s' "$text" >"$dir/src/lib.rs"
+    out=$(cd "$dir" && CARGO_HOME=$scratch/cargo-home CARGO_TARGET_DIR=$scratch/clippy-target \
+        cargo clippy --offline --quiet --all-targets 2>&1)
+    code=$?
+    if [[ $1 == pass ]]; then
+        expect pass "clippy: $name" $code "$out"
+        return
+    fi
+    for lint in "$@"; do
+        grep -Eq "#$lint\$" <<<"$out" || missing="$missing $lint"
+    done
+    if ((code != 0)) && [[ -z $missing ]]; then
+        printf 'OK   clippy: %s\n' "$name"
+    else
+        printf 'FAIL clippy: %s: exit %s, not reported:%s\n%s\n' "$name" "$code" "$missing" "$out"
+        failures=$((failures + 1))
+    fi
+}
+
+# $1 pass or refusal fragment, $2 case name, $3 path under the root, $4 text.
+sleeps() {
+    local tree=$scratch/sleeps
+    rm -rf "$tree" && mkdir -p "$tree/$(dirname "$3")"
+    printf '%s' "$4" >"$tree/$3"
+    out=$(cd "$tree" && python3 -I "$checks/no-sleep" "$3" 2>&1)
+    expect "$1" "no-sleep: $2" $? "$out"
+}
+
 words() { printf 'word %.0s' $(seq "$1"); }
 seven=$'One. Two. Three. Four. Five. Six. Seven.\n'
 
@@ -193,6 +265,31 @@ caps pass "no count set" Props.hs $'prop = property $ do pure ()\n'
 caps "sets 1001 cases" "proptest with_cases over the limit" props.rs $'ProptestConfig::with_cases(1_001)\n'
 caps "sets 5000 cases" "proptest cases field over the limit" props.rs $'ProptestConfig { cases: 5000, ..Default::default() }\n'
 caps "sets 2000 cases" "hedgehog over the limit" Props.hs $'withTests (2000) prop\n'
+
+partials=$'module Fixture where\n\nimport Data.Maybe (fromJust)\nimport System.IO.Unsafe (unsafePerformIO)\nimport Unsafe.Coerce (unsafeCoerce)\n\na = head xs\nb = tail xs\nc = init xs\nd = last xs\ne = xs !! 1\nf = fromJust m\ng = read s\nh = error "no"\ni = undefined\nj = unsafePerformIO io\nk = unsafeCoerce x\n'
+hlintbans "partial functions and unsafe escapes" "$root/.hlint.yaml" "$partials" \
+    head tail init last '!!' fromJust read error undefined unsafePerformIO unsafeCoerce
+hlintclean "partial functions in a test module" "$root/.hlint.yaml" CoreTest \
+    $'module CoreTest where\n\na = head xs\nb = tail xs\nc = init xs\nd = last xs\ne = xs !! 1\ng = read s\nh = error "x"\ni = undefined\n'
+hlintclean "total code" "$root/.hlint.yaml" Fixture $'module Fixture where\n\nf :: [Int] -> Maybe Int\nf (x : _) = Just x\nf [] = Nothing\n'
+clocks=$'module Fixture where\n\na = getCurrentTime\nb = getPOSIXTime\nc = getZonedTime\nd = getCurrentTimeZone\ne = getMonotonicTime\nf = getMonotonicTimeNSec\ng = getCPUTime\nh = randomIO\ni = randomRIO r\nj = newStdGen\nk = getStdGen\nl = initStdGen\nm = newSMGen\nn = initSMGen\n'
+hlintbans "clocks and random sources in the core" "$checks/hlint-core.yaml" "$clocks" \
+    getCurrentTime getPOSIXTime getZonedTime getCurrentTimeZone getMonotonicTime \
+    getMonotonicTimeNSec getCPUTime randomIO randomRIO newStdGen getStdGen initStdGen \
+    newSMGen initSMGen
+hlintclean "time from the event in the core" "$checks/hlint-core.yaml" Fixture \
+    $'module Fixture where\n\nnow :: Event -> Time\nnow = eventNow\n'
+
+clippycase "unwrap, expect, todo, unimplemented and bare allows" $'//! Fixture.\n\n/// Doc.\n#[must_use]\npub fn a(x: Option<u8>) -> u8 {\n    x.unwrap()\n}\n\n/// Doc.\n#[must_use]\npub fn b(x: Option<u8>) -> u8 {\n    x.expect("b")\n}\n\n/// Doc.\npub fn c() {\n    todo!()\n}\n\n/// Doc.\npub fn d() {\n    unimplemented!()\n}\n\n#[allow(dead_code, reason = "fixture")]\nfn e() {}\n\n#[allow(dead_code)]\nfn f() {}\n' \
+    unwrap_used expect_used todo unimplemented allow_attributes allow_attributes_without_reason
+clippycase "unwrap and expect in tests, and expect with a reason" $'//! Fixture.\n\n#[expect(dead_code, reason = "fixture")]\nfn unused() {}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {\n        assert_eq!(Some(1).unwrap(), Some(1).expect("one"));\n    }\n}\n' pass
+
+sleeps pass "a test that waits on nothing" crates/x/tests/a.rs $'#[test]\nfn t() {}\n'
+sleeps pass "a sleep outside the tests" crates/x/src/lib.rs $'pub fn wait() { std::thread::sleep(d); }\n'
+sleeps "a test calls std::thread::sleep" "thread::sleep in a test file" crates/x/tests/a.rs $'#[test]\nfn t() { std::thread::sleep(d); }\n'
+sleeps "a test calls std::thread::sleep" "thread::sleep under cfg(test)" crates/x/src/lib.rs $'pub fn f() {}\n#[cfg(test)]\nmod tests {\n    fn t() { std::thread::sleep(d); }\n}\n'
+sleeps "a test calls threadDelay" "threadDelay in a Haskell test" haskell/x/test/ATest.hs $'t = threadDelay 1000\n'
+sleeps "a test calls sleep" "a bare sleep call" crates/x/tests/a.rs $'async fn t() { sleep(d).await; }\n'
 
 if ((failures)); then
     printf '\n%s case(s) failed.\n' "$failures"

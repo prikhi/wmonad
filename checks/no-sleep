@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Refuse sleeps in tests.
+
+A test that sleeps is slow and flaky: it waits on time instead of the thing
+it needs (docs/agents/testing.md, "Rules"). Checks the Rust files under
+crates/*/tests/, the Rust code after a #[cfg(test)] in crates/*/src/, and
+the Haskell files under haskell/*/test/. Pass files to check them; with
+none, checks the files git knows about.
+"""
+
+import re
+import subprocess
+import sys
+
+SLEEPS = [
+    (re.compile(r"\bthread::sleep\b"), "std::thread::sleep"),
+    (re.compile(r"\bthreadDelay\b"), "threadDelay"),
+    (re.compile(r"\b(tokio::time::)?sleep\s*\("), "sleep"),
+]
+RUST_TESTS = re.compile(r"(^|/)crates/[^/]+/tests/.*\.rs$")
+RUST_SRC = re.compile(r"(^|/)crates/[^/]+/src/.*\.rs$")
+HASKELL_TESTS = re.compile(r"(^|/)haskell/[^/]+/test/.*\.hs$")
+
+problems = []
+
+
+def refuse(where, what, fix):
+    """Record one problem: where it is, what is wrong, how to fix it."""
+    problems.append(f"\nno-sleep: {where}: {what}\n    {fix}")
+
+
+def tracked():
+    """The files git tracks or would track."""
+    out = subprocess.run(
+        ["git", "ls-files", "-co", "--exclude-standard", "--", "crates", "haskell"],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    return out.split()
+
+
+def test_lines(path, lines):
+    """The numbered lines of a file that are test code."""
+    if RUST_TESTS.search(path) or HASKELL_TESTS.search(path):
+        return list(enumerate(lines, start=1))
+    if RUST_SRC.search(path):
+        for index, line in enumerate(lines):
+            if line.strip().startswith("#[cfg(test)]"):
+                return list(enumerate(lines, start=1))[index:]
+    return []
+
+
+def check(path):
+    """Record every sleep in the test code of one file."""
+    with open(path, encoding="utf-8") as handle:
+        lines = handle.read().splitlines()
+    for number, line in test_lines(path, lines):
+        for pattern, name in SLEEPS:
+            if pattern.search(line):
+                refuse(f"{path}:{number}", f"a test calls {name}.",
+                       "Wait on the event itself, or use the fake clock;"
+                       " never sleep in a test. Rules: docs/agents/testing.md.")
+                break
+
+
+def main(argv):
+    for path in argv[1:] or tracked():
+        check(path)
+    if problems:
+        print("".join(problems), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

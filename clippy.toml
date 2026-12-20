@@ -1,0 +1,4 @@
+# Tests may unwrap and expect; everything else returns errors
+# (docs/agents/rust.md, "Rules").
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
