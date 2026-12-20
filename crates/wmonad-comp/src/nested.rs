@@ -16,6 +16,7 @@ use smithay::utils::{Rectangle, Transform};
 use smithay::wayland::socket::ListeningSocketSource;
 use tracing::{info, warn};
 
+use crate::control;
 use crate::error::NestedError;
 use crate::state::{ClientState, Comp, Session};
 
@@ -48,6 +49,7 @@ pub fn run() -> Result<(), NestedError> {
             }
         })
         .map_err(|e| NestedError::EventLoop(e.error))?;
+    let _control = control::listen_in_session(&handle, &name).map_err(NestedError::Control)?;
     let poll = session
         .display
         .backend()

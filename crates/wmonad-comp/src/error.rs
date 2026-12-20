@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use crate::control::ControlError;
+
 /// Why the nested backend could not start or stopped with an error.
 #[derive(Debug)]
 pub enum NestedError {
@@ -13,6 +15,8 @@ pub enum NestedError {
     Keyboard(smithay::input::keyboard::Error),
     /// The window on the host session could not be opened.
     Window(smithay::backend::winit::Error),
+    /// The control socket could not start.
+    Control(ControlError),
 }
 
 impl fmt::Display for NestedError {
@@ -22,6 +26,7 @@ impl fmt::Display for NestedError {
             Self::Wayland(err) => write!(f, "the Wayland display could not start: {err}"),
             Self::Keyboard(err) => write!(f, "the keyboard could not load its keymap: {err}"),
             Self::Window(err) => write!(f, "the nested window could not open: {err}"),
+            Self::Control(err) => write!(f, "{err}"),
         }
     }
 }
@@ -37,6 +42,8 @@ pub enum HeadlessError {
     Wayland(std::io::Error),
     /// The seat's keyboard could not load its keymap.
     Keyboard(smithay::input::keyboard::Error),
+    /// The control socket could not start.
+    Control(ControlError),
 }
 
 impl fmt::Display for HeadlessError {
@@ -45,6 +52,7 @@ impl fmt::Display for HeadlessError {
             Self::EventLoop(err) => write!(f, "the event loop failed: {err}"),
             Self::Wayland(err) => write!(f, "the Wayland display failed: {err}"),
             Self::Keyboard(err) => write!(f, "the keyboard could not load its keymap: {err}"),
+            Self::Control(err) => write!(f, "{err}"),
         }
     }
 }
