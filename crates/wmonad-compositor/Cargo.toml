@@ -12,3 +12,6 @@ wmonad-backend = { path = "../wmonad-backend" }
 wmonad-spawn = { path = "../wmonad-spawn" }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.20", features = ["env-filter"] }
+
+[lints]
+workspace = true

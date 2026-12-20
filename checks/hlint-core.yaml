@@ -1,0 +1,20 @@
+# hlint settings for the pure core only (haskell/wmonad/core). The WM's
+# decisions must replay exactly, so the core reads no clock and no random
+# source: time comes from the event's now, randomness from the seeded
+# streams in WMonad.Core.Random (docs/agents/protocol.md, "Shape";
+# docs/agents/haskell.md, "Design").
+- functions:
+  - {name: getCurrentTime, within: [], message: "the core reads no clock: take the time from the event's now (docs/agents/haskell.md, Design)"}
+  - {name: getPOSIXTime, within: [], message: "the core reads no clock: take the time from the event's now (docs/agents/haskell.md, Design)"}
+  - {name: getZonedTime, within: [], message: "the core reads no clock: take the time from the event's now (docs/agents/haskell.md, Design)"}
+  - {name: getCurrentTimeZone, within: [], message: "the core reads no clock: take the time from the event's now (docs/agents/haskell.md, Design)"}
+  - {name: getMonotonicTime, within: [], message: "the core reads no clock: take the time from the event's now (docs/agents/haskell.md, Design)"}
+  - {name: getMonotonicTimeNSec, within: [], message: "the core reads no clock: take the time from the event's now (docs/agents/haskell.md, Design)"}
+  - {name: getCPUTime, within: [], message: "the core reads no clock: take the time from the event's now (docs/agents/haskell.md, Design)"}
+  - {name: randomIO, within: [], message: "the core reads no random source: draw from a stream in WMonad.Core.Random (docs/agents/haskell.md, Design)"}
+  - {name: randomRIO, within: [], message: "the core reads no random source: draw from a stream in WMonad.Core.Random (docs/agents/haskell.md, Design)"}
+  - {name: newStdGen, within: [], message: "the core reads no random source: draw from a stream in WMonad.Core.Random (docs/agents/haskell.md, Design)"}
+  - {name: getStdGen, within: [], message: "the core reads no random source: draw from a stream in WMonad.Core.Random (docs/agents/haskell.md, Design)"}
+  - {name: initStdGen, within: [], message: "the core reads no random source: draw from a stream in WMonad.Core.Random (docs/agents/haskell.md, Design)"}
+  - {name: newSMGen, within: [], message: "the core reads no random source: draw from a stream in WMonad.Core.Random (docs/agents/haskell.md, Design)"}
+  - {name: initSMGen, within: [], message: "the core reads no random source: draw from a stream in WMonad.Core.Random (docs/agents/haskell.md, Design)"}

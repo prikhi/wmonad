@@ -1,0 +1,12 @@
+Check Where Unsafe Lives, Rule File Lengths And Em-Dashes
+
+Three rules that only prose stood behind now fail checks: unsafe Rust
+stays in its two crates, the agent rule files stay short enough to read
+whole, and Markdown has no em-dashes. Part of #18
+
+- checks/unsafe-placement refuses unsafe outside wmonad-backend and
+  wmonad-spawn, a crate root elsewhere without forbid(unsafe_code), and a
+  dependency of wmonad-comp on either unsafe crate.
+- checks/agent-files keeps AGENTS.md under 150 lines, each rule and
+  reference file under 200, and CLAUDE.md the one line @AGENTS.md.
+- checks/no-em-dash refuses em-dashes in Markdown.

@@ -7,3 +7,14 @@ version = "0.0.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/prikhi/wmonad"
+
+# Lints for every crate (docs/agents/rust.md, "Rules"). A lint is silenced
+# only with #[expect(lint, reason = "...")]; a bare #[allow] is refused.
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+todo = "deny"
+unimplemented = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"

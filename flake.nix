@@ -109,6 +109,16 @@
             ];
           };
 
+          # The workspace's clippy lints (Cargo.toml), every warning an error.
+          wmonad-clippy = wmonad-crates.overrideAttrs (_: {
+            pname = "wmonad-clippy";
+            buildPhase = ''
+              cargo clippy --workspace --all-targets --offline --locked -- -D warnings
+            '';
+            doCheck = false;
+            installPhase = "touch $out";
+          });
+
           # The tools `just check-fast` runs, so the pre-push hook works
           # outside the dev shell too.
           checkFastTools = [
@@ -119,6 +129,8 @@
             pkgs.python3
             pkgs.git
             haskellPackages.ghc
+            haskellPackages.hlint
+            rustToolchain
           ];
         in
         {
@@ -218,6 +230,18 @@
               entry = "${lib.getExe pkgs.python3} -I ${./checks/no-em-dash}";
               files = "\\.md$";
             };
+            no-sleep = {
+              enable = true;
+              name = "no sleeps in tests";
+              entry = "${lib.getExe pkgs.python3} -I ${./checks/no-sleep}";
+              files = "^(crates|haskell)/";
+            };
+            hlint-core = {
+              enable = true;
+              name = "hlint: no clock or random source in the core";
+              entry = "${lib.getExe haskellPackages.hlint} --hint=${./checks/hlint-core.yaml}";
+              files = "^haskell/wmonad/core/.*\\.hs$";
+            };
             check-fast = {
               enable = true;
               name = "just check-fast";
@@ -240,7 +264,7 @@
 
           checks = {
             # Building a package runs its test suite.
-            inherit wmonad-crates;
+            inherit wmonad-crates wmonad-clippy;
             inherit (haskellPackages) wmonad;
 
             # The table tests of the scripts in checks/, so a check that can
@@ -253,10 +277,15 @@
                     pkgs.git
                     pkgs.python3
                     haskellPackages.ghc
+                    haskellPackages.hlint
+                    rustToolchain
                   ];
                 }
                 ''
                   cp -r ${./checks} checks && chmod -R u+w checks
+                  # The lint settings the table tests read from the root.
+                  cp ${./Cargo.toml} Cargo.toml && cp ${./clippy.toml} clippy.toml
+                  cp ${./.hlint.yaml} .hlint.yaml
                   bash checks/test-checks
                   python3 -I checks/mutate-checks .
                   touch $out
