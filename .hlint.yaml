@@ -1,0 +1,15 @@
+# hlint settings for every Haskell file. Partial functions and unsafe
+# escapes are banned outside test modules, whose names end in Test
+# (docs/agents/haskell.md, "Code").
+- functions:
+  - {name: head, within: ['**.*Test'], message: "head fails on an empty list: match on the list or use NonEmpty (docs/agents/haskell.md, Code)"}
+  - {name: tail, within: ['**.*Test'], message: "tail fails on an empty list: match on the list or use NonEmpty (docs/agents/haskell.md, Code)"}
+  - {name: init, within: ['**.*Test'], message: "init fails on an empty list: match on the list or use NonEmpty (docs/agents/haskell.md, Code)"}
+  - {name: last, within: ['**.*Test'], message: "last fails on an empty list: match on the list or use NonEmpty (docs/agents/haskell.md, Code)"}
+  - {name: '!!', within: ['**.*Test'], message: "!! fails past the end: use a total lookup such as listToMaybe . drop n (docs/agents/haskell.md, Code)"}
+  - {name: fromJust, within: ['**.*Test'], message: "fromJust fails on Nothing: match on the Maybe (docs/agents/haskell.md, Code)"}
+  - {name: read, within: ['**.*Test'], message: "read fails on bad input: use readMaybe (docs/agents/haskell.md, Code)"}
+  - {name: error, within: ['**.*Test'], message: "error crashes the WM: return a typed error (docs/agents/haskell.md, Code)"}
+  - {name: undefined, within: ['**.*Test'], message: "undefined crashes the WM: write the value or return a typed error (docs/agents/haskell.md, Code)"}
+  - {name: unsafePerformIO, within: [], message: "unsafePerformIO hides IO from the pure model: move the IO to wmonad:runtime (docs/agents/haskell.md, Code)"}
+  - {name: unsafeCoerce, within: [], message: "unsafeCoerce bypasses the type checker: use a typed conversion (docs/agents/haskell.md, Code)"}

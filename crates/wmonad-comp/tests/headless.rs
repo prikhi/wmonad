@@ -4,6 +4,11 @@
 //! same thread: each exchange lets the server and then the client handle
 //! what the other sent.
 
+#![expect(
+    clippy::expect_used,
+    reason = "the test client's helpers are test code and should fail loudly"
+)]
+
 use std::os::unix::net::UnixStream;
 
 use wayland_client::protocol::{wl_compositor, wl_keyboard, wl_registry, wl_seat, wl_surface};

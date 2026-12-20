@@ -62,7 +62,7 @@ def mutants():
         # Turn this one refusal into a call that records nothing.
         mutated = adr[:start] + "(lambda *_: None)(" + adr[call_end:]
         yield (f"adr: {label[:60]}", "adr", mutated)
-    for name in ("budget", "property-caps"):
+    for name in ("budget", "property-caps", "no-sleep"):
         text = (repo / "checks" / name).read_text()
         for match in re.finditer(r"\n(\s+)refuse\(", text):
             start = match.start(0) + len(match.group(1)) + 1
@@ -79,6 +79,29 @@ def mutants():
         assert caps.count(old) == 1, old
         yield (f"property-caps: {old} -> {new}", "property-caps",
                caps.replace(old, new))
+    no_sleep = (repo / "checks/no-sleep").read_text()
+    for label in re.findall(r'\), "([^"]+)"\),', no_sleep):
+        marker = f'"{label}"),'
+        start = no_sleep.rindex("(re.compile(", 0, no_sleep.index(marker))
+        end = no_sleep.index(marker) + len(marker)
+        yield (f"no-sleep: pattern {label}", "no-sleep",
+               no_sleep[:start] + f'(re.compile(r"(?!x)x"), "{label}"),'
+               + no_sleep[end:])
+    # The lint settings outside checks/: each ban and each deny, removed.
+    for file in (".hlint.yaml", "checks/hlint-core.yaml"):
+        text = (repo / file).read_text()
+        for line in text.splitlines(keepends=True):
+            if line.lstrip().startswith("- {name:"):
+                yield (f"{file}: drop {line.strip()[:40]}", file,
+                       text.replace(line, "", 1))
+    cargo = (repo / "Cargo.toml").read_text()
+    for lint in re.findall(r'^(\w+) = "deny"$', cargo, re.MULTILINE):
+        yield (f"Cargo.toml: {lint} allowed", "Cargo.toml",
+               cargo.replace(f'{lint} = "deny"', f'{lint} = "allow"', 1))
+    clippy = (repo / "clippy.toml").read_text()
+    for key in re.findall(r"^([\w-]+) = true$", clippy, re.MULTILINE):
+        yield (f"clippy.toml: {key} off", "clippy.toml",
+               clippy.replace(f"{key} = true", f"{key} = false", 1))
     prose = (repo / "checks/prose").read_text()
     for match in re.finditer(r"yield \(where, ", prose):
         label = prose[match.end():prose.index("\n", match.end())].strip()
@@ -91,13 +114,23 @@ def mutants():
         yield (f"prose: limit {old} -> {new}", "prose", prose.replace(old, new))
 
 
+# Settings outside checks/ that the table tests read from the root.
+ROOT_FILES = ["Cargo.toml", "clippy.toml", ".hlint.yaml"]
+
+
 def survives(mutant):
-    """Run the table tests against one mutant in its own copy of checks/."""
+    """Run the table tests against one mutant in its own copy of checks/
+    and of the root settings. A mutant names its file from the root when
+    the name has a slash or is a root setting, else from checks/."""
     name, file, text = mutant
     with tempfile.TemporaryDirectory() as tmp:
-        checks = pathlib.Path(tmp) / "checks"
+        root = pathlib.Path(tmp)
+        checks = root / "checks"
         shutil.copytree(repo / "checks", checks)
-        (checks / file).write_text(text)
+        for setting in ROOT_FILES:
+            shutil.copyfile(repo / setting, root / setting)
+        target = root / file if "/" in file or file in ROOT_FILES else checks / file
+        target.write_text(text)
         return name, run_tests(checks) == 0
 
 

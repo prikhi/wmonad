@@ -22,6 +22,10 @@ _check-fast:
     python3 -I checks/doc-snippets
     python3 -I checks/adr
     python3 -I checks/property-caps
+    python3 -I checks/no-sleep
+    hlint haskell/
+    hlint --hint=checks/hlint-core.yaml haskell/wmonad/core
+    cargo clippy --workspace --all-targets --locked -- -D warnings
     bash checks/test-checks
     python3 -I checks/mutate-checks
 
