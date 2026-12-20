@@ -1,0 +1,55 @@
+name: Decision
+description: >-
+  A question about how wmonad should be built that needs the owner's
+  answer. An accepted answer becomes an ADR in docs/adr/.
+title: "Decide <The Question, In Title Case>"
+type: Decision
+labels: ["S-needs-triage", "S-needs-owner"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A decision rests on evidence. Give sources with a link and the
+        date you read them, or measurements with the command that took
+        them (docs/adr/README.md).
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: The decision to make, in one or two sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: >-
+        Why it must be decided now, and the ADRs, issues or sections of
+        docs/architecture.md it touches.
+    validations:
+      required: true
+  - type: textarea
+    id: options
+    attributes:
+      label: Options and evidence
+      description: Each option, with the evidence for and against it.
+    validations:
+      required: true
+  - type: textarea
+    id: simplest
+    attributes:
+      label: Simplest alternative
+      description: >-
+        Do nothing, use something that exists, or use less machinery,
+        argued at its strongest.
+    validations:
+      required: true
+  - type: textarea
+    id: recommendation
+    attributes:
+      label: Recommendation
+      description: >-
+        The option you recommend and why. If the evidence is thin, name
+        the spike that would measure it.
+    validations:
+      required: false
