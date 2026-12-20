@@ -247,6 +247,20 @@ denycase() {
     expect "$expected" "cargo-deny: $name" $? "$out"
 }
 
+# A Haskell package with a public module and a private core.
+# $1 pass or refusal fragment, $2 case name, $3 the public module's text,
+# $4 the re-export list's text, $5 the core stanza's visibility line.
+reexports() {
+    local tree=$scratch/reexport-tree
+    rm -rf "$tree" && mkdir -p "$tree/haskell/wmonad/src"
+    printf '%s' "$3" >"$tree/haskell/wmonad/src/WMonad.hs"
+    printf '%s' "$4" >"$tree/haskell/wmonad/core-reexports.txt"
+    printf 'cabal-version: 3.4\nname: wmonad\n\nlibrary core\n%s  hs-source-dirs: core\n\nexecutable wmonad\n  main-is: Main.hs\n' "$5" \
+        >"$tree/haskell/wmonad/wmonad.cabal"
+    out=$(python3 -I "$checks/core-reexports" "$tree" 2>&1)
+    expect "$1" "core-reexports: $2" $? "$out"
+}
+
 words() { printf 'word %.0s' $(seq "$1"); }
 seven=$'One. Two. Three. Four. Five. Six. Seven.\n'
 
@@ -404,6 +418,22 @@ denycase pass "a GPL-2.0-only dev-dependency never ships" app:MIT:dev=lib lib:GP
 denycase pass "a banned crate as a dev-dependency never ships" app:MIT:dev=smithay smithay:MIT:
 denycase pass "smithay through wmonad-comp" app:MIT:wmonad-comp wmonad-comp:MIT:smithay smithay:MIT:
 denycase "banned" "smithay used directly" app:MIT:smithay smithay:MIT:
+
+private=$'  visibility: private\n'
+reexports pass "the core imported, not re-exported" \
+    $'module WMonad (run) where\n\nimport WMonad.Core (run)\n' $'# none\n' "$private"
+reexports pass "a listed core module re-exported" \
+    $'module WMonad (\n    module WMonad.Core.Layout,\n) where\n\nimport WMonad.Core.Layout\n' \
+    $'# allowed\nWMonad.Core.Layout\n' "$private"
+reexports pass "a re-export in a comment" \
+    $'module WMonad (\n    -- module WMonad.Core,\n    run,\n) where\n' $'# none\n' "$private"
+reexports "re-exports WMonad.Core.Layout" "an unlisted core module re-exported" \
+    $'module WMonad (\n    module WMonad.Core.Layout,\n) where\n\nimport WMonad.Core.Layout\n' \
+    $'# none\n' "$private"
+reexports "re-exports WMonad.Core" "the core's root module re-exported" \
+    $'module WMonad (module WMonad.Core) where\n\nimport WMonad.Core\n' $'# none\n' "$private"
+reexports "the core library is not private" "a public core library" \
+    $'module WMonad (run) where\n' $'# none\n' ""
 
 if ((failures)); then
     printf '\n%s case(s) failed.\n' "$failures"

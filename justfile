@@ -25,6 +25,7 @@ _check-fast:
     python3 -I checks/unsafe-placement
     python3 -I checks/agent-files
     python3 -I checks/no-em-dash
+    python3 -I checks/core-reexports
     python3 -I checks/no-sleep
     hlint haskell/
     hlint --hint=checks/hlint-core.yaml haskell/wmonad/core
