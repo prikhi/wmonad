@@ -1,0 +1,6 @@
+// Fragments are pieces of CHANGELOG.md, so they start with text, not a
+// heading. Every other rule is the one for pages people read.
+{
+  "extends": "../.markdownlint.jsonc",
+  "MD041": false
+}

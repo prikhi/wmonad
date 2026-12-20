@@ -1,0 +1,39 @@
+{#-
+  One release of CHANGELOG.md, below the title line towncrier writes.
+  Each fragment is one list item, and towncrier indents the fragment's
+  later lines under it. The issue links go at the end of the fragment's
+  first paragraph, one per line, so a code block later in the fragment
+  stays closed and no line grows long.
+-#}
+{%- set nl = "\n" -%}
+{%- set found = namespace(any=false) -%}
+{%- for section, _ in sections.items() -%}
+{%- for category, val in definitions.items() if category in sections[section] -%}
+{%- set found.any = true -%}
+{{- "### " ~ definitions[category]['name'] ~ nl ~ nl -}}
+{%- set entries = sections[section][category] -%}
+{#- A list with a several-paragraph item gets a blank line between items. -#}
+{%- set loose = namespace(any=false) -%}
+{%- for text in entries.keys() if (nl ~ nl) in text -%}
+{%- set loose.any = true -%}
+{%- endfor -%}
+{%- set gap = nl if loose.any else "" -%}
+{%- for text, values in entries.items() -%}
+{%- set links = [] -%}
+{%- for v in values -%}
+{%- set _ = links.append(nl ~ "  " ~ v) -%}
+{%- endfor -%}
+{%- set paragraphs = text.split(nl ~ nl) -%}
+{%- if paragraphs[0].startswith("```") or paragraphs[0].startswith("~~~") -%}
+{{- "- " ~ text ~ ((nl ~ (links | join(""))) if links else "") ~ nl -}}
+{%- else -%}
+{{- "- " ~ ([paragraphs[0] ~ (links | join(""))] + paragraphs[1:]) | join(nl ~ nl) ~ nl -}}
+{%- endif -%}
+{{- gap if not loop.last else "" -}}
+{%- endfor -%}
+{{- nl -}}
+{%- endfor -%}
+{%- endfor -%}
+{%- if not found.any -%}
+{{- "No changes that users can see." ~ nl ~ nl -}}
+{%- endif -%}

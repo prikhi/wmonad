@@ -1,0 +1,12 @@
+[package]
+name = "wmonad-compositor"
+description = "The wmonad compositor binary, which wires the other crates together"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+wmonad-comp = { path = "../wmonad-comp" }
+wmonad-backend = { path = "../wmonad-backend" }
+wmonad-spawn = { path = "../wmonad-spawn" }
