@@ -96,10 +96,13 @@ issue that builds it.
 
 ## Ask first
 
-The owner's agents stop and ask the owner in their session. A question
-that can wait goes in the issue, with the `S-needs-owner` label. Outside
-contributors ask in the issue. Every "ask first" line in any rule file
-counts. The lines below apply everywhere. Ask before you:
+The owner's agents stop and ask the owner in their session, never only
+on GitHub. A question that can wait still comes through the session. The
+`S-needs-owner` label may mark the issue as waiting. Outside contributors
+ask in the issue.
+
+Every "ask first" line in any rule file counts. The lines below apply
+everywhere. Ask before you:
 
 - Change the version of a message family in the protocol between the
   compositor and the WM (`docs/agents/protocol.md`).
@@ -131,6 +134,7 @@ code.
 | writing or fixing tests or benchmarks          | `docs/agents/testing.md`           |
 | adding log lines or debugging a running build  | `docs/agents/logging.md`           |
 | writing docs, doc comments or any Markdown     | `docs/agents/docs-style.md`        |
+| drawing anything on screen, or writing a user message | `docs/agents/ui.md`         |
 | trimming or splitting the rule files           | `docs/agents/maintaining-rules.md` |
 | preparing a milestone's dogfooding checklist   | `docs/agents/planning.md`          |
 | asked to cut a release                         | stop: releases are the owner's     |

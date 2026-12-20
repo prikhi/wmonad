@@ -34,10 +34,13 @@ An open issue is ready for work, except in these cases:
 - **Blocked:** comment on the issue with what blocks you and what you
   tried. Add the blocked-by link, and stop. Never widen the scope to get
   unblocked.
-- **A question only the owner can answer:** write it in the issue, add
-  `S-needs-owner`, and stop. Remove the label when the owner answers.
+- **A question only the owner can answer:** ask it in your session, in
+  one or two plain sentences, and stop. Never ask it only on GitHub.
   Design choices, public names and changes to an ADR are such questions.
   ADRs are the one-page decision records in `docs/adr/`.
+- **While you wait for the answer:** you may add `S-needs-owner` to mark
+  the issue as waiting. Remove the label when the owner answers, and
+  record the answer in the issue.
 
 ## Done
 
@@ -113,6 +116,38 @@ M4 comes in two halves: M4a (on the metal) and M4b (daily driver).
 A milestone closes when the owner signs off its demo and has dogfooded the
 build. The research milestones R1 to R4 hold spikes. A spike is a short
 experiment that answers one question. It ends in an ADR, not in code.
+
+## Quality pass at each milestone's close
+
+Code written mostly by agents decays in measurable ways: less
+refactoring, more duplicated code, rising complexity. Passing tests do not
+stop it. So each milestone's close runs one pass over the whole codebase.
+
+The pass files issues for what it finds. It fixes nothing itself. It
+records the milestone's size and complexity numbers as the next pass's
+baseline.
+
+The lenses, most valuable first:
+
+1. Hotspots: code that is both complex and changes often, from the git
+   history. Look there first. Leave quiet code alone, even if it is ugly.
+2. Change coupling: files that always change together, mostly across the
+   Rust and Haskell boundary. It shows a missing abstraction or
+   architecture drift.
+3. Rules as checks: every rule that exists only as prose gets a check, or
+   an issue to build one. Check `docs/architecture.md` against the code.
+4. Decay numbers: duplicated code, refactored lines against added lines,
+   and lint and complexity counts, each against the last milestone.
+5. Performance: benchmark history across the milestone, with a noise
+   threshold. It catches slow drift that one pull request does not show.
+6. Configurability: behavior that got hard-coded but should be a config
+   value.
+7. Stability: flaky or slow tests, mutants that survive, and crashes and
+   banners seen while dogfooding.
+8. Dead code and dependencies: unused code, risky code without tests,
+   and outdated, vulnerable or unused dependencies.
+9. What users see: messages against `ui.md`, configs that broke, and
+   whether each deprecation was announced.
 
 ## Dogfooding
 
