@@ -159,6 +159,12 @@
               entry = "${lib.getExe pkgs.python3} -I ${./checks/rule-history}";
               files = "^(AGENTS\\.md|docs/agents/.*\\.md)$";
             };
+            adr = {
+              enable = true;
+              name = "ADR shape";
+              entry = "${lib.getExe pkgs.python3} -I ${./checks/adr}";
+              files = "^docs/adr/[0-9].*\\.md$";
+            };
             check-fast = {
               enable = true;
               name = "just check-fast";

@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Keep every architecture decision record (ADR) in one shape.
+
+Refuses an ADR under docs/adr/ whose file name is not NNNN-kebab-title.md,
+that lacks one of the required headings, whose Evidence or Alternatives
+section is empty, or whose Status is not one the process knows. Pass files
+to check them; with none, checks the ADRs git knows about.
+"""
+
+import re
+import subprocess
+import sys
+
+HEADINGS = ["Status", "Context", "Decision", "Evidence", "Alternatives",
+            "Consequences"]
+MUST_HAVE_TEXT = ["Evidence", "Alternatives"]
+STATUS = re.compile(r"^(Proposed|Accepted|Rejected|Superseded by \[?\d{4}\b.*)$")
+NAME = re.compile(r"(^|/)\d{4}-[a-z0-9]+(-[a-z0-9]+)*\.md$")
+
+ADVICE = """
+An ADR holds one decision with its evidence and the simplest alternative,
+argued at its strongest. The template and the rules for proposing,
+accepting and superseding an ADR are in docs/adr/README.md.
+"""
+
+problems = []
+
+
+def refuse(where, what, fix):
+    """Record one problem: where it is, what is wrong, how to fix it."""
+    problems.append(f"\nadr: {where}: {what}\n    {fix}")
+
+
+def adr_files():
+    """The ADRs git tracks or would track."""
+    out = subprocess.run(
+        ["git", "ls-files", "-co", "--exclude-standard", "--",
+         "docs/adr/[0-9]*.md"],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    return out.split()
+
+
+def sections(text):
+    """Map each level-2 heading to its lines, skipping code fences."""
+    found, current, fence = {}, None, False
+    for line in text.splitlines():
+        if line.lstrip().startswith("```"):
+            fence = not fence
+        if not fence and line.startswith("## "):
+            current = line[3:].strip()
+            found[current] = []
+        elif current is not None:
+            found[current].append(line)
+    return found
+
+
+def has_text(lines):
+    """True when the lines hold more than blank lines and HTML comments."""
+    body = re.sub(r"<!--.*?-->", "", "\n".join(lines), flags=re.S)
+    return body.strip() != ""
+
+
+def check(path):
+    """Record every problem in one ADR."""
+    if not NAME.search(path):
+        refuse(path, "the file name is not NNNN-kebab-title.md.",
+               "Rename it to the next free number and a short title in"
+               " lower case, joined by dashes.")
+    with open(path, encoding="utf-8") as handle:
+        found = sections(handle.read())
+    for heading in HEADINGS:
+        if heading not in found:
+            refuse(path, f"it lacks the heading '## {heading}'.",
+                   "Add the section; the template lists all six.")
+    for heading in MUST_HAVE_TEXT:
+        if heading in found and not has_text(found[heading]):
+            refuse(path, f"the {heading} section is empty.",
+                   "Give the sources with the date you read them, or the"
+                   " measurements, and argue the simplest alternative.")
+    if "Status" in found:
+        lines = [line.strip() for line in found["Status"] if line.strip()]
+        if not lines or not STATUS.match(lines[0]):
+            refuse(path, "the Status is not one the process knows.",
+                   "Write Proposed, Accepted, Rejected or 'Superseded by"
+                   " NNNN' as the section's first line.")
+
+
+def main(argv):
+    for path in argv[1:] or adr_files():
+        check(path)
+    if problems:
+        print("".join(problems), file=sys.stderr)
+        print(ADVICE, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
