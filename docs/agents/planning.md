@@ -3,28 +3,38 @@
 Read this before you claim, file, triage, block on, finish or close an
 issue.
 
-## Who hands out work
+## Pick an issue
 
-Every one of the owner's agents acts as the owner's account. So "assigned
-to me" cannot tell two agents apart. One dispatcher hands out issue
-numbers: the owner, or one session that the owner runs for it.
-
-- Work only on the issue number you were given. Never pick one yourself.
-- One issue, one branch, one worktree.
+The wmonad GitHub Project is the work queue. Several agents can work at
+once, so each agent picks its own issue and claims it.
 
 An open issue is ready for work, except in these cases:
 
 - It is an epic that is not yet split into tasks.
 - An open issue blocks it.
 - It has the `S-needs-owner` label or the `S-needs-triage` label.
+- Its Status is not Todo.
+
+If the owner names an issue, work on that issue. If not, pick the ready
+issue in the earliest open milestone with the highest Priority. Between
+equal issues, pick the lowest issue number.
+
+One issue, one branch, one worktree.
 
 ## Claim
 
-- **The owner's agents:** assign the owner, and set the issue's Status to
-  In progress in the wmonad Project. Comment with your session's name and
-  your branch.
-- **Outside contributors:** a draft pull request with `Closes #N` in its
-  body is the claim.
+Every one of the owner's agents acts as the owner's account. So "assigned
+to me" cannot tell two agents apart. The claim comment does.
+
+1. Post a comment that starts with `Claimed by session <name>` and names
+   your branch.
+2. Assign the owner, and set the issue's Status to In progress.
+3. Read the issue's comments again. If an earlier claim comment from
+   another session exists, delete your claim, set nothing else, and pick
+   again.
+
+Outside contributors claim an issue with a draft pull request that has
+`Closes #N` in its body.
 
 ## While you work
 

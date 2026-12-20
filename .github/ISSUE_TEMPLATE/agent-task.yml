@@ -1,8 +1,8 @@
 name: Agent task
 description: >-
-  A small, checkable task an agent can finish in one branch. The
-  dispatcher hands it out once every field below is filled in, it has no
-  open blocker, and it does not carry S-needs-owner.
+  A small, checkable task an agent can finish in one branch. An agent may
+  pick it once every field below is filled in, it has no open blocker,
+  and it does not carry S-needs-owner.
 title: "<What Changes, In Title Case>"
 type: Task
 labels: ["S-needs-triage"]
@@ -82,7 +82,7 @@ body:
       label: Dependencies
       description: >-
         Issues this one is blocked by. Also add them as native blocked-by
-        links; the links are what the dispatcher reads.
+        links; agents read the links to see what is ready.
       placeholder: "none"
     validations:
       required: true
