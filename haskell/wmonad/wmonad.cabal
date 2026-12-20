@@ -39,7 +39,7 @@ library
   hs-source-dirs: src
   exposed-modules: WMonad
   build-depends:
-    base >=4.21 && <4.22,
+    base >=4.21 && <4.23,
     wmonad:core,
     wmonad:runtime,
 
@@ -54,7 +54,7 @@ library core
     WMonad.Core.Random
 
   build-depends:
-    base >=4.21 && <4.22,
+    base >=4.21 && <4.23,
     splitmix >=0.1.3 && <0.2,
 
 -- The IO side: the socket reader and writer, framing and the log queue.
@@ -64,7 +64,7 @@ library runtime
   hs-source-dirs: runtime
   exposed-modules: WMonad.Runtime
   build-depends:
-    base >=4.21 && <4.22,
+    base >=4.21 && <4.23,
     wmonad:core,
 
 executable wmonad
@@ -72,7 +72,7 @@ executable wmonad
   hs-source-dirs: app
   main-is: Main.hs
   build-depends:
-    base >=4.21 && <4.22,
+    base >=4.21 && <4.23,
     wmonad,
     wmonad:core,
     wmonad:runtime,
@@ -84,7 +84,7 @@ test-suite wmonad-test
   main-is: Main.hs
   other-modules: CoreTest
   build-depends:
-    base >=4.21 && <4.22,
+    base >=4.21 && <4.23,
     hedgehog >=1.7 && <1.8,
     tasty >=1.5 && <1.6,
     tasty-golden >=2.3.6 && <2.4,
