@@ -13,3 +13,10 @@
   - {name: undefined, within: ['**.*Test'], message: "undefined crashes the WM: write the value or return a typed error (docs/agents/haskell.md, Code)"}
   - {name: unsafePerformIO, within: [], message: "unsafePerformIO hides IO from the pure model: move the IO to wmonad:runtime (docs/agents/haskell.md, Code)"}
   - {name: unsafeCoerce, within: [], message: "unsafeCoerce bypasses the type checker: use a typed conversion (docs/agents/haskell.md, Code)"}
+
+# Module fences: an X.Internal module is imported only by X and X's own
+# modules (docs/agents/haskell.md, "Code"). hlint merges the `within` lists
+# of every restriction an import matches, so each tree gets exactly one
+# fence, in this form, and checks/internal-fences requires it:
+#     - {name: [X.Internal, X.Internal.**], within: [X, X.**]}
+- modules: []

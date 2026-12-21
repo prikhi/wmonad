@@ -453,6 +453,34 @@ denycase pass "a banned crate as a dev-dependency never ships" app:MIT:dev=smith
 denycase pass "smithay through wmonad-comp" app:MIT:wmonad-comp wmonad-comp:MIT:smithay smithay:MIT:
 denycase "banned" "smithay used directly" app:MIT:smithay smithay:MIT:
 
+# A repository with Haskell modules and an .hlint.yaml.
+# $1 pass or refusal fragment, $2 case name, $3 the .hlint.yaml text,
+# then module names, each written as a file under haskell/.
+fencecase() {
+    local tree=$scratch/fence-tree expected=$1 name=$2 hlint=$3 module
+    shift 3
+    rm -rf "$tree" && mkdir -p "$tree/haskell"
+    printf '%s' "$hlint" >"$tree/.hlint.yaml"
+    for module in "$@"; do
+        mkdir -p "$tree/haskell/$(dirname "${module//.//}")"
+        printf 'module %s () where\n' "$module" >"$tree/haskell/${module//.//}.hs"
+    done
+    out=$(python3 -I "$checks/internal-fences" "$tree" 2>&1)
+    expect "$expected" "internal-fences: $name" $? "$out"
+}
+
+# hlint itself on a fenced tree: $1 pass or refusal fragment, $2 case name,
+# $3 the importing module's name.
+fencehlint() {
+    local tree=$scratch/fence-hlint
+    rm -rf "$tree" && mkdir -p "$tree/X/Internal" "$tree/$(dirname "${3//.//}")"
+    printf -- '- modules:\n    - {name: [X.Internal, X.Internal.**], within: [X, X.**]}\n' >"$tree/.hlint.yaml"
+    printf 'module X.Internal.Y (y) where\ny :: Int\ny = 1\n' >"$tree/X/Internal/Y.hs"
+    printf 'module %s (z) where\nimport X.Internal.Y (y)\nz :: Int\nz = y\n' "$3" >"$tree/${3//.//}.hs"
+    out=$(cd "$tree" && hlint . 2>&1)
+    expect "$1" "internal-fences hlint: $2" $? "$out"
+}
+
 private=$'  visibility: private\n'
 reexports pass "the core imported, not re-exported" \
     $'module WMonad (run) where\n\nimport WMonad.Core (run)\n' $'# none\n' "$private"
@@ -468,6 +496,21 @@ reexports "re-exports WMonad.Core" "the core's root module re-exported" \
     $'module WMonad (module WMonad.Core) where\n\nimport WMonad.Core\n' $'# none\n' "$private"
 reexports "the core library is not private" "a public core library" \
     $'module WMonad (run) where\n' $'# none\n' ""
+nofences=$'- modules: []\n'
+fenced=$'- modules:\n    - {name: [WMonad.Core.Internal, WMonad.Core.Internal.**], within: [WMonad.Core, WMonad.Core.**]}\n'
+fencecase pass "no Internal module, no fence" "$nofences" WMonad.Core
+fencecase pass "an Internal module with its fence" "$fenced" WMonad.Core WMonad.Core.Internal.Tile
+fencecase pass "a fence named in a comment" $'# - {name: [A.Internal]}\n- modules: []\n' WMonad.Core
+fencecase "WMonad.Core.Internal has no fence" "an Internal module without a fence" \
+    "$nofences" WMonad.Core.Internal.Tile
+fencecase "WMonad.Core.Internal has no fence" "the Internal root module without a fence" \
+    "$nofences" WMonad.Core.Internal
+fencecase "fences no module" "a fence with no module" "$fenced" WMonad.Core
+fencecase "is not a fence" "a fence that admits more" \
+    $'- modules:\n    - {name: [WMonad.Core.Internal, WMonad.Core.Internal.**], within: [WMonad.**]}\n' \
+    WMonad.Core.Internal.Tile
+fencehlint pass "the tree's own module imports it" X.Z
+fencehlint "Avoid restricted module" "another module imports it" W
 nofragment="adds no changelog fragment"
 changecase pass "an internal change" crates/wmonad-comp/src/lib.rs
 changecase pass "a public module with a fragment" haskell/wmonad/src/WMonad.hs changelog.d/42.feature.md

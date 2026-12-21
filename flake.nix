@@ -255,6 +255,13 @@
               files = "^haskell/wmonad/";
               pass_filenames = false;
             };
+            internal-fences = {
+              enable = true;
+              name = "every Internal tree has its hlint fence";
+              entry = "${lib.getExe pkgs.python3} -I ${./checks/internal-fences}";
+              files = "^(haskell/|\\.hlint\\.yaml$)";
+              pass_filenames = false;
+            };
             no-em-dash = {
               enable = true;
               name = "no em-dashes in Markdown";

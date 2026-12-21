@@ -26,6 +26,7 @@ _check-fast:
     python3 -I checks/agent-files
     python3 -I checks/no-em-dash
     python3 -I checks/core-reexports
+    python3 -I checks/internal-fences
     python3 -I checks/changelog origin/master
     python3 -I checks/no-sleep
     hlint haskell/
