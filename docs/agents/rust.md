@@ -50,6 +50,9 @@ To add a crate, add its row in the pull request that adds the dependency.
   another compositor's executable.
 - Document every public item.
 - Each operation that can fail has its own error type.
+- Reuse before you write. Search for a function of the same shape before
+  you add one. A shape that appears a second time moves to one shared
+  module, and both callers use it (`commits-and-prs.md`).
 
 ## Toolchain
 

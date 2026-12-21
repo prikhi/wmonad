@@ -33,8 +33,11 @@ run `cargo run -q -p xtask -- commit-msg <file>`.
 
 Pull requests are squash-merged. Each one becomes one commit on `master`,
 with the message you give the merge. So a pull request holds one logical
-change. Never mix a refactor with a change in behavior. Put a rule-file
-fix in a pull request of its own.
+change. Never mix a refactor with a change in behavior. The one exception:
+moving an existing helper into a shared module so the change can reuse
+it, in a commit of its own.
+
+Put a rule-file fix in a pull request of its own.
 
 ## Changelog fragments
 

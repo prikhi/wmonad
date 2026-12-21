@@ -52,9 +52,9 @@ the owner's manual checklist on their machine (`planning.md`, "Dogfooding").
 - Goldens and assertions compare typed values, not rendered text: the model, the
   commands, the wire frames. To check an error, assert the fragment that
   matters, not the whole message.
-- Test support is shared. A helper of a general shape lives in its
-  language's shared test-support code and is reused, never written again
-  in one test module. General shapes include a scripted source of bytes or
+- Test support is shared, as code reuse requires (`rust.md`, `haskell.md`).
+  A helper of a general shape lives in its language's shared test-support
+  code and is reused, never written again in one test module. General shapes include a scripted source of bytes or
   events, a fake peer or server, and a fixture tree or repository. Process
   runners and log captures are general too. Look there before you write a helper. A helper
   about one module's own logic stays in that module's tests.

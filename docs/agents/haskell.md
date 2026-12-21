@@ -57,7 +57,11 @@ here are the design. Where the code differs, the code is the truth.
 - Log instead of printing or tracing (`logging.md`).
 - Explicit import and export lists outside tests. `X.Internal.*` modules
   hold implementation details and only `X` and its own modules import
-  them.
+  them. A test module inside the tree, such as `X.InternalTest`, is one of
+  its own.
+- Reuse before you write. Search for a function of the same shape before
+  you add one. A shape that appears a second time moves to one shared
+  module, and both callers use it (`commits-and-prs.md`).
 - Document every export, including types, records and their fields, as
   you write it: what a caller sees, not how it works.
 - Build clean with the warnings that the `warnings` stanza in
