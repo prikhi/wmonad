@@ -138,10 +138,15 @@ hlintbans "partial functions and unsafe escapes" "$root/.hlint.yaml" "$partials"
     head tail init last '!!' fromJust read error undefined unsafePerformIO unsafeCoerce
 hlintclean "partial functions in a test module" "$root/.hlint.yaml" CoreTest \
     $'module CoreTest where\n\na = head xs\nb = tail xs\nc = init xs\nd = last xs\ne = xs !! 1\ng = read s\nh = error "x"\ni = undefined\n'
-printing=$'module Fixture where\n\nimport Data.ByteString.Lazy.Char8 qualified as BLC\nimport Debug.Trace (trace, traceM, traceShow, traceShowId, traceShowM)\nimport System.IO (hPrint, hPutStr, hPutStrLn, stderr)\n\na = putStr "x"\nb = putStrLn "x"\nc = print 1\nd = hPutStr stderr "x"\ne = hPutStrLn stderr "x"\nf = hPrint stderr 1\ng = BLC.putStrLn s\nh = trace "x" 1\ni = traceShow 1 2\nj = traceShowId 1\nk = traceM "x"\nl = traceShowM 1\n'
-hlintbans "printing and tracing outside an Output module" "$root/.hlint.yaml" "$printing" \
-    putStr putStrLn print hPutStr hPutStrLn hPrint BLC.putStrLn trace traceShow \
-    traceShowId traceM traceShowM
+printing=$'module Fixture where\n\nimport Data.ByteString.Lazy.Char8 qualified as BLC\nimport System.IO (hPrint, hPut, hPutChar, hPutStr, hPutStrLn, stderr)\n\na = putStr "x"\nb = putStrLn "x"\nc = print 1\nd = hPutStr stderr "x"\ne = hPutStrLn stderr "x"\nf = hPrint stderr 1\ng = BLC.putStrLn s\nh = putChar \'x\'\ni = hPutChar stderr \'x\'\nj = hPut stderr b\nk = interact id\n'
+hlintbans "printing outside an Output module" "$root/.hlint.yaml" "$printing" \
+    putStr putStrLn print hPutStr hPutStrLn hPrint BLC.putStrLn putChar hPutChar hPut \
+    interact
+hlinttrace=$'module Output where\n\nimport Debug.Trace (trace)\n\na = trace "x" 1\n'
+hlintbans "Debug.Trace anywhere, even in an Output module" "$root/.hlint.yaml" "$hlinttrace" \
+    'import Debug.Trace ( trace )'
+hlintclean "printing in a nested Output module" "$root/.hlint.yaml" Output \
+    $'module Cli.Output where\n\na = putStrLn "x"\n'
 hlintclean "printing in an Output module" "$root/.hlint.yaml" Output \
     $'module Output where\n\nimport System.IO (hPutStr, stderr)\n\na = putStr "x"\nb = putStrLn "x"\nc = hPutStr stderr "x"\n'
 hlintclean "total code" "$root/.hlint.yaml" Fixture $'module Fixture where\n\nf :: [Int] -> Maybe Int\nf (x : _) = Just x\nf [] = Nothing\n'

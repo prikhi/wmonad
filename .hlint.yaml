@@ -19,11 +19,10 @@
   - {name: hPutStr, within: [Output, '**.Output'], message: "hPutStr prints outside an Output module: log it (docs/agents/logging.md), or show it from the program's Output module (docs/agents/haskell.md, Code)"}
   - {name: hPutStrLn, within: [Output, '**.Output'], message: "hPutStrLn prints outside an Output module: log it (docs/agents/logging.md), or show it from the program's Output module (docs/agents/haskell.md, Code)"}
   - {name: hPrint, within: [Output, '**.Output'], message: "hPrint prints outside an Output module: log it (docs/agents/logging.md), or show it from the program's Output module (docs/agents/haskell.md, Code)"}
-  - {name: trace, within: [], message: "trace traces to stderr: log it (docs/agents/logging.md)"}
-  - {name: traceShow, within: [], message: "traceShow traces to stderr: log it (docs/agents/logging.md)"}
-  - {name: traceShowId, within: [], message: "traceShowId traces to stderr: log it (docs/agents/logging.md)"}
-  - {name: traceM, within: [], message: "traceM traces to stderr: log it (docs/agents/logging.md)"}
-  - {name: traceShowM, within: [], message: "traceShowM traces to stderr: log it (docs/agents/logging.md)"}
+  - {name: putChar, within: [Output, '**.Output'], message: "putChar prints outside an Output module: log it (docs/agents/logging.md), or show it from the program's Output module (docs/agents/haskell.md, Code)"}
+  - {name: hPutChar, within: [Output, '**.Output'], message: "hPutChar prints outside an Output module: log it (docs/agents/logging.md), or show it from the program's Output module (docs/agents/haskell.md, Code)"}
+  - {name: hPut, within: [Output, '**.Output'], message: "hPut prints outside an Output module: log it (docs/agents/logging.md), or show it from the program's Output module (docs/agents/haskell.md, Code)"}
+  - {name: interact, within: [Output, '**.Output'], message: "interact prints outside an Output module: log it (docs/agents/logging.md), or show it from the program's Output module (docs/agents/haskell.md, Code)"}
 
 # Module fences: an X.Internal module is imported only by X and X's own
 # modules (docs/agents/haskell.md, "Code"). hlint merges the `within` lists
@@ -31,4 +30,5 @@
 # fence, in this form, and `xtask internal-fences` requires it:
 #     - {name: [X.Internal, X.Internal.**], within: [X, X.**]}
 - modules:
+    - {name: Debug.Trace, within: [], message: "Debug.Trace prints to stderr: log it (docs/agents/logging.md)"}
     - {name: [WMonad.Runtime.Control.Internal, WMonad.Runtime.Control.Internal.**], within: [WMonad.Runtime.Control, WMonad.Runtime.Control.**]}

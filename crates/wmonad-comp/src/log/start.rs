@@ -2,7 +2,6 @@
 //! sinks and the panic hook.
 
 use std::ffi::OsString;
-
 use std::sync::Arc;
 use std::time::Duration;
 
