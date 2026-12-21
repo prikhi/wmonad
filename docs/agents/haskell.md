@@ -49,10 +49,10 @@ here are the design. Where the code differs, the code is the truth.
   them.
 - Document every export, including types, records and their fields, as
   you write it: what a caller sees, not how it works.
-- Build clean with `-Wall -Wcompat -Wpartial-fields
-  -Wmissing-export-lists -Wmissing-deriving-strategies -Wunused-packages`.
-  `-Werror` is on only in the flake's build and CI, so warnings never
-  block you while you edit, and never in the published `.cabal` file.
+- Build clean with the warnings that the `warnings` stanza in
+  `wmonad.cabal` turns on. `-Werror` is on only in the flake's build and
+  CI, so warnings never block you while you edit, and never in the
+  published `.cabal` file.
 - Ask before adding a language extension.
 - Format with fourmolu and cabal-gild (`treefmt` runs both).
 - Tests use tasty, tasty-hedgehog and tasty-hunit. A test module's name
