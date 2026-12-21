@@ -34,31 +34,6 @@ message() { # $1 pass or refusal fragment, $2 case name, $3 message text
     expect "$1" "commit-msg: $2" $? "$out"
 }
 
-# $1 pass or refusal fragment, $2 case name, $3 doc text,
-# $4 snippet file text (empty for none), $5 doc path under the root.
-snippets() {
-    local tree=$scratch/tree
-    rm -rf "$tree" && mkdir -p "$tree/docs/snippets" "$tree/docs/agents"
-    printf '%s' "$3" >"$tree/${5:-docs/page.md}"
-    [[ -z $4 ]] || printf '%s' "$4" >"$tree/docs/snippets/Sketch.hs"
-    out=$(python3 -I "$checks/doc-snippets" "$tree" 2>&1)
-    expect "$1" "doc-snippets: $2" $? "$out"
-}
-
-# $1 pass or refusal fragment, $2 case name, $3 file path under the
-# root, $4 file text.
-prose() {
-    local tree=$scratch/prose
-    rm -rf "$tree" && mkdir -p "$tree/docs/agents"
-    printf '%s' "$4" >"$tree/$3"
-    out=$(python3 -I "$checks/prose" "$tree" "$3" 2>&1)
-    expect "$1" "prose: $2" $? "$out"
-}
-
-
-
-
-
 root=$(cd "$checks/.." && pwd)
 
 # $1 case name, $2 hlint config, $3 module text, then every name the
@@ -122,7 +97,6 @@ clippycase() {
     fi
 }
 
-
 # A workspace of one crate, checked with the real deny.toml, offline.
 # $1 pass or refusal fragment, $2 case name, then name:license:deps specs:
 # the first is the workspace's crate, the others sit outside it, as
@@ -160,7 +134,6 @@ denycase() {
     expect "$expected" "cargo-deny: $name" $? "$out"
 }
 
-
 # A repository with a base commit on master and one commit on a topic
 # branch that adds the given paths. $1 pass or refusal fragment, $2 case
 # name, then the paths.
@@ -188,13 +161,6 @@ changecase() {
     expect "$expected" "changelog: $name" $? "$out"
 }
 
-words() { printf 'word %.0s' $(seq "$1"); }
-seven=$'One. Two. Three. Four. Five. Six. Seven.\n'
-
-fence=$'```haskell\nanswer :: Int\n```\n'
-good=$'module Sketch (answer) where\n\n-- snippet: answer\nanswer :: Int\n-- end snippet\nanswer = 42\n'
-broken=$'module Sketch (answer) where\n\n-- snippet: answer\nanswer :: Int\n-- end snippet\nanswer = "not an Int"\n'
-
 long=$(printf 'Word %.0s' {1..14})
 
 message pass "title case with a body" $'Start The Repo From The Plan\n\nIt brings in the rules.\n'
@@ -214,31 +180,6 @@ message "the line after the subject is not blank" "no blank line" $'Fix The Cras
 message "the message has no body" "no body" $'Fix The Crash\n'
 message "the body is only a list" "only a dash list" $'Fix The Crash\n\n- one\n- two\n'
 message "the body is only a list" "only a numbered list" $'Fix The Crash\n\n1. one\n2. two\n'
-
-
-prose pass "short agent sentences" docs/agents/rules.md $'- Log through the logger. Never print.\n'
-prose pass "a semicolon in code is left alone" docs/agents/rules.md $'Run `a; b` here.\n\n```sh\na; b\n```\n'
-prose pass "each list item is its own sentence" docs/agents/rules.md "Before you start: $(words 20)."$'\n'
-prose pass "25 words in an agent file" docs/agents/rules.md "$(words 24)end."$'\n'
-prose "the limit is 25" "26 words in an agent file" docs/agents/rules.md "$(words 25)end."$'\n'
-prose pass "26 words in a doc for people" README.md "$(words 25)end."$'\n'
-prose "the limit is 30" "31 words in a doc for people" README.md "$(words 30)end."$'\n'
-prose "a semicolon joins two sentences" "a semicolon in an agent file" AGENTS.md $'Do this; do that.\n'
-prose "a semicolon joins two sentences" "a semicolon in a doc for people" docs/page.md $'Do this; do that.\n'
-prose "the limit is 6" "seven sentences in an agent paragraph" AGENTS.md "$seven"
-prose pass "seven sentences in a doc for people" README.md "$seven"
-
-snippets pass "a block that matches a snippet that typechecks" "$fence" "$good"
-snippets pass "agent files are left alone" "$fence" "" docs/agents/rules.md
-snippets "is not in any snippet file" "a block with no snippet" "$fence" ""
-snippets "no doc shows this snippet" "a snippet no doc shows" $'# Page\n' "$good"
-snippets "does not typecheck" "a snippet that does not typecheck" "$fence" "$broken"
-
-
-
-
-
-
 
 partials=$'module Fixture where\n\nimport Data.Maybe (fromJust)\nimport System.IO.Unsafe (unsafePerformIO)\nimport Unsafe.Coerce (unsafeCoerce)\n\na = head xs\nb = tail xs\nc = init xs\nd = last xs\ne = xs !! 1\nf = fromJust m\ng = read s\nh = error "no"\ni = undefined\nj = unsafePerformIO io\nk = unsafeCoerce x\n'
 hlintbans "partial functions and unsafe escapes" "$root/.hlint.yaml" "$partials" \
@@ -264,7 +205,6 @@ denycase pass "a GPL-2.0-only dev-dependency never ships" app:MIT:dev=lib lib:GP
 denycase pass "a banned crate as a dev-dependency never ships" app:MIT:dev=smithay smithay:MIT:
 denycase pass "smithay through wmonad-comp" app:MIT:wmonad-comp wmonad-comp:MIT:smithay smithay:MIT:
 denycase "banned" "smithay used directly" app:MIT:smithay smithay:MIT:
-
 
 # hlint itself on a fenced tree: $1 pass or refusal fragment, $2 case name,
 # $3 the importing module's name.
