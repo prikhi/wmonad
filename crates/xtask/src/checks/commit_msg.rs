@@ -134,10 +134,11 @@ fn merging() -> bool {
 }
 
 /// The first rule `text` breaks, as git keeps it: without comment lines
-/// and without everything from the scissors line on.
+/// and without everything from the scissors line on. Lines end at `\n`
+/// only, so a `\r` stays in its line, as git stores it.
 fn check(text: &str) -> Option<CommitMsg> {
     let kept: Vec<&str> = text
-        .lines()
+        .split('\n')
         .take_while(|line| !SCISSORS.is_match(line))
         .filter(|line| !line.starts_with('#'))
         .collect();
@@ -222,6 +223,15 @@ mod tests {
         ] {
             assert_eq!(check(text), None, "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_carriage_return_is_part_of_its_line_as_git_keeps_it() {
+        assert_eq!(
+            check("Fix The Crash\r\n\r\nWhy.\r\n"),
+            Some(CommitMsg::NoBlankLine("\r".to_owned()))
+        );
+        assert_eq!(check("Fix The Crash\n\nWhy.\n"), None);
     }
 
     #[test]
