@@ -7,20 +7,19 @@ use std::process::Command;
 
 use thiserror::Error;
 
-/// Why the files to check could not be listed or read.
+/// `git ls-files` could not run or failed.
 #[derive(Debug, Error)]
-pub(crate) enum FilesError {
-    /// `git ls-files` could not run or failed.
-    #[error("could not list the files git knows about: {0}")]
-    Git(String),
-    /// A file could not be read as UTF-8 text.
-    #[error("could not read {path}: {source}")]
-    Read {
-        /// The file.
-        path: PathBuf,
-        /// What failed.
-        source: io::Error,
-    },
+#[error("could not list the files git knows about: {0}")]
+pub(crate) struct ListError(String);
+
+/// A file or folder could not be read, or a file is not UTF-8 text.
+#[derive(Debug, Error)]
+#[error("could not read {path}: {source}")]
+pub(crate) struct ReadError {
+    /// The file or folder.
+    pub(crate) path: PathBuf,
+    /// What failed.
+    pub(crate) source: io::Error,
 }
 
 /// The files git tracks or would track under `dir` that match `pathspec`,
@@ -30,7 +29,7 @@ pub(crate) enum FilesError {
 /// # Errors
 ///
 /// Fails when git cannot run or refuses.
-pub(crate) fn git_files(dir: &Path, pathspec: &str) -> Result<Vec<PathBuf>, FilesError> {
+pub(crate) fn git_files(dir: &Path, pathspec: &str) -> Result<Vec<PathBuf>, ListError> {
     let mut git = Command::new("git");
     for (name, _) in std::env::vars_os() {
         if name.to_string_lossy().starts_with("GIT_") {
@@ -48,9 +47,9 @@ pub(crate) fn git_files(dir: &Path, pathspec: &str) -> Result<Vec<PathBuf>, File
             pathspec,
         ])
         .output()
-        .map_err(|e| FilesError::Git(e.to_string()))?;
+        .map_err(|e| ListError(e.to_string()))?;
     if !out.status.success() {
-        return Err(FilesError::Git(
+        return Err(ListError(
             String::from_utf8_lossy(&out.stderr).trim().to_owned(),
         ));
     }
@@ -66,11 +65,65 @@ pub(crate) fn git_files(dir: &Path, pathspec: &str) -> Result<Vec<PathBuf>, File
 /// # Errors
 ///
 /// Fails when the file cannot be read as UTF-8.
-pub(crate) fn read(path: &Path) -> Result<String, FilesError> {
-    fs::read_to_string(path).map_err(|source| FilesError::Read {
+pub(crate) fn read(path: &Path) -> Result<String, ReadError> {
+    fs::read_to_string(path).map_err(|source| ReadError {
         path: path.to_path_buf(),
         source,
     })
+}
+
+/// The lines of `text` as a Python text-mode file reads them: split at
+/// `\n`, `\r\n` and a lone `\r`.
+pub(crate) fn universal_lines(text: &str) -> Vec<&str> {
+    let mut lines = Vec::new();
+    for piece in text.split_inclusive('\n') {
+        let body = piece
+            .strip_suffix("\r\n")
+            .or_else(|| piece.strip_suffix('\n'))
+            .unwrap_or(piece);
+        if body.is_empty() {
+            lines.push(body);
+        }
+        for part in body.split_inclusive('\r') {
+            lines.push(part.strip_suffix('\r').unwrap_or(part));
+        }
+    }
+    lines
+}
+
+/// How many lines Python's `str.splitlines` finds in `text`. It also ends
+/// a line at form feeds, vertical tabs, the file, group and record
+/// separators, NEL and the Unicode line and paragraph separators.
+pub(crate) fn splitlines_count(text: &str) -> usize {
+    let breaks = |c: char| {
+        matches!(
+            c,
+            '\n' | '\r'
+                | '\x0b'
+                | '\x0c'
+                | '\x1c'
+                | '\x1d'
+                | '\x1e'
+                | '\u{85}'
+                | '\u{2028}'
+                | '\u{2029}'
+        )
+    };
+    let mut count = 0;
+    let mut open = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if breaks(c) {
+            if c == '\r' && chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            count += 1;
+            open = false;
+        } else {
+            open = true;
+        }
+    }
+    count + usize::from(open)
 }
 
 #[cfg(test)]
@@ -106,6 +159,36 @@ mod tests {
     }
 
     #[test]
+    fn universal_lines_split_like_python_text_mode() {
+        let lines = universal_lines("a\rb\r\nc\nd\x0ce");
+        assert_eq!(lines, ["a", "b", "c", "d\x0ce"]);
+        assert_eq!(universal_lines(""), Vec::<&str>::new());
+        assert_eq!(universal_lines("a\n"), ["a"]);
+        assert_eq!(universal_lines("a\r"), ["a"]);
+        assert_eq!(universal_lines("\n\n"), ["", ""]);
+    }
+
+    #[test]
+    fn splitlines_count_matches_python() {
+        // Counts from Python 3: len(text.splitlines()).
+        let cases = [
+            ("", 0),
+            ("a", 1),
+            ("a\n", 1),
+            ("a\nb", 2),
+            ("a\r\nb\r\n", 2),
+            ("a\rb", 2),
+            ("a\x0cb\x0b", 2),
+            ("\x1c\x1d\x1e", 3),
+            ("a\u{85}b\u{2028}c\u{2029}", 3),
+            ("\n\n", 2),
+        ];
+        for (text, count) in cases {
+            assert_eq!(splitlines_count(text), count, "{text:?}");
+        }
+    }
+
+    #[test]
     fn git_files_lists_tracked_and_untracked_but_not_ignored() {
         let dir = repo();
         let mut found = git_files(dir.path(), "*.md").unwrap();
@@ -121,9 +204,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         // Positive control: the same call works in a repository.
         assert!(git_files(repo().path(), "*.md").is_ok_and(|f| !f.is_empty()));
-        assert!(matches!(
-            git_files(dir.path(), "*.md"),
-            Err(FilesError::Git(_))
-        ));
+        assert!(matches!(git_files(dir.path(), "*.md"), Err(ListError(_))));
     }
 }

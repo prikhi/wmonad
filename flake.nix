@@ -41,6 +41,12 @@
         }:
         let
           rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+          # The workspace's locked crates, for every build from Nix.
+          workspaceLock = {
+            lockFile = ./Cargo.lock;
+            outputHashes."smithay-0.7.0" = "sha256-19kKXUdS/dTRBUkJJoyauS6znT0I7uQcozA5VeNTyo8=";
+          };
+
           rustPlatform = pkgs.makeRustPlatform {
             cargo = rustToolchain;
             rustc = rustToolchain;
@@ -88,10 +94,7 @@
                 ./.config/nextest.toml
               ];
             };
-            cargoLock = {
-              lockFile = ./Cargo.lock;
-              outputHashes."smithay-0.7.0" = "sha256-19kKXUdS/dTRBUkJJoyauS6znT0I7uQcozA5VeNTyo8=";
-            };
+            cargoLock = workspaceLock;
             buildInputs = compositorLibs;
             # The xtask checks' tests make git repositories.
             nativeCheckInputs = [ pkgs.git ];
@@ -211,6 +214,10 @@
               nixfmt.enable = true;
             };
           };
+
+          # The hooks that run xtask build it in CI's sandbox from the
+          # vendored crates.
+          pre-commit.settings.settings.rust.check.cargoDeps = rustPlatform.importCargoLock workspaceLock;
 
           pre-commit.settings.hooks = {
             treefmt = {

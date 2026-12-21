@@ -4,7 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::files::{self, FilesError};
+use thiserror::Error;
+
+use crate::files::{self, ListError, ReadError};
 use crate::refusal::Refusal;
 
 const EM_DASH: char = '\u{2014}';
@@ -34,13 +36,24 @@ impl Refusal for EmDash {
     }
 }
 
+/// Why `no-em-dash` could not run.
+#[derive(Debug, Error)]
+pub(crate) enum NoEmDashError {
+    /// The Markdown files could not be listed.
+    #[error(transparent)]
+    List(#[from] ListError),
+    /// A file could not be read.
+    #[error(transparent)]
+    Read(#[from] ReadError),
+}
+
 /// Check `paths`, or every Markdown file git knows about when there are
 /// none.
 ///
 /// # Errors
 ///
 /// Fails when the files cannot be listed or read.
-pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<EmDash>, FilesError> {
+pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<EmDash>, NoEmDashError> {
     let listed;
     let paths = if paths.is_empty() {
         listed = files::git_files(Path::new("."), "*.md")?;
@@ -57,7 +70,8 @@ pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<EmDash>, FilesError> {
 
 /// The em-dashes in one file's text.
 fn check(path: &Path, text: &str) -> Vec<EmDash> {
-    text.lines()
+    files::universal_lines(text)
+        .into_iter()
         .enumerate()
         .filter(|(_, line)| line.contains(EM_DASH))
         .map(|(index, _)| EmDash {
@@ -112,6 +126,12 @@ mod tests {
             }]
         );
         assert_eq!(run(&[clean]).unwrap(), []);
+    }
+
+    #[test]
+    fn a_lone_carriage_return_ends_a_line() {
+        let found = refusals("one\rtwo \u{2014} x\n");
+        assert_eq!(found.iter().map(|e| e.line).collect::<Vec<_>>(), [2]);
     }
 
     #[test]

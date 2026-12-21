@@ -9,7 +9,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::files::{self, FilesError};
+use crate::files::{self, ReadError};
 use crate::refusal::Refusal;
 
 const RULES: &str = "docs/agents/maintaining-rules.md, When a file grows";
@@ -73,7 +73,7 @@ impl Refusal for AgentFiles {
 /// # Errors
 ///
 /// Fails when a rule file or a folder of them cannot be read.
-pub(crate) fn run(root: &Path) -> Result<Vec<AgentFiles>, FilesError> {
+pub(crate) fn run(root: &Path) -> Result<Vec<AgentFiles>, ReadError> {
     let mut refusals = Vec::new();
     under(root, Path::new("AGENTS.md"), AGENTS_LIMIT, &mut refusals)?;
     for folder in RULE_FOLDERS {
@@ -94,8 +94,8 @@ fn under(
     path: &Path,
     limit: usize,
     refusals: &mut Vec<AgentFiles>,
-) -> Result<(), FilesError> {
-    let lines = files::read(&root.join(path))?.lines().count();
+) -> Result<(), ReadError> {
+    let lines = files::splitlines_count(&files::read(&root.join(path))?);
     if lines >= limit {
         refusals.push(AgentFiles::TooLong {
             path: path.to_path_buf(),
@@ -108,16 +108,16 @@ fn under(
 
 /// The `.md` files directly in `folder` under `root`, by name, as paths
 /// from `root`. A missing folder has none.
-fn markdown_in(root: &Path, folder: &str) -> Result<Vec<PathBuf>, FilesError> {
+fn markdown_in(root: &Path, folder: &str) -> Result<Vec<PathBuf>, ReadError> {
     let dir = root.join(folder);
     let entries = match fs::read_dir(&dir) {
         Ok(entries) => entries,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(source) => return Err(FilesError::Read { path: dir, source }),
+        Err(source) => return Err(ReadError { path: dir, source }),
     };
     let mut paths = Vec::new();
     for entry in entries {
-        let entry = entry.map_err(|source| FilesError::Read {
+        let entry = entry.map_err(|source| ReadError {
             path: dir.clone(),
             source,
         })?;
@@ -235,17 +235,47 @@ mod tests {
     }
 
     #[test]
+    fn hidden_markdown_files_count_too() {
+        let dir = tree(&[("docs/agents/.draft.md", 300)], None);
+        assert_eq!(run(dir.path()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn form_feeds_end_lines_as_python_counts_them() {
+        let dir = tree(&[], None);
+        fs::write(
+            dir.path().join("AGENTS.md"),
+            format!("{}{}", "a\n".repeat(100), "b\x0c".repeat(60)),
+        )
+        .unwrap();
+        let found = run(dir.path()).unwrap();
+        assert_eq!(
+            found,
+            [AgentFiles::TooLong {
+                path: PathBuf::from("AGENTS.md"),
+                lines: 160,
+                limit: 150
+            }]
+        );
+    }
+
+    #[test]
     fn a_reference_folder_that_is_a_file_is_an_error() {
         let dir = tree(&[], None);
         fs::remove_dir(dir.path().join("docs/agents/ref")).unwrap();
         fs::write(dir.path().join("docs/agents/ref"), "").unwrap();
-        assert!(matches!(run(dir.path()), Err(FilesError::Read { .. })));
+        assert!(
+            run(dir.path())
+                .unwrap_err()
+                .path
+                .ends_with("docs/agents/ref")
+        );
     }
 
     #[test]
     fn a_missing_agents_md_is_an_error() {
         let dir = tree(&[], None);
         fs::remove_file(dir.path().join("AGENTS.md")).unwrap();
-        assert!(matches!(run(dir.path()), Err(FilesError::Read { .. })));
+        assert!(run(dir.path()).unwrap_err().path.ends_with("AGENTS.md"));
     }
 }
