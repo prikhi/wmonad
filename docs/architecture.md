@@ -689,10 +689,10 @@ data Output = Output
 ```
 
 Config code reads the model through `WMonad.Model`, which exports no
-constructor and no lens (ADR 0026). Three shapes join these types when
-their issues build them: the `Borrow` of a pulled window (#83), the host
-of a missing output's tags (#91), and places that are not tags, for
-scratchpads and sticky windows (#112).
+lens and no constructor of a stored record (ADR 0026). Three shapes join
+these types when their issues build them: the `Borrow` of a pulled window
+(#83), the host of a missing output's tags (#91), and places that are not
+tags, for scratchpads and sticky windows (#112).
 
 - A window can carry several tags, in the style of awesome and
   tyrannical. Each tag keeps its own zipper of slots. So order, focus and

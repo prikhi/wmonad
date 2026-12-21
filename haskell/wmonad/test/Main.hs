@@ -4,6 +4,7 @@ module Main (main) where
 import CliTest qualified
 import ControlTest qualified
 import CoreTest qualified
+import ModelTest qualified
 import SocketTest qualified
 import System.Environment (lookupEnv)
 import Test.Tasty (defaultMain, testGroup)
@@ -22,5 +23,5 @@ main = do
             defaultMain
                 ( testGroup
                     "wmonad"
-                    [CoreTest.tests, ControlTest.tests, ControlInternalTest.tests, CliTest.tests, SocketTest.tests]
+                    [CoreTest.tests, ModelTest.tests, ControlTest.tests, ControlInternalTest.tests, CliTest.tests, SocketTest.tests]
                 )
