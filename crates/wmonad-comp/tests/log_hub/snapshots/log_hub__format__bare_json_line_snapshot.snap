@@ -1,0 +1,5 @@
+---
+source: crates/wmonad-comp/tests/log_hub/format.rs
+expression: "json(&bare(Level::Warn, \"laid out\"), None)"
+---
+{"seq":1,"mono_ns":0,"process":"wm","level":"warn","target":"wm.layout","msg":"laid out"}

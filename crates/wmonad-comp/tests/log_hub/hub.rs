@@ -1,0 +1,260 @@
+//! Attaching sinks, the sink threads, flushing and closing.
+
+use std::io;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::Duration;
+
+use jiff::Timestamp;
+use wmonad_comp::log::{
+    AttachError, Caps, FlushTimedOut, Hub, LogRecord, Process, QueueCaps, RING_RECORDS, Sink, Value,
+};
+
+use crate::{FakeClock, Probe, Seen, draft, wall0};
+
+/// Take `n` records from a probe, in order.
+fn take(rx: &Receiver<Seen>, n: usize) -> Vec<Seen> {
+    (0..n).map(|_| rx.recv().unwrap()).collect()
+}
+
+fn texts(seen: &[Seen]) -> Vec<String> {
+    seen.iter()
+        .map(|s| s.record.draft().message.clone())
+        .collect()
+}
+
+#[test]
+fn the_default_ring_keeps_ten_thousand_records() {
+    let hub = Hub::new(FakeClock::at(wall0()));
+    for _ in 0..=RING_RECORDS {
+        hub.record(Process::Comp, draft("m"));
+    }
+    let ring = hub.ring();
+    assert_eq!(ring.len(), RING_RECORDS);
+    assert_eq!(ring[0].seq(), 2);
+}
+
+#[test]
+fn sinks_are_attached_once() {
+    let hub = Hub::new(FakeClock::at(wall0()));
+    let (a, _rx_a) = Probe::new("a");
+    let (b, _rx_b) = Probe::new("b");
+    assert_eq!(hub.attach(vec![Box::new(a)]), Ok(()));
+    assert_eq!(
+        hub.attach(vec![Box::new(b)]),
+        Err(AttachError::AlreadyAttached)
+    );
+    hub.close(Duration::from_secs(5));
+    let (c, _rx_c) = Probe::new("c");
+    assert_eq!(hub.attach(vec![Box::new(c)]), Err(AttachError::Closed));
+}
+
+#[test]
+fn waits_records_reach_every_sink_in_order() {
+    let hub = Hub::new(FakeClock::at(wall0()));
+    let (a, rx_a) = Probe::new("a");
+    let (b, rx_b) = Probe::new("b");
+    hub.attach(vec![Box::new(a), Box::new(b)]).unwrap();
+    for m in ["one", "two", "three"] {
+        hub.record(Process::Comp, draft(m));
+    }
+    assert_eq!(texts(&take(&rx_a, 3)), ["one", "two", "three"]);
+    assert_eq!(texts(&take(&rx_b, 3)), ["one", "two", "three"]);
+}
+
+#[test]
+fn waits_replayed_records_get_their_own_wall_time() {
+    let clock = FakeClock::at(wall0());
+    let hub = Hub::new(clock.clone());
+    clock.advance(Duration::from_secs(10));
+    hub.record(Process::Comp, draft("early"));
+    clock.advance(Duration::from_secs(5));
+    let (probe, rx) = Probe::new("probe");
+    hub.attach(vec![Box::new(probe)]).unwrap();
+    clock.advance(Duration::from_secs(1));
+    hub.record(Process::Comp, draft("live"));
+    let seen = take(&rx, 2);
+    let at = |secs| wall0().checked_add(Duration::from_secs(secs)).unwrap();
+    assert_eq!(texts(&seen), ["early", "live"]);
+    assert_eq!(seen[0].wall, at(10));
+    assert_eq!(seen[1].wall, at(16));
+}
+
+#[test]
+fn waits_a_stuck_sink_does_not_hold_the_others() {
+    let hub = Hub::new(FakeClock::at(wall0()));
+    let (stuck, open, _rx_stuck) = Probe::gated("stuck");
+    let (free, rx_free) = Probe::new("free");
+    hub.attach(vec![Box::new(stuck), Box::new(free)]).unwrap();
+    for m in ["one", "two", "three"] {
+        hub.record(Process::Comp, draft(m));
+    }
+    assert_eq!(texts(&take(&rx_free, 3)), ["one", "two", "three"]);
+    drop(open);
+}
+
+/// A sink that panics on the record whose message is `boom`.
+struct Panicky;
+
+impl Sink for Panicky {
+    fn name(&self) -> &'static str {
+        "panicky"
+    }
+
+    fn write(&mut self, record: &LogRecord, _: Timestamp) -> io::Result<()> {
+        assert_ne!(record.draft().message, "boom", "the sink broke");
+        Ok(())
+    }
+}
+
+#[test]
+fn waits_a_panicking_sink_does_not_stop_the_others() {
+    let hub = Hub::new(FakeClock::at(wall0()));
+    let (free, rx_free) = Probe::new("free");
+    hub.attach(vec![Box::new(Panicky), Box::new(free)]).unwrap();
+    for m in ["one", "boom", "three"] {
+        hub.record(Process::Comp, draft(m));
+    }
+    assert_eq!(texts(&take(&rx_free, 3)), ["one", "boom", "three"]);
+    // The flush returns once the dead sink retired what it held.
+    assert_eq!(hub.flush(Duration::from_secs(20)), Ok(()));
+    hub.record(Process::Comp, draft("after"));
+    let seen = texts(&take(&rx_free, 2));
+    assert_eq!(seen[1], "after");
+    assert!(seen[0].contains("panicked"), "{seen:?}");
+    let note = &take_note(&hub, "panicked");
+    assert_eq!(
+        note.draft().fields,
+        [("sink".to_owned(), Value::Text("panicky".to_owned()))]
+    );
+    assert_eq!(note.draft().target.as_str(), "comp.log");
+}
+
+fn take_note(hub: &Hub, word: &str) -> Arc<LogRecord> {
+    hub.ring()
+        .into_iter()
+        .find(|r| r.draft().message.contains(word))
+        .unwrap()
+}
+
+#[test]
+fn waits_a_full_queue_drops_its_oldest_and_says_so() {
+    let caps = Caps {
+        queue: QueueCaps {
+            records: 2,
+            bytes: 1 << 20,
+        },
+        ..Caps::default()
+    };
+    let hub = Hub::with_caps(FakeClock::at(wall0()), caps);
+    let (probe, open, rx) = Probe::gated("probe");
+    hub.attach(vec![Box::new(probe)]).unwrap();
+    hub.record(Process::Comp, draft("one"));
+    // Let `one` through, and wait until it is written, so the queue is
+    // empty and the probe waits for its next token.
+    open.send(()).unwrap();
+    assert_eq!(texts(&take(&rx, 1)), ["one"]);
+    for m in ["two", "three", "four", "five"] {
+        hub.record(Process::Comp, draft(m));
+    }
+    // Which records the cap drops depends on when the thread took `two`;
+    // either way the oldest go, the newest stays, and order holds.
+    for _ in 0..3 {
+        open.send(()).unwrap();
+    }
+    assert_eq!(hub.flush(Duration::from_secs(20)), Ok(()));
+    let seen = texts(&rx.try_iter().collect::<Vec<_>>());
+    let order = ["two", "three", "four", "five"];
+    let ranks: Vec<usize> = seen
+        .iter()
+        .map(|m| order.iter().position(|o| o == m).unwrap())
+        .collect();
+    assert!(ranks.windows(2).all(|w| w[0] < w[1]), "{seen:?}");
+    assert!((2..=3).contains(&seen.len()), "{seen:?}");
+    assert_eq!(seen.last().map(String::as_str), Some("five"));
+    hub.record(Process::Comp, draft("six"));
+    let note = take_note(&hub, "dropped");
+    assert!(note.draft().message.starts_with("dropped "), "{note:?}");
+}
+
+#[test]
+fn waits_a_flush_waits_only_for_records_given_before_it() {
+    let hub = Hub::new(FakeClock::at(wall0()));
+    let (probe, open, rx) = Probe::gated("probe");
+    hub.attach(vec![Box::new(probe)]).unwrap();
+    hub.record(Process::Comp, draft("before"));
+    let ticket = hub.flush_ticket();
+    hub.record(Process::Comp, draft("after"));
+    open.send(()).unwrap();
+    assert_eq!(ticket.wait(Duration::from_secs(20)), Ok(()));
+    assert_eq!(texts(&take(&rx, 1)), ["before"]);
+    // `after` is still held at the gate.
+    assert_eq!(rx.try_recv().map(|_| ()), Err(TryRecvError::Empty));
+    open.send(()).unwrap();
+    assert_eq!(texts(&take(&rx, 1)), ["after"]);
+}
+
+#[test]
+fn waits_a_flush_times_out_on_a_stuck_sink() {
+    let hub = Hub::new(FakeClock::at(wall0()));
+    let (probe, open, _rx) = Probe::gated("probe");
+    hub.attach(vec![Box::new(probe)]).unwrap();
+    hub.record(Process::Comp, draft("held"));
+    assert_eq!(hub.flush(Duration::from_millis(50)), Err(FlushTimedOut));
+    drop(open);
+}
+
+/// A sink that flushes the hub from its own thread on each write.
+struct SelfFlusher {
+    hub: Arc<Hub>,
+    result: std::sync::mpsc::Sender<Result<(), FlushTimedOut>>,
+}
+
+impl Sink for SelfFlusher {
+    fn name(&self) -> &'static str {
+        "self-flusher"
+    }
+
+    fn write(&mut self, _: &LogRecord, _: Timestamp) -> io::Result<()> {
+        let flushed = self.hub.flush(Duration::from_secs(5));
+        self.result.send(flushed).map_err(io::Error::other)
+    }
+}
+
+#[test]
+fn waits_a_flush_on_a_sink_thread_does_not_wait_for_itself() {
+    let hub = Hub::new(FakeClock::at(wall0()));
+    let (result, rx) = std::sync::mpsc::channel();
+    let sink = SelfFlusher {
+        hub: Arc::clone(&hub),
+        result,
+    };
+    hub.attach(vec![Box::new(sink)]).unwrap();
+    hub.record(Process::Comp, draft("one"));
+    assert_eq!(rx.recv().unwrap(), Ok(()));
+}
+
+#[test]
+fn waits_closing_writes_what_the_sinks_hold() {
+    let hub = Hub::new(FakeClock::at(wall0()));
+    let (probe, rx) = Probe::new("probe");
+    hub.attach(vec![Box::new(probe)]).unwrap();
+    for m in ["one", "two"] {
+        hub.record(Process::Comp, draft(m));
+    }
+    hub.close(Duration::from_secs(20));
+    assert_eq!(texts(&rx.try_iter().collect::<Vec<_>>()), ["one", "two"]);
+    // The ring still takes records; the sinks are gone.
+    hub.record(Process::Comp, draft("three"));
+    assert_eq!(hub.ring().len(), 3);
+}
+
+#[test]
+fn waits_closing_gives_up_on_a_stuck_sink() {
+    let hub = Hub::new(FakeClock::at(wall0()));
+    let (stuck, open, _rx) = Probe::gated("stuck");
+    hub.attach(vec![Box::new(stuck)]).unwrap();
+    hub.record(Process::Comp, draft("held"));
+    hub.close(Duration::from_millis(50));
+    drop(open);
+}

@@ -12,6 +12,7 @@ mod error;
 mod handlers;
 pub mod headless;
 mod input;
+pub mod log;
 pub mod nested;
 mod outputs;
 mod state;
