@@ -55,10 +55,6 @@ prose() {
     expect "$1" "prose: $2" $? "$out"
 }
 
-
-
-
-
 root=$(cd "$checks/.." && pwd)
 
 # $1 case name, $2 hlint config, $3 module text, then every name the
@@ -122,7 +118,6 @@ clippycase() {
     fi
 }
 
-
 # A workspace of one crate, checked with the real deny.toml, offline.
 # $1 pass or refusal fragment, $2 case name, then name:license:deps specs:
 # the first is the workspace's crate, the others sit outside it, as
@@ -159,7 +154,6 @@ denycase() {
         CARGO_HOME=$scratch/cargo-home cargo deny --offline check licenses bans sources 2>&1)
     expect "$expected" "cargo-deny: $name" $? "$out"
 }
-
 
 # A repository with a base commit on master and one commit on a topic
 # branch that adds the given paths. $1 pass or refusal fragment, $2 case
@@ -215,7 +209,6 @@ message "the message has no body" "no body" $'Fix The Crash\n'
 message "the body is only a list" "only a dash list" $'Fix The Crash\n\n- one\n- two\n'
 message "the body is only a list" "only a numbered list" $'Fix The Crash\n\n1. one\n2. two\n'
 
-
 prose pass "short agent sentences" docs/agents/rules.md $'- Log through the logger. Never print.\n'
 prose pass "a semicolon in code is left alone" docs/agents/rules.md $'Run `a; b` here.\n\n```sh\na; b\n```\n'
 prose pass "each list item is its own sentence" docs/agents/rules.md "Before you start: $(words 20)."$'\n'
@@ -233,12 +226,6 @@ snippets pass "agent files are left alone" "$fence" "" docs/agents/rules.md
 snippets "is not in any snippet file" "a block with no snippet" "$fence" ""
 snippets "no doc shows this snippet" "a snippet no doc shows" $'# Page\n' "$good"
 snippets "does not typecheck" "a snippet that does not typecheck" "$fence" "$broken"
-
-
-
-
-
-
 
 partials=$'module Fixture where\n\nimport Data.Maybe (fromJust)\nimport System.IO.Unsafe (unsafePerformIO)\nimport Unsafe.Coerce (unsafeCoerce)\n\na = head xs\nb = tail xs\nc = init xs\nd = last xs\ne = xs !! 1\nf = fromJust m\ng = read s\nh = error "no"\ni = undefined\nj = unsafePerformIO io\nk = unsafeCoerce x\n'
 hlintbans "partial functions and unsafe escapes" "$root/.hlint.yaml" "$partials" \
@@ -264,7 +251,6 @@ denycase pass "a GPL-2.0-only dev-dependency never ships" app:MIT:dev=lib lib:GP
 denycase pass "a banned crate as a dev-dependency never ships" app:MIT:dev=smithay smithay:MIT:
 denycase pass "smithay through wmonad-comp" app:MIT:wmonad-comp wmonad-comp:MIT:smithay smithay:MIT:
 denycase "banned" "smithay used directly" app:MIT:smithay smithay:MIT:
-
 
 # hlint itself on a fenced tree: $1 pass or refusal fragment, $2 case name,
 # $3 the importing module's name.
