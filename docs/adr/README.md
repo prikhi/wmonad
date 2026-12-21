@@ -22,7 +22,7 @@ only a reason. Each record fits on one page.
 6. Name no person. Write "the owner" or "a contributor" instead.
 7. Open a pull request with the ADR on its own.
 
-`checks/adr` refuses an ADR that lacks a section, has an empty Evidence
+`xtask adr` refuses an ADR that lacks a section, has an empty Evidence
 or Alternatives section, or has a status this page does not name. It runs
 in the pre-commit hook and in `just check-fast`.
 

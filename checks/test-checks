@@ -61,8 +61,6 @@ prose() {
     expect "$1" "prose: $2" $? "$out"
 }
 
-
-
 # $1 pass or refusal fragment, $2 case name, $3 tier, then the command.
 # The script runs from a copy beside a test budgets file, so a tier can
 # have a budget small enough to overrun.
@@ -75,8 +73,6 @@ budget() {
     out=$(python3 -I "$dir/budget" "$tier" -- "$@" 2>&1)
     expect "$expected" "budget: $name" $? "$out"
 }
-
-
 
 root=$(cd "$checks/.." && pwd)
 
@@ -141,7 +137,6 @@ clippycase() {
     fi
 }
 
-
 # A workspace of one crate, checked with the real deny.toml, offline.
 # $1 pass or refusal fragment, $2 case name, then name:license:deps specs:
 # the first is the workspace's crate, the others sit outside it, as
@@ -178,7 +173,6 @@ denycase() {
         CARGO_HOME=$scratch/cargo-home cargo deny --offline check licenses bans sources 2>&1)
     expect "$expected" "cargo-deny: $name" $? "$out"
 }
-
 
 # A repository with a base commit on master and one commit on a topic
 # branch that adds the given paths. $1 pass or refusal fragment, $2 case
@@ -271,7 +265,6 @@ snippets "is not in any snippet file" "a block with no snippet" "$fence" ""
 snippets "no doc shows this snippet" "a snippet no doc shows" $'# Page\n' "$good"
 snippets "does not typecheck" "a snippet that does not typecheck" "$fence" "$broken"
 
-
 budget pass "inside the budget" quick true
 budget "took" "over a budget of zero" none true
 budget "has no budget" "an unknown tier" nosuch true
@@ -291,9 +284,6 @@ print(b.over(float(sys.argv[2]), float(sys.argv[3])))' "$checks/budget" "$2" "$3
 }
 limit False 90 60
 limit True 91 60
-
-
-
 
 partials=$'module Fixture where\n\nimport Data.Maybe (fromJust)\nimport System.IO.Unsafe (unsafePerformIO)\nimport Unsafe.Coerce (unsafeCoerce)\n\na = head xs\nb = tail xs\nc = init xs\nd = last xs\ne = xs !! 1\nf = fromJust m\ng = read s\nh = error "no"\ni = undefined\nj = unsafePerformIO io\nk = unsafeCoerce x\n'
 hlintbans "partial functions and unsafe escapes" "$root/.hlint.yaml" "$partials" \
@@ -319,7 +309,6 @@ denycase pass "a GPL-2.0-only dev-dependency never ships" app:MIT:dev=lib lib:GP
 denycase pass "a banned crate as a dev-dependency never ships" app:MIT:dev=smithay smithay:MIT:
 denycase pass "smithay through wmonad-comp" app:MIT:wmonad-comp wmonad-comp:MIT:smithay smithay:MIT:
 denycase "banned" "smithay used directly" app:MIT:smithay smithay:MIT:
-
 
 # hlint itself on a fenced tree: $1 pass or refusal fragment, $2 case name,
 # $3 the importing module's name.

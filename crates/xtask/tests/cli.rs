@@ -121,3 +121,53 @@ fn unsafe_placement_runs_on_the_root_it_is_given() {
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("the crate root lacks"));
 }
+
+#[test]
+fn adr_prints_its_advice_after_the_refusals() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let record = dir.path().join("0001-a-decision.md");
+    fs::write(&record, "# 1. A decision\n\n## Status\n\nMaybe\n").expect("write");
+    let out = xtask(&["adr", record.to_str().expect("utf-8")]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        text.contains("it lacks the heading '## Context'."),
+        "{text}"
+    );
+    assert!(
+        text.ends_with(
+            "first line.\n\nAn ADR holds one decision with its evidence and the simplest alternative,\nargued at its strongest. The template and the rules for proposing,\naccepting and superseding an ADR are in docs/adr/README.md.\n\n"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn core_reexports_runs_on_the_root_it_is_given() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    fs::create_dir_all(dir.path().join("haskell/wmonad/src")).expect("mkdir");
+    fs::write(
+        dir.path().join("haskell/wmonad/wmonad.cabal"),
+        "library core\n  hs-source-dirs: core\n",
+    )
+    .expect("write");
+    let out = xtask(&["core-reexports", dir.path().to_str().expect("utf-8")]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("the core library is not private."));
+}
+
+#[test]
+fn internal_fences_runs_on_the_root_it_is_given() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    fs::create_dir_all(dir.path().join("haskell/A/Internal")).expect("mkdir");
+    fs::write(
+        dir.path().join("haskell/A/Internal/B.hs"),
+        "module A.Internal.B () where\n",
+    )
+    .expect("write");
+    let out = xtask(&["internal-fences", dir.path().to_str().expect("utf-8")]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("A.Internal has no fence in .hlint.yaml.")
+    );
+}
