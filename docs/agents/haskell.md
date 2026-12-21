@@ -21,9 +21,18 @@ here are the design. Where the code differs, the code is the truth.
   `unix` or `stm`, and imports no `System.Process`, `Network.*` or
   `System.Posix.*`. IO lives in `wmonad:runtime`.
 - Build in three layers: a pure core that makes every decision, effects
-  as small capability classes, and IO interpreters at the edge. A
-  function gathers facts through effects, decides in pure code that
-  returns a typed plan, then carries the plan out.
+  in between, and IO interpreters at the edge. A function gathers facts
+  through effects, decides in pure code that returns a typed plan, then
+  carries the plan out.
+- Write each runtime effect as an effectful effect with dynamic dispatch,
+  with an IO interpreter and a pure test double
+  (`docs/adr/0021-runtime-effects-with-effectful.md`). Static dispatch is
+  for an effect that never needs a double. Keep effect types out of the
+  public `WMonad.*` modules.
+- Start a runtime thread only with `Effectful.Concurrent`. Never call
+  `Control.Concurrent.forkIO`, and never unlift `Eff` to `IO`. A forked
+  thread gets a copy of its parent's effects, so state that threads share
+  lives in STM.
 - Config actions are pure: they return typed requests built with the
   library's constructors and command language. Never add an `IO` escape
   to the config monad.
