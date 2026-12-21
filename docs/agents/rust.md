@@ -39,11 +39,17 @@ request reports its health (`commits-and-prs.md`).
 
 ## Toolchain
 
-`rust-toolchain.toml` names one exact Rust release, the newest stable, and
-the Nix flake supplies it. Commit `Cargo.lock` and build with `--locked`.
-The toolchain moves only in the weekly bump pull request. A CI job opens it when
-a newer stable exists, and it merges when CI passes. Never change the toolchain
-or run `cargo update` inside a feature pull request.
+`rust-toolchain.toml` names one exact Rust release, and the Nix flake
+supplies it. Commit `Cargo.lock` and build with `--locked`. The toolchain
+moves to the newest stable release, and the lock file moves, only in a
+pull request of its own. Never change the toolchain or run `cargo update`
+inside a feature pull request.
+
+The `Latest` workflow runs every Monday and by hand. It builds and tests the
+crates after `cargo update`, and runs `cargo deny check advisories`. These
+lanes only report: a red lane blocks nothing, and opens or comments on one
+`A-ci` issue named `Latest Lane Red: <lane>`. Fix the cause in its own pull
+request.
 
 ## Smithay
 
