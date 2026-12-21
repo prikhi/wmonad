@@ -26,6 +26,10 @@ module WMonad.Runtime.Control (
     ControlError (..),
     sendRequest,
     describeControlError,
+
+    -- * Reading a reply
+    maxReply,
+    readReplyLine,
 ) where
 
 import Control.Exception (IOException, bracket, try)
@@ -44,7 +48,6 @@ import Data.Word (Word8)
 import Network.Socket (
     Family (AF_UNIX),
     SockAddr (SockAddrUnix),
-    Socket,
     SocketType (Stream),
     close,
     connect,
@@ -181,7 +184,7 @@ data ControlError
       MalformedReply String
     deriving stock (Eq, Show)
 
--- | The longest reply read, in bytes.
+-- | The longest reply line read, in bytes, without its newline.
 maxReply :: Int
 maxReply = 16 * 1024 * 1024
 
@@ -203,22 +206,29 @@ exchange path request = bracket (socket AF_UNIX Stream defaultProtocol) close $ 
     case connected of
         Left err -> pure (Left (CannotConnect err))
         Right () -> do
-            line <- try (sendAll sock (encodeRequest request) *> readLine sock [] 0)
+            line <- try (sendAll sock (encodeRequest request) *> readReplyLine (recv sock readSize))
             pure (either (Left . ExchangeFailed) id line >>= decodeReply)
+
+{- | Read one reply line, without its newline, from a source of bytes such
+as a socket's reads. The source gives an empty string at its end. A line
+longer than 'maxReply' is refused.
+-}
+readReplyLine :: IO ByteString -> IO (Either ControlError ByteString)
+readReplyLine source = readLine source [] 0
 
 {- | Read up to the first newline, given the chunks read so far, newest
 first, and their length.
 -}
-readLine :: Socket -> [ByteString] -> Int -> IO (Either ControlError ByteString)
-readLine sock chunks size = do
-    chunk <- recv sock readSize
+readLine :: IO ByteString -> [ByteString] -> Int -> IO (Either ControlError ByteString)
+readLine source chunks size = do
+    chunk <- source
     if BS.null chunk
         then pure (Left ClosedEarly)
         else case BS.elemIndex newline chunk of
             Just end -> pure (Right (BS.concat (reverse (BS.take end chunk : chunks))))
             Nothing
                 | size' > maxReply -> pure (Left ReplyTooLong)
-                | otherwise -> readLine sock (chunk : chunks) size'
+                | otherwise -> readLine source (chunk : chunks) size'
               where
                 size' = size + BS.length chunk
 
