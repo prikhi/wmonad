@@ -37,6 +37,7 @@ common warnings
 library
   import: warnings
   hs-source-dirs: src
+  -- cabal-gild: discover src
   exposed-modules: WMonad
   build-depends:
     base >=4.21 && <4.23,
@@ -48,6 +49,7 @@ library core
   import: warnings
   visibility: private
   hs-source-dirs: core
+  -- cabal-gild: discover core
   exposed-modules:
     WMonad.Core
     WMonad.Core.Layout
@@ -62,6 +64,7 @@ library runtime
   import: warnings
   visibility: private
   hs-source-dirs: runtime
+  -- cabal-gild: discover runtime
   exposed-modules: WMonad.Runtime
   build-depends:
     base >=4.21 && <4.23,
@@ -82,6 +85,7 @@ test-suite wmonad-test
   type: exitcode-stdio-1.0
   hs-source-dirs: test
   main-is: Main.hs
+  -- cabal-gild: discover test --exclude=test/Main.hs
   other-modules: CoreTest
   build-depends:
     base >=4.21 && <4.23,
