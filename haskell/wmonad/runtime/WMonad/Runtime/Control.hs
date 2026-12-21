@@ -26,10 +26,6 @@ module WMonad.Runtime.Control (
     ControlError (..),
     sendRequest,
     describeControlError,
-
-    -- * Reading a reply
-    maxReply,
-    readReplyLine,
 ) where
 
 import Control.Exception (IOException, bracket, try)
@@ -44,7 +40,6 @@ import Data.Kind (Type)
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
-import Data.Word (Word8)
 import Network.Socket (
     Family (AF_UNIX),
     SockAddr (SockAddrUnix),
@@ -58,6 +53,13 @@ import Network.Socket.ByteString (recv, sendAll)
 import System.FilePath (isAbsolute, takeFileName, (<.>), (</>))
 import System.IO.Error (ioeGetErrorString, isDoesNotExistError, isPermissionError)
 import System.Timeout (timeout)
+import WMonad.Runtime.Control.Internal (
+    LineError (LineTooLong, SourceEnded),
+    maxReply,
+    newline,
+    readReplyLine,
+    readSize,
+ )
 
 -- | A request the compositor answers.
 type Request :: Type
@@ -184,10 +186,6 @@ data ControlError
       MalformedReply String
     deriving stock (Eq, Show)
 
--- | The longest reply line read, in bytes, without its newline.
-maxReply :: Int
-maxReply = 16 * 1024 * 1024
-
 -- | How long to wait for the whole exchange, in microseconds.
 replyTimeout :: Int
 replyTimeout = 5_000_000
@@ -207,38 +205,13 @@ exchange path request = bracket (socket AF_UNIX Stream defaultProtocol) close $ 
         Left err -> pure (Left (CannotConnect err))
         Right () -> do
             line <- try (sendAll sock (encodeRequest request) *> readReplyLine (recv sock readSize))
-            pure (either (Left . ExchangeFailed) id line >>= decodeReply)
+            pure (either (Left . ExchangeFailed) (either (Left . fromLineError) Right) line >>= decodeReply)
 
-{- | Read one reply line, without its newline, from a source of bytes such
-as a socket's reads. The source gives an empty string at its end. A line
-longer than 'maxReply' is refused.
--}
-readReplyLine :: IO ByteString -> IO (Either ControlError ByteString)
-readReplyLine source = readLine source [] 0
-
-{- | Read up to the first newline, given the chunks read so far, newest
-first, and their length.
--}
-readLine :: IO ByteString -> [ByteString] -> Int -> IO (Either ControlError ByteString)
-readLine source chunks size = do
-    chunk <- source
-    if BS.null chunk
-        then pure (Left ClosedEarly)
-        else case BS.elemIndex newline chunk of
-            Just end -> pure (Right (BS.concat (reverse (BS.take end chunk : chunks))))
-            Nothing
-                | size' > maxReply -> pure (Left ReplyTooLong)
-                | otherwise -> readLine source (chunk : chunks) size'
-              where
-                size' = size + BS.length chunk
-
--- | How many bytes one read asks for: a reply may run to 'maxReply'.
-readSize :: Int
-readSize = 64 * 1024
-
--- | The newline byte.
-newline :: Word8
-newline = 10
+-- | Why a reply line could not be read, as a reason the request failed.
+fromLineError :: LineError -> ControlError
+fromLineError = \case
+    SourceEnded -> ClosedEarly
+    LineTooLong -> ReplyTooLong
 
 {- | Why an IO action failed, in words, without the socket's file
 descriptor that GHC's own message names.

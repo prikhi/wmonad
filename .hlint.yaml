@@ -19,4 +19,5 @@
 # of every restriction an import matches, so each tree gets exactly one
 # fence, in this form, and `xtask internal-fences` requires it:
 #     - {name: [X.Internal, X.Internal.**], within: [X, X.**]}
-- modules: []
+- modules:
+    - {name: [WMonad.Runtime.Control.Internal, WMonad.Runtime.Control.Internal.**], within: [WMonad.Runtime.Control, WMonad.Runtime.Control.**]}

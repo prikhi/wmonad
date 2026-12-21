@@ -2,7 +2,7 @@
 module ControlTest (tests) where
 
 import Control.Concurrent (forkIO, killThread)
-import Control.Concurrent.STM (atomically, newEmptyTMVarIO, newTVarIO, putTMVar, readTMVar, stateTVar)
+import Control.Concurrent.STM (atomically, newEmptyTMVarIO, putTMVar, readTMVar)
 import Control.Exception (IOException, bracket, try)
 import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as Key
@@ -39,13 +39,6 @@ tests =
             , testCase "a request is one JSON line" requestLine
             , testCase "a reply is answered or refused" replies
             , testCase "a reply that is neither is malformed" malformedReplies
-            ]
-        , testGroup
-            "readReplyLine"
-            [ testCase "a line of exactly 16 MiB is read" lineAtTheCap
-            , testCase "a line that runs past 16 MiB is refused" lineOverTheCap
-            , testCase "a line split across reads is joined" lineAcrossReads
-            , testCase "a source that ends before the newline is an error" sourceEndsEarly
             ]
         , testGroup
             "messages"
@@ -165,52 +158,6 @@ exchangeAnswered =
             other -> assertFailure ("not answered: " <> show other)
   where
     long = replicate 10_000 'x'
-
--- readReplyLine ------------------------------------------------------------
-
-{- | A source of bytes that gives the chunks in order, then the empty
-string that ends it.
--}
-fromChunks :: [ByteString] -> IO (IO ByteString)
-fromChunks chunks = do
-    left <- newTVarIO chunks
-    pure $ atomically $ stateTVar left $ \case
-        [] -> (BS.empty, [])
-        next : rest -> (next, rest)
-
--- | Spaces, 64 KiB at a time, to the given length.
-spaces :: Int -> [ByteString]
-spaces size =
-    replicate full block <> [BC.replicate rest ' ' | rest > 0]
-  where
-    block = BC.replicate (64 * 1024) ' '
-    (full, rest) = size `divMod` (64 * 1024)
-
--- | Read one reply line from the chunks.
-readFrom :: [ByteString] -> IO (Either ControlError ByteString)
-readFrom chunks = fromChunks chunks >>= readReplyLine
-
-lineAtTheCap :: IO ()
-lineAtTheCap = do
-    line <- readFrom (spaces maxReply <> [BC.pack "\n"])
-    fmap BS.length line @?= Right maxReply
-
-lineOverTheCap :: IO ()
-lineOverTheCap = do
-    -- A length, not the line: a failure shows a number, not 16 MiB of
-    -- spaces.
-    endless <- readFrom (spaces (maxReply + 1))
-    fmap BS.length endless @?= Left ReplyTooLong
-
-lineAcrossReads :: IO ()
-lineAcrossReads = do
-    line <- readFrom (map BC.pack ["{\"a\"", ":", "1}\nnext"])
-    line @?= Right (BC.pack "{\"a\":1}")
-
-sourceEndsEarly :: IO ()
-sourceEndsEarly = do
-    line <- readFrom [BC.pack "{\"a\""]
-    line @?= Left ClosedEarly
 
 exchangeRefused :: IO ()
 exchangeRefused =
