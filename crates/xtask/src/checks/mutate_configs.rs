@@ -26,6 +26,9 @@ const DENY_EDITS: [(&str, &str); 3] = [
     (", wrappers = [\"wmonad-comp\"]", ""),
     ("  \"MIT\",               # Expat\n", ""),
 ];
+/// Clippy's groups that warn, each turned off by a mutant of its own: the
+/// deny pattern does not find them.
+const WARN_GROUPS: [&str; 2] = ["pedantic", "nursery"];
 static CARGO_DENY: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(?m)^(\w+) = "deny"$"#));
 static CLIPPY_ON: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?m)^([\w-]+) = true$"));
 
@@ -75,6 +78,9 @@ pub(crate) enum MutateError {
     /// A `deny.toml` edit no longer matches exactly once.
     #[error("deny.toml no longer holds {0:?} exactly once; update the mutants")]
     Stale(&'static str),
+    /// A clippy group no longer warns in one line of `Cargo.toml`.
+    #[error("Cargo.toml no longer sets {0} to warn in one line; update the mutants")]
+    StaleGroup(&'static str),
     /// The scratch copy could not be made, or bash could not run.
     #[error("could not run the table tests: {0}")]
     Run(io::Error),
@@ -92,7 +98,7 @@ pub(crate) enum MutateError {
 /// # Errors
 ///
 /// Fails when a settings file cannot be read or a `deny.toml` edit is
-/// stale.
+/// stale, or a clippy group no longer warns in one line of `Cargo.toml`.
 pub(crate) fn mutants(root: &Path) -> Result<Vec<Mutant>, MutateError> {
     let mut found = Vec::new();
     let mut push = |file: &str, name: String, text: String| {
@@ -124,6 +130,21 @@ pub(crate) fn mutants(root: &Path) -> Result<Vec<Mutant>, MutateError> {
             cargo.replacen(
                 &format!("{lint} = \"deny\""),
                 &format!("{lint} = \"allow\""),
+                1,
+            ),
+        );
+    }
+    for group in WARN_GROUPS {
+        let on = format!("{group} = {{ level = \"warn\", priority = -1 }}");
+        if cargo.matches(&on).count() != 1 {
+            return Err(MutateError::StaleGroup(group));
+        }
+        push(
+            "Cargo.toml",
+            format!("Cargo.toml: {group} off"),
+            cargo.replacen(
+                &on,
+                &format!("{group} = {{ level = \"allow\", priority = -1 }}"),
                 1,
             ),
         );
@@ -291,7 +312,7 @@ mod tests {
         );
         write(
             "Cargo.toml",
-            "[lints]\nunwrap_used = \"deny\"\ntodo = \"deny\"\nother = \"warn\"\n",
+            "[lints]\npedantic = { level = \"warn\", priority = -1 }\nnursery = { level = \"warn\", priority = -1 }\nunwrap_used = \"deny\"\ntodo = \"deny\"\nother = \"warn\"\n",
         );
         write(
             "deny.toml",
@@ -322,6 +343,8 @@ mod tests {
                 "checks/hlint-core.yaml: drop - {name: getCurrentTime, within: []}",
                 "Cargo.toml: unwrap_used allowed",
                 "Cargo.toml: todo allowed",
+                "Cargo.toml: pedantic off",
+                "Cargo.toml: nursery off",
                 "deny.toml: exclude-dev = true -> exclude-dev = false",
                 "deny.toml: , wrappers = [\"wmonad-comp\"] -> ",
                 "deny.toml: \"MIT\",               # Expat -> ",
@@ -339,7 +362,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             allowed.text,
-            "[lints]\nunwrap_used = \"deny\"\ntodo = \"allow\"\nother = \"warn\"\n"
+            "[lints]\npedantic = { level = \"warn\", priority = -1 }\nnursery = { level = \"warn\", priority = -1 }\nunwrap_used = \"deny\"\ntodo = \"allow\"\nother = \"warn\"\n"
         );
         let dropped = &found[0];
         assert_eq!(dropped.text, "- modules:\n- ignore: {}\n");
@@ -350,6 +373,20 @@ mod tests {
         let dir = root();
         fs::write(dir.path().join("deny.toml"), "exclude-dev = false\n").unwrap();
         assert!(matches!(mutants(dir.path()), Err(MutateError::Stale(_))));
+    }
+
+    #[test]
+    fn a_group_that_no_longer_warns_is_an_error() {
+        let dir = root();
+        fs::write(
+            dir.path().join("Cargo.toml"),
+            "[lints]\nunwrap_used = \"deny\"\n",
+        )
+        .unwrap();
+        assert!(matches!(
+            mutants(dir.path()),
+            Err(MutateError::StaleGroup("pedantic"))
+        ));
     }
 
     #[test]
@@ -366,7 +403,7 @@ mod tests {
     fn waits_only_the_setting_the_tests_depend_on_is_killed() {
         let survivors = run(root().path()).unwrap();
         let names: Vec<&str> = survivors.iter().map(|s| s.0.as_str()).collect();
-        assert_eq!(names.len(), 7, "{names:?}");
+        assert_eq!(names.len(), 9, "{names:?}");
         assert!(
             !names.contains(&"Cargo.toml: unwrap_used allowed"),
             "{names:?}"
@@ -379,7 +416,7 @@ mod tests {
         let dir = root();
         let cargo = dir.path().join("Cargo.toml");
         fs::set_permissions(&cargo, fs::Permissions::from_mode(0o444)).unwrap();
-        assert_eq!(run(dir.path()).unwrap().len(), 7);
+        assert_eq!(run(dir.path()).unwrap().len(), 9);
     }
 
     #[test]
