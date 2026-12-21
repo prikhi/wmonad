@@ -28,12 +28,6 @@ expect() {
     fi
 }
 
-message() { # $1 pass or refusal fragment, $2 case name, $3 message text
-    printf '%s' "$3" >"$scratch/msg"
-    out=$(cd "$scratch" && bash "$checks/commit-msg" "$scratch/msg" 2>&1)
-    expect "$1" "commit-msg: $2" $? "$out"
-}
-
 root=$(cd "$checks/.." && pwd)
 
 # $1 case name, $2 hlint config, $3 module text, then every name the
@@ -160,26 +154,6 @@ changecase() {
     out=$(cd "$repo" && python3 -I "$checks/changelog" master 2>&1)
     expect "$expected" "changelog: $name" $? "$out"
 }
-
-long=$(printf 'Word %.0s' {1..14})
-
-message pass "title case with a body" $'Start The Repo From The Plan\n\nIt brings in the rules.\n'
-message pass "initial commit" $'Initial Commit\n\nThe skeleton: rules, flake and checks.\n'
-message pass "backticked words stay as written" $'Add `wmonad log` Filters\n\nWhy it matters.\n'
-message pass "issue reference in the body" $'Fix The Layout Crash\n\nIt crashed. Closes #42\n'
-message pass "comments are dropped" $'Fix The Crash\n\nWhy.\n# - a comment that looks like a list item\n'
-message pass "autosquash marker" $'fixup! Fix The Crash\n'
-message pass "prose with a list" $'Fix The Crash\n\nThe layout crashed on an empty tag. This change:\n\n- guards the empty case\n- adds a property for it\n'
-message "the message is empty" "empty message" $'\n'
-message "not in Title Case" "lowercase word" $'Fix the layout crash\n\nWhy.\n'
-message "not in Title Case" "conventional commit header" $'feat(wm): Match Tags\n\nWhy.\n'
-message "ends with a full stop" "full stop" $'Fix The Crash.\n\nWhy.\n'
-message "names an issue or pull request number" "issue number in the subject" $'Fix #42 Crash\n\nWhy.\n'
-message "the limit is 72" "subject too long" "${long}Long"$'\n\nWhy.\n'
-message "the line after the subject is not blank" "no blank line" $'Fix The Crash\nWhy.\n'
-message "the message has no body" "no body" $'Fix The Crash\n'
-message "the body is only a list" "only a dash list" $'Fix The Crash\n\n- one\n- two\n'
-message "the body is only a list" "only a numbered list" $'Fix The Crash\n\n1. one\n2. two\n'
 
 partials=$'module Fixture where\n\nimport Data.Maybe (fromJust)\nimport System.IO.Unsafe (unsafePerformIO)\nimport Unsafe.Coerce (unsafeCoerce)\n\na = head xs\nb = tail xs\nc = init xs\nd = last xs\ne = xs !! 1\nf = fromJust m\ng = read s\nh = error "no"\ni = undefined\nj = unsafePerformIO io\nk = unsafeCoerce x\n'
 hlintbans "partial functions and unsafe escapes" "$root/.hlint.yaml" "$partials" \

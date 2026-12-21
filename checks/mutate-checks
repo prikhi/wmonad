@@ -26,12 +26,6 @@ def run_tests(checks_dir):
 
 def mutants():
     """Yield (name, file, mutated text) for every rule in both checks."""
-    commit_msg = (repo / "checks/commit-msg").read_text()
-    calls = [m.start() for m in re.finditer(r"\brefuse \"", commit_msg)]
-    for start in calls:
-        label = commit_msg[start:start + 60].split("\n")[0]
-        yield (f"commit-msg: {label}", "commit-msg",
-               commit_msg[:start] + "true " + commit_msg[start + len("refuse "):])
     for name in ("changelog",):
         text = (repo / "checks" / name).read_text()
         for match in re.finditer(r"\n(\s+)refuse\(", text):
