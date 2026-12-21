@@ -17,7 +17,8 @@ Every other crate is fully safe.
 | `wmonad-text`       | text drawing: bitmap fonts pixel-exact, outline fonts         | forbidden        |
 | `xtask`             | the schema code generator and repository checks               | forbidden        |
 
-Prefer a crate the workspace already uses. A new dependency's pull
+Prefer a crate the workspace already uses, and the defaults in
+`docs/adr/0024-default-libraries-with-regex-and-toml.md`. A new dependency's pull
 request reports its health (`commits-and-prs.md`).
 
 ## Third-party crates with `unsafe`
