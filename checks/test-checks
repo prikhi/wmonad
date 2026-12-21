@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Table tests for the scripts in checks/. Each case either passes or names
-# the reason it must be refused, so a case only counts as caught when the
-# rule it targets catches it, not some other rule.
+# Table tests for the lint settings: .hlint.yaml, checks/hlint-core.yaml,
+# the workspace lints, clippy.toml and deny.toml, each run through its tool.
+# Each case either passes or names the reason it must be refused, so a case
+# only counts as caught when the rule it targets catches it. The checks
+# themselves are Rust, in crates/xtask, with their own tests.
 set -uo pipefail
 
 checks=$(cd "$(dirname "$0")" && pwd)
@@ -26,52 +28,6 @@ expect() {
         printf 'FAIL %s: expected %s, exit %s\n%s\n' "$2" "$1" "$3" "$4"
         failures=$((failures + 1))
     fi
-}
-
-message() { # $1 pass or refusal fragment, $2 case name, $3 message text
-    printf '%s' "$3" >"$scratch/msg"
-    out=$(cd "$scratch" && bash "$checks/commit-msg" "$scratch/msg" 2>&1)
-    expect "$1" "commit-msg: $2" $? "$out"
-}
-
-rules() { # $1 pass or refusal fragment, $2 case name, $3 rule file text
-    printf '%s' "$3" >"$scratch/rules.md"
-    out=$(python3 -I "$checks/rule-history" "$scratch/rules.md" 2>&1)
-    expect "$1" "rule-history: $2" $? "$out"
-}
-
-# $1 pass or refusal fragment, $2 case name, $3 doc text,
-# $4 snippet file text (empty for none), $5 doc path under the root.
-snippets() {
-    local tree=$scratch/tree
-    rm -rf "$tree" && mkdir -p "$tree/docs/snippets" "$tree/docs/agents"
-    printf '%s' "$3" >"$tree/${5:-docs/page.md}"
-    [[ -z $4 ]] || printf '%s' "$4" >"$tree/docs/snippets/Sketch.hs"
-    out=$(python3 -I "$checks/doc-snippets" "$tree" 2>&1)
-    expect "$1" "doc-snippets: $2" $? "$out"
-}
-
-# $1 pass or refusal fragment, $2 case name, $3 file path under the
-# root, $4 file text.
-prose() {
-    local tree=$scratch/prose
-    rm -rf "$tree" && mkdir -p "$tree/docs/agents"
-    printf '%s' "$4" >"$tree/$3"
-    out=$(python3 -I "$checks/prose" "$tree" "$3" 2>&1)
-    expect "$1" "prose: $2" $? "$out"
-}
-
-# $1 pass or refusal fragment, $2 case name, $3 tier, then the command.
-# The script runs from a copy beside a test budgets file, so a tier can
-# have a budget small enough to overrun.
-budget() {
-    local dir=$scratch/budget expected=$1 name=$2 tier=$3
-    shift 3
-    rm -rf "$dir" && mkdir -p "$dir"
-    cp "$checks/budget" "$dir/budget"
-    printf '[tiers]\nquick = 60\nnone = 0\n' >"$dir/test-budgets.toml"
-    out=$(python3 -I "$dir/budget" "$tier" -- "$@" 2>&1)
-    expect "$expected" "budget: $name" $? "$out"
 }
 
 root=$(cd "$checks/.." && pwd)
@@ -174,117 +130,6 @@ denycase() {
     expect "$expected" "cargo-deny: $name" $? "$out"
 }
 
-# A repository with a base commit on master and one commit on a topic
-# branch that adds the given paths. $1 pass or refusal fragment, $2 case
-# name, then the paths.
-changecase() {
-    local repo=$scratch/change-repo expected=$1 name=$2 path
-    shift 2
-    if [[ -n ${GIT_DIR-}${GIT_WORK_TREE-}${GIT_INDEX_FILE-} ]]; then
-        printf 'FAIL changelog: %s: a GIT_ variable is set; refusing to run git\n' "$name"
-        failures=$((failures + 1))
-        return
-    fi
-    rm -rf "$repo" && mkdir -p "$repo"
-    git -C "$repo" init -q -b master
-    printf 'base\n' >"$repo/README.md"
-    git -C "$repo" add -A
-    git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q -m base
-    git -C "$repo" checkout -q -b topic
-    for path in "$@"; do
-        mkdir -p "$repo/$(dirname "$path")"
-        printf 'x\n' >"$repo/$path"
-    done
-    git -C "$repo" add -A
-    git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q -m change
-    out=$(cd "$repo" && python3 -I "$checks/changelog" master 2>&1)
-    expect "$expected" "changelog: $name" $? "$out"
-}
-
-words() { printf 'word %.0s' $(seq "$1"); }
-seven=$'One. Two. Three. Four. Five. Six. Seven.\n'
-
-fence=$'```haskell\nanswer :: Int\n```\n'
-good=$'module Sketch (answer) where\n\n-- snippet: answer\nanswer :: Int\n-- end snippet\nanswer = 42\n'
-broken=$'module Sketch (answer) where\n\n-- snippet: answer\nanswer :: Int\n-- end snippet\nanswer = "not an Int"\n'
-
-long=$(printf 'Word %.0s' {1..14})
-
-message pass "title case with a body" $'Start The Repo From The Plan\n\nIt brings in the rules.\n'
-message pass "initial commit" $'Initial Commit\n\nThe skeleton: rules, flake and checks.\n'
-message pass "backticked words stay as written" $'Add `wmonad log` Filters\n\nWhy it matters.\n'
-message pass "issue reference in the body" $'Fix The Layout Crash\n\nIt crashed. Closes #42\n'
-message pass "comments are dropped" $'Fix The Crash\n\nWhy.\n# - a comment that looks like a list item\n'
-message pass "autosquash marker" $'fixup! Fix The Crash\n'
-message pass "prose with a list" $'Fix The Crash\n\nThe layout crashed on an empty tag. This change:\n\n- guards the empty case\n- adds a property for it\n'
-message "the message is empty" "empty message" $'\n'
-message "not in Title Case" "lowercase word" $'Fix the layout crash\n\nWhy.\n'
-message "not in Title Case" "conventional commit header" $'feat(wm): Match Tags\n\nWhy.\n'
-message "ends with a full stop" "full stop" $'Fix The Crash.\n\nWhy.\n'
-message "names an issue or pull request number" "issue number in the subject" $'Fix #42 Crash\n\nWhy.\n'
-message "the limit is 72" "subject too long" "${long}Long"$'\n\nWhy.\n'
-message "the line after the subject is not blank" "no blank line" $'Fix The Crash\nWhy.\n'
-message "the message has no body" "no body" $'Fix The Crash\n'
-message "the body is only a list" "only a dash list" $'Fix The Crash\n\n- one\n- two\n'
-message "the body is only a list" "only a numbered list" $'Fix The Crash\n\n1. one\n2. two\n'
-
-rules pass "a plain rule" $'# Rules\n\n- Log through the logger, never print.\n'
-rules pass "history inside a code fence" $'```text\nCloses #42 on 2026-12-20\n```\n'
-rules pass "a decision as a noun" $'- A change to a decision needs an ADR.\n'
-rules pass "a hex color" $'- The background is `#1B1D1E`, the accent #F92672.\n'
-rules pass "a rule about the owner" $'- Ask the owner before you add a crate; the owner merges it.\n'
-rules pass "a milestone named as a fact" $'- M0 to M4b together are the MVP.\n'
-rules pass "until without a schedule" $'- Wait until CI passes.\n'
-rules "holds an issue or pull request number" "an issue number" $'- Fixed in #42.\n'
-rules "holds a link to an issue or pull request" "an issue link" $'- See https://github.com/o/r/issues/3 for why.\n'
-rules "holds a date" "a date" $'- Changed on 2026-12-20.\n'
-rules "holds a month and year" "a month and year" $'- Changed in December 2026.\n'
-rules "holds a record of a decision" "a decision record" $'- We decided to log at debug.\n'
-rules "holds a time-relative phrase" "as of" $'- As of today, use the new codec.\n'
-rules "holds a record of what someone said" "who wanted it" $'- The owner wants fewer logs.\n'
-rules "holds a quotation" "a quotation" $'> keep it short\n'
-rules "holds a schedule tied to a milestone" "a milestone schedule" $'- Journald from M4b.\n'
-rules "holds a schedule tied to a milestone" "a milestone in brackets" $'- Spans (M1) wrap each cycle.\n'
-rules "holds a schedule tied to a milestone" "until something lands" $'- Names are proposals until the code lands.\n'
-
-prose pass "short agent sentences" docs/agents/rules.md $'- Log through the logger. Never print.\n'
-prose pass "a semicolon in code is left alone" docs/agents/rules.md $'Run `a; b` here.\n\n```sh\na; b\n```\n'
-prose pass "each list item is its own sentence" docs/agents/rules.md "Before you start: $(words 20)."$'\n'
-prose pass "25 words in an agent file" docs/agents/rules.md "$(words 24)end."$'\n'
-prose "the limit is 25" "26 words in an agent file" docs/agents/rules.md "$(words 25)end."$'\n'
-prose pass "26 words in a doc for people" README.md "$(words 25)end."$'\n'
-prose "the limit is 30" "31 words in a doc for people" README.md "$(words 30)end."$'\n'
-prose "a semicolon joins two sentences" "a semicolon in an agent file" AGENTS.md $'Do this; do that.\n'
-prose "a semicolon joins two sentences" "a semicolon in a doc for people" docs/page.md $'Do this; do that.\n'
-prose "the limit is 6" "seven sentences in an agent paragraph" AGENTS.md "$seven"
-prose pass "seven sentences in a doc for people" README.md "$seven"
-
-snippets pass "a block that matches a snippet that typechecks" "$fence" "$good"
-snippets pass "agent files are left alone" "$fence" "" docs/agents/rules.md
-snippets "is not in any snippet file" "a block with no snippet" "$fence" ""
-snippets "no doc shows this snippet" "a snippet no doc shows" $'# Page\n' "$good"
-snippets "does not typecheck" "a snippet that does not typecheck" "$fence" "$broken"
-
-budget pass "inside the budget" quick true
-budget "took" "over a budget of zero" none true
-budget "has no budget" "an unknown tier" nosuch true
-budget "boom" "the command fails" quick sh -c 'echo boom; exit 3'
-
-# The 150% limit itself, on fixed numbers rather than the wall clock.
-limit() { # $1 expected True or False, $2 seconds taken, $3 budget
-    out=$(python3 -I -c 'import importlib.machinery as m, sys
-b = m.SourceFileLoader("budget", sys.argv[1]).load_module()
-print(b.over(float(sys.argv[2]), float(sys.argv[3])))' "$checks/budget" "$2" "$3" 2>&1)
-    if [[ $out == "$1" ]]; then
-        printf 'OK   budget: %s s against %s s is over: %s\n' "$2" "$3" "$1"
-    else
-        printf 'FAIL budget: %s s against %s s: expected %s, got %s\n' "$2" "$3" "$1" "$out"
-        failures=$((failures + 1))
-    fi
-}
-limit False 90 60
-limit True 91 60
-
 partials=$'module Fixture where\n\nimport Data.Maybe (fromJust)\nimport System.IO.Unsafe (unsafePerformIO)\nimport Unsafe.Coerce (unsafeCoerce)\n\na = head xs\nb = tail xs\nc = init xs\nd = last xs\ne = xs !! 1\nf = fromJust m\ng = read s\nh = error "no"\ni = undefined\nj = unsafePerformIO io\nk = unsafeCoerce x\n'
 hlintbans "partial functions and unsafe escapes" "$root/.hlint.yaml" "$partials" \
     head tail init last '!!' fromJust read error undefined unsafePerformIO unsafeCoerce
@@ -324,14 +169,6 @@ fencehlint() {
 
 fencehlint pass "the tree's own module imports it" X.Z
 fencehlint "Avoid restricted module" "another module imports it" W
-nofragment="adds no changelog fragment"
-changecase pass "an internal change" crates/wmonad-comp/src/lib.rs
-changecase pass "a public module with a fragment" haskell/wmonad/src/WMonad.hs changelog.d/42.feature.md
-changecase "$nofragment" "a public module without a fragment" haskell/wmonad/src/WMonad.hs
-changecase "$nofragment" "the front door" haskell/wmonad/app/Main.hs
-changecase "$nofragment" "the protocol" protocol/wmonad.kdl
-changecase "$nofragment" "an example config" examples/minimal/Config.hs
-changecase "$nofragment" "the fragment README is no fragment" haskell/wmonad/src/WMonad.hs changelog.d/README.md
 
 if ((failures)); then
     printf '\n%s case(s) failed.\n' "$failures"

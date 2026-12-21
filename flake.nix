@@ -137,6 +137,27 @@
             installPhase = "touch $out";
           });
 
+          # The repository checks alone, for CI steps outside the flake
+          # checks and for the check-scripts check.
+          xtask = rustPlatform.buildRustPackage {
+            pname = "xtask";
+            version = "0.0.0";
+            src = lib.fileset.toSource {
+              root = ./.;
+              fileset = lib.fileset.unions [
+                ./Cargo.toml
+                ./Cargo.lock
+                ./crates
+              ];
+            };
+            cargoLock = workspaceLock;
+            cargoBuildFlags = [
+              "-p"
+              "xtask"
+            ];
+            doCheck = false;
+          };
+
           # Mutation run over the xtask checks: a mutant no test catches is a
           # check whose tests cannot fail.
           wmonad-xtask-mutants = wmonad-crates.overrideAttrs (old: {
@@ -148,6 +169,31 @@
             ];
             buildPhase = ''
               cargo mutants -p xtask --test-tool nextest
+            '';
+            doCheck = false;
+            installPhase = "touch $out";
+          });
+
+          # The docs meet their plain-language standard, and the Haskell in
+          # the docs for people matches snippet files that typecheck.
+          wmonad-xtask-docs = wmonad-crates.overrideAttrs (old: {
+            pname = "wmonad-xtask-docs";
+            src = lib.fileset.toSource {
+              root = ./.;
+              fileset = lib.fileset.unions [
+                ./Cargo.toml
+                ./Cargo.lock
+                ./crates
+                ./.config/nextest.toml
+                ./docs
+                ./README.md
+                ./AGENTS.md
+              ];
+            };
+            nativeBuildInputs = old.nativeBuildInputs ++ [ haskellPackages.ghc ];
+            buildPhase = ''
+              cargo run --offline --locked -q -p xtask -- prose . README.md AGENTS.md $(find docs -name '*.md')
+              cargo run --offline --locked -q -p xtask -- doc-snippets .
             '';
             doCheck = false;
             installPhase = "touch $out";
@@ -169,7 +215,7 @@
           xtaskHook =
             check:
             toString (
-              pkgs.writeShellScript "xtask-${check}" ''
+              pkgs.writeShellScript "xtask-${lib.replaceStrings [ " " ] [ "-" ] check}" ''
                 export PATH=${lib.makeBinPath checkFastTools}:$PATH
                 exec cargo run -q --locked -p xtask -- ${check} "$@"
               ''
@@ -180,7 +226,6 @@
             config.treefmt.build.wrapper
             pkgs.markdownlint-cli2
             pkgs.typos
-            pkgs.python3
             pkgs.git
             haskellPackages.ghc
             haskellPackages.hlint
@@ -244,19 +289,19 @@
             commit-msg = {
               enable = true;
               name = "commit message";
-              entry = "${pkgs.bash}/bin/bash ${./checks/commit-msg}";
+              entry = xtaskHook "commit-msg";
               stages = [ "commit-msg" ];
             };
             prose = {
               enable = true;
               name = "plain-language prose";
-              entry = "${lib.getExe pkgs.python3} -I ${./checks/prose} .";
+              entry = xtaskHook "prose .";
               files = "\\.md$";
             };
             rule-history = {
               enable = true;
               name = "no history in rule files";
-              entry = "${lib.getExe pkgs.python3} -I ${./checks/rule-history}";
+              entry = xtaskHook "rule-history";
               files = "^(AGENTS\\.md|docs/agents/.*\\.md)$";
             };
             adr = {
@@ -333,7 +378,7 @@
           };
 
           packages = {
-            inherit wmonad-crates;
+            inherit wmonad-crates xtask;
             inherit (haskellPackages) wmonad;
           };
 
@@ -344,18 +389,18 @@
               wmonad-clippy
               wmonad-deny
               wmonad-xtask-mutants
+              wmonad-xtask-docs
               ;
             inherit (haskellPackages) wmonad;
 
-            # The table tests of the scripts in checks/, so a check that can
-            # no longer fail turns CI red.
+            # The table tests of the lint settings, and the mutation run that
+            # turns each setting off, so a setting no test needs turns CI red.
             check-scripts =
               pkgs.runCommand "check-scripts"
                 {
                   nativeBuildInputs = [
                     pkgs.bash
                     pkgs.git
-                    pkgs.python3
                     haskellPackages.ghc
                     haskellPackages.hlint
                     rustToolchain
@@ -369,33 +414,10 @@
                   cp ${./deny.toml} deny.toml
                   cp ${./.hlint.yaml} .hlint.yaml
                   bash checks/test-checks
-                  python3 -I checks/mutate-checks .
+                  ${xtask}/bin/xtask mutate-configs .
                   touch $out
                 '';
 
-            # Every Markdown file meets its plain-language standard.
-            prose = pkgs.runCommand "prose" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-              cp -r ${./docs} docs && cp ${./README.md} README.md && cp ${./AGENTS.md} AGENTS.md
-              chmod -R u+w docs
-              python3 -I ${./checks/prose} . README.md AGENTS.md $(find docs -name '*.md')
-              touch $out
-            '';
-
-            # The Haskell in the docs for people matches files that typecheck.
-            doc-snippets =
-              pkgs.runCommand "doc-snippets"
-                {
-                  nativeBuildInputs = [
-                    pkgs.python3
-                    haskellPackages.ghc
-                  ];
-                }
-                ''
-                  cp -r ${./docs} docs && cp ${./README.md} README.md
-                  chmod -R u+w docs
-                  python3 -I ${./checks/doc-snippets} .
-                  touch $out
-                '';
           };
 
           devShells.default = pkgs.mkShell {

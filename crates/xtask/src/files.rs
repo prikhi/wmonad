@@ -22,6 +22,19 @@ pub(crate) struct ReadError {
     pub(crate) source: io::Error,
 }
 
+/// Git, run in `dir`, finding the repository from `dir` alone: a git
+/// hook's `GIT_DIR` and its kin are not passed on.
+pub(crate) fn git(dir: &Path) -> Command {
+    let mut git = Command::new("git");
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("GIT_") {
+            git.env_remove(name);
+        }
+    }
+    git.current_dir(dir);
+    git
+}
+
 /// The files git tracks or would track under `dir` that match `pathspec`,
 /// as paths from `dir`. Git finds the repository from `dir` alone: a git
 /// hook's `GIT_DIR` and its kin are not passed on.
@@ -30,14 +43,7 @@ pub(crate) struct ReadError {
 ///
 /// Fails when git cannot run or refuses.
 pub(crate) fn git_files(dir: &Path, pathspecs: &[&str]) -> Result<Vec<PathBuf>, ListError> {
-    let mut git = Command::new("git");
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("GIT_") {
-            git.env_remove(name);
-        }
-    }
-    let out = git
-        .current_dir(dir)
+    let out = git(dir)
         .args(["ls-files", "-z", "-co", "--exclude-standard", "--"])
         .args(pathspecs)
         .output()
