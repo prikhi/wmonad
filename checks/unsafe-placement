@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Keep `unsafe` Rust in its two crates.
+"""Keep `unsafe` Rust in its one crate.
 
-Refuses `unsafe` outside crates/wmonad-backend and crates/wmonad-spawn, a
-crate root elsewhere without #![forbid(unsafe_code)], and a dependency of
-wmonad-comp on either unsafe crate (docs/agents/rust.md, "Crates";
-docs/adr/0011). Usage: unsafe-placement [repo root]
+Refuses `unsafe` outside crates/wmonad-backend, a crate root elsewhere
+without #![forbid(unsafe_code)], and a dependency of wmonad-comp on the
+unsafe crate (docs/agents/rust.md, "Crates"; docs/adr/0022).
+Usage: unsafe-placement [repo root]
 """
 
 import pathlib
@@ -12,7 +12,7 @@ import re
 import sys
 import tomllib
 
-UNSAFE_CRATES = ("wmonad-backend", "wmonad-spawn")
+UNSAFE_CRATES = ("wmonad-backend",)
 FORBID = "#![forbid(unsafe_code)]"
 WORD = re.compile(r"\bunsafe\b")
 RULES = "docs/agents/rust.md, Crates"
@@ -41,8 +41,8 @@ def check_crate(crate):
             if WORD.search(code(line)):
                 refuse(f"{path.relative_to(crate.parent.parent)}:{number}",
                        f"`unsafe` in {name}, which forbids it.",
-                       "Move the code behind a safe API in wmonad-backend or"
-                       " wmonad-spawn, and ask the owner first.")
+                       "Move the code behind a safe API in wmonad-backend,"
+                       " and ask the owner first.")
     for root in ("src/lib.rs", "src/main.rs"):
         path = crate / root
         if path.exists() and FORBID not in path.read_text(encoding="utf-8"):
@@ -72,7 +72,7 @@ def main(argv):
         for name in sorted(dependencies(comp) & set(UNSAFE_CRATES)):
             refuse("crates/wmonad-comp/Cargo.toml",
                    f"wmonad-comp depends on {name}.",
-                   "Only the wmonad-compositor binary links the unsafe crates;"
+                   "Only the wmonad-compositor binary links the unsafe crate;"
                    " pass what wmonad-comp needs in from there.")
     if problems:
         print("".join(problems), file=sys.stderr)
