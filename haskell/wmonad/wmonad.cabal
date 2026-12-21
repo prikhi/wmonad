@@ -102,21 +102,32 @@ library runtime
     unix >=2.8 && <2.9,
     wmonad:core,
 
-executable wmonad
+-- The `wmonad` command line: its parser and the `wmonad msg` client. It
+-- prints to the terminal, so no config and no WM links it.
+library cli
   import: warnings
-  hs-source-dirs: app
-  main-is: Main.hs
-  -- cabal-gild: discover app --exclude=app/Main.hs
-  other-modules: Cli
+  visibility: private
+  hs-source-dirs: cli
+  -- cabal-gild: discover cli
+  exposed-modules:
+    WMonad.Cli
+    WMonad.Cli.Main
+
   build-depends:
     aeson >=2.2 && <2.3,
     base >=4.21 && <4.23,
     bytestring >=0.12 && <0.13,
     cmdargs >=0.10.22 && <0.11,
     text >=2.1 && <2.2,
-    wmonad,
-    wmonad:core,
     wmonad:runtime,
+
+executable wmonad
+  import: warnings
+  hs-source-dirs: app
+  main-is: Main.hs
+  build-depends:
+    base >=4.21 && <4.23,
+    wmonad:cli,
 
 test-suite wmonad-test
   import: warnings
@@ -127,16 +138,10 @@ test-suite wmonad-test
   -- waits on a child process.
   ghc-options: -threaded
   type: exitcode-stdio-1.0
-  -- The command line's parser lives in the executable's app folder, and
-  -- its tests import it from there.
-  hs-source-dirs:
-    test
-    app
-
+  hs-source-dirs: test
   main-is: Main.hs
-  -- cabal-gild: discover test app --exclude=test/Main.hs --exclude=app/Main.hs
+  -- cabal-gild: discover test --exclude=test/Main.hs
   other-modules:
-    Cli
     CliTest
     ControlTest
     CoreTest
@@ -149,7 +154,6 @@ test-suite wmonad-test
     aeson >=2.2 && <2.3,
     base >=4.21 && <4.23,
     bytestring >=0.12 && <0.13,
-    cmdargs >=0.10.22 && <0.11,
     containers >=0.7 && <0.9,
     filepath >=1.5 && <1.6,
     hedgehog >=1.7 && <1.8,
@@ -163,5 +167,6 @@ test-suite wmonad-test
     text >=2.1 && <2.2,
     typed-process >=0.2.13 && <0.3,
     unix >=2.8 && <2.9,
+    wmonad:cli,
     wmonad:core,
     wmonad:runtime,

@@ -1,11 +1,11 @@
 -- | Tests of the @wmonad@ command line's parser.
 module CliTest (tests) where
 
-import Cli
 import Data.Either (isLeft)
 import Data.List (isInfixOf)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, testCase, (@?=))
+import WMonad.Cli
 import WMonad.Runtime.Control (Request (DumpState, Quit, Version))
 
 tests :: TestTree

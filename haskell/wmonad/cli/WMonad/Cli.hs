@@ -1,7 +1,7 @@
 {- | The @wmonad@ command line: what it asks for, parsed with cmdargs'
 explicit modes, and its help text. Nothing here does IO.
 -}
-module Cli (
+module WMonad.Cli (
     Command (..),
     HelpFor (..),
     parseCommand,
