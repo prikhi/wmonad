@@ -1142,6 +1142,17 @@ and the compositor merges them.
 - M4b: journald, with `WMONAD_*` fields and a rate cap
 - M6: `explain` prints and accepts event ids
 
+The sinks run on a thread of their own, behind a bounded queue, so a slow
+disk or a full stderr pipe never stalls the event loop. When the queue is
+full, a record skips the sinks, and the ring still keeps it. A gap in
+`seq` in the file shows such a skip.
+
+A nested run's JSONL files live in `$XDG_STATE_HOME/wmonad/logs/`. Each
+run starts a new numbered file, and a file starts the next one at 20 MiB.
+The directory keeps the newest five files, and `latest.jsonl` links to
+the current one. The ring keeps 10000 records or 4 MiB, whichever is
+reached first.
+
 **Where config log lines go.** Lines a config logs (`user.*`) go to
 wmonad's own store by default: the ring and the JSONL file, read with
 `wmonad log`. This is the default because `wmonad log` is easier to find

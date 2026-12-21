@@ -1,0 +1,5 @@
+---
+source: crates/wmonad-comp/src/log/log_hub.rs
+expression: "format_json(&bare_record(), None)"
+---
+{"seq":1,"mono_ns":0,"process":"wm","level":"warn","target":"user","msg":"line one\nline two","event":null,"windows":[],"generation":null,"file":null,"line":null,"fields":{}}

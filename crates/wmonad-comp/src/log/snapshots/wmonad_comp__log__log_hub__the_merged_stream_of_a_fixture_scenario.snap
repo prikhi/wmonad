@@ -1,0 +1,144 @@
+---
+source: crates/wmonad-comp/src/log/log_hub.rs
+expression: stream
+---
+[
+    Golden {
+        seq: 1,
+        mono: 1ms,
+        process: Comp,
+        level: Info,
+        target: "comp.log.log_hub",
+        message: "output added",
+        fields: [
+            Field {
+                name: "output",
+                value: Text(
+                    "HEADLESS-1",
+                ),
+            },
+        ],
+        event: None,
+        windows: [],
+        generation: None,
+        file: Some(
+            "crates/wmonad-comp/src/log/log_hub.rs",
+        ),
+    },
+    Golden {
+        seq: 2,
+        mono: 2ms,
+        process: Comp,
+        level: Info,
+        target: "comp.log.log_hub",
+        message: "headless compositor listening",
+        fields: [
+            Field {
+                name: "socket",
+                value: Text(
+                    "wayland-1",
+                ),
+            },
+        ],
+        event: None,
+        windows: [],
+        generation: None,
+        file: Some(
+            "crates/wmonad-comp/src/log/log_hub.rs",
+        ),
+    },
+    Golden {
+        seq: 3,
+        mono: 3ms,
+        process: Wm,
+        level: Debug,
+        target: "wm.layout",
+        message: "tiled the tag",
+        fields: [
+            Field {
+                name: "layout",
+                value: Text(
+                    "tall",
+                ),
+            },
+        ],
+        event: Some(
+            7,
+        ),
+        windows: [
+            3,
+            4,
+        ],
+        generation: Some(
+            1,
+        ),
+        file: None,
+    },
+    Golden {
+        seq: 4,
+        mono: 4ms,
+        process: Wm,
+        level: Info,
+        target: "user",
+        message: "hello from the config",
+        fields: [],
+        event: Some(
+            7,
+        ),
+        windows: [],
+        generation: Some(
+            1,
+        ),
+        file: None,
+    },
+    Golden {
+        seq: 5,
+        mono: 5ms,
+        process: Comp,
+        level: Debug,
+        target: "comp.log.log_hub",
+        message: "mapped",
+        fields: [
+            Field {
+                name: "win",
+                value: Uint(
+                    4,
+                ),
+            },
+            Field {
+                name: "focused",
+                value: Bool(
+                    true,
+                ),
+            },
+        ],
+        event: None,
+        windows: [],
+        generation: None,
+        file: Some(
+            "crates/wmonad-comp/src/log/log_hub.rs",
+        ),
+    },
+    Golden {
+        seq: 6,
+        mono: 6ms,
+        process: Comp,
+        level: Warn,
+        target: "comp.log.log_hub",
+        message: "the WM answered late",
+        fields: [
+            Field {
+                name: "delta",
+                value: Int(
+                    -1,
+                ),
+            },
+        ],
+        event: None,
+        windows: [],
+        generation: None,
+        file: Some(
+            "crates/wmonad-comp/src/log/log_hub.rs",
+        ),
+    },
+]

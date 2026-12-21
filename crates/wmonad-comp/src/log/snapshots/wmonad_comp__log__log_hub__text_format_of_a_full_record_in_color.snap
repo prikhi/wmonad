@@ -1,0 +1,5 @@
+---
+source: crates/wmonad-comp/src/log/log_hub.rs
+expression: "format_text(&full_record(), fixed_wall(), true)"
+---
+[2m06:40:44.123[0m [1;34mDEBUG[0m comp.input ev=1234 win=42,43 key press key=q title="two words \"quoted\"" count=3 delta=-2 repeat=false

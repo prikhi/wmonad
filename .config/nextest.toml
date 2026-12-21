@@ -32,3 +32,8 @@ slow-timeout = { period = "5s", terminate-after = 2 }
 [[profile.default.overrides]]
 filter = 'test(=later_children_do_not_inherit_the_compositor_end)'
 slow-timeout = { period = "5s", terminate-after = 2 }
+
+# Waits on the log sink thread, which a broken gate sink could hold.
+[[profile.default.overrides]]
+filter = 'test(=log::log_hub::a_full_sink_queue_drops_records_and_counts_them)'
+slow-timeout = { period = "5s", terminate-after = 2 }

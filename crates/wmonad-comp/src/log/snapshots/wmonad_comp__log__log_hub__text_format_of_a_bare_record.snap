@@ -1,0 +1,5 @@
+---
+source: crates/wmonad-comp/src/log/log_hub.rs
+expression: "format_text(&bare_record(), fixed_wall(), false)"
+---
+06:40:44.123 WARN user line one\nline two
