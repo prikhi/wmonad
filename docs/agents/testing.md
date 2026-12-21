@@ -30,8 +30,8 @@ the owner's manual checklist on their machine (`planning.md`, "Dogfooding").
 - Every test asserts something about behavior. Before you call a new
   test done, break the code it covers and watch the test fail. A test that
   cannot fail proves nothing. Mutation testing exists to find such tests.
-- `checks/mutate-checks` mutates the scripts in `checks/`, and
-  cargo-mutants mutates `xtask`. Check-fast mutates the `xtask` lines a
+- `xtask mutate-configs` turns off each lint setting in turn and runs
+  `checks/test-checks`, and cargo-mutants mutates `xtask`. Check-fast mutates the `xtask` lines a
   branch changes against `master`, and CI mutates all of `xtask`. Each
   mutant reported as missed needs a test that kills it.
 - Each negative test has a positive control beside it: the same setup
