@@ -85,9 +85,10 @@ impl std::fmt::Debug for SessionSinks {
 #[must_use]
 pub fn session_sinks(to: LogTo, env: &LogEnv) -> SessionSinks {
     let color = use_color(env.stderr_is_terminal, env.no_color.as_deref());
+    let (stderr, zone_note) = StderrSink::stderr(color);
     let mut out = SessionSinks {
-        sinks: vec![Box::new(StderrSink::stderr(color))],
-        notes: Vec::new(),
+        sinks: vec![Box::new(stderr)],
+        notes: zone_note.into_iter().collect(),
     };
     if to == LogTo::StderrAndFile {
         match log_dir(env.xdg_state_home.as_deref(), env.home.as_deref()) {

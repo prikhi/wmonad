@@ -29,6 +29,12 @@ fn a_long_module_path_is_cut_at_a_whole_segment() {
 }
 
 #[test]
+fn a_long_middle_segment_ends_the_target() {
+    let path = format!("wmonad_comp::input::{}::keyboard", "m".repeat(60));
+    assert_eq!(Target::from_module_path(&path).as_str(), "comp.input");
+}
+
+#[test]
 fn every_mapped_target_is_a_valid_target() {
     for path in ["wmonad_comp::x", "Odd::9lives", "a::b::c", "wmonad_::x"] {
         let mapped = Target::from_module_path(path);

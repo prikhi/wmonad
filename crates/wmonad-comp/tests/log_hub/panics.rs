@@ -180,3 +180,78 @@ fn waits_a_panic_under_the_hub_lock_still_flushes() {
     // The hub goes on after the poisoned lock, with no gap in the numbers.
     assert_eq!(hub.record(Process::Comp, draft("after")), 3);
 }
+
+/// The holding clock's two channels: it says it holds the lock on the
+/// first, and waits for its release on the second.
+type Hold = (Sender<()>, Receiver<()>);
+
+/// A clock whose next monotonic read, once armed, says so and then waits
+/// for a token. The hub reads it while it holds its lock, so another
+/// thread holds the lock exactly as long as the test wants.
+#[derive(Clone)]
+struct HoldingClock {
+    inner: FakeClock,
+    armed: Arc<AtomicBool>,
+    holding: Arc<Mutex<Option<Hold>>>,
+}
+
+impl Clock for HoldingClock {
+    fn mono(&self) -> Duration {
+        if self.armed.swap(false, Ordering::SeqCst) {
+            let pair = self
+                .holding
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            if let Some((held, release)) = pair {
+                held.send(()).unwrap_or_default();
+                release.recv().unwrap_or_default();
+            }
+        }
+        self.inner.mono()
+    }
+
+    fn wall(&self) -> Timestamp {
+        self.inner.wall()
+    }
+}
+
+#[test]
+fn waits_a_panic_record_waits_out_another_threads_brief_hold() {
+    let (held_tx, held_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let armed = Arc::new(AtomicBool::new(true));
+    let clock = HoldingClock {
+        inner: FakeClock::at(wall0()),
+        armed,
+        holding: Arc::new(Mutex::new(Some((held_tx, release_rx)))),
+    };
+    let hub = Hub::new(clock);
+    flush_on_panic(&hub);
+    // Release the holder as the panic starts, from another thread, so the
+    // hook finds the lock busy at first.
+    let inner = panic::take_hook();
+    let release = Mutex::new(Some(release_tx));
+    panic::set_hook(Box::new(move |info| {
+        let first = release
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(sender) = first {
+            thread::spawn(move || sender.send(()).unwrap_or_default());
+        }
+        inner(info);
+    }));
+    let theirs = Arc::clone(&hub);
+    let holder = thread::spawn(move || theirs.record(Process::Comp, draft("held")));
+    held_rx.recv().unwrap();
+    let panicked = thread::spawn(|| panic!("broke while another thread logged")).join();
+    assert!(panicked.is_err());
+    holder.join().unwrap();
+    let messages: Vec<String> = hub
+        .ring()
+        .iter()
+        .map(|r| r.draft().message.clone())
+        .collect();
+    assert_eq!(messages, ["held", "broke while another thread logged"]);
+}

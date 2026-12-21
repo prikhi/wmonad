@@ -32,4 +32,4 @@ pub use sink::{QueueCaps, Sink};
 pub use start::{
     CLOSE_WAIT, DEFAULT_FILTER, LogEnv, LogTo, Logging, SessionSinks, session_sinks, start_logging,
 };
-pub use stderr::{StderrSink, use_color};
+pub use stderr::{StderrSink, use_color, zone_or_utc};

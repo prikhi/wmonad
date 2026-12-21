@@ -26,7 +26,7 @@ features = ["wayland_frontend", "desktop", "backend_winit", "renderer_gl"]
 [dev-dependencies]
 divan = "0.1.21"
 insta = "1.49.0"
-log = "0.4"
+log = "0.4.35"
 tempfile = "3.27.0"
 wayland-client = "0.31.14"
 wayland-protocols = { version = "0.32.13", features = ["client"] }

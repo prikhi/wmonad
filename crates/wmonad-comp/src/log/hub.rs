@@ -1,10 +1,12 @@
 //! The record hub: it numbers every record, keeps the newest in a ring and
 //! hands each one to the sinks.
 
+use std::cell::Cell;
 use std::collections::VecDeque;
-use std::hint;
+use std::ops::{Deref, DerefMut};
 use std::panic::{self, PanicHookInfo};
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use jiff::{SignedDuration, Timestamp};
@@ -23,9 +25,49 @@ pub const QUEUE_RECORDS: usize = 8192;
 pub const QUEUE_BYTES: usize = 4 * 1024 * 1024;
 /// How long a panic waits for the sinks to write what they hold.
 pub const PANIC_WAIT: Duration = Duration::from_secs(2);
-/// How often the panic hook tries the hub's lock before it gives up on
-/// adding the panic record. The panicking thread may hold the lock.
-const PANIC_LOCK_TRIES: u32 = 1000;
+/// How long the panic hook waits for another thread to let go of the hub's
+/// lock before it gives up on adding the panic record.
+const PANIC_LOCK_WAIT: Duration = Duration::from_millis(500);
+
+thread_local! {
+    /// The address of the hub whose lock this thread holds, or 0. A panic
+    /// on a thread that holds the lock cannot add its record, and must not
+    /// wait for a lock that is never let go.
+    static HOLDING: Cell<usize> = const { Cell::new(0) };
+}
+
+/// The hub's lock, held: marks the thread as holding it until dropped.
+struct Held<'a> {
+    guard: MutexGuard<'a, State>,
+    previous: usize,
+}
+
+impl Held<'_> {
+    fn new<'a>(hub: &Hub, guard: MutexGuard<'a, State>) -> Held<'a> {
+        let previous = HOLDING.with(|h| h.replace(hub.address()));
+        Held { guard, previous }
+    }
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        HOLDING.with(|h| h.set(self.previous));
+    }
+}
+
+impl Deref for Held<'_> {
+    type Target = State;
+
+    fn deref(&self) -> &State {
+        &self.guard
+    }
+}
+
+impl DerefMut for Held<'_> {
+    fn deref_mut(&mut self) -> &mut State {
+        &mut self.guard
+    }
+}
 
 /// Where the hub reads the time.
 pub trait Clock: Send + Sync + 'static {
@@ -202,7 +244,7 @@ impl Hub {
     /// Add a record from `process`, and return its number. Never blocks
     /// on a sink.
     pub fn record(&self, process: Process, draft: Draft) -> u64 {
-        let mut state = lock(&self.state);
+        let mut state = self.hold();
         self.drain_notes(&mut state);
         self.add(&mut state, process, draft)
     }
@@ -210,7 +252,7 @@ impl Hub {
     /// The records the ring holds, oldest first.
     #[must_use]
     pub fn ring(&self) -> Vec<Arc<LogRecord>> {
-        lock(&self.state).ring.records.iter().cloned().collect()
+        self.hold().ring.records.iter().cloned().collect()
     }
 
     /// Start a thread for each sink, and give each the ring's records so
@@ -224,7 +266,7 @@ impl Hub {
         reason = "the lock is held until the sinks are in place, so no record is missed"
     )]
     pub fn attach(&self, sinks: Vec<Box<dyn Sink>>) -> Result<(), AttachError> {
-        let mut state = lock(&self.state);
+        let mut state = self.hold();
         match state.sinks {
             Sinks::Waiting => {}
             Sinks::Attached(_) => return Err(AttachError::AlreadyAttached),
@@ -286,7 +328,7 @@ impl Hub {
     /// records.
     pub fn close(&self, timeout: Duration) {
         let threads = {
-            let mut state = lock(&self.state);
+            let mut state = self.hold();
             self.drain_notes(&mut state);
             lock(&self.flushable).clear();
             match std::mem::replace(&mut state.sinks, Sinks::Closed) {
@@ -303,8 +345,9 @@ impl Hub {
         }
     }
 
-    /// Add an error record for a panic. Only tries the lock: the panicking
-    /// thread may hold it, and then the record is left out.
+    /// Add an error record for a panic. When the panicking thread holds the
+    /// hub's lock, or another thread holds it past [`PANIC_LOCK_WAIT`], the
+    /// record is left out: the hook must never hang.
     fn record_panic(&self, info: &PanicHookInfo<'_>) {
         let payload = info.payload();
         let message = payload
@@ -317,19 +360,33 @@ impl Hub {
             file: l.file().to_owned().into(),
             line: l.line(),
         });
-        for _ in 0..PANIC_LOCK_TRIES {
-            match self.state.try_lock() {
-                Ok(mut state) => {
-                    self.add(&mut state, Process::Comp, draft);
-                    return;
-                }
-                Err(TryLockError::Poisoned(poisoned)) => {
-                    self.add(&mut poisoned.into_inner(), Process::Comp, draft);
-                    return;
-                }
-                Err(TryLockError::WouldBlock) => hint::spin_loop(),
-            }
+        if HOLDING.with(Cell::get) == self.address() {
+            return;
         }
+        let deadline = Instant::now() + PANIC_LOCK_WAIT;
+        loop {
+            let guard = match self.state.try_lock() {
+                Ok(guard) => guard,
+                Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+                Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                    thread::yield_now();
+                    continue;
+                }
+                Err(TryLockError::WouldBlock) => return,
+            };
+            self.add(&mut Held::new(self, guard), Process::Comp, draft);
+            return;
+        }
+    }
+
+    /// Take the hub's lock, marking this thread as its holder.
+    fn hold(&self) -> Held<'_> {
+        Held::new(self, lock(&self.state))
+    }
+
+    /// This hub's address, to tell which hub a thread holds.
+    fn address(&self) -> usize {
+        std::ptr::from_ref(self).addr()
     }
 
     /// Turn the sinks' notes into records.

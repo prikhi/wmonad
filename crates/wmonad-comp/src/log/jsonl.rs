@@ -4,8 +4,8 @@
 //! Each run writes its own numbered file, `wmonad-N.jsonl`, and points
 //! `latest.jsonl` at it. A run holds a lock on its live file, so another
 //! run's pruning never deletes it. A write that fails is cut back to the
-//! last whole line, and a failing disk never starts a new file, so it
-//! never prunes the history either.
+//! last whole line. A new file is linked and old ones pruned only once a
+//! line is written to it, so a full disk never prunes the history.
 
 use std::ffi::OsStr;
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -93,13 +93,17 @@ pub struct JsonlSink {
     number: u64,
     /// The bytes of whole lines in the file.
     len: u64,
+    /// Whether the file still waits for its first line before it is
+    /// linked and old files are pruned.
+    unsettled: bool,
     line: String,
     notes: Vec<String>,
 }
 
 impl JsonlSink {
-    /// Make `dir` (private to the user), start a new numbered file in it,
-    /// point `latest.jsonl` at it and prune old files.
+    /// Make `dir` (private to the user) and start a new numbered file in
+    /// it. Once its first line is written, `latest.jsonl` points at it and
+    /// old files are pruned.
     ///
     /// # Errors
     ///
@@ -119,17 +123,16 @@ impl JsonlSink {
             fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(dir_error)?;
         }
         let (number, file) = create_next(dir)?;
-        let mut sink = Self {
+        Ok(Self {
             dir: dir.to_path_buf(),
             caps,
             file,
             number,
             len: 0,
+            unsettled: true,
             line: String::new(),
             notes: Vec::new(),
-        };
-        sink.settle();
-        Ok(sink)
+        })
     }
 
     /// The file the sink writes now.
@@ -152,7 +155,7 @@ impl JsonlSink {
         self.file = file;
         self.number = number;
         self.len = 0;
-        self.settle();
+        self.unsettled = true;
         Ok(())
     }
 }
@@ -176,6 +179,10 @@ impl Sink for JsonlSink {
         match self.file.write_all(self.line.as_bytes()) {
             Ok(()) => {
                 self.len += size;
+                if self.unsettled {
+                    self.unsettled = false;
+                    self.settle();
+                }
                 Ok(())
             }
             Err(err) => {

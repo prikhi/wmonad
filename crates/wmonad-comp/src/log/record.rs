@@ -133,15 +133,21 @@ impl Target {
             other => {
                 if let Some(rest) = other.strip_prefix("wmonad_") {
                     out.push_str("comp");
-                    push_segment(&mut out, rest);
+                    if !push_segment(&mut out, rest) {
+                        return Self(Cow::Owned(out));
+                    }
                 } else {
                     out.push_str("smithay");
-                    push_segment(&mut out, other);
+                    if !push_segment(&mut out, other) {
+                        return Self(Cow::Owned(out));
+                    }
                 }
             }
         }
         for part in parts {
-            push_segment(&mut out, part);
+            if !push_segment(&mut out, part) {
+                break;
+            }
         }
         Self(Cow::Owned(out))
     }
@@ -172,17 +178,22 @@ const fn segment_char(c: char) -> bool {
     c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'
 }
 
-/// Append `.segment`, lower-cased with other characters made `_`, unless
-/// the result would pass [`TARGET_MAX`] or the segment is empty.
-fn push_segment(out: &mut String, segment: &str) {
-    if segment.is_empty() || out.len() + 1 + segment.len() > TARGET_MAX {
-        return;
+/// Append `.segment`, lower-cased with other characters made `_`. An
+/// empty segment is skipped. False when the segment would take the target
+/// past [`TARGET_MAX`]: then nothing is appended, and the target ends here.
+fn push_segment(out: &mut String, segment: &str) -> bool {
+    if segment.is_empty() {
+        return true;
+    }
+    if out.len() + 1 + segment.len() > TARGET_MAX {
+        return false;
     }
     out.push('.');
     out.extend(segment.chars().map(|c| {
         let c = c.to_ascii_lowercase();
         if segment_char(c) { c } else { '_' }
     }));
+    true
 }
 
 /// A field's value.

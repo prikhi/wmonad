@@ -3,7 +3,8 @@
 use std::ffi::{OsStr, OsString};
 use std::fs;
 
-use wmonad_comp::log::{LogEnv, LogTo, session_sinks, use_color};
+use jiff::tz::TimeZone;
+use wmonad_comp::log::{LogEnv, LogTo, session_sinks, use_color, zone_or_utc};
 
 #[test]
 fn color_only_on_a_terminal_without_no_color() {
@@ -53,7 +54,7 @@ fn a_nested_run_logs_to_stderr_and_the_session_file() {
     let (names, notes) = sink_names(LogTo::StderrAndFile, &env_with_state(tmp.path()));
     assert_eq!(names, ["stderr", "file"]);
     assert_eq!(notes, Vec::<String>::new());
-    assert!(tmp.path().join("wmonad/logs/latest.jsonl").exists());
+    assert!(tmp.path().join("wmonad/logs/wmonad-1.jsonl").exists());
 }
 
 #[test]
@@ -76,4 +77,20 @@ fn no_usable_state_path_leaves_stderr_only_and_says_why() {
     let (names, notes) = sink_names(LogTo::StderrAndFile, &env);
     assert_eq!(names, ["stderr"]);
     assert_eq!(notes.len(), 1);
+}
+
+#[test]
+fn a_missing_time_zone_falls_back_to_utc_and_says_so() {
+    let (zone, note) = zone_or_utc(TimeZone::get("Nowhere/Never"));
+    assert_eq!(zone, TimeZone::UTC);
+    let note = note.unwrap();
+    assert!(note.starts_with("stderr shows UTC: "), "{note}");
+}
+
+#[test]
+fn a_found_time_zone_is_used_without_a_note() {
+    let fixed = TimeZone::fixed(jiff::tz::Offset::from_hours(2).unwrap());
+    let (zone, note) = zone_or_utc(Ok(fixed.clone()));
+    assert_eq!(zone, fixed);
+    assert_eq!(note, None);
 }

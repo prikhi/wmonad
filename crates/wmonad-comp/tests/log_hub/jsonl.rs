@@ -150,11 +150,13 @@ fn pruning_spares_another_runs_live_file() {
         rotate_bytes: ROTATE_BYTES,
         keep: 2,
     };
-    let live = JsonlSink::open(tmp.path(), caps).unwrap();
+    let mut live = JsonlSink::open(tmp.path(), caps).unwrap();
+    write(&mut live, "live").unwrap();
     for n in 2..=4 {
         fs::write(tmp.path().join(format!("wmonad-{n}.jsonl")), "{}\n").unwrap();
     }
-    let _newer = JsonlSink::open(tmp.path(), caps).unwrap();
+    let mut newer = JsonlSink::open(tmp.path(), caps).unwrap();
+    write(&mut newer, "newer").unwrap();
     assert_eq!(
         names(tmp.path()),
         [
@@ -166,7 +168,8 @@ fn pruning_spares_another_runs_live_file() {
     );
     drop(live);
     // Positive control: once its run ends, the old file goes too.
-    let _newest = JsonlSink::open(tmp.path(), caps).unwrap();
+    let mut newest = JsonlSink::open(tmp.path(), caps).unwrap();
+    write(&mut newest, "newest").unwrap();
     assert_eq!(
         names(tmp.path()),
         ["latest.jsonl", "wmonad-5.jsonl", "wmonad-6.jsonl"]
@@ -179,6 +182,7 @@ fn a_failed_link_leaves_no_staged_link() {
     // A non-empty directory where the link goes: the rename over it fails.
     fs::create_dir_all(tmp.path().join(LATEST).join("x")).unwrap();
     let mut sink = JsonlSink::open(tmp.path(), JsonlCaps::default()).unwrap();
+    write(&mut sink, "first").unwrap();
     assert_eq!(names(tmp.path()), ["latest.jsonl", "wmonad-1.jsonl"]);
     let notes = sink.take_notes();
     assert!(
@@ -188,6 +192,7 @@ fn a_failed_link_leaves_no_staged_link() {
         "{notes:?}"
     );
     write(&mut sink, "still written").unwrap();
+    assert_eq!(sink.take_notes(), Vec::<String>::new());
     assert!(
         fs::read_to_string(sink.path())
             .unwrap()
@@ -200,7 +205,8 @@ fn a_stale_staged_link_is_replaced() {
     let tmp = tempfile::tempdir().unwrap();
     let staged = tmp.path().join(format!(".{LATEST}.{}", std::process::id()));
     symlink("nowhere", &staged).unwrap();
-    JsonlSink::open(tmp.path(), JsonlCaps::default()).unwrap();
+    let mut sink = JsonlSink::open(tmp.path(), JsonlCaps::default()).unwrap();
+    write(&mut sink, "first").unwrap();
     assert_eq!(names(tmp.path()), ["latest.jsonl", "wmonad-1.jsonl"]);
 }
 
@@ -229,6 +235,43 @@ const HISTORY: [&str; 4] = [
     "wmonad-4.jsonl",
 ];
 
+/// Fill `dir` with the history files.
+fn write_history(dir: &Path) {
+    for name in HISTORY {
+        fs::write(dir.join(name), format!("{{\"history\":\"{name}\"}}\n")).unwrap();
+    }
+}
+
+/// Check every history file is still there, unchanged.
+fn assert_history(dir: &Path) {
+    for name in HISTORY {
+        let text = fs::read_to_string(dir.join(name)).unwrap();
+        assert_eq!(text, format!("{{\"history\":\"{name}\"}}\n"), "{name}");
+    }
+}
+
+/// Run the test `name` of this binary again as a child, with `dir` in
+/// [`CHILD_DIR`] and a file size limit of a few KiB standing in for a
+/// full disk: writes past it fail with EFBIG once SIGXFSZ is ignored.
+fn run_child(name: &str, dir: &Path) {
+    let status = Command::new("/bin/sh")
+        .arg("-c")
+        .arg("trap '' XFSZ; ulimit -f 8; exec \"$0\" \"$@\"")
+        .arg(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture"])
+        .env(CHILD_DIR, dir)
+        .status()
+        .unwrap();
+    assert!(status.success(), "the child failed: {status}");
+}
+
+/// The last 60 characters of `text`, for a short failure message.
+fn tail(text: &str) -> String {
+    let mut last: Vec<char> = text.chars().rev().take(60).collect();
+    last.reverse();
+    last.into_iter().collect()
+}
+
 #[test]
 fn waits_a_full_disk_keeps_the_history() {
     if let Some(dir) = std::env::var_os(CHILD_DIR) {
@@ -236,32 +279,9 @@ fn waits_a_full_disk_keeps_the_history() {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
-    for name in HISTORY {
-        fs::write(
-            tmp.path().join(name),
-            format!("{{\"history\":\"{name}\"}}\n"),
-        )
-        .unwrap();
-    }
-    // A file size limit of a few KiB stands in for a full disk: writes past
-    // it fail with EFBIG once SIGXFSZ is ignored.
-    let status = Command::new("/bin/sh")
-        .arg("-c")
-        .arg("trap '' XFSZ; ulimit -f 8; exec \"$0\" \"$@\"")
-        .arg(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "jsonl::waits_a_full_disk_keeps_the_history",
-            "--nocapture",
-        ])
-        .env(CHILD_DIR, tmp.path())
-        .status()
-        .unwrap();
-    assert!(status.success(), "the child failed: {status}");
-    for name in HISTORY {
-        let text = fs::read_to_string(tmp.path().join(name)).unwrap();
-        assert_eq!(text, format!("{{\"history\":\"{name}\"}}\n"));
-    }
+    write_history(tmp.path());
+    run_child("jsonl::waits_a_full_disk_keeps_the_history", tmp.path());
+    assert_history(tmp.path());
     assert_eq!(
         names(tmp.path()),
         [
@@ -274,17 +294,10 @@ fn waits_a_full_disk_keeps_the_history() {
         ]
     );
     let live = fs::read_to_string(tmp.path().join("wmonad-5.jsonl")).unwrap();
-    let tail: String = live
-        .chars()
-        .rev()
-        .take(60)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
     assert!(
         !live.is_empty() && live.ends_with('\n'),
-        "the live file ends {tail:?}"
+        "the live file ends {:?}",
+        tail(&live)
     );
     for line in live.lines() {
         serde_json::from_str::<serde_json::Value>(line).unwrap();
@@ -306,4 +319,43 @@ fn full_disk_child(dir: &Path) {
         }
     }
     assert!(failures > 100, "only {failures} writes failed");
+}
+
+#[test]
+fn waits_a_failed_write_after_a_rotation_prunes_nothing() {
+    if let Some(dir) = std::env::var_os(CHILD_DIR) {
+        rotation_child(Path::new(&dir));
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    write_history(tmp.path());
+    run_child(
+        "jsonl::waits_a_failed_write_after_a_rotation_prunes_nothing",
+        tmp.path(),
+    );
+    assert_history(tmp.path());
+    let live = fs::read_to_string(tmp.path().join("wmonad-5.jsonl")).unwrap();
+    assert!(live.contains("short"), "{live:?}");
+}
+
+/// Write one short line, then one too big for the file size limit: it
+/// starts a new file, and its write fails there.
+fn rotation_child(dir: &Path) {
+    let caps = JsonlCaps {
+        rotate_bytes: 1000,
+        keep: KEEP_FILES,
+    };
+    let mut sink = JsonlSink::open(dir, caps).unwrap();
+    write(&mut sink, "short").unwrap();
+    let err = write(&mut sink, &"z".repeat(20_000)).unwrap_err();
+    assert_eq!(err.raw_os_error(), Some(27), "{err}");
+}
+
+#[test]
+fn a_new_file_is_linked_once_its_first_line_is_written() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut sink = JsonlSink::open(tmp.path(), JsonlCaps::default()).unwrap();
+    assert_eq!(names(tmp.path()), ["wmonad-1.jsonl"]);
+    write(&mut sink, "first").unwrap();
+    assert_eq!(names(tmp.path()), ["latest.jsonl", "wmonad-1.jsonl"]);
 }

@@ -27,11 +27,22 @@ pub struct StderrSink<W> {
     line: String,
 }
 
+/// The time zone found, or UTC and a note saying why, when none was.
+#[must_use]
+pub fn zone_or_utc(found: Result<TimeZone, jiff::Error>) -> (TimeZone, Option<String>) {
+    match found {
+        Ok(zone) => (zone, None),
+        Err(err) => (TimeZone::UTC, Some(format!("stderr shows UTC: {err}"))),
+    }
+}
+
 impl StderrSink<io::Stderr> {
-    /// A sink for this process's stderr in the system's time zone.
+    /// A sink for this process's stderr in the system's time zone, read
+    /// once, here. Without one it shows UTC, and the note says why.
     #[must_use]
-    pub fn stderr(color: bool) -> Self {
-        Self::new(io::stderr(), color, TimeZone::system())
+    pub fn stderr(color: bool) -> (Self, Option<String>) {
+        let (zone, note) = zone_or_utc(TimeZone::try_system());
+        (Self::new(io::stderr(), color, zone), note)
     }
 }
 

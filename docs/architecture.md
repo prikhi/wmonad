@@ -1074,7 +1074,8 @@ hub directly.
 
 A target names where a record comes from. Targets are dotted (`comp.*`,
 `smithay.*`, `wm.*`, `user.*`, `wm.stderr`). Rust targets come from module
-paths.
+paths: a wmonad crate's go under `comp.*`, and Smithay's and those of the
+crates beneath it go under `smithay.*`.
 
 Each record carries:
 
@@ -1086,6 +1087,9 @@ Each record carries:
 - window ids
 - the generation
 - the source location
+
+A record holds no wall time. Each sink adds its own: the local time of
+day on stderr, and UTC in the session file.
 
 **Filter before encoding.** The compositor pushes the level table as
 `LogFilterSet`. The WM treats it as an input event. So the flight
@@ -1153,8 +1157,9 @@ was given. So the file keeps the lines that led to the panic.
 The session file lives in `$XDG_STATE_HOME/wmonad/logs`, private to the
 user. Each nested run writes a new `wmonad-N.jsonl`, starts another at
 20 MiB and keeps five. `latest.jsonl` links to the newest. A run's live
-file is locked, so another run never prunes it. Headless runs write no
-file.
+file is locked, so another run never prunes it. A new file is linked and
+old ones pruned only after its first line is written, so a full disk
+never prunes the history. Headless runs write no file.
 
 **Where config log lines go.** Lines a config logs (`user.*`) go to
 wmonad's own store by default: the ring and the JSONL file, read with
