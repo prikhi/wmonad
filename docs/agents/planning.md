@@ -51,7 +51,8 @@ Outside contributors claim an issue with a draft pull request that has
   unblocked.
 - **A question only the owner can answer:** ask it in your session, in
   one or two plain sentences, and stop. Never ask it only on GitHub.
-  Design choices, public names and changes to an ADR are such questions.
+  Contentious design choices (`docs/adr/README.md` says which), public
+  names and changes to an accepted ADR are such questions.
   ADRs are the one-page decision records in `docs/adr/`.
 - **While you wait for the answer:** you may add `S-needs-owner` to mark
   the issue as waiting. Remove the label when the owner answers, and
@@ -61,12 +62,8 @@ Outside contributors claim an issue with a draft pull request that has
 
 - CI is green on your pull request, and the pull request merges.
 - Docs change with user-visible behavior.
-- A changed decision gets a new or superseding ADR in `docs/adr/`. Agents
-  propose ADRs. The owner accepts them.
-- An ADR gives its evidence: sources with the date you read them, or
-  measurements. It argues the simplest alternative at its strongest and
-  says why it loses. Thin evidence gets a spike issue before code relies
-  on the decision.
+- A changed decision gets a new or superseding ADR, written and accepted
+  as `docs/adr/README.md` says.
 - Status moves to In review when the pull request opens. It moves to Done
   when the pull request merges.
 

@@ -15,8 +15,10 @@ thread is easy to miss, and easy to undo without seeing why it was made.
 
 Every decision about how wmonad is built is an architecture decision
 record (ADR) in `docs/adr/`, one decision per file, in the shape that
-`docs/adr/README.md` gives. Agents propose ADRs, and the owner accepts
-them. A changed decision gets a new ADR that supersedes the old one.
+`docs/adr/README.md` gives. Agents write ADRs. An agent accepts one that
+records a decision the owner already made or that nobody contests, and
+the owner decides the contentious ones. A changed decision gets a new
+ADR that supersedes the old one.
 
 ## Evidence
 
@@ -35,8 +37,8 @@ them. A changed decision gets a new ADR that supersedes the old one.
 **Keep decisions in `docs/architecture.md` only.** It already describes the
 whole design, and one file is easier to keep current than many. It loses
 because it records the result, not the evidence or the alternative that
-lost. It also cannot show which parts the owner has accepted, so an agent
-cannot tell a ruling from a draft.
+lost. It also cannot show which parts are settled, so an agent cannot
+tell a settled decision from a draft.
 
 **Keep decisions in issues and commit messages.** They are already written
 for each change. They lose because an agent has to search for them, and

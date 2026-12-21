@@ -9,8 +9,7 @@ only a reason. Each record fits on one page.
 
 1. Copy the template below to `docs/adr/NNNN-kebab-title.md`, with the
    next free number.
-2. Set the status to Proposed. Agents propose ADRs. The owner accepts
-   them.
+2. Set the status to Proposed. The next section says who accepts it.
 3. Fill every section. The Evidence section gives sources, each with a
    link and the date you read it, or measurements with the command that
    took them.
@@ -29,9 +28,25 @@ in the pre-commit hook and in `just check-fast`.
 
 ## Accept or reject a decision
 
-When the owner accepts a decision, the status changes to Accepted. When
-the owner turns it down, the status changes to Rejected, and the record
-stays as the reason the idea was dropped. Each change is a pull request of
+The owner decides only contentious decisions. A decision is contentious
+when a strong alternative still stands, when it changes something the
+owner decided, or when it carries a cost or risk the owner has not
+weighed.
+
+- **Not contentious:** the agent sets the status to Accepted. The Context
+  ends with a line that starts "Not contentious:" and says why: it quotes
+  the owner's ruling, or names the issue or design text where the
+  decision was settled and says that nothing contests it. Such an ADR may
+  land as Accepted in its first pull request.
+- **Contentious:** the agent asks the owner in session with a short
+  digest. The digest gives the decision, the strongest alternative and
+  why it loses, and what would reopen the decision. The owner accepts or
+  rejects it.
+- **Thin evidence:** an ADR that waits on a spike stays Proposed until
+  the spike reports, whoever accepts it.
+
+A rejected decision gets the status Rejected, and the record stays as the
+reason the idea was dropped. Each change of status is a pull request of
 its own.
 
 ## Change a decision
