@@ -17,6 +17,7 @@ tests =
         "readReplyLine"
         [ testCase "a line of exactly 16 MiB is read" lineAtTheCap
         , testCase "a line that runs past 16 MiB is refused" lineOverTheCap
+        , testCase "a line that ends one byte past 16 MiB is refused" lineEndsOverTheCap
         , testCase "a line split across reads is joined" lineAcrossReads
         , testCase "a source that ends before the newline is an error" sourceEndsEarly
         ]
@@ -54,6 +55,12 @@ lineOverTheCap = do
     -- spaces.
     endless <- readFrom (spaces (maxReply + 1))
     fmap BS.length endless @?= Left LineTooLong
+
+lineEndsOverTheCap :: IO ()
+lineEndsOverTheCap = do
+    -- The newline comes in the same read as the byte past the cap.
+    over <- readFrom (spaces maxReply <> [BC.pack " \n"])
+    fmap BS.length over @?= Left LineTooLong
 
 lineAcrossReads :: IO ()
 lineAcrossReads = do
