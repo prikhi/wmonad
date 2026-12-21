@@ -58,9 +58,10 @@ type.
 - ADR 0023's Evidence holds for every row it had.
 - The checks' patterns, read from `checks/` on 2026-12-21: 38 regular
   expressions across 9 scripts, not counting `mutate-checks`, which
-  cargo-mutants replaces. Two use what `regex` lacks: `prose`
-  splits sentences with a look-behind, `(?<=[.?!:])\s+(?=\S)`, and
-  `internal-fences` repeats a module name with a backreference, `\1`.
+  cargo-mutants replaces. Three use what `regex` lacks: `prose`
+  splits sentences with a look-behind, `(?<=[.?!:])\s+(?=\S)`,
+  `internal-fences` repeats a module name with a backreference, `\1`, and
+  `core-reexports` ends its cabal stanza with a look-ahead, `(?=^\S)`.
 - regex: "The regex syntax supported by this crate ... lacks several
   features that are not known how to implement efficiently. This
   includes, but is not limited to, look-around and backreferences", and
@@ -71,8 +72,14 @@ type.
   and take exponential time to run because of what is called
   'catastrophic backtracking'".
   <https://docs.rs/fancy-regex/latest/fancy_regex/>, read 2026-12-21.
-- regex's engine is already in the build: `cargo tree -i regex-automata`
-  shows it under tracing-subscriber, which `wmonad-comp` uses.
+- regex-lite: "`\d` is `[0-9]`, `\s` is `[\t\n\v\f\r ]` and `\w` is
+  `[0-9A-Za-z_]`", and `\b` is "an ASCII word boundary".
+  <https://docs.rs/regex-lite/latest/regex_lite/>, read 2026-12-21.
+- A spike on 2026-12-21 (a scratch crate with regex 1.12.3 and
+  regex-lite 0.1.9, run with `cargo run`, beside `python3 -c`): `\bcafé\b`
+  finds "café" in "café ok" with Python's `re` and with `regex`, and not
+  with regex-lite. `^\w+$` matches "é" with Python and `regex`, and not
+  with regex-lite.
 - toml parses a document into a `Table` with no serde derive: `"foo =
   'bar'".parse::<Table>()`. <https://docs.rs/toml/latest/toml/>, read
   2026-12-21.
@@ -92,13 +99,16 @@ refused. Each hand matcher would need its own tests to show it matches
 the pattern it replaces.
 
 **fancy-regex.** It would port the look-behind and the backreference as
-they are. It loses because both are easy to write without, and it brings
+they are. It loses because all three are easy to write without, and it brings
 back the backtracking that can run in exponential time on a check's
-input. With `regex`, `prose` splits after the punctuation itself, and
-`internal-fences` captures both names and compares them.
+input. With `regex`, `prose` splits after the punctuation itself,
+`internal-fences` captures both names and compares them, and
+`core-reexports` ends the stanza at the first unindented line in code.
 
-**regex-lite.** It is smaller, with the same syntax. It loses because
-regex's engine already ships in the compositor, so `regex` adds less.
+**regex-lite.** It is smaller, and already in the lock through divan. It
+loses because its `\w` and `\b` are ASCII only, where the scripts' are
+Unicode. A word boundary next to a non-ASCII letter would then refuse
+something the script did not.
 
 **`cargo metadata` instead of a TOML parser.** It gives every manifest's
 dependencies as JSON. It loses because the checks' test fixtures are
@@ -107,8 +117,8 @@ resolve offline, and `checks/test-budgets.toml` is not a manifest.
 
 ## Consequences
 
-- The ported checks use `regex` and `toml`. `prose` and `internal-fences`
-  match their look-behind and backreference in code.
+- The ported checks use `regex` and `toml`. `prose`, `internal-fences`
+  and `core-reexports` match their look-around and backreference in code.
 - ADR 0023's status becomes "Superseded by 0024" in a pull request of its
   own.
 - A new need still adds a row through an ADR that supersedes this one.
