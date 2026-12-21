@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -18,8 +18,9 @@ on an unmeasured claim that the runtime stays a thin shell, and it
 weighed speed and dependencies over correctness and testability. The
 owner chose effectful in session after weighing the comparison below:
 "are the effectful ergonomics better, even though perf takes a hit? is it
-easier to write correct, more easily testable code?", then "ok, you can
-rewrite". Its acceptance follows in a pull request of its own.
+easier to write correct, more easily testable code?". Asked whether to
+rewrite this ADR for effectful and mark it Accepted, the owner answered
+"ok, you can rewrite".
 
 ## Decision
 
