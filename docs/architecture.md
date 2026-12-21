@@ -362,7 +362,8 @@ difference.
 
 The IO shell lives in a second private sublibrary, `wmonad:runtime`,
 which depends on `wmonad:core`. The shell holds the socket reader and
-writer threads, the framing and the bounded log queue. The public library
+writer threads, the framing and the bounded log queue. Its effects are
+effectful effects, each with a pure test double (ADR 0021). The public library
 and the executable depend on both sublibraries.
 
 Modules are named `WMonad.*`, like xmonad's `XMonad.*`. Three rules apply
