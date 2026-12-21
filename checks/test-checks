@@ -149,8 +149,8 @@ hlintclean "time from the event in the core" "$checks/hlint-core.yaml" Fixture \
 
 clippycase "unwrap, expect, todo, unimplemented and bare allows" $'//! Fixture.\n\n/// Doc.\n#[must_use]\npub fn a(x: Option<u8>) -> u8 {\n    x.unwrap()\n}\n\n/// Doc.\n#[must_use]\npub fn b(x: Option<u8>) -> u8 {\n    x.expect("b")\n}\n\n/// Doc.\npub fn c() {\n    todo!()\n}\n\n/// Doc.\npub fn d() {\n    unimplemented!()\n}\n\n#[allow(dead_code, reason = "fixture")]\nfn e() {}\n\n#[allow(dead_code)]\nfn f() {}\n' \
     unwrap_used expect_used todo unimplemented allow_attributes allow_attributes_without_reason
-clippycase "the pedantic group warns" $'//! Fixture.\n\n/// Doc.\npub fn g() -> u8 {\n    1\n}\n' \
-    warn:must_use_candidate
+clippycase "the pedantic and nursery groups warn" $'//! Fixture.\n\n/// Doc.\npub fn g() -> u8 {\n    1\n}\n' \
+    warn:must_use_candidate warn:missing_const_for_fn
 clippycase "unwrap and expect in tests, and expect with a reason" $'//! Fixture.\n\n#[expect(dead_code, reason = "fixture")]\nfn unused() {}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {\n        assert_eq!(Some(1).unwrap(), Some(1).expect("one"));\n    }\n}\n' pass
 
 denycase pass "an MIT crate" app:MIT:
