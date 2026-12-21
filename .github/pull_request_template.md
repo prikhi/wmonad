@@ -27,8 +27,9 @@ just check-fast
       the fix.
 - [ ] Generated files were regenerated, not edited.
 - [ ] Docs describe any user-visible change.
-- [ ] A change that users can see adds a fragment to `changelog.d/`
-      (`changelog.d/README.md` says how).
+- [ ] A change that users can see adds a fragment to `changelog.d/`.
+      A change to a user-facing path that users cannot see adds an
+      `internal` fragment that says why (`changelog.d/README.md` says how).
 - [ ] I followed `AGENTS.md` and the `docs/agents/` files it sends this
       change to.
 
