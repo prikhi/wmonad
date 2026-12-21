@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Fence every X.Internal tree in hlint.
+
+An `X.Internal` module is imported only by `X` and `X`'s own modules
+(docs/agents/haskell.md, "Code"). hlint enforces that with one module
+restriction per tree in .hlint.yaml. This check refuses a Haskell module
+under an `Internal` tree that has no fence, a fence for a tree with no
+module, and a fence in any other form. Usage: internal-fences [repo root]
+"""
+
+import pathlib
+import re
+import sys
+
+HLINT = ".hlint.yaml"
+MODULE = re.compile(r"^module\s+([\w.]+)", re.M)
+# The one form a fence takes. hlint merges the `within` lists of every
+# restriction an import matches, so a looser fence would let in more.
+FENCE = re.compile(r"^\s*- \{name: \[([\w.]+)\.Internal, \1\.Internal\.\*\*\],"
+                   r" within: \[\1, \1\.\*\*\]\}\s*$")
+
+problems = []
+
+
+def refuse(where, what, fix):
+    """Record one problem: where it is, what is wrong, how to fix it."""
+    problems.append(f"\ninternal-fences: {where}: {what}\n    {fix}")
+
+
+def fence_line(tree):
+    """The fence line for the tree `X` of `X.Internal`."""
+    return (f"    - {{name: [{tree}.Internal, {tree}.Internal.**],"
+            f" within: [{tree}, {tree}.**]}}")
+
+
+def internal_trees(root):
+    """Each `X` that has an `X.Internal` module, with one file that has it."""
+    trees = {}
+    for path in sorted((root / "haskell").rglob("*.hs")):
+        match = MODULE.search(path.read_text(encoding="utf-8"))
+        if match is None:
+            continue
+        parts = match.group(1).split(".")
+        if "Internal" in parts[1:]:
+            tree = ".".join(parts[: parts.index("Internal", 1)])
+            trees.setdefault(tree, str(path.relative_to(root)))
+    return trees
+
+
+def fences(root):
+    """The fenced trees in .hlint.yaml, and each line that names an
+    Internal tree in another form."""
+    fenced, odd = set(), []
+    path = root / HLINT
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    for number, line in enumerate(lines, 1):
+        match = FENCE.match(line)
+        if match:
+            fenced.add(match.group(1))
+        elif ".Internal" in line and not line.lstrip().startswith("#"):
+            odd.append((number, line.strip()))
+    return fenced, odd
+
+
+def main(argv):
+    root = pathlib.Path(argv[1] if len(argv) > 1 else ".")
+    trees = internal_trees(root)
+    fenced, odd = fences(root)
+    for number, line in odd:
+        refuse(f"{HLINT}:{number}", f"this line names an Internal tree but is not a fence: {line}",
+               "Write each fence in exactly this form, with X the tree's parent module:\n"
+               + fence_line("X"))
+    for tree, path in sorted(trees.items()):
+        if tree not in fenced:
+            refuse(path, f"{tree}.Internal has no fence in {HLINT}.",
+                   f"Add this line under `- modules:` in {HLINT}, and drop the `[]`"
+                   " there if the list was empty:\n" + fence_line(tree))
+    for tree in sorted(fenced - trees.keys()):
+        refuse(HLINT, f"the fence for {tree}.Internal fences no module.",
+               "Remove the fence, since no module of that tree exists.")
+    if problems:
+        print("".join(problems), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
