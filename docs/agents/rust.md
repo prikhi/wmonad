@@ -21,6 +21,20 @@ fully safe.
 Prefer a crate the workspace already uses. A new dependency's pull
 request reports its health (`commits-and-prs.md`).
 
+## Third-party crates with `unsafe`
+
+A shipped crate depends directly only on third-party crates that contain
+no `unsafe`, or on a crate in this table. A listed crate brings its own
+dependencies with it. Dev-dependencies do not ship, so they need no row.
+To add a crate, add its row in the pull request that adds the dependency.
+
+| Crate                           | Used for                                                                  |
+| ------------------------------- | ------------------------------------------------------------------------- |
+| `smithay`                       | the compositor toolkit and its stack, in `wmonad-comp` only (`deny.toml`) |
+| `rustix`                        | safe system calls: sockets, peer credentials, processes                   |
+| `serde_json`                    | the control socket's JSON                                                 |
+| `tracing`, `tracing-subscriber` | logging                                                                   |
+
 ## Rules
 
 - Every `unsafe` block has a `// SAFETY:` comment saying why it is sound.

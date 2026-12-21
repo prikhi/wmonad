@@ -333,8 +333,8 @@ The policy crate `wmonad-comp` never imports the two unsafe crates. The
 `wmonad-compositor` binary crate links them.
 
 Third-party crates that hide `unsafe` behind a safe API come from an
-allow list in `docs/agents/rust.md`. As a starting point, the list holds
-Smithay and its stack, `rustix`, `x11rb` and a few more.
+allow list in `docs/agents/rust.md`, which names each one and what it is
+for.
 
 **`compat::smithay`.** A Smithay bug or gap gets a tested wrapper in our
 own crate, linked to the upstream issue. The wrapper goes in the backend
