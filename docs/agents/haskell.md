@@ -55,7 +55,11 @@ here are the design. Where the code differs, the code is the truth.
   `wmonad.cabal` turns on. `-Werror` is on only in the flake's build and
   CI, so warnings never block you while you edit, and never in the
   published `.cabal` file.
-- Ask before adding a language extension.
+- Common language extensions, such as `TypeFamilies`, need no ask. Ask
+  before you add any extension that weakens type checking or changes how
+  code compiles or runs. Some examples are `IncoherentInstances`,
+  `UndecidableInstances`, `Strict`, `TemplateHaskell`, `CPP` and
+  `CApiFFI`.
 - Format with fourmolu and cabal-gild (`treefmt` runs both).
 - Tests use tasty, tasty-hedgehog and tasty-hunit. A test module's name
   ends in `Test`: `.hlint.yaml` allows partial functions only there.
