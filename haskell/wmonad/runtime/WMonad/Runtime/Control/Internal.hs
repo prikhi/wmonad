@@ -50,7 +50,9 @@ readLine source chunks size = do
     if BS.null chunk
         then pure (Left SourceEnded)
         else case BS.elemIndex newline chunk of
-            Just end -> pure (Right (BS.concat (reverse (BS.take end chunk : chunks))))
+            Just end
+                | size + end > maxReply -> pure (Left LineTooLong)
+                | otherwise -> pure (Right (BS.concat (reverse (BS.take end chunk : chunks))))
             Nothing
                 | size' > maxReply -> pure (Left LineTooLong)
                 | otherwise -> readLine source (chunk : chunks) size'
