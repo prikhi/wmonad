@@ -240,3 +240,52 @@ fn waits_rule_history_reads_the_rule_files_git_knows() {
     );
     assert!(!text.contains("notes.md"), "{text}");
 }
+
+#[test]
+fn prose_takes_the_root_then_the_files() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    fs::create_dir_all(dir.path().join("docs/agents")).expect("mkdir");
+    fs::write(dir.path().join("docs/agents/r.md"), "Do this; do that.\n").expect("write");
+    fs::write(dir.path().join("README.md"), "Fine.\n").expect("write");
+    let root = dir.path().to_str().expect("utf-8");
+    let refused = xtask(&["prose", root, "docs/agents/r.md"]);
+    assert_eq!(refused.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        text.starts_with("\nprose: docs/agents/r.md:1: a semicolon joins two sentences."),
+        "{text}"
+    );
+    assert!(
+        text.ends_with(
+            "1 problem(s). Rules: docs/agents/docs-style.md, \"Which standard applies\"\n\n"
+        ),
+        "{text}"
+    );
+    assert_eq!(xtask(&["prose", root, "README.md"]).status.code(), Some(0));
+}
+
+#[test]
+fn waits_doc_snippets_runs_the_ghc_it_is_given() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("temp dir");
+    fs::create_dir_all(dir.path().join("docs/snippets")).expect("mkdir");
+    fs::write(dir.path().join("README.md"), "```haskell\nx :: Int\n```\n").expect("write");
+    fs::write(
+        dir.path().join("docs/snippets/A.hs"),
+        "-- snippet: x\nx :: Int\n-- end snippet\n",
+    )
+    .expect("write");
+    let ghc = dir.path().join("fake-ghc");
+    fs::write(&ghc, "#!/bin/sh\necho type error\nexit 1\n").expect("write");
+    fs::set_permissions(&ghc, fs::Permissions::from_mode(0o755)).expect("chmod");
+    let root = dir.path().to_str().expect("utf-8");
+    let out = xtask(&["doc-snippets", "--ghc", ghc.to_str().expect("utf-8"), root]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        text.contains("docs/snippets/A.hs: this snippet file does not typecheck.\n\ntype error"),
+        "{text}"
+    );
+    let missing = xtask(&["doc-snippets", "--ghc", "/no/such/ghc", root]);
+    assert_eq!(missing.status.code(), Some(2));
+}

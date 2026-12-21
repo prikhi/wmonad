@@ -32,15 +32,6 @@ def mutants():
         label = commit_msg[start:start + 60].split("\n")[0]
         yield (f"commit-msg: {label}", "commit-msg",
                commit_msg[:start] + "true " + commit_msg[start + len("refuse "):])
-    snippets = (repo / "checks/doc-snippets").read_text()
-    for match in re.finditer(r"\n(\s+)refuse\(", snippets):
-        start = match.start(0) + len(match.group(1)) + 1
-        label = snippets[start:snippets.index("\n", start + 1)].strip()
-        call_end = snippets.index("refuse(", start) + len("refuse(")
-        # Turn this one refusal into a call that records nothing.
-        mutated = (snippets[:start] + "(lambda *_: None)("
-                   + snippets[call_end:])
-        yield (f"doc-snippets: {label[:60]}", "doc-snippets", mutated)
     for name in ("changelog",):
         text = (repo / "checks" / name).read_text()
         for match in re.finditer(r"\n(\s+)refuse\(", text):
@@ -85,16 +76,6 @@ def mutants():
     for key in re.findall(r"^([\w-]+) = true$", clippy, re.MULTILINE):
         yield (f"clippy.toml: {key} off", "clippy.toml",
                clippy.replace(f"{key} = true", f"{key} = false", 1))
-    prose = (repo / "checks/prose").read_text()
-    for match in re.finditer(r"yield \(where, ", prose):
-        label = prose[match.end():prose.index("\n", match.end())].strip()
-        # Swallow this refusal instead of reporting it.
-        mutated = prose[:match.start()] + "_ = (where, " + prose[match.end():]
-        yield (f"prose: {label[:60]}", "prose", mutated)
-    for old, new in [("STE = (25,", "STE = (26,"), ("ISO = (30,", "ISO = (31,"),
-                     ("6, \"ASD-STE100\")", "7, \"ASD-STE100\")")]:
-        assert prose.count(old) == 1, old
-        yield (f"prose: limit {old} -> {new}", "prose", prose.replace(old, new))
 
 
 # Settings outside checks/ that the table tests read from the root.

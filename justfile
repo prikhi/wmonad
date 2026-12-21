@@ -18,8 +18,8 @@ _check-fast:
     markdownlint-cli2
     typos
     cargo run -q --locked -p xtask -- rule-history
-    python3 -I checks/prose
-    python3 -I checks/doc-snippets
+    cargo run -q --locked -p xtask -- prose .
+    cargo run -q --locked -p xtask -- doc-snippets
     cargo run -q --locked -p xtask -- adr
     cargo run -q --locked -p xtask -- property-caps
     cargo run -q --locked -p xtask -- unsafe-placement

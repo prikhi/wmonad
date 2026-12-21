@@ -71,6 +71,23 @@ enum Task {
         /// The rule files to check; with none, every rule file git knows.
         files: Vec<PathBuf>,
     },
+    /// Hold the Markdown prose to the plain-language rules.
+    Prose {
+        /// The repository root.
+        root: PathBuf,
+        /// The files to check, from the root; with none, every Markdown
+        /// file under it.
+        files: Vec<PathBuf>,
+    },
+    /// Keep the Haskell in the docs for people in files that typecheck.
+    DocSnippets {
+        /// The GHC to typecheck the snippet files with.
+        #[arg(long, default_value = "ghc")]
+        ghc: PathBuf,
+        /// The repository root.
+        #[arg(default_value = ".")]
+        root: PathBuf,
+    },
     /// Keep every ADR in one shape.
     Adr {
         /// The ADRs to check; with none, every ADR git knows.
@@ -116,6 +133,8 @@ fn main() -> ExitCode {
             Err(err) => finish::<checks::budget::Budget, _>(Err(err)),
         },
         Task::RuleHistory { files } => finish(checks::rule_history::run(&files)),
+        Task::Prose { root, files } => finish(checks::prose::run(&root, &files)),
+        Task::DocSnippets { ghc, root } => finish(checks::doc_snippets::run(&root, &ghc)),
         Task::Adr { files } => finish(checks::adr::run(&files)),
         Task::CoreReexports { root } => finish(checks::core_reexports::run(&root)),
         Task::InternalFences { root } => finish(checks::internal_fences::run(&root)),

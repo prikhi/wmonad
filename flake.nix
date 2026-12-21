@@ -153,6 +153,31 @@
             installPhase = "touch $out";
           });
 
+          # The docs meet their plain-language standard, and the Haskell in
+          # the docs for people matches snippet files that typecheck.
+          wmonad-xtask-docs = wmonad-crates.overrideAttrs (old: {
+            pname = "wmonad-xtask-docs";
+            src = lib.fileset.toSource {
+              root = ./.;
+              fileset = lib.fileset.unions [
+                ./Cargo.toml
+                ./Cargo.lock
+                ./crates
+                ./.config/nextest.toml
+                ./docs
+                ./README.md
+                ./AGENTS.md
+              ];
+            };
+            nativeBuildInputs = old.nativeBuildInputs ++ [ haskellPackages.ghc ];
+            buildPhase = ''
+              cargo run --offline --locked -q -p xtask -- prose . README.md AGENTS.md $(find docs -name '*.md')
+              cargo run --offline --locked -q -p xtask -- doc-snippets .
+            '';
+            doCheck = false;
+            installPhase = "touch $out";
+          });
+
           # The workspace's clippy lints (Cargo.toml), every warning an error.
           wmonad-clippy = wmonad-crates.overrideAttrs (_: {
             pname = "wmonad-clippy";
@@ -169,7 +194,7 @@
           xtaskHook =
             check:
             toString (
-              pkgs.writeShellScript "xtask-${check}" ''
+              pkgs.writeShellScript "xtask-${lib.replaceStrings [ " " ] [ "-" ] check}" ''
                 export PATH=${lib.makeBinPath checkFastTools}:$PATH
                 exec cargo run -q --locked -p xtask -- ${check} "$@"
               ''
@@ -250,7 +275,7 @@
             prose = {
               enable = true;
               name = "plain-language prose";
-              entry = "${lib.getExe pkgs.python3} -I ${./checks/prose} .";
+              entry = xtaskHook "prose .";
               files = "\\.md$";
             };
             rule-history = {
@@ -344,6 +369,7 @@
               wmonad-clippy
               wmonad-deny
               wmonad-xtask-mutants
+              wmonad-xtask-docs
               ;
             inherit (haskellPackages) wmonad;
 
@@ -373,29 +399,6 @@
                   touch $out
                 '';
 
-            # Every Markdown file meets its plain-language standard.
-            prose = pkgs.runCommand "prose" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-              cp -r ${./docs} docs && cp ${./README.md} README.md && cp ${./AGENTS.md} AGENTS.md
-              chmod -R u+w docs
-              python3 -I ${./checks/prose} . README.md AGENTS.md $(find docs -name '*.md')
-              touch $out
-            '';
-
-            # The Haskell in the docs for people matches files that typecheck.
-            doc-snippets =
-              pkgs.runCommand "doc-snippets"
-                {
-                  nativeBuildInputs = [
-                    pkgs.python3
-                    haskellPackages.ghc
-                  ];
-                }
-                ''
-                  cp -r ${./docs} docs && cp ${./README.md} README.md
-                  chmod -R u+w docs
-                  python3 -I ${./checks/doc-snippets} .
-                  touch $out
-                '';
           };
 
           devShells.default = pkgs.mkShell {
