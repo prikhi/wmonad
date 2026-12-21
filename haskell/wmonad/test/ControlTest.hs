@@ -53,8 +53,7 @@ tests =
                 [ testCase "sends the request and reads the reply" exchangeAnswered
                 , testCase "reads a refusal" exchangeRefused
                 , testCase "a close before the reply is an error" exchangeClosedEarly
-                , localOption (mkTimeout 10_000_000) $
-                    testCase "a reply over 16 MiB is refused" exchangeTooLong
+                , testCase "a reply over 16 MiB is refused" exchangeTooLong
                 , testCase "a missing socket cannot be reached" exchangeNoSocket
                 ]
         ]
@@ -145,7 +144,7 @@ withTracedServer answer body =
             progress = do
                 bytes <- readIORef sent
                 done <- readIORef steps
-                pure ("the server sent " <> show bytes <> " bytes; its steps: " <> intercalate ", " (reverse done))
+                pure ("the server finished writing " <> show bytes <> " bytes; its steps: " <> intercalate ", " (reverse done))
             send conn chunk = sendAll conn chunk *> atomicModifyIORef' sent (\n -> (n + BS.length chunk, ()))
         bracket (socket AF_UNIX Stream defaultProtocol) close $ \listener -> do
             bind listener (SockAddrUnix path)
@@ -188,13 +187,12 @@ exchangeAnswered =
 
 exchangeTooLong :: IO ()
 exchangeTooLong = do
-    -- 17 MiB with no newline, in 64 KiB writes: the client stops at 16 MiB.
-    -- The test's own deadline outlasts the client's, so a client that gives
-    -- up, a slow transfer and a stalled server each fail with what the
-    -- server got to. tasty's timeout only backs this deadline up.
+    -- 17 MiB with no newline: the client stops at 16 MiB. The test's own
+    -- deadline comes before tasty's, so a slow transfer or a stalled server
+    -- fails with what the server got to, not a bare TIMEOUT.
     progress <- newIORef (pure "the server has not started")
     finished <- timeout tooLongDeadline $
-        withTracedServer (Just (replicate (17 * 16) (BC.replicate (64 * 1024) ' '))) $ \path _ serverProgress -> do
+        withTracedServer (Just (replicate 17 (BC.replicate (1024 * 1024) ' '))) $ \path _ serverProgress -> do
             writeIORef progress serverProgress
             reply <- sendRequest path Version
             told <- serverProgress
@@ -202,9 +200,11 @@ exchangeTooLong = do
     told <- join (readIORef progress)
     assertBool ("no result within " <> show tooLongDeadline <> " us; " <> told) (isJust finished)
 
--- | The 16 MiB test's own deadline: past the client's five seconds.
+{- | The 16 MiB test's own deadline, in microseconds: before tasty's five
+seconds, so the test reports first.
+-}
 tooLongDeadline :: Int
-tooLongDeadline = 8_000_000
+tooLongDeadline = 4_500_000
 
 exchangeRefused :: IO ()
 exchangeRefused =
