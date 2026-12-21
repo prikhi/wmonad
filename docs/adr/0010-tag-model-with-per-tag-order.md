@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -10,6 +10,9 @@ xmonad gives each window one workspace. wmonad uses tags instead: a window
 may be on several tags, and an output shows a tag. A window on two tags
 of one output needs an order on each of them, and the model must stay
 pure and checkable (ADR 0009).
+
+Not contentious: the owner ruled in session, on issue #150: "yes, this one was
+very much me".
 
 ## Decision
 

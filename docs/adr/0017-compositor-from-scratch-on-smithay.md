@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -10,6 +10,9 @@ Two Smithay compositors already exist that wmonad could start from:
 niri, which has mature DRM, session and NVIDIA code, and Pinnacle, which
 already runs a separate config process. Starting from either would save
 work. Starting from scratch leaves wmonad's design free.
+
+Not contentious: the owner ruled in session, on issue #147: "the point of this
+is to build w/o existing design decisions limiting us".
 
 ## Decision
 

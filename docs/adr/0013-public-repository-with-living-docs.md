@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -10,6 +10,9 @@ wmonad is planned in private notes, built mostly by agents and published
 as free software. Agents read whatever is in the repository as their
 instructions or as data. Stale plans and history in the repository would
 mislead them, and private details must never reach a public repository.
+
+Not contentious: issue #12 and AGENTS.md settle it. The repository is public
+today.
 
 ## Decision
 

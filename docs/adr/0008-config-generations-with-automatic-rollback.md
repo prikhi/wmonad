@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -10,6 +10,10 @@ mod+q rebuilds the config and restarts the WM (ADR 0002). A config that
 builds can still crash, hang or misbehave once it runs. In xmonad a bad
 build can cost the session. wmonad must make reload as quick as in
 xmonad, and safe enough to use without thinking.
+
+Not contentious: `docs/architecture.md` section 6 and issue #12 settle it. The
+owner accepted keeping the last 10 generations in session ("last 10 seems
+fine").
 
 ## Decision
 
