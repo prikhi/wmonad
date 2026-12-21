@@ -21,6 +21,11 @@ The type is one of these:
 | `deprecation` | Deprecations             | something that still works but will go |
 | `feature`     | Features                 | a new thing users can do              |
 | `fix`         | Fixes                    | a bug that no longer happens          |
+| `internal`    | Internal changes         | a change users cannot see, such as a refactor of the CLI's code |
+
+An `internal` fragment says what changed and why users cannot see it, for
+example "The CLI's output moves to one module. `wmonad` prints the same
+text." The changelog check refuses one that gives no reason.
 
 A change with two sides, such as a new function that replaces an old one,
 gets two fragments with the same issue number: `42.feature.md` and
