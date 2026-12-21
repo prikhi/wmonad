@@ -66,6 +66,51 @@ pub(crate) fn read(path: &Path) -> Result<String, ReadError> {
     })
 }
 
+/// Every file with `extension` under `dir` (given from `root`), at any
+/// depth, as paths from `root`, sorted. Symbolic links to folders are not
+/// followed. A missing folder has none.
+///
+/// # Errors
+///
+/// Fails when a folder cannot be read.
+pub(crate) fn under(root: &Path, dir: &Path, extension: &str) -> Result<Vec<PathBuf>, ReadError> {
+    let mut found = Vec::new();
+    walk(root, dir, extension, &mut found)?;
+    found.sort();
+    Ok(found)
+}
+
+fn walk(
+    root: &Path,
+    dir: &Path,
+    extension: &str,
+    found: &mut Vec<PathBuf>,
+) -> Result<(), ReadError> {
+    let full = root.join(dir);
+    let entries = match fs::read_dir(&full) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(source) => return Err(ReadError { path: full, source }),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|source| ReadError {
+            path: full.clone(),
+            source,
+        })?;
+        let path = dir.join(entry.file_name());
+        let kind = entry.file_type().map_err(|source| ReadError {
+            path: root.join(&path),
+            source,
+        })?;
+        if kind.is_dir() {
+            walk(root, &path, extension, found)?;
+        } else if path.extension().is_some_and(|e| e == extension) {
+            found.push(path);
+        }
+    }
+    Ok(())
+}
+
 /// The lines of `text` as a Python text-mode file reads them: split at
 /// `\n`, `\r\n` and a lone `\r`.
 pub(crate) fn universal_lines(text: &str) -> Vec<&str> {
@@ -135,6 +180,30 @@ mod tests {
         }
         git(&["add", "tracked.md", "notes.txt", ".gitignore"]);
         dir
+    }
+
+    #[test]
+    fn under_finds_files_at_any_depth_by_extension() {
+        let dir = tempfile::tempdir().unwrap();
+        for path in ["a/b/c.hs", "a/d.hs", "a/e.rs", "f.hs"] {
+            let file = dir.path().join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "").unwrap();
+        }
+        let found = under(dir.path(), Path::new("a"), "hs").unwrap();
+        assert_eq!(found, [PathBuf::from("a/b/c.hs"), PathBuf::from("a/d.hs")]);
+        assert_eq!(
+            under(dir.path(), Path::new("missing"), "hs").unwrap(),
+            Vec::<PathBuf>::new()
+        );
+    }
+
+    #[test]
+    fn under_a_file_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("plain"), "").unwrap();
+        let err = under(dir.path(), Path::new("plain"), "hs").unwrap_err();
+        assert!(err.path.ends_with("plain"), "{err}");
     }
 
     #[test]

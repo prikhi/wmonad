@@ -159,10 +159,7 @@ fn check_crate(
     if UNSAFE_CRATES.contains(&name.as_str()) {
         return Ok(());
     }
-    let mut sources = Vec::new();
-    rust_files(root, krate, &mut sources)?;
-    sources.sort();
-    for path in sources {
+    for path in files::under(root, krate, "rs")? {
         let text = files::read(&root.join(&path))?;
         for (index, line) in files::splitlines(&text).into_iter().enumerate() {
             if WORD.is_match(&code(line)) {
@@ -188,24 +185,6 @@ fn check_crate(
 fn code(line: &str) -> String {
     let unquoted = STRING.replace_all(line, "\"\"");
     unquoted.split("//").next().unwrap_or_default().to_owned()
-}
-
-/// Every `.rs` file under `dir` (given from `root`), at any depth, as paths
-/// from `root`. Symbolic links to folders are not followed.
-fn rust_files(root: &Path, dir: &Path, found: &mut Vec<PathBuf>) -> Result<(), ReadError> {
-    for entry in read_dir(&root.join(dir))? {
-        let path = dir.join(entry.file_name());
-        let kind = entry.file_type().map_err(|source| ReadError {
-            path: root.join(&path),
-            source,
-        })?;
-        if kind.is_dir() {
-            rust_files(root, &path, found)?;
-        } else if path.extension().is_some_and(|e| e == "rs") {
-            found.push(path);
-        }
-    }
-    Ok(())
 }
 
 /// The entries of a folder.

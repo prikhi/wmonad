@@ -55,6 +55,23 @@ enum Task {
         /// knows.
         files: Vec<PathBuf>,
     },
+    /// Keep every ADR in one shape.
+    Adr {
+        /// The ADRs to check; with none, every ADR git knows.
+        files: Vec<PathBuf>,
+    },
+    /// Keep the pure core out of the public library.
+    CoreReexports {
+        /// The repository root.
+        #[arg(default_value = ".")]
+        root: PathBuf,
+    },
+    /// Fence every `X.Internal` tree in hlint.
+    InternalFences {
+        /// The repository root.
+        #[arg(default_value = ".")]
+        root: PathBuf,
+    },
     /// Keep `unsafe` Rust in wmonad-backend.
     UnsafePlacement {
         /// The repository root.
@@ -71,6 +88,9 @@ fn main() -> ExitCode {
         Task::PropertyCaps { budgets, files } => {
             finish(checks::property_caps::run(&budgets, &files))
         }
+        Task::Adr { files } => finish(checks::adr::run(&files)),
+        Task::CoreReexports { root } => finish(checks::core_reexports::run(&root)),
+        Task::InternalFences { root } => finish(checks::internal_fences::run(&root)),
         Task::UnsafePlacement { root } => finish(checks::unsafe_placement::run(&root)),
     }
 }

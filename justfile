@@ -20,13 +20,13 @@ _check-fast:
     python3 -I checks/rule-history
     python3 -I checks/prose
     python3 -I checks/doc-snippets
-    python3 -I checks/adr
+    cargo run -q --locked -p xtask -- adr
     cargo run -q --locked -p xtask -- property-caps
     cargo run -q --locked -p xtask -- unsafe-placement
     cargo run -q --locked -p xtask -- agent-files
     cargo run -q --locked -p xtask -- no-em-dash
-    python3 -I checks/core-reexports
-    python3 -I checks/internal-fences
+    cargo run -q --locked -p xtask -- core-reexports
+    cargo run -q --locked -p xtask -- internal-fences
     python3 -I checks/changelog origin/master
     cargo run -q --locked -p xtask -- no-sleep
     hlint haskell/
