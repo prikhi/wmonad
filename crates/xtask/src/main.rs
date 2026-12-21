@@ -88,6 +88,11 @@ enum Task {
         #[arg(default_value = ".")]
         root: PathBuf,
     },
+    /// Check a commit message: the commit-msg hook.
+    CommitMsg {
+        /// The file git wrote the message to.
+        file: PathBuf,
+    },
     /// Keep every ADR in one shape.
     Adr {
         /// The ADRs to check; with none, every ADR git knows.
@@ -135,6 +140,7 @@ fn main() -> ExitCode {
         Task::RuleHistory { files } => finish(checks::rule_history::run(&files)),
         Task::Prose { root, files } => finish(checks::prose::run(&root, &files)),
         Task::DocSnippets { ghc, root } => finish(checks::doc_snippets::run(&root, &ghc)),
+        Task::CommitMsg { file } => finish(checks::commit_msg::run(&file)),
         Task::Adr { files } => finish(checks::adr::run(&files)),
         Task::CoreReexports { root } => finish(checks::core_reexports::run(&root)),
         Task::InternalFences { root } => finish(checks::internal_fences::run(&root)),
