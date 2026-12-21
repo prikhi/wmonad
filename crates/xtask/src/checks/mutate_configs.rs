@@ -82,6 +82,9 @@ pub(crate) enum MutateError {
     /// killed.
     #[error("checks/test-checks fails before any mutation; fix it first")]
     Baseline,
+    /// A worker running mutants panicked, so some mutants have no result.
+    #[error("a worker running mutants panicked, so the run is incomplete")]
+    Panicked,
 }
 
 /// Every mutant of the lint settings under `root`.
@@ -180,11 +183,15 @@ pub(crate) fn run(root: &Path) -> Result<Vec<Survived>, MutateError> {
                 })
             })
             .collect();
-        handles
-            .into_iter()
-            .flat_map(|h| h.join().unwrap_or_default())
-            .map(|(index, result)| result.map(|survived| (index, survived)))
-            .collect::<Result<_, _>>()
+        // A worker that panicked ran mutants it never reported, so the run
+        // fails rather than count them as killed.
+        let mut all = Vec::new();
+        for handle in handles {
+            for (index, result) in handle.join().map_err(|_panic| MutateError::Panicked)? {
+                all.push((index, result?));
+            }
+        }
+        Ok::<_, MutateError>(all)
     })?;
     let mut ordered = results;
     ordered.sort_unstable();
