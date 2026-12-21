@@ -47,7 +47,7 @@ fn child_fd_links(stdin: Stdio) -> Vec<String> {
 }
 
 #[test]
-fn wm_talks_over_its_stdin_socket() {
+fn waits_wm_talks_over_its_stdin_socket() {
     // The child reads a line from fd 0, and writes back to fd 0 what it
     // read and what kind of file fd 0 is.
     let script = r#"read line; printf 'got %s on a %s\n' "$line" "$(readlink /proc/$$/fd/0 | cut -d: -f1)" >&0"#;
@@ -72,7 +72,7 @@ fn wm_talks_over_its_stdin_socket() {
 }
 
 #[test]
-fn later_children_do_not_inherit_the_compositor_end() {
+fn waits_later_children_do_not_inherit_the_compositor_end() {
     let mut wm = Wm::spawn("/bin/sh", ["-c", "read line"]).expect("spawn the WM");
     let ours = fd_link(wm.socket());
     assert!(ours.starts_with("socket:["), "unexpected link {ours}");

@@ -37,10 +37,10 @@ the owner's manual checklist on their machine (`planning.md`, "Dogfooding").
 - No sleeps and no wall clock in tests: use the fake clock and the seeded
   generator.
 - Some tests wait on something that can hang: a child process, a socket, the
-  compositor fixture. Such a test has a timeout sized to that wait. The CI job's
+  compositor fixture. Such a test has a timeout. The CI job's
   own limit covers the rest. Never raise a timeout to make a test pass.
-  - Rust: add an override for the test, by its exact name, to
-    `.config/nextest.toml`, with a `terminate-after`.
+  - Rust: start the test's name with `waits_`. One override in
+    `.config/nextest.toml` ends every such test after 30 seconds.
   - Haskell: set a tasty timeout on that test alone. Never set a global
     `--timeout`.
 - Generators build values through the smart constructors, never the raw
