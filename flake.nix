@@ -41,6 +41,12 @@
         }:
         let
           rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+          # The workspace's locked crates, for every build from Nix.
+          workspaceLock = {
+            lockFile = ./Cargo.lock;
+            outputHashes."smithay-0.7.0" = "sha256-19kKXUdS/dTRBUkJJoyauS6znT0I7uQcozA5VeNTyo8=";
+          };
+
           rustPlatform = pkgs.makeRustPlatform {
             cargo = rustToolchain;
             rustc = rustToolchain;
@@ -88,11 +94,10 @@
                 ./.config/nextest.toml
               ];
             };
-            cargoLock = {
-              lockFile = ./Cargo.lock;
-              outputHashes."smithay-0.7.0" = "sha256-19kKXUdS/dTRBUkJJoyauS6znT0I7uQcozA5VeNTyo8=";
-            };
+            cargoLock = workspaceLock;
             buildInputs = compositorLibs;
+            # The xtask checks' tests make git repositories.
+            nativeCheckInputs = [ pkgs.git ];
             # winit turns on wayland-client's run-time loading of
             # libwayland-client, which the headless tests' client uses.
             preCheck = ''
@@ -132,6 +137,22 @@
             installPhase = "touch $out";
           });
 
+          # Mutation run over the xtask checks: a mutant no test catches is a
+          # check whose tests cannot fail.
+          wmonad-xtask-mutants = wmonad-crates.overrideAttrs (old: {
+            pname = "wmonad-xtask-mutants";
+            nativeBuildInputs = old.nativeBuildInputs ++ [
+              pkgs.cargo-mutants
+              pkgs.cargo-nextest
+              pkgs.git
+            ];
+            buildPhase = ''
+              cargo mutants -p xtask --test-tool nextest
+            '';
+            doCheck = false;
+            installPhase = "touch $out";
+          });
+
           # The workspace's clippy lints (Cargo.toml), every warning an error.
           wmonad-clippy = wmonad-crates.overrideAttrs (_: {
             pname = "wmonad-clippy";
@@ -144,6 +165,16 @@
 
           # The tools `just check-fast` runs, so the pre-push hook works
           # outside the dev shell too.
+          # Run an xtask check from a git hook, built from the working tree.
+          xtaskHook =
+            check:
+            toString (
+              pkgs.writeShellScript "xtask-${check}" ''
+                export PATH=${lib.makeBinPath checkFastTools}:$PATH
+                exec cargo run -q --locked -p xtask -- ${check} "$@"
+              ''
+            );
+
           checkFastTools = [
             pkgs.just
             config.treefmt.build.wrapper
@@ -155,6 +186,8 @@
             haskellPackages.hlint
             rustToolchain
             pkgs.cargo-deny
+            pkgs.cargo-mutants
+            pkgs.cargo-nextest
           ];
         in
         {
@@ -181,6 +214,10 @@
               nixfmt.enable = true;
             };
           };
+
+          # The hooks that run xtask build it in CI's sandbox from the
+          # vendored crates.
+          pre-commit.settings.settings.rust.check.cargoDeps = rustPlatform.importCargoLock workspaceLock;
 
           pre-commit.settings.hooks = {
             treefmt = {
@@ -231,20 +268,20 @@
             property-caps = {
               enable = true;
               name = "property case caps";
-              entry = "${lib.getExe pkgs.python3} -I ${./checks}/property-caps";
+              entry = xtaskHook "property-caps";
               files = "\\.(rs|hs)$";
             };
             unsafe-placement = {
               enable = true;
               name = "unsafe only in wmonad-backend";
-              entry = "${lib.getExe pkgs.python3} -I ${./checks/unsafe-placement}";
+              entry = xtaskHook "unsafe-placement";
               files = "^crates/";
               pass_filenames = false;
             };
             agent-files = {
               enable = true;
               name = "agent rule file lengths";
-              entry = "${lib.getExe pkgs.python3} -I ${./checks/agent-files}";
+              entry = xtaskHook "agent-files";
               files = "^(AGENTS\\.md|CLAUDE\\.md|docs/agents/)";
               pass_filenames = false;
             };
@@ -265,13 +302,13 @@
             no-em-dash = {
               enable = true;
               name = "no em-dashes in Markdown";
-              entry = "${lib.getExe pkgs.python3} -I ${./checks/no-em-dash}";
+              entry = xtaskHook "no-em-dash";
               files = "\\.md$";
             };
             no-sleep = {
               enable = true;
               name = "no sleeps in tests";
-              entry = "${lib.getExe pkgs.python3} -I ${./checks/no-sleep}";
+              entry = xtaskHook "no-sleep";
               files = "^(crates|haskell)/";
             };
             hlint-core = {
@@ -302,7 +339,12 @@
 
           checks = {
             # Building a package runs its test suite.
-            inherit wmonad-crates wmonad-clippy wmonad-deny;
+            inherit
+              wmonad-crates
+              wmonad-clippy
+              wmonad-deny
+              wmonad-xtask-mutants
+              ;
             inherit (haskellPackages) wmonad;
 
             # The table tests of the scripts in checks/, so a check that can
@@ -375,6 +417,7 @@
               pkgs.cargo-nextest
               pkgs.cargo-deny
               pkgs.cargo-insta
+              pkgs.cargo-mutants
 
               pkgs.cabal-install
               haskellPackages.haskell-language-server
