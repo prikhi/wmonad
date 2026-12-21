@@ -684,12 +684,20 @@ data Slot
   because a Wayland window has one size and state. The per-tag float
   layer is a derived view. Floats sit outside the zippers, so focus never
   lands on them by accident.
-- All of a window's tags are on one output (one monitor).
+- A tag belongs to an output (ADR 0025). Its identity is its home output
+  (one monitor) plus its name. So `www` on the left output and `www` on
+  the right output are two tags.
+- All of a window's tags share one home output.
 - Tags are dynamic, in tyrannical's style. They are created at run time
   from specs. Volatile tags vanish when empty. Rules can create tags.
-  Tags carry lists of preferred outputs.
-- Outputs are identified by EDID make, model and serial. EDID is the
-  identity data a monitor reports. One pure `reconcile` handles start,
+- A tag in the config's spec exists on every output, unless the spec
+  narrows its list of outputs. This is the default tag scope, `PerOutput`.
+  The scope is a config value. Its other case, `Global`, gives one set of
+  tags that moves between outputs, as in plain xmonad (issue #273).
+- The config names each output once, and rules and keys use the names.
+  Under a name, an output's identity is its EDID make, model and serial.
+  EDID is the identity data a monitor reports. An output's tags outlive
+  its connection (section 10). One pure `reconcile` handles start,
   hotplug, resume and restart.
 
 **Cross-output pull** is the acceptance test for multiple tags. Toggling a
@@ -700,9 +708,9 @@ output. Toggling again puts it back.
 Explicit moves clear `Borrow`. `Borrow` is persisted, so a mod+q between
 pull and return still works.
 
-The test: GIMP on `gfx` (left output) is pulled into `proj` (right). It is
-swapped into master there without touching `gfx`'s order. Then it is
-toggled back to its old place.
+The test: GIMP on the left output's `gfx` is pulled into the right
+output's `proj`. It is swapped into master there without touching the
+order of `gfx`. Then it is toggled back to its old place.
 
 Three more rules cover the edge cases:
 
@@ -710,9 +718,8 @@ Three more rules cover the edge cases:
   not destroyed while one of its windows is pulled away.
 - With two tags viewed on one output and a window on both, the order of
   the tag viewed first wins, then the others.
-- Tags are per output by default. Then a tag's identity is the output
-  plus the tag name, so `toggleTag "proj"` names the focused output's
-  `proj`.
+- `toggleTag "proj"`, the number keys and the bar act on the focused
+  output's copy of a tag.
 
 Each of these rules has one property in the M1 or M3 tests.
 
@@ -759,7 +766,24 @@ Several interpreters read the same value:
 
 Each rule has a stable id from its name or its `HasCallStack` location.
 
-Rules return a tag list. Style fields are recomputed when properties
+A rule's target is an output selector plus a tag (ADR 0025). The selector
+is a sum type:
+
+- the focused output, which a rule that names no output uses
+- the window's own output
+- a named output
+- the first output the tag's spec allows
+
+So `className ==? "mpv" --> toTag "media"` puts mpv on the focused
+output's `media`. A rule may target a tag on another output, and it
+creates the tag there if the tag is volatile. A rule that names an output
+that is not connected still works. Its tag lives as a guest on a
+connected output (section 10).
+
+Focus follows a window that a rule moves, as xmonad's `shiftAndView`
+does. This is the default, and each rule can turn it off.
+
+Rules return a list of targets. Style fields are recomputed when properties
 change. Placement is decided at the first configure, and redone only
 while it is still provisional. In xmonad, by contrast, the manage hook
 runs only once.
@@ -771,7 +795,9 @@ The lint's MVP checks:
 
 - rules that never match
 - shadowed rules
-- one match sending a window to two tags
+- one match sending a window to tags on two outputs (two tags on one
+  output are legal)
+- a rule that targets a tag on an output that the tag's spec leaves out
 
 ### 5.5 Keymap
 
@@ -1241,8 +1267,10 @@ come with ext-session-lock in M7:
 - A WM crash or reload while locked changes nothing on screen.
 - New outputs come up blanked.
 
-**Outputs.** Outputs have stable EDID ids. Tags pinned to outputs survive
-hotplug and resume.
+**Outputs.** The config names each output once, and rules and keys use
+the names. Under a name, an output's stable identity is its EDID. Every
+tag belongs to an output (section 5.2), and it survives hotplug and
+resume.
 
 Connectors with the DRM `non-desktop` property never reach the WM as
 outputs. A VR headset such as the Bigscreen Beyond 2e is one.
@@ -1253,9 +1281,16 @@ keyed by EDID identity in the config.
 Unplug policy (M4a):
 
 - The tags of a lost output become guests on the focused output and keep
-  their EDID home.
-- They go home when that output returns.
-- A pulled window whose target output vanished returns to its home tags.
+  their home.
+- Guests stay separate from local tags of the same name. The number keys
+  act on local tags, and the bar shows guests after them. Merging them
+  could become a config value.
+- Guests go home when their output returns, with their window order.
+- An unplug moves no window. A window that was pulled to a tag of the
+  lost output stays on that tag. So an unplug and a replug put every
+  window back where it was.
+- A spec tag whose only outputs are missing stays hidden until a rule or
+  an action targets it. Then it appears as a guest.
 
 A KVM switch (one keyboard, monitor and mouse set shared by several
 computers) makes this a daily event. Every monitor detaches and
