@@ -1,0 +1,5 @@
+---
+source: crates/wmonad-comp/tests/log_hub/format.rs
+expression: "text(&full(), wall1(), false, TimeZone::UTC)"
+---
+08:00:01.500 DEBUG comp.input ev=1234 win=42,43 key press key=38 delta=-2 repeat=false title="a b=\"c\"" empty=""

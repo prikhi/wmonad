@@ -4,13 +4,12 @@
 
 #![forbid(unsafe_code)]
 
-use std::io::IsTerminal;
 use std::process::ExitCode;
 
 use tracing::error;
-use tracing_subscriber::EnvFilter;
 use wmonad_backend as _;
 use wmonad_comp::headless::Headless;
+use wmonad_comp::log::{LogTo, start_logging};
 
 /// How the compositor runs, from its command line.
 enum Backend {
@@ -33,26 +32,28 @@ fn parse(args: &[String]) -> Result<Backend, String> {
 }
 
 fn main() -> ExitCode {
-    tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_env("WMONAD_LOG").unwrap_or_else(|_| "info".into()))
-        .with_writer(std::io::stderr)
-        .with_ansi(std::io::stderr().is_terminal())
-        .init();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let result = match parse(&args) {
+    let backend = parse(&args);
+    let logging = start_logging(match backend {
+        Ok(Backend::Nested) => LogTo::StderrAndFile,
+        Ok(Backend::Headless(_)) | Err(_) => LogTo::Stderr,
+    });
+    let result = match backend {
         Ok(Backend::Nested) => wmonad_comp::nested::run().map_err(|e| e.to_string()),
         Ok(Backend::Headless(outputs)) => Headless::new(outputs)
             .and_then(Headless::run)
             .map_err(|e| e.to_string()),
         Err(usage) => Err(usage),
     };
-    match result {
+    let code = match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             error!(%err, "the compositor stopped");
             ExitCode::FAILURE
         }
-    }
+    };
+    drop(logging);
+    code
 }
 
 #[cfg(test)]

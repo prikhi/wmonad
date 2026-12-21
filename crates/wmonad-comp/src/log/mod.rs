@@ -1,0 +1,35 @@
+//! The compositor's log hub (`docs/architecture.md`, section 9;
+//! `docs/agents/logging.md`).
+//!
+//! One hub numbers every record from both processes and keeps the newest
+//! in a ring. A `tracing` layer feeds it the compositor's events, and the
+//! WM's records enter through [`Hub::record`]. Each sink gets the records
+//! on its own thread: colored text on stderr, and JSON lines in the
+//! session file for nested runs.
+
+mod format;
+#[cfg(test)]
+mod golden;
+mod hub;
+mod jsonl;
+mod layer;
+mod record;
+mod sink;
+mod start;
+mod stderr;
+
+pub use format::{TextStyle, json_line, text_line};
+pub use hub::{
+    AttachError, Caps, Clock, FlushTicket, FlushTimedOut, Hub, PANIC_WAIT, QUEUE_BYTES,
+    QUEUE_RECORDS, RING_BYTES, RING_RECORDS, SystemClock, flush_on_panic,
+};
+pub use jsonl::{JsonlCaps, JsonlError, JsonlSink, KEEP_FILES, LATEST, ROTATE_BYTES, log_dir};
+pub use layer::HubLayer;
+pub use record::{
+    Draft, Level, Location, LogRecord, Process, TARGET_MAX, Target, TargetError, Value,
+};
+pub use sink::{QueueCaps, Sink};
+pub use start::{
+    CLOSE_WAIT, DEFAULT_FILTER, LogEnv, LogTo, Logging, SessionSinks, session_sinks, start_logging,
+};
+pub use stderr::{StderrSink, use_color, zone_or_utc};
