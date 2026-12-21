@@ -429,14 +429,17 @@ fn waits_mutate_configs_runs_on_the_root_it_is_given() {
     };
     write(".hlint.yaml", "- ignore: {}\n");
     write("checks/hlint-core.yaml", "\n");
-    write("Cargo.toml", "[lints]\nunwrap_used = \"deny\"\n");
+    write(
+        "Cargo.toml",
+        "[lints]\npedantic = { level = \"warn\", priority = -1 }\nunwrap_used = \"deny\"\n",
+    );
     write(
         "deny.toml",
         "exclude-dev = true\ndeny = [{ crate = \"smithay\", wrappers = [\"wmonad-comp\"] }]\nallow = [\n  \"MIT\",               # Expat\n]\n",
     );
     write("clippy.toml", "\n");
     // Passes only while the workspace denies unwrap_used, so that mutant
-    // dies and the three deny.toml mutants survive.
+    // dies; the pedantic and three deny.toml mutants survive.
     write(
         "checks/test-checks",
         "grep -q 'unwrap_used = \"deny\"' ../Cargo.toml\n",
@@ -448,5 +451,5 @@ fn waits_mutate_configs_runs_on_the_root_it_is_given() {
         stdout.contains("killed   Cargo.toml: unwrap_used allowed"),
         "{stdout}"
     );
-    assert!(stdout.ends_with("\n1 killed, 3 survived\n"), "{stdout}");
+    assert!(stdout.ends_with("\n1 killed, 4 survived\n"), "{stdout}");
 }

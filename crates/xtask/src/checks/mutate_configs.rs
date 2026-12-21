@@ -26,6 +26,12 @@ const DENY_EDITS: [(&str, &str); 3] = [
     (", wrappers = [\"wmonad-comp\"]", ""),
     ("  \"MIT\",               # Expat\n", ""),
 ];
+/// The edit that turns clippy's pedantic group off, a mutant of its own:
+/// its lints warn, so the deny pattern does not find it.
+const PEDANTIC: (&str, &str) = (
+    "pedantic = { level = \"warn\", priority = -1 }",
+    "pedantic = { level = \"allow\", priority = -1 }",
+);
 static CARGO_DENY: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(?m)^(\w+) = "deny"$"#));
 static CLIPPY_ON: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?m)^([\w-]+) = true$"));
 
@@ -72,9 +78,14 @@ pub(crate) enum MutateError {
     /// A settings file could not be read.
     #[error(transparent)]
     Read(#[from] ReadError),
-    /// A `deny.toml` edit no longer matches exactly once.
-    #[error("deny.toml no longer holds {0:?} exactly once; update the mutants")]
-    Stale(&'static str),
+    /// A settings edit no longer matches exactly once.
+    #[error("{file} no longer holds {text:?} exactly once; update the mutants")]
+    Stale {
+        /// The settings file.
+        file: &'static str,
+        /// The text the edit looks for.
+        text: &'static str,
+    },
     /// The scratch copy could not be made, or bash could not run.
     #[error("could not run the table tests: {0}")]
     Run(io::Error),
@@ -128,10 +139,25 @@ pub(crate) fn mutants(root: &Path) -> Result<Vec<Mutant>, MutateError> {
             ),
         );
     }
+    let (on, off) = PEDANTIC;
+    if cargo.matches(on).count() != 1 {
+        return Err(MutateError::Stale {
+            file: "Cargo.toml",
+            text: on,
+        });
+    }
+    push(
+        "Cargo.toml",
+        "Cargo.toml: pedantic off".to_owned(),
+        cargo.replacen(on, off, 1),
+    );
     let deny = files::read(&root.join("deny.toml"))?;
     for (old, new) in DENY_EDITS {
         if deny.matches(old).count() != 1 {
-            return Err(MutateError::Stale(old));
+            return Err(MutateError::Stale {
+                file: "deny.toml",
+                text: old,
+            });
         }
         let from: String = old.trim().chars().take(30).collect();
         let to: String = new.trim().chars().take(20).collect();
@@ -291,7 +317,7 @@ mod tests {
         );
         write(
             "Cargo.toml",
-            "[lints]\nunwrap_used = \"deny\"\ntodo = \"deny\"\nother = \"warn\"\n",
+            "[lints]\npedantic = { level = \"warn\", priority = -1 }\nunwrap_used = \"deny\"\ntodo = \"deny\"\nother = \"warn\"\n",
         );
         write(
             "deny.toml",
@@ -322,6 +348,7 @@ mod tests {
                 "checks/hlint-core.yaml: drop - {name: getCurrentTime, within: []}",
                 "Cargo.toml: unwrap_used allowed",
                 "Cargo.toml: todo allowed",
+                "Cargo.toml: pedantic off",
                 "deny.toml: exclude-dev = true -> exclude-dev = false",
                 "deny.toml: , wrappers = [\"wmonad-comp\"] -> ",
                 "deny.toml: \"MIT\",               # Expat -> ",
@@ -339,7 +366,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             allowed.text,
-            "[lints]\nunwrap_used = \"deny\"\ntodo = \"allow\"\nother = \"warn\"\n"
+            "[lints]\npedantic = { level = \"warn\", priority = -1 }\nunwrap_used = \"deny\"\ntodo = \"allow\"\nother = \"warn\"\n"
         );
         let dropped = &found[0];
         assert_eq!(dropped.text, "- modules:\n- ignore: {}\n");
@@ -349,7 +376,30 @@ mod tests {
     fn a_stale_deny_edit_is_an_error() {
         let dir = root();
         fs::write(dir.path().join("deny.toml"), "exclude-dev = false\n").unwrap();
-        assert!(matches!(mutants(dir.path()), Err(MutateError::Stale(_))));
+        assert!(matches!(
+            mutants(dir.path()),
+            Err(MutateError::Stale {
+                file: "deny.toml",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn a_stale_pedantic_edit_is_an_error() {
+        let dir = root();
+        fs::write(
+            dir.path().join("Cargo.toml"),
+            "[lints]\nunwrap_used = \"deny\"\n",
+        )
+        .unwrap();
+        assert!(matches!(
+            mutants(dir.path()),
+            Err(MutateError::Stale {
+                file: "Cargo.toml",
+                ..
+            })
+        ));
     }
 
     #[test]
@@ -366,7 +416,7 @@ mod tests {
     fn waits_only_the_setting_the_tests_depend_on_is_killed() {
         let survivors = run(root().path()).unwrap();
         let names: Vec<&str> = survivors.iter().map(|s| s.0.as_str()).collect();
-        assert_eq!(names.len(), 7, "{names:?}");
+        assert_eq!(names.len(), 8, "{names:?}");
         assert!(
             !names.contains(&"Cargo.toml: unwrap_used allowed"),
             "{names:?}"
@@ -379,7 +429,7 @@ mod tests {
         let dir = root();
         let cargo = dir.path().join("Cargo.toml");
         fs::set_permissions(&cargo, fs::Permissions::from_mode(0o444)).unwrap();
-        assert_eq!(run(dir.path()).unwrap().len(), 7);
+        assert_eq!(run(dir.path()).unwrap().len(), 8);
     }
 
     #[test]
