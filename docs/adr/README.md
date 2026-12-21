@@ -41,13 +41,15 @@ weighed.
 - **Contentious:** the agent asks the owner in session with a short
   digest. The digest gives the decision, the strongest alternative and
   why it loses, and what would reopen the decision. The owner accepts or
-  rejects it.
+  rejects it. When the owner accepts the decision in session, the ADR
+  lands as Accepted in its first pull request, unless its evidence is
+  thin. Its Context quotes the acceptance.
 - **Thin evidence:** an ADR that waits on a spike stays Proposed until
   the spike reports, whoever accepts it.
 
 A rejected decision gets the status Rejected, and the record stays as the
-reason the idea was dropped. Each change of status is a pull request of
-its own.
+reason the idea was dropped. Each later change of status is a pull
+request of its own.
 
 ## Change a decision
 
