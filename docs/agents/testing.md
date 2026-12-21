@@ -62,7 +62,8 @@ the owner's manual checklist on their machine (`planning.md`, "Dogfooding").
   capture, never by parsing rendered output.
 - A test that can time out reports how far it got. It records its progress,
   such as bytes moved or steps reached. It fails at its own deadline,
-  before the harness timeout, with that progress in the message.
+  before the harness timeout, with that progress in the message. That
+  deadline is the one use of the real clock a test may make.
 - Update goldens and snapshots only through their review command
   (`cargo insta review`, the tasty golden accept flag), and read the diff
   before you commit it.
