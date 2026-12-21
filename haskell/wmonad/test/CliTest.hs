@@ -16,6 +16,7 @@ tests =
         , testCase "help comes from bare wmonad and from --help" helpFlags
         , testCase "a wrong command line is refused with its reason" refusals
         , testCase "each help names what it covers" helpTexts
+        , testCase "a refusal teaches the command it stopped in" teaching
         ]
 
 requestsParse :: IO ()
@@ -45,3 +46,10 @@ helpTexts :: IO ()
 helpTexts = do
     assertBool "top help names msg" ("msg" `isInfixOf` helpFor TopHelp)
     assertBool "msg help lists the requests" ("version, quit, dump-state" `isInfixOf` helpFor MsgHelp)
+
+teaching :: IO ()
+teaching = do
+    assertBool "msg usage" ("Usage: wmonad msg [OPTIONS] REQUEST" `isInfixOf` refusalTeaching ["msg", "bogus"])
+    assertBool "msg help" ("wmonad msg --help" `isInfixOf` refusalTeaching ["msg", "bogus"])
+    assertBool "top usage" ("Usage: wmonad [COMMAND]" `isInfixOf` refusalTeaching ["frobnicate"])
+    assertBool "top help" ("Run `wmonad --help`" `isInfixOf` refusalTeaching ["frobnicate"])

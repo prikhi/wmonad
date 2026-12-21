@@ -3,13 +3,13 @@ sends a request to the running compositor and prints its reply.
 -}
 module Main (main) where
 
-import Cli (Command (Send, ShowHelp), helpFor, parseCommand)
+import Cli (Command (Send, ShowHelp), helpFor, parseCommand, refusalTeaching)
 import Data.Aeson qualified as Aeson
 import Data.ByteString.Lazy.Char8 qualified as BLC
 import Data.Text qualified as T
 import System.Environment (getArgs, lookupEnv)
 import System.Exit (ExitCode (ExitFailure), exitSuccess, exitWith)
-import System.IO (hPutStrLn, stderr)
+import System.IO (hPutStr, hPutStrLn, stderr)
 import WMonad ()
 import WMonad.Core ()
 import WMonad.Runtime.Control (
@@ -27,7 +27,7 @@ main :: IO ()
 main = do
     args <- getArgs
     case parseCommand args of
-        Left err -> usageError err
+        Left err -> usageError args err
         Right (ShowHelp for) -> putStr (helpFor for) *> exitSuccess
         Right (Send request) -> send request
 
@@ -58,11 +58,13 @@ usage = 2
 unreachable :: Int
 unreachable = 3
 
--- | Report a wrong command line, say where the help is, and exit.
-usageError :: String -> IO a
-usageError message = do
+{- | Report a wrong command line with the usage of the command it named,
+and exit.
+-}
+usageError :: [String] -> String -> IO a
+usageError args message = do
     hPutStrLn stderr ("wmonad: error: " <> message <> ".")
-    hPutStrLn stderr "Run `wmonad --help` or `wmonad msg --help` to see what it takes."
+    hPutStr stderr (refusalTeaching args)
     exitWith (ExitFailure usage)
 
 -- | Print an error for @wmonad msg@ and exit with the code.

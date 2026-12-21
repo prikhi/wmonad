@@ -6,17 +6,19 @@ module Cli (
     HelpFor (..),
     parseCommand,
     helpFor,
+    refusalTeaching,
 ) where
 
 import Data.Kind (Type)
 import Data.List (intercalate)
 import System.Console.CmdArgs.Explicit (
-    HelpFormat (HelpFormatDefault),
-    Mode (modeGroupFlags),
+    HelpFormat (HelpFormatDefault, HelpFormatOne),
+    Mode (modeGroupFlags, modeNames),
     flagArg,
     flagHelpSimple,
     helpText,
     mode,
+    modeModes,
     modes,
     process,
     toGroup,
@@ -62,6 +64,30 @@ helpFor = \case
   where
     render :: Mode Parse -> String
     render = showText (Wrap 80) . helpText [] HelpFormatDefault
+
+{- | The usage line of the deepest command the arguments name, and where
+its help is, for a refusal to teach the command it stopped in.
+-}
+refusalTeaching :: [String] -> String
+refusalTeaching args =
+    unlines
+        [ "Usage: " <> unwords (parents <> usageLine)
+        , "Run `" <> unwords ("wmonad" : named <> ["--help"]) <> "` for more."
+        ]
+  where
+    (named, found) = modeAt args commandLine
+    parents = ["wmonad" | not (null named)]
+    usageLine = take 1 (lines (showText (Wrap 80) (helpText [] HelpFormatOne found)))
+
+{- | Walk the modes by their names, and give the names walked and the mode
+reached. A word that names no mode stops the walk.
+-}
+modeAt :: [String] -> Mode a -> ([String], Mode a)
+modeAt path current = case path of
+    word : deeper
+        | found : _ <- filter ((word `elem`) . modeNames) (modeModes current) ->
+            let (names, deepest) = modeAt deeper found in (word : names, deepest)
+    _ -> ([], current)
 
 -- | The command line while it is read: a request may not be named yet.
 type Parse :: Type
