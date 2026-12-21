@@ -346,6 +346,16 @@ mod tests {
     }
 
     #[test]
+    fn a_survivor_names_its_setting_and_the_fix() {
+        assert_eq!(
+            crate::refusal::report(&[Survived(
+                "clippy.toml: allow-unwrap-in-tests off".to_owned()
+            )]),
+            "\nmutate-configs: clippy.toml: allow-unwrap-in-tests off: the table tests pass with this setting changed.\n    Add a case to checks/test-checks that this setting decides (docs/agents/testing.md)."
+        );
+    }
+
+    #[test]
     fn waits_only_the_setting_the_tests_depend_on_is_killed() {
         let survivors = run(root().path()).unwrap();
         let names: Vec<&str> = survivors.iter().map(|s| s.0.as_str()).collect();

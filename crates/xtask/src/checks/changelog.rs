@@ -189,7 +189,8 @@ mod tests {
 
     #[test]
     fn waits_the_fragment_readme_is_no_fragment() {
-        for not_fragment in NOT_FRAGMENTS {
+        // Named here, not read from NOT_FRAGMENTS, so a change to it shows.
+        for not_fragment in ["README.md", "template.jinja", ".markdownlint.jsonc"] {
             let added = format!("changelog.d/{not_fragment}");
             assert_eq!(
                 refusals(&["haskell/wmonad/src/WMonad.hs", &added]).len(),
