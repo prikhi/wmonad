@@ -11,7 +11,7 @@ mod files;
 mod refusal;
 
 use std::io::{self, Write as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
@@ -93,6 +93,19 @@ enum Task {
         /// The file git wrote the message to.
         file: PathBuf,
     },
+    /// Refuse a branch that changes what users see with no changelog
+    /// fragment.
+    Changelog {
+        /// The branch this one merges into, such as origin/master.
+        base: String,
+    },
+    /// Turn off each lint setting in turn and confirm checks/test-checks
+    /// catches it.
+    MutateConfigs {
+        /// The repository root.
+        #[arg(default_value = ".")]
+        root: PathBuf,
+    },
     /// Keep every ADR in one shape.
     Adr {
         /// The ADRs to check; with none, every ADR git knows.
@@ -141,6 +154,8 @@ fn main() -> ExitCode {
         Task::Prose { root, files } => finish(checks::prose::run(&root, &files)),
         Task::DocSnippets { ghc, root } => finish(checks::doc_snippets::run(&root, &ghc)),
         Task::CommitMsg { file } => finish(checks::commit_msg::run(&file)),
+        Task::Changelog { base } => finish(checks::changelog::run(Path::new("."), &base)),
+        Task::MutateConfigs { root } => finish(checks::mutate_configs::run(&root)),
         Task::Adr { files } => finish(checks::adr::run(&files)),
         Task::CoreReexports { root } => finish(checks::core_reexports::run(&root)),
         Task::InternalFences { root } => finish(checks::internal_fences::run(&root)),

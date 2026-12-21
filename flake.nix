@@ -137,6 +137,27 @@
             installPhase = "touch $out";
           });
 
+          # The repository checks alone, for CI steps outside the flake
+          # checks and for the check-scripts check.
+          xtask = rustPlatform.buildRustPackage {
+            pname = "xtask";
+            version = "0.0.0";
+            src = lib.fileset.toSource {
+              root = ./.;
+              fileset = lib.fileset.unions [
+                ./Cargo.toml
+                ./Cargo.lock
+                ./crates
+              ];
+            };
+            cargoLock = workspaceLock;
+            cargoBuildFlags = [
+              "-p"
+              "xtask"
+            ];
+            doCheck = false;
+          };
+
           # Mutation run over the xtask checks: a mutant no test catches is a
           # check whose tests cannot fail.
           wmonad-xtask-mutants = wmonad-crates.overrideAttrs (old: {
@@ -205,7 +226,6 @@
             config.treefmt.build.wrapper
             pkgs.markdownlint-cli2
             pkgs.typos
-            pkgs.python3
             pkgs.git
             haskellPackages.ghc
             haskellPackages.hlint
@@ -358,7 +378,7 @@
           };
 
           packages = {
-            inherit wmonad-crates;
+            inherit wmonad-crates xtask;
             inherit (haskellPackages) wmonad;
           };
 
@@ -373,15 +393,14 @@
               ;
             inherit (haskellPackages) wmonad;
 
-            # The table tests of the scripts in checks/, so a check that can
-            # no longer fail turns CI red.
+            # The table tests of the lint settings, and the mutation run that
+            # turns each setting off, so a setting no test needs turns CI red.
             check-scripts =
               pkgs.runCommand "check-scripts"
                 {
                   nativeBuildInputs = [
                     pkgs.bash
                     pkgs.git
-                    pkgs.python3
                     haskellPackages.ghc
                     haskellPackages.hlint
                     rustToolchain
@@ -395,7 +414,7 @@
                   cp ${./deny.toml} deny.toml
                   cp ${./.hlint.yaml} .hlint.yaml
                   bash checks/test-checks
-                  python3 -I checks/mutate-checks .
+                  ${xtask}/bin/xtask mutate-configs .
                   touch $out
                 '';
 
