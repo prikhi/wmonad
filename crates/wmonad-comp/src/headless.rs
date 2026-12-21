@@ -170,6 +170,12 @@ impl Headless {
         action
     }
 
+    /// Act as the nested backend does when its window loses the host's
+    /// focus: release every key the keyboard holds.
+    pub fn focus_lost(&mut self) {
+        self.session.comp.release_held_keys(InputTime::now());
+    }
+
     /// Listen on a new Wayland socket and its control socket, run until the
     /// quit chord or a quit request, and return.
     ///

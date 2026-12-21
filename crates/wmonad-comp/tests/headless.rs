@@ -24,9 +24,13 @@ const LEFT_META: u32 = 133;
 const LEFT_SHIFT: u32 = 50;
 const KEY_Q: u32 = 24;
 const KEY_A: u32 = 38;
+const LEFT_CTRL: u32 = 37;
+const KEY_ENTER: u32 = 36;
 /// The same keys as `wl_keyboard` reports them: evdev codes.
 const EVDEV_Q: u32 = 16;
 const EVDEV_A: u32 = 30;
+const EVDEV_LEFT_CTRL: u32 = 29;
+const EVDEV_ENTER: u32 = 28;
 
 /// What the test client has seen.
 #[derive(Default)]
@@ -36,6 +40,10 @@ struct Seen {
     configured: bool,
     keys: Vec<u32>,
     released: Vec<u32>,
+    /// The modifiers held now, as the last `modifiers` event gave them.
+    mods_depressed: u32,
+    /// Each pressed key with the modifiers held when it arrived.
+    keys_with_mods: Vec<(u32, u32)>,
 }
 
 impl Seen {
@@ -131,16 +139,22 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Seen {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_keyboard::Event::Key {
-            key,
-            state: WEnum::Value(pressed),
-            ..
-        } = event
-        {
-            match pressed {
-                wl_keyboard::KeyState::Pressed => state.keys.push(key),
+        match event {
+            wl_keyboard::Event::Key {
+                key,
+                state: WEnum::Value(pressed),
+                ..
+            } => match pressed {
+                wl_keyboard::KeyState::Pressed => {
+                    state.keys.push(key);
+                    state.keys_with_mods.push((key, state.mods_depressed));
+                }
                 _ => state.released.push(key),
+            },
+            wl_keyboard::Event::Modifiers { mods_depressed, .. } => {
+                state.mods_depressed = mods_depressed;
             }
+            _ => {}
         }
     }
 }
@@ -292,6 +306,61 @@ fn reserved_chords_never_reach_the_focused_client() {
         !client.seen.keys.contains(&EVDEV_Q),
         "a reserved chord's key reaches no client"
     );
+}
+
+#[test]
+fn keys_held_when_focus_is_lost_are_released() {
+    let mut headless = Headless::new(1).expect("headless");
+    let mut client = Client::connect(&mut headless);
+    let _seat: wl_seat::WlSeat = client.bind("wl_seat");
+    client.exchange(&mut headless);
+    client.open_window(&mut headless);
+
+    // Positive control: Enter pressed with Ctrl held carries Ctrl.
+    headless.key(LEFT_CTRL, true);
+    headless.key(KEY_ENTER, true);
+    headless.key(KEY_ENTER, false);
+    client.exchange(&mut headless);
+    let (_, with_ctrl) = *client.seen.keys_with_mods.last().expect("Enter arrived");
+    assert_ne!(with_ctrl, 0, "Enter with Ctrl held carries a modifier");
+
+    // The host takes focus away while Ctrl is down; its release never
+    // reaches the compositor.
+    headless.focus_lost();
+    headless.key(KEY_ENTER, true);
+    client.exchange(&mut headless);
+
+    assert!(
+        client.seen.released.contains(&EVDEV_LEFT_CTRL),
+        "the client sees Ctrl released"
+    );
+    assert_eq!(
+        client.seen.keys_with_mods.last(),
+        Some(&(EVDEV_ENTER, 0)),
+        "Enter after the focus loss carries no modifier"
+    );
+}
+
+#[test]
+fn a_chord_held_when_focus_is_lost_still_reaches_no_client() {
+    let mut headless = Headless::new(1).expect("headless");
+    let mut client = Client::connect(&mut headless);
+    let _seat: wl_seat::WlSeat = client.bind("wl_seat");
+    client.exchange(&mut headless);
+    client.open_window(&mut headless);
+
+    headless.key(LEFT_META, true);
+    assert_eq!(headless.key(KEY_Q, true), Some(ReservedAction::RestartWm));
+    headless.focus_lost();
+    client.exchange(&mut headless);
+
+    assert!(
+        !client.seen.released.contains(&EVDEV_Q),
+        "a reserved chord's release reaches no client, even at a focus loss"
+    );
+    // The chord key is forgotten: pressed again, it is a chord again.
+    headless.key(LEFT_META, true);
+    assert_eq!(headless.key(KEY_Q, true), Some(ReservedAction::RestartWm));
 }
 
 #[test]

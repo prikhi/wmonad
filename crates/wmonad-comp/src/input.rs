@@ -9,7 +9,7 @@ use smithay::desktop::WindowSurfaceType;
 use smithay::input::keyboard::{FilterResult, Keycode};
 use smithay::input::pointer::{ButtonEvent, MotionEvent};
 use smithay::utils::SERIAL_COUNTER;
-use tracing::info;
+use tracing::{debug, info};
 
 use crate::chords::ReservedAction;
 use crate::state::Comp;
@@ -69,6 +69,23 @@ impl Comp {
                 },
             )
             .flatten()
+    }
+
+    /// Release every key the keyboard holds, as if each were let go. The
+    /// nested backend calls this when its window loses the host's focus,
+    /// since the host then sends the releases to another window. A key
+    /// that a reserved chord took stays hidden from clients.
+    pub(crate) fn release_held_keys(&mut self, time: InputTime) {
+        let Some(keyboard) = self.seat.get_keyboard() else {
+            return;
+        };
+        let mut held: Vec<Keycode> = keyboard.pressed_keys().into_iter().collect();
+        held.sort_unstable_by_key(|k| k.raw());
+        debug!(keys = held.len(), "releasing held keys");
+        for keycode in held {
+            let action = self.key(keycode, KeyState::Released, time);
+            debug_assert!(action.is_none(), "a release never matches a chord");
+        }
     }
 
     /// Carry out a reserved chord's action.
