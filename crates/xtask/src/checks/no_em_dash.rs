@@ -56,7 +56,7 @@ pub(crate) enum NoEmDashError {
 pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<EmDash>, NoEmDashError> {
     let listed;
     let paths = if paths.is_empty() {
-        listed = files::git_files(Path::new("."), "*.md")?;
+        listed = files::git_files(Path::new("."), &["*.md"])?;
         &listed
     } else {
         paths

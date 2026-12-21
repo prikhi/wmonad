@@ -95,7 +95,7 @@ fn under(
     limit: usize,
     refusals: &mut Vec<AgentFiles>,
 ) -> Result<(), ReadError> {
-    let lines = files::splitlines_count(&files::read(&root.join(path))?);
+    let lines = files::splitlines(&files::read(&root.join(path))?).len();
     if lines >= limit {
         refusals.push(AgentFiles::TooLong {
             path: path.to_path_buf(),

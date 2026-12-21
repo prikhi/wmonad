@@ -268,13 +268,13 @@
             property-caps = {
               enable = true;
               name = "property case caps";
-              entry = "${lib.getExe pkgs.python3} -I ${./checks}/property-caps";
+              entry = xtaskHook "property-caps";
               files = "\\.(rs|hs)$";
             };
             unsafe-placement = {
               enable = true;
               name = "unsafe only in wmonad-backend";
-              entry = "${lib.getExe pkgs.python3} -I ${./checks/unsafe-placement}";
+              entry = xtaskHook "unsafe-placement";
               files = "^crates/";
               pass_filenames = false;
             };
@@ -308,7 +308,7 @@
             no-sleep = {
               enable = true;
               name = "no sleeps in tests";
-              entry = "${lib.getExe pkgs.python3} -I ${./checks/no-sleep}";
+              entry = xtaskHook "no-sleep";
               files = "^(crates|haskell)/";
             };
             hlint-core = {

@@ -8,6 +8,10 @@ pub(crate) trait Refusal {
     /// The check's name, as its subcommand spells it.
     const CHECK: &'static str;
 
+    /// Text printed once after all the refusals, such as where the rules
+    /// are.
+    const TRAILER: &'static str = "";
+
     /// Where the problem is: a path, with a line number when there is one.
     fn place(&self) -> String;
 

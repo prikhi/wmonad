@@ -29,7 +29,7 @@ pub(crate) struct ReadError {
 /// # Errors
 ///
 /// Fails when git cannot run or refuses.
-pub(crate) fn git_files(dir: &Path, pathspec: &str) -> Result<Vec<PathBuf>, ListError> {
+pub(crate) fn git_files(dir: &Path, pathspecs: &[&str]) -> Result<Vec<PathBuf>, ListError> {
     let mut git = Command::new("git");
     for (name, _) in std::env::vars_os() {
         if name.to_string_lossy().starts_with("GIT_") {
@@ -38,14 +38,8 @@ pub(crate) fn git_files(dir: &Path, pathspec: &str) -> Result<Vec<PathBuf>, List
     }
     let out = git
         .current_dir(dir)
-        .args([
-            "ls-files",
-            "-z",
-            "-co",
-            "--exclude-standard",
-            "--",
-            pathspec,
-        ])
+        .args(["ls-files", "-z", "-co", "--exclude-standard", "--"])
+        .args(pathspecs)
         .output()
         .map_err(|e| ListError(e.to_string()))?;
     if !out.status.success() {
@@ -75,55 +69,40 @@ pub(crate) fn read(path: &Path) -> Result<String, ReadError> {
 /// The lines of `text` as a Python text-mode file reads them: split at
 /// `\n`, `\r\n` and a lone `\r`.
 pub(crate) fn universal_lines(text: &str) -> Vec<&str> {
-    let mut lines = Vec::new();
-    for piece in text.split_inclusive('\n') {
-        let body = piece
-            .strip_suffix("\r\n")
-            .or_else(|| piece.strip_suffix('\n'))
-            .unwrap_or(piece);
-        if body.is_empty() {
-            lines.push(body);
-        }
-        for part in body.split_inclusive('\r') {
-            lines.push(part.strip_suffix('\r').unwrap_or(part));
-        }
-    }
-    lines
+    split_lines(text, &['\n', '\r'])
 }
 
-/// How many lines Python's `str.splitlines` finds in `text`. It also ends
-/// a line at form feeds, vertical tabs, the file, group and record
+/// The lines of `text` as Python's `str.splitlines` finds them. It also
+/// ends a line at form feeds, vertical tabs, the file, group and record
 /// separators, NEL and the Unicode line and paragraph separators.
-pub(crate) fn splitlines_count(text: &str) -> usize {
-    let breaks = |c: char| {
-        matches!(
-            c,
-            '\n' | '\r'
-                | '\x0b'
-                | '\x0c'
-                | '\x1c'
-                | '\x1d'
-                | '\x1e'
-                | '\u{85}'
-                | '\u{2028}'
-                | '\u{2029}'
-        )
-    };
-    let mut count = 0;
-    let mut open = false;
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        if breaks(c) {
-            if c == '\r' && chars.peek() == Some(&'\n') {
-                chars.next();
+pub(crate) fn splitlines(text: &str) -> Vec<&str> {
+    split_lines(
+        text,
+        &[
+            '\n', '\r', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}',
+        ],
+    )
+}
+
+/// Split `text` at each of `breaks`, with `\r\n` one break. A break at
+/// the very end starts no empty line.
+fn split_lines<'a>(text: &'a str, breaks: &[char]) -> Vec<&'a str> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        if breaks.contains(&c) {
+            lines.push(text.get(start..at).unwrap_or_default());
+            start = at + c.len_utf8();
+            if c == '\r' && chars.next_if(|&(_, next)| next == '\n').is_some() {
+                start += 1;
             }
-            count += 1;
-            open = false;
-        } else {
-            open = true;
         }
     }
-    count + usize::from(open)
+    if start < text.len() {
+        lines.push(text.get(start..).unwrap_or_default());
+    }
+    lines
 }
 
 #[cfg(test)]
@@ -169,7 +148,14 @@ mod tests {
     }
 
     #[test]
-    fn splitlines_count_matches_python() {
+    fn splitlines_keeps_each_line_s_text() {
+        // Python 3: "a\r\r\nb\x0cc\u2028".splitlines() == ["a", "", "b", "c"].
+        assert_eq!(splitlines("a\r\r\nb\x0cc\u{2028}"), ["a", "", "b", "c"]);
+        assert_eq!(splitlines("x\r\ny"), ["x", "y"]);
+    }
+
+    #[test]
+    fn splitlines_matches_python() {
         // Counts from Python 3: len(text.splitlines()).
         let cases = [
             ("", 0),
@@ -184,14 +170,14 @@ mod tests {
             ("\n\n", 2),
         ];
         for (text, count) in cases {
-            assert_eq!(splitlines_count(text), count, "{text:?}");
+            assert_eq!(splitlines(text).len(), count, "{text:?}");
         }
     }
 
     #[test]
     fn git_files_lists_tracked_and_untracked_but_not_ignored() {
         let dir = repo();
-        let mut found = git_files(dir.path(), "*.md").unwrap();
+        let mut found = git_files(dir.path(), &["*.md"]).unwrap();
         found.sort();
         assert_eq!(
             found,
@@ -203,7 +189,10 @@ mod tests {
     fn git_files_outside_a_repository_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         // Positive control: the same call works in a repository.
-        assert!(git_files(repo().path(), "*.md").is_ok_and(|f| !f.is_empty()));
-        assert!(matches!(git_files(dir.path(), "*.md"), Err(ListError(_))));
+        assert!(git_files(repo().path(), &["*.md"]).is_ok_and(|f| !f.is_empty()));
+        assert!(matches!(
+            git_files(dir.path(), &["*.md"]),
+            Err(ListError(_))
+        ));
     }
 }
