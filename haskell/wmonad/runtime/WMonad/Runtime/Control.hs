@@ -211,7 +211,7 @@ first, and their length.
 -}
 readLine :: Socket -> [ByteString] -> Int -> IO (Either ControlError ByteString)
 readLine sock chunks size = do
-    chunk <- recv sock 4096
+    chunk <- recv sock readSize
     if BS.null chunk
         then pure (Left ClosedEarly)
         else case BS.elemIndex newline chunk of
@@ -221,6 +221,10 @@ readLine sock chunks size = do
                 | otherwise -> readLine sock (chunk : chunks) size'
               where
                 size' = size + BS.length chunk
+
+-- | How many bytes one read asks for: a reply may run to 'maxReply'.
+readSize :: Int
+readSize = 64 * 1024
 
 -- | The newline byte.
 newline :: Word8

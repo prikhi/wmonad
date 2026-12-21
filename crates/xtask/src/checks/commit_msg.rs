@@ -2,13 +2,14 @@
 //! "The commit message" in `docs/agents/commits-and-prs.md`. Git passes
 //! the message file.
 
-use std::path::{Path, PathBuf};
+use std::fs;
+use std::path::Path;
 use std::process::Command;
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::files::{self, ReadError};
+use crate::files::ReadError;
 use crate::refusal::{Refusal, report};
 
 /// The longest subject, in characters.
@@ -118,11 +119,19 @@ impl Refusal for CommitMsg {
 /// # Errors
 ///
 /// Fails when the message cannot be read.
-pub(crate) fn run(path: &PathBuf) -> Result<Vec<CommitMsg>, ReadError> {
+pub(crate) fn run(path: &Path) -> Result<Vec<CommitMsg>, ReadError> {
     if merging() {
         return Ok(Vec::new());
     }
-    Ok(check(&files::read(Path::new(path))?).into_iter().collect())
+    // A message in another encoding is checked as far as it reads: bytes
+    // that are not UTF-8 never decide a rule.
+    let bytes = fs::read(path).map_err(|source| ReadError {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    Ok(check(&String::from_utf8_lossy(&bytes))
+        .into_iter()
+        .collect())
 }
 
 /// Whether git is making a merge commit, which keeps git's own wording.
@@ -134,15 +143,15 @@ fn merging() -> bool {
 }
 
 /// The first rule `text` breaks, as git keeps it: without comment lines
-/// and without everything from the scissors line on.
+/// and without everything from the scissors line on. Lines end at `\n`
+/// only, so a `\r` stays in its line, as git stores it.
 fn check(text: &str) -> Option<CommitMsg> {
     let kept: Vec<&str> = text
-        .lines()
+        .split('\n')
         .take_while(|line| !SCISSORS.is_match(line))
         .filter(|line| !line.starts_with('#'))
         .collect();
-    let mut kept = kept.join("\n");
-    kept.truncate(kept.trim_end_matches('\n').len());
+    let kept = kept.join("\n");
     let mut lines = kept.split('\n');
     let subject = lines.next().unwrap_or_default();
     let second = lines.next().unwrap_or_default();
@@ -171,7 +180,9 @@ fn check(text: &str) -> Option<CommitMsg> {
         return Some(CommitMsg::IssueNumber(owned()));
     }
     let unquoted = CODE_SPAN.replace_all(subject, "");
-    for word in unquoted.split_whitespace() {
+    // Words split on spaces and tabs alone, as the shell's `read -a` split
+    // them: a no-break space is part of its word.
+    for word in unquoted.split([' ', '\t']).filter(|w| !w.is_empty()) {
         let first = word
             .strip_prefix(['(', '"', '\'', '['])
             .unwrap_or(word)
@@ -222,6 +233,34 @@ mod tests {
         ] {
             assert_eq!(check(text), None, "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_carriage_return_is_part_of_its_line_as_git_keeps_it() {
+        assert_eq!(
+            check("Fix The Crash\r\n\r\nWhy.\r\n"),
+            Some(CommitMsg::NoBlankLine("\r".to_owned()))
+        );
+        assert_eq!(check("Fix The Crash\n\nWhy.\n"), None);
+    }
+
+    #[test]
+    fn a_no_break_space_does_not_split_a_word() {
+        assert_eq!(check("Fix\u{a0}the Crash\n\nWhy.\n"), None);
+        assert!(matches!(
+            check("Fix\tthe Crash\n\nWhy.\n"),
+            Some(CommitMsg::NotTitleCase { .. })
+        ));
+    }
+
+    #[test]
+    fn waits_a_message_that_is_not_utf8_is_still_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("MSG");
+        fs::write(&file, b"Fix The \xff Byte\n\nWhy.\n").unwrap();
+        assert_eq!(run(&file).unwrap(), []);
+        fs::write(&file, b"Fix the \xff byte\n\nWhy.\n").unwrap();
+        assert_eq!(run(&file).unwrap().len(), 1);
     }
 
     #[test]
