@@ -290,7 +290,8 @@ fn waits_doc_snippets_runs_the_ghc_it_is_given() {
     assert_eq!(missing.status.code(), Some(2));
 }
 
-/// Run git in `dir` with no inherited `GIT_*` variables.
+/// Run git in `dir` with no inherited `GIT_*` variables and no global or
+/// system config, so a signing or hooks setting cannot change the result.
 fn git(dir: &std::path::Path, args: &[&str]) -> Output {
     let mut command = Command::new("git");
     for (name, _) in std::env::vars_os() {
@@ -299,6 +300,8 @@ fn git(dir: &std::path::Path, args: &[&str]) -> Output {
         }
     }
     command
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .current_dir(dir)
         .args(args)
         .output()
