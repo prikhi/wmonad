@@ -16,7 +16,7 @@ Markdown.
 ## Which standard applies
 
 Two plain-language standards apply. Each one fits a different kind of
-text. `checks/prose` counts what can be counted: sentence length,
+text. `xtask prose` counts what can be counted: sentence length,
 paragraph length in agent files, and semicolons. Its limits are 25 words
 for agent files and 30 words for docs for people. Review covers the
 rest.
@@ -67,7 +67,9 @@ it and can use it.
 - When you describe a behavior, say what kind it is. If it is a default,
   name the config value that changes it. If it is fixed, say why.
 - Name no person. Say "the owner", or "the maintainer" on pages for
-  users. Names belong only in license and copyright fields.
+  users. Names belong only in license and copyright fields, and in
+  package metadata that asks for one, such as cabal's `author` and
+  `maintainer`.
 - Do not use filler: "easy", "simple", "simply", "obviously", "of
   course", "please", "e.g.", "i.e.", "etc.".
 - Do not use em-dashes, emoji or exclamation marks. `typos` enforces US
@@ -83,7 +85,7 @@ columns and give every code fence a language. Agent files under
 - A Haskell block in a doc for people is a copy of a marked region in a
   file under `docs/snippets/`. The region starts at `-- snippet: NAME`
   and ends at `-- end snippet`, and the file typechecks.
-  `checks/doc-snippets` keeps the doc and the file the same.
+  `xtask doc-snippets` keeps the doc and the file the same.
 - Pictures come from the headless compositor in CI, not from hand-made
   screenshots. Diagrams are mermaid.
 - Generated pages (config reference, CLI, protocol) are rebuilt from
