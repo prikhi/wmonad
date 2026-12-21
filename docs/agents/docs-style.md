@@ -67,7 +67,9 @@ it and can use it.
 - When you describe a behavior, say what kind it is. If it is a default,
   name the config value that changes it. If it is fixed, say why.
 - Name no person. Say "the owner", or "the maintainer" on pages for
-  users. Names belong only in license and copyright fields.
+  users. Names belong only in license and copyright fields, and in
+  package metadata that asks for one, such as cabal's `author` and
+  `maintainer`.
 - Do not use filler: "easy", "simple", "simply", "obviously", "of
   course", "please", "e.g.", "i.e.", "etc.".
 - Do not use em-dashes, emoji or exclamation marks. `typos` enforces US
