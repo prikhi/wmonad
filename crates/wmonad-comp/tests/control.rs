@@ -50,7 +50,14 @@ impl Fixture {
     }
 
     fn connect(&mut self) -> Control {
-        let stream = UnixStream::connect(&self.path).expect("connect");
+        self.connect_sending("")
+    }
+
+    /// Connect and write `text` before the compositor accepts, as a
+    /// one-shot client like `wmonad msg` does.
+    fn connect_sending(&mut self, text: &str) -> Control {
+        let mut stream = UnixStream::connect(&self.path).expect("connect");
+        stream.write_all(text.as_bytes()).expect("write");
         stream.set_nonblocking(true).expect("non-blocking");
         self.headless.dispatch().expect("dispatch");
         Control {
@@ -371,17 +378,20 @@ fn control_drops_a_client_that_stops_reading() {
 }
 
 #[test]
-fn control_serves_sixteen_clients_and_closes_the_seventeenth() {
+fn control_serves_128_clients_and_tells_the_next_one_it_is_busy() {
     let mut fixture = Fixture::new();
-    let mut clients: Vec<Control> = (0..16).map(|_| fixture.connect()).collect();
-    // Positive control: the sixteenth client is served.
+    let mut clients: Vec<Control> = (0..128).map(|_| fixture.connect()).collect();
+    // Positive control: the 128th client is served.
     let last = clients.last_mut().expect("a client");
     let reply = last.ask(&mut fixture.headless, r#"{"request":"version"}"#);
     assert_eq!(reply["reply"], "version");
 
-    let mut extra = fixture.connect();
+    let mut extra = fixture.connect_sending("{\"request\":\"version\"}\n");
     extra.exchange(&mut fixture.headless);
-    assert!(extra.closed, "the seventeenth client is closed");
+    let replies = extra.take_replies();
+    assert_eq!(replies.len(), 1, "{replies:?}");
+    assert_eq!(replies[0]["error"], "busy");
+    assert!(extra.closed, "the 129th client is closed");
 
     // A client that leaves makes room for one more.
     clients.pop();

@@ -26,7 +26,7 @@ const REQUESTS: [(&str, Request); 3] = [
     ("dump-state", Request::DumpState),
 ];
 
-/// Why the compositor refused a request line.
+/// Why the compositor refused a request line or a connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Refusal {
     /// The line is not a JSON object with only a string `request` field.
@@ -35,6 +35,8 @@ pub(crate) enum Refusal {
     Unknown(String),
     /// The line is longer than `MAX_LINE`.
     TooLong,
+    /// This many clients are connected already, the most the socket serves.
+    Busy(usize),
 }
 
 impl Request {
@@ -86,6 +88,13 @@ impl Refusal {
             Self::TooLong => json!({
                 "error": "too-long",
                 "message": format!("a request line has at most {MAX_LINE} bytes"),
+            }),
+            Self::Busy(limit) => json!({
+                "error": "busy",
+                "message": format!(
+                    "{limit} control clients are connected, the most the compositor \
+                     serves. Close one, or try again."
+                ),
             }),
         }
     }
@@ -174,5 +183,6 @@ mod tests {
             "malformed"
         );
         assert_eq!(Refusal::TooLong.reply()["error"], "too-long");
+        assert_eq!(Refusal::Busy(128).reply()["error"], "busy");
     }
 }
