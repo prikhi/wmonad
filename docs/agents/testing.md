@@ -29,9 +29,11 @@ the owner's manual checklist on their machine (`planning.md`, "Dogfooding").
   fix or a test is real, not just reported.
 - Every test asserts something about behavior. Before you call a new
   test done, break the code it covers and watch the test fail. A test that
-  cannot fail proves nothing. Mutation testing exists to find such tests:
-  cargo-mutants runs over `xtask` in check-fast when it changed, and in CI.
-  Each mutant it reports as missed needs a test that kills it.
+  cannot fail proves nothing. Mutation testing exists to find such tests.
+- `checks/mutate-checks` mutates the scripts in `checks/`, and
+  cargo-mutants mutates `xtask`. Check-fast runs cargo-mutants when
+  `crates/xtask` or `Cargo.lock` differ from `master`, and CI runs it
+  always. Each mutant reported as missed needs a test that kills it.
 - Each negative test has a positive control beside it: the same setup
   where the check must pass.
 - Flaky is failing: a test that passes only on retry counts as failing.
