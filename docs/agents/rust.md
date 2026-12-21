@@ -5,15 +5,14 @@ are the design. Where the code differs, the code is the truth.
 
 ## Crates
 
-Code that needs `unsafe` lives in its own small crates. Every other crate is
-fully safe.
+Code that needs `unsafe` lives in its own small crate, `wmonad-backend`.
+Every other crate is fully safe.
 
 | Crate               | Holds                                                         | `unsafe`         |
 | ------------------- | ------------------------------------------------------------- | ---------------- |
 | `wmonad-comp`       | compositor policy: transactions, deadlines, fallback layout, Smithay workarounds | forbidden |
 | `wmonad-compositor` | the binary: wires the crates together, nothing else           | forbidden        |
 | `wmonad-backend`    | DRM/KMS, EGL and libseat setup, anything FFI                  | allowed, audited |
-| `wmonad-spawn`      | spawning children with extra file descriptors                 | allowed, audited |
 | `wmonad-proto`      | codecs generated from `protocol/`                             | forbidden        |
 | `wmonad-text`       | text drawing: bitmap fonts pixel-exact, outline fonts         | forbidden        |
 | `xtask`             | the schema code generator and repository checks               | forbidden        |
@@ -39,7 +38,7 @@ To add a crate, add its row in the pull request that adds the dependency.
 
 - Every `unsafe` block has a `// SAFETY:` comment saying why it is sound.
   Ask before you add one. Its issue gets the `R-unsafe` label.
-- Only the unsafe crates depend on `libc` or call FFI.
+- Only `wmonad-backend` depends on `libc` or calls FFI.
 - Log instead of printing (`logging.md`).
 - Never block the calloop event loop: no `std::thread::sleep`, no
   blocking file or socket IO, no waiting on the WM. Use calloop timers
