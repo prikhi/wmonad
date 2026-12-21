@@ -138,6 +138,12 @@ hlintbans "partial functions and unsafe escapes" "$root/.hlint.yaml" "$partials"
     head tail init last '!!' fromJust read error undefined unsafePerformIO unsafeCoerce
 hlintclean "partial functions in a test module" "$root/.hlint.yaml" CoreTest \
     $'module CoreTest where\n\na = head xs\nb = tail xs\nc = init xs\nd = last xs\ne = xs !! 1\ng = read s\nh = error "x"\ni = undefined\n'
+printing=$'module Fixture where\n\nimport Data.ByteString.Lazy.Char8 qualified as BLC\nimport Debug.Trace (trace, traceM, traceShow, traceShowId, traceShowM)\nimport System.IO (hPrint, hPutStr, hPutStrLn, stderr)\n\na = putStr "x"\nb = putStrLn "x"\nc = print 1\nd = hPutStr stderr "x"\ne = hPutStrLn stderr "x"\nf = hPrint stderr 1\ng = BLC.putStrLn s\nh = trace "x" 1\ni = traceShow 1 2\nj = traceShowId 1\nk = traceM "x"\nl = traceShowM 1\n'
+hlintbans "printing and tracing outside an Output module" "$root/.hlint.yaml" "$printing" \
+    putStr putStrLn print hPutStr hPutStrLn hPrint BLC.putStrLn trace traceShow \
+    traceShowId traceM traceShowM
+hlintclean "printing in an Output module" "$root/.hlint.yaml" Output \
+    $'module Output where\n\nimport System.IO (hPutStr, stderr)\n\na = putStr "x"\nb = putStrLn "x"\nc = hPutStr stderr "x"\n'
 hlintclean "total code" "$root/.hlint.yaml" Fixture $'module Fixture where\n\nf :: [Int] -> Maybe Int\nf (x : _) = Just x\nf [] = Nothing\n'
 clocks=$'module Fixture where\n\na = getCurrentTime\nb = getPOSIXTime\nc = getZonedTime\nd = getCurrentTimeZone\ne = getMonotonicTime\nf = getMonotonicTimeNSec\ng = getCPUTime\nh = randomIO\ni = randomRIO r\nj = newStdGen\nk = getStdGen\nl = initStdGen\nm = newSMGen\nn = initSMGen\n'
 hlintbans "clocks and random sources in the core" "$checks/hlint-core.yaml" "$clocks" \
@@ -149,6 +155,12 @@ hlintclean "time from the event in the core" "$checks/hlint-core.yaml" Fixture \
 
 clippycase "unwrap, expect, todo, unimplemented and bare allows" $'//! Fixture.\n\n/// Doc.\n#[must_use]\npub fn a(x: Option<u8>) -> u8 {\n    x.unwrap()\n}\n\n/// Doc.\n#[must_use]\npub fn b(x: Option<u8>) -> u8 {\n    x.expect("b")\n}\n\n/// Doc.\npub fn c() {\n    todo!()\n}\n\n/// Doc.\npub fn d() {\n    unimplemented!()\n}\n\n#[allow(dead_code, reason = "fixture")]\nfn e() {}\n\n#[allow(dead_code)]\nfn f() {}\n' \
     unwrap_used expect_used todo unimplemented allow_attributes allow_attributes_without_reason
+clippycase "the print macros" $'//! Fixture.\n\n/// Doc.\npub fn a() {\n    println!("x");\n    eprintln!("x");\n    let _ = dbg!(1);\n}\n' \
+    print_stdout print_stderr dbg_macro
+clippycase "stdout outside an output module" $'//! Fixture.\n\nuse std::io::Write as _;\n\n/// Doc.\npub fn a() {\n    let _ = std::io::stdout().write_all(b"x");\n}\n' \
+    disallowed_methods
+clippycase "stderr outside an output module" $'//! Fixture.\n\nuse std::io::Write as _;\n\n/// Doc.\npub fn a() {\n    let _ = std::io::stderr().write_all(b"x");\n}\n' \
+    disallowed_methods
 clippycase "the pedantic and nursery groups warn" $'//! Fixture.\n\n/// Doc.\npub fn g() -> u8 {\n    1\n}\n' \
     warn:must_use_candidate warn:missing_const_for_fn
 clippycase "unwrap and expect in tests, and expect with a reason" $'//! Fixture.\n\n#[expect(dead_code, reason = "fixture")]\nfn unused() {}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {\n        assert_eq!(Some(1).unwrap(), Some(1).expect("one"));\n    }\n}\n' pass

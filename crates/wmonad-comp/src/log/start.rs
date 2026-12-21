@@ -2,7 +2,7 @@
 //! sinks and the panic hook.
 
 use std::ffi::OsString;
-use std::io::{self, IsTerminal};
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -77,7 +77,7 @@ impl LogEnv {
             no_color: std::env::var_os("NO_COLOR"),
             xdg_state_home: std::env::var_os("XDG_STATE_HOME"),
             home: std::env::var_os("HOME"),
-            stderr_is_terminal: io::stderr().is_terminal(),
+            stderr_is_terminal: super::stderr::stderr_is_terminal(),
             zone,
             zone_note,
         }

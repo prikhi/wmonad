@@ -350,6 +350,12 @@
               entry = xtaskHook "no-em-dash";
               files = "\\.md$";
             };
+            output-places = {
+              enable = true;
+              name = "stdout and stderr only from output modules";
+              entry = xtaskHook "output-places";
+              files = "^crates/.*\\.rs$";
+            };
             no-sleep = {
               enable = true;
               name = "no sleeps in tests";

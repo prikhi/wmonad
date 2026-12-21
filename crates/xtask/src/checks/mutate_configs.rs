@@ -163,6 +163,16 @@ pub(crate) fn mutants(root: &Path) -> Result<Vec<Mutant>, MutateError> {
         );
     }
     let clippy = files::read(&root.join("clippy.toml"))?;
+    for line in clippy.split_inclusive('\n') {
+        if let Some(path) = line.trim_start().strip_prefix("{ path = \"") {
+            let path = path.split('"').next().unwrap_or_default();
+            push(
+                "clippy.toml",
+                format!("clippy.toml: {path} allowed"),
+                clippy.replacen(line, "", 1),
+            );
+        }
+    }
     for key in CLIPPY_ON.captures_iter(&clippy).filter_map(|c| c.get(1)) {
         let key = key.as_str();
         push(
@@ -236,7 +246,7 @@ pub(crate) fn run(root: &Path) -> Result<Vec<Survived>, MutateError> {
         survivors.len()
     )
     .unwrap_or_default();
-    io::Write::write_all(&mut io::stdout(), report.as_bytes()).map_err(MutateError::Run)?;
+    crate::output::tally(&report).map_err(MutateError::Run)?;
     Ok(survivors)
 }
 
@@ -320,7 +330,7 @@ mod tests {
         );
         write(
             "clippy.toml",
-            "allow-unwrap-in-tests = true\nother = false\n",
+            "allow-unwrap-in-tests = true\nother = false\ndisallowed-methods = [\n    { path = \"std::io::stdout\", reason = \"r\" },\n]\n",
         );
         write(
             "checks/test-checks",
@@ -348,6 +358,7 @@ mod tests {
                 "deny.toml: exclude-dev = true -> exclude-dev = false",
                 "deny.toml: , wrappers = [\"wmonad-comp\"] -> ",
                 "deny.toml: \"MIT\",               # Expat -> ",
+                "clippy.toml: std::io::stdout allowed",
                 "clippy.toml: allow-unwrap-in-tests off",
             ]
         );
@@ -403,7 +414,7 @@ mod tests {
     fn waits_only_the_setting_the_tests_depend_on_is_killed() {
         let survivors = run(root().path()).unwrap();
         let names: Vec<&str> = survivors.iter().map(|s| s.0.as_str()).collect();
-        assert_eq!(names.len(), 9, "{names:?}");
+        assert_eq!(names.len(), 10, "{names:?}");
         assert!(
             !names.contains(&"Cargo.toml: unwrap_used allowed"),
             "{names:?}"
@@ -416,7 +427,7 @@ mod tests {
         let dir = root();
         let cargo = dir.path().join("Cargo.toml");
         fs::set_permissions(&cargo, fs::Permissions::from_mode(0o444)).unwrap();
-        assert_eq!(run(dir.path()).unwrap().len(), 9);
+        assert_eq!(run(dir.path()).unwrap().len(), 10);
     }
 
     #[test]
