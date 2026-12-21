@@ -1,7 +1,8 @@
 # Changelog fragments
 
-A fragment is one small file that describes one change that users can
-see. Each pull request with such a change adds its fragment here. At a
+A fragment is one small file that describes one change. Each pull
+request that changes a user-facing path adds its fragment here: one that
+users can see, or an `internal` one that says why they cannot. At a
 release, [towncrier] merges the fragments into `CHANGELOG.md` and deletes
 them. One file per change means that two pull requests never edit the
 same lines of the changelog.
@@ -21,6 +22,13 @@ The type is one of these:
 | `deprecation` | Deprecations             | something that still works but will go |
 | `feature`     | Features                 | a new thing users can do              |
 | `fix`         | Fixes                    | a bug that no longer happens          |
+| `internal`    | Internal changes         | a change users cannot see, such as a refactor of the CLI's code |
+
+An `internal` fragment says what changed and why users cannot see it, for
+example "The CLI's output moves to one module. `wmonad` prints the same
+text." The changelog check refuses one with fewer than five words.
+Reviewers judge whether the reason is real, and whether users truly see
+no change.
 
 A change with two sides, such as a new function that replaces an old one,
 gets two fragments with the same issue number: `42.feature.md` and
