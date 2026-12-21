@@ -17,6 +17,6 @@
 # Module fences: an X.Internal module is imported only by X and X's own
 # modules (docs/agents/haskell.md, "Code"). hlint merges the `within` lists
 # of every restriction an import matches, so each tree gets exactly one
-# fence, in this form, and checks/internal-fences requires it:
+# fence, in this form, and `xtask internal-fences` requires it:
 #     - {name: [X.Internal, X.Internal.**], within: [X, X.**]}
 - modules: []

@@ -262,7 +262,7 @@
             adr = {
               enable = true;
               name = "ADR shape";
-              entry = "${lib.getExe pkgs.python3} -I ${./checks/adr}";
+              entry = xtaskHook "adr";
               files = "^docs/adr/[0-9].*\\.md$";
             };
             property-caps = {
@@ -288,14 +288,14 @@
             core-reexports = {
               enable = true;
               name = "the core stays private";
-              entry = "${lib.getExe pkgs.python3} -I ${./checks/core-reexports}";
+              entry = xtaskHook "core-reexports";
               files = "^haskell/wmonad/";
               pass_filenames = false;
             };
             internal-fences = {
               enable = true;
               name = "every Internal tree has its hlint fence";
-              entry = "${lib.getExe pkgs.python3} -I ${./checks/internal-fences}";
+              entry = xtaskHook "internal-fences";
               files = "^(haskell/|\\.hlint\\.yaml$)";
               pass_filenames = false;
             };
