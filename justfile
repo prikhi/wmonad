@@ -27,14 +27,14 @@ _check-fast:
     cargo run -q --locked -p xtask -- no-em-dash
     cargo run -q --locked -p xtask -- core-reexports
     cargo run -q --locked -p xtask -- internal-fences
-    python3 -I checks/changelog origin/master
+    cargo run -q --locked -p xtask -- changelog origin/master
     cargo run -q --locked -p xtask -- no-sleep
     hlint haskell/
     hlint --hint=checks/hlint-core.yaml haskell/wmonad/core
     cargo clippy --workspace --all-targets --locked -- -D warnings
     cargo deny --offline check licenses bans sources
     bash checks/test-checks
-    python3 -I checks/mutate-checks
+    cargo run -q --locked -p xtask -- mutate-configs
     just _mutants-xtask
 
 # Mutation run over the xtask lines changed against master: each mutant

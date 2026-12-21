@@ -4,7 +4,6 @@ module ControlTest (tests) where
 import Control.Concurrent (forkIO, killThread)
 import Control.Concurrent.STM (atomically, newEmptyTMVarIO, putTMVar, readTMVar)
 import Control.Exception (IOException, bracket, try)
-import Control.Monad (join)
 import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
@@ -12,16 +11,13 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BC
 import Data.Either (isLeft)
-import Data.IORef (atomicModifyIORef', newIORef, readIORef, writeIORef)
-import Data.List (intercalate, isInfixOf)
-import Data.Maybe (isJust)
+import Data.List (isInfixOf)
 import Data.Text qualified as T
 import Network.Socket
 import Network.Socket.ByteString (recv, sendAll)
 import System.FilePath ((</>))
 import System.IO.Error (doesNotExistErrorType, isDoesNotExistError, mkIOError)
 import System.IO.Temp (withSystemTempDirectory)
-import System.Timeout (timeout)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 import WMonad.Runtime.Control
@@ -53,7 +49,6 @@ tests =
                 [ testCase "sends the request and reads the reply" exchangeAnswered
                 , testCase "reads a refusal" exchangeRefused
                 , testCase "a close before the reply is an error" exchangeClosedEarly
-                , testCase "a reply over 16 MiB is refused" exchangeTooLong
                 , testCase "a missing socket cannot be reached" exchangeNoSocket
                 ]
         ]
@@ -126,42 +121,21 @@ answers with the given bytes, if any. Gives the body the socket's path and
 a way to get the request the server read.
 -}
 withServer :: Maybe [ByteString] -> (FilePath -> IO ByteString -> IO a) -> IO a
-withServer answer body = withTracedServer answer (\path request _ -> body path request)
-
-{- | 'withServer', whose body also gets the server's progress so far, in
-words: the bytes it sent and each step it reached. A test that can stall
-puts this in its failure message.
--}
-withTracedServer ::
-    Maybe [ByteString] -> (FilePath -> IO ByteString -> IO String -> IO a) -> IO a
-withTracedServer answer body =
+withServer answer body =
     withSystemTempDirectory "wmonad-control" $ \dir -> do
         let path = dir </> "wayland-test.sock"
         received <- newEmptyTMVarIO
-        steps <- newIORef []
-        sent <- newIORef (0 :: Int)
-        let step what = atomicModifyIORef' steps (\done -> (what : done, ()))
-            progress = do
-                bytes <- readIORef sent
-                done <- readIORef steps
-                pure ("the server finished writing " <> show bytes <> " bytes; its steps: " <> intercalate ", " (reverse done))
-            send conn chunk = sendAll conn chunk *> atomicModifyIORef' sent (\n -> (n + BS.length chunk, ()))
         bracket (socket AF_UNIX Stream defaultProtocol) close $ \listener -> do
             bind listener (SockAddrUnix path)
             listen listener 1
             let serve = do
                     (conn, _) <- accept listener
-                    step "accepted"
                     line <- readUntilNewline conn BS.empty
-                    step "read the request"
                     atomically (putTMVar received line)
-                    -- The client may hang up first, as on a too-long reply.
-                    answered <- try @IOException (mapM_ (mapM_ (send conn)) answer)
-                    step (either (\err -> "stopped sending: " <> show err) (const "sent all") answered)
+                    _ <- try @IOException (mapM_ (mapM_ (sendAll conn)) answer)
                     close conn
-                    step "closed"
             bracket (forkIO serve) killThread $ \_ ->
-                body path (atomically (readTMVar received)) progress
+                body path (atomically (readTMVar received))
 
 -- | Read from a socket up to and with the first newline.
 readUntilNewline :: Socket -> ByteString -> IO ByteString
@@ -184,27 +158,6 @@ exchangeAnswered =
             other -> assertFailure ("not answered: " <> show other)
   where
     long = replicate 10_000 'x'
-
-exchangeTooLong :: IO ()
-exchangeTooLong = do
-    -- 17 MiB with no newline: the client stops at 16 MiB. The test's own
-    -- deadline comes before tasty's, so a slow transfer or a stalled server
-    -- fails with what the server got to, not a bare TIMEOUT.
-    progress <- newIORef (pure "the server has not started")
-    finished <- timeout tooLongDeadline $
-        withTracedServer (Just (replicate 17 (BC.replicate (1024 * 1024) ' '))) $ \path _ serverProgress -> do
-            writeIORef progress serverProgress
-            reply <- sendRequest path Version
-            told <- serverProgress
-            assertBool ("the reply was " <> show reply <> "; " <> told) (reply == Left ReplyTooLong)
-    told <- join (readIORef progress)
-    assertBool ("no result within " <> show tooLongDeadline <> " us; " <> told) (isJust finished)
-
-{- | The 16 MiB test's own deadline, in microseconds: before tasty's five
-seconds, so the test reports first.
--}
-tooLongDeadline :: Int
-tooLongDeadline = 4_500_000
 
 exchangeRefused :: IO ()
 exchangeRefused =

@@ -3,10 +3,12 @@
 pub(crate) mod adr;
 pub(crate) mod agent_files;
 pub(crate) mod budget;
+pub(crate) mod changelog;
 pub(crate) mod commit_msg;
 pub(crate) mod core_reexports;
 pub(crate) mod doc_snippets;
 pub(crate) mod internal_fences;
+pub(crate) mod mutate_configs;
 pub(crate) mod no_em_dash;
 pub(crate) mod no_sleep;
 pub(crate) mod property_caps;
