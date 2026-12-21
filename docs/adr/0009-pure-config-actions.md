@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -10,6 +10,9 @@ In xmonad, config actions run in `X`, which can do any IO. A slow or
 blocking action stalls the whole window manager. A wmonad config must not
 be able to stall the WM, and its decisions must replay exactly from a
 recorded trace.
+
+Not contentious: the owner ruled in session, on issue #151: "config stays pure",
+with IO through declarative requests or extensions.
 
 ## Decision
 

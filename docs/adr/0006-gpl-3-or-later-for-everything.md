@@ -2,13 +2,16 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
 wmonad will adapt code from other compositors and window managers, and it
 will ship binaries and a Haskell library. Its license decides which code
 it may take in and what users may do with it.
+
+Not contentious: issue #12 and AGENTS.md settle it, and no code under another
+license is in the repository.
 
 ## Decision
 

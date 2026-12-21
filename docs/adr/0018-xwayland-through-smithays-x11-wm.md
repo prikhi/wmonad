@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -10,6 +10,9 @@ The owner runs X11 apps every day: Steam, games and urxvt. A Wayland
 compositor runs them through XWayland, and it needs an X11 window manager
 for them. Smithay has one built in. xwayland-satellite is a separate
 program that does the same job outside the compositor.
+
+Not contentious: the owner ruled in session, on issue #152: dialog parents and
+X11 rule matching are "important".
 
 ## Decision
 

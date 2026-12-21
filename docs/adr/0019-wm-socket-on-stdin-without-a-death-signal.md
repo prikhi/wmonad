@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -13,6 +13,9 @@ WM. Both need our code between `fork` and `exec`, in `pre_exec`, which is
 runs. Std also keeps its own exec-error socket open there, and moving the
 WM's socket onto fd 3 can close it. The owner chose the stdin handoff in
 session, on issue #21.
+
+Not contentious: the owner chose the stdin handoff in session, on issue #21:
+"socket-as-stdin".
 
 ## Decision
 
