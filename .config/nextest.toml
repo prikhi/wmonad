@@ -23,3 +23,12 @@ slow-timeout = { period = "10s", terminate-after = 3 }
 [[profile.default.overrides]]
 filter = 'test(=control_dump_state_lists_a_mapped_window)'
 slow-timeout = { period = "5s", terminate-after = 2 }
+
+# Wait on a `/bin/sh` WM child and on reads from its socket.
+[[profile.default.overrides]]
+filter = 'test(=wm_talks_over_its_stdin_socket)'
+slow-timeout = { period = "5s", terminate-after = 2 }
+
+[[profile.default.overrides]]
+filter = 'test(=later_children_do_not_inherit_the_compositor_end)'
+slow-timeout = { period = "5s", terminate-after = 2 }

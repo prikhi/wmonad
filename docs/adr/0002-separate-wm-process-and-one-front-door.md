@@ -15,9 +15,9 @@ cannot restart itself the way xmonad does.
 
 The Rust compositor runs for the whole session. The window manager, which
 is the user's compiled config, runs as a child process. The two talk over
-a socket pair on file descriptor 3. The compositor restarts the WM on
-mod+q, on a crash or on a hang, and keeps the WM's saved state across the
-restart.
+a socket pair, which the WM gets as its standard input (ADR 0019). The
+compositor restarts the WM on mod+q, on a crash or on a hang, and keeps
+the WM's saved state across the restart.
 
 The user runs one command, `wmonad`, the front door. It picks a config
 build and then `execve`s the compositor, so the compositor keeps the
