@@ -52,6 +52,17 @@ the owner's manual checklist on their machine (`planning.md`, "Dogfooding").
 - Goldens and assertions compare typed values, not rendered text: the model, the
   commands, the wire frames. To check an error, assert the fragment that
   matters, not the whole message.
+- Test support is shared. A helper of a general shape lives in its
+  language's shared test-support code and is reused, never written again
+  in one test module. General shapes include a scripted source of bytes or
+  events, a fake peer or server, and a fixture tree or repository. Process
+  runners and log captures are general too. Look there before you write a helper. A helper
+  about one module's own logic stays in that module's tests.
+- Tests read logs and diagnostics as typed records through the shared
+  capture, never by parsing rendered output.
+- A test that can time out reports how far it got. It records its progress,
+  such as bytes moved or steps reached. It fails at its own deadline,
+  before the harness timeout, with that progress in the message.
 - Update goldens and snapshots only through their review command
   (`cargo insta review`, the tasty golden accept flag), and read the diff
   before you commit it.
