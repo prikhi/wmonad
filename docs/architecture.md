@@ -632,7 +632,12 @@ update :: Config -> Event -> Model -> (Model, [Effect])
 - `Event` is everything the compositor reports, plus internal events:
   timer fired, task finished, log filter changed.
 - `Model` is abstract. Smart operations keep it valid. One executable
-  check, `validModel`, runs in state-machine tests and debug builds.
+  check, `validModel`, lists every broken invariant. It runs in
+  state-machine tests. It also runs after every event when the config
+  sets `configModelChecks` to `CheckEveryStep` (ADR 0026). Then `step`,
+  which wraps `update`, returns the violations in place of the new model.
+  The loop keeps the old model and logs them. The default,
+  `NoModelChecks`, trusts the model.
 - `Effect` is data: compositor commands, status, log records, spawn
   requests, timers and `RunIO` tasks.
 
@@ -660,21 +665,34 @@ Effects reach the compositor only as that cycle's commands.
 
 ### 5.2 Windows and tags
 
-A `Place` says where a window lives. A `Slot` is one element in a tag's
-zipper. A zipper is a list with one focused element, the structure xmonad
-uses for its window stacks.
+A window stores its home output and its tags. A tag stores an `Order`
+of `Slot`s. An order is a zipper: a list with one focused element, the
+structure xmonad uses for its window stacks. A slot is one element of a
+tag's order. The model maps each window id, tag id and connected output
+to its record.
 
 ```haskell
--- A proposal, in an internal module.
-data Place
-    = Tagged !(NonEmpty TagId) !(Maybe Borrow) -- head = primary
-    | Scratch !ScratchName !ScratchVis
-    | Sticky !OutputId
-    | Unplaced
-data Slot
-    = Single !WindowId
-    | Group !GroupId !GroupLayout !(Stack WindowId) -- reserved, not MVP
+-- The stored shape, public only in WMonad.Unstable.Model.
+data TagId = TagId {tagOutput :: !OutputId, tagName :: !TagName}
+data Window = Window
+    { windowProps :: !WindowProps
+    , windowOutput :: !OutputId -- the home output of all its tags
+    , windowTagNames :: !(NonEmpty TagName) -- head = primary
+    }
+newtype Tag = Tag {tagOrder :: Order Slot} -- empty, or with one focus
+newtype Slot = Single WindowId -- a group of windows can join later
+data Output = Output
+    { outputRect :: !Rect
+    , outputViews :: ![TagName] -- its own tags that it shows
+    }
+
 ```
+
+Config code reads the model through `WMonad.Model`, which exports no
+constructor and no lens (ADR 0026). Three shapes join these types when
+their issues build them: the `Borrow` of a pulled window (#83), the host
+of a missing output's tags (#91), and places that are not tags, for
+scratchpads and sticky windows (#112).
 
 - A window can carry several tags, in the style of awesome and
   tyrannical. Each tag keeps its own zipper of slots. So order, focus and
@@ -687,7 +705,8 @@ data Slot
 - A tag belongs to an output (ADR 0025). Its identity is its home output
   (one monitor) plus its name. So `www` on the left output and `www` on
   the right output are two tags.
-- All of a window's tags share one home output.
+- All of a window's tags share one home output. The window stores that
+  output once, so its tags cannot be on two outputs.
 - Tags are dynamic, in tyrannical's style. They are created at run time
   from specs. Volatile tags vanish when empty. Rules can create tags.
 - A tag in the config's spec exists on every output, unless the spec
@@ -1462,10 +1481,10 @@ Opacity never applies to a fullscreen window, so direct scanout stays
 possible. Direct scanout shows a window's buffer on screen without the
 compositor redrawing it.
 
-**Room for tabbed groups.** The zipper element has a `Group` constructor
-the MVP never builds, and the codec already tags it. Layouts see resolved
-tiles. So a group can later look like one tile to a layout, as contrib or
-native.
+**Room for tabbed groups.** The zipper element is a type of its own,
+`Slot`, with one constructor today. A `Group` constructor can join it in
+a new codec version. Layouts see resolved tiles. So a group can later
+look like one tile to a layout, as contrib or native.
 
 ## 13. Security and robustness
 
