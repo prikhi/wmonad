@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Superseded by 0023
 
 ## Context
 
