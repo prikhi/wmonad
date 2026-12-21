@@ -236,7 +236,7 @@
             };
             unsafe-placement = {
               enable = true;
-              name = "unsafe only in its two crates";
+              name = "unsafe only in wmonad-backend";
               entry = "${lib.getExe pkgs.python3} -I ${./checks/unsafe-placement}";
               files = "^crates/";
               pass_filenames = false;

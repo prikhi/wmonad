@@ -1,6 +1,6 @@
 //! The `wmonad-compositor` binary. It wires the other crates together and
-//! holds no logic of its own. It is the only crate that links the two crates
-//! that may hold `unsafe` code.
+//! holds no logic of its own. It is the only crate that links
+//! `wmonad-backend`, the one crate that may hold `unsafe` code.
 
 #![forbid(unsafe_code)]
 
@@ -18,7 +18,6 @@ use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{
     HubLayer, JsonlSink, LogHub, Rotation, SINK_QUEUE, Sink, SinkThread, StderrSink, state_log_dir,
 };
-use wmonad_spawn as _;
 
 /// How the compositor runs, from its command line.
 enum Backend {

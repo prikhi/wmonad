@@ -1893,15 +1893,10 @@ dependencies = [
  "tracing-subscriber",
  "wmonad-backend",
  "wmonad-comp",
- "wmonad-spawn",
 ]
 
 [[package]]
 name = "wmonad-proto"
-version = "0.0.0"
-
-[[package]]
-name = "wmonad-spawn"
 version = "0.0.0"
 
 [[package]]

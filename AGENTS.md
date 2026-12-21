@@ -82,7 +82,7 @@ them waits for the issue that builds it.
 - Link a dependency whose license cannot be combined with GPL-3.0-or-later
   code into a program or library that wmonad distributes. Build, test and
   development tools that never ship are exempt.
-- Write `unsafe` outside the two crates that allow it
+- Write `unsafe` outside `wmonad-backend`, the one crate that allows it
   (`docs/agents/rust.md`).
 - Print diagnostics instead of logging (`docs/agents/logging.md`).
 - Skip, retry until green or loosen a failing check. If you think a check
@@ -110,7 +110,7 @@ everywhere. Ask before you:
 - Add a crate, a cabal sublibrary or a package of this repository that
   `docs/architecture.md` does not list. A new dependency needs no ask
   (`docs/agents/commits-and-prs.md`).
-- Add `unsafe`, even inside one of the two crates that allow it.
+- Add `unsafe`, even inside `wmonad-backend`.
 - Touch licensing. Everything is GPL-3.0-or-later.
 - Adapt code from another project for the first time.
 - Change the CI workflows, the hooks or the checks themselves.
