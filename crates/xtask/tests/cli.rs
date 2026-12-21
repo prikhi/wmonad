@@ -121,3 +121,122 @@ fn unsafe_placement_runs_on_the_root_it_is_given() {
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("the crate root lacks"));
 }
+
+#[test]
+fn adr_prints_its_advice_after_the_refusals() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let record = dir.path().join("0001-a-decision.md");
+    fs::write(&record, "# 1. A decision\n\n## Status\n\nMaybe\n").expect("write");
+    let out = xtask(&["adr", record.to_str().expect("utf-8")]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        text.contains("it lacks the heading '## Context'."),
+        "{text}"
+    );
+    assert!(
+        text.ends_with(
+            "first line.\n\nAn ADR holds one decision with its evidence and the simplest alternative,\nargued at its strongest. The template and the rules for proposing,\naccepting and superseding an ADR are in docs/adr/README.md.\n\n"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn core_reexports_runs_on_the_root_it_is_given() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    fs::create_dir_all(dir.path().join("haskell/wmonad/src")).expect("mkdir");
+    fs::write(
+        dir.path().join("haskell/wmonad/wmonad.cabal"),
+        "library core\n  hs-source-dirs: core\n",
+    )
+    .expect("write");
+    let out = xtask(&["core-reexports", dir.path().to_str().expect("utf-8")]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("the core library is not private."));
+}
+
+#[test]
+fn internal_fences_runs_on_the_root_it_is_given() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    fs::create_dir_all(dir.path().join("haskell/A/Internal")).expect("mkdir");
+    fs::write(
+        dir.path().join("haskell/A/Internal/B.hs"),
+        "module A.Internal.B () where\n",
+    )
+    .expect("write");
+    let out = xtask(&["internal-fences", dir.path().to_str().expect("utf-8")]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("A.Internal has no fence in .hlint.yaml.")
+    );
+}
+
+#[test]
+fn waits_budget_passes_a_failing_commands_exit_code_on() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let budgets = dir.path().join("b.toml");
+    fs::write(&budgets, "[tiers]\nquick = 60\n").expect("write");
+    let budgets = budgets.to_str().expect("utf-8");
+    let failed = xtask(&[
+        "budget",
+        "--budgets",
+        budgets,
+        "quick",
+        "--",
+        "sh",
+        "-c",
+        "exit 7",
+    ]);
+    assert_eq!(failed.status.code(), Some(7));
+    let passed = xtask(&["budget", "--budgets", budgets, "quick", "--", "true"]);
+    assert_eq!(passed.status.code(), Some(0));
+    let unknown = xtask(&["budget", "--budgets", budgets, "slow", "--", "true"]);
+    assert_eq!(unknown.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&unknown.stderr),
+        "\nbudget: the tier 'slow' has no budget.\n    Add it to b.toml, or use one of: quick.\n"
+    );
+}
+
+#[test]
+fn waits_rule_history_reads_the_rule_files_git_knows() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut init = Command::new("git");
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("GIT_") {
+            init.env_remove(name);
+        }
+    }
+    assert!(
+        init.current_dir(dir.path())
+            .args(["init", "-q"])
+            .status()
+            .expect("git runs")
+            .success()
+    );
+    fs::create_dir_all(dir.path().join("docs/agents")).expect("mkdir");
+    fs::write(dir.path().join("AGENTS.md"), "- Log less.\n").expect("write");
+    fs::write(dir.path().join("docs/agents/a.md"), "- Fixed in #42.\n").expect("write");
+    fs::write(dir.path().join("notes.md"), "- Fixed in #43.\n").expect("write");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("GIT_") {
+            command.env_remove(name);
+        }
+    }
+    let out = command
+        .current_dir(dir.path())
+        .arg("rule-history")
+        .output()
+        .expect("xtask runs");
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        text.starts_with(
+            "\nrule-history: docs/agents/a.md:1 holds an issue or pull request number."
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("notes.md"), "{text}");
+}
