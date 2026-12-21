@@ -94,3 +94,14 @@ fn a_found_time_zone_is_used_without_a_note() {
     assert_eq!(zone, fixed);
     assert_eq!(note, None);
 }
+
+#[test]
+fn a_zone_note_is_passed_on() {
+    let env = LogEnv {
+        zone_note: Some("stderr shows UTC: no zone".to_owned()),
+        ..LogEnv::default()
+    };
+    let (names, notes) = sink_names(LogTo::Stderr, &env);
+    assert_eq!(names, ["stderr"]);
+    assert_eq!(notes, ["stderr shows UTC: no zone"]);
+}

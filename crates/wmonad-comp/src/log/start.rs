@@ -6,6 +6,7 @@ use std::io::{self, IsTerminal};
 use std::sync::Arc;
 use std::time::Duration;
 
+use jiff::tz::TimeZone;
 use tracing::warn;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::layer::SubscriberExt;
@@ -15,7 +16,7 @@ use super::hub::{Hub, SystemClock, flush_on_panic};
 use super::jsonl::{JsonlCaps, JsonlSink, log_dir};
 use super::layer::HubLayer;
 use super::sink::Sink;
-use super::stderr::{StderrSink, use_color};
+use super::stderr::{StderrSink, use_color, zone_or_utc};
 
 /// The filter when `WMONAD_LOG` is unset or not a valid filter.
 pub const DEFAULT_FILTER: &str = "info";
@@ -33,7 +34,7 @@ pub enum LogTo {
 }
 
 /// The parts of the environment logging reads.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct LogEnv {
     /// `WMONAD_LOG`: the filter.
     pub wmonad_log: Option<OsString>,
@@ -45,18 +46,40 @@ pub struct LogEnv {
     pub home: Option<OsString>,
     /// Whether stderr is a terminal.
     pub stderr_is_terminal: bool,
+    /// The time zone stderr shows, read once at startup.
+    pub zone: TimeZone,
+    /// Why `zone` is UTC, when the system's zone could not be found.
+    pub zone_note: Option<String>,
+}
+
+impl Default for LogEnv {
+    /// Nothing set, not a terminal, and UTC.
+    fn default() -> Self {
+        Self {
+            wmonad_log: None,
+            no_color: None,
+            xdg_state_home: None,
+            home: None,
+            stderr_is_terminal: false,
+            zone: TimeZone::UTC,
+            zone_note: None,
+        }
+    }
 }
 
 impl LogEnv {
     /// Read this process's environment.
     #[must_use]
     pub fn from_process() -> Self {
+        let (zone, zone_note) = zone_or_utc(TimeZone::try_system());
         Self {
             wmonad_log: std::env::var_os("WMONAD_LOG"),
             no_color: std::env::var_os("NO_COLOR"),
             xdg_state_home: std::env::var_os("XDG_STATE_HOME"),
             home: std::env::var_os("HOME"),
             stderr_is_terminal: io::stderr().is_terminal(),
+            zone,
+            zone_note,
         }
     }
 }
@@ -85,10 +108,9 @@ impl std::fmt::Debug for SessionSinks {
 #[must_use]
 pub fn session_sinks(to: LogTo, env: &LogEnv) -> SessionSinks {
     let color = use_color(env.stderr_is_terminal, env.no_color.as_deref());
-    let (stderr, zone_note) = StderrSink::stderr(color);
     let mut out = SessionSinks {
-        sinks: vec![Box::new(stderr)],
-        notes: zone_note.into_iter().collect(),
+        sinks: vec![Box::new(StderrSink::stderr(color, env.zone.clone()))],
+        notes: env.zone_note.iter().cloned().collect(),
     };
     if to == LogTo::StderrAndFile {
         match log_dir(env.xdg_state_home.as_deref(), env.home.as_deref()) {
