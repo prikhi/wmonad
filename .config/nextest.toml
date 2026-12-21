@@ -1,34 +1,16 @@
 # Test runner settings for `cargo nextest` (docs/agents/testing.md).
 # Flaky is failing, so nothing retries. A slow test is reported, never
-# killed: only a test that waits on IO gets a timeout, sized to that
-# wait, through an override of its own below.
+# killed: only a test that waits on IO gets a timeout, through the one
+# override below.
 
 [profile.default]
 retries = 0
 slow-timeout = "30s"
 
-# A test that waits on a child process, a socket or the compositor
-# fixture gets one override, named by its exact test name, for example:
-#
-# [[profile.default.overrides]]
-# filter = 'test(=fixture::starts_and_quits)'
-# slow-timeout = { period = "10s", terminate-after = 3 }
-
-# Waits on the compositor binary's readiness log line and its exit.
+# A test that waits on something that can hang, such as a child process, a
+# socket, a thread or the compositor fixture, has a name that starts with
+# `waits_` (docs/agents/testing.md). This one override gives every such test
+# its limit: reported as slow at 10 s, ended at 30 s.
 [[profile.default.overrides]]
-filter = 'test(=control_quit_ends_the_session_and_removes_the_socket)'
+filter = 'test(/(^|::)waits_/)'
 slow-timeout = { period = "10s", terminate-after = 3 }
-
-# Reads its reply with a blocking read on the control socket.
-[[profile.default.overrides]]
-filter = 'test(=control_dump_state_lists_a_mapped_window)'
-slow-timeout = { period = "5s", terminate-after = 2 }
-
-# Wait on a `/bin/sh` WM child and on reads from its socket.
-[[profile.default.overrides]]
-filter = 'test(=wm_talks_over_its_stdin_socket)'
-slow-timeout = { period = "5s", terminate-after = 2 }
-
-[[profile.default.overrides]]
-filter = 'test(=later_children_do_not_inherit_the_compositor_end)'
-slow-timeout = { period = "5s", terminate-after = 2 }

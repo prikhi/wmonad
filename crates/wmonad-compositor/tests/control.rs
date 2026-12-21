@@ -32,7 +32,7 @@ impl Drop for Running {
 }
 
 #[test]
-fn control_quit_ends_the_session_and_removes_the_socket() {
+fn waits_control_quit_ends_the_session_and_removes_the_socket() {
     let runtime = tempfile::tempdir().expect("runtime dir");
     let mut child = Command::new(env!("CARGO_BIN_EXE_wmonad-compositor"))
         .args(["--headless", "1"])

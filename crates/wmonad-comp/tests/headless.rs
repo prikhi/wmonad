@@ -295,7 +295,7 @@ fn reserved_chords_never_reach_the_focused_client() {
 }
 
 #[test]
-fn control_dump_state_lists_a_mapped_window() {
+fn waits_control_dump_state_lists_a_mapped_window() {
     let runtime = tempfile::tempdir().expect("runtime dir");
     let mut headless = Headless::new(1).expect("headless");
     let path = headless
