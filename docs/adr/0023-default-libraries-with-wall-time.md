@@ -11,7 +11,10 @@ new need adds a row through an ADR that supersedes it. The compositor's log
 hub (#31) meets a new need: wall time. Records carry only monotonic time,
 and each sink adds the wall time. Stderr shows the local time of day,
 which needs the system's time zone. The session file shows UTC in
-RFC 3339. Rust's standard library has no time zones.
+RFC 3339. Rust's standard library has no time zones. A time library is not
+a logging library: `tracing` stays the logging library, and the time
+library only turns a timestamp into text. So it takes the default path
+below, not an ADR of its own.
 
 Not contentious: the owner ruled in session that "jiffy is fine" for the
 log sinks' wall time, and nothing else in the design contests it. The rest
@@ -46,7 +49,7 @@ type.
 | JSON for the control socket | aeson | serde_json |
 | Child processes in tools | typed-process, `process` for a supervisor | std |
 | Unix sockets and system calls | network, unix | std, rustix |
-| Wall time and time zones | no need yet | jiff, without its bundled zone database |
+| Wall time and time zones | no need yet | jiff, with default features off and `std`, `tz-system`, `tzdb-zoneinfo` on |
 | Tests | tasty, tasty-hunit, tasty-hedgehog | nextest, proptest, insta |
 | Temporary files in tests | temporary | tempfile |
 | Benchmarks | tasty-bench | criterion or divan |
@@ -63,9 +66,12 @@ type.
 - With default features off and `std`, `tz-system` and `tzdb-zoneinfo` on,
   jiff reads the system's zone files and brings no bundled database and no
   proc macro: `Cargo.toml` of jiff 1.1.1, `[features]`, read 2026-12-21.
-- Health: jiff 1.1.1 was released 2026-12-09, its repository's last commit
-  is 2026-12-20, and `cargo deny check advisories` reports nothing.
+- Health: jiff 1.1.1 was released 2026-12-09 by its one owner, under
+  Unlicense OR MIT. Its repository's last commit is 2026-12-20, and
+  `cargo deny check advisories` reports nothing.
   <https://crates.io/crates/jiff>, read 2026-12-21.
+- jiff contains `unsafe`: `grep -rln 'unsafe ' src` over jiff 1.1.1 lists
+  `tz/timezone.rs` and `fmt/buffer.rs`, among others.
 
 ## Alternatives
 
@@ -80,10 +86,21 @@ finds the zone or what it does when none is found, and jiff's page states
 both (<https://docs.rs/chrono/latest/chrono/offset/struct.Local.html>,
 read 2026-12-21).
 
+**The `time` crate.** Its `UtcOffset::current_local_offset` sits behind
+the `local-offset` feature, and "if the offset cannot be determined, an
+error is returned"
+(<https://docs.rs/time/latest/time/struct.UtcOffset.html>, read
+2026-12-21). It would serve too. It loses to the owner's ruling.
+
 ## Consequences
 
 - The log sinks use jiff for the local time on stderr and for UTC in the
-  session file. A machine with no zone falls back to UTC with a warning.
+  session file. The stderr sink reads the zone once, at startup, so a
+  zone change during a session shows after a restart. A machine with no
+  zone falls back to UTC with a warning.
+- jiff gets its row in the `unsafe` table of `docs/agents/rust.md` in the
+  pull request that adds it. That pull request also says in
+  `docs/architecture.md` that the sinks add wall time.
 - ADR 0020's status becomes "Superseded by 0023" in a pull request of its
   own.
 - A new need still adds a row through an ADR that supersedes this one.
