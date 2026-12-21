@@ -49,3 +49,75 @@ fn a_check_that_cannot_run_exits_2_and_says_why() {
     let text = String::from_utf8_lossy(&out.stderr);
     assert!(text.starts_with("agent-files: could not read "), "{text}");
 }
+
+#[test]
+fn property_caps_prints_its_rules_line_after_the_refusals() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let budgets = dir.path().join("budgets.toml");
+    fs::write(&budgets, "[properties]\nmax-cases = 10\n").expect("write");
+    let props = dir.path().join("props.rs");
+    fs::write(&props, format!("{}(11)\n", "with_c\u{61}ses")).expect("write");
+    let out = xtask(&[
+        "property-caps",
+        "--budgets",
+        budgets.to_str().expect("utf-8"),
+        props.to_str().expect("utf-8"),
+    ]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        text.ends_with(
+            ":1: a property sets 11 cases; the limit is 10.\n    Lower the count. Raise it for long runs from outside, with PROPTEST_CASES or --hedgehog-tests.\n\nRules: docs/agents/testing.md\n"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn property_caps_reads_its_budgets_from_the_working_directory() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let props = dir.path().join("props.rs");
+    fs::write(&props, "fn f() {}\n").expect("write");
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .current_dir(dir.path())
+            .args(["property-caps", "props.rs"])
+            .output()
+            .expect("xtask runs")
+    };
+    assert_eq!(run().status.code(), Some(2));
+    fs::create_dir_all(dir.path().join("checks")).expect("mkdir");
+    fs::write(
+        dir.path().join("checks/test-budgets.toml"),
+        "[properties]\nmax-cases = 10\n",
+    )
+    .expect("write");
+    assert_eq!(run().status.code(), Some(0));
+}
+
+#[test]
+fn no_sleep_runs_on_the_files_it_is_given() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let test = dir.path().join("crates/x/tests/a.rs");
+    fs::create_dir_all(test.parent().expect("parent")).expect("mkdir");
+    fs::write(&test, format!("fn t() {{ {}(d); }}\n", "sle\u{65}p")).expect("write");
+    let out = xtask(&["no-sleep", test.to_str().expect("utf-8")]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains(":1: a test calls sleep."));
+}
+
+#[test]
+fn unsafe_placement_runs_on_the_root_it_is_given() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let lib = dir.path().join("crates/wmonad-comp/src/lib.rs");
+    fs::create_dir_all(lib.parent().expect("parent")).expect("mkdir");
+    fs::write(
+        dir.path().join("crates/wmonad-comp/Cargo.toml"),
+        "[package]\nname = \"wmonad-comp\"\n",
+    )
+    .expect("write");
+    fs::write(&lib, "//! P.\n").expect("write");
+    let out = xtask(&["unsafe-placement", dir.path().to_str().expect("utf-8")]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("the crate root lacks"));
+}

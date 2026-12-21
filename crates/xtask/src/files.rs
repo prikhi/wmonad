@@ -148,6 +148,13 @@ mod tests {
     }
 
     #[test]
+    fn splitlines_keeps_each_line_s_text() {
+        // Python 3: "a\r\r\nb\x0cc\u2028".splitlines() == ["a", "", "b", "c"].
+        assert_eq!(splitlines("a\r\r\nb\x0cc\u{2028}"), ["a", "", "b", "c"]);
+        assert_eq!(splitlines("x\r\ny"), ["x", "y"]);
+    }
+
+    #[test]
     fn splitlines_matches_python() {
         // Counts from Python 3: len(text.splitlines()).
         let cases = [
