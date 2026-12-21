@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::io;
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -105,9 +106,9 @@ impl Refusal for Budget {
     }
 }
 
-/// Why `budget` could not run.
+/// Why the budgets file gave no tiers.
 #[derive(Debug, Error)]
-pub(crate) enum BudgetError {
+pub(crate) enum TiersError {
     /// The budgets file could not be read.
     #[error(transparent)]
     Read(#[from] ReadError),
@@ -119,9 +120,22 @@ pub(crate) enum BudgetError {
         /// What failed.
         source: toml::de::Error,
     },
-    /// The budgets file has no `[tiers]` table of numbers.
-    #[error("{0} has no [tiers] table of seconds")]
+    /// The budgets file has no `[tiers]` table.
+    #[error("{0} has no [tiers] table")]
     NoTiers(PathBuf),
+    /// The tier asked for has a budget that is no number of seconds.
+    #[error("{path} gives the tier '{tier}' a budget that is no number of seconds")]
+    NotSeconds {
+        /// The budgets file.
+        path: PathBuf,
+        /// The tier.
+        tier: String,
+    },
+}
+
+/// Why the command could not run.
+#[derive(Debug, Error)]
+pub(crate) enum StartError {
     /// No command was given.
     #[error("no command to run after --")]
     NoCommand,
@@ -133,6 +147,17 @@ pub(crate) enum BudgetError {
         /// What failed.
         source: io::Error,
     },
+}
+
+/// Why `budget` could not run.
+#[derive(Debug, Error)]
+pub(crate) enum BudgetError {
+    /// The budgets file gave no tiers.
+    #[error(transparent)]
+    Tiers(#[from] TiersError),
+    /// The command could not run.
+    #[error(transparent)]
+    Start(#[from] StartError),
 }
 
 /// How a budgeted run ended.
@@ -151,7 +176,7 @@ pub(crate) enum Outcome {
 /// Fails when the budgets file has no tiers, or the command cannot start.
 pub(crate) fn run(budgets: &Path, tier: &str, command: &[String]) -> Result<Outcome, BudgetError> {
     let tiers = tiers(budgets)?;
-    let Some(&budget) = tiers.get(tier) else {
+    let Some(&written) = tiers.get(tier) else {
         let file = budgets
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -161,21 +186,28 @@ pub(crate) fn run(budgets: &Path, tier: &str, command: &[String]) -> Result<Outc
             file,
         }]));
     };
+    let budget = written.ok_or_else(|| TiersError::NotSeconds {
+        path: budgets.to_path_buf(),
+        tier: tier.to_owned(),
+    })?;
     let Some((program, args)) = command.split_first() else {
-        return Err(BudgetError::NoCommand);
+        return Err(StartError::NoCommand.into());
     };
     let start = Instant::now();
     let status = Command::new(program)
         .args(args)
         .status()
-        .map_err(|source| BudgetError::Start {
+        .map_err(|source| StartError::Start {
             command: command.join(" "),
             source,
         })?;
     let took = start.elapsed();
     if !status.success() {
+        // A command killed by signal N exits as Python's script did:
+        // with 256 - N.
         let code = status
             .code()
+            .or_else(|| status.signal().map(|n| 256 - n))
             .and_then(|c| u8::try_from(c).ok())
             .unwrap_or(1);
         return Ok(Outcome::Failed(code));
@@ -191,19 +223,20 @@ pub(crate) fn run(budgets: &Path, tier: &str, command: &[String]) -> Result<Outc
     }))
 }
 
-/// The `[tiers]` table: each tier's budget, sorted by name.
-fn tiers(budgets: &Path) -> Result<BTreeMap<String, Seconds>, BudgetError> {
+/// The `[tiers]` table: each tier's budget, sorted by name, or `None`
+/// for a budget that is no number of seconds.
+fn tiers(budgets: &Path) -> Result<BTreeMap<String, Option<Seconds>>, TiersError> {
     let table: toml::Table = files::read(budgets)?
         .parse()
-        .map_err(|source| BudgetError::Toml {
+        .map_err(|source| TiersError::Toml {
             path: budgets.to_path_buf(),
             source,
         })?;
     let tiers = table
         .get("tiers")
         .and_then(toml::Value::as_table)
-        .ok_or_else(|| BudgetError::NoTiers(budgets.to_path_buf()))?;
-    tiers
+        .ok_or_else(|| TiersError::NoTiers(budgets.to_path_buf()))?;
+    Ok(tiers
         .iter()
         .map(|(name, value)| {
             let seconds = match value {
@@ -211,11 +244,9 @@ fn tiers(budgets: &Path) -> Result<BTreeMap<String, Seconds>, BudgetError> {
                 toml::Value::Float(x) => Some(Seconds::Decimal(*x)),
                 _ => None,
             };
-            seconds
-                .map(|s| (name.clone(), s))
-                .ok_or_else(|| BudgetError::NoTiers(budgets.to_path_buf()))
+            (name.clone(), seconds)
         })
-        .collect()
+        .collect())
 }
 
 #[cfg(test)]
@@ -283,7 +314,10 @@ mod tests {
         let budgets = dir.path().join("b.toml");
         fs::write(&budgets, BUDGETS).unwrap();
         let err = run(&budgets, "quick", &command(&["/no/such/program"])).unwrap_err();
-        assert!(matches!(err, BudgetError::Start { .. }), "{err}");
+        assert!(
+            matches!(err, BudgetError::Start(StartError::Start { .. })),
+            "{err}"
+        );
     }
 
     #[test]
@@ -298,13 +332,21 @@ mod tests {
     }
 
     #[test]
+    fn waits_a_command_killed_by_a_signal_exits_as_python_did() {
+        assert_eq!(
+            budgeted("quick", &["sh", "-c", "kill -9 $$"]),
+            Outcome::Failed(247)
+        );
+    }
+
+    #[test]
     fn no_command_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         let budgets = dir.path().join("b.toml");
         fs::write(&budgets, BUDGETS).unwrap();
         assert!(matches!(
             run(&budgets, "quick", &[]),
-            Err(BudgetError::NoCommand)
+            Err(BudgetError::Start(StartError::NoCommand))
         ));
     }
 
@@ -342,12 +384,22 @@ mod tests {
         fs::write(&budgets, "[properties]\nmax-cases = 1\n").unwrap();
         assert!(matches!(
             run(&budgets, "quick", &command(&["true"])),
-            Err(BudgetError::NoTiers(_))
+            Err(BudgetError::Tiers(TiersError::NoTiers(_)))
         ));
-        fs::write(&budgets, "[tiers]\nquick = \"soon\"\n").unwrap();
+    }
+
+    #[test]
+    fn waits_only_the_tier_asked_for_must_be_seconds() {
+        let dir = tempfile::tempdir().unwrap();
+        let budgets = dir.path().join("b.toml");
+        fs::write(&budgets, "[tiers]\nquick = 60\nodd = \"soon\"\n").unwrap();
+        assert_eq!(
+            run(&budgets, "quick", &command(&["true"])).unwrap(),
+            Outcome::Ran(Vec::new())
+        );
         assert!(matches!(
-            run(&budgets, "quick", &command(&["true"])),
-            Err(BudgetError::NoTiers(_))
+            run(&budgets, "odd", &command(&["true"])),
+            Err(BudgetError::Tiers(TiersError::NotSeconds { .. }))
         ));
     }
 }

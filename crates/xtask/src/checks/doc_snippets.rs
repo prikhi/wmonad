@@ -13,6 +13,7 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::process::{self, Command};
 use std::sync::LazyLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use regex::Regex;
 use thiserror::Error;
@@ -101,9 +102,12 @@ pub(crate) enum DocSnippetsError {
     /// A doc or snippet file could not be read.
     #[error(transparent)]
     Read(#[from] ReadError),
-    /// GHC could not run, or its scratch folder could not be made.
+    /// GHC could not run.
     #[error("could not run ghc: {0}")]
     Ghc(io::Error),
+    /// GHC's scratch folder could not be made.
+    #[error("could not make a scratch folder for ghc: {0}")]
+    Scratch(io::Error),
 }
 
 /// A snippet's place: its file and name.
@@ -140,8 +144,7 @@ pub(crate) fn run(root: &Path, ghc: &Path) -> Result<Vec<DocSnippets>, DocSnippe
             });
         }
     }
-    let scratch = std::env::temp_dir().join(format!("xtask-doc-snippets-{}", process::id()));
-    fs::create_dir_all(&scratch).map_err(DocSnippetsError::Ghc)?;
+    let scratch = scratch_dir().map_err(DocSnippetsError::Scratch)?;
     let typechecked = snippet_files(root).and_then(|files| {
         let mut broken = Vec::new();
         for path in files {
@@ -154,6 +157,44 @@ pub(crate) fn run(root: &Path, ghc: &Path) -> Result<Vec<DocSnippets>, DocSnippe
     fs::remove_dir_all(&scratch).unwrap_or_default();
     refusals.extend(typechecked?);
     Ok(refusals)
+}
+
+/// A new, empty scratch folder for GHC's output, named after the process
+/// and a counter. A folder already there is never reused.
+fn scratch_dir() -> io::Result<PathBuf> {
+    scratch_in(&std::env::temp_dir())
+}
+
+/// How many taken names `scratch_in` skips before it gives up.
+const SCRATCH_TRIES: usize = 1000;
+
+/// A new, empty folder in `base`, as `scratch_dir` makes them.
+fn scratch_in(base: &Path) -> io::Result<PathBuf> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    for _ in 0..SCRATCH_TRIES {
+        let dir = base.join(format!(
+            "xtask-doc-snippets-{}-{}",
+            process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        match make_new_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Err(io::Error::other(
+        "every scratch folder name tried was taken",
+    ))
+}
+
+/// Make a folder that must not exist yet.
+#[expect(
+    clippy::create_dir,
+    reason = "create_dir fails on a folder that exists, which is the point: none is reused"
+)]
+fn make_new_dir(dir: &Path) -> io::Result<()> {
+    fs::create_dir(dir)
 }
 
 /// Text as Python's text mode reads it: `\r\n` and `\r` become `\n`.
@@ -351,6 +392,37 @@ mod tests {
         let dir = tree(FENCE, "README.md", Some(GOOD));
         let err = run(dir.path(), Path::new("/no/such/ghc")).unwrap_err();
         assert!(matches!(err, DocSnippetsError::Ghc(_)), "{err}");
+    }
+
+    #[test]
+    fn a_scratch_folder_left_behind_is_skipped() {
+        // nextest runs each test in its own process, so the counter is 0.
+        let stale = std::env::temp_dir().join(format!("xtask-doc-snippets-{}-0", process::id()));
+        fs::create_dir_all(&stale).unwrap();
+        let fresh = scratch_dir().unwrap();
+        assert_eq!(
+            fresh.file_name().unwrap().to_string_lossy(),
+            format!("xtask-doc-snippets-{}-1", process::id())
+        );
+        fs::remove_dir(stale).unwrap();
+        fs::remove_dir(fresh).unwrap();
+    }
+
+    #[test]
+    fn a_scratch_folder_that_cannot_be_made_is_an_error() {
+        let parent = tempfile::tempdir().unwrap();
+        let file = parent.path().join("plain");
+        fs::write(&file, "").unwrap();
+        let err = scratch_in(&file).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotADirectory, "{err}");
+    }
+
+    #[test]
+    fn scratch_folders_are_new_each_time() {
+        let (a, b) = (scratch_dir().unwrap(), scratch_dir().unwrap());
+        assert_ne!(a, b);
+        fs::remove_dir(a).unwrap();
+        fs::remove_dir(b).unwrap();
     }
 
     #[test]
