@@ -21,14 +21,14 @@ _check-fast:
     python3 -I checks/prose
     python3 -I checks/doc-snippets
     python3 -I checks/adr
-    python3 -I checks/property-caps
-    python3 -I checks/unsafe-placement
+    cargo run -q --locked -p xtask -- property-caps
+    cargo run -q --locked -p xtask -- unsafe-placement
     cargo run -q --locked -p xtask -- agent-files
     cargo run -q --locked -p xtask -- no-em-dash
     python3 -I checks/core-reexports
     python3 -I checks/internal-fences
     python3 -I checks/changelog origin/master
-    python3 -I checks/no-sleep
+    cargo run -q --locked -p xtask -- no-sleep
     hlint haskell/
     hlint --hint=checks/hlint-core.yaml haskell/wmonad/core
     cargo clippy --workspace --all-targets --locked -- -D warnings

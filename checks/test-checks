@@ -90,33 +90,7 @@ budget() {
     expect "$expected" "budget: $name" $? "$out"
 }
 
-# $1 pass or refusal fragment, $2 case name, $3 file name, $4 file text.
-caps() {
-    local dir=$scratch/caps
-    rm -rf "$dir" && mkdir -p "$dir"
-    printf '%s' "$4" >"$dir/$3"
-    out=$(python3 -I "$checks/property-caps" "$dir/$3" 2>&1)
-    expect "$1" "property-caps: $2" $? "$out"
-}
 
-# A small crate tree: wmonad-comp (safe) and wmonad-backend (unsafe).
-# $1 pass or refusal fragment, $2 case name, then path=text pairs that
-# replace or add files.
-unsafecase() {
-    local expected=$1 name=$2 tree=$scratch/crates-tree
-    shift 2
-    rm -rf "$tree" && mkdir -p "$tree/crates/wmonad-comp/src" "$tree/crates/wmonad-backend/src"
-    printf '[package]\nname = "wmonad-comp"\n\n[dependencies]\nsmithay = "1"\n' >"$tree/crates/wmonad-comp/Cargo.toml"
-    printf '//! Policy.\n\n#![forbid(unsafe_code)]\n' >"$tree/crates/wmonad-comp/src/lib.rs"
-    printf '[package]\nname = "wmonad-backend"\n' >"$tree/crates/wmonad-backend/Cargo.toml"
-    printf '//! FFI.\n\npub fn f() {\n    // SAFETY: none needed.\n    unsafe { g() }\n}\n' >"$tree/crates/wmonad-backend/src/lib.rs"
-    for pair in "$@"; do
-        mkdir -p "$tree/$(dirname "${pair%%=*}")"
-        printf '%s' "${pair#*=}" >"$tree/${pair%%=*}"
-    done
-    out=$(python3 -I "$checks/unsafe-placement" "$tree" 2>&1)
-    expect "$expected" "unsafe-placement: $name" $? "$out"
-}
 
 root=$(cd "$checks/.." && pwd)
 
@@ -181,14 +155,6 @@ clippycase() {
     fi
 }
 
-# $1 pass or refusal fragment, $2 case name, $3 path under the root, $4 text.
-sleeps() {
-    local tree=$scratch/sleeps
-    rm -rf "$tree" && mkdir -p "$tree/$(dirname "$3")"
-    printf '%s' "$4" >"$tree/$3"
-    out=$(cd "$tree" && python3 -I "$checks/no-sleep" "$3" 2>&1)
-    expect "$1" "no-sleep: $2" $? "$out"
-}
 
 # A workspace of one crate, checked with the real deny.toml, offline.
 # $1 pass or refusal fragment, $2 case name, then name:license:deps specs:
@@ -363,30 +329,7 @@ print(b.over(float(sys.argv[2]), float(sys.argv[3])))' "$checks/budget" "$2" "$3
 limit False 90 60
 limit True 91 60
 
-caps pass "proptest at the limit" props.rs $'ProptestConfig::with_cases(1000)\n'
-caps pass "hedgehog at the limit" Props.hs $'withTests 1000 prop\n'
-caps pass "no count set" Props.hs $'prop = property $ do pure ()\n'
-caps "sets 1001 cases" "proptest with_cases over the limit" props.rs $'ProptestConfig::with_cases(1_001)\n'
-caps "sets 5000 cases" "proptest cases field over the limit" props.rs $'ProptestConfig { cases: 5000, ..Default::default() }\n'
-caps "sets 2000 cases" "hedgehog over the limit" Props.hs $'withTests (2000) prop\n'
 
-unsafecase pass "unsafe only in the backend"
-unsafecase pass "unsafe in a comment or a string" \
-    $'crates/wmonad-comp/src/lib.rs=//! Policy; no unsafe here.\n\n#![forbid(unsafe_code)]\n\nconst S: &str = "unsafe";\n'
-unsafecase "\`unsafe\` in wmonad-comp" "an unsafe block in wmonad-comp" \
-    $'crates/wmonad-comp/src/lib.rs=//! Policy.\n\n#![forbid(unsafe_code)]\n\nfn f() { unsafe { g() } }\n'
-unsafecase "the crate root lacks" "a crate root without forbid" \
-    $'crates/wmonad-comp/src/lib.rs=//! Policy.\n'
-unsafecase "the crate root lacks" "a binary root without forbid" \
-    $'crates/wmonad-compositor/Cargo.toml=[package]\nname = "wmonad-compositor"\n' \
-    $'crates/wmonad-compositor/src/main.rs=fn main() {}\n'
-unsafecase "wmonad-comp depends on wmonad-backend" "wmonad-comp depends on the backend" \
-    $'crates/wmonad-comp/Cargo.toml=[package]\nname = "wmonad-comp"\n\n[dependencies]\nwmonad-backend = { path = "../wmonad-backend" }\n'
-unsafecase "wmonad-comp depends on wmonad-backend" "a dev-dependency on the backend" \
-    $'crates/wmonad-comp/Cargo.toml=[package]\nname = "wmonad-comp"\n\n[dev-dependencies]\nwmonad-backend = { path = "../wmonad-backend" }\n'
-unsafecase "\`unsafe\` in wmonad-spawn" "unsafe in the retired spawn crate" \
-    $'crates/wmonad-spawn/Cargo.toml=[package]\nname = "wmonad-spawn"\n' \
-    $'crates/wmonad-spawn/src/lib.rs=//! Spawn.\n\nfn f() { unsafe { g() } }\n'
 
 
 partials=$'module Fixture where\n\nimport Data.Maybe (fromJust)\nimport System.IO.Unsafe (unsafePerformIO)\nimport Unsafe.Coerce (unsafeCoerce)\n\na = head xs\nb = tail xs\nc = init xs\nd = last xs\ne = xs !! 1\nf = fromJust m\ng = read s\nh = error "no"\ni = undefined\nj = unsafePerformIO io\nk = unsafeCoerce x\n'
@@ -407,12 +350,6 @@ clippycase "unwrap, expect, todo, unimplemented and bare allows" $'//! Fixture.\
     unwrap_used expect_used todo unimplemented allow_attributes allow_attributes_without_reason
 clippycase "unwrap and expect in tests, and expect with a reason" $'//! Fixture.\n\n#[expect(dead_code, reason = "fixture")]\nfn unused() {}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {\n        assert_eq!(Some(1).unwrap(), Some(1).expect("one"));\n    }\n}\n' pass
 
-sleeps pass "a test that waits on nothing" crates/x/tests/a.rs $'#[test]\nfn t() {}\n'
-sleeps pass "a sleep outside the tests" crates/x/src/lib.rs $'pub fn wait() { std::thread::sleep(d); }\n'
-sleeps "a test calls std::thread::sleep" "thread::sleep in a test file" crates/x/tests/a.rs $'#[test]\nfn t() { std::thread::sleep(d); }\n'
-sleeps "a test calls std::thread::sleep" "thread::sleep under cfg(test)" crates/x/src/lib.rs $'pub fn f() {}\n#[cfg(test)]\nmod tests {\n    fn t() { std::thread::sleep(d); }\n}\n'
-sleeps "a test calls threadDelay" "threadDelay in a Haskell test" haskell/x/test/ATest.hs $'t = threadDelay 1000\n'
-sleeps "a test calls sleep" "a bare sleep call" crates/x/tests/a.rs $'async fn t() { sleep(d).await; }\n'
 denycase pass "an MIT crate" app:MIT:
 denycase "failed to satisfy license requirements" "a GPL-2.0-only crate" app:MIT:lib lib:GPL-2.0-only:
 denycase pass "a GPL-2.0-only dev-dependency never ships" app:MIT:dev=lib lib:GPL-2.0-only:
