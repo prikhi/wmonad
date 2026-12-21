@@ -28,12 +28,14 @@ module WMonad.Core (
     run,
 ) where
 
+import Data.Kind (Type)
 import Data.List (mapAccumL)
 import Data.Word (Word64)
-import WMonad.Core.Layout (MasterRatio, Rect (..), defaultMasterRatio, tall)
-import WMonad.Core.Random (Gen, Seed (..), Stream (..), streamGen)
+import WMonad.Core.Layout (MasterRatio, Rect (Rect), defaultMasterRatio, tall)
+import WMonad.Core.Random (Gen, Seed (Seed), Stream (LayoutStream), streamGen)
 
 -- | The settings a config chooses.
+type Config :: Type
 newtype Config = Config
     { configMasterRatio :: MasterRatio
     -- ^ The share of the screen the master window takes.
@@ -45,14 +47,17 @@ defaultConfig :: Config
 defaultConfig = Config{configMasterRatio = defaultMasterRatio}
 
 -- | A point in time, in milliseconds, as the compositor reports it.
+type Time :: Type
 newtype Time = Time Word64
     deriving stock (Eq, Ord, Show)
 
 -- | A window, as the compositor names it. A name is never reused.
+type WindowId :: Type
 newtype WindowId = WindowId Word64
     deriving stock (Eq, Ord, Show)
 
 -- | One event from the compositor, with the time it happened.
+type Event :: Type
 data Event = Event
     { eventNow :: !Time
     -- ^ When the event happened.
@@ -62,6 +67,7 @@ data Event = Event
     deriving stock (Eq, Show)
 
 -- | What an event reports.
+type EventKind :: Type
 data EventKind
     = -- | The session started, with the random seed and the screen.
       Started !Seed !Rect
@@ -74,6 +80,7 @@ data EventKind
     deriving stock (Eq, Show)
 
 -- | The window manager's state.
+type Model :: Type
 data Model = Model
     { modelWindows' :: ![WindowId]
     , modelScreen :: !Rect
@@ -97,6 +104,7 @@ modelWindows :: Model -> [WindowId]
 modelWindows = modelWindows'
 
 -- | A command for the compositor.
+type Effect :: Type
 data Effect
     = -- | Place a window in a rectangle.
       SetGeometry !WindowId !Rect

@@ -10,7 +10,10 @@ module WMonad.Core.Layout (
     tall,
 ) where
 
+import Data.Kind (Type)
+
 -- | A rectangle in physical pixels.
+type Rect :: Type
 data Rect = Rect
     { rectX :: !Int
     -- ^ The left edge.
@@ -24,6 +27,7 @@ data Rect = Rect
     deriving stock (Eq, Show)
 
 -- | The share of the screen width the master window takes, above 0 and below 1.
+type MasterRatio :: Type
 newtype MasterRatio = MasterRatio Rational
     deriving stock (Eq, Show)
 

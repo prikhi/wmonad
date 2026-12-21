@@ -72,7 +72,7 @@ impl Comp {
     }
 
     /// Carry out a reserved chord's action.
-    pub(crate) fn act(&mut self, action: ReservedAction) {
+    pub(crate) fn act(&self, action: ReservedAction) {
         match action {
             ReservedAction::Quit => {
                 info!("quit chord pressed, ending the session");

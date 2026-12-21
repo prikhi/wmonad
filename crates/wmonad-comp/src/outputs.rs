@@ -35,7 +35,7 @@ impl Comp {
                 serial_number: String::new(),
             },
         );
-        let global = output.create_global::<Comp>(&self.display_handle);
+        let global = output.create_global::<Self>(&self.display_handle);
         let x = self
             .space
             .outputs()
@@ -65,7 +65,7 @@ impl Comp {
         };
         let gone = self.outputs.remove(index);
         self.space.unmap_output(&gone.output);
-        self.display_handle.remove_global::<Comp>(gone.global);
+        self.display_handle.remove_global::<Self>(gone.global);
         true
     }
 

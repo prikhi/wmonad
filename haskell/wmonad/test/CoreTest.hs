@@ -64,11 +64,13 @@ compareStreams golden actual
 renderGolden :: [(Stream, [Word64])] -> String
 renderGolden = unlines . concatMap section
   where
+    section :: (Stream, [Word64]) -> [String]
     section (s, xs) = ("# " <> show s) : map show xs
 
 parseGolden :: String -> Maybe [(Stream, [Word64])]
 parseGolden = go Nothing [] . lines
   where
+    go :: Maybe (Stream, [Word64]) -> [(Stream, [Word64])] -> [String] -> Maybe [(Stream, [Word64])]
     go current acc [] =
         Just (reverse (close current acc))
     go current acc (l : ls) = case l of
@@ -78,6 +80,7 @@ parseGolden = go Nothing [] . lines
         _ -> case (current, readMaybe l) of
             (Just (s, xs), Just x) -> go (Just (s, x : xs)) acc ls
             _ -> Nothing
+    close :: Maybe (Stream, [Word64]) -> [(Stream, [Word64])] -> [(Stream, [Word64])]
     close Nothing acc = acc
     close (Just (s, xs)) acc = (s, reverse xs) : acc
     streamNamed name = lookup name [(show s, s) | s <- [minBound .. maxBound :: Stream]]
@@ -160,7 +163,9 @@ genEvents = do
     let kinds = Started seed screen : rest
     pure [Event (Time t) k | (t, k) <- zip [0, 16 ..] kinds]
   where
+    window :: Gen WindowId
     window = WindowId <$> Gen.word64 (Range.linear 1 12)
+    genKind :: Gen EventKind
     genKind =
         Gen.frequency
             [ (5, WindowOpened <$> window)

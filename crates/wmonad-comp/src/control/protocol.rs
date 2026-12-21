@@ -59,12 +59,14 @@ impl Request {
             .find(|(known, _)| known == name)
             .map(|(_, request)| *request)
             .ok_or_else(|| Refusal::Unknown(name.clone()))?;
-        match fields.keys().find(|key| *key != "request") {
-            Some(extra) => Err(Refusal::Malformed(format!(
-                "{name} takes no field named {extra}"
-            ))),
-            None => Ok(request),
-        }
+        fields
+            .keys()
+            .find(|key| *key != "request")
+            .map_or(Ok(request), |extra| {
+                Err(Refusal::Malformed(format!(
+                    "{name} takes no field named {extra}"
+                )))
+            })
     }
 }
 

@@ -1,7 +1,8 @@
 //! A backend with no screen: virtual outputs that tests add and remove,
 //! and input that tests inject.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
+use std::fmt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -29,6 +30,15 @@ pub struct Headless {
     session: Session,
     next_output: u32,
     control: Option<ControlSocket>,
+}
+
+impl fmt::Debug for Headless {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Headless")
+            .field("outputs", &self.outputs())
+            .field("windows", &self.windows())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Headless {
@@ -169,7 +179,7 @@ impl Headless {
     pub fn run(mut self) -> Result<(), HeadlessError> {
         let socket = ListeningSocketSource::new_auto()
             .map_err(|e| HeadlessError::Wayland(std::io::Error::other(e)))?;
-        let name: OsString = socket.socket_name().to_os_string();
+        let name = socket.socket_name().to_os_string();
         let handle = self.event_loop.handle();
         handle
             .insert_source(socket, |stream, (), session| {

@@ -42,9 +42,9 @@ pub fn run() -> Result<(), NestedError> {
     let name = socket.socket_name().to_os_string();
     let handle = event_loop.handle();
     handle
-        .insert_source(socket, |stream, (), session| {
+        .insert_source(socket, |stream, (), state| {
             let data = Arc::new(ClientState::default());
-            if let Err(err) = session.display.handle().insert_client(stream, data) {
+            if let Err(err) = state.display.handle().insert_client(stream, data) {
                 warn!(%err, "could not accept a client");
             }
         })
@@ -59,8 +59,8 @@ pub fn run() -> Result<(), NestedError> {
     handle
         .insert_source(
             Generic::new(poll, Interest::READ, Mode::Level),
-            |_, _, session| {
-                session.dispatch_clients()?;
+            |_, _, state| {
+                state.dispatch_clients()?;
                 Ok(PostAction::Continue)
             },
         )
@@ -73,11 +73,11 @@ pub fn run() -> Result<(), NestedError> {
         .add_output("winit", backend.window_size(), Transform::Flipped180);
     let mut damage = OutputDamageTracker::from_output(&output);
     handle
-        .insert_source(window_events, move |event, (), session| match event {
+        .insert_source(window_events, move |event, (), state| match event {
             WinitEvent::Resized { size, .. } => Comp::resize_output(&output, size),
-            WinitEvent::Input(event) => session.comp.process_input(event),
-            WinitEvent::Redraw => redraw(&mut backend, &output, &mut damage, &mut session.comp),
-            WinitEvent::CloseRequested => session.comp.loop_signal.stop(),
+            WinitEvent::Input(event) => state.comp.process_input(event),
+            WinitEvent::Redraw => redraw(&mut backend, &output, &mut damage, &mut state.comp),
+            WinitEvent::CloseRequested => state.comp.loop_signal.stop(),
             WinitEvent::Focus(_) => {}
         })
         .map_err(|e| NestedError::EventLoop(e.error))?;

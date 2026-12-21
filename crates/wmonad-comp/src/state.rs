@@ -31,9 +31,9 @@ pub(crate) struct Comp {
     pub(crate) compositor_state: CompositorState,
     pub(crate) xdg_shell_state: XdgShellState,
     pub(crate) shm_state: ShmState,
-    pub(crate) seat_state: SeatState<Comp>,
+    pub(crate) seat_state: SeatState<Self>,
     pub(crate) data_device_state: DataDeviceState,
-    pub(crate) seat: Seat<Comp>,
+    pub(crate) seat: Seat<Self>,
     pub(crate) chords: ReservedChords,
     /// Keys whose press a reserved chord took, so their release is not
     /// sent to a client that never saw the press.
@@ -47,7 +47,7 @@ impl Comp {
     /// The state for a new session on `display`, with one seat that has a
     /// keyboard and a pointer.
     pub(crate) fn new(
-        display: &Display<Comp>,
+        display: &Display<Self>,
         loop_signal: LoopSignal,
     ) -> Result<Self, smithay::input::keyboard::Error> {
         let dh = display.handle();
