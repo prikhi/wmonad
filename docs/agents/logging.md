@@ -54,7 +54,9 @@ Where records go:
 
 - Log with `tracing` macros. Never write `target:` by hand. The hub maps
   the module path to the target: `wmonad_comp::input::keyboard` becomes
-  `comp.input.keyboard`.
+  `comp.input.keyboard`. Another wmonad crate `wmonad_x` maps under
+  `comp.x`, Smithay under `smithay`, and any other crate `c` under
+  `smithay.c`. A target too long is cut at a whole segment.
 - Put values in fields, not in the message text:
   `debug!(win = %id, "mapped")`.
 - Work for one manage cycle runs inside the `manage` span
@@ -155,6 +157,10 @@ The default levels:
 Lines on stderr and in `wmonad log` look like this:
 `12:01:02.345 DEBUG comp.input ev=1234 win=42 key press`. Replay,
 `explain` and the CLI accept the same `ev=` and `win=` tokens.
+
+The time on stderr is the local time of day. The session file's `wall`
+field is UTC, in RFC 3339. A record holds only monotonic time, and each sink
+adds the wall time.
 
 ## When you debug
 
