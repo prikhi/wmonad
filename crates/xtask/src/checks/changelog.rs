@@ -109,24 +109,32 @@ pub(crate) fn run(dir: &Path, base: &str) -> Result<Vec<Changelog>, ChangelogErr
                 .is_some_and(|rest| !NOT_FRAGMENTS.contains(&rest))
         })
         .collect();
-    let mut refusals: Vec<Changelog> = fragments
-        .iter()
-        .filter(|p| p.ends_with(INTERNAL))
-        .filter(|p| !has_reason(&dir.join(p)))
-        .map(|p| Changelog::NoReason {
-            fragment: (*p).to_owned(),
-        })
-        .collect();
+    let mut refusals = Vec::new();
+    for fragment in fragments.iter().filter(|p| p.ends_with(INTERNAL)) {
+        let text = git(dir, &["show", &format!("HEAD:{fragment}")])?;
+        if !has_reason(&text) {
+            refusals.push(Changelog::NoReason {
+                fragment: (*fragment).to_owned(),
+            });
+        }
+    }
     if !visible.is_empty() && fragments.is_empty() {
         refusals.push(Changelog::NoFragment { visible });
     }
     Ok(refusals)
 }
 
-/// Whether the fragment at `path` holds a reason: any letter at all. A
-/// fragment that cannot be read holds none.
-fn has_reason(path: &Path) -> bool {
-    files::read(path).is_ok_and(|text| text.chars().any(char::is_alphabetic))
+/// The fewest words an internal fragment's reason has. Reviewers judge
+/// whether it is a real reason; this only refuses a missing one.
+const REASON_WORDS: usize = 5;
+
+/// Whether a fragment's `text` gives a reason: at least `REASON_WORDS`
+/// words with a letter in them.
+fn has_reason(text: &str) -> bool {
+    text.split_whitespace()
+        .filter(|word| word.chars().any(char::is_alphabetic))
+        .count()
+        >= REASON_WORDS
 }
 
 /// Run git with `args` in `dir`, and return what it printed.
@@ -270,7 +278,15 @@ mod tests {
 
     #[test]
     fn waits_an_internal_fragment_without_a_reason_is_refused() {
-        for empty in ["", "\n", "  \n\t\n", "- 1.\n"] {
+        for empty in [
+            "",
+            "\n",
+            "  \n\t\n",
+            "- 1 2 3 4 5\n",
+            "- 1.\n",
+            "x\n",
+            "One two three four.\n",
+        ] {
             let dir = branch_with(&[
                 ("haskell/wmonad/app/Main.hs", "x\n"),
                 ("changelog.d/+output.internal.md", empty),
@@ -283,6 +299,49 @@ mod tests {
                 "{empty:?}"
             );
         }
+    }
+
+    #[test]
+    fn waits_five_words_are_a_reason() {
+        let dir = branch_with(&[
+            ("haskell/wmonad/app/Main.hs", "x\n"),
+            (
+                "changelog.d/+output.internal.md",
+                "One two three four five.\n",
+            ),
+        ]);
+        assert_eq!(run(dir.path(), "master").unwrap(), []);
+    }
+
+    #[test]
+    fn waits_the_committed_fragment_is_read_not_the_working_copy() {
+        let dir = branch_with(&[
+            ("haskell/wmonad/app/Main.hs", "x\n"),
+            ("changelog.d/+output.internal.md", "\n"),
+        ]);
+        fs::write(
+            dir.path().join("changelog.d/+output.internal.md"),
+            "A reason written but never committed here.\n",
+        )
+        .unwrap();
+        assert_eq!(run(dir.path(), "master").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn waits_each_internal_fragment_needs_its_own_reason() {
+        let dir = branch_with(&[
+            (
+                "changelog.d/+a.internal.md",
+                "Output moves to one module; nothing changes.\n",
+            ),
+            ("changelog.d/+b.internal.md", "\n"),
+        ]);
+        assert_eq!(
+            run(dir.path(), "master").unwrap(),
+            [Changelog::NoReason {
+                fragment: "changelog.d/+b.internal.md".to_owned()
+            }]
+        );
     }
 
     #[test]
