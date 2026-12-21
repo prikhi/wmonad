@@ -75,14 +75,14 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Seen {
 impl Dispatch<xdg_wm_base::XdgWmBase, ()> for Seen {
     fn event(
         _: &mut Self,
-        base: &xdg_wm_base::XdgWmBase,
+        proxy: &xdg_wm_base::XdgWmBase,
         event: xdg_wm_base::Event,
         (): &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
         if let xdg_wm_base::Event::Ping { serial } = event {
-            base.pong(serial);
+            proxy.pong(serial);
         }
     }
 }
@@ -90,14 +90,14 @@ impl Dispatch<xdg_wm_base::XdgWmBase, ()> for Seen {
 impl Dispatch<xdg_surface::XdgSurface, ()> for Seen {
     fn event(
         state: &mut Self,
-        surface: &xdg_surface::XdgSurface,
+        proxy: &xdg_surface::XdgSurface,
         event: xdg_surface::Event,
         (): &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
         if let xdg_surface::Event::Configure { serial } = event {
-            surface.ack_configure(serial);
+            proxy.ack_configure(serial);
             state.configured = true;
         }
     }
@@ -106,18 +106,18 @@ impl Dispatch<xdg_surface::XdgSurface, ()> for Seen {
 impl Dispatch<wl_seat::WlSeat, ()> for Seen {
     fn event(
         _: &mut Self,
-        seat: &wl_seat::WlSeat,
+        proxy: &wl_seat::WlSeat,
         event: wl_seat::Event,
         (): &(),
         _: &Connection,
-        queue: &QueueHandle<Self>,
+        qhandle: &QueueHandle<Self>,
     ) {
         if let wl_seat::Event::Capabilities {
             capabilities: WEnum::Value(caps),
         } = event
             && caps.contains(wl_seat::Capability::Keyboard)
         {
-            seat.get_keyboard(queue, ());
+            proxy.get_keyboard(qhandle, ());
         }
     }
 }
@@ -159,9 +159,9 @@ struct Client {
 
 impl Client {
     fn connect(headless: &mut Headless) -> Self {
-        let (server, client) = UnixStream::pair().expect("socket pair");
-        headless.insert_client(server).expect("client inserted");
-        let conn = Connection::from_socket(client).expect("connection");
+        let (server_end, client_end) = UnixStream::pair().expect("socket pair");
+        headless.insert_client(server_end).expect("client inserted");
+        let conn = Connection::from_socket(client_end).expect("connection");
         let queue = conn.new_event_queue::<Seen>();
         let registry = conn.display().get_registry(&queue.handle(), ());
         let mut client = Self {
@@ -181,7 +181,7 @@ impl Client {
             headless.dispatch().expect("server dispatch");
             if let Some(guard) = self.queue.prepare_read() {
                 // Nothing to read is fine; the next round tries again.
-                let _ = guard.read();
+                guard.read().ok();
             }
             self.queue
                 .dispatch_pending(&mut self.seen)

@@ -250,8 +250,8 @@ fn control_answers_a_malformed_line_and_keeps_the_connection() {
     let mut control = fixture.connect();
     let reply = control.ask(&mut fixture.headless, "{not json");
     assert_eq!(reply["error"], "malformed");
-    let reply = control.ask(&mut fixture.headless, r#"{"request":"version"}"#);
-    assert_eq!(reply["reply"], "version");
+    let after = control.ask(&mut fixture.headless, r#"{"request":"version"}"#);
+    assert_eq!(after["reply"], "version");
 }
 
 #[test]
@@ -366,8 +366,8 @@ fn control_drops_a_client_that_stops_reading() {
     assert!(!closed, "a reading client stays connected");
 
     // Over 1 MiB of replies with nobody reading.
-    let (_, closed) = flood(false, 64 * 1024);
-    assert!(closed, "a client that stops reading is dropped");
+    let (_, dropped) = flood(false, 64 * 1024);
+    assert!(dropped, "a client that stops reading is dropped");
 }
 
 #[test]
@@ -387,6 +387,6 @@ fn control_serves_sixteen_clients_and_closes_the_seventeenth() {
     clients.pop();
     fixture.headless.dispatch().expect("dispatch");
     let mut next = fixture.connect();
-    let reply = next.ask(&mut fixture.headless, r#"{"request":"version"}"#);
-    assert_eq!(reply["reply"], "version");
+    let next_reply = next.ask(&mut fixture.headless, r#"{"request":"version"}"#);
+    assert_eq!(next_reply["reply"], "version");
 }

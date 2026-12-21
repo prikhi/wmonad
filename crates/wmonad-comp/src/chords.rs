@@ -31,7 +31,7 @@ pub struct Mods {
 
 impl Mods {
     /// True when exactly these modifiers are held.
-    fn held_in(self, state: &ModifiersState) -> bool {
+    const fn held_in(self, state: &ModifiersState) -> bool {
         self.logo == state.logo
             && self.shift == state.shift
             && self.ctrl == state.ctrl
@@ -59,7 +59,7 @@ impl ReservedChords {
     /// A table with the given entries. A later entry for the same chord is
     /// never reached.
     #[must_use]
-    pub fn new(entries: Vec<(Chord, ReservedAction)>) -> Self {
+    pub const fn new(entries: Vec<(Chord, ReservedAction)>) -> Self {
         Self { entries }
     }
 

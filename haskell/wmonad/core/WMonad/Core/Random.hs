@@ -13,16 +13,19 @@ module WMonad.Core.Random (
     take64,
 ) where
 
+import Data.Kind (Type)
 import Data.Word (Word64)
 import System.Random.SplitMix qualified as SM
 
 -- | The seed the compositor sends in the hello.
+type Seed :: Type
 newtype Seed = Seed Word64
     deriving stock (Eq, Show)
 
 {- | A named stream of random numbers. Each user of randomness takes its own
 stream, so a new user does not change the numbers another one sees.
 -}
+type Stream :: Type
 data Stream
     = -- | Randomness for layouts.
       LayoutStream
@@ -31,6 +34,7 @@ data Stream
     deriving stock (Eq, Show, Enum, Bounded)
 
 -- | A SplitMix64 generator.
+type Gen :: Type
 newtype Gen = Gen SM.SMGen
     deriving stock (Show)
 

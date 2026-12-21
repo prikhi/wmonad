@@ -14,18 +14,19 @@ struct Running(Option<Child>);
 
 impl Running {
     fn wait(&mut self) -> std::io::Result<ExitStatus> {
-        match self.0.take() {
-            Some(mut child) => child.wait(),
-            None => Err(std::io::Error::other("already waited for")),
-        }
+        self.0.take().map_or_else(
+            || Err(std::io::Error::other("already waited for")),
+            |mut child| child.wait(),
+        )
     }
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
         if let Some(mut child) = self.0.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+            // The test is already failing, so a failed cleanup adds nothing.
+            child.kill().ok();
+            child.wait().ok();
         }
     }
 }

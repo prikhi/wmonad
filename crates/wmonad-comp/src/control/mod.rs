@@ -299,7 +299,7 @@ impl Client {
         &mut self,
         readiness: Readiness,
         stream: &UnixStream,
-        session: &mut Session,
+        session: &Session,
     ) -> PostAction {
         if readiness.readable && !self.closing && self.read(stream, session).is_err() {
             return PostAction::Remove;
@@ -323,7 +323,7 @@ impl Client {
     }
 
     /// Read until the socket is empty, answering each whole line.
-    fn read(&mut self, mut stream: &UnixStream, session: &mut Session) -> io::Result<()> {
+    fn read(&mut self, mut stream: &UnixStream, session: &Session) -> io::Result<()> {
         let mut buf = [0; 4096];
         while !self.closing {
             match stream.read(&mut buf) {
@@ -351,7 +351,7 @@ impl Client {
 
     /// Answer every whole line in the input. Refuse and close once the
     /// unfinished line is too long.
-    fn answer_lines(&mut self, session: &mut Session) {
+    fn answer_lines(&mut self, session: &Session) {
         while let Some(end) = self.input.iter().position(|byte| *byte == b'\n') {
             let line: Vec<u8> = self.input.drain(..=end).collect();
             self.answer(&line[..end], session);
@@ -366,14 +366,14 @@ impl Client {
 
     /// Queue the reply to one line. Blank lines get none, unless they are
     /// too long.
-    fn answer(&mut self, line: &[u8], session: &mut Session) {
+    fn answer(&mut self, line: &[u8], session: &Session) {
         if line.len() <= MAX_LINE && line.iter().all(u8::is_ascii_whitespace) {
             return;
         }
         let reply = match Request::decode(line) {
             Ok(request) => {
                 debug!(?request, "control request");
-                reply(request, &mut session.comp)
+                reply(request, &session.comp)
             }
             Err(refusal) => {
                 debug!(?refusal, "refused a control request");
@@ -425,7 +425,7 @@ fn discard_input(mut stream: &UnixStream) {
 }
 
 /// Carry out `request` and return its reply.
-fn reply(request: Request, comp: &mut Comp) -> Value {
+fn reply(request: Request, comp: &Comp) -> Value {
     match request {
         Request::Version => json!({"reply": "version", "compositor": env!("CARGO_PKG_VERSION")}),
         Request::Quit => {

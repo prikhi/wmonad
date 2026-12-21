@@ -10,11 +10,95 @@ repository = "https://github.com/prikhi/wmonad"
 
 # Lints for every crate (docs/agents/rust.md, "Rules"). A lint is silenced
 # only with #[expect(lint, reason = "...")]; a bare #[allow] is refused.
+# Rust has no switch for every lint: rustc's allow-by-default lints sit in
+# no group, and clippy says never to enable `restriction` whole. So this
+# takes clippy's `pedantic` and `nursery` groups, and picks the rest one by
+# one. A lint left out below says why.
+[workspace.lints.rust]
+elided_lifetimes_in_paths = "warn"
+explicit_outlives_requirements = "warn"
+let_underscore_drop = "warn"
+meta_variable_misuse = "warn"
+missing_copy_implementations = "warn"
+missing_debug_implementations = "warn"
+missing_docs = "warn"
+redundant_lifetimes = "warn"
+single_use_lifetimes = "warn"
+trivial_casts = "warn"
+trivial_numeric_casts = "warn"
+unit_bindings = "warn"
+unnameable_types = "warn"
+unreachable_pub = "warn"
+unused_import_braces = "warn"
+unused_lifetimes = "warn"
+unused_macro_rules = "warn"
+unused_qualifications = "warn"
+variant_size_differences = "warn"
+
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
-unwrap_used = "deny"
-expect_used = "deny"
-todo = "deny"
-unimplemented = "deny"
+nursery = { level = "warn", priority = -1 }
+# It asks for `pub` where rustc's `unreachable_pub` asks for `pub(crate)`.
+redundant_pub_crate = "allow"
+
+# Restriction lints, picked one by one.
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
+assertions_on_result_states = "warn"
+cfg_not_test = "warn"
+clone_on_ref_ptr = "warn"
+create_dir = "warn"
+dbg_macro = "warn"
+empty_structs_with_brackets = "warn"
+error_impl_error = "warn"
+exit = "warn"
+expect_used = "deny"
+filetype_is_file = "warn"
+float_cmp_const = "warn"
+fn_to_numeric_cast_any = "warn"
+format_push_string = "warn"
+get_unwrap = "warn"
+if_then_some_else_none = "warn"
+infinite_loop = "warn"
+let_underscore_must_use = "warn"
+lossy_float_literal = "warn"
+map_err_ignore = "warn"
+mixed_read_write_in_expression = "warn"
+mutex_atomic = "warn"
+needless_raw_strings = "warn"
+partial_pub_fields = "warn"
+print_stderr = "warn"
+print_stdout = "warn"
+rc_buffer = "warn"
+redundant_type_annotations = "warn"
+renamed_function_params = "warn"
+rest_pat_in_fully_bound_structs = "warn"
+same_name_method = "warn"
+shadow_unrelated = "warn"
+str_to_string = "warn"
+string_add = "warn"
+string_lit_chars_any = "warn"
+string_slice = "warn"
+suspicious_xor_used_as_pow = "warn"
+todo = "deny"
+try_err = "warn"
+undocumented_unsafe_blocks = "warn"
+unimplemented = "deny"
+unneeded_field_pattern = "warn"
+unseparated_literal_suffix = "warn"
+unwrap_in_result = "warn"
+unwrap_used = "deny"
+verbose_file_reads = "warn"
+# Left out on purpose:
+# - indexing_slicing: tests index replies and fixtures freely, and the
+#   event loop code has no indexing that can panic today.
+# - missing_docs_in_private_items: the rule asks for docs on every public
+#   item, and private helpers are documented where they need it.
+# - multiple_inherent_impl: the compositor state splits its methods across
+#   modules by concern, on purpose.
+# - panic: tests and their helpers panic to fail loudly, and `unwrap_used`
+#   and `expect_used` already cover production code.
+# - tests_outside_test_module: it flags every integration test in tests/.
+# - wildcard_enum_match_arm: Smithay's input and protocol enums are large
+#   and grow, and a wildcard arm is the intended default there.
+# - mod_module_files, self_named_module_files: either layout is fine.

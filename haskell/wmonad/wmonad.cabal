@@ -22,15 +22,24 @@ source-repository head
   subdir: haskell/wmonad
 
 -- -Werror is added only by the flake's build, so warnings never block an
--- edit and never reach the published package.
+-- edit and never reach the published package. -Weverything turns on every
+-- warning GHC has, so a new GHC adds its new warnings here too. The flags
+-- after it turn off the ones that do not fit:
+-- -Wno-implicit-prelude: every module uses the Prelude on purpose.
+-- -Wno-missing-safe-haskell-mode, -Wno-safe, -Wno-unsafe: wmonad does not
+-- use Safe Haskell, so what GHC infers about it is noise.
+-- -Wno-missed-specializations, -Wno-all-missed-specializations: these are
+-- optimizer notes that change with the optimization level, not code
+-- problems. Benchmarks cover performance.
 common warnings
   ghc-options:
-    -Wall
-    -Wcompat
-    -Wpartial-fields
-    -Wmissing-export-lists
-    -Wmissing-deriving-strategies
-    -Wunused-packages
+    -Weverything
+    -Wno-implicit-prelude
+    -Wno-missing-safe-haskell-mode
+    -Wno-safe
+    -Wno-unsafe
+    -Wno-missed-specializations
+    -Wno-all-missed-specializations
 
   default-language: GHC2024
 
@@ -82,6 +91,9 @@ executable wmonad
 
 test-suite wmonad-test
   import: warnings
+  -- Tests import the modules under test whole. Explicit import lists are
+  -- the rule outside tests only.
+  ghc-options: -Wno-missing-import-lists
   type: exitcode-stdio-1.0
   hs-source-dirs: test
   main-is: Main.hs

@@ -28,7 +28,7 @@ fn parse(args: &[String]) -> Result<Backend, String> {
         [flag, count] if flag == "--headless" => count
             .parse()
             .map(Backend::Headless)
-            .map_err(|_| format!("--headless takes a number of outputs, not '{count}'")),
+            .map_err(|err| format!("--headless takes a number of outputs, not '{count}': {err}")),
         _ => Err("usage: wmonad-compositor --nested | --headless N".to_owned()),
     }
 }
