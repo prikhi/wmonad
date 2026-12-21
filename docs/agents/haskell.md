@@ -9,9 +9,11 @@ here are the design. Where the code differs, the code is the truth.
   sublibraries, `wmonad:core` (the pure model) and `wmonad:runtime` (the
   IO side: the socket reader and writer, framing, the log queue), and the
   `wmonad` command.
-- GHC comes from the Nix flake. `nix develop` and CI build with it. Report-only
-  CI builds against the latest Stack LTS and Stack Nightly are planned.
-  Publishing to Hackage comes much later.
+- GHC comes from the Nix flake. `nix develop` and CI build with it.
+- The `Latest` workflow builds and tests the package against the latest
+  Stack LTS and Stack Nightly every Monday. These lanes only report, as
+  `rust.md` describes under "Toolchain".
+- Publishing to Hackage comes much later.
 
 ## Design
 
