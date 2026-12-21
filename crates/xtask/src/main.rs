@@ -16,7 +16,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
-use crate::refusal::{Refusal, report};
+use crate::refusal::Refusal;
 
 /// wmonad's repository tasks.
 #[derive(Debug, Parser)]
@@ -55,6 +55,22 @@ enum Task {
         /// knows.
         files: Vec<PathBuf>,
     },
+    /// Run a test tier's command and fail it when it takes too long.
+    Budget {
+        /// The file that holds the `[tiers]` budgets.
+        #[arg(long, default_value = "checks/test-budgets.toml")]
+        budgets: PathBuf,
+        /// The tier, such as check-fast.
+        tier: String,
+        /// The command, after `--`.
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
+    /// Keep the rule files to current rules: no history in them.
+    RuleHistory {
+        /// The rule files to check; with none, every rule file git knows.
+        files: Vec<PathBuf>,
+    },
     /// Keep every ADR in one shape.
     Adr {
         /// The ADRs to check; with none, every ADR git knows.
@@ -88,6 +104,18 @@ fn main() -> ExitCode {
         Task::PropertyCaps { budgets, files } => {
             finish(checks::property_caps::run(&budgets, &files))
         }
+        Task::Budget {
+            budgets,
+            tier,
+            command,
+        } => match checks::budget::run(&budgets, &tier, &command) {
+            Ok(checks::budget::Outcome::Failed(code)) => ExitCode::from(code),
+            Ok(checks::budget::Outcome::Ran(refusals)) => {
+                finish::<_, checks::budget::BudgetError>(Ok(refusals))
+            }
+            Err(err) => finish::<checks::budget::Budget, _>(Err(err)),
+        },
+        Task::RuleHistory { files } => finish(checks::rule_history::run(&files)),
         Task::Adr { files } => finish(checks::adr::run(&files)),
         Task::CoreReexports { root } => finish(checks::core_reexports::run(&root)),
         Task::InternalFences { root } => finish(checks::internal_fences::run(&root)),
@@ -99,7 +127,7 @@ fn main() -> ExitCode {
 fn finish<R: Refusal, E: std::error::Error>(result: Result<Vec<R>, E>) -> ExitCode {
     let (text, code) = match result {
         Ok(refusals) if refusals.is_empty() => return ExitCode::SUCCESS,
-        Ok(refusals) => (format!("{}\n{}", report(&refusals), R::TRAILER), 1),
+        Ok(refusals) => (R::stderr(&refusals), 1),
         Err(err) => (format!("{}: {err}\n", R::CHECK), 2),
     };
     // Nothing is left to do when stderr itself is gone.

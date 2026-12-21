@@ -10,14 +10,14 @@ default:
 # and the checks' own tests and mutation run (pre-push), within its time
 # budget (checks/test-budgets.toml).
 check-fast:
-    python3 -I checks/budget check-fast -- just _check-fast
+    cargo run -q --locked -p xtask -- budget check-fast -- just _check-fast
 
 [private]
 _check-fast:
     treefmt --ci
     markdownlint-cli2
     typos
-    python3 -I checks/rule-history
+    cargo run -q --locked -p xtask -- rule-history
     python3 -I checks/prose
     python3 -I checks/doc-snippets
     cargo run -q --locked -p xtask -- adr
@@ -57,11 +57,11 @@ check:
 # Rust tests: cargo nextest, one crate or filter. Zero tests only warn
 # while the workspace has none.
 test-rust *filter:
-    python3 -I checks/budget test-rust -- cargo nextest run --locked --no-tests=warn {{ filter }}
+    cargo run -q --locked -p xtask -- budget test-rust -- cargo nextest run --locked --no-tests=warn {{ filter }}
 
 # Haskell tests: cabal test with a tasty pattern.
 test-hs *pattern:
-    TASTY_PATTERN='{{ pattern }}' python3 -I checks/budget test-hs -- cabal test all --offline --test-show-details=direct
+    TASTY_PATTERN='{{ pattern }}' cargo run -q --locked -p xtask -- budget test-hs -- cabal test all --offline --test-show-details=direct
 
 # Regenerate the codecs from protocol/.
 gen:

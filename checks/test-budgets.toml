@@ -1,5 +1,5 @@
 # Wall-time budgets per test tier, in seconds, measured on the owner's
-# machine. checks/budget fails a run that takes more than 150% of its
+# machine. `xtask budget` fails a run that takes more than 150% of its
 # tier's budget. Raise a budget only in a pull request that says why.
 
 [tiers]

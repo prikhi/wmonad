@@ -256,7 +256,7 @@
             rule-history = {
               enable = true;
               name = "no history in rule files";
-              entry = "${lib.getExe pkgs.python3} -I ${./checks/rule-history}";
+              entry = xtaskHook "rule-history";
               files = "^(AGENTS\\.md|docs/agents/.*\\.md)$";
             };
             adr = {
