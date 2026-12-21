@@ -361,3 +361,92 @@ fn waits_commit_msg_refuses_a_bad_message_unless_git_is_merging() {
     fs::write(dir.path().join(".git/MERGE_HEAD"), head.stdout).expect("write");
     assert_eq!(commit_msg(dir.path(), bad).status.code(), Some(0));
 }
+
+#[test]
+fn waits_changelog_checks_the_branch_in_the_current_folder() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let commit = |message: &str| {
+        let args = [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            message,
+        ];
+        assert!(git(dir.path(), &["add", "-A"]).status.success());
+        assert!(git(dir.path(), &args).status.success());
+    };
+    assert!(
+        git(dir.path(), &["init", "-q", "-b", "master"])
+            .status
+            .success()
+    );
+    fs::write(dir.path().join("README.md"), "base\n").expect("write");
+    commit("base");
+    assert!(
+        git(dir.path(), &["checkout", "-q", "-b", "topic"])
+            .status
+            .success()
+    );
+    fs::create_dir_all(dir.path().join("examples")).expect("mkdir");
+    fs::write(dir.path().join("examples/a"), "x\n").expect("write");
+    commit("change");
+    let run = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("GIT_") {
+                command.env_remove(name);
+            }
+        }
+        command
+            .current_dir(dir.path())
+            .args(["changelog", "master"])
+            .output()
+            .expect("xtask runs")
+    };
+    let refused = run();
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&refused.stderr)
+            .contains("(examples/a) but adds no changelog fragment")
+    );
+    fs::create_dir_all(dir.path().join("changelog.d")).expect("mkdir");
+    fs::write(dir.path().join("changelog.d/1.feature.md"), "x\n").expect("write");
+    commit("fragment");
+    assert_eq!(run().status.code(), Some(0));
+}
+
+#[test]
+fn waits_mutate_configs_runs_on_the_root_it_is_given() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let write = |path: &str, text: &str| {
+        let file = dir.path().join(path);
+        fs::create_dir_all(file.parent().expect("parent")).expect("mkdir");
+        fs::write(file, text).expect("write");
+    };
+    write(".hlint.yaml", "- ignore: {}\n");
+    write("checks/hlint-core.yaml", "\n");
+    write("Cargo.toml", "[lints]\nunwrap_used = \"deny\"\n");
+    write(
+        "deny.toml",
+        "exclude-dev = true\ndeny = [{ crate = \"smithay\", wrappers = [\"wmonad-comp\"] }]\nallow = [\n  \"MIT\",               # Expat\n]\n",
+    );
+    write("clippy.toml", "\n");
+    // Passes only while the workspace denies unwrap_used, so that mutant
+    // dies and the three deny.toml mutants survive.
+    write(
+        "checks/test-checks",
+        "grep -q 'unwrap_used = \"deny\"' ../Cargo.toml\n",
+    );
+    let out = xtask(&["mutate-configs", dir.path().to_str().expect("utf-8")]);
+    assert_eq!(out.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("killed   Cargo.toml: unwrap_used allowed"),
+        "{stdout}"
+    );
+    assert!(stdout.ends_with("\n1 killed, 3 survived\n"), "{stdout}");
+}

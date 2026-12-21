@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Table tests for the scripts in checks/. Each case either passes or names
-# the reason it must be refused, so a case only counts as caught when the
-# rule it targets catches it, not some other rule.
+# Table tests for the lint settings: .hlint.yaml, checks/hlint-core.yaml,
+# the workspace lints, clippy.toml and deny.toml, each run through its tool.
+# Each case either passes or names the reason it must be refused, so a case
+# only counts as caught when the rule it targets catches it. The checks
+# themselves are Rust, in crates/xtask, with their own tests.
 set -uo pipefail
 
 checks=$(cd "$(dirname "$0")" && pwd)
@@ -128,33 +130,6 @@ denycase() {
     expect "$expected" "cargo-deny: $name" $? "$out"
 }
 
-# A repository with a base commit on master and one commit on a topic
-# branch that adds the given paths. $1 pass or refusal fragment, $2 case
-# name, then the paths.
-changecase() {
-    local repo=$scratch/change-repo expected=$1 name=$2 path
-    shift 2
-    if [[ -n ${GIT_DIR-}${GIT_WORK_TREE-}${GIT_INDEX_FILE-} ]]; then
-        printf 'FAIL changelog: %s: a GIT_ variable is set; refusing to run git\n' "$name"
-        failures=$((failures + 1))
-        return
-    fi
-    rm -rf "$repo" && mkdir -p "$repo"
-    git -C "$repo" init -q -b master
-    printf 'base\n' >"$repo/README.md"
-    git -C "$repo" add -A
-    git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q -m base
-    git -C "$repo" checkout -q -b topic
-    for path in "$@"; do
-        mkdir -p "$repo/$(dirname "$path")"
-        printf 'x\n' >"$repo/$path"
-    done
-    git -C "$repo" add -A
-    git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q -m change
-    out=$(cd "$repo" && python3 -I "$checks/changelog" master 2>&1)
-    expect "$expected" "changelog: $name" $? "$out"
-}
-
 partials=$'module Fixture where\n\nimport Data.Maybe (fromJust)\nimport System.IO.Unsafe (unsafePerformIO)\nimport Unsafe.Coerce (unsafeCoerce)\n\na = head xs\nb = tail xs\nc = init xs\nd = last xs\ne = xs !! 1\nf = fromJust m\ng = read s\nh = error "no"\ni = undefined\nj = unsafePerformIO io\nk = unsafeCoerce x\n'
 hlintbans "partial functions and unsafe escapes" "$root/.hlint.yaml" "$partials" \
     head tail init last '!!' fromJust read error undefined unsafePerformIO unsafeCoerce
@@ -194,14 +169,6 @@ fencehlint() {
 
 fencehlint pass "the tree's own module imports it" X.Z
 fencehlint "Avoid restricted module" "another module imports it" W
-nofragment="adds no changelog fragment"
-changecase pass "an internal change" crates/wmonad-comp/src/lib.rs
-changecase pass "a public module with a fragment" haskell/wmonad/src/WMonad.hs changelog.d/42.feature.md
-changecase "$nofragment" "a public module without a fragment" haskell/wmonad/src/WMonad.hs
-changecase "$nofragment" "the front door" haskell/wmonad/app/Main.hs
-changecase "$nofragment" "the protocol" protocol/wmonad.kdl
-changecase "$nofragment" "an example config" examples/minimal/Config.hs
-changecase "$nofragment" "the fragment README is no fragment" haskell/wmonad/src/WMonad.hs changelog.d/README.md
 
 if ((failures)); then
     printf '\n%s case(s) failed.\n' "$failures"
