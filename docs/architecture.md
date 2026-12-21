@@ -614,6 +614,8 @@ Every queue is bounded, and nothing blocks the compositor's event loop.
 | Bound keys during a cycle | 64-entry inbox | input held until the cycle ends, released at the soft deadline |
 | Compositor to WM buffer | 32 MiB, two frames at the 16 MiB cap | WM treated as hung |
 | WM log output | 16 KiB per batch, 64 KiB per cycle, 4096-record queue | drop oldest, count in `dropped` |
+| Log hub ring | 10000 records or 4 MiB | drop oldest |
+| Each log sink's queue, one thread per sink | 8192 records or 4 MiB | drop oldest, then a `comp.log` warning with the count |
 | Control socket and log followers | per-client buffer | drop the client, or drop oldest with a notice |
 
 ## 5. The Haskell model
@@ -1140,6 +1142,19 @@ and the compositor merges them.
   in-memory ring
 - M4b: journald, with `WMONAD_*` fields and a rate cap
 - M6: `explain` prints and accepts event ids
+
+Each sink writes on its own thread, from its own bounded queue (section
+4.7). So a stderr pipe nobody reads never stalls the file or the event
+loop. Sink threads never log through `tracing`. They leave notes, and the
+hub turns them into `comp.log` records. On a panic, the hub adds a
+`comp.panic` record and waits up to 2 s for every sink to write what it
+was given. So the file keeps the lines that led to the panic.
+
+The session file lives in `$XDG_STATE_HOME/wmonad/logs`, private to the
+user. Each nested run writes a new `wmonad-N.jsonl`, starts another at
+20 MiB and keeps five. `latest.jsonl` links to the newest. A run's live
+file is locked, so another run never prunes it. Headless runs write no
+file.
 
 **Where config log lines go.** Lines a config logs (`user.*`) go to
 wmonad's own store by default: the ring and the JSONL file, read with

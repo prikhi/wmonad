@@ -30,9 +30,10 @@ To add a crate, add its row in the pull request that adds the dependency.
 | Crate                           | Used for                                                                  |
 | ------------------------------- | ------------------------------------------------------------------------- |
 | `smithay`                       | the compositor toolkit and its stack, in `wmonad-comp` only (`deny.toml`) |
-| `rustix`                        | safe system calls: sockets, peer credentials, processes                   |
+| `rustix`                        | safe system calls: sockets, peer credentials, processes, file locks        |
 | `serde_json`                    | the control socket's JSON                                                 |
-| `tracing`, `tracing-subscriber` | logging                                                                   |
+| `tracing`, `tracing-subscriber`, `tracing-log` | logging                                                   |
+| `jiff`                          | the log sinks' wall time: local on stderr, UTC in the session file        |
 
 ## Rules
 

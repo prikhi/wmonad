@@ -1,0 +1,8 @@
+---
+source: crates/wmonad-comp/tests/log_hub/format.rs
+expression: lines
+---
+08:00:00.000 ERROR wm.layout laid out
+08:00:00.000 WARN  wm.layout laid out
+08:00:00.000 INFO  wm.layout laid out
+08:00:00.000 TRACE wm.layout laid out

@@ -1,0 +1,5 @@
+---
+source: crates/wmonad-comp/tests/log_hub/format.rs
+expression: "json(&full(), Some(wall1()))"
+---
+{"seq":1,"mono_ns":1500000000,"wall":"2026-12-21T08:00:01.5Z","process":"comp","level":"debug","target":"comp.input","msg":"key press","fields":{"key":38,"delta":-2,"repeat":false,"title":"a b=\"c\"","empty":""},"event":1234,"windows":[42,43],"gen":3,"file":"crates/wmonad-comp/src/input.rs","line":77}

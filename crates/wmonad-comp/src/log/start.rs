@@ -1,0 +1,190 @@
+//! Starting the compositor's logging: the filter, the subscriber, the
+//! sinks and the panic hook.
+
+use std::ffi::OsString;
+use std::io::{self, IsTerminal};
+use std::sync::Arc;
+use std::time::Duration;
+
+use tracing::warn;
+use tracing_subscriber::EnvFilter;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
+
+use super::hub::{Hub, SystemClock, flush_on_panic};
+use super::jsonl::{JsonlCaps, JsonlSink, log_dir};
+use super::layer::HubLayer;
+use super::sink::Sink;
+use super::stderr::{StderrSink, use_color};
+
+/// The filter when `WMONAD_LOG` is unset or not a valid filter.
+pub const DEFAULT_FILTER: &str = "info";
+/// How long closing waits, in all, for the sinks at exit.
+pub const CLOSE_WAIT: Duration = Duration::from_secs(2);
+
+/// Where a run's records go besides the ring.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogTo {
+    /// Stderr only: headless runs and tests leave the state directory
+    /// alone.
+    Stderr,
+    /// Stderr and the session file: nested runs.
+    StderrAndFile,
+}
+
+/// The parts of the environment logging reads.
+#[derive(Clone, Debug, Default)]
+pub struct LogEnv {
+    /// `WMONAD_LOG`: the filter.
+    pub wmonad_log: Option<OsString>,
+    /// `NO_COLOR`.
+    pub no_color: Option<OsString>,
+    /// `XDG_STATE_HOME`.
+    pub xdg_state_home: Option<OsString>,
+    /// `HOME`.
+    pub home: Option<OsString>,
+    /// Whether stderr is a terminal.
+    pub stderr_is_terminal: bool,
+}
+
+impl LogEnv {
+    /// Read this process's environment.
+    #[must_use]
+    pub fn from_process() -> Self {
+        Self {
+            wmonad_log: std::env::var_os("WMONAD_LOG"),
+            no_color: std::env::var_os("NO_COLOR"),
+            xdg_state_home: std::env::var_os("XDG_STATE_HOME"),
+            home: std::env::var_os("HOME"),
+            stderr_is_terminal: io::stderr().is_terminal(),
+        }
+    }
+}
+
+/// The sinks for a run, and notes about the ones that could not start.
+#[derive(Default)]
+pub struct SessionSinks {
+    /// The sinks, stderr first.
+    pub sinks: Vec<Box<dyn Sink>>,
+    /// Why a sink was left out.
+    pub notes: Vec<String>,
+}
+
+impl std::fmt::Debug for SessionSinks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let names: Vec<&str> = self.sinks.iter().map(|s| s.name()).collect();
+        f.debug_struct("SessionSinks")
+            .field("sinks", &names)
+            .field("notes", &self.notes)
+            .finish()
+    }
+}
+
+/// The sinks for a run. When the session file cannot be opened, the run
+/// logs to stderr only and says why.
+#[must_use]
+pub fn session_sinks(to: LogTo, env: &LogEnv) -> SessionSinks {
+    let color = use_color(env.stderr_is_terminal, env.no_color.as_deref());
+    let mut out = SessionSinks {
+        sinks: vec![Box::new(StderrSink::stderr(color))],
+        notes: Vec::new(),
+    };
+    if to == LogTo::StderrAndFile {
+        match log_dir(env.xdg_state_home.as_deref(), env.home.as_deref()) {
+            None => out.notes.push(
+                "no log file: neither XDG_STATE_HOME nor HOME is an absolute path".to_owned(),
+            ),
+            Some(dir) => match JsonlSink::open(&dir, JsonlCaps::default()) {
+                Ok(sink) => out.sinks.push(Box::new(sink)),
+                Err(err) => out.notes.push(format!("no log file: {err}")),
+            },
+        }
+    }
+    out
+}
+
+/// The running logging. Dropping it lets the sinks write what they hold,
+/// waiting at most [`CLOSE_WAIT`].
+#[derive(Debug)]
+pub struct Logging {
+    hub: Arc<Hub>,
+}
+
+impl Logging {
+    /// The hub, for records from the WM and for `wmonad log`.
+    #[must_use]
+    pub const fn hub(&self) -> &Arc<Hub> {
+        &self.hub
+    }
+}
+
+impl Drop for Logging {
+    fn drop(&mut self) {
+        self.hub.close(CLOSE_WAIT);
+    }
+}
+
+/// Start logging for the whole process: the filter from `WMONAD_LOG`, the
+/// subscriber with the hub's layer, the `log` crate bridge, the sinks and
+/// the panic hook. Call it once, first thing.
+#[must_use]
+pub fn start_logging(to: LogTo) -> Logging {
+    let env = LogEnv::from_process();
+    let hub = Hub::new(SystemClock::new());
+    let (filter, bad_filter) = filter(env.wmonad_log.as_ref());
+    let installed = tracing_subscriber::registry()
+        .with(filter)
+        .with(HubLayer::new(Arc::clone(&hub)))
+        .try_init();
+    let sinks = session_sinks(to, &env);
+    let attached = hub.attach(sinks.sinks);
+    flush_on_panic(&hub);
+    if let Err(err) = attached {
+        warn!(%err, "could not attach the log sinks");
+    }
+    if let Some(bad) = bad_filter {
+        warn!(%bad, using = DEFAULT_FILTER, "WMONAD_LOG is not a valid filter");
+    }
+    if let Err(err) = installed {
+        warn!(%err, "could not install the log subscriber");
+    }
+    for note in sinks.notes {
+        warn!("{note}");
+    }
+    Logging { hub }
+}
+
+/// The filter from `WMONAD_LOG`, and the value when it was not valid.
+fn filter(value: Option<&OsString>) -> (EnvFilter, Option<String>) {
+    let default = || EnvFilter::new(DEFAULT_FILTER);
+    match value.map(|v| v.to_str().ok_or_else(|| v.to_string_lossy().into_owned())) {
+        None => (default(), None),
+        Some(Err(lossy)) => (default(), Some(lossy)),
+        Some(Ok(text)) => EnvFilter::try_new(text)
+            .map_or_else(|_| (default(), Some(text.to_owned())), |f| (f, None)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_valid_filter_is_used() {
+        let value = OsString::from("debug,smithay=warn");
+        let (_, bad) = filter(Some(&value));
+        assert_eq!(bad, None);
+    }
+
+    #[test]
+    fn a_bad_filter_is_reported() {
+        let value = OsString::from("comp=loud");
+        let (_, bad) = filter(Some(&value));
+        assert_eq!(bad.as_deref(), Some("comp=loud"));
+    }
+
+    #[test]
+    fn no_filter_is_not_reported() {
+        assert_eq!(filter(None).1, None);
+    }
+}
