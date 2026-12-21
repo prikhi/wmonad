@@ -1451,10 +1451,21 @@ KIND is one of these:
   names it and lists the known ones.
 - `too-long`: the line has more than 16 KiB. The compositor then closes
   the connection.
+- `busy`: 128 clients are connected already, the most the compositor
+  serves at once. It sends this reply to the next client that connects,
+  then closes that connection.
 
-Blank lines get no reply. At most 16 clients connect at once. A client
-with more than 1 MiB of unread replies has stopped reading, and the
-compositor drops it.
+Blank lines get no reply. A client with more than 1 MiB of unread replies
+has stopped reading, and the compositor drops it.
+
+`wmonad msg <request>` is the command-line client. It finds the socket
+from `XDG_RUNTIME_DIR` and `WAYLAND_DISPLAY`, sends one request, and
+prints the reply as one JSON line. It exits with one of these codes:
+
+- 0: the compositor answered.
+- 1: the compositor refused the request.
+- 2: the command line is wrong.
+- 3: no reply came, for example because no session runs.
 
 It has two roles. `observer` covers queries and events, for bars.
 `controller` covers commands. M0 has only the controller role, for

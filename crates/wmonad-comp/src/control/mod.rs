@@ -42,7 +42,7 @@ use crate::state::{Comp, Session};
 const MAX_BACKLOG: usize = 1024 * 1024;
 
 /// The most control clients connected at once.
-const MAX_CLIENTS: usize = 16;
+const MAX_CLIENTS: usize = 128;
 
 /// Why the control socket could not start.
 #[derive(Debug)]
@@ -218,7 +218,8 @@ fn accept_all(
 }
 
 /// Start serving `stream` if its peer is user `uid` and there is room for
-/// one more client. Otherwise close it.
+/// one more client. Otherwise close it, and tell a client of this user that
+/// the socket is busy.
 fn admit(
     handle: &LoopHandle<'static, Session>,
     stream: UnixStream,
@@ -239,15 +240,16 @@ fn admit(
             return;
         }
     }
+    if let Err(err) = stream.set_nonblocking(true) {
+        warn!(%err, "could not serve a control client");
+        return;
+    }
     if clients.get() >= MAX_CLIENTS {
         warn!(
             limit = MAX_CLIENTS,
             "refused a control client: too many are connected"
         );
-        return;
-    }
-    if let Err(err) = stream.set_nonblocking(true) {
-        warn!(%err, "could not serve a control client");
+        refuse_busy(&stream);
         return;
     }
     let mut client = Client {
@@ -264,6 +266,18 @@ fn admit(
         Ok(_) => debug!("control client connected"),
         Err(err) => warn!(err = %err.error, "could not serve a control client"),
     }
+}
+
+/// Tell a client that the socket is busy, then drop what it sent, so the
+/// close does not reset the connection before it reads the reply. The
+/// socket is new and empty, so the short reply fits in one write.
+fn refuse_busy(mut stream: &UnixStream) {
+    let mut line = Refusal::Busy(MAX_CLIENTS).reply().to_string();
+    line.push('\n');
+    if let Err(err) = stream.write_all(line.as_bytes()) {
+        debug!(%err, "could not tell a control client the socket is busy");
+    }
+    discard_input(stream);
 }
 
 /// One place in the count of connected clients, given back on drop.
