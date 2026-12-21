@@ -409,8 +409,11 @@ unsafecase "the crate root lacks" "a binary root without forbid" \
     $'crates/wmonad-compositor/src/main.rs=fn main() {}\n'
 unsafecase "wmonad-comp depends on wmonad-backend" "wmonad-comp depends on the backend" \
     $'crates/wmonad-comp/Cargo.toml=[package]\nname = "wmonad-comp"\n\n[dependencies]\nwmonad-backend = { path = "../wmonad-backend" }\n'
-unsafecase "wmonad-comp depends on wmonad-spawn" "a dev-dependency on spawn" \
-    $'crates/wmonad-comp/Cargo.toml=[package]\nname = "wmonad-comp"\n\n[dev-dependencies]\nwmonad-spawn = { path = "../wmonad-spawn" }\n'
+unsafecase "wmonad-comp depends on wmonad-backend" "a dev-dependency on the backend" \
+    $'crates/wmonad-comp/Cargo.toml=[package]\nname = "wmonad-comp"\n\n[dev-dependencies]\nwmonad-backend = { path = "../wmonad-backend" }\n'
+unsafecase "\`unsafe\` in wmonad-spawn" "unsafe in the retired spawn crate" \
+    $'crates/wmonad-spawn/Cargo.toml=[package]\nname = "wmonad-spawn"\n' \
+    $'crates/wmonad-spawn/src/lib.rs=//! Spawn.\n\nfn f() { unsafe { g() } }\n'
 
 agentcase pass "every file under its limit"
 agentcase "the limit is under 150" "AGENTS.md at 150 lines" AGENTS.md=150

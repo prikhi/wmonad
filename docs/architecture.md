@@ -52,7 +52,7 @@ broken config must never cost the user their session or their open
 windows.
 
 The project owns its whole stack. Other compositors are references, never
-dependencies. There is no `unsafe` Rust outside two small crates (section
+dependencies. There is no `unsafe` Rust outside one small crate (section
 3). Mechanical checks enforce the project's rules.
 
 wmonad must first run well on the maintainer's daily machine:
@@ -302,9 +302,8 @@ wmonad/
   Cargo.toml rust-toolchain.toml clippy.toml deny.toml
   crates/
     wmonad-comp/            compositor policy, compat::smithay (safe)
-    wmonad-compositor/      the binary; links comp, backend, spawn (safe)
+    wmonad-compositor/      the binary; links comp and backend (safe)
     wmonad-backend/         DRM/KMS, EGL, libseat, libc (unsafe allowed)
-    wmonad-spawn/           spawn with extra fds, pre_exec (unsafe allowed)
     wmonad-proto/           codecs generated from protocol/
     wmonad-text/            text drawing: bitmap fonts pixel-exact, outline fonts (from M1)
     xtask/                  schema code generator, repo checks
@@ -324,13 +323,13 @@ wmonad/
 ```
 
 **Split by safety.** Code that needs `unsafe` lives in its own small
-crates, `wmonad-backend` and `wmonad-spawn`. That code covers FFI (calls
-into C libraries), EGL and DRM setup, and `pre_exec` fd passing. Each
-`unsafe` block carries a safety comment. Every other crate has
-`#![forbid(unsafe_code)]`.
+crate, `wmonad-backend`. That code covers FFI (calls into C libraries)
+and EGL and DRM setup. Each `unsafe` block carries a safety comment.
+Every other crate has `#![forbid(unsafe_code)]`. Child processes start
+through std's safe API (ADR 0019, ADR 0022).
 
-The policy crate `wmonad-comp` never imports the two unsafe crates. The
-`wmonad-compositor` binary crate links them.
+The policy crate `wmonad-comp` never imports the unsafe crate. The
+`wmonad-compositor` binary crate links it.
 
 Third-party crates that hide `unsafe` behind a safe API come from an
 allow list in `docs/agents/rust.md`, which names each one and what it is
