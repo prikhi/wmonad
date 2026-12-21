@@ -15,6 +15,7 @@ mod input;
 pub mod nested;
 mod outputs;
 mod state;
+pub mod wm;
 
 pub use control::ControlError;
 pub use error::{HeadlessError, NestedError};

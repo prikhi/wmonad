@@ -130,9 +130,9 @@ What each part holds:
   - the log hub and the flight recorder (section 4.6)
   - a control socket for `wmonad msg` and bars
 - **The window manager** is pure update code with a small IO shell. It
-  talks to the compositor over a socket pair on file descriptor 3, in
-  CBOR frames. CBOR is a compact binary data format, similar in spirit to
-  JSON. The WM is restarted on mod+q, a crash or a hang.
+  talks to the compositor over a socket pair, which it gets as its
+  standard input, in CBOR frames. CBOR is a compact binary data format,
+  similar in spirit to JSON. The WM is restarted on mod+q, a crash or a hang.
 - **Apps, bars and scripts** speak Wayland to the compositor, or send JSON
   lines over its control socket.
 
@@ -150,8 +150,11 @@ What each part holds:
    compositor rebuilds in the background.
 3. The compositor creates a `CLOEXEC` socketpair (a connected pair of
    sockets that programs it runs later do not inherit). It spawns the WM
-   with one end as fd 3. It sets `PR_SET_PDEATHSIG` on the WM and watches
-   it via a pidfd.
+   with one end as its standard input, and watches it via a pidfd. At the
+   start of `main`, the WM moves the socket to a new close-on-exec fd and
+   puts `/dev/null` on standard input. There is no death signal: the WM
+   exits when its socket reports end of file, which happens when the
+   compositor exits (ADR 0019).
 4. The two sides exchange `Hello` and `HelloAck`. Then the first manage
    cycle runs, and it is a full snapshot (section 4.4).
 
@@ -358,7 +361,7 @@ difference.
 `process`, `network`, `unix` or `stm`.
 
 The IO shell lives in a second private sublibrary, `wmonad:runtime`,
-which depends on `wmonad:core`. The shell holds the fd 3 reader and
+which depends on `wmonad:core`. The shell holds the socket reader and
 writer threads, the framing and the bounded log queue. The public library
 and the executable depend on both sublibraries.
 
@@ -1414,8 +1417,9 @@ must never unlock the session or expose anything.
 - It has no path on disk.
 - It is `CLOEXEC`, and only the WM's end is inherited.
 - Spawned processes never inherit it.
-- The first message is checked with `SO_PEERCRED` against the spawned
-  pid.
+- `SO_PEERCRED` cannot identify the WM, because a socket pair reports the
+  credentials of the process that made it. The points above protect it
+  instead.
 - The fd number is never put in an inherited environment variable.
 
 **Control socket.** It lives at

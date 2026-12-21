@@ -4,8 +4,22 @@ module Main (main) where
 import CliTest qualified
 import ControlTest qualified
 import CoreTest qualified
+import SocketTest qualified
+import System.Environment (lookupEnv)
 import Test.Tasty (defaultMain, testGroup)
 
--- | Run every test of the package.
+{- | Run every test of the package. 'SocketTest' starts this program again
+as a stand-in WM, which the role variable selects.
+-}
 main :: IO ()
-main = defaultMain (testGroup "wmonad" [CoreTest.tests, ControlTest.tests, CliTest.tests])
+main = do
+    let (roleVar, role) = SocketTest.childRole
+    selected <- lookupEnv roleVar
+    if selected == Just role
+        then SocketTest.childMain
+        else
+            defaultMain
+                ( testGroup
+                    "wmonad"
+                    [CoreTest.tests, ControlTest.tests, CliTest.tests, SocketTest.tests]
+                )
