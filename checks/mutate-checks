@@ -63,7 +63,7 @@ def mutants():
         mutated = adr[:start] + "(lambda *_: None)(" + adr[call_end:]
         yield (f"adr: {label[:60]}", "adr", mutated)
     for name in ("budget", "property-caps", "no-sleep", "unsafe-placement",
-                 "agent-files", "no-em-dash", "core-reexports",
+                 "core-reexports",
                  "changelog", "internal-fences"):
         text = (repo / "checks" / name).read_text()
         for match in re.finditer(r"\n(\s+)refuse\(", text):
@@ -86,11 +86,6 @@ def mutants():
             ('    "protocol/",\n', ""),
             ('    "examples/",\n', ""),
             ('NOT_FRAGMENTS = {"README.md", ', "NOT_FRAGMENTS = {"),
-        ],
-        "agent-files": [
-            ('under(root / "AGENTS.md", 150, root)', 'under(root / "AGENTS.md", 151, root)'),
-            ("under(path, 200, root)", "under(path, 201, root)"),
-            ("if count >= limit:", "if count > limit:"),
         ],
     }
     for name, pairs in edits.items():

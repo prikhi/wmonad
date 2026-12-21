@@ -23,8 +23,8 @@ _check-fast:
     python3 -I checks/adr
     python3 -I checks/property-caps
     python3 -I checks/unsafe-placement
-    python3 -I checks/agent-files
-    python3 -I checks/no-em-dash
+    cargo run -q --locked -p xtask -- agent-files
+    cargo run -q --locked -p xtask -- no-em-dash
     python3 -I checks/core-reexports
     python3 -I checks/internal-fences
     python3 -I checks/changelog origin/master
@@ -35,6 +35,13 @@ _check-fast:
     cargo deny --offline check licenses bans sources
     bash checks/test-checks
     python3 -I checks/mutate-checks
+    just _mutants-xtask
+
+# Mutation run over the xtask checks, when they changed against master:
+# each mutant must make a test fail. CI runs it on every change.
+[private]
+_mutants-xtask:
+    git diff --quiet origin/master -- crates/xtask Cargo.lock || cargo mutants -p xtask --test-tool nextest
 
 # Everything CI runs.
 check:
