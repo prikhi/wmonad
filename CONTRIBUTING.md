@@ -11,6 +11,8 @@ that works on wmonad.
 - Read `docs/architecture.md` for the design. The decisions behind it
   are in `docs/adr/`.
 - Ask in the issue if anything is unclear.
+- Report a security problem privately, as `SECURITY.md` says, never in a
+  public issue.
 
 ## Set up
 
