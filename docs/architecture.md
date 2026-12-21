@@ -691,9 +691,10 @@ data Slot
 - Tags are dynamic, in tyrannical's style. They are created at run time
   from specs. Volatile tags vanish when empty. Rules can create tags.
 - A tag in the config's spec exists on every output, unless the spec
-  narrows its list of outputs. This is the default tag scope, `PerOutput`.
-  The scope is a config value. Its other case, `Global`, gives one set of
-  tags that moves between outputs, as in plain xmonad (issue #273).
+  narrows its list of outputs. This is the default, `PerOutput`, of the
+  config's tag scope (`TagScope`, a proposed name). Its other case,
+  `Global`, gives one set of tags that moves between outputs, as in plain
+  xmonad (issue #273).
 - The config names each output once, and rules and keys use the names.
   Under a name, an output's identity is its EDID make, model and serial.
   EDID is the identity data a monitor reports. An output's tags outlive
@@ -777,11 +778,13 @@ is a sum type:
 So `className ==? "mpv" --> toTag "media"` puts mpv on the focused
 output's `media`. A rule may target a tag on another output, and it
 creates the tag there if the tag is volatile. A rule that names an output
-that is not connected still works. Its tag lives as a guest on a
-connected output (section 10).
+that is not connected still works. Its tag lives as a guest, a tag shown
+on an output that is not its home (section 10).
 
 Focus follows a window that a rule moves, as xmonad's `shiftAndView`
-does. This is the default, and each rule can turn it off.
+does. This is the default, and each rule can turn it off. Issue #53 names
+that field. It also decides whether focus follows only a window that the
+user launched.
 
 Rules return a list of targets. Style fields are recomputed when properties
 change. Placement is decided at the first configure, and redone only
@@ -1275,22 +1278,26 @@ resume.
 Connectors with the DRM `non-desktop` property never reach the WM as
 outputs. A VR headset such as the Bigscreen Beyond 2e is one.
 
-Output config (mode, refresh rate, position, transform, scale, VRR) is
-keyed by EDID identity in the config.
+Output config (mode, refresh rate, position, transform, scale, VRR) sits
+in the config entry that names the output. Issue #91 decides how an entry
+matches a monitor.
 
 Unplug policy (M4a):
 
 - The tags of a lost output become guests on the focused output and keep
-  their home.
+  their home. A guest is a tag shown on an output that is not its home. A
+  local tag is a tag on its home output.
 - Guests stay separate from local tags of the same name. The number keys
-  act on local tags, and the bar shows guests after them. Merging them
-  could become a config value.
+  act on local tags, and the bar shows guests after them. This is fixed
+  for now, because merged tags could not go home in their old order. A
+  config value that merges them stays possible.
 - Guests go home when their output returns, with their window order.
 - An unplug moves no window. A window that was pulled to a tag of the
   lost output stays on that tag. So an unplug and a replug put every
   window back where it was.
 - A spec tag whose only outputs are missing stays hidden until a rule or
-  an action targets it. Then it appears as a guest.
+  an action targets it. Then it appears as a guest. This is fixed: an
+  empty guest tag would only fill the bar.
 
 A KVM switch (one keyboard, monitor and mouse set shared by several
 computers) makes this a daily event. Every monitor detaches and

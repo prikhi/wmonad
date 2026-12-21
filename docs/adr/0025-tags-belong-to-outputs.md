@@ -62,13 +62,15 @@ something targets it.
   unplug and a replug changed no window and no tag in either sketch. Only
   the table of outputs changed. The property "an unplug and a replug move
   no window" passed 2000 cases against each
-  (`haskell/wmonad/core/WMonad/Core/Sketch/check.sh` on the branch
-  `spike/43-tag-models`).
+  (`haskell/wmonad/core/WMonad/Core/Sketch/check.sh` at commit a70dc9f,
+  on the branch `spike/43-tag-models`).
   <https://github.com/prikhi/wmonad/issues/43#issuecomment-7929376453>,
   run 2026-12-21.
-- Thin: no code builds rules, guests or the `Global` scope yet. Their
-  issues test this decision: #53 for rules, #91 for missing outputs and
-  #273 for the `Global` scope. A property that fails there reopens it.
+- Thin: no code builds rules, guests or the `Global` scope yet. No spike
+  is planned, because the rulings state what the owner wants. Tripwire: a
+  property that cannot hold in the issue that builds each part reopens
+  this decision. The issues are #53 for rules, #91 for missing outputs
+  and #273 for the `Global` scope.
 
 ## Alternatives
 
@@ -89,8 +91,9 @@ old order. It stays possible as a config value.
 
 - The model keys tags by output and name. An output's key must exist
   while the output is unplugged, so the key is not the connection.
-- ADR 0010's "all of a window's tags live on one output" now reads: all
-  of a window's tags share one home output.
+- ADR 0010 stands: each tag keeps its own order. This record only says
+  which output its "all of a window's tags live on one output" means: the
+  tags' home output, which a guest tag keeps.
 - An unplug moves no window. A window that was pulled to a tag of the
   lost output stays on that tag as a guest. So an unplug and a replug put
   every window back where it was, and section 10 of the architecture
