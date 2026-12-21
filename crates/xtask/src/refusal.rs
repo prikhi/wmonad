@@ -11,7 +11,10 @@ pub(crate) trait Refusal {
     const TRAILER: &'static str = "";
 
     /// Where the problem is: a path, with a line number when there is one.
-    fn place(&self) -> String;
+    /// Empty for a refusal about no one place.
+    fn place(&self) -> String {
+        String::new()
+    }
 
     /// What is wrong, as a sentence.
     fn what(&self) -> String;
@@ -19,16 +22,20 @@ pub(crate) trait Refusal {
     /// How to fix it, as a sentence, naming the rule when there is one.
     fn fix(&self) -> String;
 
-    /// The refusal as printed: a blank line, then `check: place: what`,
-    /// then the fix, indented.
+    /// The refusal as printed: a blank line, then `check: place: what`
+    /// (or `check: what` with no place), then the fix, indented.
     fn show(&self) -> String {
-        format!(
-            "\n{}: {}: {}\n    {}",
-            Self::CHECK,
-            self.place(),
-            self.what(),
-            self.fix()
-        )
+        let place = self.place();
+        if place.is_empty() {
+            format!("\n{}: {}\n    {}", Self::CHECK, self.what(), self.fix())
+        } else {
+            format!(
+                "\n{}: {place}: {}\n    {}",
+                Self::CHECK,
+                self.what(),
+                self.fix()
+            )
+        }
     }
 
     /// Everything printed to stderr for these refusals: each one, a

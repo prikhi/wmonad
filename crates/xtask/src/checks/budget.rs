@@ -83,10 +83,6 @@ pub(crate) enum Budget {
 impl Refusal for Budget {
     const CHECK: &'static str = "budget";
 
-    fn place(&self) -> String {
-        String::new()
-    }
-
     fn what(&self) -> String {
         match self {
             Self::NoTier { tier, .. } => format!("the tier '{tier}' has no budget."),
@@ -106,10 +102,6 @@ impl Refusal for Budget {
             }
             Self::Over { .. } => "Find the slow tests (nextest prints SLOW) and speed them up, or move them to a later tier. Rules: docs/agents/testing.md.".to_owned(),
         }
-    }
-
-    fn show(&self) -> String {
-        format!("\n{}: {}\n    {}", Self::CHECK, self.what(), self.fix())
     }
 }
 
