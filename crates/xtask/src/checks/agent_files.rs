@@ -1,0 +1,281 @@
+//! `agent-files`: keep the agent rule files short enough to be read whole.
+//!
+//! An agent reads `AGENTS.md` and the rule files its task points to, so
+//! each file has a limit: `AGENTS.md` under 150 lines, each
+//! `docs/agents/*.md` and `docs/agents/ref/*.md` under 200, and `CLAUDE.md`
+//! the one line `@AGENTS.md` (`docs/agents/maintaining-rules.md`).
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use crate::files::{self, ReadError};
+use crate::refusal::Refusal;
+
+const RULES: &str = "docs/agents/maintaining-rules.md, When a file grows";
+/// `AGENTS.md` has fewer lines than this.
+pub(crate) const AGENTS_LIMIT: usize = 150;
+/// Each rule and reference file has fewer lines than this.
+pub(crate) const RULE_LIMIT: usize = 200;
+const RULE_FOLDERS: [&str; 2] = ["docs/agents", "docs/agents/ref"];
+const CLAUDE: &str = "@AGENTS.md\n";
+
+/// Something about the rule files that makes them too long to read whole.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum AgentFiles {
+    /// A file has `lines` lines, and must have fewer than `limit`.
+    TooLong {
+        /// The file, from the repository root.
+        path: PathBuf,
+        /// Its line count.
+        lines: usize,
+        /// The count it must stay under.
+        limit: usize,
+    },
+    /// `CLAUDE.md` holds more than the import of `AGENTS.md`.
+    ClaudeNotImport,
+}
+
+impl Refusal for AgentFiles {
+    const CHECK: &'static str = "agent-files";
+
+    fn place(&self) -> String {
+        match self {
+            Self::TooLong { path, .. } => path.display().to_string(),
+            Self::ClaudeNotImport => "CLAUDE.md".to_owned(),
+        }
+    }
+
+    fn what(&self) -> String {
+        match self {
+            Self::TooLong { lines, limit, .. } => {
+                format!("it has {lines} lines; the limit is under {limit}.")
+            }
+            Self::ClaudeNotImport => "it is not the one line @AGENTS.md.".to_owned(),
+        }
+    }
+
+    fn fix(&self) -> String {
+        let fix = match self {
+            Self::TooLong { .. } => {
+                "Delete prose a check now enforces, merge rules, or move long examples to docs/agents/ref/."
+            }
+            Self::ClaudeNotImport => {
+                "Put rules in AGENTS.md or docs/agents/, and make CLAUDE.md import AGENTS.md only."
+            }
+        };
+        format!("{fix} ({RULES})")
+    }
+}
+
+/// Check the rule files under `root`.
+///
+/// # Errors
+///
+/// Fails when a rule file or a folder of them cannot be read.
+pub(crate) fn run(root: &Path) -> Result<Vec<AgentFiles>, ReadError> {
+    let mut refusals = Vec::new();
+    under(root, Path::new("AGENTS.md"), AGENTS_LIMIT, &mut refusals)?;
+    for folder in RULE_FOLDERS {
+        for path in markdown_in(root, folder)? {
+            under(root, &path, RULE_LIMIT, &mut refusals)?;
+        }
+    }
+    if files::read(&root.join("CLAUDE.md"))? != CLAUDE {
+        refusals.push(AgentFiles::ClaudeNotImport);
+    }
+    Ok(refusals)
+}
+
+/// Refuse the file at `path` under `root` unless it has fewer than `limit`
+/// lines.
+fn under(
+    root: &Path,
+    path: &Path,
+    limit: usize,
+    refusals: &mut Vec<AgentFiles>,
+) -> Result<(), ReadError> {
+    let lines = files::splitlines_count(&files::read(&root.join(path))?);
+    if lines >= limit {
+        refusals.push(AgentFiles::TooLong {
+            path: path.to_path_buf(),
+            lines,
+            limit,
+        });
+    }
+    Ok(())
+}
+
+/// The `.md` files directly in `folder` under `root`, by name, as paths
+/// from `root`. A missing folder has none.
+fn markdown_in(root: &Path, folder: &str) -> Result<Vec<PathBuf>, ReadError> {
+    let dir = root.join(folder);
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(source) => return Err(ReadError { path: dir, source }),
+    };
+    let mut paths = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|source| ReadError {
+            path: dir.clone(),
+            source,
+        })?;
+        let name = entry.file_name();
+        if Path::new(&name).extension().is_some_and(|e| e == "md") && entry.path().is_file() {
+            paths.push(Path::new(folder).join(name));
+        }
+    }
+    paths.sort();
+    Ok(paths)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Write as _;
+
+    use super::*;
+    use crate::refusal::report;
+
+    /// A tree with every file at its limit's last good length, then the
+    /// given files: `(path, lines)`, or `CLAUDE.md` with text.
+    fn tree(lengths: &[(&str, usize)], claude: Option<&str>) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("docs/agents/ref")).unwrap();
+        let numbered = |n: usize| {
+            (1..=n).fold(String::new(), |mut out, i| {
+                writeln!(out, "{i}").unwrap();
+                out
+            })
+        };
+        fs::write(dir.path().join("CLAUDE.md"), claude.unwrap_or(CLAUDE)).unwrap();
+        fs::write(dir.path().join("AGENTS.md"), numbered(149)).unwrap();
+        fs::write(dir.path().join("docs/agents/rust.md"), numbered(199)).unwrap();
+        for (path, n) in lengths {
+            fs::write(dir.path().join(path), numbered(*n)).unwrap();
+        }
+        dir
+    }
+
+    fn refusals(lengths: &[(&str, usize)], claude: Option<&str>) -> Vec<AgentFiles> {
+        run(tree(lengths, claude).path()).unwrap()
+    }
+
+    #[test]
+    fn every_file_under_its_limit_passes() {
+        assert_eq!(refusals(&[], None), []);
+    }
+
+    #[test]
+    fn agents_md_at_150_lines_is_refused() {
+        let found = refusals(&[("AGENTS.md", 150)], None);
+        assert_eq!(
+            found,
+            [AgentFiles::TooLong {
+                path: PathBuf::from("AGENTS.md"),
+                lines: 150,
+                limit: 150
+            }]
+        );
+        assert_eq!(
+            report(&found),
+            "\nagent-files: AGENTS.md: it has 150 lines; the limit is under 150.\n    Delete prose a check now enforces, merge rules, or move long examples to docs/agents/ref/. (docs/agents/maintaining-rules.md, When a file grows)"
+        );
+    }
+
+    #[test]
+    fn a_rule_file_at_200_lines_is_refused() {
+        let found = refusals(&[("docs/agents/rust.md", 200)], None);
+        assert!(
+            report(&found).contains("the limit is under 200"),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn a_reference_file_at_200_lines_is_refused() {
+        let found = refusals(&[("docs/agents/ref/long.md", 200)], None);
+        assert_eq!(
+            found,
+            [AgentFiles::TooLong {
+                path: PathBuf::from("docs/agents/ref/long.md"),
+                lines: 200,
+                limit: 200
+            }]
+        );
+    }
+
+    #[test]
+    fn a_reference_file_at_199_lines_passes() {
+        assert_eq!(refusals(&[("docs/agents/ref/long.md", 199)], None), []);
+    }
+
+    #[test]
+    fn claude_md_with_a_rule_in_it_is_refused() {
+        let found = refusals(&[], Some("@AGENTS.md\nAlso log less.\n"));
+        assert_eq!(found, [AgentFiles::ClaudeNotImport]);
+        assert_eq!(
+            report(&found),
+            "\nagent-files: CLAUDE.md: it is not the one line @AGENTS.md.\n    Put rules in AGENTS.md or docs/agents/, and make CLAUDE.md import AGENTS.md only. (docs/agents/maintaining-rules.md, When a file grows)"
+        );
+    }
+
+    #[test]
+    fn a_missing_reference_folder_has_no_files() {
+        let dir = tree(&[], None);
+        fs::remove_dir(dir.path().join("docs/agents/ref")).unwrap();
+        assert_eq!(run(dir.path()).unwrap(), []);
+    }
+
+    #[test]
+    fn only_markdown_files_count() {
+        let dir = tree(&[("docs/agents/notes.txt", 300)], None);
+        fs::create_dir_all(dir.path().join("docs/agents/old.md")).unwrap();
+        assert_eq!(run(dir.path()).unwrap(), []);
+    }
+
+    #[test]
+    fn hidden_markdown_files_count_too() {
+        let dir = tree(&[("docs/agents/.draft.md", 300)], None);
+        assert_eq!(run(dir.path()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn form_feeds_end_lines_as_python_counts_them() {
+        let dir = tree(&[], None);
+        fs::write(
+            dir.path().join("AGENTS.md"),
+            format!("{}{}", "a\n".repeat(100), "b\x0c".repeat(60)),
+        )
+        .unwrap();
+        let found = run(dir.path()).unwrap();
+        assert_eq!(
+            found,
+            [AgentFiles::TooLong {
+                path: PathBuf::from("AGENTS.md"),
+                lines: 160,
+                limit: 150
+            }]
+        );
+    }
+
+    #[test]
+    fn a_reference_folder_that_is_a_file_is_an_error() {
+        let dir = tree(&[], None);
+        fs::remove_dir(dir.path().join("docs/agents/ref")).unwrap();
+        fs::write(dir.path().join("docs/agents/ref"), "").unwrap();
+        assert!(
+            run(dir.path())
+                .unwrap_err()
+                .path
+                .ends_with("docs/agents/ref")
+        );
+    }
+
+    #[test]
+    fn a_missing_agents_md_is_an_error() {
+        let dir = tree(&[], None);
+        fs::remove_file(dir.path().join("AGENTS.md")).unwrap();
+        assert!(run(dir.path()).unwrap_err().path.ends_with("AGENTS.md"));
+    }
+}

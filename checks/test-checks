@@ -118,33 +118,6 @@ unsafecase() {
     expect "$expected" "unsafe-placement: $name" $? "$out"
 }
 
-# Rule files of chosen lengths. $1 pass or refusal fragment, $2 case name,
-# then path=lines pairs, or CLAUDE.md=text.
-agentcase() {
-    local expected=$1 name=$2 tree=$scratch/agents-tree
-    shift 2
-    rm -rf "$tree" && mkdir -p "$tree/docs/agents/ref"
-    printf '@AGENTS.md\n' >"$tree/CLAUDE.md"
-    seq 149 >"$tree/AGENTS.md"
-    seq 199 >"$tree/docs/agents/rust.md"
-    for pair in "$@"; do
-        if [[ ${pair%%=*} == CLAUDE.md ]]; then
-            printf '%s' "${pair#*=}" >"$tree/CLAUDE.md"
-        else
-            seq "${pair#*=}" >"$tree/${pair%%=*}"
-        fi
-    done
-    out=$(python3 -I "$checks/agent-files" "$tree" 2>&1)
-    expect "$expected" "agent-files: $name" $? "$out"
-}
-
-# $1 pass or refusal fragment, $2 case name, $3 Markdown text.
-dashes() {
-    printf '%s' "$3" >"$scratch/page.md"
-    out=$(python3 -I "$checks/no-em-dash" "$scratch/page.md" 2>&1)
-    expect "$1" "no-em-dash: $2" $? "$out"
-}
-
 root=$(cd "$checks/.." && pwd)
 
 # $1 case name, $2 hlint config, $3 module text, then every name the
@@ -415,16 +388,7 @@ unsafecase "\`unsafe\` in wmonad-spawn" "unsafe in the retired spawn crate" \
     $'crates/wmonad-spawn/Cargo.toml=[package]\nname = "wmonad-spawn"\n' \
     $'crates/wmonad-spawn/src/lib.rs=//! Spawn.\n\nfn f() { unsafe { g() } }\n'
 
-agentcase pass "every file under its limit"
-agentcase "the limit is under 150" "AGENTS.md at 150 lines" AGENTS.md=150
-agentcase "the limit is under 200" "a rule file at 200 lines" docs/agents/rust.md=200
-agentcase "the limit is under 200" "a reference file at 200 lines" docs/agents/ref/long.md=200
-agentcase pass "a reference file at 199 lines" docs/agents/ref/long.md=199
-agentcase "not the one line @AGENTS.md" "CLAUDE.md with a rule in it" $'CLAUDE.md=@AGENTS.md\nAlso log less.\n'
 
-dashes pass "a colon instead" $'Two parts: one and two.\n'
-# The em-dash as its UTF-8 bytes, so the case holds in any locale.
-dashes "the line has an em-dash" "an em-dash" $'Two parts \xe2\x80\x94 one and two.\n'
 partials=$'module Fixture where\n\nimport Data.Maybe (fromJust)\nimport System.IO.Unsafe (unsafePerformIO)\nimport Unsafe.Coerce (unsafeCoerce)\n\na = head xs\nb = tail xs\nc = init xs\nd = last xs\ne = xs !! 1\nf = fromJust m\ng = read s\nh = error "no"\ni = undefined\nj = unsafePerformIO io\nk = unsafeCoerce x\n'
 hlintbans "partial functions and unsafe escapes" "$root/.hlint.yaml" "$partials" \
     head tail init last '!!' fromJust read error undefined unsafePerformIO unsafeCoerce
