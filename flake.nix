@@ -269,7 +269,7 @@
             commit-msg = {
               enable = true;
               name = "commit message";
-              entry = "${pkgs.bash}/bin/bash ${./checks/commit-msg}";
+              entry = xtaskHook "commit-msg";
               stages = [ "commit-msg" ];
             };
             prose = {

@@ -121,3 +121,72 @@ fn unsafe_placement_runs_on_the_root_it_is_given() {
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("the crate root lacks"));
 }
+
+/// Run git in `dir` with no inherited `GIT_*` variables.
+fn git(dir: &std::path::Path, args: &[&str]) -> Output {
+    let mut command = Command::new("git");
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("GIT_") {
+            command.env_remove(name);
+        }
+    }
+    command
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .expect("git runs")
+}
+
+/// `xtask commit-msg` on `message`, run in the repository `dir`.
+fn commit_msg(dir: &std::path::Path, message: &str) -> Output {
+    let file = dir.join("MSG");
+    fs::write(&file, message).expect("write");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("GIT_") {
+            command.env_remove(name);
+        }
+    }
+    command
+        .current_dir(dir)
+        .args(["commit-msg", "MSG"])
+        .output()
+        .expect("xtask runs")
+}
+
+#[test]
+fn waits_commit_msg_refuses_a_bad_message_unless_git_is_merging() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    assert!(git(dir.path(), &["init", "-q"]).status.success());
+    assert!(
+        git(
+            dir.path(),
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.invalid",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "Base"
+            ]
+        )
+        .status
+        .success()
+    );
+    let bad = "Fix the crash\n\nWhy.\n";
+    let refused = commit_msg(dir.path(), bad);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("not in Title Case"));
+    assert_eq!(
+        commit_msg(dir.path(), "Fix The Crash\n\nWhy.\n")
+            .status
+            .code(),
+        Some(0)
+    );
+    let head = git(dir.path(), &["rev-parse", "HEAD"]);
+    fs::write(dir.path().join(".git/MERGE_HEAD"), head.stdout).expect("write");
+    assert_eq!(commit_msg(dir.path(), bad).status.code(), Some(0));
+}

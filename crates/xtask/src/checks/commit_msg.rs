@@ -1,0 +1,343 @@
+//! `commit-msg`: the commit-msg hook. It checks a commit message against
+//! "The commit message" in `docs/agents/commits-and-prs.md`. Git passes
+//! the message file.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+use crate::files::{self, ReadError};
+use crate::refusal::{Refusal, report};
+
+/// The longest subject, in characters.
+pub(crate) const MAX_SUBJECT: usize = 72;
+const RULES: &str = "docs/agents/commits-and-prs.md, \"The commit message\"";
+
+static SCISSORS: LazyLock<Regex> = LazyLock::new(|| pattern("^# -{8,} >8 -{8,}$"));
+static ISSUE: LazyLock<Regex> = LazyLock::new(|| pattern("#[0-9]"));
+static CODE_SPAN: LazyLock<Regex> = LazyLock::new(|| pattern("`[^`]*`"));
+static LIST_ITEM: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*([-*+]|[0-9]+[.)])\s"));
+
+/// A pattern written in this file, which the tests compile.
+fn pattern(text: &str) -> Regex {
+    Regex::new(text).unwrap_or_else(|err| unreachable!("a fixed pattern compiles: {err}"))
+}
+
+/// The first rule a message breaks.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum CommitMsg {
+    /// No subject.
+    Empty,
+    /// The subject is too long.
+    Long {
+        /// The subject.
+        subject: String,
+        /// Its length in characters.
+        length: usize,
+    },
+    /// The subject ends with a full stop.
+    FullStop(String),
+    /// The subject names an issue or pull request.
+    IssueNumber(String),
+    /// A word of the subject starts with a small letter.
+    NotTitleCase {
+        /// The subject.
+        subject: String,
+        /// The word.
+        word: String,
+    },
+    /// The second line is not blank.
+    NoBlankLine(String),
+    /// Nothing follows the subject.
+    NoBody(String),
+    /// The body is only a list.
+    OnlyList(String),
+}
+
+impl Refusal for CommitMsg {
+    const CHECK: &'static str = "commit-msg";
+
+    fn what(&self) -> String {
+        match self {
+            Self::Empty => "the message is empty.".to_owned(),
+            Self::Long { length, .. } => {
+                format!("the subject is {length} characters long; the limit is {MAX_SUBJECT}.")
+            }
+            Self::FullStop(_) => "the subject ends with a full stop.".to_owned(),
+            Self::IssueNumber(_) => "the subject names an issue or pull request number.".to_owned(),
+            Self::NotTitleCase { word, .. } => {
+                format!("the subject is not in Title Case: '{word}' starts with a small letter.")
+            }
+            Self::NoBlankLine(_) => "the line after the subject is not blank.".to_owned(),
+            Self::NoBody(_) => "the message has no body.".to_owned(),
+            Self::OnlyList(_) => "the body is only a list.".to_owned(),
+        }
+    }
+
+    fn fix(&self) -> String {
+        match self {
+            Self::Empty => "Write a subject line, a blank line, then a body that says why.",
+            Self::Long { .. } => "Shorten it, and move the detail into the body.",
+            Self::FullStop(_) => "Drop the full stop.",
+            Self::IssueNumber(_) => "Put 'Closes #N' in the body instead; the subject says what changes.",
+            Self::NotTitleCase { .. } => "Start every word with a capital letter, as in 'Fix The Layout Crash'. A word in backticks is left as written.",
+            Self::NoBlankLine(_) => "Leave one blank line between the subject and the body.",
+            Self::NoBody(_) => "Add a body: prose that says why the change is needed, and a list of what it changes if there is more than a sentence's worth.",
+            Self::OnlyList(_) => "Add a sentence or two of prose that says why the change is needed; keep the list for what it changes.",
+        }
+        .to_owned()
+    }
+
+    fn show(&self) -> String {
+        let line = match self {
+            Self::Empty => "",
+            Self::Long { subject, .. }
+            | Self::FullStop(subject)
+            | Self::IssueNumber(subject)
+            | Self::NotTitleCase { subject, .. }
+            | Self::NoBody(subject) => subject,
+            Self::NoBlankLine(line) | Self::OnlyList(line) => line,
+        };
+        format!(
+            "\n{}: {}\n\n    {line}\n\n{}\n\nRules: {RULES}\n\n",
+            Self::CHECK,
+            self.what(),
+            self.fix()
+        )
+    }
+
+    fn stderr(refusals: &[Self]) -> String {
+        report(refusals)
+    }
+}
+
+/// Check the message in `path`, unless a merge is under way.
+///
+/// # Errors
+///
+/// Fails when the message cannot be read.
+pub(crate) fn run(path: &PathBuf) -> Result<Vec<CommitMsg>, ReadError> {
+    if merging() {
+        return Ok(Vec::new());
+    }
+    Ok(check(&files::read(Path::new(path))?).into_iter().collect())
+}
+
+/// Whether git is making a merge commit, which keeps git's own wording.
+fn merging() -> bool {
+    Command::new("git")
+        .args(["rev-parse", "-q", "--verify", "MERGE_HEAD"])
+        .output()
+        .is_ok_and(|out| out.status.success())
+}
+
+/// The first rule `text` breaks, as git keeps it: without comment lines
+/// and without everything from the scissors line on.
+fn check(text: &str) -> Option<CommitMsg> {
+    let kept: Vec<&str> = text
+        .lines()
+        .take_while(|line| !SCISSORS.is_match(line))
+        .filter(|line| !line.starts_with('#'))
+        .collect();
+    let mut kept = kept.join("\n");
+    kept.truncate(kept.trim_end_matches('\n').len());
+    let mut lines = kept.split('\n');
+    let subject = lines.next().unwrap_or_default();
+    let second = lines.next().unwrap_or_default();
+    let body: Vec<&str> = lines.collect();
+    if ["fixup! ", "squash! ", "amend! "]
+        .iter()
+        .any(|p| subject.starts_with(p))
+    {
+        return None;
+    }
+    let owned = || subject.to_owned();
+    if subject.is_empty() {
+        return Some(CommitMsg::Empty);
+    }
+    let length = subject.chars().count();
+    if length > MAX_SUBJECT {
+        return Some(CommitMsg::Long {
+            subject: owned(),
+            length,
+        });
+    }
+    if subject.ends_with('.') {
+        return Some(CommitMsg::FullStop(owned()));
+    }
+    if ISSUE.is_match(subject) {
+        return Some(CommitMsg::IssueNumber(owned()));
+    }
+    let unquoted = CODE_SPAN.replace_all(subject, "");
+    for word in unquoted.split_whitespace() {
+        let first = word
+            .strip_prefix(['(', '"', '\'', '['])
+            .unwrap_or(word)
+            .chars()
+            .next();
+        if first.is_some_and(char::is_lowercase) {
+            return Some(CommitMsg::NotTitleCase {
+                subject: owned(),
+                word: word.to_owned(),
+            });
+        }
+    }
+    if !second.is_empty() {
+        return Some(CommitMsg::NoBlankLine(second.to_owned()));
+    }
+    if body.iter().all(|line| line.trim().is_empty()) {
+        return Some(CommitMsg::NoBody(owned()));
+    }
+    let prose = body
+        .iter()
+        .any(|line| !LIST_ITEM.is_match(line) && line.chars().any(char::is_alphabetic));
+    if !prose {
+        return Some(CommitMsg::OnlyList(
+            body.first().copied().unwrap_or_default().to_owned(),
+        ));
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn good_messages_pass() {
+        for text in [
+            "Start The Repo From The Plan\n\nIt brings in the rules.\n",
+            "Initial Commit\n\nThe skeleton: rules, flake and checks.\n",
+            "Add `wmonad log` Filters\n\nWhy it matters.\n",
+            "Fix The Layout Crash\n\nIt crashed. Closes #42\n",
+            "Fix The Crash\n\nWhy.\n# - a comment that looks like a list item\n",
+            "fixup! Fix The Crash\n",
+            "squash! fix it\n",
+            "amend! fix it\n",
+            "Fix The Crash\n\nThe layout crashed on an empty tag. This change:\n\n- guards the empty case\n- adds a property for it\n",
+            "Fix (The) \"Quoted\" 'Words' [Too]\n\nWhy.\n",
+            "Fix The Crash\n\nWhy.\n# ------------------------ >8 ------------------------\n- only a list below\n",
+        ] {
+            assert_eq!(check(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn everything_below_the_scissors_is_dropped() {
+        let text = "Fix The Crash\n# ------------------------ >8 ------------------------\nWhy.\n";
+        assert_eq!(
+            check(text),
+            Some(CommitMsg::NoBody("Fix The Crash".to_owned()))
+        );
+    }
+
+    #[test]
+    fn an_empty_message_is_refused() {
+        assert_eq!(check("\n"), Some(CommitMsg::Empty));
+        assert_eq!(check("# only a comment\n"), Some(CommitMsg::Empty));
+    }
+
+    #[test]
+    fn a_lowercase_word_is_refused() {
+        assert_eq!(
+            check("Fix the layout crash\n\nWhy.\n"),
+            Some(CommitMsg::NotTitleCase {
+                subject: "Fix the layout crash".to_owned(),
+                word: "the".to_owned()
+            })
+        );
+        assert!(matches!(
+            check("feat(wm): Match Tags\n\nWhy.\n"),
+            Some(CommitMsg::NotTitleCase { .. })
+        ));
+        assert!(matches!(
+            check("Fix (the) Crash\n\nWhy.\n"),
+            Some(CommitMsg::NotTitleCase { .. })
+        ));
+    }
+
+    #[test]
+    fn a_full_stop_is_refused() {
+        assert_eq!(
+            check("Fix The Crash.\n\nWhy.\n"),
+            Some(CommitMsg::FullStop("Fix The Crash.".to_owned()))
+        );
+    }
+
+    #[test]
+    fn an_issue_number_in_the_subject_is_refused() {
+        assert!(matches!(
+            check("Fix #42 Crash\n\nWhy.\n"),
+            Some(CommitMsg::IssueNumber(_))
+        ));
+        assert_eq!(check("Fix # Crash\n\nWhy.\n"), None);
+    }
+
+    #[test]
+    fn a_long_subject_is_refused_by_characters() {
+        let at_limit = format!("{}\n\nWhy.\n", "É".repeat(MAX_SUBJECT));
+        assert_eq!(check(&at_limit), None);
+        let long = format!("{}Long\n\nWhy.\n", "A".repeat(MAX_SUBJECT - 3));
+        assert_eq!(
+            check(&long),
+            Some(CommitMsg::Long {
+                subject: format!("{}Long", "A".repeat(MAX_SUBJECT - 3)),
+                length: MAX_SUBJECT + 1
+            })
+        );
+    }
+
+    #[test]
+    fn a_missing_blank_line_is_refused() {
+        assert_eq!(
+            check("Fix The Crash\nWhy.\n"),
+            Some(CommitMsg::NoBlankLine("Why.".to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_missing_body_is_refused() {
+        assert_eq!(
+            check("Fix The Crash\n"),
+            Some(CommitMsg::NoBody("Fix The Crash".to_owned()))
+        );
+        assert_eq!(
+            check("Fix The Crash\n\n   \n\t\n"),
+            Some(CommitMsg::NoBody("Fix The Crash".to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_body_that_is_only_a_list_is_refused() {
+        assert_eq!(
+            check("Fix The Crash\n\n- one\n- two\n"),
+            Some(CommitMsg::OnlyList("- one".to_owned()))
+        );
+        assert!(matches!(
+            check("Fix The Crash\n\n1. one\n2) two\n"),
+            Some(CommitMsg::OnlyList(_))
+        ));
+        assert_eq!(
+            check("Fix The Crash\n\n- one\n42\n"),
+            Some(CommitMsg::OnlyList("- one".to_owned()))
+        );
+    }
+
+    #[test]
+    fn the_report_shows_the_line_the_fix_and_the_rules() {
+        let found = check("Fix The Crash.\n\nWhy.\n")
+            .into_iter()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            CommitMsg::stderr(&found),
+            "\ncommit-msg: the subject ends with a full stop.\n\n    Fix The Crash.\n\nDrop the full stop.\n\nRules: docs/agents/commits-and-prs.md, \"The commit message\"\n\n"
+        );
+        let empty = vec![CommitMsg::Empty];
+        assert!(
+            CommitMsg::stderr(&empty)
+                .starts_with("\ncommit-msg: the message is empty.\n\n    \n\nWrite a subject line")
+        );
+    }
+}
