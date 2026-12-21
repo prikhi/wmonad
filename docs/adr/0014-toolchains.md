@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -10,6 +10,10 @@ wmonad builds with GHC and with Rust. Rust releases a new stable every six
 weeks. Users who build a config bring their own GHC, often from Stack.
 CI must stay reproducible, yet it must notice when newer toolchains
 break the build.
+
+Not contentious: the owner ruled in session: "newest rust stable is good, but we
+need some mechanism for allowing it to be regularly bumped", and later moved
+that bump job to M5 (#205).
 
 ## Decision
 

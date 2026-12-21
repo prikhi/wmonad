@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -11,6 +11,10 @@ and the protocol between the compositor and the WM. Haskell packages on
 Hackage follow the Package Versioning Policy (PVP). Until the first
 Hackage upload, the only user runs a matched compositor and WM from one
 build.
+
+Not contentious: the owner ruled in session, on issue #148: "that seems fine",
+and on versions: "0.0 is pre-hackage, annotated git tags in repo only, 0.1 and
+strict version adherence is for hackage upload".
 
 ## Decision
 

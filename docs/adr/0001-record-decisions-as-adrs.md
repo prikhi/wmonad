@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -10,6 +10,9 @@ wmonad is designed before it is built, and agents write most of its code.
 Each agent reads only the rule files and the issue in front of it. A
 decision that lives only in `docs/architecture.md` or in an old issue
 thread is easy to miss, and easy to undo without seeing why it was made.
+
+Not contentious: the owner set this process in session: "I should only decide
+contentious things."
 
 ## Decision
 

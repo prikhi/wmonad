@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -10,6 +10,9 @@ Coding agents write most of wmonad, several at a time. They share one
 GitHub account with the owner. They need a way to divide the work and to
 ask questions. They also need to land changes without the owner merging
 each one by hand.
+
+Not contentious: AGENTS.md and `docs/agents/planning.md` settle it, from the
+owner's rulings in session.
 
 ## Decision
 

@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -10,6 +10,9 @@ wmonad replaces a long-lived, much-edited xmonad config. Its users change
 how their window manager behaves, try it, and change their minds. A
 window manager that fixes one workflow forces a fork or a patch for each
 of those changes.
+
+Not contentious: the owner ruled in session that behavior is configurable and
+the docs mark it: "important to highlight what is configurable/fixed".
 
 ## Decision
 

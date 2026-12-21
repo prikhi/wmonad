@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -10,6 +10,9 @@ A compositor has to call C libraries for DRM, EGL and the seat, and it
 spawns children with extra file descriptors. Both need `unsafe` Rust.
 Everything else, from compositor policy to text drawing, does not. An
 `unsafe` mistake can corrupt memory anywhere in the process.
+
+Not contentious: `docs/agents/rust.md` and issue #12 settle it. ADR 0019 removes
+the WM's need for `wmonad-spawn`, and the split by safety still holds.
 
 ## Decision
 

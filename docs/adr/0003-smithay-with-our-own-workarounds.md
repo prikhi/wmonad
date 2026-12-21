@@ -2,13 +2,16 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
 The compositor needs a Wayland server, the protocol implementations that
 apps expect, DRM/KMS output, input and XWayland. wmonad's compositor is
 written in Rust (ADR 0002, ADR 0011).
+
+Not contentious: settled in issue #147 ("why would we fork anything?") and
+listed in issue #12. Nothing contests it.
 
 ## Decision
 

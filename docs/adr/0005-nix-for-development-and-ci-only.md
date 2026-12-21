@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -10,6 +10,9 @@ wmonad needs a Rust toolchain, GHC, the Haskell packages, formatters,
 linters and the git hooks, all at versions that agree. Contributors and CI
 must get the same tools. Users, though, install a window manager from
 their distribution, and most do not run Nix.
+
+Not contentious: `docs/architecture.md` sections 1 and 3 and issue #12 settle
+it. Nothing contests it.
 
 ## Decision
 

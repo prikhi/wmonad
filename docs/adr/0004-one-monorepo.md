@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -10,6 +10,9 @@ wmonad has a Rust compositor and a Haskell window manager. They share one
 artifact, the protocol schema, and each side's codecs are generated from
 it (ADR 0007). A change to the protocol changes the schema, both sides
 and the docs.
+
+Not contentious: `docs/architecture.md` section 3 and issue #12 settle it.
+Nothing contests it.
 
 ## Decision
 
