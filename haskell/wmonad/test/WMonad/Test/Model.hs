@@ -125,19 +125,18 @@ genConnection = Connection <$> Gen.element [startOnFirst, startOnLast] <*> Gen.b
 
 -- | An output start a config could write: the config's last tag.
 startOnLast :: OutputStart
-startOnLast = OutputStart{outputStartName = valid (mkChoiceName "last"), outputStartPick = \new -> case NonEmpty.reverse (newOutputTags new) of lastTag :| _ -> lastTag}
+startOnLast = OutputStart{outputStartName = valid (mkChoiceName "last"), outputStartPick = NonEmpty.last . newOutputTags}
 
 -- | A landing a config could write: the tag the focused output shows last.
 landLastViewed :: Landing
-landLastViewed = Landing{landingName = valid (mkChoiceName "last viewed"), landingPick = \new -> case NonEmpty.reverse (newWindowViewed new) of lastTag :| _ -> pure lastTag}
+landLastViewed = Landing{landingName = valid (mkChoiceName "last viewed"), landingPick = pure . NonEmpty.last . newWindowViewed}
 
 -- | A departure a config could write: the first staying window in the tag's order.
 focusMaster :: Departure
 focusMaster =
     Departure
         { departureName = valid (mkChoiceName "master")
-        , departurePick = \leaving -> case NonEmpty.prependList (leavingBefore leaving <> leavingAfter leaving) (leavingRecent leaving) of
-            master :| _ -> master
+        , departurePick = \leaving -> NonEmpty.head (NonEmpty.prependList (leavingBefore leaving <> leavingAfter leaving) (leavingRecent leaving))
         }
 
 -- | A tag of one of the generated outputs and names.
