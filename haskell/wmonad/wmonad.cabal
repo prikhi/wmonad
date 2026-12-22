@@ -150,6 +150,8 @@ test-suite wmonad-test
     SocketTest
     WMonad.Runtime.Control.InternalTest
     WMonad.Test
+    WMonad.Test.Assert
+    WMonad.Test.SupportTest
 
   build-depends:
     aeson >=2.2 && <2.3,

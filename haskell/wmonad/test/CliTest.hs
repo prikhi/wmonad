@@ -2,11 +2,11 @@
 module CliTest (tests) where
 
 import Data.Either (isLeft)
-import Data.List (isInfixOf)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, testCase, (@?=))
 import WMonad.Cli
 import WMonad.Runtime.Control (Request (DumpState, Quit, Version))
+import WMonad.Test.Assert (assertInfix)
 
 tests :: TestTree
 tests =
@@ -39,17 +39,17 @@ refusals = do
     assertBool "an unknown subcommand" (isLeft (parseCommand ["frobnicate"]))
   where
     refused args fragment = case parseCommand args of
-        Left message -> assertBool message (fragment `isInfixOf` message)
+        Left message -> assertInfix fragment message
         Right command -> assertBool ("parsed: " <> show command) False
 
 helpTexts :: IO ()
 helpTexts = do
-    assertBool "top help names msg" ("msg" `isInfixOf` helpFor TopHelp)
-    assertBool "msg help lists the requests" ("version, quit, dump-state" `isInfixOf` helpFor MsgHelp)
+    assertInfix "msg" (helpFor TopHelp)
+    assertInfix "version, quit, dump-state" (helpFor MsgHelp)
 
 teaching :: IO ()
 teaching = do
-    assertBool "msg usage" ("Usage: wmonad msg [OPTIONS] REQUEST" `isInfixOf` refusalTeaching ["msg", "bogus"])
-    assertBool "msg help" ("wmonad msg --help" `isInfixOf` refusalTeaching ["msg", "bogus"])
-    assertBool "top usage" ("Usage: wmonad [COMMAND]" `isInfixOf` refusalTeaching ["frobnicate"])
-    assertBool "top help" ("Run `wmonad --help`" `isInfixOf` refusalTeaching ["frobnicate"])
+    assertInfix "Usage: wmonad msg [OPTIONS] REQUEST" (refusalTeaching ["msg", "bogus"])
+    assertInfix "wmonad msg --help" (refusalTeaching ["msg", "bogus"])
+    assertInfix "Usage: wmonad [COMMAND]" (refusalTeaching ["frobnicate"])
+    assertInfix "Run `wmonad --help`" (refusalTeaching ["frobnicate"])

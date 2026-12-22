@@ -5,8 +5,11 @@ values of the model, built through the smart constructors only.
 -}
 module WMonad.Test (
     -- * Fixed values
+    valid,
     tagNamed,
     outputNamed,
+    left,
+    right,
     window,
     plainProps,
 
@@ -29,13 +32,24 @@ import WMonad.Core.Layout
 import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Window
 
+{- | The value a smart constructor or an operation gave, which the test
+knows is valid. A refusal stops the test with what was refused.
+-}
+valid :: (Show e) => Either e a -> a
+valid = either (error . show) id
+
 -- | The tag name with this text, which must be a valid name.
 tagNamed :: Text -> TagName
-tagNamed = either (error . show) id . mkTagName
+tagNamed = valid . mkTagName
 
 -- | The output key with this text, which must be a valid key.
 outputNamed :: Text -> OutputId
-outputNamed = either (error . show) id . mkOutputId
+outputNamed = valid . mkOutputId
+
+-- | Two outputs that tests place side by side.
+left, right :: OutputId
+left = outputNamed "left"
+right = outputNamed "right"
 
 -- | The window with this number.
 window :: Word64 -> WindowId

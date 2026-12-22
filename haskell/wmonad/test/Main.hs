@@ -9,6 +9,7 @@ import SocketTest qualified
 import System.Environment (lookupEnv)
 import Test.Tasty (defaultMain, testGroup)
 import WMonad.Runtime.Control.InternalTest qualified as ControlInternalTest
+import WMonad.Test.SupportTest qualified as SupportTest
 
 {- | Run every test of the package. 'SocketTest' starts this program again
 as a stand-in WM, which the role variable selects.
@@ -23,5 +24,5 @@ main = do
             defaultMain
                 ( testGroup
                     "wmonad"
-                    [CoreTest.tests, ModelTest.tests, ControlTest.tests, ControlInternalTest.tests, CliTest.tests, SocketTest.tests]
+                    [CoreTest.tests, ModelTest.tests, ControlTest.tests, ControlInternalTest.tests, CliTest.tests, SocketTest.tests, SupportTest.tests]
                 )

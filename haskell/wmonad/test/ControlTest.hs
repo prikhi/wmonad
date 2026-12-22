@@ -11,7 +11,6 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BC
 import Data.Either (isLeft)
-import Data.List (isInfixOf)
 import Data.Text qualified as T
 import Network.Socket
 import Network.Socket.ByteString (recv, sendAll)
@@ -21,6 +20,7 @@ import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 import WMonad.Runtime.Control
+import WMonad.Test.Assert (assertInfix, assertNotInfix)
 
 tests :: TestTree
 tests =
@@ -92,10 +92,8 @@ requestLine = do
 
 replies :: IO ()
 replies = do
-    case decodeReply (BC.pack "{\"reply\":\"version\",\"compositor\":\"0.0.0\"}") of
-        Right (Answered fields) ->
-            KeyMap.lookup (Key.fromString "compositor") fields @?= Just (Aeson.String (T.pack "0.0.0"))
-        other -> assertFailure ("not answered: " <> show other)
+    fields <- answered (decodeReply (BC.pack "{\"reply\":\"version\",\"compositor\":\"0.0.0\"}"))
+    KeyMap.lookup (Key.fromString "compositor") fields @?= Just (Aeson.String (T.pack "0.0.0"))
     decodeReply (BC.pack "{\"error\":\"busy\",\"message\":\"close one\"}")
         @?= Right (Refused (Refusal (T.pack "busy") (T.pack "close one")))
 
@@ -111,8 +109,8 @@ connectMessage :: IO ()
 connectMessage = do
     let err = mkIOError doesNotExistErrorType "Network.Socket.connect: <socket: 6>" Nothing Nothing
         message = describeControlError "/run/wmonad/wayland-1.sock" (CannotConnect err)
-    assertBool message ("the socket does not exist" `isInfixOf` message)
-    assertBool message (not ("<socket" `isInfixOf` message))
+    assertInfix "the socket does not exist" message
+    assertNotInfix "<socket" message
 
 -- sendRequest --------------------------------------------------------------
 
@@ -145,17 +143,21 @@ readUntilNewline conn acc
         chunk <- recv conn 4096
         if BS.null chunk then pure acc else readUntilNewline conn (acc <> chunk)
 
+-- | The fields of an answer; any other result fails the test.
+answered :: Either ControlError Reply -> IO Aeson.Object
+answered = \case
+    Right (Answered fields) -> pure fields
+    other -> assertFailure ("not answered: " <> show other)
+
 exchangeAnswered :: IO ()
 exchangeAnswered =
     -- The reply is longer than one read, so the client must join reads.
     withServer (Just [BC.pack ("{\"reply\":\"version\",\"compositor\":\"" <> long <> "\"}\n")]) $ \path request -> do
         reply <- sendRequest path Version
         request >>= (@?= encodeRequest Version)
-        case reply of
-            Right (Answered fields) ->
-                KeyMap.lookup (Key.fromString "compositor") fields
-                    @?= Just (Aeson.String (T.pack long))
-            other -> assertFailure ("not answered: " <> show other)
+        fields <- answered reply
+        KeyMap.lookup (Key.fromString "compositor") fields
+            @?= Just (Aeson.String (T.pack long))
   where
     long = replicate 10_000 'x'
 

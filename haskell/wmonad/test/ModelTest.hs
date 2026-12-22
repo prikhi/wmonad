@@ -186,10 +186,6 @@ validAfterEveryStep = property $ do
         annotateShow model
         validModel model === []
 
-left, right :: OutputId
-left = outputNamed "left"
-right = outputNamed "right"
-
 term, www, ghost :: TagName
 term = tagNamed "term"
 www = tagNamed "www"
@@ -221,7 +217,7 @@ reconnect = do
 
 insertPlaces :: IO ()
 insertPlaces = do
-    let model = either (error . show) id (insertWindow (window 2) (plainProps "two") (TagId left term) base)
+    let model = valid (insertWindow (window 2) (plainProps "two") (TagId left term) base)
     windowsOn (TagId left term) model @?= Just [window 2, window 1]
     focusOn (TagId left term) model @?= Just (window 2)
     tagsOf (window 2) model @?= Just (TagId left term :| [])
@@ -261,7 +257,7 @@ cannot build that yet, so the test stores it by hand and checks it first.
 -}
 visibleOnce :: IO ()
 visibleOnce = do
-    let withTwo = either (error . show) id (insertWindow (window 2) (plainProps "two") (TagId left www) base)
+    let withTwo = valid (insertWindow (window 2) (plainProps "two") (TagId left www) base)
         shared =
             withTwo
                 { modelWindows = Map.adjust (\w -> w{windowTagNames = term :| [www]}) (window 1) (modelWindows withTwo)
@@ -278,7 +274,7 @@ visibleOnce = do
 -- | No operation moves a tag's focus yet, so the test moves it in the stored order.
 focusNotMaster :: IO ()
 focusNotMaster = do
-    let two = either (error . show) id (insertWindow (window 2) (plainProps "two") (TagId left term) base)
+    let two = valid (insertWindow (window 2) (plainProps "two") (TagId left term) base)
         refocused = two{modelTags = Map.adjust (\(Tag order) -> Tag (focusElement (Single (window 1)) order)) (TagId left term) (modelTags two)}
     focusOn (TagId left term) two @?= Just (window 2)
     windowsOn (TagId left term) refocused @?= Just [window 2, window 1]
@@ -290,7 +286,7 @@ focusNotMaster = do
 -- | One output with two tags, showing the first, and window 1 on it.
 base :: Model
 base =
-    either (error . show) id $
+    valid $
         insertWindow (window 1) (plainProps "one") (TagId left term) (connectOutput [term, www] left screen emptyModel)
 
 setTags :: NonEmpty TagName -> Model -> Model
