@@ -24,6 +24,8 @@ module WMonad.Test.Model (
     genNames,
     genTagId,
     genArrival,
+    genLibraryArrival,
+    placeAfterFirst,
     genDeparture,
     genLanding,
     genConnection,
@@ -40,6 +42,7 @@ import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
+import Data.Maybe (listToMaybe)
 import Hedgehog (Gen)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
@@ -105,7 +108,15 @@ genOp =
 
 -- | Any place in a tag's order, with or without the focus.
 genArrival :: Gen Arrival
-genArrival = Arrival <$> Gen.enumBounded <*> Gen.bool
+genArrival = Arrival <$> Gen.element [atMaster, aboveFocus, belowFocus, atEnd, placeAfterFirst] <*> Gen.bool
+
+-- | One of the library's arrivals, with or without the focus.
+genLibraryArrival :: Gen Arrival
+genLibraryArrival = Arrival <$> Gen.element [atMaster, aboveFocus, belowFocus, atEnd] <*> Gen.bool
+
+-- | A place a config could write: just after the tag's first window.
+placeAfterFirst :: Place
+placeAfterFirst = Place{placeName = valid (mkChoiceName "after first"), placePick = \arriving -> listToMaybe (drop 1 (arrivingBefore arriving <> toList (arrivingFocus arriving) <> arrivingAfter arriving))}
 
 {- | One of the library's departures, or one a config could write: the
 master, the first staying window in the tag's order.

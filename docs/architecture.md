@@ -800,9 +800,13 @@ so its caller can report why.
   the window itself closes.
 - Where a window lands on a tag it comes to is a config value: an
   `Arrival`, a place in the tag's order and whether the window takes the
-  tag's focus. The places are the master place, just above or just below
-  the focused window, and the end. The default is the master place with
-  the focus. `configArrival` sets it for a new window. The move and
+  tag's focus. The place is a named choice (ADR 0015). Its pick is given
+  the tag's windows split at the focus, and what each window and the
+  arriving one report. It names the window to land just before, or none
+  to land last. The library's places are `atMaster`, the master place,
+  `aboveFocus` and `belowFocus`, just above or just below the focused
+  window, and `atEnd`. The default is the master place with the
+  focus. `configArrival` sets it for a new window. The move and
   toggle operations each take one from their caller. The actions that
   call them read theirs from the config, and come with issue #52.
 - Which tags a new window opens on, when no rule names them, is a config

@@ -21,7 +21,12 @@ module WMonad.Core.Model (
     emptyModel,
 
     -- * How a window comes to a tag
+    Arriving (..),
     Place (..),
+    atMaster,
+    aboveFocus,
+    belowFocus,
+    atEnd,
     Arrival (..),
     defaultArrival,
 
@@ -248,7 +253,7 @@ insertWindow :: Arrival -> WindowId -> WindowProps -> TagId -> Model -> Either I
 insertWindow arrival window props tag model = case IndexedMap.lookup window (modelWindows model) of
     Just _ -> Left (WindowExists window)
     Nothing ->
-        let (spot, made) = arrive arrival tag model
+        let (spot, made) = arrive arrival props tag model
          in Right (putWindow window Window{windowProps = props, windowOutput = tagOutput tag, windowSpots = NonEmptyMap.singleton (tagName tag) spot} made)
 
 -- | Why a new window cannot be opened on the focused output.
@@ -278,7 +283,7 @@ openWindow arrival landing window props model = case focusedOutput model >>= Non
 -- | Put a window on one more tag, arriving there as the 'Arrival' says.
 addSpot :: Arrival -> TagId -> WindowId -> Window -> Model -> Model
 addSpot arrival tag window known model =
-    let (spot, made) = arrive arrival tag model
+    let (spot, made) = arrive arrival (windowProps known) tag model
      in putWindow window known{windowSpots = NonEmptyMap.insert (tagName tag) spot (windowSpots known)} made
 
 {- | Take a window out of the model, and so out of every tag. Where it had
@@ -405,18 +410,58 @@ onSpot window tag change model = case IndexedMap.lookup window (modelWindows mod
             model{modelWindows = IndexedMap.insert window known{windowSpots = NonEmptyMap.adjust change (tagName tag) (windowSpots known)} (modelWindows model)}
     _ -> model
 
--- | Where a window lands in a tag's order when it comes to the tag.
+{- | What a 'Place' sees when a window comes to a tag: the tag's windows in
+its order, split at its focus, and what each window's program reports.
+A pick returns one of the tag's windows or none, and its type lets it
+return no other.
+-}
+type Arriving :: Type -> Type
+
+type role Arriving representational
+data Arriving w = Arriving
+    { arrivingBefore :: [w]
+    -- ^ The tag's windows before its focus, in order. All of them when the tag has no focus, which is when it has no window.
+    , arrivingFocus :: Maybe w
+    -- ^ The tag's focused window, if it has a window.
+    , arrivingAfter :: [w]
+    -- ^ The tag's windows after its focus, in order.
+    , arrivingProps :: w -> WindowProps
+    -- ^ What a window of the tag reports about itself.
+    , arrivingWindow :: WindowProps
+    -- ^ What the arriving window reports about itself.
+    }
+
+{- | Where a window lands in a tag's order when it comes to the tag: a
+named choice (ADR 0015). Its pick names the window the arriving one
+lands just before, or none, to land last.
+-}
 type Place :: Type
-data Place
-    = -- | First: the master place.
-      AtMaster
-    | -- | Just before the tag's focused window, as xmonad places a window.
-      AboveFocus
-    | -- | Just after the tag's focused window.
-      BelowFocus
-    | -- | Last, as awesome's @setslave@ places a window.
-      AtEnd
-    deriving stock (Eq, Show, Enum, Bounded)
+data Place = Place
+    { placeName :: !ChoiceName
+    -- ^ What a config check and the docs call the choice.
+    , placePick :: forall w. Arriving w -> Maybe w
+    -- ^ The window to land just before, or none for the end.
+    }
+
+-- | A place shows as its name.
+instance Show Place where
+    showsPrec d place = showParen (d > 10) (showString "Place " . showsPrec 11 (placeName place))
+
+-- | First: the master place.
+atMaster :: Place
+atMaster = Place{placeName = builtIn "master", placePick = \arriving -> listToMaybe (arrivingBefore arriving <> toList (arrivingFocus arriving) <> arrivingAfter arriving)}
+
+-- | Just before the tag's focused window, as xmonad places a window.
+aboveFocus :: Place
+aboveFocus = Place{placeName = builtIn "above focus", placePick = arrivingFocus}
+
+-- | Just after the tag's focused window.
+belowFocus :: Place
+belowFocus = Place{placeName = builtIn "below focus", placePick = listToMaybe . arrivingAfter}
+
+-- | Last, as awesome's @setslave@ places a window.
+atEnd :: Place
+atEnd = Place{placeName = builtIn "end", placePick = const Nothing}
 
 -- | How a window comes to a tag.
 type Arrival :: Type
@@ -428,27 +473,34 @@ data Arrival = Arrival
     tag has the focus either way.
     -}
     }
-    deriving stock (Eq, Show)
+    deriving stock (Show)
 
 -- | The master place, with the tag's focus.
 defaultArrival :: Arrival
-defaultArrival = Arrival{arrivalPlace = AtMaster, arrivalFocus = True}
+defaultArrival = Arrival{arrivalPlace = atMaster, arrivalFocus = True}
 
 {- | Make room on a tag for a window that is not on it. This gives the
 window's spot there, and the model with the tag's other windows moved to
 keep their order around it.
 -}
-arrive :: Arrival -> TagId -> Model -> (Spot, Model)
-arrive arrival tag model = (Spot{spotRank = rank, spotFocusedAt = focusedAt}, made)
+arrive :: Arrival -> WindowProps -> TagId -> Model -> (Spot, Model)
+arrive arrival props tag model = (Spot{spotRank = rank, spotFocusedAt = focusedAt}, made)
   where
     ranked = IndexedMap.group (ByRank tag) (modelWindows model)
-    before = length (takeWhile ((/= focusOn tag model) . Just . snd) ranked)
-    -- With no window on the tag there is no focus, and every place is the first.
-    index = case arrivalPlace arrival of
-        AtMaster -> 0
-        AboveFocus -> min before (length ranked)
-        BelowFocus -> min (before + 1) (length ranked)
-        AtEnd -> length ranked
+    order = [(other, windowProps known) | (_, other) <- ranked, Just known <- [IndexedMap.lookup other (modelWindows model)]]
+    (before, rest) = break ((== focusOn tag model) . Just . fst) order
+    picked =
+        placePick
+            (arrivalPlace arrival)
+            Arriving
+                { arrivingBefore = before
+                , arrivingFocus = listToMaybe rest
+                , arrivingAfter = drop 1 rest
+                , arrivingProps = snd
+                , arrivingWindow = props
+                }
+    -- The arriving window lands just before the picked one, or last.
+    index = maybe (length ranked) (\(other, _) -> length (takeWhile ((/= other) . snd) ranked)) picked
     (rank, made)
         | index == 0 = (maybe 0 (subtract 1 . fst) (listToMaybe ranked), model)
         | index == length ranked = (aboveAll (map fst ranked), model)
@@ -547,7 +599,7 @@ moveToTag arrival departure tag window model = case IndexedMap.lookup window (mo
         | isNothing (spotOn tag known) && tagOutput tag `Map.notMember` modelOutputs model -> Left (MoveNotConnected (tagOutput tag))
         | otherwise ->
             let passed = foldr (passFocus departure window) model (NonEmpty.filter (/= tag) (windowTagIds known))
-                (spot, made) = maybe (arrive arrival tag passed) (,passed) (spotOn tag known)
+                (spot, made) = maybe (arrive arrival (windowProps known) tag passed) (,passed) (spotOn tag known)
              in Right (putWindow window known{windowOutput = tagOutput tag, windowSpots = NonEmptyMap.singleton (tagName tag) spot} made)
 
 -- | Why a tag cannot be added to a window or taken from it.
