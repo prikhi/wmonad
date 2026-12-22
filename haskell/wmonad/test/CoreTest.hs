@@ -6,14 +6,12 @@ module CoreTest (tests) where
 import Data.Foldable (for_)
 import Data.List (tails)
 import Data.List.NonEmpty (NonEmpty ((:|)))
-import Data.Maybe (fromMaybe)
 import Data.Word (Word64)
 import Hedgehog (Gen, Property, forAll, property, (===))
 import Hedgehog qualified as H
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.Golden.Advanced (goldenTest)
 import Test.Tasty.HUnit (testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
 import Text.Read (readMaybe)
@@ -24,6 +22,7 @@ import WMonad.Core.Model.Stored (Model (modelGen, modelNow))
 import WMonad.Core.Model.Tag
 import WMonad.Core.Random (Seed (..), Stream (..), streamGen, take64)
 import WMonad.Test
+import WMonad.Test.Golden (typedGolden)
 
 tests :: TestTree
 tests =
@@ -60,19 +59,9 @@ goldenSeed = Seed 42
 -- | The first 1000 numbers of each stream for seed 42, as typed values.
 streamsGolden :: TestTree
 streamsGolden =
-    goldenTest
-        "the first 1000 numbers of each stream are pinned"
-        (parseGolden <$> readFile goldenFile)
-        (pure (Just actual))
-        compareStreams
-        (writeFile goldenFile . renderGolden . fromMaybe [])
+    typedGolden "the first 1000 numbers of each stream are pinned" goldenFile parseGolden renderGolden actual
   where
     actual = [(s, take64 1000 (streamGen goldenSeed s)) | s <- [minBound .. maxBound]]
-
-compareStreams :: Maybe [(Stream, [Word64])] -> Maybe [(Stream, [Word64])] -> IO (Maybe String)
-compareStreams golden actual
-    | golden == actual = pure Nothing
-    | otherwise = pure (Just "a stream's numbers differ from the golden file")
 
 renderGolden :: [(Stream, [Word64])] -> String
 renderGolden = unlines . concatMap section

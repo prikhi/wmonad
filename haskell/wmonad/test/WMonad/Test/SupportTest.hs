@@ -8,6 +8,7 @@ import Network.Socket.ByteString (sendAll)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, HUnitFailure, assertBool, testCase, (@?=))
 import WMonad.Test.Assert (assertInfix, assertNotInfix)
+import WMonad.Test.Golden (differs)
 import WMonad.Test.Socket (recvExactly, recvLine)
 
 tests :: TestTree
@@ -18,10 +19,17 @@ tests =
             "test support"
             [ testCase "assertInfix fails without the fragment" infixFails
             , testCase "assertNotInfix fails with the fragment" notInfixFails
+            , testCase "a typed golden fails on another value and on a file that does not parse" goldenDiffers
             , testCase "the readers stop at their end" readersStop
             , testCase "the readers return a short read when the peer closes" readersShort
             , testCase "recvExactly takes no more than asked" exactlyNoMore
             ]
+
+goldenDiffers :: Assertion
+goldenDiffers = do
+    differs "file" (Just 'a') (Just 'a') @?= Nothing
+    maybe (fail "equal") (assertInfix "differs") (differs "file" (Just 'a') (Just 'b'))
+    maybe (fail "equal") (assertInfix "does not parse") (differs "file" Nothing (Just 'b'))
 
 -- | The assertion fails.
 fails :: Assertion -> Assertion
