@@ -146,6 +146,24 @@ enum Task {
         #[arg(default_value = ".")]
         root: PathBuf,
     },
+    /// Refuse a shipped crate's direct dependency that contains `unsafe`
+    /// and is not on the allow list in docs/agents/rust.md.
+    UnsafeCrates {
+        /// The cargo that runs `cargo geiger`.
+        #[arg(long, default_value = "cargo")]
+        cargo: PathBuf,
+        /// Read `<crate>.json` reports from this folder instead of running
+        /// cargo-geiger.
+        #[arg(long, conflicts_with = "cargo")]
+        reports: Option<PathBuf>,
+        /// Check nothing unless the branch changes a manifest, the lock
+        /// file or the allow list since it left this base.
+        #[arg(long)]
+        since: Option<String>,
+        /// The repository root.
+        #[arg(default_value = ".")]
+        root: PathBuf,
+    },
     /// Keep `unsafe` Rust in wmonad-backend.
     UnsafePlacement {
         /// The repository root.
@@ -196,6 +214,18 @@ fn main() -> ExitCode {
         Task::Adr { files } => finish(checks::adr::run(&files)),
         Task::CoreReexports { root } => finish(checks::core_reexports::run(&root)),
         Task::InternalFences { root } => finish(checks::internal_fences::run(&root)),
+        Task::UnsafeCrates {
+            cargo,
+            reports,
+            since,
+            root,
+        } => {
+            let reports = reports.as_deref().map_or(
+                checks::unsafe_crates::Reports::Run(&cargo),
+                checks::unsafe_crates::Reports::Saved,
+            );
+            finish(checks::unsafe_crates::run(&root, reports, since.as_deref()))
+        }
         Task::UnsafePlacement { root } => finish(checks::unsafe_placement::run(&root)),
     }
 }

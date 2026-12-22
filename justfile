@@ -35,6 +35,7 @@ _check-fast:
     hlint --hint=checks/hlint-core.yaml haskell/wmonad/core
     cargo clippy --workspace --all-targets --locked -- -D warnings
     cargo deny --offline check licenses bans sources
+    cargo run -q --locked -p xtask -- unsafe-crates --since origin/master
     just _lint-settings
     just _mutants-xtask
 

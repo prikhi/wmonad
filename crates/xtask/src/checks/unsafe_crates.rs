@@ -1,0 +1,734 @@
+//! `unsafe-crates`: a shipped crate depends directly only on third-party
+//! crates that contain no `unsafe`, or on one the allow list names
+//! (`docs/agents/rust.md`, "Third-party crates with `unsafe`").
+//!
+//! cargo-geiger counts the `unsafe` in every crate a workspace crate builds
+//! with. This check runs it once per shipped crate and reads its JSON
+//! report. A listed crate brings its own dependencies with it, so only
+//! direct dependencies count.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::process::Command;
+use std::sync::LazyLock;
+
+use regex::Regex;
+use serde::Deserialize;
+use thiserror::Error;
+
+use crate::files::{self, ReadError};
+use crate::refusal::Refusal;
+use crate::regexes::pattern;
+
+/// The rule file that holds the allow list.
+const RULES_FILE: &str = "docs/agents/rust.md";
+/// The heading of the allow list's section.
+const SECTION: &str = "## Third-party crates with `unsafe`";
+/// Workspace crates that are tools and never ship.
+const TOOLS: [&str; 1] = ["xtask"];
+const RULES: &str = "docs/agents/rust.md, Third-party crates with `unsafe`";
+
+static NAME: LazyLock<Regex> = LazyLock::new(|| pattern("`([^`]+)`"));
+
+/// A direct dependency that brings `unsafe` the allow list does not name.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum UnsafeCrates {
+    /// The dependency contains `unsafe` and is not on the list.
+    NotListed {
+        /// The shipped workspace crate.
+        krate: String,
+        /// The dependency.
+        dependency: String,
+        /// How many `unsafe` items cargo-geiger counted in it.
+        count: u64,
+    },
+    /// cargo-geiger could not count the dependency's `unsafe`.
+    NotCounted {
+        /// The shipped workspace crate.
+        krate: String,
+        /// The dependency.
+        dependency: String,
+    },
+}
+
+impl Refusal for UnsafeCrates {
+    const CHECK: &'static str = "unsafe-crates";
+
+    fn place(&self) -> String {
+        match self {
+            Self::NotListed { krate, .. } | Self::NotCounted { krate, .. } => {
+                format!("crates/{krate}/Cargo.toml")
+            }
+        }
+    }
+
+    fn what(&self) -> String {
+        match self {
+            Self::NotListed {
+                krate,
+                dependency,
+                count,
+            } => format!(
+                "{krate} depends on {dependency}, which has {count} `unsafe` items and is not on the allow list."
+            ),
+            Self::NotCounted { krate, dependency } => format!(
+                "cargo-geiger could not count the `unsafe` in {dependency}, which {krate} depends on."
+            ),
+        }
+    }
+
+    fn fix(&self) -> String {
+        format!(
+            "Use a crate without `unsafe`, or add a row for this one to the allow list in the pull request that adds it ({RULES})."
+        )
+    }
+}
+
+/// Why `unsafe-crates` could not run.
+#[derive(Debug, Error)]
+pub(crate) enum UnsafeCratesError {
+    /// A file or folder could not be read.
+    #[error(transparent)]
+    Read(#[from] ReadError),
+    /// The rule file has no allow list where the check looks.
+    #[error("{RULES_FILE} has no table under {SECTION:?}")]
+    NoAllowList,
+    /// Git could not list what changed since the base.
+    #[error(transparent)]
+    Changed(#[from] files::ChangedError),
+    /// cargo-geiger could not run or failed.
+    #[error("cargo geiger failed for {krate}: {reason}")]
+    Geiger {
+        /// The workspace crate.
+        krate: String,
+        /// What it said, or why it could not run.
+        reason: String,
+    },
+    /// cargo-geiger's report is not the JSON this check reads.
+    #[error("could not read cargo geiger's report for {krate}: {reason}")]
+    Report {
+        /// The workspace crate.
+        krate: String,
+        /// What the parser said.
+        reason: String,
+    },
+}
+
+/// cargo-geiger's JSON report, as far as this check reads it.
+#[derive(Debug, Deserialize)]
+struct Report {
+    packages: Vec<Scanned>,
+}
+
+/// One crate cargo-geiger scanned.
+#[derive(Debug, Deserialize)]
+struct Scanned {
+    package: Package,
+    unsafety: Unsafety,
+}
+
+/// A crate and its direct dependencies. Build-dependencies count: the rule
+/// exempts only dev-dependencies.
+#[derive(Debug, Deserialize)]
+struct Package {
+    id: Id,
+    dependencies: Vec<Id>,
+    #[serde(default)]
+    build_dependencies: Vec<Id>,
+}
+
+/// A crate's name, version and where it comes from.
+#[derive(Debug, Deserialize)]
+struct Id {
+    name: String,
+    version: String,
+    source: Source,
+}
+
+impl Id {
+    /// Whether the crate is one of the workspace's own.
+    const fn in_workspace(&self) -> bool {
+        matches!(self.source, Source::Path(_))
+    }
+
+    /// Whether `other` names the same crate: one name and version, both in
+    /// the workspace or both from outside it.
+    fn same(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.version == other.version
+            && self.in_workspace() == other.in_workspace()
+    }
+}
+
+/// Where a crate comes from: a path in the workspace, a registry or git.
+#[derive(Debug, Deserialize)]
+enum Source {
+    Path(serde::de::IgnoredAny),
+    Registry(serde::de::IgnoredAny),
+    Git(serde::de::IgnoredAny),
+}
+
+/// The `unsafe` counts of a crate's code that is built and that is not.
+#[derive(Debug, Deserialize)]
+struct Unsafety {
+    used: Counts,
+    unused: Counts,
+}
+
+/// `unsafe` counts by kind of item.
+#[derive(Debug, Deserialize)]
+struct Counts {
+    functions: Count,
+    exprs: Count,
+    item_impls: Count,
+    item_traits: Count,
+    methods: Count,
+}
+
+/// The number of `unsafe` items of one kind.
+#[derive(Debug, Deserialize)]
+struct Count {
+    unsafe_: u64,
+}
+
+impl Counts {
+    fn total(&self) -> u64 {
+        [
+            &self.functions,
+            &self.exprs,
+            &self.item_impls,
+            &self.item_traits,
+            &self.methods,
+        ]
+        .iter()
+        .map(|count| count.unsafe_)
+        .sum()
+    }
+}
+
+/// Whether a change to `path`, from the repository root, can change what
+/// this check finds: a manifest, the lock file, the allow list, the check
+/// itself or the pinned cargo-geiger.
+fn touches(path: &str) -> bool {
+    path == "Cargo.lock"
+        || path == "Cargo.toml"
+        || path.ends_with("/Cargo.toml")
+        || path == RULES_FILE
+        || path == "crates/xtask/src/checks/unsafe_crates.rs"
+        || path == "flake.lock"
+}
+
+/// Where cargo-geiger's reports come from.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Reports<'a> {
+    /// Run `cargo geiger` with this cargo, once per crate.
+    Run(&'a Path),
+    /// Read `<crate>.json` from this folder, made beforehand.
+    Saved(&'a Path),
+}
+
+/// Check every shipped crate under `root` against its cargo-geiger report
+/// from `reports`. Given `since`, a base such as `origin/master`, it checks
+/// nothing unless the branch changes what it reads since it left that base.
+///
+/// # Errors
+///
+/// Fails when git cannot list the changes since `since`, the allow list,
+/// the crates or a saved report cannot be read, or cargo-geiger fails or
+/// reports something this check cannot read.
+pub(crate) fn run(
+    root: &Path,
+    reports: Reports<'_>,
+    since: Option<&str>,
+) -> Result<Vec<UnsafeCrates>, UnsafeCratesError> {
+    if let Some(base) = since
+        && !files::changed_since(root, base)?
+            .iter()
+            .any(|path| touches(path))
+    {
+        return Ok(Vec::new());
+    }
+    let allowed = allow_list(&files::read(&root.join(RULES_FILE))?)?;
+    let mut refusals = Vec::new();
+    for krate in shipped(root)? {
+        let report = match reports {
+            Reports::Run(cargo) => geiger_report(
+                cargo,
+                &krate,
+                &root.join("crates").join(&krate).join("Cargo.toml"),
+            )?,
+            Reports::Saved(dir) => files::read(&dir.join(format!("{krate}.json")))?,
+        };
+        refusals.extend(check(&krate, &report, &allowed)?);
+    }
+    Ok(refusals)
+}
+
+/// The crate names in the allow list's table: every name in backticks in
+/// each row's first cell.
+fn allow_list(rules: &str) -> Result<BTreeSet<String>, UnsafeCratesError> {
+    let section = rules
+        .split_once(SECTION)
+        .map(|(_, rest)| rest.split("\n## ").next().unwrap_or_default())
+        .ok_or(UnsafeCratesError::NoAllowList)?;
+    let names: BTreeSet<String> = section
+        .lines()
+        .filter(|line| line.starts_with('|'))
+        .skip(2)
+        .filter_map(|row| row.split('|').nth(1))
+        .flat_map(|cell| NAME.captures_iter(cell).filter_map(|c| c.get(1)))
+        .map(|name| name.as_str().to_owned())
+        .collect();
+    if names.is_empty() {
+        return Err(UnsafeCratesError::NoAllowList);
+    }
+    Ok(names)
+}
+
+/// The workspace crates under `root/crates` that ship: every folder with a
+/// `Cargo.toml`, minus the tools.
+fn shipped(root: &Path) -> Result<Vec<String>, UnsafeCratesError> {
+    let mut crates: Vec<String> = files::entries(&root.join("crates"))?
+        .into_iter()
+        .filter(|entry| entry.path().join("Cargo.toml").is_file())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| !TOOLS.contains(&name.as_str()))
+        .collect();
+    crates.sort();
+    Ok(crates)
+}
+
+/// cargo-geiger's JSON report for the crate whose manifest is `manifest`,
+/// run through `cargo`.
+fn geiger_report(cargo: &Path, krate: &str, manifest: &Path) -> Result<String, UnsafeCratesError> {
+    let failed = |reason: String| UnsafeCratesError::Geiger {
+        krate: krate.to_owned(),
+        reason,
+    };
+    let manifest = std::path::absolute(manifest).map_err(|e| failed(e.to_string()))?;
+    let out = Command::new(cargo)
+        .arg("geiger")
+        .arg("--manifest-path")
+        .arg(&manifest)
+        .args(["--offline", "--output-format", "Json"])
+        .output()
+        .map_err(|e| failed(e.to_string()))?;
+    if !out.status.success() {
+        return Err(failed(
+            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The refusals for `krate` from its cargo-geiger `report`.
+fn check(
+    krate: &str,
+    report: &str,
+    allowed: &BTreeSet<String>,
+) -> Result<Vec<UnsafeCrates>, UnsafeCratesError> {
+    let report: Report = serde_json::from_str(report).map_err(|e| UnsafeCratesError::Report {
+        krate: krate.to_owned(),
+        reason: e.to_string(),
+    })?;
+    let root = report
+        .packages
+        .iter()
+        .find(|scanned| scanned.package.id.name == krate && scanned.package.id.in_workspace())
+        .ok_or_else(|| UnsafeCratesError::Report {
+            krate: krate.to_owned(),
+            reason: "the report does not cover the crate itself".to_owned(),
+        })?;
+    let mut refusals = Vec::new();
+    let direct = root
+        .package
+        .dependencies
+        .iter()
+        .chain(&root.package.build_dependencies);
+    for dependency in direct {
+        if dependency.in_workspace() || allowed.contains(&dependency.name) {
+            continue;
+        }
+        let scanned = report
+            .packages
+            .iter()
+            .find(|scanned| scanned.package.id.same(dependency));
+        match scanned {
+            None => refusals.push(UnsafeCrates::NotCounted {
+                krate: krate.to_owned(),
+                dependency: dependency.name.clone(),
+            }),
+            Some(scanned) => {
+                let count = scanned.unsafety.used.total() + scanned.unsafety.unused.total();
+                if count > 0 {
+                    refusals.push(UnsafeCrates::NotListed {
+                        krate: krate.to_owned(),
+                        dependency: dependency.name.clone(),
+                        count,
+                    });
+                }
+            }
+        }
+    }
+    Ok(refusals)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::support::{Repo, executable, write_file};
+
+    const RULES_TEXT: &str = "# Rust\n\n## Third-party crates with `unsafe`\n\nText.\n\n| Crate | Used for |\n| --- | --- |\n| `rustix` | system calls |\n| `tracing`, `tracing-log` | logging |\n\n## Rules\n\n| `later` | not the list |\n";
+
+    /// A crate's id in a report: in the workspace when `path` is true.
+    fn id(name: &str, version: &str, path: bool) -> String {
+        let source = if path {
+            r#"{"Path": "file:///w"}"#
+        } else {
+            r#"{"Registry": {"name": "crates.io", "url": "u"}}"#
+        };
+        format!(r#"{{"name": "{name}", "version": "{version}", "source": {source}}}"#)
+    }
+
+    /// One scanned crate with `used` and `unused` unsafe expressions.
+    fn scanned(id: &str, deps: &[String], used: u64, unused: u64) -> String {
+        let counts = |n: u64| {
+            format!(
+                r#"{{"functions": {{"safe": 1, "unsafe_": 0}}, "exprs": {{"safe": 1, "unsafe_": {n}}}, "item_impls": {{"safe": 0, "unsafe_": 0}}, "item_traits": {{"safe": 0, "unsafe_": 0}}, "methods": {{"safe": 0, "unsafe_": 0}}}}"#
+            )
+        };
+        format!(
+            r#"{{"package": {{"id": {id}, "dependencies": [{}], "dev_dependencies": [], "build_dependencies": []}}, "unsafety": {{"used": {}, "unused": {}, "forbids_unsafe": false}}}}"#,
+            deps.join(", "),
+            counts(used),
+            counts(unused)
+        )
+    }
+
+    fn report(packages: &[String]) -> String {
+        format!(
+            r#"{{"packages": [{}], "packages_without_metrics": [], "used_but_not_scanned_files": []}}"#,
+            packages.join(", ")
+        )
+    }
+
+    fn allowed() -> BTreeSet<String> {
+        allow_list(RULES_TEXT).unwrap()
+    }
+
+    /// The report for `wmonad-text` depending on `deps`, each scanned with
+    /// its `(used, unused)` unsafe counts.
+    fn text_with(deps: &[(&str, u64, u64)]) -> String {
+        let ids: Vec<String> = deps.iter().map(|(n, ..)| id(n, "1.0.0", false)).collect();
+        let mut packages = vec![scanned(&id("wmonad-text", "0.0.0", true), &ids, 0, 0)];
+        for ((_, used, unused), dep) in deps.iter().zip(&ids) {
+            packages.push(scanned(dep, &[], *used, *unused));
+        }
+        report(&packages)
+    }
+
+    #[test]
+    fn the_allow_list_is_every_name_in_the_tables_first_column() {
+        assert_eq!(
+            allowed().into_iter().collect::<Vec<_>>(),
+            ["rustix", "tracing", "tracing-log"]
+        );
+    }
+
+    #[test]
+    fn a_rule_file_without_the_table_is_an_error() {
+        let no_section = RULES_TEXT.replace("Third-party crates", "Other crates");
+        assert!(matches!(
+            allow_list(&no_section),
+            Err(UnsafeCratesError::NoAllowList)
+        ));
+        let no_rows =
+            "## Third-party crates with `unsafe`\n\n| Crate | Used for |\n| --- | --- |\n";
+        assert!(matches!(
+            allow_list(no_rows),
+            Err(UnsafeCratesError::NoAllowList)
+        ));
+    }
+
+    #[test]
+    fn an_unlisted_dependency_with_unsafe_is_refused() {
+        let found = check("wmonad-text", &text_with(&[("memchr", 3, 4)]), &allowed()).unwrap();
+        assert_eq!(
+            found,
+            [UnsafeCrates::NotListed {
+                krate: "wmonad-text".to_owned(),
+                dependency: "memchr".to_owned(),
+                count: 7,
+            }]
+        );
+    }
+
+    #[test]
+    fn unsafe_in_code_that_is_not_built_counts() {
+        let found = check("wmonad-text", &text_with(&[("memchr", 0, 1)]), &allowed()).unwrap();
+        assert_eq!(found.len(), 1);
+    }
+
+    #[test]
+    fn a_listed_or_safe_dependency_passes() {
+        let deps = [("rustix", 9, 0), ("tracing-log", 2, 0), ("thiserror", 0, 0)];
+        assert_eq!(
+            check("wmonad-text", &text_with(&deps), &allowed()).unwrap(),
+            []
+        );
+        // Positive control: the same report refuses rustix off the list.
+        let fewer: BTreeSet<String> = ["tracing-log".to_owned()].into();
+        assert_eq!(
+            check("wmonad-text", &text_with(&deps), &fewer)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_workspace_dependency_is_checked_on_its_own() {
+        let comp = id("wmonad-comp", "0.0.0", true);
+        let text = report(&[
+            scanned(
+                &id("wmonad-compositor", "0.0.0", true),
+                std::slice::from_ref(&comp),
+                0,
+                0,
+            ),
+            scanned(&comp, &[], 5, 0),
+        ]);
+        assert_eq!(check("wmonad-compositor", &text, &allowed()).unwrap(), []);
+    }
+
+    #[test]
+    fn the_scanned_version_is_the_one_depended_on() {
+        let old = id("memchr", "1.0.0", false);
+        let new = id("memchr", "2.0.0", false);
+        let text = report(&[
+            scanned(
+                &id("wmonad-text", "0.0.0", true),
+                std::slice::from_ref(&new),
+                0,
+                0,
+            ),
+            scanned(&old, &[], 0, 0),
+            scanned(&new, &[], 6, 0),
+        ]);
+        let found = check("wmonad-text", &text, &allowed()).unwrap();
+        assert!(
+            matches!(found.as_slice(), [UnsafeCrates::NotListed { count: 6, .. }]),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn a_dependency_with_no_counts_is_refused() {
+        let missing = id("memchr", "1.0.0", false);
+        let text = report(&[scanned(&id("wmonad-text", "0.0.0", true), &[missing], 0, 0)]);
+        assert_eq!(
+            check("wmonad-text", &text, &allowed()).unwrap(),
+            [UnsafeCrates::NotCounted {
+                krate: "wmonad-text".to_owned(),
+                dependency: "memchr".to_owned(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_report_without_the_crate_or_not_json_is_an_error() {
+        let other = report(&[scanned(&id("wmonad-proto", "0.0.0", true), &[], 0, 0)]);
+        assert!(matches!(
+            check("wmonad-text", &other, &allowed()),
+            Err(UnsafeCratesError::Report { .. })
+        ));
+        // A registry crate of the same name is not the workspace crate.
+        let impostor = report(&[scanned(&id("wmonad-text", "0.0.0", false), &[], 0, 0)]);
+        check("wmonad-text", &impostor, &allowed()).unwrap_err();
+        assert!(matches!(
+            check("wmonad-text", "not json", &allowed()),
+            Err(UnsafeCratesError::Report { .. })
+        ));
+    }
+
+    #[test]
+    fn the_refusal_names_the_manifest_and_the_rule() {
+        let refusal = UnsafeCrates::NotListed {
+            krate: "wmonad-text".to_owned(),
+            dependency: "memchr".to_owned(),
+            count: 2,
+        };
+        assert_eq!(refusal.place(), "crates/wmonad-text/Cargo.toml");
+        assert!(
+            refusal
+                .what()
+                .contains("depends on memchr, which has 2 `unsafe` items")
+        );
+        assert!(
+            refusal
+                .fix()
+                .ends_with("(docs/agents/rust.md, Third-party crates with `unsafe`).")
+        );
+        let uncounted = UnsafeCrates::NotCounted {
+            krate: "wmonad-text".to_owned(),
+            dependency: "memchr".to_owned(),
+        };
+        assert_eq!(uncounted.place(), "crates/wmonad-text/Cargo.toml");
+        assert!(
+            uncounted
+                .what()
+                .starts_with("cargo-geiger could not count the `unsafe` in memchr")
+        );
+    }
+
+    /// A repository root with the rule file, two shipped crates, the xtask
+    /// tool and a folder that is no crate, and a fake `cargo` that prints
+    /// the report for the crate whose manifest it is given.
+    fn root_with_fake_cargo(memchr: u64) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        fake_root(dir.path(), memchr);
+        dir
+    }
+
+    /// Write [`root_with_fake_cargo`]'s files into `root`. Its wmonad-text
+    /// depends on memchr with `memchr` unsafe items.
+    fn fake_root(root: &Path, memchr: u64) {
+        for (path, text) in [
+            (RULES_FILE, RULES_TEXT),
+            ("crates/wmonad-text/Cargo.toml", ""),
+            ("crates/wmonad-proto/Cargo.toml", ""),
+            ("crates/xtask/Cargo.toml", ""),
+            ("crates/notes/README.md", ""),
+        ] {
+            write_file(&root.join(path), text);
+        }
+        for krate in ["wmonad-text", "wmonad-proto"] {
+            let text = if krate == "wmonad-text" {
+                text_with(&[("memchr", memchr, 0)])
+            } else {
+                report(&[scanned(&id(krate, "0.0.0", true), &[], 0, 0)])
+            };
+            write_file(&root.join(format!("{krate}.json")), &text);
+        }
+        let reports = root.display();
+        executable(
+            &root.join("cargo"),
+            &format!(
+                "#!/bin/sh\n[ \"$1 $2\" = \"geiger --manifest-path\" ] || exit 9\ncase \"$3\" in /*) ;; *) exit 8 ;; esac\necho \"$3\" >> {reports}/asked\nkrate=$(basename \"$(dirname \"$3\")\")\ncat {reports}/$krate.json\n"
+            ),
+        );
+    }
+
+    #[test]
+    fn waits_each_shipped_crate_is_scanned_and_tools_are_not() {
+        let dir = root_with_fake_cargo(0);
+        assert_eq!(
+            run(dir.path(), Reports::Run(&dir.path().join("cargo")), None).unwrap(),
+            []
+        );
+        let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
+        let crates: Vec<&str> = asked
+            .lines()
+            .map(|line| line.rsplit('/').nth(1).unwrap_or_default())
+            .collect();
+        assert_eq!(crates, ["wmonad-proto", "wmonad-text"]);
+    }
+
+    #[test]
+    fn waits_a_refusal_from_any_crate_is_reported() {
+        let dir = root_with_fake_cargo(5);
+        let found = run(dir.path(), Reports::Run(&dir.path().join("cargo")), None).unwrap();
+        assert!(
+            matches!(found.as_slice(), [UnsafeCrates::NotListed { count: 5, .. }]),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn waits_a_failing_geiger_is_an_error() {
+        let dir = root_with_fake_cargo(0);
+        executable(
+            &dir.path().join("cargo"),
+            "#!/bin/sh\necho broken >&2\nexit 1\n",
+        );
+        let err = run(dir.path(), Reports::Run(&dir.path().join("cargo")), None).unwrap_err();
+        assert!(
+            matches!(&err, UnsafeCratesError::Geiger { krate, reason } if krate == "wmonad-proto" && reason == "broken"),
+            "{err:?}"
+        );
+        let gone = run(dir.path(), Reports::Run(&dir.path().join("missing")), None).unwrap_err();
+        assert!(matches!(gone, UnsafeCratesError::Geiger { .. }));
+    }
+
+    #[test]
+    fn a_change_to_what_the_check_reads_runs_it() {
+        for path in [
+            "Cargo.lock",
+            "Cargo.toml",
+            "crates/wmonad-text/Cargo.toml",
+            "docs/agents/rust.md",
+            "crates/xtask/src/checks/unsafe_crates.rs",
+            "flake.lock",
+        ] {
+            assert!(touches(path), "{path}");
+        }
+        for path in [
+            "crates/wmonad-text/src/lib.rs",
+            "Cargo.toml.orig",
+            "docs/agents/haskell.md",
+        ] {
+            assert!(!touches(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn waits_since_a_base_it_runs_only_on_a_relevant_change() {
+        let repo = Repo::init();
+        let dir = repo.path();
+        fake_root(dir, 5);
+        repo.commit(&[], "base");
+        repo.git(&["checkout", "-q", "-b", "topic"]);
+        repo.commit(&[("crates/wmonad-text/src/lib.rs", "//\n")], "code");
+        let cargo = dir.join("cargo");
+        let cargo = Reports::Run(&cargo);
+        assert_eq!(run(dir, cargo, Some("master")).unwrap(), []);
+        assert!(!dir.join("asked").exists());
+        repo.commit(
+            &[("crates/wmonad-text/Cargo.toml", "[package]\n")],
+            "manifest",
+        );
+        assert_eq!(run(dir, cargo, Some("master")).unwrap().len(), 1);
+        run(dir, cargo, Some("no-such-base")).unwrap_err();
+    }
+
+    #[test]
+    fn saved_reports_are_read_by_crate_name() {
+        let dir = root_with_fake_cargo(4);
+        let found = run(dir.path(), Reports::Saved(dir.path()), None).unwrap();
+        assert!(
+            matches!(found.as_slice(), [UnsafeCrates::NotListed { count: 4, .. }]),
+            "{found:?}"
+        );
+        // A missing report is an error, not a pass.
+        std::fs::remove_file(dir.path().join("wmonad-proto.json")).unwrap();
+        assert!(matches!(
+            run(dir.path(), Reports::Saved(dir.path()), None),
+            Err(UnsafeCratesError::Read(_))
+        ));
+    }
+
+    #[test]
+    fn a_build_dependency_with_unsafe_is_refused() {
+        let dep = id("cc", "1.0.0", false);
+        let root = scanned(&id("wmonad-text", "0.0.0", true), &[], 0, 0).replace(
+            r#""build_dependencies": []"#,
+            &format!(r#""build_dependencies": [{dep}]"#),
+        );
+        let text = report(&[root, scanned(&dep, &[], 2, 0)]);
+        let found = check("wmonad-text", &text, &allowed()).unwrap();
+        assert!(
+            matches!(found.as_slice(), [UnsafeCrates::NotListed { dependency, .. }] if dependency == "cc"),
+            "{found:?}"
+        );
+    }
+}
