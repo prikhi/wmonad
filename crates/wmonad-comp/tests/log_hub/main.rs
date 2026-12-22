@@ -8,6 +8,9 @@
     reason = "the tests' helpers are test code and should fail loudly"
 )]
 
+#[path = "../support/mod.rs"]
+mod support;
+
 mod format;
 mod hub;
 mod jsonl;
@@ -18,7 +21,7 @@ mod start;
 
 use std::io;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -40,7 +43,7 @@ impl FakeClock {
 
     /// Move both clocks forward.
     fn advance(&self, by: Duration) {
-        let mut now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut now = lock(&self.now);
         now.0 += by;
         now.1 = now.1.checked_add(by).unwrap();
     }
@@ -48,12 +51,18 @@ impl FakeClock {
 
 impl Clock for FakeClock {
     fn mono(&self) -> Duration {
-        self.now.lock().unwrap_or_else(PoisonError::into_inner).0
+        lock(&self.now).0
     }
 
     fn wall(&self) -> Timestamp {
-        self.now.lock().unwrap_or_else(PoisonError::into_inner).1
+        lock(&self.now).1
     }
+}
+
+/// The mutex's value, even when a panicking holder poisoned it: the panic
+/// tests poison locks on purpose.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// A fixed wall time: 2026-12-21 08:00:00 UTC.

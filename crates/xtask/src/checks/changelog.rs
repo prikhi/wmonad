@@ -159,51 +159,24 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, ChangelogError> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
     use crate::refusal::report;
+    use crate::support::{Repo, write_file};
 
     /// A repository with a base commit on master and one commit on a
     /// topic branch that adds `paths`, each holding `x`.
-    fn branch(paths: &[&str]) -> tempfile::TempDir {
+    fn branch(paths: &[&str]) -> Repo {
         let files: Vec<(&str, &str)> = paths.iter().map(|p| (*p, "x\n")).collect();
         branch_with(&files)
     }
 
     /// As `branch`, with each file's text given.
-    fn branch_with(files: &[(&str, &str)]) -> tempfile::TempDir {
-        let dir = tempfile::tempdir().unwrap();
-        let run = |args: &[&str]| {
-            let out = files::git(dir.path()).args(args).output().unwrap();
-            assert!(
-                out.status.success(),
-                "git {args:?}: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-        };
-        let commit = [
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@example.invalid",
-            "commit",
-            "-q",
-            "-m",
-        ];
-        run(&["init", "-q", "-b", "master"]);
-        fs::write(dir.path().join("README.md"), "base\n").unwrap();
-        run(&["add", "-A"]);
-        run(&[&commit[..], &["base"]].concat());
-        run(&["checkout", "-q", "-b", "topic"]);
-        for (path, text) in files {
-            let file = dir.path().join(path);
-            fs::create_dir_all(file.parent().unwrap()).unwrap();
-            fs::write(file, text).unwrap();
-        }
-        run(&["add", "-A"]);
-        run(&[&commit[..], &["change"]].concat());
-        dir
+    fn branch_with(files: &[(&str, &str)]) -> Repo {
+        let repo = Repo::init();
+        repo.commit(&[("README.md", "base\n")], "base");
+        repo.git(&["checkout", "-q", "-b", "topic"]);
+        repo.commit(files, "change");
+        repo
     }
 
     fn refusals(paths: &[&str]) -> Vec<Changelog> {
@@ -326,11 +299,10 @@ mod tests {
             ("haskell/wmonad/app/Main.hs", "x\n"),
             ("changelog.d/+output.internal.md", "\n"),
         ]);
-        fs::write(
-            dir.path().join("changelog.d/+output.internal.md"),
+        write_file(
+            &dir.path().join("changelog.d/+output.internal.md"),
             "A reason written but never committed here.\n",
-        )
-        .unwrap();
+        );
         assert_eq!(run(dir.path(), "master").unwrap().len(), 1);
     }
 

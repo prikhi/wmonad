@@ -17,6 +17,7 @@ use thiserror::Error;
 
 use crate::files::{self, ReadError};
 use crate::refusal::Refusal;
+use crate::regexes::pattern;
 
 /// Settings outside `checks/` that the table tests read from the root.
 const ROOT_FILES: [&str; 4] = ["Cargo.toml", "clippy.toml", ".hlint.yaml", "deny.toml"];
@@ -31,11 +32,6 @@ const DENY_EDITS: [(&str, &str); 3] = [
 const WARN_GROUPS: [&str; 2] = ["pedantic", "nursery"];
 static CARGO_DENY: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(?m)^(\w+) = "deny"$"#));
 static CLIPPY_ON: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?m)^([\w-]+) = true$"));
-
-/// A pattern written in this file, which the tests compile.
-fn pattern(text: &str) -> Regex {
-    Regex::new(text).unwrap_or_else(|err| unreachable!("a fixed pattern compiles: {err}"))
-}
 
 /// One changed setting.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -302,16 +298,13 @@ fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::support::write_file;
 
     /// A root with every settings file, and a `checks/test-checks` that
     /// passes only while `Cargo.toml` denies `unwrap_used`.
     fn root() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
-        let write = |path: &str, text: &str| {
-            let file = dir.path().join(path);
-            fs::create_dir_all(file.parent().unwrap()).unwrap();
-            fs::write(file, text).unwrap();
-        };
+        let write = |path: &str, text: &str| write_file(&dir.path().join(path), text);
         write(
             ".hlint.yaml",
             "- modules:\n  - {name: [A.Internal], within: [A]}\n- ignore: {}\n",

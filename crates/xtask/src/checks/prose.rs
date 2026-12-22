@@ -15,6 +15,7 @@ use regex::Regex;
 
 use crate::files::{self, ReadError};
 use crate::refusal::{Refusal, report};
+use crate::regexes::pattern;
 
 const RULES: &str = "docs/agents/docs-style.md, \"Which standard applies\"";
 
@@ -45,11 +46,6 @@ static CODE_SPAN: LazyLock<Regex> = LazyLock::new(|| pattern("`[^`]*`"));
 static INLINE_LINK: LazyLock<Regex> = LazyLock::new(|| pattern(r"\[([^\]]*)\]\([^)]*\)"));
 static REFERENCE_LINK: LazyLock<Regex> = LazyLock::new(|| pattern(r"\[([^\]]*)\]\[[^\]]*\]"));
 static LETTER: LazyLock<Regex> = LazyLock::new(|| pattern("[A-Za-z]"));
-
-/// A pattern written in this file, which the tests compile.
-fn pattern(text: &str) -> Regex {
-    Regex::new(text).unwrap_or_else(|err| unreachable!("a fixed pattern compiles: {err}"))
-}
 
 /// What a block of prose breaks.
 #[derive(Debug, PartialEq, Eq)]
@@ -469,17 +465,12 @@ mod tests {
 
     #[test]
     fn run_walks_the_root_but_skips_claude_and_git() {
-        let dir = tempfile::tempdir().unwrap();
-        for (path, text) in [
+        let dir = crate::support::tree(&[
             ("AGENTS.md", "A; b.\n"),
             ("CLAUDE.md", "A; b.\n"),
             (".git/x/AGENTS.md", "A; b.\n"),
             ("docs/agents/r.md", "Fine.\n"),
-        ] {
-            let file = dir.path().join(path);
-            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-            std::fs::write(file, text).unwrap();
-        }
+        ]);
         let found = run(dir.path(), &[]).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].path, PathBuf::from("AGENTS.md"));

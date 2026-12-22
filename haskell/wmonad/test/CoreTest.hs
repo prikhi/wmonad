@@ -103,7 +103,7 @@ parseGolden = go Nothing [] . lines
 
 streamsDiffer :: Property
 streamsDiffer = property $ do
-    seed <- forAll (Seed <$> Gen.word64 Range.linearBounded)
+    seed <- forAll genSeed
     H.assert (take64 8 (streamGen seed LayoutStream) /= take64 8 (streamGen seed UserStream))
 
 -- Layout -----------------------------------------------------------------
@@ -136,9 +136,6 @@ tallTiles = property $ do
     sum (map area tiles) === area screen
     H.assert (and [not (overlap a b) | (a : rest) <- tails tiles, b <- rest])
 
-left :: OutputId
-left = outputNamed "left"
-
 at :: [EventKind] -> [Event]
 at kinds = [Event (Time t) k | (t, k) <- zip [0, 16 ..] kinds]
 
@@ -169,9 +166,13 @@ ratioBounds = map (fmap ratioValue . masterRatio) [0, 1, 0.25] @?= [Nothing, Not
 
 -- update -----------------------------------------------------------------
 
+-- | Any seed.
+genSeed :: Gen Seed
+genSeed = Seed <$> Gen.word64 Range.linearBounded
+
 genEvents :: Gen [Event]
 genEvents = do
-    seed <- Seed <$> Gen.word64 Range.linearBounded
+    seed <- genSeed
     rest <- Gen.list (Range.linear 0 60) genKind
     pure (at (Started seed : rest))
   where
@@ -226,7 +227,7 @@ opensOnFocusedTag = do
     let events =
             at
                 [ OutputConnected left (Rect 0 0 1000 800)
-                , OutputConnected (outputNamed "right") (Rect 1000 0 1000 800)
+                , OutputConnected right (Rect 1000 0 1000 800)
                 , WindowOpened (window 1) (plainProps "one")
                 , WindowOpened (window 2) (plainProps "two")
                 , WindowOpened (window 2) (plainProps "again")
@@ -237,7 +238,7 @@ opensOnFocusedTag = do
     windowsOn one model @?= Just [window 2, window 1]
     tagsOf (window 2) model @?= Just (one :| [])
     propsOf (window 2) model @?= Just (plainProps "two")
-    visibleOn (outputNamed "right") model @?= []
+    visibleOn right model @?= []
 
 tagsFromConfig :: IO ()
 tagsFromConfig = do

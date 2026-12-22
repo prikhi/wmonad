@@ -5,8 +5,6 @@
 //! `docs/agents/*.md` and `docs/agents/ref/*.md` under 200, and `CLAUDE.md`
 //! the one line `@AGENTS.md` (`docs/agents/maintaining-rules.md`).
 
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::files::{self, ReadError};
@@ -110,17 +108,8 @@ fn under(
 /// from `root`. A missing folder has none.
 fn markdown_in(root: &Path, folder: &str) -> Result<Vec<PathBuf>, ReadError> {
     let dir = root.join(folder);
-    let entries = match fs::read_dir(&dir) {
-        Ok(entries) => entries,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(source) => return Err(ReadError { path: dir, source }),
-    };
     let mut paths = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|source| ReadError {
-            path: dir.clone(),
-            source,
-        })?;
+    for entry in files::entries_if_any(&dir)? {
         let name = entry.file_name();
         if Path::new(&name).extension().is_some_and(|e| e == "md") && entry.path().is_file() {
             paths.push(Path::new(folder).join(name));
@@ -132,6 +121,8 @@ fn markdown_in(root: &Path, folder: &str) -> Result<Vec<PathBuf>, ReadError> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use std::fmt::Write as _;
 
     use super::*;

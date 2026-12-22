@@ -1,28 +1,14 @@
 //! The tracing layer.
 
-use tracing_subscriber::EnvFilter;
-use tracing_subscriber::layer::SubscriberExt;
-use wmonad_comp::log::{Hub, HubLayer, Level, Process, Value};
+use wmonad_comp::log::{Level, Process, Value};
 
-use crate::{FakeClock, wall0};
-
-/// Run `body` under a subscriber with `filter` and a layer feeding a new
-/// hub, and return the hub.
-fn with_layer(filter: &str, body: impl FnOnce()) -> std::sync::Arc<Hub> {
-    let hub = Hub::new(FakeClock::at(wall0()));
-    let subscriber = tracing_subscriber::registry()
-        .with(EnvFilter::new(filter))
-        .with(HubLayer::new(std::sync::Arc::clone(&hub)));
-    tracing::subscriber::with_default(subscriber, body);
-    hub
-}
+use crate::support::capture;
 
 #[test]
 fn an_event_becomes_a_record() {
-    let hub = with_layer("debug", || {
+    let ring = capture("debug", || {
         tracing::debug!(win = 42_u64, delta = -1_i64, ok = true, name = "x y", shown = ?Some(3), "mapped");
     });
-    let ring = hub.ring();
     assert_eq!(ring.len(), 1);
     let record = &ring[0];
     let d = record.draft();
@@ -48,11 +34,10 @@ fn an_event_becomes_a_record() {
 
 #[test]
 fn a_filtered_event_never_reaches_the_hub() {
-    let hub = with_layer("info", || {
+    let ring = capture("info", || {
         tracing::debug!("hidden");
         tracing::info!("shown");
     });
-    let ring = hub.ring();
     assert_eq!(ring.len(), 1);
     assert_eq!(ring[0].draft().message, "shown");
 }
@@ -60,10 +45,9 @@ fn a_filtered_event_never_reaches_the_hub() {
 #[test]
 fn a_log_crate_event_keeps_its_origin() {
     tracing_log::LogTracer::init().unwrap();
-    let hub = with_layer("debug", || {
+    let ring = capture("debug", || {
         log::warn!(target: "calloop::sources", "slow source {}", 7);
     });
-    let ring = hub.ring();
     assert_eq!(ring.len(), 1);
     let d = ring[0].draft();
     assert_eq!(d.level, Level::Warn);
