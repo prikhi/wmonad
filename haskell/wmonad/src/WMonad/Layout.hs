@@ -8,8 +8,14 @@ layouts with plain functions: 'mirror', 'ifWider', 'named' and
 
 The master ratio and the master count are not part of a layout. They are
 a 'Tiling' value that a tag keeps when its layout changes. Which windows
-get a border is a 'Borders' value for the whole config, and 'noBorders'
-turns borders off for one layout.
+get a border is a 'Borders' choice for the whole config, and 'noBorders'
+turns borders off for one layout. A config picks 'smartBorders',
+'alwaysBorders' or 'noBorderWhenAlone', or writes its own choice:
+
+> bordersOnTwoOutputs :: Either NameError Borders
+> bordersOnTwoOutputs = do
+>     name <- mkChoiceName "on two outputs"
+>     pure Borders{bordersName = name, bordersPick = \framing -> framingOutputs framing > 1}
 -}
 module WMonad.Layout (
     -- * Layouts
@@ -41,15 +47,25 @@ module WMonad.Layout (
 
     -- * Borders
     Borders (..),
+    Framing (..),
+    smartBorders,
+    alwaysBorders,
+    noBorderWhenAlone,
+    ChoiceName,
+    mkChoiceName,
+    choiceNameText,
 ) where
 
+import WMonad.Core.ChoiceName (ChoiceName, choiceNameText, mkChoiceName)
 import WMonad.Core.Layout (
-    Borders (AlwaysBorders, NoBorderWhenAlone, SmartBorders),
+    Borders (Borders, bordersName, bordersPick),
+    Framing (Framing, framingAlone, framingFullscreen, framingOutputs),
     Layout,
     LayoutName,
     MasterCount,
     MasterRatio,
     Tiling (Tiling, tilingMasters, tilingRatio),
+    alwaysBorders,
     countValue,
     defaultMasterCount,
     defaultMasterRatio,
@@ -62,8 +78,10 @@ import WMonad.Core.Layout (
     mirror,
     mkLayoutName,
     named,
+    noBorderWhenAlone,
     noBorders,
     ratioValue,
+    smartBorders,
     tall,
  )
 import WMonad.Core.Name (NameError (ControlCharacter, EmptyName))

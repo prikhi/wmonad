@@ -117,11 +117,11 @@ use it, the change breaks each config that names a choice.
   configuration path is the only one.
 - The test burden grows with each choice. Laws and properties over the
   values keep it in check.
-- `Arrival` and `Borders` (ADR 0030) are sum types today. #330 judges
-  each against this rule.
 
 ## Amendments
 
 - 2026-12-22: added the two paths to a behavior, configuration and
   customization. A value that picks from the model is a function with
   named choices, and a public-only test suite writes each again (#346).
+- 2026-12-22: dropped the consequence that `Arrival` and `Borders` are
+  sum types, since both are named choices now (#358, #360).

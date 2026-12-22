@@ -28,8 +28,8 @@ import Data.List (mapAccumL)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Maybe (listToMaybe)
 import WMonad.Core.Layout (
-    Bordering (Bordering, borderingFullscreen, borderingOutputs, borderingPolicy),
-    Borders (SmartBorders),
+    Bordering (Bordering, borderingChoice, borderingFullscreen, borderingOutputs),
+    Borders,
     Frame (frameBorder, frameRect),
     Layout,
     Rect,
@@ -38,6 +38,7 @@ import WMonad.Core.Layout (
     activeShape,
     arrangeFramed,
     defaultTiling,
+    smartBorders,
     tall,
  )
 import WMonad.Core.Model (
@@ -111,7 +112,7 @@ defaultConfig =
         , configArrival = defaultArrival
         , configDeparture = focusNeighbor
         , configLanding = landFirstViewed
-        , configBorders = SmartBorders
+        , configBorders = smartBorders
         , configConnection = defaultConnection
         , configOutputOrder = byListed []
         , configViewOrder = byShownOrder
@@ -179,7 +180,7 @@ layout config model = concat [commands output rect | output <- outputIds model, 
   where
     first :| _ = configLayouts config
     -- No window can be fullscreen until the model has that state.
-    bordering = Bordering{borderingPolicy = configBorders config, borderingOutputs = length (outputIds model), borderingFullscreen = const False}
+    bordering = Bordering{borderingChoice = configBorders config, borderingOutputs = length (outputIds model), borderingFullscreen = const False}
     commands output rect =
         concat
             [ [SetGeometry window (frameRect frame), SetBorder window (frameBorder frame)]
