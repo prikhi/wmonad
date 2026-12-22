@@ -169,6 +169,9 @@
             craneCheckArgs
             // {
               pname = "wmonad-xtask-mutants";
+              # Each mutant recompiles xtask. Crane turns incremental builds
+              # off; on, each rebuild redoes only what the mutant changed.
+              CARGO_BUILD_INCREMENTAL = "true";
               nativeBuildInputs = [
                 pkgs.cargo-mutants
                 pkgs.cargo-nextest
