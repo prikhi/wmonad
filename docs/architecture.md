@@ -353,10 +353,10 @@ Known Smithay gaps:
 Smithay is pinned by git revision. Only the compositor crates may use git
 dependencies, and a cargo-deny rule enforces that.
 
-**Generated code.** `just gen` (proposed) writes Rust into `wmonad-proto`
-and Haskell into `haskell/wmonad/`. The output is committed, so a Hackage
-build never needs Rust. A check regenerates the code and fails on any
-difference.
+**Generated code.** `just gen` writes Rust into `wmonad-proto` and, once
+its Haskell half exists, Haskell into `haskell/wmonad/`. The output is
+committed, so a Hackage build never needs Rust. A check regenerates the
+code and fails on any difference.
 
 **Haskell tiers.** `wmonad:core` is the pure model. It depends on no
 `process`, `network`, `unix` or `stm`.
@@ -487,10 +487,11 @@ side's version. Messages are grouped into families by subject:
 **windows, outputs, input, status, session, log**. A family is a
 namespace in the schema. It has no version of its own.
 
-A minor version adds optional fields or messages. Every field and
-message records the minor it arrived in, its `since`. Within a major
-version, readers skip keys they do not know. A breaking change bumps the
-major version.
+A minor version adds optional fields, messages, enum values or oneof
+variants. Every element records the minor it arrived in, its `since`.
+Within a major version, readers skip keys they do not know. They refuse an
+enum value or variant the schema lacks, so a sender checks the agreed
+version before it sends one. A breaking change bumps the major version.
 
 The hello records the agreed version, and so does a trace file's header,
 so streams and replay files describe themselves.
