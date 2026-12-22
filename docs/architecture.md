@@ -816,6 +816,25 @@ A layout is a pure record with five parts:
 Composition is plain functions (`choose`, `mirror`, `ifWider`, `named`).
 They replace xmonad's type-level `Choose` and its `LayoutModifier` class.
 
+The master ratio and the master count are the tiling parameters. They
+belong to the tag and not to a layout, so a change of layout keeps them.
+The config gives the values every tag starts with. Until the layout
+commands exist (#46), every tag has those values and the first layout of
+the config's list.
+
+Every layout keeps four rules, and the tests hold each shipped layout to
+them. It gives each window one rectangle. Every rectangle is inside the
+usable rectangle. Together the rectangles cover it. A layout that tiles
+lets no two rectangles overlap. A layout says whether it tiles or
+stacks: Full stacks, because every window fills the screen.
+
+`ifWider` compares the output's width in physical pixels, and takes its
+first layout only on an output wider than the number. A threshold in
+logical pixels waits for the output config of issue #91, which brings the
+scale. A layout
+that `mirror` turns gets the name of the layout with `mirror` before it,
+as in `mirror tall`.
+
 Borders, maximize and `smartBorders` are post-passes, run after the
 layout. Struts (space kept free for bars) come from layer-shell exclusive
 zones.

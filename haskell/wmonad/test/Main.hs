@@ -5,6 +5,7 @@ import CliTest qualified
 import ControlTest qualified
 import CoreTest qualified
 import IndexedMapTest qualified
+import LayoutTest qualified
 import ModelTest qualified
 import SocketTest qualified
 import System.Environment (lookupEnv)
@@ -25,5 +26,5 @@ main = do
             defaultMain
                 ( testGroup
                     "wmonad"
-                    [CoreTest.tests, IndexedMapTest.tests, ModelTest.tests, ControlTest.tests, ControlInternalTest.tests, CliTest.tests, SocketTest.tests, SupportTest.tests]
+                    [CoreTest.tests, LayoutTest.tests, IndexedMapTest.tests, ModelTest.tests, ControlTest.tests, ControlInternalTest.tests, CliTest.tests, SocketTest.tests, SupportTest.tests]
                 )

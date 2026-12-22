@@ -4,7 +4,6 @@
 module CoreTest (tests) where
 
 import Data.Foldable (for_)
-import Data.List (tails)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Word (Word64)
 import Hedgehog (Gen, Property, forAll, property, (===))
@@ -20,6 +19,7 @@ import WMonad.Core.Layout
 import WMonad.Core.Model
 import WMonad.Core.Model.Stored (Model (modelGen, modelNow))
 import WMonad.Core.Model.Tag
+import WMonad.Core.Model.Window (WindowId)
 import WMonad.Core.Random (Seed (..), Stream (..), streamGen, take64)
 import WMonad.Test
 import WMonad.Test.Golden (typedGolden)
@@ -30,14 +30,10 @@ tests =
         "Core"
         [ testGroup "Random" [streamsGolden, testProperty "streams differ" streamsDiffer]
         , testGroup
-            "Layout"
-            [ testProperty "tall tiles the screen exactly" tallTiles
-            , testCase "the master ratio comes from the config" ratioFromConfig
-            , testCase "a ratio must lie between 0 and 1" ratioBounds
-            ]
-        , testGroup
             "update"
             [ testProperty "the same events give the same commands" deterministic
+            , testCase "the master ratio and the master count come from the config" tilingFromConfig
+            , testCase "the config's first layout places the windows" layoutFromConfig
             , testProperty "an output has the focus once one is connected" focusAfterEveryEvent
             , testProperty "every visible window is placed once, inside its output" visiblePlaced
             , testCase "a new window is the master of the focused output's first tag" opensOnFocusedTag
@@ -92,63 +88,40 @@ streamsDiffer = property $ do
     seed <- forAll genSeed
     H.assert (take64 8 (streamGen seed LayoutStream) /= take64 8 (streamGen seed UserStream))
 
--- Layout -----------------------------------------------------------------
-
-area :: Rect -> Int
-area r = rectWidth r * rectHeight r
-
-inside :: Rect -> Rect -> Bool
-inside outer r =
-    rectX r >= rectX outer
-        && rectY r >= rectY outer
-        && rectX r + rectWidth r <= rectX outer + rectWidth outer
-        && rectY r + rectHeight r <= rectY outer + rectHeight outer
-
-overlap :: Rect -> Rect -> Bool
-overlap a b =
-    rectX a < rectX b + rectWidth b
-        && rectX b < rectX a + rectWidth a
-        && rectY a < rectY b + rectHeight b
-        && rectY b < rectY a + rectHeight a
-
-tallTiles :: Property
-tallTiles = property $ do
-    ratio <- forAll genRatio
-    screen <- forAll genRect
-    n <- forAll (Gen.int (Range.linear 1 30))
-    let tiles = map snd (tall ratio screen [1 .. n :: Int])
-    length tiles === n
-    H.assert (all (inside screen) tiles)
-    sum (map area tiles) === area screen
-    H.assert (and [not (overlap a b) | (a : rest) <- tails tiles, b <- rest])
-
 at :: [EventKind] -> [Event]
 at kinds = [Event (Time t) k | (t, k) <- zip [0, 16 ..] kinds]
 
-{- | Two windows on a 1000-pixel output: the newest one is the master, and
-its width follows the config's ratio.
--}
-ratioFromConfig :: IO ()
-ratioFromConfig = do
-    let events =
-            at
-                [ Started (Seed 1)
-                , OutputConnected left (Rect 0 0 1000 800)
-                , WindowOpened (window 1) (plainProps "one")
-                , WindowOpened (window 2) (plainProps "two")
-                ]
-        masterWidth r = case masterRatio r of
-            Just ratio ->
-                [ rectWidth rect
-                | SetGeometry w rect <- concat (snd (run defaultConfig{configMasterRatio = ratio} emptyModel events))
-                , w == window 2
-                ]
-            Nothing -> []
-    masterWidth 0.5 @?= [500]
-    masterWidth 0.6 @?= [600]
+-- | Three windows that open on a 1000-pixel output: window 3 is the master.
+threeWindows :: [Event]
+threeWindows =
+    at
+        [ Started (Seed 1)
+        , OutputConnected left (Rect 0 0 1000 800)
+        , WindowOpened (window 1) (plainProps "one")
+        , WindowOpened (window 2) (plainProps "two")
+        , WindowOpened (window 3) (plainProps "three")
+        ]
 
-ratioBounds :: IO ()
-ratioBounds = map (fmap ratioValue . masterRatio) [0, 1, 0.25] @?= [Nothing, Nothing, Just 0.25]
+-- | Where the last event of 'threeWindows' places each window.
+placedBy :: Config -> [(WindowId, Rect)]
+placedBy config = [(w, rect) | SetGeometry w rect <- concat (drop 4 (snd (run config emptyModel threeWindows)))]
+
+tilingFromConfig :: IO ()
+tilingFromConfig = do
+    let with ratio count = case (masterRatio ratio, masterCount count) of
+            (Just r, Just c) -> defaultConfig{configTiling = Tiling r c}
+            _ -> error "not a tiling parameter"
+    placedBy defaultConfig @?= [(window 3, Rect 0 0 500 800), (window 2, Rect 500 0 500 400), (window 1, Rect 500 400 500 400)]
+    placedBy (with 0.6 1) @?= [(window 3, Rect 0 0 600 800), (window 2, Rect 600 0 400 400), (window 1, Rect 600 400 400 400)]
+    placedBy (with 0.5 2) @?= [(window 3, Rect 0 0 500 400), (window 2, Rect 0 400 500 400), (window 1, Rect 500 0 500 800)]
+
+layoutFromConfig :: IO ()
+layoutFromConfig = do
+    placedBy defaultConfig{configLayouts = full :| [tall]} @?= [(w, Rect 0 0 1000 800) | w <- [window 3, window 2, window 1]]
+    map snd (placedBy defaultConfig{configLayouts = mirror tall :| [full]}) @?= [Rect 0 0 1000 400, Rect 0 400 500 400, Rect 500 400 500 400]
+    -- A layout chosen by width follows the output: this one is 1000 pixels wide.
+    map snd (placedBy defaultConfig{configLayouts = ifWider 999 full tall :| []}) @?= replicate 3 (Rect 0 0 1000 800)
+    map snd (placedBy defaultConfig{configLayouts = ifWider 1000 full tall :| []}) @?= map snd (placedBy defaultConfig)
 
 -- update -----------------------------------------------------------------
 
@@ -172,9 +145,10 @@ genEvents = do
 
 genConfig :: Gen Config
 genConfig = do
-    ratio <- genRatio
+    tiling <- genTiling
+    layouts <- Gen.nonEmpty (Range.linear 1 3) genLayout
     tags <- Gen.nonEmpty (Range.linear 1 4) genTagName
-    pure defaultConfig{configMasterRatio = ratio, configTags = tags}
+    pure defaultConfig{configTiling = tiling, configLayouts = layouts, configTags = tags}
 
 deterministic :: Property
 deterministic = property $ do

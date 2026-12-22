@@ -13,15 +13,21 @@ module WMonad.Test (
     window,
     plainProps,
 
+    -- * Rectangles
+    inside,
+
     -- * Generators
     genRect,
     genRatio,
+    genTiling,
+    genLayout,
     genWindowId,
     genTagName,
     genOutputId,
     genProps,
 ) where
 
+import Data.Foldable (toList)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word64)
@@ -59,6 +65,14 @@ window = windowIdFromWire
 plainProps :: Text -> WindowProps
 plainProps title = WindowProps{propsTitle = title, propsAppId = "app", propsX11 = Nothing}
 
+-- | The second rectangle lies within the first.
+inside :: Rect -> Rect -> Bool
+inside outer r =
+    rectX r >= rectX outer
+        && rectY r >= rectY outer
+        && rectX r + rectWidth r <= rectX outer + rectWidth outer
+        && rectY r + rectHeight r <= rectY outer + rectHeight outer
+
 -- | A rectangle anywhere near the origin, possibly empty.
 genRect :: Gen Rect
 genRect =
@@ -71,6 +85,20 @@ genRect =
 -- | A valid master ratio.
 genRatio :: Gen MasterRatio
 genRatio = Gen.mapMaybe masterRatio (toRational <$> Gen.double (Range.linearFrac 0 1))
+
+-- | A master ratio with zero to five masters.
+genTiling :: Gen Tiling
+genTiling = Tiling <$> genRatio <*> Gen.mapMaybe masterCount (Gen.int (Range.linear 0 5))
+
+-- | A shipped layout, or layouts combined with 'mirror' and 'ifWider'.
+genLayout :: Gen Layout
+genLayout =
+    Gen.recursive
+        Gen.choice
+        [Gen.element (toList shippedLayouts)]
+        [ mirror <$> genLayout
+        , ifWider <$> Gen.int (Range.linear 0 4000) <*> genLayout <*> genLayout
+        ]
 
 -- | One of twelve windows, so that events often name a window again.
 genWindowId :: Gen WindowId

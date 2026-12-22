@@ -14,7 +14,9 @@ homepage: https://github.com/prikhi/wmonad
 bug-reports: https://github.com/prikhi/wmonad/issues
 category: System
 build-type: Simple
-extra-source-files: test/golden/*.txt
+extra-source-files:
+  test/golden/*.txt
+  test/golden/layout/*.txt
 
 source-repository head
   type: git
@@ -149,6 +151,7 @@ test-suite wmonad-test
     ControlTest
     CoreTest
     IndexedMapTest
+    LayoutTest
     ModelTagsTest
     ModelTest
     SocketTest
