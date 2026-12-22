@@ -3,6 +3,7 @@
 -- | Tests of the model: its names and ids, a window's spots, and the operations.
 module ModelTest (tests) where
 
+import Control.Exception (ErrorCall, evaluate, try)
 import Data.Char (isControl)
 import Data.Either (fromRight)
 import Data.Foldable (for_, toList)
@@ -62,6 +63,7 @@ tests =
             , testCase "the focus of a removed window goes to the next window, or the one before" removePassesFocus
             , testCase "a window on two viewed tags shows once, where the first tag has it" visibleOnce
             , testCase "a tag's focus need not be its master" focusNotMaster
+            , testCase "a window's spots and an output's views hold no unevaluated value" storedStrictly
             ]
         ]
 
@@ -343,6 +345,21 @@ removePassesFocus = do
     after 1 2 @?= (Just [window 3, window 1], Just (window 1))
     after 3 2 @?= (Just [window 3, window 1], Just (window 3))
     focusOn tag (removeWindow (window 1) base) @?= Nothing
+
+{- | The model's never-empty map is strict: storing a value evaluates it.
+A lazy map would let a long session pile up unevaluated updates.
+-}
+storedStrictly :: IO ()
+storedStrictly = do
+    let one = NonEmptyMap.singleton term (0 :: Integer)
+    throws (NonEmptyMap.insert www unevaluated one) >>= (@?= True)
+    throws (NonEmptyMap.adjust (const unevaluated) term one) >>= (@?= True)
+    throws one >>= (@?= False)
+  where
+    unevaluated :: Integer
+    unevaluated = error "evaluated"
+    throws :: a -> IO Bool
+    throws value = either (\(_ :: ErrorCall) -> True) (const False) <$> try (evaluate value)
 
 -- | Change what the model stores for one window.
 onWindow :: WindowId -> (Window -> Window) -> Model -> Model
