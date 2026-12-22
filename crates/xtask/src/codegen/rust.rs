@@ -13,7 +13,7 @@ use super::names::{pascal, type_name, value_case};
 use super::schema::{Body, Enum, Family, Field, Message, Name, Oneof, Schema, Shape, Type};
 
 /// Rust's reserved words that a field name writes as a raw identifier.
-const KEYWORDS: [&str; 48] = [
+pub(crate) const KEYWORDS: [&str; 48] = [
     "as", "async", "await", "break", "const", "continue", "dyn", "else", "enum", "extern", "false",
     "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref",
     "return", "static", "struct", "trait", "true", "type", "unsafe", "use", "where", "while",
@@ -22,7 +22,7 @@ const KEYWORDS: [&str; 48] = [
 ];
 /// Reserved words that cannot be raw identifiers; a field so named gets a
 /// trailing underscore.
-const NOT_RAW: [&str; 4] = ["self", "Self", "crate", "super"];
+pub(crate) const NOT_RAW: [&str; 4] = ["self", "Self", "crate", "super"];
 
 /// The Rust files for `schema`, for a module at `module` (such as
 /// `crate::generated`) whose items have the visibility `vis` (`pub`, or

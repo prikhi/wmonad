@@ -11,31 +11,15 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use thiserror::Error;
-
 use super::File;
-use super::names::{pascal, type_name, value_case};
+use super::names::{lower_first, pascal, type_name, value_case};
 use super::schema::{Body, Enum, Family, Field, Message, Name, Oneof, Schema, Shape, Type};
-
-/// Two names in one family's schema that become the same Haskell name.
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-#[error("{module}: two names in the schema both become the Haskell name {name}; rename one")]
-pub(crate) struct Clash {
-    /// The generated module.
-    pub(crate) module: String,
-    /// The Haskell name.
-    pub(crate) name: String,
-}
 
 /// The Haskell modules for `schema`, one per family under the module
 /// prefix `prefix` (such as `WMonad.Protocol.Generated`), with `source`
-/// naming the schema folder in each header.
-///
-/// # Errors
-///
-/// Fails when two schema names of one family become one Haskell name, such
-/// as a field `kind_name` of `Window` and a field `name` of `WindowKind`.
-pub(crate) fn emit(schema: &Schema, prefix: &str, source: &str) -> Result<Vec<File>, Clash> {
+/// naming the schema folder in each header. The schema front end has
+/// refused every name that would not compile (`check.rs`).
+pub(crate) fn emit(schema: &Schema, prefix: &str, source: &str) -> Vec<File> {
     let mut files = schema
         .families
         .iter()
@@ -44,27 +28,19 @@ pub(crate) fn emit(schema: &Schema, prefix: &str, source: &str) -> Result<Vec<Fi
                 family: &family.name,
                 prefix,
             };
-            Ok(File {
+            File {
                 name: format!("{}.hs", pascal(&family.name)),
-                text: ctx.module(family, source)?,
-            })
+                text: ctx.module(family, source),
+            }
         })
-        .collect::<Result<Vec<_>, Clash>>()?;
+        .collect::<Vec<_>>();
     files.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(files)
+    files
 }
 
 struct Ctx<'a> {
     family: &'a str,
     prefix: &'a str,
-}
-
-/// `EverythingInner` as the prefix of its fields: `everythingInner`.
-fn lower_first(name: &str) -> String {
-    let mut chars = name.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_lowercase().chain(chars).collect()
-    })
 }
 
 /// `text` with Haddock's markup characters escaped, so a schema comment
@@ -104,53 +80,6 @@ fn atom(ty: &str) -> String {
         format!("({ty})")
     } else {
         ty.to_owned()
-    }
-}
-
-/// The names a generated module imports or derives, which no schema name
-/// may become.
-const RESERVED: [&str; 22] = [
-    "Type",
-    "Text",
-    "ByteString",
-    "Map",
-    "Word32",
-    "Word64",
-    "Int32",
-    "Int64",
-    "Bool",
-    "Maybe",
-    "Float",
-    "Double",
-    "Just",
-    "Nothing",
-    "True",
-    "False",
-    "Eq",
-    "Ord",
-    "Show",
-    "Bounded",
-    "Enum",
-    "Wire",
-];
-
-/// The Haskell names one module defines, refusing one defined twice or one
-/// it imports.
-struct Names {
-    module: String,
-    seen: BTreeSet<String>,
-}
-
-impl Names {
-    fn add(&mut self, name: &str) -> Result<(), Clash> {
-        if self.seen.insert(name.to_owned()) {
-            Ok(())
-        } else {
-            Err(Clash {
-                module: self.module.clone(),
-                name: name.to_owned(),
-            })
-        }
     }
 }
 
@@ -196,31 +125,19 @@ impl Ctx<'_> {
         }
     }
 
-    fn module(&self, family: &Family, source: &str) -> Result<String, Clash> {
+    fn module(&self, family: &Family, source: &str) -> String {
         let module = self.module_name(&family.name);
-        let mut names = Names {
-            module: module.clone(),
-            seen: RESERVED.iter().map(|&name| name.to_owned()).collect(),
-        };
-        // Another family's module is imported under its name, and `Wire`
-        // names the runtime module.
-        if pascal(&family.name) == "Wire" {
-            return Err(Clash {
-                module,
-                name: "Wire".to_owned(),
-            });
-        }
         let mut body = String::new();
         let mut exports = Vec::new();
         for e in &family.enums {
             exports.push(format!("{} (..)", type_name(&e.name)));
-            Self::enumeration(&mut body, e, &mut names)?;
+            Self::enumeration(&mut body, e);
         }
         for m in &family.messages {
             exports.push(format!("{} (..)", type_name(&m.name)));
             match &m.body {
-                Body::Record(fields) => self.record(&mut body, m, fields, &mut names)?,
-                Body::Union(oneof) => self.union(&mut body, m, oneof, &mut names)?,
+                Body::Record(fields) => self.record(&mut body, m, fields),
+                Body::Union(oneof) => self.union(&mut body, m, oneof),
             }
         }
         let mut out = String::new();
@@ -238,7 +155,7 @@ impl Ctx<'_> {
         .unwrap_or_default();
         if exports.is_empty() {
             writeln!(out, "module {module} () where").unwrap_or_default();
-            return Ok(out);
+            return out;
         }
         writeln!(out, "module {module} (").unwrap_or_default();
         for export in &exports {
@@ -250,7 +167,7 @@ impl Ctx<'_> {
         }
         out.push('\n');
         out.push_str(&body);
-        Ok(out)
+        out
     }
 
     /// The import lines the module needs, sorted.
@@ -336,15 +253,13 @@ impl Ctx<'_> {
             .map_or(self.prefix, |(parent, _)| parent)
     }
 
-    fn enumeration(out: &mut String, e: &Enum, names: &mut Names) -> Result<(), Clash> {
+    fn enumeration(out: &mut String, e: &Enum) {
         let name = type_name(&e.name);
-        names.add(&name)?;
         let case = |value: &str| format!("{name}{}", value_case(&e.name, value));
         doc(out, &e.doc, "|", "");
         writeln!(out, "type {name} :: Type\ndata {name}").unwrap_or_default();
         for (i, v) in e.values.iter().enumerate() {
             let lead = if i == 0 { "=" } else { "|" };
-            names.add(&case(&v.name))?;
             let mut comment = String::new();
             doc(&mut comment, &v.doc, "|", "");
             writeln!(
@@ -376,20 +291,12 @@ impl Ctx<'_> {
             writeln!(out, "        {} -> Just {}", v.number, case(&v.name)).unwrap_or_default();
         }
         writeln!(out, "        _ -> Nothing\n").unwrap_or_default();
-        Ok(())
     }
 
-    fn record(
-        &self,
-        out: &mut String,
-        m: &Message,
-        fields: &[Field],
-        names: &mut Names,
-    ) -> Result<(), Clash> {
+    fn record(&self, out: &mut String, m: &Message, fields: &[Field]) {
         let name = type_name(&m.name);
         let prefix = lower_first(&name);
         let selector = |f: &Field| format!("{prefix}{}", pascal(&f.name));
-        names.add(&name)?;
         doc(out, &m.doc, "|", "");
         writeln!(out, "type {name} :: Type").unwrap_or_default();
         // A record of one field is a newtype, whose field cannot be strict.
@@ -402,7 +309,6 @@ impl Ctx<'_> {
         if !fields.is_empty() {
             for (i, f) in fields.iter().enumerate() {
                 let lead = if i == 0 { "{" } else { "," };
-                names.add(&selector(f))?;
                 let ty = self.field_type(&f.shape);
                 let ty = if bang.is_empty() { ty } else { atom(&ty) };
                 writeln!(out, "    {lead} {} :: {bang}{ty}", selector(f)).unwrap_or_default();
@@ -419,10 +325,9 @@ impl Ctx<'_> {
                 "    decodeWire = {name} <$ Wire.entries () (\\() _ -> Wire.skip)\n"
             )
             .unwrap_or_default();
-            return Ok(());
+            return;
         }
         let slots = format!("{name}Slots");
-        names.add(&slots)?;
         Self::decode_record(out, m, fields, &slots, &selector);
         // The slots type sits after the instance that uses it.
         writeln!(
@@ -444,7 +349,6 @@ impl Ctx<'_> {
             writeln!(out, "        {bang}(Maybe {})", atom(&ty)).unwrap_or_default();
         }
         out.push('\n');
-        Ok(())
     }
 
     fn encode_record(out: &mut String, fields: &[Field], selector: &impl Fn(&Field) -> String) {
@@ -545,21 +449,13 @@ impl Ctx<'_> {
         writeln!(out, "        pure {name}{{{}}}\n", parts.join(", ")).unwrap_or_default();
     }
 
-    fn union(
-        &self,
-        out: &mut String,
-        m: &Message,
-        oneof: &Oneof,
-        names: &mut Names,
-    ) -> Result<(), Clash> {
+    fn union(&self, out: &mut String, m: &Message, oneof: &Oneof) {
         let name = type_name(&m.name);
         let case = |variant: &str| format!("{name}{}", pascal(variant));
-        names.add(&name)?;
         doc(out, &m.doc, "|", "");
         writeln!(out, "type {name} :: Type\ndata {name}").unwrap_or_default();
         for (i, v) in oneof.variants.iter().enumerate() {
             let lead = if i == 0 { "=" } else { "|" };
-            names.add(&case(&v.name))?;
             let mut comment = String::new();
             doc(&mut comment, &v.doc, "|", "");
             writeln!(
@@ -593,7 +489,6 @@ impl Ctx<'_> {
             .unwrap_or_default();
         }
         writeln!(out, "        _ -> Nothing\n").unwrap_or_default();
-        Ok(())
     }
 }
 
@@ -612,7 +507,7 @@ mod tests {
             &[&repo.join("protocol")],
         )
         .unwrap();
-        emit(&schema, "WMonad.Protocol.Fixture", "fixture").unwrap()
+        emit(&schema, "WMonad.Protocol.Fixture", "fixture")
     }
 
     #[test]
@@ -626,85 +521,6 @@ mod tests {
         for file in fixture() {
             insta::assert_snapshot!(file.name.clone(), file.text);
         }
-    }
-
-    #[test]
-    fn two_schema_names_that_become_one_haskell_name_are_refused() {
-        let field = |name: &str, key| Field {
-            name: name.to_owned(),
-            key,
-            shape: Shape::Required(Type::U32),
-            since: 0,
-            doc: "A field.".to_owned(),
-        };
-        let message = |name: &str, fields| Message {
-            name: name.to_owned(),
-            since: 0,
-            doc: "A message.".to_owned(),
-            body: Body::Record(fields),
-        };
-        let schema = |messages| Schema {
-            families: vec![Family {
-                name: "windows".to_owned(),
-                file: "windows.proto".to_owned(),
-                messages,
-                enums: Vec::new(),
-            }],
-        };
-        // Positive control: the same messages with distinct names emit.
-        let apart = schema(vec![
-            message("Window", vec![field("kind_name", 1)]),
-            message("WindowKind", vec![field("label", 1)]),
-        ]);
-        emit(&apart, "P.Generated", "s").unwrap();
-        let clash = schema(vec![
-            message("Window", vec![field("kind_name", 1)]),
-            message("WindowKind", vec![field("name", 1)]),
-        ]);
-        assert_eq!(
-            emit(&clash, "P.Generated", "s"),
-            Err(Clash {
-                module: "P.Generated.Windows".to_owned(),
-                name: "windowKindName".to_owned(),
-            })
-        );
-    }
-
-    #[test]
-    fn a_schema_name_that_an_import_holds_is_refused() {
-        let family = |name: &str, message: &str| Schema {
-            families: vec![Family {
-                name: name.to_owned(),
-                file: "f.proto".to_owned(),
-                messages: vec![Message {
-                    name: message.to_owned(),
-                    since: 0,
-                    doc: "A message.".to_owned(),
-                    body: Body::Record(Vec::new()),
-                }],
-                enums: Vec::new(),
-            }],
-        };
-        let clash = |module: &str, name: &str| {
-            Err(Clash {
-                module: module.to_owned(),
-                name: name.to_owned(),
-            })
-        };
-        // Positive control: an ordinary name emits.
-        emit(&family("windows", "Window"), "P.Generated", "s").unwrap();
-        assert_eq!(
-            emit(&family("windows", "Type"), "P.Generated", "s"),
-            clash("P.Generated.Windows", "Type")
-        );
-        assert_eq!(
-            emit(&family("windows", "Text"), "P.Generated", "s"),
-            clash("P.Generated.Windows", "Text")
-        );
-        assert_eq!(
-            emit(&family("wire", "Window"), "P.Generated", "s"),
-            clash("P.Generated.Wire", "Wire")
-        );
     }
 
     #[test]

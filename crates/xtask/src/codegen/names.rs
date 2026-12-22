@@ -20,6 +20,14 @@ pub(crate) fn pascal(name: &str) -> String {
         .collect()
 }
 
+/// `EverythingInner` as the prefix of its Haskell fields: `everythingInner`.
+pub(crate) fn lower_first(name: &str) -> String {
+    let mut chars = name.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_lowercase().chain(chars).collect()
+    })
+}
+
 /// An enum value's own name: `KIND_DIALOG` of the enum `Kind`, or of a
 /// nested `Window.Kind`, as `Dialog`. A value without the enum's prefix
 /// keeps its whole name.
