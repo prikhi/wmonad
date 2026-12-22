@@ -50,6 +50,7 @@ library
   exposed-modules:
     WMonad
     WMonad.Model
+    WMonad.Unstable.IndexedMap
     WMonad.Unstable.Model
 
   build-depends:
@@ -68,7 +69,7 @@ library core
     WMonad.Core.IndexedMap
     WMonad.Core.Layout
     WMonad.Core.Model
-    WMonad.Core.Model.Order
+    WMonad.Core.Model.Spot
     WMonad.Core.Model.Tag
     WMonad.Core.Model.Unstable
     WMonad.Core.Model.Window

@@ -1,9 +1,10 @@
 {- | The window manager's model: windows, tags and outputs.
 
-A window has one or more tags, and each tag keeps its own window order
-(ADR 0010). A tag belongs to an output (ADR 0025). The functions here are
-the only way to build or change a 'Model', and each one keeps 'validModel'
-empty.
+A window has one or more tags, and each tag has its own window order
+(ADR 0010). A tag belongs to an output (ADR 0025). Only a window stores
+which tags it is on, and a tag's order and focus are read from its windows
+(ADR 0027). The functions here are the only way to build or change a
+'Model', and each one keeps 'validModel' empty.
 -}
 module WMonad.Core.Model (
     -- * The model
@@ -39,18 +40,19 @@ module WMonad.Core.Model (
 import Control.Applicative ((<|>))
 import Data.Kind (Type)
 import Data.List (nub, (\\))
-import Data.List.NonEmpty (NonEmpty ((:|)))
-import Data.List.NonEmpty qualified as NonEmpty
+import Data.List.NonEmpty (NonEmpty)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (listToMaybe)
+import Data.Set qualified as Set
+import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Layout (Rect)
-import WMonad.Core.Model.Order (emptyOrder, insertMaster, orderFocus, orderList, orderMember, orderRemove)
+import WMonad.Core.Model.Spot (Spot (Spot, spotFocus, spotRank), adjustSpot, oneSpot, spotsList)
 import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput), TagName)
 import WMonad.Core.Model.Unstable (
     Model (Model, modelFocus, modelGen, modelNow, modelOutputs, modelTags, modelWindows),
     Output (Output, outputRect, outputViews),
-    Slot (Single),
-    Tag (Tag, tagOrder),
-    Window (Window, windowOutput, windowProps, windowTagNames),
+    Window (Window, windowOutput, windowProps, windowSpots),
+    WindowGroup (ByFocus, ByRank),
  )
 import WMonad.Core.Model.Window (WindowId, WindowProps)
 import WMonad.Core.Random (Seed (Seed), Stream (LayoutStream), streamGen)
@@ -60,8 +62,8 @@ import WMonad.Core.Time (Time (Time))
 emptyModel :: Model
 emptyModel =
     Model
-        { modelWindows = Map.empty
-        , modelTags = Map.empty
+        { modelWindows = IndexedMap.empty
+        , modelTags = Set.empty
         , modelOutputs = Map.empty
         , modelFocus = Nothing
         , modelNow = Time 0
@@ -76,50 +78,64 @@ connectOutput :: [TagName] -> OutputId -> Rect -> Model -> Model
 connectOutput names output rect model =
     model
         { modelOutputs = Map.insert output connected (modelOutputs model)
-        , modelTags = foldr addTag (modelTags model) names
+        , modelTags = modelTags model <> Set.fromList (map (TagId output) names)
         , modelFocus = modelFocus model <|> Just output
         }
   where
     connected = case Map.lookup output (modelOutputs model) of
         Just known -> known{outputRect = rect}
         Nothing -> Output{outputRect = rect, outputViews = take 1 names}
-    addTag name = Map.insertWith (\_new old -> old) (TagId output name) (Tag emptyOrder)
 
 -- | Why a window cannot be put into the model.
 type InsertError :: Type
-data InsertError
+newtype InsertError
     = -- | The model holds this window already.
-      WindowExists !WindowId
-    | -- | The model has no such tag.
-      TagMissing !TagId
+      WindowExists WindowId
     deriving stock (Eq, Show)
 
--- | Put a new window on one tag, in the master place, with the tag's focus.
+{- | Put a new window on one tag, in the master place, with the tag's
+focus. A tag exists while a window is on it, so any tag will do.
+-}
 insertWindow :: WindowId -> WindowProps -> TagId -> Model -> Either InsertError Model
-insertWindow window props tag model
-    | Map.member window (modelWindows model) = Left (WindowExists window)
-    | not (Map.member tag (modelTags model)) = Left (TagMissing tag)
-    | otherwise =
-        Right
-            model
-                { modelWindows = Map.insert window placed (modelWindows model)
-                , modelTags = Map.adjust (overOrder (insertMaster (Single window))) tag (modelTags model)
-                }
+insertWindow window props tag model = case IndexedMap.lookup window (modelWindows model) of
+    Just _ -> Left (WindowExists window)
+    Nothing -> Right model{modelWindows = IndexedMap.insert window placed (modelWindows model)}
   where
-    placed = Window{windowProps = props, windowOutput = tagOutput tag, windowTagNames = tagName tag :| []}
-    overOrder change (Tag order) = Tag (change order)
+    placed = Window{windowProps = props, windowOutput = tagOutput tag, windowSpots = oneSpot (tagName tag) spot}
+    spot = Spot{spotRank = maybe 0 (subtract 1 . fst) (IndexedMap.groupMin (ByRank tag) (modelWindows model)), spotFocus = nextFocus tag model}
 
--- | Take a window out of the model and out of every tag. An unknown window changes nothing.
+{- | Take a window out of the model, and so out of every tag. Where it had
+a tag's focus, the window after it gets the focus, or else the window
+before it. An unknown window changes nothing.
+-}
 removeWindow :: WindowId -> Model -> Model
-removeWindow window model = case Map.lookup window (modelWindows model) of
+removeWindow window model = case tagsOf window model of
     Nothing -> model
-    Just known ->
-        model
-            { modelWindows = Map.delete window (modelWindows model)
-            , modelTags = foldr (Map.adjust leave) (modelTags model) (windowTagIds known)
-            }
+    Just tags ->
+        let passed = foldr (passFocus window) model tags
+         in passed{modelWindows = IndexedMap.delete window (modelWindows passed)}
+
+-- | Before a window leaves a tag whose focus it has, give the focus to its neighbor.
+passFocus :: WindowId -> TagId -> Model -> Model
+passFocus window tag model
+    | focusOn tag model /= Just window = model
+    | otherwise = case break (== window) (tagWindows tag model) of
+        (_, _ : next : _) -> focusTo next
+        (before, _) -> maybe model focusTo (listToMaybe (reverse before))
   where
-    leave (Tag order) = Tag (orderRemove (Single window) order)
+    focusTo other = onSpot other tag (\spot -> spot{spotFocus = nextFocus tag model}) model
+
+-- | A focus stamp above every stamp on the tag.
+nextFocus :: TagId -> Model -> Integer
+nextFocus tag = maybe 0 ((+ 1) . fst) . IndexedMap.groupMax (ByFocus tag) . modelWindows
+
+-- | Change a window's spot on a tag. A window that is not on the tag stays as it is.
+onSpot :: WindowId -> TagId -> (Spot -> Spot) -> Model -> Model
+onSpot window tag change model = case IndexedMap.lookup window (modelWindows model) of
+    Just known
+        | windowOutput known == tagOutput tag ->
+            model{modelWindows = IndexedMap.insert window known{windowSpots = adjustSpot change (tagName tag) (windowSpots known)} (modelWindows model)}
+    _ -> model
 
 -- | Record the time of the event the model handles now.
 stampTime :: Time -> Model -> Model
@@ -131,29 +147,38 @@ reseed seed model = model{modelGen = streamGen seed LayoutStream}
 
 -- | Every window, in the order of the ids.
 windowIds :: Model -> [WindowId]
-windowIds = Map.keys . modelWindows
+windowIds = Map.keys . IndexedMap.toMap . modelWindows
 
 -- | What a window's program reports about it.
 propsOf :: WindowId -> Model -> Maybe WindowProps
-propsOf window = fmap windowProps . Map.lookup window . modelWindows
+propsOf window = fmap windowProps . IndexedMap.lookup window . modelWindows
 
--- | A window's tags, the primary tag first. They share one home output.
+-- | A window's tags, in the order of their names. They share one home output.
 tagsOf :: WindowId -> Model -> Maybe (NonEmpty TagId)
-tagsOf window = fmap windowTagIds . Map.lookup window . modelWindows
+tagsOf window = fmap windowTagIds . IndexedMap.lookup window . modelWindows
 
--- | Every tag, in the order of the ids.
+{- | Every tag, in the order of the ids. A tag exists when an output got
+it on connecting, when an output shows it, or when a window is on it.
+-}
 tagIds :: Model -> [TagId]
-tagIds = Map.keys . modelTags
+tagIds model =
+    Set.toAscList $
+        modelTags model
+            <> Set.fromList [tag | ByRank tag <- Set.toList (IndexedMap.groups (modelWindows model))]
+            <> Set.fromList (concatMap (`viewedOn` model) (outputIds model))
 
--- | The windows on a tag, master first.
+-- | The windows on a tag, master first. Nothing if the tag does not exist.
 windowsOn :: TagId -> Model -> Maybe [WindowId]
-windowsOn tag = fmap tagWindows . Map.lookup tag . modelTags
+windowsOn tag model
+    | tagExists || not (null windows) = Just windows
+    | otherwise = Nothing
+  where
+    windows = tagWindows tag model
+    tagExists = tag `Set.member` modelTags model || tag `elem` viewedOn (tagOutput tag) model
 
 -- | The focused window of a tag.
 focusOn :: TagId -> Model -> Maybe WindowId
-focusOn tag model = do
-    Single window <- orderFocus . tagOrder =<< Map.lookup tag (modelTags model)
-    pure window
+focusOn tag = fmap snd . IndexedMap.groupMax (ByFocus tag) . modelWindows
 
 -- | The connected outputs, in the order of the ids.
 outputIds :: Model -> [OutputId]
@@ -171,7 +196,7 @@ viewedOn output = maybe [] (map (TagId output) . outputViews) . Map.lookup outpu
 on two viewed tags appears once, at its place on the tag viewed first.
 -}
 visibleOn :: OutputId -> Model -> [WindowId]
-visibleOn output model = nub (concatMap (maybe [] tagWindows . (`Map.lookup` modelTags model)) (viewedOn output model))
+visibleOn output model = nub (concatMap (`tagWindows` model) (viewedOn output model))
 
 -- | The output with the focus. There is none only while no output is connected.
 focusedOutput :: Model -> Maybe OutputId
@@ -180,17 +205,7 @@ focusedOutput = modelFocus
 -- | One way a model is broken.
 type Violation :: Type
 data Violation
-    = -- | A window lists a tag that does not exist.
-      WindowTagMissing !WindowId !TagId
-    | -- | A window lists a tag twice.
-      WindowTagTwice !WindowId !TagId
-    | -- | A window lists a tag whose order does not hold the window.
-      WindowNotInOrder !WindowId !TagId
-    | -- | A tag's order holds a window that does not list the tag.
-      OrderWindowUnlisted !TagId !WindowId
-    | -- | An output shows a tag that does not exist.
-      ViewMissing !TagId
-    | -- | An output shows a tag twice.
+    = -- | An output shows a tag twice.
       ViewTwice !TagId
     | -- | The focus names an output that is not connected.
       FocusNotConnected !OutputId
@@ -199,32 +214,14 @@ data Violation
     deriving stock (Eq, Show)
 
 {- | Every way the model is broken. A model that this module built gives
-none. Tests check that after every step, and so does
-'WMonad.Core.update' when the config asks for it.
+none. Tests check that after every step, and so does 'WMonad.Core.step'
+when the config asks for it. Nothing about windows and tags can be broken:
+only a window stores where it is.
 -}
 validModel :: Model -> [Violation]
-validModel model =
-    concatMap windowViolations (Map.toList (modelWindows model))
-        <> [ OrderWindowUnlisted tag window
-           | (tag, known) <- Map.toList (modelTags model)
-           , window <- tagWindows known
-           , not (lists window tag)
-           ]
-        <> concatMap viewViolations (Map.toList (modelOutputs model))
-        <> focusViolations
+validModel model = concatMap viewViolations (Map.toList (modelOutputs model)) <> focusViolations
   where
-    lists window tag = maybe False (elem tag . windowTagIds) (Map.lookup window (modelWindows model))
-    windowViolations (window, known) =
-        let tags = NonEmpty.toList (windowTagIds known)
-         in map (WindowTagTwice window) (repeated tags)
-                <> concatMap (tagViolations window) (nub tags)
-    tagViolations window tag = case Map.lookup tag (modelTags model) of
-        Nothing -> [WindowTagMissing window tag]
-        Just (Tag order) -> [WindowNotInOrder window tag | not (orderMember (Single window) order)]
-    viewViolations (output, connected) =
-        let views = map (TagId output) (outputViews connected)
-         in map ViewTwice (repeated views)
-                <> [ViewMissing tag | tag <- nub views, not (Map.member tag (modelTags model))]
+    viewViolations (output, connected) = map (ViewTwice . TagId output) (repeated (outputViews connected))
     focusViolations = case modelFocus model of
         Just output -> [FocusNotConnected output | not (Map.member output (modelOutputs model))]
         Nothing -> [NoFocus | not (Map.null (modelOutputs model))]
@@ -234,7 +231,7 @@ repeated :: (Eq a) => [a] -> [a]
 repeated xs = nub (xs \\ nub xs)
 
 windowTagIds :: Window -> NonEmpty TagId
-windowTagIds known = fmap (TagId (windowOutput known)) (windowTagNames known)
+windowTagIds known = fmap (TagId (windowOutput known) . fst) (spotsList (windowSpots known))
 
-tagWindows :: Tag -> [WindowId]
-tagWindows (Tag order) = [window | Single window <- orderList order]
+tagWindows :: TagId -> Model -> [WindowId]
+tagWindows tag = map snd . IndexedMap.group (ByRank tag) . modelWindows
