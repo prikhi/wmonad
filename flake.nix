@@ -96,6 +96,8 @@
             ./clippy.toml
             ./crates
             ./.config/nextest.toml
+            # The codec generator's tests read the protocol schema.
+            ./protocol
           ];
 
           # Cargo builds through crane: the dependencies are built once per

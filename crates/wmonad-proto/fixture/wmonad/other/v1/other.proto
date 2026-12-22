@@ -1,0 +1,18 @@
+// A second family, so the fixture names a type across families.
+//
+// Like every file under protocol/, only the IDL is used: the wire is CBOR.
+syntax = "proto3";
+
+package wmonad.other.v1;
+
+import "wmonad/options.proto";
+
+// A point, from another family.
+message Point {
+  option (wmonad.message_since) = 0;
+
+  // Across.
+  int32 x = 1 [(wmonad.since) = 0];
+  // Down.
+  int32 y = 2 [(wmonad.since) = 0];
+}

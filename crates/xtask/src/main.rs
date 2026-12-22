@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 mod checks;
+mod codegen;
 mod console;
 mod files;
 mod refusal;
@@ -164,6 +165,15 @@ enum Task {
         #[arg(default_value = ".")]
         root: PathBuf,
     },
+    /// Generate the protocol codecs from the schema under protocol/.
+    Gen {
+        /// The rustfmt that lays out the Rust.
+        #[arg(long, default_value = "rustfmt")]
+        rustfmt: PathBuf,
+        /// The repository root.
+        #[arg(default_value = ".")]
+        root: PathBuf,
+    },
     /// Keep `unsafe` Rust in wmonad-backend.
     UnsafePlacement {
         /// The repository root.
@@ -226,6 +236,10 @@ fn main() -> ExitCode {
             );
             finish(checks::unsafe_crates::run(&root, reports, since.as_deref()))
         }
+        Task::Gen { rustfmt, root } => match codegen::run(&root, &rustfmt) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => fail("gen", &err),
+        },
         Task::UnsafePlacement { root } => finish(checks::unsafe_placement::run(&root)),
     }
 }

@@ -1,0 +1,10 @@
+---
+source: crates/xtask/src/codegen/rust.rs
+expression: file.text
+---
+//! The protocol's families, generated from `fixture`.
+//!
+//! Written by `just gen`. Do not edit: change the schema and run it again.
+
+pub(crate) mod other;
+pub(crate) mod sample;
