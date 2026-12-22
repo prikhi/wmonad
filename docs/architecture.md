@@ -816,6 +816,12 @@ A layout is a pure record with five parts:
 Composition is plain functions (`choose`, `mirror`, `ifWider`, `named`).
 They replace xmonad's type-level `Choose` and its `LayoutModifier` class.
 
+Two of the five parts are built: the name and `arrange`. The three
+shipped layouts keep no state of their own. A layout's state and its
+command handler come with the layout commands (#46), and its codec with
+the locked codecs (#71). `choose` comes with #46 too. Until then the
+config holds a list of layouts.
+
 The master ratio and the master count are the tiling parameters. They
 belong to the tag and not to a layout, so a change of layout keeps them.
 The config gives the values every tag starts with. Until the layout
