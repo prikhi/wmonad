@@ -28,15 +28,21 @@ File names here are the design. Where the code differs, the code is the truth.
 ## Rules
 
 - Never edit generated code: change the schema and run `just gen`.
-- Within a major version, only add. A new field or message is optional,
-  takes the next unused field number and records the minor it arrived in
-  with `wmonad.since`. Readers skip keys they do not know.
+- Within a major version, only add. A new field, enum value or oneof
+  variant takes the next unused number. Each new element records the
+  minor it arrived in: `wmonad.since` on a field, `wmonad.message_since`,
+  `wmonad.enum_since` or `wmonad.value_since` on the others. A new field
+  is optional.
+- Readers skip keys they do not know, but refuse an enum value or oneof
+  variant the schema lacks as a decode error. So before sending one, check
+  that the protocol version from the hello has it.
 - Field numbers start at 1. Never use 19000 to 19999, which protobuf
   reserves.
 - Never reuse or renumber a key, remove a required field or change a
   field's type. Needing to means a new major version: ask first and write
   a decision record in `docs/adr/`.
-- Never change the hello's shape.
+- Never change the hello's shape. It holds no enum and no oneof, so any
+  build reads any peer's hello.
 - Every message has valid and invalid examples in `protocol/vectors/`,
   which both sides decode in their tests. Released vectors are never
   edited or removed.
