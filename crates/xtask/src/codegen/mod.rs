@@ -7,6 +7,7 @@
 //! the crate's test-only module and the Haskell test suite, so both sides'
 //! tests compile and round-trip them.
 
+pub(crate) mod check;
 pub(crate) mod haskell;
 pub(crate) mod names;
 pub(crate) mod rust;
@@ -103,14 +104,6 @@ pub(crate) enum GenError {
     /// A folder listing failed.
     #[error(transparent)]
     Read(#[from] files::ReadError),
-    /// Two schema names become one Haskell name.
-    #[error("{schema}: {source}")]
-    Clash {
-        /// The schema folder.
-        schema: &'static str,
-        /// The names.
-        source: haskell::Clash,
-    },
     /// A formatter could not lay a file out.
     #[error("{tool} failed on {path}: {reason}")]
     Format {
@@ -129,8 +122,8 @@ pub(crate) enum GenError {
 ///
 /// # Errors
 ///
-/// Fails when a schema does not load, two of its names become one Haskell
-/// name, a file cannot be written, or a formatter fails.
+/// Fails when a schema does not load, a file cannot be written, or a
+/// formatter fails.
 pub(crate) fn run(root: &Path, formatters: &Formatters<'_>) -> Result<(), GenError> {
     let protocol = root.join(SCHEMA);
     for target in &TARGETS {
@@ -151,13 +144,7 @@ pub(crate) fn run(root: &Path, formatters: &Formatters<'_>) -> Result<(), GenErr
             args: &["--edition", "2024"],
         };
         write_folder(&root.join(target.out), &rust_files, &rustfmt)?;
-        let haskell_files =
-            haskell::emit(&loaded, target.haskell_prefix, target.schema).map_err(|source| {
-                GenError::Clash {
-                    schema: target.schema,
-                    source,
-                }
-            })?;
+        let haskell_files = haskell::emit(&loaded, target.haskell_prefix, target.schema);
         let fourmolu = Formatter {
             tool: "fourmolu",
             program: formatters.fourmolu,

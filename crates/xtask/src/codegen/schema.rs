@@ -14,6 +14,7 @@ use prost_reflect::{
 };
 use thiserror::Error;
 
+use super::check::{self, BadName, Element, Fault, Language};
 use crate::files::{self, ReadError};
 
 /// The file that defines wmonad's options, from the schema root.
@@ -247,6 +248,14 @@ pub(crate) enum Wrong {
         /// The value's full name.
         value: String,
     },
+    /// An element whose generated Rust or Haskell name cannot be used.
+    Name(BadName),
+    /// A message that holds itself, directly or through other messages,
+    /// outside a list or a map.
+    HoldsItself {
+        /// The message's full name.
+        message: String,
+    },
 }
 
 impl fmt::Display for Refusal {
@@ -288,6 +297,33 @@ impl fmt::Display for Refusal {
                     "{value} is below zero; enum values are unsigned on the wire"
                 )
             }
+            Wrong::Name(bad) => {
+                let language = match bad.language {
+                    Language::Rust => "Rust",
+                    Language::Haskell => "Haskell",
+                };
+                let element = bad.element.describe();
+                let name = &bad.name;
+                match &bad.fault {
+                    Fault::Clash(first) => write!(
+                        f,
+                        "{element} becomes the {language} name {name}, as {} does; rename one",
+                        first.describe()
+                    ),
+                    Fault::Reserved => write!(
+                        f,
+                        "{element} becomes the {language} name {name}, which the generated code uses for something else; rename it"
+                    ),
+                    Fault::Digit => write!(
+                        f,
+                        "{element} becomes the {language} name {name}, which starts with a digit; rename it"
+                    ),
+                }
+            }
+            Wrong::HoldsItself { message } => write!(
+                f,
+                "{message} holds itself outside a list or a map, which the Rust codecs cannot store; hold it in a repeated field"
+            ),
         }
     }
 }
@@ -363,14 +399,62 @@ pub(crate) fn load(root: &Path, includes: &[&Path]) -> Result<Schema, LoadError>
             continue;
         };
         if let Some(family) = family(&file, &options, &mut refusals) {
+            for bad in check::names(&family) {
+                refusals.push(Refusal {
+                    file: file.name().to_owned(),
+                    line: line_of(&file, &element_path(&file, &bad.element)),
+                    what: Wrong::Name(bad),
+                });
+            }
             families.push(family);
         }
+    }
+    families.sort_by(|a, b| a.name.cmp(&b.name));
+    let schema = Schema { families };
+    for name in check::cycles(&schema) {
+        let full = format!("wmonad.{}.v1.{}", name.family, name.name);
+        let (file, line) = pool.get_message_by_name(&full).map_or_else(
+            || (String::new(), 0),
+            |m| {
+                (
+                    m.parent_file().name().to_owned(),
+                    line_of(&m.parent_file(), m.path()),
+                )
+            },
+        );
+        refusals.push(Refusal {
+            file,
+            line,
+            what: Wrong::HoldsItself { message: full },
+        });
     }
     if !refusals.is_empty() {
         return Err(LoadError::Refused(refusals));
     }
-    families.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(Schema { families })
+    Ok(schema)
+}
+
+/// Where in `file` the element is declared, as a source path, or the file
+/// itself when the element is the family.
+fn element_path(file: &FileDescriptor, element: &Element) -> Vec<i32> {
+    let pool = file.parent_pool();
+    let full = |local: &str| format!("{}.{local}", file.package_name());
+    let path = match element {
+        Element::Family(_) => None,
+        Element::Message(m) => pool
+            .get_message_by_name(&full(m))
+            .map(|d| d.path().to_vec()),
+        Element::Enum(e) => pool.get_enum_by_name(&full(e)).map(|d| d.path().to_vec()),
+        Element::Field(m, member) | Element::Variant(m, member) => pool
+            .get_message_by_name(&full(m))
+            .and_then(|d| d.get_field_by_name(member))
+            .map(|f| f.path().to_vec()),
+        Element::Value(e, member) => pool
+            .get_enum_by_name(&full(e))
+            .and_then(|d| d.get_value_by_name(member))
+            .map(|v| v.path().to_vec()),
+    };
+    path.unwrap_or_default()
 }
 
 fn option(pool: &DescriptorPool, name: &'static str) -> Result<ExtensionDescriptor, LoadError> {
@@ -704,6 +788,16 @@ fn enumeration(
     );
     let file = e.parent_file();
     let enum_doc = doc_of(&file, &path, &mut refuse, e.full_name());
+    if e.enum_descriptor_proto()
+        .options
+        .as_ref()
+        .and_then(|o| o.allow_alias)
+        .unwrap_or(false)
+    {
+        refuse(Wrong::Unsupported {
+            construct: format!("allow_alias on {}", e.full_name()),
+        });
+    }
     let mut values = Vec::new();
     for v in e.values() {
         let vpath = v.path().to_vec();
@@ -1116,6 +1210,295 @@ mod tests {
         ));
     }
 
+    /// A message `name` with one `uint32` field `field`, both documented.
+    fn plain(name: &str, field: &str) -> String {
+        format!(
+            "message {name} {{\n  option (wmonad.message_since) = 0;\n  uint32 {field} = 1 [(wmonad.since) = 0];\n}}\n"
+        )
+    }
+
+    fn bad(element: Element, language: Language, name: &str, fault: Fault) -> Wrong {
+        Wrong::Name(BadName {
+            element,
+            language,
+            name: name.to_owned(),
+            fault,
+        })
+    }
+
+    #[test]
+    fn a_nested_message_that_becomes_another_ones_name_is_refused_with_its_line() {
+        let body = "message Everything {\n  option (wmonad.message_since) = 0;\n  message Inner {\n    option (wmonad.message_since) = 0;\n    uint32 n = 1 [(wmonad.since) = 0];\n  }\n}\nmessage EverythingInner {\n  option (wmonad.message_since) = 0;\n  uint32 m = 1 [(wmonad.since) = 0];\n}\n";
+        let found = refused(load_windows(body));
+        let got: Vec<(usize, Wrong)> = found.into_iter().map(|r| (r.line, r.what)).collect();
+        let first = || Element::Message("EverythingInner".to_owned());
+        let nested = || Element::Message("Everything.Inner".to_owned());
+        assert_eq!(
+            got,
+            [
+                (
+                    8,
+                    bad(
+                        nested(),
+                        Language::Rust,
+                        "EverythingInner",
+                        Fault::Clash(first())
+                    )
+                ),
+                (
+                    8,
+                    bad(
+                        nested(),
+                        Language::Haskell,
+                        "EverythingInner",
+                        Fault::Clash(first())
+                    )
+                ),
+                (
+                    8,
+                    bad(
+                        nested(),
+                        Language::Haskell,
+                        "EverythingInnerSlots",
+                        Fault::Clash(first())
+                    )
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn two_fields_that_become_one_haskell_name_are_refused() {
+        // Positive control: distinct names load.
+        load_windows(&format!(
+            "{}{}",
+            plain("Window", "kind_name"),
+            plain("WindowKind", "label")
+        ))
+        .unwrap();
+        assert_eq!(
+            wrongs(&format!(
+                "{}{}",
+                plain("Window", "kind_name"),
+                plain("WindowKind", "name")
+            )),
+            [bad(
+                Element::Field("WindowKind".to_owned(), "name".to_owned()),
+                Language::Haskell,
+                "windowKindName",
+                Fault::Clash(Element::Field("Window".to_owned(), "kind_name".to_owned()))
+            )]
+        );
+    }
+
+    /// The refusals of the `windows` family `body`, each with its line.
+    fn at(body: &str) -> Vec<(usize, Wrong)> {
+        refused(load_windows(body))
+            .into_iter()
+            .map(|r| (r.line, r.what))
+            .collect()
+    }
+
+    /// The line, from 1, of the first line of the `windows` family file
+    /// built from `body` that holds `needle`.
+    fn line_with(body: &str, needle: &str) -> usize {
+        windows(&documented(body))
+            .lines()
+            .position(|line| line.contains(needle))
+            .map_or(0, |i| i + 1)
+    }
+
+    #[test]
+    fn a_name_the_generated_code_uses_is_refused_with_its_line() {
+        let message = |name: &str| Element::Message(name.to_owned());
+        for (name, language) in [
+            ("Reader", Language::Rust),
+            ("Writer", Language::Rust),
+            ("Wire", Language::Rust),
+            ("DecodeError", Language::Rust),
+            ("EncodeError", Language::Rust),
+            ("Slots", Language::Rust),
+            ("Option", Language::Rust),
+            ("Type", Language::Haskell),
+            ("Text", Language::Haskell),
+            ("Maybe", Language::Haskell),
+        ] {
+            let body = format!("{}{}", plain("Window", "n"), plain(name, "n"));
+            let mut expected = vec![(
+                line_with(&body, &format!("message {name} ")),
+                bad(message(name), language, name, Fault::Reserved),
+            )];
+            if name == "Wire" {
+                // `Wire` is the Haskell runtime module's name too.
+                expected.push((
+                    expected[0].0,
+                    bad(message(name), Language::Haskell, name, Fault::Reserved),
+                ));
+            }
+            assert_eq!(at(&body), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_family_named_like_a_module_the_code_uses_is_refused() {
+        let family = |name: &str| {
+            let header = format!(
+                "syntax = \"proto3\";\npackage wmonad.{name}.v1;\nimport \"wmonad/options.proto\";\n"
+            );
+            let file = format!("wmonad/{name}/v1/{name}.proto");
+            refused(load(
+                root(&[(
+                    &file,
+                    &format!("{header}{}", documented(&plain("Frame", "n"))),
+                )])
+                .path(),
+                &[],
+            ))
+            .into_iter()
+            .map(|r| r.what)
+            .collect::<Vec<_>>()
+        };
+        let family_bad = |name: &str, language| {
+            bad(
+                Element::Family(name.to_owned()),
+                language,
+                name,
+                Fault::Reserved,
+            )
+        };
+        let wire_name = |name: &str| {
+            bad(
+                Element::Family(name.to_owned()),
+                Language::Haskell,
+                "Wire",
+                Fault::Reserved,
+            )
+        };
+        assert_eq!(family("wire"), [wire_name("wire")]);
+        assert_eq!(family("match"), [family_bad("match", Language::Rust)]);
+        assert_eq!(family("self"), [family_bad("self", Language::Rust)]);
+    }
+
+    #[test]
+    fn a_haskell_field_that_becomes_a_prelude_name_is_refused() {
+        // Positive control: another field of the same message loads.
+        load_windows(&plain("User", "name")).unwrap();
+        let body = plain("User", "error");
+        assert_eq!(
+            at(&body),
+            [(
+                line_with(&body, "uint32 error"),
+                bad(
+                    Element::Field("User".to_owned(), "error".to_owned()),
+                    Language::Haskell,
+                    "userError",
+                    Fault::Reserved
+                )
+            )]
+        );
+    }
+
+    #[test]
+    fn a_variant_or_value_that_becomes_self_is_refused() {
+        let value = "enum Kind {\n  option (wmonad.enum_since) = 0;\n  KIND_NONE = 0 [(wmonad.value_since) = 0];\n  KIND_SELF = 1 [(wmonad.value_since) = 0];\n}\n";
+        assert_eq!(
+            at(value),
+            [(
+                line_with(value, "KIND_SELF"),
+                bad(
+                    Element::Value("Kind".to_owned(), "KIND_SELF".to_owned()),
+                    Language::Rust,
+                    "Self",
+                    Fault::Reserved
+                )
+            )]
+        );
+        let variant = "message Event {\n  option (wmonad.message_since) = 0;\n  oneof kind {\n    bool self = 1 [(wmonad.since) = 0];\n  }\n}\n";
+        assert_eq!(
+            at(variant),
+            [(
+                line_with(variant, "bool self"),
+                bad(
+                    Element::Variant("Event".to_owned(), "self".to_owned()),
+                    Language::Rust,
+                    "Self",
+                    Fault::Reserved
+                )
+            )]
+        );
+    }
+
+    #[test]
+    fn an_enum_value_that_starts_with_a_digit_is_refused_with_its_line() {
+        let body = |value: &str| {
+            format!(
+                "enum Kind {{\n  option (wmonad.enum_since) = 0;\n  KIND_NONE = 0 [(wmonad.value_since) = 0];\n  {value} = 1 [(wmonad.value_since) = 0];\n}}\n"
+            )
+        };
+        // Positive control: a value whose own name starts with a letter.
+        load_windows(&body("KIND_FLAT")).unwrap();
+        let digit = body("KIND_2D");
+        assert_eq!(
+            at(&digit),
+            [(
+                line_with(&digit, "KIND_2D"),
+                bad(
+                    Element::Value("Kind".to_owned(), "KIND_2D".to_owned()),
+                    Language::Rust,
+                    "2d",
+                    Fault::Digit
+                )
+            )]
+        );
+    }
+
+    #[test]
+    fn a_message_that_holds_itself_is_refused_with_its_line() {
+        let held = |name: &str| Wrong::HoldsItself {
+            message: format!("wmonad.windows.v1.{name}"),
+        };
+        // Positive control: holding itself in a list needs no box.
+        load_windows("message Node {\n  option (wmonad.message_since) = 0;\n  repeated Node children = 1 [(wmonad.since) = 0];\n}\n").unwrap();
+        let direct = "message Node {\n  option (wmonad.message_since) = 0;\n  optional Node next = 1 [(wmonad.since) = 0];\n}\n";
+        let refusals = refused(load_windows(direct));
+        assert_eq!(
+            refusals
+                .iter()
+                .map(|r| (r.file.as_str(), r.line, r.what.clone()))
+                .collect::<Vec<_>>(),
+            [(WINDOWS, line_with(direct, "message Node"), held("Node"))]
+        );
+        let through = "message A {\n  option (wmonad.message_since) = 0;\n  B b = 1 [(wmonad.since) = 0];\n}\nmessage B {\n  option (wmonad.message_since) = 0;\n  oneof pick {\n    A a = 1 [(wmonad.since) = 0];\n  }\n}\n";
+        assert_eq!(
+            at(through),
+            [
+                (line_with(through, "message A"), held("A")),
+                (line_with(through, "message B"), held("B")),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_enum_with_aliases_is_refused_with_its_line() {
+        let body = "enum Kind {\n  option (wmonad.enum_since) = 0;\n  option allow_alias = true;\n  KIND_NONE = 0 [(wmonad.value_since) = 0];\n  KIND_ZERO = 0 [(wmonad.value_since) = 0];\n}\n";
+        assert_eq!(
+            at(body),
+            [(
+                line_with(body, "enum Kind"),
+                Wrong::Unsupported {
+                    construct: "allow_alias on wmonad.windows.v1.Kind".to_owned()
+                }
+            )]
+        );
+    }
+
+    #[test]
+    fn a_variant_named_unrecognized_is_an_ordinary_variant() {
+        // The Rust codecs once wrote a catch-all variant of this name; ADR
+        // 0007's amendment made an unknown variant a decode error instead.
+        load_windows("message Event {\n  option (wmonad.message_since) = 0;\n  oneof kind {\n    bool unrecognized = 1 [(wmonad.since) = 0];\n  }\n}\n").unwrap();
+    }
+
     #[test]
     fn a_refused_schema_lists_each_refusal() {
         let err = load_windows("message A {\n}\nmessage B {\n}\n").unwrap_err();
@@ -1146,5 +1529,59 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("must be `optional`"), "{text}");
+    }
+
+    #[test]
+    fn a_name_refusal_names_both_elements_and_the_language() {
+        let at = |what| {
+            Refusal {
+                file: WINDOWS.to_owned(),
+                line: 9,
+                what,
+            }
+            .to_string()
+        };
+        assert_eq!(
+            at(bad(
+                Element::Field("WindowKind".to_owned(), "name".to_owned()),
+                Language::Haskell,
+                "windowKindName",
+                Fault::Clash(Element::Field("Window".to_owned(), "kind_name".to_owned()))
+            )),
+            "wmonad/windows/v1/windows.proto:9: WindowKind.name becomes the Haskell name windowKindName, as Window.kind_name does; rename one"
+        );
+        assert_eq!(
+            at(bad(
+                Element::Message("Reader".to_owned()),
+                Language::Rust,
+                "Reader",
+                Fault::Reserved
+            )),
+            "wmonad/windows/v1/windows.proto:9: Reader becomes the Rust name Reader, which the generated code uses for something else; rename it"
+        );
+        assert_eq!(
+            at(bad(
+                Element::Value("Kind".to_owned(), "KIND_2D".to_owned()),
+                Language::Rust,
+                "2d",
+                Fault::Digit
+            )),
+            "wmonad/windows/v1/windows.proto:9: Kind.KIND_2D becomes the Rust name 2d, which starts with a digit; rename it"
+        );
+        assert_eq!(
+            at(bad(
+                Element::Family("wire".to_owned()),
+                Language::Haskell,
+                "Wire",
+                Fault::Reserved
+            )),
+            "wmonad/windows/v1/windows.proto:9: wire becomes the Haskell name Wire, which the generated code uses for something else; rename it"
+        );
+        assert!(
+            at(Wrong::HoldsItself {
+                message: "wmonad.windows.v1.Node".to_owned()
+            })
+            .contains("wmonad.windows.v1.Node holds itself"),
+        );
     }
 }
