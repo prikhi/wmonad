@@ -12,6 +12,7 @@ import Data.List (nub, sort)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
+import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Text qualified as Text
 import Hedgehog (Gen, Property, annotateShow, forAll, property, (===))
 import Hedgehog qualified as H
@@ -54,7 +55,8 @@ tests =
         , testGroup
             "operations"
             [ testProperty "an output has the focus exactly while one is connected" focusIsConnected
-            , testProperty "connecting an output never moves the focus" connectKeepsFocus
+            , testProperty "connecting an output moves the focus only to a new output that takes it" connectKeepsFocus
+            , testCase "a new output shows the tag its start picks, and takes the focus if its connection says so" connectionChoices
             , testCase "the output that got the focus last has it" focusByNumber
             , testCase "the first output gets the focus, a tag for each name, and shows the first" firstOutput
             , testCase "connecting an output again changes only its rectangle" reconnect
@@ -160,24 +162,31 @@ focusIsConnected = property $ do
             Nothing -> outputIds model === []
             Just output -> H.assert (output `elem` outputIds model)
 
+{- | A new output takes the focus only when its connection says so, and
+an output that connects again never moves the focus.
+-}
 connectKeepsFocus :: Property
 connectKeepsFocus = property $ do
     model <- forAll genModel
-    after <- connectOutput <$> forAll genNames <*> forAll genOutputId <*> forAll genRect <*> pure model
+    connection <- forAll genConnection
+    output <- forAll genOutputId
+    after <- connectOutput connection <$> forAll genNames <*> pure output <*> forAll genRect <*> pure model
     case focusedOutput model of
         Nothing -> length (outputIds after) === 1
-        Just output -> focusedOutput after === Just output
+        Just focused
+            | output `notElem` outputIds model && connectionFocus connection -> focusedOutput after === Just output
+            | otherwise -> focusedOutput after === Just focused
 
 focusByNumber :: IO ()
 focusByNumber = do
-    let two = connectOutput (term :| []) right screen base
+    let two = connectOutput defaultConnection (term :| []) right screen base
         portrait = outputNamed "portrait"
         onRight = valid (focusOutput right two)
     focusedOutput two @?= Just left
     focusedOutput onRight @?= Just right
     -- A third output, and the first one again, leave the focus where it is.
-    focusedOutput (connectOutput (term :| []) portrait screen onRight) @?= Just right
-    focusedOutput (connectOutput (term :| []) left screen onRight) @?= Just right
+    focusedOutput (connectOutput defaultConnection (term :| []) portrait screen onRight) @?= Just right
+    focusedOutput (connectOutput defaultConnection (term :| []) left screen onRight) @?= Just right
     focusedOutput (valid (focusOutput left onRight)) @?= Just left
     -- Focusing the focused output again keeps it there, and an output that is not connected is refused.
     focusedOutput (valid (focusOutput right onRight)) @?= Just right
@@ -185,7 +194,7 @@ focusByNumber = do
 
 firstOutput :: IO ()
 firstOutput = do
-    let model = connectOutput (term :| [www]) right (Rect 1920 0 1920 1080) (connectOutput (term :| [www]) left screen emptyModel)
+    let model = connectOutput defaultConnection (term :| [www]) right (Rect 1920 0 1920 1080) (connectOutput defaultConnection (term :| [www]) left screen emptyModel)
     focusedOutput model @?= Just left
     outputIds model @?= [left, right]
     tagIds model @?= [termTag, wwwTag, TagId right term, TagId right www]
@@ -195,9 +204,28 @@ firstOutput = do
     focusedOutput emptyModel @?= Nothing
     viewedOn left emptyModel @?= []
 
+{- | The right output starts on @www@ when a config's own start picks the
+tag by the output, and takes the focus when the connection says so. An
+output that connects again keeps what it shows and does not take the
+focus.
+-}
+connectionChoices :: IO ()
+connectionChoices = do
+    let byOutput = OutputStart{outputStartName = valid (mkChoiceName "by output"), outputStartPick = \new -> case newOutputTags new of first :| rest -> if newOutputId new == right then fromMaybe first (listToMaybe rest) else first}
+        taking = Connection{connectionStart = byOutput, connectionFocus = True}
+        two = connectOutput taking (term :| [www]) right screen base
+    viewedOn right two @?= [TagId right www]
+    focusedOutput two @?= Just right
+    viewedOn right (connectOutput defaultConnection (term :| [www]) right screen base) @?= [TagId right term]
+    focusedOutput (connectOutput defaultConnection (term :| [www]) right screen base) @?= Just left
+    -- Connecting the left output again with a taking connection changes neither its view nor the focus.
+    let back = connectOutput taking (term :| [www]) left screen two
+    viewedOn left back @?= [termTag]
+    focusedOutput back @?= Just right
+
 reconnect :: IO ()
 reconnect = do
-    let resized = connectOutput (www :| [ghost]) left (Rect 0 0 800 600) base
+    let resized = connectOutput defaultConnection (www :| [ghost]) left (Rect 0 0 800 600) base
     rectOf left resized @?= Just (Rect 0 0 800 600)
     viewedOn left resized @?= viewedOn left base
     windowsOn termTag resized @?= Just [window 1]
@@ -390,7 +418,7 @@ historyOrder = do
 
 builtInNames :: IO ()
 builtInNames = do
-    for_ [departureName focusNeighbor, departureName focusRecent, landingName landFirstViewed, landingName landAllViewed, steppingName stepWrapping, steppingName stepStopping, steppingName stepNonEmpty] $ \name ->
+    for_ [departureName focusNeighbor, departureName focusRecent, landingName landFirstViewed, landingName landAllViewed, steppingName stepWrapping, steppingName stepStopping, steppingName stepNonEmpty, outputStartName startOnFirst] $ \name ->
         mkChoiceName (choiceNameText name) @?= Right name
 
 -- | The output shows @term@ and then @www@.

@@ -33,15 +33,18 @@ stay.
 **An output stores when it last got the focus**, as a sequence number.
 The focused output is the connected output with the highest number, and
 the output's id breaks a tie. The model stores no separate focus. A new
-output takes a number below every other, so connecting one never moves
-the focus. No operation disconnects an output yet. Issue #91 decides
+output takes a number below every other, so connecting one does not move
+the focus. If the config's connection says that it takes the focus (ADR
+0015), it takes a number above every other instead. No operation
+disconnects an output yet. Issue #91 decides
 what a returning output shows and whether the focus returns with it.
 
 **An output stores a rank for each tag it shows**, in a map from the
 names of its own tags that is never empty. The tag with the lowest rank
 is shown first, and the tag's name breaks a tie. Operations set the
 ranks. The order is not the order in which tags were viewed. A new
-output shows the first tag of the config. The issue that lets a tag's
+output shows the tag that the config's connection picks, the config's
+first tag by default. The issue that lets a tag's
 spec leave an output out decides what an output with no tag shows.
 
 **The model stores when each tag was last viewed**, as a sequence number
@@ -153,3 +156,5 @@ from the numbers in use.
 
 - 2026-12-22: corrected why the `nonempty-containers` package was not
   taken, and added the build failure that says when to take it (#313).
+- 2026-12-22: whether a new output takes the focus, and which tag it
+  shows first, are the config's choice, as ADR 0015 decided (#354).

@@ -37,6 +37,13 @@ module WMonad.Core.Model (
     focusNeighbor,
     focusRecent,
 
+    -- * How an output connects
+    NewOutput (..),
+    OutputStart (..),
+    startOnFirst,
+    Connection (..),
+    defaultConnection,
+
     -- * Changing it
     connectOutput,
     FocusOutputError (..),
@@ -126,20 +133,76 @@ emptyModel =
         , modelGen = streamGen (Seed 0) LayoutStream
         }
 
-{- | Connect an output, or change a connected output's rectangle. The
-output gets a tag for each name it does not have yet. A new output shows
-the first of the names, which counts as viewing that tag. It never takes
-the focus from another output, so only the first output of all gets the
-focus.
+{- | What an 'OutputStart' sees when an output connects for the first
+time: the config's tag names and the output. A pick returns one of the
+names, and its type lets it return no other.
 -}
-connectOutput :: NonEmpty TagName -> OutputId -> Rect -> Model -> Model
-connectOutput names@(first :| _) output rect model = case Map.lookup output (modelOutputs model) of
+type NewOutput :: Type -> Type
+
+type role NewOutput representational
+data NewOutput t = NewOutput
+    { newOutputTags :: NonEmpty t
+    -- ^ The config's tag names, in the config's order.
+    , newOutputId :: OutputId
+    -- ^ The output that connects.
+    }
+
+{- | Which tag an output shows when it connects for the first time: a
+named choice (ADR 0015).
+-}
+type OutputStart :: Type
+data OutputStart = OutputStart
+    { outputStartName :: !ChoiceName
+    -- ^ What a config check and the docs call the choice.
+    , outputStartPick :: forall t. NewOutput t -> t
+    -- ^ The tag the output shows first.
+    }
+
+-- | An output start shows as its name.
+instance Show OutputStart where
+    showsPrec d start = showParen (d > 10) (showString "OutputStart " . showsPrec 11 (outputStartName start))
+
+{- | The config's first tag, as xmonad gives a new screen the first
+workspace it has free and the owner's awesome tags select @term@.
+-}
+startOnFirst :: OutputStart
+startOnFirst = OutputStart{outputStartName = builtIn "first", outputStartPick = firstOf . newOutputTags}
+
+-- | How an output connects for the first time.
+type Connection :: Type
+data Connection = Connection
+    { connectionStart :: !OutputStart
+    -- ^ The tag it shows first.
+    , connectionFocus :: !Bool
+    {- ^ Whether it takes the focus from the output that has it. The first
+    output of all has the focus either way.
+    -}
+    }
+    deriving stock (Show)
+
+-- | The first tag, without the focus: what xmonad and awesome do.
+defaultConnection :: Connection
+defaultConnection = Connection{connectionStart = startOnFirst, connectionFocus = False}
+
+{- | Connect an output, or change a connected output's rectangle. The
+output gets a tag for each name it does not have yet. An output that
+connects for the first time shows the tag that the 'Connection' picks,
+which counts as viewing that tag, and takes the focus if the
+'Connection' says so. An output that connects again keeps what it shows
+and its focus.
+-}
+connectOutput :: Connection -> NonEmpty TagName -> OutputId -> Rect -> Model -> Model
+connectOutput connection names output rect model = case Map.lookup output (modelOutputs model) of
     Just known -> withTags (putOutput output known{outputRect = rect} model)
-    Nothing -> markViewed (TagId output first) (withTags (putOutput output new model))
+    Nothing -> markViewed (TagId output start) (withTags (putOutput output new model))
   where
+    start = outputStartPick (connectionStart connection) NewOutput{newOutputTags = NonEmpty.nub names, newOutputId = output}
     withTags changed = changed{modelTags = modelTags changed <> Set.fromList (map (TagId output) (toList names))}
-    new = Output{outputRect = rect, outputFocusedAt = behindEveryOutput, outputViews = NonEmptyMap.singleton first 0}
-    behindEveryOutput = maybe 0 (subtract 1) (Set.lookupMin (Set.fromList (map outputFocusedAt (Map.elems (modelOutputs model)))))
+    new = Output{outputRect = rect, outputFocusedAt = focusedAt, outputViews = NonEmptyMap.singleton start 0}
+    others = map outputFocusedAt (Map.elems (modelOutputs model))
+    focusedAt
+        | connectionFocus connection = aboveAll others
+        | otherwise = maybe 0 (subtract 1) (Set.lookupMin (Set.fromList others))
 
 -- | Why an output cannot get the focus.
 type FocusOutputError :: Type
