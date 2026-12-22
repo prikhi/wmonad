@@ -453,3 +453,36 @@ fn waits_mutate_configs_runs_on_the_root_it_is_given() {
     );
     assert!(stdout.ends_with("\n1 killed, 5 survived\n"), "{stdout}");
 }
+
+#[test]
+fn waits_console_places_checks_the_rust_files_git_knows() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    assert!(git(dir.path(), &["init", "-q"]).status.success());
+    let exception = format!(
+        "#[expect({}, reason = \"r\")]\nfn f() {{}}\n",
+        ["clippy", "disallowed_methods"].join("::")
+    );
+    fs::create_dir_all(dir.path().join("crates/a/src")).expect("mkdir");
+    fs::write(dir.path().join("crates/a/src/console.rs"), &exception).expect("write");
+    let run = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("GIT_") {
+                command.env_remove(name);
+            }
+        }
+        command
+            .current_dir(dir.path())
+            .arg("console-places")
+            .output()
+            .expect("xtask runs")
+    };
+    assert_eq!(run().status.code(), Some(0));
+    fs::write(dir.path().join("crates/a/src/main.rs"), &exception).expect("write");
+    let refused = run();
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&refused.stderr)
+            .starts_with("\nconsole-places: crates/a/src/main.rs:1: stdout or stderr")
+    );
+}

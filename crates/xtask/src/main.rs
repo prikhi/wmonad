@@ -7,10 +7,10 @@
 #![forbid(unsafe_code)]
 
 mod checks;
+mod console;
 mod files;
 mod refusal;
 
-use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -39,6 +39,12 @@ enum Task {
         /// The repository root.
         #[arg(default_value = ".")]
         root: PathBuf,
+    },
+    /// Refuse writing to stdout or stderr outside a console module.
+    ConsolePlaces {
+        /// The files to check; with none, every Rust file git knows under
+        /// `crates/`.
+        files: Vec<PathBuf>,
     },
     /// Refuse sleeps in tests.
     NoSleep {
@@ -136,6 +142,7 @@ fn main() -> ExitCode {
         Task::NoEmDash { files } => finish(checks::no_em_dash::run(&files)),
         Task::AgentFiles { root } => finish(checks::agent_files::run(&root)),
         Task::NoSleep { files } => finish(checks::no_sleep::run(&files)),
+        Task::ConsolePlaces { files } => finish(checks::console_places::run(&files)),
         Task::PropertyCaps { budgets, files } => {
             finish(checks::property_caps::run(&budgets, &files))
         }
@@ -170,7 +177,6 @@ fn finish<R: Refusal, E: std::error::Error>(result: Result<Vec<R>, E>) -> ExitCo
         Ok(refusals) => (R::stderr(&refusals), 1),
         Err(err) => (format!("{}: {err}\n", R::CHECK), 2),
     };
-    // Nothing is left to do when stderr itself is gone.
-    io::stderr().write_all(text.as_bytes()).unwrap_or_default();
+    console::report(&text);
     ExitCode::from(code)
 }

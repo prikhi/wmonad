@@ -5,6 +5,7 @@ pub(crate) mod agent_files;
 pub(crate) mod budget;
 pub(crate) mod changelog;
 pub(crate) mod commit_msg;
+pub(crate) mod console_places;
 pub(crate) mod core_reexports;
 pub(crate) mod doc_snippets;
 pub(crate) mod internal_fences;

@@ -2,3 +2,13 @@
 # (docs/agents/rust.md, "Rules").
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
+
+# Writing to stdout or stderr is output for a person, not a diagnostic.
+# It happens only in a program's `console` module, or in the log hub's
+# stderr sink, each with an `expect` and its reason; `xtask console-places`
+# refuses the `expect` anywhere else (docs/agents/logging.md). This list
+# holds only the two handles, so that check can tell what an `expect` is for.
+disallowed-methods = [
+    { path = "std::io::stdout", reason = "log instead (docs/agents/logging.md), or write from the program's console module" },
+    { path = "std::io::stderr", reason = "log instead (docs/agents/logging.md), or write from the program's console module" },
+]

@@ -111,6 +111,7 @@ library cli
   -- cabal-gild: discover cli
   exposed-modules:
     WMonad.Cli
+    WMonad.Cli.Console
     WMonad.Cli.Main
 
   build-depends:

@@ -350,6 +350,12 @@
               entry = xtaskHook "no-em-dash";
               files = "\\.md$";
             };
+            console-places = {
+              enable = true;
+              name = "stdout and stderr only from console modules";
+              entry = xtaskHook "console-places";
+              files = "^crates/.*\\.rs$";
+            };
             no-sleep = {
               enable = true;
               name = "no sleeps in tests";

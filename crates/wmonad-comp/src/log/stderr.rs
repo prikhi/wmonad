@@ -1,7 +1,7 @@
 //! The stderr sink: one text line per record.
 
 use std::ffi::OsStr;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -36,9 +36,23 @@ pub fn zone_or_utc(found: Result<TimeZone, jiff::Error>) -> (TimeZone, Option<St
     }
 }
 
+/// Whether this process's stderr is a terminal, which decides its color.
+#[must_use]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the log hub's stderr sink owns stderr"
+)]
+pub(super) fn stderr_is_terminal() -> bool {
+    io::stderr().is_terminal()
+}
+
 impl StderrSink<io::Stderr> {
     /// A sink for this process's stderr, showing times in `zone`.
     #[must_use]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the log hub's stderr sink owns stderr"
+    )]
     pub fn stderr(color: bool, zone: TimeZone) -> Self {
         Self::new(io::stderr(), color, zone)
     }
