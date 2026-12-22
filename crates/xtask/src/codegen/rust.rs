@@ -1,0 +1,542 @@
+//! The Rust codecs: one module per family, built on `wmonad_proto::wire`.
+//!
+//! A message becomes a struct, or an enum when it holds a oneof; an enum
+//! becomes a Rust enum with an `Unrecognized` case for values a newer peer
+//! sends. Each implements the crate's `Wire` trait and its public `Message`
+//! trait. The text is valid Rust that `rustfmt` lays out.
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+
+use super::schema::{Body, Enum, Family, Field, Message, Name, Oneof, Schema, Shape, Type};
+
+/// Rust's reserved words that a field name writes as a raw identifier.
+const KEYWORDS: [&str; 48] = [
+    "as", "async", "await", "break", "const", "continue", "dyn", "else", "enum", "extern", "false",
+    "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref",
+    "return", "static", "struct", "trait", "true", "type", "unsafe", "use", "where", "while",
+    "abstract", "become", "box", "do", "final", "macro", "override", "priv", "typeof", "unsized",
+    "virtual", "yield", "gen", "try",
+];
+/// Reserved words that cannot be raw identifiers; a field so named gets a
+/// trailing underscore.
+const NOT_RAW: [&str; 4] = ["self", "Self", "crate", "super"];
+
+/// One generated file: its path under the module's folder, and its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct File {
+    /// The file name, such as `windows.rs` or `mod.rs`.
+    pub(crate) name: String,
+    /// Its text.
+    pub(crate) text: String,
+}
+
+/// The Rust files for `schema`, for a module at `module` (such as
+/// `crate::generated`) whose items have the visibility `vis` (`pub`, or
+/// `pub(crate)` for a module only the crate's tests use), with `source`
+/// naming the schema folder in the header.
+pub(crate) fn emit(schema: &Schema, module: &str, vis: &str, source: &str) -> Vec<File> {
+    let mut files = Vec::new();
+    let mut root = header(&format!(
+        "The protocol's families, generated from `{source}`."
+    ));
+    for family in &schema.families {
+        writeln!(root, "{vis} mod {};", family.name).unwrap_or_default();
+        files.push(File {
+            name: format!("{}.rs", family.name),
+            text: family_text(schema, family, module, vis, source),
+        });
+    }
+    files.push(File {
+        name: "mod.rs".to_owned(),
+        text: root,
+    });
+    files.sort_by(|a, b| a.name.cmp(&b.name));
+    files
+}
+
+fn header(what: &str) -> String {
+    format!(
+        "//! {what}\n//!\n//! Written by `just gen`. Do not edit: change the schema and run it again.\n\n"
+    )
+}
+
+fn family_text(schema: &Schema, family: &Family, module: &str, vis: &str, source: &str) -> String {
+    let mut out = header(&format!(
+        "The `{}` family, generated from `{source}/{}`.",
+        family.name, family.file
+    ));
+    let uses_map = family.messages.iter().any(|m| {
+        matches!(&m.body, Body::Record(fields) if fields.iter().any(|f| matches!(f.shape, Shape::Map(..))))
+    });
+    if uses_map {
+        out.push_str("use std::collections::BTreeMap;\n\n");
+    }
+    out.push_str("use crate::wire::{self, DecodeError, EncodeError, Reader, Wire, Writer};\n\n");
+    let ctx = Ctx {
+        schema,
+        family: &family.name,
+        module,
+        vis,
+    };
+    for e in &family.enums {
+        ctx.enumeration(&mut out, e);
+    }
+    for m in &family.messages {
+        match &m.body {
+            Body::Record(fields) => ctx.record(&mut out, m, fields),
+            Body::Union(oneof) => ctx.union(&mut out, m, oneof),
+        }
+    }
+    out
+}
+
+struct Ctx<'a> {
+    schema: &'a Schema,
+    family: &'a str,
+    module: &'a str,
+    vis: &'a str,
+}
+
+/// `Window.Rect` as a Rust type name: `WindowRect`.
+fn type_name(name: &str) -> String {
+    name.split('.').collect()
+}
+
+/// `snake_case` or `SCREAMING_CASE` as `PascalCase`.
+fn pascal(name: &str) -> String {
+    name.split('_')
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let lower = part.to_lowercase();
+            let mut chars = lower.chars();
+            chars.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(chars).collect()
+            })
+        })
+        .collect()
+}
+
+/// A field name as a Rust identifier.
+fn ident(name: &str) -> String {
+    if NOT_RAW.contains(&name) {
+        format!("{name}_")
+    } else if KEYWORDS.contains(&name) {
+        format!("r#{name}")
+    } else {
+        name.to_owned()
+    }
+}
+
+/// `doc` as `///` lines, indented by `indent`.
+fn doc(out: &mut String, text: &str, indent: &str) {
+    for line in text.lines() {
+        if line.is_empty() {
+            writeln!(out, "{indent}///").unwrap_or_default();
+        } else {
+            writeln!(out, "{indent}/// {line}").unwrap_or_default();
+        }
+    }
+}
+
+impl Ctx<'_> {
+    /// A type's Rust path from inside its own family's module.
+    fn path(&self, name: &Name) -> String {
+        if name.family == self.family {
+            type_name(&name.name)
+        } else {
+            format!(
+                "{}::{}::{}",
+                self.module,
+                name.family,
+                type_name(&name.name)
+            )
+        }
+    }
+
+    fn rust_type(&self, ty: &Type) -> String {
+        match ty {
+            Type::Bool => "bool".to_owned(),
+            Type::U32 => "u32".to_owned(),
+            Type::U64 => "u64".to_owned(),
+            Type::I32 => "i32".to_owned(),
+            Type::I64 => "i64".to_owned(),
+            Type::F32 => "f32".to_owned(),
+            Type::F64 => "f64".to_owned(),
+            Type::String => "String".to_owned(),
+            Type::Bytes => "Vec<u8>".to_owned(),
+            Type::Message(name) | Type::Enum(name) => self.path(name),
+        }
+    }
+
+    fn field_type(&self, shape: &Shape) -> String {
+        match shape {
+            Shape::Required(ty) => self.rust_type(ty),
+            Shape::Optional(ty) => format!("Option<{}>", self.rust_type(ty)),
+            Shape::Repeated(ty) => format!("Vec<{}>", self.rust_type(ty)),
+            Shape::Map(k, v) => format!("BTreeMap<{}, {}>", self.rust_type(k), self.rust_type(v)),
+        }
+    }
+
+    /// Whether a value of `ty` can hold a float, which rules out `Eq`.
+    fn holds_float(&self, ty: &Type, seen: &mut BTreeSet<Name>) -> bool {
+        match ty {
+            Type::F32 | Type::F64 => true,
+            Type::Message(name) => {
+                if !seen.insert(name.clone()) {
+                    return false;
+                }
+                let Some(m) = self.message(name) else {
+                    return false;
+                };
+                match &m.body {
+                    Body::Record(fields) => fields.iter().any(|f| match &f.shape {
+                        Shape::Required(t) | Shape::Optional(t) | Shape::Repeated(t) => {
+                            self.holds_float(t, seen)
+                        }
+                        Shape::Map(k, v) => self.holds_float(k, seen) || self.holds_float(v, seen),
+                    }),
+                    Body::Union(oneof) => {
+                        oneof.variants.iter().any(|v| self.holds_float(&v.ty, seen))
+                    }
+                }
+            }
+            _ => false,
+        }
+    }
+
+    fn message(&self, name: &Name) -> Option<&Message> {
+        self.schema
+            .families
+            .iter()
+            .find(|f| f.name == name.family)
+            .and_then(|f| f.messages.iter().find(|m| m.name == name.name))
+    }
+
+    fn derives(&self, m: &Message) -> &'static str {
+        let own = Type::Message(Name {
+            family: self.family.to_owned(),
+            name: m.name.clone(),
+        });
+        if self.holds_float(&own, &mut BTreeSet::new()) {
+            "#[derive(Debug, Clone, PartialEq)]"
+        } else {
+            "#[derive(Debug, Clone, PartialEq, Eq)]"
+        }
+    }
+
+    fn enumeration(&self, out: &mut String, e: &Enum) {
+        let name = type_name(&e.name);
+        let last = e.name.rsplit('.').next().unwrap_or(&e.name);
+        let prefix = format!("{}_", to_screaming(last));
+        let case = |value: &str| pascal(value.strip_prefix(&prefix).unwrap_or(value));
+        doc(out, &e.doc, "");
+        writeln!(out, "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]").unwrap_or_default();
+        writeln!(out, "{} enum {name} {{", self.vis).unwrap_or_default();
+        for v in &e.values {
+            doc(out, &v.doc, "    ");
+            writeln!(out, "    {},", case(&v.name)).unwrap_or_default();
+        }
+        writeln!(
+            out,
+            "    /// A value a newer peer sent that this build does not know."
+        )
+        .unwrap_or_default();
+        writeln!(out, "    Unrecognized(wire::Unrecognized),").unwrap_or_default();
+        writeln!(out, "}}\n").unwrap_or_default();
+        writeln!(out, "impl Wire for {name} {{").unwrap_or_default();
+        writeln!(
+            out,
+            "    fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {{\n        let raw: u32 = match self {{"
+        ).unwrap_or_default();
+        for v in &e.values {
+            writeln!(out, "            Self::{} => {},", case(&v.name), v.number)
+                .unwrap_or_default();
+        }
+        writeln!(
+            out,
+            "            Self::Unrecognized(raw) => raw.get(),\n        }};\n        raw.write(w)\n    }}\n"
+        ).unwrap_or_default();
+        writeln!(
+            out,
+            "    fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {{\n        Ok(match u32::read(r)? {{"
+        ).unwrap_or_default();
+        for v in &e.values {
+            writeln!(out, "            {} => Self::{},", v.number, case(&v.name))
+                .unwrap_or_default();
+        }
+        writeln!(
+            out,
+            "            raw => Self::Unrecognized(wire::Unrecognized::new(raw)),\n        }})\n    }}\n}}\n"
+        ).unwrap_or_default();
+    }
+
+    fn record(&self, out: &mut String, m: &Message, fields: &[Field]) {
+        let name = type_name(&m.name);
+        doc(out, &m.doc, "");
+        writeln!(out, "{}", self.derives(m)).unwrap_or_default();
+        writeln!(out, "{} struct {name} {{", self.vis).unwrap_or_default();
+        for f in fields {
+            doc(out, &f.doc, "    ");
+            writeln!(
+                out,
+                "    {} {}: {},",
+                self.vis,
+                ident(&f.name),
+                self.field_type(&f.shape)
+            )
+            .unwrap_or_default();
+        }
+        writeln!(out, "}}\n").unwrap_or_default();
+        writeln!(out, "impl Wire for {name} {{").unwrap_or_default();
+        write_record(out, fields);
+        self.read_record(out, m, fields);
+        message_impl(out, &name);
+    }
+
+    /// The record's `read`, which ends the `impl Wire` block.
+    fn read_record(&self, out: &mut String, m: &Message, fields: &[Field]) {
+        writeln!(
+            out,
+            "    fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {{"
+        )
+        .unwrap_or_default();
+        writeln!(out, "        #[derive(Default)]\n        struct Slots {{").unwrap_or_default();
+        for f in fields {
+            let ty = match &f.shape {
+                Shape::Required(ty) | Shape::Optional(ty) => self.rust_type(ty),
+                Shape::Repeated(_) | Shape::Map(..) => self.field_type(&f.shape),
+            };
+            writeln!(out, "            {}: Option<{ty}>,", ident(&f.name)).unwrap_or_default();
+        }
+        writeln!(out, "        }}\n        let mut slots = Slots::default();").unwrap_or_default();
+        let message = &m.name;
+        writeln!(
+            out,
+            "        wire::entries(r, {message:?}, |r, key| match key {{"
+        )
+        .unwrap_or_default();
+        for f in fields {
+            let read = match &f.shape {
+                Shape::Required(ty) | Shape::Optional(ty) => {
+                    format!("<{}>::read(r)?", self.rust_type(ty))
+                }
+                Shape::Repeated(_) => "wire::read_list(r)?".to_owned(),
+                Shape::Map(..) => "wire::read_map(r)?".to_owned(),
+            };
+            writeln!(
+                out,
+                "            {} => wire::set(&mut slots.{}, {read}, {message:?}, {}),",
+                f.key,
+                ident(&f.name),
+                f.key
+            )
+            .unwrap_or_default();
+        }
+        writeln!(out, "            _ => wire::skip(r),\n        }})?;").unwrap_or_default();
+        writeln!(out, "        Ok(Self {{").unwrap_or_default();
+        for f in fields {
+            let id = ident(&f.name);
+            let s = format!("slots.{id}");
+            match f.shape {
+                Shape::Required(_) => {
+                    writeln!(
+                        out,
+                        "            {id}: wire::required({s}, {message:?}, {:?}, {})?,",
+                        f.name, f.key
+                    )
+                    .unwrap_or_default();
+                }
+                Shape::Optional(_) => {
+                    writeln!(out, "            {id}: {s},").unwrap_or_default();
+                }
+                Shape::Repeated(_) | Shape::Map(..) => {
+                    writeln!(out, "            {id}: {s}.unwrap_or_default(),").unwrap_or_default();
+                }
+            }
+        }
+        writeln!(out, "        }})\n    }}\n}}\n").unwrap_or_default();
+    }
+
+    fn union(&self, out: &mut String, m: &Message, oneof: &Oneof) {
+        let name = type_name(&m.name);
+        let message = &m.name;
+        doc(out, &m.doc, "");
+        writeln!(out, "{}", self.derives(m)).unwrap_or_default();
+        writeln!(out, "{} enum {name} {{", self.vis).unwrap_or_default();
+        for v in &oneof.variants {
+            doc(out, &v.doc, "    ");
+            writeln!(out, "    {}({}),", pascal(&v.name), self.rust_type(&v.ty))
+                .unwrap_or_default();
+        }
+        writeln!(
+            out,
+            "    /// A variant a newer peer sent that this build does not know. It\n    /// cannot be written back.\n    Unrecognized(wire::Unrecognized),"
+        ).unwrap_or_default();
+        writeln!(out, "}}\n").unwrap_or_default();
+        writeln!(out, "impl Wire for {name} {{").unwrap_or_default();
+        writeln!(
+            out,
+            "    fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {{\n        match self {{"
+        ).unwrap_or_default();
+        for v in &oneof.variants {
+            writeln!(
+                out,
+                "            Self::{}(value) => {{\n                wire::map_header(1, w)?;\n                wire::key({}, w)?;\n                value.write(w)\n            }}",
+                pascal(&v.name),
+                v.key
+            ).unwrap_or_default();
+        }
+        writeln!(
+            out,
+            "            Self::Unrecognized(key) => Err(EncodeError::UnknownVariant {{\n                message: {message:?},\n                key: key.get(),\n            }}),\n        }}\n    }}\n"
+        ).unwrap_or_default();
+        writeln!(
+            out,
+            "    fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {{\n        let (key, end) = wire::union_start(r, {message:?})?;\n        let value = match key {{"
+        ).unwrap_or_default();
+        for v in &oneof.variants {
+            writeln!(
+                out,
+                "            {} => Self::{}(<{}>::read(r)?),",
+                v.key,
+                pascal(&v.name),
+                self.rust_type(&v.ty)
+            )
+            .unwrap_or_default();
+        }
+        writeln!(
+            out,
+            "            _ => {{\n                wire::skip(r)?;\n                Self::Unrecognized(wire::Unrecognized::new(key))\n            }}\n        }};\n        wire::union_end(r, end, {message:?})?;\n        Ok(value)\n    }}\n}}\n"
+        ).unwrap_or_default();
+        message_impl(out, &name);
+    }
+}
+
+fn message_impl(out: &mut String, name: &str) {
+    writeln!(
+        out,
+        "impl wire::Message for {name} {{\n    fn to_bytes(&self) -> Result<Vec<u8>, EncodeError> {{\n        wire::to_bytes(self)\n    }}\n\n    fn from_bytes(bytes: &[u8]) -> Result<Self, DecodeError> {{\n        wire::from_bytes(bytes)\n    }}\n}}\n"
+    ).unwrap_or_default();
+}
+
+/// `WindowKind` as `WINDOW_KIND`, the prefix of its values' names.
+fn to_screaming(name: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in name.chars().enumerate() {
+        if c.is_uppercase() && i > 0 {
+            out.push('_');
+        }
+        out.extend(c.to_uppercase());
+    }
+    out
+}
+
+/// The record's `write`: a map of its present fields.
+fn write_record(out: &mut String, fields: &[Field]) {
+    writeln!(
+        out,
+        "    fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {{"
+    )
+    .unwrap_or_default();
+    let always = fields
+        .iter()
+        .filter(|f| matches!(f.shape, Shape::Required(_)))
+        .count();
+    let mut terms: Vec<String> = Vec::new();
+    if always > 0 {
+        terms.push(always.to_string());
+    }
+    for f in fields {
+        let id = ident(&f.name);
+        match f.shape {
+            Shape::Optional(_) => terms.push(format!("usize::from(self.{id}.is_some())")),
+            Shape::Repeated(_) | Shape::Map(..) => {
+                terms.push(format!("usize::from(!self.{id}.is_empty())"));
+            }
+            Shape::Required(_) => {}
+        }
+    }
+    let len = if terms.is_empty() {
+        "0".to_owned()
+    } else {
+        terms.join(" + ")
+    };
+    writeln!(out, "        wire::map_header({len}, w)?;").unwrap_or_default();
+    for f in fields {
+        let id = ident(&f.name);
+        let key = f.key;
+        match &f.shape {
+            Shape::Required(_) => {
+                writeln!(
+                    out,
+                    "        wire::key({key}, w)?;\n        self.{id}.write(w)?;"
+                )
+                .unwrap_or_default();
+            }
+            Shape::Optional(_) => {
+                writeln!(
+                    out,
+                    "        if let Some(value) = &self.{id} {{\n            wire::key({key}, w)?;\n            value.write(w)?;\n        }}"
+                ).unwrap_or_default();
+            }
+            Shape::Repeated(_) => {
+                writeln!(
+                    out,
+                    "        if !self.{id}.is_empty() {{\n            wire::key({key}, w)?;\n            wire::write_list(&self.{id}, w)?;\n        }}"
+                ).unwrap_or_default();
+            }
+            Shape::Map(..) => {
+                writeln!(
+                    out,
+                    "        if !self.{id}.is_empty() {{\n            wire::key({key}, w)?;\n            wire::write_map(&self.{id}, w)?;\n        }}"
+                ).unwrap_or_default();
+            }
+        }
+    }
+    writeln!(out, "        Ok(())\n    }}\n").unwrap_or_default();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::codegen::schema::load;
+
+    /// The fixture schema's Rust, before rustfmt lays it out.
+    fn fixture() -> Vec<File> {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let schema = load(
+            &repo.join("crates/wmonad-proto/fixture"),
+            &[&repo.join("protocol")],
+        )
+        .unwrap();
+        emit(&schema, "crate::fixture", "pub(crate)", "fixture")
+    }
+
+    #[test]
+    fn the_fixture_schema_emits_one_file_per_family_and_a_root() {
+        let names: Vec<String> = fixture().into_iter().map(|f| f.name).collect();
+        assert_eq!(names, ["mod.rs", "other.rs", "sample.rs"]);
+    }
+
+    #[test]
+    fn the_fixture_schema_emits_this_rust() {
+        for file in fixture() {
+            insta::assert_snapshot!(file.name.clone(), file.text);
+        }
+    }
+
+    #[test]
+    fn names_become_rust_names() {
+        assert_eq!(type_name("Window.Rect"), "WindowRect");
+        assert_eq!(pascal("KIND_DIALOG"), "KindDialog");
+        assert_eq!(pascal("new_window"), "NewWindow");
+        assert_eq!(to_screaming("WindowKind"), "WINDOW_KIND");
+        assert_eq!(ident("type"), "r#type");
+        assert_eq!(ident("try"), "r#try");
+        assert_eq!(ident("self"), "self_");
+        assert_eq!(ident("title"), "title");
+    }
+}

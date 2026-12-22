@@ -84,9 +84,10 @@ test-rust *filter:
 test-hs *pattern:
     TASTY_PATTERN='{{ pattern }}' cargo run -q --locked -p xtask -- budget test-hs -- cabal test all --offline --test-show-details=direct
 
-# Regenerate the codecs from protocol/.
+# Regenerate the codecs from protocol/ (ADR 0007): the Rust codecs in
+# wmonad-proto, and those of its fixture schema for the crate's tests.
 gen:
-    @just _not-built gen
+    cargo run -q --locked -p xtask -- gen
 
 # Run the compositor nested in a window on your X11 session. Clients
 # connect through the socket it logs.

@@ -1,0 +1,104 @@
+// The fixture schema: every construct the codec generator writes, so the
+// tests of `wmonad-proto` compile and round-trip the generated code. It is
+// not part of the protocol.
+//
+// Like every file under protocol/, only the IDL is used: the wire is CBOR.
+syntax = "proto3";
+
+package wmonad.sample.v1;
+
+import "wmonad/options.proto";
+import "wmonad/other/v1/other.proto";
+
+// What kind of window a record is.
+enum Kind {
+  option (wmonad.enum_since) = 0;
+
+  // The kind is not known.
+  KIND_UNSPECIFIED = 0 [(wmonad.value_since) = 0];
+  // An ordinary window.
+  KIND_NORMAL = 1 [(wmonad.value_since) = 0];
+  // A dialog, which arrived in minor 1.
+  KIND_DIALOG = 3 [(wmonad.value_since) = 1];
+}
+
+// A record with every scalar and every shape.
+message Everything {
+  option (wmonad.message_since) = 0;
+
+  // A flag.
+  bool flag = 1 [(wmonad.since) = 0];
+  // A small count.
+  uint32 small = 2 [(wmonad.since) = 0];
+  // A large count.
+  uint64 large = 3 [(wmonad.since) = 0];
+  // A small signed number.
+  int32 signed_small = 4 [(wmonad.since) = 0];
+  // A large signed number.
+  int64 signed_large = 5 [(wmonad.since) = 0];
+  // A single-precision number.
+  float single = 6 [(wmonad.since) = 0];
+  // A double-precision number.
+  double double = 7 [(wmonad.since) = 0];
+  // Some text.
+  string text = 8 [(wmonad.since) = 0];
+  // Some bytes.
+  bytes blob = 9 [(wmonad.since) = 0];
+  // A kind.
+  Kind kind = 10 [(wmonad.since) = 0];
+  // A nested record.
+  Inner inner = 11 [(wmonad.since) = 0];
+  // A record from another family.
+  wmonad.other.v1.Point point = 12 [(wmonad.since) = 0];
+  // Text that may be missing, which arrived in minor 1.
+  optional string note = 13 [(wmonad.since) = 1];
+  // A list of numbers.
+  repeated uint32 numbers = 14 [(wmonad.since) = 0];
+  // A list of records.
+  repeated Inner inners = 15 [(wmonad.since) = 0];
+  // Marks by name.
+  map<string, uint64> marks = 16 [(wmonad.since) = 0];
+  // A choice.
+  Choice choice = 17 [(wmonad.since) = 0];
+  // A field named with a Rust keyword.
+  uint32 type = 18 [(wmonad.since) = 0];
+
+  // A record inside another.
+  message Inner {
+    option (wmonad.message_since) = 0;
+
+    // Its name.
+    string name = 1 [(wmonad.since) = 0];
+  }
+}
+
+// One of several things, a oneof alone in its message.
+message Choice {
+  option (wmonad.message_since) = 0;
+
+  // The choice.
+  oneof choice {
+    // A number.
+    uint32 number = 1 [(wmonad.since) = 0];
+    // A nested record.
+    Everything.Inner inner = 2 [(wmonad.since) = 0];
+    // A point from another family.
+    wmonad.other.v1.Point point = 3 [(wmonad.since) = 0];
+  }
+}
+
+// A record without floats, so it derives `Eq`.
+message Exact {
+  option (wmonad.message_since) = 0;
+
+  // A count.
+  uint32 count = 1 [(wmonad.since) = 0];
+}
+
+// A map of floats, so it cannot derive `Eq`.
+message Scores {
+  option (wmonad.message_since) = 0;
+
+  // Scores by name.
+  map<string, double> scores = 1 [(wmonad.since) = 0];
+}

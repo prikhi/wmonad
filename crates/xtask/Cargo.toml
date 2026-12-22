@@ -9,6 +9,10 @@ publish = false
 
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
+# Reads the protocol schema for the codec generator (ADR 0007).
+protox = "0.10.0"
+# protox's descriptors, with the custom options read by name.
+prost-reflect = "0.16.5"
 regex = "1.13.2"
 # cargo-geiger's JSON report, for unsafe-crates.
 serde = { version = "1.0.230", features = ["derive"] }
@@ -17,6 +21,7 @@ thiserror = "2.0.21"
 toml = "1.2.3"
 
 [dev-dependencies]
+insta = "1.49.0"
 tempfile = "3.27.0"
 
 [lints]

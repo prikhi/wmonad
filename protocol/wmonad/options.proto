@@ -1,0 +1,30 @@
+// wmonad's own options for the protocol schema (docs/adr/0007).
+//
+// The files under protocol/ use only the Protocol Buffers IDL. The wire is
+// CBOR, not protobuf: each message is a CBOR map, and a field's number is
+// its key. The codec generator (`just gen`) reads these options.
+syntax = "proto3";
+
+package wmonad;
+
+import "google/protobuf/descriptor.proto";
+
+// The protocol minor version a field arrived in.
+extend google.protobuf.FieldOptions {
+  uint32 since = 50000;
+}
+
+// The protocol minor version a message arrived in.
+extend google.protobuf.MessageOptions {
+  uint32 message_since = 50000;
+}
+
+// The protocol minor version an enum arrived in.
+extend google.protobuf.EnumOptions {
+  uint32 enum_since = 50000;
+}
+
+// The protocol minor version an enum value arrived in.
+extend google.protobuf.EnumValueOptions {
+  uint32 value_since = 50000;
+}
