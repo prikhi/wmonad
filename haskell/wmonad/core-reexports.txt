@@ -2,5 +2,3 @@
 # The core is private, so a re-export makes its module part of the
 # public API (docs/agents/haskell.md, "Public API"). Checked by
 # `xtask core-reexports`.
-WMonad.Core.Model.Unstable
-WMonad.Core.IndexedMap

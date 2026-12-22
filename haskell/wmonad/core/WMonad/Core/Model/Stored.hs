@@ -1,12 +1,12 @@
 {-# LANGUAGE TypeFamilies #-}
 
-{- | How the model is stored. This shape may change in any release.
+{- | How the model is stored. No public module shows these records.
 
 "WMonad.Core.Model" builds and reads these values and keeps them valid.
-Code that builds one by hand must keep 'WMonad.Core.Model.validModel'
-empty itself.
+Code that builds one by hand, as a test does, must keep
+'WMonad.Core.Model.validModel' empty itself.
 -}
-module WMonad.Core.Model.Unstable (
+module WMonad.Core.Model.Stored (
     Model (..),
     Window (..),
     WindowGroup (..),
