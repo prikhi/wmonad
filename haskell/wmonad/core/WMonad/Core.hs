@@ -46,6 +46,8 @@ import WMonad.Core.Model (
     Departure,
     Landing,
     Model,
+    OutputOrder,
+    byListed,
     connectOutput,
     defaultArrival,
     defaultConnection,
@@ -83,6 +85,11 @@ data Config = Config
     -- ^ Which windows get a border.
     , configConnection :: !Connection
     -- ^ Which tag an output shows when it first connects, and whether it takes the focus.
+    , configOutputOrder :: !OutputOrder
+    {- ^ The order of the outputs for the actions that step through them.
+    The default lists none, so it is by position, until a config names
+    its outputs.
+    -}
     , configTags :: !(NonEmpty TagName)
     -- ^ The tags every output gets, in the order the bar shows them.
     }
@@ -102,6 +109,7 @@ defaultConfig =
         , configLanding = landFirstViewed
         , configBorders = SmartBorders
         , configConnection = defaultConnection
+        , configOutputOrder = byListed []
         , configTags = defaultTagNames
         }
 

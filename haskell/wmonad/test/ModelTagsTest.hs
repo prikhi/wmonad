@@ -11,6 +11,7 @@ import Data.List (nub, sort)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (isJust, listToMaybe, mapMaybe)
+import Data.Ord (comparing)
 import Hedgehog (Property, annotateShow, classify, cover, forAll, property, (===))
 import Hedgehog qualified as H
 import Hedgehog.Gen qualified as Gen
@@ -19,6 +20,7 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
 import WMonad.Core.ChoiceName
+import WMonad.Core.Layout (Rect (..))
 import WMonad.Core.Model
 import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Window
@@ -48,6 +50,7 @@ tests =
             , testCase "tags are numbered by the spec, then by name" numbering
             , testCase "stepping wraps around, from a tag outside the spec too" stepping
             , testCase "a stepping can stop at the ends, or skip the tags with no window" steppingChoices
+            , testCase "outputs step in an order by position, or the config's list first" outputOrders
             , testCase "the previous tag follows the views, the first one from connecting" previous
             ]
         , testGroup
@@ -356,6 +359,52 @@ steppingChoices = do
     let twoOn = Stepping{steppingName = valid (mkChoiceName "two on"), steppingPick = \steps -> listToMaybe (drop 1 (stepsAhead steps <> stepsAround steps))}
     beside twoOn Forward base @?= Just gfx
     beside twoOn Backward base @?= Just wwwTag
+
+{- | One output above three in a row, with ids that sort in another order
+than the places: @DP-3@ above, @HDMI-1@ left, @DP-1@ in the center and
+@DP-2@ right.
+-}
+outputOrders :: IO ()
+outputOrders = do
+    let above = outputNamed "DP-3"
+        leftmost = outputNamed "HDMI-1"
+        center = outputNamed "DP-1"
+        rightmost = outputNamed "DP-2"
+        connect (output, rect) = connectOutput defaultConnection (term :| []) output rect
+        four tops = foldr connect emptyModel (zip [above, leftmost, center, rightmost] [Rect 0 (-1080) 1920 1080, Rect (-1920) tops 1920 1080, Rect 0 0 1920 1080, Rect 1920 0 1920 1080])
+        model = four 0
+    outputIds model @?= [center, rightmost, above, leftmost]
+    outputsInOrder byPosition model @?= [above, leftmost, center, rightmost]
+    -- One key steps through all of them, going on from the end.
+    outputBeside stepWrapping byPosition Forward center model @?= Just rightmost
+    outputBeside stepWrapping byPosition Forward rightmost model @?= Just above
+    outputBeside stepWrapping byPosition Forward above model @?= Just leftmost
+    outputBeside stepWrapping byPosition Backward center model @?= Just leftmost
+    outputBeside stepWrapping byPosition Backward above model @?= Just rightmost
+    -- The stepping is the same as between tags: this one stops at the ends.
+    outputBeside stepStopping byPosition Forward rightmost model @?= Nothing
+    outputBeside stepStopping byPosition Backward above model @?= Nothing
+    -- No output shows a window, so a step that passes over empty outputs does not move.
+    outputBeside stepNonEmpty byPosition Forward center model @?= Nothing
+    let withWindow = valid (insertWindow defaultArrival (window 1) (plainProps "one") (TagId leftmost term) model)
+    outputBeside stepNonEmpty byPosition Forward center withWindow @?= Just leftmost
+    -- A left output whose top edge is lower comes after the center one by
+    -- position, but not by the left edge.
+    outputsInOrder byPosition (four 10) @?= [above, center, rightmost, leftmost]
+    outputsInOrder byLeftEdge (four 10) @?= [leftmost, above, center, rightmost]
+    -- Outputs at the same place keep the order of their ids.
+    outputsInOrder byPosition (connect (above, screen) (connect (center, screen) emptyModel)) @?= [center, above]
+    -- A listed order is named by its list.
+    choiceNameText (outputOrderName (byListed [center, rightmost])) @?= "listed DP-1 DP-2"
+    -- The listed outputs first, in the list's order, then the others by position.
+    outputsInOrder (byListed [center, rightmost, above]) model @?= [center, rightmost, above, leftmost]
+    outputsInOrder (byListed []) model @?= outputsInOrder byPosition model
+    -- A config's own order: by the id.
+    let byId = OutputOrder{outputOrderName = valid (mkChoiceName "id"), outputOrderCompare = comparing placeOutput}
+    outputsInOrder byId model @?= outputIds model
+    -- One output alone, or one that is not connected, has no output beside it.
+    outputBeside stepWrapping byPosition Forward center (connect (center, screen) emptyModel) @?= Nothing
+    outputBeside stepWrapping byPosition Forward (outputNamed "gone") model @?= Nothing
 
 previous :: IO ()
 previous = do

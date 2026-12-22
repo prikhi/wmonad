@@ -85,6 +85,15 @@ module WMonad.Core.Model (
     visibleOn,
     focusedOutput,
 
+    -- * The order of the outputs
+    OutputPlace (..),
+    OutputOrder (..),
+    byPosition,
+    byLeftEdge,
+    byListed,
+    outputsInOrder,
+    outputBeside,
+
     -- * Reading tags by number and by last view
     numberedTags,
     Direction (..),
@@ -99,15 +108,17 @@ module WMonad.Core.Model (
 
 import Data.Foldable (toList)
 import Data.Kind (Type)
-import Data.List (find, nub, sortOn)
+import Data.List (elemIndex, find, nub, sortBy, sortOn)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isNothing, listToMaybe, mapMaybe)
+import Data.Ord (comparing)
 import Data.Set qualified as Set
+import Data.Text qualified as Text
 import WMonad.Core.ChoiceName (ChoiceName, builtIn)
 import WMonad.Core.IndexedMap qualified as IndexedMap
-import WMonad.Core.Layout (Rect)
+import WMonad.Core.Layout (Rect (rectX, rectY))
 import WMonad.Core.Model.Spot (Spot (Spot, spotFocusedAt, spotRank))
 import WMonad.Core.Model.Stored (
     Model (Model, modelGen, modelNow, modelOutputs, modelTags, modelViewedAt, modelWindows),
@@ -115,7 +126,7 @@ import WMonad.Core.Model.Stored (
     Window (Window, windowOutput, windowProps, windowSpots),
     WindowGroup (ByFocus, ByRank),
  )
-import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput), TagName)
+import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput), TagName, outputIdText)
 import WMonad.Core.Model.Window (WindowId, WindowProps)
 import WMonad.Core.NonEmptyMap qualified as NonEmptyMap
 import WMonad.Core.Random (Seed (Seed), Stream (LayoutStream), streamGen)
@@ -166,7 +177,7 @@ instance Show OutputStart where
 workspace it has free and the owner's awesome tags select @term@.
 -}
 startOnFirst :: OutputStart
-startOnFirst = OutputStart{outputStartName = builtIn "first", outputStartPick = firstOf . newOutputTags}
+startOnFirst = OutputStart{outputStartName = builtIn "first", outputStartPick = NonEmpty.head . newOutputTags}
 
 -- | How an output connects for the first time.
 type Connection :: Type
@@ -315,15 +326,11 @@ focusNeighbor :: Departure
 focusNeighbor = Departure{departureName = builtIn "neighbor", departurePick = pick}
   where
     pick :: Leaving w -> w
-    pick leaving = firstOf (NonEmpty.prependList (leavingAfter leaving <> reverse (leavingBefore leaving)) (leavingRecent leaving))
+    pick leaving = NonEmpty.head (NonEmpty.prependList (leavingAfter leaving <> reverse (leavingBefore leaving)) (leavingRecent leaving))
 
 -- | The window that had the focus most recently before the leaving one, as awesome's history does.
 focusRecent :: Departure
-focusRecent = Departure{departureName = builtIn "recent", departurePick = firstOf . leavingRecent}
-
--- | The first of a non-empty list.
-firstOf :: NonEmpty a -> a
-firstOf (x :| _) = x
+focusRecent = Departure{departureName = builtIn "recent", departurePick = NonEmpty.head . leavingRecent}
 
 {- | What a 'Landing' sees when a window opens: the tags that the focused
 output shows, at least one. A pick returns some of them, and its type
@@ -359,7 +366,7 @@ instance Show Landing where
 the one, as xmonad puts a new window on the current workspace.
 -}
 landFirstViewed :: Landing
-landFirstViewed = Landing{landingName = builtIn "first viewed", landingPick = pure . firstOf . newWindowViewed}
+landFirstViewed = Landing{landingName = builtIn "first viewed", landingPick = pure . NonEmpty.head . newWindowViewed}
 
 -- | Every tag the focused output shows, as awesome puts a new client on its screen's selected tags.
 landAllViewed :: Landing
@@ -644,6 +651,74 @@ focusHistoryOn tag model = reverse (map snd (IndexedMap.group (ByFocus tag) (mod
 outputIds :: Model -> [OutputId]
 outputIds = Map.keys . modelOutputs
 
+-- | An output and where it is, for an 'OutputOrder' to compare.
+type OutputPlace :: Type
+data OutputPlace = OutputPlace
+    { placeOutput :: !OutputId
+    -- ^ The output.
+    , placeRect :: !Rect
+    -- ^ Its rectangle in the layout of all outputs.
+    }
+    deriving stock (Eq, Show)
+
+{- | The order of the outputs for the actions that step through them or
+pick one by its place: a named choice (ADR 0015) that compares two
+outputs.
+-}
+type OutputOrder :: Type
+data OutputOrder = OutputOrder
+    { outputOrderName :: !ChoiceName
+    -- ^ What a config check and the docs call the choice.
+    , outputOrderCompare :: OutputPlace -> OutputPlace -> Ordering
+    -- ^ Which of two outputs comes first.
+    }
+
+-- | An output order shows as its name.
+instance Show OutputOrder where
+    showsPrec d order = showParen (d > 10) (showString "OutputOrder " . showsPrec 11 (outputOrderName order))
+
+{- | By where the outputs are: the top edge first, then the left edge, as
+xmonad-contrib's @PhysicalScreens@ orders screens by default.
+-}
+byPosition :: OutputOrder
+byPosition = OutputOrder{outputOrderName = builtIn "position", outputOrderCompare = comparing (\place -> (rectY (placeRect place), rectX (placeRect place)))}
+
+{- | By the left edge first, then the top edge, as xmonad-contrib's
+@horizontalScreenOrderer@ does: a row of outputs of different heights
+still goes from left to right.
+-}
+byLeftEdge :: OutputOrder
+byLeftEdge = OutputOrder{outputOrderName = builtIn "left edge", outputOrderCompare = comparing (\place -> (rectX (placeRect place), rectY (placeRect place)))}
+
+{- | The listed outputs first, in the list's order, then the others by
+position. Its name holds the list.
+-}
+byListed :: [OutputId] -> OutputOrder
+byListed listed = OutputOrder{outputOrderName = builtIn (Text.unwords ("listed" : map outputIdText listed)), outputOrderCompare = comparing rank <> outputOrderCompare byPosition}
+  where
+    -- An output not in the list ranks after every listed one.
+    rank place = fromMaybe (length listed) (elemIndex (placeOutput place) listed)
+
+{- | The connected outputs in the order's order. Outputs that the order
+puts level keep the order of their ids.
+-}
+outputsInOrder :: OutputOrder -> Model -> [OutputId]
+outputsInOrder order model = map placeOutput (sortBy (outputOrderCompare order) [OutputPlace{placeOutput = output, placeRect = outputRect known} | (output, known) <- Map.toList (modelOutputs model)])
+
+{- | The output one step from this one in the order, as the 'Stepping'
+picks, as a step between tags does. An output has a window when it shows
+one. Nothing if the output is not connected, or if the stepping picks no
+output; a step never lands on the output it starts from.
+-}
+outputBeside :: Stepping -> OutputOrder -> Direction -> OutputId -> Model -> Maybe OutputId
+outputBeside stepping order direction output model = case break (== output) (outputsInOrder order model) of
+    (_, []) -> Nothing
+    (before, _ : after) -> steppingPick stepping $ case direction of
+        Forward -> Steps{stepsAhead = after, stepsAround = before, stepsHasWindows = showsWindow}
+        Backward -> Steps{stepsAhead = reverse before, stepsAround = reverse after, stepsHasWindows = showsWindow}
+  where
+    showsWindow other = not (null (visibleOn other model))
+
 -- | A connected output's rectangle.
 rectOf :: OutputId -> Model -> Maybe Rect
 rectOf output = fmap outputRect . Map.lookup output . modelOutputs
@@ -684,24 +759,24 @@ data Direction
       Backward
     deriving stock (Eq, Show, Enum, Bounded)
 
-{- | What a 'Stepping' sees when an output steps from the tag it shows
-first: the output's other tags, in the step's direction through the
-order of 'numberedTags'. A pick returns one of them or none, and its
-type lets it return no other, nor the tag the step starts from.
+{- | What a 'Stepping' sees when a step starts from a tag or an output:
+the others, in the step's direction through their order. A pick returns
+one of them or none, and its type lets it return no other, nor the one
+the step starts from.
 -}
 type Steps :: Type -> Type
 
 type role Steps representational
 data Steps t = Steps
     { stepsAhead :: [t]
-    -- ^ The tags past the shown one, nearest first, up to the end of the order.
+    -- ^ The ones past the start, nearest first, up to the end of the order.
     , stepsAround :: [t]
-    -- ^ The tags reached by going on from the other end, nearest first, up to the shown tag.
+    -- ^ The ones reached by going on from the other end, nearest first, up to the start.
     , stepsHasWindows :: t -> Bool
-    -- ^ Whether a window is on the tag.
+    -- ^ Whether a window is on the tag, or shows on the output.
     }
 
--- | Which tag a step lands on: a named choice (ADR 0015). No tag means the step does not move.
+-- | Where a step between tags or outputs lands: a named choice (ADR 0015). None means the step does not move.
 type Stepping :: Type
 data Stepping = Stepping
     { steppingName :: !ChoiceName
@@ -714,15 +789,15 @@ data Stepping = Stepping
 instance Show Stepping where
     showsPrec d stepping = showParen (d > 10) (showString "Stepping " . showsPrec 11 (steppingName stepping))
 
--- | The next tag, and from the end on to the other end, visiting empty tags too, as xmonad's @moveTo@ and awesome's @viewnext@ step.
+-- | The next one, and from the end on to the other end, visiting empty ones too, as xmonad's @moveTo@ and awesome's @viewnext@ step.
 stepWrapping :: Stepping
 stepWrapping = Stepping{steppingName = builtIn "wrapping", steppingPick = \steps -> listToMaybe (stepsAhead steps <> stepsAround steps)}
 
--- | The next tag, and no step past the end.
+-- | The next one, and no step past the end.
 stepStopping :: Stepping
 stepStopping = Stepping{steppingName = builtIn "stopping", steppingPick = listToMaybe . stepsAhead}
 
--- | The next tag that has a window, wrapping around, as xmonad-contrib's @NonEmptyWS@ steps.
+-- | The next one that has a window, wrapping around, as xmonad-contrib's @NonEmptyWS@ steps.
 stepNonEmpty :: Stepping
 stepNonEmpty = Stepping{steppingName = builtIn "non-empty", steppingPick = \steps -> find (stepsHasWindows steps) (stepsAhead steps <> stepsAround steps)}
 

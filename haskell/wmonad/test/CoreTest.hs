@@ -45,6 +45,7 @@ tests =
             , testCase "a new window is the master of the focused output's first tag" opensOnFocusedTag
             , testCase "the config says which viewed tags a new window opens on" landingFromConfig
             , testCase "the config says whether a new output takes the focus" connectionFromConfig
+            , testCase "the config's output order is by place unless it lists outputs" outputOrderFromConfig
             , testCase "each output gets the config's tags" tagsFromConfig
             , testCase "a closed window is no longer placed" closedWindowGone
             , testCase "a window that opens with no output is ignored" noOutput
@@ -312,6 +313,13 @@ landingFromConfig = do
     viewedOn left shown @?= [one, two]
     tagsOf (window 1) (opened defaultConfig) @?= Just (one :| [])
     tagsOf (window 1) (opened defaultConfig{configLanding = landAllViewed}) @?= Just (one :| [two])
+
+-- | By default the outputs are in order of their places, as a config that names none lists them.
+outputOrderFromConfig :: IO ()
+outputOrderFromConfig = do
+    let model = fst (run defaultConfig emptyModel (at [OutputConnected right (Rect 1000 0 1000 800), OutputConnected left (Rect 0 0 1000 800)]))
+    outputsInOrder (configOutputOrder defaultConfig) model @?= [left, right]
+    outputsInOrder (configOutputOrder defaultConfig{configOutputOrder = byListed [right]}) model @?= [right, left]
 
 connectionFromConfig :: IO ()
 connectionFromConfig = do

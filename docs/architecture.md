@@ -815,6 +815,19 @@ so its caller can report why.
   one before, as xmonad does. `focusRecent` picks the window that had the
   focus most recently, as awesome does.
 
+The actions that step through outputs, or pick one by its place, go in
+one order: `configOutputOrder`, a named choice (ADR 0015) that compares
+two outputs by their ids and rectangles. `byPosition` sorts by the top
+edge, then the left edge, as xmonad-contrib's `PhysicalScreens` does.
+`byLeftEdge` sorts by the left edge first, so a row of outputs of
+different heights still goes from left to right. `byListed` puts the
+outputs a config lists first, in its order, and the others after them by
+position. The default lists none, so it is by position. Once a config
+names its outputs by their EDID identity (ADR 0025), its own order holds
+whichever ports they are in. A step from one output to the next takes a
+`Stepping`, as a step between tags does. So it can wrap, stop at the
+ends or pass over outputs that show no window.
+
 The number keys count an output's tags in one order: the tags of the
 config's spec first, in the spec's order, then the output's other tags
 by name. Cycling steps through the same order, as a `Stepping` says: a
