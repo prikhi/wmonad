@@ -134,7 +134,7 @@ ratioBounds = map (fmap ratioValue . masterRatio) [0, 1, 0.25] @?= [Nothing, Not
 countBounds :: IO ()
 countBounds = do
     map (fmap countValue . masterCount) [-1, 0, 3] @?= [Nothing, Just 0, Just 3]
-    (ratioValue (tilingRatio defaultTiling), countValue (tilingMasters defaultTiling)) @?= (0.5, 1)
+    (ratioValue (tilingRatio defaultTiling), countValue (tilingMasters defaultTiling)) @?= (0.66, 1)
 
 layoutNames :: IO ()
 layoutNames = do
@@ -150,6 +150,10 @@ tiling ratio count = case (masterRatio ratio, masterCount count) of
     (Just r, Just c) -> Tiling r c
     _ -> error "not a tiling parameter"
 
+-- | Half the screen for one master, which gives round numbers.
+half :: Tiling
+half = tiling 0.5 1
+
 -- | A screen that is not at the origin, so that an offset that is dropped shows.
 screen :: Rect
 screen = Rect 100 50 1000 600
@@ -159,16 +163,16 @@ rectsOf layout params n = map snd (arrange layout params screen [1 .. n])
 
 tallCases :: IO ()
 tallCases = do
-    rectsOf tall defaultTiling 0 @?= []
-    rectsOf tall defaultTiling 1 @?= [screen]
-    rectsOf tall defaultTiling 3 @?= [Rect 100 50 500 600, Rect 600 50 500 300, Rect 600 350 500 300]
+    rectsOf tall half 0 @?= []
+    rectsOf tall half 1 @?= [screen]
+    rectsOf tall half 3 @?= [Rect 100 50 500 600, Rect 600 50 500 300, Rect 600 350 500 300]
     rectsOf tall (tiling 0.6 1) 2 @?= [Rect 100 50 600 600, Rect 700 50 400 600]
     -- Two masters share the left column, and three others the right one.
     rectsOf tall (tiling 0.6 2) 5 @?= [Rect 100 50 600 300, Rect 100 350 600 300, Rect 700 50 400 200, Rect 700 250 400 200, Rect 700 450 400 200]
     -- A width and a height that do not divide: the master column rounds down, and the first rows take the rest.
     map snd (arrange tall (tiling (1 / 3) 1) (Rect 0 0 1000 100) "abcd") @?= [Rect 0 0 333 100, Rect 333 0 667 34, Rect 333 34 667 33, Rect 333 67 667 33]
     -- The windows keep their order: the first is the master.
-    map fst (arrange tall defaultTiling screen "abc") @?= "abc"
+    map fst (arrange tall half screen "abc") @?= "abc"
 
 tallOneColumn :: IO ()
 tallOneColumn = do
@@ -181,14 +185,14 @@ tallOneColumn = do
 
 mirrorCases :: IO ()
 mirrorCases = do
-    rectsOf (mirror tall) defaultTiling 1 @?= [screen]
+    rectsOf (mirror tall) half 1 @?= [screen]
     rectsOf (mirror tall) (tiling 0.6 1) 3 @?= [Rect 100 50 1000 360, Rect 100 410 500 240, Rect 600 410 500 240]
     rectsOf (mirror tall) (tiling 0.5 2) 3 @?= [Rect 100 50 500 300, Rect 600 50 500 300, Rect 100 350 1000 300]
 
 fullCases :: IO ()
 fullCases = do
     rectsOf full (tiling 0.6 2) 3 @?= [screen, screen, screen]
-    rectsOf full defaultTiling 0 @?= []
+    rectsOf full half 0 @?= []
     activeShape screen full @?= Stacks
     activeShape screen tall @?= Tiles
     activeShape screen (mirror tall) @?= Tiles
@@ -246,7 +250,7 @@ parseEntries = fmap reverse . foldl line (Just []) . lines
 -}
 borderFlags :: Borders -> Int -> [Int] -> Layout -> Int -> [Bool]
 borderFlags borders outputs fullscreen layout n =
-    map (frameBorder . snd) (arrangeFramed bordering layout defaultTiling screen [1 .. n])
+    map (frameBorder . snd) (arrangeFramed bordering layout half screen [1 .. n])
   where
     bordering = Bordering{borderingPolicy = borders, borderingOutputs = outputs, borderingFullscreen = (`elem` fullscreen)}
 
@@ -298,7 +302,7 @@ bordersOff = do
     borderFlags AlwaysBorders 1 [] (ifWider 5000 tall (noBorders full)) 2 @?= [False, False]
     -- It changes no name and no rectangle.
     activeName screen (noBorders full) @?= activeName screen full
-    rectsOf (noBorders tall) defaultTiling 3 @?= rectsOf tall defaultTiling 3
+    rectsOf (noBorders tall) half 3 @?= rectsOf tall half 3
 
 bordersKeepPlaces :: Property
 bordersKeepPlaces = property $ do
@@ -335,11 +339,11 @@ widthPicks = do
     let pick width = layoutNameText (activeName (Rect 0 0 width 500) (ifWider 1000 tall (ifWider 500 (mirror tall) full)))
     map pick [1001, 1000, 501, 500, 0] @?= ["tall", "mirror tall", "mirror tall", "full", "full"]
     -- The rectangles come from the layout the width picks.
-    map snd (arrange (ifWider 1000 tall full) defaultTiling (Rect 0 0 1200 500) "ab") @?= [Rect 0 0 600 500, Rect 600 0 600 500]
-    map snd (arrange (ifWider 1000 tall full) defaultTiling (Rect 0 0 800 500) "ab") @?= [Rect 0 0 800 500, Rect 0 0 800 500]
+    map snd (arrange (ifWider 1000 tall full) half (Rect 0 0 1200 500) "ab") @?= [Rect 0 0 600 500, Rect 600 0 600 500]
+    map snd (arrange (ifWider 1000 tall full) half (Rect 0 0 800 500) "ab") @?= [Rect 0 0 800 500, Rect 0 0 800 500]
     -- A mirror turns the layouts and not the choice: the screen's own width still picks.
     activeName (Rect 0 0 1200 500) (mirror (ifWider 1000 tall full)) @?= activeName screen (mirror tall)
-    map snd (arrange (mirror (ifWider 1000 tall full)) defaultTiling (Rect 0 0 1200 500) "ab") @?= [Rect 0 0 1200 250, Rect 0 250 1200 250]
+    map snd (arrange (mirror (ifWider 1000 tall full)) half (Rect 0 0 1200 500) "ab") @?= [Rect 0 0 1200 250, Rect 0 250 1200 250]
 
 naming :: IO ()
 naming = do
@@ -348,7 +352,7 @@ naming = do
     activeName (Rect 0 0 1200 500) both @?= grid
     activeName (Rect 0 0 800 500) both @?= grid
     -- The name changes nothing else.
-    map snd (arrange both defaultTiling (Rect 0 0 1200 500) "ab") @?= map snd (arrange tall defaultTiling (Rect 0 0 1200 500) "ab")
+    map snd (arrange both half (Rect 0 0 1200 500) "ab") @?= map snd (arrange tall half (Rect 0 0 1200 500) "ab")
     activeShape (Rect 0 0 800 500) both @?= Stacks
     layoutNameText (activeName screen (mirror (named grid tall))) @?= "mirror grid"
 

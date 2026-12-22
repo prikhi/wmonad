@@ -825,7 +825,8 @@ config holds a list of layouts.
 
 The master ratio and the master count are the tiling parameters. They
 belong to the tag and not to a layout, so a change of layout keeps them.
-The config gives the values every tag starts with. Until the layout
+The config gives the values every tag starts with, in `configTiling`.
+The defaults are 66% of the screen for one master. Until the layout
 commands exist (#46), every tag has those values and the first layout of
 the config's list.
 
