@@ -39,8 +39,10 @@ import WMonad.Core.Layout (
     tall,
  )
 import WMonad.Core.Model (
+    Arrival,
     Model,
     connectOutput,
+    defaultArrival,
     focusedOutput,
     insertWindow,
     outputIds,
@@ -63,6 +65,8 @@ data Config = Config
     -- ^ The master ratio and the master count every tag starts with.
     , configLayouts :: !(NonEmpty Layout)
     -- ^ The layouts a tag can have. Every tag starts with the first.
+    , configArrival :: !Arrival
+    -- ^ Where a new window lands on its tag, and whether it takes the focus.
     , configBorders :: !Borders
     -- ^ Which windows get a border.
     , configTags :: !(NonEmpty TagName)
@@ -76,6 +80,7 @@ defaultConfig =
     Config
         { configTiling = defaultTiling
         , configLayouts = tall :| []
+        , configArrival = defaultArrival
         , configBorders = SmartBorders
         , configTags = defaultTagNames
         }
@@ -127,7 +132,7 @@ apply config kind model = case kind of
     OutputConnected output rect -> connectOutput (configTags config) output rect model
     WindowOpened window props -> case focusedOutput model >>= \output -> listToMaybe (viewedOn output model) of
         Nothing -> model
-        Just tag -> fromRight model (insertWindow window props tag model)
+        Just tag -> fromRight model (insertWindow (configArrival config) window props tag model)
     WindowClosed window -> removeWindow window model
 
 layout :: Config -> Model -> [Effect]
