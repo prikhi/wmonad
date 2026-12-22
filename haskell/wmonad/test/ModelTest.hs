@@ -5,7 +5,6 @@ module ModelTest (tests) where
 
 import Control.Exception (ErrorCall, evaluate, try)
 import Data.Char (isControl)
-import Data.Either (fromRight)
 import Data.Foldable (for_, toList)
 import Data.Kind (Type)
 import Data.List (nub, sort)
@@ -28,6 +27,7 @@ import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Window
 import WMonad.Core.NonEmptyMap qualified as NonEmptyMap
 import WMonad.Test
+import WMonad.Test.Model
 
 tests :: TestTree
 tests =
@@ -140,33 +140,6 @@ lastSpotStays = do
 
 -- Operations -------------------------------------------------------------
 
-type Op :: Type
-data Op
-    = Connect (NonEmpty TagName) OutputId Rect
-    | Open WindowId WindowProps TagId
-    | Close WindowId
-    deriving stock (Show)
-
-genOp :: Gen Op
-genOp =
-    Gen.frequency
-        [ (2, Connect <$> genNames <*> genOutputId <*> genRect)
-        , (6, Open <$> genWindowId <*> genProps <*> (TagId <$> genOutputId <*> genTagName))
-        , (2, Close <$> genWindowId)
-        ]
-
-step :: Model -> Op -> Model
-step model op = case op of
-    Connect names output rect -> connectOutput names output rect model
-    Open w props tag -> fromRight model (insertWindow w props tag model)
-    Close w -> removeWindow w model
-
-genModel :: Gen Model
-genModel = foldl step emptyModel <$> Gen.list (Range.linear 0 60) genOp
-
-genNames :: Gen (NonEmpty TagName)
-genNames = Gen.nonEmpty (Range.linear 1 4) genTagName
-
 {- | Give an output the focus. No operation of the model does that yet, so
 the test stores a number above every other output's by hand.
 -}
@@ -178,7 +151,7 @@ focusOutput output model = model{modelOutputs = Map.adjust (\o -> o{outputFocuse
 focusIsConnected :: Property
 focusIsConnected = property $ do
     ops <- forAll (Gen.list (Range.linear 0 60) genOp)
-    for_ (scanl step emptyModel ops) $ \model -> do
+    for_ (scanl applyOp emptyModel ops) $ \model -> do
         annotateShow model
         case focusedOutput model of
             Nothing -> outputIds model === []
@@ -204,14 +177,6 @@ focusByNumber = do
     focusedOutput (connectOutput (term :| []) portrait screen (focusOutput right two)) @?= Just right
     focusedOutput (connectOutput (term :| []) left screen (focusOutput right two)) @?= Just right
     focusedOutput (focusOutput left (focusOutput right two)) @?= Just left
-
-term, www, ghost :: TagName
-term = tagNamed "term"
-www = tagNamed "www"
-ghost = tagNamed "ghost"
-
-screen :: Rect
-screen = Rect 0 0 1920 1080
 
 firstOutput :: IO ()
 firstOutput = do
@@ -287,13 +252,6 @@ focusIsOnTag = property $ do
         (Just ws, Just focus) -> H.assert (focus `elem` ws)
         other -> annotateShow other >> H.failure
 
--- | What the tests compare of a model: each tag's windows and each window's tags.
-observe :: Model -> ([(TagId, Maybe [WindowId])], [(WindowId, Maybe (NonEmpty TagId))])
-observe model =
-    ( [(tag, windowsOn tag model) | tag <- tagIds model]
-    , [(w, tagsOf w model) | w <- windowIds model]
-    )
-
 removeEverywhere :: Property
 removeEverywhere = property $ do
     model <- forAll genModel
@@ -366,12 +324,6 @@ onWindow :: WindowId -> (Window -> Window) -> Model -> Model
 onWindow w change model = case IndexedMap.lookup w (modelWindows model) of
     Just known -> model{modelWindows = IndexedMap.insert w (change known) (modelWindows model)}
     Nothing -> model
-
--- | One output with two tags, showing the first, and window 1 on it.
-base :: Model
-base =
-    valid $
-        insertWindow (window 1) (plainProps "one") (TagId left term) (connectOutput (term :| [www]) left screen emptyModel)
 
 -- | Make the left output show these tags, in this order.
 setViews :: NonEmpty TagName -> Model -> Model
