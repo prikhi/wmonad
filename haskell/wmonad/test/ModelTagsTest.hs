@@ -84,7 +84,7 @@ three =
 
 -- | The fixed model with a second output that has the same tags.
 twoOutputs :: Model
-twoOutputs = connectOutput spec right screen three
+twoOutputs = connectOutput defaultConnection spec right screen three
 
 -- Properties -------------------------------------------------------------
 
@@ -107,7 +107,7 @@ shareOn :: Model -> WindowId -> Maybe [Op]
 shareOn model w = do
     own :| _ <- tagsOf w model
     let other = TagId (tagOutput own) (if tagName own == ghost then term else ghost)
-    pure [Connect (tagName own :| []) (tagOutput own) screen, ToggleTag defaultArrival focusNeighbor other w, View own, ViewToggle other]
+    pure [Connect defaultConnection (tagName own :| []) (tagOutput own) screen, ToggleTag defaultArrival focusNeighbor other w, View own, ViewToggle other]
 
 -- | The tags an operation may change, and the window it moves among them.
 named :: Model -> Op -> ([TagId], Maybe WindowId)
@@ -209,7 +209,7 @@ settled = do
     built <- forAll genModel
     names@(first :| _) <- forAll genNames
     output <- forAll genOutputId
-    model <- H.evalEither (viewTag (TagId output first) (connectOutput names output screen built))
+    model <- H.evalEither (viewTag (TagId output first) (connectOutput defaultConnection names output screen built))
     pure (model, names, output)
 
 cycleVisitsAll :: Property
@@ -326,7 +326,7 @@ stepping = do
     -- With several tags shown, the step is from the first.
     tagBeside stepWrapping Forward names left (valid (viewToggle gfx (valid (viewTag wwwTag base)))) @?= Just gfx
     -- With one tag there is nowhere to step to.
-    tagBeside stepWrapping Forward (term :| []) left (connectOutput (term :| []) left screen emptyModel) @?= Nothing
+    tagBeside stepWrapping Forward (term :| []) left (connectOutput defaultConnection (term :| []) left screen emptyModel) @?= Nothing
     tagBeside stepWrapping Forward names right base @?= Nothing
 
 {- | The output's tags are @term@, @www@ and @gfx@, and window 1 is on
@@ -384,7 +384,7 @@ middleFocus :: Model
 middleFocus =
     foldl
         (\model (arrival, n, tag) -> valid (insertWindow arrival (window n) (plainProps "w") tag model))
-        (connectOutput spec left screen emptyModel)
+        (connectOutput defaultConnection spec left screen emptyModel)
         [(defaultArrival, 1, termTag), (Arrival AtEnd True, 2, termTag), (Arrival AtEnd False, 3, termTag), (defaultArrival, 9, wwwTag)]
 
 -- | The order and the focus of @term@.
@@ -418,7 +418,7 @@ arrivalPlaces = do
 
 arrivalOnEmptyTag :: IO ()
 arrivalOnEmptyTag = do
-    let empty = connectOutput spec left screen emptyModel
+    let empty = connectOutput defaultConnection spec left screen emptyModel
     for_ [Arrival place focus | place <- [minBound .. maxBound], focus <- [False, True]] $ \arrival ->
         onTerm (valid (insertWindow arrival (window 4) (plainProps "new") termTag empty)) @?= ([window 4], Just (window 4))
 

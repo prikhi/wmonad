@@ -26,6 +26,8 @@ module WMonad.Test.Model (
     genArrival,
     genDeparture,
     genLanding,
+    genConnection,
+    startOnLast,
     landLastViewed,
     focusMaster,
 
@@ -68,12 +70,12 @@ screen = Rect 0 0 1920 1080
 base :: Model
 base =
     valid $
-        insertWindow defaultArrival (window 1) (plainProps "one") termTag (connectOutput (term :| [www]) left screen emptyModel)
+        insertWindow defaultArrival (window 1) (plainProps "one") termTag (connectOutput defaultConnection (term :| [www]) left screen emptyModel)
 
 -- | One operation of the model, as a value that a failing property can show.
 type Op :: Type
 data Op
-    = Connect (NonEmpty TagName) OutputId Rect
+    = Connect Connection (NonEmpty TagName) OutputId Rect
     | Open Arrival WindowId WindowProps TagId
     | OpenLanded Arrival Landing WindowId WindowProps
     | Close Departure WindowId
@@ -89,7 +91,7 @@ data Op
 genOp :: Gen Op
 genOp =
     Gen.frequency
-        [ (2, Connect <$> genNames <*> genOutputId <*> genRect)
+        [ (2, Connect <$> genConnection <*> genNames <*> genOutputId <*> genRect)
         , (6, Open <$> genArrival <*> genWindowId <*> genProps <*> genTagId)
         , (3, OpenLanded <$> genArrival <*> genLanding <*> genWindowId <*> genProps)
         , (2, Close <$> genDeparture <*> genWindowId)
@@ -117,6 +119,14 @@ viewed tag.
 genLanding :: Gen Landing
 genLanding = Gen.element [landFirstViewed, landAllViewed, landLastViewed]
 
+-- | Either output start, with or without the focus.
+genConnection :: Gen Connection
+genConnection = Connection <$> Gen.element [startOnFirst, startOnLast] <*> Gen.bool
+
+-- | An output start a config could write: the config's last tag.
+startOnLast :: OutputStart
+startOnLast = OutputStart{outputStartName = valid (mkChoiceName "last"), outputStartPick = \new -> case NonEmpty.reverse (newOutputTags new) of lastTag :| _ -> lastTag}
+
 -- | A landing a config could write: the tag the focused output shows last.
 landLastViewed :: Landing
 landLastViewed = Landing{landingName = valid (mkChoiceName "last viewed"), landingPick = \new -> case NonEmpty.reverse (newWindowViewed new) of lastTag :| _ -> pure lastTag}
@@ -140,7 +150,7 @@ compositor reports that it closed.
 -}
 applyOp :: Model -> Op -> Model
 applyOp model op = case op of
-    Connect names output rect -> connectOutput names output rect model
+    Connect connection names output rect -> connectOutput connection names output rect model
     Open arrival w props tag -> fromRight model (insertWindow arrival w props tag model)
     OpenLanded arrival landing w props -> fromRight model (openWindow arrival landing w props model)
     Close departure w -> removeWindow departure w model
@@ -184,7 +194,7 @@ a model without one.
 genModel :: Gen Model
 genModel = do
     outputs <- Gen.frequency [(1, pure []), (9, Gen.subsequence (map outputNamed ["left", "right", "portrait"]))]
-    start <- foldl applyOp emptyModel <$> traverse (\output -> Connect <$> genNames <*> pure output <*> genRect) outputs
+    start <- foldl applyOp emptyModel <$> traverse (\output -> Connect <$> genConnection <*> genNames <*> pure output <*> genRect) outputs
     Gen.int (Range.linear 0 60) >>= build start
   where
     build :: Model -> Int -> Gen Model
