@@ -766,8 +766,15 @@ Three more rules cover the edge cases:
 
 - A `Borrow` counts as listing its home tags. So a volatile home tag is
   not destroyed while one of its windows is pulled away.
-- With two tags viewed on one output and a window on both, the order of
-  the tag viewed first wins, then the others.
+- With two tags viewed on one output, the config's `configViewOrder`
+  says whose order comes first, and so whose master is the output's
+  master: a named choice (ADR 0015) that compares the viewed tags. The
+  default, `byShownOrder`, takes them as the output shows them, so a tag
+  that joins comes last. `byLastViewed` puts the tag viewed last first.
+  A window on several viewed tags shows once, at its place on the first:
+  this is fixed, because an output gives each window one rectangle. The
+  other reads of an output's tags, such as a new window's landing and a
+  step between tags, keep the order the output shows them in.
 - `toggleTag "proj"`, the number keys and the bar act on the focused
   output's copy of a tag.
 
@@ -891,10 +898,10 @@ them. It gives each window one rectangle. Every rectangle is inside the
 usable rectangle. Together the rectangles cover it. A layout that tiles
 lets no two rectangles overlap. A layout says whether it tiles or
 stacks: Full stacks, because every window fills the screen. In a layout
-that stacks, the focused window of the output's first viewed tag is on
-top: `update` returns a raise command for it after it places the
-output's windows. This is fixed. With any other window on top, the focus
-would be on a window that cannot be seen.
+that stacks, the focused window of the output's first viewed tag, in
+the config's view order, is on top: `update` returns a raise command
+for it after it places the output's windows. This is fixed. With any
+other window on top, the focus would be on a window that cannot be seen.
 
 `ifWider` compares the output's width in physical pixels, and takes its
 first layout only on an output wider than the number. A threshold in

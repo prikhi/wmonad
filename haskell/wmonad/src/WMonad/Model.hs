@@ -48,12 +48,22 @@ module WMonad.Model (
     rectOf,
     viewedOn,
     visibleOn,
+    visibleIn,
+    viewedIn,
+    ViewOrder,
+    ViewedTag (..),
+    byShownOrder,
+    byLastViewed,
     focusedOutput,
 ) where
 
 import WMonad.Core.Layout (Rect, rectHeight, rectWidth, rectX, rectY)
 import WMonad.Core.Model (
     Model,
+    ViewOrder,
+    ViewedTag (ViewedTag, viewedRecency, viewedShownAt, viewedTagId),
+    byLastViewed,
+    byShownOrder,
     focusHistoryOn,
     focusOn,
     focusedOutput,
@@ -62,7 +72,9 @@ import WMonad.Core.Model (
     rectOf,
     tagIds,
     tagsOf,
+    viewedIn,
     viewedOn,
+    visibleIn,
     visibleOn,
     windowIds,
     windowsOn,

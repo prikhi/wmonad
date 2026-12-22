@@ -83,6 +83,12 @@ module WMonad.Core.Model (
     rectOf,
     viewedOn,
     visibleOn,
+    ViewedTag (..),
+    ViewOrder (..),
+    byShownOrder,
+    byLastViewed,
+    viewedIn,
+    visibleIn,
     focusedOutput,
 
     -- * The order of the outputs
@@ -113,7 +119,7 @@ import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isNothing, listToMaybe, mapMaybe)
-import Data.Ord (comparing)
+import Data.Ord (Down (Down), comparing)
 import Data.Set qualified as Set
 import Data.Text qualified as Text
 import WMonad.Core.ChoiceName (ChoiceName, builtIn)
@@ -731,7 +737,58 @@ viewedOn output = maybe [] (map (TagId output . fst) . sortOn snd . toList . Non
 on two viewed tags appears once, at its place on the first of those tags.
 -}
 visibleOn :: OutputId -> Model -> [WindowId]
-visibleOn output model = nub (concatMap (`tagWindows` model) (viewedOn output model))
+visibleOn = visibleIn byShownOrder
+
+{- | One of an output's viewed tags, for a 'ViewOrder' to compare: where the
+output shows it, and how recently it was viewed.
+-}
+type ViewedTag :: Type
+data ViewedTag = ViewedTag
+    { viewedTagId :: !TagId
+    -- ^ The tag.
+    , viewedShownAt :: !Int
+    -- ^ Its place among the tags the output shows, from 0.
+    , viewedRecency :: !Int
+    -- ^ How many of the output's viewed tags were viewed since: 0 for the one viewed last.
+    }
+    deriving stock (Eq, Show)
+
+{- | Whose order comes first when an output shows several tags, so whose
+master is the output's master: a named choice (ADR 0015) that compares
+two viewed tags. A window on several viewed tags shows once, at its place
+on the first.
+-}
+type ViewOrder :: Type
+data ViewOrder = ViewOrder
+    { viewOrderName :: !ChoiceName
+    -- ^ What a config check and the docs call the choice.
+    , viewOrderCompare :: ViewedTag -> ViewedTag -> Ordering
+    -- ^ Which of two viewed tags comes first.
+    }
+
+-- | A view order shows as its name.
+instance Show ViewOrder where
+    showsPrec d order = showParen (d > 10) (showString "ViewOrder " . showsPrec 11 (viewOrderName order))
+
+-- | In the order the output shows the tags: a tag that joins comes last.
+byShownOrder :: ViewOrder
+byShownOrder = ViewOrder{viewOrderName = builtIn "shown order", viewOrderCompare = comparing viewedShownAt}
+
+-- | The tag viewed last first: a tag that joins the view puts its windows first.
+byLastViewed :: ViewOrder
+byLastViewed = ViewOrder{viewOrderName = builtIn "last viewed", viewOrderCompare = comparing viewedRecency <> comparing viewedShownAt}
+
+-- | The tags an output shows, in a 'ViewOrder'.
+viewedIn :: ViewOrder -> OutputId -> Model -> [TagId]
+viewedIn order output model = map viewedTagId (sortBy (viewOrderCompare order) (zipWith seen [0 ..] shown))
+  where
+    shown = viewedOn output model
+    byRecency = map snd (sortOn (Down . fst) [(Map.findWithDefault 0 tag (modelViewedAt model), tag) | tag <- shown])
+    seen place tag = ViewedTag{viewedTagId = tag, viewedShownAt = place, viewedRecency = fromMaybe 0 (elemIndex tag byRecency)}
+
+-- | The windows an output shows, its viewed tags taken in a 'ViewOrder'.
+visibleIn :: ViewOrder -> OutputId -> Model -> [WindowId]
+visibleIn order output model = nub (concatMap (`tagWindows` model) (viewedIn order output model))
 
 {- | The output with the focus: the connected output that got it last.
 There is none only while no output is connected.

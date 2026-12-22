@@ -13,6 +13,7 @@ import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, listToMaybe)
+import Data.Ord (comparing)
 import Data.Text qualified as Text
 import Hedgehog (Gen, Property, annotateShow, forAll, property, (===))
 import Hedgehog qualified as H
@@ -74,6 +75,8 @@ tests =
             , testCase "the library's choices are named by the name rule" builtInNames
             , testCase "a new window opens on the viewed tags its landing picks, each once" opensWhereLanded
             , testCase "a window on two viewed tags shows once, where the first tag has it" visibleOnce
+            , testCase "a view order says whose windows come first when an output shows two tags" viewOrders
+            , testProperty "every view order shows the same windows, each once" viewOrdersShowAll
             , testCase "a tag's focus need not be its master" focusNotMaster
             , testCase "a window's spots and an output's views hold no unevaluated value" storedStrictly
             ]
@@ -418,8 +421,32 @@ historyOrder = do
 
 builtInNames :: IO ()
 builtInNames = do
-    for_ [departureName focusNeighbor, departureName focusRecent, landingName landFirstViewed, landingName landAllViewed, steppingName stepWrapping, steppingName stepStopping, steppingName stepNonEmpty, outputStartName startOnFirst, outputOrderName byPosition, outputOrderName byLeftEdge, outputOrderName (byListed []), outputOrderName (byListed [left, right])] $ \name ->
+    for_ [departureName focusNeighbor, departureName focusRecent, landingName landFirstViewed, landingName landAllViewed, steppingName stepWrapping, steppingName stepStopping, steppingName stepNonEmpty, outputStartName startOnFirst, outputOrderName byPosition, outputOrderName byLeftEdge, outputOrderName (byListed []), outputOrderName (byListed [left, right]), viewOrderName byShownOrder, viewOrderName byLastViewed] $ \name ->
         mkChoiceName (choiceNameText name) @?= Right name
+
+{- | The output shows @term@, with window 1, and then @www@, which joined
+the view last, with window 2.
+-}
+viewOrders :: IO ()
+viewOrders = do
+    let both = valid (insertWindow defaultArrival (window 2) (plainProps "two") wwwTag (valid (viewToggle wwwTag base)))
+    viewedIn byShownOrder left both @?= [termTag, wwwTag]
+    visibleIn byShownOrder left both @?= [window 1, window 2]
+    viewedIn byLastViewed left both @?= [wwwTag, termTag]
+    visibleIn byLastViewed left both @?= [window 2, window 1]
+    visibleOn left both @?= visibleIn byShownOrder left both
+    -- A config's own order: by the tag's name, from the end.
+    let byName = ViewOrder{viewOrderName = valid (mkChoiceName "name"), viewOrderCompare = flip (comparing viewedTagId)}
+    viewedIn byName left both @?= [wwwTag, termTag]
+
+viewOrdersShowAll :: Property
+viewOrdersShowAll = property $ do
+    model <- forAll genModel
+    for_ (outputIds model) $ \output -> do
+        let shown = visibleIn byShownOrder output model
+        sort (visibleIn byLastViewed output model) === sort shown
+        length (nub shown) === length shown
+        sort (viewedIn byLastViewed output model) === sort (viewedOn output model)
 
 -- | The output shows @term@ and then @www@.
 opensWhereLanded :: IO ()
