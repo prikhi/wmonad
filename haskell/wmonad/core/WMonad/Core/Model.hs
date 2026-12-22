@@ -174,6 +174,8 @@ windows that stay on it, at least one. A pick returns one of them, and
 its type lets it return nothing else: it cannot make a @w@ of its own.
 -}
 type Leaving :: Type -> Type
+
+type role Leaving representational
 data Leaving w = Leaving
     { leavingBefore :: [w]
     -- ^ The staying windows before the leaving one in the tag's order, in that order.
@@ -206,15 +208,16 @@ just before it, as xmonad's @delete@ does.
 focusNeighbor :: Departure
 focusNeighbor = Departure{departureName = builtIn "neighbor", departurePick = pick}
   where
-    pick leaving = first (NonEmpty.prependList (leavingAfter leaving <> reverse (leavingBefore leaving)) (leavingRecent leaving))
+    pick :: Leaving w -> w
+    pick leaving = firstOf (NonEmpty.prependList (leavingAfter leaving <> reverse (leavingBefore leaving)) (leavingRecent leaving))
 
 -- | The window that had the focus most recently before the leaving one, as awesome's history does.
 focusRecent :: Departure
-focusRecent = Departure{departureName = builtIn "recent", departurePick = first . leavingRecent}
+focusRecent = Departure{departureName = builtIn "recent", departurePick = firstOf . leavingRecent}
 
 -- | The first of a non-empty list.
-first :: NonEmpty a -> a
-first (x :| _) = x
+firstOf :: NonEmpty a -> a
+firstOf (x :| _) = x
 
 {- | Before a window leaves a tag whose focus it has, give the focus to the
 staying window that the 'Departure' picks.
