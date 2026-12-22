@@ -65,15 +65,9 @@ pub(crate) enum ConsolePlacesError {
 ///
 /// Fails when the files cannot be listed or one cannot be read.
 pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<ConsolePlace>, ConsolePlacesError> {
-    let listed;
-    let paths = if paths.is_empty() {
-        listed = files::git_files(Path::new("."), &["crates"])?;
-        &listed
-    } else {
-        paths
-    };
+    let paths = files::given_or_listed(Path::new("."), paths, &["crates"])?;
     let mut refusals = Vec::new();
-    for path in paths {
+    for path in paths.iter() {
         if path.extension().is_some_and(|ext| ext == "rs") && !allowed(path) {
             refusals.extend(check(path, &files::read(path)?));
         }

@@ -72,15 +72,9 @@ pub(crate) enum LogTargetsError {
 ///
 /// Fails when the files cannot be listed, or a Rust file cannot be read.
 pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<HandTarget>, LogTargetsError> {
-    let listed;
-    let paths = if paths.is_empty() {
-        listed = files::git_files(Path::new("."), &["crates"])?;
-        &listed
-    } else {
-        paths
-    };
+    let paths = files::given_or_listed(Path::new("."), paths, &["crates"])?;
     let mut refusals = Vec::new();
-    for path in paths {
+    for path in paths.iter() {
         if RUST_FILE.is_match(&path.to_string_lossy()) {
             refusals.extend(check(path, &files::read(path)?));
         }

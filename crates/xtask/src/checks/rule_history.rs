@@ -114,15 +114,9 @@ pub(crate) enum RuleHistoryError {
 ///
 /// Fails when the rule files cannot be listed or read.
 pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<History>, RuleHistoryError> {
-    let listed;
-    let paths = if paths.is_empty() {
-        listed = files::git_files(Path::new("."), &["AGENTS.md", "docs/agents/*.md"])?;
-        &listed
-    } else {
-        paths
-    };
+    let paths = files::given_or_listed(Path::new("."), paths, &["AGENTS.md", "docs/agents/*.md"])?;
     let mut refusals = Vec::new();
-    for path in paths {
+    for path in paths.iter() {
         refusals.extend(check(path, &files::read(path)?));
     }
     Ok(refusals)

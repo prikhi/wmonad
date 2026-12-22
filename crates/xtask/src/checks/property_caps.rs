@@ -127,15 +127,9 @@ pub(crate) fn run(
     paths: &[PathBuf],
 ) -> Result<Vec<TooManyCases>, PropertyCapsError> {
     let limit = limit(budgets)?;
-    let listed;
-    let paths = if paths.is_empty() {
-        listed = files::git_files(Path::new("."), &["*.rs", "*.hs"])?;
-        &listed
-    } else {
-        paths
-    };
+    let paths = files::given_or_listed(Path::new("."), paths, &["*.rs", "*.hs"])?;
     let mut refusals = Vec::new();
-    for path in paths {
+    for path in paths.iter() {
         refusals.extend(check(path, &files::read(path)?, &limit));
     }
     Ok(refusals)

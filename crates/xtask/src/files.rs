@@ -1,5 +1,6 @@
 //! Reading the files a check looks at.
 
+use std::borrow::Cow;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -58,6 +59,25 @@ pub(crate) fn git_files(dir: &Path, pathspecs: &[&str]) -> Result<Vec<PathBuf>, 
         .filter(|name| !name.is_empty())
         .map(PathBuf::from)
         .collect())
+}
+
+/// `paths` as given, or, when there are none, every file under `dir` that
+/// git knows about and `pathspecs` match. A check run by a hook gets the
+/// staged files; run alone, it checks them all.
+///
+/// # Errors
+///
+/// Fails when `paths` is empty and git cannot list the files.
+pub(crate) fn given_or_listed<'a>(
+    dir: &Path,
+    paths: &'a [PathBuf],
+    pathspecs: &[&str],
+) -> Result<Cow<'a, [PathBuf]>, ListError> {
+    if paths.is_empty() {
+        Ok(Cow::Owned(git_files(dir, pathspecs)?))
+    } else {
+        Ok(Cow::Borrowed(paths))
+    }
 }
 
 /// A file's text.
@@ -246,6 +266,26 @@ mod tests {
         found.sort();
         assert_eq!(
             found,
+            [PathBuf::from("new.md"), PathBuf::from("tracked.md")]
+        );
+    }
+
+    #[test]
+    fn given_paths_are_checked_as_given() {
+        let given = [PathBuf::from("a.md"), PathBuf::from("missing.md")];
+        let paths = given_or_listed(repo().path(), &given, &["*.md"]).unwrap();
+        assert_eq!(paths.as_ref(), given);
+    }
+
+    #[test]
+    fn no_paths_lists_what_git_knows() {
+        let dir = repo();
+        let mut paths = given_or_listed(dir.path(), &[], &["*.md"])
+            .unwrap()
+            .into_owned();
+        paths.sort();
+        assert_eq!(
+            paths,
             [PathBuf::from("new.md"), PathBuf::from("tracked.md")]
         );
     }
