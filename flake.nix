@@ -205,6 +205,49 @@
                 touch $out
               '';
 
+          # cargo-geiger's count of the `unsafe` in every crate each
+          # workspace crate builds with, one `<crate>.json` per crate. It
+          # reads crane's stand-in sources, so only a manifest or the lock
+          # file change it.
+          unsafe-reports = craneLib.mkCargoDerivation (
+            craneArgs
+            // {
+              pname = "wmonad-unsafe-reports";
+              src = craneLib.mkDummySrc craneArgs;
+              cargoArtifacts = null;
+              doInstallCargoArtifacts = false;
+              nativeBuildInputs = [ pkgs.cargo-geiger ];
+              buildPhaseCargoCommand = ''
+                mkdir -p $out
+                for manifest in crates/*/Cargo.toml; do
+                  name=$(basename "$(dirname "$manifest")")
+                  cargo geiger --manifest-path "$PWD/$manifest" --offline \
+                    --output-format Json >"$out/$name.json"
+                done
+              '';
+              installPhaseCommand = "";
+            }
+          );
+
+          # A shipped crate's direct dependencies contain no `unsafe` unless
+          # docs/agents/rust.md lists them (`xtask unsafe-crates`).
+          wmonad-unsafe-crates =
+            pkgs.runCommand "wmonad-unsafe-crates"
+              {
+                src = lib.fileset.toSource {
+                  root = ./.;
+                  fileset = lib.fileset.unions [
+                    (lib.fileset.fileFilter (file: file.name == "Cargo.toml") ./crates)
+                    ./docs/agents/rust.md
+                  ];
+                };
+              }
+              ''
+                cd $src
+                ${xtask}/bin/xtask unsafe-crates --reports ${unsafe-reports} .
+                touch $out
+              '';
+
           # The workspace's clippy lints (Cargo.toml), every warning an error.
           wmonad-clippy = craneLib.cargoClippy (
             craneCheckArgs
@@ -236,6 +279,7 @@
             haskellPackages.hlint
             rustToolchain
             pkgs.cargo-deny
+            pkgs.cargo-geiger
             pkgs.cargo-mutants
             pkgs.cargo-nextest
           ];
@@ -440,6 +484,7 @@
               wmonad-crates
               wmonad-clippy
               wmonad-deny
+              wmonad-unsafe-crates
               wmonad-xtask-docs
               ;
             inherit (haskellPackages) wmonad;

@@ -27,6 +27,8 @@ A shipped crate depends directly only on third-party crates that contain
 no `unsafe`, or on a crate in this table. A listed crate brings its own
 dependencies with it. Dev-dependencies do not ship, so they need no row.
 To add a crate, add its row in the pull request that adds the dependency.
+`xtask unsafe-crates` checks it with cargo-geiger when a manifest, the
+lock file or this list changes.
 
 | Crate                           | Used for                                                                  |
 | ------------------------------- | ------------------------------------------------------------------------- |

@@ -130,6 +130,47 @@ fn log_targets_runs_on_the_files_it_is_given() {
 }
 
 #[test]
+fn waits_unsafe_crates_runs_the_cargo_it_is_given() {
+    let dir = tree(&[
+        (
+            "docs/agents/rust.md",
+            "## Third-party crates with `unsafe`\n\n| Crate | Used for |\n| --- | --- |\n| `rustix` | calls |\n",
+        ),
+        ("crates/wmonad-text/Cargo.toml", ""),
+    ]);
+    let crate_id = r#"{"name": "wmonad-text", "version": "0.0.0", "source": {"Path": "p"}}"#;
+    let dep_id = r#"{"name": "memchr", "version": "1.0.0", "source": {"Registry": {}}}"#;
+    let counts = |n: u32| {
+        format!(
+            r#"{{"functions": {{"unsafe_": 0}}, "exprs": {{"unsafe_": {n}}}, "item_impls": {{"unsafe_": 0}}, "item_traits": {{"unsafe_": 0}}, "methods": {{"unsafe_": 0}}}}"#
+        )
+    };
+    let report = format!(
+        r#"{{"packages": [{{"package": {{"id": {crate_id}, "dependencies": [{dep_id}]}}, "unsafety": {{"used": {c0}, "unused": {c0}}}}}, {{"package": {{"id": {dep_id}, "dependencies": []}}, "unsafety": {{"used": {c3}, "unused": {c0}}}}}]}}"#,
+        c0 = counts(0),
+        c3 = counts(3)
+    );
+    write_file(&dir.path().join("report.json"), &report);
+    let cargo = dir.path().join("cargo");
+    executable(
+        &cargo,
+        &format!("#!/bin/sh\ncat {}/report.json\n", dir.path().display()),
+    );
+    let root = dir.path().to_str().expect("utf-8");
+    let out = xtask(&[
+        "unsafe-crates",
+        "--cargo",
+        cargo.to_str().expect("utf-8"),
+        root,
+    ]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("wmonad-text depends on memchr, which has 3 `unsafe` items")
+    );
+}
+
+#[test]
 fn unsafe_placement_runs_on_the_root_it_is_given() {
     let dir = tree(&[
         (
