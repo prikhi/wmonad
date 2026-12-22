@@ -7,7 +7,6 @@
 
 mod support;
 
-use std::fs;
 use std::process::{Command, Output};
 
 use std::path::Path;
@@ -31,9 +30,8 @@ fn xtask_in(dir: Option<&Path>, args: &[&str]) -> Output {
 
 #[test]
 fn a_clean_file_passes_silently() {
-    let dir = tempfile::tempdir().expect("temp dir");
+    let dir = tree(&[("ok.md", "Fine: yes.\n")]);
     let page = dir.path().join("ok.md");
-    fs::write(&page, "Fine: yes.\n").expect("write");
     let out = xtask(&["no-em-dash", page.to_str().expect("utf-8")]);
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(out.stderr, b"");
@@ -41,9 +39,8 @@ fn a_clean_file_passes_silently() {
 
 #[test]
 fn a_refusal_exits_1_and_prints_where_what_and_how() {
-    let dir = tempfile::tempdir().expect("temp dir");
+    let dir = tree(&[("dash.md", "A \u{2014} b.\n")]);
     let page = dir.path().join("dash.md");
-    fs::write(&page, "A \u{2014} b.\n").expect("write");
     let path = page.to_str().expect("utf-8");
     let out = xtask(&["no-em-dash", path]);
     assert_eq!(out.status.code(), Some(1));
@@ -66,11 +63,12 @@ fn a_check_that_cannot_run_exits_2_and_says_why() {
 
 #[test]
 fn property_caps_prints_its_rules_line_after_the_refusals() {
-    let dir = tempfile::tempdir().expect("temp dir");
+    let dir = tree(&[
+        ("budgets.toml", "[properties]\nmax-cases = 10\n"),
+        ("props.rs", &hide("{w}(11)\n", &[("w", "with_c\u{61}ses")])),
+    ]);
     let budgets = dir.path().join("budgets.toml");
-    fs::write(&budgets, "[properties]\nmax-cases = 10\n").expect("write");
     let props = dir.path().join("props.rs");
-    fs::write(&props, hide("{w}(11)\n", &[("w", "with_c\u{61}ses")])).expect("write");
     let out = xtask(&[
         "property-caps",
         "--budgets",
@@ -89,9 +87,7 @@ fn property_caps_prints_its_rules_line_after_the_refusals() {
 
 #[test]
 fn property_caps_reads_its_budgets_from_the_working_directory() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let props = dir.path().join("props.rs");
-    fs::write(&props, "fn f() {}\n").expect("write");
+    let dir = tree(&[("props.rs", "fn f() {}\n")]);
     let run = || xtask_in(Some(dir.path()), &["property-caps", "props.rs"]);
     assert_eq!(run().status.code(), Some(2));
     write_file(
@@ -113,18 +109,13 @@ fn no_sleep_runs_on_the_files_it_is_given() {
 
 #[test]
 fn log_targets_runs_on_the_files_it_is_given() {
-    let dir = tempfile::tempdir().expect("temp dir");
+    let source = format!("fn f() {{ info!({}: \"a\", \"x\"); }}\n", "t\u{61}rget");
+    let dir = tree(&[("crates/x/src/lib.rs", &source)]);
     let file = dir.path().join("crates/x/src/lib.rs");
-    fs::create_dir_all(file.parent().expect("parent")).expect("mkdir");
-    fs::write(
-        &file,
-        format!("fn f() {{ info!({}: \"a\", \"x\"); }}\n", "t\u{61}rget"),
-    )
-    .expect("write");
     let out = xtask(&["log-targets", file.to_str().expect("utf-8")]);
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains(":1: a log target is written by hand."));
-    fs::write(&file, "fn f() { info!(\"x\"); }\n").expect("write");
+    write_file(&file, "fn f() { info!(\"x\"); }\n");
     let clean = xtask(&["log-targets", file.to_str().expect("utf-8")]);
     assert_eq!(clean.status.code(), Some(0));
 }
@@ -186,9 +177,11 @@ fn unsafe_placement_runs_on_the_root_it_is_given() {
 
 #[test]
 fn adr_prints_its_advice_after_the_refusals() {
-    let dir = tempfile::tempdir().expect("temp dir");
+    let dir = tree(&[(
+        "0001-a-decision.md",
+        "# 1. A decision\n\n## Status\n\nMaybe\n",
+    )]);
     let record = dir.path().join("0001-a-decision.md");
-    fs::write(&record, "# 1. A decision\n\n## Status\n\nMaybe\n").expect("write");
     let out = xtask(&["adr", record.to_str().expect("utf-8")]);
     assert_eq!(out.status.code(), Some(1));
     let text = String::from_utf8_lossy(&out.stderr);
@@ -230,9 +223,8 @@ fn internal_fences_runs_on_the_root_it_is_given() {
 
 #[test]
 fn waits_budget_passes_a_failing_commands_exit_code_on() {
-    let dir = tempfile::tempdir().expect("temp dir");
+    let dir = tree(&[("b.toml", "[tiers]\nquick = 60\n")]);
     let budgets = dir.path().join("b.toml");
-    fs::write(&budgets, "[tiers]\nquick = 60\n").expect("write");
     let budgets = budgets.to_str().expect("utf-8");
     let failed = xtask(&[
         "budget",
@@ -321,7 +313,7 @@ fn waits_doc_snippets_runs_the_ghc_it_is_given() {
 
 /// `xtask commit-msg` on `message`, run in the repository `dir`.
 fn commit_msg(dir: &Path, message: &str) -> Output {
-    fs::write(dir.join("MSG"), message).expect("write");
+    write_file(&dir.join("MSG"), message);
     xtask_in(Some(dir), &["commit-msg", "MSG"])
 }
 
@@ -339,7 +331,10 @@ fn waits_commit_msg_refuses_a_bad_message_unless_git_is_merging() {
         Some(0)
     );
     let head = repo.git(&["rev-parse", "HEAD"]);
-    fs::write(dir.join(".git/MERGE_HEAD"), head.stdout).expect("write");
+    write_file(
+        &dir.join(".git/MERGE_HEAD"),
+        &String::from_utf8_lossy(&head.stdout),
+    );
     assert_eq!(commit_msg(dir, bad).status.code(), Some(0));
 }
 
@@ -384,25 +379,25 @@ fn waits_lint_settings_changed_answers_on_stdout() {
 
 #[test]
 fn waits_mutate_configs_runs_on_the_root_it_is_given() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let write = |path: &str, text: &str| write_file(&dir.path().join(path), text);
-    write(".hlint.yaml", "- ignore: {}\n");
-    write("checks/hlint-core.yaml", "\n");
-    write(
-        "Cargo.toml",
-        "[lints]\npedantic = { level = \"warn\", priority = -1 }\nnursery = { level = \"warn\", priority = -1 }\nunwrap_used = \"deny\"\n",
-    );
-    write(
-        "deny.toml",
-        "exclude-dev = true\ndeny = [{ crate = \"smithay\", wrappers = [\"wmonad-comp\"] }]\nallow = [\n  \"MIT\",               # Expat\n]\n",
-    );
-    write("clippy.toml", "\n");
-    // Passes only while the workspace denies unwrap_used, so that mutant
-    // dies; the two clippy groups and three deny.toml mutants survive.
-    write(
-        "checks/test-checks",
-        "grep -q 'unwrap_used = \"deny\"' ../Cargo.toml\n",
-    );
+    let dir = tree(&[
+        (".hlint.yaml", "- ignore: {}\n"),
+        ("checks/hlint-core.yaml", "\n"),
+        (
+            "Cargo.toml",
+            "[lints]\npedantic = { level = \"warn\", priority = -1 }\nnursery = { level = \"warn\", priority = -1 }\nunwrap_used = \"deny\"\n",
+        ),
+        (
+            "deny.toml",
+            "exclude-dev = true\ndeny = [{ crate = \"smithay\", wrappers = [\"wmonad-comp\"] }]\nallow = [\n  \"MIT\",               # Expat\n]\n",
+        ),
+        ("clippy.toml", "\n"),
+        // Passes only while the workspace denies unwrap_used, so that mutant
+        // dies; the two clippy groups and three deny.toml mutants survive.
+        (
+            "checks/test-checks",
+            "grep -q 'unwrap_used = \"deny\"' ../Cargo.toml\n",
+        ),
+    ]);
     let out = xtask(&["mutate-configs", dir.path().to_str().expect("utf-8")]);
     assert_eq!(out.status.code(), Some(1));
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -424,7 +419,7 @@ fn waits_console_places_checks_the_rust_files_git_knows() {
     write_file(&dir.join("crates/a/src/console.rs"), &exception);
     let run = || xtask_in(Some(dir), &["console-places"]);
     assert_eq!(run().status.code(), Some(0));
-    fs::write(dir.join("crates/a/src/main.rs"), &exception).expect("write");
+    write_file(&dir.join("crates/a/src/main.rs"), &exception);
     let refused = run();
     assert_eq!(refused.status.code(), Some(1));
     assert!(
