@@ -7,6 +7,12 @@
   - {name: tail, within: ['**.*Test'], message: "tail fails on an empty list: match on the list or use NonEmpty (docs/agents/haskell.md, Code)"}
   - {name: init, within: ['**.*Test'], message: "init fails on an empty list: match on the list or use NonEmpty (docs/agents/haskell.md, Code)"}
   - {name: last, within: ['**.*Test'], message: "last fails on an empty list: match on the list or use NonEmpty (docs/agents/haskell.md, Code)"}
+  # The NonEmpty versions are total, so they are allowed everywhere. They
+  # need their full module name: hlint does not match an alias.
+  - {name: Data.List.NonEmpty.head, within: ['**'], message: "total on a NonEmpty"}
+  - {name: Data.List.NonEmpty.tail, within: ['**'], message: "total on a NonEmpty"}
+  - {name: Data.List.NonEmpty.init, within: ['**'], message: "total on a NonEmpty"}
+  - {name: Data.List.NonEmpty.last, within: ['**'], message: "total on a NonEmpty"}
   - {name: '!!', within: ['**.*Test'], message: "!! fails past the end: use a total lookup such as listToMaybe . drop n (docs/agents/haskell.md, Code)"}
   - {name: fromJust, within: ['**.*Test'], message: "fromJust fails on Nothing: match on the Maybe (docs/agents/haskell.md, Code)"}
   - {name: read, within: ['**.*Test'], message: "read fails on bad input: use readMaybe (docs/agents/haskell.md, Code)"}
