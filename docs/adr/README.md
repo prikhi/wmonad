@@ -20,11 +20,12 @@ only a reason. Each record fits on one page.
    or the tripwire: the event that reopens the decision. The ADR stays
    Proposed until the spike reports.
 6. Name no person. Write "the owner" or "a contributor" instead.
-7. Open a pull request with the ADR on its own.
+7. Open a pull request. The ADR may come with the code it decides.
 
 `xtask adr` refuses an ADR that lacks a section, has an empty Evidence
-or Alternatives section, or has a status this page does not name. It runs
-in the pre-commit hook and in `just check-fast`.
+or Alternatives section, or has a status this page does not name. It
+also refuses an Amendments section that is not a list of dated items. It
+runs in the pre-commit hook and in `just check-fast`.
 
 ## Accept or reject a decision
 
@@ -53,15 +54,32 @@ weighed.
   the owner's word on it, the ADR lands as Proposed.
 
 A rejected decision gets the status Rejected, and the record stays as the
-reason the idea was dropped. Each later change of status is a pull
-request of its own.
+reason the idea was dropped. A later change of status may come with the
+pull request that causes it.
 
 ## Change a decision
 
-An accepted record does not change, except for its status. To change a
-decision, propose a new ADR whose Context names the old one. Once the new
-one is accepted, set the old one's status to "Superseded by NNNN", with
-the new number.
+**Amend it in place** when the decision stands and part of the record is
+wrong or out of date: a reason, a fact, a detail of the decision.
+
+1. Ask the owner in session, as for a contentious decision. The commit
+   message says what changed and why, and it quotes the owner.
+2. Edit the text where it is wrong, so that the record always reads as
+   the decision of today. Keep no old wording: git has it.
+3. Add one line to an `## Amendments` section at the end of the record,
+   with the date, what changed and the pull request:
+
+   ```markdown
+   ## Amendments
+
+   - 2026-12-22: corrected why a library was not taken (#310).
+   ```
+
+**Write a new ADR** when the decision itself is replaced. Its Context
+names the old record. The same pull request sets the old record's status
+to "Superseded by NNNN", with the new number.
+
+An amendment, like a new ADR, may come with the code it decides.
 
 ## Template
 
