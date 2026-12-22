@@ -2,8 +2,9 @@
 //!
 //! A test that sleeps is slow and flaky: it waits on time instead of the
 //! thing it needs. Checks the Rust files under `crates/*/tests/`, the Rust
-//! code after a `#[cfg(test)]` in `crates/*/src/`, and the Haskell files
-//! under `haskell/*/test/`.
+//! code after a `#[cfg(test)]` in `crates/*/src/` (one that only declares
+//! an item kept elsewhere, such as `mod support;`, does not count), and the
+//! Haskell files under `haskell/*/test/`.
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -85,16 +86,37 @@ pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<Sleep>, NoSleepError> {
     Ok(refusals)
 }
 
+/// Whether the item that the `#[cfg(test)]` on `from`'s first line applies
+/// to is a declaration ending in `;`. Other attributes and comments before
+/// the item are passed over.
+fn declares_only(from: &[&str]) -> bool {
+    let Some((attribute, after)) = from.split_first() else {
+        return false;
+    };
+    let rest = attribute
+        .trim()
+        .strip_prefix("#[cfg(test)]")
+        .unwrap_or_default();
+    std::iter::once(rest)
+        .chain(after.iter().copied())
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with("#[") && !line.starts_with("//"))
+        .is_some_and(|item| item.ends_with(';'))
+}
+
 /// The sleeps in one file's test code: all of it when `whole`, else the
-/// lines from the first `#[cfg(test)]` on.
+/// lines from the first `#[cfg(test)]` on, unless that attribute only
+/// declares an item kept elsewhere, such as `#[cfg(test)] mod support;`.
+/// Anything else after it counts as test code, so a case this misreads is
+/// checked, never skipped.
 fn check(path: &Path, text: &str, whole: bool) -> Vec<Sleep> {
     let lines = files::splitlines(text);
     let first = if whole {
         Some(0)
     } else {
-        lines
-            .iter()
-            .position(|line| line.trim().starts_with("#[cfg(test)]"))
+        lines.iter().enumerate().position(|(index, line)| {
+            line.trim().starts_with("#[cfg(test)]") && !declares_only(&lines[index..])
+        })
     };
     let Some(first) = first else {
         return Vec::new();
@@ -140,6 +162,36 @@ mod tests {
 
     fn names(found: &[Sleep]) -> Vec<&str> {
         found.iter().map(|s| s.name).collect()
+    }
+
+    #[test]
+    fn a_test_only_module_declared_elsewhere_does_not_start_the_tests() {
+        // `#[cfg(test)] mod support;` loads a file from elsewhere; the code
+        // below it is not test code.
+        let text = fixture(
+            "#[cfg(test)]\n#[path = \"../tests/support/mod.rs\"]\nmod support;\n\nfn wait() {\n    std::thread::{sleep}(d);\n}\n",
+        );
+        assert_eq!(refusals("crates/x/src/main.rs", &text), []);
+        // Positive control: an inline test module below still counts.
+        let inline = format!(
+            "{text}#[cfg(test)]\nmod tests {{\n    fn t() {{ std::thread::{}(d); }}\n}}\n",
+            "sle\u{65}p"
+        );
+        assert_eq!(refusals("crates/x/src/main.rs", &inline).len(), 1);
+    }
+
+    #[test]
+    fn a_test_module_written_any_way_still_starts_the_tests() {
+        let sleep = "sle\u{65}p";
+        for head in [
+            "#[cfg(test)] mod tests {",
+            "#[cfg(test)]\n// The tests.\nmod tests {",
+            "#[cfg(test)]\nmod tests { fn t() {} }",
+            "#[cfg(test)]\nfn helper(\n    a: u8,\n) {",
+        ] {
+            let text = format!("{head}\nfn t() {{ std::thread::{sleep}(d); }}\n}}\n");
+            assert_eq!(refusals("crates/x/src/lib.rs", &text).len(), 1, "{head}");
+        }
     }
 
     #[test]
