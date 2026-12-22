@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use thiserror::Error;
 
-use crate::files::{self, ListError, ReadError};
+use crate::files::{self, ListError, ReadError, TomlError};
 use crate::refusal::Refusal;
 use crate::regexes::pattern;
 
@@ -101,14 +101,9 @@ pub(crate) enum PropertyCapsError {
     /// A file could not be read.
     #[error(transparent)]
     Read(#[from] ReadError),
-    /// The budgets file is not TOML.
-    #[error("{path} is not TOML: {source}")]
-    Toml {
-        /// The budgets file.
-        path: PathBuf,
-        /// What failed.
-        source: toml::de::Error,
-    },
+    /// The budgets file could not be read, or is not TOML.
+    #[error(transparent)]
+    Toml(#[from] TomlError),
     /// The budgets file has no whole number of 0 or more at
     /// `[properties] max-cases`.
     #[error("{0} has no whole number at [properties] max-cases")]
@@ -137,13 +132,7 @@ pub(crate) fn run(
 
 /// `[properties] max-cases` in the budgets file.
 fn limit(budgets: &Path) -> Result<Count, PropertyCapsError> {
-    let table: toml::Table =
-        files::read(budgets)?
-            .parse()
-            .map_err(|source| PropertyCapsError::Toml {
-                path: budgets.to_path_buf(),
-                source,
-            })?;
+    let table = files::read_toml(budgets)?;
     table
         .get("properties")
         .and_then(|p| p.get("max-cases"))
@@ -321,6 +310,9 @@ mod tests {
     #[test]
     fn a_budgets_file_that_is_not_toml_is_an_error() {
         let err = refusals("[properties\n", "props.rs", &fixture("")).unwrap_err();
-        assert!(matches!(err, PropertyCapsError::Toml { .. }), "{err}");
+        assert!(
+            matches!(err, PropertyCapsError::Toml(TomlError::Parse { .. })),
+            "{err}"
+        );
     }
 }

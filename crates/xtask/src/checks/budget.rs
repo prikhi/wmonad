@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use thiserror::Error;
 
-use crate::files::{self, ReadError};
+use crate::files::{self, ReadError, TomlError};
 use crate::refusal::Refusal;
 
 /// A run fails past this many times its budget.
@@ -112,14 +112,9 @@ pub(crate) enum TiersError {
     /// The budgets file could not be read.
     #[error(transparent)]
     Read(#[from] ReadError),
-    /// The budgets file is not TOML.
-    #[error("{path} is not TOML: {source}")]
-    Toml {
-        /// The budgets file.
-        path: PathBuf,
-        /// What failed.
-        source: toml::de::Error,
-    },
+    /// The budgets file could not be read, or is not TOML.
+    #[error(transparent)]
+    Toml(#[from] TomlError),
     /// The budgets file has no `[tiers]` table.
     #[error("{0} has no [tiers] table")]
     NoTiers(PathBuf),
@@ -226,12 +221,7 @@ pub(crate) fn run(budgets: &Path, tier: &str, command: &[String]) -> Result<Outc
 /// The `[tiers]` table: each tier's budget, sorted by name, or `None`
 /// for a budget that is no number of seconds.
 fn tiers(budgets: &Path) -> Result<BTreeMap<String, Option<Seconds>>, TiersError> {
-    let table: toml::Table = files::read(budgets)?
-        .parse()
-        .map_err(|source| TiersError::Toml {
-            path: budgets.to_path_buf(),
-            source,
-        })?;
+    let table = files::read_toml(budgets)?;
     let tiers = table
         .get("tiers")
         .and_then(toml::Value::as_table)

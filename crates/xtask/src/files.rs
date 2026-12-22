@@ -80,6 +80,34 @@ pub(crate) fn given_or_listed<'a>(
     }
 }
 
+/// A TOML file that could not be read or parsed.
+#[derive(Debug, Error)]
+pub(crate) enum TomlError {
+    /// The file could not be read.
+    #[error(transparent)]
+    Read(#[from] ReadError),
+    /// The file is not TOML.
+    #[error("{path} is not TOML: {source}")]
+    Parse {
+        /// The file.
+        path: PathBuf,
+        /// What failed.
+        source: toml::de::Error,
+    },
+}
+
+/// A TOML file's table.
+///
+/// # Errors
+///
+/// Fails when the file cannot be read or is not TOML.
+pub(crate) fn read_toml(path: &Path) -> Result<toml::Table, TomlError> {
+    read(path)?.parse().map_err(|source| TomlError::Parse {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
 /// A file's text.
 ///
 /// # Errors

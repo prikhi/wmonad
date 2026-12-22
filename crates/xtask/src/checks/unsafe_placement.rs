@@ -14,7 +14,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use thiserror::Error;
 
-use crate::files::{self, ReadError};
+use crate::files::{self, ReadError, TomlError};
 use crate::refusal::Refusal;
 use crate::regexes::pattern;
 
@@ -89,14 +89,9 @@ pub(crate) enum UnsafePlacementError {
     /// A file or folder could not be read.
     #[error(transparent)]
     Read(#[from] ReadError),
-    /// `wmonad-comp`'s manifest is not TOML.
-    #[error("{path} is not TOML: {source}")]
-    Toml {
-        /// The manifest.
-        path: PathBuf,
-        /// What failed.
-        source: toml::de::Error,
-    },
+    /// `wmonad-comp`'s manifest could not be read, or is not TOML.
+    #[error(transparent)]
+    Toml(#[from] TomlError),
 }
 
 /// Check the crates under `root`.
@@ -112,11 +107,7 @@ pub(crate) fn run(root: &Path) -> Result<Vec<UnsafePlacement>, UnsafePlacementEr
     }
     let comp = root.join("crates/wmonad-comp/Cargo.toml");
     if comp.exists() {
-        let text = files::read(&comp)?;
-        let manifest: toml::Table = text.parse().map_err(|source| UnsafePlacementError::Toml {
-            path: comp.clone(),
-            source,
-        })?;
+        let manifest = files::read_toml(&comp)?;
         for name in dependencies(&manifest) {
             if UNSAFE_CRATES.contains(&name.as_str()) {
                 refusals.push(UnsafePlacement::CompDepends { name });
@@ -389,7 +380,7 @@ mod tests {
         let dir = tree(&[("crates/wmonad-comp/Cargo.toml", "[package\n")]);
         assert!(matches!(
             run(dir.path()),
-            Err(UnsafePlacementError::Toml { .. })
+            Err(UnsafePlacementError::Toml(TomlError::Parse { .. }))
         ));
     }
 }
