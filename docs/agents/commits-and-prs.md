@@ -68,6 +68,10 @@ Every change reaches `master` through a pull request. Nobody pushes to
    - what changes for users, and why, with `Closes #N`
    - the commands you ran and their results
    - for a bug fix, the output of its test that failed before the fix
+   - each behavior the change fixes for a user, as a list: its source, what
+     xmonad or awesome does today, and its config value or why it is fixed
+     (`planning.md`, "While you work"). Write "none" when the change fixes
+     no behavior.
    - what you left out, and the issues you filed for it
    - for each new dependency, its health: last release and recent commits,
      number of maintainers, open security advisories and license. Say why
