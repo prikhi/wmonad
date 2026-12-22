@@ -139,7 +139,7 @@ wmonad GPL-3.0-only (`docs/adr/0006-gpl-3-or-later-for-everything.md`).
 | writing docs, doc comments or any Markdown     | `docs/agents/docs-style.md`        |
 | drawing anything on screen, or writing a user message | `docs/agents/ui.md`         |
 | trimming or splitting the rule files           | `docs/agents/maintaining-rules.md` |
-| preparing a milestone's dogfooding checklist   | `docs/agents/planning.md`          |
+| closing a milestone, or its dogfooding sheet   | `docs/agents/milestones.md`        |
 | asked to cut a release                         | stop: releases are the owner's     |
 
 [niri's CONTRIBUTING.md]: https://github.com/niri-wm/niri/blob/main/CONTRIBUTING.md
