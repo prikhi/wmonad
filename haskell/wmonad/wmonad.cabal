@@ -65,6 +65,7 @@ library core
   -- cabal-gild: discover core
   exposed-modules:
     WMonad.Core
+    WMonad.Core.IndexedMap
     WMonad.Core.Layout
     WMonad.Core.Model
     WMonad.Core.Model.Order
@@ -146,6 +147,7 @@ test-suite wmonad-test
     CliTest
     ControlTest
     CoreTest
+    IndexedMapTest
     ModelTest
     SocketTest
     WMonad.Runtime.Control.InternalTest
