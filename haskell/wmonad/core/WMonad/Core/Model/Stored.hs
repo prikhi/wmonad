@@ -36,6 +36,11 @@ data Model = Model
     -- ^ The tags that exist even with no window on them. A tag may belong to an output that is not connected.
     , modelOutputs :: !(Map OutputId Output)
     -- ^ The connected outputs. The one that got the focus last has it.
+    , modelViewedAt :: !(Map TagId Integer)
+    {- ^ When each tag was last viewed, as a sequence number and not a
+    time: the tag with the highest was viewed last. A tag that is gone may
+    keep its number, which no read uses.
+    -}
     , modelNow :: !Time
     -- ^ The time of the last event.
     , modelGen :: !Gen

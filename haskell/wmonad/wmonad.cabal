@@ -148,11 +148,13 @@ test-suite wmonad-test
     ControlTest
     CoreTest
     IndexedMapTest
+    ModelTagsTest
     ModelTest
     SocketTest
     WMonad.Runtime.Control.InternalTest
     WMonad.Test
     WMonad.Test.Assert
+    WMonad.Test.Model
     WMonad.Test.Socket
     WMonad.Test.SupportTest
 
