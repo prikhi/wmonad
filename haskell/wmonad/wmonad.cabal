@@ -64,6 +64,8 @@ library core
     WMonad.Core.Layout
     WMonad.Core.Random
     WMonad.Core.Sketch.Common
+    WMonad.Core.Sketch.Indexed
+    WMonad.Core.Sketch.IndexedMap
     WMonad.Core.Sketch.OneTag
     WMonad.Core.Sketch.PerTagOrder
     WMonad.Core.Sketch.StoreOnce

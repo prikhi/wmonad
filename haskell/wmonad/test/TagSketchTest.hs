@@ -3,6 +3,7 @@ both through one record of operations. A throwaway spike.
 -}
 module TagSketchTest (tests) where
 
+import Control.Exception (evaluate)
 import Data.Foldable (for_)
 import Data.List (nub, sort)
 import Data.List.NonEmpty qualified as NonEmpty
@@ -10,14 +11,17 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (isJust)
 import Data.Set qualified as Set
+import Data.Word (Word64)
 import Hedgehog (Gen, Property, annotateShow, forAll, property, (===))
 import Hedgehog qualified as H
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import System.CPUTime (getCPUTime)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
 import WMonad.Core.Sketch.Common
+import WMonad.Core.Sketch.Indexed qualified as D
 import WMonad.Core.Sketch.OneTag qualified as B
 import WMonad.Core.Sketch.PerTagOrder qualified as A
 import WMonad.Core.Sketch.StoreOnce qualified as C
@@ -93,13 +97,33 @@ apiC =
         , apiPulled = C.pulled
         }
 
+apiD :: Api D.Model
+apiD =
+    Api
+        { apiInitial = D.initial
+        , apiOpen = D.open
+        , apiClose = D.close
+        , apiToggle = D.toggleTag
+        , apiSwap = D.swapMaster
+        , apiAdjust = D.adjustOrder
+        , apiSetOutputs = D.setOutputs
+        , apiOutputs = D.outputs
+        , apiRender = D.render
+        , apiValid = D.validModel
+        , apiOrders = \m -> Map.fromSet (\t -> orderList (D.orderOf t m)) (D.tagIds m)
+        , apiTags = D.tagsOf
+        , apiPulled = D.pulled
+        }
+
 tests :: TestTree
 tests =
     testGroup
         "TagSketch"
         [ testGroup "A: per-tag order" (shared apiA <> [testCase "a second tag on one output shows the window on both" (secondTag apiA)])
         , testGroup "B: one tag per window" (shared apiB <> [testCase "a second tag on one output moves the window" secondTagB])
-        , testGroup "C: store once" (shared apiC <> [testCase "a second tag on one output shows the window on both" (secondTag apiC), testProperty "C gives the orders and tags that A gives" sameAsA])
+        , testGroup "C: store once" (shared apiC <> [testCase "a second tag on one output shows the window on both" (secondTag apiC), testProperty "C gives the orders and tags that A gives" (sameAs apiC apiA noPulls)])
+        , testGroup "D: store once, indexed" (shared apiD <> [testCase "a second tag on one output shows the window on both" (secondTag apiD), testProperty "D gives the orders and tags that C gives, pulls included" (sameAs apiD apiC id)])
+        , testCase "timing" timing
         ]
 
 shared :: (Show m) => Api m -> [TestTree]
@@ -227,15 +251,15 @@ operations both give the same order for every tag, the same tags for every
 window, and the same picture. Pulls are left out, because a window that
 returns takes its old index in A and its old rank in C.
 -}
-sameAsA :: Property
-sameAsA = property $ do
-    ops <- forAll (noPulls <$> genOps)
-    let a = runOps apiA ops
-        c = runOps apiC ops
-    apiOrders apiC c === apiOrders apiA a
-    fmap sort (apiTags apiC c) === fmap sort (apiTags apiA a)
-    apiRender apiC c === apiRender apiA a
-    apiPulled apiC c === apiPulled apiA a
+sameAs :: Api m -> Api n -> ([Op] -> [Op]) -> Property
+sameAs apiX apiY keep = property $ do
+    ops <- forAll (keep <$> genOps)
+    let x = runOps apiX ops
+        y = runOps apiY ops
+    apiOrders apiX x === apiOrders apiY y
+    fmap sort (apiTags apiX x) === fmap sort (apiTags apiY y)
+    apiRender apiX x === apiRender apiY y
+    apiPulled apiX x === apiPulled apiY y
 
 -- | The operations without the toggles that pull a window to another output.
 noPulls :: [Op] -> [Op]
@@ -314,3 +338,50 @@ secondTagB = do
     Map.lookup gimp (apiTags apiB m) @?= Just [www]
     Map.lookup gfx (apiOrders apiB m) @?= Just [term]
     apiPulled apiB m @?= [gimp]
+
+-- Timing -----------------------------------------------------------------
+
+{- | CPU time for one operation followed by the read a layout pass needs
+(the windows each output shows), on a model with n windows spread evenly
+over the six tags. Each figure is the best of five means over 1000 runs,
+in nanoseconds. Run it alone: @TASTY_PATTERN=timing@.
+-}
+timing :: IO ()
+timing = for_ [100, 500, 2000] $ \n -> do
+    let ops = [Open (WindowId w) (allTags !! fromIntegral (w `mod` 6)) | w <- [1 .. n]]
+        gfx = tag left "gfx"
+        onGfx i = WindowId (6 * (1 + i `mod` (n `div` 6 - 1)))
+        best :: (Word64 -> IO Int) -> IO Integer
+        best run = do
+            _ <- run 0
+            let once = do
+                    t0 <- getCPUTime
+                    for_ [1 .. 1000] run
+                    t1 <- getCPUTime
+                    pure ((t1 - t0) `div` 1000000)
+            minimum <$> traverse (const once) [1 .. 5 :: Int]
+        row :: String -> Api m -> IO ()
+        row name api = do
+            let m = runOps api ops
+                thenRender f i = do
+                    m' <- evaluate (f i)
+                    evaluate (sum (map length (Map.elems (apiRender api m'))))
+                alone f i = do
+                    m' <- evaluate (f i)
+                    evaluate (length (take 1 (Map.toList (apiTags api m'))))
+                actions =
+                    [ \i -> apiSwap api (tag right (if even i then "gfx" else "www")) m
+                    , \i -> apiSwap api gfx (step api (if even i then m else apiSwap api gfx m) (Next gfx))
+                    , \i -> apiClose api (onGfx i) (apiOpen api (WindowId 999999) gfx m)
+                    , \i -> apiToggle api (tag left "www") (onGfx i) m
+                    , \i -> apiToggle api (tag right "proj") (onGfx i) m
+                    ]
+                names = ["hidden-swap", "next+swap", "open+close", "add-tag", "pull"]
+                line label results = putStrLn (unwords (show n : name : label : zipWith (\l r -> l <> "=" <> show r) names results))
+            line "op-only" =<< traverse (best . alone) actions
+            line "op+render" =<< traverse (best . thenRender) actions
+            valid <- best (\i -> evaluate (length (apiValid api (apiSwap api (tag right (if even i then "gfx" else "www")) m))))
+            putStrLn (unwords [show n, name, "validModel=" <> show valid])
+    row "A" apiA
+    row "C" apiC
+    row "D" apiD
