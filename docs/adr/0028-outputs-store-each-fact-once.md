@@ -90,6 +90,10 @@ Fields are named for what they record: `spotFocusedAt` and
   `aeson`, `comonad`, `indexed-traversable`, `invariant`,
   `nonempty-vector`, `semigroupoids`, `these` and `vector`
   (`getCabalDeps.libraryHaskellDepends` of the package, read 2026-12-22).
+  Version 0.4.0.0 builds with the flake's GHC 9.12.4 through an override,
+  and its 849 tests pass (`nix build .#wmonad -L`, 2026-12-22). Stackage
+  LTS has 0.3.6.0 (<https://www.stackage.org/lts/package/nonempty-containers>,
+  read 2026-12-22).
 - Thin evidence: no read of outputs or tags is measured. A machine has a
   few outputs and about ten tags on each. The benchmark of issue #16
   reopens this if a read shows up there.
@@ -112,9 +116,13 @@ tags. Reads go through functions of `WMonad.Core.Model`, so the swap
 later changes that module alone.
 
 **Take the never-empty map from the `nonempty-containers` package.** It
-is a published, tested type. It loses because the core would gain
-`aeson`, `comonad`, `semigroupoids`, `vector` and more for one type of
-about sixty lines, which the model already had as its `Spots`.
+is a published, tested type with the full `containers` API. Its weight
+is no argument: the runtime and the CLI already depend on `aeson`. It
+loses for now because its strict map came in 0.4, and the nixpkgs pin
+and Stackage LTS both have 0.3.6.0, whose map is lazy in its values. A
+bound of 0.4 would stop Stack LTS users from building. `flake.nix` fails
+the build once the pin has 0.4, with a message to swap the module for
+the library.
 
 **Order an output's views by when each was viewed.** It loses because
 the first view is where a new window opens, and an operation must be
@@ -140,3 +148,8 @@ from the numbers in use.
 - `docs/agents/haskell.md` and `docs/agents/testing.md` still name the
   invariant check. Their fix is a pull request of its own.
 - ADR 0026's status becomes Rejected in a pull request of its own.
+
+## Amendments
+
+- 2026-12-22: corrected why the `nonempty-containers` package was not
+  taken, and added the build failure that says when to take it (#313).
