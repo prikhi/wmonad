@@ -14,7 +14,9 @@ homepage: https://github.com/prikhi/wmonad
 bug-reports: https://github.com/prikhi/wmonad/issues
 category: System
 build-type: Simple
-extra-source-files: test/golden/*.txt
+extra-source-files:
+  test/golden/*.txt
+  test/golden/layout/*.txt
 
 source-repository head
   type: git
@@ -71,6 +73,7 @@ library core
     WMonad.Core.Model.Stored
     WMonad.Core.Model.Tag
     WMonad.Core.Model.Window
+    WMonad.Core.Name
     WMonad.Core.NonEmptyMap
     WMonad.Core.Random
     WMonad.Core.Time
@@ -148,12 +151,14 @@ test-suite wmonad-test
     ControlTest
     CoreTest
     IndexedMapTest
+    LayoutTest
     ModelTagsTest
     ModelTest
     SocketTest
     WMonad.Runtime.Control.InternalTest
     WMonad.Test
     WMonad.Test.Assert
+    WMonad.Test.Golden
     WMonad.Test.Model
     WMonad.Test.Socket
     WMonad.Test.SupportTest

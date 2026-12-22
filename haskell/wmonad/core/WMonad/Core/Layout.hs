@@ -1,16 +1,54 @@
-{- | The Tall layout: one master window on the left, the others stacked on
-the right. It works in whole pixels, so the tiles cover the screen exactly.
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | Layouts: pure functions from a rectangle and a number of windows to
+one rectangle for each window, in whole physical pixels.
+
+A layout is a value, and layouts combine with plain functions: 'mirror',
+'ifWider' and 'named'. The tiling parameters, the master ratio and the
+master count, are not part of a layout. The caller passes them in, so
+that they stay the same when the layout changes.
 -}
 module WMonad.Core.Layout (
+    -- * Rectangles
     Rect (..),
+
+    -- * Tiling parameters
     MasterRatio,
     masterRatio,
     defaultMasterRatio,
     ratioValue,
+    MasterCount,
+    masterCount,
+    defaultMasterCount,
+    countValue,
+    Tiling (..),
+    defaultTiling,
+
+    -- * Layouts
+    LayoutName,
+    mkLayoutName,
+    layoutNameText,
+    Shape (..),
+    Layout,
+    arrange,
+    activeName,
+    activeShape,
+
+    -- * Combining layouts
+    named,
+    mirror,
+    ifWider,
+
+    -- * The layouts wmonad ships
     tall,
+    full,
+    shippedLayouts,
 ) where
 
 import Data.Kind (Type)
+import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.Text (Text)
+import WMonad.Core.Name (NameError, checkName)
 
 -- | A rectangle in physical pixels.
 type Rect :: Type
@@ -26,7 +64,7 @@ data Rect = Rect
     }
     deriving stock (Eq, Show)
 
--- | The share of the screen width the master window takes, above 0 and below 1.
+-- | The share of the screen the master windows take, above 0 and below 1.
 type MasterRatio :: Type
 newtype MasterRatio = MasterRatio Rational
     deriving stock (Eq, Show)
@@ -37,7 +75,7 @@ masterRatio r
     | r > 0 && r < 1 = Just (MasterRatio r)
     | otherwise = Nothing
 
--- | Half the screen for the master window.
+-- | Half the screen for the master windows.
 defaultMasterRatio :: MasterRatio
 defaultMasterRatio = MasterRatio 0.5
 
@@ -45,27 +83,186 @@ defaultMasterRatio = MasterRatio 0.5
 ratioValue :: MasterRatio -> Rational
 ratioValue (MasterRatio r) = r
 
-{- | Tile the windows in a rectangle. The first window is the master. With
-one window it takes the whole rectangle.
+-- | How many windows are masters: zero or more.
+type MasterCount :: Type
+newtype MasterCount = MasterCount Int
+    deriving stock (Eq, Show)
+
+-- | A master count, if the number is not negative.
+masterCount :: Int -> Maybe MasterCount
+masterCount n
+    | n >= 0 = Just (MasterCount n)
+    | otherwise = Nothing
+
+-- | One master window.
+defaultMasterCount :: MasterCount
+defaultMasterCount = MasterCount 1
+
+-- | The count as a number.
+countValue :: MasterCount -> Int
+countValue (MasterCount n) = n
+
+{- | The tiling parameters. They belong to a tag and not to a layout, so a
+change of layout keeps them. A layout that has no masters ignores them.
 -}
-tall :: MasterRatio -> Rect -> [w] -> [(w, Rect)]
-tall _ _ [] = []
-tall _ screen [w] = [(w, screen)]
-tall (MasterRatio r) (Rect x y width height) (master : stack) =
-    (master, Rect x y masterWidth height) : zip stack rows
+type Tiling :: Type
+data Tiling = Tiling
+    { tilingRatio :: !MasterRatio
+    -- ^ The share of the screen for the masters.
+    , tilingMasters :: !MasterCount
+    -- ^ How many windows are masters.
+    }
+    deriving stock (Eq, Show)
+
+-- | Half the screen for one master.
+defaultTiling :: Tiling
+defaultTiling = Tiling{tilingRatio = defaultMasterRatio, tilingMasters = defaultMasterCount}
+
+{- | A layout's stable name, such as @tall@. Code and the status bar tell
+layouts apart by it. It is not empty and has no control character.
+-}
+type LayoutName :: Type
+newtype LayoutName = LayoutName Text
+    deriving stock (Eq, Ord, Show)
+
+-- | A layout name, or the reason the text cannot be one.
+mkLayoutName :: Text -> Either NameError LayoutName
+mkLayoutName = fmap LayoutName . checkName
+
+-- | The name's text.
+layoutNameText :: LayoutName -> Text
+layoutNameText (LayoutName name) = name
+
+-- | Whether a layout's rectangles may lie on top of each other.
+type Shape :: Type
+data Shape
+    = -- | The rectangles tile the screen: no two of them overlap.
+      Tiles
+    | -- | The rectangles may overlap, as when every window fills the screen.
+      Stacks
+    deriving stock (Eq, Show)
+
+{- | A layout. Build one from the layouts wmonad ships and the functions
+that combine them. Each layout gives one rectangle for each window, inside
+the screen, and together the rectangles cover the screen.
+-}
+type Layout :: Type
+data Layout
+    = -- | One way to place the windows.
+      Single !Leaf
+    | -- | One layout for a wide screen and another for a narrow one.
+      ByWidth !Split
+
+{- | Shown as the expression that builds it, with each layout as its name
+alone, because a layout holds a function.
+-}
+instance Show Layout where
+    showsPrec d = \case
+        Single leaf -> showParen (d > 10) (showString "layout " . showsPrec 11 (layoutNameText (leafName leaf)))
+        ByWidth split ->
+            showParen (d > 10) $
+                showString "ifWider " . showsPrec 11 (splitWidth split) . showString " " . showsPrec 11 (splitWider split) . showString " " . showsPrec 11 (splitNarrower split)
+
+type Leaf :: Type
+data Leaf = Leaf
+    { leafName :: !LayoutName
+    , leafShape :: !Shape
+    , leafRects :: !(Tiling -> Rect -> Int -> [Rect])
+    -- ^ The rectangles for this many windows, the master's first.
+    }
+
+type Split :: Type
+data Split = Split
+    { splitWidth :: !Int
+    , splitWider :: !Layout
+    , splitNarrower :: !Layout
+    }
+
+{- | Place the windows in a rectangle. The first window is the master. Each
+window gets one rectangle.
+-}
+arrange :: Layout -> Tiling -> Rect -> [w] -> [(w, Rect)]
+arrange layout tiling screen windows = zip windows (leafRects (active screen layout) tiling screen (length windows))
+
+-- | The name of the layout that places the windows in this rectangle.
+activeName :: Rect -> Layout -> LayoutName
+activeName screen = leafName . active screen
+
+-- | Whether the layout that places the windows in this rectangle lets them overlap.
+activeShape :: Rect -> Layout -> Shape
+activeShape screen = leafShape . active screen
+
+active :: Rect -> Layout -> Leaf
+active screen = \case
+    Single leaf -> leaf
+    ByWidth split
+        | rectWidth screen > splitWidth split -> active screen (splitWider split)
+        | otherwise -> active screen (splitNarrower split)
+
+-- | The same layout under another name. Every branch of an 'ifWider' takes the name.
+named :: LayoutName -> Layout -> Layout
+named name = onLeaves (\leaf -> leaf{leafName = name})
+
+{- | The layout turned by a quarter: what was left and right is top and
+bottom. A mirrored 'tall' has its masters on top. The name gets the prefix
+@mirror@ and a space.
+-}
+mirror :: Layout -> Layout
+mirror = onLeaves $ \leaf ->
+    leaf
+        { leafName = LayoutName ("mirror " <> layoutNameText (leafName leaf))
+        , leafRects = \tiling screen -> map transpose . leafRects leaf tiling (transpose screen)
+        }
   where
-    masterWidth = floor (fromIntegral width * r)
-    stackWidth = width - masterWidth
-    rows =
-        [ Rect (x + masterWidth) top stackWidth h
-        | (top, h) <- zip (scanl (+) y heights) heights
-        ]
-    heights = split height (length stack)
+    transpose (Rect x y width height) = Rect y x height width
+
+{- | The first layout on a screen wider than this many physical pixels, and
+the second on any other. A portrait output can so take a mirrored layout.
+-}
+ifWider :: Int -> Layout -> Layout -> Layout
+ifWider width wider narrower = ByWidth Split{splitWidth = width, splitWider = wider, splitNarrower = narrower}
+
+onLeaves :: (Leaf -> Leaf) -> Layout -> Layout
+onLeaves change = \case
+    Single leaf -> Single (change leaf)
+    ByWidth split -> ByWidth split{splitWider = onLeaves change (splitWider split), splitNarrower = onLeaves change (splitNarrower split)}
+
+{- | The masters in a column on the left, and the other windows in a column
+on the right. The master ratio is the left column's share of the width.
+With no window on one side, the other side takes the whole screen.
+-}
+tall :: Layout
+tall = Single Leaf{leafName = LayoutName "tall", leafShape = Tiles, leafRects = tallRects}
+
+tallRects :: Tiling -> Rect -> Int -> [Rect]
+tallRects (Tiling (MasterRatio ratio) (MasterCount count)) screen@(Rect x y width height) n
+    | masters == 0 || others == 0 = column screen n
+    | otherwise = column (Rect x y masterWidth height) masters <> column (Rect (x + masterWidth) y (width - masterWidth) height) others
+  where
+    masters = min count n
+    others = n - masters
+    masterWidth = floor (fromIntegral width * ratio)
+
+-- | Split a rectangle into this many rows, top to bottom.
+column :: Rect -> Int -> [Rect]
+column (Rect x y width height) n = [Rect x top width h | (top, h) <- zip (scanl (+) y heights) heights]
+  where
+    heights = shares height n
 
 {- | Split a length into @n@ parts that differ by at most one and add up to the
-length. The first parts take the remainder.
+length. The first parts take the remainder. No part for no window.
 -}
-split :: Int -> Int -> [Int]
-split total n =
+shares :: Int -> Int -> [Int]
+shares total n =
     let (base, extra) = total `divMod` n
      in [base + (if i < extra then 1 else 0) | i <- [0 .. n - 1]]
+
+-- | Every window fills the screen, so only the one on top shows.
+full :: Layout
+full = Single Leaf{leafName = LayoutName "full", leafShape = Stacks, leafRects = \_ screen n -> replicate n screen}
+
+{- | Every layout wmonad ships. The tests hold each of them to the rules
+that the documentation of 'Layout' states.
+-}
+shippedLayouts :: NonEmpty Layout
+shippedLayouts = tall :| [mirror tall, full]
