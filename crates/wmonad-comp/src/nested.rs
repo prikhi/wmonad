@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use smithay::backend::input::InputTime;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
 use smithay::backend::renderer::gles::GlesRenderer;
@@ -78,7 +79,8 @@ pub fn run() -> Result<(), NestedError> {
             WinitEvent::Input(event) => state.comp.process_input(event),
             WinitEvent::Redraw => redraw(&mut backend, &output, &mut damage, &mut state.comp),
             WinitEvent::CloseRequested => state.comp.loop_signal.stop(),
-            WinitEvent::Focus(_) => {}
+            WinitEvent::Focus(false) => state.comp.release_held_keys(InputTime::now()),
+            WinitEvent::Focus(true) => {}
         })
         .map_err(|e| NestedError::EventLoop(e.error))?;
 
