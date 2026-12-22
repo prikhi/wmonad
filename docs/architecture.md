@@ -961,16 +961,16 @@ There are three ways to write one:
 
 - EDSL combinators (`mod4 .|. shift # xK_h` style, names are proposals).
   GHC type-checks them, and an unknown keysym name does not compile.
-- A quasiquoter, `[key|M-S-h|]`. It reads xmonad-style syntax and parses
-  it at compile time, so a typo is a compile error with the string's
-  position.
+- A plain call, `key "M-S-h"` or `key "M-S-<Return>"`. It reads
+  xmonad-style syntax, and GHC checks the string while it builds the
+  config, so a typo is a compile error at the call (ADR 0032).
 - A plain string through the `IsString` instance (`"M-S-h"`). This is a
   convenience, parsed and validated when the config loads. A bad string
   is a load error. The `--check` run (`wmonad check`) catches it before
   the generation switches, so it never reaches the running session.
 
-The docs and examples use the combinators and the quasiquoter. Strings
-are for quick edits.
+The docs and examples use `key` and the combinators. Strings are for
+quick edits.
 
 The keymap is a validated opaque value. These fail to load:
 

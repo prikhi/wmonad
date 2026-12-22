@@ -1,0 +1,97 @@
+# 32. Config literals are checked at compile time by plain calls
+
+## Status
+
+Accepted
+
+## Context
+
+A config writes many small literals: tag names, layout names, output
+names and, above all, keys. A typo in one should stop the build, at the
+line that holds it, and not wait for the config to load. The architecture
+planned a quasiquoter for keys, `[key|M-S-h|]`. The owner found that
+"annoying to type for every one of my keybindings", and asked for a call
+such as `key "C-M-s"` that is still checked at compile time.
+
+Not contentious: a spike showed that the plain call works, and the owner
+agreed to record it ("sure").
+
+## Decision
+
+A literal that a config writes is a plain call that GHC checks while it
+builds the config, such as `key "M-S-<Return>"`, and one call for each
+name type. The string is a type-level string, passed with
+`RequiredTypeArguments`, and a type family or a class checks it. A string
+that breaks the rule is a compile error at the call, with a message that
+says what is wrong.
+
+- The names share one rule: not empty, and no control character
+  (`WMonad.Core.Name`).
+- A key is xmonad-style: modifiers, then one character or a keysym name
+  in angle brackets. The keysym names are xkbcommon's.
+- A config's build settings turn `RequiredTypeArguments` on, so the
+  config needs no pragma for it, and the front door and editor tools
+  build it the same way.
+- Each literal type also has a parser for text that arrives at run time,
+  such as `parseKey :: Text -> Either KeyError Key`.
+
+## Evidence
+
+- A spike on GHC 9.12.4 compiled `key "C-M-s"` and `nonEmpty "www"` as
+  plain calls, with `ghc -XGHC2024 -c` on each file in the dev shell.
+  The checks use `DataKinds`, `TypeFamilies`, `UndecidableInstances` and
+  `TypeError`. `key "C-Ms"` failed to compile with "not a key: "C-Ms" (a
+  modifier needs a dash)", and `nonEmpty ""` with "a name must not be
+  empty", each at the call. Run 2026-12-22.
+- With one class instance for each of xkbcommon's 2638 keysym names, the
+  module of instances compiled in 0.33 s, once. A config with 50 key
+  bindings such as `key "M-S-<Return>"` compiled in 0.14 s, and in 0.18 s
+  with `-O`, each timed with `time ghc -XGHC2024 -c`. The instances were
+  generated from the `#define XKB_KEY_` lines of the header. A keysym
+  name with two letters swapped failed to compile with "not a key name",
+  followed by the name. Run 2026-12-22.
+- `RequiredTypeArguments` is in GHC since 9.10.1:
+  <https://downloads.haskell.org/ghc/latest/docs/users_guide/exts/required_type_arguments.html>,
+  read 2026-12-22. The dev shell's GHC, which ran the spike, is 9.12.4.
+- xkbcommon is Wayland's keyboard library, not X11's. Wayland's one
+  keymap format, `xkb_v1`, is "libxkbcommon compatible":
+  <https://gitlab.freedesktop.org/wayland/wayland/-/raw/main/protocol/wayland.xml>,
+  read 2026-12-22. Smithay already depends on the `xkbcommon` crate
+  (`Cargo.lock`), and the compositor links `libxkbcommon` (`flake.nix`).
+- libxkbcommon's notices are MIT, among them the MIT Open Group variant
+  that covers the keysym names, which come from X11:
+  <https://raw.githubusercontent.com/xkbcommon/libxkbcommon/master/LICENSE>,
+  read 2026-12-22.
+
+## Alternatives
+
+**A quasiquoter, `[key|M-S-h|]`.** It runs the run-time parser at compile
+time, so there is one parser and the keysym table costs nothing in the
+type checker. It loses because every binding carries the extra syntax,
+and the owner writes many bindings.
+
+**An `IsString` instance alone.** `"M-S-h"` is the least to type. It
+loses as the main form because the string is checked only when the
+config loads, so a typo passes the build. It may stay as a convenience
+for quick edits, with `wmonad check` to catch a bad string.
+
+**Checking in `wmonad check` only.** It needs no type-level code. It
+loses because it runs after the build, and the compiler can already
+report the line.
+
+## Consequences
+
+- There are two parsers for keys: the type-level check and `parseKey`.
+  Both take the keysym names from one list generated from xkbcommon's
+  header, and a test runs both on the same strings.
+- A literal must be written in the config. A key or a name built at run
+  time, such as the number keys made in a loop, uses the combinators or
+  the run-time parser.
+- The keymap issue (#51) builds `key`, the keysym generator and
+  `parseKey`. The keysym names are data from libxkbcommon. The owner
+  agreed to adapting them ("don't block 51 on my libxkbcommon stamp, i
+  stamp it now"), and #51 adds them to `THIRD_PARTY.md`.
+- The first issue that makes a name type public builds its literal call
+  and picks its name. `tagName` is taken: it is the field of `TagId`.
+- `docs/architecture.md` section 5.5 names `key` in place of the
+  quasiquoter.
