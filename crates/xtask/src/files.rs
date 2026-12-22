@@ -191,6 +191,22 @@ pub(crate) fn entries(dir: &Path) -> Result<Vec<fs::DirEntry>, ReadError> {
         .map_err(error)
 }
 
+/// The names of the workspace's crates: the folders under `root/crates`
+/// that hold a `Cargo.toml`, sorted.
+///
+/// # Errors
+///
+/// Fails when `root/crates` is missing or cannot be read.
+pub(crate) fn crate_names(root: &Path) -> Result<Vec<String>, ReadError> {
+    let mut names: Vec<String> = entries(&root.join("crates"))?
+        .into_iter()
+        .filter(|entry| entry.path().join("Cargo.toml").is_file())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
 /// As [`entries`], but a missing folder has none.
 ///
 /// # Errors
@@ -366,6 +382,21 @@ mod tests {
         assert!(entries_if_any(&dir.path().join("gone")).unwrap().is_empty());
         // A file in place of a folder is still an error.
         entries_if_any(&dir.path().join("here/a.md")).unwrap_err();
+    }
+
+    #[test]
+    fn crate_names_are_the_folders_with_a_manifest_sorted() {
+        // Made in neither sorted nor reverse-sorted order, so a folder
+        // listing in either order still needs the sort.
+        let dir = crate::support::tree(&[
+            ("crates/b/Cargo.toml", ""),
+            ("crates/c/Cargo.toml", ""),
+            ("crates/a/Cargo.toml", ""),
+            ("crates/notes/README.md", ""),
+            ("crates/d/Cargo.toml/inner", ""),
+        ]);
+        assert_eq!(crate_names(dir.path()).unwrap(), ["a", "b", "c"]);
+        crate_names(&dir.path().join("crates/a")).unwrap_err();
     }
 
     #[test]

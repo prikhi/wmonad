@@ -289,13 +289,8 @@ fn allow_list(rules: &str) -> Result<BTreeSet<String>, UnsafeCratesError> {
 /// The workspace crates under `root/crates` that ship: every folder with a
 /// `Cargo.toml`, minus the tools.
 fn shipped(root: &Path) -> Result<Vec<String>, UnsafeCratesError> {
-    let mut crates: Vec<String> = files::entries(&root.join("crates"))?
-        .into_iter()
-        .filter(|entry| entry.path().join("Cargo.toml").is_file())
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .filter(|name| !TOOLS.contains(&name.as_str()))
-        .collect();
-    crates.sort();
+    let mut crates = files::crate_names(root)?;
+    crates.retain(|name| !TOOLS.contains(&name.as_str()));
     Ok(crates)
 }
 

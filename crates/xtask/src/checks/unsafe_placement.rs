@@ -100,8 +100,8 @@ pub(crate) enum UnsafePlacementError {
 /// is not TOML.
 pub(crate) fn run(root: &Path) -> Result<Vec<UnsafePlacement>, UnsafePlacementError> {
     let mut refusals = Vec::new();
-    for krate in crates(root)? {
-        check_crate(root, &krate, &mut refusals)?;
+    for name in files::crate_names(root)? {
+        check_crate(root, &Path::new("crates").join(name), &mut refusals)?;
     }
     let comp = root.join("crates/wmonad-comp/Cargo.toml");
     if comp.exists() {
@@ -113,21 +113,6 @@ pub(crate) fn run(root: &Path) -> Result<Vec<UnsafePlacement>, UnsafePlacementEr
         }
     }
     Ok(refusals)
-}
-
-/// The crate folders under `root/crates` that hold a `Cargo.toml`, as paths
-/// from `root`, sorted.
-fn crates(root: &Path) -> Result<Vec<PathBuf>, ReadError> {
-    let dir = root.join("crates");
-    let mut found = Vec::new();
-    for entry in files::entries(&dir)? {
-        let name = entry.file_name();
-        if dir.join(&name).join("Cargo.toml").exists() {
-            found.push(Path::new("crates").join(name));
-        }
-    }
-    found.sort();
-    Ok(found)
 }
 
 /// Every problem in one crate, its folder given from `root`.
