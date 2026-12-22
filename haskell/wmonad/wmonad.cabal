@@ -51,6 +51,7 @@ library
   -- cabal-gild: discover src
   exposed-modules:
     WMonad
+    WMonad.Layout
     WMonad.Model
 
   build-depends:
@@ -154,6 +155,7 @@ test-suite wmonad-test
     LayoutTest
     ModelTagsTest
     ModelTest
+    PublicLayoutTest
     SocketTest
     WMonad.Runtime.Control.InternalTest
     WMonad.Test
@@ -180,6 +182,7 @@ test-suite wmonad-test
     text >=2.1 && <2.2,
     typed-process >=0.2.13 && <0.3,
     unix >=2.8 && <2.9,
+    wmonad,
     wmonad:cli,
     wmonad:core,
     wmonad:runtime,
