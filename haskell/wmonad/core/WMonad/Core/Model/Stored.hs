@@ -9,6 +9,8 @@ as a test builds one, is still a model the reads can answer for.
 module WMonad.Core.Model.Stored (
     Model (..),
     Window (..),
+    Placement (..),
+    Home (..),
     WindowGroup (..),
     Output (..),
 ) where
@@ -48,16 +50,38 @@ data Model = Model
     }
     deriving stock (Show)
 
-{- | What the model keeps for one window. A window's tags share one home
-output, so the output is stored once.
--}
+-- | What the model keeps for one window.
 type Window :: Type
 data Window = Window
     { windowProps :: !WindowProps
     -- ^ What the window's program reports.
-    , windowOutput :: !OutputId
+    , windowPlacement :: !Placement
+    -- ^ Where the window is, or that it waits for an output.
+    }
+    deriving stock (Eq, Show)
+
+{- | Whether a window is on tags or waits for an output (ADR 0033). A
+window cannot be both, so no read has to choose.
+-}
+type Placement :: Type
+data Placement
+    = -- | The window is on tags of one output.
+      Placed !Home
+    | {- | The window opened while no output showed a tag. It waits for
+      one, with a sequence number that orders it among the waiting
+      windows: the lowest opened first.
+      -}
+      Waiting !Integer
+    deriving stock (Eq, Show)
+
+{- | Where a placed window is. A window's tags share one home output, so
+the output is stored once.
+-}
+type Home :: Type
+data Home = Home
+    { homeOutput :: !OutputId
     -- ^ The home output of the window's tags.
-    , windowSpots :: !Spots
+    , homeSpots :: !Spots
     -- ^ The window's tags on that output, each with the window's spot there.
     }
     deriving stock (Eq, Show)
@@ -71,16 +95,18 @@ data WindowGroup
       ByFocus !TagId
     deriving stock (Eq, Ord, Show)
 
--- | A window is in both groups of each of its tags.
+-- | A placed window is in both groups of each of its tags, and a waiting one in none.
 instance Indexed Window where
     type Group Window = WindowGroup
     type Sort Window = Integer
-    entries known =
-        concat
-            [ [(ByRank tag, spotRank spot), (ByFocus tag, spotFocusedAt spot)]
-            | (name, spot) <- toList (NonEmptyMap.toList (windowSpots known))
-            , let tag = TagId (windowOutput known) name
-            ]
+    entries known = case windowPlacement known of
+        Waiting _ -> []
+        Placed home ->
+            concat
+                [ [(ByRank tag, spotRank spot), (ByFocus tag, spotFocusedAt spot)]
+                | (name, spot) <- toList (NonEmptyMap.toList (homeSpots home))
+                , let tag = TagId (homeOutput home) name
+                ]
 
 -- | What the model keeps for one connected output.
 type Output :: Type

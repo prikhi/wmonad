@@ -192,15 +192,14 @@ noWindowLost = property $ do
     let after = applyOp model op
     case op of
         Open _ w _ _ -> windowIds after === sort (nub (w : windowIds model))
-        -- With no output there is no tag to open on, and the window is ignored.
-        OpenLanded _ _ w _
-            | isJust (focusedOutput model) -> windowIds after === sort (nub (w : windowIds model))
-            | otherwise -> windowIds after === windowIds model
+        -- With no output there is no tag to open on, and the window waits for one.
+        OpenLanded _ _ w _ -> windowIds after === sort (nub (w : windowIds model))
         Close _ w -> windowIds after === filter (/= w) (windowIds model)
         -- Closing a window on its last tag closes the window, and nothing else does.
         CloseHere _ tag w | fmap toList (tagsOf w model) == Just [tag] -> windowIds after === filter (/= w) (windowIds model)
         _ -> windowIds after === windowIds model
-    for_ (windowIds after) $ \w -> H.assert (isJust (tagsOf w after))
+    -- Every window is on a tag, or waits for an output, and never both.
+    for_ (windowIds after) $ \w -> isJust (tagsOf w after) H./== (w `elem` waitingWindows after)
 
 {- | A generated model with a connected output that shows the first tag
 of its spec alone. From there, viewing one tag of the output after another

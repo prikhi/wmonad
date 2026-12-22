@@ -59,6 +59,7 @@ import WMonad.Core.Model (
     landFirstViewed,
     openWindow,
     outputIds,
+    placeWaiting,
     rectOf,
     removeWindow,
     reseed,
@@ -155,8 +156,8 @@ data Effect
 
 {- | Apply one event. A new window opens on the focused output's viewed
 tags that the config's 'Landing' picks, and lands on each as its
-'Arrival' says. A window that opens while no output shows a tag is
-ignored.
+'Arrival' says. A window that opens while no output shows a tag waits,
+and lands the same way once an output connects (ADR 0033).
 -}
 update :: Config -> Event -> Model -> (Model, [Effect])
 update config (Event now kind) model =
@@ -166,7 +167,7 @@ update config (Event now kind) model =
 apply :: Config -> EventKind -> Model -> Model
 apply config kind model = case kind of
     Started seed -> reseed seed model
-    OutputConnected output rect -> connectOutput (primaryTakes output (configConnection config)) (configTags config) output rect model
+    OutputConnected output rect -> placeWaiting (configArrival config) (configLanding config) (connectOutput (primaryTakes output (configConnection config)) (configTags config) output rect model)
     WindowOpened window props -> fromRight model (openWindow (configArrival config) (configLanding config) window props model)
     WindowClosed window -> removeWindow (configDeparture config) window model
   where

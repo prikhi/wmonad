@@ -74,6 +74,7 @@ tests =
             , testCase "a tag's focus history starts with its focus, then the most recent" historyOrder
             , testCase "the library's choices are named by the name rule" builtInNames
             , testCase "a new window opens on the viewed tags its landing picks, each once" opensWhereLanded
+            , testCase "a waiting window lands in its opening order, takes a place by a move, and has no tag before" waitingWindow
             , testCase "a window on two viewed tags shows once, where the first tag has it" visibleOnce
             , testCase "a view order says whose windows come first when an output shows two tags" viewOrders
             , testProperty "every view order shows the same windows, each once" viewOrdersShowAll
@@ -318,11 +319,17 @@ visibleOnce = do
     visibleOn left base @?= [window 1]
     visibleOn right base @?= []
 
+-- | Change a placed window's spots, as a test does by hand. A waiting window stays as it is.
+onSpots :: (Spots -> Spots) -> Window -> Window
+onSpots change known = case windowPlacement known of
+    Placed home -> known{windowPlacement = Placed home{homeSpots = change (homeSpots home)}}
+    Waiting _ -> known
+
 -- | No operation moves a tag's focus yet, so the test gives window 1 a higher number by hand.
 focusNotMaster :: IO ()
 focusNotMaster = do
     let two = valid (insertWindow defaultArrival (window 2) (plainProps "two") termTag base)
-        refocused = onWindow (window 1) (\w -> w{windowSpots = NonEmptyMap.adjust (\spot -> spot{spotFocusedAt = 99}) term (windowSpots w)}) two
+        refocused = onWindow (window 1) (onSpots (NonEmptyMap.adjust (\spot -> spot{spotFocusedAt = 99}) term)) two
     focusOn termTag two @?= Just (window 2)
     windowsOn termTag refocused @?= Just [window 2, window 1]
     focusOn termTag refocused @?= Just (window 1)
@@ -332,7 +339,7 @@ removePassesFocus :: IO ()
 removePassesFocus = do
     let tag = termTag
         three = foldl (\model n -> valid (insertWindow defaultArrival (window n) (plainProps "w") tag model)) base [2, 3]
-        focused n = onWindow (window n) (\w -> w{windowSpots = NonEmptyMap.adjust (\spot -> spot{spotFocusedAt = 99}) term (windowSpots w)}) three
+        focused n = onWindow (window n) (onSpots (NonEmptyMap.adjust (\spot -> spot{spotFocusedAt = 99}) term)) three
         after focus gone = let model = removeWindow focusNeighbor (window gone) (focused focus) in (windowsOn tag model, focusOn tag model)
     windowsOn tag three @?= Just [window 3, window 2, window 1]
     after 3 3 @?= (Just [window 2, window 1], Just (window 2))
@@ -352,7 +359,7 @@ leavePassesFocus = do
         other = wwwTag
         three = foldl (\model n -> valid (insertWindow defaultArrival (window n) (plainProps "w") tag model)) base [2, 3]
         shared = valid (toggleTag defaultArrival focusNeighbor other (window 2) three)
-        focused = onWindow (window 2) (\w -> w{windowSpots = NonEmptyMap.adjust (\spot -> spot{spotFocusedAt = 99}) term (windowSpots w)}) shared
+        focused = onWindow (window 2) (onSpots (NonEmptyMap.adjust (\spot -> spot{spotFocusedAt = 99}) term)) shared
         onTag model = (windowsOn tag model, focusOn tag model)
     onTag focused @?= (Just [window 3, window 2, window 1], Just (window 2))
     onTag (valid (toggleTag defaultArrival focusNeighbor tag (window 2) focused)) @?= (Just [window 3, window 1], Just (window 1))
@@ -374,7 +381,7 @@ leaveFocusesRecent = do
     let tag = termTag
         three = foldl (\model n -> valid (insertWindow defaultArrival (window n) (plainProps "w") tag model)) base [2, 3]
         shared = valid (toggleTag defaultArrival focusNeighbor wwwTag (window 2) three)
-        focusedAt n at = onWindow (window n) (\w -> w{windowSpots = NonEmptyMap.adjust (\spot -> spot{spotFocusedAt = at}) term (windowSpots w)})
+        focusedAt n at = onWindow (window n) (onSpots (NonEmptyMap.adjust (\spot -> spot{spotFocusedAt = at}) term))
         history = focusedAt 1 10 (focusedAt 3 50 (focusedAt 2 99 shared))
         onTag model = (windowsOn tag model, focusOn tag model)
         leaves departure =
@@ -395,7 +402,7 @@ leaveFocusesRecent = do
 focusedInTurn :: Model
 focusedInTurn =
     let three = foldl (\model n -> valid (insertWindow defaultArrival (window n) (plainProps "w") termTag model)) base [2, 3]
-        focusedAt n at = onWindow (window n) (\w -> w{windowSpots = NonEmptyMap.adjust (\spot -> spot{spotFocusedAt = at}) term (windowSpots w)})
+        focusedAt n at = onWindow (window n) (onSpots (NonEmptyMap.adjust (\spot -> spot{spotFocusedAt = at}) term))
      in focusedAt 1 10 (focusedAt 3 50 (focusedAt 2 99 three))
 
 {- | A config's own departure picks among the staying windows. Its type
@@ -462,7 +469,11 @@ opensWhereLanded = do
     -- On each tag it opens on, the window arrives as the arrival says: here, as the master with the focus.
     fmap (\model -> (focusOn termTag model, focusOn wwwTag model)) (open landAllViewed) @?= Right (Just (window 2), Just (window 2))
     void (openWindow defaultArrival landAllViewed (window 1) (plainProps "one") shown) @?= Left (OpenWindowExists (window 1))
-    void (openWindow defaultArrival landAllViewed (window 2) (plainProps "two") emptyModel) @?= Left OpenNoOutput
+    -- With no output the window waits, on no tag, for one to connect.
+    let waited = openWindow defaultArrival landAllViewed (window 2) (plainProps "two") emptyModel
+    fmap waitingWindows waited @?= Right [window 2]
+    fmap (tagsOf (window 2)) waited @?= Right Nothing
+    fmap windowIds waited @?= Right [window 2]
 
 {- | The model's never-empty map is strict: storing a value evaluates it.
 A lazy map would let a long session pile up unevaluated updates.
@@ -484,3 +495,30 @@ onWindow :: WindowId -> (Window -> Window) -> Model -> Model
 onWindow w change model = case IndexedMap.lookup w (modelWindows model) of
     Just known -> model{modelWindows = IndexedMap.insert w (change known) (modelWindows model)}
     Nothing -> model
+
+{- | Windows 1 and 2 open while no output is connected, and so wait. The
+output connects, but nothing has placed them yet.
+-}
+waitingWindow :: IO ()
+waitingWindow = do
+    let open n model = valid (openWindow defaultArrival landFirstViewed (window n) (plainProps "w") model)
+        waiting = open 2 (open 1 emptyModel)
+        connected = connectOutput defaultConnection (term :| [www]) left screen waiting
+    waitingWindows waiting @?= [window 1, window 2]
+    -- With no output still, placing changes nothing.
+    observe (placeWaiting defaultArrival landFirstViewed waiting) @?= observe waiting
+    waitingWindows (placeWaiting defaultArrival landFirstViewed waiting) @?= [window 1, window 2]
+    -- Once the output shows a tag, both land there in the order they opened, so the later one is the master.
+    let placed = placeWaiting defaultArrival landFirstViewed connected
+    waitingWindows placed @?= []
+    windowsOn termTag placed @?= Just [window 2, window 1]
+    -- A waiting window is on no tag: it cannot take another or be closed on one, and a move gives it a place.
+    tagsOf (window 1) connected @?= Nothing
+    void (toggleTag defaultArrival focusNeighbor termTag (window 1) connected) @?= Left (ToggleTagWaiting (window 1))
+    void (closeHere focusNeighbor termTag (window 1) connected) @?= Left (CloseHereNotOnTag (window 1) termTag)
+    let moved = valid (moveToTag defaultArrival focusNeighbor wwwTag (window 1) connected)
+    tagsOf (window 1) moved @?= Just (wwwTag :| [])
+    waitingWindows moved @?= [window 2]
+    -- Closed while it waits, it is gone.
+    windowIds (removeWindow focusNeighbor (window 1) waiting) @?= [window 2]
+    waitingWindows (removeWindow focusNeighbor (window 1) waiting) @?= [window 2]
