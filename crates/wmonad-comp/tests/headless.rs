@@ -9,6 +9,8 @@
     reason = "the test client's helpers are test code and should fail loudly"
 )]
 
+mod support;
+
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -18,6 +20,7 @@ use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use wmonad_comp::chords::ReservedAction;
 use wmonad_comp::headless::Headless;
+use wmonad_comp::log::{Level, Value};
 
 /// xkb keycodes: the evdev code plus 8.
 const LEFT_META: u32 = 133;
@@ -289,7 +292,15 @@ fn reserved_chords_never_reach_the_focused_client() {
     assert_eq!(headless.key(KEY_Q, true), Some(ReservedAction::RestartWm));
     assert_eq!(headless.key(KEY_Q, false), None);
     assert_eq!(headless.key(LEFT_SHIFT, true), None);
-    assert_eq!(headless.key(KEY_Q, true), Some(ReservedAction::Quit));
+    let records = support::capture("info", || {
+        assert_eq!(headless.key(KEY_Q, true), Some(ReservedAction::Quit));
+    });
+    let quit = records.last().expect("the quit chord is logged").draft();
+    assert_eq!(
+        (quit.level, quit.target.as_str()),
+        (Level::Info, "comp.input")
+    );
+    assert!(quit.message.contains("quit chord"), "{}", quit.message);
     assert_eq!(headless.key(KEY_Q, false), None);
     client.exchange(&mut headless);
 
@@ -326,7 +337,15 @@ fn keys_held_when_focus_is_lost_are_released() {
 
     // The host takes focus away while Ctrl is down; its release never
     // reaches the compositor.
-    headless.focus_lost();
+    let records = support::capture("debug", || headless.focus_lost());
+    let released = records
+        .iter()
+        .map(|r| r.draft())
+        .find(|d| d.message == "releasing held keys")
+        .expect("the release is logged");
+    assert_eq!(released.level, Level::Debug);
+    assert_eq!(released.target.as_str(), "comp.input");
+    assert_eq!(released.fields, [("keys".to_owned(), Value::Uint(1))]);
     headless.key(KEY_ENTER, true);
     client.exchange(&mut headless);
 
