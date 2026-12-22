@@ -23,7 +23,7 @@ import WMonad.Core.Model.Window (WindowId)
 import WMonad.Core.Random (Seed (..), Stream (..), streamGen, take64)
 import WMonad.Test
 import WMonad.Test.Golden (typedGolden)
-import WMonad.Test.Model (genArrival, genDeparture)
+import WMonad.Test.Model (genArrival, genDeparture, genLanding)
 
 tests :: TestTree
 tests =
@@ -43,6 +43,7 @@ tests =
             , testProperty "an output has the focus once one is connected" focusAfterEveryEvent
             , testProperty "every visible window is placed once, inside its output" visiblePlaced
             , testCase "a new window is the master of the focused output's first tag" opensOnFocusedTag
+            , testCase "the config says which viewed tags a new window opens on" landingFromConfig
             , testCase "each output gets the config's tags" tagsFromConfig
             , testCase "a closed window is no longer placed" closedWindowGone
             , testCase "a window that opens with no output is ignored" noOutput
@@ -242,7 +243,8 @@ genConfig = do
     borders <- Gen.enumBounded
     arrival <- genArrival
     departure <- genDeparture
-    pure defaultConfig{configTiling = params, configLayouts = layouts, configBorders = borders, configArrival = arrival, configDeparture = departure, configTags = tags}
+    landing <- genLanding
+    pure defaultConfig{configTiling = params, configLayouts = layouts, configBorders = borders, configArrival = arrival, configDeparture = departure, configLanding = landing, configTags = tags}
 
 deterministic :: Property
 deterministic = property $ do
@@ -295,6 +297,19 @@ opensOnFocusedTag = do
     tagsOf (window 2) model @?= Just (one :| [])
     propsOf (window 2) model @?= Just (plainProps "two")
     visibleOn right model @?= []
+
+{- | The output shows tags 1 and 2. By default a new window opens on tag 1
+alone; with 'landAllViewed' it opens on both.
+-}
+landingFromConfig :: IO ()
+landingFromConfig = do
+    let one = TagId left (tagNamed "1")
+        two = TagId left (tagNamed "2")
+        shown = valid (viewToggle two (fst (run defaultConfig emptyModel (at [OutputConnected left (Rect 0 0 1000 800)]))))
+        opened config = fst (update config (Event (Time 99) (WindowOpened (window 1) (plainProps "one"))) shown)
+    viewedOn left shown @?= [one, two]
+    tagsOf (window 1) (opened defaultConfig) @?= Just (one :| [])
+    tagsOf (window 1) (opened defaultConfig{configLanding = landAllViewed}) @?= Just (one :| [two])
 
 tagsFromConfig :: IO ()
 tagsFromConfig = do

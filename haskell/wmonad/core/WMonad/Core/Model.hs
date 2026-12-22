@@ -25,6 +25,12 @@ module WMonad.Core.Model (
     Arrival (..),
     defaultArrival,
 
+    -- * Which tags a new window opens on
+    NewWindow (..),
+    Landing (..),
+    landFirstViewed,
+    landAllViewed,
+
     -- * How a window leaves a tag
     Leaving (..),
     Departure (..),
@@ -37,6 +43,8 @@ module WMonad.Core.Model (
     focusOutput,
     InsertError (..),
     insertWindow,
+    OpenError (..),
+    openWindow,
     removeWindow,
     stampTime,
     reseed,
@@ -158,6 +166,36 @@ insertWindow arrival window props tag model = case IndexedMap.lookup window (mod
         let (spot, made) = arrive arrival tag model
          in Right (putWindow window Window{windowProps = props, windowOutput = tagOutput tag, windowSpots = NonEmptyMap.singleton (tagName tag) spot} made)
 
+-- | Why a new window cannot be opened on the focused output.
+type OpenError :: Type
+data OpenError
+    = -- | No output is connected, so no tag is shown.
+      OpenNoOutput
+    | -- | The model holds this window already.
+      OpenWindowExists !WindowId
+    deriving stock (Eq, Show)
+
+{- | Open a new window on the tags of the focused output that the
+'Landing' picks, arriving on each as the 'Arrival' says.
+-}
+openWindow :: Arrival -> Landing -> WindowId -> WindowProps -> Model -> Either OpenError Model
+openWindow arrival landing window props model = case focusedOutput model >>= NonEmpty.nonEmpty . (`viewedOn` model) of
+    Nothing -> Left OpenNoOutput
+    Just viewed ->
+        let first :| rest = NonEmpty.nub (landingPick landing NewWindow{newWindowViewed = viewed, newWindowProps = props})
+         in case insertWindow arrival window props first model of
+                Left (WindowExists known) -> Left (OpenWindowExists known)
+                Right inserted -> Right (foldl' joinTag inserted rest)
+  where
+    -- Each picked tag is a viewed tag of the window's own output, and the window is not on it yet.
+    joinTag made tag = maybe made (\known -> addSpot arrival tag window known made) (IndexedMap.lookup window (modelWindows made))
+
+-- | Put a window on one more tag, arriving there as the 'Arrival' says.
+addSpot :: Arrival -> TagId -> WindowId -> Window -> Model -> Model
+addSpot arrival tag window known model =
+    let (spot, made) = arrive arrival tag model
+     in putWindow window known{windowSpots = NonEmptyMap.insert (tagName tag) spot (windowSpots known)} made
+
 {- | Take a window out of the model, and so out of every tag. Where it had
 a tag's focus, the 'Departure' says which window gets it. An unknown
 window changes nothing.
@@ -218,6 +256,46 @@ focusRecent = Departure{departureName = builtIn "recent", departurePick = firstO
 -- | The first of a non-empty list.
 firstOf :: NonEmpty a -> a
 firstOf (x :| _) = x
+
+{- | What a 'Landing' sees when a window opens: the tags that the focused
+output shows, at least one. A pick returns some of them, and its type
+lets it return no other tag.
+-}
+type NewWindow :: Type -> Type
+
+type role NewWindow representational
+data NewWindow t = NewWindow
+    { newWindowViewed :: NonEmpty t
+    -- ^ The tags the focused output shows, in the order it shows them.
+    , newWindowProps :: WindowProps
+    -- ^ What the new window's program reports about it.
+    }
+
+{- | Which of the focused output's viewed tags a new window opens on, when
+no rule names its tags: a named choice (ADR 0015). A tag picked twice
+counts once.
+-}
+type Landing :: Type
+data Landing = Landing
+    { landingName :: !ChoiceName
+    -- ^ What a config check and the docs call the choice.
+    , landingPick :: forall t. NewWindow t -> NonEmpty t
+    -- ^ The tags the window opens on.
+    }
+
+-- | A landing shows as its name.
+instance Show Landing where
+    showsPrec d landing = showParen (d > 10) (showString "Landing " . showsPrec 11 (landingName landing))
+
+{- | The first tag the focused output shows. With one tag shown, that is
+the one, as xmonad puts a new window on the current workspace.
+-}
+landFirstViewed :: Landing
+landFirstViewed = Landing{landingName = builtIn "first viewed", landingPick = pure . firstOf . newWindowViewed}
+
+-- | Every tag the focused output shows, as awesome puts a new client on its screen's selected tags.
+landAllViewed :: Landing
+landAllViewed = Landing{landingName = builtIn "all viewed", landingPick = newWindowViewed}
 
 {- | Before a window leaves a tag whose focus it has, give the focus to the
 staying window that the 'Departure' picks.
@@ -412,9 +490,7 @@ toggleTag arrival departure tag window model = case IndexedMap.lookup window (mo
     Just known
         | windowOutput known /= tagOutput tag -> Left (ToggleTagOtherOutput window (windowOutput known))
         | otherwise -> case spotOn tag known of
-            Nothing ->
-                let (spot, made) = arrive arrival tag model
-                 in Right (putWindow window known{windowSpots = NonEmptyMap.insert (tagName tag) spot (windowSpots known)} made)
+            Nothing -> Right (addSpot arrival tag window known model)
             Just _ -> maybe (Left (ToggleTagLastTag window tag)) Right (leaveTag departure tag window known model)
 
 -- | Why a window cannot be closed on a tag.

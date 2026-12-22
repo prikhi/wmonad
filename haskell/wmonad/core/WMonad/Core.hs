@@ -43,13 +43,14 @@ import WMonad.Core.Layout (
 import WMonad.Core.Model (
     Arrival,
     Departure,
+    Landing,
     Model,
     connectOutput,
     defaultArrival,
     focusNeighbor,
     focusOn,
-    focusedOutput,
-    insertWindow,
+    landFirstViewed,
+    openWindow,
     outputIds,
     rectOf,
     removeWindow,
@@ -74,6 +75,8 @@ data Config = Config
     -- ^ Where a new window lands on its tag, and whether it takes the focus.
     , configDeparture :: !Departure
     -- ^ Which window gets a tag's focus when the window that has it leaves.
+    , configLanding :: !Landing
+    -- ^ Which of the focused output's viewed tags a new window opens on.
     , configBorders :: !Borders
     -- ^ Which windows get a border.
     , configTags :: !(NonEmpty TagName)
@@ -82,7 +85,8 @@ data Config = Config
     deriving stock (Show)
 
 {- | The settings with no changes: the tall layout, smart borders, tags @1@
-to @9@, and a leaving window's focus passed to its neighbor.
+to @9@, a new window on the first viewed tag, and a leaving window's
+focus passed to its neighbor.
 -}
 defaultConfig :: Config
 defaultConfig =
@@ -91,6 +95,7 @@ defaultConfig =
         , configLayouts = tall :| []
         , configArrival = defaultArrival
         , configDeparture = focusNeighbor
+        , configLanding = landFirstViewed
         , configBorders = SmartBorders
         , configTags = defaultTagNames
         }
@@ -129,9 +134,10 @@ data Effect
       Raise !WindowId
     deriving stock (Eq, Show)
 
-{- | Apply one event. A new window becomes the master of the tag that the
-focused output shows first. A window that opens while no output shows a
-tag is ignored.
+{- | Apply one event. A new window opens on the focused output's viewed
+tags that the config's 'Landing' picks, and lands on each as its
+'Arrival' says. A window that opens while no output shows a tag is
+ignored.
 -}
 update :: Config -> Event -> Model -> (Model, [Effect])
 update config (Event now kind) model =
@@ -142,9 +148,7 @@ apply :: Config -> EventKind -> Model -> Model
 apply config kind model = case kind of
     Started seed -> reseed seed model
     OutputConnected output rect -> connectOutput (configTags config) output rect model
-    WindowOpened window props -> case focusedOutput model >>= \output -> listToMaybe (viewedOn output model) of
-        Nothing -> model
-        Just tag -> fromRight model (insertWindow (configArrival config) window props tag model)
+    WindowOpened window props -> fromRight model (openWindow (configArrival config) (configLanding config) window props model)
     WindowClosed window -> removeWindow (configDeparture config) window model
 
 layout :: Config -> Model -> [Effect]

@@ -115,6 +115,7 @@ named model op = case op of
     View _ -> ([], Nothing)
     ViewToggle _ -> ([], Nothing)
     Open _ w _ tag -> ([tag], Just w)
+    OpenLanded _ _ w _ -> (maybe [] (`viewedOn` model) (focusedOutput model), Just w)
     Close _ w -> (tagsNow w, Just w)
     Move _ _ tag w -> (tag : tagsNow w, Just w)
     ToggleTag _ _ tag w -> ([tag], Just w)
@@ -186,6 +187,10 @@ noWindowLost = property $ do
     let after = applyOp model op
     case op of
         Open _ w _ _ -> windowIds after === sort (nub (w : windowIds model))
+        -- With no output there is no tag to open on, and the window is ignored.
+        OpenLanded _ _ w _
+            | isJust (focusedOutput model) -> windowIds after === sort (nub (w : windowIds model))
+            | otherwise -> windowIds after === windowIds model
         Close _ w -> windowIds after === filter (/= w) (windowIds model)
         -- Closing a window on its last tag closes the window, and nothing else does.
         CloseHere _ tag w | fmap toList (tagsOf w model) == Just [tag] -> windowIds after === filter (/= w) (windowIds model)

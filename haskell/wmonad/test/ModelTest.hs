@@ -4,6 +4,7 @@
 module ModelTest (tests) where
 
 import Control.Exception (ErrorCall, evaluate, try)
+import Control.Monad (void)
 import Data.Char (isControl)
 import Data.Foldable (for_, toList)
 import Data.Kind (Type)
@@ -69,6 +70,7 @@ tests =
             , testCase "a config's own departure picks among the staying windows" ownChoice
             , testCase "a tag's focus history starts with its focus, then the most recent" historyOrder
             , testCase "the library's choices are named by the name rule" builtInNames
+            , testCase "a new window opens on the viewed tags its landing picks, each once" opensWhereLanded
             , testCase "a window on two viewed tags shows once, where the first tag has it" visibleOnce
             , testCase "a tag's focus need not be its master" focusNotMaster
             , testCase "a window's spots and an output's views hold no unevaluated value" storedStrictly
@@ -387,9 +389,25 @@ historyOrder = do
     focusHistoryOn ghostTag focusedInTurn @?= Nothing
 
 builtInNames :: IO ()
-builtInNames =
-    for_ [focusNeighbor, focusRecent] $ \departure ->
-        mkChoiceName (choiceNameText (departureName departure)) @?= Right (departureName departure)
+builtInNames = do
+    for_ [departureName focusNeighbor, departureName focusRecent, landingName landFirstViewed, landingName landAllViewed] $ \name ->
+        mkChoiceName (choiceNameText name) @?= Right name
+
+-- | The output shows @term@ and then @www@.
+opensWhereLanded :: IO ()
+opensWhereLanded = do
+    let shown = valid (viewToggle wwwTag base)
+        open landing = openWindow defaultArrival landing (window 2) (plainProps "two") shown
+        twice = Landing{landingName = valid (mkChoiceName "twice"), landingPick = \new -> newWindowViewed new <> newWindowViewed new}
+    viewedOn left shown @?= [termTag, wwwTag]
+    fmap (tagsOf (window 2)) (open landFirstViewed) @?= Right (Just (termTag :| []))
+    fmap (tagsOf (window 2)) (open landAllViewed) @?= Right (Just (termTag :| [wwwTag]))
+    fmap (tagsOf (window 2)) (open landLastViewed) @?= Right (Just (wwwTag :| []))
+    fmap (tagsOf (window 2)) (open twice) @?= Right (Just (termTag :| [wwwTag]))
+    -- On each tag it opens on, the window arrives as the arrival says: here, as the master with the focus.
+    fmap (\model -> (focusOn termTag model, focusOn wwwTag model)) (open landAllViewed) @?= Right (Just (window 2), Just (window 2))
+    void (openWindow defaultArrival landAllViewed (window 1) (plainProps "one") shown) @?= Left (OpenWindowExists (window 1))
+    void (openWindow defaultArrival landAllViewed (window 2) (plainProps "two") emptyModel) @?= Left OpenNoOutput
 
 {- | The model's never-empty map is strict: storing a value evaluates it.
 A lazy map would let a long session pile up unevaluated updates.
