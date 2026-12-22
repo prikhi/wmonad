@@ -7,8 +7,8 @@ default:
     @just --list
 
 # Format check, Markdown lint, spelling, rule files, prose, doc snippets,
-# and the checks' own tests and mutation run (pre-push), within its time
-# budget (checks/test-budgets.toml).
+# and the checks' own tests and mutation runs for what the branch changes
+# (pre-push), within its time budget (checks/test-budgets.toml).
 check-fast:
     cargo run -q --locked -p xtask -- budget check-fast -- just _check-fast
 
@@ -35,9 +35,22 @@ _check-fast:
     hlint --hint=checks/hlint-core.yaml haskell/wmonad/core
     cargo clippy --workspace --all-targets --locked -- -D warnings
     cargo deny --offline check licenses bans sources
-    bash checks/test-checks
-    cargo run -q --locked -p xtask -- mutate-configs
+    just _lint-settings
     just _mutants-xtask
+
+# The lint settings' table tests and their mutants, when the branch
+# changes a setting, checks/ or what they depend on (CI asks the same).
+[private]
+_lint-settings:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    changed=$(cargo run -q --locked -p xtask -- lint-settings-changed origin/master)
+    if [[ $changed == yes ]]; then
+        bash checks/test-checks
+        cargo run -q --locked -p xtask -- mutate-configs
+    else
+        echo "No lint setting changed since origin/master: skipped their tests and mutants."
+    fi
 
 # Mutation run over the xtask lines changed against master: each mutant
 # must make a test fail. CI runs these on a pull request, and every

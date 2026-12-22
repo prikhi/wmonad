@@ -320,6 +320,28 @@ fn waits_changelog_checks_the_branch_in_the_current_folder() {
 }
 
 #[test]
+fn waits_lint_settings_changed_answers_on_stdout() {
+    let repo = Repo::init();
+    repo.commit(&[("README.md", "base\n")], "base");
+    repo.git(&["checkout", "-q", "-b", "topic"]);
+    let run = || xtask_in(Some(repo.path()), &["lint-settings-changed", "master"]);
+    let unchanged = run();
+    assert_eq!(unchanged.status.code(), Some(0));
+    assert_eq!(unchanged.stdout, b"no\n");
+    repo.commit(&[("clippy.toml", "x\n")], "setting");
+    let changed = run();
+    assert_eq!(changed.status.code(), Some(0));
+    assert_eq!(changed.stdout, b"yes\n");
+    let broken = xtask_in(Some(repo.path()), &["lint-settings-changed", "nope"]);
+    assert_eq!(broken.status.code(), Some(2));
+    assert_eq!(broken.stdout, b"");
+    assert!(
+        String::from_utf8_lossy(&broken.stderr)
+            .starts_with("lint-settings-changed: could not list the changes since nope: ")
+    );
+}
+
+#[test]
 fn waits_mutate_configs_runs_on_the_root_it_is_given() {
     let dir = tempfile::tempdir().expect("temp dir");
     let write = |path: &str, text: &str| write_file(&dir.path().join(path), text);

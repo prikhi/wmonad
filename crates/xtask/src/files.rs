@@ -13,6 +13,16 @@ use thiserror::Error;
 #[error("could not list the files git knows about: {0}")]
 pub(crate) struct ListError(String);
 
+/// Git could not list what changed since a base.
+#[derive(Debug, Error)]
+#[error("could not list the changes since {base}: {reason}")]
+pub(crate) struct ChangedError {
+    /// The base, such as `origin/master`.
+    base: String,
+    /// What git said, or why it could not run.
+    reason: String,
+}
+
 /// A file or folder could not be read, or a file is not UTF-8 text.
 #[derive(Debug, Error)]
 #[error("could not read {path}: {source}")]
@@ -58,6 +68,49 @@ pub(crate) fn git_files(dir: &Path, pathspecs: &[&str]) -> Result<Vec<PathBuf>, 
         .split('\0')
         .filter(|name| !name.is_empty())
         .map(PathBuf::from)
+        .collect())
+}
+
+/// The files that differ in `dir` from where its branch left `base`:
+/// committed, staged, unstaged and untracked, as paths from the repository
+/// root. A moved file counts at both its paths.
+///
+/// # Errors
+///
+/// Fails when git cannot find where the branch left `base` or list the
+/// changes.
+pub(crate) fn changed_since(dir: &Path, base: &str) -> Result<Vec<String>, ChangedError> {
+    let run = |args: &[&str]| -> Result<String, ChangedError> {
+        let failed = |reason: String| ChangedError {
+            base: base.to_owned(),
+            reason,
+        };
+        let out = git(dir)
+            .args(args)
+            .output()
+            .map_err(|e| failed(e.to_string()))?;
+        if !out.status.success() {
+            return Err(failed(
+                String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+            ));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let left = run(&["merge-base", base, "HEAD"])?;
+    let mut changed = run(&["diff", "--name-only", "-z", "--no-renames", left.trim()])?;
+    changed.push_str(&run(&[
+        "ls-files",
+        "-z",
+        "--others",
+        "--exclude-standard",
+        "--full-name",
+        "--",
+        ":/",
+    ])?);
+    Ok(changed
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
         .collect())
 }
 

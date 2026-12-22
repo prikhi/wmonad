@@ -19,10 +19,18 @@ use crate::files::{self, ReadError};
 use crate::refusal::Refusal;
 use crate::regexes::pattern;
 
-/// Settings outside `checks/` that the table tests read from the root. A
-/// pull request that changes one runs the lint mutants in CI, whose list in
-/// `.github/workflows/ci.yml` names the same files.
+/// Settings outside `checks/` that the table tests read from the root.
 const ROOT_FILES: [&str; 4] = ["Cargo.toml", "clippy.toml", ".hlint.yaml", "deny.toml"];
+/// What else a change must touch, besides [`ROOT_FILES`], for the table
+/// tests and the mutants to run: `checks/`, the code that makes the
+/// mutants and the toolchain. A path that ends in `/` is a folder.
+const OTHER_TRIGGERS: [&str; 5] = [
+    "checks/",
+    "crates/xtask/src/checks/mutate_configs.rs",
+    "flake.nix",
+    "flake.lock",
+    "rust-toolchain.toml",
+];
 /// The edits made to `deny.toml`, each one a mutant.
 const DENY_EDITS: [(&str, &str); 3] = [
     ("exclude-dev = true", "exclude-dev = false"),
@@ -89,6 +97,29 @@ pub(crate) enum MutateError {
     /// A worker running mutants panicked, so some mutants have no result.
     #[error("a worker running mutants panicked, so the run is incomplete")]
     Panicked,
+}
+
+/// Whether the branch checked out in `dir`, with its uncommitted and
+/// untracked files, changes anything the lint settings' tests and mutants
+/// depend on since it left `base`: a file of [`ROOT_FILES`] or of
+/// [`OTHER_TRIGGERS`]. `just check-fast` and CI's pull request runs ask
+/// this before they run them.
+///
+/// # Errors
+///
+/// Fails when git cannot find where the branch left `base` or list the
+/// changes.
+pub(crate) fn settings_changed(dir: &Path, base: &str) -> Result<bool, files::ChangedError> {
+    let changed = files::changed_since(dir, base)?;
+    Ok(changed.iter().any(|path| {
+        ROOT_FILES.iter().chain(&OTHER_TRIGGERS).any(|trigger| {
+            if trigger.ends_with('/') {
+                path.starts_with(trigger)
+            } else {
+                path == trigger
+            }
+        })
+    }))
 }
 
 /// Every mutant of the lint settings under `root`.
@@ -300,7 +331,7 @@ fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::support::write_file;
+    use crate::support::{Repo, write_file};
 
     /// A root with every settings file, and a `checks/test-checks` that
     /// passes only while `Cargo.toml` denies `unwrap_used`.
@@ -430,5 +461,112 @@ mod tests {
         let dir = root();
         fs::write(dir.path().join("checks/test-checks"), "exit 1\n").unwrap();
         assert!(matches!(run(dir.path()), Err(MutateError::Baseline)));
+    }
+
+    /// A file that `trigger` covers: the file itself, or `name` in the
+    /// folder.
+    fn file_for(trigger: &str, name: &str) -> String {
+        if trigger.ends_with('/') {
+            format!("{trigger}{name}")
+        } else {
+            trigger.to_owned()
+        }
+    }
+
+    /// A repository whose `topic` branch leaves `master` after a commit
+    /// that holds a file for every trigger, so a branch may change or
+    /// remove each.
+    fn topic() -> Repo {
+        let repo = Repo::init();
+        let mut paths: Vec<String> = EXPECTED_TRIGGERS
+            .iter()
+            .map(|trigger| file_for(trigger, "test-checks"))
+            .collect();
+        paths.extend(["README.md".to_owned(), "crates/xtask/Cargo.toml".to_owned()]);
+        let base: Vec<(&str, &str)> = paths.iter().map(|path| (path.as_str(), "x\n")).collect();
+        repo.commit(&base, "base");
+        repo.git(&["checkout", "-q", "-b", "topic"]);
+        repo
+    }
+
+    /// The trigger list, written out here so a change to it shows.
+    const EXPECTED_TRIGGERS: [&str; 9] = [
+        "Cargo.toml",
+        "clippy.toml",
+        ".hlint.yaml",
+        "deny.toml",
+        "checks/",
+        "crates/xtask/src/checks/mutate_configs.rs",
+        "flake.nix",
+        "flake.lock",
+        "rust-toolchain.toml",
+    ];
+
+    #[test]
+    fn the_triggers_are_the_ones_written_out() {
+        let all: Vec<&str> = ROOT_FILES.iter().chain(&OTHER_TRIGGERS).copied().collect();
+        assert_eq!(all, EXPECTED_TRIGGERS);
+    }
+
+    #[test]
+    fn waits_a_branch_that_changes_no_setting_runs_nothing() {
+        let repo = topic();
+        repo.commit(
+            &[("README.md", "y\n"), ("crates/xtask/Cargo.toml", "y\n")],
+            "docs",
+        );
+        write_file(&repo.path().join("Cargo.toml.orig"), "y\n");
+        assert!(!settings_changed(repo.path(), "master").unwrap());
+    }
+
+    #[test]
+    fn waits_a_commit_to_each_trigger_runs_the_mutants() {
+        for trigger in EXPECTED_TRIGGERS {
+            let repo = topic();
+            let path = file_for(trigger, "new-case");
+            repo.commit(&[(&path, "changed\n")], "change");
+            assert!(settings_changed(repo.path(), "master").unwrap(), "{path}");
+        }
+    }
+
+    #[test]
+    fn waits_uncommitted_and_untracked_changes_count() {
+        let edited = topic();
+        write_file(&edited.path().join("clippy.toml"), "changed\n");
+        assert!(settings_changed(edited.path(), "master").unwrap());
+        let added = topic();
+        write_file(&added.path().join("checks/new-case"), "new\n");
+        assert!(settings_changed(added.path(), "master").unwrap());
+        // Asked from a folder below the root, it still sees the whole tree.
+        assert!(settings_changed(&added.path().join("crates/xtask"), "master").unwrap());
+    }
+
+    #[test]
+    fn waits_moving_a_setting_away_counts() {
+        let repo = topic();
+        repo.git(&["mv", "deny.toml", "elsewhere.toml"]);
+        repo.commit(&[], "move");
+        assert!(settings_changed(repo.path(), "master").unwrap());
+    }
+
+    #[test]
+    fn waits_master_itself_changes_nothing() {
+        let repo = topic();
+        repo.git(&["checkout", "-q", "master"]);
+        repo.commit(&[("clippy.toml", "on master\n")], "master moves on");
+        repo.git(&["checkout", "-q", "topic"]);
+        // Positive control: the same change on the branch counts.
+        let mine = topic();
+        mine.commit(&[("clippy.toml", "on topic\n")], "topic");
+        assert!(settings_changed(mine.path(), "master").unwrap());
+        assert!(!settings_changed(repo.path(), "master").unwrap());
+    }
+
+    #[test]
+    fn waits_an_unknown_base_is_an_error() {
+        let repo = topic();
+        settings_changed(repo.path(), "no-such-branch").unwrap_err();
+        // Positive control: the same repository answers for a real base.
+        settings_changed(repo.path(), "master").unwrap();
     }
 }

@@ -33,8 +33,12 @@ the owner's manual checklist on their machine (`planning.md`, "Dogfooding").
 - `xtask mutate-configs` turns off each lint setting in turn and runs
   `checks/test-checks`, and cargo-mutants mutates `xtask`. Check-fast and
   CI on a pull request mutate the `xtask` lines a branch changes against
-  `master`. CI on a pull request runs `mutate-configs` only when it changes
-  a lint setting or `checks/`. CI on `master` runs every mutant of both.
+  `master`. Check-fast runs `checks/test-checks` and `mutate-configs`
+  only when the branch changes a lint setting, `checks/`, the toolchain or
+  the code that makes the mutants.
+  CI on a pull request runs `mutate-configs` on the same condition, which
+  `xtask lint-settings-changed` decides. CI on `master` runs every mutant
+  of both.
   Each mutant reported as missed needs a test that kills it.
 - Each negative test has a positive control beside it: the same setup
   where the check must pass.

@@ -264,7 +264,7 @@
 
           # The mutation run that turns each lint setting off, so a setting no
           # test needs fails. CI builds it on master, and on a pull request
-          # that changes a setting or checks/.
+          # when `xtask lint-settings-changed` says yes.
           lint-mutants = lintTable "lint-mutants" "${xtask}/bin/xtask mutate-configs .";
         in
         {
