@@ -9,6 +9,7 @@ pub(crate) mod console_places;
 pub(crate) mod core_reexports;
 pub(crate) mod doc_snippets;
 pub(crate) mod internal_fences;
+pub(crate) mod log_targets;
 pub(crate) mod mutate_configs;
 pub(crate) mod no_em_dash;
 pub(crate) mod no_sleep;

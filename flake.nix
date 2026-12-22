@@ -350,6 +350,12 @@
               entry = xtaskHook "no-em-dash";
               files = "\\.md$";
             };
+            log-targets = {
+              enable = true;
+              name = "no log targets written by hand";
+              entry = xtaskHook "log-targets";
+              files = "^crates/.*\\.rs$";
+            };
             console-places = {
               enable = true;
               name = "stdout and stderr only from console modules";

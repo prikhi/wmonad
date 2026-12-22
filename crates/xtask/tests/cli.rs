@@ -107,6 +107,24 @@ fn no_sleep_runs_on_the_files_it_is_given() {
 }
 
 #[test]
+fn log_targets_runs_on_the_files_it_is_given() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let file = dir.path().join("crates/x/src/lib.rs");
+    fs::create_dir_all(file.parent().expect("parent")).expect("mkdir");
+    fs::write(
+        &file,
+        format!("fn f() {{ info!({}: \"a\", \"x\"); }}\n", "t\u{61}rget"),
+    )
+    .expect("write");
+    let out = xtask(&["log-targets", file.to_str().expect("utf-8")]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains(":1: a log target is written by hand."));
+    fs::write(&file, "fn f() { info!(\"x\"); }\n").expect("write");
+    let clean = xtask(&["log-targets", file.to_str().expect("utf-8")]);
+    assert_eq!(clean.status.code(), Some(0));
+}
+
+#[test]
 fn unsafe_placement_runs_on_the_root_it_is_given() {
     let dir = tempfile::tempdir().expect("temp dir");
     let lib = dir.path().join("crates/wmonad-comp/src/lib.rs");
