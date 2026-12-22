@@ -421,7 +421,7 @@ historyOrder = do
 
 builtInNames :: IO ()
 builtInNames = do
-    for_ [departureName focusNeighbor, departureName focusRecent, landingName landFirstViewed, landingName landAllViewed, steppingName stepWrapping, steppingName stepStopping, steppingName stepNonEmpty, outputStartName startOnFirst, outputOrderName byPosition, outputOrderName byLeftEdge, outputOrderName (byListed []), outputOrderName (byListed [left, right]), viewOrderName byShownOrder, viewOrderName byLastViewed, placeName atMaster, placeName aboveFocus, placeName belowFocus, placeName atEnd] $ \name ->
+    for_ [departureName focusNeighbor, departureName focusRecent, landingName landFirstViewed, landingName landAllViewed, steppingName stepWrapping, steppingName stepStopping, steppingName stepNonEmpty, outputStartName startOnFirst, outputOrderName byPosition, outputOrderName byLeftEdge, outputOrderName (byListed []), outputOrderName (byListed [left, right]), viewOrderName byShownOrder, viewOrderName byLastViewed, placeName atMaster, placeName aboveFocus, placeName belowFocus, placeName atEnd, bordersName alwaysBorders, bordersName smartBorders, bordersName noBorderWhenAlone] $ \name ->
         mkChoiceName (choiceNameText name) @?= Right name
 
 {- | The output shows @term@, with window 1, and then @www@, which joined

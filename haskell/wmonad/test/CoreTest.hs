@@ -207,8 +207,8 @@ bordersFromConfig = do
     let events = at [Started (Seed 1), OutputConnected left (Rect 0 0 1000 800), WindowOpened (window 1) (plainProps "one"), OutputConnected right (Rect 1000 0 1000 800)]
         flags config = [[flag | SetBorder _ flag <- effects] | effects <- drop 2 (snd (run config emptyModel events))]
     flags defaultConfig @?= [[False], [True]]
-    flags defaultConfig{configBorders = AlwaysBorders} @?= [[True], [True]]
-    flags defaultConfig{configBorders = NoBorderWhenAlone} @?= [[False], [False]]
+    flags defaultConfig{configBorders = alwaysBorders} @?= [[True], [True]]
+    flags defaultConfig{configBorders = noBorderWhenAlone} @?= [[False], [False]]
     flags defaultConfig{configLayouts = noBorders tall :| []} @?= [[False], [False]]
     -- Every placed window gets its geometry and then its border command.
     map (map command) (drop 4 (snd (run defaultConfig emptyModel threeWindows))) @?= [concat [[(window n, "geometry"), (window n, "border")] | n <- [3, 2, 1]]]
@@ -244,7 +244,7 @@ genConfig = do
     params <- genTiling
     layouts <- Gen.nonEmpty (Range.linear 1 3) genLayout
     tags <- Gen.nonEmpty (Range.linear 1 4) genTagName
-    borders <- Gen.enumBounded
+    borders <- Gen.element [alwaysBorders, smartBorders, noBorderWhenAlone]
     arrival <- genArrival
     departure <- genDeparture
     landing <- genLanding

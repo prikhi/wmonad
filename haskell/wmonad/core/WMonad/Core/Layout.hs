@@ -9,7 +9,7 @@ ratio and the master count, are not part of a layout. The caller passes
 them in, so that they stay the same when the layout changes.
 
 Which windows get a border is decided here too, by the config's 'Borders'
-policy, by 'noBorders' on a layout, and by a window's fullscreen state.
+choice and by 'noBorders' on a layout.
 -}
 module WMonad.Core.Layout (
     -- * Rectangles
@@ -45,6 +45,10 @@ module WMonad.Core.Layout (
 
     -- * Borders
     Borders (..),
+    Framing (..),
+    alwaysBorders,
+    smartBorders,
+    noBorderWhenAlone,
     Frame (..),
     Bordering (..),
     arrangeFramed,
@@ -58,6 +62,7 @@ module WMonad.Core.Layout (
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Text (Text)
+import WMonad.Core.ChoiceName (ChoiceName, builtIn)
 import WMonad.Core.Name (NameError, checkName)
 
 -- | A rectangle in physical pixels.
@@ -197,26 +202,58 @@ data Split = Split
 window gets one rectangle.
 -}
 arrange :: Layout -> Tiling -> Rect -> [w] -> [(w, Rect)]
-arrange layout tiling screen = map (fmap frameRect) . arrangeFramed Bordering{borderingPolicy = AlwaysBorders, borderingOutputs = 1, borderingFullscreen = const False} layout tiling screen
+arrange layout tiling screen = map (fmap frameRect) . arrangeFramed Bordering{borderingChoice = alwaysBorders, borderingOutputs = 1, borderingFullscreen = const False} layout tiling screen
 
-{- | The config's choice of which windows get a border. The compositor
-draws the border. Two things stand beside this choice. A layout under
-'noBorders' gives no window a border, whatever the choice. A fullscreen
-window has no border under every choice but 'AlwaysBorders'.
+{- | What a 'Borders' choice sees about one window as its layout places
+it.
+-}
+type Framing :: Type
+data Framing = Framing
+    { framingAlone :: !Bool
+    {- ^ Whether the window is alone on its output: its layout placed no
+    other window, or its layout stacks the windows, so only the top one
+    shows.
+    -}
+    , framingOutputs :: !Int
+    -- ^ How many outputs are connected.
+    , framingFullscreen :: !Bool
+    -- ^ Whether the window is fullscreen.
+    }
+    deriving stock (Eq, Show)
+
+{- | Which windows get a border: a named choice (ADR 0015). The compositor
+draws the border. A layout under 'noBorders' gives no window a border,
+whatever the choice.
 -}
 type Borders :: Type
-data Borders
-    = -- | Every window has a border, a fullscreen one too.
-      AlwaysBorders
-    | {- | A window that is alone on its output has no border when its
-      output is the only one connected. Alone on one of two outputs, it
-      keeps its border, which shows where the focus is. This is the
-      default, and what xmonad's @smartBorders@ does.
-      -}
-      SmartBorders
-    | -- | A window that is alone on its output has no border, however many outputs are connected.
-      NoBorderWhenAlone
-    deriving stock (Eq, Show, Enum, Bounded)
+data Borders = Borders
+    { bordersName :: !ChoiceName
+    -- ^ What a config check and the docs call the choice.
+    , bordersPick :: Framing -> Bool
+    -- ^ Whether the window has a border.
+    }
+
+-- | A border choice shows as its name.
+instance Show Borders where
+    showsPrec d borders = showParen (d > 10) (showString "Borders " . showsPrec 11 (bordersName borders))
+
+-- | Every window has a border, a fullscreen one too.
+alwaysBorders :: Borders
+alwaysBorders = Borders{bordersName = builtIn "always", bordersPick = const True}
+
+{- | A fullscreen window has no border. A window that is alone on its
+output has none when its output is the only one connected; alone on one
+of two outputs, it keeps its border, which shows where the focus is.
+This is the default, and what xmonad's @smartBorders@ does.
+-}
+smartBorders :: Borders
+smartBorders = Borders{bordersName = builtIn "smart", bordersPick = \framing -> not (framingFullscreen framing) && not (framingAlone framing && framingOutputs framing == 1)}
+
+{- | A fullscreen window has no border, and neither has a window that is
+alone on its output, however many outputs are connected.
+-}
+noBorderWhenAlone :: Borders
+noBorderWhenAlone = Borders{bordersName = builtIn "none when alone", bordersPick = \framing -> not (framingFullscreen framing) && not (framingAlone framing)}
 
 -- | Where a window goes, and whether it has a border.
 type Frame :: Type
@@ -233,7 +270,7 @@ type Bordering :: Type -> Type
 
 type role Bordering representational
 data Bordering w = Bordering
-    { borderingPolicy :: !Borders
+    { borderingChoice :: !Borders
     -- ^ The config's choice.
     , borderingOutputs :: !Int
     -- ^ How many outputs are connected.
@@ -252,12 +289,9 @@ arrangeFramed bordering layout tiling screen windows =
   where
     leaf = active screen layout
     alone = length windows == 1 || leafShape leaf == Stacks
-    bordered window
-        | not (leafBordered leaf) = False
-        | otherwise = case borderingPolicy bordering of
-            AlwaysBorders -> True
-            SmartBorders -> not (borderingFullscreen bordering window) && not (alone && borderingOutputs bordering == 1)
-            NoBorderWhenAlone -> not (borderingFullscreen bordering window) && not alone
+    bordered window =
+        leafBordered leaf
+            && bordersPick (borderingChoice bordering) Framing{framingAlone = alone, framingOutputs = borderingOutputs bordering, framingFullscreen = borderingFullscreen bordering window}
 
 -- | The name of the layout that places the windows in this rectangle.
 activeName :: Rect -> Layout -> LayoutName

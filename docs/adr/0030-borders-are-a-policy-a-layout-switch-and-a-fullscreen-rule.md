@@ -20,32 +20,40 @@ Not contentious: the owner ruled in session on 2026-12-22. On fullscreen:
 "any fullscreen-hinted(ewmh or w/e) on mine gets no borders too,
 regardless if other outputs exist". Shown the three parts below, the
 owner answered "that seems more reasonable?" and then "do the borders
-rework".
+rework". Asked whether the policy should be a named choice that a config
+can write itself (ADR 0015), the owner answered "yep".
 
 ## Decision
 
 Three separate things decide a window's border.
 
-**A policy in the config**, the sum type `Borders` in the field
-`configBorders`, for a window that is alone on its output.
-`SmartBorders` is the default: the window has no border when its output
-is the only one connected. `NoBorderWhenAlone` drops the border on any
-number of outputs. `AlwaysBorders` gives every window a border. A window
-is alone when its layout placed no other window, or when the layout
-stacks its windows, because only the top one shows.
+**A policy in the config**, the named choice `Borders` in the field
+`configBorders` (ADR 0015). It answers whether a window that a layout
+places has a border. It is given whether the window is alone on its
+output, how many outputs are connected and whether the window is
+fullscreen. A window is alone when its layout placed no
+other window, or when the layout stacks its windows, because only the
+top one shows. The library offers three choices. `smartBorders` is the
+default: the window has no border when it is alone and its output is
+the only one connected. `noBorderWhenAlone` drops the border of a window
+that is alone on any number of outputs. `alwaysBorders` gives every
+window a border. A config can write its own choice, with its own name.
+The choice sees no window's identity: a border for one window is a
+rule's property (issue #53).
 
 **A switch on the layout**, `noBorders`. No window of a layout under it
 has a border, whatever the policy. `noBorders full` is the usual case.
 
 **A rule for fullscreen windows**: a fullscreen window has no border on
-any number of outputs, under every policy but `AlwaysBorders`. So the
-policy is also how a config keeps borders on fullscreen windows.
+any number of outputs, under every library choice but `alwaysBorders`.
+The rule lives in the choices, because the policy is also how a config
+keeps borders on fullscreen windows.
 
-The switch wins over the policy, and the policy over the fullscreen
-rule. The layout step decides the borders as it places the windows, and
-`update` returns one border command, on or off, after each window's
-geometry. All connected outputs count, with or without windows. Focus
-decides a border's color (issue #58), never whether a window has one.
+The switch wins over the policy. The layout step decides the borders as
+it places the windows, and `update` returns one border command, on or
+off, after each window's geometry. All connected outputs count, with or
+without windows. Focus decides a border's color (issue #58), never
+whether a window has one.
 
 ## Evidence
 
@@ -63,7 +71,8 @@ decides a border's color (issue #58), never whether a window has one.
 - The three parts are built in `WMonad.Core.Layout`, and `update` sends
   a border command for each placed window. The tests give each policy
   one and two outputs, a fullscreen window among others, and a layout
-  under `noBorders`. Run with `just test-hs`, 2026-12-22.
+  under `noBorders`. A choice that a config writes from the public
+  `WMonad.Layout` alone works too. Run with `just test-hs`, 2026-12-22.
 - Thin: no window can be fullscreen yet, so the border pass takes the
   fullscreen flag as an input. Tripwire: issue #48 builds the state, and
   a rule there that this record cannot express reopens it.
@@ -83,6 +92,11 @@ planned. It keeps the layout step small. It loses because the pass must
 know the layout's shape and its switch, and a caller could hand it
 another rectangle than the layout got.
 
+**A closed sum type for the policy**, as this record first decided. Its
+values can be compared and listed. It loses because a config that wants
+a rule the three do not offer, such as borders only on two or more
+outputs, then needs a patch (ADR 0015).
+
 **xmonad-contrib's whole `Ambiguity` type**, with its float cases and
 its `Combine`. Its users know it. It loses for now because floats do not
 exist yet (issue #48), and a case can join the sum type when one is
@@ -94,5 +108,11 @@ needed.
 - Issue #48 gives the border decision each window's fullscreen state.
 - A border choice for one window, as xmonad's `hasBorder`, is a rule's
   property (issue #53).
-- The shipped `full` has borders under `AlwaysBorders`. A config that
+- The shipped `full` has borders under `alwaysBorders`. A config that
   wants the owner's setup writes `noBorders full`.
+
+## Amendments
+
+- 2026-12-22: the policy is a named choice that a config can write
+  itself, and the fullscreen rule is part of the library's choices
+  (#360).

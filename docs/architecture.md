@@ -917,24 +917,27 @@ scale. A layout
 that `mirror` turns gets the name of the layout with `mirror` before it,
 as in `mirror tall`.
 
-Maximize is a post-pass, run after the layout. Three things decide a
+Maximize is a post-pass, run after the layout. Two things decide a
 window's border (ADR 0030), and the layout step applies them as it
 places the windows:
 
-- The config's border policy, `configBorders`, for a window that is
-  alone on its output. `SmartBorders` is the default: no border when the
-  output is the only one connected. `NoBorderWhenAlone` drops it on any
-  number of outputs, and `AlwaysBorders` gives every window a border.
+- The config's border choice, `configBorders`, a named choice (ADR
+  0015). For each placed window it is given whether the window is alone
+  on its output, how many outputs are connected and whether the window
+  is fullscreen. `smartBorders` is the default: no border on a
+  fullscreen window, nor on a window alone on the only connected
+  output. `noBorderWhenAlone` drops the border of a window alone on any
+  number of outputs, and of a fullscreen one. `alwaysBorders` gives
+  every window a border. A config can write its own choice. Issue #48
+  builds the fullscreen state.
 - `noBorders` on a layout in the config's list: none of its windows has
-  a border, whatever the policy.
-- A fullscreen window has no border. The policy changes this too:
-  `AlwaysBorders` keeps the border. Issue #48 builds the fullscreen
-  state.
+  a border, whatever the choice.
 
 A window is alone when its layout placed no other window. In a layout
 that stacks, every window counts as alone, because only the top one
-shows. This meaning is fixed: `noBorders` and `AlwaysBorders` are the
-two ways around it.
+shows. This meaning is fixed: a choice that wants another sees the
+number of outputs and the fullscreen state beside it, and `noBorders`
+turns borders off for a layout.
 
 `update` returns a border command, on or off, after each placed
 window's geometry. The command has no wire form yet, and the compositor
