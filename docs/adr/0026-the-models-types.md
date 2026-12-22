@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Rejected
 
 ## Context
 
@@ -21,8 +21,12 @@ change only until then.
 ADR 0027 replaced what this record stored for a window and a tag, before
 this record was accepted. The owner then asked in session on 2026-12-22
 what public stored records are for, and agreed ("sgtm") to keep them
-private until an extension needs them. What is left here still waits for
-the owner.
+private until an extension needs them.
+
+ADR 0028 then removed the invariant check that this record built
+`step` and the config value around, and it took over the parts of this
+record that stood. So this record is rejected, and it stays as the
+reason the check was dropped.
 
 ## Decision
 
