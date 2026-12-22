@@ -88,6 +88,7 @@ the owner's manual checklist on their machine (`planning.md`, "Dogfooding").
   (`xtask property-caps`). Raise the count for a long run from outside:
   `PROPTEST_CASES` or `--hedgehog-tests`.
 - CI caches the Nix store in the GitHub Actions cache, which holds 10 GB.
+  Only master saves it, once per commit, and keeps only its newest.
   An eviction or cache-size error in a CI log is the signal to file an
   `A-ci` issue for a hosted cache such as cachix.
 
