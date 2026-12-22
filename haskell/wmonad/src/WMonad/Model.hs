@@ -1,8 +1,9 @@
 {- | The window manager's model, for reading: windows, tags and outputs.
 
-A window has one or more tags, and each tag keeps its own window order. A
+A window has one or more tags, and each tag has its own window order. A
 tag belongs to an output, so its identity is its home output plus its
-name. This module only reads a 'Model'. wmonad changes it, and keeps
+name. A tag exists while the config names it, an output shows it, or a
+window is on it. This module only reads a 'Model'. wmonad changes it, and keeps
 'validModel' empty. No stored record's constructor is exported here.
 -}
 module WMonad.Model (

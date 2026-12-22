@@ -2,19 +2,15 @@
 tag, with stand-in types so the sketch typechecks. The lines between the
 snippet markers appear in docs/architecture.md exactly as written here.
 -}
-module WindowPlace (TagId (..), Window (..), Tag (..), Slot (..), Output (..)) where
-
-import Data.List.NonEmpty (NonEmpty)
+module WindowPlace (TagId (..), Window (..), Spot (..), Output (..)) where
 
 data OutputId
 
 data TagName
 
-data WindowId
-
 data WindowProps
 
-data Order a
+data Spots
 
 data Rect
 
@@ -24,10 +20,12 @@ data TagId = TagId {tagOutput :: !OutputId, tagName :: !TagName}
 data Window = Window
     { windowProps :: !WindowProps
     , windowOutput :: !OutputId -- the home output of all its tags
-    , windowTagNames :: !(NonEmpty TagName) -- head = primary
+    , windowSpots :: !Spots -- a Spot per TagName, never empty
     }
-newtype Tag = Tag {tagOrder :: Order Slot} -- empty, or with one focus
-newtype Slot = Single WindowId -- a group of windows can join later
+data Spot = Spot
+    { spotRank :: !Integer -- lower comes first on the tag
+    , spotFocus :: !Integer -- the highest has the tag's focus
+    }
 data Output = Output
     { outputRect :: !Rect
     , outputViews :: ![TagName] -- its own tags that it shows

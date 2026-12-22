@@ -18,16 +18,14 @@ This record changes when the check runs, so the owner decides it.
 The model's codec freezes in M2, so the shape of these types is cheap to
 change only until then.
 
+ADR 0027 replaced what this record stored for a window and a tag, before
+this record was accepted. What is left here still waits for the owner.
+
 ## Decision
 
-**ADR 0010 stands.** Each tag stores its own order of slots. An order
-that is not empty has one focused slot, and its type cannot hold a slot
-twice. `Slot` is a type of its own with one constructor today, so a group
-of windows can become a slot later.
-
-**A window stores its home output once**, plus a non-empty list of tag
-names with the primary tag first. So a window's tags cannot be on two
-outputs. A connected output stores its rectangle and the names of its own
+**A window stores its home output once.** So a window's tags cannot be
+on two outputs. ADR 0027 decides the rest of what a window and a tag
+store. A connected output stores its rectangle and the names of its own
 tags that it shows. An output's key is opaque and stays valid while the
 output is unplugged.
 
@@ -45,18 +43,16 @@ the violations as a typed error in place of the new model. The default is
 `NoModelChecks`. A config is a build of the WM, so this value takes the
 place of a debug build.
 
-Three shapes are decided here and built by their own issues, each with a
-new codec version. A pulled window records the tags and places it left
-(#83). A missing output's tags get a host output (#91). Scratchpads and
-sticky windows get places that are not tags (#112).
+Two shapes are decided here and built by their own issues, each with a
+new codec version. A missing output's tags get a host output (#91).
+Scratchpads and sticky windows get places that are not tags (#112).
 
 ## Evidence
 
 - Both tag models as sketches with the same properties, at commit a70dc9f
-  of the branch `spike/43-tag-models`. Per-tag order took 107 code lines
-  and 11 invariants. One tag per window with a pull took 78 lines and 7.
-  Both passed the 7 shared properties at 2000 cases each. Only per-tag
-  order could show one window on two tags.
+  of the branch `spike/43-tag-models`. One tag per window with a pull
+  took 78 lines and 7 invariants, against 107 and 11 for a window on
+  several tags. Only the second could show one window on two tags.
   <https://github.com/prikhi/wmonad/issues/43#issuecomment-7929376453>,
   run 2026-12-21.
 - Two of the sketch's 11 invariants said that a window's tags, and a
@@ -77,11 +73,6 @@ sticky windows get places that are not tags (#112).
 passes the pull test, and it is 29 lines and 4 invariants smaller. It
 loses because it cannot show a window on two tags at once. The M1 demo
 and the owner's ruling in ADR 0010 both ask for that.
-
-**Keep membership only in the orders**, as xmonad's `StackSet` does. A
-window's tags would be the orders that hold it, and one invariant would
-go. It loses because a floating window sits outside every order and still
-has tags, and because no order can say which tag is primary.
 
 **GHC's `assert` in `update`.** It needs no config value. It loses
 because a default build uses `-O1`, where it never fires. So neither CI
@@ -108,3 +99,5 @@ that no code can reach or test yet.
 - `docs/agents/testing.md` still says "in debug builds". Its fix is a
   pull request of its own, after the code for this record.
 - ADR 0010's tripwire at the M3 close still stands.
+- ADR 0027 leaves `validModel` three kinds of violation, all about
+  outputs.
