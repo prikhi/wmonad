@@ -88,8 +88,9 @@ report the line.
   time, such as the number keys made in a loop, uses the combinators or
   the run-time parser.
 - The keymap issue (#51) builds `key`, the keysym generator and
-  `parseKey`. The keysym names are data from libxkbcommon, so #51 asks
-  the owner before it adapts them, and adds them to `THIRD_PARTY.md`.
+  `parseKey`. The keysym names are data from libxkbcommon. The owner
+  agreed to adapting them ("don't block 51 on my libxkbcommon stamp, i
+  stamp it now"), and #51 adds them to `THIRD_PARTY.md`.
 - The first issue that makes a name type public builds its literal call
   and picks its name. `tagName` is taken: it is the field of `TagId`.
 - `docs/architecture.md` section 5.5 names `key` in place of the
