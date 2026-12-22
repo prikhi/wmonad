@@ -92,7 +92,7 @@ them waits for the issue that builds it.
 - Commit real traces, logs or screenshots from the owner's sessions
   (`docs/agents/testing.md`).
 - Say that you dogfooded a build. Dogfooding is the owner using a build
-  for their own daily work (`docs/agents/planning.md`).
+  for their own daily work (`docs/agents/milestones.md`).
 - Tick a dogfooding item, or an item that needs the owner's hardware.
 
 ## Ask first
