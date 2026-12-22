@@ -66,6 +66,7 @@ library core
     WMonad.Core.Sketch.Common
     WMonad.Core.Sketch.OneTag
     WMonad.Core.Sketch.PerTagOrder
+    WMonad.Core.Sketch.StoreOnce
 
   build-depends:
     base >=4.21 && <4.23,

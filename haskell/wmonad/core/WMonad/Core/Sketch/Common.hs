@@ -17,6 +17,7 @@ module WMonad.Core.Sketch.Common (
     emptyOrder,
     orderList,
     orderFocus,
+    orderFrom,
     orderElem,
     orderIndex,
     insertMaster,
@@ -137,6 +138,13 @@ focusNext o = case o of
 -- | Whether no window is listed twice.
 orderUnique :: Order -> Bool
 orderUnique o = let ws = orderList o in nub ws == ws
+
+-- | An order of these windows, master first, with this focus if it is one of them.
+orderFrom :: [WindowId] -> Maybe WindowId -> Order
+orderFrom ws focus = case (focus, ws) of
+    (Just f, _) -> refocus f ws
+    (Nothing, first : rest) -> Order [] first rest
+    (Nothing, []) -> EmptyOrder
 
 refocus :: WindowId -> [WindowId] -> Order
 refocus f ws = case break (== f) ws of

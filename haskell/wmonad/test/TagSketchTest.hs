@@ -20,6 +20,7 @@ import Test.Tasty.Hedgehog (testProperty)
 import WMonad.Core.Sketch.Common
 import WMonad.Core.Sketch.OneTag qualified as B
 import WMonad.Core.Sketch.PerTagOrder qualified as A
+import WMonad.Core.Sketch.StoreOnce qualified as C
 
 -- | One model's operations.
 data Api m = Api
@@ -74,12 +75,31 @@ apiB =
         , apiPulled = \m -> [w | (w, win) <- Map.toList (B.windows m), isJust (B.windowBorrow win)]
         }
 
+apiC :: Api C.Model
+apiC =
+    Api
+        { apiInitial = C.initial
+        , apiOpen = C.open
+        , apiClose = C.close
+        , apiToggle = C.toggleTag
+        , apiSwap = C.swapMaster
+        , apiAdjust = C.adjustOrder
+        , apiSetOutputs = C.setOutputs
+        , apiOutputs = C.outputs
+        , apiRender = C.render
+        , apiValid = C.validModel
+        , apiOrders = \m -> Map.fromSet (\t -> orderList (C.orderOf t m)) (C.tagIds m)
+        , apiTags = C.tagsOf
+        , apiPulled = C.pulled
+        }
+
 tests :: TestTree
 tests =
     testGroup
         "TagSketch"
-        [ testGroup "A: per-tag order" (shared apiA <> [testCase "a second tag on one output shows the window on both" secondTagA])
+        [ testGroup "A: per-tag order" (shared apiA <> [testCase "a second tag on one output shows the window on both" (secondTag apiA)])
         , testGroup "B: one tag per window" (shared apiB <> [testCase "a second tag on one output moves the window" secondTagB])
+        , testGroup "C: store once" (shared apiC <> [testCase "a second tag on one output shows the window on both" (secondTag apiC), testProperty "C gives the orders and tags that A gives" sameAsA])
         ]
 
 shared :: (Show m) => Api m -> [TestTree]
@@ -202,6 +222,30 @@ pullReturn api = property $ do
     apiOrders api back === apiOrders api m
     apiTags api back === apiTags api m
 
+{- | Sketch C is sketch A with the facts stored once: after the same
+operations both give the same order for every tag, the same tags for every
+window, and the same picture. Pulls are left out, because a window that
+returns takes its old index in A and its old rank in C.
+-}
+sameAsA :: Property
+sameAsA = property $ do
+    ops <- forAll (noPulls <$> genOps)
+    let a = runOps apiA ops
+        c = runOps apiC ops
+    apiOrders apiC c === apiOrders apiA a
+    fmap sort (apiTags apiC c) === fmap sort (apiTags apiA a)
+    apiRender apiC c === apiRender apiA a
+    apiPulled apiC c === apiPulled apiA a
+
+-- | The operations without the toggles that pull a window to another output.
+noPulls :: [Op] -> [Op]
+noPulls = go (start apiA)
+  where
+    go _ [] = []
+    go m (op : rest) =
+        let m' = step apiA m op
+         in if null (apiPulled apiA m') then op : go m' rest else go m rest
+
 independent :: Api m -> Property
 independent api = property $ do
     m <- runOps api <$> forAll genOps
@@ -252,15 +296,15 @@ editor api = do
     Map.lookup proj (apiOrders api back) @?= Just [editorWin]
     apiPulled api back @?= []
 
-secondTagA :: IO ()
-secondTagA = do
+secondTag :: Api m -> IO ()
+secondTag api = do
     let gfx = tag left "gfx"
         www = tag left "www"
-        m = foldl (step apiA) (start apiA) [Open term gfx, Open gimp gfx, Open browser www, Toggle www gimp, Next gfx, Swap gfx]
-    Map.lookup gimp (apiTags apiA m) @?= Just [gfx, www]
-    Map.lookup gfx (apiOrders apiA m) @?= Just [term, gimp]
-    Map.lookup www (apiOrders apiA m) @?= Just [gimp, browser]
-    apiRender apiA m @?= Map.fromList [(left, [term, gimp, browser]), (right, [])]
+        m = foldl (step api) (start api) [Open term gfx, Open gimp gfx, Open browser www, Toggle www gimp, Next gfx, Swap gfx]
+    Map.lookup gimp (apiTags api m) @?= Just [gfx, www]
+    Map.lookup gfx (apiOrders api m) @?= Just [term, gimp]
+    Map.lookup www (apiOrders api m) @?= Just [gimp, browser]
+    apiRender api m @?= Map.fromList [(left, [term, gimp, browser]), (right, [])]
 
 secondTagB :: IO ()
 secondTagB = do
