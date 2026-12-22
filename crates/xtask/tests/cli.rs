@@ -5,14 +5,28 @@
     reason = "the helper is test code and should fail loudly"
 )]
 
+mod support;
+
 use std::fs;
 use std::process::{Command, Output};
 
+use std::path::Path;
+
+use support::{Repo, executable, hide, tree, without_git_env, write_file};
+
 fn xtask(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_xtask"))
-        .args(args)
-        .output()
-        .expect("xtask runs")
+    xtask_in(None, args)
+}
+
+/// Run the xtask binary with `args`, in `dir` when given, with no inherited
+/// `GIT_*` variables.
+fn xtask_in(dir: Option<&Path>, args: &[&str]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
+    without_git_env(&mut command).args(args);
+    if let Some(dir) = dir {
+        command.current_dir(dir);
+    }
+    command.output().expect("xtask runs")
 }
 
 #[test]
@@ -56,7 +70,7 @@ fn property_caps_prints_its_rules_line_after_the_refusals() {
     let budgets = dir.path().join("budgets.toml");
     fs::write(&budgets, "[properties]\nmax-cases = 10\n").expect("write");
     let props = dir.path().join("props.rs");
-    fs::write(&props, format!("{}(11)\n", "with_c\u{61}ses")).expect("write");
+    fs::write(&props, hide("{w}(11)\n", &[("w", "with_c\u{61}ses")])).expect("write");
     let out = xtask(&[
         "property-caps",
         "--budgets",
@@ -78,29 +92,20 @@ fn property_caps_reads_its_budgets_from_the_working_directory() {
     let dir = tempfile::tempdir().expect("temp dir");
     let props = dir.path().join("props.rs");
     fs::write(&props, "fn f() {}\n").expect("write");
-    let run = || {
-        Command::new(env!("CARGO_BIN_EXE_xtask"))
-            .current_dir(dir.path())
-            .args(["property-caps", "props.rs"])
-            .output()
-            .expect("xtask runs")
-    };
+    let run = || xtask_in(Some(dir.path()), &["property-caps", "props.rs"]);
     assert_eq!(run().status.code(), Some(2));
-    fs::create_dir_all(dir.path().join("checks")).expect("mkdir");
-    fs::write(
-        dir.path().join("checks/test-budgets.toml"),
+    write_file(
+        &dir.path().join("checks/test-budgets.toml"),
         "[properties]\nmax-cases = 10\n",
-    )
-    .expect("write");
+    );
     assert_eq!(run().status.code(), Some(0));
 }
 
 #[test]
 fn no_sleep_runs_on_the_files_it_is_given() {
-    let dir = tempfile::tempdir().expect("temp dir");
+    let source = hide("fn t() { {s}(d); }\n", &[("s", "sle\u{65}p")]);
+    let dir = tree(&[("crates/x/tests/a.rs", &source)]);
     let test = dir.path().join("crates/x/tests/a.rs");
-    fs::create_dir_all(test.parent().expect("parent")).expect("mkdir");
-    fs::write(&test, format!("fn t() {{ {}(d); }}\n", "sle\u{65}p")).expect("write");
     let out = xtask(&["no-sleep", test.to_str().expect("utf-8")]);
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains(":1: a test calls sleep."));
@@ -126,15 +131,13 @@ fn log_targets_runs_on_the_files_it_is_given() {
 
 #[test]
 fn unsafe_placement_runs_on_the_root_it_is_given() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let lib = dir.path().join("crates/wmonad-comp/src/lib.rs");
-    fs::create_dir_all(lib.parent().expect("parent")).expect("mkdir");
-    fs::write(
-        dir.path().join("crates/wmonad-comp/Cargo.toml"),
-        "[package]\nname = \"wmonad-comp\"\n",
-    )
-    .expect("write");
-    fs::write(&lib, "//! P.\n").expect("write");
+    let dir = tree(&[
+        (
+            "crates/wmonad-comp/Cargo.toml",
+            "[package]\nname = \"wmonad-comp\"\n",
+        ),
+        ("crates/wmonad-comp/src/lib.rs", "//! P.\n"),
+    ]);
     let out = xtask(&["unsafe-placement", dir.path().to_str().expect("utf-8")]);
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("the crate root lacks"));
@@ -162,13 +165,13 @@ fn adr_prints_its_advice_after_the_refusals() {
 
 #[test]
 fn core_reexports_runs_on_the_root_it_is_given() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    fs::create_dir_all(dir.path().join("haskell/wmonad/src")).expect("mkdir");
-    fs::write(
-        dir.path().join("haskell/wmonad/wmonad.cabal"),
-        "library core\n  hs-source-dirs: core\n",
-    )
-    .expect("write");
+    let dir = tree(&[
+        (
+            "haskell/wmonad/wmonad.cabal",
+            "library core\n  hs-source-dirs: core\n",
+        ),
+        ("haskell/wmonad/src/.keep", ""),
+    ]);
     let out = xtask(&["core-reexports", dir.path().to_str().expect("utf-8")]);
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("the core library is not private."));
@@ -176,13 +179,7 @@ fn core_reexports_runs_on_the_root_it_is_given() {
 
 #[test]
 fn internal_fences_runs_on_the_root_it_is_given() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    fs::create_dir_all(dir.path().join("haskell/A/Internal")).expect("mkdir");
-    fs::write(
-        dir.path().join("haskell/A/Internal/B.hs"),
-        "module A.Internal.B () where\n",
-    )
-    .expect("write");
+    let dir = tree(&[("haskell/A/Internal/B.hs", "module A.Internal.B () where\n")]);
     let out = xtask(&["internal-fences", dir.path().to_str().expect("utf-8")]);
     assert_eq!(out.status.code(), Some(1));
     assert!(
@@ -219,35 +216,11 @@ fn waits_budget_passes_a_failing_commands_exit_code_on() {
 
 #[test]
 fn waits_rule_history_reads_the_rule_files_git_knows() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let mut init = Command::new("git");
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("GIT_") {
-            init.env_remove(name);
-        }
-    }
-    assert!(
-        init.current_dir(dir.path())
-            .args(["init", "-q"])
-            .status()
-            .expect("git runs")
-            .success()
-    );
-    fs::create_dir_all(dir.path().join("docs/agents")).expect("mkdir");
-    fs::write(dir.path().join("AGENTS.md"), "- Log less.\n").expect("write");
-    fs::write(dir.path().join("docs/agents/a.md"), "- Fixed in #42.\n").expect("write");
-    fs::write(dir.path().join("notes.md"), "- Fixed in #43.\n").expect("write");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("GIT_") {
-            command.env_remove(name);
-        }
-    }
-    let out = command
-        .current_dir(dir.path())
-        .arg("rule-history")
-        .output()
-        .expect("xtask runs");
+    let repo = Repo::init();
+    write_file(&repo.path().join("AGENTS.md"), "- Log less.\n");
+    write_file(&repo.path().join("docs/agents/a.md"), "- Fixed in #42.\n");
+    write_file(&repo.path().join("notes.md"), "- Fixed in #43.\n");
+    let out = xtask_in(Some(repo.path()), &["rule-history"]);
     assert_eq!(out.status.code(), Some(1));
     let text = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -261,10 +234,10 @@ fn waits_rule_history_reads_the_rule_files_git_knows() {
 
 #[test]
 fn prose_takes_the_root_then_the_files() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    fs::create_dir_all(dir.path().join("docs/agents")).expect("mkdir");
-    fs::write(dir.path().join("docs/agents/r.md"), "Do this; do that.\n").expect("write");
-    fs::write(dir.path().join("README.md"), "Fine.\n").expect("write");
+    let dir = tree(&[
+        ("docs/agents/r.md", "Do this; do that.\n"),
+        ("README.md", "Fine.\n"),
+    ]);
     let root = dir.path().to_str().expect("utf-8");
     let refused = xtask(&["prose", root, "docs/agents/r.md"]);
     assert_eq!(refused.status.code(), Some(1));
@@ -284,18 +257,15 @@ fn prose_takes_the_root_then_the_files() {
 
 #[test]
 fn waits_doc_snippets_runs_the_ghc_it_is_given() {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().expect("temp dir");
-    fs::create_dir_all(dir.path().join("docs/snippets")).expect("mkdir");
-    fs::write(dir.path().join("README.md"), "```haskell\nx :: Int\n```\n").expect("write");
-    fs::write(
-        dir.path().join("docs/snippets/A.hs"),
-        "-- snippet: x\nx :: Int\n-- end snippet\n",
-    )
-    .expect("write");
+    let dir = tree(&[
+        ("README.md", "```haskell\nx :: Int\n```\n"),
+        (
+            "docs/snippets/A.hs",
+            "-- snippet: x\nx :: Int\n-- end snippet\n",
+        ),
+    ]);
     let ghc = dir.path().join("fake-ghc");
-    fs::write(&ghc, "#!/bin/sh\necho type error\nexit 1\n").expect("write");
-    fs::set_permissions(&ghc, fs::Permissions::from_mode(0o755)).expect("chmod");
+    executable(&ghc, "#!/bin/sh\necho type error\nexit 1\n");
     let root = dir.path().to_str().expect("utf-8");
     let out = xtask(&["doc-snippets", "--ghc", ghc.to_str().expect("utf-8"), root]);
     assert_eq!(out.status.code(), Some(1));
@@ -308,143 +278,51 @@ fn waits_doc_snippets_runs_the_ghc_it_is_given() {
     assert_eq!(missing.status.code(), Some(2));
 }
 
-/// Run git in `dir` with no inherited `GIT_*` variables and no global or
-/// system config, so a signing or hooks setting cannot change the result.
-fn git(dir: &std::path::Path, args: &[&str]) -> Output {
-    let mut command = Command::new("git");
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("GIT_") {
-            command.env_remove(name);
-        }
-    }
-    command
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .expect("git runs")
-}
-
 /// `xtask commit-msg` on `message`, run in the repository `dir`.
-fn commit_msg(dir: &std::path::Path, message: &str) -> Output {
-    let file = dir.join("MSG");
-    fs::write(&file, message).expect("write");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("GIT_") {
-            command.env_remove(name);
-        }
-    }
-    command
-        .current_dir(dir)
-        .args(["commit-msg", "MSG"])
-        .output()
-        .expect("xtask runs")
+fn commit_msg(dir: &Path, message: &str) -> Output {
+    fs::write(dir.join("MSG"), message).expect("write");
+    xtask_in(Some(dir), &["commit-msg", "MSG"])
 }
 
 #[test]
 fn waits_commit_msg_refuses_a_bad_message_unless_git_is_merging() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    assert!(git(dir.path(), &["init", "-q"]).status.success());
-    assert!(
-        git(
-            dir.path(),
-            &[
-                "-c",
-                "user.name=t",
-                "-c",
-                "user.email=t@example.invalid",
-                "commit",
-                "-q",
-                "--allow-empty",
-                "-m",
-                "Base"
-            ]
-        )
-        .status
-        .success()
-    );
+    let repo = Repo::init();
+    repo.commit(&[], "Base");
+    let dir = repo.path();
     let bad = "Fix the crash\n\nWhy.\n";
-    let refused = commit_msg(dir.path(), bad);
+    let refused = commit_msg(dir, bad);
     assert_eq!(refused.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&refused.stderr).contains("not in Title Case"));
     assert_eq!(
-        commit_msg(dir.path(), "Fix The Crash\n\nWhy.\n")
-            .status
-            .code(),
+        commit_msg(dir, "Fix The Crash\n\nWhy.\n").status.code(),
         Some(0)
     );
-    let head = git(dir.path(), &["rev-parse", "HEAD"]);
-    fs::write(dir.path().join(".git/MERGE_HEAD"), head.stdout).expect("write");
-    assert_eq!(commit_msg(dir.path(), bad).status.code(), Some(0));
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    fs::write(dir.join(".git/MERGE_HEAD"), head.stdout).expect("write");
+    assert_eq!(commit_msg(dir, bad).status.code(), Some(0));
 }
 
 #[test]
 fn waits_changelog_checks_the_branch_in_the_current_folder() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let commit = |message: &str| {
-        let args = [
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@example.invalid",
-            "commit",
-            "-q",
-            "-m",
-            message,
-        ];
-        assert!(git(dir.path(), &["add", "-A"]).status.success());
-        assert!(git(dir.path(), &args).status.success());
-    };
-    assert!(
-        git(dir.path(), &["init", "-q", "-b", "master"])
-            .status
-            .success()
-    );
-    fs::write(dir.path().join("README.md"), "base\n").expect("write");
-    commit("base");
-    assert!(
-        git(dir.path(), &["checkout", "-q", "-b", "topic"])
-            .status
-            .success()
-    );
-    fs::create_dir_all(dir.path().join("examples")).expect("mkdir");
-    fs::write(dir.path().join("examples/a"), "x\n").expect("write");
-    commit("change");
-    let run = || {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
-        for (name, _) in std::env::vars_os() {
-            if name.to_string_lossy().starts_with("GIT_") {
-                command.env_remove(name);
-            }
-        }
-        command
-            .current_dir(dir.path())
-            .args(["changelog", "master"])
-            .output()
-            .expect("xtask runs")
-    };
+    let repo = Repo::init();
+    repo.commit(&[("README.md", "base\n")], "base");
+    repo.git(&["checkout", "-q", "-b", "topic"]);
+    repo.commit(&[("examples/a", "x\n")], "change");
+    let run = || xtask_in(Some(repo.path()), &["changelog", "master"]);
     let refused = run();
     assert_eq!(refused.status.code(), Some(1));
     assert!(
         String::from_utf8_lossy(&refused.stderr)
             .contains("(examples/a) but adds no changelog fragment")
     );
-    fs::create_dir_all(dir.path().join("changelog.d")).expect("mkdir");
-    fs::write(dir.path().join("changelog.d/1.feature.md"), "x\n").expect("write");
-    commit("fragment");
+    repo.commit(&[("changelog.d/1.feature.md", "x\n")], "fragment");
     assert_eq!(run().status.code(), Some(0));
 }
 
 #[test]
 fn waits_mutate_configs_runs_on_the_root_it_is_given() {
     let dir = tempfile::tempdir().expect("temp dir");
-    let write = |path: &str, text: &str| {
-        let file = dir.path().join(path);
-        fs::create_dir_all(file.parent().expect("parent")).expect("mkdir");
-        fs::write(file, text).expect("write");
-    };
+    let write = |path: &str, text: &str| write_file(&dir.path().join(path), text);
     write(".hlint.yaml", "- ignore: {}\n");
     write("checks/hlint-core.yaml", "\n");
     write(
@@ -474,29 +352,16 @@ fn waits_mutate_configs_runs_on_the_root_it_is_given() {
 
 #[test]
 fn waits_console_places_checks_the_rust_files_git_knows() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    assert!(git(dir.path(), &["init", "-q"]).status.success());
-    let exception = format!(
-        "#[expect({}, reason = \"r\")]\nfn f() {{}}\n",
-        ["clippy", "disallowed_methods"].join("::")
+    let repo = Repo::init();
+    let dir = repo.path();
+    let exception = hide(
+        "#[expect({lint}, reason = \"r\")]\nfn f() {}\n",
+        &[("lint", "clippy::disallowed_m\u{65}thods")],
     );
-    fs::create_dir_all(dir.path().join("crates/a/src")).expect("mkdir");
-    fs::write(dir.path().join("crates/a/src/console.rs"), &exception).expect("write");
-    let run = || {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
-        for (name, _) in std::env::vars_os() {
-            if name.to_string_lossy().starts_with("GIT_") {
-                command.env_remove(name);
-            }
-        }
-        command
-            .current_dir(dir.path())
-            .arg("console-places")
-            .output()
-            .expect("xtask runs")
-    };
+    write_file(&dir.join("crates/a/src/console.rs"), &exception);
+    let run = || xtask_in(Some(dir), &["console-places"]);
     assert_eq!(run().status.code(), Some(0));
-    fs::write(dir.path().join("crates/a/src/main.rs"), &exception).expect("write");
+    fs::write(dir.join("crates/a/src/main.rs"), &exception).expect("write");
     let refused = run();
     assert_eq!(refused.status.code(), Some(1));
     assert!(

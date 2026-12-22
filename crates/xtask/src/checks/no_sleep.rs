@@ -13,6 +13,7 @@ use thiserror::Error;
 
 use crate::files::{self, ListError, ReadError};
 use crate::refusal::Refusal;
+use crate::regexes::pattern;
 
 /// Each sleep and the name the refusal gives it.
 static SLEEPS: LazyLock<[(Regex, &str); 3]> = LazyLock::new(|| {
@@ -26,11 +27,6 @@ static RUST_TESTS: LazyLock<Regex> = LazyLock::new(|| pattern(r"(^|/)crates/[^/]
 static RUST_SRC: LazyLock<Regex> = LazyLock::new(|| pattern(r"(^|/)crates/[^/]+/src/.*\.rs$"));
 static HASKELL_TESTS: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"(^|/)haskell/[^/]+/test/.*\.hs$"));
-
-/// A pattern written in this file, which the tests compile.
-fn pattern(text: &str) -> Regex {
-    Regex::new(text).unwrap_or_else(|err| unreachable!("a fixed pattern compiles: {err}"))
-}
 
 /// A test that sleeps.
 #[derive(Debug, PartialEq, Eq)]
@@ -77,15 +73,9 @@ pub(crate) enum NoSleepError {
 ///
 /// Fails when the files cannot be listed, or a test file cannot be read.
 pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<Sleep>, NoSleepError> {
-    let listed;
-    let paths = if paths.is_empty() {
-        listed = files::git_files(Path::new("."), &["crates", "haskell"])?;
-        &listed
-    } else {
-        paths
-    };
+    let paths = files::given_or_listed(Path::new("."), paths, &["crates", "haskell"])?;
     let mut refusals = Vec::new();
-    for path in paths {
+    for path in paths.iter() {
         let name = path.to_string_lossy();
         let whole = RUST_TESTS.is_match(&name) || HASKELL_TESTS.is_match(&name);
         if whole || RUST_SRC.is_match(&name) {
@@ -128,26 +118,24 @@ fn check(path: &Path, text: &str, whole: bool) -> Vec<Sleep> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
     use crate::refusal::report;
+    use crate::support::{hide, tree};
 
     /// Fixture text with each `{sleep}`, `{delay}` and `{with_cases}` filled
     /// in at run time, so this file never holds a sleep the check would
     /// refuse.
     fn fixture(text: &str) -> String {
-        text.replace("{sleep}", "sle\u{65}p")
-            .replace("{delay}", "thread\u{44}elay")
+        hide(
+            text,
+            &[("sleep", "sle\u{65}p"), ("delay", "thread\u{44}elay")],
+        )
     }
 
     /// Run the check on one file at `path` under a fresh root.
     fn refusals(path: &str, text: &str) -> Vec<Sleep> {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join(path);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(&file, text).unwrap();
-        run(&[file]).unwrap()
+        let dir = tree(&[(path, text)]);
+        run(&[dir.path().join(path)]).unwrap()
     }
 
     fn names(found: &[Sleep]) -> Vec<&str> {

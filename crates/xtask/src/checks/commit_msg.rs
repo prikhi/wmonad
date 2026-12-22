@@ -11,6 +11,7 @@ use regex::Regex;
 
 use crate::files::ReadError;
 use crate::refusal::{Refusal, report};
+use crate::regexes::pattern;
 
 /// The longest subject, in characters.
 pub(crate) const MAX_SUBJECT: usize = 72;
@@ -20,11 +21,6 @@ static SCISSORS: LazyLock<Regex> = LazyLock::new(|| pattern("^# -{8,} >8 -{8,}$"
 static ISSUE: LazyLock<Regex> = LazyLock::new(|| pattern("#[0-9]"));
 static CODE_SPAN: LazyLock<Regex> = LazyLock::new(|| pattern("`[^`]*`"));
 static LIST_ITEM: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*([-*+]|[0-9]+[.)])\s"));
-
-/// A pattern written in this file, which the tests compile.
-fn pattern(text: &str) -> Regex {
-    Regex::new(text).unwrap_or_else(|err| unreachable!("a fixed pattern compiles: {err}"))
-}
 
 /// The first rule a message breaks.
 #[derive(Debug, PartialEq, Eq)]

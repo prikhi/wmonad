@@ -10,8 +10,6 @@ module SocketTest (tests, childRole, childMain) where
 import Control.Concurrent.STM (atomically, newTQueueIO, readTQueue, writeTQueue)
 import Control.Exception (finally, throwIO)
 import Control.Monad (forever, (>=>))
-import Data.ByteString (ByteString)
-import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BC
 import Foreign.StablePtr (newStablePtr)
 import Network.Socket (
@@ -25,7 +23,7 @@ import Network.Socket (
     socketToHandle,
     withFdSocket,
  )
-import Network.Socket.ByteString (recv, sendAll)
+import Network.Socket.ByteString (sendAll)
 import System.Environment (getEnvironment, getExecutablePath)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess), exitWith)
 import System.IO (Handle, IOMode (ReadMode, ReadWriteMode), openFile)
@@ -45,8 +43,9 @@ import System.Process.Typed (
     withProcessTerm,
  )
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
-import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
+import Test.Tasty.HUnit (testCase, (@?=))
 import WMonad.Runtime.Socket (AdoptError (StdinNotASocket), adoptSocket, forkReader)
+import WMonad.Test.Socket (recvExactly, recvLine)
 
 tests :: TestTree
 tests =
@@ -99,23 +98,23 @@ report stdinTarget closeOnExec =
 
 talks :: IO ()
 talks = withWm $ \socket _ -> do
-    firstLine socket >>= (@?= BC.pack (report "/dev/null" True))
+    recvLine socket >>= (@?= BC.pack (report "/dev/null" True))
     sendAll socket (BC.pack "ping")
-    recvExactly socket 4 >>= (@?= BC.pack "ping")
+    recvExactly 4 socket >>= (@?= BC.pack "ping")
 
 exitsOnClose :: IO ()
 exitsOnClose = withWm $ \socket wm -> do
-    _ <- firstLine socket
+    recvLine socket >>= (@?= BC.pack (report "/dev/null" True))
     -- Positive control: the WM is alive and answering before the close.
     sendAll socket (BC.pack "ping")
-    _ <- recvExactly socket 4
+    recvExactly 4 socket >>= (@?= BC.pack "ping")
     getExitCode wm >>= (@?= Nothing)
     close socket
     waitExitCode wm >>= (@?= ExitSuccess)
 
 exitsOnThrow :: IO ()
 exitsOnThrow = withWm $ \socket wm -> do
-    _ <- firstLine socket
+    recvLine socket >>= (@?= BC.pack (report "/dev/null" True))
     sendAll socket (BC.pack "boom")
     waitExitCode wm >>= (@?= ExitFailure 1)
 
@@ -150,27 +149,3 @@ wmConfig stdinHandle = do
             . setCloseFds True
             $ proc exe []
         )
-
--- | Read up to and including the first newline.
-firstLine :: Socket -> IO ByteString
-firstLine socket = go BS.empty
-  where
-    go acc
-        | BC.elem '\n' acc = pure acc
-        | otherwise = do
-            chunk <- recv socket 4096
-            if BS.null chunk
-                then assertFailure ("end of file after " <> show acc)
-                else go (acc <> chunk)
-
--- | Read exactly this many bytes.
-recvExactly :: Socket -> Int -> IO ByteString
-recvExactly socket n = go BS.empty
-  where
-    go acc
-        | BS.length acc >= n = pure acc
-        | otherwise = do
-            chunk <- recv socket (n - BS.length acc)
-            if BS.null chunk
-                then assertFailure ("end of file after " <> show acc)
-                else go (acc <> chunk)

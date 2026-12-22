@@ -15,23 +15,19 @@ use thiserror::Error;
 
 use crate::files::{self, ListError, ReadError};
 use crate::refusal::Refusal;
+use crate::regexes::pattern;
 
-/// A tracing macro whose first argument is `target:` (tracing takes it
-/// nowhere else), or `#[instrument]` with `target =` among its own
-/// arguments. The `target` group is the word itself. The `log` group marks
+/// A tracing macro with `target:` first, or after a `name:` (tracing takes
+/// it in those two places only), or `#[instrument]` with `target =` among
+/// its own arguments. The `target` group is the word itself. The `log` group marks
 /// a `log::` macro, which a test may call to stand in for a dependency.
 static HAND_TARGET: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
-        r"(?P<log>\blog::)?\b(?:(?:trace|debug|info|warn|error)(?:_span)?|(?:event_|span_)?enabled|event|span)!\s*\(\s*(?P<target>target)\s*:(?:[^:]|$)|#\[\s*(?:tracing::)?instrument\s*\((?:[^()]|\([^()]*\))*?\b(?P<attr>target)\s*=",
+        r#"(?P<log>\blog::)?\b(?:(?:trace|debug|info|warn|error)(?:_span)?|(?:event_|span_)?enabled|event|span)!\s*\(\s*(?:name\s*:\s*(?:"(?:[^"\\]|\\.)*"|[^,]*),\s*)?(?P<target>target)\s*:(?:[^:]|$)|#\[\s*(?:tracing::)?instrument\s*\((?:[^()]|\([^()]*\))*?\b(?P<attr>target)\s*="#,
     )
 });
 static RUST_FILE: LazyLock<Regex> = LazyLock::new(|| pattern(r"(^|/)crates/.*\.rs$"));
 static RUST_TESTS: LazyLock<Regex> = LazyLock::new(|| pattern("(^|/)crates/[^/]+/tests/"));
-
-/// A pattern written in this file, which the tests compile.
-fn pattern(text: &str) -> Regex {
-    Regex::new(text).unwrap_or_else(|err| unreachable!("a fixed pattern compiles: {err}"))
-}
 
 /// A log target written by hand.
 #[derive(Debug, PartialEq, Eq)]
@@ -76,15 +72,9 @@ pub(crate) enum LogTargetsError {
 ///
 /// Fails when the files cannot be listed, or a Rust file cannot be read.
 pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<HandTarget>, LogTargetsError> {
-    let listed;
-    let paths = if paths.is_empty() {
-        listed = files::git_files(Path::new("."), &["crates"])?;
-        &listed
-    } else {
-        paths
-    };
+    let paths = files::given_or_listed(Path::new("."), paths, &["crates"])?;
     let mut refusals = Vec::new();
-    for path in paths {
+    for path in paths.iter() {
         if RUST_FILE.is_match(&path.to_string_lossy()) {
             refusals.extend(check(path, &files::read(path)?));
         }
@@ -111,24 +101,20 @@ fn check(path: &Path, text: &str) -> Vec<HandTarget> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
     use crate::refusal::report;
+    use crate::support::{hide, tree};
 
     /// Fixture text with each `{t}` filled in at run time, so this file
     /// never holds a target the check would refuse.
     fn fixture(text: &str) -> String {
-        text.replace("{t}", "t\u{61}rget")
+        hide(text, &[("t", "t\u{61}rget")])
     }
 
     /// Run the check on one file at `path` under a fresh root.
     fn refusals(path: &str, text: &str) -> Vec<HandTarget> {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join(path);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(&file, fixture(text)).unwrap();
-        run(&[file]).unwrap()
+        let dir = tree(&[(path, &fixture(text))]);
+        run(&[dir.path().join(path)]).unwrap()
     }
 
     fn lines(found: &[HandTarget]) -> Vec<usize> {
@@ -155,6 +141,19 @@ mod tests {
             lines(&refusals("crates/a/src/lib.rs", text)),
             [2, 3, 4, 5, 6, 7, 8]
         );
+    }
+
+    #[test]
+    fn a_target_after_a_name_is_refused() {
+        // tracing takes `name:` before `target:` in every event macro.
+        let text = "fn f() {\n    info!(name: \"n\", {t}: \"a\", \"x\");\n    event!(\n        name: \"n\",\n        {t}: \"a\",\n        Level::INFO,\n        \"x\"\n    );\n}\n";
+        assert_eq!(lines(&refusals("crates/a/src/lib.rs", text)), [2, 5]);
+    }
+
+    #[test]
+    fn a_comma_in_the_name_hides_no_target() {
+        let text = "fn f() { info!(name: \"a, \\\"b\\\", c\", {t}: \"t\", \"x\"); }\n";
+        assert_eq!(lines(&refusals("crates/a/src/lib.rs", text)), [1]);
     }
 
     #[test]
