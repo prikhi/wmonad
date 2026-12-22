@@ -46,6 +46,11 @@ weighed.
   thin. Its Context quotes the acceptance.
 - **Thin evidence:** an ADR that waits on a spike stays Proposed until
   the spike reports, whoever accepts it.
+- **Added after the acceptance:** the owner accepts what the digest
+  showed. A decision, an alternative or a claim that the agent adds or
+  changes afterwards goes back to the owner in session before the pull
+  request opens. This covers an answer to a review finding too. Without
+  the owner's word on it, the ADR lands as Proposed.
 
 A rejected decision gets the status Rejected, and the record stays as the
 reason the idea was dropped. Each later change of status is a pull
