@@ -779,6 +779,8 @@ so its caller can report why.
   output always shows a tag, so its last view cannot be toggled off.
 - Moving a window puts it on one tag and takes it off every other. The
   tag may be on another output. The window's home output then changes.
+  That output need not be connected (ADR 0025). No output shows the
+  window until issue #91 gives its tag a host.
 - Toggling a tag on a window adds or removes a tag of the window's home
   output. A window keeps its last tag, so that toggle is refused. A tag
   on another output is refused until the pull exists (#83).
@@ -1471,6 +1473,12 @@ model. They cover:
   moves it
 - the tag independence property: an operation on one tag never changes
   another tag's order
+- the outputs show each window at most once
+- toggling a tag on a window twice restores the window's tags
+- only opening and closing a window change which windows the model
+  holds
+- stepping through an output's tags visits each once, and the previous
+  tag is the one viewed before
 - codec round trips
 
 **Replay.** Flight-recorder traces replay into the WM alone, exactly. A

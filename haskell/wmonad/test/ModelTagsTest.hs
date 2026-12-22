@@ -6,6 +6,7 @@ module ModelTagsTest (tests) where
 import Control.Monad (void)
 import Data.Either (fromRight)
 import Data.Foldable (for_, toList)
+import Data.Kind (Type)
 import Data.List (nub, sort)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
@@ -123,9 +124,19 @@ named model op = case op of
   where
     tagsNow w = maybe [] toList (tagsOf w model)
 
--- | Each tag of either model, with its windows and its focus in both.
-tagsAcross :: Model -> Model -> [(TagId, ([WindowId], Maybe WindowId), ([WindowId], Maybe WindowId))]
-tagsAcross before after = [(tag, on before, on after) | tag <- nub (tagIds before <> tagIds after), let on m = (concat (windowsOn tag m), focusOn tag m)]
+-- | One tag before and after an operation.
+type Change :: Type
+data Change = Change
+    { changeTag :: TagId
+    , changeWas :: ([WindowId], Maybe WindowId)
+    -- ^ The tag's windows and its focus before.
+    , changeIs :: ([WindowId], Maybe WindowId)
+    -- ^ The tag's windows and its focus after.
+    }
+
+-- | Each tag of either model, in both.
+tagsAcross :: Model -> Model -> [Change]
+tagsAcross before after = [Change tag (on before) (on after) | tag <- nub (tagIds before <> tagIds after), let on m = (concat (windowsOn tag m), focusOn tag m)]
 
 otherTagsUntouched :: Property
 otherTagsUntouched = property $ do
@@ -136,8 +147,8 @@ otherTagsUntouched = property $ do
         changed = observe after /= observe model
     classify "a tag is added to a window" (changed && isToggle op && length (snd (observe after)) == length (snd (observe model)))
     classify "a window moves" (changed && isMove op)
-    for_ (tagsAcross model after) $ \(tag, was, is) ->
-        if tag `elem` tags then pure () else annotateShow tag >> was === is
+    for_ (tagsAcross model after) $ \change ->
+        if changeTag change `elem` tags then pure () else annotateShow (changeTag change) >> changeWas change === changeIs change
   where
     isToggle = \case ToggleTag{} -> True; _ -> False
     isMove = \case Move{} -> True; _ -> False
@@ -148,8 +159,8 @@ othersKeepOrder = property $ do
     op <- forAll (genOpOn model)
     let after = applyOp model op
         without = maybe id (\w -> filter (/= w)) (snd (named model op))
-    for_ (tagsAcross model after) $ \(tag, (was, _), (is, _)) ->
-        annotateShow tag >> without was === without is
+    for_ (tagsAcross model after) $ \change ->
+        annotateShow (changeTag change) >> without (fst (changeWas change)) === without (fst (changeIs change))
 
 toggleTwice :: Property
 toggleTwice = property $ do
