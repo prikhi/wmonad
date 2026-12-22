@@ -122,6 +122,13 @@ enum Task {
         #[arg(default_value = ".")]
         root: PathBuf,
     },
+    /// Print `yes` when the branch, with its uncommitted files, changes
+    /// a lint setting, `checks/` or what the lint mutants depend on since
+    /// it left BASE, and `no` when not.
+    LintSettingsChanged {
+        /// The branch this one merges into, such as origin/master.
+        base: String,
+    },
     /// Keep every ADR in one shape.
     Adr {
         /// The ADRs to check; with none, every ADR git knows.
@@ -174,6 +181,18 @@ fn main() -> ExitCode {
         Task::CommitMsg { file } => finish(checks::commit_msg::run(&file)),
         Task::Changelog { base } => finish(checks::changelog::run(Path::new("."), &base)),
         Task::MutateConfigs { root } => finish(checks::mutate_configs::run(&root)),
+        Task::LintSettingsChanged { base } => {
+            match checks::mutate_configs::settings_changed(Path::new("."), &base) {
+                Ok(changed) => {
+                    let text = if changed { "yes\n" } else { "no\n" };
+                    match console::answer(text) {
+                        Ok(()) => ExitCode::SUCCESS,
+                        Err(err) => fail("lint-settings-changed", &err),
+                    }
+                }
+                Err(err) => fail("lint-settings-changed", &err),
+            }
+        }
         Task::Adr { files } => finish(checks::adr::run(&files)),
         Task::CoreReexports { root } => finish(checks::core_reexports::run(&root)),
         Task::InternalFences { root } => finish(checks::internal_fences::run(&root)),
@@ -181,13 +200,20 @@ fn main() -> ExitCode {
     }
 }
 
+/// Report that `task` could not run, and exit 2.
+fn fail(task: &str, err: &dyn std::error::Error) -> ExitCode {
+    console::report(&format!("{task}: {err}\n"));
+    ExitCode::from(2)
+}
+
 /// Print a check's refusals or its error, and pick the exit code.
 fn finish<R: Refusal, E: std::error::Error>(result: Result<Vec<R>, E>) -> ExitCode {
-    let (text, code) = match result {
-        Ok(refusals) if refusals.is_empty() => return ExitCode::SUCCESS,
-        Ok(refusals) => (R::stderr(&refusals), 1),
-        Err(err) => (format!("{}: {err}\n", R::CHECK), 2),
-    };
-    console::report(&text);
-    ExitCode::from(code)
+    match result {
+        Ok(refusals) if refusals.is_empty() => ExitCode::SUCCESS,
+        Ok(refusals) => {
+            console::report(&R::stderr(&refusals));
+            ExitCode::from(1)
+        }
+        Err(err) => fail(R::CHECK, &err),
+    }
 }
