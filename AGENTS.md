@@ -35,7 +35,7 @@ outside contributor.
 - **Rule files**: this file and the files in `docs/agents/`.
 - `just`: the task runner. Its recipes live in `justfile`.
 - **CI**: the GitHub Actions run on every pull request and every push to
-  `master`. It runs `nix flake check`, the same as `just check`.
+  `master`. It runs `nix flake check` and the mutation runs (`testing.md`).
 - `S-needs-owner` and `friction`: issue labels (`docs/agents/planning.md`).
 
 ## Commands
@@ -44,7 +44,7 @@ outside contributor.
 nix develop        # the dev shell, which also installs the git hooks
 just               # list the recipes
 just check-fast    # format, lint, spelling, rule files, prose, doc snippets, the checks' tests (pre-push)
-just check         # everything CI runs (nix flake check)
+just check         # everything CI runs on master (flake checks, every mutant)
 ```
 
 When you commit, the formatters and linters run on the staged files, and

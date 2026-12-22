@@ -31,9 +31,11 @@ the owner's manual checklist on their machine (`planning.md`, "Dogfooding").
   test done, break the code it covers and watch the test fail. A test that
   cannot fail proves nothing. Mutation testing exists to find such tests.
 - `xtask mutate-configs` turns off each lint setting in turn and runs
-  `checks/test-checks`, and cargo-mutants mutates `xtask`. Check-fast mutates the `xtask` lines a
-  branch changes against `master`, and CI mutates all of `xtask`. Each
-  mutant reported as missed needs a test that kills it.
+  `checks/test-checks`, and cargo-mutants mutates `xtask`. Check-fast and
+  CI on a pull request mutate the `xtask` lines a branch changes against
+  `master`. CI on a pull request runs `mutate-configs` only when it changes
+  a lint setting or `checks/`. CI on `master` runs every mutant of both.
+  Each mutant reported as missed needs a test that kills it.
 - Each negative test has a positive control beside it: the same setup
   where the check must pass.
 - Flaky is failing: a test that passes only on retry counts as failing.
