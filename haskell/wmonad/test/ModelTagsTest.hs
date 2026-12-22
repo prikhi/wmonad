@@ -64,11 +64,6 @@ tests =
 
 -- Fixed values -----------------------------------------------------------
 
-termTag, wwwTag, ghostTag :: TagId
-termTag = TagId left term
-wwwTag = TagId left www
-ghostTag = TagId left ghost
-
 spec :: NonEmpty TagName
 spec = term :| [www]
 

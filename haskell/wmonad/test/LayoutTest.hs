@@ -144,12 +144,6 @@ layoutNames = do
 
 -- Shipped ----------------------------------------------------------------
 
--- | The tiling parameters with this ratio and this many masters.
-tiling :: Rational -> Int -> Tiling
-tiling ratio count = case (masterRatio ratio, masterCount count) of
-    (Just r, Just c) -> Tiling r c
-    _ -> error "not a tiling parameter"
-
 -- | Half the screen for one master, which gives round numbers.
 half :: Tiling
 half = tiling 0.5 1
@@ -347,7 +341,7 @@ widthPicks = do
 
 naming :: IO ()
 naming = do
-    let grid = either (error . show) id (mkLayoutName "grid")
+    let grid = valid (mkLayoutName "grid")
         both = named grid (ifWider 1000 tall full)
     activeName (Rect 0 0 1200 500) both @?= grid
     activeName (Rect 0 0 800 500) both @?= grid

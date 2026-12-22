@@ -12,6 +12,7 @@ module WMonad.Test (
     right,
     window,
     plainProps,
+    tiling,
 
     -- * Rectangles
     inside,
@@ -72,6 +73,12 @@ inside outer r =
         && rectY r >= rectY outer
         && rectX r + rectWidth r <= rectX outer + rectWidth outer
         && rectY r + rectHeight r <= rectY outer + rectHeight outer
+
+-- | The tiling parameters with this ratio and this many masters, which must both be valid.
+tiling :: Rational -> Int -> Tiling
+tiling ratio count = case (masterRatio ratio, masterCount count) of
+    (Just r, Just c) -> Tiling r c
+    _ -> error ("not a tiling parameter: " <> show (ratio, count))
 
 -- | A rectangle anywhere near the origin, possibly empty.
 genRect :: Gen Rect

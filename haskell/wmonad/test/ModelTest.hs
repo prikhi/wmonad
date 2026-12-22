@@ -180,8 +180,8 @@ firstOutput = do
     let model = connectOutput (term :| [www]) right (Rect 1920 0 1920 1080) (connectOutput (term :| [www]) left screen emptyModel)
     focusedOutput model @?= Just left
     outputIds model @?= [left, right]
-    tagIds model @?= [TagId left term, TagId left www, TagId right term, TagId right www]
-    viewedOn left model @?= [TagId left term]
+    tagIds model @?= [termTag, wwwTag, TagId right term, TagId right www]
+    viewedOn left model @?= [termTag]
     viewedOn right model @?= [TagId right term]
     rectOf right model @?= Just (Rect 1920 0 1920 1080)
     focusedOutput emptyModel @?= Nothing
@@ -192,31 +192,31 @@ reconnect = do
     let resized = connectOutput (www :| [ghost]) left (Rect 0 0 800 600) base
     rectOf left resized @?= Just (Rect 0 0 800 600)
     viewedOn left resized @?= viewedOn left base
-    windowsOn (TagId left term) resized @?= Just [window 1]
-    tagIds resized @?= [TagId left ghost, TagId left term, TagId left www]
+    windowsOn termTag resized @?= Just [window 1]
+    tagIds resized @?= [ghostTag, termTag, wwwTag]
     focusedOutput resized @?= Just left
 
 insertPlaces :: IO ()
 insertPlaces = do
-    let model = valid (insertWindow defaultArrival (window 2) (plainProps "two") (TagId left term) base)
-    windowsOn (TagId left term) model @?= Just [window 2, window 1]
-    focusOn (TagId left term) model @?= Just (window 2)
-    tagsOf (window 2) model @?= Just (TagId left term :| [])
+    let model = valid (insertWindow defaultArrival (window 2) (plainProps "two") termTag base)
+    windowsOn termTag model @?= Just [window 2, window 1]
+    focusOn termTag model @?= Just (window 2)
+    tagsOf (window 2) model @?= Just (termTag :| [])
     propsOf (window 2) model @?= Just (plainProps "two")
     windowIds model @?= [window 1, window 2]
-    windowsOn (TagId left www) model @?= Just []
-    focusOn (TagId left www) model @?= Nothing
-    windowsOn (TagId left ghost) model @?= Nothing
+    windowsOn wwwTag model @?= Just []
+    focusOn wwwTag model @?= Nothing
+    windowsOn ghostTag model @?= Nothing
     -- The newest window has the focus whatever its id: 5 opens, then 3.
-    let older = valid (insertWindow defaultArrival (window 3) (plainProps "three") (TagId left term) (valid (insertWindow defaultArrival (window 5) (plainProps "five") (TagId left term) base)))
-    windowsOn (TagId left term) older @?= Just [window 3, window 5, window 1]
-    focusOn (TagId left term) older @?= Just (window 3)
+    let older = valid (insertWindow defaultArrival (window 3) (plainProps "three") termTag (valid (insertWindow defaultArrival (window 5) (plainProps "five") termTag base)))
+    windowsOn termTag older @?= Just [window 3, window 5, window 1]
+    focusOn termTag older @?= Just (window 3)
 
 insertRefuses :: IO ()
 insertRefuses = do
     let refused w tag = either Just (const Nothing) (insertWindow defaultArrival w (plainProps "x") tag base)
-    refused (window 1) (TagId left www) @?= Just (WindowExists (window 1))
-    refused (window 2) (TagId left www) @?= Nothing
+    refused (window 1) wwwTag @?= Just (WindowExists (window 1))
+    refused (window 2) wwwTag @?= Nothing
 
 -- | A tag that no output got exists while a window is on it, and on an output that is not connected too.
 tagExistsByWindow :: IO ()
@@ -230,9 +230,9 @@ tagExistsByWindow = do
     windowsOn away (removeWindow (window 2) model) @?= Nothing
     tagIds (removeWindow (window 2) model) @?= tagIds base
     -- A tag that only a view names exists too.
-    let viewed = valid (viewToggle (TagId left ghost) base)
-    windowsOn (TagId left ghost) viewed @?= Just []
-    tagIds viewed @?= [TagId left ghost, TagId left term, TagId left www]
+    let viewed = valid (viewToggle ghostTag base)
+    windowsOn ghostTag viewed @?= Just []
+    tagIds viewed @?= [ghostTag, termTag, wwwTag]
 
 tagsAgreeWithWindows :: Property
 tagsAgreeWithWindows = property $ do
@@ -265,9 +265,7 @@ removeEverywhere = property $ do
 -- | Window 1 is on both tags that the output shows, between window 3 on one and window 2 on the other.
 visibleOnce :: IO ()
 visibleOnce = do
-    let termTag = TagId left term
-        wwwTag = TagId left www
-        withTwo = valid (insertWindow defaultArrival (window 2) (plainProps "two") wwwTag base)
+    let withTwo = valid (insertWindow defaultArrival (window 2) (plainProps "two") wwwTag base)
         both = valid (toggleTag defaultArrival wwwTag (window 1) withTwo)
         withThree = valid (insertWindow defaultArrival (window 3) (plainProps "three") termTag both)
         wwwFirst = valid (viewToggle termTag (valid (viewTag wwwTag withThree)))
@@ -284,16 +282,16 @@ visibleOnce = do
 -- | No operation moves a tag's focus yet, so the test gives window 1 a higher number by hand.
 focusNotMaster :: IO ()
 focusNotMaster = do
-    let two = valid (insertWindow defaultArrival (window 2) (plainProps "two") (TagId left term) base)
+    let two = valid (insertWindow defaultArrival (window 2) (plainProps "two") termTag base)
         refocused = onWindow (window 1) (\w -> w{windowSpots = NonEmptyMap.adjust (\spot -> spot{spotFocusedAt = 99}) term (windowSpots w)}) two
-    focusOn (TagId left term) two @?= Just (window 2)
-    windowsOn (TagId left term) refocused @?= Just [window 2, window 1]
-    focusOn (TagId left term) refocused @?= Just (window 1)
+    focusOn termTag two @?= Just (window 2)
+    windowsOn termTag refocused @?= Just [window 2, window 1]
+    focusOn termTag refocused @?= Just (window 1)
 
 -- | Three windows on one tag, the newest first: 3, 2, 1.
 removePassesFocus :: IO ()
 removePassesFocus = do
-    let tag = TagId left term
+    let tag = termTag
         three = foldl (\model n -> valid (insertWindow defaultArrival (window n) (plainProps "w") tag model)) base [2, 3]
         focused n = onWindow (window n) (\w -> w{windowSpots = NonEmptyMap.adjust (\spot -> spot{spotFocusedAt = 99}) term (windowSpots w)}) three
         after focus gone = let model = removeWindow (window gone) (focused focus) in (windowsOn tag model, focusOn tag model)
@@ -311,8 +309,8 @@ goes to the window after it, and not to the one that had it before.
 -}
 leavePassesFocus :: IO ()
 leavePassesFocus = do
-    let tag = TagId left term
-        other = TagId left www
+    let tag = termTag
+        other = wwwTag
         three = foldl (\model n -> valid (insertWindow defaultArrival (window n) (plainProps "w") tag model)) base [2, 3]
         shared = valid (toggleTag defaultArrival other (window 2) three)
         focused = onWindow (window 2) (\w -> w{windowSpots = NonEmptyMap.adjust (\spot -> spot{spotFocusedAt = 99}) term (windowSpots w)}) shared

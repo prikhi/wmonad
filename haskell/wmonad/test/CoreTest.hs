@@ -36,6 +36,8 @@ tests =
             , testCase "the master ratio and the master count come from the config" tilingFromConfig
             , testCase "the config's first layout places the windows" layoutFromConfig
             , testCase "the config says where a new window lands" arrivalFromConfig
+            , testCase "a layout that stacks raises the focused window" focusRaised
+            , testProperty "a window is raised only where the layout stacks, one for each output, and it is visible there" raisesOnlyStacked
             , testCase "the config's border policy and the number of outputs decide each border" bordersFromConfig
             , testProperty "an output has the focus once one is connected" focusAfterEveryEvent
             , testProperty "every visible window is placed once, inside its output" visiblePlaced
@@ -111,9 +113,7 @@ placedBy config = [(w, rect) | SetGeometry w rect <- concat (drop 4 (snd (run co
 
 tilingFromConfig :: IO ()
 tilingFromConfig = do
-    let with ratio count = case (masterRatio ratio, masterCount count) of
-            (Just r, Just c) -> defaultConfig{configTiling = Tiling r c}
-            _ -> error "not a tiling parameter"
+    let with ratio count = defaultConfig{configTiling = tiling ratio count}
     -- The default is 66% of the width for one master.
     placedBy defaultConfig @?= [(window 3, Rect 0 0 660 800), (window 2, Rect 660 0 340 400), (window 1, Rect 660 400 340 400)]
     placedBy (with 0.6 1) @?= [(window 3, Rect 0 0 600 800), (window 2, Rect 600 0 400 400), (window 1, Rect 600 400 400 400)]
@@ -125,6 +125,42 @@ arrivalFromConfig = do
     map fst (placedBy defaultConfig{configArrival = Arrival AtEnd True}) @?= [window 1, window 2, window 3]
     -- The first window has the focus, and each later one lands just after it.
     map fst (placedBy defaultConfig{configArrival = Arrival BelowFocus False}) @?= [window 1, window 3, window 2]
+
+{- | With each new window at the end, the order is 1, 2, 3. A layout that
+stacks raises the focused window after it places the windows, and a
+layout that tiles raises none.
+-}
+focusRaised :: IO ()
+focusRaised = do
+    let raised layouts focus = [w | Raise w <- concat (drop 4 (snd (run defaultConfig{configLayouts = layouts, configArrival = Arrival AtEnd focus} emptyModel threeWindows)))]
+    -- Each new window takes the focus: window 3 has it.
+    raised (full :| []) True @?= [window 3]
+    raised (tall :| []) True @?= []
+    -- No new window takes the focus: window 1 keeps it.
+    raised (full :| []) False @?= [window 1]
+    -- A layout chosen by width stacks or tiles as its branch does.
+    raised (ifWider 999 full tall :| []) True @?= [window 3]
+    raised (ifWider 1000 full tall :| []) True @?= []
+    -- The raise comes after every window of the output is placed, and the windows keep the tag's order.
+    let effects = concat (drop 4 (snd (run defaultConfig{configLayouts = full :| [], configArrival = Arrival AtEnd True} emptyModel threeWindows)))
+    [w | SetGeometry w _ <- effects] @?= [window 1, window 2, window 3]
+    drop (length effects - 1) effects @?= [Raise (window 3)]
+    -- With no window there is none to raise.
+    [() | Raise _ <- concat (snd (run defaultConfig{configLayouts = full :| []} emptyModel (take 2 threeWindows)))] @?= []
+
+raisesOnlyStacked :: Property
+raisesOnlyStacked = property $ do
+    config <- forAll genConfig
+    events <- forAll genEvents
+    let (model, effects) = run config emptyModel events
+        raised = case reverse effects of
+            [] -> []
+            lastEffects : _ -> [w | Raise w <- lastEffects]
+        first :| _ = configLayouts config
+        stacked = [output | output <- outputIds model, Just rect <- [rectOf output model], activeShape rect first == Stacks, not (null (visibleOn output model))]
+    H.cover 4 "an output stacks its windows" (not (null stacked))
+    length raised === length stacked
+    for_ (zip stacked raised) $ \(output, w) -> H.assert (w `elem` visibleOn output model)
 
 layoutFromConfig :: IO ()
 layoutFromConfig = do
@@ -150,6 +186,7 @@ bordersFromConfig = do
     command = \case
         SetGeometry w _ -> (w, "geometry")
         SetBorder w _ -> (w, "border")
+        Raise w -> (w, "raise")
 
 -- update -----------------------------------------------------------------
 
@@ -173,12 +210,12 @@ genEvents = do
 
 genConfig :: Gen Config
 genConfig = do
-    tiling <- genTiling
+    params <- genTiling
     layouts <- Gen.nonEmpty (Range.linear 1 3) genLayout
     tags <- Gen.nonEmpty (Range.linear 1 4) genTagName
     borders <- Gen.enumBounded
     arrival <- genArrival
-    pure defaultConfig{configTiling = tiling, configLayouts = layouts, configBorders = borders, configArrival = arrival, configTags = tags}
+    pure defaultConfig{configTiling = params, configLayouts = layouts, configBorders = borders, configArrival = arrival, configTags = tags}
 
 deterministic :: Property
 deterministic = property $ do
