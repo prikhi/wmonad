@@ -62,7 +62,7 @@ Outside contributors claim an issue with a draft pull request that has
 
 - CI is green on your pull request, and the pull request merges.
 - Docs change with user-visible behavior.
-- A changed decision gets a new or superseding ADR, written and accepted
+- A changed decision gets an amended or a new ADR, written and accepted
   as `docs/adr/README.md` says.
 - Status moves to In review when the pull request opens. It moves to Done
   when the pull request merges.
