@@ -300,7 +300,6 @@ fn typecheck(ghc: &Path, path: &Path, scratch: &Path) -> Result<Option<String>, 
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
 
     use super::*;
     use crate::support::write_file;
@@ -317,8 +316,10 @@ mod tests {
             write_file(&dir.path().join("docs/snippets/Sketch.hs"), text);
         }
         let ghc = dir.path().join("fake-ghc");
-        fs::write(&ghc, "#!/bin/sh\nfor f; do :; done\nif grep -q BROKEN \"$f\"; then echo \"$f: type error\"; exit 1; fi\n").unwrap();
-        fs::set_permissions(&ghc, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::support::executable(
+            &ghc,
+            "#!/bin/sh\nfor f; do :; done\nif grep -q BROKEN \"$f\"; then echo \"$f: type error\"; exit 1; fi\n",
+        );
         dir
     }
 

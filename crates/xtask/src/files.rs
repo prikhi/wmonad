@@ -159,22 +159,12 @@ fn split_lines<'a>(text: &'a str, breaks: &[char]) -> Vec<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::support::{Repo, write_file};
 
     /// A git repository with a tracked, an untracked and an ignored
     /// Markdown file, and a tracked text file.
-    fn repo() -> tempfile::TempDir {
-        let dir = tempfile::tempdir().unwrap();
-        let git = |args: &[&str]| {
-            let mut command = Command::new("git");
-            for (name, _) in std::env::vars_os() {
-                if name.to_string_lossy().starts_with("GIT_") {
-                    command.env_remove(name);
-                }
-            }
-            let status = command.current_dir(dir.path()).args(args).status().unwrap();
-            assert!(status.success(), "git {args:?}");
-        };
-        git(&["init", "-q"]);
+    fn repo() -> Repo {
+        let repo = Repo::init();
         for (name, text) in [
             ("tracked.md", "t\n"),
             ("notes.txt", "n\n"),
@@ -182,10 +172,10 @@ mod tests {
             ("ignored.md", "i\n"),
             (".gitignore", "ignored.md\n"),
         ] {
-            fs::write(dir.path().join(name), text).unwrap();
+            write_file(&repo.path().join(name), text);
         }
-        git(&["add", "tracked.md", "notes.txt", ".gitignore"]);
-        dir
+        repo.git(&["add", "tracked.md", "notes.txt", ".gitignore"]);
+        repo
     }
 
     #[test]
