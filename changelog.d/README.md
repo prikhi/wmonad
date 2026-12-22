@@ -5,7 +5,8 @@ request that changes a user-facing path adds its fragment here: one that
 users can see, or an `internal` one that says why they cannot. At a
 release, [towncrier] merges the fragments into `CHANGELOG.md` and deletes
 them. One file per change means that two pull requests never edit the
-same lines of the changelog.
+same lines of the changelog. The user-facing paths are the ones that
+`USER_FACING` in `crates/xtask/src/checks/changelog.rs` lists.
 
 ## Name
 

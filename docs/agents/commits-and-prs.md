@@ -43,8 +43,10 @@ Put a rule-file fix in a pull request of its own.
 
 A pull request that changes what users can see adds a fragment: one
 small file in `changelog.d/` that tells users about the change. A pull
-request that users cannot see adds none. `changelog.d/README.md` says
-how to name and write a fragment.
+request that edits a path the changelog check calls user-facing, but
+changes nothing users can see, adds an `internal` fragment that says why.
+Any other pull request adds none. `changelog.d/README.md` says how to
+name and write a fragment.
 
 ## The owner's agents: branch, pull request, merge
 

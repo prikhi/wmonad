@@ -1,39 +1,36 @@
-{- | The architecture doc's sketch of where a window lives and how tiles
-group, with stand-in types so the sketch typechecks. The lines between
-the snippet markers appear in docs/architecture.md exactly as written
-here.
+{- | The architecture doc's sketch of how the model stores a window and a
+tag, with stand-in types so the sketch typechecks. The lines between the
+snippet markers appear in docs/architecture.md exactly as written here.
 -}
-module WindowPlace (Place (..), Slot (..)) where
+module WindowPlace (TagId (..), Window (..), Tag (..), Slot (..), Output (..)) where
 
 import Data.List.NonEmpty (NonEmpty)
 
-data TagId
-
-data Borrow
-
-data ScratchName
-
-data ScratchVis
-
 data OutputId
+
+data TagName
 
 data WindowId
 
-data GroupId
+data WindowProps
 
-data GroupLayout
+data Order a
 
-data Stack a
+data Rect
 
 -- snippet: window-place
--- A proposal, in an internal module.
-data Place
-    = Tagged !(NonEmpty TagId) !(Maybe Borrow) -- head = primary
-    | Scratch !ScratchName !ScratchVis
-    | Sticky !OutputId
-    | Unplaced
-data Slot
-    = Single !WindowId
-    | Group !GroupId !GroupLayout !(Stack WindowId) -- reserved, not MVP
+-- The stored shape, public only in WMonad.Unstable.Model.
+data TagId = TagId {tagOutput :: !OutputId, tagName :: !TagName}
+data Window = Window
+    { windowProps :: !WindowProps
+    , windowOutput :: !OutputId -- the home output of all its tags
+    , windowTagNames :: !(NonEmpty TagName) -- head = primary
+    }
+newtype Tag = Tag {tagOrder :: Order Slot} -- empty, or with one focus
+newtype Slot = Single WindowId -- a group of windows can join later
+data Output = Output
+    { outputRect :: !Rect
+    , outputViews :: ![TagName] -- its own tags that it shows
+    }
 
 -- end snippet
