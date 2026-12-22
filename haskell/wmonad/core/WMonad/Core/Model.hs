@@ -46,7 +46,7 @@ import Data.Maybe (listToMaybe)
 import Data.Set qualified as Set
 import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Layout (Rect)
-import WMonad.Core.Model.Spot (Spot (Spot, spotFocus, spotRank), adjustSpot, oneSpot, spotsList)
+import WMonad.Core.Model.Spot (Spot (Spot, spotFocus, spotRank))
 import WMonad.Core.Model.Stored (
     Model (Model, modelFocus, modelGen, modelNow, modelOutputs, modelTags, modelWindows),
     Output (Output, outputRect, outputViews),
@@ -55,6 +55,7 @@ import WMonad.Core.Model.Stored (
  )
 import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput), TagName)
 import WMonad.Core.Model.Window (WindowId, WindowProps)
+import WMonad.Core.NonEmptyMap qualified as NonEmptyMap
 import WMonad.Core.Random (Seed (Seed), Stream (LayoutStream), streamGen)
 import WMonad.Core.Time (Time (Time))
 
@@ -101,7 +102,7 @@ insertWindow window props tag model = case IndexedMap.lookup window (modelWindow
     Just _ -> Left (WindowExists window)
     Nothing -> Right model{modelWindows = IndexedMap.insert window placed (modelWindows model)}
   where
-    placed = Window{windowProps = props, windowOutput = tagOutput tag, windowSpots = oneSpot (tagName tag) spot}
+    placed = Window{windowProps = props, windowOutput = tagOutput tag, windowSpots = NonEmptyMap.singleton (tagName tag) spot}
     spot = Spot{spotRank = maybe 0 (subtract 1 . fst) (IndexedMap.groupMin (ByRank tag) (modelWindows model)), spotFocus = nextFocus tag model}
 
 {- | Take a window out of the model, and so out of every tag. Where it had
@@ -134,7 +135,7 @@ onSpot :: WindowId -> TagId -> (Spot -> Spot) -> Model -> Model
 onSpot window tag change model = case IndexedMap.lookup window (modelWindows model) of
     Just known
         | windowOutput known == tagOutput tag ->
-            model{modelWindows = IndexedMap.insert window known{windowSpots = adjustSpot change (tagName tag) (windowSpots known)} (modelWindows model)}
+            model{modelWindows = IndexedMap.insert window known{windowSpots = NonEmptyMap.adjust change (tagName tag) (windowSpots known)} (modelWindows model)}
     _ -> model
 
 -- | Record the time of the event the model handles now.
@@ -231,7 +232,7 @@ repeated :: (Eq a) => [a] -> [a]
 repeated xs = nub (xs \\ nub xs)
 
 windowTagIds :: Window -> NonEmpty TagId
-windowTagIds known = fmap (TagId (windowOutput known) . fst) (spotsList (windowSpots known))
+windowTagIds known = fmap (TagId (windowOutput known) . fst) (NonEmptyMap.toList (windowSpots known))
 
 tagWindows :: TagId -> Model -> [WindowId]
 tagWindows tag = map snd . IndexedMap.group (ByRank tag) . modelWindows

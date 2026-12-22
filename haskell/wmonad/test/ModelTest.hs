@@ -25,6 +25,7 @@ import WMonad.Core.Model.Spot
 import WMonad.Core.Model.Stored
 import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Window
+import WMonad.Core.NonEmptyMap qualified as NonEmptyMap
 import WMonad.Test
 
 tests :: TestTree
@@ -107,36 +108,36 @@ genSpotOps = Gen.list (Range.linear 0 30) (Gen.choice [Put <$> genTagName <*> ge
 
 -- | The changes applied to a window's spots, and to the plain map that is the reference. The last tag stays in both.
 appliedSpots :: TagName -> Spot -> [SpotOp] -> (Spots, Map.Map TagName Spot)
-appliedSpots name spot = foldl change (oneSpot name spot, Map.singleton name spot)
+appliedSpots name spot = foldl change (NonEmptyMap.singleton name spot, Map.singleton name spot)
   where
     bump s = s{spotRank = spotRank s + 100}
     change (spots, plain) op = case op of
-        Put n s -> (insertSpot n s spots, Map.insert n s plain)
-        Adjust n -> (adjustSpot bump n spots, Map.adjust bump n plain)
-        Take n -> case deleteSpot n spots of
+        Put n s -> (NonEmptyMap.insert n s spots, Map.insert n s plain)
+        Adjust n -> (NonEmptyMap.adjust bump n spots, Map.adjust bump n plain)
+        Take n -> case NonEmptyMap.delete n spots of
             Just rest -> (rest, Map.delete n plain)
             Nothing -> (spots, plain)
 
 spotsSorted :: Property
 spotsSorted = property $ do
     (spots, plain) <- appliedSpots <$> forAll genTagName <*> forAll genSpot <*> forAll genSpotOps
-    toList (spotsList spots) === Map.toAscList plain
+    toList (NonEmptyMap.toList spots) === Map.toAscList plain
 
 spotsLookup :: Property
 spotsLookup = property $ do
     (spots, plain) <- appliedSpots <$> forAll genTagName <*> forAll genSpot <*> forAll genSpotOps
     name <- forAll genTagName
-    spotOn name spots === Map.lookup name plain
+    NonEmptyMap.lookup name spots === Map.lookup name plain
 
 lastSpotStays :: IO ()
 lastSpotStays = do
-    let one = oneSpot term (Spot 0 0)
-        two = insertSpot www (Spot 1 1) one
-    deleteSpot term one @?= Nothing
-    deleteSpot www one @?= Just one
-    fmap (toList . spotsList) (deleteSpot term two) @?= Just [(www, Spot 1 1)]
-    fmap (toList . spotsList) (deleteSpot www two) @?= Just [(term, Spot 0 0)]
-    toList (spotsList (insertSpot term (Spot 7 7) two)) @?= [(term, Spot 7 7), (www, Spot 1 1)]
+    let one = NonEmptyMap.singleton term (Spot 0 0)
+        two = NonEmptyMap.insert www (Spot 1 1) one
+    NonEmptyMap.delete term one @?= Nothing
+    NonEmptyMap.delete www one @?= Just one
+    fmap (toList . NonEmptyMap.toList) (NonEmptyMap.delete term two) @?= Just [(www, Spot 1 1)]
+    fmap (toList . NonEmptyMap.toList) (NonEmptyMap.delete www two) @?= Just [(term, Spot 0 0)]
+    toList (NonEmptyMap.toList (NonEmptyMap.insert term (Spot 7 7) two)) @?= [(term, Spot 7 7), (www, Spot 1 1)]
 
 -- Operations -------------------------------------------------------------
 
@@ -280,7 +281,7 @@ cannot build that yet, so the test stores it by hand.
 visibleOnce :: IO ()
 visibleOnce = do
     let withTwo = valid (insertWindow (window 2) (plainProps "two") (TagId left www) base)
-        shared = setViews [www, term] (onWindow (window 1) (\w -> w{windowSpots = insertSpot www (Spot (-5) 0) (windowSpots w)}) withTwo)
+        shared = setViews [www, term] (onWindow (window 1) (\w -> w{windowSpots = NonEmptyMap.insert www (Spot (-5) 0) (windowSpots w)}) withTwo)
     validModel shared @?= []
     windowsOn (TagId left www) shared @?= Just [window 1, window 2]
     focusOn (TagId left www) shared @?= Just (window 2)
@@ -293,7 +294,7 @@ visibleOnce = do
 focusNotMaster :: IO ()
 focusNotMaster = do
     let two = valid (insertWindow (window 2) (plainProps "two") (TagId left term) base)
-        refocused = onWindow (window 1) (\w -> w{windowSpots = adjustSpot (\spot -> spot{spotFocus = 99}) term (windowSpots w)}) two
+        refocused = onWindow (window 1) (\w -> w{windowSpots = NonEmptyMap.adjust (\spot -> spot{spotFocus = 99}) term (windowSpots w)}) two
     focusOn (TagId left term) two @?= Just (window 2)
     windowsOn (TagId left term) refocused @?= Just [window 2, window 1]
     focusOn (TagId left term) refocused @?= Just (window 1)
@@ -304,7 +305,7 @@ removePassesFocus :: IO ()
 removePassesFocus = do
     let tag = TagId left term
         three = foldl (\model n -> valid (insertWindow (window n) (plainProps "w") tag model)) base [2, 3]
-        focused n = onWindow (window n) (\w -> w{windowSpots = adjustSpot (\spot -> spot{spotFocus = 99}) term (windowSpots w)}) three
+        focused n = onWindow (window n) (\w -> w{windowSpots = NonEmptyMap.adjust (\spot -> spot{spotFocus = 99}) term (windowSpots w)}) three
         after focus gone = let model = removeWindow (window gone) (focused focus) in (windowsOn tag model, focusOn tag model)
     windowsOn tag three @?= Just [window 3, window 2, window 1]
     after 3 3 @?= (Just [window 2, window 1], Just (window 2))

@@ -19,9 +19,10 @@ import Data.Map.Strict (Map)
 import Data.Set (Set)
 import WMonad.Core.IndexedMap (Indexed (Group, Sort, entries), IndexedMap)
 import WMonad.Core.Layout (Rect)
-import WMonad.Core.Model.Spot (Spot (spotFocus, spotRank), Spots, spotsList)
+import WMonad.Core.Model.Spot (Spot (spotFocus, spotRank), Spots)
 import WMonad.Core.Model.Tag (OutputId, TagId (TagId), TagName)
 import WMonad.Core.Model.Window (WindowId, WindowProps)
+import WMonad.Core.NonEmptyMap qualified as NonEmptyMap
 import WMonad.Core.Random (Gen)
 import WMonad.Core.Time (Time)
 
@@ -73,7 +74,7 @@ instance Indexed Window where
     entries known =
         concat
             [ [(ByRank tag, spotRank spot), (ByFocus tag, spotFocus spot)]
-            | (name, spot) <- toList (spotsList (windowSpots known))
+            | (name, spot) <- toList (NonEmptyMap.toList (windowSpots known))
             , let tag = TagId (windowOutput known) name
             ]
 
