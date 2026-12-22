@@ -1,4 +1,4 @@
-{- | The pure model of the window manager.
+{- | The pure core of the window manager.
 
 Every event goes through one pure function, 'update'. Time comes only from
 the event, and randomness only from the seeded streams, so the same events
@@ -8,17 +8,12 @@ module WMonad.Core (
     -- * Config
     Config (..),
     defaultConfig,
+    ModelChecks (..),
 
     -- * Events
     Time (..),
-    WindowId (..),
     Event (..),
     EventKind (..),
-
-    -- * The model
-    Model,
-    initialModel,
-    modelWindows,
 
     -- * Effects
     Effect (..),
@@ -26,35 +21,66 @@ module WMonad.Core (
     -- * Running
     update,
     run,
+    step,
+    InvalidModel (..),
 ) where
 
+import Data.Either (fromRight)
 import Data.Kind (Type)
 import Data.List (mapAccumL)
-import Data.Word (Word64)
-import WMonad.Core.Layout (MasterRatio, Rect (Rect), defaultMasterRatio, tall)
-import WMonad.Core.Random (Gen, Seed (Seed), Stream (LayoutStream), streamGen)
+import Data.List.NonEmpty (NonEmpty)
+import Data.List.NonEmpty qualified as NonEmpty
+import Data.Maybe (listToMaybe)
+import WMonad.Core.Layout (MasterRatio, Rect, defaultMasterRatio, tall)
+import WMonad.Core.Model (
+    Model,
+    Violation,
+    connectOutput,
+    focusedOutput,
+    insertWindow,
+    outputIds,
+    rectOf,
+    removeWindow,
+    reseed,
+    stampTime,
+    validModel,
+    viewedOn,
+    visibleOn,
+ )
+import WMonad.Core.Model.Tag (OutputId, TagName, defaultTagNames)
+import WMonad.Core.Model.Window (WindowId, WindowProps)
+import WMonad.Core.Random (Seed)
+import WMonad.Core.Time (Time (Time))
 
 -- | The settings a config chooses.
 type Config :: Type
-newtype Config = Config
-    { configMasterRatio :: MasterRatio
+data Config = Config
+    { configMasterRatio :: !MasterRatio
     -- ^ The share of the screen the master window takes.
+    , configTags :: !(NonEmpty TagName)
+    -- ^ The tags every output gets, in the order the bar shows them.
+    , configModelChecks :: !ModelChecks
+    -- ^ Whether 'step' checks the model after each event.
     }
     deriving stock (Eq, Show)
 
--- | The settings with no changes.
+-- | The settings with no changes: tags @1@ to @9@, and no model checks.
 defaultConfig :: Config
-defaultConfig = Config{configMasterRatio = defaultMasterRatio}
+defaultConfig =
+    Config
+        { configMasterRatio = defaultMasterRatio
+        , configTags = defaultTagNames
+        , configModelChecks = NoModelChecks
+        }
 
--- | A point in time, in milliseconds, as the compositor reports it.
-type Time :: Type
-newtype Time = Time Word64
-    deriving stock (Eq, Ord, Show)
-
--- | A window, as the compositor names it. A name is never reused.
-type WindowId :: Type
-newtype WindowId = WindowId Word64
-    deriving stock (Eq, Ord, Show)
+-- | Whether 'step' checks the model's invariants.
+type ModelChecks :: Type
+data ModelChecks
+    = -- | Trust the model. This is the default.
+      NoModelChecks
+    | -- | Run 'validModel' after each event, and refuse a step that leaves the model broken.
+      CheckEveryStep
+    deriving stock (Eq, Show)
 
 -- | One event from the compositor, with the time it happened.
 type Event :: Type
@@ -69,39 +95,15 @@ data Event = Event
 -- | What an event reports.
 type EventKind :: Type
 data EventKind
-    = -- | The session started, with the random seed and the screen.
-      Started !Seed !Rect
+    = -- | The session started, with the random seed.
+      Started !Seed
+    | -- | An output was connected, or a connected output changed its rectangle.
+      OutputConnected !OutputId !Rect
     | -- | A window opened.
-      WindowOpened !WindowId
+      WindowOpened !WindowId !WindowProps
     | -- | A window closed.
       WindowClosed !WindowId
-    | -- | The screen changed size.
-      ScreenResized !Rect
     deriving stock (Eq, Show)
-
--- | The window manager's state.
-type Model :: Type
-data Model = Model
-    { modelWindows' :: ![WindowId]
-    , modelScreen :: !Rect
-    , modelNow :: !Time
-    , modelGen :: !Gen
-    }
-    deriving stock (Show)
-
--- | The state before the session starts.
-initialModel :: Model
-initialModel =
-    Model
-        { modelWindows' = []
-        , modelScreen = Rect 0 0 0 0
-        , modelNow = Time 0
-        , modelGen = streamGen (Seed 0) LayoutStream
-        }
-
--- | The windows, master first.
-modelWindows :: Model -> [WindowId]
-modelWindows = modelWindows'
 
 -- | A command for the compositor.
 type Effect :: Type
@@ -110,26 +112,46 @@ data Effect
       SetGeometry !WindowId !Rect
     deriving stock (Eq, Show)
 
--- | Apply one event. New windows become the master.
+-- | Why 'step' refuses an event: what the event left broken in the model.
+type InvalidModel :: Type
+newtype InvalidModel = InvalidModel (NonEmpty Violation)
+    deriving stock (Eq, Show)
+
+{- | Apply one event. A new window becomes the master of the tag that the
+focused output shows first. A window that opens while no output shows a
+tag is ignored.
+-}
 update :: Config -> Event -> Model -> (Model, [Effect])
 update config (Event now kind) model =
-    let model' = apply kind model{modelNow = now}
+    let model' = apply config kind (stampTime now model)
      in (model', layout config model')
 
-apply :: EventKind -> Model -> Model
-apply kind model = case kind of
-    Started seed screen ->
-        model{modelScreen = screen, modelGen = streamGen seed LayoutStream}
-    WindowOpened w
-        | w `elem` modelWindows' model -> model
-        | otherwise -> model{modelWindows' = w : modelWindows' model}
-    WindowClosed w -> model{modelWindows' = filter (/= w) (modelWindows' model)}
-    ScreenResized screen -> model{modelScreen = screen}
+{- | Apply one event as 'update' does, then check the model if the config
+asks for 'CheckEveryStep'. A step that leaves the model broken is refused
+with what is broken, and the caller keeps the model it had.
+-}
+step :: Config -> Event -> Model -> Either InvalidModel (Model, [Effect])
+step config event model = case configModelChecks config of
+    NoModelChecks -> Right result
+    CheckEveryStep -> maybe (Right result) (Left . InvalidModel) (NonEmpty.nonEmpty (validModel (fst result)))
+  where
+    result = update config event model
+
+apply :: Config -> EventKind -> Model -> Model
+apply config kind model = case kind of
+    Started seed -> reseed seed model
+    OutputConnected output rect -> connectOutput (NonEmpty.toList (configTags config)) output rect model
+    WindowOpened window props -> case focusedOutput model >>= \output -> listToMaybe (viewedOn output model) of
+        Nothing -> model
+        Just tag -> fromRight model (insertWindow window props tag model)
+    WindowClosed window -> removeWindow window model
 
 layout :: Config -> Model -> [Effect]
 layout config model =
-    [ SetGeometry w r
-    | (w, r) <- tall (configMasterRatio config) (modelScreen model) (modelWindows' model)
+    [ SetGeometry window tile
+    | output <- outputIds model
+    , Just rect <- [rectOf output model]
+    , (window, tile) <- tall (configMasterRatio config) rect (visibleOn output model)
     ]
 
 -- | Run a list of events from a model, and collect each event's effects.

@@ -32,10 +32,11 @@ tags that it shows. An output's key is opaque and stays valid while the
 output is unplugged.
 
 **Only `WMonad.Core.Model` builds or changes a model.** The public
-`WMonad.Model` reads a model and exports no constructor and no lens. The
-stored records are public only in `WMonad.Unstable.Model`, behind the
-warning category `x-wmonad-unstable`. Code that builds a record there by
-hand must keep `validModel` empty itself.
+`WMonad.Model` reads a model. It exports no lens and no constructor of a
+stored record. The stored records are public only in
+`WMonad.Unstable.Model`, behind the warning category `x-wmonad-unstable`.
+Code that builds a record there by hand must keep `validModel` empty
+itself.
 
 **`validModel` returns a list of typed violations.** `update` stays pure
 and total. A second function, `step`, runs `update` and then the check,
