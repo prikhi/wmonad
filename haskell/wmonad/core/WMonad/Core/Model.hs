@@ -47,13 +47,13 @@ import Data.Set qualified as Set
 import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Layout (Rect)
 import WMonad.Core.Model.Spot (Spot (Spot, spotFocus, spotRank), adjustSpot, oneSpot, spotsList)
-import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput), TagName)
-import WMonad.Core.Model.Unstable (
+import WMonad.Core.Model.Stored (
     Model (Model, modelFocus, modelGen, modelNow, modelOutputs, modelTags, modelWindows),
     Output (Output, outputRect, outputViews),
     Window (Window, windowOutput, windowProps, windowSpots),
     WindowGroup (ByFocus, ByRank),
  )
+import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput), TagName)
 import WMonad.Core.Model.Window (WindowId, WindowProps)
 import WMonad.Core.Random (Seed (Seed), Stream (LayoutStream), streamGen)
 import WMonad.Core.Time (Time (Time))

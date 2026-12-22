@@ -15,7 +15,7 @@ data Spots
 data Rect
 
 -- snippet: window-place
--- The stored shape, public only in WMonad.Unstable.Model.
+-- The stored shape, private to the core.
 data TagId = TagId {tagOutput :: !OutputId, tagName :: !TagName}
 data Window = Window
     { windowProps :: !WindowProps
