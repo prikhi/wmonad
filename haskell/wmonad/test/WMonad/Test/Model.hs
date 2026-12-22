@@ -20,6 +20,7 @@ module WMonad.Test.Model (
     genModel,
     genNames,
     genTagId,
+    genArrival,
 
     -- * Comparing
     observe,
@@ -52,19 +53,19 @@ screen = Rect 0 0 1920 1080
 base :: Model
 base =
     valid $
-        insertWindow (window 1) (plainProps "one") (TagId left term) (connectOutput (term :| [www]) left screen emptyModel)
+        insertWindow defaultArrival (window 1) (plainProps "one") (TagId left term) (connectOutput (term :| [www]) left screen emptyModel)
 
 -- | One operation of the model, as a value that a failing property can show.
 type Op :: Type
 data Op
     = Connect (NonEmpty TagName) OutputId Rect
-    | Open WindowId WindowProps TagId
+    | Open Arrival WindowId WindowProps TagId
     | Close WindowId
     | FocusOutput OutputId
     | View TagId
     | ViewToggle TagId
-    | Move TagId WindowId
-    | ToggleTag TagId WindowId
+    | Move Arrival TagId WindowId
+    | ToggleTag Arrival TagId WindowId
     | CloseHere TagId WindowId
     deriving stock (Show)
 
@@ -73,15 +74,19 @@ genOp :: Gen Op
 genOp =
     Gen.frequency
         [ (2, Connect <$> genNames <*> genOutputId <*> genRect)
-        , (6, Open <$> genWindowId <*> genProps <*> genTagId)
+        , (6, Open <$> genArrival <*> genWindowId <*> genProps <*> genTagId)
         , (2, Close <$> genWindowId)
         , (1, FocusOutput <$> genOutputId)
         , (2, View <$> genTagId)
         , (2, ViewToggle <$> genTagId)
-        , (2, Move <$> genTagId <*> genWindowId)
-        , (6, ToggleTag <$> genTagId <*> genWindowId)
+        , (2, Move <$> genArrival <*> genTagId <*> genWindowId)
+        , (6, ToggleTag <$> genArrival <*> genTagId <*> genWindowId)
         , (2, CloseHere <$> genTagId <*> genWindowId)
         ]
+
+-- | Any place in a tag's order, with or without the focus.
+genArrival :: Gen Arrival
+genArrival = Arrival <$> Gen.enumBounded <*> Gen.bool
 
 -- | A tag of one of the generated outputs and names.
 genTagId :: Gen TagId
@@ -94,13 +99,13 @@ compositor reports that it closed.
 applyOp :: Model -> Op -> Model
 applyOp model op = case op of
     Connect names output rect -> connectOutput names output rect model
-    Open w props tag -> fromRight model (insertWindow w props tag model)
+    Open arrival w props tag -> fromRight model (insertWindow arrival w props tag model)
     Close w -> removeWindow w model
     FocusOutput output -> fromRight model (focusOutput output model)
     View tag -> fromRight model (viewTag tag model)
     ViewToggle tag -> fromRight model (viewToggle tag model)
-    Move tag w -> fromRight model (moveToTag tag w model)
-    ToggleTag tag w -> fromRight model (toggleTag tag w model)
+    Move arrival tag w -> fromRight model (moveToTag arrival tag w model)
+    ToggleTag arrival tag w -> fromRight model (toggleTag arrival tag w model)
     CloseHere tag w -> case closeHere tag w model of
         Right (StaysOpen after) -> after
         Right ClosesWindow -> removeWindow w model
@@ -118,9 +123,10 @@ genOpOn model = case windowIds model of
     onWindow w = do
         let own = maybe [] toList (tagsOf w model)
         tag <- Gen.frequency ((1, genTagId) : concat [[(1, pure tag), (3, TagId (tagOutput tag) <$> genTagName)] | tag <- own])
+        arrival <- genArrival
         Gen.frequency
-            [ (6, pure (ToggleTag tag w))
-            , (2, pure (Move tag w))
+            [ (6, pure (ToggleTag arrival tag w))
+            , (2, pure (Move arrival tag w))
             , (1, pure (CloseHere tag w))
             , (1, pure (View tag))
             , (2, pure (ViewToggle tag))

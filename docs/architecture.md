@@ -788,9 +788,13 @@ so its caller can report why.
   on another output is refused until the pull exists (#83).
 - Closing a window on one tag takes it off that tag. On its last tag,
   the window itself closes.
-- A window that comes to a tag takes the master place there, and the
-  tag's focus, as a new window does. This placement is fixed for now.
-  Issue #104 makes it a config value.
+- Where a window lands on a tag it comes to is a config value: an
+  `Arrival`, a place in the tag's order and whether the window takes the
+  tag's focus. The places are the master place, just above or just below
+  the focused window, and the end. The default is the master place with
+  the focus. `configArrival` sets it for a new window. The move and
+  toggle operations each take one from their caller. The actions that
+  call them read theirs from the config, and come with issue #52.
 - A tag that a window leaves passes its focus to the next window in its
   order, or to the one before.
 
