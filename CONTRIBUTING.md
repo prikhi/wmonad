@@ -22,7 +22,7 @@ You need Nix with flakes enabled. Then:
 nix develop        # the dev shell; it also installs the git hooks
 just               # list the tasks
 just check-fast    # the quick checks, the same as the pre-push hook
-just check         # everything CI runs
+just check         # everything CI runs on master (flake checks, every mutant)
 ```
 
 ## Make the change
