@@ -4,9 +4,12 @@
 one rectangle for each window, in whole physical pixels.
 
 A layout is a value, and layouts combine with plain functions: 'mirror',
-'ifWider' and 'named'. The tiling parameters, the master ratio and the
-master count, are not part of a layout. The caller passes them in, so
-that they stay the same when the layout changes.
+'ifWider', 'named' and 'noBorders'. The tiling parameters, the master
+ratio and the master count, are not part of a layout. The caller passes
+them in, so that they stay the same when the layout changes.
+
+Which windows get a border is decided here too, by the config's 'Borders'
+policy, by 'noBorders' on a layout, and by a window's fullscreen state.
 -}
 module WMonad.Core.Layout (
     -- * Rectangles
@@ -38,6 +41,13 @@ module WMonad.Core.Layout (
     named,
     mirror,
     ifWider,
+    noBorders,
+
+    -- * Borders
+    Borders (..),
+    Frame (..),
+    Bordering (..),
+    arrangeFramed,
 
     -- * The layouts wmonad ships
     tall,
@@ -153,12 +163,15 @@ data Layout
     | -- | One layout for a wide screen and another for a narrow one.
       ByWidth !Split
 
-{- | Shown as the expression that builds it, with each layout as its name
-alone, because a layout holds a function.
+{- | Shown as the expression that builds it, with each layout as its name,
+and 'noBorders' on each layout it applies to, because a layout holds a
+function.
 -}
 instance Show Layout where
     showsPrec d = \case
-        Single leaf -> showParen (d > 10) (showString "layout " . showsPrec 11 (layoutNameText (leafName leaf)))
+        Single leaf
+            | leafBordered leaf -> showParen (d > 10) (showString "layout " . showsPrec 11 (layoutNameText (leafName leaf)))
+            | otherwise -> showParen (d > 10) (showString "noBorders " . showsPrec 11 (Single leaf{leafBordered = True}))
         ByWidth split ->
             showParen (d > 10) $
                 showString "ifWider " . showsPrec 11 (splitWidth split) . showString " " . showsPrec 11 (splitWider split) . showString " " . showsPrec 11 (splitNarrower split)
@@ -167,6 +180,8 @@ type Leaf :: Type
 data Leaf = Leaf
     { leafName :: !LayoutName
     , leafShape :: !Shape
+    , leafBordered :: !Bool
+    -- ^ Whether the layout's windows may have a border.
     , leafRects :: !(Tiling -> Rect -> Int -> [Rect])
     -- ^ The rectangles for this many windows, the master's first.
     }
@@ -182,7 +197,67 @@ data Split = Split
 window gets one rectangle.
 -}
 arrange :: Layout -> Tiling -> Rect -> [w] -> [(w, Rect)]
-arrange layout tiling screen windows = zip windows (leafRects (active screen layout) tiling screen (length windows))
+arrange layout tiling screen = map (fmap frameRect) . arrangeFramed Bordering{borderingPolicy = AlwaysBorders, borderingOutputs = 1, borderingFullscreen = const False} layout tiling screen
+
+{- | The config's choice of which windows get a border. The compositor
+draws the border. Two things stand beside this choice. A layout under
+'noBorders' gives no window a border, whatever the choice. A fullscreen
+window has no border under every choice but 'AlwaysBorders'.
+-}
+type Borders :: Type
+data Borders
+    = -- | Every window has a border, a fullscreen one too.
+      AlwaysBorders
+    | {- | A window that is alone on its output has no border when its
+      output is the only one connected. Alone on one of two outputs, it
+      keeps its border, which shows where the focus is. This is the
+      default, and what xmonad's @smartBorders@ does.
+      -}
+      SmartBorders
+    | -- | A window that is alone on its output has no border, however many outputs are connected.
+      NoBorderWhenAlone
+    deriving stock (Eq, Show, Enum, Bounded)
+
+-- | Where a window goes, and whether it has a border.
+type Frame :: Type
+data Frame = Frame
+    { frameRect :: !Rect
+    -- ^ The window's rectangle.
+    , frameBorder :: !Bool
+    -- ^ Whether the window has a border.
+    }
+    deriving stock (Eq, Show)
+
+-- | What decides the borders on one output, beside its layout.
+type Bordering :: Type -> Type
+
+type role Bordering representational
+data Bordering w = Bordering
+    { borderingPolicy :: !Borders
+    -- ^ The config's choice.
+    , borderingOutputs :: !Int
+    -- ^ How many outputs are connected.
+    , borderingFullscreen :: !(w -> Bool)
+    -- ^ Whether a window is fullscreen.
+    }
+
+{- | Place the windows in a rectangle, as 'arrange' does, and decide each
+window's border. A window is alone when the layout placed no other window,
+or when the layout stacks its windows, because then only the one on top
+shows.
+-}
+arrangeFramed :: Bordering w -> Layout -> Tiling -> Rect -> [w] -> [(w, Frame)]
+arrangeFramed bordering layout tiling screen windows =
+    [(window, Frame{frameRect = rect, frameBorder = bordered window}) | (window, rect) <- zip windows (leafRects leaf tiling screen (length windows))]
+  where
+    leaf = active screen layout
+    alone = length windows == 1 || leafShape leaf == Stacks
+    bordered window
+        | not (leafBordered leaf) = False
+        | otherwise = case borderingPolicy bordering of
+            AlwaysBorders -> True
+            SmartBorders -> not (borderingFullscreen bordering window) && not (alone && borderingOutputs bordering == 1)
+            NoBorderWhenAlone -> not (borderingFullscreen bordering window) && not alone
 
 -- | The name of the layout that places the windows in this rectangle.
 activeName :: Rect -> Layout -> LayoutName
@@ -216,6 +291,13 @@ mirror = onLeaves $ \leaf ->
   where
     transpose (Rect x y width height) = Rect y x height width
 
+{- | The layout with no border on any of its windows, whatever the
+config's choice of borders. A fullscreen layout is the usual case, as
+in @noBorders full@.
+-}
+noBorders :: Layout -> Layout
+noBorders = onLeaves (\leaf -> leaf{leafBordered = False})
+
 {- | The first layout on a screen wider than this many physical pixels, and
 the second on any other. A portrait output can so take a mirrored layout.
 -}
@@ -232,7 +314,7 @@ on the right. The master ratio is the left column's share of the width.
 With no window on one side, the other side takes the whole screen.
 -}
 tall :: Layout
-tall = Single Leaf{leafName = LayoutName "tall", leafShape = Tiles, leafRects = tallRects}
+tall = Single Leaf{leafName = LayoutName "tall", leafShape = Tiles, leafBordered = True, leafRects = tallRects}
 
 tallRects :: Tiling -> Rect -> Int -> [Rect]
 tallRects (Tiling (MasterRatio ratio) (MasterCount count)) screen@(Rect x y width height) n
@@ -259,7 +341,7 @@ shares total n =
 
 -- | Every window fills the screen, so only the one on top shows.
 full :: Layout
-full = Single Leaf{leafName = LayoutName "full", leafShape = Stacks, leafRects = \_ screen n -> replicate n screen}
+full = Single Leaf{leafName = LayoutName "full", leafShape = Stacks, leafBordered = True, leafRects = \_ screen n -> replicate n screen}
 
 {- | Every layout wmonad ships. The tests hold each of them to the rules
 that the documentation of 'Layout' states.
