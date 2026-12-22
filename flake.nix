@@ -58,10 +58,17 @@
           # The Haskell package set with the wmonad package in it. Its build
           # adds -Werror, which the cabal file never sets.
           haskellPackages = pkgs.haskellPackages.extend (
-            hself: _: {
-              wmonad = pkgs.haskell.lib.compose.appendConfigureFlag "--ghc-option=-Werror" (
-                hself.callCabal2nix "wmonad" ./haskell/wmonad { }
-              );
+            hself: hsuper: {
+              # The model's never-empty map is written by hand, because the
+              # strict one in nonempty-containers came in 0.4 and neither
+              # nixpkgs nor Stackage LTS has that yet. The assertion fails
+              # once this pin has it: then swap the module for the library.
+              wmonad =
+                assert lib.assertMsg (lib.versionOlder hsuper.nonempty-containers.version "0.4")
+                  "nixpkgs now has nonempty-containers ${hsuper.nonempty-containers.version}: replace WMonad.Core.NonEmptyMap with Data.Map.NonEmpty.Strict, then delete this assertion from flake.nix";
+                pkgs.haskell.lib.compose.appendConfigureFlag "--ghc-option=-Werror" (
+                  hself.callCabal2nix "wmonad" ./haskell/wmonad { }
+                );
             }
           );
 
