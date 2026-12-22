@@ -645,13 +645,10 @@ update :: Config -> Event -> Model -> (Model, [Effect])
 
 - `Event` is everything the compositor reports, plus internal events:
   timer fired, task finished, log filter changed.
-- `Model` is abstract. Smart operations keep it valid. One executable
-  check, `validModel`, lists every broken invariant. It runs in
-  state-machine tests. It also runs after every event when the config
-  sets `configModelChecks` to `CheckEveryStep` (ADR 0026). Then `step`,
-  which wraps `update`, returns the violations in place of the new model.
-  The loop keeps the old model and logs them. The default,
-  `NoModelChecks`, trusts the model.
+- `Model` is abstract. It stores each fact once, so it has no invariant
+  that an operation could break and no check to run (ADR 0027,
+  ADR 0028). A later shape that could be invalid argues for its check in
+  its own ADR.
 - `Effect` is data: compositor commands, status, log records, spawn
   requests, timers and `RunIO` tasks.
 
@@ -680,9 +677,11 @@ Effects reach the compositor only as that cycle's commands.
 ### 5.2 Windows and tags
 
 Only the window says where it is (ADR 0027). It stores its home output
-and, for each of its tags, a spot: its rank on the tag and a focus stamp.
-A tag's order is read from its windows, lowest rank first, and its focus
-is the window with the highest stamp. The windows live in an
+and, for each of its tags, a spot: its rank on the tag and when it last
+got the tag's focus. "When" is a sequence number, not a time: each new
+one is above every other, so the highest is the most recent. A tag's
+order is read from its windows, lowest rank first, and its focus is the
+window that got it last. The windows live in an
 `IndexedMap`, a map that keeps an index of its values, so a tag's order
 is read with no pass over every window. The index is the only second
 copy of a stored fact, and one module alone builds it.
@@ -697,17 +696,24 @@ data Window = Window
     }
 data Spot = Spot
     { spotRank :: !Integer -- lower comes first on the tag
-    , spotFocus :: !Integer -- the highest has the tag's focus
+    , spotFocusedAt :: !Integer -- the highest has the tag's focus
     }
 data Output = Output
     { outputRect :: !Rect
-    , outputViews :: ![TagName] -- its own tags that it shows
+    , outputFocusedAt :: !Integer -- the highest has the focus
+    , outputViews :: !Views -- a rank per TagName it shows, never empty
     }
 
 ```
 
+An output stores the same two kinds of fact (ADR 0028). It stores when
+it last got the focus, and the focused output is the connected one that
+got it last. So the focus always names a connected output, and a new
+output never takes it. It stores a rank for each tag it shows, in a map
+that is never empty, so it shows a tag at most once.
+
 Config code reads the model through `WMonad.Model`, which exports no
-lens and no constructor of a stored record (ADR 0026). A tag exists when
+lens and no constructor of a stored record (ADR 0028). A tag exists when
 the model's set of tags names it, an output shows it, or a window is on
 it. Three shapes join
 these types when their issues build them: the `Borrow` of a pulled window
@@ -715,7 +721,7 @@ these types when their issues build them: the `Borrow` of a pulled window
 tags, for scratchpads and sticky windows (#112).
 
 - A window can carry several tags, in the style of awesome and
-  tyrannical. Each tag has its own ranks and focus stamps. So order, focus and
+  tyrannical. Each tag has its own ranks and its own focus. So order, focus and
   master are per tag. Swapping a shared window into master on one tag
   leaves its other tags alone.
 - Floating, fullscreen, maximized and minimized are states of the window,
@@ -1430,7 +1436,8 @@ VRR controls beyond restore-on-resume come in M7.
 randomness as inputs. Properties and state-machine tests run on the
 model. They cover:
 
-- `validModel` after each step
+- the output focus: a connected output has it, and connecting one never
+  moves it
 - the tag independence property: an operation on one tag never changes
   another tag's order
 - codec round trips

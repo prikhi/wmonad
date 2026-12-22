@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- | Tests of the model: its names and ids, a window's spots, the operations and the invariant check.
+-- | Tests of the model: its names and ids, a window's spots, and the operations.
 module ModelTest (tests) where
 
 import Data.Char (isControl)
@@ -25,6 +25,7 @@ import WMonad.Core.Model.Spot
 import WMonad.Core.Model.Stored
 import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Window
+import WMonad.Core.NonEmptyMap qualified as NonEmptyMap
 import WMonad.Test
 
 tests :: TestTree
@@ -47,7 +48,9 @@ tests =
             ]
         , testGroup
             "operations"
-            [ testProperty "the model is valid after every step" validAfterEveryStep
+            [ testProperty "an output has the focus exactly while one is connected" focusIsConnected
+            , testProperty "connecting an output never moves the focus" connectKeepsFocus
+            , testCase "the output that got the focus last has it" focusByNumber
             , testCase "the first output gets the focus, a tag for each name, and shows the first" firstOutput
             , testCase "connecting an output again changes only its rectangle" reconnect
             , testCase "a new window is the master and the focus of its one tag" insertPlaces
@@ -60,11 +63,6 @@ tests =
             , testCase "a window on two viewed tags shows once, where the first tag has it" visibleOnce
             , testCase "a tag's focus need not be its master" focusNotMaster
             ]
-        , testGroup
-            "validModel"
-            ( testCase "the unbroken model has no violation" (validModel base @?= [])
-                : [testCase name (validModel broken @?= expected) | (name, broken, expected) <- brokenModels]
-            )
         ]
 
 -- Types ------------------------------------------------------------------
@@ -107,42 +105,42 @@ genSpotOps = Gen.list (Range.linear 0 30) (Gen.choice [Put <$> genTagName <*> ge
 
 -- | The changes applied to a window's spots, and to the plain map that is the reference. The last tag stays in both.
 appliedSpots :: TagName -> Spot -> [SpotOp] -> (Spots, Map.Map TagName Spot)
-appliedSpots name spot = foldl change (oneSpot name spot, Map.singleton name spot)
+appliedSpots name spot = foldl change (NonEmptyMap.singleton name spot, Map.singleton name spot)
   where
     bump s = s{spotRank = spotRank s + 100}
     change (spots, plain) op = case op of
-        Put n s -> (insertSpot n s spots, Map.insert n s plain)
-        Adjust n -> (adjustSpot bump n spots, Map.adjust bump n plain)
-        Take n -> case deleteSpot n spots of
+        Put n s -> (NonEmptyMap.insert n s spots, Map.insert n s plain)
+        Adjust n -> (NonEmptyMap.adjust bump n spots, Map.adjust bump n plain)
+        Take n -> case NonEmptyMap.delete n spots of
             Just rest -> (rest, Map.delete n plain)
             Nothing -> (spots, plain)
 
 spotsSorted :: Property
 spotsSorted = property $ do
     (spots, plain) <- appliedSpots <$> forAll genTagName <*> forAll genSpot <*> forAll genSpotOps
-    toList (spotsList spots) === Map.toAscList plain
+    toList (NonEmptyMap.toList spots) === Map.toAscList plain
 
 spotsLookup :: Property
 spotsLookup = property $ do
     (spots, plain) <- appliedSpots <$> forAll genTagName <*> forAll genSpot <*> forAll genSpotOps
     name <- forAll genTagName
-    spotOn name spots === Map.lookup name plain
+    NonEmptyMap.lookup name spots === Map.lookup name plain
 
 lastSpotStays :: IO ()
 lastSpotStays = do
-    let one = oneSpot term (Spot 0 0)
-        two = insertSpot www (Spot 1 1) one
-    deleteSpot term one @?= Nothing
-    deleteSpot www one @?= Just one
-    fmap (toList . spotsList) (deleteSpot term two) @?= Just [(www, Spot 1 1)]
-    fmap (toList . spotsList) (deleteSpot www two) @?= Just [(term, Spot 0 0)]
-    toList (spotsList (insertSpot term (Spot 7 7) two)) @?= [(term, Spot 7 7), (www, Spot 1 1)]
+    let one = NonEmptyMap.singleton term (Spot 0 0)
+        two = NonEmptyMap.insert www (Spot 1 1) one
+    NonEmptyMap.delete term one @?= Nothing
+    NonEmptyMap.delete www one @?= Just one
+    fmap (toList . NonEmptyMap.toList) (NonEmptyMap.delete term two) @?= Just [(www, Spot 1 1)]
+    fmap (toList . NonEmptyMap.toList) (NonEmptyMap.delete www two) @?= Just [(term, Spot 0 0)]
+    toList (NonEmptyMap.toList (NonEmptyMap.insert term (Spot 7 7) two)) @?= [(term, Spot 7 7), (www, Spot 1 1)]
 
 -- Operations -------------------------------------------------------------
 
 type Op :: Type
 data Op
-    = Connect [TagName] OutputId Rect
+    = Connect (NonEmpty TagName) OutputId Rect
     | Open WindowId WindowProps TagId
     | Close WindowId
     deriving stock (Show)
@@ -150,7 +148,7 @@ data Op
 genOp :: Gen Op
 genOp =
     Gen.frequency
-        [ (2, Connect <$> Gen.list (Range.linear 0 4) genTagName <*> genOutputId <*> genRect)
+        [ (2, Connect <$> genNames <*> genOutputId <*> genRect)
         , (6, Open <$> genWindowId <*> genProps <*> (TagId <$> genOutputId <*> genTagName))
         , (2, Close <$> genWindowId)
         ]
@@ -164,12 +162,46 @@ step model op = case op of
 genModel :: Gen Model
 genModel = foldl step emptyModel <$> Gen.list (Range.linear 0 60) genOp
 
-validAfterEveryStep :: Property
-validAfterEveryStep = property $ do
+genNames :: Gen (NonEmpty TagName)
+genNames = Gen.nonEmpty (Range.linear 1 4) genTagName
+
+{- | Give an output the focus. No operation of the model does that yet, so
+the test stores a number above every other output's by hand.
+-}
+focusOutput :: OutputId -> Model -> Model
+focusOutput output model = model{modelOutputs = Map.adjust (\o -> o{outputFocusedAt = newest}) output (modelOutputs model)}
+  where
+    newest = 1 + foldr (max . outputFocusedAt) 0 (modelOutputs model)
+
+focusIsConnected :: Property
+focusIsConnected = property $ do
     ops <- forAll (Gen.list (Range.linear 0 60) genOp)
     for_ (scanl step emptyModel ops) $ \model -> do
         annotateShow model
-        validModel model === []
+        case focusedOutput model of
+            Nothing -> outputIds model === []
+            Just output -> H.assert (output `elem` outputIds model)
+
+connectKeepsFocus :: Property
+connectKeepsFocus = property $ do
+    built <- forAll genModel
+    -- The generator's operations never move the focus, so the property moves it by hand first.
+    model <- maybe built (`focusOutput` built) <$> forAll (Gen.maybe genOutputId)
+    after <- connectOutput <$> forAll genNames <*> forAll genOutputId <*> forAll genRect <*> pure model
+    case focusedOutput model of
+        Nothing -> length (outputIds after) === 1
+        Just output -> focusedOutput after === Just output
+
+focusByNumber :: IO ()
+focusByNumber = do
+    let two = connectOutput (term :| []) right screen base
+        portrait = outputNamed "portrait"
+    focusedOutput two @?= Just left
+    focusedOutput (focusOutput right two) @?= Just right
+    -- A third output, and the first one again, leave the focus where it is.
+    focusedOutput (connectOutput (term :| []) portrait screen (focusOutput right two)) @?= Just right
+    focusedOutput (connectOutput (term :| []) left screen (focusOutput right two)) @?= Just right
+    focusedOutput (focusOutput left (focusOutput right two)) @?= Just left
 
 term, www, ghost :: TagName
 term = tagNamed "term"
@@ -181,7 +213,7 @@ screen = Rect 0 0 1920 1080
 
 firstOutput :: IO ()
 firstOutput = do
-    let model = connectOutput [term, www] right (Rect 1920 0 1920 1080) (connectOutput [term, www] left screen emptyModel)
+    let model = connectOutput (term :| [www]) right (Rect 1920 0 1920 1080) (connectOutput (term :| [www]) left screen emptyModel)
     focusedOutput model @?= Just left
     outputIds model @?= [left, right]
     tagIds model @?= [TagId left term, TagId left www, TagId right term, TagId right www]
@@ -189,11 +221,11 @@ firstOutput = do
     viewedOn right model @?= [TagId right term]
     rectOf right model @?= Just (Rect 1920 0 1920 1080)
     focusedOutput emptyModel @?= Nothing
-    viewedOn left (connectOutput [] left screen emptyModel) @?= []
+    viewedOn left emptyModel @?= []
 
 reconnect :: IO ()
 reconnect = do
-    let resized = connectOutput [www, ghost] left (Rect 0 0 800 600) base
+    let resized = connectOutput (www :| [ghost]) left (Rect 0 0 800 600) base
     rectOf left resized @?= Just (Rect 0 0 800 600)
     viewedOn left resized @?= viewedOn left base
     windowsOn (TagId left term) resized @?= Just [window 1]
@@ -231,12 +263,11 @@ tagExistsByWindow = do
     (away `elem` tagIds base) @?= False
     windowsOn away model @?= Just [window 2]
     (away `elem` tagIds model) @?= True
-    validModel model @?= []
     windowsOn away (removeWindow (window 2) model) @?= Nothing
     tagIds (removeWindow (window 2) model) @?= tagIds base
     -- A tag that only a view names exists too.
-    windowsOn (TagId left ghost) (setViews [term, ghost] base) @?= Just []
-    tagIds (setViews [term, ghost] base) @?= [TagId left ghost, TagId left term, TagId left www]
+    windowsOn (TagId left ghost) (setViews (term :| [ghost]) base) @?= Just []
+    tagIds (setViews (term :| [ghost]) base) @?= [TagId left ghost, TagId left term, TagId left www]
 
 tagsAgreeWithWindows :: Property
 tagsAgreeWithWindows = property $ do
@@ -272,7 +303,6 @@ removeEverywhere = property $ do
     observe after === ([(tag, fmap (filter (/= w)) ws) | (tag, ws) <- tags, tag `elem` tagIds after], filter ((/= w) . fst) windows)
     -- A tag goes only when the removed window was the one thing that kept it.
     map snd gone === map (const (Just [w])) gone
-    validModel after === []
 
 {- | Window 1 is on both tags that the output shows. The model's operations
 cannot build that yet, so the test stores it by hand.
@@ -280,8 +310,9 @@ cannot build that yet, so the test stores it by hand.
 visibleOnce :: IO ()
 visibleOnce = do
     let withTwo = valid (insertWindow (window 2) (plainProps "two") (TagId left www) base)
-        shared = setViews [www, term] (onWindow (window 1) (\w -> w{windowSpots = insertSpot www (Spot (-5) 0) (windowSpots w)}) withTwo)
-    validModel shared @?= []
+        shared = setViews (www :| [term]) (onWindow (window 1) (\w -> w{windowSpots = NonEmptyMap.insert www (Spot (-5) 0) (windowSpots w)}) withTwo)
+    -- The views come in the order of their ranks, not of their names.
+    viewedOn left shared @?= [TagId left www, TagId left term]
     windowsOn (TagId left www) shared @?= Just [window 1, window 2]
     focusOn (TagId left www) shared @?= Just (window 2)
     visibleOn left shared @?= [window 1, window 2]
@@ -289,22 +320,21 @@ visibleOnce = do
     visibleOn right base @?= []
     tagsOf (window 1) shared @?= Just (TagId left term :| [TagId left www])
 
--- | No operation moves a tag's focus yet, so the test gives window 1 a higher stamp by hand.
+-- | No operation moves a tag's focus yet, so the test gives window 1 a higher number by hand.
 focusNotMaster :: IO ()
 focusNotMaster = do
     let two = valid (insertWindow (window 2) (plainProps "two") (TagId left term) base)
-        refocused = onWindow (window 1) (\w -> w{windowSpots = adjustSpot (\spot -> spot{spotFocus = 99}) term (windowSpots w)}) two
+        refocused = onWindow (window 1) (\w -> w{windowSpots = NonEmptyMap.adjust (\spot -> spot{spotFocusedAt = 99}) term (windowSpots w)}) two
     focusOn (TagId left term) two @?= Just (window 2)
     windowsOn (TagId left term) refocused @?= Just [window 2, window 1]
     focusOn (TagId left term) refocused @?= Just (window 1)
-    validModel refocused @?= []
 
 -- | Three windows on one tag, the newest first: 3, 2, 1.
 removePassesFocus :: IO ()
 removePassesFocus = do
     let tag = TagId left term
         three = foldl (\model n -> valid (insertWindow (window n) (plainProps "w") tag model)) base [2, 3]
-        focused n = onWindow (window n) (\w -> w{windowSpots = adjustSpot (\spot -> spot{spotFocus = 99}) term (windowSpots w)}) three
+        focused n = onWindow (window n) (\w -> w{windowSpots = NonEmptyMap.adjust (\spot -> spot{spotFocusedAt = 99}) term (windowSpots w)}) three
         after focus gone = let model = removeWindow (window gone) (focused focus) in (windowsOn tag model, focusOn tag model)
     windowsOn tag three @?= Just [window 3, window 2, window 1]
     after 3 3 @?= (Just [window 2, window 1], Just (window 2))
@@ -320,23 +350,14 @@ onWindow w change model = case IndexedMap.lookup w (modelWindows model) of
     Just known -> model{modelWindows = IndexedMap.insert w (change known) (modelWindows model)}
     Nothing -> model
 
--- validModel -------------------------------------------------------------
-
 -- | One output with two tags, showing the first, and window 1 on it.
 base :: Model
 base =
     valid $
-        insertWindow (window 1) (plainProps "one") (TagId left term) (connectOutput [term, www] left screen emptyModel)
+        insertWindow (window 1) (plainProps "one") (TagId left term) (connectOutput (term :| [www]) left screen emptyModel)
 
-setViews :: [TagName] -> Model -> Model
-setViews names model = model{modelOutputs = Map.adjust (\o -> o{outputViews = names}) left (modelOutputs model)}
-
--- | Each way to break the base model, with exactly the violations it must give.
-brokenModels :: [(String, Model, [Violation])]
-brokenModels =
-    [ ("an output shows a tag twice", setViews [term, term] base, [ViewTwice (TagId left term)])
-    , ("the focus names an output that is not connected", base{modelFocus = Just right}, [FocusNotConnected right])
-    , ("an output is connected and none has the focus", base{modelFocus = Nothing}, [NoFocus])
-    , ("two breaks give two violations", (setViews [www, www] base){modelFocus = Nothing}, [ViewTwice (TagId left www), NoFocus])
-    , ("an output may show a tag that only the view names", setViews [term, ghost] base, [])
-    ]
+-- | Make the left output show these tags, in this order.
+setViews :: NonEmpty TagName -> Model -> Model
+setViews (first :| later) model = model{modelOutputs = Map.adjust (\o -> o{outputViews = views}) left (modelOutputs model)}
+  where
+    views = foldr (\(rank, name) -> NonEmptyMap.insert name rank) (NonEmptyMap.singleton first 0) (zip [1 ..] later)
