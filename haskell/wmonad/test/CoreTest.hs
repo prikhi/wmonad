@@ -23,7 +23,7 @@ import WMonad.Core.Model.Window (WindowId)
 import WMonad.Core.Random (Seed (..), Stream (..), streamGen, take64)
 import WMonad.Test
 import WMonad.Test.Golden (typedGolden)
-import WMonad.Test.Model (genArrival)
+import WMonad.Test.Model (genArrival, genDeparture)
 
 tests :: TestTree
 tests =
@@ -36,6 +36,7 @@ tests =
             , testCase "the master ratio and the master count come from the config" tilingFromConfig
             , testCase "the config's first layout places the windows" layoutFromConfig
             , testCase "the config says where a new window lands" arrivalFromConfig
+            , testCase "the config says who gets the focus when the focused window closes" departureFromConfig
             , testCase "a layout that stacks raises the focused window" focusRaised
             , testProperty "a window is raised only where the layout stacks, one for each output, and it is visible there" raisesOnlyStacked
             , testCase "the config's border policy and the number of outputs decide each border" bordersFromConfig
@@ -126,6 +127,31 @@ arrivalFromConfig = do
     -- The first window has the focus, and each later one lands just after it.
     map fst (placedBy defaultConfig{configArrival = Arrival BelowFocus False}) @?= [window 1, window 3, window 2]
 
+{- | Each new window lands below the focus without taking it, so the order
+is 1, 3, 2, window 1 keeps the focus, and window 2 had it more recently
+than window 3. When window 1 closes, its neighbor is window 3 and the
+window focused before it is window 2. The layout stacks, so the focused
+window is raised.
+-}
+departureFromConfig :: IO ()
+departureFromConfig = do
+    let raisedAfterClose departure =
+            [ w
+            | Raise w <-
+                last
+                    ( snd
+                        ( run
+                            defaultConfig{configLayouts = full :| [], configArrival = Arrival BelowFocus False, configDeparture = departure}
+                            emptyModel
+                            (threeWindows <> at [WindowClosed (window 1)])
+                        )
+                    )
+            ]
+    raisedAfterClose focusNeighbor @?= [window 3]
+    raisedAfterClose focusRecent @?= [window 2]
+    -- The default is the neighbor.
+    raisedAfterClose (configDeparture defaultConfig) @?= [window 3]
+
 {- | With each new window at the end, the order is 1, 2, 3. A layout that
 stacks raises the focused window after it places the windows, and a
 layout that tiles raises none.
@@ -215,7 +241,8 @@ genConfig = do
     tags <- Gen.nonEmpty (Range.linear 1 4) genTagName
     borders <- Gen.enumBounded
     arrival <- genArrival
-    pure defaultConfig{configTiling = params, configLayouts = layouts, configBorders = borders, configArrival = arrival, configTags = tags}
+    departure <- genDeparture
+    pure defaultConfig{configTiling = params, configLayouts = layouts, configBorders = borders, configArrival = arrival, configDeparture = departure, configTags = tags}
 
 deterministic :: Property
 deterministic = property $ do

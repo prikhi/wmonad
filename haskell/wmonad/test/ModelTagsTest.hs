@@ -105,7 +105,7 @@ shareOn :: Model -> WindowId -> Maybe [Op]
 shareOn model w = do
     own :| _ <- tagsOf w model
     let other = TagId (tagOutput own) (if tagName own == ghost then term else ghost)
-    pure [Connect (tagName own :| []) (tagOutput own) screen, ToggleTag defaultArrival other w, View own, ViewToggle other]
+    pure [Connect (tagName own :| []) (tagOutput own) screen, ToggleTag defaultArrival focusNeighbor other w, View own, ViewToggle other]
 
 -- | The tags an operation may change, and the window it moves among them.
 named :: Model -> Op -> ([TagId], Maybe WindowId)
@@ -115,10 +115,10 @@ named model op = case op of
     View _ -> ([], Nothing)
     ViewToggle _ -> ([], Nothing)
     Open _ w _ tag -> ([tag], Just w)
-    Close w -> (tagsNow w, Just w)
-    Move _ tag w -> (tag : tagsNow w, Just w)
-    ToggleTag _ tag w -> ([tag], Just w)
-    CloseHere _ w -> (tagsNow w, Just w)
+    Close _ w -> (tagsNow w, Just w)
+    Move _ _ tag w -> (tag : tagsNow w, Just w)
+    ToggleTag _ _ tag w -> ([tag], Just w)
+    CloseHere _ _ w -> (tagsNow w, Just w)
   where
     tagsNow w = maybe [] toList (tagsOf w model)
 
@@ -166,7 +166,7 @@ toggleTwice = property $ do
     w <- forAll (Gen.choice (genWindowId : map pure (windowIds model)))
     let own = maybe [] toList (tagsOf w model)
     tag <- forAll (Gen.frequency ((1, genTagId) : concat [[(2, pure t), (2, TagId (tagOutput t) <$> genTagName)] | t <- own]))
-    let once = toggleTag defaultArrival tag w model
+    let once = toggleTag defaultArrival focusNeighbor tag w model
     let count = maybe 0 length . tagsOf w
     classify "the tag is added first" (fmap count (accepted once) > Just (count model))
     classify "the tag is taken away first" (maybe False ((< count model) . count) (accepted once))
@@ -174,7 +174,7 @@ toggleTwice = property $ do
         Left _ -> H.success
         Right toggled -> do
             tagsOf w toggled H./== tagsOf w model
-            back <- H.evalEither (toggleTag defaultArrival tag w toggled)
+            back <- H.evalEither (toggleTag defaultArrival focusNeighbor tag w toggled)
             tagsOf w back === tagsOf w model
             -- No other window gains or loses a tag on the way.
             snd (observe back) === snd (observe model)
@@ -186,9 +186,9 @@ noWindowLost = property $ do
     let after = applyOp model op
     case op of
         Open _ w _ _ -> windowIds after === sort (nub (w : windowIds model))
-        Close w -> windowIds after === filter (/= w) (windowIds model)
+        Close _ w -> windowIds after === filter (/= w) (windowIds model)
         -- Closing a window on its last tag closes the window, and nothing else does.
-        CloseHere tag w | fmap toList (tagsOf w model) == Just [tag] -> windowIds after === filter (/= w) (windowIds model)
+        CloseHere _ tag w | fmap toList (tagsOf w model) == Just [tag] -> windowIds after === filter (/= w) (windowIds model)
         _ -> windowIds after === windowIds model
     for_ (windowIds after) $ \w -> H.assert (isJust (tagsOf w after))
 
@@ -359,8 +359,8 @@ arrivalPlaces = do
     -- Without the focus, the window lands in the same places and window 2 keeps the focus.
     map (`opened` False) [AtMaster, AboveFocus, BelowFocus, AtEnd] @?= map (\place -> (fst (opened place True), Just (window 2))) [AtMaster, AboveFocus, BelowFocus, AtEnd]
     -- A window that a move or a toggle brings lands by the same rule.
-    onTerm (valid (moveToTag (Arrival BelowFocus False) termTag (window 9) middleFocus)) @?= ([window 1, window 2, window 9, window 3], Just (window 2))
-    onTerm (valid (toggleTag (Arrival AboveFocus True) termTag (window 9) middleFocus)) @?= ([window 1, window 9, window 2, window 3], Just (window 9))
+    onTerm (valid (moveToTag (Arrival BelowFocus False) focusNeighbor termTag (window 9) middleFocus)) @?= ([window 1, window 2, window 9, window 3], Just (window 2))
+    onTerm (valid (toggleTag (Arrival AboveFocus True) focusNeighbor termTag (window 9) middleFocus)) @?= ([window 1, window 9, window 2, window 3], Just (window 9))
     -- A second arrival finds the first one in its place.
     let twice = valid (insertWindow (Arrival AboveFocus False) (window 5) (plainProps "new") termTag (valid (insertWindow (Arrival BelowFocus False) (window 4) (plainProps "new") termTag middleFocus)))
     onTerm twice @?= ([window 1, window 5, window 2, window 4, window 3], Just (window 2))
@@ -405,8 +405,8 @@ arrivalKeepsOrder = property $ do
 
 moveReplaces :: IO ()
 moveReplaces = do
-    let both = valid (toggleTag defaultArrival wwwTag (window 3) three)
-        moved = valid (moveToTag defaultArrival wwwTag (window 1) three)
+    let both = valid (toggleTag defaultArrival focusNeighbor wwwTag (window 3) three)
+        moved = valid (moveToTag defaultArrival focusNeighbor wwwTag (window 1) three)
     -- Window 1 arrives above window 2, with the focus, and term keeps window 3.
     windowsOn wwwTag moved @?= Just [window 1, window 2]
     focusOn wwwTag moved @?= Just (window 1)
@@ -414,21 +414,21 @@ moveReplaces = do
     tagsOf (window 1) moved @?= Just (wwwTag :| [])
     -- A window on two tags leaves the other one, keeps its place here, and passes the focus there.
     windowsOn wwwTag both @?= Just [window 3, window 2]
-    let kept = valid (moveToTag defaultArrival wwwTag (window 3) (valid (insertWindow defaultArrival (window 4) (plainProps "four") wwwTag both)))
+    let kept = valid (moveToTag defaultArrival focusNeighbor wwwTag (window 3) (valid (insertWindow defaultArrival (window 4) (plainProps "four") wwwTag both)))
     windowsOn wwwTag kept @?= Just [window 4, window 3, window 2]
     focusOn wwwTag kept @?= Just (window 4)
     tagsOf (window 3) kept @?= Just (wwwTag :| [])
     windowsOn termTag kept @?= Just [window 1]
     focusOn termTag kept @?= Just (window 1)
     -- Moving to the one tag a window has changes nothing.
-    observe (valid (moveToTag defaultArrival termTag (window 3) three)) @?= observe three
-    focusOn termTag (valid (moveToTag defaultArrival termTag (window 1) three)) @?= Just (window 3)
-    refusal (moveToTag defaultArrival wwwTag (window 9) three) @?= Just (MoveUnknownWindow (window 9))
+    observe (valid (moveToTag defaultArrival focusNeighbor termTag (window 3) three)) @?= observe three
+    focusOn termTag (valid (moveToTag defaultArrival focusNeighbor termTag (window 1) three)) @?= Just (window 3)
+    refusal (moveToTag defaultArrival focusNeighbor wwwTag (window 9) three) @?= Just (MoveUnknownWindow (window 9))
 
 moveAcrossOutputs :: IO ()
 moveAcrossOutputs = do
-    let both = valid (toggleTag defaultArrival wwwTag (window 3) twoOutputs)
-        moved = valid (moveToTag defaultArrival (TagId right www) (window 3) both)
+    let both = valid (toggleTag defaultArrival focusNeighbor wwwTag (window 3) twoOutputs)
+        moved = valid (moveToTag defaultArrival focusNeighbor (TagId right www) (window 3) both)
         away = TagId (outputNamed "portrait") term
     tagsOf (window 3) moved @?= Just (TagId right www :| [])
     windowsOn (TagId right www) moved @?= Just [window 3]
@@ -440,26 +440,26 @@ moveAcrossOutputs = do
     -- A window that was on the tag of the same name takes a new place: above window 5, with the focus.
     let target = TagId right www
         waiting = valid (insertWindow defaultArrival (window 5) (plainProps "five") target both)
-        arrived = valid (moveToTag defaultArrival target (window 2) waiting)
+        arrived = valid (moveToTag defaultArrival focusNeighbor target (window 2) waiting)
     windowsOn target arrived @?= Just [window 2, window 5]
     focusOn target arrived @?= Just (window 2)
     -- Its new home output is where a tag can be added now.
-    refusal (toggleTag defaultArrival termTag (window 3) moved) @?= Just (ToggleTagOtherOutput (window 3) right)
-    tagsOf (window 3) (valid (toggleTag defaultArrival (TagId right term) (window 3) moved)) @?= Just (TagId right term :| [TagId right www])
+    refusal (toggleTag defaultArrival focusNeighbor termTag (window 3) moved) @?= Just (ToggleTagOtherOutput (window 3) right)
+    tagsOf (window 3) (valid (toggleTag defaultArrival focusNeighbor (TagId right term) (window 3) moved)) @?= Just (TagId right term :| [TagId right www])
     -- A tag of an output that is not connected is refused: no output would show the window there.
-    refusal (moveToTag defaultArrival away (window 3) both) @?= Just (MoveNotConnected (outputNamed "portrait"))
+    refusal (moveToTag defaultArrival focusNeighbor away (window 3) both) @?= Just (MoveNotConnected (outputNamed "portrait"))
     -- A window that is on such a tag already may shed its other tags there: it gets no harder to reach.
     let there = valid (insertWindow defaultArrival (window 7) (plainProps "seven") away both)
-    tagsOf (window 7) (valid (moveToTag defaultArrival away (window 7) there)) @?= Just (away :| [])
+    tagsOf (window 7) (valid (moveToTag defaultArrival focusNeighbor away (window 7) there)) @?= Just (away :| [])
     -- An unknown window is named first, whatever the tag.
-    refusal (moveToTag defaultArrival away (window 9) both) @?= Just (MoveUnknownWindow (window 9))
+    refusal (moveToTag defaultArrival focusNeighbor away (window 9) both) @?= Just (MoveUnknownWindow (window 9))
 
 sendAndFollow :: IO ()
 sendAndFollow = do
-    let sent = valid (moveToTag defaultArrival wwwTag (window 1) three)
+    let sent = valid (moveToTag defaultArrival focusNeighbor wwwTag (window 1) three)
         followed = valid (viewTag wwwTag sent)
         target = TagId right www
-        across = valid (focusOutput right (valid (viewTag target (valid (moveToTag defaultArrival target (window 1) twoOutputs)))))
+        across = valid (focusOutput right (valid (viewTag target (valid (moveToTag defaultArrival focusNeighbor target (window 1) twoOutputs)))))
     visibleOn left sent @?= [window 3]
     visibleOn left followed @?= [window 1, window 2]
     focusOn wwwTag followed @?= Just (window 1)
@@ -475,8 +475,8 @@ sendAndFollow = do
 toggleKeepsOtherTag :: IO ()
 toggleKeepsOtherTag = do
     let four = valid (insertWindow defaultArrival (window 4) (plainProps "four") termTag three)
-        joined = valid (toggleTag defaultArrival wwwTag (window 3) four)
-        back = valid (toggleTag defaultArrival wwwTag (window 3) joined)
+        joined = valid (toggleTag defaultArrival focusNeighbor wwwTag (window 3) four)
+        back = valid (toggleTag defaultArrival focusNeighbor wwwTag (window 3) joined)
     windowsOn termTag four @?= Just [window 4, window 3, window 1]
     -- On the new tag it is the master and the focus. On its old tag nothing moves.
     windowsOn wwwTag joined @?= Just [window 3, window 2]
@@ -489,23 +489,23 @@ toggleKeepsOtherTag = do
     focusOn wwwTag back @?= Just (window 2)
     focusOn termTag back @?= Just (window 4)
     -- Leaving the first tag instead keeps the place on the second.
-    let stayed = valid (toggleTag defaultArrival termTag (window 3) joined)
+    let stayed = valid (toggleTag defaultArrival focusNeighbor termTag (window 3) joined)
     tagsOf (window 3) stayed @?= Just (wwwTag :| [])
     windowsOn termTag stayed @?= Just [window 4, window 1]
     windowsOn wwwTag stayed @?= Just [window 3, window 2]
 
 toggleRefuses :: IO ()
 toggleRefuses = do
-    refusal (toggleTag defaultArrival termTag (window 1) twoOutputs) @?= Just (ToggleTagLastTag (window 1) termTag)
-    refusal (toggleTag defaultArrival (TagId right www) (window 1) twoOutputs) @?= Just (ToggleTagOtherOutput (window 1) left)
-    refusal (toggleTag defaultArrival wwwTag (window 9) twoOutputs) @?= Just (ToggleTagUnknownWindow (window 9))
+    refusal (toggleTag defaultArrival focusNeighbor termTag (window 1) twoOutputs) @?= Just (ToggleTagLastTag (window 1) termTag)
+    refusal (toggleTag defaultArrival focusNeighbor (TagId right www) (window 1) twoOutputs) @?= Just (ToggleTagOtherOutput (window 1) left)
+    refusal (toggleTag defaultArrival focusNeighbor wwwTag (window 9) twoOutputs) @?= Just (ToggleTagUnknownWindow (window 9))
     -- The same name on the window's own output is accepted.
-    refusal (toggleTag defaultArrival wwwTag (window 1) twoOutputs) @?= Nothing
+    refusal (toggleTag defaultArrival focusNeighbor wwwTag (window 1) twoOutputs) @?= Nothing
 
 closesHere :: IO ()
 closesHere = do
-    let joined = valid (toggleTag defaultArrival wwwTag (window 3) three)
-        result = closeHere wwwTag (window 3) joined
+    let joined = valid (toggleTag defaultArrival focusNeighbor wwwTag (window 3) three)
+        result = closeHere focusNeighbor wwwTag (window 3) joined
     case result of
         Right (StaysOpen after) -> do
             tagsOf (window 3) after @?= Just (termTag :| [])
@@ -513,9 +513,9 @@ closesHere = do
             focusOn wwwTag after @?= Just (window 2)
             windowsOn termTag after @?= Just [window 3, window 1]
         other -> error ("the window should stay open: " <> show other)
-    case closeHere termTag (window 1) joined of
+    case closeHere focusNeighbor termTag (window 1) joined of
         Right ClosesWindow -> pure ()
         other -> error ("the window should close: " <> show other)
-    refusal (void (closeHere wwwTag (window 1) joined)) @?= Just (CloseHereNotOnTag (window 1) wwwTag)
-    refusal (void (closeHere (TagId right term) (window 1) twoOutputs)) @?= Just (CloseHereNotOnTag (window 1) (TagId right term))
-    refusal (void (closeHere wwwTag (window 9) joined)) @?= Just (CloseHereUnknownWindow (window 9))
+    refusal (void (closeHere focusNeighbor wwwTag (window 1) joined)) @?= Just (CloseHereNotOnTag (window 1) wwwTag)
+    refusal (void (closeHere focusNeighbor (TagId right term) (window 1) twoOutputs)) @?= Just (CloseHereNotOnTag (window 1) (TagId right term))
+    refusal (void (closeHere focusNeighbor wwwTag (window 9) joined)) @?= Just (CloseHereUnknownWindow (window 9))

@@ -24,6 +24,8 @@ module WMonad.Test.Model (
     genNames,
     genTagId,
     genArrival,
+    genDeparture,
+    focusMaster,
 
     -- * Comparing
     observe,
@@ -33,9 +35,11 @@ import Data.Either (fromRight)
 import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.List.NonEmpty qualified as NonEmpty
 import Hedgehog (Gen)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import WMonad.Core.ChoiceName
 import WMonad.Core.Layout
 import WMonad.Core.Model
 import WMonad.Core.Model.Tag
@@ -69,13 +73,13 @@ type Op :: Type
 data Op
     = Connect (NonEmpty TagName) OutputId Rect
     | Open Arrival WindowId WindowProps TagId
-    | Close WindowId
+    | Close Departure WindowId
     | FocusOutput OutputId
     | View TagId
     | ViewToggle TagId
-    | Move Arrival TagId WindowId
-    | ToggleTag Arrival TagId WindowId
-    | CloseHere TagId WindowId
+    | Move Arrival Departure TagId WindowId
+    | ToggleTag Arrival Departure TagId WindowId
+    | CloseHere Departure TagId WindowId
     deriving stock (Show)
 
 -- | An operation on one of a few windows, tags and outputs, so that operations often meet.
@@ -84,18 +88,33 @@ genOp =
     Gen.frequency
         [ (2, Connect <$> genNames <*> genOutputId <*> genRect)
         , (6, Open <$> genArrival <*> genWindowId <*> genProps <*> genTagId)
-        , (2, Close <$> genWindowId)
+        , (2, Close <$> genDeparture <*> genWindowId)
         , (1, FocusOutput <$> genOutputId)
         , (2, View <$> genTagId)
         , (2, ViewToggle <$> genTagId)
-        , (2, Move <$> genArrival <*> genTagId <*> genWindowId)
-        , (6, ToggleTag <$> genArrival <*> genTagId <*> genWindowId)
-        , (2, CloseHere <$> genTagId <*> genWindowId)
+        , (2, Move <$> genArrival <*> genDeparture <*> genTagId <*> genWindowId)
+        , (6, ToggleTag <$> genArrival <*> genDeparture <*> genTagId <*> genWindowId)
+        , (2, CloseHere <$> genDeparture <*> genTagId <*> genWindowId)
         ]
 
 -- | Any place in a tag's order, with or without the focus.
 genArrival :: Gen Arrival
 genArrival = Arrival <$> Gen.enumBounded <*> Gen.bool
+
+{- | One of the library's departures, or one a config could write: the
+master, the first staying window in the tag's order.
+-}
+genDeparture :: Gen Departure
+genDeparture = Gen.element [focusNeighbor, focusRecent, focusMaster]
+
+-- | A departure a config could write: the first staying window in the tag's order.
+focusMaster :: Departure
+focusMaster =
+    Departure
+        { departureName = valid (mkChoiceName "master")
+        , departurePick = \leaving -> case NonEmpty.prependList (leavingBefore leaving <> leavingAfter leaving) (leavingRecent leaving) of
+            master :| _ -> master
+        }
 
 -- | A tag of one of the generated outputs and names.
 genTagId :: Gen TagId
@@ -109,15 +128,15 @@ applyOp :: Model -> Op -> Model
 applyOp model op = case op of
     Connect names output rect -> connectOutput names output rect model
     Open arrival w props tag -> fromRight model (insertWindow arrival w props tag model)
-    Close w -> removeWindow w model
+    Close departure w -> removeWindow departure w model
     FocusOutput output -> fromRight model (focusOutput output model)
     View tag -> fromRight model (viewTag tag model)
     ViewToggle tag -> fromRight model (viewToggle tag model)
-    Move arrival tag w -> fromRight model (moveToTag arrival tag w model)
-    ToggleTag arrival tag w -> fromRight model (toggleTag arrival tag w model)
-    CloseHere tag w -> case closeHere tag w model of
+    Move arrival departure tag w -> fromRight model (moveToTag arrival departure tag w model)
+    ToggleTag arrival departure tag w -> fromRight model (toggleTag arrival departure tag w model)
+    CloseHere departure tag w -> case closeHere departure tag w model of
         Right (StaysOpen after) -> after
-        Right ClosesWindow -> removeWindow w model
+        Right ClosesWindow -> removeWindow departure w model
         Left _ -> model
 
 {- | An operation that mostly names a window the model holds and a tag of
@@ -133,10 +152,11 @@ genOpOn model = case windowIds model of
         let own = maybe [] toList (tagsOf w model)
         tag <- Gen.frequency ((1, genTagId) : concat [[(1, pure tag), (3, TagId (tagOutput tag) <$> genTagName)] | tag <- own])
         arrival <- genArrival
+        departure <- genDeparture
         Gen.frequency
-            [ (6, pure (ToggleTag arrival tag w))
-            , (2, pure (Move arrival tag w))
-            , (1, pure (CloseHere tag w))
+            [ (6, pure (ToggleTag arrival departure tag w))
+            , (2, pure (Move arrival departure tag w))
+            , (1, pure (CloseHere departure tag w))
             , (1, pure (View tag))
             , (2, pure (ViewToggle tag))
             , (1, pure (FocusOutput (tagOutput tag)))

@@ -33,6 +33,7 @@ module WMonad.Model (
     tagIds,
     windowsOn,
     focusOn,
+    focusHistoryOn,
 
     -- * Outputs
     OutputId,
@@ -53,6 +54,7 @@ module WMonad.Model (
 import WMonad.Core.Layout (Rect, rectHeight, rectWidth, rectX, rectY)
 import WMonad.Core.Model (
     Model,
+    focusHistoryOn,
     focusOn,
     focusedOutput,
     outputIds,

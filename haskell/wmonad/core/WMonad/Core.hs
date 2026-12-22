@@ -42,9 +42,11 @@ import WMonad.Core.Layout (
  )
 import WMonad.Core.Model (
     Arrival,
+    Departure,
     Model,
     connectOutput,
     defaultArrival,
+    focusNeighbor,
     focusOn,
     focusedOutput,
     insertWindow,
@@ -70,6 +72,8 @@ data Config = Config
     -- ^ The layouts a tag can have. Every tag starts with the first.
     , configArrival :: !Arrival
     -- ^ Where a new window lands on its tag, and whether it takes the focus.
+    , configDeparture :: !Departure
+    -- ^ Which window gets a tag's focus when the window that has it leaves.
     , configBorders :: !Borders
     -- ^ Which windows get a border.
     , configTags :: !(NonEmpty TagName)
@@ -77,13 +81,16 @@ data Config = Config
     }
     deriving stock (Show)
 
--- | The settings with no changes: the tall layout, smart borders, and tags @1@ to @9@.
+{- | The settings with no changes: the tall layout, smart borders, tags @1@
+to @9@, and a leaving window's focus passed to its neighbor.
+-}
 defaultConfig :: Config
 defaultConfig =
     Config
         { configTiling = defaultTiling
         , configLayouts = tall :| []
         , configArrival = defaultArrival
+        , configDeparture = focusNeighbor
         , configBorders = SmartBorders
         , configTags = defaultTagNames
         }
@@ -138,7 +145,7 @@ apply config kind model = case kind of
     WindowOpened window props -> case focusedOutput model >>= \output -> listToMaybe (viewedOn output model) of
         Nothing -> model
         Just tag -> fromRight model (insertWindow (configArrival config) window props tag model)
-    WindowClosed window -> removeWindow window model
+    WindowClosed window -> removeWindow (configDeparture config) window model
 
 layout :: Config -> Model -> [Effect]
 layout config model = concat [commands output rect | output <- outputIds model, Just rect <- [rectOf output model]]

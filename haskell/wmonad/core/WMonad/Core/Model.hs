@@ -1,3 +1,5 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 {- | The window manager's model: windows, tags and outputs.
 
 A window has one or more tags, and each tag has its own window order
@@ -10,6 +12,8 @@ which tags it is on, and a tag's order and focus are read from its windows
 An operation that the model refuses says why in an error type of its own.
 An operation that brings a window to a tag takes an 'Arrival', which says
 where the window lands in the tag's order and whether it takes the focus.
+An operation that takes a window off a tag takes a 'Departure', which
+says which window gets the tag's focus if the leaving window had it.
 -}
 module WMonad.Core.Model (
     -- * The model
@@ -20,6 +24,12 @@ module WMonad.Core.Model (
     Place (..),
     Arrival (..),
     defaultArrival,
+
+    -- * How a window leaves a tag
+    Leaving (..),
+    Departure (..),
+    focusNeighbor,
+    focusRecent,
 
     -- * Changing it
     connectOutput,
@@ -53,6 +63,7 @@ module WMonad.Core.Model (
     tagIds,
     windowsOn,
     focusOn,
+    focusHistoryOn,
     outputIds,
     rectOf,
     viewedOn,
@@ -72,8 +83,9 @@ import Data.List (nub, sortOn)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isNothing, listToMaybe)
+import Data.Maybe (fromMaybe, isNothing, listToMaybe, mapMaybe)
 import Data.Set qualified as Set
+import WMonad.Core.ChoiceName (ChoiceName, builtIn)
 import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Layout (Rect)
 import WMonad.Core.Model.Spot (Spot (Spot, spotFocusedAt, spotRank))
@@ -147,25 +159,80 @@ insertWindow arrival window props tag model = case IndexedMap.lookup window (mod
          in Right (putWindow window Window{windowProps = props, windowOutput = tagOutput tag, windowSpots = NonEmptyMap.singleton (tagName tag) spot} made)
 
 {- | Take a window out of the model, and so out of every tag. Where it had
-a tag's focus, the window after it gets the focus, or else the window
-before it. An unknown window changes nothing.
+a tag's focus, the 'Departure' says which window gets it. An unknown
+window changes nothing.
 -}
-removeWindow :: WindowId -> Model -> Model
-removeWindow window model = case tagsOf window model of
+removeWindow :: Departure -> WindowId -> Model -> Model
+removeWindow departure window model = case tagsOf window model of
     Nothing -> model
     Just tags ->
-        let passed = foldr (passFocus window) model tags
+        let passed = foldr (passFocus departure window) model tags
          in passed{modelWindows = IndexedMap.delete window (modelWindows passed)}
 
--- | Before a window leaves a tag whose focus it has, give the focus to its neighbor.
-passFocus :: WindowId -> TagId -> Model -> Model
-passFocus window tag model
-    | focusOn tag model /= Just window = model
-    | otherwise = case break (== window) (tagWindows tag model) of
-        (_, _ : next : _) -> focusTo next
-        (before, _) -> maybe model focusTo (listToMaybe (reverse before))
+{- | What a 'Departure' sees when the focused window leaves a tag: the
+windows that stay on it, at least one. A pick returns one of them, and
+its type lets it return nothing else: it cannot make a @w@ of its own.
+-}
+type Leaving :: Type -> Type
+
+type role Leaving representational
+data Leaving w = Leaving
+    { leavingBefore :: [w]
+    -- ^ The staying windows before the leaving one in the tag's order, in that order.
+    , leavingAfter :: [w]
+    -- ^ The staying windows after the leaving one in the tag's order, in that order.
+    , leavingRecent :: NonEmpty w
+    -- ^ The staying windows, the one that had the focus most recently first.
+    , leavingProps :: w -> WindowProps
+    -- ^ What a staying window's program reports about it.
+    }
+
+{- | Which window gets a tag's focus when the window that has it leaves the
+tag: a named choice (ADR 0015).
+-}
+type Departure :: Type
+data Departure = Departure
+    { departureName :: !ChoiceName
+    -- ^ What a config check and the docs call the choice.
+    , departurePick :: forall w. Leaving w -> w
+    -- ^ The staying window that gets the focus.
+    }
+
+-- | A departure shows as its name.
+instance Show Departure where
+    showsPrec d departure = showParen (d > 10) (showString "Departure " . showsPrec 11 (departureName departure))
+
+{- | The window after the leaving one in the tag's order, or else the one
+just before it, as xmonad's @delete@ does.
+-}
+focusNeighbor :: Departure
+focusNeighbor = Departure{departureName = builtIn "neighbor", departurePick = pick}
   where
-    focusTo other = onSpot other tag (\spot -> spot{spotFocusedAt = nextFocus tag model}) model
+    pick :: Leaving w -> w
+    pick leaving = firstOf (NonEmpty.prependList (leavingAfter leaving <> reverse (leavingBefore leaving)) (leavingRecent leaving))
+
+-- | The window that had the focus most recently before the leaving one, as awesome's history does.
+focusRecent :: Departure
+focusRecent = Departure{departureName = builtIn "recent", departurePick = firstOf . leavingRecent}
+
+-- | The first of a non-empty list.
+firstOf :: NonEmpty a -> a
+firstOf (x :| _) = x
+
+{- | Before a window leaves a tag whose focus it has, give the focus to the
+staying window that the 'Departure' picks.
+-}
+passFocus :: Departure -> WindowId -> TagId -> Model -> Model
+passFocus departure window tag model
+    | focusOn tag model /= Just window = model
+    | otherwise = case NonEmpty.nonEmpty (mapMaybe known (filter (/= window) (fromMaybe [] (focusHistoryOn tag model)))) of
+        Nothing -> model
+        Just recent ->
+            let (before, after) = break ((== window) . fst) (mapMaybe known (tagWindows tag model))
+                picked = departurePick departure Leaving{leavingBefore = before, leavingAfter = drop 1 after, leavingRecent = recent, leavingProps = snd}
+             in onSpot (fst picked) tag (\spot -> spot{spotFocusedAt = nextFocus tag model}) model
+  where
+    known other = (other,) . windowProps <$> IndexedMap.lookup other (modelWindows model)
 
 -- | A sequence number above every window's on the tag: the window that takes it has the tag's focus.
 nextFocus :: TagId -> Model -> Integer
@@ -242,10 +309,10 @@ spotOn tag known
 {- | Take a window off one of its tags, and pass the tag's focus on first.
 Nothing if the tag is the window's last.
 -}
-leaveTag :: TagId -> WindowId -> Window -> Model -> Maybe Model
-leaveTag tag window known model = do
+leaveTag :: Departure -> TagId -> WindowId -> Window -> Model -> Maybe Model
+leaveTag departure tag window known model = do
     rest <- NonEmptyMap.delete (tagName tag) (windowSpots known)
-    pure (putWindow window known{windowSpots = rest} (passFocus window tag model))
+    pure (putWindow window known{windowSpots = rest} (passFocus departure window tag model))
 
 putWindow :: WindowId -> Window -> Model -> Model
 putWindow window known model = model{modelWindows = IndexedMap.insert window known (modelWindows model)}
@@ -314,13 +381,13 @@ connected output, and the window then changes its home output. A tag of
 an output that is not connected is refused. A window that is on the tag
 already keeps its place there, whatever its output.
 -}
-moveToTag :: Arrival -> TagId -> WindowId -> Model -> Either MoveError Model
-moveToTag arrival tag window model = case IndexedMap.lookup window (modelWindows model) of
+moveToTag :: Arrival -> Departure -> TagId -> WindowId -> Model -> Either MoveError Model
+moveToTag arrival departure tag window model = case IndexedMap.lookup window (modelWindows model) of
     Nothing -> Left (MoveUnknownWindow window)
     Just known
         | isNothing (spotOn tag known) && tagOutput tag `Map.notMember` modelOutputs model -> Left (MoveNotConnected (tagOutput tag))
         | otherwise ->
-            let passed = foldr (passFocus window) model (NonEmpty.filter (/= tag) (windowTagIds known))
+            let passed = foldr (passFocus departure window) model (NonEmpty.filter (/= tag) (windowTagIds known))
                 (spot, made) = maybe (arrive arrival tag passed) (,passed) (spotOn tag known)
              in Right (putWindow window known{windowOutput = tagOutput tag, windowSpots = NonEmptyMap.singleton (tagName tag) spot} made)
 
@@ -339,8 +406,8 @@ data ToggleTagError
 away. The window's place on its other tags does not change. A tag the
 window leaves passes its focus on. The window's last tag stays.
 -}
-toggleTag :: Arrival -> TagId -> WindowId -> Model -> Either ToggleTagError Model
-toggleTag arrival tag window model = case IndexedMap.lookup window (modelWindows model) of
+toggleTag :: Arrival -> Departure -> TagId -> WindowId -> Model -> Either ToggleTagError Model
+toggleTag arrival departure tag window model = case IndexedMap.lookup window (modelWindows model) of
     Nothing -> Left (ToggleTagUnknownWindow window)
     Just known
         | windowOutput known /= tagOutput tag -> Left (ToggleTagOtherOutput window (windowOutput known))
@@ -348,7 +415,7 @@ toggleTag arrival tag window model = case IndexedMap.lookup window (modelWindows
             Nothing ->
                 let (spot, made) = arrive arrival tag model
                  in Right (putWindow window known{windowSpots = NonEmptyMap.insert (tagName tag) spot (windowSpots known)} made)
-            Just _ -> maybe (Left (ToggleTagLastTag window tag)) Right (leaveTag tag window known model)
+            Just _ -> maybe (Left (ToggleTagLastTag window tag)) Right (leaveTag departure tag window known model)
 
 -- | Why a window cannot be closed on a tag.
 type CloseHereError :: Type
@@ -373,12 +440,12 @@ data CloseHere
 {- | Close a window on one tag only. A window with other tags leaves the
 tag and stays open. A window on this tag alone must close.
 -}
-closeHere :: TagId -> WindowId -> Model -> Either CloseHereError CloseHere
-closeHere tag window model = case IndexedMap.lookup window (modelWindows model) of
+closeHere :: Departure -> TagId -> WindowId -> Model -> Either CloseHereError CloseHere
+closeHere departure tag window model = case IndexedMap.lookup window (modelWindows model) of
     Nothing -> Left (CloseHereUnknownWindow window)
     Just known -> case spotOn tag known of
         Nothing -> Left (CloseHereNotOnTag window tag)
-        Just _ -> Right (maybe ClosesWindow StaysOpen (leaveTag tag window known model))
+        Just _ -> Right (maybe ClosesWindow StaysOpen (leaveTag departure tag window known model))
 
 -- | Record the time of the event the model handles now.
 stampTime :: Time -> Model -> Model
@@ -422,6 +489,12 @@ windowsOn tag model
 -- | The focused window of a tag.
 focusOn :: TagId -> Model -> Maybe WindowId
 focusOn tag = fmap snd . IndexedMap.groupMax (ByFocus tag) . modelWindows
+
+{- | A tag's windows, the one with the focus first and then each by when it
+last had the focus, most recent first. Nothing if the tag does not exist.
+-}
+focusHistoryOn :: TagId -> Model -> Maybe [WindowId]
+focusHistoryOn tag model = reverse (map snd (IndexedMap.group (ByFocus tag) (modelWindows model))) <$ windowsOn tag model
 
 -- | The connected outputs, in the order of the ids.
 outputIds :: Model -> [OutputId]
