@@ -152,4 +152,4 @@ from the numbers in use.
 ## Amendments
 
 - 2026-12-22: corrected why the `nonempty-containers` package was not
-  taken, and added the build failure that says when to take it (#311).
+  taken, and added the build failure that says when to take it (#313).
