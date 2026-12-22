@@ -3,8 +3,8 @@
 A window has one or more tags, and each tag has its own window order. A
 tag belongs to an output, so its identity is its home output plus its
 name. A tag exists while the config names it, an output shows it, or a
-window is on it. This module only reads a 'Model'. wmonad changes it, and keeps
-'validModel' empty. No stored record's constructor is exported here.
+window is on it. This module only reads a 'Model', and wmonad changes it.
+No stored record's constructor is exported here.
 -}
 module WMonad.Model (
     -- * The model
@@ -48,16 +48,11 @@ module WMonad.Model (
     viewedOn,
     visibleOn,
     focusedOutput,
-
-    -- * Checking
-    Violation,
-    validModel,
 ) where
 
 import WMonad.Core.Layout (Rect, rectHeight, rectWidth, rectX, rectY)
 import WMonad.Core.Model (
     Model,
-    Violation,
     focusOn,
     focusedOutput,
     outputIds,
@@ -65,7 +60,6 @@ import WMonad.Core.Model (
     rectOf,
     tagIds,
     tagsOf,
-    validModel,
     viewedOn,
     visibleOn,
     windowIds,

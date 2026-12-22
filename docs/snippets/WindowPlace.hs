@@ -12,6 +12,8 @@ data WindowProps
 
 data Spots
 
+data Views
+
 data Rect
 
 -- snippet: window-place
@@ -24,11 +26,12 @@ data Window = Window
     }
 data Spot = Spot
     { spotRank :: !Integer -- lower comes first on the tag
-    , spotFocus :: !Integer -- the highest has the tag's focus
+    , spotFocusedAt :: !Integer -- the highest has the tag's focus
     }
 data Output = Output
     { outputRect :: !Rect
-    , outputViews :: ![TagName] -- its own tags that it shows
+    , outputFocusedAt :: !Integer -- the highest has the focus
+    , outputViews :: !Views -- a rank per TagName it shows, never empty
     }
 
 -- end snippet

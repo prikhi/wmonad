@@ -3,8 +3,8 @@
 {- | How the model is stored. No public module shows these records.
 
 "WMonad.Core.Model" builds and reads these values and keeps them valid.
-Code that builds one by hand, as a test does, must keep
-'WMonad.Core.Model.validModel' empty itself.
+The types leave no way to store a fact twice, so a value built by hand,
+as a test builds one, is still a model the reads can answer for.
 -}
 module WMonad.Core.Model.Stored (
     Model (..),
@@ -19,9 +19,11 @@ import Data.Map.Strict (Map)
 import Data.Set (Set)
 import WMonad.Core.IndexedMap (Indexed (Group, Sort, entries), IndexedMap)
 import WMonad.Core.Layout (Rect)
-import WMonad.Core.Model.Spot (Spot (spotFocus, spotRank), Spots, spotsList)
+import WMonad.Core.Model.Spot (Spot (spotFocusedAt, spotRank), Spots)
 import WMonad.Core.Model.Tag (OutputId, TagId (TagId), TagName)
 import WMonad.Core.Model.Window (WindowId, WindowProps)
+import WMonad.Core.NonEmptyMap (NonEmptyMap)
+import WMonad.Core.NonEmptyMap qualified as NonEmptyMap
 import WMonad.Core.Random (Gen)
 import WMonad.Core.Time (Time)
 
@@ -33,9 +35,7 @@ data Model = Model
     , modelTags :: !(Set TagId)
     -- ^ The tags that exist even with no window on them. A tag may belong to an output that is not connected.
     , modelOutputs :: !(Map OutputId Output)
-    -- ^ The connected outputs.
-    , modelFocus :: !(Maybe OutputId)
-    -- ^ The output with the focus. It is set whenever an output is connected.
+    -- ^ The connected outputs. The one that got the focus last has it.
     , modelNow :: !Time
     -- ^ The time of the last event.
     , modelGen :: !Gen
@@ -62,7 +62,7 @@ type WindowGroup :: Type
 data WindowGroup
     = -- | A tag's windows, sorted by rank: its order.
       ByRank !TagId
-    | -- | A tag's windows, sorted by focus stamp: the last one has its focus.
+    | -- | A tag's windows, sorted by when each last got the focus: the last one has it.
       ByFocus !TagId
     deriving stock (Eq, Ord, Show)
 
@@ -72,8 +72,8 @@ instance Indexed Window where
     type Sort Window = Integer
     entries known =
         concat
-            [ [(ByRank tag, spotRank spot), (ByFocus tag, spotFocus spot)]
-            | (name, spot) <- toList (spotsList (windowSpots known))
+            [ [(ByRank tag, spotRank spot), (ByFocus tag, spotFocusedAt spot)]
+            | (name, spot) <- toList (NonEmptyMap.toList (windowSpots known))
             , let tag = TagId (windowOutput known) name
             ]
 
@@ -82,7 +82,13 @@ type Output :: Type
 data Output = Output
     { outputRect :: !Rect
     -- ^ The output's rectangle in physical pixels.
-    , outputViews :: ![TagName]
-    -- ^ The output's own tags that it shows, the one viewed first at the head.
+    , outputFocusedAt :: !Integer
+    {- ^ When the output last got the focus, as a sequence number and not
+    a time: the connected output with the highest has the focus.
+    -}
+    , outputViews :: !(NonEmptyMap TagName Integer)
+    {- ^ The output's own tags that it shows, each with its rank: the tag
+    with the lowest rank is shown first.
+    -}
     }
     deriving stock (Eq, Show)
