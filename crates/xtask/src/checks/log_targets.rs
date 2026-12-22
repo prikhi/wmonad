@@ -16,13 +16,13 @@ use thiserror::Error;
 use crate::files::{self, ListError, ReadError};
 use crate::refusal::Refusal;
 
-/// A tracing macro whose first argument is `target:` (tracing takes it
-/// nowhere else), or `#[instrument]` with `target =` among its own
-/// arguments. The `target` group is the word itself. The `log` group marks
+/// A tracing macro with `target:` first, or after a `name:` (tracing takes
+/// it in those two places only), or `#[instrument]` with `target =` among
+/// its own arguments. The `target` group is the word itself. The `log` group marks
 /// a `log::` macro, which a test may call to stand in for a dependency.
 static HAND_TARGET: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
-        r"(?P<log>\blog::)?\b(?:(?:trace|debug|info|warn|error)(?:_span)?|(?:event_|span_)?enabled|event|span)!\s*\(\s*(?P<target>target)\s*:(?:[^:]|$)|#\[\s*(?:tracing::)?instrument\s*\((?:[^()]|\([^()]*\))*?\b(?P<attr>target)\s*=",
+        r#"(?P<log>\blog::)?\b(?:(?:trace|debug|info|warn|error)(?:_span)?|(?:event_|span_)?enabled|event|span)!\s*\(\s*(?:name\s*:\s*(?:"(?:[^"\\]|\\.)*"|[^,]*),\s*)?(?P<target>target)\s*:(?:[^:]|$)|#\[\s*(?:tracing::)?instrument\s*\((?:[^()]|\([^()]*\))*?\b(?P<attr>target)\s*="#,
     )
 });
 static RUST_FILE: LazyLock<Regex> = LazyLock::new(|| pattern(r"(^|/)crates/.*\.rs$"));
@@ -155,6 +155,19 @@ mod tests {
             lines(&refusals("crates/a/src/lib.rs", text)),
             [2, 3, 4, 5, 6, 7, 8]
         );
+    }
+
+    #[test]
+    fn a_target_after_a_name_is_refused() {
+        // tracing takes `name:` before `target:` in every event macro.
+        let text = "fn f() {\n    info!(name: \"n\", {t}: \"a\", \"x\");\n    event!(\n        name: \"n\",\n        {t}: \"a\",\n        Level::INFO,\n        \"x\"\n    );\n}\n";
+        assert_eq!(lines(&refusals("crates/a/src/lib.rs", text)), [2, 5]);
+    }
+
+    #[test]
+    fn a_comma_in_the_name_hides_no_target() {
+        let text = "fn f() { info!(name: \"a, \\\"b\\\", c\", {t}: \"t\", \"x\"); }\n";
+        assert_eq!(lines(&refusals("crates/a/src/lib.rs", text)), [1]);
     }
 
     #[test]
