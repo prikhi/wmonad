@@ -6,10 +6,12 @@ File names here are the design. Where the code differs, the code is the truth.
 
 ## Shape
 
-- One schema, `protocol/wmonad.kdl`, is the source of truth. `just gen`
-  runs the generator, which writes the Rust codecs (`wmonad-proto`), the
-  Haskell codecs (committed inside `haskell/wmonad/`), a CDDL file and the
-  reference page.
+- The schema, the `.proto` files under `protocol/`, is the source of
+  truth (`docs/adr/0007-proto-schema-and-generated-cbor-codecs.md`). It
+  uses only the Protocol Buffers IDL: the wire is CBOR, and a field's
+  number is its CBOR key. `just gen` runs the generator, which writes the
+  Rust codecs (`wmonad-proto`) and the Haskell codecs (committed inside
+  `haskell/wmonad/`).
 - Work happens in batches: the compositor sends one
   `ManageStart{seq, events}`, the WM answers with one
   `ManageFinish{seq, commands}`. Frames are CBOR.
@@ -27,8 +29,10 @@ File names here are the design. Where the code differs, the code is the truth.
 
 - Never edit generated code: change the schema and run `just gen`.
 - Within a major version, only add. A new field or message is optional,
-  takes the next unused key and records the minor it arrived in. Readers skip
-  keys they do not know.
+  takes the next unused field number and records the minor it arrived in
+  with `wmonad.since`. Readers skip keys they do not know.
+- Field numbers start at 1. Never use 19000 to 19999, which protobuf
+  reserves.
 - Never reuse or renumber a key, remove a required field or change a
   field's type. Needing to means a new major version: ask first and write
   a decision record in `docs/adr/`.
@@ -43,8 +47,8 @@ File names here are the design. Where the code differs, the code is the truth.
   `rng_seed`, so any trace replays exactly.
 - Leave the fields reserved for accessibility, input-method preedit and
   commit, and HDR and color hints alone.
-- A protocol change gets the `R-protocol` label and updates the generated
-  reference.
+- A protocol change gets the `R-protocol` label. Once the generator writes
+  the protocol reference page, the change updates it too.
 
 ## Deadlines and fallback
 

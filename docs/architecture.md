@@ -316,7 +316,8 @@ wmonad/
                             (front door, build store, stock WM),
                             generated WMonad/Protocol/Generated/ (committed)
     wmonad-status/          stopgap bar feeder (M3)
-  protocol/  wmonad.kdl, locks/ (per release), vectors/ (CBOR corpus)
+  protocol/  *.proto (the schema: a file per family, one for options),
+             vectors/ (CBOR corpus)
   resources/ wmonad.desktop, wmonad-session, wmonad.service
   packaging/ in-repo PKGBUILD (M4a); deb and rpm later
   test/traces/              shrunk synthetic traces kept as regression tests
@@ -477,7 +478,7 @@ in-process transport stays possible.
 
 ### 4.2 Versioning
 
-The hello envelope is frozen. Keys 0-15 of `Hello`, `HelloAck` and
+The hello envelope is frozen. Keys 1-15 of `Hello`, `HelloAck` and
 `HelloRefused` never change meaning, so any build can read any peer's
 hello.
 
@@ -517,8 +518,8 @@ Haskell PVP (`A.B.C.D`) strictly.
 The protocol version is its own number and never follows package
 versions.
 
-The schema lock counts these releases. Until the first release exists,
-the schema check compares against the lock committed in the same tree.
+`buf breaking` checks the schema against the last of these releases.
+Until the first release exists, it checks against `master`.
 
 Runtime facts (`xwayland`, `nested`, `drm_lease`, `hdr`) are feature
 names in the hello.
@@ -529,9 +530,14 @@ the user is still composing it.
 
 ### 4.3 Schema and code generation
 
-`protocol/wmonad.kdl` is the single source of truth. A Rust `xtask`
-generator (a build helper program kept in the repository) emits three
-things, and in M0 that is all it does:
+The schema under `protocol/` is the single source of truth (ADR 0007). It
+is written in the Protocol Buffers IDL (proto3, the language of
+`.proto` files): one file per message
+family, in the package `wmonad.<family>.v1`, and one file for wmonad's
+options. Only the IDL is used. The wire is CBOR, and each field's number
+is its CBOR key. A Rust `xtask` generator (a build helper program kept in
+the repository) reads the schema with protox, a `.proto` compiler in pure
+Rust. It emits three things, and in M0 that is all it does:
 
 - Rust types with `minicbor` derives
 - Haskell records with `cborg` codecs
@@ -545,7 +551,9 @@ are avoided, because the two sides would disagree on the wire.
 
 Checks:
 
-- a schema lock per release, with a compatibility diff
+- `buf lint`, and `buf breaking` with its `PACKAGE` rules (`buf` is a
+  schema linter and compatibility checker), which refuse
+  a change that keeps protobuf's encoding but changes CBOR's
 - golden bytes for the hello (saved expected output to compare against)
 - a vector corpus that each side writes and the other reads
 - fuzzing of the Rust decoder
