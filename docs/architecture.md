@@ -769,6 +769,39 @@ Three more rules cover the edge cases:
 
 Each of these rules has one property in the M1 or M3 tests.
 
+**Tag operations.** Each operation takes a `TagId`. A key or an action
+names a tag of the focused output and passes that tag's id. An operation
+that cannot apply changes nothing and returns an error of its own type,
+so its caller can report why.
+
+- Viewing a tag makes its output show that tag alone. Toggling a view
+  adds the tag after the tags its output shows, or takes it away. An
+  output always shows a tag, so its last view cannot be toggled off.
+- Moving a window puts it on one tag and takes it off every other. The
+  tag may be on another output. The window's home output then changes.
+  That output need not be connected (ADR 0025). No output shows the
+  window until issue #91 gives its tag a host.
+- Toggling a tag on a window adds or removes a tag of the window's home
+  output. A window keeps its last tag, so that toggle is refused. A tag
+  on another output is refused until the pull exists (#83).
+- Closing a window on one tag takes it off that tag. On its last tag,
+  the window itself closes.
+- A window that comes to a tag takes the master place there, and the
+  tag's focus, as a new window does. This placement is fixed for now.
+  Issue #104 makes it a config value.
+- A tag that a window leaves passes its focus to the next window in its
+  order, or to the one before.
+
+The number keys count an output's tags in one order: the tags of the
+config's spec first, in the spec's order, then the output's other tags
+by name. Cycling steps through the same order and wraps around.
+
+The model stores when each tag was last viewed, as a sequence number
+(ADR 0028). The "previous tag" of an output is the tag it viewed last
+among those it does not show now. An empty tag outside the spec exists
+only while an output shows it. So it is gone once its output views
+another tag, and it is no output's previous tag.
+
 ### 5.3 Layouts and commands
 
 A layout is a pure record with five parts:
@@ -1440,6 +1473,12 @@ model. They cover:
   moves it
 - the tag independence property: an operation on one tag never changes
   another tag's order
+- the outputs show each window at most once
+- toggling a tag on a window twice restores the window's tags
+- only opening and closing a window change which windows the model
+  holds
+- stepping through an output's tags visits each once, and the previous
+  tag is the one viewed before
 - codec round trips
 
 **Replay.** Flight-recorder traces replay into the WM alone, exactly. A

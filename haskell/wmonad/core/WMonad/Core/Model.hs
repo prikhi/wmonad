@@ -6,6 +6,10 @@ which tags it is on, and a tag's order and focus are read from its windows
 (ADR 0027), and an output's focus and views are stored once too
 (ADR 0028). The functions here are the only way to build or change a
 'Model'.
+
+An operation that the model refuses says why in an error type of its own.
+A window that comes to a tag, by any operation, takes the master place and
+the tag's focus there.
 -}
 module WMonad.Core.Model (
     -- * The model
@@ -14,11 +18,28 @@ module WMonad.Core.Model (
 
     -- * Changing it
     connectOutput,
+    FocusOutputError (..),
+    focusOutput,
     InsertError (..),
     insertWindow,
     removeWindow,
     stampTime,
     reseed,
+
+    -- * Changing what an output shows
+    ViewError (..),
+    viewTag,
+    ViewToggleError (..),
+    viewToggle,
+
+    -- * Changing a window's tags
+    MoveError (..),
+    moveToTag,
+    ToggleTagError (..),
+    toggleTag,
+    CloseHereError (..),
+    CloseHere (..),
+    closeHere,
 
     -- * Reading it
     windowIds,
@@ -32,20 +53,27 @@ module WMonad.Core.Model (
     viewedOn,
     visibleOn,
     focusedOutput,
+
+    -- * Reading tags by number and by last view
+    numberedTags,
+    Direction (..),
+    tagBeside,
+    previousTag,
 ) where
 
 import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.List (nub, sortOn)
 import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
-import Data.Maybe (listToMaybe)
+import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Set qualified as Set
 import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Layout (Rect)
 import WMonad.Core.Model.Spot (Spot (Spot, spotFocusedAt, spotRank))
 import WMonad.Core.Model.Stored (
-    Model (Model, modelGen, modelNow, modelOutputs, modelTags, modelWindows),
+    Model (Model, modelGen, modelNow, modelOutputs, modelTags, modelViewedAt, modelWindows),
     Output (Output, outputFocusedAt, outputRect, outputViews),
     Window (Window, windowOutput, windowProps, windowSpots),
     WindowGroup (ByFocus, ByRank),
@@ -63,26 +91,38 @@ emptyModel =
         { modelWindows = IndexedMap.empty
         , modelTags = Set.empty
         , modelOutputs = Map.empty
+        , modelViewedAt = Map.empty
         , modelNow = Time 0
         , modelGen = streamGen (Seed 0) LayoutStream
         }
 
 {- | Connect an output, or change a connected output's rectangle. The
 output gets a tag for each name it does not have yet. A new output shows
-the first of the names. It never takes the focus from another output, so
-only the first output of all gets the focus.
+the first of the names, which counts as viewing that tag. It never takes
+the focus from another output, so only the first output of all gets the
+focus.
 -}
 connectOutput :: NonEmpty TagName -> OutputId -> Rect -> Model -> Model
-connectOutput names@(first :| _) output rect model =
-    model
-        { modelOutputs = Map.insert output connected (modelOutputs model)
-        , modelTags = modelTags model <> Set.fromList (map (TagId output) (toList names))
-        }
+connectOutput names@(first :| _) output rect model = case Map.lookup output (modelOutputs model) of
+    Just known -> withTags (putOutput output known{outputRect = rect} model)
+    Nothing -> markViewed (TagId output first) (withTags (putOutput output new model))
   where
-    connected = case Map.lookup output (modelOutputs model) of
-        Just known -> known{outputRect = rect}
-        Nothing -> Output{outputRect = rect, outputFocusedAt = behindEveryOutput, outputViews = NonEmptyMap.singleton first 0}
+    withTags changed = changed{modelTags = modelTags changed <> Set.fromList (map (TagId output) (toList names))}
+    new = Output{outputRect = rect, outputFocusedAt = behindEveryOutput, outputViews = NonEmptyMap.singleton first 0}
     behindEveryOutput = maybe 0 (subtract 1) (Set.lookupMin (Set.fromList (map outputFocusedAt (Map.elems (modelOutputs model)))))
+
+-- | Why an output cannot get the focus.
+type FocusOutputError :: Type
+newtype FocusOutputError
+    = -- | The output is not connected.
+      FocusNotConnected OutputId
+    deriving stock (Eq, Show)
+
+-- | Give an output the focus. What it shows does not change.
+focusOutput :: OutputId -> Model -> Either FocusOutputError Model
+focusOutput output model = case Map.lookup output (modelOutputs model) of
+    Nothing -> Left (FocusNotConnected output)
+    Just known -> Right (putOutput output known{outputFocusedAt = aboveAll (fmap outputFocusedAt (modelOutputs model))} model)
 
 -- | Why a window cannot be put into the model.
 type InsertError :: Type
@@ -99,8 +139,7 @@ insertWindow window props tag model = case IndexedMap.lookup window (modelWindow
     Just _ -> Left (WindowExists window)
     Nothing -> Right model{modelWindows = IndexedMap.insert window placed (modelWindows model)}
   where
-    placed = Window{windowProps = props, windowOutput = tagOutput tag, windowSpots = NonEmptyMap.singleton (tagName tag) spot}
-    spot = Spot{spotRank = maybe 0 (subtract 1 . fst) (IndexedMap.groupMin (ByRank tag) (modelWindows model)), spotFocusedAt = nextFocus tag model}
+    placed = Window{windowProps = props, windowOutput = tagOutput tag, windowSpots = NonEmptyMap.singleton (tagName tag) (arrival tag model)}
 
 {- | Take a window out of the model, and so out of every tag. Where it had
 a tag's focus, the window after it gets the focus, or else the window
@@ -134,6 +173,150 @@ onSpot window tag change model = case IndexedMap.lookup window (modelWindows mod
         | windowOutput known == tagOutput tag ->
             model{modelWindows = IndexedMap.insert window known{windowSpots = NonEmptyMap.adjust change (tagName tag) (windowSpots known)} (modelWindows model)}
     _ -> model
+
+-- | The spot of a window that comes to a tag: the master place, with the tag's focus.
+arrival :: TagId -> Model -> Spot
+arrival tag model = Spot{spotRank = maybe 0 (subtract 1 . fst) (IndexedMap.groupMin (ByRank tag) (modelWindows model)), spotFocusedAt = nextFocus tag model}
+
+-- | A window's spot on a tag, if the window is on the tag.
+spotOn :: TagId -> Window -> Maybe Spot
+spotOn tag known
+    | windowOutput known == tagOutput tag = NonEmptyMap.lookup (tagName tag) (windowSpots known)
+    | otherwise = Nothing
+
+{- | Take a window off one of its tags, and pass the tag's focus on first.
+Nothing if the tag is the window's last.
+-}
+leaveTag :: TagId -> WindowId -> Window -> Model -> Maybe Model
+leaveTag tag window known model = do
+    rest <- NonEmptyMap.delete (tagName tag) (windowSpots known)
+    pure (putWindow window known{windowSpots = rest} (passFocus window tag model))
+
+putWindow :: WindowId -> Window -> Model -> Model
+putWindow window known model = model{modelWindows = IndexedMap.insert window known (modelWindows model)}
+
+putOutput :: OutputId -> Output -> Model -> Model
+putOutput output known model = model{modelOutputs = Map.insert output known (modelOutputs model)}
+
+-- | A sequence number above every one of these.
+aboveAll :: (Foldable f) => f Integer -> Integer
+aboveAll = foldl' (\highest n -> max highest (n + 1)) 0
+
+-- | Record that a tag is viewed now: its number goes above every other tag's.
+markViewed :: TagId -> Model -> Model
+markViewed tag model = model{modelViewedAt = Map.insert tag (aboveAll (modelViewedAt model)) (modelViewedAt model)}
+
+-- | Why an output cannot view a tag.
+type ViewError :: Type
+newtype ViewError
+    = -- | The tag's output is not connected.
+      ViewNotConnected OutputId
+    deriving stock (Eq, Show)
+
+{- | Make a tag's output show this tag alone. A tag that did not exist
+exists from now on, for as long as the output shows it. The focus of the
+outputs does not move.
+-}
+viewTag :: TagId -> Model -> Either ViewError Model
+viewTag tag model = case Map.lookup (tagOutput tag) (modelOutputs model) of
+    Nothing -> Left (ViewNotConnected (tagOutput tag))
+    Just known -> Right (markViewed tag (putOutput (tagOutput tag) known{outputViews = NonEmptyMap.singleton (tagName tag) 0} model))
+
+-- | Why an output cannot start or stop showing a tag beside its others.
+type ViewToggleError :: Type
+data ViewToggleError
+    = -- | The tag's output is not connected.
+      ViewToggleNotConnected !OutputId
+    | -- | The output shows this tag alone, and it must show a tag.
+      ViewToggleLastView !TagId
+    deriving stock (Eq, Show)
+
+{- | Show a tag beside the tags its output shows, or stop showing it. A
+tag that joins is shown last, so the order of the tags before it wins for
+a window on several. The tag that an output shows alone stays.
+-}
+viewToggle :: TagId -> Model -> Either ViewToggleError Model
+viewToggle tag model = case Map.lookup (tagOutput tag) (modelOutputs model) of
+    Nothing -> Left (ViewToggleNotConnected (tagOutput tag))
+    Just known -> case NonEmptyMap.lookup (tagName tag) (outputViews known) of
+        Nothing -> Right (markViewed tag (showing known (NonEmptyMap.insert (tagName tag) (aboveAll (fmap snd (NonEmptyMap.toList (outputViews known)))) (outputViews known))))
+        Just _ -> maybe (Left (ViewToggleLastView tag)) (Right . showing known) (NonEmptyMap.delete (tagName tag) (outputViews known))
+  where
+    showing known views = putOutput (tagOutput tag) known{outputViews = views} model
+
+-- | Why a window cannot move to a tag.
+type MoveError :: Type
+newtype MoveError
+    = -- | The model does not hold this window.
+      MoveUnknownWindow WindowId
+    deriving stock (Eq, Show)
+
+{- | Put a window on one tag alone. It leaves its other tags, and each tag
+whose focus it had passes the focus on. The tag may be on another output,
+connected or not, and the window then changes its home output. A window
+that is on the tag already keeps its place there.
+-}
+moveToTag :: TagId -> WindowId -> Model -> Either MoveError Model
+moveToTag tag window model = case IndexedMap.lookup window (modelWindows model) of
+    Nothing -> Left (MoveUnknownWindow window)
+    Just known ->
+        let passed = foldr (passFocus window) model (NonEmpty.filter (/= tag) (windowTagIds known))
+            spot = fromMaybe (arrival tag passed) (spotOn tag known)
+         in Right (putWindow window known{windowOutput = tagOutput tag, windowSpots = NonEmptyMap.singleton (tagName tag) spot} passed)
+
+-- | Why a tag cannot be added to a window or taken from it.
+type ToggleTagError :: Type
+data ToggleTagError
+    = -- | The model does not hold this window.
+      ToggleTagUnknownWindow !WindowId
+    | -- | The window's tags are on this output, and the tag is on another.
+      ToggleTagOtherOutput !WindowId !OutputId
+    | -- | The tag is the window's last, and a window must have a tag.
+      ToggleTagLastTag !WindowId !TagId
+    deriving stock (Eq, Show)
+
+{- | Add a tag of the window's home output to the window, or take the tag
+away. The window's place on its other tags does not change. A tag the
+window leaves passes its focus on. The window's last tag stays.
+-}
+toggleTag :: TagId -> WindowId -> Model -> Either ToggleTagError Model
+toggleTag tag window model = case IndexedMap.lookup window (modelWindows model) of
+    Nothing -> Left (ToggleTagUnknownWindow window)
+    Just known
+        | windowOutput known /= tagOutput tag -> Left (ToggleTagOtherOutput window (windowOutput known))
+        | otherwise -> case spotOn tag known of
+            Nothing -> Right (putWindow window known{windowSpots = NonEmptyMap.insert (tagName tag) (arrival tag model) (windowSpots known)} model)
+            Just _ -> maybe (Left (ToggleTagLastTag window tag)) Right (leaveTag tag window known model)
+
+-- | Why a window cannot be closed on a tag.
+type CloseHereError :: Type
+data CloseHereError
+    = -- | The model does not hold this window.
+      CloseHereUnknownWindow !WindowId
+    | -- | The window is not on this tag.
+      CloseHereNotOnTag !WindowId !TagId
+    deriving stock (Eq, Show)
+
+-- | What closing a window on one tag comes to.
+type CloseHere :: Type
+data CloseHere
+    = -- | The window left the tag and stays open on its other tags, in this model.
+      StaysOpen !Model
+    | {- | The tag is the window's last, so the window itself must close.
+      The model keeps the window until the compositor reports that it closed.
+      -}
+      ClosesWindow
+    deriving stock (Show)
+
+{- | Close a window on one tag only. A window with other tags leaves the
+tag and stays open. A window on this tag alone must close.
+-}
+closeHere :: TagId -> WindowId -> Model -> Either CloseHereError CloseHere
+closeHere tag window model = case IndexedMap.lookup window (modelWindows model) of
+    Nothing -> Left (CloseHereUnknownWindow window)
+    Just known -> case spotOn tag known of
+        Nothing -> Left (CloseHereNotOnTag window tag)
+        Just _ -> Right (maybe ClosesWindow StaysOpen (leaveTag tag window known model))
 
 -- | Record the time of the event the model handles now.
 stampTime :: Time -> Model -> Model
@@ -201,6 +384,47 @@ There is none only while no output is connected.
 -}
 focusedOutput :: Model -> Maybe OutputId
 focusedOutput = fmap snd . Set.lookupMax . Set.fromList . map (\(output, connected) -> (outputFocusedAt connected, output)) . Map.toList . modelOutputs
+
+{- | An output's tags in the order of their numbers, so that tag 1 is the
+first. The names of the config's spec come first, in the spec's order.
+A name the spec gives twice counts at its first place. A spec name is
+listed whether its tag exists or not, because viewing it makes it exist.
+The output's other tags follow, in the order of their names.
+-}
+numberedTags :: NonEmpty TagName -> OutputId -> Model -> NonEmpty TagId
+numberedTags spec output model =
+    fmap (TagId output) (NonEmpty.nub spec)
+        `NonEmpty.appendList` [tag | tag <- tagIds model, tagOutput tag == output, tagName tag `notElem` spec]
+
+-- | Which way to step through a list that wraps around.
+type Direction :: Type
+data Direction
+    = -- | To the next entry, and from the last to the first.
+      Forward
+    | -- | To the entry before, and from the first to the last.
+      Backward
+    deriving stock (Eq, Show, Enum, Bounded)
+
+{- | The tag one step from the tag an output shows first, in the order of
+'numberedTags'. Nothing if the output is not connected.
+-}
+tagBeside :: Direction -> NonEmpty TagName -> OutputId -> Model -> Maybe TagId
+tagBeside direction spec output model = do
+    shown <- listToMaybe (viewedOn output model)
+    let tags = toList (numberedTags spec output model)
+        (before, from) = break (== shown) tags
+    listToMaybe $ case direction of
+        Forward -> drop 1 from <> tags
+        Backward -> reverse before <> reverse tags
+
+{- | The tag that an output viewed last, among its tags that exist and
+that it does not show now. Nothing if the output has viewed no other tag.
+-}
+previousTag :: OutputId -> Model -> Maybe TagId
+previousTag output model = fmap snd (Set.lookupMax (Set.fromList viewedBefore))
+  where
+    shown = viewedOn output model
+    viewedBefore = [(at, tag) | tag <- tagIds model, tagOutput tag == output, tag `notElem` shown, Just at <- [Map.lookup tag (modelViewedAt model)]]
 
 windowTagIds :: Window -> NonEmpty TagId
 windowTagIds known = fmap (TagId (windowOutput known) . fst) (NonEmptyMap.toList (windowSpots known))
