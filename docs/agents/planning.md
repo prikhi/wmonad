@@ -1,7 +1,8 @@
 # Planning: issues from claim to close
 
 Read this before you claim, file, triage, block on, finish or close an
-issue.
+issue. A milestone's close and its dogfooding sheet are in
+`milestones.md`.
 
 ## Pick an issue
 
@@ -43,6 +44,18 @@ Outside contributors claim an issue with a draft pull request that has
   test when a claim has no evidence. If the evidence contradicts the
   issue, ask the owner in your session and stop. File an issue for each
   later issue that the answer changes.
+- **Give each behavior a source.** A behavior is something a user sees,
+  such as what a key does, where a window lands, a default or a policy.
+  Its source is an ADR, an issue that states the behavior outright, or
+  the owner's ruling. A behavior with no source is a question for the
+  owner, as below.
+- **Read what wmonad replaces.** Before you pick a default, read how
+  xmonad and awesome behave today, in their source. Read the owner's
+  public configs of both as well. An ADR or a ruling wins where they
+  differ. Say where wmonad differs on purpose.
+- **Make each behavior a config value** with a default. If it must be
+  fixed, say why in the docs that describe it
+  (`docs/adr/0015-behavior-is-a-config-value.md`).
 - Stay inside the issue's acceptance criteria and its out-of-scope list.
   Anything else you find becomes a new issue. File it, and name it in
   your report.
@@ -52,7 +65,8 @@ Outside contributors claim an issue with a draft pull request that has
 - **A question only the owner can answer:** ask it in your session, in
   one or two plain sentences, and stop. Never ask it only on GitHub.
   Contentious design choices (`docs/adr/README.md` says which), public
-  names and changes to an accepted ADR are such questions.
+  names, a behavior with no source and changes to an accepted ADR are
+  such questions.
   ADRs are the one-page decision records in `docs/adr/`.
 - **While you wait for the answer:** you may add `S-needs-owner` to mark
   the issue as waiting. Remove the label when the owner answers, and
@@ -124,73 +138,3 @@ A cause that comes back climbs from prose to a check:
 3. Then the prose goes, because the check's message carries the rule.
 
 A new or changed check is code, so it goes through an issue.
-
-## Milestones
-
-M0 to M4b together are the MVP: the build that the owner uses every day.
-M4 comes in two halves: M4a (on the metal) and M4b (daily driver).
-
-A milestone closes when the owner signs off its demo and has dogfooded the
-build. The research milestones R1 to R4 hold spikes. A spike is a short
-experiment that answers one question. It ends in an ADR, not in code.
-
-## Quality pass at each milestone's close
-
-Each milestone has a close issue, `Close M<N>: ...`. Every other issue in
-the milestone blocks it, so it runs last. It runs this pass, the rule-file
-review in `maintaining-rules.md` and the dogfooding sheet below.
-
-The pass covers the whole codebase, because code written by agents decays:
-less refactoring, more duplication, rising complexity. It files issues for
-what it finds and fixes nothing itself. It records the milestone's size and
-complexity numbers as the next pass's baseline.
-
-The lenses, most valuable first:
-
-1. Hotspots: code that is both complex and changes often, from the git
-   history. Look there first. Leave quiet code alone, even if it is ugly.
-2. Change coupling: files that always change together, mostly across the
-   Rust and Haskell boundary. It shows a missing abstraction or
-   architecture drift.
-3. Rules as checks: every rule that exists only as prose gets a check, or
-   an issue to build one. Check `docs/architecture.md` against the code.
-4. Decay numbers: duplicated code, refactored lines against added lines,
-   and lint and complexity counts, each against the last milestone.
-5. Performance: benchmark history across the milestone, with a noise
-   threshold. It catches slow drift that one pull request does not show.
-6. Configurability: behavior that got hard-coded but should be a config
-   value.
-7. Stability: flaky or slow tests, mutants that survive, and crashes and
-   banners seen while dogfooding.
-8. Dead code and dependencies: unused code, risky code without tests,
-   and outdated, vulnerable or unused dependencies.
-9. What users see: messages against `ui.md`, configs that broke, and
-   whether each deprecation was announced.
-
-## Dogfooding
-
-Dogfooding means the owner runs the milestone's build on their own
-machine, for their own work. It is not the demo and not a test run, so no
-agent can do it for them.
-
-- In the close issue, give the owner the sheet below, filled in from the
-  dogfooding checklist in the GitHub milestone's description.
-- Never tick a dogfooding item. Never write that you dogfooded. Never tick
-  an item that needs the owner's hardware.
-- You may run the automated demo. Report it under its own heading,
-  "Automated demo".
-
-```markdown
-# Dogfooding <milestone>: <name>
-
-Build: <commit>. Run it with: <command>. Logs: `wmonad log`.
-Suggested length: <for example, one working day nested>.
-
-## Try in your normal work (the owner ticks)
-
-- [ ] <item from the milestone's dogfooding checklist>
-
-## Notes (the owner)
-
-<what felt wrong, with the time, so the log lines can be found>
-```
