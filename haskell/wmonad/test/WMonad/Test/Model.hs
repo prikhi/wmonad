@@ -25,6 +25,8 @@ module WMonad.Test.Model (
     genTagId,
     genArrival,
     genDeparture,
+    genLanding,
+    landLastViewed,
     focusMaster,
 
     -- * Comparing
@@ -73,6 +75,7 @@ type Op :: Type
 data Op
     = Connect (NonEmpty TagName) OutputId Rect
     | Open Arrival WindowId WindowProps TagId
+    | OpenLanded Arrival Landing WindowId WindowProps
     | Close Departure WindowId
     | FocusOutput OutputId
     | View TagId
@@ -88,6 +91,7 @@ genOp =
     Gen.frequency
         [ (2, Connect <$> genNames <*> genOutputId <*> genRect)
         , (6, Open <$> genArrival <*> genWindowId <*> genProps <*> genTagId)
+        , (3, OpenLanded <$> genArrival <*> genLanding <*> genWindowId <*> genProps)
         , (2, Close <$> genDeparture <*> genWindowId)
         , (1, FocusOutput <$> genOutputId)
         , (2, View <$> genTagId)
@@ -106,6 +110,16 @@ master, the first staying window in the tag's order.
 -}
 genDeparture :: Gen Departure
 genDeparture = Gen.element [focusNeighbor, focusRecent, focusMaster]
+
+{- | One of the library's landings, or one a config could write: the last
+viewed tag.
+-}
+genLanding :: Gen Landing
+genLanding = Gen.element [landFirstViewed, landAllViewed, landLastViewed]
+
+-- | A landing a config could write: the tag the focused output shows last.
+landLastViewed :: Landing
+landLastViewed = Landing{landingName = valid (mkChoiceName "last viewed"), landingPick = \new -> case NonEmpty.reverse (newWindowViewed new) of lastTag :| _ -> pure lastTag}
 
 -- | A departure a config could write: the first staying window in the tag's order.
 focusMaster :: Departure
@@ -128,6 +142,7 @@ applyOp :: Model -> Op -> Model
 applyOp model op = case op of
     Connect names output rect -> connectOutput names output rect model
     Open arrival w props tag -> fromRight model (insertWindow arrival w props tag model)
+    OpenLanded arrival landing w props -> fromRight model (openWindow arrival landing w props model)
     Close departure w -> removeWindow departure w model
     FocusOutput output -> fromRight model (focusOutput output model)
     View tag -> fromRight model (viewTag tag model)

@@ -795,6 +795,15 @@ so its caller can report why.
   the focus. `configArrival` sets it for a new window. The move and
   toggle operations each take one from their caller. The actions that
   call them read theirs from the config, and come with issue #52.
+- Which tags a new window opens on, when no rule names them, is a config
+  value, `configLanding`: a named choice (ADR 0015). Its pick is given
+  the tags the focused output shows, in the order it shows them, and its
+  type lets it return only some of them. The default, `landFirstViewed`,
+  picks the first, as xmonad puts a new window on the current workspace.
+  `landAllViewed` picks them all, as awesome puts a new client on its
+  screen's selected tags. A landing picks only viewed tags of the
+  focused output because it is the default for a window that no rule
+  places: a rule (#53) names any tag, on any output.
 - Which window gets a tag's focus when the focused window leaves it is a
   config value, `configDeparture`: a named choice (ADR 0015). Its pick is
   given the windows that stay, in the tag's order and by recent focus,
