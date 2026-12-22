@@ -50,8 +50,13 @@ real.
 ## Consequences
 
 - A review of `unsafe` reads one crate.
-- `checks/unsafe-placement` allows `unsafe` only in `wmonad-backend`.
+- `xtask unsafe-placement` allows `unsafe` only in `wmonad-backend`.
 - A spawn that needs code between `fork` and `exec` brings a new ADR and
   an unsafe crate of its own, or a safe third-party wrapper.
 - The crate's removal, ADR 0011's status ("Superseded by 0022") and the
   rule files each follow in a pull request of their own.
+
+## Amendments
+
+- 2026-12-22: named the check `xtask unsafe-placement`, its real name
+  (#340).

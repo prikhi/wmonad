@@ -9,10 +9,10 @@ Accepted
 ADR 0002 has the compositor put the WM's end of the socket pair on fd 3,
 and section 2.2 of the architecture has it set `PR_SET_PDEATHSIG` on the
 WM. Both need our code between `fork` and `exec`, in `pre_exec`, which is
-`unsafe` (ADR 0011 keeps it in `wmonad-spawn`). Its bugs show only on some
-runs. Std also keeps its own exec-error socket open there, and moving the
-WM's socket onto fd 3 can close it. The owner chose the stdin handoff in
-session, on issue #21.
+`unsafe` (ADR 0022 allows it only in `wmonad-backend`). Its bugs show
+only on some runs. Std also keeps its own exec-error socket open there,
+and moving the WM's socket onto fd 3 can close it. The owner chose the
+stdin handoff in session, on issue #21.
 
 Not contentious: the owner chose the stdin handoff in session, on issue #21:
 "socket-as-stdin".
@@ -83,11 +83,16 @@ hook.
 
 ## Consequences
 
-- `wmonad-spawn` has nothing left to do for the WM. Retiring it, and
-  updating ADR 0011's crate table, is its own change.
+- `wmonad-spawn` has nothing left to do for the WM, and ADR 0022
+  retires it.
 - `wmonad:runtime` uses the `unix` package for the copy and for `/dev/null`.
   A test checks the copy and the exit on end of file.
 - The architecture's sections 2.1, 2.2, 3 and 13 must say "stdin handoff"
   where they now say "fd 3" or the death signal.
 - In a nested run, a WM blocked in IO with no timeout outlives a crashed
   compositor until someone kills it.
+
+## Amendments
+
+- 2026-12-22: cited ADR 0022, which superseded ADR 0011, for where
+  `unsafe` may live and for the retirement of `wmonad-spawn` (#340).
