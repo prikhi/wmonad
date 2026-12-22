@@ -16,6 +16,7 @@ use regex::Regex;
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::command;
 use crate::files::{self, ReadError};
 use crate::refusal::Refusal;
 use crate::regexes::pattern;
@@ -306,19 +307,14 @@ fn geiger_report(cargo: &Path, krate: &str, manifest: &Path) -> Result<String, U
         reason,
     };
     let manifest = std::path::absolute(manifest).map_err(|e| failed(e.to_string()))?;
-    let out = Command::new(cargo)
-        .arg("geiger")
-        .arg("--manifest-path")
-        .arg(&manifest)
-        .args(["--offline", "--output-format", "Json"])
-        .output()
-        .map_err(|e| failed(e.to_string()))?;
-    if !out.status.success() {
-        return Err(failed(
-            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        ));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    command::stdout(
+        Command::new(cargo)
+            .arg("geiger")
+            .arg("--manifest-path")
+            .arg(&manifest)
+            .args(["--offline", "--output-format", "Json"]),
+    )
+    .map_err(|e| failed(e.to_string()))
 }
 
 /// The refusals for `krate` from its cargo-geiger `report`.

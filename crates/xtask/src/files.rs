@@ -8,6 +8,8 @@ use std::process::Command;
 
 use thiserror::Error;
 
+use crate::command;
+
 /// `git ls-files` could not run or failed.
 #[derive(Debug, Error)]
 #[error("could not list the files git knows about: {0}")]
@@ -54,17 +56,13 @@ pub(crate) fn git(dir: &Path) -> Command {
 ///
 /// Fails when git cannot run or refuses.
 pub(crate) fn git_files(dir: &Path, pathspecs: &[&str]) -> Result<Vec<PathBuf>, ListError> {
-    let out = git(dir)
-        .args(["ls-files", "-z", "-co", "--exclude-standard", "--"])
-        .args(pathspecs)
-        .output()
-        .map_err(|e| ListError(e.to_string()))?;
-    if !out.status.success() {
-        return Err(ListError(
-            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        ));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout)
+    let listed = command::stdout(
+        git(dir)
+            .args(["ls-files", "-z", "-co", "--exclude-standard", "--"])
+            .args(pathspecs),
+    )
+    .map_err(|e| ListError(e.to_string()))?;
+    Ok(listed
         .split('\0')
         .filter(|name| !name.is_empty())
         .map(PathBuf::from)
@@ -80,21 +78,11 @@ pub(crate) fn git_files(dir: &Path, pathspecs: &[&str]) -> Result<Vec<PathBuf>, 
 /// Fails when git cannot find where the branch left `base` or list the
 /// changes.
 pub(crate) fn changed_since(dir: &Path, base: &str) -> Result<Vec<String>, ChangedError> {
-    let run = |args: &[&str]| -> Result<String, ChangedError> {
-        let failed = |reason: String| ChangedError {
+    let run = |args: &[&str]| {
+        command::stdout(git(dir).args(args)).map_err(|e| ChangedError {
             base: base.to_owned(),
-            reason,
-        };
-        let out = git(dir)
-            .args(args)
-            .output()
-            .map_err(|e| failed(e.to_string()))?;
-        if !out.status.success() {
-            return Err(failed(
-                String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-            ));
-        }
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+            reason: e.to_string(),
+        })
     };
     let left = run(&["merge-base", base, "HEAD"])?;
     let mut changed = run(&["diff", "--name-only", "-z", "--no-renames", left.trim()])?;
