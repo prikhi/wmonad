@@ -64,7 +64,10 @@ _mutants-xtask:
     trap 'rm -f "$diff"' EXIT
     git diff origin/master -- crates/xtask >"$diff"
     if [[ -s $diff ]]; then
-        cargo mutants -p xtask --test-tool nextest --in-diff "$diff"
+        # A quarter of the cores: 8 jobs ran 105 mutants in 65 s on 32
+        # cores, against about 120 s for one, and 16 jobs in 85 s.
+        jobs=$(( $(nproc) / 4 ))
+        cargo mutants -p xtask --test-tool nextest --in-diff "$diff" --jobs "$(( jobs > 0 ? jobs : 1 ))"
     fi
 
 # Everything CI runs on master: the flake checks and every mutant.
