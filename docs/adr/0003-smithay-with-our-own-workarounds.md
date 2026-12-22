@@ -8,7 +8,7 @@ Accepted
 
 The compositor needs a Wayland server, the protocol implementations that
 apps expect, DRM/KMS output, input and XWayland. wmonad's compositor is
-written in Rust (ADR 0002, ADR 0011).
+written in Rust (ADR 0002, ADR 0022).
 
 Not contentious: settled in issue #147 ("why would we fork anything?") and
 listed in issue #12. Nothing contests it.
@@ -38,8 +38,8 @@ code, linked to the upstream issue, so nothing waits on an upstream fix
 
 **wlroots, the C library under sway and many other compositors.** It is
 the most used compositor library. It loses because every call would cross
-an FFI boundary, so `unsafe` Rust would spread far past the two crates
-that may hold it (ADR 0011).
+an FFI boundary, so `unsafe` Rust would spread far past the one crate
+that may hold it (ADR 0022).
 
 **Write the Wayland server from scratch.** It would have no outside bugs.
 It loses because the protocol work alone is larger than the window
@@ -55,3 +55,8 @@ wait that long.
   and a link to the upstream issue.
 - A Smithay bump is a planned piece of work, never a side effect.
 - The owner writes any upstream pull request or reply.
+
+## Amendments
+
+- 2026-12-22: cited ADR 0022, which superseded ADR 0011, for the
+  crates that may hold `unsafe` (#340).
