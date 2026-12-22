@@ -1234,10 +1234,13 @@ that shows the banner and, from M3, the native prompt.
 
 **Bans.**
 
-- hlint bans `Debug.Trace`, `print`, `putStr*` and `hPutStr*` outside the
-  runtime log module and the CLI.
-- clippy denies `println!`, `eprintln!` and `dbg!` outside the stderr sink
-  and CLI output.
+- hlint bans `Debug.Trace` everywhere, and `print`, `putStr*`,
+  `hPutStr*` and the other printing functions outside a module named
+  `Console`, such as the CLI's `WMonad.Cli.Console`.
+- clippy denies `println!`, `eprintln!` and `dbg!`, and disallows
+  `std::io::stdout` and `std::io::stderr`. Only a program's `console.rs`
+  and the log hub's stderr sink may make an exception, which
+  `xtask console-places` checks.
 
 Diagnostics are a separate, stronger channel. They are typed values with
 stable codes, kept in a compositor ring that survives WM restarts. They

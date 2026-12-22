@@ -111,8 +111,8 @@ library cli
   -- cabal-gild: discover cli
   exposed-modules:
     WMonad.Cli
+    WMonad.Cli.Console
     WMonad.Cli.Main
-    WMonad.Cli.Output
 
   build-depends:
     aeson >=2.2 && <2.3,

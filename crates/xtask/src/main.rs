@@ -7,8 +7,8 @@
 #![forbid(unsafe_code)]
 
 mod checks;
+mod console;
 mod files;
-mod output;
 mod refusal;
 
 use std::path::{Path, PathBuf};
@@ -40,8 +40,8 @@ enum Task {
         #[arg(default_value = ".")]
         root: PathBuf,
     },
-    /// Refuse writing to stdout or stderr outside an output module.
-    OutputPlaces {
+    /// Refuse writing to stdout or stderr outside a console module.
+    ConsolePlaces {
         /// The files to check; with none, every Rust file git knows under
         /// `crates/`.
         files: Vec<PathBuf>,
@@ -142,7 +142,7 @@ fn main() -> ExitCode {
         Task::NoEmDash { files } => finish(checks::no_em_dash::run(&files)),
         Task::AgentFiles { root } => finish(checks::agent_files::run(&root)),
         Task::NoSleep { files } => finish(checks::no_sleep::run(&files)),
-        Task::OutputPlaces { files } => finish(checks::output_places::run(&files)),
+        Task::ConsolePlaces { files } => finish(checks::console_places::run(&files)),
         Task::PropertyCaps { budgets, files } => {
             finish(checks::property_caps::run(&budgets, &files))
         }
@@ -177,6 +177,6 @@ fn finish<R: Refusal, E: std::error::Error>(result: Result<Vec<R>, E>) -> ExitCo
         Ok(refusals) => (R::stderr(&refusals), 1),
         Err(err) => (format!("{}: {err}\n", R::CHECK), 2),
     };
-    output::report(&text);
+    console::report(&text);
     ExitCode::from(code)
 }

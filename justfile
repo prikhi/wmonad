@@ -29,7 +29,7 @@ _check-fast:
     cargo run -q --locked -p xtask -- internal-fences
     cargo run -q --locked -p xtask -- changelog origin/master
     cargo run -q --locked -p xtask -- no-sleep
-    cargo run -q --locked -p xtask -- output-places
+    cargo run -q --locked -p xtask -- console-places
     hlint haskell/
     hlint --hint=checks/hlint-core.yaml haskell/wmonad/core
     cargo clippy --workspace --all-targets --locked -- -D warnings

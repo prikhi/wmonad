@@ -139,16 +139,16 @@ hlintbans "partial functions and unsafe escapes" "$root/.hlint.yaml" "$partials"
 hlintclean "partial functions in a test module" "$root/.hlint.yaml" CoreTest \
     $'module CoreTest where\n\na = head xs\nb = tail xs\nc = init xs\nd = last xs\ne = xs !! 1\ng = read s\nh = error "x"\ni = undefined\n'
 printing=$'module Fixture where\n\nimport Data.ByteString.Lazy.Char8 qualified as BLC\nimport System.IO (hPrint, hPut, hPutChar, hPutStr, hPutStrLn, stderr)\n\na = putStr "x"\nb = putStrLn "x"\nc = print 1\nd = hPutStr stderr "x"\ne = hPutStrLn stderr "x"\nf = hPrint stderr 1\ng = BLC.putStrLn s\nh = putChar \'x\'\ni = hPutChar stderr \'x\'\nj = hPut stderr b\nk = interact id\n'
-hlintbans "printing outside an Output module" "$root/.hlint.yaml" "$printing" \
+hlintbans "printing outside a Console module" "$root/.hlint.yaml" "$printing" \
     putStr putStrLn print hPutStr hPutStrLn hPrint BLC.putStrLn putChar hPutChar hPut \
     interact
-hlinttrace=$'module Output where\n\nimport Debug.Trace (trace)\n\na = trace "x" 1\n'
-hlintbans "Debug.Trace anywhere, even in an Output module" "$root/.hlint.yaml" "$hlinttrace" \
+hlinttrace=$'module Console where\n\nimport Debug.Trace (trace)\n\na = trace "x" 1\n'
+hlintbans "Debug.Trace anywhere, even in a Console module" "$root/.hlint.yaml" "$hlinttrace" \
     'import Debug.Trace ( trace )'
-hlintclean "printing in a nested Output module" "$root/.hlint.yaml" Output \
-    $'module Cli.Output where\n\na = putStrLn "x"\n'
-hlintclean "printing in an Output module" "$root/.hlint.yaml" Output \
-    $'module Output where\n\nimport System.IO (hPutStr, stderr)\n\na = putStr "x"\nb = putStrLn "x"\nc = hPutStr stderr "x"\n'
+hlintclean "printing in a nested Console module" "$root/.hlint.yaml" Console \
+    $'module Cli.Console where\n\na = putStrLn "x"\n'
+hlintclean "printing in a Console module" "$root/.hlint.yaml" Console \
+    $'module Console where\n\nimport System.IO (hPutStr, stderr)\n\na = putStr "x"\nb = putStrLn "x"\nc = hPutStr stderr "x"\n'
 hlintclean "total code" "$root/.hlint.yaml" Fixture $'module Fixture where\n\nf :: [Int] -> Maybe Int\nf (x : _) = Just x\nf [] = Nothing\n'
 clocks=$'module Fixture where\n\na = getCurrentTime\nb = getPOSIXTime\nc = getZonedTime\nd = getCurrentTimeZone\ne = getMonotonicTime\nf = getMonotonicTimeNSec\ng = getCPUTime\nh = randomIO\ni = randomRIO r\nj = newStdGen\nk = getStdGen\nl = initStdGen\nm = newSMGen\nn = initSMGen\n'
 hlintbans "clocks and random sources in the core" "$checks/hlint-core.yaml" "$clocks" \
@@ -162,9 +162,9 @@ clippycase "unwrap, expect, todo, unimplemented and bare allows" $'//! Fixture.\
     unwrap_used expect_used todo unimplemented allow_attributes allow_attributes_without_reason
 clippycase "the print macros" $'//! Fixture.\n\n/// Doc.\npub fn a() {\n    println!("x");\n    eprintln!("x");\n    let _ = dbg!(1);\n}\n' \
     print_stdout print_stderr dbg_macro
-clippycase "stdout outside an output module" $'//! Fixture.\n\nuse std::io::Write as _;\n\n/// Doc.\npub fn a() {\n    let _ = std::io::stdout().write_all(b"x");\n}\n' \
+clippycase "stdout outside a console module" $'//! Fixture.\n\nuse std::io::Write as _;\n\n/// Doc.\npub fn a() {\n    let _ = std::io::stdout().write_all(b"x");\n}\n' \
     disallowed_methods
-clippycase "stderr outside an output module" $'//! Fixture.\n\nuse std::io::Write as _;\n\n/// Doc.\npub fn a() {\n    let _ = std::io::stderr().write_all(b"x");\n}\n' \
+clippycase "stderr outside a console module" $'//! Fixture.\n\nuse std::io::Write as _;\n\n/// Doc.\npub fn a() {\n    let _ = std::io::stderr().write_all(b"x");\n}\n' \
     disallowed_methods
 clippycase "the pedantic and nursery groups warn" $'//! Fixture.\n\n/// Doc.\npub fn g() -> u8 {\n    1\n}\n' \
     warn:must_use_candidate warn:missing_const_for_fn

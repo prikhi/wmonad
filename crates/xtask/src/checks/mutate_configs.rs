@@ -246,7 +246,7 @@ pub(crate) fn run(root: &Path) -> Result<Vec<Survived>, MutateError> {
         survivors.len()
     )
     .unwrap_or_default();
-    crate::output::tally(&report).map_err(MutateError::Run)?;
+    crate::console::tally(&report).map_err(MutateError::Run)?;
     Ok(survivors)
 }
 

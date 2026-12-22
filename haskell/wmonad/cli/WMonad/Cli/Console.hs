@@ -2,7 +2,7 @@
 errors. Only this module writes to stdout and stderr. Everything else
 logs (docs/agents/logging.md).
 -}
-module WMonad.Cli.Output (
+module WMonad.Cli.Console (
     showHelp,
     showReply,
     showError,

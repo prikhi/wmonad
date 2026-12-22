@@ -1,6 +1,7 @@
 # hlint settings for every Haskell file. Partial functions and unsafe
 # escapes are banned outside test modules, whose names end in Test
-# (docs/agents/haskell.md, "Code").
+# (docs/agents/haskell.md, "Code"). Printing is banned outside a module
+# named Console, and Debug.Trace everywhere (docs/agents/logging.md).
 - functions:
   - {name: head, within: ['**.*Test'], message: "head fails on an empty list: match on the list or use NonEmpty (docs/agents/haskell.md, Code)"}
   - {name: tail, within: ['**.*Test'], message: "tail fails on an empty list: match on the list or use NonEmpty (docs/agents/haskell.md, Code)"}
@@ -13,16 +14,16 @@
   - {name: undefined, within: ['**.*Test'], message: "undefined crashes the WM: write the value or return a typed error (docs/agents/haskell.md, Code)"}
   - {name: unsafePerformIO, within: [], message: "unsafePerformIO hides IO from the pure model: move the IO to wmonad:runtime (docs/agents/haskell.md, Code)"}
   - {name: unsafeCoerce, within: [], message: "unsafeCoerce bypasses the type checker: use a typed conversion (docs/agents/haskell.md, Code)"}
-  - {name: putStr, within: [Output, '**.Output'], message: "putStr prints outside an Output module: log it (docs/agents/logging.md), or show it from the program's Output module (docs/agents/haskell.md, Code)"}
-  - {name: putStrLn, within: [Output, '**.Output'], message: "putStrLn prints outside an Output module: log it (docs/agents/logging.md), or show it from the program's Output module (docs/agents/haskell.md, Code)"}
-  - {name: print, within: [Output, '**.Output'], message: "print prints outside an Output module: log it (docs/agents/logging.md), or show it from the program's Output module (docs/agents/haskell.md, Code)"}
-  - {name: hPutStr, within: [Output, '**.Output'], message: "hPutStr prints outside an Output module: log it (docs/agents/logging.md), or show it from the program's Output module (docs/agents/haskell.md, Code)"}
-  - {name: hPutStrLn, within: [Output, '**.Output'], message: "hPutStrLn prints outside an Output module: log it (docs/agents/logging.md), or show it from the program's Output module (docs/agents/haskell.md, Code)"}
-  - {name: hPrint, within: [Output, '**.Output'], message: "hPrint prints outside an Output module: log it (docs/agents/logging.md), or show it from the program's Output module (docs/agents/haskell.md, Code)"}
-  - {name: putChar, within: [Output, '**.Output'], message: "putChar prints outside an Output module: log it (docs/agents/logging.md), or show it from the program's Output module (docs/agents/haskell.md, Code)"}
-  - {name: hPutChar, within: [Output, '**.Output'], message: "hPutChar prints outside an Output module: log it (docs/agents/logging.md), or show it from the program's Output module (docs/agents/haskell.md, Code)"}
-  - {name: hPut, within: [Output, '**.Output'], message: "hPut prints outside an Output module: log it (docs/agents/logging.md), or show it from the program's Output module (docs/agents/haskell.md, Code)"}
-  - {name: interact, within: [Output, '**.Output'], message: "interact prints outside an Output module: log it (docs/agents/logging.md), or show it from the program's Output module (docs/agents/haskell.md, Code)"}
+  - {name: putStr, within: [Console, '**.Console'], message: "putStr prints outside a Console module: log it (docs/agents/logging.md), or show it from the program's Console module (docs/agents/haskell.md, Code)"}
+  - {name: putStrLn, within: [Console, '**.Console'], message: "putStrLn prints outside a Console module: log it (docs/agents/logging.md), or show it from the program's Console module (docs/agents/haskell.md, Code)"}
+  - {name: print, within: [Console, '**.Console'], message: "print prints outside a Console module: log it (docs/agents/logging.md), or show it from the program's Console module (docs/agents/haskell.md, Code)"}
+  - {name: hPutStr, within: [Console, '**.Console'], message: "hPutStr prints outside a Console module: log it (docs/agents/logging.md), or show it from the program's Console module (docs/agents/haskell.md, Code)"}
+  - {name: hPutStrLn, within: [Console, '**.Console'], message: "hPutStrLn prints outside a Console module: log it (docs/agents/logging.md), or show it from the program's Console module (docs/agents/haskell.md, Code)"}
+  - {name: hPrint, within: [Console, '**.Console'], message: "hPrint prints outside a Console module: log it (docs/agents/logging.md), or show it from the program's Console module (docs/agents/haskell.md, Code)"}
+  - {name: putChar, within: [Console, '**.Console'], message: "putChar prints outside a Console module: log it (docs/agents/logging.md), or show it from the program's Console module (docs/agents/haskell.md, Code)"}
+  - {name: hPutChar, within: [Console, '**.Console'], message: "hPutChar prints outside a Console module: log it (docs/agents/logging.md), or show it from the program's Console module (docs/agents/haskell.md, Code)"}
+  - {name: hPut, within: [Console, '**.Console'], message: "hPut prints outside a Console module: log it (docs/agents/logging.md), or show it from the program's Console module (docs/agents/haskell.md, Code)"}
+  - {name: interact, within: [Console, '**.Console'], message: "interact prints outside a Console module: log it (docs/agents/logging.md), or show it from the program's Console module (docs/agents/haskell.md, Code)"}
 
 # Module fences: an X.Internal module is imported only by X and X's own
 # modules (docs/agents/haskell.md, "Code"). hlint merges the `within` lists

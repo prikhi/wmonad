@@ -455,7 +455,7 @@ fn waits_mutate_configs_runs_on_the_root_it_is_given() {
 }
 
 #[test]
-fn waits_output_places_checks_the_rust_files_git_knows() {
+fn waits_console_places_checks_the_rust_files_git_knows() {
     let dir = tempfile::tempdir().expect("temp dir");
     assert!(git(dir.path(), &["init", "-q"]).status.success());
     let exception = format!(
@@ -463,7 +463,7 @@ fn waits_output_places_checks_the_rust_files_git_knows() {
         ["clippy", "disallowed_methods"].join("::")
     );
     fs::create_dir_all(dir.path().join("crates/a/src")).expect("mkdir");
-    fs::write(dir.path().join("crates/a/src/output.rs"), &exception).expect("write");
+    fs::write(dir.path().join("crates/a/src/console.rs"), &exception).expect("write");
     let run = || {
         let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
         for (name, _) in std::env::vars_os() {
@@ -473,7 +473,7 @@ fn waits_output_places_checks_the_rust_files_git_knows() {
         }
         command
             .current_dir(dir.path())
-            .arg("output-places")
+            .arg("console-places")
             .output()
             .expect("xtask runs")
     };
@@ -483,6 +483,6 @@ fn waits_output_places_checks_the_rust_files_git_knows() {
     assert_eq!(refused.status.code(), Some(1));
     assert!(
         String::from_utf8_lossy(&refused.stderr)
-            .starts_with("\noutput-places: crates/a/src/main.rs:1: stdout or stderr")
+            .starts_with("\nconsole-places: crates/a/src/main.rs:1: stdout or stderr")
     );
 }

@@ -1,11 +1,11 @@
-//! `output-places`: writing to stdout or stderr happens only in a
-//! program's `output` module, or in the log hub's stderr sink
+//! `console-places`: writing to stdout or stderr happens only in a
+//! program's `console` module, or in the log hub's stderr sink
 //! (`docs/agents/logging.md`).
 //!
 //! `clippy.toml` disallows `std::io::stdout` and `std::io::stderr`, and
 //! lists nothing else, so every exception to that rule names clippy's
 //! disallowed-methods lint. This check refuses that name in any Rust file
-//! but an `output.rs` and the sink.
+//! but a `console.rs` and the sink.
 
 use std::path::{Path, PathBuf};
 
@@ -17,39 +17,39 @@ use crate::refusal::Refusal;
 /// The lint every exception to the output rule names, spelled in pieces
 /// so this file does not hold it.
 const LINT: &str = concat!("clippy", "::", "disallowed_methods");
-/// The file name a program's output module has.
-const OUTPUT_FILE: &str = "output.rs";
+/// The file name a program's console module has.
+const CONSOLE_FILE: &str = "console.rs";
 /// The log hub's stderr sink, which owns the compositor's stderr.
 const LOG_SINK: &str = "crates/wmonad-comp/src/log/stderr.rs";
 
-/// Code outside an output module that writes to stdout or stderr.
+/// Code outside a console module that writes to stdout or stderr.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct OutputPlace {
+pub(crate) struct ConsolePlace {
     /// The file.
     pub(crate) path: PathBuf,
     /// The line, from 1.
     pub(crate) line: usize,
 }
 
-impl Refusal for OutputPlace {
-    const CHECK: &'static str = "output-places";
+impl Refusal for ConsolePlace {
+    const CHECK: &'static str = "console-places";
 
     fn place(&self) -> String {
         format!("{}:{}", self.path.display(), self.line)
     }
 
     fn what(&self) -> String {
-        "stdout or stderr is written outside an output module.".to_owned()
+        "stdout or stderr is written outside a console module.".to_owned()
     }
 
     fn fix(&self) -> String {
-        "Log it, or show it from the program's output.rs if its job is to show it to a person. Rules: docs/agents/logging.md.".to_owned()
+        "Log it, or show it from the program's console.rs if its job is to show it to a person. Rules: docs/agents/logging.md.".to_owned()
     }
 }
 
-/// Why `output-places` could not run.
+/// Why `console-places` could not run.
 #[derive(Debug, Error)]
-pub(crate) enum OutputPlacesError {
+pub(crate) enum ConsolePlacesError {
     /// The source files could not be listed.
     #[error(transparent)]
     List(#[from] ListError),
@@ -64,7 +64,7 @@ pub(crate) enum OutputPlacesError {
 /// # Errors
 ///
 /// Fails when the files cannot be listed or one cannot be read.
-pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<OutputPlace>, OutputPlacesError> {
+pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<ConsolePlace>, ConsolePlacesError> {
     let listed;
     let paths = if paths.is_empty() {
         listed = files::git_files(Path::new("."), &["crates"])?;
@@ -83,16 +83,16 @@ pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<OutputPlace>, OutputPlacesErr
 
 /// Whether `path` may write to stdout or stderr.
 fn allowed(path: &Path) -> bool {
-    path.file_name().is_some_and(|name| name == OUTPUT_FILE) || path.ends_with(LOG_SINK)
+    path.file_name().is_some_and(|name| name == CONSOLE_FILE) || path.ends_with(LOG_SINK)
 }
 
 /// Each line of `text` that names the lint.
-fn check(path: &Path, text: &str) -> Vec<OutputPlace> {
+fn check(path: &Path, text: &str) -> Vec<ConsolePlace> {
     files::splitlines(text)
         .iter()
         .enumerate()
         .filter(|(_, line)| line.contains(LINT))
-        .map(|(index, _)| OutputPlace {
+        .map(|(index, _)| ConsolePlace {
             path: path.to_path_buf(),
             line: index + 1,
         })
@@ -115,7 +115,7 @@ mod tests {
     }
 
     /// Write `files` under a scratch root and run the check on them.
-    fn refusals(files: &[(&str, &str)]) -> Vec<OutputPlace> {
+    fn refusals(files: &[(&str, &str)]) -> Vec<ConsolePlace> {
         let dir = tempfile::tempdir().unwrap();
         let paths: Vec<PathBuf> = files
             .iter()
@@ -129,7 +129,7 @@ mod tests {
         run(&paths)
             .unwrap()
             .into_iter()
-            .map(|r| OutputPlace {
+            .map(|r| ConsolePlace {
                 path: r.path.strip_prefix(dir.path()).unwrap().to_path_buf(),
                 line: r.line,
             })
@@ -139,7 +139,7 @@ mod tests {
     #[test]
     fn an_output_module_may_write() {
         let text = format!("//! Output.\n{}fn out() {{}}\n", exception());
-        assert_eq!(refusals(&[("crates/a/src/output.rs", &text)]), []);
+        assert_eq!(refusals(&[("crates/a/src/console.rs", &text)]), []);
     }
 
     #[test]
@@ -158,11 +158,11 @@ mod tests {
                 ("crates/a/tests/t.rs", &text)
             ]),
             [
-                OutputPlace {
+                ConsolePlace {
                     path: PathBuf::from("crates/a/src/main.rs"),
                     line: 3
                 },
-                OutputPlace {
+                ConsolePlace {
                     path: PathBuf::from("crates/a/tests/t.rs"),
                     line: 3
                 },
@@ -183,13 +183,13 @@ mod tests {
 
     #[test]
     fn the_report_names_the_place_and_the_fix() {
-        let found = [OutputPlace {
+        let found = [ConsolePlace {
             path: PathBuf::from("crates/a/src/main.rs"),
             line: 3,
         }];
         assert_eq!(
             report(&found),
-            "\noutput-places: crates/a/src/main.rs:3: stdout or stderr is written outside an output module.\n    Log it, or show it from the program's output.rs if its job is to show it to a person. Rules: docs/agents/logging.md."
+            "\nconsole-places: crates/a/src/main.rs:3: stdout or stderr is written outside a console module.\n    Log it, or show it from the program's console.rs if its job is to show it to a person. Rules: docs/agents/logging.md."
         );
     }
 }

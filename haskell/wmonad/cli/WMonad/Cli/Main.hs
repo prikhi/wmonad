@@ -8,7 +8,7 @@ import Data.Text qualified as T
 import System.Environment (getArgs, lookupEnv)
 import System.Exit (ExitCode (ExitFailure), exitSuccess, exitWith)
 import WMonad.Cli (Command (Send, ShowHelp), helpFor, parseCommand, refusalTeaching)
-import WMonad.Cli.Output (showError, showHelp, showReply)
+import WMonad.Cli.Console (showError, showHelp, showReply)
 import WMonad.Runtime.Control (
     Refusal (Refusal),
     Reply (Answered, Refused),
