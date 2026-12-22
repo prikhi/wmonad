@@ -18,7 +18,7 @@ Every other crate is fully safe.
 | `xtask`             | the schema code generator and repository checks               | forbidden        |
 
 Prefer a crate the workspace already uses, and the defaults in
-`docs/adr/0024-default-libraries-with-regex-and-toml.md`. A new dependency's pull
+`docs/adr/0029-default-libraries-with-json-for-tools.md`. A new dependency's pull
 request reports its health (`commits-and-prs.md`).
 
 ## Third-party crates with `unsafe`

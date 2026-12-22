@@ -55,7 +55,7 @@ here are the design. Where the code differs, the code is the truth.
 ## Code
 
 - Prefer a package the project already uses, and the defaults in
-  `docs/adr/0024-default-libraries-with-regex-and-toml.md`. A new dependency's pull
+  `docs/adr/0029-default-libraries-with-json-for-tools.md`. A new dependency's pull
   request reports its health (`commits-and-prs.md`).
 - Log instead of printing or tracing. Only a `Console` module prints
   (`logging.md`, "Printing").
