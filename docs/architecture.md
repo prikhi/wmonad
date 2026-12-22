@@ -910,12 +910,36 @@ the config's view order, is on top: `update` returns a raise command
 for it after it places the output's windows. This is fixed. With any
 other window on top, the focus would be on a window that cannot be seen.
 
-`ifWider` compares the output's width in physical pixels, and takes its
-first layout only on an output wider than the number. A threshold in
-logical pixels waits for the output config of issue #91, which brings the
-scale. A layout
-that `mirror` turns gets the name of the layout with `mirror` before it,
-as in `mirror tall`.
+What the shipped layouts and their functions do is fixed, because it is
+the meaning of their names. Another shape is another layout, and a
+config can write its own once issue #361 makes that public.
+
+- `tall` puts the masters in a column on the left and the other windows
+  in a column on the right. The master ratio is the left column's share
+  of the width. With no window on one side, the other side takes the
+  whole width. A column shares its height evenly.
+- `mirror` swaps each rectangle's x with its y and its width with its
+  height, so `mirror tall` has its masters on top. The mirrored layout
+  gets the name of the layout with `mirror` before it, as in
+  `mirror tall`.
+- `ifWider` compares the output's width in physical pixels, and takes its
+  first layout only on an output wider than the number. A threshold in
+  logical pixels waits for the output config of issue #91, which brings
+  the scale.
+- `named` gives its name to a layout, and to every branch of an
+  `ifWider`, so a tag shows one name at any width. Issue #46 keeps a
+  layout's state by its name, and settles there whether two branches may
+  share one.
+
+Two more things are fixed for reasons of their own. Rectangles are in
+whole pixels and must cover the screen, so one rounding rule decides the
+spare pixels: the master column's width rounds down, and the first
+windows of a column take one more pixel each until the height is used.
+The tiling parameters have bounds. A ratio is above 0 and below 1,
+because 0 or 1 leaves one column no width whenever both sides have
+windows. A master count is 0 or more, because a count below 0 names no
+number of masters. The `masterRatio` and `masterCount` functions refuse
+other values.
 
 Maximize is a post-pass, run after the layout. Two things decide a
 window's border (ADR 0030), and the layout step applies them as it
