@@ -19,7 +19,7 @@ truth.
 | fakes of logind, libseat, journald and the display manager, with wmonad's calls asserted | CI |
 
 There are no VM tests. GPU, NVIDIA, login, lock, suspend and VR checks are
-the owner's manual checklist on their machine (`planning.md`, "Dogfooding").
+the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
 
 ## Rules
 
