@@ -181,13 +181,20 @@ fn main() -> ExitCode {
     }
 }
 
+/// Report that `task` could not run, and exit 2.
+fn fail(task: &str, err: &dyn std::error::Error) -> ExitCode {
+    console::report(&format!("{task}: {err}\n"));
+    ExitCode::from(2)
+}
+
 /// Print a check's refusals or its error, and pick the exit code.
 fn finish<R: Refusal, E: std::error::Error>(result: Result<Vec<R>, E>) -> ExitCode {
-    let (text, code) = match result {
-        Ok(refusals) if refusals.is_empty() => return ExitCode::SUCCESS,
-        Ok(refusals) => (R::stderr(&refusals), 1),
-        Err(err) => (format!("{}: {err}\n", R::CHECK), 2),
-    };
-    console::report(&text);
-    ExitCode::from(code)
+    match result {
+        Ok(refusals) if refusals.is_empty() => ExitCode::SUCCESS,
+        Ok(refusals) => {
+            console::report(&R::stderr(&refusals));
+            ExitCode::from(1)
+        }
+        Err(err) => fail(R::CHECK, &err),
+    }
 }
