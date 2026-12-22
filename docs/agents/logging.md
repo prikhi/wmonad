@@ -50,10 +50,22 @@ Where records go:
   - `wm.stderr`: whatever the WM process writes to stderr
 - Matching is on whole segments: `comp.in` does not match `comp.input`.
 
+## Printing
+
+Some programs show things to a person, such as the `wmonad` command and
+the `xtask` reports. Such a program prints from its console module:
+`console.rs` in Rust, a module named `Console` in Haskell. Adding a
+console module to a program needs no ask, though a new crate or package
+still does (`AGENTS.md`).
+
+The log hub's stderr sink is the only other code that writes to stdout or
+stderr. Everything else logs, and the lints and `xtask console-places`
+refuse printing anywhere else.
+
 ## Rust
 
-- Log with `tracing` macros. Never write `target:` by hand. The hub maps
-  the module path to the target: `wmonad_comp::input::keyboard` becomes
+- Log with `tracing` macros. The hub maps the module path to the
+  target: `wmonad_comp::input::keyboard` becomes
   `comp.input.keyboard`. Another wmonad crate `wmonad_x` maps under
   `comp.x`, Smithay under `smithay`, and any other crate `c` under
   `smithay.c`. A target over 64 bytes drops its last segments until it
@@ -85,9 +97,6 @@ The levels:
 - Pure library code outside `Act`, such as layouts and rules, logs
   through `LogW`, a pure writer of log records.
 - Runtime code in `IO` logs through a `Logger` (`logIO`).
-- Never use `Debug.Trace`, `print`, `putStr*` or `hPutStr*`. The only
-  exceptions are the runtime's stderr sink module and `wmonad:cli`, the
-  `wmonad` command line.
 - Never write to the WM's `stdout` or `stderr` handles. The compositor
   owns them. A blocked or closed pipe must never stall or kill the WM.
 

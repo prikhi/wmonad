@@ -41,7 +41,8 @@ To add a crate, add its row in the pull request that adds the dependency.
 - Every `unsafe` block has a `// SAFETY:` comment saying why it is sound.
   Ask before you add one. Its issue gets the `R-unsafe` label.
 - Only `wmonad-backend` depends on `libc` or calls FFI.
-- Log instead of printing (`logging.md`).
+- Log instead of printing. Only a console module prints (`logging.md`,
+  "Printing").
 - Never block the calloop event loop: no `std::thread::sleep`, no
   blocking file or socket IO, no waiting on the WM. Use calloop timers
   and sources.
