@@ -113,9 +113,7 @@ placedBy config = [(w, rect) | SetGeometry w rect <- concat (drop 4 (snd (run co
 
 tilingFromConfig :: IO ()
 tilingFromConfig = do
-    let with ratio count = case (masterRatio ratio, masterCount count) of
-            (Just r, Just c) -> defaultConfig{configTiling = Tiling r c}
-            _ -> error "not a tiling parameter"
+    let with ratio count = defaultConfig{configTiling = tiling ratio count}
     -- The default is 66% of the width for one master.
     placedBy defaultConfig @?= [(window 3, Rect 0 0 660 800), (window 2, Rect 660 0 340 400), (window 1, Rect 660 400 340 400)]
     placedBy (with 0.6 1) @?= [(window 3, Rect 0 0 600 800), (window 2, Rect 600 0 400 400), (window 1, Rect 600 400 400 400)]
@@ -212,12 +210,12 @@ genEvents = do
 
 genConfig :: Gen Config
 genConfig = do
-    tiling <- genTiling
+    params <- genTiling
     layouts <- Gen.nonEmpty (Range.linear 1 3) genLayout
     tags <- Gen.nonEmpty (Range.linear 1 4) genTagName
     borders <- Gen.enumBounded
     arrival <- genArrival
-    pure defaultConfig{configTiling = tiling, configLayouts = layouts, configBorders = borders, configArrival = arrival, configTags = tags}
+    pure defaultConfig{configTiling = params, configLayouts = layouts, configBorders = borders, configArrival = arrival, configTags = tags}
 
 deterministic :: Property
 deterministic = property $ do

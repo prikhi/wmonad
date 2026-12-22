@@ -9,6 +9,9 @@ module WMonad.Test.Model (
     term,
     www,
     ghost,
+    termTag,
+    wwwTag,
+    ghostTag,
     screen,
     base,
 
@@ -45,6 +48,12 @@ term = tagNamed "term"
 www = tagNamed "www"
 ghost = tagNamed "ghost"
 
+-- | The three names as tags of the left output.
+termTag, wwwTag, ghostTag :: TagId
+termTag = TagId left term
+wwwTag = TagId left www
+ghostTag = TagId left ghost
+
 -- | The rectangle of the fixed model's output.
 screen :: Rect
 screen = Rect 0 0 1920 1080
@@ -53,7 +62,7 @@ screen = Rect 0 0 1920 1080
 base :: Model
 base =
     valid $
-        insertWindow defaultArrival (window 1) (plainProps "one") (TagId left term) (connectOutput (term :| [www]) left screen emptyModel)
+        insertWindow defaultArrival (window 1) (plainProps "one") termTag (connectOutput (term :| [www]) left screen emptyModel)
 
 -- | One operation of the model, as a value that a failing property can show.
 type Op :: Type
