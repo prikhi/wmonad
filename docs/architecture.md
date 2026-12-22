@@ -671,11 +671,13 @@ Effects reach the compositor only as that cycle's commands.
 
 ### 5.2 Windows and tags
 
-A window stores its home output and its tags. A tag stores an `Order`
-of `Slot`s. An order is a zipper: a list with one focused element, the
-structure xmonad uses for its window stacks. A slot is one element of a
-tag's order. The model maps each window id, tag id and connected output
-to its record.
+Only the window says where it is (ADR 0027). It stores its home output
+and, for each of its tags, a spot: its rank on the tag and a focus stamp.
+A tag's order is read from its windows, lowest rank first, and its focus
+is the window with the highest stamp. The windows live in an
+`IndexedMap`, a map that keeps an index of its values, so a tag's order
+is read with no pass over every window. The index is the only second
+copy of a stored fact, and one module alone builds it.
 
 ```haskell
 -- The stored shape, public only in WMonad.Unstable.Model.
@@ -683,10 +685,12 @@ data TagId = TagId {tagOutput :: !OutputId, tagName :: !TagName}
 data Window = Window
     { windowProps :: !WindowProps
     , windowOutput :: !OutputId -- the home output of all its tags
-    , windowTagNames :: !(NonEmpty TagName) -- head = primary
+    , windowSpots :: !Spots -- a Spot per TagName, never empty
     }
-newtype Tag = Tag {tagOrder :: Order Slot} -- empty, or with one focus
-newtype Slot = Single WindowId -- a group of windows can join later
+data Spot = Spot
+    { spotRank :: !Integer -- lower comes first on the tag
+    , spotFocus :: !Integer -- the highest has the tag's focus
+    }
 data Output = Output
     { outputRect :: !Rect
     , outputViews :: ![TagName] -- its own tags that it shows
@@ -695,18 +699,20 @@ data Output = Output
 ```
 
 Config code reads the model through `WMonad.Model`, which exports no
-lens and no constructor of a stored record (ADR 0026). Three shapes join
+lens and no constructor of a stored record (ADR 0026). A tag exists when
+the model's set of tags names it, an output shows it, or a window is on
+it. Three shapes join
 these types when their issues build them: the `Borrow` of a pulled window
 (#83), the host of a missing output's tags (#91), and places that are not
 tags, for scratchpads and sticky windows (#112).
 
 - A window can carry several tags, in the style of awesome and
-  tyrannical. Each tag keeps its own zipper of slots. So order, focus and
+  tyrannical. Each tag has its own ranks and focus stamps. So order, focus and
   master are per tag. Swapping a shared window into master on one tag
   leaves its other tags alone.
 - Floating, fullscreen, maximized and minimized are states of the window,
   because a Wayland window has one size and state. The per-tag float
-  layer is a derived view. Floats sit outside the zippers, so focus never
+  layer is a derived view. Floats sit outside the orders, so focus never
   lands on them by accident.
 - A tag belongs to an output (ADR 0025). Its identity is its home output
   (one monitor) plus its name. So `www` on the left output and `www` on
@@ -728,7 +734,7 @@ tags, for scratchpads and sticky windows (#112).
 
 **Cross-output pull** is the acceptance test for multiple tags. Toggling a
 tag that lives on another output "pulls" the window. The window records
-the tags and zipper positions it left in `Borrow`. It moves to the target
+the tags and ranks it left in `Borrow`. It moves to the target
 output. Toggling again puts it back.
 
 Explicit moves clear `Borrow`. `Borrow` is persisted, so a mod+q between
@@ -1490,10 +1496,10 @@ Opacity never applies to a fullscreen window, so direct scanout stays
 possible. Direct scanout shows a window's buffer on screen without the
 compositor redrawing it.
 
-**Room for tabbed groups.** The zipper element is a type of its own,
-`Slot`, with one constructor today. A `Group` constructor can join it in
-a new codec version. Layouts see resolved tiles. So a group can later
-look like one tile to a layout, as contrib or native.
+**Room for tabbed groups.** Layouts see resolved tiles, not the stored
+windows. So a group can later look like one tile to a layout, as contrib
+or native. How a group is stored is a question for its own issue, in a
+new codec version (ADR 0027).
 
 ## 13. Security and robustness
 
