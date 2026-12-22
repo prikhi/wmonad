@@ -8,12 +8,11 @@ import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString (ByteString)
-import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BC
 import Data.Either (isLeft)
 import Data.Text qualified as T
 import Network.Socket
-import Network.Socket.ByteString (recv, sendAll)
+import Network.Socket.ByteString (sendAll)
 import System.FilePath ((</>))
 import System.IO.Error (doesNotExistErrorType, isDoesNotExistError, mkIOError)
 import System.IO.Temp (withSystemTempDirectory)
@@ -21,6 +20,7 @@ import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 import WMonad.Runtime.Control
 import WMonad.Test.Assert (assertInfix, assertNotInfix)
+import WMonad.Test.Socket (recvLine)
 
 tests :: TestTree
 tests =
@@ -128,20 +128,12 @@ withServer answer body =
             listen listener 1
             let serve = do
                     (conn, _) <- accept listener
-                    line <- readUntilNewline conn BS.empty
+                    line <- recvLine conn
                     atomically (putTMVar received line)
                     _ <- try @IOException (mapM_ (mapM_ (sendAll conn)) answer)
                     close conn
             bracket (forkIO serve) killThread $ \_ ->
                 body path (atomically (readTMVar received))
-
--- | Read from a socket up to and with the first newline.
-readUntilNewline :: Socket -> ByteString -> IO ByteString
-readUntilNewline conn acc
-    | BC.elem '\n' acc = pure acc
-    | otherwise = do
-        chunk <- recv conn 4096
-        if BS.null chunk then pure acc else readUntilNewline conn (acc <> chunk)
 
 -- | The fields of an answer; any other result fails the test.
 answered :: Either ControlError Reply -> IO Aeson.Object

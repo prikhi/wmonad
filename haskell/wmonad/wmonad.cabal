@@ -151,6 +151,7 @@ test-suite wmonad-test
     WMonad.Runtime.Control.InternalTest
     WMonad.Test
     WMonad.Test.Assert
+    WMonad.Test.Socket
     WMonad.Test.SupportTest
 
   build-depends:
