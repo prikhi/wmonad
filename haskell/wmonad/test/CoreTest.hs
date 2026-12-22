@@ -114,7 +114,8 @@ tilingFromConfig = do
     let with ratio count = case (masterRatio ratio, masterCount count) of
             (Just r, Just c) -> defaultConfig{configTiling = Tiling r c}
             _ -> error "not a tiling parameter"
-    placedBy defaultConfig @?= [(window 3, Rect 0 0 500 800), (window 2, Rect 500 0 500 400), (window 1, Rect 500 400 500 400)]
+    -- The default is 66% of the width for one master.
+    placedBy defaultConfig @?= [(window 3, Rect 0 0 660 800), (window 2, Rect 660 0 340 400), (window 1, Rect 660 400 340 400)]
     placedBy (with 0.6 1) @?= [(window 3, Rect 0 0 600 800), (window 2, Rect 600 0 400 400), (window 1, Rect 600 400 400 400)]
     placedBy (with 0.5 2) @?= [(window 3, Rect 0 0 500 400), (window 2, Rect 0 400 500 400), (window 1, Rect 500 0 500 800)]
 
@@ -128,7 +129,7 @@ arrivalFromConfig = do
 layoutFromConfig :: IO ()
 layoutFromConfig = do
     placedBy defaultConfig{configLayouts = full :| [tall]} @?= [(w, Rect 0 0 1000 800) | w <- [window 3, window 2, window 1]]
-    map snd (placedBy defaultConfig{configLayouts = mirror tall :| [full]}) @?= [Rect 0 0 1000 400, Rect 0 400 500 400, Rect 500 400 500 400]
+    map snd (placedBy defaultConfig{configLayouts = mirror tall :| [full]}) @?= [Rect 0 0 1000 528, Rect 0 528 500 272, Rect 500 528 500 272]
     -- A layout chosen by width follows the output: this one is 1000 pixels wide.
     map snd (placedBy defaultConfig{configLayouts = ifWider 999 full tall :| []}) @?= replicate 3 (Rect 0 0 1000 800)
     map snd (placedBy defaultConfig{configLayouts = ifWider 1000 full tall :| []}) @?= map snd (placedBy defaultConfig)
