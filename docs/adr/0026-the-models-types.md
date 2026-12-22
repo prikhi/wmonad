@@ -19,7 +19,10 @@ The model's codec freezes in M2, so the shape of these types is cheap to
 change only until then.
 
 ADR 0027 replaced what this record stored for a window and a tag, before
-this record was accepted. What is left here still waits for the owner.
+this record was accepted. The owner then asked in session on 2026-12-22
+what public stored records are for, and agreed ("sgtm") to keep them
+private until an extension needs them. What is left here still waits for
+the owner.
 
 ## Decision
 
@@ -31,10 +34,10 @@ output is unplugged.
 
 **Only `WMonad.Core.Model` builds or changes a model.** The public
 `WMonad.Model` reads a model. It exports no lens and no constructor of a
-stored record. The stored records are public only in
-`WMonad.Unstable.Model`, behind the warning category `x-wmonad-unstable`.
-Code that builds a record there by hand must keep `validModel` empty
-itself.
+stored record. The stored records are private to `wmonad:core`, and no
+public module shows them. What an extension package may read or change,
+and how, is a decision of its own. It is owed before the first extension
+lands (issue #179).
 
 **`validModel` returns a list of typed violations.** `update` stays pure
 and total. A second function, `step`, runs `update` and then the check,
@@ -79,6 +82,12 @@ because a default build uses `-O1`, where it never fires. So neither CI
 nor a user could turn the check on without a rebuild with other flags.
 It would also make `update` throw, and the architecture wants it total.
 
+**Publish the stored records under `WMonad.Unstable.Model`.** An
+extension author could then write an operation that the library lacks.
+It loses for now because no extension exists to design for. The records
+were also the one way config code could build a broken model. A hidden
+record can be published later, and a published one is hard to take back.
+
 **Build the group, pull and guest types now.** The codec would not need
 new versions for them. It loses because every function would carry cases
 that no code can reach or test yet.
@@ -91,7 +100,8 @@ that no code can reach or test yet.
 - The codec of issue #49 stores these records. Each shape that a later
   issue adds is a new codec version with a migration.
 - `WMonad.Model` is stable API from its first release. A new field in a
-  stored record changes only `WMonad.Unstable.Model`.
+  stored record changes no public module.
+- Config code can show a `Violation` and cannot match on one.
 - The runtime loop (issue #24) calls `step`. On a violation it keeps the
   old model and logs the violations. So a config that checks every step
   loses the event that broke the model, where another config would go on
