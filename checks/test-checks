@@ -192,6 +192,19 @@ fencehlint() {
 fencehlint pass "the tree's own module imports it" X.Z
 fencehlint "Avoid restricted module" "another module imports it" W
 
+# Every fence in the real .hlint.yaml refuses an import from outside its
+# tree.
+fences=$(grep -E -- '^ *- \{name: \[[A-Za-z.]+\.Internal,' "$root/.hlint.yaml" |
+    sed -E 's/^ *- \{name: \[([A-Za-z.]+\.Internal),.*/\1/')
+[[ -n $fences ]] || {
+    printf 'FAIL hlint: no module fence found in .hlint.yaml\n'
+    failures=$((failures + 1))
+}
+for fenced in $fences; do
+    hlintbans "the $fenced fence" "$root/.hlint.yaml" \
+        $'module Fixture where\n\nimport '"$fenced"$' (x)\n' "import $fenced ( x )"
+done
+
 if ((failures)); then
     printf '\n%s case(s) failed.\n' "$failures"
     exit 1
