@@ -86,8 +86,8 @@ The levels:
   through `LogW`, a pure writer of log records.
 - Runtime code in `IO` logs through a `Logger` (`logIO`).
 - Never use `Debug.Trace`, `print`, `putStr*` or `hPutStr*`. The only
-  exceptions are the runtime's stderr sink module and the `wmonad`
-  command's `app/`.
+  exceptions are the runtime's stderr sink module and `wmonad:cli`, the
+  `wmonad` command line.
 - Never write to the WM's `stdout` or `stderr` handles. The compositor
   owns them. A blocked or closed pipe must never stall or kill the WM.
 

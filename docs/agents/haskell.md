@@ -5,10 +5,11 @@ here are the design. Where the code differs, the code is the truth.
 
 ## Layout
 
-- `haskell/wmonad/` holds the library users import, two private
-  sublibraries, `wmonad:core` (the pure model) and `wmonad:runtime` (the
-  IO side: the socket reader and writer, framing, the log queue), and the
-  `wmonad` command.
+- `haskell/wmonad/` holds the library users import, three private
+  sublibraries, `wmonad:core` (the pure model), `wmonad:runtime` (the IO
+  side: the socket reader and writer, framing, the log queue) and
+  `wmonad:cli` (the `wmonad` command line), and the `wmonad` executable,
+  whose `Main` only calls `wmonad:cli`.
 - GHC comes from the Nix flake. `nix develop` and CI build with it.
 - The `Latest` workflow builds and tests the package against the latest
   Stack LTS and Stack Nightly every Monday. These lanes only report, as
