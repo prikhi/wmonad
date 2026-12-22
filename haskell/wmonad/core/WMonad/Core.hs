@@ -8,7 +8,6 @@ module WMonad.Core (
     -- * Config
     Config (..),
     defaultConfig,
-    ModelChecks (..),
 
     -- * Events
     Time (..),
@@ -21,20 +20,16 @@ module WMonad.Core (
     -- * Running
     update,
     run,
-    step,
-    InvalidModel (..),
 ) where
 
 import Data.Either (fromRight)
 import Data.Kind (Type)
 import Data.List (mapAccumL)
 import Data.List.NonEmpty (NonEmpty)
-import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (listToMaybe)
 import WMonad.Core.Layout (MasterRatio, Rect, defaultMasterRatio, tall)
 import WMonad.Core.Model (
     Model,
-    Violation,
     connectOutput,
     focusedOutput,
     insertWindow,
@@ -43,7 +38,6 @@ import WMonad.Core.Model (
     removeWindow,
     reseed,
     stampTime,
-    validModel,
     viewedOn,
     visibleOn,
  )
@@ -59,28 +53,16 @@ data Config = Config
     -- ^ The share of the screen the master window takes.
     , configTags :: !(NonEmpty TagName)
     -- ^ The tags every output gets, in the order the bar shows them.
-    , configModelChecks :: !ModelChecks
-    -- ^ Whether 'step' checks the model after each event.
     }
     deriving stock (Eq, Show)
 
--- | The settings with no changes: tags @1@ to @9@, and no model checks.
+-- | The settings with no changes: tags @1@ to @9@.
 defaultConfig :: Config
 defaultConfig =
     Config
         { configMasterRatio = defaultMasterRatio
         , configTags = defaultTagNames
-        , configModelChecks = NoModelChecks
         }
-
--- | Whether 'step' checks the model's invariants.
-type ModelChecks :: Type
-data ModelChecks
-    = -- | Trust the model. This is the default.
-      NoModelChecks
-    | -- | Run 'validModel' after each event, and refuse a step that leaves the model broken.
-      CheckEveryStep
-    deriving stock (Eq, Show)
 
 -- | One event from the compositor, with the time it happened.
 type Event :: Type
@@ -112,11 +94,6 @@ data Effect
       SetGeometry !WindowId !Rect
     deriving stock (Eq, Show)
 
--- | Why 'step' refuses an event: what the event left broken in the model.
-type InvalidModel :: Type
-newtype InvalidModel = InvalidModel (NonEmpty Violation)
-    deriving stock (Eq, Show)
-
 {- | Apply one event. A new window becomes the master of the tag that the
 focused output shows first. A window that opens while no output shows a
 tag is ignored.
@@ -126,21 +103,10 @@ update config (Event now kind) model =
     let model' = apply config kind (stampTime now model)
      in (model', layout config model')
 
-{- | Apply one event as 'update' does, then check the model if the config
-asks for 'CheckEveryStep'. A step that leaves the model broken is refused
-with what is broken, and the caller keeps the model it had.
--}
-step :: Config -> Event -> Model -> Either InvalidModel (Model, [Effect])
-step config event model = case configModelChecks config of
-    NoModelChecks -> Right result
-    CheckEveryStep -> maybe (Right result) (Left . InvalidModel) (NonEmpty.nonEmpty (validModel (fst result)))
-  where
-    result = update config event model
-
 apply :: Config -> EventKind -> Model -> Model
 apply config kind model = case kind of
     Started seed -> reseed seed model
-    OutputConnected output rect -> connectOutput (NonEmpty.toList (configTags config)) output rect model
+    OutputConnected output rect -> connectOutput (configTags config) output rect model
     WindowOpened window props -> case focusedOutput model >>= \output -> listToMaybe (viewedOn output model) of
         Nothing -> model
         Just tag -> fromRight model (insertWindow window props tag model)

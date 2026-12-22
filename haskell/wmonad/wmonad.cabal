@@ -71,6 +71,7 @@ library core
     WMonad.Core.Model.Stored
     WMonad.Core.Model.Tag
     WMonad.Core.Model.Window
+    WMonad.Core.NonEmptyMap
     WMonad.Core.Random
     WMonad.Core.Time
 
