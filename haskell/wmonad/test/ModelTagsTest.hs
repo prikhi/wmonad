@@ -400,7 +400,7 @@ outputOrders = do
     outputsInOrder (byListed [center, rightmost, above]) model @?= [center, rightmost, above, leftmost]
     outputsInOrder (byListed []) model @?= outputsInOrder byPosition model
     -- A config's own order: by the id.
-    let byId = OutputOrder{outputOrderName = valid (mkChoiceName "id"), outputOrderCompare = comparing placeOutput}
+    let byId = OutputOrder{outputOrderName = valid (mkChoiceName "id"), outputOrderCompare = comparing placeOutput, outputOrderPrimary = Nothing}
     outputsInOrder byId model @?= outputIds model
     -- One output alone, or one that is not connected, has no output beside it.
     outputBeside stepWrapping byPosition Forward center (connect (center, screen) emptyModel) @?= Nothing

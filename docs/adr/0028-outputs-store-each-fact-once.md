@@ -34,8 +34,9 @@ stay.
 The focused output is the connected output with the highest number, and
 the output's id breaks a tie. The model stores no separate focus. A new
 output takes a number below every other, so connecting one does not move
-the focus. If the config's connection says that it takes the focus (ADR
-0015), it takes a number above every other instead. No operation
+the focus. It takes a number above every other instead if the config's
+connection says that it takes the focus (ADR 0015). So does the config's
+primary output, the first that its output order lists. No operation
 disconnects an output yet. Issue #91 decides
 what a returning output shows and whether the focus returns with it.
 
@@ -158,3 +159,5 @@ from the numbers in use.
   taken, and added the build failure that says when to take it (#313).
 - 2026-12-22: whether a new output takes the focus, and which tag it
   shows first, are the config's choice, as ADR 0015 decided (#354).
+- 2026-12-22: the config's primary output takes the focus when it
+  connects (#359).
