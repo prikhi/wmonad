@@ -779,9 +779,10 @@ so its caller can report why.
   adds the tag after the tags its output shows, or takes it away. An
   output always shows a tag, so its last view cannot be toggled off.
 - Moving a window puts it on one tag and takes it off every other. The
-  tag may be on another output. The window's home output then changes.
-  That output need not be connected (ADR 0025). No output shows the
-  window until issue #91 gives its tag a host.
+  tag may be on another connected output. The window's home output then
+  changes. A tag of an output that is not connected is refused, because
+  no output would show the window there. Issue #91 lifts this when it
+  gives such a tag a host.
 - Toggling a tag on a window adds or removes a tag of the window's home
   output. A window keeps its last tag, so that toggle is refused. A tag
   on another output is refused until the pull exists (#83).
@@ -908,6 +909,8 @@ output's `media`. A rule may target a tag on another output, and it
 creates the tag there if the tag is volatile. A rule that names an output
 that is not connected still works. Its tag lives as a guest, a tag shown
 on an output that is not its home (section 10).
+Guests come with issue #91. Until then the move operation refuses a tag
+of an output that is not connected, so such a rule waits for that issue.
 
 Focus follows a window that a rule moves, as xmonad's `shiftAndView`
 does. This is the default, and each rule can turn it off. Issue #53 names
