@@ -25,17 +25,20 @@ index in a module of its own, behind an API that keeps its invariant.
 ## Decision
 
 **Only the window says where it is.** A window stores its home output
-once and, for each of its tags, a spot: a rank and a focus stamp. A
-window's spots cannot be empty and cannot name a tag twice. No tag of a
-window is primary.
+once and, for each of its tags, a spot: a rank, and when the window last
+got the tag's focus. "When" is a sequence number, as ADR 0028 defines
+it: each new one is above every other on the tag, so the highest is the
+most recent. A window's spots cannot be empty and cannot name a tag
+twice. No tag of a window is primary.
 
 **A tag's order and focus are read from its windows.** The order is by
-rank, and the focus is the window with the highest stamp. The window id
-breaks a tie in both. Each tag still has its own order and focus, as
-ADR 0010 decided, but the model stores ranks and no order. A new window
-takes a rank below and a stamp above every other on its tag. A reorder
-trades the ranks among the tag's windows. When the focused window leaves
-a tag, the operation gives the next window a new stamp.
+rank, and the focus is the window with the highest sequence number. The
+window id breaks a tie in both. Each tag still has its own order and
+focus, as ADR 0010 decided, but the model stores ranks and no order. A
+new window takes a rank below and a sequence number above every other
+on its tag. A reorder trades the ranks among the tag's windows. When the
+focused window leaves a tag, the operation gives the next window a new
+sequence number.
 
 **The windows live in an `IndexedMap WindowId Window`.** `IndexedMap k v`
 is a map that keeps an index of its values. A value says which groups it
@@ -110,9 +113,9 @@ these facts, but it pins the build to one GHC release and adds a solver.
 
 ## Consequences
 
-- `validModel` loses five kinds of violation. Three stay, all about
-  outputs: a view shown twice, a focus on an output that is not
-  connected, and no focus.
+- The five kinds of violation that came from the two copies cannot be
+  stored. ADR 0028 removed the three that were left, all about outputs,
+  and the invariant check with them.
 - The `Order` and `Slot` types go with the code for this record. A
   tabbed group becomes a question for its own issue, with no constructor
   kept for it.
@@ -120,9 +123,15 @@ these facts, but it pins the build to one GHC release and adds a solver.
   order and keeps its tags.
 - `tagsOf` lists a window's tags in the order of their names.
 - Issue #44's reorder operations trade ranks, and its focus operations
-  give a new stamp.
+  give a new sequence number.
 - The codec of issue #49 stores the windows without the index.
 - A tag with no window, that no output shows and the tag set does not
   name, is gone. Volatile tags need no code to remove them.
 - Tripwire: if the manage-cycle benchmark of issue #16 shows the index in
   its top costs, the scan and ADR 0026's shape are measured again there.
+
+## Amendments
+
+- 2026-12-22: named the focus number a sequence number, and replaced the
+  consequence that three kinds of violation stay, both as ADR 0028
+  decided (#336).
