@@ -27,7 +27,17 @@ import Data.Kind (Type)
 import Data.List (mapAccumL)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Maybe (listToMaybe)
-import WMonad.Core.Layout (Layout, Rect, Tiling, arrange, defaultTiling, tall)
+import WMonad.Core.Layout (
+    Bordering (Bordering, borderingFullscreen, borderingOutputs, borderingPolicy),
+    Borders (SmartBorders),
+    Frame (frameBorder, frameRect),
+    Layout,
+    Rect,
+    Tiling,
+    arrangeFramed,
+    defaultTiling,
+    tall,
+ )
 import WMonad.Core.Model (
     Model,
     connectOutput,
@@ -53,17 +63,20 @@ data Config = Config
     -- ^ The master ratio and the master count every tag starts with.
     , configLayouts :: !(NonEmpty Layout)
     -- ^ The layouts a tag can have. Every tag starts with the first.
+    , configBorders :: !Borders
+    -- ^ Which windows get a border.
     , configTags :: !(NonEmpty TagName)
     -- ^ The tags every output gets, in the order the bar shows them.
     }
     deriving stock (Show)
 
--- | The settings with no changes: the tall layout, and tags @1@ to @9@.
+-- | The settings with no changes: the tall layout, smart borders, and tags @1@ to @9@.
 defaultConfig :: Config
 defaultConfig =
     Config
         { configTiling = defaultTiling
         , configLayouts = tall :| []
+        , configBorders = SmartBorders
         , configTags = defaultTagNames
         }
 
@@ -95,6 +108,8 @@ type Effect :: Type
 data Effect
     = -- | Place a window in a rectangle.
       SetGeometry !WindowId !Rect
+    | -- | Draw a window's border, or draw none.
+      SetBorder !WindowId !Bool
     deriving stock (Eq, Show)
 
 {- | Apply one event. A new window becomes the master of the tag that the
@@ -117,13 +132,16 @@ apply config kind model = case kind of
 
 layout :: Config -> Model -> [Effect]
 layout config model =
-    [ SetGeometry window tile
-    | output <- outputIds model
-    , Just rect <- [rectOf output model]
-    , (window, tile) <- arrange first (configTiling config) rect (visibleOn output model)
-    ]
+    concat
+        [ [SetGeometry window (frameRect frame), SetBorder window (frameBorder frame)]
+        | output <- outputIds model
+        , Just rect <- [rectOf output model]
+        , (window, frame) <- arrangeFramed bordering first (configTiling config) rect (visibleOn output model)
+        ]
   where
     first :| _ = configLayouts config
+    -- No window can be fullscreen until the model has that state.
+    bordering = Bordering{borderingPolicy = configBorders config, borderingOutputs = length (outputIds model), borderingFullscreen = const False}
 
 -- | Run a list of events from a model, and collect each event's effects.
 run :: Config -> Model -> [Event] -> (Model, [[Effect]])

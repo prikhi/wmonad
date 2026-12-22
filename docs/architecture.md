@@ -813,7 +813,8 @@ A layout is a pure record with five parts:
 - a command handler
 - a versioned state codec
 
-Composition is plain functions (`choose`, `mirror`, `ifWider`, `named`).
+Composition is plain functions (`choose`, `mirror`, `ifWider`, `named`,
+`noBorders`).
 They replace xmonad's type-level `Choose` and its `LayoutModifier` class.
 
 Two of the five parts are built: the name and `arrange`. The three
@@ -841,9 +842,31 @@ scale. A layout
 that `mirror` turns gets the name of the layout with `mirror` before it,
 as in `mirror tall`.
 
-Borders, maximize and `smartBorders` are post-passes, run after the
-layout. Struts (space kept free for bars) come from layer-shell exclusive
-zones.
+Maximize is a post-pass, run after the layout. Three things decide a
+window's border (ADR 0030), and the layout step applies them as it
+places the windows:
+
+- The config's border policy, `configBorders`, for a window that is
+  alone on its output. `SmartBorders` is the default: no border when the
+  output is the only one connected. `NoBorderWhenAlone` drops it on any
+  number of outputs, and `AlwaysBorders` gives every window a border.
+- `noBorders` on a layout in the config's list: none of its windows has
+  a border, whatever the policy.
+- A fullscreen window has no border. The policy changes this too:
+  `AlwaysBorders` keeps the border. Issue #48 builds the fullscreen
+  state.
+
+A window is alone when its layout placed no other window. In a layout
+that stacks, every window counts as alone, because only the top one
+shows. This meaning is fixed: `noBorders` and `AlwaysBorders` are the
+two ways around it.
+
+`update` returns a border command, on or off, after each placed
+window's geometry. The command has no wire form yet, and the compositor
+draws no border until issue #58, which also brings the width and the
+colors.
+
+Struts (space kept free for bars) come from layer-shell exclusive zones.
 
 Commands are a closed `StdCmd` plus named `Custom` commands a layout
 declares. Handlers return `Handled` or `Unhandled reason`. An unhandled

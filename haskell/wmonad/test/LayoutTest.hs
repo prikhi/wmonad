@@ -47,6 +47,15 @@ tests =
             , testGroup "goldens at four resolutions with 0 to 10 windows" (map golden (toList shippedLayouts))
             ]
         , testGroup
+            "borders"
+            [ testCase "always: every window has a border, a fullscreen one too" bordersAlways
+            , testCase "smart: a window alone on the only output has none" bordersSmart
+            , testCase "no border when alone: the number of outputs does not matter" bordersAlone
+            , testCase "a fullscreen window has no border on any number of outputs" bordersFullscreen
+            , testCase "a layout under noBorders gives no window a border" bordersOff
+            , testProperty "a border choice moves no window, and a window among others keeps its border" bordersKeepPlaces
+            ]
+        , testGroup
             "combining"
             [ testProperty "a layout mirrored twice places the windows as before" mirrorTwice
             , testCase "ifWider takes the first layout above the width only" widthPicks
@@ -229,6 +238,88 @@ parseEntries = fmap reverse . foldl line (Just []) . lines
                 pure ((res, n, rects <> [rect]) : rest)
             _ -> Nothing
 
+-- Borders ---------------------------------------------------------------
+
+{- | Whether each of this many windows has a border, under a layout on
+'screen' with this many outputs connected. The windows are numbered from
+1, and the listed ones are fullscreen.
+-}
+borderFlags :: Borders -> Int -> [Int] -> Layout -> Int -> [Bool]
+borderFlags borders outputs fullscreen layout n =
+    map (frameBorder . snd) (arrangeFramed bordering layout defaultTiling screen [1 .. n])
+  where
+    bordering = Bordering{borderingPolicy = borders, borderingOutputs = outputs, borderingFullscreen = (`elem` fullscreen)}
+
+bordersAlways :: IO ()
+bordersAlways = do
+    borderFlags AlwaysBorders 1 [] tall 1 @?= [True]
+    borderFlags AlwaysBorders 1 [] full 2 @?= [True, True]
+    borderFlags AlwaysBorders 2 [] tall 3 @?= [True, True, True]
+    borderFlags AlwaysBorders 1 [1] tall 2 @?= [True, True]
+
+bordersSmart :: IO ()
+bordersSmart = do
+    -- Alone on the only output: no border. With a second window, both have one.
+    borderFlags SmartBorders 1 [] tall 1 @?= [False]
+    borderFlags SmartBorders 1 [] tall 2 @?= [True, True]
+    -- Alone on one of two outputs: the border shows where the focus is.
+    borderFlags SmartBorders 2 [] tall 1 @?= [True]
+    borderFlags SmartBorders 2 [] (mirror tall) 1 @?= [True]
+    -- A layout that stacks shows one window, so each of its windows is alone.
+    borderFlags SmartBorders 1 [] full 3 @?= [False, False, False]
+    borderFlags SmartBorders 2 [] full 3 @?= [True, True, True]
+    borderFlags SmartBorders 1 [] tall 0 @?= []
+
+bordersAlone :: IO ()
+bordersAlone = do
+    borderFlags NoBorderWhenAlone 1 [] tall 1 @?= [False]
+    borderFlags NoBorderWhenAlone 2 [] tall 1 @?= [False]
+    borderFlags NoBorderWhenAlone 2 [] tall 2 @?= [True, True]
+    borderFlags NoBorderWhenAlone 2 [] full 2 @?= [False, False]
+
+bordersFullscreen :: IO ()
+bordersFullscreen = do
+    -- Window 2 is fullscreen among three, on one output and on two.
+    borderFlags SmartBorders 1 [2] tall 3 @?= [True, False, True]
+    borderFlags SmartBorders 2 [2] tall 3 @?= [True, False, True]
+    borderFlags NoBorderWhenAlone 2 [2] tall 3 @?= [True, False, True]
+    -- Alone on one of two outputs it would keep its border, but not when fullscreen.
+    borderFlags SmartBorders 2 [1] tall 1 @?= [False]
+
+bordersOff :: IO ()
+bordersOff = do
+    borderFlags SmartBorders 2 [] (noBorders full) 3 @?= [False, False, False]
+    borderFlags AlwaysBorders 2 [] (noBorders tall) 2 @?= [False, False]
+    borderFlags NoBorderWhenAlone 1 [] (noBorders (mirror tall)) 2 @?= [False, False]
+    -- Each branch of a choice by width loses its borders, and only the layout under noBorders does.
+    borderFlags AlwaysBorders 1 [] (noBorders (ifWider 5000 tall full)) 2 @?= [False, False]
+    borderFlags AlwaysBorders 1 [] (noBorders (ifWider 500 tall full)) 2 @?= [False, False]
+    borderFlags AlwaysBorders 1 [] (ifWider 500 tall (noBorders full)) 2 @?= [True, True]
+    borderFlags AlwaysBorders 1 [] (ifWider 5000 tall (noBorders full)) 2 @?= [False, False]
+    -- It changes no name and no rectangle.
+    activeName screen (noBorders full) @?= activeName screen full
+    rectsOf (noBorders tall) defaultTiling 3 @?= rectsOf tall defaultTiling 3
+
+bordersKeepPlaces :: Property
+bordersKeepPlaces = property $ do
+    layout <- forAll genLayout
+    params <- forAll genTiling
+    output <- forAll genRect
+    borders <- forAll Gen.enumBounded
+    outputs <- forAll (Gen.int (Range.linear 1 3))
+    n <- forAll (Gen.int (Range.linear 0 12))
+    fullscreen <- forAll (Gen.subsequence [1 .. n])
+    let bordering = Bordering{borderingPolicy = borders, borderingOutputs = outputs, borderingFullscreen = (`elem` fullscreen)}
+        framed = arrangeFramed bordering layout params output [1 .. n]
+        plain = arrangeFramed bordering{borderingPolicy = AlwaysBorders} (ifWider 0 layout layout) params output [1 .. n]
+    let amongOthers = n > 1 && activeShape output layout == Tiles && all (frameBorder . snd) plain
+    cover 3 "several windows in a layout that tiles and has borders" amongOthers
+    map (fmap frameRect) framed === arrange layout params output [1 .. n]
+    -- Among other windows of a layout that tiles and has borders, a window that is not fullscreen has one.
+    if amongOthers
+        then [w | (w, frame) <- framed, not (frameBorder frame)] === (if borders == AlwaysBorders then [] else fullscreen)
+        else H.success
+
 -- Combining --------------------------------------------------------------
 
 mirrorTwice :: Property
@@ -266,3 +357,5 @@ showsExpression = do
     show tall @?= "layout \"tall\""
     show (ifWider 1000 tall (mirror full)) @?= "ifWider 1000 (layout \"tall\") (layout \"mirror full\")"
     show (Just full) @?= "Just (layout \"full\")"
+    show (noBorders full) @?= "noBorders (layout \"full\")"
+    show (Just (ifWider 1000 (noBorders tall) full)) @?= "Just (ifWider 1000 (noBorders (layout \"tall\")) (layout \"full\"))"
