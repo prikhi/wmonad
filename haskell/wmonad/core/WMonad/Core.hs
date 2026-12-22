@@ -33,7 +33,9 @@ import WMonad.Core.Layout (
     Frame (frameBorder, frameRect),
     Layout,
     Rect,
+    Shape (Stacks),
     Tiling,
+    activeShape,
     arrangeFramed,
     defaultTiling,
     tall,
@@ -43,6 +45,7 @@ import WMonad.Core.Model (
     Model,
     connectOutput,
     defaultArrival,
+    focusOn,
     focusedOutput,
     insertWindow,
     outputIds,
@@ -115,6 +118,8 @@ data Effect
       SetGeometry !WindowId !Rect
     | -- | Draw a window's border, or draw none.
       SetBorder !WindowId !Bool
+    | -- | Put a window above the other windows of its output.
+      Raise !WindowId
     deriving stock (Eq, Show)
 
 {- | Apply one event. A new window becomes the master of the tag that the
@@ -136,17 +141,18 @@ apply config kind model = case kind of
     WindowClosed window -> removeWindow window model
 
 layout :: Config -> Model -> [Effect]
-layout config model =
-    concat
-        [ [SetGeometry window (frameRect frame), SetBorder window (frameBorder frame)]
-        | output <- outputIds model
-        , Just rect <- [rectOf output model]
-        , (window, frame) <- arrangeFramed bordering first (configTiling config) rect (visibleOn output model)
-        ]
+layout config model = concat [commands output rect | output <- outputIds model, Just rect <- [rectOf output model]]
   where
     first :| _ = configLayouts config
     -- No window can be fullscreen until the model has that state.
     bordering = Bordering{borderingPolicy = configBorders config, borderingOutputs = length (outputIds model), borderingFullscreen = const False}
+    commands output rect =
+        concat
+            [ [SetGeometry window (frameRect frame), SetBorder window (frameBorder frame)]
+            | (window, frame) <- arrangeFramed bordering first (configTiling config) rect (visibleOn output model)
+            ]
+            -- In a layout that stacks, only the top window shows, so the focused one goes on top.
+            <> [Raise focus | activeShape rect first == Stacks, Just focus <- [listToMaybe (viewedOn output model) >>= (`focusOn` model)]]
 
 -- | Run a list of events from a model, and collect each event's effects.
 run :: Config -> Model -> [Event] -> (Model, [[Effect]])
