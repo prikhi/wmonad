@@ -7,7 +7,7 @@ use proptest::prelude::*;
 
 use crate::fixture::other::Point;
 use crate::fixture::sample::{Choice, Everything, EverythingInner, Exact, Kind, Scores};
-use crate::wire::{DecodeError, EncodeError, Message, Unrecognized};
+use crate::wire::{DecodeError, Message};
 
 fn everything() -> Everything {
     Everything {
@@ -120,13 +120,22 @@ fn bytes_after_the_message_are_refused() {
 }
 
 #[test]
-fn an_unknown_enum_value_is_kept_and_written_back() {
+fn an_enum_value_the_schema_does_not_name_is_refused() {
     let mut value = everything();
-    value.kind = Kind::Unrecognized(Unrecognized::new(7));
-    let bytes = value.to_bytes().unwrap();
-    let back = Everything::from_bytes(&bytes).unwrap();
-    assert_eq!(back.kind, Kind::Unrecognized(Unrecognized::new(7)));
-    assert_eq!(back.to_bytes().unwrap(), bytes);
+    value.kind = Kind::Normal;
+    let mut bytes = value.to_bytes().unwrap();
+    // Positive control: the bytes as written decode.
+    assert_eq!(Everything::from_bytes(&bytes).unwrap(), value);
+    // Kind is key 10 and Normal is 1; 7 is a value Kind does not have.
+    let at = bytes.windows(2).position(|w| w == [0x0a, 0x01]).unwrap();
+    bytes[at + 1] = 0x07;
+    assert_eq!(
+        Everything::from_bytes(&bytes),
+        Err(DecodeError::UnknownValue {
+            enumeration: "Kind",
+            value: 7
+        })
+    );
 }
 
 #[test]
@@ -145,13 +154,11 @@ fn a_oneof_is_a_map_of_one_key() {
 }
 
 #[test]
-fn an_unknown_variant_is_read_but_not_written() {
+fn a_variant_the_schema_does_not_name_is_refused() {
     // {9: [1, 2]}
-    let found = Choice::from_bytes(&[0xa1, 0x09, 0x82, 0x01, 0x02]).unwrap();
-    assert_eq!(found, Choice::Unrecognized(Unrecognized::new(9)));
     assert_eq!(
-        found.to_bytes(),
-        Err(EncodeError::UnknownVariant {
+        Choice::from_bytes(&[0xa1, 0x09, 0x82, 0x01, 0x02]),
+        Err(DecodeError::UnknownVariant {
             message: "Choice",
             key: 9
         })
@@ -189,7 +196,6 @@ fn kind() -> impl Strategy<Value = Kind> {
         Just(Kind::Unspecified),
         Just(Kind::Normal),
         Just(Kind::Dialog),
-        (4..u32::MAX).prop_map(|raw| Kind::Unrecognized(Unrecognized::new(raw))),
     ]
 }
 

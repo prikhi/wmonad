@@ -539,7 +539,7 @@ is its CBOR key. A Rust `xtask` generator (a build helper program kept in
 the repository) reads the schema with protox, a `.proto` compiler in pure
 Rust. It emits three things, and in M0 that is all it does:
 
-- Rust types with `minicbor` derives
+- Rust types with cbor4ii codecs
 - Haskell records with `cborg` codecs
 - the shared test vectors
 

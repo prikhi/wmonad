@@ -1,8 +1,8 @@
 //! The Rust codecs: one module per family, built on `wmonad_proto::wire`.
 //!
 //! A message becomes a struct, or an enum when it holds a oneof; an enum
-//! becomes a Rust enum with an `Unrecognized` case for values a newer peer
-//! sends. Each implements the crate's `Wire` trait and its public `Message`
+//! becomes a Rust enum. A value or variant the schema does not name is a
+//! decode error: the agreed protocol version keeps a peer from sending one. Each implements the crate's `Wire` trait and its public `Message`
 //! trait. The text is valid Rust that `rustfmt` lays out.
 
 use std::collections::BTreeSet;
@@ -237,12 +237,6 @@ impl Ctx<'_> {
             doc(out, &v.doc, "    ");
             writeln!(out, "    {},", case(&v.name)).unwrap_or_default();
         }
-        writeln!(
-            out,
-            "    /// A value a newer peer sent that this build does not know."
-        )
-        .unwrap_or_default();
-        writeln!(out, "    Unrecognized(wire::Unrecognized),").unwrap_or_default();
         writeln!(out, "}}\n").unwrap_or_default();
         writeln!(out, "impl Wire for {name} {{").unwrap_or_default();
         writeln!(
@@ -253,21 +247,24 @@ impl Ctx<'_> {
             writeln!(out, "            Self::{} => {},", case(&v.name), v.number)
                 .unwrap_or_default();
         }
+        writeln!(out, "        }};\n        raw.write(w)\n    }}\n").unwrap_or_default();
         writeln!(
             out,
-            "            Self::Unrecognized(raw) => raw.get(),\n        }};\n        raw.write(w)\n    }}\n"
-        ).unwrap_or_default();
-        writeln!(
-            out,
-            "    fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {{\n        Ok(match u32::read(r)? {{"
+            "    fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {{\n        match u32::read(r)? {{"
         ).unwrap_or_default();
         for v in &e.values {
-            writeln!(out, "            {} => Self::{},", v.number, case(&v.name))
-                .unwrap_or_default();
+            writeln!(
+                out,
+                "            {} => Ok(Self::{}),",
+                v.number,
+                case(&v.name)
+            )
+            .unwrap_or_default();
         }
         writeln!(
             out,
-            "            raw => Self::Unrecognized(wire::Unrecognized::new(raw)),\n        }})\n    }}\n}}\n"
+            "            value => Err(DecodeError::UnknownValue {{\n                enumeration: {:?},\n                value,\n            }}),\n        }}\n    }}\n}}\n",
+            e.name
         ).unwrap_or_default();
     }
 
@@ -369,10 +366,6 @@ impl Ctx<'_> {
             writeln!(out, "    {}({}),", pascal(&v.name), self.rust_type(&v.ty))
                 .unwrap_or_default();
         }
-        writeln!(
-            out,
-            "    /// A variant a newer peer sent that this build does not know. It\n    /// cannot be written back.\n    Unrecognized(wire::Unrecognized),"
-        ).unwrap_or_default();
         writeln!(out, "}}\n").unwrap_or_default();
         writeln!(out, "impl Wire for {name} {{").unwrap_or_default();
         writeln!(
@@ -387,10 +380,7 @@ impl Ctx<'_> {
                 v.key
             ).unwrap_or_default();
         }
-        writeln!(
-            out,
-            "            Self::Unrecognized(key) => Err(EncodeError::UnknownVariant {{\n                message: {message:?},\n                key: key.get(),\n            }}),\n        }}\n    }}\n"
-        ).unwrap_or_default();
+        writeln!(out, "        }}\n    }}\n").unwrap_or_default();
         writeln!(
             out,
             "    fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {{\n        let (key, end) = wire::union_start(r, {message:?})?;\n        let value = match key {{"
@@ -407,7 +397,7 @@ impl Ctx<'_> {
         }
         writeln!(
             out,
-            "            _ => {{\n                wire::skip(r)?;\n                Self::Unrecognized(wire::Unrecognized::new(key))\n            }}\n        }};\n        wire::union_end(r, end, {message:?})?;\n        Ok(value)\n    }}\n}}\n"
+            "            key => return Err(DecodeError::UnknownVariant {{ message: {message:?}, key }}),\n        }};\n        wire::union_end(r, end, {message:?})?;\n        Ok(value)\n    }}\n}}\n"
         ).unwrap_or_default();
         message_impl(out, &name);
     }
