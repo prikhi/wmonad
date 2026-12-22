@@ -351,6 +351,47 @@ impl wire::Message for Scores {
     }
 }
 
+/// A record that holds an enum of another family.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Shaded {
+    /// The shade.
+    pub(crate) shade: crate::fixture::other::SparseShade,
+}
+
+impl Wire for Shaded {
+    fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        wire::map_header(1, w)?;
+        wire::key(1, w)?;
+        self.shade.write(w)?;
+        Ok(())
+    }
+
+    fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        #[derive(Default)]
+        struct Slots {
+            shade: Option<crate::fixture::other::SparseShade>,
+        }
+        let mut slots = Slots::default();
+        wire::entries(r, "Shaded", |r, key| match key {
+            1 => wire::set(&mut slots.shade, <crate::fixture::other::SparseShade>::read(r)?, "Shaded", 1),
+            _ => wire::skip(r),
+        })?;
+        Ok(Self {
+            shade: wire::required(slots.shade, "Shaded", "shade", 1)?,
+        })
+    }
+}
+
+impl wire::Message for Shaded {
+    fn to_bytes(&self) -> Result<Vec<u8>, EncodeError> {
+        wire::to_bytes(self)
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, DecodeError> {
+        wire::from_bytes(bytes)
+    }
+}
+
 /// A record inside another.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct EverythingInner {

@@ -2,11 +2,12 @@
 //! generator writes, against hand-written CBOR bytes.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use proptest::prelude::*;
 
-use crate::fixture::other::Point;
-use crate::fixture::sample::{Choice, Everything, EverythingInner, Exact, Kind, Scores};
+use crate::fixture::other::{Empty, Point, Sparse, SparseShade};
+use crate::fixture::sample::{Choice, Everything, EverythingInner, Exact, Kind, Scores, Shaded};
 use crate::wire::{DecodeError, Message};
 
 fn everything() -> Everything {
@@ -247,4 +248,174 @@ fn a_map_of_floats_round_trips() {
     };
     let bytes = value.to_bytes().unwrap();
     assert_eq!(Scores::from_bytes(&bytes).unwrap(), value);
+}
+
+/// The bytes of [`everything`], each item checked by hand against RFC 8949:
+/// a map of 18 keys in key order, the float as single precision (`fa`), the
+/// double as double precision (`fb`), and the oneof as a map of one key. The
+/// Haskell codecs' tests (`ProtocolTest`) hold the same value to the same
+/// bytes, so both sides write every construct the generator emits alike.
+const EVERYTHING_HEX: &str = concat!(
+    "b2",
+    "01f5",
+    "0207",
+    "031bffffffffffffffff",
+    "0422",
+    "053b7fffffffffffffff",
+    "06fa3fc00000",
+    "07fbbfd0000000000000",
+    "086668c3a96c6c6f",
+    "09430001ff",
+    "0a03",
+    "0b",
+    "a10162696e",
+    "0ca201200202",
+    "0d616e",
+    "0e83010203",
+    "0f81a1016161",
+    "10a1616d09",
+    "11a103a201030204",
+    "1205",
+);
+
+#[test]
+fn a_record_with_every_shape_writes_the_bytes_haskell_writes() {
+    let hex = everything()
+        .to_bytes()
+        .unwrap()
+        .iter()
+        .fold(String::new(), |mut hex, b| {
+            write!(hex, "{b:02x}").unwrap();
+            hex
+        });
+    assert_eq!(hex, EVERYTHING_HEX);
+}
+
+/// `hex` as bytes.
+fn unhex(hex: &str) -> Vec<u8> {
+    hex.as_bytes()
+        .chunks(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+        .collect()
+}
+
+/// `bytes` as hex.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::new(), |mut hex, b| {
+        write!(hex, "{b:02x}").unwrap();
+        hex
+    })
+}
+
+/// Each width of an integer's head, at its edges, and the other new
+/// constructs of the fixture. `ProtocolTest` holds the same values to the
+/// same bytes.
+#[test]
+fn values_at_each_width_write_the_bytes_haskell_writes() {
+    for (count, bytes) in [
+        (23, "a10117"),
+        (24, "a1011818"),
+        (255, "a10118ff"),
+        (256, "a101190100"),
+        (65_535, "a10119ffff"),
+        (65_536, "a1011a00010000"),
+        (u32::MAX, "a1011affffffff"),
+    ] {
+        assert_eq!(hex(&Exact { count }.to_bytes().unwrap()), bytes, "{count}");
+        assert_eq!(Exact::from_bytes(&unhex(bytes)).unwrap(), Exact { count });
+    }
+    for (x, bytes) in [
+        (-24, "a201370200"),
+        (-25, "a20138180200"),
+        (i32::MIN, "a2013a7fffffff0200"),
+        (i32::MAX, "a2011a7fffffff0200"),
+    ] {
+        assert_eq!(hex(&Point { x, y: 0 }.to_bytes().unwrap()), bytes, "{x}");
+        assert_eq!(Point::from_bytes(&unhex(bytes)).unwrap(), Point { x, y: 0 });
+    }
+    let long = EverythingInner {
+        name: "a".repeat(24),
+    };
+    let long_hex = format!("a1017818{}", "61".repeat(24));
+    let sparse = Sparse {
+        shade: Some(SparseShade::Dark),
+        data: Some(vec![1]),
+        tags: Vec::new(),
+        far: Some(24),
+    };
+    let empty_sparse = Sparse {
+        shade: None,
+        data: None,
+        tags: Vec::new(),
+        far: None,
+    };
+    assert_eq!(hex(&long.to_bytes().unwrap()), long_hex);
+    assert_eq!(hex(&Empty.to_bytes().unwrap()), "a0");
+    assert_eq!(hex(&empty_sparse.to_bytes().unwrap()), "a0");
+    assert_eq!(hex(&sparse.to_bytes().unwrap()), "a3010102410118181818");
+    assert_eq!(
+        hex(&Shaded {
+            shade: SparseShade::Dark
+        }
+        .to_bytes()
+        .unwrap()),
+        "a10101"
+    );
+    assert_eq!(
+        Sparse::from_bytes(&unhex("a3010102410118181818")).unwrap(),
+        sparse
+    );
+    assert_eq!(Sparse::from_bytes(&unhex("a0")).unwrap(), empty_sparse);
+    assert_eq!(
+        Everything::from_bytes(&unhex(EVERYTHING_HEX)).unwrap(),
+        everything()
+    );
+}
+
+/// Text and bytes without a length, as chunks with one. `ProtocolTest`
+/// reads the same bytes the same way.
+#[test]
+fn text_and_bytes_without_a_length_read_as_their_chunks() {
+    // {1: (_ "a", "b")}
+    assert_eq!(
+        EverythingInner::from_bytes(&unhex("a1017f61616162ff")).unwrap(),
+        EverythingInner {
+            name: "ab".to_owned()
+        }
+    );
+    // {2: (_ h'01', h'02')}
+    assert_eq!(
+        Sparse::from_bytes(&unhex("a1025f41014102ff")).unwrap().data,
+        Some(vec![1, 2])
+    );
+}
+
+/// The widths the schema's types do not allow. `ProtocolTest` refuses the
+/// same bytes.
+#[test]
+fn integers_and_floats_of_another_width_are_refused() {
+    // Positive control: the bytes as written decode.
+    assert_eq!(
+        Everything::from_bytes(&unhex(EVERYTHING_HEX)).unwrap(),
+        everything()
+    );
+    let refused = |found: Result<_, DecodeError>| {
+        assert!(matches!(found, Err(DecodeError::Cbor { .. })), "{found:?}");
+    };
+    // {1: 5}, the count in eight bytes.
+    refused(Exact::from_bytes(&unhex("a1011b0000000000000005")).map(drop));
+    // {1: -5, 2: 0}, x in eight bytes.
+    refused(Point::from_bytes(&unhex("a2013b00000000000000040200")).map(drop));
+    // The single as a half-precision 1.5.
+    refused(
+        Everything::from_bytes(&unhex(&EVERYTHING_HEX.replace("06fa3fc00000", "06f93e00")))
+            .map(drop),
+    );
+    // The double as a single-precision -0.25.
+    refused(
+        Everything::from_bytes(&unhex(
+            &EVERYTHING_HEX.replace("07fbbfd0000000000000", "07fabe800000"),
+        ))
+        .map(drop),
+    );
 }
