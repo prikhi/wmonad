@@ -127,9 +127,9 @@ tilingFromConfig = do
 arrivalFromConfig :: IO ()
 arrivalFromConfig = do
     map fst (placedBy defaultConfig) @?= [window 3, window 2, window 1]
-    map fst (placedBy defaultConfig{configArrival = Arrival AtEnd True}) @?= [window 1, window 2, window 3]
+    map fst (placedBy defaultConfig{configArrival = Arrival atEnd True}) @?= [window 1, window 2, window 3]
     -- The first window has the focus, and each later one lands just after it.
-    map fst (placedBy defaultConfig{configArrival = Arrival BelowFocus False}) @?= [window 1, window 3, window 2]
+    map fst (placedBy defaultConfig{configArrival = Arrival belowFocus False}) @?= [window 1, window 3, window 2]
 
 {- | Each new window lands below the focus without taking it, so the order
 is 1, 3, 2, window 1 keeps the focus, and window 2 had it more recently
@@ -145,7 +145,7 @@ departureFromConfig = do
                 last
                     ( snd
                         ( run
-                            defaultConfig{configLayouts = full :| [], configArrival = Arrival BelowFocus False, configDeparture = departure}
+                            defaultConfig{configLayouts = full :| [], configArrival = Arrival belowFocus False, configDeparture = departure}
                             emptyModel
                             (threeWindows <> at [WindowClosed (window 1)])
                         )
@@ -162,7 +162,7 @@ layout that tiles raises none.
 -}
 focusRaised :: IO ()
 focusRaised = do
-    let raised layouts focus = [w | Raise w <- concat (drop 4 (snd (run defaultConfig{configLayouts = layouts, configArrival = Arrival AtEnd focus} emptyModel threeWindows)))]
+    let raised layouts focus = [w | Raise w <- concat (drop 4 (snd (run defaultConfig{configLayouts = layouts, configArrival = Arrival atEnd focus} emptyModel threeWindows)))]
     -- Each new window takes the focus: window 3 has it.
     raised (full :| []) True @?= [window 3]
     raised (tall :| []) True @?= []
@@ -172,7 +172,7 @@ focusRaised = do
     raised (ifWider 999 full tall :| []) True @?= [window 3]
     raised (ifWider 1000 full tall :| []) True @?= []
     -- The raise comes after every window of the output is placed, and the windows keep the tag's order.
-    let effects = concat (drop 4 (snd (run defaultConfig{configLayouts = full :| [], configArrival = Arrival AtEnd True} emptyModel threeWindows)))
+    let effects = concat (drop 4 (snd (run defaultConfig{configLayouts = full :| [], configArrival = Arrival atEnd True} emptyModel threeWindows)))
     [w | SetGeometry w _ <- effects] @?= [window 1, window 2, window 3]
     drop (length effects - 1) effects @?= [Raise (window 3)]
     -- With no window there is none to raise.

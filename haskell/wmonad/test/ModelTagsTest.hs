@@ -7,7 +7,7 @@ import Control.Monad (void)
 import Data.Either (fromRight)
 import Data.Foldable (for_, toList)
 import Data.Kind (Type)
-import Data.List (nub, sort)
+import Data.List (find, nub, sort)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (isJust, listToMaybe, mapMaybe)
@@ -434,7 +434,7 @@ middleFocus =
     foldl
         (\model (arrival, n, tag) -> valid (insertWindow arrival (window n) (plainProps "w") tag model))
         (connectOutput defaultConnection spec left screen emptyModel)
-        [(defaultArrival, 1, termTag), (Arrival AtEnd True, 2, termTag), (Arrival AtEnd False, 3, termTag), (defaultArrival, 9, wwwTag)]
+        [(defaultArrival, 1, termTag), (Arrival atEnd True, 2, termTag), (Arrival atEnd False, 3, termTag), (defaultArrival, 9, wwwTag)]
 
 -- | The order and the focus of @term@.
 onTerm :: Model -> ([WindowId], Maybe WindowId)
@@ -444,31 +444,36 @@ arrivalPlaces :: IO ()
 arrivalPlaces = do
     onTerm middleFocus @?= ([window 1, window 2, window 3], Just (window 2))
     let opened place focus = onTerm (valid (insertWindow (Arrival place focus) (window 4) (plainProps "new") termTag middleFocus))
-    opened AtMaster True @?= ([window 4, window 1, window 2, window 3], Just (window 4))
-    opened AboveFocus True @?= ([window 1, window 4, window 2, window 3], Just (window 4))
-    opened BelowFocus True @?= ([window 1, window 2, window 4, window 3], Just (window 4))
-    opened AtEnd True @?= ([window 1, window 2, window 3, window 4], Just (window 4))
+    opened atMaster True @?= ([window 4, window 1, window 2, window 3], Just (window 4))
+    opened aboveFocus True @?= ([window 1, window 4, window 2, window 3], Just (window 4))
+    opened belowFocus True @?= ([window 1, window 2, window 4, window 3], Just (window 4))
+    opened atEnd True @?= ([window 1, window 2, window 3, window 4], Just (window 4))
     -- Without the focus, the window lands in the same places and window 2 keeps the focus.
-    map (`opened` False) [AtMaster, AboveFocus, BelowFocus, AtEnd] @?= map (\place -> (fst (opened place True), Just (window 2))) [AtMaster, AboveFocus, BelowFocus, AtEnd]
+    map (`opened` False) [atMaster, aboveFocus, belowFocus, atEnd] @?= map (\place -> (fst (opened place True), Just (window 2))) [atMaster, aboveFocus, belowFocus, atEnd]
     -- A window that a move or a toggle brings lands by the same rule.
-    onTerm (valid (moveToTag (Arrival BelowFocus False) focusNeighbor termTag (window 9) middleFocus)) @?= ([window 1, window 2, window 9, window 3], Just (window 2))
-    onTerm (valid (toggleTag (Arrival AboveFocus True) focusNeighbor termTag (window 9) middleFocus)) @?= ([window 1, window 9, window 2, window 3], Just (window 9))
+    onTerm (valid (moveToTag (Arrival belowFocus False) focusNeighbor termTag (window 9) middleFocus)) @?= ([window 1, window 2, window 9, window 3], Just (window 2))
+    onTerm (valid (toggleTag (Arrival aboveFocus True) focusNeighbor termTag (window 9) middleFocus)) @?= ([window 1, window 9, window 2, window 3], Just (window 9))
     -- A second arrival finds the first one in its place.
-    let twice = valid (insertWindow (Arrival AboveFocus False) (window 5) (plainProps "new") termTag (valid (insertWindow (Arrival BelowFocus False) (window 4) (plainProps "new") termTag middleFocus)))
+    let twice = valid (insertWindow (Arrival aboveFocus False) (window 5) (plainProps "new") termTag (valid (insertWindow (Arrival belowFocus False) (window 4) (plainProps "new") termTag middleFocus)))
     onTerm twice @?= ([window 1, window 5, window 2, window 4, window 3], Just (window 2))
     -- The default is the master place with the focus.
-    defaultArrival @?= Arrival AtMaster True
+    (placeName (arrivalPlace defaultArrival), arrivalFocus defaultArrival) @?= (placeName atMaster, True)
     -- Above a focus that is first, and below one that is last.
     let ends place = fst (onTerm (valid (insertWindow (Arrival place True) (window 4) (plainProps "new") termTag (valid (insertWindow (Arrival place True) (window 5) (plainProps "new") termTag middleFocus)))))
-    ends AtMaster @?= [window 4, window 5, window 1, window 2, window 3]
-    ends AboveFocus @?= [window 1, window 4, window 5, window 2, window 3]
-    ends AtEnd @?= [window 1, window 2, window 3, window 5, window 4]
-    ends BelowFocus @?= [window 1, window 2, window 5, window 4, window 3]
+    ends atMaster @?= [window 4, window 5, window 1, window 2, window 3]
+    ends aboveFocus @?= [window 1, window 4, window 5, window 2, window 3]
+    ends atEnd @?= [window 1, window 2, window 3, window 5, window 4]
+    ends belowFocus @?= [window 1, window 2, window 5, window 4, window 3]
+    -- A config's own place: just before the tag's first window titled as the arriving one, else last.
+    let beside = Place{placeName = valid (mkChoiceName "beside its kin"), placePick = \arriving -> find ((== propsTitle (arrivingWindow arriving)) . propsTitle . arrivingProps arriving) (arrivingBefore arriving <> toList (arrivingFocus arriving) <> arrivingAfter arriving)}
+        titled = valid (insertWindow (Arrival atEnd False) (window 7) (plainProps "kin") termTag middleFocus)
+    fst (onTerm (valid (insertWindow (Arrival beside False) (window 8) (plainProps "kin") termTag titled))) @?= [window 1, window 2, window 3, window 8, window 7]
+    fst (onTerm (valid (insertWindow (Arrival beside False) (window 8) (plainProps "stranger") termTag titled))) @?= [window 1, window 2, window 3, window 7, window 8]
 
 arrivalOnEmptyTag :: IO ()
 arrivalOnEmptyTag = do
     let empty = connectOutput defaultConnection spec left screen emptyModel
-    for_ [Arrival place focus | place <- [minBound .. maxBound], focus <- [False, True]] $ \arrival ->
+    for_ [Arrival place focus | place <- [atMaster, aboveFocus, belowFocus, atEnd], focus <- [False, True]] $ \arrival ->
         onTerm (valid (insertWindow arrival (window 4) (plainProps "new") termTag empty)) @?= ([window 4], Just (window 4))
 
 arrivalKeepsOrder :: Property
@@ -478,16 +483,18 @@ arrivalKeepsOrder = property $ do
     -- Few generated tags hold several windows, so up to five more come first, each by an arrival of its own.
     earlier <- forAll (Gen.list (Range.constant 0 5) genArrival)
     let model = foldl (\m (n, came) -> valid (insertWindow came (window n) (plainProps "earlier") tag m)) built (zip [90 ..] earlier)
-    arrival <- forAll genArrival
+    -- The oracle below knows the library's places only.
+    arrival <- forAll genLibraryArrival
     let new = window 99
         order = concat (windowsOn tag model)
         focus = focusOn tag model
         before = length (takeWhile ((/= focus) . Just) order)
-        index = case arrivalPlace arrival of
-            AtMaster -> 0
-            AboveFocus -> min before (length order)
-            BelowFocus -> min (before + 1) (length order)
-            AtEnd -> length order
+        index = case choiceNameText (placeName (arrivalPlace arrival)) of
+            "master" -> 0
+            "above focus" -> min before (length order)
+            "below focus" -> min (before + 1) (length order)
+            "end" -> length order
+            other -> error ("a place genArrival does not make: " <> show other)
     cover 5 "the window lands between two others" (index > 0 && index < length order)
     after <- H.evalEither (insertWindow arrival new (plainProps "new") tag model)
     concat (windowsOn tag after) === take index order <> [new] <> drop index order
