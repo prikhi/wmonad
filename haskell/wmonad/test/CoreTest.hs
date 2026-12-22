@@ -19,8 +19,8 @@ import Text.Read (readMaybe)
 import WMonad.Core
 import WMonad.Core.Layout
 import WMonad.Core.Model
+import WMonad.Core.Model.Stored (Model (modelFocus, modelGen, modelNow))
 import WMonad.Core.Model.Tag
-import WMonad.Core.Model.Unstable (Model (modelFocus, modelGen, modelNow))
 import WMonad.Core.Model.Window (WindowId)
 import WMonad.Core.Random (Seed (..), Stream (..), streamGen, take64)
 import WMonad.Test

@@ -22,8 +22,8 @@ import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Layout
 import WMonad.Core.Model
 import WMonad.Core.Model.Spot
+import WMonad.Core.Model.Stored
 import WMonad.Core.Model.Tag
-import WMonad.Core.Model.Unstable
 import WMonad.Core.Model.Window
 import WMonad.Test
 

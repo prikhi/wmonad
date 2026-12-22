@@ -688,7 +688,7 @@ is read with no pass over every window. The index is the only second
 copy of a stored fact, and one module alone builds it.
 
 ```haskell
--- The stored shape, public only in WMonad.Unstable.Model.
+-- The stored shape, private to the core.
 data TagId = TagId {tagOutput :: !OutputId, tagName :: !TagName}
 data Window = Window
     { windowProps :: !WindowProps

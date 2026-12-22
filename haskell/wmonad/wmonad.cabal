@@ -50,8 +50,6 @@ library
   exposed-modules:
     WMonad
     WMonad.Model
-    WMonad.Unstable.IndexedMap
-    WMonad.Unstable.Model
 
   build-depends:
     base >=4.21 && <4.23,
@@ -70,8 +68,8 @@ library core
     WMonad.Core.Layout
     WMonad.Core.Model
     WMonad.Core.Model.Spot
+    WMonad.Core.Model.Stored
     WMonad.Core.Model.Tag
-    WMonad.Core.Model.Unstable
     WMonad.Core.Model.Window
     WMonad.Core.Random
     WMonad.Core.Time
