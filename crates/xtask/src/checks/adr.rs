@@ -15,6 +15,7 @@ use thiserror::Error;
 
 use crate::files::{self, ListError, ReadError};
 use crate::refusal::Refusal;
+use crate::regexes::pattern;
 
 const HEADINGS: [&str; 6] = [
     "Status",
@@ -29,11 +30,6 @@ static STATUS: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"^(Proposed|Accepted|Rejected|Superseded by \[?\d{4}\b.*)$"));
 static NAME: LazyLock<Regex> = LazyLock::new(|| pattern(r"(^|/)\d{4}-[a-z0-9]+(-[a-z0-9]+)*\.md$"));
 static HTML_COMMENT: LazyLock<Regex> = LazyLock::new(|| pattern("(?s)<!--.*?-->"));
-
-/// A pattern written in this file, which the tests compile.
-fn pattern(text: &str) -> Regex {
-    Regex::new(text).unwrap_or_else(|err| unreachable!("a fixed pattern compiles: {err}"))
-}
 
 /// An ADR out of shape.
 #[derive(Debug, PartialEq, Eq)]

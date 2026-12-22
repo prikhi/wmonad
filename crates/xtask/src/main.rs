@@ -10,6 +10,7 @@ mod checks;
 mod console;
 mod files;
 mod refusal;
+mod regexes;
 #[cfg(test)]
 #[path = "../tests/support/mod.rs"]
 mod support;

@@ -14,6 +14,7 @@ use thiserror::Error;
 
 use crate::files::{self, ListError, ReadError};
 use crate::refusal::{Refusal, report};
+use crate::regexes::pattern;
 
 const MONTHS: &str =
     "January|February|March|April|May|June|July|August|September|October|November|December";
@@ -47,9 +48,7 @@ static KINDS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
     ]
     .into_iter()
     .map(|(text, kind)| {
-        let pattern = Regex::new(&format!("(?i){text}"))
-            .unwrap_or_else(|err| unreachable!("a fixed pattern compiles: {err}"));
-        (pattern, kind)
+        (pattern(&format!("(?i){text}")), kind)
     })
     .collect()
 });

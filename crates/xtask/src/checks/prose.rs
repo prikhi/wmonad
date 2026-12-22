@@ -15,6 +15,7 @@ use regex::Regex;
 
 use crate::files::{self, ReadError};
 use crate::refusal::{Refusal, report};
+use crate::regexes::pattern;
 
 const RULES: &str = "docs/agents/docs-style.md, \"Which standard applies\"";
 
@@ -45,11 +46,6 @@ static CODE_SPAN: LazyLock<Regex> = LazyLock::new(|| pattern("`[^`]*`"));
 static INLINE_LINK: LazyLock<Regex> = LazyLock::new(|| pattern(r"\[([^\]]*)\]\([^)]*\)"));
 static REFERENCE_LINK: LazyLock<Regex> = LazyLock::new(|| pattern(r"\[([^\]]*)\]\[[^\]]*\]"));
 static LETTER: LazyLock<Regex> = LazyLock::new(|| pattern("[A-Za-z]"));
-
-/// A pattern written in this file, which the tests compile.
-fn pattern(text: &str) -> Regex {
-    Regex::new(text).unwrap_or_else(|err| unreachable!("a fixed pattern compiles: {err}"))
-}
 
 /// What a block of prose breaks.
 #[derive(Debug, PartialEq, Eq)]

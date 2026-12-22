@@ -17,6 +17,7 @@ use thiserror::Error;
 
 use crate::files::{self, ReadError};
 use crate::refusal::Refusal;
+use crate::regexes::pattern;
 
 /// Settings outside `checks/` that the table tests read from the root.
 const ROOT_FILES: [&str; 4] = ["Cargo.toml", "clippy.toml", ".hlint.yaml", "deny.toml"];
@@ -31,11 +32,6 @@ const DENY_EDITS: [(&str, &str); 3] = [
 const WARN_GROUPS: [&str; 2] = ["pedantic", "nursery"];
 static CARGO_DENY: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(?m)^(\w+) = "deny"$"#));
 static CLIPPY_ON: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?m)^([\w-]+) = true$"));
-
-/// A pattern written in this file, which the tests compile.
-fn pattern(text: &str) -> Regex {
-    Regex::new(text).unwrap_or_else(|err| unreachable!("a fixed pattern compiles: {err}"))
-}
 
 /// One changed setting.
 #[derive(Debug, Clone, PartialEq, Eq)]

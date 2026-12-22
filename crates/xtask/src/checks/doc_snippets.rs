@@ -20,12 +20,11 @@ use thiserror::Error;
 
 use crate::files::{self, ReadError};
 use crate::refusal::{Refusal, report};
+use crate::regexes::pattern;
 
 const RULES: &str = "docs/agents/docs-style.md, \"Markdown\"";
-static SNIPPET: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?ms)^-- snippet: (\S+)\n(.*?)^-- end snippet$")
-        .unwrap_or_else(|err| unreachable!("a fixed pattern compiles: {err}"))
-});
+static SNIPPET: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"(?ms)^-- snippet: (\S+)\n(.*?)^-- end snippet$"));
 
 /// A doc block, snippet or snippet file out of step.
 #[derive(Debug, PartialEq, Eq)]

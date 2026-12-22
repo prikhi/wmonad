@@ -14,6 +14,7 @@ use thiserror::Error;
 
 use crate::files::{self, ListError, ReadError};
 use crate::refusal::Refusal;
+use crate::regexes::pattern;
 
 /// proptest: `with_cases(N)` or `cases: N`; hedgehog: `withTests N`.
 static PATTERNS: LazyLock<[Regex; 3]> = LazyLock::new(|| {
@@ -22,9 +23,7 @@ static PATTERNS: LazyLock<[Regex; 3]> = LazyLock::new(|| {
         r"\bcases\s*:\s*(\d[\d_]*)",
         r"\bwithTests\s*\(?\s*(\d[\d_]*)",
     ]
-    .map(|text| {
-        Regex::new(text).unwrap_or_else(|err| unreachable!("a fixed pattern compiles: {err}"))
-    })
+    .map(pattern)
 });
 
 /// A case count written in source: digits with any `_` and leading zeros

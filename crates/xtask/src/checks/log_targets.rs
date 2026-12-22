@@ -15,6 +15,7 @@ use thiserror::Error;
 
 use crate::files::{self, ListError, ReadError};
 use crate::refusal::Refusal;
+use crate::regexes::pattern;
 
 /// A tracing macro whose first argument is `target:` (tracing takes it
 /// nowhere else), or `#[instrument]` with `target =` among its own
@@ -27,11 +28,6 @@ static HAND_TARGET: LazyLock<Regex> = LazyLock::new(|| {
 });
 static RUST_FILE: LazyLock<Regex> = LazyLock::new(|| pattern(r"(^|/)crates/.*\.rs$"));
 static RUST_TESTS: LazyLock<Regex> = LazyLock::new(|| pattern("(^|/)crates/[^/]+/tests/"));
-
-/// A pattern written in this file, which the tests compile.
-fn pattern(text: &str) -> Regex {
-    Regex::new(text).unwrap_or_else(|err| unreachable!("a fixed pattern compiles: {err}"))
-}
 
 /// A log target written by hand.
 #[derive(Debug, PartialEq, Eq)]

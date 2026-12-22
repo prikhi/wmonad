@@ -13,6 +13,7 @@ use thiserror::Error;
 
 use crate::files::{self, ListError, ReadError};
 use crate::refusal::Refusal;
+use crate::regexes::pattern;
 
 /// Each sleep and the name the refusal gives it.
 static SLEEPS: LazyLock<[(Regex, &str); 3]> = LazyLock::new(|| {
@@ -26,11 +27,6 @@ static RUST_TESTS: LazyLock<Regex> = LazyLock::new(|| pattern(r"(^|/)crates/[^/]
 static RUST_SRC: LazyLock<Regex> = LazyLock::new(|| pattern(r"(^|/)crates/[^/]+/src/.*\.rs$"));
 static HASKELL_TESTS: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"(^|/)haskell/[^/]+/test/.*\.hs$"));
-
-/// A pattern written in this file, which the tests compile.
-fn pattern(text: &str) -> Regex {
-    Regex::new(text).unwrap_or_else(|err| unreachable!("a fixed pattern compiles: {err}"))
-}
 
 /// A test that sleeps.
 #[derive(Debug, PartialEq, Eq)]

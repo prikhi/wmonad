@@ -16,6 +16,7 @@ use thiserror::Error;
 
 use crate::files::{self, ReadError};
 use crate::refusal::Refusal;
+use crate::regexes::pattern;
 
 const UNSAFE_CRATES: [&str; 1] = ["wmonad-backend"];
 const FORBID: &str = "#![forbid(unsafe_code)]";
@@ -24,11 +25,6 @@ const DEPENDENCY_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build
 
 static WORD: LazyLock<Regex> = LazyLock::new(|| pattern(r"\bunsafe\b"));
 static STRING: LazyLock<Regex> = LazyLock::new(|| pattern(r#""(\\.|[^"\\])*""#));
-
-/// A pattern written in this file, which the tests compile.
-fn pattern(text: &str) -> Regex {
-    Regex::new(text).unwrap_or_else(|err| unreachable!("a fixed pattern compiles: {err}"))
-}
 
 /// `unsafe` where it may not be.
 #[derive(Debug, PartialEq, Eq)]
