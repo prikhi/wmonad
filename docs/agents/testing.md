@@ -8,7 +8,7 @@ truth.
 
 | Kind                                                         | Runs           |
 | ------------------------------------------------------------ | -------------- |
-| types and lints, and the model's invariant check in debug builds | every commit   |
+| types and lints                                              | every commit   |
 | properties and goldens of typed values for the pure model and layouts | pre-push, CI |
 | law tests over every layout, extension and codec             | CI             |
 | the model's update loop against a small reference model, and recorded event traces | CI, long runs nightly |

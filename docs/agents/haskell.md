@@ -38,8 +38,9 @@ here are the design. Where the code differs, the code is the truth.
   library's constructors and command language. Never add an `IO` escape
   to the config monad.
 - Make invalid states unrepresentable. Values come from smart constructors in
-  small type modules. Keep the model's invariant check true after every
-  operation. Expose no lenses into the model.
+  small type modules. Store each fact of the model once, so that no
+  operation has an invariant to keep. A shape that could be invalid needs
+  an ADR that argues for it. Expose no lenses into the model.
 - Each operation that can fail has its own error type, so a caller
   handles only what that call can raise.
 - Shared state uses STM, never `IORef` or `MVar`. Status goes out
