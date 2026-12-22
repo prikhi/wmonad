@@ -3,6 +3,7 @@
 -- | Tests of the pure core: the seeded streams, the Tall layout and update.
 module CoreTest (tests) where
 
+import Data.Foldable (for_)
 import Data.List (tails)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Maybe (fromMaybe)
@@ -19,9 +20,8 @@ import Text.Read (readMaybe)
 import WMonad.Core
 import WMonad.Core.Layout
 import WMonad.Core.Model
-import WMonad.Core.Model.Stored (Model (modelFocus, modelGen, modelNow))
+import WMonad.Core.Model.Stored (Model (modelGen, modelNow))
 import WMonad.Core.Model.Tag
-import WMonad.Core.Model.Window (WindowId)
 import WMonad.Core.Random (Seed (..), Stream (..), streamGen, take64)
 import WMonad.Test
 
@@ -39,15 +39,12 @@ tests =
         , testGroup
             "update"
             [ testProperty "the same events give the same commands" deterministic
-            , testProperty "the model is valid after every event" validAfterEveryEvent
+            , testProperty "an output has the focus once one is connected" focusAfterEveryEvent
             , testProperty "every visible window is placed once, inside its output" visiblePlaced
             , testCase "a new window is the master of the focused output's first tag" opensOnFocusedTag
             , testCase "each output gets the config's tags" tagsFromConfig
             , testCase "a closed window is no longer placed" closedWindowGone
             , testCase "a window that opens with no output is ignored" noOutput
-            , testCase "step refuses a broken model when the config checks every step" checksRefuse
-            , testCase "step passes a broken model when the config checks nothing" noChecksPass
-            , testProperty "step gives what update gives for every event" stepIsUpdate
             , testCase "the model keeps the last event's time and the seed's layout stream" timeAndSeed
             ]
         ]
@@ -188,7 +185,7 @@ genConfig :: Gen Config
 genConfig = do
     ratio <- genRatio
     tags <- Gen.nonEmpty (Range.linear 1 4) genTagName
-    pure defaultConfig{configMasterRatio = ratio, configTags = tags, configModelChecks = CheckEveryStep}
+    pure defaultConfig{configMasterRatio = ratio, configTags = tags}
 
 deterministic :: Property
 deterministic = property $ do
@@ -196,12 +193,14 @@ deterministic = property $ do
     events <- forAll genEvents
     snd (run config emptyModel events) === snd (run config emptyModel events)
 
-validAfterEveryEvent :: Property
-validAfterEveryEvent = property $ do
+focusAfterEveryEvent :: Property
+focusAfterEveryEvent = property $ do
     config <- forAll genConfig
     events <- forAll genEvents
     let models = scanl (\model event -> fst (update config event model)) emptyModel events
-    concatMap validModel models === []
+    for_ models $ \model -> case focusedOutput model of
+        Nothing -> outputIds model === []
+        Just output -> H.assert (output `elem` outputIds model)
 
 visiblePlaced :: Property
 visiblePlaced = property $ do
@@ -268,45 +267,9 @@ noOutput = do
     windowIds model @?= []
     effects @?= [[]]
 
--- | A model that no event can produce: an output is connected and none has the focus.
-brokenModel :: Model
-brokenModel = (fst (run defaultConfig emptyModel (at [OutputConnected left (Rect 0 0 1000 800)]))){modelFocus = Nothing}
-
-stepBroken :: ModelChecks -> Either InvalidModel [WindowId]
-stepBroken checks =
-    windowIds . fst <$> step defaultConfig{configModelChecks = checks} (Event (Time 1) (WindowClosed (window 1))) brokenModel
-
-checksRefuse :: IO ()
-checksRefuse = do
-    validModel brokenModel @?= [NoFocus]
-    stepBroken CheckEveryStep @?= Left (InvalidModel (NoFocus :| []))
-    -- The same config passes a step on an unbroken model.
-    let checking = defaultConfig{configModelChecks = CheckEveryStep}
-        sound = step checking (Event (Time 1) (OutputConnected left (Rect 0 0 1000 800))) emptyModel
-    fmap (outputIds . fst) sound @?= Right [left]
-    -- The check reads the model after the event: this event repairs the broken model.
-    let repaired = step checking (Event (Time 1) (OutputConnected left (Rect 0 0 1000 800))) brokenModel
-    fmap (focusedOutput . fst) repaired @?= Right (Just left)
-
 timeAndSeed :: IO ()
 timeAndSeed = do
     let model = fst (run defaultConfig emptyModel [Event (Time 5) (Started (Seed 42)), Event (Time 9) (WindowClosed (window 1))])
     modelNow model @?= Time 9
     take64 4 (modelGen model) @?= take64 4 (streamGen (Seed 42) LayoutStream)
     (take64 4 (modelGen emptyModel) == take64 4 (modelGen model)) @?= False
-
-noChecksPass :: IO ()
-noChecksPass = stepBroken NoModelChecks @?= Right []
-
-{- | No event breaks the model. So a checking step refuses none, and gives
-the model and the effects that update gives.
--}
-stepIsUpdate :: Property
-stepIsUpdate = property $ do
-    config <- forAll genConfig
-    events <- forAll genEvents
-    let stepped = scanl (\state event -> state >>= step config event . fst) (Right (emptyModel, [])) events
-        updated = scanl (\(model, _) event -> update config event model) (emptyModel, []) events
-        observed :: (Model, [Effect]) -> (String, [Effect])
-        observed (model, effects) = (show model, effects)
-    map (fmap observed) stepped === map (Right . observed) updated

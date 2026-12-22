@@ -19,8 +19,10 @@ type Spot :: Type
 data Spot = Spot
     { spotRank :: !Integer
     -- ^ Where the window sorts on the tag: the lowest rank is the master.
-    , spotFocus :: !Integer
-    -- ^ When the window last got the tag's focus: the highest has it.
+    , spotFocusedAt :: !Integer
+    {- ^ When the window last got the tag's focus, as a sequence number
+    and not a time: the window with the highest has the focus.
+    -}
     }
     deriving stock (Eq, Show)
 
