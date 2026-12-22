@@ -40,7 +40,8 @@ _check-fast:
     just _mutants-xtask
 
 # Mutation run over the xtask lines changed against master: each mutant
-# must make a test fail. CI runs every mutant on every change.
+# must make a test fail. CI runs these on a pull request, and every
+# mutant on master.
 [private]
 _mutants-xtask:
     #!/usr/bin/env bash
@@ -52,9 +53,10 @@ _mutants-xtask:
         cargo mutants -p xtask --test-tool nextest --in-diff "$diff"
     fi
 
-# Everything CI runs.
+# Everything CI runs on master: the flake checks and every mutant.
 check:
     nix flake check
+    nix build --no-link .#wmonad-xtask-mutants .#lint-mutants
 
 # Rust tests: cargo nextest, one crate or filter. Zero tests only warn
 # while the workspace has none.

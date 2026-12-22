@@ -1,6 +1,7 @@
 # CI: every check the flake defines, on every pull request and every push
-# to master. The job's name, "check", is the status the branch rules
-# require.
+# to master, then the mutation runs: all of them on master, and on a pull
+# request only those its changes reach. The job's name, "check", is the
+# status the branch rules require.
 name: CI
 
 on:
@@ -32,11 +33,33 @@ jobs:
           restore-prefixes-first-match: nix-${{ runner.os }}-
       - name: nix flake check
         run: nix flake check --print-build-logs
-      # A pull request that changes what users see adds a changelog fragment
-      # (`xtask changelog`). The checkout is the merge commit, so its first
-      # parent is the base branch; one more commit of history reaches it.
-      - name: Changelog fragment
+      # Every mutant, of the xtask checks and of the lint settings, on master.
+      - name: Mutation runs
+        if: github.event_name == 'push'
+        run: nix build --print-build-logs --no-link .#wmonad-xtask-mutants .#lint-mutants
+      # A pull request mutates only what it changes: the xtask lines in its
+      # diff, and the lint settings when it changes them (the files of
+      # ROOT_FILES in mutate_configs.rs), checks/, the code that makes those
+      # mutants or the toolchain. A mutant this skips (in unchanged code
+      # whose test a pull request weakened, or that calls a changed helper)
+      # fails on master instead. If master goes red that way, widen this
+      # step, for example to every mutant when a shared module changes.
+      # The checkout is the merge commit; its first parent is the base
+      # branch.
+      - name: Mutation runs for this pull request
         if: github.event_name == 'pull_request'
         run: |
           git fetch --no-tags --deepen=1
-          nix run .#xtask -- changelog HEAD^1
+          diff=$(mktemp)
+          git diff HEAD^1 -- crates/xtask >"$diff"
+          if [ -s "$diff" ]; then
+            nix develop .#mutants -c cargo mutants -p xtask --test-tool nextest --cargo-arg=--locked --in-diff "$diff"
+          fi
+          if git diff --name-only HEAD^1 | grep -qE '^(Cargo\.toml|clippy\.toml|deny\.toml|\.hlint\.yaml|checks/|crates/xtask/src/checks/mutate_configs\.rs|flake\.(nix|lock)|rust-toolchain\.toml)'; then
+            nix build --print-build-logs --no-link .#lint-mutants
+          fi
+      # A pull request that changes what users see adds a changelog fragment
+      # (`xtask changelog`), against the base the step above fetched.
+      - name: Changelog fragment
+        if: github.event_name == 'pull_request'
+        run: nix run .#xtask -- changelog HEAD^1
