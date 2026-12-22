@@ -469,17 +469,12 @@ mod tests {
 
     #[test]
     fn run_walks_the_root_but_skips_claude_and_git() {
-        let dir = tempfile::tempdir().unwrap();
-        for (path, text) in [
+        let dir = crate::support::tree(&[
             ("AGENTS.md", "A; b.\n"),
             ("CLAUDE.md", "A; b.\n"),
             (".git/x/AGENTS.md", "A; b.\n"),
             ("docs/agents/r.md", "Fine.\n"),
-        ] {
-            let file = dir.path().join(path);
-            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-            std::fs::write(file, text).unwrap();
-        }
+        ]);
         let found = run(dir.path(), &[]).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].path, PathBuf::from("AGENTS.md"));

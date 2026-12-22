@@ -190,12 +190,12 @@ mod tests {
 
     #[test]
     fn under_finds_files_at_any_depth_by_extension() {
-        let dir = tempfile::tempdir().unwrap();
-        for path in ["a/b/c.hs", "a/d.hs", "a/e.rs", "f.hs"] {
-            let file = dir.path().join(path);
-            fs::create_dir_all(file.parent().unwrap()).unwrap();
-            fs::write(file, "").unwrap();
-        }
+        let dir = crate::support::tree(&[
+            ("a/b/c.hs", ""),
+            ("a/d.hs", ""),
+            ("a/e.rs", ""),
+            ("f.hs", ""),
+        ]);
         let found = under(dir.path(), Path::new("a"), "hs").unwrap();
         assert_eq!(found, [PathBuf::from("a/b/c.hs"), PathBuf::from("a/d.hs")]);
         assert_eq!(

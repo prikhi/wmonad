@@ -225,16 +225,13 @@ fn dependencies(manifest: &toml::Table) -> BTreeSet<String> {
 mod tests {
     use super::*;
     use crate::refusal::report;
+    use crate::support::write_file;
 
     /// A small crate tree, `wmonad-comp` (safe) and `wmonad-backend`
     /// (unsafe), then the given files.
     fn tree(files: &[(&str, &str)]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
-        let write = |path: &str, text: &str| {
-            let file = dir.path().join(path);
-            fs::create_dir_all(file.parent().unwrap()).unwrap();
-            fs::write(file, text).unwrap();
-        };
+        let write = |path: &str, text: &str| write_file(&dir.path().join(path), text);
         write(
             "crates/wmonad-comp/Cargo.toml",
             "[package]\nname = \"wmonad-comp\"\n\n[dependencies]\nsmithay = \"1\"\n",

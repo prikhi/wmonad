@@ -197,9 +197,7 @@ mod tests {
         run(&[&commit[..], &["base"]].concat());
         run(&["checkout", "-q", "-b", "topic"]);
         for (path, text) in files {
-            let file = dir.path().join(path);
-            fs::create_dir_all(file.parent().unwrap()).unwrap();
-            fs::write(file, text).unwrap();
+            crate::support::write_file(&dir.path().join(path), text);
         }
         run(&["add", "-A"]);
         run(&[&commit[..], &["change"]].concat());

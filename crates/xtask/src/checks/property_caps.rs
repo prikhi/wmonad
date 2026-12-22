@@ -186,17 +186,12 @@ fn check(path: &Path, text: &str, limit: &Count) -> Vec<TooManyCases> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
     use crate::refusal::report;
 
     /// A folder with the budgets file and one source file.
     fn tree(budgets: &str, name: &str, text: &str) -> tempfile::TempDir {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("test-budgets.toml"), budgets).unwrap();
-        fs::write(dir.path().join(name), text).unwrap();
-        dir
+        crate::support::tree(&[("test-budgets.toml", budgets), (name, text)])
     }
 
     /// The check run on `tree`'s files.
@@ -216,9 +211,14 @@ mod tests {
     /// filled in at run time, so this file never holds a count the check
     /// would refuse.
     fn fixture(text: &str) -> String {
-        text.replace("{with_cases}", "with_c\u{61}ses")
-            .replace("{cases}", "c\u{61}ses")
-            .replace("{with_tests}", "withT\u{65}sts")
+        crate::support::hide(
+            text,
+            &[
+                ("with_cases", "with_c\u{61}ses"),
+                ("cases", "c\u{61}ses"),
+                ("with_tests", "withT\u{65}sts"),
+            ],
+        )
     }
 
     const LIMIT: &str = "[tiers]\nquick = 60\n\n[properties]\nmax-cases = 1000\n";

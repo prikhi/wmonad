@@ -154,9 +154,7 @@ mod tests {
     /// file whose core stanza has `visibility`.
     fn refusals(module: &str, list: &str, visibility: &str) -> Vec<CoreReexports> {
         let dir = tempfile::tempdir().unwrap();
-        let src = dir.path().join(PACKAGE).join("src");
-        fs::create_dir_all(&src).unwrap();
-        fs::write(src.join("WMonad.hs"), module).unwrap();
+        crate::support::write_file(&dir.path().join(PACKAGE).join("src/WMonad.hs"), module);
         fs::write(dir.path().join(LIST), list).unwrap();
         fs::write(
             dir.path().join(PACKAGE).join("wmonad.cabal"),
@@ -245,13 +243,10 @@ mod tests {
 
     #[test]
     fn the_list_skips_comments_and_blank_lines() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::create_dir_all(dir.path().join(PACKAGE)).unwrap();
-        fs::write(
-            dir.path().join(LIST),
+        let dir = crate::support::tree(&[(
+            LIST,
             "# A comment\n\n  WMonad.Core.A  \n   \nWMonad.Core.B\n",
-        )
-        .unwrap();
+        )]);
         let expected: BTreeSet<String> =
             ["WMonad.Core.A", "WMonad.Core.B"].map(str::to_owned).into();
         assert_eq!(allowed(dir.path()).unwrap(), expected);

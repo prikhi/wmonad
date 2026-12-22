@@ -128,26 +128,24 @@ fn check(path: &Path, text: &str, whole: bool) -> Vec<Sleep> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
     use crate::refusal::report;
+    use crate::support::{hide, tree};
 
     /// Fixture text with each `{sleep}`, `{delay}` and `{with_cases}` filled
     /// in at run time, so this file never holds a sleep the check would
     /// refuse.
     fn fixture(text: &str) -> String {
-        text.replace("{sleep}", "sle\u{65}p")
-            .replace("{delay}", "thread\u{44}elay")
+        hide(
+            text,
+            &[("sleep", "sle\u{65}p"), ("delay", "thread\u{44}elay")],
+        )
     }
 
     /// Run the check on one file at `path` under a fresh root.
     fn refusals(path: &str, text: &str) -> Vec<Sleep> {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join(path);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(&file, text).unwrap();
-        run(&[file]).unwrap()
+        let dir = tree(&[(path, text)]);
+        run(&[dir.path().join(path)]).unwrap()
     }
 
     fn names(found: &[Sleep]) -> Vec<&str> {

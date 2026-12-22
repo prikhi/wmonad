@@ -302,16 +302,13 @@ fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::support::write_file;
 
     /// A root with every settings file, and a `checks/test-checks` that
     /// passes only while `Cargo.toml` denies `unwrap_used`.
     fn root() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
-        let write = |path: &str, text: &str| {
-            let file = dir.path().join(path);
-            fs::create_dir_all(file.parent().unwrap()).unwrap();
-            fs::write(file, text).unwrap();
-        };
+        let write = |path: &str, text: &str| write_file(&dir.path().join(path), text);
         write(
             ".hlint.yaml",
             "- modules:\n  - {name: [A.Internal], within: [A]}\n- ignore: {}\n",

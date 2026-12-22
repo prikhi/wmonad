@@ -10,6 +10,9 @@ mod checks;
 mod console;
 mod files;
 mod refusal;
+#[cfg(test)]
+#[path = "../tests/support/mod.rs"]
+mod support;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

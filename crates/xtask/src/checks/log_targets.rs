@@ -111,24 +111,20 @@ fn check(path: &Path, text: &str) -> Vec<HandTarget> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
     use crate::refusal::report;
+    use crate::support::{hide, tree};
 
     /// Fixture text with each `{t}` filled in at run time, so this file
     /// never holds a target the check would refuse.
     fn fixture(text: &str) -> String {
-        text.replace("{t}", "t\u{61}rget")
+        hide(text, &[("t", "t\u{61}rget")])
     }
 
     /// Run the check on one file at `path` under a fresh root.
     fn refusals(path: &str, text: &str) -> Vec<HandTarget> {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join(path);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(&file, fixture(text)).unwrap();
-        run(&[file]).unwrap()
+        let dir = tree(&[(path, &fixture(text))]);
+        run(&[dir.path().join(path)]).unwrap()
     }
 
     fn lines(found: &[HandTarget]) -> Vec<usize> {

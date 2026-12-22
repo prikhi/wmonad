@@ -303,6 +303,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
+    use crate::support::write_file;
 
     const FENCE: &str = "```haskell\nanswer :: Int\n```\n";
     const GOOD: &str = "module Sketch (answer) where\n\n-- snippet: answer\nanswer :: Int\n-- end snippet\nanswer = 42\n";
@@ -311,13 +312,9 @@ mod tests {
     /// GHC that passes every file, or fails each one whose text holds
     /// "BROKEN".
     fn tree(doc: &str, doc_path: &str, snippet: Option<&str>) -> tempfile::TempDir {
-        let dir = tempfile::tempdir().unwrap();
-        let doc_file = dir.path().join(doc_path);
-        fs::create_dir_all(doc_file.parent().unwrap()).unwrap();
-        fs::write(doc_file, doc).unwrap();
+        let dir = crate::support::tree(&[(doc_path, doc)]);
         if let Some(text) = snippet {
-            fs::create_dir_all(dir.path().join("docs/snippets")).unwrap();
-            fs::write(dir.path().join("docs/snippets/Sketch.hs"), text).unwrap();
+            write_file(&dir.path().join("docs/snippets/Sketch.hs"), text);
         }
         let ghc = dir.path().join("fake-ghc");
         fs::write(&ghc, "#!/bin/sh\nfor f; do :; done\nif grep -q BROKEN \"$f\"; then echo \"$f: type error\"; exit 1; fi\n").unwrap();
@@ -427,9 +424,7 @@ mod tests {
 
     #[test]
     fn a_snippets_folder_that_is_a_file_is_an_error() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::create_dir_all(dir.path().join("docs")).unwrap();
-        fs::write(dir.path().join("docs/snippets"), "").unwrap();
+        let dir = crate::support::tree(&[("docs/snippets", "")]);
         assert!(matches!(
             snippet_files(dir.path()),
             Err(DocSnippetsError::Read(_))
@@ -438,10 +433,8 @@ mod tests {
 
     #[test]
     fn a_text_marked_twice_keeps_its_first_place_and_last_name() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::create_dir_all(dir.path().join("docs/snippets")).unwrap();
         let twice = "-- snippet: one\nx = 1\n-- end snippet\n-- snippet: two\ny = 2\n-- end snippet\n-- snippet: three\nx = 1\n-- end snippet\n";
-        fs::write(dir.path().join("docs/snippets/A.hs"), twice).unwrap();
+        let dir = crate::support::tree(&[("docs/snippets/A.hs", twice)]);
         let found = snippets(dir.path()).unwrap();
         let names: Vec<&str> = found.iter().map(|(_, (_, name))| name.as_str()).collect();
         assert_eq!(names, ["three", "two"]);

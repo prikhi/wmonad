@@ -204,8 +204,7 @@ mod tests {
                 .path()
                 .join("haskell")
                 .join(format!("{}.hs", module.replace('.', "/")));
-            fs::create_dir_all(file.parent().unwrap()).unwrap();
-            fs::write(file, format!("module {module} () where\n")).unwrap();
+            crate::support::write_file(&file, &format!("module {module} () where\n"));
         }
         run(dir.path()).unwrap()
     }
