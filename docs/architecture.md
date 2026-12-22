@@ -310,9 +310,10 @@ wmonad/
   cabal.project stack.yaml .hlint.yaml fourmolu.yaml
   haskell/
     wmonad/                 Hackage package: library WMonad.*, private
-                            sublibraries wmonad:core (pure) and
-                            wmonad:runtime (IO shell), executable `wmonad`
-                            (front door, CLI, build store, stock WM),
+                            sublibraries wmonad:core (pure),
+                            wmonad:runtime (IO shell) and wmonad:cli
+                            (command line), executable `wmonad`
+                            (front door, build store, stock WM),
                             generated WMonad/Protocol/Generated/ (committed)
     wmonad-status/          stopgap bar feeder (M3)
   protocol/  wmonad.kdl, locks/ (per release), vectors/ (CBOR corpus)
@@ -363,7 +364,12 @@ The IO shell lives in a second private sublibrary, `wmonad:runtime`,
 which depends on `wmonad:core`. The shell holds the socket reader and
 writer threads, the framing and the bounded log queue. Its effects are
 effectful effects, each with a pure test double (ADR 0021). The public library
-and the executable depend on both sublibraries.
+depends on both sublibraries.
+
+A third private sublibrary, `wmonad:cli`, holds the `wmonad` command
+line: its parser and the `wmonad msg` client. It prints to the terminal,
+so the public library does not depend on it, and no config links it.
+The executable's `Main` is one line that calls into it.
 
 Modules are named `WMonad.*`, like xmonad's `XMonad.*`. Three rules apply
 to them:

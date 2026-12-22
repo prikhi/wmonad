@@ -13,9 +13,10 @@ use crate::refusal::Refusal;
 
 /// Paths whose changes users see. The docs site joins this list when it
 /// exists.
-const USER_FACING: [&str; 4] = [
+const USER_FACING: [&str; 5] = [
     "haskell/wmonad/src/",
     "haskell/wmonad/app/",
+    "haskell/wmonad/cli/",
     "protocol/",
     "examples/",
 ];
@@ -212,6 +213,11 @@ mod tests {
     #[test]
     fn waits_an_internal_change_passes() {
         assert_eq!(refusals(&["crates/wmonad-comp/src/lib.rs"]), []);
+        // The runtime, which configs link, is internal.
+        assert_eq!(
+            refusals(&["haskell/wmonad/runtime/WMonad/Runtime/Socket.hs"]),
+            []
+        );
     }
 
     #[test]
@@ -227,6 +233,7 @@ mod tests {
         for path in [
             "haskell/wmonad/src/WMonad.hs",
             "haskell/wmonad/app/Main.hs",
+            "haskell/wmonad/cli/WMonad/Cli.hs",
             "protocol/wmonad.kdl",
             "examples/minimal/Config.hs",
         ] {
