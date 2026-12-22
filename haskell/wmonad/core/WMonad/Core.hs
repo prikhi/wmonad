@@ -47,7 +47,9 @@ import WMonad.Core.Model (
     Landing,
     Model,
     OutputOrder,
+    ViewOrder,
     byListed,
+    byShownOrder,
     connectOutput,
     defaultArrival,
     defaultConnection,
@@ -60,8 +62,8 @@ import WMonad.Core.Model (
     removeWindow,
     reseed,
     stampTime,
-    viewedOn,
-    visibleOn,
+    viewedIn,
+    visibleIn,
  )
 import WMonad.Core.Model.Tag (OutputId, TagName, defaultTagNames)
 import WMonad.Core.Model.Window (WindowId, WindowProps)
@@ -90,6 +92,8 @@ data Config = Config
     The default lists none, so it is by position, until a config names
     its outputs.
     -}
+    , configViewOrder :: !ViewOrder
+    -- ^ Whose order comes first when an output shows several tags.
     , configTags :: !(NonEmpty TagName)
     -- ^ The tags every output gets, in the order the bar shows them.
     }
@@ -110,6 +114,7 @@ defaultConfig =
         , configBorders = SmartBorders
         , configConnection = defaultConnection
         , configOutputOrder = byListed []
+        , configViewOrder = byShownOrder
         , configTags = defaultTagNames
         }
 
@@ -173,10 +178,10 @@ layout config model = concat [commands output rect | output <- outputIds model, 
     commands output rect =
         concat
             [ [SetGeometry window (frameRect frame), SetBorder window (frameBorder frame)]
-            | (window, frame) <- arrangeFramed bordering first (configTiling config) rect (visibleOn output model)
+            | (window, frame) <- arrangeFramed bordering first (configTiling config) rect (visibleIn (configViewOrder config) output model)
             ]
             -- In a layout that stacks, only the top window shows, so the focused one goes on top.
-            <> [Raise focus | activeShape rect first == Stacks, Just focus <- [listToMaybe (viewedOn output model) >>= (`focusOn` model)]]
+            <> [Raise focus | activeShape rect first == Stacks, Just focus <- [listToMaybe (viewedIn (configViewOrder config) output model) >>= (`focusOn` model)]]
 
 -- | Run a list of events from a model, and collect each event's effects.
 run :: Config -> Model -> [Event] -> (Model, [[Effect]])

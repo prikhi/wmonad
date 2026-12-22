@@ -46,6 +46,7 @@ tests =
             , testCase "the config says which viewed tags a new window opens on" landingFromConfig
             , testCase "the config says whether a new output takes the focus" connectionFromConfig
             , testCase "the config's output order is by place unless it lists outputs" outputOrderFromConfig
+            , testCase "the config's view order says whose master leads an output that shows two tags" viewOrderFromConfig
             , testCase "each output gets the config's tags" tagsFromConfig
             , testCase "a closed window is no longer placed" closedWindowGone
             , testCase "a window that opens with no output is ignored" noOutput
@@ -186,10 +187,10 @@ raisesOnlyStacked = property $ do
             [] -> []
             lastEffects : _ -> [w | Raise w <- lastEffects]
         first :| _ = configLayouts config
-        stacked = [output | output <- outputIds model, Just rect <- [rectOf output model], activeShape rect first == Stacks, not (null (visibleOn output model))]
+        stacked = [output | output <- outputIds model, Just rect <- [rectOf output model], activeShape rect first == Stacks, not (null (visibleIn (configViewOrder config) output model))]
     H.cover 4 "an output stacks its windows" (not (null stacked))
     length raised === length stacked
-    for_ (zip stacked raised) $ \(output, w) -> H.assert (w `elem` visibleOn output model)
+    for_ (zip stacked raised) $ \(output, w) -> H.assert (w `elem` visibleIn (configViewOrder config) output model)
 
 layoutFromConfig :: IO ()
 layoutFromConfig = do
@@ -247,7 +248,8 @@ genConfig = do
     departure <- genDeparture
     landing <- genLanding
     connection <- genConnection
-    pure defaultConfig{configTiling = params, configLayouts = layouts, configBorders = borders, configArrival = arrival, configDeparture = departure, configLanding = landing, configConnection = connection, configTags = tags}
+    viewOrder <- Gen.element [byShownOrder, byLastViewed]
+    pure defaultConfig{configTiling = params, configLayouts = layouts, configBorders = borders, configArrival = arrival, configDeparture = departure, configLanding = landing, configConnection = connection, configViewOrder = viewOrder, configTags = tags}
 
 deterministic :: Property
 deterministic = property $ do
@@ -272,12 +274,12 @@ visiblePlaced = property $ do
         placed = case reverse effects of
             [] -> []
             lastEffects : _ -> [(w, r) | SetGeometry w r <- lastEffects]
-    map fst placed === concatMap (`visibleOn` model) (outputIds model)
+    map fst placed === concatMap (\output -> visibleIn (configViewOrder config) output model) (outputIds model)
     H.assert
         ( and
             [ maybe False (`inside` r) (rectOf output model)
             | output <- outputIds model
-            , w <- visibleOn output model
+            , w <- visibleIn (configViewOrder config) output model
             , (placedWindow, r) <- placed
             , placedWindow == w
             ]
@@ -320,6 +322,22 @@ outputOrderFromConfig = do
     let model = fst (run defaultConfig emptyModel (at [OutputConnected right (Rect 1000 0 1000 800), OutputConnected left (Rect 0 0 1000 800)]))
     outputsInOrder (configOutputOrder defaultConfig) model @?= [left, right]
     outputsInOrder (configOutputOrder defaultConfig{configOutputOrder = byListed [right]}) model @?= [right, left]
+
+{- | The output shows tags 1 and then 2, each with one window. By default
+tag 1's window is the master; with 'byLastViewed', tag 2's.
+-}
+viewOrderFromConfig :: IO ()
+viewOrderFromConfig = do
+    let two = TagId left (tagNamed "2")
+        started = fst (run defaultConfig emptyModel (at [OutputConnected left (Rect 0 0 1000 800), WindowOpened (window 1) (plainProps "one")]))
+        shown = valid (insertWindow defaultArrival (window 2) (plainProps "two") two (valid (viewToggle two started)))
+        master config = take 1 [w | SetGeometry w _ <- snd (update config (Event (Time 99) (WindowClosed (window 9))) shown)]
+    master defaultConfig @?= [window 1]
+    master defaultConfig{configViewOrder = byLastViewed} @?= [window 2]
+    -- In a layout that stacks, the focus of the tag that comes first goes on top.
+    let raised config = [w | Raise w <- snd (update config{configLayouts = full :| []} (Event (Time 99) (WindowClosed (window 9))) shown)]
+    raised defaultConfig @?= [window 1]
+    raised defaultConfig{configViewOrder = byLastViewed} @?= [window 2]
 
 connectionFromConfig :: IO ()
 connectionFromConfig = do
