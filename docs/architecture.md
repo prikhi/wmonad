@@ -709,9 +709,12 @@ data Output = Output
 
 An output stores the same two kinds of fact (ADR 0028). It stores when
 it last got the focus, and the focused output is the connected one that
-got it last. So the focus always names a connected output, and a new
-output never takes it. It stores a rank for each tag it shows, in a map
-that is never empty, so it shows a tag at most once.
+got it last. So the focus always names a connected output. A new output
+takes the focus only if the config's `configConnection` says so, and
+shows the tag its `OutputStart` picks: a named choice (ADR 0015) given
+the config's tag names and the output. The defaults, the first tag and
+no focus, are what xmonad and awesome do. It stores a rank for each tag
+it shows, in a map that is never empty, so it shows a tag at most once.
 
 Config code reads the model through `WMonad.Model`, which exports no
 lens and no constructor of a stored record (ADR 0028). A tag exists when
@@ -1564,8 +1567,8 @@ VRR controls beyond restore-on-resume come in M7.
 randomness as inputs. Properties and state-machine tests run on the
 model. They cover:
 
-- the output focus: a connected output has it, and connecting one never
-  moves it
+- the output focus: a connected output has it, and connecting one moves
+  it only to a new output whose connection takes it
 - the tag independence property: an operation on one tag never changes
   another tag's order
 - the outputs show each window at most once

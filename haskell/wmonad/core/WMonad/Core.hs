@@ -42,11 +42,13 @@ import WMonad.Core.Layout (
  )
 import WMonad.Core.Model (
     Arrival,
+    Connection,
     Departure,
     Landing,
     Model,
     connectOutput,
     defaultArrival,
+    defaultConnection,
     focusNeighbor,
     focusOn,
     landFirstViewed,
@@ -79,6 +81,8 @@ data Config = Config
     -- ^ Which of the focused output's viewed tags a new window opens on.
     , configBorders :: !Borders
     -- ^ Which windows get a border.
+    , configConnection :: !Connection
+    -- ^ Which tag an output shows when it first connects, and whether it takes the focus.
     , configTags :: !(NonEmpty TagName)
     -- ^ The tags every output gets, in the order the bar shows them.
     }
@@ -97,6 +101,7 @@ defaultConfig =
         , configDeparture = focusNeighbor
         , configLanding = landFirstViewed
         , configBorders = SmartBorders
+        , configConnection = defaultConnection
         , configTags = defaultTagNames
         }
 
@@ -147,7 +152,7 @@ update config (Event now kind) model =
 apply :: Config -> EventKind -> Model -> Model
 apply config kind model = case kind of
     Started seed -> reseed seed model
-    OutputConnected output rect -> connectOutput (configTags config) output rect model
+    OutputConnected output rect -> connectOutput (configConnection config) (configTags config) output rect model
     WindowOpened window props -> fromRight model (openWindow (configArrival config) (configLanding config) window props model)
     WindowClosed window -> removeWindow (configDeparture config) window model
 

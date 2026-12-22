@@ -23,7 +23,7 @@ import WMonad.Core.Model.Window (WindowId)
 import WMonad.Core.Random (Seed (..), Stream (..), streamGen, take64)
 import WMonad.Test
 import WMonad.Test.Golden (typedGolden)
-import WMonad.Test.Model (genArrival, genDeparture, genLanding)
+import WMonad.Test.Model (genArrival, genConnection, genDeparture, genLanding)
 
 tests :: TestTree
 tests =
@@ -44,6 +44,7 @@ tests =
             , testProperty "every visible window is placed once, inside its output" visiblePlaced
             , testCase "a new window is the master of the focused output's first tag" opensOnFocusedTag
             , testCase "the config says which viewed tags a new window opens on" landingFromConfig
+            , testCase "the config says whether a new output takes the focus" connectionFromConfig
             , testCase "each output gets the config's tags" tagsFromConfig
             , testCase "a closed window is no longer placed" closedWindowGone
             , testCase "a window that opens with no output is ignored" noOutput
@@ -244,7 +245,8 @@ genConfig = do
     arrival <- genArrival
     departure <- genDeparture
     landing <- genLanding
-    pure defaultConfig{configTiling = params, configLayouts = layouts, configBorders = borders, configArrival = arrival, configDeparture = departure, configLanding = landing, configTags = tags}
+    connection <- genConnection
+    pure defaultConfig{configTiling = params, configLayouts = layouts, configBorders = borders, configArrival = arrival, configDeparture = departure, configLanding = landing, configConnection = connection, configTags = tags}
 
 deterministic :: Property
 deterministic = property $ do
@@ -310,6 +312,12 @@ landingFromConfig = do
     viewedOn left shown @?= [one, two]
     tagsOf (window 1) (opened defaultConfig) @?= Just (one :| [])
     tagsOf (window 1) (opened defaultConfig{configLanding = landAllViewed}) @?= Just (one :| [two])
+
+connectionFromConfig :: IO ()
+connectionFromConfig = do
+    let twoOutputs config = fst (run config emptyModel (at [OutputConnected left (Rect 0 0 1000 800), OutputConnected right (Rect 1000 0 1000 800)]))
+    focusedOutput (twoOutputs defaultConfig) @?= Just left
+    focusedOutput (twoOutputs defaultConfig{configConnection = defaultConnection{connectionFocus = True}}) @?= Just right
 
 tagsFromConfig :: IO ()
 tagsFromConfig = do
