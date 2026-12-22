@@ -840,7 +840,11 @@ Every layout keeps four rules, and the tests hold each shipped layout to
 them. It gives each window one rectangle. Every rectangle is inside the
 usable rectangle. Together the rectangles cover it. A layout that tiles
 lets no two rectangles overlap. A layout says whether it tiles or
-stacks: Full stacks, because every window fills the screen.
+stacks: Full stacks, because every window fills the screen. In a layout
+that stacks, the focused window of the output's first viewed tag is on
+top: `update` returns a raise command for it after it places the
+output's windows. This is fixed. With any other window on top, the focus
+would be on a window that cannot be seen.
 
 `ifWider` compares the output's width in physical pixels, and takes its
 first layout only on an output wider than the number. A threshold in
