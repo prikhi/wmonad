@@ -20,20 +20,11 @@ module WMonad.Core.Model.Tag (
     TagId (..),
 ) where
 
-import Data.Char (isControl)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Text (Text)
 import Data.Text qualified as Text
-
--- | Why a text cannot name a tag or an output.
-type NameError :: Type
-data NameError
-    = -- | The text is empty.
-      EmptyName
-    | -- | The text holds this control character.
-      ControlCharacter !Char
-    deriving stock (Eq, Show)
+import WMonad.Core.Name (NameError (ControlCharacter, EmptyName), checkName)
 
 -- | A tag's name, such as @www@. It is not empty and has no control character.
 type TagName :: Type
@@ -77,8 +68,3 @@ data TagId = TagId
     -- ^ The name. It is unique on that output.
     }
     deriving stock (Eq, Ord, Show)
-
-checkName :: Text -> Either NameError Text
-checkName name
-    | Text.null name = Left EmptyName
-    | otherwise = maybe (Right name) (Left . ControlCharacter) (Text.find isControl name)
