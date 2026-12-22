@@ -11,10 +11,15 @@ on:
 
 permissions:
   contents: read
+  # The cache step deletes master's older caches.
+  actions: write
 
+# A newer push to a pull request replaces its run. A run on master is never
+# cancelled once it starts, so it saves the cache and runs every mutant. One
+# master run may wait, and a newer push replaces it while it waits.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
@@ -24,13 +29,25 @@ jobs:
       # Actions are pinned to a commit; the comment names its release.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-      # Restores the Nix store from the Actions cache and saves it when the
-      # key is new, so a run rebuilds only what changed. GitHub evicts the
-      # least recently used caches past 10 GB (docs/agents/testing.md).
+        with:
+          # The garbage collection before the cache is saved keeps what the
+          # rooted builds were built from, such as the Rust dependencies.
+          extra_nix_config: keep-outputs = true
+      # Restores the newest Nix store that master saved, so a run rebuilds
+      # only what changed since. Only master saves: one cache per commit,
+      # garbage-collected down to what that commit built, and master's
+      # older caches are then deleted. A pull request's caches would evict
+      # master's: GitHub keeps 10 GB (docs/agents/testing.md).
       - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         with:
-          primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.lock', 'Cargo.lock', '**/*.cabal') }}
+          primary-key: nix-${{ runner.os }}-${{ github.sha }}
           restore-prefixes-first-match: nix-${{ runner.os }}-
+          save: ${{ github.event_name == 'push' }}
+          gc-max-store-size-linux: 0
+          purge: ${{ github.event_name == 'push' }}
+          purge-prefixes: nix-${{ runner.os }}-
+          purge-created: 0
+          purge-primary-key: never
       - name: nix flake check
         run: nix flake check --print-build-logs
       # Every mutant, of the xtask checks and of the lint settings, on master.
@@ -64,3 +81,23 @@ jobs:
       - name: Changelog fragment
         if: github.event_name == 'pull_request'
         run: nix run .#xtask -- changelog HEAD^1
+      # Roots every check, package and flake input this commit built, so the
+      # cache step's garbage collection keeps them and drops the rest.
+      - name: Root what master built
+        if: github.event_name == 'push'
+        run: |
+          set -o pipefail
+          roots=$RUNNER_TEMP/roots
+          mkdir -p "$roots"
+          targets=(.#devShells.x86_64-linux.mutants)
+          for kind in checks packages; do
+            names=$(nix eval --raw ".#$kind.x86_64-linux" --apply 'set: toString (builtins.attrNames set)')
+            for name in $names; do
+              targets+=(".#$kind.x86_64-linux.$name")
+            done
+          done
+          nix build --out-link "$roots/result" "${targets[@]}"
+          inputs=$(nix flake archive --json | jq -r '.. | .path? // empty')
+          for path in $inputs; do
+            nix-store --add-root "$roots/input-${path##*/}" -r "$path" >/dev/null
+          done
