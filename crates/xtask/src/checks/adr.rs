@@ -3,8 +3,9 @@
 //!
 //! Refuses an ADR under `docs/adr/` whose file name is not
 //! `NNNN-kebab-title.md`, that lacks one of the required headings, whose
-//! Evidence or Alternatives section is empty, or whose Status is not one
-//! the process knows.
+//! Evidence or Alternatives section is empty, whose Status is not one
+//! the process knows, or whose Amendments section holds anything but
+//! dated list items.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -29,6 +30,7 @@ const MUST_HAVE_TEXT: [&str; 2] = ["Evidence", "Alternatives"];
 static STATUS: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"^(Proposed|Accepted|Rejected|Superseded by \[?\d{4}\b.*)$"));
 static NAME: LazyLock<Regex> = LazyLock::new(|| pattern(r"(^|/)\d{4}-[a-z0-9]+(-[a-z0-9]+)*\.md$"));
+static AMENDMENT: LazyLock<Regex> = LazyLock::new(|| pattern(r"^- \d{4}-\d{2}-\d{2}: \S"));
 static HTML_COMMENT: LazyLock<Regex> = LazyLock::new(|| pattern("(?s)<!--.*?-->"));
 
 /// An ADR out of shape.
@@ -51,6 +53,9 @@ pub(crate) enum AdrProblem {
     Empty(&'static str),
     /// The Status is not one the process knows.
     Status,
+    /// The Amendments section is empty or holds a line that is not part
+    /// of a dated list item.
+    Amendment,
 }
 
 impl Refusal for Adr {
@@ -67,6 +72,9 @@ impl Refusal for Adr {
             AdrProblem::Missing(heading) => format!("it lacks the heading '## {heading}'."),
             AdrProblem::Empty(heading) => format!("the {heading} section is empty."),
             AdrProblem::Status => "the Status is not one the process knows.".to_owned(),
+            AdrProblem::Amendment => {
+                "the Amendments section is not a list of dated items.".to_owned()
+            }
         }
     }
 
@@ -76,6 +84,7 @@ impl Refusal for Adr {
             AdrProblem::Missing(_) => "Add the section; the template lists all six.",
             AdrProblem::Empty(_) => "Give the sources with the date you read them, or the measurements, and argue the simplest alternative.",
             AdrProblem::Status => "Write Proposed, Accepted, Rejected or 'Superseded by NNNN' as the section's first line.",
+            AdrProblem::Amendment => "Write one list item for each amendment: '- YYYY-MM-DD: what changed (#N).' Indent a second line by two spaces.",
         }
         .to_owned()
     }
@@ -133,7 +142,28 @@ fn check(name: &str, text: &str) -> Vec<AdrProblem> {
             problems.push(AdrProblem::Status);
         }
     }
+    if found
+        .get("Amendments")
+        .is_some_and(|lines| !dated_items(lines))
+    {
+        problems.push(AdrProblem::Amendment);
+    }
     problems
+}
+
+/// Whether the lines are one or more list items that each start with a
+/// date, with any further line of an item indented.
+fn dated_items(lines: &[&str]) -> bool {
+    let text = HTML_COMMENT.replace_all(&lines.join("\n"), "").into_owned();
+    let mut items = 0_usize;
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        if AMENDMENT.is_match(line) {
+            items += 1;
+        } else if items == 0 || !line.starts_with("  ") {
+            return false;
+        }
+    }
+    items > 0
 }
 
 /// Each level-2 heading's lines, skipping code fences. A heading that
@@ -246,6 +276,55 @@ mod tests {
         assert_eq!(problems(&record("")), [AdrProblem::Status]);
     }
 
+    /// An accepted ADR with `amendments` as the lines of its Amendments section.
+    fn amended(amendments: &str) -> String {
+        format!("{}\n## Amendments\n\n{amendments}", record("Accepted"))
+    }
+
+    #[test]
+    fn dated_amendments_pass() {
+        let text = amended(
+            "- 2026-12-22: corrected one alternative (#308).\n- 2027-01-03: a second change,\n  on two lines (#400).\n",
+        );
+        assert_eq!(problems(&text), []);
+    }
+
+    #[test]
+    fn an_empty_amendments_section_is_refused() {
+        assert_eq!(problems(&amended("")), [AdrProblem::Amendment]);
+        assert_eq!(
+            problems(&amended("<!-- none -->\n")),
+            [AdrProblem::Amendment]
+        );
+    }
+
+    #[test]
+    fn an_amendment_with_no_date_is_refused() {
+        assert_eq!(
+            problems(&amended("- corrected one alternative (#308).\n")),
+            [AdrProblem::Amendment]
+        );
+        assert_eq!(
+            problems(&amended(
+                "- 2026-12-22: fine (#1).\n- 22 December: not fine.\n"
+            )),
+            [AdrProblem::Amendment]
+        );
+        assert_eq!(
+            problems(&amended("Corrected on 2026-12-22.\n")),
+            [AdrProblem::Amendment]
+        );
+        // A second line of an item is indented, and no line comes before the first item.
+        assert_eq!(
+            problems(&amended("- 2026-12-22: a change\nthat runs on (#1).\n")),
+            [AdrProblem::Amendment]
+        );
+        assert_eq!(
+            problems(&amended("  indented first\n- 2026-12-22: a change (#1).\n")),
+            [AdrProblem::Amendment]
+        );
+    }
+
     #[test]
     fn a_heading_inside_a_code_fence_does_not_count() {
         let text = record("Proposed").replace("## Status\n", "```\n## Status\n```\n");
@@ -271,10 +350,14 @@ mod tests {
                 path: PathBuf::from("x.md"),
                 problem: AdrProblem::Status,
             },
+            Adr {
+                path: PathBuf::from("x.md"),
+                problem: AdrProblem::Amendment,
+            },
         ];
         assert_eq!(
             report(&refusals),
-            "\nadr: x.md: the file name is not NNNN-kebab-title.md.\n    Rename it to the next free number and a short title in lower case, joined by dashes.\nadr: x.md: it lacks the heading '## Status'.\n    Add the section; the template lists all six.\nadr: x.md: the Evidence section is empty.\n    Give the sources with the date you read them, or the measurements, and argue the simplest alternative.\nadr: x.md: the Status is not one the process knows.\n    Write Proposed, Accepted, Rejected or 'Superseded by NNNN' as the section's first line."
+            "\nadr: x.md: the file name is not NNNN-kebab-title.md.\n    Rename it to the next free number and a short title in lower case, joined by dashes.\nadr: x.md: it lacks the heading '## Status'.\n    Add the section; the template lists all six.\nadr: x.md: the Evidence section is empty.\n    Give the sources with the date you read them, or the measurements, and argue the simplest alternative.\nadr: x.md: the Status is not one the process knows.\n    Write Proposed, Accepted, Rejected or 'Superseded by NNNN' as the section's first line.\nadr: x.md: the Amendments section is not a list of dated items.\n    Write one list item for each amendment: '- YYYY-MM-DD: what changed (#N).' Indent a second line by two spaces."
         );
     }
 
