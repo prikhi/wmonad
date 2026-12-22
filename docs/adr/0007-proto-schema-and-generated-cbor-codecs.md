@@ -31,14 +31,27 @@ messages, scalars, `string`, `bytes`, `optional`, `repeated`, `map`,
 `oneof`, enums, nested messages, `reserved` and wmonad's own options. It
 refuses anything else, naming the construct and its line.
 
-- A field without `optional` must be present. A `oneof` is a map holding
-  exactly one of its keys. An enum is an unsigned integer. A reader
-  decodes an unknown `oneof` variant or enum value to an explicit unknown
-  case, so a minor version may add one.
-- The option `[(wmonad.since) = N]` on a field, and the statement
-  `option (wmonad.since) = N;` in a message, record the minor version it
-  arrived in (ADR 0012). The generator refuses a field newer than its message
-  that is not `optional`.
+- A field without `optional` must be present, except that an empty
+  `repeated` or `map` field may be left out. proto3 cannot mark those
+  `optional`, and a list added in a minor version must be absent to an
+  older reader.
+- A `oneof` stands alone in its message, and the message is a map holding
+  exactly one of its keys. An enum is an unsigned integer.
+- A reader skips a key it does not know, but refuses a `oneof` variant or
+  an enum value the schema does not name, as a decode error. The hello
+  agrees on one version, and a peer never sends what that version lacks:
+  the generated encoders take no version, so the code that builds a
+  message checks the agreed one first. The hello itself holds no enum and
+  no `oneof`, so any build still reads any peer's hello.
+- Options record the minor version an element arrived in (ADR 0012):
+  `[(wmonad.since) = N]` on a field, `option (wmonad.message_since) = N;`
+  in a message, `option (wmonad.enum_since) = N;` in an enum and
+  `[(wmonad.value_since) = N]` on an enum value. protobuf gives each option
+  its own name, so each kind of element has one. The generator refuses a
+  field newer than its message that is not `optional`.
+- Every message, field, enum and enum value has a comment above it, which
+  becomes the generated code's documentation.
+- The Rust codecs are written on cbor4ii and the Haskell codecs on cborg.
 - `buf lint` and `buf breaking` with its `PACKAGE` rules check the schema,
   against `master` until the first release and against the last release
   after it. `buf breaking` needs git history, so it runs as a step in CI
@@ -69,6 +82,12 @@ refuses anything else, naming the construct and its line.
   intended that a CDDL tool would be 'writing code' for an
   implementation" (section 4.2).
   <https://www.rfc-editor.org/rfc/rfc8610.txt>, read 2026-12-21.
+- cbor4ii against minicbor, a ManageStart of 1000 windows and a 64 KiB
+  blob, 100 runs each: decode 74 µs against 83 µs, encode 23 µs against
+  57 µs, the same bytes. minicbor is BlueOak-1.0.0 only, which the FSF's
+  license list does not name as GPL-compatible. cbor4ii is MIT.
+  <https://github.com/prikhi/wmonad/issues/15#issuecomment-7944256231>,
+  run 2026-12-22.
 - Thin: the generator's size is not measured. Tripwire: past 2,000 lines,
   weigh hand-written codecs checked against the shared vectors.
 
@@ -108,4 +127,11 @@ frames dump without a schema.
   unused, as protobuf reserves them. The hello's frozen keys become 1 to
   15.
 - `docs/architecture.md` sections 3 and 4.3 and `docs/agents/protocol.md`
-  change to name `protocol/wmonad.proto`, each in its own pull request.
+  name the files under `protocol/`.
+
+## Amendments
+
+- 2026-12-22: an unknown variant or enum value is a decode error, not an
+  unknown case. Also: one option name per kind of element, a oneof alone
+  in its message, a comment on every element, and empty lists may be left
+  out. The codec libraries are named (#15).

@@ -3,9 +3,10 @@
 //! A message is a CBOR map whose keys are the schema's field numbers. A
 //! reader skips keys it does not know, so a newer peer may add optional
 //! fields. A oneof is a message of its own whose map holds exactly one key,
-//! so a key a reader does not know is a variant it does not know. An enum is
-//! an unsigned integer. The generated code calls the helpers here, and only
-//! [`Message`], the errors and [`Unrecognized`] are public.
+//! and an enum is an unsigned integer. A variant or enum value the schema
+//! does not name is a decode error: the version the peers agree on in the
+//! hello keeps a correct peer from sending one. The generated code calls
+//! the helpers here, and only [`Message`] and the errors are public.
 
 use std::collections::BTreeMap;
 use std::collections::TryReserveError;
@@ -44,15 +45,6 @@ pub trait Message: Sized {
 /// Why a message could not be written.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum EncodeError {
-    /// The message holds a oneof variant that a newer peer sent and this
-    /// build does not know, so it cannot write it back.
-    #[error("{message} holds variant {key}, which this build only read and cannot write")]
-    UnknownVariant {
-        /// The oneof's message.
-        message: &'static str,
-        /// The variant's key.
-        key: u32,
-    },
     /// Memory ran out while writing.
     #[error("memory ran out while writing a message: {0}")]
     OutOfMemory(TryReserveError),
@@ -99,31 +91,30 @@ pub enum DecodeError {
         /// than one reports 2: reading stops at the second key.
         found: usize,
     },
+    /// A oneof's key that the schema does not name. A peer that keeps to
+    /// the agreed protocol version never sends one.
+    #[error("{message} holds variant {key}, which the agreed protocol version does not have")]
+    UnknownVariant {
+        /// The oneof's message.
+        message: &'static str,
+        /// The key.
+        key: u32,
+    },
+    /// An enum value that the schema does not name. A peer that keeps to the
+    /// agreed protocol version never sends one.
+    #[error("{enumeration} has no value {value} in the agreed protocol version")]
+    UnknownValue {
+        /// The enum.
+        enumeration: &'static str,
+        /// The value.
+        value: u32,
+    },
     /// Bytes follow the message.
     #[error("{count} bytes follow the message")]
     Trailing {
         /// How many.
         count: usize,
     },
-}
-
-/// A oneof variant's key or an enum's value that a newer peer sent and this
-/// build does not know. Only a reader makes one, so it never stands for a
-/// value this build knows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Unrecognized(u32);
-
-impl Unrecognized {
-    /// The key or value as it was on the wire.
-    #[must_use]
-    pub const fn get(self) -> u32 {
-        self.0
-    }
-
-    /// Wrap a key or value the reader did not know.
-    pub(crate) const fn new(raw: u32) -> Self {
-        Self(raw)
-    }
 }
 
 /// A value the codecs write and read: a scalar, a list, a map, an enum or a

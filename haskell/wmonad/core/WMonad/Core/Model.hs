@@ -67,7 +67,7 @@ import Data.List (nub, sortOn)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, listToMaybe)
+import Data.Maybe (fromMaybe, isNothing, listToMaybe)
 import Data.Set qualified as Set
 import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Layout (Rect)
@@ -246,23 +246,28 @@ viewToggle tag model = case Map.lookup (tagOutput tag) (modelOutputs model) of
 
 -- | Why a window cannot move to a tag.
 type MoveError :: Type
-newtype MoveError
+data MoveError
     = -- | The model does not hold this window.
-      MoveUnknownWindow WindowId
+      MoveUnknownWindow !WindowId
+    | -- | The tag's output is not connected, so no output could show the window there.
+      MoveNotConnected !OutputId
     deriving stock (Eq, Show)
 
 {- | Put a window on one tag alone. It leaves its other tags, and each tag
-whose focus it had passes the focus on. The tag may be on another output,
-connected or not, and the window then changes its home output. A window
-that is on the tag already keeps its place there.
+whose focus it had passes the focus on. The tag may be on another
+connected output, and the window then changes its home output. A tag of
+an output that is not connected is refused. A window that is on the tag
+already keeps its place there, whatever its output.
 -}
 moveToTag :: TagId -> WindowId -> Model -> Either MoveError Model
 moveToTag tag window model = case IndexedMap.lookup window (modelWindows model) of
     Nothing -> Left (MoveUnknownWindow window)
-    Just known ->
-        let passed = foldr (passFocus window) model (NonEmpty.filter (/= tag) (windowTagIds known))
-            spot = fromMaybe (arrival tag passed) (spotOn tag known)
-         in Right (putWindow window known{windowOutput = tagOutput tag, windowSpots = NonEmptyMap.singleton (tagName tag) spot} passed)
+    Just known
+        | isNothing (spotOn tag known) && tagOutput tag `Map.notMember` modelOutputs model -> Left (MoveNotConnected (tagOutput tag))
+        | otherwise ->
+            let passed = foldr (passFocus window) model (NonEmpty.filter (/= tag) (windowTagIds known))
+                spot = fromMaybe (arrival tag passed) (spotOn tag known)
+             in Right (putWindow window known{windowOutput = tagOutput tag, windowSpots = NonEmptyMap.singleton (tagName tag) spot} passed)
 
 -- | Why a tag cannot be added to a window or taken from it.
 type ToggleTagError :: Type

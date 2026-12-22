@@ -15,8 +15,6 @@ pub(crate) enum Kind {
     Normal,
     /// A dialog, which arrived in minor 1.
     Dialog,
-    /// A value a newer peer sent that this build does not know.
-    Unrecognized(wire::Unrecognized),
 }
 
 impl Wire for Kind {
@@ -25,18 +23,20 @@ impl Wire for Kind {
             Self::Unspecified => 0,
             Self::Normal => 1,
             Self::Dialog => 3,
-            Self::Unrecognized(raw) => raw.get(),
         };
         raw.write(w)
     }
 
     fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
-        Ok(match u32::read(r)? {
-            0 => Self::Unspecified,
-            1 => Self::Normal,
-            3 => Self::Dialog,
-            raw => Self::Unrecognized(wire::Unrecognized::new(raw)),
-        })
+        match u32::read(r)? {
+            0 => Ok(Self::Unspecified),
+            1 => Ok(Self::Normal),
+            3 => Ok(Self::Dialog),
+            value => Err(DecodeError::UnknownValue {
+                enumeration: "Kind",
+                value,
+            }),
+        }
     }
 }
 
@@ -233,9 +233,6 @@ pub(crate) enum Choice {
     Inner(EverythingInner),
     /// A point from another family.
     Point(crate::fixture::other::Point),
-    /// A variant a newer peer sent that this build does not know. It
-    /// cannot be written back.
-    Unrecognized(wire::Unrecognized),
 }
 
 impl Wire for Choice {
@@ -256,10 +253,6 @@ impl Wire for Choice {
                 wire::key(3, w)?;
                 value.write(w)
             }
-            Self::Unrecognized(key) => Err(EncodeError::UnknownVariant {
-                message: "Choice",
-                key: key.get(),
-            }),
         }
     }
 
@@ -269,9 +262,11 @@ impl Wire for Choice {
             1 => Self::Number(<u32>::read(r)?),
             2 => Self::Inner(<EverythingInner>::read(r)?),
             3 => Self::Point(<crate::fixture::other::Point>::read(r)?),
-            _ => {
-                wire::skip(r)?;
-                Self::Unrecognized(wire::Unrecognized::new(key))
+            key => {
+                return Err(DecodeError::UnknownVariant {
+                    message: "Choice",
+                    key,
+                });
             }
         };
         wire::union_end(r, end, "Choice")?;

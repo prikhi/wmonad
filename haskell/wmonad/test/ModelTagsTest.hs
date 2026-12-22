@@ -51,7 +51,7 @@ tests =
         , testGroup
             "a window's tags"
             [ testCase "a moved window is on one tag, as its master and focus" moveReplaces
-            , testCase "a window moves to another output's tag, connected or not" moveAcrossOutputs
+            , testCase "a window moves to a tag of another connected output only" moveAcrossOutputs
             , testCase "send and follow shows the window with the focus" sendAndFollow
             , testCase "a tag is added and taken away without touching the other tag" toggleKeepsOtherTag
             , testCase "a toggle is refused for the last tag, another output and an unknown window" toggleRefuses
@@ -379,9 +379,13 @@ moveAcrossOutputs = do
     -- Its new home output is where a tag can be added now.
     refusal (toggleTag termTag (window 3) moved) @?= Just (ToggleTagOtherOutput (window 3) right)
     tagsOf (window 3) (valid (toggleTag (TagId right term) (window 3) moved)) @?= Just (TagId right term :| [TagId right www])
-    -- An output that is not connected keeps the window on its tag.
-    tagsOf (window 3) (valid (moveToTag away (window 3) both)) @?= Just (away :| [])
-    windowIds (valid (moveToTag away (window 3) both)) @?= windowIds both
+    -- A tag of an output that is not connected is refused: no output would show the window there.
+    refusal (moveToTag away (window 3) both) @?= Just (MoveNotConnected (outputNamed "portrait"))
+    -- A window that is on such a tag already may shed its other tags there: it gets no harder to reach.
+    let there = valid (insertWindow (window 7) (plainProps "seven") away both)
+    tagsOf (window 7) (valid (moveToTag away (window 7) there)) @?= Just (away :| [])
+    -- An unknown window is named first, whatever the tag.
+    refusal (moveToTag away (window 9) both) @?= Just (MoveUnknownWindow (window 9))
 
 sendAndFollow :: IO ()
 sendAndFollow = do

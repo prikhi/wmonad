@@ -50,8 +50,8 @@ just check         # everything CI runs on master (flake checks, every mutant)
 When you commit, the formatters and linters run on the staged files, and
 a hook checks the commit message. When you push, `just check-fast` runs.
 
-Some recipes run code that does not exist yet: `gen` (regenerate the
-protocol codecs), `docs` and `hw-test` (the manual hardware checklist).
+Some recipes run code that does not exist yet: `docs` and `hw-test` (the
+manual hardware checklist).
 Each of them fails with a message that says so. A task that needs one of
 them waits for the issue that builds it.
 
