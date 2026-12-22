@@ -1,13 +1,13 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- | Tests of the model: its names and ids, a tag's order, the operations and the invariant check.
+-- | Tests of the model: its names and ids, a window's spots, the operations and the invariant check.
 module ModelTest (tests) where
 
 import Data.Char (isControl)
 import Data.Either (fromRight)
-import Data.Foldable (for_)
+import Data.Foldable (for_, toList)
 import Data.Kind (Type)
-import Data.List (nub)
+import Data.List (nub, sort)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict qualified as Map
 import Data.Text qualified as Text
@@ -18,9 +18,10 @@ import Hedgehog.Range qualified as Range
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
+import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Layout
 import WMonad.Core.Model
-import WMonad.Core.Model.Order
+import WMonad.Core.Model.Spot
 import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Unstable
 import WMonad.Core.Model.Window
@@ -39,12 +40,10 @@ tests =
             , testProperty "a window id keeps the compositor's number" windowIdRoundTrip
             ]
         , testGroup
-            "Order"
-            [ testProperty "insertMaster makes the element the master and the focus" insertIsMaster
-            , testProperty "an order never holds an element twice" orderNoDuplicates
-            , testProperty "orderRemove takes out only that element" removeOnlyThat
-            , testCase "the focus moves to the next element, or the last one left" removeMovesFocus
-            , testProperty "focusElement moves only the focus" focusOnlyFocus
+            "Spots"
+            [ testProperty "spots hold each tag once, in the order of the names" spotsSorted
+            , testProperty "spots give the last spot stored for each tag" spotsLookup
+            , testCase "the last tag cannot be taken away" lastSpotStays
             ]
         , testGroup
             "operations"
@@ -52,8 +51,12 @@ tests =
             , testCase "the first output gets the focus, a tag for each name, and shows the first" firstOutput
             , testCase "connecting an output again changes only its rectangle" reconnect
             , testCase "a new window is the master and the focus of its one tag" insertPlaces
-            , testCase "a known window or an unknown tag is refused" insertRefuses
+            , testCase "a known window is refused" insertRefuses
+            , testCase "a tag exists while a window is on it" tagExistsByWindow
+            , testProperty "a window is on a tag exactly when the tag lists it" tagsAgreeWithWindows
+            , testProperty "a tag with windows has one of them as its focus" focusIsOnTag
             , testProperty "a removed window is on no tag, and no other window moves" removeEverywhere
+            , testCase "the focus of a removed window goes to the next window, or the one before" removePassesFocus
             , testCase "a window on two viewed tags shows once, where the first tag has it" visibleOnce
             , testCase "a tag's focus need not be its master" focusNotMaster
             ]
@@ -90,68 +93,50 @@ windowIdRoundTrip = property $ do
     n <- forAll (Gen.word64 Range.linearBounded)
     windowIdToWire (windowIdFromWire n) === n
 
--- Order ------------------------------------------------------------------
+-- Spots ------------------------------------------------------------------
 
-type OrderOp :: Type
-data OrderOp = Insert Int | Remove Int | Focus Int
+type SpotOp :: Type
+data SpotOp = Put TagName Spot | Adjust TagName | Take TagName
     deriving stock (Show)
 
-genOrder :: Gen (Order Int)
-genOrder = foldl (flip applyOrderOp) emptyOrder <$> Gen.list (Range.linear 0 30) genOrderOp
+genSpot :: Gen Spot
+genSpot = Spot <$> Gen.integral (Range.linear (-5) 5) <*> Gen.integral (Range.linear 0 9)
+
+genSpotOps :: Gen [SpotOp]
+genSpotOps = Gen.list (Range.linear 0 30) (Gen.choice [Put <$> genTagName <*> genSpot, Adjust <$> genTagName, Take <$> genTagName])
+
+-- | The changes applied to a window's spots, and to the plain map that is the reference. The last tag stays in both.
+appliedSpots :: TagName -> Spot -> [SpotOp] -> (Spots, Map.Map TagName Spot)
+appliedSpots name spot = foldl change (oneSpot name spot, Map.singleton name spot)
   where
-    genOrderOp = Gen.choice [Insert <$> element, Insert <$> element, Remove <$> element, Focus <$> element]
+    bump s = s{spotRank = spotRank s + 100}
+    change (spots, plain) op = case op of
+        Put n s -> (insertSpot n s spots, Map.insert n s plain)
+        Adjust n -> (adjustSpot bump n spots, Map.adjust bump n plain)
+        Take n -> case deleteSpot n spots of
+            Just rest -> (rest, Map.delete n plain)
+            Nothing -> (spots, plain)
 
-element :: Gen Int
-element = Gen.int (Range.linear 1 8)
+spotsSorted :: Property
+spotsSorted = property $ do
+    (spots, plain) <- appliedSpots <$> forAll genTagName <*> forAll genSpot <*> forAll genSpotOps
+    toList (spotsList spots) === Map.toAscList plain
 
-applyOrderOp :: OrderOp -> Order Int -> Order Int
-applyOrderOp (Insert x) = insertMaster x
-applyOrderOp (Remove x) = orderRemove x
-applyOrderOp (Focus x) = focusElement x
+spotsLookup :: Property
+spotsLookup = property $ do
+    (spots, plain) <- appliedSpots <$> forAll genTagName <*> forAll genSpot <*> forAll genSpotOps
+    name <- forAll genTagName
+    spotOn name spots === Map.lookup name plain
 
-insertIsMaster :: Property
-insertIsMaster = property $ do
-    order <- forAll genOrder
-    x <- forAll element
-    let after = insertMaster x order
-    orderList after === x : filter (/= x) (orderList order)
-    orderFocus after === Just x
-
-orderNoDuplicates :: Property
-orderNoDuplicates = property $ do
-    order <- forAll genOrder
-    nub (orderList order) === orderList order
-    H.assert (maybe (null (orderList order)) (`orderMember` order) (orderFocus order))
-
-removeOnlyThat :: Property
-removeOnlyThat = property $ do
-    order <- forAll genOrder
-    x <- forAll element
-    let after = orderRemove x order
-    orderList after === filter (/= x) (orderList order)
-    H.assert (not (orderMember x after))
-    if orderFocus order == Just x then pure () else orderFocus after === orderFocus order
-
-focusOnlyFocus :: Property
-focusOnlyFocus = property $ do
-    order <- forAll genOrder
-    x <- forAll element
-    let after = focusElement x order
-    orderList after === orderList order
-    orderFocus after === if orderMember x order then Just x else orderFocus order
-
-removeMovesFocus :: IO ()
-removeMovesFocus = do
-    let order = foldr insertMaster emptyOrder [1, 2, 3 :: Int]
-    orderFocus order @?= Just 1
-    orderFocus (orderRemove 1 order) @?= Just 2
-    orderList (orderRemove 1 order) @?= [2, 3]
-    orderFocus (orderRemove 3 (insertMaster (3 :: Int) emptyOrder)) @?= Nothing
-    let atEnd = focusElement 3 order
-    orderList atEnd @?= [1, 2, 3]
-    orderFocus (orderRemove 3 atEnd) @?= Just 2
-    orderList (orderRemove 2 (focusElement 2 order)) @?= [1, 3]
-    orderFocus (orderRemove 2 (focusElement 2 order)) @?= Just 3
+lastSpotStays :: IO ()
+lastSpotStays = do
+    let one = oneSpot term (Spot 0 0)
+        two = insertSpot www (Spot 1 1) one
+    deleteSpot term one @?= Nothing
+    deleteSpot www one @?= Just one
+    fmap (toList . spotsList) (deleteSpot term two) @?= Just [(www, Spot 1 1)]
+    fmap (toList . spotsList) (deleteSpot www two) @?= Just [(term, Spot 0 0)]
+    toList (spotsList (insertSpot term (Spot 7 7) two)) @?= [(term, Spot 7 7), (www, Spot 1 1)]
 
 -- Operations -------------------------------------------------------------
 
@@ -226,14 +211,48 @@ insertPlaces = do
     windowsOn (TagId left www) model @?= Just []
     focusOn (TagId left www) model @?= Nothing
     windowsOn (TagId left ghost) model @?= Nothing
+    -- The newest window has the focus whatever its id: 5 opens, then 3.
+    let older = valid (insertWindow (window 3) (plainProps "three") (TagId left term) (valid (insertWindow (window 5) (plainProps "five") (TagId left term) base)))
+    windowsOn (TagId left term) older @?= Just [window 3, window 5, window 1]
+    focusOn (TagId left term) older @?= Just (window 3)
 
 insertRefuses :: IO ()
 insertRefuses = do
     let refused w tag = either Just (const Nothing) (insertWindow w (plainProps "x") tag base)
     refused (window 1) (TagId left www) @?= Just (WindowExists (window 1))
-    refused (window 2) (TagId left ghost) @?= Just (TagMissing (TagId left ghost))
-    refused (window 2) (TagId right term) @?= Just (TagMissing (TagId right term))
     refused (window 2) (TagId left www) @?= Nothing
+
+-- | A tag that no output got exists while a window is on it, and on an output that is not connected too.
+tagExistsByWindow :: IO ()
+tagExistsByWindow = do
+    let away = TagId right ghost
+        model = valid (insertWindow (window 2) (plainProps "two") away base)
+    windowsOn away base @?= Nothing
+    (away `elem` tagIds base) @?= False
+    windowsOn away model @?= Just [window 2]
+    (away `elem` tagIds model) @?= True
+    validModel model @?= []
+    windowsOn away (removeWindow (window 2) model) @?= Nothing
+    tagIds (removeWindow (window 2) model) @?= tagIds base
+    -- A tag that only a view names exists too.
+    windowsOn (TagId left ghost) (setViews [term, ghost] base) @?= Just []
+    tagIds (setViews [term, ghost] base) @?= [TagId left ghost, TagId left term, TagId left www]
+
+tagsAgreeWithWindows :: Property
+tagsAgreeWithWindows = property $ do
+    model <- forAll genModel
+    let fromTags = sort [(w, tag) | tag <- tagIds model, w <- concat (windowsOn tag model)]
+        fromWindows = sort [(w, tag) | w <- windowIds model, tag <- maybe [] toList (tagsOf w model)]
+    fromTags === fromWindows
+    nub fromTags === fromTags
+
+focusIsOnTag :: Property
+focusIsOnTag = property $ do
+    model <- forAll genModel
+    for_ (tagIds model) $ \tag -> case (windowsOn tag model, focusOn tag model) of
+        (Just [], focus) -> focus === Nothing
+        (Just ws, Just focus) -> H.assert (focus `elem` ws)
+        other -> annotateShow other >> H.failure
 
 -- | What the tests compare of a model: each tag's windows and each window's tags.
 observe :: Model -> ([(TagId, Maybe [WindowId])], [(WindowId, Maybe (NonEmpty TagId))])
@@ -249,37 +268,57 @@ removeEverywhere = property $ do
     let after = removeWindow w model
         (tags, windows) = observe model
     H.assert (w `notElem` windowIds after)
-    observe after === ([(tag, fmap (filter (/= w)) ws) | (tag, ws) <- tags], filter ((/= w) . fst) windows)
+    let gone = [(tag, ws) | (tag, ws) <- tags, tag `notElem` tagIds after]
+    observe after === ([(tag, fmap (filter (/= w)) ws) | (tag, ws) <- tags, tag `elem` tagIds after], filter ((/= w) . fst) windows)
+    -- A tag goes only when the removed window was the one thing that kept it.
+    map snd gone === map (const (Just [w])) gone
     validModel after === []
 
 {- | Window 1 is on both tags that the output shows. The model's operations
-cannot build that yet, so the test stores it by hand and checks it first.
+cannot build that yet, so the test stores it by hand.
 -}
 visibleOnce :: IO ()
 visibleOnce = do
     let withTwo = valid (insertWindow (window 2) (plainProps "two") (TagId left www) base)
-        shared =
-            withTwo
-                { modelWindows = Map.adjust (\w -> w{windowTagNames = term :| [www]}) (window 1) (modelWindows withTwo)
-                , modelTags = Map.adjust (\(Tag order) -> Tag (insertMaster (Single (window 1)) order)) (TagId left www) (modelTags withTwo)
-                , modelOutputs = Map.adjust (\o -> o{outputViews = [www, term]}) left (modelOutputs withTwo)
-                }
+        shared = setViews [www, term] (onWindow (window 1) (\w -> w{windowSpots = insertSpot www (Spot (-5) 0) (windowSpots w)}) withTwo)
     validModel shared @?= []
     windowsOn (TagId left www) shared @?= Just [window 1, window 2]
+    focusOn (TagId left www) shared @?= Just (window 2)
     visibleOn left shared @?= [window 1, window 2]
     visibleOn left base @?= [window 1]
     visibleOn right base @?= []
     tagsOf (window 1) shared @?= Just (TagId left term :| [TagId left www])
 
--- | No operation moves a tag's focus yet, so the test moves it in the stored order.
+-- | No operation moves a tag's focus yet, so the test gives window 1 a higher stamp by hand.
 focusNotMaster :: IO ()
 focusNotMaster = do
     let two = valid (insertWindow (window 2) (plainProps "two") (TagId left term) base)
-        refocused = two{modelTags = Map.adjust (\(Tag order) -> Tag (focusElement (Single (window 1)) order)) (TagId left term) (modelTags two)}
+        refocused = onWindow (window 1) (\w -> w{windowSpots = adjustSpot (\spot -> spot{spotFocus = 99}) term (windowSpots w)}) two
     focusOn (TagId left term) two @?= Just (window 2)
     windowsOn (TagId left term) refocused @?= Just [window 2, window 1]
     focusOn (TagId left term) refocused @?= Just (window 1)
     validModel refocused @?= []
+
+-- | Three windows on one tag, the newest first: 3, 2, 1.
+removePassesFocus :: IO ()
+removePassesFocus = do
+    let tag = TagId left term
+        three = foldl (\model n -> valid (insertWindow (window n) (plainProps "w") tag model)) base [2, 3]
+        focused n = onWindow (window n) (\w -> w{windowSpots = adjustSpot (\spot -> spot{spotFocus = 99}) term (windowSpots w)}) three
+        after focus gone = let model = removeWindow (window gone) (focused focus) in (windowsOn tag model, focusOn tag model)
+    windowsOn tag three @?= Just [window 3, window 2, window 1]
+    after 3 3 @?= (Just [window 2, window 1], Just (window 2))
+    after 2 2 @?= (Just [window 3, window 1], Just (window 1))
+    after 1 1 @?= (Just [window 3, window 2], Just (window 2))
+    after 1 2 @?= (Just [window 3, window 1], Just (window 1))
+    after 3 2 @?= (Just [window 3, window 1], Just (window 3))
+    focusOn tag (removeWindow (window 1) base) @?= Nothing
+
+-- | Change what the model stores for one window.
+onWindow :: WindowId -> (Window -> Window) -> Model -> Model
+onWindow w change model = case IndexedMap.lookup w (modelWindows model) of
+    Just known -> model{modelWindows = IndexedMap.insert w (change known) (modelWindows model)}
+    Nothing -> model
 
 -- validModel -------------------------------------------------------------
 
@@ -289,31 +328,15 @@ base =
     valid $
         insertWindow (window 1) (plainProps "one") (TagId left term) (connectOutput [term, www] left screen emptyModel)
 
-setTags :: NonEmpty TagName -> Model -> Model
-setTags names model = model{modelWindows = Map.adjust (\w -> w{windowTagNames = names}) (window 1) (modelWindows model)}
-
 setViews :: [TagName] -> Model -> Model
 setViews names model = model{modelOutputs = Map.adjust (\o -> o{outputViews = names}) left (modelOutputs model)}
-
-addToOrder :: WindowId -> TagName -> Model -> Model
-addToOrder w name model =
-    model{modelTags = Map.adjust (\(Tag order) -> Tag (insertMaster (Single w) order)) (TagId left name) (modelTags model)}
 
 -- | Each way to break the base model, with exactly the violations it must give.
 brokenModels :: [(String, Model, [Violation])]
 brokenModels =
-    [ ("a window lists a tag that does not exist", setTags (term :| [ghost]) base, [WindowTagMissing (window 1) (TagId left ghost)])
-    , ("a window lists a tag twice", setTags (term :| [term]) base, [WindowTagTwice (window 1) (TagId left term)])
-    , ("a window lists a tag whose order lacks it", setTags (term :| [www]) base, [WindowNotInOrder (window 1) (TagId left www)])
-    , ("a tag's order holds a window that does not list it", addToOrder (window 1) www base, [OrderWindowUnlisted (TagId left www) (window 1)])
-    , ("a tag's order holds an unknown window", addToOrder (window 9) term base, [OrderWindowUnlisted (TagId left term) (window 9)])
-    , ("an output shows a tag that does not exist", setViews [term, ghost] base, [ViewMissing (TagId left ghost)])
-    , ("an output shows a tag twice", setViews [term, term] base, [ViewTwice (TagId left term)])
+    [ ("an output shows a tag twice", setViews [term, term] base, [ViewTwice (TagId left term)])
     , ("the focus names an output that is not connected", base{modelFocus = Just right}, [FocusNotConnected right])
     , ("an output is connected and none has the focus", base{modelFocus = Nothing}, [NoFocus])
-    ,
-        ( "two breaks give two violations"
-        , setViews [] (setTags (www :| []) base){modelFocus = Nothing}
-        , [WindowNotInOrder (window 1) (TagId left www), OrderWindowUnlisted (TagId left term) (window 1), NoFocus]
-        )
+    , ("two breaks give two violations", (setViews [www, www] base){modelFocus = Nothing}, [ViewTwice (TagId left www), NoFocus])
+    , ("an output may show a tag that only the view names", setViews [term, ghost] base, [])
     ]

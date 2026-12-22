@@ -72,14 +72,24 @@ applied = foldl change (IndexedMap.empty, Map.empty)
 scan :: Char -> Map Int Member -> [(Int, Int)]
 scan g plain = Set.toAscList (Set.fromList [(s, k) | (k, Member places) <- Map.toList plain, (g', s) <- places, g' == g])
 
--- | Everything the index can be asked.
-answers :: IndexedMap Int Member -> ([(Char, [(Int, Int)])], [Maybe (Int, Int)], [Maybe (Int, Int)], [Char])
+-- | Everything the index can be asked, for each letter.
+type Answers :: Type
+data Answers = Answers
+    { answerGroups :: [(Char, [(Int, Int)])]
+    , answerMins :: [Maybe (Int, Int)]
+    , answerMaxes :: [Maybe (Int, Int)]
+    , answerNames :: [Char]
+    }
+    deriving stock (Eq, Show)
+
+answers :: IndexedMap Int Member -> Answers
 answers m =
-    ( [(g, IndexedMap.group g m) | g <- letters]
-    , [IndexedMap.groupMin g m | g <- letters]
-    , [IndexedMap.groupMax g m | g <- letters]
-    , Set.toAscList (IndexedMap.groups m)
-    )
+    Answers
+        { answerGroups = [(g, IndexedMap.group g m) | g <- letters]
+        , answerMins = [IndexedMap.groupMin g m | g <- letters]
+        , answerMaxes = [IndexedMap.groupMax g m | g <- letters]
+        , answerNames = Set.toAscList (IndexedMap.groups m)
+        }
 
 readsMatchScan :: Property
 readsMatchScan = property $ do
@@ -87,11 +97,12 @@ readsMatchScan = property $ do
     IndexedMap.toMap m === plain
     [IndexedMap.lookup k m | k <- [0 .. 9]] === [Map.lookup k plain | k <- [0 .. 9]]
     answers m
-        === ( [(g, scan g plain) | g <- letters]
-            , [listToMaybe (scan g plain) | g <- letters]
-            , [listToMaybe (reverse (scan g plain)) | g <- letters]
-            , [g | g <- letters, not (null (scan g plain))]
-            )
+        === Answers
+            { answerGroups = [(g, scan g plain) | g <- letters]
+            , answerMins = [listToMaybe (scan g plain) | g <- letters]
+            , answerMaxes = [listToMaybe (reverse (scan g plain)) | g <- letters]
+            , answerNames = [g | g <- letters, not (null (scan g plain))]
+            }
 
 rebuildReadsSame :: Property
 rebuildReadsSame = property $ do
