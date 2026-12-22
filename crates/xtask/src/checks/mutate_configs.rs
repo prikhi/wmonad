@@ -19,7 +19,9 @@ use crate::files::{self, ReadError};
 use crate::refusal::Refusal;
 use crate::regexes::pattern;
 
-/// Settings outside `checks/` that the table tests read from the root.
+/// Settings outside `checks/` that the table tests read from the root. A
+/// pull request that changes one runs the lint mutants in CI, whose list in
+/// `.github/workflows/ci.yml` names the same files.
 const ROOT_FILES: [&str; 4] = ["Cargo.toml", "clippy.toml", ".hlint.yaml", "deny.toml"];
 /// The edits made to `deny.toml`, each one a mutant.
 const DENY_EDITS: [(&str, &str); 3] = [

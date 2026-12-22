@@ -159,7 +159,8 @@
           };
 
           # Mutation run over the xtask checks: a mutant no test catches is a
-          # check whose tests cannot fail.
+          # check whose tests cannot fail. CI builds it on master; a pull
+          # request mutates only its own lines (.github/workflows/ci.yml).
           wmonad-xtask-mutants = wmonad-crates.overrideAttrs (old: {
             pname = "wmonad-xtask-mutants";
             nativeBuildInputs = old.nativeBuildInputs ++ [
@@ -234,6 +235,36 @@
             pkgs.cargo-mutants
             pkgs.cargo-nextest
           ];
+
+          # The lint settings' table tests, from a root that holds the
+          # settings, then `script`.
+          lintTable =
+            name: script:
+            pkgs.runCommand name
+              {
+                nativeBuildInputs = [
+                  pkgs.bash
+                  pkgs.git
+                  haskellPackages.ghc
+                  haskellPackages.hlint
+                  rustToolchain
+                  pkgs.cargo-deny
+                ];
+              }
+              ''
+                cp -r ${./checks} checks && chmod -R u+w checks
+                # The lint settings the table tests read from the root.
+                cp ${./Cargo.toml} Cargo.toml && cp ${./clippy.toml} clippy.toml
+                cp ${./deny.toml} deny.toml
+                cp ${./.hlint.yaml} .hlint.yaml
+                ${script}
+                touch $out
+              '';
+
+          # The mutation run that turns each lint setting off, so a setting no
+          # test needs fails. CI builds it on master, and on a pull request
+          # that changes a setting or checks/.
+          lint-mutants = lintTable "lint-mutants" "${xtask}/bin/xtask mutate-configs .";
         in
         {
           _module.args.pkgs = import inputs.nixpkgs {
@@ -390,7 +421,12 @@
           };
 
           packages = {
-            inherit wmonad-crates xtask;
+            inherit
+              wmonad-crates
+              xtask
+              wmonad-xtask-mutants
+              lint-mutants
+              ;
             inherit (haskellPackages) wmonad;
           };
 
@@ -400,84 +436,74 @@
               wmonad-crates
               wmonad-clippy
               wmonad-deny
-              wmonad-xtask-mutants
               wmonad-xtask-docs
               ;
             inherit (haskellPackages) wmonad;
 
-            # The table tests of the lint settings, and the mutation run that
-            # turns each setting off, so a setting no test needs turns CI red.
-            check-scripts =
-              pkgs.runCommand "check-scripts"
-                {
-                  nativeBuildInputs = [
-                    pkgs.bash
-                    pkgs.git
-                    haskellPackages.ghc
-                    haskellPackages.hlint
-                    rustToolchain
-                    pkgs.cargo-deny
-                  ];
-                }
-                ''
-                  cp -r ${./checks} checks && chmod -R u+w checks
-                  # The lint settings the table tests read from the root.
-                  cp ${./Cargo.toml} Cargo.toml && cp ${./clippy.toml} clippy.toml
-                  cp ${./deny.toml} deny.toml
-                  cp ${./.hlint.yaml} .hlint.yaml
-                  bash checks/test-checks
-                  ${xtask}/bin/xtask mutate-configs .
-                  touch $out
-                '';
+            # The table tests of the lint settings.
+            check-scripts = lintTable "check-scripts" "bash checks/test-checks";
 
           };
 
-          devShells.default = pkgs.mkShell {
-            inputsFrom = [ config.pre-commit.devShell ];
-            buildInputs = compositorLibs;
-            LD_LIBRARY_PATH = lib.makeLibraryPath nestedRuntimeLibs;
-            __EGL_VENDOR_LIBRARY_FILENAMES = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
-            packages = [
-              # First, so it comes before the GHC that the Haskell tools pull
-              # in: GHC with the wmonad package's dependencies, so cabal
-              # builds from Nix and needs no Hackage download.
-              (haskellPackages.ghcWithPackages (
-                _:
-                with haskellPackages.wmonad.getCabalDeps;
-                libraryHaskellDepends ++ executableHaskellDepends ++ testHaskellDepends
-              ))
+          # Just enough to mutate xtask: CI's pull request runs use it, so they
+          # skip the dev shell's editors and Haskell tools.
+          devShells = {
+            mutants = pkgs.mkShell {
+              packages = [
+                rustToolchain
+                pkgs.cargo-mutants
+                pkgs.cargo-nextest
+                pkgs.git
+              ];
+            };
 
-              rustToolchain
-              pkgs.cargo-nextest
-              pkgs.cargo-deny
-              pkgs.cargo-insta
-              pkgs.cargo-mutants
+            default = pkgs.mkShell {
+              inputsFrom = [ config.pre-commit.devShell ];
+              buildInputs = compositorLibs;
+              LD_LIBRARY_PATH = lib.makeLibraryPath nestedRuntimeLibs;
+              __EGL_VENDOR_LIBRARY_FILENAMES = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
+              packages = [
+                # First, so it comes before the GHC that the Haskell tools pull
+                # in: GHC with the wmonad package's dependencies, so cabal
+                # builds from Nix and needs no Hackage download.
+                (haskellPackages.ghcWithPackages (
+                  _:
+                  with haskellPackages.wmonad.getCabalDeps;
+                  libraryHaskellDepends ++ executableHaskellDepends ++ testHaskellDepends
+                ))
 
-              pkgs.cabal-install
-              haskellPackages.haskell-language-server
-              haskellPackages.fourmolu
-              haskellPackages.hlint
-              haskellPackages.cabal-gild
+                rustToolchain
+                pkgs.cargo-nextest
+                pkgs.cargo-deny
+                pkgs.cargo-insta
+                pkgs.cargo-mutants
 
-              # Merges the fragments in changelog.d/ into CHANGELOG.md.
-              pkgs.python3Packages.towncrier
+                pkgs.cabal-install
+                haskellPackages.haskell-language-server
+                haskellPackages.fourmolu
+                haskellPackages.hlint
+                haskellPackages.cabal-gild
 
-              pkgs.nixfmt
-              pkgs.deadnix
-              pkgs.statix
-            ]
-            # GHC comes first in the list above, with the package's dependencies.
-            ++ lib.remove haskellPackages.ghc checkFastTools;
-            shellHook = config.pre-commit.installationScript;
-          };
+                # Merges the fragments in changelog.d/ into CHANGELOG.md.
+                pkgs.python3Packages.towncrier
 
-          # mermaid-cli is large, so the docs tools stay out of the default
-          # shell.
-          devShells.docs = pkgs.mkShell {
-            packages = [
-              pkgs.mdbook
-              pkgs.mermaid-cli
-            ];
+                pkgs.nixfmt
+                pkgs.deadnix
+                pkgs.statix
+              ]
+              # GHC comes first in the list above, with the package's dependencies.
+              ++ lib.remove haskellPackages.ghc checkFastTools;
+              shellHook = config.pre-commit.installationScript;
+            };
+
+            # mermaid-cli is large, so the docs tools stay out of the default
+            # shell.
+            docs = pkgs.mkShell {
+              packages = [
+                pkgs.mdbook
+                pkgs.mermaid-cli
+              ];
+            };
           };
         };
     };
