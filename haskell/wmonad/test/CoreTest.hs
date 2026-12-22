@@ -45,6 +45,7 @@ tests =
             , testCase "a new window is the master of the focused output's first tag" opensOnFocusedTag
             , testCase "the config says which viewed tags a new window opens on" landingFromConfig
             , testCase "the config says whether a new output takes the focus" connectionFromConfig
+            , testCase "the primary output, the first the config lists, takes the focus when it connects" primaryFromConfig
             , testCase "the config's output order is by place unless it lists outputs" outputOrderFromConfig
             , testCase "the config's view order says whose master leads an output that shows two tags" viewOrderFromConfig
             , testCase "each output gets the config's tags" tagsFromConfig
@@ -338,6 +339,22 @@ viewOrderFromConfig = do
     let raised config = [w | Raise w <- snd (update config{configLayouts = full :| []} (Event (Time 99) (WindowClosed (window 9))) shown)]
     raised defaultConfig @?= [window 1]
     raised defaultConfig{configViewOrder = byLastViewed} @?= [window 2]
+
+primaryFromConfig :: IO ()
+primaryFromConfig = do
+    let focusAfter config outputs = focusedOutput (fst (run config emptyModel (at [OutputConnected output rect | (output, rect) <- outputs])))
+        leftFirst = [(left, Rect 0 0 1000 800), (right, Rect 1000 0 1000 800)]
+        listed = defaultConfig{configOutputOrder = byListed [right, left]}
+    -- Without a list there is no primary: the first output keeps the focus.
+    focusAfter defaultConfig leftFirst @?= Just left
+    -- The primary takes the focus when it connects, after another or before.
+    focusAfter listed leftFirst @?= Just right
+    focusAfter listed (reverse leftFirst) @?= Just right
+    outputOrderPrimary (configOutputOrder listed) @?= Just right
+    outputOrderPrimary (configOutputOrder defaultConfig) @?= Nothing
+    outputOrderPrimary (byListed []) @?= Nothing
+    -- An output connected later whose connection takes the focus takes it from the primary.
+    focusAfter listed{configConnection = defaultConnection{connectionFocus = True}} (reverse leftFirst) @?= Just left
 
 connectionFromConfig :: IO ()
 connectionFromConfig = do

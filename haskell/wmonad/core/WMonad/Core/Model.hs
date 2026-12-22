@@ -729,6 +729,12 @@ data OutputOrder = OutputOrder
     -- ^ What a config check and the docs call the choice.
     , outputOrderCompare :: OutputPlace -> OutputPlace -> Ordering
     -- ^ Which of two outputs comes first.
+    , outputOrderPrimary :: !(Maybe OutputId)
+    {- ^ The primary output, if the order names one: it takes the focus
+    when it connects for the first time, whatever the config's connection
+    says. A config's own order names its primary, or none. What a
+    returning output gets is #91's.
+    -}
     }
 
 -- | An output order shows as its name.
@@ -739,20 +745,21 @@ instance Show OutputOrder where
 xmonad-contrib's @PhysicalScreens@ orders screens by default.
 -}
 byPosition :: OutputOrder
-byPosition = OutputOrder{outputOrderName = builtIn "position", outputOrderCompare = comparing (\place -> (rectY (placeRect place), rectX (placeRect place)))}
+byPosition = OutputOrder{outputOrderName = builtIn "position", outputOrderPrimary = Nothing, outputOrderCompare = comparing (\place -> (rectY (placeRect place), rectX (placeRect place)))}
 
 {- | By the left edge first, then the top edge, as xmonad-contrib's
 @horizontalScreenOrderer@ does: a row of outputs of different heights
 still goes from left to right.
 -}
 byLeftEdge :: OutputOrder
-byLeftEdge = OutputOrder{outputOrderName = builtIn "left edge", outputOrderCompare = comparing (\place -> (rectX (placeRect place), rectY (placeRect place)))}
+byLeftEdge = OutputOrder{outputOrderName = builtIn "left edge", outputOrderPrimary = Nothing, outputOrderCompare = comparing (\place -> (rectX (placeRect place), rectY (placeRect place)))}
 
 {- | The listed outputs first, in the list's order, then the others by
-position. Its name holds the list.
+position. The first listed output is the primary one. Its name holds
+the list.
 -}
 byListed :: [OutputId] -> OutputOrder
-byListed listed = OutputOrder{outputOrderName = builtIn (Text.unwords ("listed" : map outputIdText listed)), outputOrderCompare = comparing rank <> outputOrderCompare byPosition}
+byListed listed = OutputOrder{outputOrderName = builtIn (Text.unwords ("listed" : map outputIdText listed)), outputOrderPrimary = listToMaybe listed, outputOrderCompare = comparing rank <> outputOrderCompare byPosition}
   where
     -- An output not in the list ranks after every listed one.
     rank place = fromMaybe (length listed) (elemIndex (placeOutput place) listed)

@@ -42,11 +42,11 @@ import WMonad.Core.Layout (
  )
 import WMonad.Core.Model (
     Arrival,
-    Connection,
+    Connection (connectionFocus),
     Departure,
     Landing,
     Model,
-    OutputOrder,
+    OutputOrder (outputOrderPrimary),
     ViewOrder,
     byListed,
     byShownOrder,
@@ -165,9 +165,14 @@ update config (Event now kind) model =
 apply :: Config -> EventKind -> Model -> Model
 apply config kind model = case kind of
     Started seed -> reseed seed model
-    OutputConnected output rect -> connectOutput (configConnection config) (configTags config) output rect model
+    OutputConnected output rect -> connectOutput (primaryTakes output (configConnection config)) (configTags config) output rect model
     WindowOpened window props -> fromRight model (openWindow (configArrival config) (configLanding config) window props model)
     WindowClosed window -> removeWindow (configDeparture config) window model
+  where
+    -- The primary output takes the focus when it connects, whatever the connection says.
+    primaryTakes output connection
+        | outputOrderPrimary (configOutputOrder config) == Just output = connection{connectionFocus = True}
+        | otherwise = connection
 
 layout :: Config -> Model -> [Effect]
 layout config model = concat [commands output rect | output <- outputIds model, Just rect <- [rectOf output model]]

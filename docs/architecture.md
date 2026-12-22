@@ -710,7 +710,8 @@ data Output = Output
 An output stores the same two kinds of fact (ADR 0028). It stores when
 it last got the focus, and the focused output is the connected one that
 got it last. So the focus always names a connected output. A new output
-takes the focus only if the config's `configConnection` says so, and
+takes the focus only if the config's `configConnection` says so, or if
+it is the primary output, the first that `configOutputOrder` lists. It
 shows the tag its `OutputStart` picks: a named choice (ADR 0015) given
 the config's tag names and the output. The defaults, the first tag and
 no focus, are what xmonad and awesome do. It stores a rank for each tag
@@ -833,7 +834,9 @@ edge, then the left edge, as xmonad-contrib's `PhysicalScreens` does.
 `byLeftEdge` sorts by the left edge first, so a row of outputs of
 different heights still goes from left to right. `byListed` puts the
 outputs a config lists first, in its order, and the others after them by
-position. The default lists none, so it is by position. Once a config
+position. The first output a config lists is the primary output, and it
+takes the focus when it connects. The default lists none, so it is by
+position, with no primary. Once a config
 names its outputs by their EDID identity (ADR 0025), its own order holds
 whichever ports they are in. A step from one output to the next takes a
 `Stepping`, as a step between tags does. So it can wrap, stop at the
@@ -1592,7 +1595,8 @@ randomness as inputs. Properties and state-machine tests run on the
 model. They cover:
 
 - the output focus: a connected output has it, and connecting one moves
-  it only to a new output whose connection takes it
+  it only to a new output whose connection takes it, or to the primary
+  output
 - the tag independence property: an operation on one tag never changes
   another tag's order
 - the outputs show each window at most once
