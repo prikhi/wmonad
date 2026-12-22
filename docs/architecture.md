@@ -814,7 +814,15 @@ so its caller can report why.
 
 The number keys count an output's tags in one order: the tags of the
 config's spec first, in the spec's order, then the output's other tags
-by name. Cycling steps through the same order and wraps around.
+by name. Cycling steps through the same order, as a `Stepping` says: a
+named choice (ADR 0015). Its pick is given the output's other tags,
+those ahead of the shown one and those past the far end, and whether
+each has a window. It returns one of them or none, so a step never lands
+on the tag it starts from. The caller gives the stepping, as it gives a
+move its `Arrival`. `stepWrapping` goes on from the end to the other end
+and visits empty tags, as xmonad's `moveTo` and awesome's `viewnext` do.
+`stepStopping` does not step past the end. `stepNonEmpty` passes over
+the tags with no window, and wraps.
 
 The model stores when each tag was last viewed, as a sequence number
 (ADR 0028). The "previous tag" of an output is the tag it viewed last
