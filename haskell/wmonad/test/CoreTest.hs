@@ -23,6 +23,7 @@ import WMonad.Core.Model.Window (WindowId)
 import WMonad.Core.Random (Seed (..), Stream (..), streamGen, take64)
 import WMonad.Test
 import WMonad.Test.Golden (typedGolden)
+import WMonad.Test.Model (genArrival)
 
 tests :: TestTree
 tests =
@@ -34,6 +35,7 @@ tests =
             [ testProperty "the same events give the same commands" deterministic
             , testCase "the master ratio and the master count come from the config" tilingFromConfig
             , testCase "the config's first layout places the windows" layoutFromConfig
+            , testCase "the config says where a new window lands" arrivalFromConfig
             , testCase "the config's border policy and the number of outputs decide each border" bordersFromConfig
             , testProperty "an output has the focus once one is connected" focusAfterEveryEvent
             , testProperty "every visible window is placed once, inside its output" visiblePlaced
@@ -117,6 +119,13 @@ tilingFromConfig = do
     placedBy (with 0.6 1) @?= [(window 3, Rect 0 0 600 800), (window 2, Rect 600 0 400 400), (window 1, Rect 600 400 400 400)]
     placedBy (with 0.5 2) @?= [(window 3, Rect 0 0 500 400), (window 2, Rect 0 400 500 400), (window 1, Rect 500 0 500 800)]
 
+arrivalFromConfig :: IO ()
+arrivalFromConfig = do
+    map fst (placedBy defaultConfig) @?= [window 3, window 2, window 1]
+    map fst (placedBy defaultConfig{configArrival = Arrival AtEnd True}) @?= [window 1, window 2, window 3]
+    -- The first window has the focus, and each later one lands just after it.
+    map fst (placedBy defaultConfig{configArrival = Arrival BelowFocus False}) @?= [window 1, window 3, window 2]
+
 layoutFromConfig :: IO ()
 layoutFromConfig = do
     placedBy defaultConfig{configLayouts = full :| [tall]} @?= [(w, Rect 0 0 1000 800) | w <- [window 3, window 2, window 1]]
@@ -168,7 +177,8 @@ genConfig = do
     layouts <- Gen.nonEmpty (Range.linear 1 3) genLayout
     tags <- Gen.nonEmpty (Range.linear 1 4) genTagName
     borders <- Gen.enumBounded
-    pure defaultConfig{configTiling = tiling, configLayouts = layouts, configBorders = borders, configTags = tags}
+    arrival <- genArrival
+    pure defaultConfig{configTiling = tiling, configLayouts = layouts, configBorders = borders, configArrival = arrival, configTags = tags}
 
 deterministic :: Property
 deterministic = property $ do

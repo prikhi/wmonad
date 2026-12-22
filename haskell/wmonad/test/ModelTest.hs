@@ -198,7 +198,7 @@ reconnect = do
 
 insertPlaces :: IO ()
 insertPlaces = do
-    let model = valid (insertWindow (window 2) (plainProps "two") (TagId left term) base)
+    let model = valid (insertWindow defaultArrival (window 2) (plainProps "two") (TagId left term) base)
     windowsOn (TagId left term) model @?= Just [window 2, window 1]
     focusOn (TagId left term) model @?= Just (window 2)
     tagsOf (window 2) model @?= Just (TagId left term :| [])
@@ -208,13 +208,13 @@ insertPlaces = do
     focusOn (TagId left www) model @?= Nothing
     windowsOn (TagId left ghost) model @?= Nothing
     -- The newest window has the focus whatever its id: 5 opens, then 3.
-    let older = valid (insertWindow (window 3) (plainProps "three") (TagId left term) (valid (insertWindow (window 5) (plainProps "five") (TagId left term) base)))
+    let older = valid (insertWindow defaultArrival (window 3) (plainProps "three") (TagId left term) (valid (insertWindow defaultArrival (window 5) (plainProps "five") (TagId left term) base)))
     windowsOn (TagId left term) older @?= Just [window 3, window 5, window 1]
     focusOn (TagId left term) older @?= Just (window 3)
 
 insertRefuses :: IO ()
 insertRefuses = do
-    let refused w tag = either Just (const Nothing) (insertWindow w (plainProps "x") tag base)
+    let refused w tag = either Just (const Nothing) (insertWindow defaultArrival w (plainProps "x") tag base)
     refused (window 1) (TagId left www) @?= Just (WindowExists (window 1))
     refused (window 2) (TagId left www) @?= Nothing
 
@@ -222,7 +222,7 @@ insertRefuses = do
 tagExistsByWindow :: IO ()
 tagExistsByWindow = do
     let away = TagId right ghost
-        model = valid (insertWindow (window 2) (plainProps "two") away base)
+        model = valid (insertWindow defaultArrival (window 2) (plainProps "two") away base)
     windowsOn away base @?= Nothing
     (away `elem` tagIds base) @?= False
     windowsOn away model @?= Just [window 2]
@@ -267,9 +267,9 @@ visibleOnce :: IO ()
 visibleOnce = do
     let termTag = TagId left term
         wwwTag = TagId left www
-        withTwo = valid (insertWindow (window 2) (plainProps "two") wwwTag base)
-        both = valid (toggleTag wwwTag (window 1) withTwo)
-        withThree = valid (insertWindow (window 3) (plainProps "three") termTag both)
+        withTwo = valid (insertWindow defaultArrival (window 2) (plainProps "two") wwwTag base)
+        both = valid (toggleTag defaultArrival wwwTag (window 1) withTwo)
+        withThree = valid (insertWindow defaultArrival (window 3) (plainProps "three") termTag both)
         wwwFirst = valid (viewToggle termTag (valid (viewTag wwwTag withThree)))
         termFirst = valid (viewToggle wwwTag withThree)
     tagsOf (window 1) both @?= Just (termTag :| [wwwTag])
@@ -284,7 +284,7 @@ visibleOnce = do
 -- | No operation moves a tag's focus yet, so the test gives window 1 a higher number by hand.
 focusNotMaster :: IO ()
 focusNotMaster = do
-    let two = valid (insertWindow (window 2) (plainProps "two") (TagId left term) base)
+    let two = valid (insertWindow defaultArrival (window 2) (plainProps "two") (TagId left term) base)
         refocused = onWindow (window 1) (\w -> w{windowSpots = NonEmptyMap.adjust (\spot -> spot{spotFocusedAt = 99}) term (windowSpots w)}) two
     focusOn (TagId left term) two @?= Just (window 2)
     windowsOn (TagId left term) refocused @?= Just [window 2, window 1]
@@ -294,7 +294,7 @@ focusNotMaster = do
 removePassesFocus :: IO ()
 removePassesFocus = do
     let tag = TagId left term
-        three = foldl (\model n -> valid (insertWindow (window n) (plainProps "w") tag model)) base [2, 3]
+        three = foldl (\model n -> valid (insertWindow defaultArrival (window n) (plainProps "w") tag model)) base [2, 3]
         focused n = onWindow (window n) (\w -> w{windowSpots = NonEmptyMap.adjust (\spot -> spot{spotFocusedAt = 99}) term (windowSpots w)}) three
         after focus gone = let model = removeWindow (window gone) (focused focus) in (windowsOn tag model, focusOn tag model)
     windowsOn tag three @?= Just [window 3, window 2, window 1]
@@ -313,19 +313,19 @@ leavePassesFocus :: IO ()
 leavePassesFocus = do
     let tag = TagId left term
         other = TagId left www
-        three = foldl (\model n -> valid (insertWindow (window n) (plainProps "w") tag model)) base [2, 3]
-        shared = valid (toggleTag other (window 2) three)
+        three = foldl (\model n -> valid (insertWindow defaultArrival (window n) (plainProps "w") tag model)) base [2, 3]
+        shared = valid (toggleTag defaultArrival other (window 2) three)
         focused = onWindow (window 2) (\w -> w{windowSpots = NonEmptyMap.adjust (\spot -> spot{spotFocusedAt = 99}) term (windowSpots w)}) shared
         onTag model = (windowsOn tag model, focusOn tag model)
     onTag focused @?= (Just [window 3, window 2, window 1], Just (window 2))
-    onTag (valid (toggleTag tag (window 2) focused)) @?= (Just [window 3, window 1], Just (window 1))
-    onTag (valid (moveToTag other (window 2) focused)) @?= (Just [window 3, window 1], Just (window 1))
+    onTag (valid (toggleTag defaultArrival tag (window 2) focused)) @?= (Just [window 3, window 1], Just (window 1))
+    onTag (valid (moveToTag defaultArrival other (window 2) focused)) @?= (Just [window 3, window 1], Just (window 1))
     case closeHere tag (window 2) focused of
         Right (StaysOpen after) -> onTag after @?= (Just [window 3, window 1], Just (window 1))
         result -> error ("the window should stay open: " <> show result)
     -- A window that moves to a tag it is on keeps the focus it has there.
-    onTag (valid (moveToTag tag (window 2) focused)) @?= (Just [window 3, window 2, window 1], Just (window 2))
-    focusOn other (valid (moveToTag tag (window 2) focused)) @?= Nothing
+    onTag (valid (moveToTag defaultArrival tag (window 2) focused)) @?= (Just [window 3, window 2, window 1], Just (window 2))
+    focusOn other (valid (moveToTag defaultArrival tag (window 2) focused)) @?= Nothing
 
 {- | The model's never-empty map is strict: storing a value evaluates it.
 A lazy map would let a long session pile up unevaluated updates.

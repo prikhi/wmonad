@@ -8,13 +8,18 @@ which tags it is on, and a tag's order and focus are read from its windows
 'Model'.
 
 An operation that the model refuses says why in an error type of its own.
-A window that comes to a tag, by any operation, takes the master place and
-the tag's focus there.
+An operation that brings a window to a tag takes an 'Arrival', which says
+where the window lands in the tag's order and whether it takes the focus.
 -}
 module WMonad.Core.Model (
     -- * The model
     Model,
     emptyModel,
+
+    -- * How a window comes to a tag
+    Place (..),
+    Arrival (..),
+    defaultArrival,
 
     -- * Changing it
     connectOutput,
@@ -67,7 +72,7 @@ import Data.List (nub, sortOn)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, isNothing, listToMaybe)
+import Data.Maybe (isNothing, listToMaybe)
 import Data.Set qualified as Set
 import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Layout (Rect)
@@ -131,15 +136,15 @@ newtype InsertError
       WindowExists WindowId
     deriving stock (Eq, Show)
 
-{- | Put a new window on one tag, in the master place, with the tag's
-focus. A tag exists while a window is on it, so any tag will do.
+{- | Put a new window on one tag. A tag exists while a window is on it, so
+any tag will do.
 -}
-insertWindow :: WindowId -> WindowProps -> TagId -> Model -> Either InsertError Model
-insertWindow window props tag model = case IndexedMap.lookup window (modelWindows model) of
+insertWindow :: Arrival -> WindowId -> WindowProps -> TagId -> Model -> Either InsertError Model
+insertWindow arrival window props tag model = case IndexedMap.lookup window (modelWindows model) of
     Just _ -> Left (WindowExists window)
-    Nothing -> Right model{modelWindows = IndexedMap.insert window placed (modelWindows model)}
-  where
-    placed = Window{windowProps = props, windowOutput = tagOutput tag, windowSpots = NonEmptyMap.singleton (tagName tag) (arrival tag model)}
+    Nothing ->
+        let (spot, made) = arrive arrival tag model
+         in Right (putWindow window Window{windowProps = props, windowOutput = tagOutput tag, windowSpots = NonEmptyMap.singleton (tagName tag) spot} made)
 
 {- | Take a window out of the model, and so out of every tag. Where it had
 a tag's focus, the window after it gets the focus, or else the window
@@ -174,9 +179,59 @@ onSpot window tag change model = case IndexedMap.lookup window (modelWindows mod
             model{modelWindows = IndexedMap.insert window known{windowSpots = NonEmptyMap.adjust change (tagName tag) (windowSpots known)} (modelWindows model)}
     _ -> model
 
--- | The spot of a window that comes to a tag: the master place, with the tag's focus.
-arrival :: TagId -> Model -> Spot
-arrival tag model = Spot{spotRank = maybe 0 (subtract 1 . fst) (IndexedMap.groupMin (ByRank tag) (modelWindows model)), spotFocusedAt = nextFocus tag model}
+-- | Where a window lands in a tag's order when it comes to the tag.
+type Place :: Type
+data Place
+    = -- | First: the master place.
+      AtMaster
+    | -- | Just before the tag's focused window, as xmonad places a window.
+      AboveFocus
+    | -- | Just after the tag's focused window.
+      BelowFocus
+    | -- | Last, as awesome's @setslave@ places a window.
+      AtEnd
+    deriving stock (Eq, Show, Enum, Bounded)
+
+-- | How a window comes to a tag.
+type Arrival :: Type
+data Arrival = Arrival
+    { arrivalPlace :: !Place
+    -- ^ Where the window lands in the tag's order.
+    , arrivalFocus :: !Bool
+    {- ^ Whether the window takes the tag's focus. The first window of a
+    tag has the focus either way.
+    -}
+    }
+    deriving stock (Eq, Show)
+
+-- | The master place, with the tag's focus.
+defaultArrival :: Arrival
+defaultArrival = Arrival{arrivalPlace = AtMaster, arrivalFocus = True}
+
+{- | Make room on a tag for a window that is not on it. This gives the
+window's spot there, and the model with the tag's other windows moved to
+keep their order around it.
+-}
+arrive :: Arrival -> TagId -> Model -> (Spot, Model)
+arrive arrival tag model = (Spot{spotRank = rank, spotFocusedAt = focusedAt}, made)
+  where
+    ranked = IndexedMap.group (ByRank tag) (modelWindows model)
+    before = length (takeWhile ((/= focusOn tag model) . Just . snd) ranked)
+    -- With no window on the tag there is no focus, and every place is the first.
+    index = case arrivalPlace arrival of
+        AtMaster -> 0
+        AboveFocus -> min before (length ranked)
+        BelowFocus -> min (before + 1) (length ranked)
+        AtEnd -> length ranked
+    (rank, made)
+        | index == 0 = (maybe 0 (subtract 1 . fst) (listToMaybe ranked), model)
+        | index == length ranked = (aboveAll (map fst ranked), model)
+        | otherwise = (toInteger index, foldl' renumber model (zip [0 ..] ranked))
+    -- Between two windows there may be no free rank, so the tag's windows take new ranks around the new one.
+    renumber changed (place, (_, other)) = onSpot other tag (\spot -> spot{spotRank = if place < index then toInteger place else toInteger place + 1}) changed
+    focusedAt
+        | arrivalFocus arrival = nextFocus tag model
+        | otherwise = maybe 0 (subtract 1 . fst) (IndexedMap.groupMin (ByFocus tag) (modelWindows model))
 
 -- | A window's spot on a tag, if the window is on the tag.
 spotOn :: TagId -> Window -> Maybe Spot
@@ -259,15 +314,15 @@ connected output, and the window then changes its home output. A tag of
 an output that is not connected is refused. A window that is on the tag
 already keeps its place there, whatever its output.
 -}
-moveToTag :: TagId -> WindowId -> Model -> Either MoveError Model
-moveToTag tag window model = case IndexedMap.lookup window (modelWindows model) of
+moveToTag :: Arrival -> TagId -> WindowId -> Model -> Either MoveError Model
+moveToTag arrival tag window model = case IndexedMap.lookup window (modelWindows model) of
     Nothing -> Left (MoveUnknownWindow window)
     Just known
         | isNothing (spotOn tag known) && tagOutput tag `Map.notMember` modelOutputs model -> Left (MoveNotConnected (tagOutput tag))
         | otherwise ->
             let passed = foldr (passFocus window) model (NonEmpty.filter (/= tag) (windowTagIds known))
-                spot = fromMaybe (arrival tag passed) (spotOn tag known)
-             in Right (putWindow window known{windowOutput = tagOutput tag, windowSpots = NonEmptyMap.singleton (tagName tag) spot} passed)
+                (spot, made) = maybe (arrive arrival tag passed) (,passed) (spotOn tag known)
+             in Right (putWindow window known{windowOutput = tagOutput tag, windowSpots = NonEmptyMap.singleton (tagName tag) spot} made)
 
 -- | Why a tag cannot be added to a window or taken from it.
 type ToggleTagError :: Type
@@ -284,13 +339,15 @@ data ToggleTagError
 away. The window's place on its other tags does not change. A tag the
 window leaves passes its focus on. The window's last tag stays.
 -}
-toggleTag :: TagId -> WindowId -> Model -> Either ToggleTagError Model
-toggleTag tag window model = case IndexedMap.lookup window (modelWindows model) of
+toggleTag :: Arrival -> TagId -> WindowId -> Model -> Either ToggleTagError Model
+toggleTag arrival tag window model = case IndexedMap.lookup window (modelWindows model) of
     Nothing -> Left (ToggleTagUnknownWindow window)
     Just known
         | windowOutput known /= tagOutput tag -> Left (ToggleTagOtherOutput window (windowOutput known))
         | otherwise -> case spotOn tag known of
-            Nothing -> Right (putWindow window known{windowSpots = NonEmptyMap.insert (tagName tag) (arrival tag model) (windowSpots known)} model)
+            Nothing ->
+                let (spot, made) = arrive arrival tag model
+                 in Right (putWindow window known{windowSpots = NonEmptyMap.insert (tagName tag) spot (windowSpots known)} made)
             Just _ -> maybe (Left (ToggleTagLastTag window tag)) Right (leaveTag tag window known model)
 
 -- | Why a window cannot be closed on a tag.
