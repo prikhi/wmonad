@@ -1587,7 +1587,9 @@ Users extend wmonad in Haskell without forking it.
 - named commands
 - `onCommit`: a read-only snapshot after each transaction, replacing
   xmonad's `logHook`
-- event handlers, whose effects are async and time-limited
+- event handlers: pure `Act` code that runs after the core has handled
+  an event, such as a window closing (#343). The effects they return run
+  async and time-limited.
 
 **An `Extension` record** (proposal) doubles as a manifest. It lists the
 name, version, required compositor capabilities, state keys, rules,
