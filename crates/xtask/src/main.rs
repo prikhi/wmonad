@@ -40,6 +40,12 @@ enum Task {
         #[arg(default_value = ".")]
         root: PathBuf,
     },
+    /// Refuse a log target written by hand in Rust.
+    LogTargets {
+        /// The files to check; with none, every Rust file git knows under
+        /// `crates/`.
+        files: Vec<PathBuf>,
+    },
     /// Refuse writing to stdout or stderr outside a console module.
     ConsolePlaces {
         /// The files to check; with none, every Rust file git knows under
@@ -141,6 +147,7 @@ fn main() -> ExitCode {
     match Cli::parse().task {
         Task::NoEmDash { files } => finish(checks::no_em_dash::run(&files)),
         Task::AgentFiles { root } => finish(checks::agent_files::run(&root)),
+        Task::LogTargets { files } => finish(checks::log_targets::run(&files)),
         Task::NoSleep { files } => finish(checks::no_sleep::run(&files)),
         Task::ConsolePlaces { files } => finish(checks::console_places::run(&files)),
         Task::PropertyCaps { budgets, files } => {
