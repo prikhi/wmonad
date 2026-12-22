@@ -102,3 +102,11 @@ message Scores {
   // Scores by name.
   map<string, double> scores = 1 [(wmonad.since) = 0];
 }
+
+// A record that holds an enum of another family.
+message Shaded {
+  option (wmonad.message_since) = 0;
+
+  // The shade.
+  wmonad.other.v1.Sparse.Shade shade = 1 [(wmonad.since) = 0];
+}

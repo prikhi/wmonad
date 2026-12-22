@@ -1,0 +1,329 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | The generated codecs, through the fixture schema: every construct the
+generator writes, against hand-written CBOR bytes. The Rust codecs' tests
+in @crates/wmonad-proto/src/tests.rs@ hold the same values to the same bytes.
+-}
+module ProtocolTest (tests) where
+
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
+import Data.Foldable (for_)
+import Data.Int (Int32)
+import Data.List (findIndex, isPrefixOf, tails)
+import Data.Map.Strict qualified as Map
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Word (Word32, Word8)
+import Hedgehog (Gen, Property, forAll, property, tripping)
+import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
+import Test.Tasty (TestTree, testGroup)
+import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
+import Test.Tasty.Hedgehog (testProperty)
+import Text.Printf (printf)
+import WMonad.Protocol.Fixture.Other
+import WMonad.Protocol.Fixture.Sample
+import WMonad.Protocol.Wire (DecodeError (..), Problem (..), fromBytes, toBytes)
+
+tests :: TestTree
+tests =
+    testGroup
+        "Protocol"
+        [ testCase "a record with every shape round-trips" everyShape
+        , testCase "a record with every shape writes the bytes the Rust codecs write" sharedBytes
+        , testCase "a record is a map with integer keys" integerKeys
+        , testCase "absent optional fields and empty lists are left out" leftOut
+        , testCase "a reader skips keys it does not know" skipsUnknown
+        , testCase "a map without a length reads the same" indefiniteMap
+        , testCase "a missing or doubled key is refused" missingOrDoubled
+        , testCase "a value of the wrong type is refused" wrongType
+        , testCase "bytes after the message are refused" trailing
+        , testCase "an enum value the schema does not name is refused" unknownValue
+        , testCase "a oneof is a map of one key" oneKey
+        , testCase "a variant the schema does not name is refused" unknownVariant
+        , testCase "a oneof without exactly one key is refused" notOneVariant
+        , testCase "a map that gives one key twice is refused" mapKeyTwice
+        , testProperty "every record round-trips" roundTrips
+        , testCase "a map of floats round-trips" floatMap
+        , testCase "values at each width write the bytes the Rust codecs write" eachWidth
+        , testCase "text and bytes without a length read as their chunks" chunks
+        , testCase "integers and floats of another width are refused" otherWidths
+        ]
+
+bytes :: [Word8] -> ByteString
+bytes = ByteString.pack
+
+-- | Hexadecimal as bytes.
+unhex :: String -> ByteString
+unhex = ByteString.pack . go
+  where
+    go :: String -> [Word8]
+    go (high : low : rest) = read ['0', 'x', high, low] : go rest
+    go _ = []
+
+-- | Bytes as lower-case hexadecimal.
+hex :: ByteString -> String
+hex = concatMap (printf "%02x") . ByteString.unpack
+
+everything :: Everything
+everything =
+    Everything
+        { everythingFlag = True
+        , everythingSmall = 7
+        , everythingLarge = maxBound
+        , everythingSignedSmall = -3
+        , everythingSignedLarge = minBound
+        , everythingSingle = 1.5
+        , everythingDouble = -0.25
+        , everythingText = "héllo"
+        , everythingBlob = bytes [0, 1, 255]
+        , everythingKind = KindDialog
+        , everythingInner = EverythingInner{everythingInnerName = "in"}
+        , everythingPoint = Point{pointX = -1, pointY = 2}
+        , everythingNote = Just "n"
+        , everythingNumbers = [1, 2, 3]
+        , everythingInners = [EverythingInner{everythingInnerName = "a"}]
+        , everythingMarks = Map.fromList [("m", 9)]
+        , everythingChoice = ChoicePoint Point{pointX = 3, pointY = 4}
+        , everythingType = 5
+        }
+
+everyShape :: Assertion
+everyShape = fromBytes (toBytes everything) @?= Right everything
+
+{- | The bytes the Rust test @a_record_with_every_shape_writes_the_bytes_haskell_writes@
+holds the same value to, each item checked by hand against RFC 8949.
+-}
+sharedBytes :: Assertion
+sharedBytes = do
+    hex (toBytes everything) @?= everythingHex
+    fromBytes (unhex everythingHex) @?= Right everything
+
+-- | The bytes of 'everything', as the Rust test holds them.
+everythingHex :: String
+everythingHex =
+    mconcat
+        [ "b2"
+        , "01f5"
+        , "0207"
+        , "031bffffffffffffffff"
+        , "0422"
+        , "053b7fffffffffffffff"
+        , "06fa3fc00000"
+        , "07fbbfd0000000000000"
+        , "086668c3a96c6c6f"
+        , "09430001ff"
+        , "0a03"
+        , "0b"
+        , "a10162696e"
+        , "0ca201200202"
+        , "0d616e"
+        , "0e83010203"
+        , "0f81a1016161"
+        , "10a1616d09"
+        , "11a103a201030204"
+        , "1205"
+        ]
+
+integerKeys :: Assertion
+integerKeys = do
+    -- {1: 5}
+    toBytes (Exact 5) @?= bytes [0xa1, 0x01, 0x05]
+    -- {1: -1, 2: 2}
+    toBytes Point{pointX = -1, pointY = 2} @?= bytes [0xa2, 0x01, 0x20, 0x02, 0x02]
+
+leftOut :: Assertion
+leftOut = do
+    let sparse = everything{everythingNote = Nothing, everythingNumbers = [], everythingInners = [], everythingMarks = Map.empty}
+    -- 18 fields when all are present, 14 without the four.
+    ByteString.take 1 (toBytes everything) @?= bytes [0xa0 + 18]
+    ByteString.take 1 (toBytes sparse) @?= bytes [0xa0 + 14]
+    fromBytes (toBytes sparse) @?= Right sparse
+
+skipsUnknown :: Assertion
+skipsUnknown =
+    -- {1: 5, 99: "x"}
+    fromBytes (bytes [0xa2, 0x01, 0x05, 0x18, 0x63, 0x61, 0x78]) @?= Right (Exact 5)
+
+indefiniteMap :: Assertion
+indefiniteMap =
+    -- {_ 1: 5}
+    fromBytes (bytes [0xbf, 0x01, 0x05, 0xff]) @?= Right (Exact 5)
+
+missingOrDoubled :: Assertion
+missingOrDoubled = do
+    fromBytes @Exact (bytes [0xa0]) @?= Left (Refused "Exact" (Missing "count" 1))
+    fromBytes @Exact (bytes [0xa2, 0x01, 0x05, 0x01, 0x06]) @?= Left (Refused "Exact" (Duplicate 1))
+
+wrongType :: Assertion
+wrongType =
+    -- {1: "x"}
+    case fromBytes @Exact (bytes [0xa1, 0x01, 0x61, 0x78]) of
+        Left (NotCbor _ _) -> pure ()
+        other -> assertFailure ("expected NotCbor, got " <> show other)
+
+trailing :: Assertion
+trailing = fromBytes @Exact (bytes [0xa1, 0x01, 0x05, 0x00, 0x00]) @?= Left (Trailing 2)
+
+unknownValue :: Assertion
+unknownValue = do
+    let normal = everything{everythingKind = KindNormal}
+        written = toBytes normal
+    -- Positive control: the bytes as written decode.
+    fromBytes written @?= Right normal
+    -- Kind is key 10 and Normal is 1; 7 is a value Kind does not have.
+    let (before, after) = ByteString.breakSubstring (bytes [0x0a, 0x01]) written
+        changed = before <> bytes [0x0a, 0x07] <> ByteString.drop 2 after
+    ByteString.null after @?= False
+    fromBytes @Everything changed @?= Left (Refused "Kind" (UnknownValue 7))
+
+oneKey :: Assertion
+oneKey = do
+    -- {1: 4}
+    toBytes (ChoiceNumber 4) @?= bytes [0xa1, 0x01, 0x04]
+    fromBytes (bytes [0xa1, 0x01, 0x04]) @?= Right (ChoiceNumber 4)
+    -- {_ 1: 4}
+    fromBytes (bytes [0xbf, 0x01, 0x04, 0xff]) @?= Right (ChoiceNumber 4)
+
+unknownVariant :: Assertion
+unknownVariant =
+    -- {9: [1, 2]}
+    fromBytes @Choice (bytes [0xa1, 0x09, 0x82, 0x01, 0x02]) @?= Left (Refused "Choice" (UnknownVariant 9))
+
+notOneVariant :: Assertion
+notOneVariant = do
+    let notOne :: Int -> Either DecodeError Choice
+        notOne found = Left (Refused "Choice" (NotOneVariant found))
+    fromBytes @Choice (bytes [0xa0]) @?= notOne 0
+    fromBytes @Choice (bytes [0xa2, 0x01, 0x04, 0x01, 0x05]) @?= notOne 2
+    fromBytes @Choice (bytes [0xbf, 0xff]) @?= notOne 0
+    fromBytes @Choice (bytes [0xbf, 0x01, 0x04, 0x01, 0x05, 0xff]) @?= notOne 2
+
+mapKeyTwice :: Assertion
+mapKeyTwice = do
+    -- Positive control: {1: {"a": 1.0}} reads.
+    let one = bytes [0xa1, 0x01, 0xa1, 0x61, 0x61, 0xfb, 0x3f, 0xf0, 0, 0, 0, 0, 0, 0]
+    fromBytes one @?= Right Scores{scoresScores = Map.fromList [("a", 1)]}
+    -- {1: {"a": 1.0, "a": 1.0}}
+    let twice = bytes [0xa1, 0x01, 0xa2, 0x61, 0x61, 0xfb, 0x3f, 0xf0, 0, 0, 0, 0, 0, 0, 0x61, 0x61, 0xfb, 0x3f, 0xf0, 0, 0, 0, 0, 0, 0]
+    fromBytes @Scores twice @?= Left MapKeyTwice
+
+genText :: Gen Text
+genText = Gen.text (Range.linear 0 8) Gen.unicode
+
+genInner :: Gen EverythingInner
+genInner = EverythingInner <$> genText
+
+genPoint :: Gen Point
+genPoint = Point <$> Gen.int32 Range.linearBounded <*> Gen.int32 Range.linearBounded
+
+genChoice :: Gen Choice
+genChoice = Gen.choice [ChoiceNumber <$> Gen.word32 Range.linearBounded, ChoiceInner <$> genInner, ChoicePoint <$> genPoint]
+
+genEverything :: Gen Everything
+genEverything =
+    Everything
+        <$> Gen.bool
+        <*> Gen.word32 Range.linearBounded
+        <*> Gen.word64 Range.linearBounded
+        <*> Gen.int32 Range.linearBounded
+        <*> Gen.int64 Range.linearBounded
+        <*> Gen.float (Range.linearFrac (-1.0e6) 1.0e6)
+        <*> Gen.double (Range.linearFrac (-1.0e12) 1.0e12)
+        <*> genText
+        <*> Gen.bytes (Range.linear 0 64)
+        <*> Gen.enumBounded
+        <*> genInner
+        <*> genPoint
+        <*> Gen.maybe genText
+        <*> Gen.list (Range.linear 0 8) (Gen.word32 Range.linearBounded)
+        <*> Gen.list (Range.linear 0 4) genInner
+        <*> Gen.map (Range.linear 0 4) ((,) <$> genText <*> Gen.word64 Range.linearBounded)
+        <*> genChoice
+        <*> Gen.word32 Range.linearBounded
+
+roundTrips :: Property
+roundTrips = property $ do
+    value <- forAll genEverything
+    tripping value toBytes fromBytes
+
+floatMap :: Assertion
+floatMap = do
+    let value = Scores{scoresScores = Map.fromList [("a", 0.5), ("b", -2)]}
+    fromBytes (toBytes value) @?= Right value
+
+{- | Each width of an integer's head, at its edges, and the other new
+constructs of the fixture. The Rust test
+@values_at_each_width_write_the_bytes_haskell_writes@ holds the same
+values to the same bytes.
+-}
+eachWidth :: Assertion
+eachWidth = do
+    let counts :: [(Word32, String)]
+        counts =
+            [ (23, "a10117")
+            , (24, "a1011818")
+            , (255, "a10118ff")
+            , (256, "a101190100")
+            , (65535, "a10119ffff")
+            , (65536, "a1011a00010000")
+            , (maxBound, "a1011affffffff")
+            ]
+    for_ counts $ \(count, written) -> do
+        hex (toBytes (Exact count)) @?= written
+        fromBytes (unhex written) @?= Right (Exact count)
+    let xs :: [(Int32, String)]
+        xs =
+            [ (-24, "a201370200")
+            , (-25, "a20138180200")
+            , (minBound, "a2013a7fffffff0200")
+            , (maxBound, "a2011a7fffffff0200")
+            ]
+    for_ xs $ \(x, written) -> do
+        hex (toBytes Point{pointX = x, pointY = 0}) @?= written
+        fromBytes (unhex written) @?= Right Point{pointX = x, pointY = 0}
+    let sparse = Sparse{sparseShade = Just SparseShadeDark, sparseData = Just (bytes [1]), sparseTags = [], sparseFar = Just 24}
+        emptySparse = Sparse{sparseShade = Nothing, sparseData = Nothing, sparseTags = [], sparseFar = Nothing}
+    hex (toBytes EverythingInner{everythingInnerName = Text.replicate 24 "a"}) @?= "a1017818" <> concat (replicate 24 "61")
+    hex (toBytes Empty) @?= "a0"
+    hex (toBytes emptySparse) @?= "a0"
+    hex (toBytes sparse) @?= "a3010102410118181818"
+    hex (toBytes Shaded{shadedShade = SparseShadeDark}) @?= "a10101"
+    fromBytes (unhex "a3010102410118181818") @?= Right sparse
+    fromBytes (unhex "a0") @?= Right emptySparse
+    fromBytes (unhex "a0") @?= Right Empty
+
+{- | Text and bytes without a length, as chunks with one. The Rust test
+@text_and_bytes_without_a_length_read_as_their_chunks@ reads the same
+bytes the same way.
+-}
+chunks :: Assertion
+chunks = do
+    -- {1: (_ "a", "b")}
+    fromBytes (unhex "a1017f61616162ff") @?= Right EverythingInner{everythingInnerName = "ab"}
+    -- {2: (_ h'01', h'02')}
+    fmap sparseData (fromBytes (unhex "a1025f41014102ff")) @?= Right (Just (bytes [1, 2]))
+
+{- | The widths the schema's types do not allow. The Rust test
+@integers_and_floats_of_another_width_are_refused@ refuses the same bytes.
+-}
+otherWidths :: Assertion
+otherWidths = do
+    let replaced old new = case findIndex (old `isPrefixOf`) (tails everythingHex) of
+            Just at -> take at everythingHex <> new <> drop (at + length old) everythingHex
+            Nothing -> error ("not in the bytes: " <> old)
+        notCbor :: (Show a) => Either DecodeError a -> Assertion
+        notCbor = \case
+            Left (NotCbor _ _) -> pure ()
+            other -> assertFailure ("expected NotCbor, got " <> show other)
+    -- Positive control: the bytes as written decode.
+    fromBytes (unhex everythingHex) @?= Right everything
+    -- {1: 5}, the count in eight bytes.
+    notCbor (fromBytes @Exact (unhex "a1011b0000000000000005"))
+    -- {1: -5, 2: 0}, x in eight bytes.
+    notCbor (fromBytes @Point (unhex "a2013b00000000000000040200"))
+    -- The single as a half-precision 1.5.
+    notCbor (fromBytes @Everything (unhex (replaced "06fa3fc00000" "06f93e00")))
+    -- The double as a single-precision -0.25.
+    notCbor (fromBytes @Everything (unhex (replaced "07fbbfd0000000000000" "07fabe800000")))

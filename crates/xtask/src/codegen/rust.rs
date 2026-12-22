@@ -8,6 +8,8 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
+use super::File;
+use super::names::{pascal, type_name, value_case};
 use super::schema::{Body, Enum, Family, Field, Message, Name, Oneof, Schema, Shape, Type};
 
 /// Rust's reserved words that a field name writes as a raw identifier.
@@ -21,15 +23,6 @@ const KEYWORDS: [&str; 48] = [
 /// Reserved words that cannot be raw identifiers; a field so named gets a
 /// trailing underscore.
 const NOT_RAW: [&str; 4] = ["self", "Self", "crate", "super"];
-
-/// One generated file: its path under the module's folder, and its text.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct File {
-    /// The file name, such as `windows.rs` or `mod.rs`.
-    pub(crate) name: String,
-    /// Its text.
-    pub(crate) text: String,
-}
 
 /// The Rust files for `schema`, for a module at `module` (such as
 /// `crate::generated`) whose items have the visibility `vis` (`pub`, or
@@ -96,25 +89,6 @@ struct Ctx<'a> {
     family: &'a str,
     module: &'a str,
     vis: &'a str,
-}
-
-/// `Window.Rect` as a Rust type name: `WindowRect`.
-fn type_name(name: &str) -> String {
-    name.split('.').collect()
-}
-
-/// `snake_case` or `SCREAMING_CASE` as `PascalCase`.
-fn pascal(name: &str) -> String {
-    name.split('_')
-        .filter(|part| !part.is_empty())
-        .map(|part| {
-            let lower = part.to_lowercase();
-            let mut chars = lower.chars();
-            chars.next().map_or_else(String::new, |first| {
-                first.to_uppercase().chain(chars).collect()
-            })
-        })
-        .collect()
 }
 
 /// A field name as a Rust identifier.
@@ -227,9 +201,7 @@ impl Ctx<'_> {
 
     fn enumeration(&self, out: &mut String, e: &Enum) {
         let name = type_name(&e.name);
-        let last = e.name.rsplit('.').next().unwrap_or(&e.name);
-        let prefix = format!("{}_", to_screaming(last));
-        let case = |value: &str| pascal(value.strip_prefix(&prefix).unwrap_or(value));
+        let case = |value: &str| value_case(&e.name, value);
         doc(out, &e.doc, "");
         writeln!(out, "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]").unwrap_or_default();
         writeln!(out, "{} enum {name} {{", self.vis).unwrap_or_default();
@@ -272,6 +244,21 @@ impl Ctx<'_> {
         let name = type_name(&m.name);
         doc(out, &m.doc, "");
         writeln!(out, "{}", self.derives(m)).unwrap_or_default();
+        if fields.is_empty() {
+            // A message with no fields is a unit struct, whose reader skips
+            // every key.
+            writeln!(out, "{} struct {name};\n", self.vis).unwrap_or_default();
+            writeln!(out, "impl Wire for {name} {{").unwrap_or_default();
+            write_record(out, fields);
+            writeln!(
+                out,
+                "    fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {{\n        wire::entries(r, {:?}, |r, _| wire::skip(r))?;\n        Ok(Self)\n    }}\n}}\n",
+                m.name
+            )
+            .unwrap_or_default();
+            message_impl(out, &name);
+            return;
+        }
         writeln!(out, "{} struct {name} {{", self.vis).unwrap_or_default();
         for f in fields {
             doc(out, &f.doc, "    ");
@@ -410,18 +397,6 @@ fn message_impl(out: &mut String, name: &str) {
     ).unwrap_or_default();
 }
 
-/// `WindowKind` as `WINDOW_KIND`, the prefix of its values' names.
-fn to_screaming(name: &str) -> String {
-    let mut out = String::new();
-    for (i, c) in name.chars().enumerate() {
-        if c.is_uppercase() && i > 0 {
-            out.push('_');
-        }
-        out.extend(c.to_uppercase());
-    }
-    out
-}
-
 /// The record's `write`: a map of its present fields.
 fn write_record(out: &mut String, fields: &[Field]) {
     writeln!(
@@ -520,10 +495,6 @@ mod tests {
 
     #[test]
     fn names_become_rust_names() {
-        assert_eq!(type_name("Window.Rect"), "WindowRect");
-        assert_eq!(pascal("KIND_DIALOG"), "KindDialog");
-        assert_eq!(pascal("new_window"), "NewWindow");
-        assert_eq!(to_screaming("WindowKind"), "WINDOW_KIND");
         assert_eq!(ident("type"), "r#type");
         assert_eq!(ident("try"), "r#try");
         assert_eq!(ident("self"), "self_");

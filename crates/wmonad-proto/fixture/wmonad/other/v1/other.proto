@@ -16,3 +16,32 @@ message Point {
   // Down.
   int32 y = 2 [(wmonad.since) = 0];
 }
+
+// A record with no fields.
+message Empty {
+  option (wmonad.message_since) = 0;
+}
+
+// A record whose fields may all be left out.
+message Sparse {
+  option (wmonad.message_since) = 0;
+
+  // A shade, which may be missing.
+  optional Shade shade = 1 [(wmonad.since) = 0];
+  // Some bytes, which may be missing; named with a Haskell keyword.
+  optional bytes data = 2 [(wmonad.since) = 0];
+  // Some tags.
+  repeated string tags = 3 [(wmonad.since) = 0];
+  // A count under a key of two bytes.
+  optional uint32 far = 24 [(wmonad.since) = 0];
+
+  // A shade of a record, an enum inside a message.
+  enum Shade {
+    option (wmonad.enum_since) = 0;
+
+    // No shade is known.
+    SHADE_UNSPECIFIED = 0 [(wmonad.value_since) = 0];
+    // A dark shade.
+    SHADE_DARK = 1 [(wmonad.value_since) = 0];
+  }
+}

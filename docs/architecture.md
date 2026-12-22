@@ -353,10 +353,14 @@ Known Smithay gaps:
 Smithay is pinned by git revision. Only the compositor crates may use git
 dependencies, and a cargo-deny rule enforces that.
 
-**Generated code.** `just gen` writes Rust into `wmonad-proto` and, once
-its Haskell half exists, Haskell into `haskell/wmonad/`. The output is
-committed, so a Hackage build never needs Rust. A check regenerates the
-code and fails on any difference.
+**Generated code.** `just gen` writes Rust into `wmonad-proto` and
+Haskell into `wmonad:runtime`, as `WMonad.Protocol.Generated`, one module
+per family on the hand-written `WMonad.Protocol.Wire`. A fixture schema
+that uses every construct the generator writes gets codecs on both sides
+too, for the tests only. Both sides' tests hold one of its values to the
+same bytes. The output is committed, so a Hackage build never needs
+Rust. Issue #15 adds the check that regenerates the code and fails on any
+difference.
 
 **Haskell tiers.** `wmonad:core` is the pure model. It depends on no
 `process`, `network`, `unix` or `stm`.

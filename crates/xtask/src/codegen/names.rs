@@ -1,0 +1,58 @@
+//! The schema's names as the names of generated types and values, shared by
+//! the Rust and the Haskell emitters.
+
+/// `Window.Rect` as a type name: `WindowRect`.
+pub(crate) fn type_name(name: &str) -> String {
+    name.split('.').collect()
+}
+
+/// `snake_case` or `SCREAMING_CASE` as `PascalCase`.
+pub(crate) fn pascal(name: &str) -> String {
+    name.split('_')
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let lower = part.to_lowercase();
+            let mut chars = lower.chars();
+            chars.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(chars).collect()
+            })
+        })
+        .collect()
+}
+
+/// An enum value's own name: `KIND_DIALOG` of the enum `Kind`, or of a
+/// nested `Window.Kind`, as `Dialog`. A value without the enum's prefix
+/// keeps its whole name.
+pub(crate) fn value_case(enumeration: &str, value: &str) -> String {
+    let last = enumeration.rsplit('.').next().unwrap_or(enumeration);
+    let prefix = format!("{}_", to_screaming(last));
+    pascal(value.strip_prefix(&prefix).unwrap_or(value))
+}
+
+/// `WindowKind` as `WINDOW_KIND`, the prefix of its values' names.
+fn to_screaming(name: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in name.chars().enumerate() {
+        if c.is_uppercase() && i > 0 {
+            out.push('_');
+        }
+        out.extend(c.to_uppercase());
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_become_type_and_value_names() {
+        assert_eq!(type_name("Window.Rect"), "WindowRect");
+        assert_eq!(pascal("KIND_DIALOG"), "KindDialog");
+        assert_eq!(pascal("new_window"), "NewWindow");
+        assert_eq!(to_screaming("WindowKind"), "WINDOW_KIND");
+        assert_eq!(value_case("Kind", "KIND_DIALOG"), "Dialog");
+        assert_eq!(value_case("Window.Kind", "KIND_NORMAL"), "Normal");
+        assert_eq!(value_case("Kind", "OTHER"), "Other");
+    }
+}

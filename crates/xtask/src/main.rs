@@ -171,6 +171,9 @@ enum Task {
         /// The rustfmt that lays out the Rust.
         #[arg(long, default_value = "rustfmt")]
         rustfmt: PathBuf,
+        /// The fourmolu that lays out the Haskell.
+        #[arg(long, default_value = "fourmolu")]
+        fourmolu: PathBuf,
         /// The repository root.
         #[arg(default_value = ".")]
         root: PathBuf,
@@ -237,7 +240,17 @@ fn main() -> ExitCode {
             );
             finish(checks::unsafe_crates::run(&root, reports, since.as_deref()))
         }
-        Task::Gen { rustfmt, root } => match codegen::run(&root, &rustfmt) {
+        Task::Gen {
+            rustfmt,
+            fourmolu,
+            root,
+        } => match codegen::run(
+            &root,
+            &codegen::Formatters {
+                rustfmt: &rustfmt,
+                fourmolu: &fourmolu,
+            },
+        ) {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => fail("gen", &err),
         },

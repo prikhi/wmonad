@@ -94,6 +94,7 @@ library runtime
   hs-source-dirs: runtime
   -- cabal-gild: discover runtime
   exposed-modules:
+    WMonad.Protocol.Wire
     WMonad.Runtime
     WMonad.Runtime.Control
     WMonad.Runtime.Control.Internal
@@ -103,9 +104,12 @@ library runtime
     aeson >=2.2 && <2.3,
     base >=4.21 && <4.23,
     bytestring >=0.12 && <0.13,
+    cborg >=0.2.10 && <0.4,
+    containers >=0.7 && <0.9,
     filepath >=1.5 && <1.6,
     network >=3.2 && <3.3,
     text >=2.1 && <2.2,
+    transformers >=0.6 && <0.7,
     unix >=2.8 && <2.9,
     wmonad:core,
 
@@ -157,8 +161,11 @@ test-suite wmonad-test
     LayoutTest
     ModelTagsTest
     ModelTest
+    ProtocolTest
     PublicLayoutTest
     SocketTest
+    WMonad.Protocol.Fixture.Other
+    WMonad.Protocol.Fixture.Sample
     WMonad.Runtime.Control.InternalTest
     WMonad.Test
     WMonad.Test.Assert
