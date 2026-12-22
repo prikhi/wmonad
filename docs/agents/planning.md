@@ -56,6 +56,10 @@ Outside contributors claim an issue with a draft pull request that has
 - **Make each behavior a config value** with a default. If it must be
   fixed, say why in the docs that describe it
   (`docs/adr/0015-behavior-is-a-config-value.md`).
+- **A value that picks a window, a tag or an output** is a function over
+  the public reads. Each choice that the library offers is a value of
+  that function with a checked name beside it. A choice that needs a private read shows a missing
+  public one: make it public.
 - Stay inside the issue's acceptance criteria and its out-of-scope list.
   Anything else you find becomes a new issue. File it, and name it in
   your report.
