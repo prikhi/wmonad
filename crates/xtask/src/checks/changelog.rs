@@ -8,6 +8,7 @@ use std::path::Path;
 
 use thiserror::Error;
 
+use crate::command;
 use crate::files;
 use crate::refusal::Refusal;
 
@@ -140,21 +141,10 @@ fn has_reason(text: &str) -> bool {
 
 /// Run git with `args` in `dir`, and return what it printed.
 fn git(dir: &Path, args: &[&str]) -> Result<String, ChangelogError> {
-    let error = |reason: String| ChangelogError {
+    command::stdout(files::git(dir).args(args)).map_err(|e| ChangelogError {
         args: args.join(" "),
-        reason,
-    };
-    let out = files::git(dir)
-        .args(args)
-        .output()
-        .map_err(|e| error(e.to_string()))?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    } else {
-        Err(error(
-            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        ))
-    }
+        reason: e.to_string(),
+    })
 }
 
 #[cfg(test)]

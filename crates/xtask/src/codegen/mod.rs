@@ -16,6 +16,7 @@ use std::process::Command;
 
 use thiserror::Error;
 
+use crate::command;
 use crate::files;
 
 /// The real schema, from the repository root.
@@ -136,22 +137,12 @@ fn write_folder(out: &Path, files: &[rust::File], rustfmt: &Path) -> Result<(), 
 
 /// Lay out one Rust file with rustfmt, for the workspace's edition.
 fn format(path: &Path, rustfmt: &Path) -> Result<(), GenError> {
-    let out = Command::new(rustfmt)
-        .args(["--edition", "2024"])
-        .arg(path)
-        .output()
+    command::stdout(Command::new(rustfmt).args(["--edition", "2024"]).arg(path))
+        .map(drop)
         .map_err(|e| GenError::Format {
             path: path.to_path_buf(),
             reason: e.to_string(),
-        })?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(GenError::Format {
-            path: path.to_path_buf(),
-            reason: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
         })
-    }
 }
 
 #[cfg(test)]

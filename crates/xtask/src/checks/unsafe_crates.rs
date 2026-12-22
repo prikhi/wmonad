@@ -16,6 +16,7 @@ use regex::Regex;
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::command;
 use crate::files::{self, ReadError};
 use crate::refusal::Refusal;
 use crate::regexes::pattern;
@@ -288,13 +289,8 @@ fn allow_list(rules: &str) -> Result<BTreeSet<String>, UnsafeCratesError> {
 /// The workspace crates under `root/crates` that ship: every folder with a
 /// `Cargo.toml`, minus the tools.
 fn shipped(root: &Path) -> Result<Vec<String>, UnsafeCratesError> {
-    let mut crates: Vec<String> = files::entries(&root.join("crates"))?
-        .into_iter()
-        .filter(|entry| entry.path().join("Cargo.toml").is_file())
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .filter(|name| !TOOLS.contains(&name.as_str()))
-        .collect();
-    crates.sort();
+    let mut crates = files::crate_names(root)?;
+    crates.retain(|name| !TOOLS.contains(&name.as_str()));
     Ok(crates)
 }
 
@@ -306,19 +302,14 @@ fn geiger_report(cargo: &Path, krate: &str, manifest: &Path) -> Result<String, U
         reason,
     };
     let manifest = std::path::absolute(manifest).map_err(|e| failed(e.to_string()))?;
-    let out = Command::new(cargo)
-        .arg("geiger")
-        .arg("--manifest-path")
-        .arg(&manifest)
-        .args(["--offline", "--output-format", "Json"])
-        .output()
-        .map_err(|e| failed(e.to_string()))?;
-    if !out.status.success() {
-        return Err(failed(
-            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        ));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    command::stdout(
+        Command::new(cargo)
+            .arg("geiger")
+            .arg("--manifest-path")
+            .arg(&manifest)
+            .args(["--offline", "--output-format", "Json"]),
+    )
+    .map_err(|e| failed(e.to_string()))
 }
 
 /// The refusals for `krate` from its cargo-geiger `report`.

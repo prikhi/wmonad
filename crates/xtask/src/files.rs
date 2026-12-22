@@ -8,6 +8,8 @@ use std::process::Command;
 
 use thiserror::Error;
 
+use crate::command;
+
 /// `git ls-files` could not run or failed.
 #[derive(Debug, Error)]
 #[error("could not list the files git knows about: {0}")]
@@ -54,17 +56,13 @@ pub(crate) fn git(dir: &Path) -> Command {
 ///
 /// Fails when git cannot run or refuses.
 pub(crate) fn git_files(dir: &Path, pathspecs: &[&str]) -> Result<Vec<PathBuf>, ListError> {
-    let out = git(dir)
-        .args(["ls-files", "-z", "-co", "--exclude-standard", "--"])
-        .args(pathspecs)
-        .output()
-        .map_err(|e| ListError(e.to_string()))?;
-    if !out.status.success() {
-        return Err(ListError(
-            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        ));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout)
+    let listed = command::stdout(
+        git(dir)
+            .args(["ls-files", "-z", "-co", "--exclude-standard", "--"])
+            .args(pathspecs),
+    )
+    .map_err(|e| ListError(e.to_string()))?;
+    Ok(listed
         .split('\0')
         .filter(|name| !name.is_empty())
         .map(PathBuf::from)
@@ -80,21 +78,11 @@ pub(crate) fn git_files(dir: &Path, pathspecs: &[&str]) -> Result<Vec<PathBuf>, 
 /// Fails when git cannot find where the branch left `base` or list the
 /// changes.
 pub(crate) fn changed_since(dir: &Path, base: &str) -> Result<Vec<String>, ChangedError> {
-    let run = |args: &[&str]| -> Result<String, ChangedError> {
-        let failed = |reason: String| ChangedError {
+    let run = |args: &[&str]| {
+        command::stdout(git(dir).args(args)).map_err(|e| ChangedError {
             base: base.to_owned(),
-            reason,
-        };
-        let out = git(dir)
-            .args(args)
-            .output()
-            .map_err(|e| failed(e.to_string()))?;
-        if !out.status.success() {
-            return Err(failed(
-                String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-            ));
-        }
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+            reason: e.to_string(),
+        })
     };
     let left = run(&["merge-base", base, "HEAD"])?;
     let mut changed = run(&["diff", "--name-only", "-z", "--no-renames", left.trim()])?;
@@ -201,6 +189,22 @@ pub(crate) fn entries(dir: &Path) -> Result<Vec<fs::DirEntry>, ReadError> {
         .map_err(error)?
         .collect::<Result<_, _>>()
         .map_err(error)
+}
+
+/// The names of the workspace's crates: the folders under `root/crates`
+/// that hold a `Cargo.toml`, sorted.
+///
+/// # Errors
+///
+/// Fails when `root/crates` is missing or cannot be read.
+pub(crate) fn crate_names(root: &Path) -> Result<Vec<String>, ReadError> {
+    let mut names: Vec<String> = entries(&root.join("crates"))?
+        .into_iter()
+        .filter(|entry| entry.path().join("Cargo.toml").is_file())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    Ok(names)
 }
 
 /// As [`entries`], but a missing folder has none.
@@ -378,6 +382,21 @@ mod tests {
         assert!(entries_if_any(&dir.path().join("gone")).unwrap().is_empty());
         // A file in place of a folder is still an error.
         entries_if_any(&dir.path().join("here/a.md")).unwrap_err();
+    }
+
+    #[test]
+    fn crate_names_are_the_folders_with_a_manifest_sorted() {
+        // Made in neither sorted nor reverse-sorted order, so a folder
+        // listing in either order still needs the sort.
+        let dir = crate::support::tree(&[
+            ("crates/b/Cargo.toml", ""),
+            ("crates/c/Cargo.toml", ""),
+            ("crates/a/Cargo.toml", ""),
+            ("crates/notes/README.md", ""),
+            ("crates/d/Cargo.toml/inner", ""),
+        ]);
+        assert_eq!(crate_names(dir.path()).unwrap(), ["a", "b", "c"]);
+        crate_names(&dir.path().join("crates/a")).unwrap_err();
     }
 
     #[test]
