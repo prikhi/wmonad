@@ -25,9 +25,9 @@ module WMonad.Core (
 import Data.Either (fromRight)
 import Data.Kind (Type)
 import Data.List (mapAccumL)
-import Data.List.NonEmpty (NonEmpty)
+import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Maybe (listToMaybe)
-import WMonad.Core.Layout (MasterRatio, Rect, defaultMasterRatio, tall)
+import WMonad.Core.Layout (Layout, Rect, Tiling, arrange, defaultTiling, tall)
 import WMonad.Core.Model (
     Model,
     connectOutput,
@@ -49,18 +49,21 @@ import WMonad.Core.Time (Time (Time))
 -- | The settings a config chooses.
 type Config :: Type
 data Config = Config
-    { configMasterRatio :: !MasterRatio
-    -- ^ The share of the screen the master window takes.
+    { configTiling :: !Tiling
+    -- ^ The master ratio and the master count every tag starts with.
+    , configLayouts :: !(NonEmpty Layout)
+    -- ^ The layouts a tag can have. Every tag starts with the first.
     , configTags :: !(NonEmpty TagName)
     -- ^ The tags every output gets, in the order the bar shows them.
     }
-    deriving stock (Eq, Show)
+    deriving stock (Show)
 
--- | The settings with no changes: tags @1@ to @9@.
+-- | The settings with no changes: the tall layout, and tags @1@ to @9@.
 defaultConfig :: Config
 defaultConfig =
     Config
-        { configMasterRatio = defaultMasterRatio
+        { configTiling = defaultTiling
+        , configLayouts = tall :| []
         , configTags = defaultTagNames
         }
 
@@ -117,8 +120,10 @@ layout config model =
     [ SetGeometry window tile
     | output <- outputIds model
     , Just rect <- [rectOf output model]
-    , (window, tile) <- tall (configMasterRatio config) rect (visibleOn output model)
+    , (window, tile) <- arrange first (configTiling config) rect (visibleOn output model)
     ]
+  where
+    first :| _ = configLayouts config
 
 -- | Run a list of events from a model, and collect each event's effects.
 run :: Config -> Model -> [Event] -> (Model, [[Effect]])
