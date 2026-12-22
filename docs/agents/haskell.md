@@ -69,9 +69,9 @@ here are the design. Where the code differs, the code is the truth.
 - Document every export, including types, records and their fields, as
   you write it: what a caller sees, not how it works.
 - Build clean with the warnings that the `warnings` stanza in
-  `wmonad.cabal` turns on. `-Werror` is on only in the flake's build and
-  CI, so warnings never block you while you edit, and never in the
-  published `.cabal` file.
+  `wmonad.cabal` turns on. `-Werror` is on only in the flake's build, CI
+  and `just check-fast`. So warnings never block you while you edit, and
+  the published `.cabal` file has no `-Werror`.
 - Common language extensions, such as `TypeFamilies`, need no ask. Ask
   before you add any extension that weakens type checking or changes how
   code compiles or runs. Some examples are `IncoherentInstances`,

@@ -43,7 +43,7 @@ outside contributor.
 ```sh
 nix develop        # the dev shell, which also installs the git hooks
 just               # list the recipes
-just check-fast    # format, lint, spelling, rule files, prose, doc snippets, the checks' tests (pre-push)
+just check-fast    # format, lint, spelling, rule files, prose, doc snippets, the Haskell build, the checks' tests (pre-push)
 just check         # everything CI runs on master (flake checks, every mutant)
 ```
 
