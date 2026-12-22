@@ -44,6 +44,18 @@ Outside contributors claim an issue with a draft pull request that has
   test when a claim has no evidence. If the evidence contradicts the
   issue, ask the owner in your session and stop. File an issue for each
   later issue that the answer changes.
+- **Give each behavior a source.** A behavior is something a user sees,
+  such as what a key does, where a window lands, a default or a policy.
+  Its source is an ADR, an issue that states the behavior outright, or
+  the owner's ruling. A behavior with no source is a question for the
+  owner, as below.
+- **Read what wmonad replaces.** Before you pick a default, read how
+  xmonad and awesome behave today, in their source. Read the owner's
+  public configs of both as well. An ADR or a ruling wins where they
+  differ. Say where wmonad differs on purpose.
+- **Make each behavior a config value** with a default. If it must be
+  fixed, say why in the docs that describe it
+  (`docs/adr/0015-behavior-is-a-config-value.md`).
 - Stay inside the issue's acceptance criteria and its out-of-scope list.
   Anything else you find becomes a new issue. File it, and name it in
   your report.
@@ -53,7 +65,8 @@ Outside contributors claim an issue with a draft pull request that has
 - **A question only the owner can answer:** ask it in your session, in
   one or two plain sentences, and stop. Never ask it only on GitHub.
   Contentious design choices (`docs/adr/README.md` says which), public
-  names and changes to an accepted ADR are such questions.
+  names, a behavior with no source and changes to an accepted ADR are
+  such questions.
   ADRs are the one-page decision records in `docs/adr/`.
 - **While you wait for the answer:** you may add `S-needs-owner` to mark
   the issue as waiting. Remove the label when the owner answers, and
