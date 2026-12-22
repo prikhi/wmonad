@@ -13,6 +13,7 @@ use regex::Regex;
 
 use crate::files::{self, ReadError};
 use crate::refusal::Refusal;
+use crate::regexes::pattern;
 
 const PACKAGE: &str = "haskell/wmonad";
 const LIST: &str = "haskell/wmonad/core-reexports.txt";
@@ -25,11 +26,6 @@ static PRIVATE: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?m)^\s+visibility:
 static BLOCK_COMMENT: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?s)\{-.*?-\}"));
 static LINE_COMMENT: LazyLock<Regex> = LazyLock::new(|| pattern(r"--[^\n]*"));
 static NOT_SPACE: LazyLock<Regex> = LazyLock::new(|| pattern(r"\S"));
-
-/// A pattern written in this file, which the tests compile.
-fn pattern(text: &str) -> Regex {
-    Regex::new(text).unwrap_or_else(|err| unreachable!("a fixed pattern compiles: {err}"))
-}
 
 /// The core showing through the public library.
 #[derive(Debug, PartialEq, Eq)]
@@ -154,9 +150,7 @@ mod tests {
     /// file whose core stanza has `visibility`.
     fn refusals(module: &str, list: &str, visibility: &str) -> Vec<CoreReexports> {
         let dir = tempfile::tempdir().unwrap();
-        let src = dir.path().join(PACKAGE).join("src");
-        fs::create_dir_all(&src).unwrap();
-        fs::write(src.join("WMonad.hs"), module).unwrap();
+        crate::support::write_file(&dir.path().join(PACKAGE).join("src/WMonad.hs"), module);
         fs::write(dir.path().join(LIST), list).unwrap();
         fs::write(
             dir.path().join(PACKAGE).join("wmonad.cabal"),
@@ -245,13 +239,10 @@ mod tests {
 
     #[test]
     fn the_list_skips_comments_and_blank_lines() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::create_dir_all(dir.path().join(PACKAGE)).unwrap();
-        fs::write(
-            dir.path().join(LIST),
+        let dir = crate::support::tree(&[(
+            LIST,
             "# A comment\n\n  WMonad.Core.A  \n   \nWMonad.Core.B\n",
-        )
-        .unwrap();
+        )]);
         let expected: BTreeSet<String> =
             ["WMonad.Core.A", "WMonad.Core.B"].map(str::to_owned).into();
         assert_eq!(allowed(dir.path()).unwrap(), expected);

@@ -15,6 +15,7 @@ use regex::Regex;
 
 use crate::files::{self, ReadError};
 use crate::refusal::Refusal;
+use crate::regexes::pattern;
 
 const HLINT: &str = ".hlint.yaml";
 static MODULE: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?m)^module\s+([\w.]+)"));
@@ -26,11 +27,6 @@ static FENCE: LazyLock<Regex> = LazyLock::new(|| {
         r"^\s*- \{name: \[([\w.]+)\.Internal, ([\w.]+)\.Internal\.\*\*\], within: \[([\w.]+), ([\w.]+)\.\*\*\]\}\s*$",
     )
 });
-
-/// A pattern written in this file, which the tests compile.
-fn pattern(text: &str) -> Regex {
-    Regex::new(text).unwrap_or_else(|err| unreachable!("a fixed pattern compiles: {err}"))
-}
 
 /// The fence line for the tree `X` of `X.Internal`.
 fn fence_line(tree: &str) -> String {
@@ -204,8 +200,7 @@ mod tests {
                 .path()
                 .join("haskell")
                 .join(format!("{}.hs", module.replace('.', "/")));
-            fs::create_dir_all(file.parent().unwrap()).unwrap();
-            fs::write(file, format!("module {module} () where\n")).unwrap();
+            crate::support::write_file(&file, &format!("module {module} () where\n"));
         }
         run(dir.path()).unwrap()
     }

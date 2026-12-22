@@ -14,6 +14,7 @@ use thiserror::Error;
 
 use crate::files::{self, ListError, ReadError};
 use crate::refusal::{Refusal, report};
+use crate::regexes::pattern;
 
 const MONTHS: &str =
     "January|February|March|April|May|June|July|August|September|October|November|December";
@@ -47,9 +48,7 @@ static KINDS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
     ]
     .into_iter()
     .map(|(text, kind)| {
-        let pattern = Regex::new(&format!("(?i){text}"))
-            .unwrap_or_else(|err| unreachable!("a fixed pattern compiles: {err}"));
-        (pattern, kind)
+        (pattern(&format!("(?i){text}")), kind)
     })
     .collect()
 });
@@ -115,15 +114,9 @@ pub(crate) enum RuleHistoryError {
 ///
 /// Fails when the rule files cannot be listed or read.
 pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<History>, RuleHistoryError> {
-    let listed;
-    let paths = if paths.is_empty() {
-        listed = files::git_files(Path::new("."), &["AGENTS.md", "docs/agents/*.md"])?;
-        &listed
-    } else {
-        paths
-    };
+    let paths = files::given_or_listed(Path::new("."), paths, &["AGENTS.md", "docs/agents/*.md"])?;
     let mut refusals = Vec::new();
-    for path in paths {
+    for path in paths.iter() {
         refusals.extend(check(path, &files::read(path)?));
     }
     Ok(refusals)

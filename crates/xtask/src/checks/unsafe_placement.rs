@@ -6,16 +6,15 @@
 //! the unsafe crate.
 
 use std::collections::BTreeSet;
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use regex::Regex;
 use thiserror::Error;
 
-use crate::files::{self, ReadError};
+use crate::files::{self, ReadError, TomlError};
 use crate::refusal::Refusal;
+use crate::regexes::pattern;
 
 const UNSAFE_CRATES: [&str; 1] = ["wmonad-backend"];
 const FORBID: &str = "#![forbid(unsafe_code)]";
@@ -24,11 +23,6 @@ const DEPENDENCY_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build
 
 static WORD: LazyLock<Regex> = LazyLock::new(|| pattern(r"\bunsafe\b"));
 static STRING: LazyLock<Regex> = LazyLock::new(|| pattern(r#""(\\.|[^"\\])*""#));
-
-/// A pattern written in this file, which the tests compile.
-fn pattern(text: &str) -> Regex {
-    Regex::new(text).unwrap_or_else(|err| unreachable!("a fixed pattern compiles: {err}"))
-}
 
 /// `unsafe` where it may not be.
 #[derive(Debug, PartialEq, Eq)]
@@ -93,14 +87,9 @@ pub(crate) enum UnsafePlacementError {
     /// A file or folder could not be read.
     #[error(transparent)]
     Read(#[from] ReadError),
-    /// `wmonad-comp`'s manifest is not TOML.
-    #[error("{path} is not TOML: {source}")]
-    Toml {
-        /// The manifest.
-        path: PathBuf,
-        /// What failed.
-        source: toml::de::Error,
-    },
+    /// `wmonad-comp`'s manifest could not be read, or is not TOML.
+    #[error(transparent)]
+    Toml(#[from] TomlError),
 }
 
 /// Check the crates under `root`.
@@ -116,11 +105,7 @@ pub(crate) fn run(root: &Path) -> Result<Vec<UnsafePlacement>, UnsafePlacementEr
     }
     let comp = root.join("crates/wmonad-comp/Cargo.toml");
     if comp.exists() {
-        let text = files::read(&comp)?;
-        let manifest: toml::Table = text.parse().map_err(|source| UnsafePlacementError::Toml {
-            path: comp.clone(),
-            source,
-        })?;
+        let manifest = files::read_toml(&comp)?;
         for name in dependencies(&manifest) {
             if UNSAFE_CRATES.contains(&name.as_str()) {
                 refusals.push(UnsafePlacement::CompDepends { name });
@@ -135,7 +120,7 @@ pub(crate) fn run(root: &Path) -> Result<Vec<UnsafePlacement>, UnsafePlacementEr
 fn crates(root: &Path) -> Result<Vec<PathBuf>, ReadError> {
     let dir = root.join("crates");
     let mut found = Vec::new();
-    for entry in read_dir(&dir)? {
+    for entry in files::entries(&dir)? {
         let name = entry.file_name();
         if dir.join(&name).join("Cargo.toml").exists() {
             found.push(Path::new("crates").join(name));
@@ -187,18 +172,6 @@ fn code(line: &str) -> String {
     unquoted.split("//").next().unwrap_or_default().to_owned()
 }
 
-/// The entries of a folder.
-fn read_dir(dir: &Path) -> Result<Vec<fs::DirEntry>, ReadError> {
-    let error = |source: io::Error| ReadError {
-        path: dir.to_path_buf(),
-        source,
-    };
-    fs::read_dir(dir)
-        .map_err(error)?
-        .collect::<Result<_, _>>()
-        .map_err(error)
-}
-
 /// Every dependency name in a Cargo manifest, of every kind and target,
 /// sorted.
 fn dependencies(manifest: &toml::Table) -> BTreeSet<String> {
@@ -225,16 +198,13 @@ fn dependencies(manifest: &toml::Table) -> BTreeSet<String> {
 mod tests {
     use super::*;
     use crate::refusal::report;
+    use crate::support::write_file;
 
     /// A small crate tree, `wmonad-comp` (safe) and `wmonad-backend`
     /// (unsafe), then the given files.
     fn tree(files: &[(&str, &str)]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
-        let write = |path: &str, text: &str| {
-            let file = dir.path().join(path);
-            fs::create_dir_all(file.parent().unwrap()).unwrap();
-            fs::write(file, text).unwrap();
-        };
+        let write = |path: &str, text: &str| write_file(&dir.path().join(path), text);
         write(
             "crates/wmonad-comp/Cargo.toml",
             "[package]\nname = \"wmonad-comp\"\n\n[dependencies]\nsmithay = \"1\"\n",
@@ -396,7 +366,7 @@ mod tests {
         let dir = tree(&[("crates/wmonad-comp/Cargo.toml", "[package\n")]);
         assert!(matches!(
             run(dir.path()),
-            Err(UnsafePlacementError::Toml { .. })
+            Err(UnsafePlacementError::Toml(TomlError::Parse { .. }))
         ));
     }
 }

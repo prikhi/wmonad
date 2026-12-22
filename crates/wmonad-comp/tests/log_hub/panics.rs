@@ -7,22 +7,19 @@ use std::panic;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use jiff::Timestamp;
 use wmonad_comp::log::{Clock, Hub, Level, LogRecord, Process, Sink, flush_on_panic};
 
-use crate::{FakeClock, draft, wall0};
+use crate::{FakeClock, draft, lock, wall0};
 
 type Shared = Arc<Mutex<Vec<String>>>;
 
 fn copy(shared: &Shared) -> Vec<String> {
-    shared
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone()
+    lock(shared).clone()
 }
 
 /// A sink that holds its first write until the gate opens, then appends
@@ -41,10 +38,7 @@ impl Sink for Recorder {
         if let Some(gate) = self.gate.take() {
             gate.recv().map_err(io::Error::other)?;
         }
-        self.out
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(record.draft().message.clone());
+        lock(&self.out).push(record.draft().message.clone());
         Ok(())
     }
 }
@@ -78,13 +72,13 @@ fn hooks(hub: &Arc<Hub>, written: &Shared, open: Sender<()>) -> Arc<Mutex<Option
     let (theirs, seen) = (Arc::clone(written), Arc::clone(&at_hook));
     panic::set_hook(Box::new(move |_| {
         let now = copy(&theirs);
-        *seen.lock().unwrap_or_else(PoisonError::into_inner) = Some(now);
+        *lock(&seen) = Some(now);
     }));
     flush_on_panic(hub);
     let inner = panic::take_hook();
     let open = Mutex::new(Some(open));
     panic::set_hook(Box::new(move |info| {
-        let first = open.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let first = lock(&open).take();
         if let (Some(sender), Ok(task)) = (first, fs::read_link("/proc/thread-self")) {
             open_when_asleep(task, sender);
         }
@@ -113,10 +107,7 @@ fn waits_a_panic_writes_queued_records_then_its_own_before_the_earlier_hook() {
     hub.record(Process::Comp, draft("two"));
     let panicked = thread::spawn(|| panic!("the event loop broke")).join();
     assert!(panicked.is_err());
-    let seen = at_hook
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
+    let seen = lock(&at_hook).clone();
     assert_eq!(
         seen,
         Some(vec![
@@ -170,10 +161,7 @@ fn waits_a_panic_under_the_hub_lock_still_flushes() {
     })
     .join();
     assert!(panicked.is_err());
-    let seen = at_hook
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
+    let seen = lock(&at_hook).clone();
     // The panicking thread held the lock, so its record is left out, but
     // what was queued before it is written.
     assert_eq!(seen, Some(vec!["one".to_owned(), "two".to_owned()]));
@@ -198,11 +186,7 @@ struct HoldingClock {
 impl Clock for HoldingClock {
     fn mono(&self) -> Duration {
         if self.armed.swap(false, Ordering::SeqCst) {
-            let pair = self
-                .holding
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take();
+            let pair = lock(&self.holding).take();
             if let Some((held, release)) = pair {
                 held.send(()).unwrap_or_default();
                 release.recv().unwrap_or_default();
@@ -233,10 +217,7 @@ fn waits_a_panic_record_waits_out_another_threads_brief_hold() {
     let inner = panic::take_hook();
     let release = Mutex::new(Some(release_tx));
     panic::set_hook(Box::new(move |info| {
-        let first = release
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        let first = lock(&release).take();
         if let Some(sender) = first {
             thread::spawn(move || sender.send(()).unwrap_or_default());
         }

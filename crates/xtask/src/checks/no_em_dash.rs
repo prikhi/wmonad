@@ -54,15 +54,9 @@ pub(crate) enum NoEmDashError {
 ///
 /// Fails when the files cannot be listed or read.
 pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<EmDash>, NoEmDashError> {
-    let listed;
-    let paths = if paths.is_empty() {
-        listed = files::git_files(Path::new("."), &["*.md"])?;
-        &listed
-    } else {
-        paths
-    };
+    let paths = files::given_or_listed(Path::new("."), paths, &["*.md"])?;
     let mut refusals = Vec::new();
-    for path in paths {
+    for path in paths.iter() {
         refusals.extend(check(path, &files::read(path)?));
     }
     Ok(refusals)

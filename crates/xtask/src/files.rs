@@ -1,5 +1,6 @@
 //! Reading the files a check looks at.
 
+use std::borrow::Cow;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -60,6 +61,53 @@ pub(crate) fn git_files(dir: &Path, pathspecs: &[&str]) -> Result<Vec<PathBuf>, 
         .collect())
 }
 
+/// `paths` as given, or, when there are none, every file under `dir` that
+/// git knows about and `pathspecs` match. A check run by a hook gets the
+/// staged files; run alone, it checks them all.
+///
+/// # Errors
+///
+/// Fails when `paths` is empty and git cannot list the files.
+pub(crate) fn given_or_listed<'a>(
+    dir: &Path,
+    paths: &'a [PathBuf],
+    pathspecs: &[&str],
+) -> Result<Cow<'a, [PathBuf]>, ListError> {
+    if paths.is_empty() {
+        Ok(Cow::Owned(git_files(dir, pathspecs)?))
+    } else {
+        Ok(Cow::Borrowed(paths))
+    }
+}
+
+/// A TOML file that could not be read or parsed.
+#[derive(Debug, Error)]
+pub(crate) enum TomlError {
+    /// The file could not be read.
+    #[error(transparent)]
+    Read(#[from] ReadError),
+    /// The file is not TOML.
+    #[error("{path} is not TOML: {source}")]
+    Parse {
+        /// The file.
+        path: PathBuf,
+        /// What failed.
+        source: toml::de::Error,
+    },
+}
+
+/// A TOML file's table.
+///
+/// # Errors
+///
+/// Fails when the file cannot be read or is not TOML.
+pub(crate) fn read_toml(path: &Path) -> Result<toml::Table, TomlError> {
+    read(path)?.parse().map_err(|source| TomlError::Parse {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
 /// A file's text.
 ///
 /// # Errors
@@ -86,23 +134,41 @@ pub(crate) fn under(root: &Path, dir: &Path, extension: &str) -> Result<Vec<Path
     Ok(found)
 }
 
+/// The entries of the folder `dir`, in no order.
+///
+/// # Errors
+///
+/// Fails when the folder is missing or cannot be read.
+pub(crate) fn entries(dir: &Path) -> Result<Vec<fs::DirEntry>, ReadError> {
+    let error = |source: io::Error| ReadError {
+        path: dir.to_path_buf(),
+        source,
+    };
+    fs::read_dir(dir)
+        .map_err(error)?
+        .collect::<Result<_, _>>()
+        .map_err(error)
+}
+
+/// As [`entries`], but a missing folder has none.
+///
+/// # Errors
+///
+/// Fails when the folder exists but cannot be read.
+pub(crate) fn entries_if_any(dir: &Path) -> Result<Vec<fs::DirEntry>, ReadError> {
+    match entries(dir) {
+        Err(err) if err.source.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        found => found,
+    }
+}
+
 fn walk(
     root: &Path,
     dir: &Path,
     extension: &str,
     found: &mut Vec<PathBuf>,
 ) -> Result<(), ReadError> {
-    let full = root.join(dir);
-    let entries = match fs::read_dir(&full) {
-        Ok(entries) => entries,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(source) => return Err(ReadError { path: full, source }),
-    };
-    for entry in entries {
-        let entry = entry.map_err(|source| ReadError {
-            path: full.clone(),
-            source,
-        })?;
+    for entry in entries_if_any(&root.join(dir))? {
         let path = dir.join(entry.file_name());
         let kind = entry.file_type().map_err(|source| ReadError {
             path: root.join(&path),
@@ -159,22 +225,12 @@ fn split_lines<'a>(text: &'a str, breaks: &[char]) -> Vec<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::support::{Repo, write_file};
 
     /// A git repository with a tracked, an untracked and an ignored
     /// Markdown file, and a tracked text file.
-    fn repo() -> tempfile::TempDir {
-        let dir = tempfile::tempdir().unwrap();
-        let git = |args: &[&str]| {
-            let mut command = Command::new("git");
-            for (name, _) in std::env::vars_os() {
-                if name.to_string_lossy().starts_with("GIT_") {
-                    command.env_remove(name);
-                }
-            }
-            let status = command.current_dir(dir.path()).args(args).status().unwrap();
-            assert!(status.success(), "git {args:?}");
-        };
-        git(&["init", "-q"]);
+    fn repo() -> Repo {
+        let repo = Repo::init();
         for (name, text) in [
             ("tracked.md", "t\n"),
             ("notes.txt", "n\n"),
@@ -182,20 +238,20 @@ mod tests {
             ("ignored.md", "i\n"),
             (".gitignore", "ignored.md\n"),
         ] {
-            fs::write(dir.path().join(name), text).unwrap();
+            write_file(&repo.path().join(name), text);
         }
-        git(&["add", "tracked.md", "notes.txt", ".gitignore"]);
-        dir
+        repo.git(&["add", "tracked.md", "notes.txt", ".gitignore"]);
+        repo
     }
 
     #[test]
     fn under_finds_files_at_any_depth_by_extension() {
-        let dir = tempfile::tempdir().unwrap();
-        for path in ["a/b/c.hs", "a/d.hs", "a/e.rs", "f.hs"] {
-            let file = dir.path().join(path);
-            fs::create_dir_all(file.parent().unwrap()).unwrap();
-            fs::write(file, "").unwrap();
-        }
+        let dir = crate::support::tree(&[
+            ("a/b/c.hs", ""),
+            ("a/d.hs", ""),
+            ("a/e.rs", ""),
+            ("f.hs", ""),
+        ]);
         let found = under(dir.path(), Path::new("a"), "hs").unwrap();
         assert_eq!(found, [PathBuf::from("a/b/c.hs"), PathBuf::from("a/d.hs")]);
         assert_eq!(
@@ -256,6 +312,37 @@ mod tests {
         found.sort();
         assert_eq!(
             found,
+            [PathBuf::from("new.md"), PathBuf::from("tracked.md")]
+        );
+    }
+
+    #[test]
+    fn a_missing_folder_is_an_error_or_empty() {
+        let dir = crate::support::tree(&[("here/a.md", "")]);
+        assert_eq!(entries(&dir.path().join("here")).unwrap().len(), 1);
+        assert_eq!(entries_if_any(&dir.path().join("here")).unwrap().len(), 1);
+        entries(&dir.path().join("gone")).unwrap_err();
+        assert!(entries_if_any(&dir.path().join("gone")).unwrap().is_empty());
+        // A file in place of a folder is still an error.
+        entries_if_any(&dir.path().join("here/a.md")).unwrap_err();
+    }
+
+    #[test]
+    fn given_paths_are_checked_as_given() {
+        let given = [PathBuf::from("a.md"), PathBuf::from("missing.md")];
+        let paths = given_or_listed(repo().path(), &given, &["*.md"]).unwrap();
+        assert_eq!(paths.as_ref(), given);
+    }
+
+    #[test]
+    fn no_paths_lists_what_git_knows() {
+        let dir = repo();
+        let mut paths = given_or_listed(dir.path(), &[], &["*.md"])
+            .unwrap()
+            .into_owned();
+        paths.sort();
+        assert_eq!(
+            paths,
             [PathBuf::from("new.md"), PathBuf::from("tracked.md")]
         );
     }

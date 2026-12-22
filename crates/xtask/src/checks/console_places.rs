@@ -65,15 +65,9 @@ pub(crate) enum ConsolePlacesError {
 ///
 /// Fails when the files cannot be listed or one cannot be read.
 pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<ConsolePlace>, ConsolePlacesError> {
-    let listed;
-    let paths = if paths.is_empty() {
-        listed = files::git_files(Path::new("."), &["crates"])?;
-        &listed
-    } else {
-        paths
-    };
+    let paths = files::given_or_listed(Path::new("."), paths, &["crates"])?;
     let mut refusals = Vec::new();
-    for path in paths {
+    for path in paths.iter() {
         if path.extension().is_some_and(|ext| ext == "rs") && !allowed(path) {
             refusals.extend(check(path, &files::read(path)?));
         }
@@ -101,30 +95,24 @@ fn check(path: &Path, text: &str) -> Vec<ConsolePlace> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
     use crate::refusal::report;
+    use crate::support::{hide, tree};
 
     /// An `expect` of the lint, built here so this file never holds it.
     fn exception() -> String {
-        format!(
-            "#[expect({}, reason = \"output\")]\n",
-            ["clippy", "disallowed_methods"].join("::")
+        hide(
+            "#[expect({lint}, reason = \"output\")]\n",
+            &[("lint", "clippy::disallowed_m\u{65}thods")],
         )
     }
 
     /// Write `files` under a scratch root and run the check on them.
     fn refusals(files: &[(&str, &str)]) -> Vec<ConsolePlace> {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tree(files);
         let paths: Vec<PathBuf> = files
             .iter()
-            .map(|(path, text)| {
-                let file = dir.path().join(path);
-                fs::create_dir_all(file.parent().unwrap()).unwrap();
-                fs::write(&file, text).unwrap();
-                file
-            })
+            .map(|(path, _)| dir.path().join(path))
             .collect();
         run(&paths)
             .unwrap()

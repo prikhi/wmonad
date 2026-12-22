@@ -15,6 +15,7 @@ use thiserror::Error;
 
 use crate::files::{self, ListError, ReadError};
 use crate::refusal::Refusal;
+use crate::regexes::pattern;
 
 const HEADINGS: [&str; 6] = [
     "Status",
@@ -29,11 +30,6 @@ static STATUS: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"^(Proposed|Accepted|Rejected|Superseded by \[?\d{4}\b.*)$"));
 static NAME: LazyLock<Regex> = LazyLock::new(|| pattern(r"(^|/)\d{4}-[a-z0-9]+(-[a-z0-9]+)*\.md$"));
 static HTML_COMMENT: LazyLock<Regex> = LazyLock::new(|| pattern("(?s)<!--.*?-->"));
-
-/// A pattern written in this file, which the tests compile.
-fn pattern(text: &str) -> Regex {
-    Regex::new(text).unwrap_or_else(|err| unreachable!("a fixed pattern compiles: {err}"))
-}
 
 /// An ADR out of shape.
 #[derive(Debug, PartialEq, Eq)]
@@ -102,15 +98,9 @@ pub(crate) enum AdrError {
 ///
 /// Fails when the ADRs cannot be listed or read.
 pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<Adr>, AdrError> {
-    let listed;
-    let paths = if paths.is_empty() {
-        listed = files::git_files(Path::new("."), &["docs/adr/[0-9]*.md"])?;
-        &listed
-    } else {
-        paths
-    };
+    let paths = files::given_or_listed(Path::new("."), paths, &["docs/adr/[0-9]*.md"])?;
     let mut refusals = Vec::new();
-    for path in paths {
+    for path in paths.iter() {
         let problems = check(&path.to_string_lossy(), &files::read(path)?);
         refusals.extend(problems.into_iter().map(|problem| Adr {
             path: path.clone(),
