@@ -85,9 +85,9 @@ masterRatio r
     | r > 0 && r < 1 = Just (MasterRatio r)
     | otherwise = Nothing
 
--- | Half the screen for the master windows.
+-- | 66% of the screen for the master windows.
 defaultMasterRatio :: MasterRatio
-defaultMasterRatio = MasterRatio 0.5
+defaultMasterRatio = MasterRatio 0.66
 
 -- | The ratio as a number.
 ratioValue :: MasterRatio -> Rational
@@ -124,7 +124,7 @@ data Tiling = Tiling
     }
     deriving stock (Eq, Show)
 
--- | Half the screen for one master.
+-- | 66% of the screen for one master.
 defaultTiling :: Tiling
 defaultTiling = Tiling{tilingRatio = defaultMasterRatio, tilingMasters = defaultMasterCount}
 
