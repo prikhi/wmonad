@@ -278,13 +278,22 @@
               ''
             );
 
+          # GHC with the wmonad package's dependencies, so cabal builds from
+          # Nix and needs no Hackage download.
+          ghcWithDeps = haskellPackages.ghcWithPackages (
+            _:
+            with haskellPackages.wmonad.getCabalDeps;
+            libraryHaskellDepends ++ executableHaskellDepends ++ testHaskellDepends
+          );
+
           checkFastTools = [
             pkgs.just
             config.treefmt.build.wrapper
             pkgs.markdownlint-cli2
             pkgs.typos
             pkgs.git
-            haskellPackages.ghc
+            ghcWithDeps
+            pkgs.cabal-install
             haskellPackages.hlint
             rustToolchain
             pkgs.cargo-deny
@@ -522,13 +531,8 @@
               __EGL_VENDOR_LIBRARY_FILENAMES = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
               packages = [
                 # First, so it comes before the GHC that the Haskell tools pull
-                # in: GHC with the wmonad package's dependencies, so cabal
-                # builds from Nix and needs no Hackage download.
-                (haskellPackages.ghcWithPackages (
-                  _:
-                  with haskellPackages.wmonad.getCabalDeps;
-                  libraryHaskellDepends ++ executableHaskellDepends ++ testHaskellDepends
-                ))
+                # in.
+                ghcWithDeps
 
                 rustToolchain
                 pkgs.cargo-nextest

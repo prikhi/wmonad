@@ -23,10 +23,11 @@ source-repository head
   location: https://github.com/prikhi/wmonad.git
   subdir: haskell/wmonad
 
--- -Werror is added only by the flake's build, so warnings never block an
--- edit and never reach the published package. -Weverything turns on every
--- warning GHC has, so a new GHC adds its new warnings here too. The flags
--- after it turn off the ones that do not fit:
+-- -Werror is added only by the flake's build and `just check-fast`, so
+-- warnings never block an edit and never reach the published package.
+-- -Weverything turns on every warning GHC has, so a new GHC adds its new
+-- warnings here too. The flags after it turn off the ones that do not
+-- fit:
 -- -Wno-implicit-prelude: every module uses the Prelude on purpose.
 -- -Wno-missing-safe-haskell-mode, -Wno-safe, -Wno-unsafe: wmonad does not
 -- use Safe Haskell, so what GHC infers about it is noise.
