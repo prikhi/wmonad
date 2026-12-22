@@ -40,8 +40,12 @@ jobs:
       # A pull request mutates only what it changes: the xtask lines in its
       # diff, and the lint settings when it changes them (the files of
       # ROOT_FILES in mutate_configs.rs), checks/, the code that makes those
-      # mutants or the toolchain. The checkout is the merge commit; its
-      # first parent is the base branch.
+      # mutants or the toolchain. A mutant this skips (in unchanged code
+      # whose test a pull request weakened, or that calls a changed helper)
+      # fails on master instead. If master goes red that way, widen this
+      # step, for example to every mutant when a shared module changes.
+      # The checkout is the merge commit; its first parent is the base
+      # branch.
       - name: Mutation runs for this pull request
         if: github.event_name == 'pull_request'
         run: |
