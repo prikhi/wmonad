@@ -823,6 +823,18 @@ Composition is plain functions (`choose`, `mirror`, `ifWider`, `named`,
 `noBorders`).
 They replace xmonad's type-level `Choose` and its `LayoutModifier` class.
 
+A config imports the layouts from `WMonad.Layout`, one module for all
+of them (ADR 0031). A layout gets a module of its own once it has state,
+commands or options to fill one, and `WMonad.Layout` keeps exporting it.
+The list type in the example is `NonEmpty`, from `Data.List.NonEmpty`
+of `base`.
+
+```haskell
+-- A config's layouts, from WMonad.Layout. A tag starts with the first.
+layouts :: NonEmpty Layout
+layouts = ifWider 1050 tall (mirror tall) :| [mirror tall, noBorders full]
+```
+
 Two of the five parts are built: the name and `arrange`. The three
 shipped layouts keep no state of their own. A layout's state and its
 command handler come with the layout commands (#46), and its codec with
