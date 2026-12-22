@@ -90,13 +90,14 @@ genRatio = Gen.mapMaybe masterRatio (toRational <$> Gen.double (Range.linearFrac
 genTiling :: Gen Tiling
 genTiling = Tiling <$> genRatio <*> Gen.mapMaybe masterCount (Gen.int (Range.linear 0 5))
 
--- | A shipped layout, or layouts combined with 'mirror' and 'ifWider'.
+-- | A shipped layout, or layouts combined with 'mirror', 'noBorders' and 'ifWider'.
 genLayout :: Gen Layout
 genLayout =
     Gen.recursive
         Gen.choice
         [Gen.element (toList shippedLayouts)]
         [ mirror <$> genLayout
+        , noBorders <$> genLayout
         , ifWider <$> Gen.int (Range.linear 0 4000) <*> genLayout <*> genLayout
         ]
 

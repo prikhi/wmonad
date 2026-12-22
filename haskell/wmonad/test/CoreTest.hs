@@ -34,6 +34,7 @@ tests =
             [ testProperty "the same events give the same commands" deterministic
             , testCase "the master ratio and the master count come from the config" tilingFromConfig
             , testCase "the config's first layout places the windows" layoutFromConfig
+            , testCase "the config's border policy and the number of outputs decide each border" bordersFromConfig
             , testProperty "an output has the focus once one is connected" focusAfterEveryEvent
             , testProperty "every visible window is placed once, inside its output" visiblePlaced
             , testCase "a new window is the master of the focused output's first tag" opensOnFocusedTag
@@ -123,6 +124,23 @@ layoutFromConfig = do
     map snd (placedBy defaultConfig{configLayouts = ifWider 999 full tall :| []}) @?= replicate 3 (Rect 0 0 1000 800)
     map snd (placedBy defaultConfig{configLayouts = ifWider 1000 full tall :| []}) @?= map snd (placedBy defaultConfig)
 
+-- | One window, then a second output: the lone window gets a border only once it could be unfocused.
+bordersFromConfig :: IO ()
+bordersFromConfig = do
+    let events = at [Started (Seed 1), OutputConnected left (Rect 0 0 1000 800), WindowOpened (window 1) (plainProps "one"), OutputConnected right (Rect 1000 0 1000 800)]
+        flags config = [[flag | SetBorder _ flag <- effects] | effects <- drop 2 (snd (run config emptyModel events))]
+    flags defaultConfig @?= [[False], [True]]
+    flags defaultConfig{configBorders = AlwaysBorders} @?= [[True], [True]]
+    flags defaultConfig{configBorders = NoBorderWhenAlone} @?= [[False], [False]]
+    flags defaultConfig{configLayouts = noBorders tall :| []} @?= [[False], [False]]
+    -- Every placed window gets its geometry and then its border command.
+    map (map command) (drop 4 (snd (run defaultConfig emptyModel threeWindows))) @?= [concat [[(window n, "geometry"), (window n, "border")] | n <- [3, 2, 1]]]
+  where
+    command :: Effect -> (WindowId, String)
+    command = \case
+        SetGeometry w _ -> (w, "geometry")
+        SetBorder w _ -> (w, "border")
+
 -- update -----------------------------------------------------------------
 
 -- | Any seed.
@@ -148,7 +166,8 @@ genConfig = do
     tiling <- genTiling
     layouts <- Gen.nonEmpty (Range.linear 1 3) genLayout
     tags <- Gen.nonEmpty (Range.linear 1 4) genTagName
-    pure defaultConfig{configTiling = tiling, configLayouts = layouts, configTags = tags}
+    borders <- Gen.enumBounded
+    pure defaultConfig{configTiling = tiling, configLayouts = layouts, configBorders = borders, configTags = tags}
 
 deterministic :: Property
 deterministic = property $ do
@@ -222,7 +241,7 @@ closedWindowGone = do
                 , WindowClosed (window 1)
                 ]
         effects = snd (run defaultConfig emptyModel events)
-    drop 4 effects @?= [[SetGeometry (window 2) screen]]
+    drop 4 effects @?= [[SetGeometry (window 2) screen, SetBorder (window 2) False]]
 
 noOutput :: IO ()
 noOutput = do
