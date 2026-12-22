@@ -6,8 +6,6 @@
 //! the unsafe crate.
 
 use std::collections::BTreeSet;
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -122,7 +120,7 @@ pub(crate) fn run(root: &Path) -> Result<Vec<UnsafePlacement>, UnsafePlacementEr
 fn crates(root: &Path) -> Result<Vec<PathBuf>, ReadError> {
     let dir = root.join("crates");
     let mut found = Vec::new();
-    for entry in read_dir(&dir)? {
+    for entry in files::entries(&dir)? {
         let name = entry.file_name();
         if dir.join(&name).join("Cargo.toml").exists() {
             found.push(Path::new("crates").join(name));
@@ -172,18 +170,6 @@ fn check_crate(
 fn code(line: &str) -> String {
     let unquoted = STRING.replace_all(line, "\"\"");
     unquoted.split("//").next().unwrap_or_default().to_owned()
-}
-
-/// The entries of a folder.
-fn read_dir(dir: &Path) -> Result<Vec<fs::DirEntry>, ReadError> {
-    let error = |source: io::Error| ReadError {
-        path: dir.to_path_buf(),
-        source,
-    };
-    fs::read_dir(dir)
-        .map_err(error)?
-        .collect::<Result<_, _>>()
-        .map_err(error)
 }
 
 /// Every dependency name in a Cargo manifest, of every kind and target,

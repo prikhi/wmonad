@@ -237,17 +237,8 @@ fn doc_blocks(root: &Path) -> Result<Vec<(PathBuf, usize, String)>, ReadError> {
 /// The `.hs` files directly in `docs/snippets`, sorted, from the root.
 fn snippet_files(root: &Path) -> Result<Vec<PathBuf>, DocSnippetsError> {
     let dir = root.join("docs/snippets");
-    let entries = match fs::read_dir(&dir) {
-        Ok(entries) => entries,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(source) => return Err(ReadError { path: dir, source }.into()),
-    };
     let mut found = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|source| ReadError {
-            path: dir.clone(),
-            source,
-        })?;
+    for entry in files::entries_if_any(&dir)? {
         let path = Path::new("docs/snippets").join(entry.file_name());
         if path.extension().is_some_and(|e| e == "hs") {
             found.push(path);

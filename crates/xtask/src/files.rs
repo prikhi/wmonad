@@ -134,23 +134,41 @@ pub(crate) fn under(root: &Path, dir: &Path, extension: &str) -> Result<Vec<Path
     Ok(found)
 }
 
+/// The entries of the folder `dir`, in no order.
+///
+/// # Errors
+///
+/// Fails when the folder is missing or cannot be read.
+pub(crate) fn entries(dir: &Path) -> Result<Vec<fs::DirEntry>, ReadError> {
+    let error = |source: io::Error| ReadError {
+        path: dir.to_path_buf(),
+        source,
+    };
+    fs::read_dir(dir)
+        .map_err(error)?
+        .collect::<Result<_, _>>()
+        .map_err(error)
+}
+
+/// As [`entries`], but a missing folder has none.
+///
+/// # Errors
+///
+/// Fails when the folder exists but cannot be read.
+pub(crate) fn entries_if_any(dir: &Path) -> Result<Vec<fs::DirEntry>, ReadError> {
+    match entries(dir) {
+        Err(err) if err.source.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        found => found,
+    }
+}
+
 fn walk(
     root: &Path,
     dir: &Path,
     extension: &str,
     found: &mut Vec<PathBuf>,
 ) -> Result<(), ReadError> {
-    let full = root.join(dir);
-    let entries = match fs::read_dir(&full) {
-        Ok(entries) => entries,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(source) => return Err(ReadError { path: full, source }),
-    };
-    for entry in entries {
-        let entry = entry.map_err(|source| ReadError {
-            path: full.clone(),
-            source,
-        })?;
+    for entry in entries_if_any(&root.join(dir))? {
         let path = dir.join(entry.file_name());
         let kind = entry.file_type().map_err(|source| ReadError {
             path: root.join(&path),
@@ -296,6 +314,17 @@ mod tests {
             found,
             [PathBuf::from("new.md"), PathBuf::from("tracked.md")]
         );
+    }
+
+    #[test]
+    fn a_missing_folder_is_an_error_or_empty() {
+        let dir = crate::support::tree(&[("here/a.md", "")]);
+        assert_eq!(entries(&dir.path().join("here")).unwrap().len(), 1);
+        assert_eq!(entries_if_any(&dir.path().join("here")).unwrap().len(), 1);
+        entries(&dir.path().join("gone")).unwrap_err();
+        assert!(entries_if_any(&dir.path().join("gone")).unwrap().is_empty());
+        // A file in place of a folder is still an error.
+        entries_if_any(&dir.path().join("here/a.md")).unwrap_err();
     }
 
     #[test]
