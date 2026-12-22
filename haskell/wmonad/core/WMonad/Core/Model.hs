@@ -81,13 +81,18 @@ module WMonad.Core.Model (
     -- * Reading tags by number and by last view
     numberedTags,
     Direction (..),
+    Steps (..),
+    Stepping (..),
+    stepWrapping,
+    stepStopping,
+    stepNonEmpty,
     tagBeside,
     previousTag,
 ) where
 
 import Data.Foldable (toList)
 import Data.Kind (Type)
-import Data.List (nub, sortOn)
+import Data.List (find, nub, sortOn)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
@@ -607,26 +612,74 @@ numberedTags spec output model =
     fmap (TagId output) (NonEmpty.nub spec)
         `NonEmpty.appendList` [tag | tag <- tagIds model, tagOutput tag == output, tagName tag `notElem` spec]
 
--- | Which way to step through a list that wraps around.
+-- | Which way to step through an ordered list.
 type Direction :: Type
 data Direction
-    = -- | To the next entry, and from the last to the first.
+    = -- | Toward the end.
       Forward
-    | -- | To the entry before, and from the first to the last.
+    | -- | Toward the start.
       Backward
     deriving stock (Eq, Show, Enum, Bounded)
 
-{- | The tag one step from the tag an output shows first, in the order of
-'numberedTags'. Nothing if the output is not connected.
+{- | What a 'Stepping' sees when an output steps from the tag it shows
+first: the output's other tags, in the step's direction through the
+order of 'numberedTags'. A pick returns one of them or none, and its
+type lets it return no other, nor the tag the step starts from.
 -}
-tagBeside :: Direction -> NonEmpty TagName -> OutputId -> Model -> Maybe TagId
-tagBeside direction spec output model = do
+type Steps :: Type -> Type
+
+type role Steps representational
+data Steps t = Steps
+    { stepsAhead :: [t]
+    -- ^ The tags past the shown one, nearest first, up to the end of the order.
+    , stepsAround :: [t]
+    -- ^ The tags reached by going on from the other end, nearest first, up to the shown tag.
+    , stepsHasWindows :: t -> Bool
+    -- ^ Whether a window is on the tag.
+    }
+
+-- | Which tag a step lands on: a named choice (ADR 0015). No tag means the step does not move.
+type Stepping :: Type
+data Stepping = Stepping
+    { steppingName :: !ChoiceName
+    -- ^ What a config check and the docs call the choice.
+    , steppingPick :: forall t. Steps t -> Maybe t
+    -- ^ The tag the step lands on, if any.
+    }
+
+-- | A stepping shows as its name.
+instance Show Stepping where
+    showsPrec d stepping = showParen (d > 10) (showString "Stepping " . showsPrec 11 (steppingName stepping))
+
+-- | The next tag, and from the end on to the other end, visiting empty tags too, as xmonad's @moveTo@ and awesome's @viewnext@ step.
+stepWrapping :: Stepping
+stepWrapping = Stepping{steppingName = builtIn "wrapping", steppingPick = \steps -> listToMaybe (stepsAhead steps <> stepsAround steps)}
+
+-- | The next tag, and no step past the end.
+stepStopping :: Stepping
+stepStopping = Stepping{steppingName = builtIn "stopping", steppingPick = listToMaybe . stepsAhead}
+
+-- | The next tag that has a window, wrapping around, as xmonad-contrib's @NonEmptyWS@ steps.
+stepNonEmpty :: Stepping
+stepNonEmpty = Stepping{steppingName = builtIn "non-empty", steppingPick = \steps -> find (stepsHasWindows steps) (stepsAhead steps <> stepsAround steps)}
+
+{- | The tag one step from the tag an output shows first, in the order of
+'numberedTags', as the 'Stepping' picks. Nothing if the output is not
+connected, or if the stepping picks no tag. A step never lands on the
+tag it starts from: viewing that tag would make the output show it
+alone.
+-}
+tagBeside :: Stepping -> Direction -> NonEmpty TagName -> OutputId -> Model -> Maybe TagId
+tagBeside stepping direction spec output model = do
     shown <- listToMaybe (viewedOn output model)
     let tags = toList (numberedTags spec output model)
-        (before, from) = break (== shown) tags
-    listToMaybe $ case direction of
-        Forward -> drop 1 from <> tags
-        Backward -> reverse before <> reverse tags
+        (before, after) = drop 1 <$> break (== shown) tags
+        steps = case direction of
+            Forward -> Steps{stepsAhead = after, stepsAround = before, stepsHasWindows = hasWindows}
+            Backward -> Steps{stepsAhead = reverse before, stepsAround = reverse after, stepsHasWindows = hasWindows}
+    steppingPick stepping steps
+  where
+    hasWindows tag = maybe False (not . null) (windowsOn tag model)
 
 {- | The tag that an output viewed last, among its tags that exist and
 that it does not show now. Nothing if the output has viewed no other tag.

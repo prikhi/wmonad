@@ -390,7 +390,7 @@ historyOrder = do
 
 builtInNames :: IO ()
 builtInNames = do
-    for_ [departureName focusNeighbor, departureName focusRecent, landingName landFirstViewed, landingName landAllViewed] $ \name ->
+    for_ [departureName focusNeighbor, departureName focusRecent, landingName landFirstViewed, landingName landAllViewed, steppingName stepWrapping, steppingName stepStopping, steppingName stepNonEmpty] $ \name ->
         mkChoiceName (choiceNameText name) @?= Right name
 
 -- | The output shows @term@ and then @www@.

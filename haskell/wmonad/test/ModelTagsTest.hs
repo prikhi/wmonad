@@ -10,7 +10,7 @@ import Data.Kind (Type)
 import Data.List (nub, sort)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
-import Data.Maybe (isJust, mapMaybe)
+import Data.Maybe (isJust, listToMaybe, mapMaybe)
 import Hedgehog (Property, annotateShow, classify, cover, forAll, property, (===))
 import Hedgehog qualified as H
 import Hedgehog.Gen qualified as Gen
@@ -18,6 +18,7 @@ import Hedgehog.Range qualified as Range
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
+import WMonad.Core.ChoiceName
 import WMonad.Core.Model
 import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Window
@@ -46,6 +47,7 @@ tests =
             , testCase "viewing moves no focus and no window" viewKeepsFocus
             , testCase "tags are numbered by the spec, then by name" numbering
             , testCase "stepping wraps around, from a tag outside the spec too" stepping
+            , testCase "a stepping can stop at the ends, or skip the tags with no window" steppingChoices
             , testCase "the previous tag follows the views, the first one from connecting" previous
             ]
         , testGroup
@@ -216,20 +218,27 @@ cycleVisitsAll = property $ do
     direction <- forAll Gen.enumBounded
     let tags = toList (numberedTags names output model)
         next shown = do
-            tag <- tagBeside direction names output shown
+            tag <- tagBeside stepWrapping direction names output shown
             accepted (viewTag tag shown)
         visited = take (length tags) (drop 1 (iterate (>>= next) (Just model)))
     cover 10 "the output has a tag outside the spec" (length tags > length (NonEmpty.nub names))
-    seen <- maybe H.failure pure (traverse (fmap (viewedOn output)) visited)
-    sort (concat seen) === sort tags
-    drop (length tags - 1) seen === [viewedOn output model]
+    case tags of
+        -- With one tag there is nowhere to step to.
+        [_] -> tagBeside stepWrapping direction names output model === Nothing
+        _ -> do
+            seen <- maybe H.failure pure (traverse (fmap (viewedOn output)) visited)
+            sort (concat seen) === sort tags
+            drop (length tags - 1) seen === [viewedOn output model]
 
 cycleThereAndBack :: Property
 cycleThereAndBack = property $ do
     (model, names, output) <- settled
-    forward <- maybe H.failure pure (tagBeside Forward names output model)
-    stepped <- H.evalEither (viewTag forward model)
-    fmap pure (tagBeside Backward names output stepped) === Just (viewedOn output model)
+    case tagBeside stepWrapping Forward names output model of
+        -- Only an output with one tag has nowhere to step to.
+        Nothing -> length (numberedTags names output model) === 1
+        Just forward -> do
+            stepped <- H.evalEither (viewTag forward model)
+            fmap pure (tagBeside stepWrapping Backward names output stepped) === Just (viewedOn output model)
 
 previousIsLastViewed :: Property
 previousIsLastViewed = property $ do
@@ -306,18 +315,47 @@ stepping = do
     let onGhost = valid (viewTag ghostTag base)
         names = term :| [www, tagNamed "gfx"]
         gfx = TagId left (tagNamed "gfx")
-    tagBeside Forward names left base @?= Just wwwTag
-    tagBeside Backward names left base @?= Just gfx
-    tagBeside Forward names left (valid (viewTag gfx base)) @?= Just termTag
-    tagBeside Backward names left (valid (viewTag gfx base)) @?= Just wwwTag
+    tagBeside stepWrapping Forward names left base @?= Just wwwTag
+    tagBeside stepWrapping Backward names left base @?= Just gfx
+    tagBeside stepWrapping Forward names left (valid (viewTag gfx base)) @?= Just termTag
+    tagBeside stepWrapping Backward names left (valid (viewTag gfx base)) @?= Just wwwTag
     -- A shown tag outside the spec is numbered last.
-    tagBeside Forward names left onGhost @?= Just termTag
-    tagBeside Backward names left onGhost @?= Just gfx
-    tagBeside Backward names left (valid (viewTag gfx onGhost)) @?= Just wwwTag
+    tagBeside stepWrapping Forward names left onGhost @?= Just termTag
+    tagBeside stepWrapping Backward names left onGhost @?= Just gfx
+    tagBeside stepWrapping Backward names left (valid (viewTag gfx onGhost)) @?= Just wwwTag
     -- With several tags shown, the step is from the first.
-    tagBeside Forward names left (valid (viewToggle gfx (valid (viewTag wwwTag base)))) @?= Just gfx
-    tagBeside Forward (term :| []) left (connectOutput (term :| []) left screen emptyModel) @?= Just termTag
-    tagBeside Forward names right base @?= Nothing
+    tagBeside stepWrapping Forward names left (valid (viewToggle gfx (valid (viewTag wwwTag base)))) @?= Just gfx
+    -- With one tag there is nowhere to step to.
+    tagBeside stepWrapping Forward (term :| []) left (connectOutput (term :| []) left screen emptyModel) @?= Nothing
+    tagBeside stepWrapping Forward names right base @?= Nothing
+
+{- | The output's tags are @term@, @www@ and @gfx@, and window 1 is on
+@term@. 'stepStopping' does not step past either end; 'stepNonEmpty'
+steps past @www@, which has no window, and does not step when no other
+tag has one.
+-}
+steppingChoices :: IO ()
+steppingChoices = do
+    let names = term :| [www, tagNamed "gfx"]
+        gfx = TagId left (tagNamed "gfx")
+        onGfx = valid (viewTag gfx base)
+        withTwo = valid (insertWindow defaultArrival (window 2) (plainProps "two") gfx base)
+        beside choice direction = tagBeside choice direction names left
+    beside stepStopping Forward base @?= Just wwwTag
+    beside stepStopping Backward base @?= Nothing
+    beside stepStopping Forward onGfx @?= Nothing
+    beside stepStopping Backward onGfx @?= Just wwwTag
+    beside stepNonEmpty Forward base @?= Nothing
+    beside stepNonEmpty Forward withTwo @?= Just gfx
+    beside stepNonEmpty Backward withTwo @?= Just gfx
+    -- On an output that shows two tags, the step is from the first, and the second is a tag to step to.
+    let bothShown = valid (viewToggle wwwTag withTwo)
+    beside stepWrapping Forward bothShown @?= Just wwwTag
+    beside stepNonEmpty Forward bothShown @?= Just gfx
+    -- A config's own stepping: two tags on, wrapping.
+    let twoOn = Stepping{steppingName = valid (mkChoiceName "two on"), steppingPick = \steps -> listToMaybe (drop 1 (stepsAhead steps <> stepsAround steps))}
+    beside twoOn Forward base @?= Just gfx
+    beside twoOn Backward base @?= Just wwwTag
 
 previous :: IO ()
 previous = do
