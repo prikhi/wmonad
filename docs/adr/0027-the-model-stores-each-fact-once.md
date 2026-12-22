@@ -37,8 +37,8 @@ window id breaks a tie in both. Each tag still has its own order and
 focus, as ADR 0010 decided, but the model stores ranks and no order. A
 new window takes a rank below and a sequence number above every other
 on its tag. A reorder trades the ranks among the tag's windows. When the
-focused window leaves a tag, the operation gives the next window a new
-sequence number.
+focused window leaves a tag, the window that the config's choice picks
+(ADR 0015) gets a new sequence number.
 
 **The windows live in an `IndexedMap WindowId Window`.** `IndexedMap k v`
 is a map that keeps an index of its values. A value says which groups it
@@ -135,3 +135,5 @@ these facts, but it pins the build to one GHC release and adds a solver.
 - 2026-12-22: named the focus number a sequence number, and replaced the
   consequence that three kinds of violation stay, both as ADR 0028
   decided (#336).
+- 2026-12-22: the window that gets the focus when the focused window
+  leaves a tag is the config's choice, as ADR 0015 decided (#348).

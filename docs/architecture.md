@@ -795,8 +795,13 @@ so its caller can report why.
   the focus. `configArrival` sets it for a new window. The move and
   toggle operations each take one from their caller. The actions that
   call them read theirs from the config, and come with issue #52.
-- A tag that a window leaves passes its focus to the next window in its
-  order, or to the one before.
+- Which window gets a tag's focus when the focused window leaves it is a
+  config value, `configDeparture`: a named choice (ADR 0015). Its pick is
+  given the windows that stay, in the tag's order and by recent focus,
+  and its type lets it return only one of them. The default,
+  `focusNeighbor`, picks the next window in the tag's order, or else the
+  one before, as xmonad does. `focusRecent` picks the window that had the
+  focus most recently, as awesome does.
 
 The number keys count an output's tags in one order: the tags of the
 config's spec first, in the spec's order, then the output's other tags

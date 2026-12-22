@@ -67,6 +67,7 @@ library core
   -- cabal-gild: discover core
   exposed-modules:
     WMonad.Core
+    WMonad.Core.ChoiceName
     WMonad.Core.IndexedMap
     WMonad.Core.Layout
     WMonad.Core.Model

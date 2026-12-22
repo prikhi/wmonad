@@ -9,6 +9,7 @@ import Data.Foldable (for_, toList)
 import Data.Kind (Type)
 import Data.List (nub, sort)
 import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
 import Data.Text qualified as Text
 import Hedgehog (Gen, Property, annotateShow, forAll, property, (===))
@@ -19,6 +20,7 @@ import ModelTagsTest qualified
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
+import WMonad.Core.ChoiceName
 import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Layout
 import WMonad.Core.Model
@@ -63,6 +65,10 @@ tests =
             , testProperty "a removed window is on no tag, and no other window moves" removeEverywhere
             , testCase "the focus of a removed window goes to the next window, or the one before" removePassesFocus
             , testCase "a window that leaves a tag passes the tag's focus to the next window" leavePassesFocus
+            , testCase "a leaving window can pass the focus to the window focused before it" leaveFocusesRecent
+            , testCase "a config's own departure picks among the staying windows" ownChoice
+            , testCase "a tag's focus history starts with its focus, then the most recent" historyOrder
+            , testCase "the library's choices are named by the name rule" builtInNames
             , testCase "a window on two viewed tags shows once, where the first tag has it" visibleOnce
             , testCase "a tag's focus need not be its master" focusNotMaster
             , testCase "a window's spots and an output's views hold no unevaluated value" storedStrictly
@@ -227,8 +233,8 @@ tagExistsByWindow = do
     (away `elem` tagIds base) @?= False
     windowsOn away model @?= Just [window 2]
     (away `elem` tagIds model) @?= True
-    windowsOn away (removeWindow (window 2) model) @?= Nothing
-    tagIds (removeWindow (window 2) model) @?= tagIds base
+    windowsOn away (removeWindow focusNeighbor (window 2) model) @?= Nothing
+    tagIds (removeWindow focusNeighbor (window 2) model) @?= tagIds base
     -- A tag that only a view names exists too.
     let viewed = valid (viewToggle ghostTag base)
     windowsOn ghostTag viewed @?= Just []
@@ -254,7 +260,7 @@ removeEverywhere :: Property
 removeEverywhere = property $ do
     model <- forAll genModel
     w <- forAll genWindowId
-    let after = removeWindow w model
+    let after = removeWindow focusNeighbor w model
         (tags, windows) = observe model
     H.assert (w `notElem` windowIds after)
     let gone = [(tag, ws) | (tag, ws) <- tags, tag `notElem` tagIds after]
@@ -266,7 +272,7 @@ removeEverywhere = property $ do
 visibleOnce :: IO ()
 visibleOnce = do
     let withTwo = valid (insertWindow defaultArrival (window 2) (plainProps "two") wwwTag base)
-        both = valid (toggleTag defaultArrival wwwTag (window 1) withTwo)
+        both = valid (toggleTag defaultArrival focusNeighbor wwwTag (window 1) withTwo)
         withThree = valid (insertWindow defaultArrival (window 3) (plainProps "three") termTag both)
         wwwFirst = valid (viewToggle termTag (valid (viewTag wwwTag withThree)))
         termFirst = valid (viewToggle wwwTag withThree)
@@ -294,14 +300,14 @@ removePassesFocus = do
     let tag = termTag
         three = foldl (\model n -> valid (insertWindow defaultArrival (window n) (plainProps "w") tag model)) base [2, 3]
         focused n = onWindow (window n) (\w -> w{windowSpots = NonEmptyMap.adjust (\spot -> spot{spotFocusedAt = 99}) term (windowSpots w)}) three
-        after focus gone = let model = removeWindow (window gone) (focused focus) in (windowsOn tag model, focusOn tag model)
+        after focus gone = let model = removeWindow focusNeighbor (window gone) (focused focus) in (windowsOn tag model, focusOn tag model)
     windowsOn tag three @?= Just [window 3, window 2, window 1]
     after 3 3 @?= (Just [window 2, window 1], Just (window 2))
     after 2 2 @?= (Just [window 3, window 1], Just (window 1))
     after 1 1 @?= (Just [window 3, window 2], Just (window 2))
     after 1 2 @?= (Just [window 3, window 1], Just (window 1))
     after 3 2 @?= (Just [window 3, window 1], Just (window 3))
-    focusOn tag (removeWindow (window 1) base) @?= Nothing
+    focusOn tag (removeWindow focusNeighbor (window 1) base) @?= Nothing
 
 {- | Windows 3, 2, 1 on @term@, with the focus stored on the middle one,
 which is on @www@ too. However the middle window leaves @term@, the focus
@@ -312,18 +318,78 @@ leavePassesFocus = do
     let tag = termTag
         other = wwwTag
         three = foldl (\model n -> valid (insertWindow defaultArrival (window n) (plainProps "w") tag model)) base [2, 3]
-        shared = valid (toggleTag defaultArrival other (window 2) three)
+        shared = valid (toggleTag defaultArrival focusNeighbor other (window 2) three)
         focused = onWindow (window 2) (\w -> w{windowSpots = NonEmptyMap.adjust (\spot -> spot{spotFocusedAt = 99}) term (windowSpots w)}) shared
         onTag model = (windowsOn tag model, focusOn tag model)
     onTag focused @?= (Just [window 3, window 2, window 1], Just (window 2))
-    onTag (valid (toggleTag defaultArrival tag (window 2) focused)) @?= (Just [window 3, window 1], Just (window 1))
-    onTag (valid (moveToTag defaultArrival other (window 2) focused)) @?= (Just [window 3, window 1], Just (window 1))
-    case closeHere tag (window 2) focused of
+    onTag (valid (toggleTag defaultArrival focusNeighbor tag (window 2) focused)) @?= (Just [window 3, window 1], Just (window 1))
+    onTag (valid (moveToTag defaultArrival focusNeighbor other (window 2) focused)) @?= (Just [window 3, window 1], Just (window 1))
+    case closeHere focusNeighbor tag (window 2) focused of
         Right (StaysOpen after) -> onTag after @?= (Just [window 3, window 1], Just (window 1))
         result -> error ("the window should stay open: " <> show result)
     -- A window that moves to a tag it is on keeps the focus it has there.
-    onTag (valid (moveToTag defaultArrival tag (window 2) focused)) @?= (Just [window 3, window 2, window 1], Just (window 2))
-    focusOn other (valid (moveToTag defaultArrival tag (window 2) focused)) @?= Nothing
+    onTag (valid (moveToTag defaultArrival focusNeighbor tag (window 2) focused)) @?= (Just [window 3, window 2, window 1], Just (window 2))
+    focusOn other (valid (moveToTag defaultArrival focusNeighbor tag (window 2) focused)) @?= Nothing
+
+{- | Windows 3, 2, 1 on @term@, focused first 1, then 3, then 2, and
+window 2 on @www@ too. However window 2 leaves @term@, 'focusNeighbor'
+gives the focus to window 1, the next in order, and 'focusRecent' to
+window 3, which had it before window 2.
+-}
+leaveFocusesRecent :: IO ()
+leaveFocusesRecent = do
+    let tag = termTag
+        three = foldl (\model n -> valid (insertWindow defaultArrival (window n) (plainProps "w") tag model)) base [2, 3]
+        shared = valid (toggleTag defaultArrival focusNeighbor wwwTag (window 2) three)
+        focusedAt n at = onWindow (window n) (\w -> w{windowSpots = NonEmptyMap.adjust (\spot -> spot{spotFocusedAt = at}) term (windowSpots w)})
+        history = focusedAt 1 10 (focusedAt 3 50 (focusedAt 2 99 shared))
+        onTag model = (windowsOn tag model, focusOn tag model)
+        leaves departure =
+            [ onTag (removeWindow departure (window 2) history)
+            , onTag (valid (toggleTag defaultArrival departure tag (window 2) history))
+            , onTag (valid (moveToTag defaultArrival departure wwwTag (window 2) history))
+            , case closeHere departure tag (window 2) history of
+                Right (StaysOpen after) -> onTag after
+                result -> error ("the window should stay open: " <> show result)
+            ]
+    onTag history @?= (Just [window 3, window 2, window 1], Just (window 2))
+    leaves focusNeighbor @?= replicate 4 (Just [window 3, window 1], Just (window 1))
+    leaves focusRecent @?= replicate 4 (Just [window 3, window 1], Just (window 3))
+    -- A window without the focus passes nothing, whatever the departure.
+    focusOn tag (removeWindow focusRecent (window 1) history) @?= Just (window 2)
+
+-- | Windows 3, 2, 1 on @term@, focused first 1, then 3, then 2.
+focusedInTurn :: Model
+focusedInTurn =
+    let three = foldl (\model n -> valid (insertWindow defaultArrival (window n) (plainProps "w") termTag model)) base [2, 3]
+        focusedAt n at = onWindow (window n) (\w -> w{windowSpots = NonEmptyMap.adjust (\spot -> spot{spotFocusedAt = at}) term (windowSpots w)})
+     in focusedAt 1 10 (focusedAt 3 50 (focusedAt 2 99 three))
+
+{- | A config's own departure picks among the staying windows. Its type
+lets it pick no other, so the leaving window, a window on no tag and no
+window at all cannot be written.
+-}
+ownChoice :: IO ()
+ownChoice = do
+    let after departure = focusOn termTag (removeWindow departure (window 2) focusedInTurn)
+    after focusMaster @?= Just (window 3)
+    after focusRecent @?= Just (window 3)
+    after focusNeighbor @?= Just (window 1)
+    -- The props a pick reads are the staying window's own.
+    let byTitle = Departure{departureName = valid (mkChoiceName "title"), departurePick = \leaving -> NonEmpty.head (NonEmpty.sortWith (propsTitle . leavingProps leaving) (leavingRecent leaving))}
+        titled = foldl (\model n -> valid (insertWindow defaultArrival (window n) (plainProps (if n == 4 then "a" else "z")) termTag model)) base [4, 5]
+    focusOn termTag (removeWindow byTitle (window 5) titled) @?= Just (window 4)
+
+historyOrder :: IO ()
+historyOrder = do
+    focusHistoryOn termTag focusedInTurn @?= Just [window 2, window 3, window 1]
+    focusHistoryOn wwwTag focusedInTurn @?= Just []
+    focusHistoryOn ghostTag focusedInTurn @?= Nothing
+
+builtInNames :: IO ()
+builtInNames =
+    for_ [focusNeighbor, focusRecent] $ \departure ->
+        mkChoiceName (choiceNameText (departureName departure)) @?= Right (departureName departure)
 
 {- | The model's never-empty map is strict: storing a value evaluates it.
 A lazy map would let a long session pile up unevaluated updates.
