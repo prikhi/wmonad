@@ -10,7 +10,9 @@ use wmonad_comp::log::{
     AttachError, Caps, FlushTimedOut, Hub, LogRecord, Process, QueueCaps, RING_RECORDS, Sink, Value,
 };
 
-use crate::{FakeClock, Probe, Seen, draft, wall0};
+use wmonad_test_support::clock::FakeClock;
+
+use crate::{Probe, Seen, draft, wall0};
 
 /// Take `n` records from a probe, in order.
 fn take(rx: &Receiver<Seen>, n: usize) -> Vec<Seen> {

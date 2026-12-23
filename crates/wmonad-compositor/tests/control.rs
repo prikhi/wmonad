@@ -10,50 +10,21 @@
 )]
 
 use std::ffi::OsString;
-use std::fs::DirBuilder;
-use std::io::{BufRead, BufReader, Write};
 use std::mem::MaybeUninit;
-use std::os::unix::fs::DirBuilderExt;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
+use serde_json::json;
+use wmonad_test_support::control::Control;
+use wmonad_test_support::fs::make_dir;
+use wmonad_test_support::process::{Running, readable};
 
-/// How long the compositor may take to listen. Far above a normal start,
-/// and below the harness's own timeout, so a stall reports itself.
+/// How long the compositor may take to listen, and then to answer. Far
+/// above a normal start, and below the harness's own timeout, so a stall
+/// reports itself.
 const LISTEN_DEADLINE: Duration = Duration::from_secs(30);
-
-/// A running compositor, killed if the test ends before it exits.
-struct Running(Option<Child>);
-
-impl Running {
-    /// The exit status, if the compositor has exited.
-    fn exited(&mut self) -> Option<ExitStatus> {
-        self.0
-            .as_mut()
-            .and_then(|child| child.try_wait().ok().flatten())
-    }
-
-    fn wait(&mut self) -> std::io::Result<ExitStatus> {
-        self.0.take().map_or_else(
-            || Err(std::io::Error::other("already waited for")),
-            |mut child| child.wait(),
-        )
-    }
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        if let Some(mut child) = self.0.take() {
-            // The test is already failing, so a failed cleanup adds nothing.
-            child.kill().ok();
-            child.wait().ok();
-        }
-    }
-}
 
 /// How long one wait on the watch lasts before the test checks that the
 /// compositor still runs.
@@ -61,9 +32,8 @@ const CHECK_EVERY: Duration = Duration::from_millis(200);
 
 /// Wait until a socket file appears in `dir`, which `watch` watches for
 /// created and renamed files, and return its path. Fails at the deadline,
-/// naming every
-/// file it saw, or as soon as the compositor exits, with its status and
-/// what it wrote to `stderr_file`.
+/// naming every file it saw, or as soon as the compositor exits, with its
+/// status and what it wrote to `stderr_file`.
 fn wait_for_socket(
     watch: &impl rustix::fd::AsFd,
     dir: &Path,
@@ -95,14 +65,7 @@ fn wait_for_socket(
             "no control socket in {} after {LISTEN_DEADLINE:?}; files created: {seen:?}",
             dir.display()
         );
-        let left = left.min(CHECK_EVERY);
-        let timeout = Timespec {
-            tv_sec: i64::try_from(left.as_secs()).unwrap_or(i64::MAX),
-            tv_nsec: i64::from(left.subsec_nanos()),
-        };
-        let mut fds = [PollFd::new(watch, PollFlags::IN)];
-        poll(&mut fds, Some(&timeout)).expect("poll the watch");
-        if fds[0].revents().contains(PollFlags::IN) {
+        if readable(watch, left.min(CHECK_EVERY)) {
             let mut events = inotify::Reader::new(watch, &mut buf);
             while let Ok(event) = events.next() {
                 seen.extend(
@@ -121,10 +84,7 @@ fn waits_control_quit_ends_the_session_and_removes_the_socket() {
     // The compositor accepts a private directory that exists, so the test
     // can watch it before the compositor starts.
     let dir = runtime.path().join("wmonad");
-    DirBuilder::new()
-        .mode(0o700)
-        .create(&dir)
-        .expect("control dir");
+    make_dir(&dir, 0o700);
     let stderr_file = runtime.path().join("compositor.stderr");
     let watch = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).expect("inotify");
     inotify::add_watch(&watch, &dir, WatchFlags::CREATE | WatchFlags::MOVED_TO)
@@ -139,18 +99,12 @@ fn waits_control_quit_ends_the_session_and_removes_the_socket() {
         .stderr(std::fs::File::create(&stderr_file).expect("stderr file"))
         .spawn()
         .expect("spawn the compositor");
-    let mut running = Running(Some(child));
+    let mut running = Running::new(child);
 
     let path = wait_for_socket(&watch, &dir, &mut running, &stderr_file);
-    let mut control = UnixStream::connect(&path).expect("connect");
-    control
-        .write_all(b"{\"request\":\"quit\"}\n")
-        .expect("write");
-    let mut reply = String::new();
-    BufReader::new(&control)
-        .read_line(&mut reply)
-        .expect("read the reply");
-    assert_eq!(reply.trim(), r#"{"reply":"quit"}"#);
+    let mut control = Control::connect(&path);
+    let reply = control.ask_waiting(r#"{"request":"quit"}"#, LISTEN_DEADLINE);
+    assert_eq!(reply, json!({"reply": "quit"}));
 
     let status = running.wait().expect("wait for the compositor");
     assert!(status.success(), "{status}");

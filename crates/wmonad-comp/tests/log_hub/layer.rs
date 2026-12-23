@@ -2,7 +2,7 @@
 
 use wmonad_comp::log::{Level, Process, Value};
 
-use crate::support::capture;
+use wmonad_test_support::log::capture;
 
 #[test]
 fn an_event_becomes_a_record() {

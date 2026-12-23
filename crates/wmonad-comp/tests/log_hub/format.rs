@@ -9,7 +9,9 @@ use wmonad_comp::log::{
     Draft, Hub, Level, Location, LogRecord, Process, Target, TextStyle, Value, json_line, text_line,
 };
 
-use crate::{FakeClock, wall0};
+use wmonad_test_support::clock::FakeClock;
+
+use crate::wall0;
 
 /// A record with every part filled in.
 fn full() -> Arc<LogRecord> {

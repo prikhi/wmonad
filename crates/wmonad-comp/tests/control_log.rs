@@ -7,8 +7,7 @@ use std::ffi::OsStr;
 
 use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{Level, Value};
-
-mod support;
+use wmonad_test_support::log::capture;
 
 /// The record a client or a test waits for: it names the socket's path in
 /// a field, not only in its text.
@@ -17,7 +16,7 @@ fn control_logs_where_it_listens_as_a_record() {
     let runtime = tempfile::tempdir().expect("runtime dir");
     let mut headless = Headless::new(1).expect("headless");
     let mut path = None;
-    let records = support::capture("info", || {
+    let records = capture("info", || {
         path = Some(
             headless
                 .listen_control(runtime.path(), OsStr::new("wayland-test"))

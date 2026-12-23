@@ -3,8 +3,7 @@
 //! binary of its own, for the reason `control_log.rs` gives.
 
 use wmonad_comp::log::Level;
-
-mod support;
+use wmonad_test_support::log::capture;
 
 /// A module whose records get a target of their own,
 /// `smithay.log_capture.chatty`, as a crate that is not wmonad's does.
@@ -16,7 +15,7 @@ mod chatty {
 
 /// The level, target and message of each record `filter` lets through.
 fn seen(filter: &str) -> Vec<(Level, String, String)> {
-    support::capture(filter, || {
+    capture(filter, || {
         chatty::log();
         tracing::debug!("quiet detail");
         tracing::warn!("quiet warning");

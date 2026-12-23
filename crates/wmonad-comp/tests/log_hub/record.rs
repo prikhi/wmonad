@@ -2,7 +2,9 @@
 
 use wmonad_comp::log::{Caps, Hub, Process, QueueCaps, TARGET_MAX, Target, TargetError};
 
-use crate::{FakeClock, draft, messages, wall0};
+use wmonad_test_support::clock::FakeClock;
+
+use crate::{draft, messages, wall0};
 
 #[test]
 fn targets_from_module_paths() {

@@ -1,0 +1,24 @@
+//! Test support shared by the compositor's test binaries, in
+//! `wmonad-comp` and `wmonad-compositor`: a dev-dependency of each, so it
+//! compiles once and a helper only some binaries use is no dead code.
+//!
+//! Only integration tests (`tests/`) may use it: a unit test inside
+//! `wmonad-comp` would see a second copy of that crate's types.
+//!
+//! It holds wmonad's own support: the headless control fixture and its
+//! client, a fake clock, the log capture, key codes, private folders and
+//! a child-process guard. A helper about one module's own logic stays in
+//! that module's tests (`docs/agents/testing.md`).
+
+#![forbid(unsafe_code)]
+#![expect(
+    clippy::expect_used,
+    reason = "test support fails loudly: a setup that fails is a failed test"
+)]
+
+pub mod clock;
+pub mod control;
+pub mod fs;
+pub mod keys;
+pub mod log;
+pub mod process;
