@@ -25,6 +25,17 @@ import Test.Tasty.Hedgehog (testProperty)
 import Text.Printf (printf)
 import WMonad.Protocol.Fixture.Other
 import WMonad.Protocol.Fixture.Sample
+import WMonad.Protocol.Generated.Log (
+    Level (..),
+    LogBatch (..),
+    LogDirective (..),
+    LogField (..),
+    LogFilterSet (..),
+    LogLocation (..),
+    LogRecord (..),
+    LogValue (..),
+    Threshold (..),
+ )
 import WMonad.Protocol.Generated.Session (Command (..), Event (..), Hello (..), HelloAck (..), HelloRefused (..), HelloVersion (..), ManageFinish (..), ManageStart (..))
 import WMonad.Protocol.Generated.Windows (Closed (..), Raise (..))
 import WMonad.Protocol.Wire (DecodeError (..), Framed (frameType), Problem (..), Wire, fromBytes, toBytes)
@@ -36,6 +47,7 @@ tests =
         [ testCase "the hello messages write their frozen bytes" frozenHello
         , testCase "the hello messages are frame types 1 to 3" helloTypes
         , testCase "a cycle writes its events and commands as oneofs" cycleBytes
+        , testCase "a log filter and a batch write their bytes" logBytes
         , testCase "a framed message has its type and the schema its cap" framed
         , testCase "a record with every shape round-trips" everyShape
         , testCase "a record with every shape writes the bytes the Rust codecs write" sharedBytes
@@ -170,6 +182,34 @@ cycleBytes :: Assertion
 cycleBytes = do
     same (ManageStart{manageStartSeq = 7, manageStartNow = 1000, manageStartEvents = [EventWindowClosed (Closed 5)]}) "a30107021903e80381a103a10105"
     same (ManageFinish{manageFinishSeq = 7, manageFinishCommands = [CommandRaise (Raise 5)]}) "a201070281a103a10105"
+
+-- | The log family's bytes, as the Rust test @bytes.rs@ holds them.
+logBytes :: Assertion
+logBytes = do
+    same
+        LogFilterSet
+            { logFilterSetFilterGeneration = 2
+            , logFilterSetDefault = ThresholdInfo
+            , logFilterSetDirectives = [LogDirective{logDirectiveTarget = "wm.layout", logDirectiveThreshold = ThresholdDebug}]
+            }
+        "a3010202030381a20169776d2e6c61796f75740204"
+    same
+        LogBatch
+            { logBatchRecords =
+                [ LogRecord
+                    { logRecordLevel = LevelWarn
+                    , logRecordTarget = "wm"
+                    , logRecordMessage = "m"
+                    , logRecordFields = [LogField{logFieldName = "n", logFieldValue = LogValueUint 5}]
+                    , logRecordEvent = Just 7
+                    , logRecordWindows = [3]
+                    , logRecordLocation = Just LogLocation{logLocationFile = "f", logLocationLine = 9}
+                    }
+                ]
+            , logBatchDropped = 0
+            , logBatchFilterGeneration = 2
+            }
+        "a30181a701010262776d03616d0481a201616e02a10305050706810307a2016166020902000302"
 
 helloTypes :: Assertion
 helloTypes =
