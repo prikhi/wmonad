@@ -6,6 +6,10 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
 
 use jiff::Timestamp;
+use test_assert::{
+    assert_contains, assert_exactly, assert_len, assert_ok, assert_some, assert_starts_with,
+    assert_that, hint,
+};
 use wmonad_comp::log::{
     AttachError, Caps, FlushTimedOut, Hub, LogRecord, Process, QueueCaps, RING_RECORDS, Sink, Value,
 };
@@ -15,8 +19,15 @@ use wmonad_test_support::clock::FakeClock;
 use crate::{Probe, Seen, draft, wall0};
 
 /// Take `n` records from a probe, in order.
+#[track_caller]
 fn take(rx: &Receiver<Seen>, n: usize) -> Vec<Seen> {
-    (0..n).map(|_| rx.recv().unwrap()).collect()
+    let mut seen = Vec::with_capacity(n);
+    // A loop, not a `map`: a closure does not track its caller.
+    for nth in 1..=n {
+        let hint = hint!("what the probe saw as record").with(format_args!("{nth} of {n}"));
+        seen.push(assert_ok(&hint, rx.recv()));
+    }
+    seen
 }
 
 fn texts(seen: &[Seen]) -> Vec<String> {
@@ -121,9 +132,16 @@ fn waits_a_panicking_sink_does_not_stop_the_others() {
     // The flush returns once the dead sink retired what it held.
     assert_eq!(hub.flush(Duration::from_secs(20)), Ok(()));
     hub.record(Process::Comp, draft("after"));
-    let seen = texts(&take(&rx_free, 2));
-    assert_eq!(seen[1], "after");
-    assert!(seen[0].contains("panicked"), "{seen:?}");
+    let [panicked, after] = assert_exactly!(
+        "the texts the free sink saw after the flush",
+        texts(&take(&rx_free, 2))
+    );
+    assert_eq!(after, "after");
+    assert_contains!(
+        "the text of the note of a panicked sink",
+        "panicked",
+        &panicked
+    );
     let note = &take_note(&hub, "panicked");
     assert_eq!(
         note.draft().fields,
@@ -132,11 +150,15 @@ fn waits_a_panicking_sink_does_not_stop_the_others() {
     assert_eq!(note.draft().target.as_str(), "comp.log");
 }
 
+/// The first record of the ring whose message holds `word`.
+#[track_caller]
 fn take_note(hub: &Hub, word: &str) -> Arc<LogRecord> {
-    hub.ring()
-        .into_iter()
-        .find(|r| r.draft().message.contains(word))
-        .unwrap()
+    assert_some(
+        &hint!("the record of the ring whose message holds").with(word),
+        hub.ring()
+            .into_iter()
+            .find(|r| r.draft().message.contains(word)),
+    )
 }
 
 #[test]
@@ -171,12 +193,26 @@ fn waits_a_full_queue_drops_its_oldest_and_says_so() {
         .iter()
         .map(|m| order.iter().position(|o| o == m).unwrap())
         .collect();
-    assert!(ranks.windows(2).all(|w| w[0] < w[1]), "{seen:?}");
-    assert!((2..=3).contains(&seen.len()), "{seen:?}");
+    assert_that(
+        &hint!("the ranks in the order sent of the texts").with(format_args!("{seen:?}")),
+        &hint!("ranks that rise"),
+        &ranks,
+        |ranks| ranks.windows(2).all(|w| w[0] < w[1]),
+    );
+    assert_that!(
+        "the texts that passed a full queue",
+        "two or three texts",
+        &seen,
+        |seen| (2..=3).contains(&seen.len())
+    );
     assert_eq!(seen.last().map(String::as_str), Some("five"));
     hub.record(Process::Comp, draft("six"));
     let note = take_note(&hub, "dropped");
-    assert!(note.draft().message.starts_with("dropped "), "{note:?}");
+    assert_starts_with(
+        &hint!("the message of the note").with(format_args!("{note:?}")),
+        "dropped ",
+        &note.draft().message,
+    );
 }
 
 #[test]
@@ -248,7 +284,7 @@ fn waits_closing_writes_what_the_sinks_hold() {
     assert_eq!(texts(&rx.try_iter().collect::<Vec<_>>()), ["one", "two"]);
     // The ring still takes records; the sinks are gone.
     hub.record(Process::Comp, draft("three"));
-    assert_eq!(hub.ring().len(), 3);
+    assert_len!("the ring after the hub closed", 3, &hub.ring());
 }
 
 #[test]

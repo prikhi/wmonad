@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tempfile::TempDir;
+use test_assert::{assert_ok, assert_one, hint};
 use wmonad_comp::headless::Headless;
 
 use crate::process::readable;
@@ -36,6 +37,7 @@ impl Fixture {
     ///
     /// If the compositor or its socket cannot start.
     #[must_use]
+    #[track_caller]
     pub fn new() -> Self {
         let runtime = tempfile::tempdir().expect("make the runtime folder");
         let mut headless = Headless::new(1).expect("start the headless compositor");
@@ -50,6 +52,7 @@ impl Fixture {
     }
 
     /// A client the compositor has accepted.
+    #[track_caller]
     pub fn connect(&mut self) -> Control {
         self.connect_sending("")
     }
@@ -60,6 +63,7 @@ impl Fixture {
     /// # Panics
     ///
     /// If the socket refuses the client or the compositor fails.
+    #[track_caller]
     pub fn connect_sending(&mut self, text: &str) -> Control {
         let control = Control::connect_sending(&self.path, text);
         self.headless.dispatch().expect("dispatch the compositor");
@@ -90,6 +94,7 @@ pub struct Control {
 impl Control {
     /// Connect to the control socket at `path`.
     #[must_use]
+    #[track_caller]
     pub fn connect(path: &Path) -> Self {
         Self::connect_sending(path, "")
     }
@@ -100,6 +105,7 @@ impl Control {
     ///
     /// If the socket refuses the client or the write fails.
     #[must_use]
+    #[track_caller]
     pub fn connect_sending(path: &Path, text: &str) -> Self {
         let mut stream = UnixStream::connect(path).expect("connect to the control socket");
         stream
@@ -134,6 +140,7 @@ impl Control {
     /// # Panics
     ///
     /// If the write fails, or would block.
+    #[track_caller]
     pub fn send(&mut self, text: &str) {
         self.stream
             .write_all(text.as_bytes())
@@ -145,6 +152,7 @@ impl Control {
     /// # Panics
     ///
     /// If the read fails.
+    #[track_caller]
     pub fn read_ready(&mut self) {
         let mut buf = [0; 4096];
         loop {
@@ -165,6 +173,7 @@ impl Control {
     /// # Panics
     ///
     /// If the compositor or the read fails.
+    #[track_caller]
     pub fn exchange(&mut self, headless: &mut Headless) {
         headless.dispatch().expect("dispatch the compositor");
         self.read_ready();
@@ -175,6 +184,7 @@ impl Control {
     /// # Panics
     ///
     /// If a reply is not JSON.
+    #[track_caller]
     pub fn take_replies(&mut self) -> Vec<Value> {
         let end = self
             .input
@@ -182,11 +192,16 @@ impl Control {
             .rposition(|byte| *byte == b'\n')
             .map_or(0, |end| end + 1);
         let lines: Vec<u8> = self.input.drain(..end).collect();
-        lines
+        let mut replies = Vec::new();
+        // A loop, not a `map`: a closure does not track its caller.
+        for line in lines
             .split(|byte| *byte == b'\n')
             .filter(|line| !line.is_empty())
-            .map(|line| serde_json::from_slice(line).expect("a reply is JSON"))
-            .collect()
+        {
+            let hint = hint!("the reply line").with(String::from_utf8_lossy(line));
+            replies.push(assert_ok(&hint, serde_json::from_slice(line)));
+        }
+        replies
     }
 
     /// Send `line` to the compositor in this process and return the one
@@ -195,6 +210,7 @@ impl Control {
     /// # Panics
     ///
     /// If anything but one reply arrives.
+    #[track_caller]
     pub fn ask(&mut self, headless: &mut Headless, line: &str) -> Value {
         self.send_line(line);
         for _ in 0..ROUNDS {
@@ -213,6 +229,7 @@ impl Control {
     ///
     /// At the deadline, with what arrived so far, or if anything but one
     /// reply arrives.
+    #[track_caller]
     pub fn ask_waiting(&mut self, line: &str, wait: Duration) -> Value {
         self.send_line(line);
         let deadline = Instant::now() + wait;
@@ -230,20 +247,24 @@ impl Control {
         self.one_reply(line)
     }
 
+    /// Write `line` and the line break that ends it.
+    #[track_caller]
     fn send_line(&mut self, line: &str) {
         self.send(line);
         self.send("\n");
     }
 
+    /// The one reply to `line` among what arrived. A failure also shows
+    /// what is left of a reply that did not end, and whether the
+    /// compositor closed the connection.
+    #[track_caller]
     fn one_reply(&mut self, line: &str) -> Value {
-        let mut replies = self.take_replies();
-        assert_eq!(
-            replies.len(),
-            1,
-            "one reply to {line}: {replies:?}; left over: {:?}; closed: {}",
+        let replies = self.take_replies();
+        let hint = hint!("the replies to").with(format_args!(
+            "{line} (left over: {:?}; closed: {})",
             String::from_utf8_lossy(&self.input),
             self.closed
-        );
-        replies.remove(0)
+        ));
+        assert_one(&hint, replies)
     }
 }

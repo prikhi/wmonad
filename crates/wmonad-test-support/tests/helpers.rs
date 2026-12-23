@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use serde_json::json;
+use test_assert::{assert_contains, assert_err, assert_some};
 use wmonad_comp::log::Clock as _;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::Control;
@@ -75,15 +76,18 @@ fn waits_ask_waiting_fails_at_its_deadline_with_what_arrived() {
     let mut control = Control::connect(&path);
     let (stream, _) = listener.accept().expect("accept");
     std::io::Write::write_all(&mut &stream, b"{\"rep").expect("half a reply");
-    let failed = panic::catch_unwind(panic::AssertUnwindSafe(|| {
-        control.ask_waiting(r#"{"request":"version"}"#, Duration::from_millis(50))
-    }))
-    .expect_err("no whole reply arrives");
-    let message = failed
-        .downcast_ref::<String>()
-        .expect("the failure names its cause");
-    assert!(message.contains("no reply to"), "{message}");
-    assert!(message.contains(r#"{\"rep"#), "{message}");
+    let failed = assert_err!(
+        "the outcome of asking when half a reply arrives",
+        panic::catch_unwind(panic::AssertUnwindSafe(|| {
+            control.ask_waiting(r#"{"request":"version"}"#, Duration::from_millis(50))
+        }))
+    );
+    let message = assert_some!(
+        "the failure's message, as a text",
+        failed.downcast_ref::<String>()
+    );
+    assert_contains!("the failure's message", "no reply to", message);
+    assert_contains!("the failure's message", r#"{\"rep"#, message);
 }
 
 #[test]
@@ -101,14 +105,17 @@ fn waits_ask_waiting_names_what_arrived_before_a_close() {
         (&stream).write_all(b"{\"rep").expect("half a reply");
     });
     let mut control = Control::connect(&path);
-    let failed = panic::catch_unwind(panic::AssertUnwindSafe(|| {
-        control.ask_waiting(r#"{"request":"version"}"#, Duration::from_secs(10))
-    }))
-    .expect_err("no whole reply arrives");
+    let failed = assert_err!(
+        "the outcome of asking when the peer closes on half a reply",
+        panic::catch_unwind(panic::AssertUnwindSafe(|| {
+            control.ask_waiting(r#"{"request":"version"}"#, Duration::from_secs(10))
+        }))
+    );
     server.join().expect("the server ran");
-    let message = failed
-        .downcast_ref::<String>()
-        .expect("the failure names its cause");
-    assert!(message.contains("closed: true"), "{message}");
-    assert!(message.contains(r#"{\"rep"#), "{message}");
+    let message = assert_some!(
+        "the failure's message, as a text",
+        failed.downcast_ref::<String>()
+    );
+    assert_contains!("the failure's message", "closed: true", message);
+    assert_contains!("the failure's message", r#"{\"rep"#, message);
 }

@@ -8,9 +8,11 @@
 )]
 
 use std::os::unix::process::ExitStatusExt as _;
+use std::process::ExitStatus;
 use std::time::{Duration, Instant};
 
 use smithay::reexports::calloop::EventLoop;
+use test_assert::{assert_matches, assert_none, assert_that};
 use wmonad_comp::wm::exchange::HelloFailure;
 use wmonad_comp::wm::hello::ours;
 use wmonad_comp::wm::start::{FailedStart, Joined, StartFailure, StartTimes, WmStart, start_wm};
@@ -49,6 +51,7 @@ const fn v(major: u32, max_minor: u32) -> HelloVersion {
 
 /// Start `program` as the WM and drive the event loop until the start
 /// ends.
+#[track_caller]
 fn run(program: &FakeWmProgram, times: StartTimes) -> WmStart {
     let mut event_loop: EventLoop<'static, Option<WmStart>> =
         EventLoop::try_new().expect("make an event loop");
@@ -78,34 +81,46 @@ fn run(program: &FakeWmProgram, times: StartTimes) -> WmStart {
     end.expect("the end")
 }
 
+/// The failure of a start that failed.
+#[track_caller]
 fn failed(end: WmStart) -> FailedStart {
-    match end {
-        WmStart::Failed(failed) => failed,
-        WmStart::Joined(joined) => panic!("joined: {joined:?}"),
-    }
+    assert_matches!("the end of the start", end, WmStart::Failed(failed) => failed)
 }
 
 #[test]
 fn waits_a_wm_that_says_hello_joins() {
-    let WmStart::Joined(Joined {
+    let Joined {
         mut child, agreed, ..
-    }) = run(&FakeWmProgram::hello(vec![v(1, 0)]), PATIENT)
-    else {
-        panic!("joined");
-    };
+    } = assert_matches!(
+        "the end of the start of a WM that says hello",
+        run(&FakeWmProgram::hello(vec![v(1, 0)]), PATIENT),
+        WmStart::Joined(joined) => joined
+    );
     assert_eq!(agreed.ack, HelloAck { major: 1, minor: 0 });
     // The WM still runs: the start handed it on, and nothing reaped it.
-    assert!(child.try_wait().expect("try_wait").is_none());
+    assert_none!(
+        "the exit status of the WM that joined",
+        child.try_wait().expect("try_wait")
+    );
     drop(agreed);
-    assert!(child.wait().expect("wait").success());
+    assert_that!(
+        "the exit status of the WM once its socket closed",
+        "a success",
+        &child.wait().expect("wait"),
+        ExitStatus::success
+    );
 }
 
 #[test]
 fn waits_a_wm_that_exits_first_is_reaped() {
     let failed = failed(run(&FakeWmProgram::exits(127), PATIENT));
-    assert!(
-        matches!(failed.why, StartFailure::Hello(HelloFailure::Closed)),
-        "{failed:?}"
+    assert_matches!(
+        "the failed start of a WM that exits first",
+        failed,
+        FailedStart {
+            why: StartFailure::Hello(HelloFailure::Closed),
+            ..
+        }
     );
     assert_eq!(failed.status.code(), Some(127));
 }
@@ -113,7 +128,14 @@ fn waits_a_wm_that_exits_first_is_reaped() {
 #[test]
 fn waits_a_refused_wm_is_ended() {
     let failed = failed(run(&FakeWmProgram::hello(vec![v(2, 0)]), PATIENT));
-    assert!(matches!(failed.why, StartFailure::Refused(_)), "{failed:?}");
+    assert_matches!(
+        "the failed start of a WM that shares no major",
+        failed,
+        FailedStart {
+            why: StartFailure::Refused(_),
+            ..
+        }
+    );
 }
 
 #[test]
@@ -123,9 +145,13 @@ fn waits_a_silent_wm_gets_sigterm_at_its_deadline() {
         ..PATIENT
     };
     let failed = failed(run(&FakeWmProgram::silent(), times));
-    assert!(
-        matches!(failed.why, StartFailure::Hello(HelloFailure::Late)),
-        "{failed:?}"
+    assert_matches!(
+        "the failed start of a silent WM",
+        failed,
+        FailedStart {
+            why: StartFailure::Hello(HelloFailure::Late),
+            ..
+        }
     );
     assert_eq!(failed.status.signal(), Some(15), "{failed:?}");
 }
@@ -137,7 +163,14 @@ fn waits_a_wm_that_ignores_sigterm_gets_sigkill() {
         ..PATIENT
     };
     let failed = failed(run(&FakeWmProgram::deaf(vec![v(2, 0)]), times));
-    assert!(matches!(failed.why, StartFailure::Refused(_)), "{failed:?}");
+    assert_matches!(
+        "the failed start of a WM that ignores SIGTERM",
+        failed,
+        FailedStart {
+            why: StartFailure::Refused(_),
+            ..
+        }
+    );
     assert_eq!(failed.status.signal(), Some(9), "{failed:?}");
 }
 

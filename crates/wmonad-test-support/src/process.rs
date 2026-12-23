@@ -55,6 +55,7 @@ impl Drop for Running {
 /// # Panics
 ///
 /// If the poll fails.
+#[track_caller]
 pub fn readable(fd: &impl AsFd, wait: Duration) -> bool {
     let timeout = Timespec {
         tv_sec: i64::try_from(wait.as_secs()).unwrap_or(i64::MAX),
