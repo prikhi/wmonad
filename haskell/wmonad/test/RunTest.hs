@@ -20,6 +20,7 @@ import System.Process.Typed (getExitCode, waitExitCode)
 import Test.Assert (assertJust, assertThrows_)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
+import WMonad qualified
 import WMonad.Core (Config (configBorders), Event (Event), EventKind (OutputConnected, WindowOpened), commands, defaultConfig, run)
 import WMonad.Core.Layout (Borders (Borders, bordersName, bordersPick), Rect (Rect))
 import WMonad.Core.Model (emptyModel)
@@ -42,7 +43,8 @@ tests =
     localOption (mkTimeout 10_000_000) $
         testGroup
             "Run"
-            [ testCase "the WM answers a cycle and exits 0 when the compositor closes" answersThenExits
+            [ testCase "the WM answers a cycle and exits 0 when the compositor closes" (answersThenExits "run-wm")
+            , testCase "the public entry runs the same WM" (answersThenExits "wmonad")
             , testCase "the WM exits 0 at the end of its socket while a step is stuck" exitsWhileStuck
             , testCase "the WM exits 1 on a frame that is not one" exitsOnBadFrame
             , testCase "the chunk queue refuses a chunk past its budget, and takes one once drained" budget
@@ -54,6 +56,7 @@ standIns :: [(String, IO ())]
 standIns =
     [ ("run-wm", runWm defaultConfig)
     , ("run-wm-stuck", runWm stuck)
+    , ("wmonad", WMonad.wmonad WMonad.defaultConfig)
     ]
 
 -- | A config whose layout never finishes once a window shows.
@@ -93,8 +96,9 @@ readFinish socket = do
         Right (Just (frame, "")) -> either (const Nothing) Just (frameMessage frame)
         _ -> Nothing
 
-answersThenExits :: Assertion
-answersThenExits = withStandIn "run-wm" $ \socket wm -> do
+-- | The stand-in of the role answers a cycle, then exits 0 at the close.
+answersThenExits :: String -> Assertion
+answersThenExits role = withStandIn role $ \socket wm -> do
     joinAs socket
     sendAll socket placing
     answer <- assertJust "the ManageFinish read from the socket" =<< readFinish socket
