@@ -7,8 +7,10 @@ use std::fmt::Write as _;
 use proptest::prelude::*;
 
 use crate::fixture::other::{Empty, Point, Sparse, SparseShade};
-use crate::fixture::sample::{Choice, Everything, EverythingInner, Exact, Kind, Scores, Shaded};
-use crate::wire::{DecodeError, Message};
+use crate::fixture::sample::{
+    Choice, Everything, EverythingInner, Exact, FRAME_CAP, Kind, Scores, Shaded,
+};
+use crate::wire::{DecodeError, Framed, Message};
 
 fn everything() -> Everything {
     Everything {
@@ -35,6 +37,12 @@ fn everything() -> Everything {
         choice: Choice::Point(Point { x: 3, y: 4 }),
         r#type: 5,
     }
+}
+
+#[test]
+fn a_framed_message_has_its_type_and_the_schema_its_cap() {
+    assert_eq!(<Everything as Framed>::FRAME_TYPE, 4);
+    assert_eq!(FRAME_CAP, 1_048_576);
 }
 
 #[test]

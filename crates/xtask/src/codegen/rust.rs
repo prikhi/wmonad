@@ -66,6 +66,14 @@ fn family_text(schema: &Schema, family: &Family, module: &str, vis: &str, source
         out.push_str("use std::collections::BTreeMap;\n\n");
     }
     out.push_str("use crate::wire::{self, DecodeError, EncodeError, Reader, Wire, Writer};\n\n");
+    if let Some(cap) = family.frame_cap {
+        writeln!(
+            out,
+            "/// The most bytes a frame's body may hold under this protocol major, in\n/// both directions (ADR 0034).\n{vis} const FRAME_CAP: u32 = {};\n",
+            grouped(cap)
+        )
+        .unwrap_or_default();
+    }
     let ctx = Ctx {
         schema,
         family: &family.name,
@@ -80,6 +88,28 @@ fn family_text(schema: &Schema, family: &Family, module: &str, vis: &str, source
             Body::Record(fields) => ctx.record(&mut out, m, fields),
             Body::Union(oneof) => ctx.union(&mut out, m, oneof),
         }
+        if let Some(number) = m.frame_type {
+            writeln!(
+                out,
+                "impl wire::Framed for {} {{\n    const FRAME_TYPE: u32 = {number};\n}}\n",
+                type_name(&m.name)
+            )
+            .unwrap_or_default();
+        }
+    }
+    out
+}
+
+/// `n` with an underscore between each group of three digits, as Rust
+/// writes a long number.
+fn grouped(n: u32) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push('_');
+        }
+        out.push(c);
     }
     out
 }
@@ -491,6 +521,15 @@ mod tests {
         for file in fixture() {
             insta::assert_snapshot!(file.name.clone(), file.text);
         }
+    }
+
+    #[test]
+    fn a_long_number_is_grouped_by_threes() {
+        assert_eq!(grouped(1_048_576), "1_048_576");
+        assert_eq!(grouped(16_777_216), "16_777_216");
+        assert_eq!(grouped(100), "100");
+        assert_eq!(grouped(1000), "1_000");
+        assert_eq!(grouped(0), "0");
     }
 
     #[test]

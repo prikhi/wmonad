@@ -18,6 +18,7 @@ module WMonad.Protocol.Fixture.Sample (
     Scores (..),
     Shaded (..),
     EverythingInner (..),
+    frameCap,
 ) where
 
 import Data.ByteString (ByteString)
@@ -173,6 +174,9 @@ data EverythingSlots
         !(Maybe Choice)
         !(Maybe Word32)
 
+instance Wire.Framed Everything where
+    frameType _ = 4
+
 -- | One of several things, a oneof alone in its message.
 type Choice :: Type
 data Choice
@@ -292,3 +296,9 @@ type EverythingInnerSlots :: Type
 newtype EverythingInnerSlots
     = EverythingInnerSlots
         (Maybe Text)
+
+{- | The most bytes a frame's body may hold under this protocol major, in
+both directions (ADR 0034).
+-}
+frameCap :: Word32
+frameCap = 1048576

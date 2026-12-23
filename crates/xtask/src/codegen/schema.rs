@@ -27,6 +27,10 @@ const MESSAGE_SINCE: &str = "wmonad.message_since";
 const ENUM_SINCE: &str = "wmonad.enum_since";
 /// The same, on an enum value.
 const VALUE_SINCE: &str = "wmonad.value_since";
+/// The option on a file that sets the most bytes a frame's body may hold.
+const FRAME_CAP: &str = "wmonad.frame_cap";
+/// The option on a message that sets the type number of its frame.
+const FRAME_TYPE: &str = "wmonad.frame_type";
 
 /// Every family in the schema.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +51,9 @@ pub(crate) struct Family {
     pub(crate) messages: Vec<Message>,
     /// The enums, nested ones after the messages' own, in file order.
     pub(crate) enums: Vec<Enum>,
+    /// The most bytes a frame's body may hold, when this file sets the
+    /// schema's frame cap.
+    pub(crate) frame_cap: Option<u32>,
 }
 
 /// A message: a CBOR map with integer keys.
@@ -57,6 +64,9 @@ pub(crate) struct Message {
     pub(crate) name: String,
     /// The minor version it arrived in.
     pub(crate) since: u32,
+    /// The type number of the frame that carries it, when it travels alone
+    /// in a frame.
+    pub(crate) frame_type: Option<u32>,
     /// Its comment in the schema: the generated code's doc comment.
     pub(crate) doc: String,
     /// What the map holds.
@@ -256,6 +266,32 @@ pub(crate) enum Wrong {
         /// The message's full name.
         message: String,
     },
+    /// A frame cap of zero, which no frame could meet.
+    ZeroFrameCap,
+    /// A second file that sets the frame cap.
+    CapTwice {
+        /// The file that set it first.
+        first: String,
+    },
+    /// A frame type of zero, or one on a nested message.
+    BadFrameType {
+        /// The message's full name.
+        message: String,
+    },
+    /// A frame type another message already has.
+    FrameTypeTwice {
+        /// The message's full name.
+        message: String,
+        /// The number.
+        number: u32,
+        /// The full name of the message that has it first.
+        first: String,
+    },
+    /// A message with a frame type in a schema that sets no frame cap.
+    NoFrameCap {
+        /// The message's full name.
+        message: String,
+    },
 }
 
 impl fmt::Display for Refusal {
@@ -324,6 +360,30 @@ impl fmt::Display for Refusal {
                 f,
                 "{message} holds itself outside a list or a map, which the Rust codecs cannot store; hold it in a repeated field"
             ),
+            Wrong::ZeroFrameCap => write!(
+                f,
+                "({FRAME_CAP}) is zero, so no frame could hold a message; set the most bytes a frame's body may hold"
+            ),
+            Wrong::CapTwice { first } => write!(
+                f,
+                "({FRAME_CAP}) is set here and in {first}; one file of the schema sets it"
+            ),
+            Wrong::BadFrameType { message } => write!(
+                f,
+                "{message} has a ({FRAME_TYPE}) that is zero or on a nested message; only a top-level message gets one, from 1"
+            ),
+            Wrong::FrameTypeTwice {
+                message,
+                number,
+                first,
+            } => write!(
+                f,
+                "{message} has the ({FRAME_TYPE}) {number}, as {first} does; give each framed message its own"
+            ),
+            Wrong::NoFrameCap { message } => write!(
+                f,
+                "{message} has a ({FRAME_TYPE}), but no file sets ({FRAME_CAP}); set it in the file of the hello"
+            ),
         }
     }
 }
@@ -353,12 +413,14 @@ fn list(refusals: &[Refusal]) -> String {
         .join("\n")
 }
 
-/// The four `since` options, read from the options file.
+/// The options the generator reads, from the options file.
 struct Options {
     field: ExtensionDescriptor,
     message: ExtensionDescriptor,
     enumeration: ExtensionDescriptor,
     value: ExtensionDescriptor,
+    frame_cap: ExtensionDescriptor,
+    frame_type: ExtensionDescriptor,
 }
 
 /// Load the schema whose files lie under `root`, importing from `root` and
@@ -388,6 +450,8 @@ pub(crate) fn load(root: &Path, includes: &[&Path]) -> Result<Schema, LoadError>
         message: option(&pool, MESSAGE_SINCE)?,
         enumeration: option(&pool, ENUM_SINCE)?,
         value: option(&pool, VALUE_SINCE)?,
+        frame_cap: option(&pool, FRAME_CAP)?,
+        frame_type: option(&pool, FRAME_TYPE)?,
     };
     let mut refusals = Vec::new();
     let mut families = Vec::new();
@@ -412,26 +476,106 @@ pub(crate) fn load(root: &Path, includes: &[&Path]) -> Result<Schema, LoadError>
     families.sort_by(|a, b| a.name.cmp(&b.name));
     let schema = Schema { families };
     for name in check::cycles(&schema) {
-        let full = format!("wmonad.{}.v1.{}", name.family, name.name);
-        let (file, line) = pool.get_message_by_name(&full).map_or_else(
-            || (String::new(), 0),
-            |m| {
-                (
-                    m.parent_file().name().to_owned(),
-                    line_of(&m.parent_file(), m.path()),
-                )
+        let full = full_name(&name);
+        refusals.push(refusal_at(
+            &pool,
+            &full,
+            Wrong::HoldsItself {
+                message: full.clone(),
             },
-        );
-        refusals.push(Refusal {
-            file,
-            line,
-            what: Wrong::HoldsItself { message: full },
-        });
+        ));
     }
+    frames(&schema, &pool, &mut refusals);
     if !refusals.is_empty() {
         return Err(LoadError::Refused(refusals));
     }
     Ok(schema)
+}
+
+/// A message's or enum's full name, such as `wmonad.windows.v1.Window`.
+fn full_name(name: &Name) -> String {
+    format!("wmonad.{}.v1.{}", name.family, name.name)
+}
+
+/// A refusal of the message `full`, at its file and line.
+fn refusal_at(pool: &DescriptorPool, full: &str, what: Wrong) -> Refusal {
+    let (file, line) = pool.get_message_by_name(full).map_or_else(
+        || (String::new(), 0),
+        |m| {
+            (
+                m.parent_file().name().to_owned(),
+                line_of(&m.parent_file(), m.path()),
+            )
+        },
+    );
+    Refusal { file, line, what }
+}
+
+/// The source path of the frame cap in a file: its options (field 8 of a
+/// file descriptor), then the extension's number.
+const CAP_PATH: [i32; 2] = [8, 50000];
+
+/// Refuse a zero or second frame cap, a frame type two messages share, and
+/// a frame type in a schema without a cap.
+fn frames(schema: &Schema, pool: &DescriptorPool, refusals: &mut Vec<Refusal>) {
+    let mut cap: Option<&str> = None;
+    for family in &schema.families {
+        let Some(bytes) = family.frame_cap else {
+            continue;
+        };
+        let line = pool
+            .get_file_by_name(&family.file)
+            .map_or(0, |file| line_of(&file, &CAP_PATH));
+        let at = |what| Refusal {
+            file: family.file.clone(),
+            line,
+            what,
+        };
+        if bytes == 0 {
+            refusals.push(at(Wrong::ZeroFrameCap));
+        }
+        match cap {
+            Some(first) => refusals.push(at(Wrong::CapTwice {
+                first: first.to_owned(),
+            })),
+            None => cap = Some(&family.file),
+        }
+    }
+    let mut seen: std::collections::BTreeMap<u32, String> = std::collections::BTreeMap::new();
+    for family in &schema.families {
+        for m in &family.messages {
+            // A type of zero is refused where it is read.
+            let Some(number) = m.frame_type.filter(|&n| n != 0) else {
+                continue;
+            };
+            let full = full_name(&Name {
+                family: family.name.clone(),
+                name: m.name.clone(),
+            });
+            if cap.is_none() {
+                refusals.push(refusal_at(
+                    pool,
+                    &full,
+                    Wrong::NoFrameCap {
+                        message: full.clone(),
+                    },
+                ));
+            }
+            if let Some(first) = seen.get(&number) {
+                refusals.push(refusal_at(
+                    pool,
+                    &full,
+                    Wrong::FrameTypeTwice {
+                        message: full.clone(),
+                        number,
+                        first: first.clone(),
+                    },
+                ));
+            } else {
+                seen.insert(number, full);
+            }
+        }
+    }
 }
 
 /// Where in `file` the element is declared, as a source path, or the file
@@ -588,11 +732,19 @@ fn family(file: &FileDescriptor, options: &Options, refusals: &mut Vec<Refusal>)
         .chain(nested_enums)
         .map(|e| enumeration(&e, options, &mut refuse_at))
         .collect();
+    let file_options = file.options();
+    let frame_cap = file_options.has_extension(&options.frame_cap).then(|| {
+        file_options
+            .get_extension(&options.frame_cap)
+            .as_u32()
+            .unwrap_or_default()
+    });
     Some(Family {
         name: family_name.to_owned(),
         file: name.clone(),
         messages,
         enums,
+        frame_cap,
     })
 }
 
@@ -620,6 +772,18 @@ fn message(
         m.full_name(),
         MESSAGE_SINCE,
     );
+    let message_options = m.options();
+    let frame_type = message_options.has_extension(&options.frame_type).then(|| {
+        message_options
+            .get_extension(&options.frame_type)
+            .as_u32()
+            .unwrap_or_default()
+    });
+    if frame_type.is_some_and(|n| n == 0 || m.parent_message().is_some()) {
+        refuse(Wrong::BadFrameType {
+            message: m.full_name().to_owned(),
+        });
+    }
     let message_doc = doc_of(&m.parent_file(), &path, &mut refuse, m.full_name());
     for e in m.extensions() {
         refuse_at(
@@ -651,6 +815,7 @@ fn message(
     Message {
         name: local_name(m.full_name(), m.package_name()),
         since: message_since,
+        frame_type,
         doc: message_doc,
         body,
     }
@@ -936,6 +1101,7 @@ mod tests {
                 Message {
                     name: "Window".to_owned(),
                     since: 0,
+                    frame_type: None,
                     doc: d(),
                     body: Body::Record(vec![
                         field("id", 1, Shape::Required(Type::U64), 0),
@@ -949,6 +1115,7 @@ mod tests {
                 Message {
                     name: "Place".to_owned(),
                     since: 0,
+                    frame_type: None,
                     doc: d(),
                     body: Body::Union(Oneof {
                         name: "place".to_owned(),
@@ -961,6 +1128,7 @@ mod tests {
                 Message {
                     name: "Window.Rect".to_owned(),
                     since: 0,
+                    frame_type: None,
                     doc: d(),
                     body: Body::Record(vec![field("x", 1, Shape::Required(Type::I32), 0)]),
                 },
@@ -980,6 +1148,161 @@ mod tests {
                 doc: d(),
                 values: vec![value("KIND_NORMAL", 0, 0), value("KIND_DIALOG", 2, 1)],
             }]
+        );
+    }
+
+    /// The message `name`, with `option` among its options, in a family
+    /// file that sets the frame cap when `cap` holds one.
+    fn framed(cap: Option<u32>, messages: &[(&str, &str)]) -> String {
+        let mut body = String::new();
+        if let Some(cap) = cap {
+            writeln!(body, "option (wmonad.frame_cap) = {cap};").unwrap_or_default();
+        }
+        for (name, option) in messages {
+            writeln!(
+                body,
+                "message {name} {{\n  option (wmonad.message_since) = 0;\n  {option}\n}}"
+            )
+            .unwrap_or_default();
+        }
+        body
+    }
+
+    #[test]
+    fn the_frame_cap_and_frame_types_are_read() {
+        let schema = load_windows(&framed(
+            Some(16_777_216),
+            &[("Hello", "option (wmonad.frame_type) = 1;"), ("Window", "")],
+        ))
+        .unwrap();
+        let family = &schema.families[0];
+        assert_eq!(family.frame_cap, Some(16_777_216));
+        let types: Vec<(&str, Option<u32>)> = family
+            .messages
+            .iter()
+            .map(|m| (m.name.as_str(), m.frame_type))
+            .collect();
+        assert_eq!(types, [("Hello", Some(1)), ("Window", None)]);
+    }
+
+    #[test]
+    fn a_zero_or_nested_frame_type_is_refused_with_its_line() {
+        // Two zeros are two refusals of a zero, never one of a type shared.
+        assert_eq!(
+            placed(load_windows(&framed(
+                Some(1024),
+                &[
+                    ("Hello", "option (wmonad.frame_type) = 0;"),
+                    ("Ack", "option (wmonad.frame_type) = 0;"),
+                ]
+            ))),
+            [
+                (
+                    6,
+                    Wrong::BadFrameType {
+                        message: "wmonad.windows.v1.Hello".to_owned()
+                    }
+                ),
+                (
+                    11,
+                    Wrong::BadFrameType {
+                        message: "wmonad.windows.v1.Ack".to_owned()
+                    }
+                ),
+            ]
+        );
+        assert_eq!(
+            wrongs(&framed(
+                Some(1024),
+                &[(
+                    "Outer",
+                    "message Inner {\n    option (wmonad.message_since) = 0;\n    option (wmonad.frame_type) = 4;\n  }"
+                )]
+            )),
+            [Wrong::BadFrameType {
+                message: "wmonad.windows.v1.Outer.Inner".to_owned()
+            }]
+        );
+    }
+
+    #[test]
+    fn a_frame_type_two_messages_share_is_refused_with_its_line() {
+        let found = refused(load_windows(&framed(
+            Some(1024),
+            &[
+                ("Hello", "option (wmonad.frame_type) = 1;"),
+                ("Ack", "option (wmonad.frame_type) = 1;"),
+            ],
+        )));
+        let got: Vec<(usize, Wrong)> = found.into_iter().map(|r| (r.line, r.what)).collect();
+        assert_eq!(
+            got,
+            [(
+                11,
+                Wrong::FrameTypeTwice {
+                    message: "wmonad.windows.v1.Ack".to_owned(),
+                    number: 1,
+                    first: "wmonad.windows.v1.Hello".to_owned(),
+                }
+            )]
+        );
+    }
+
+    /// The line and what of each refusal.
+    fn placed(result: Result<Schema, LoadError>) -> Vec<(usize, Wrong)> {
+        refused(result)
+            .into_iter()
+            .map(|r| (r.line, r.what))
+            .collect()
+    }
+
+    #[test]
+    fn a_zero_frame_cap_is_refused_with_its_line() {
+        assert_eq!(
+            placed(load_windows(&framed(Some(0), &[]))),
+            [(4, Wrong::ZeroFrameCap)]
+        );
+    }
+
+    #[test]
+    fn a_frame_type_needs_a_frame_cap_and_one_file_sets_it() {
+        assert_eq!(
+            placed(load_windows(&framed(
+                None,
+                &[("Hello", "option (wmonad.frame_type) = 1;")]
+            ))),
+            [(
+                5,
+                Wrong::NoFrameCap {
+                    message: "wmonad.windows.v1.Hello".to_owned()
+                }
+            )]
+        );
+        let outputs = format!(
+            "syntax = \"proto3\";\npackage wmonad.outputs.v1;\nimport \"wmonad/options.proto\";\n{}",
+            documented(&framed(Some(2048), &[("Output", "")]))
+        );
+        let found = refused(load(
+            root(&[
+                ("wmonad/outputs/v1/outputs.proto", &outputs),
+                (WINDOWS, &windows(&documented(&framed(Some(1024), &[])))),
+            ])
+            .path(),
+            &[],
+        ));
+        let got: Vec<(String, usize, Wrong)> = found
+            .into_iter()
+            .map(|r| (r.file, r.line, r.what))
+            .collect();
+        assert_eq!(
+            got,
+            [(
+                WINDOWS.to_owned(),
+                4,
+                Wrong::CapTwice {
+                    first: "wmonad/outputs/v1/outputs.proto".to_owned()
+                }
+            )]
         );
     }
 

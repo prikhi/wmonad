@@ -6,7 +6,8 @@
 //! and an enum is an unsigned integer. A variant or enum value the schema
 //! does not name is a decode error: the version the peers agree on in the
 //! hello keeps a correct peer from sending one. The generated code calls
-//! the helpers here, and only [`Message`] and the errors are public.
+//! the helpers here, and only [`Message`], [`Framed`] and the errors are
+//! public.
 
 use std::collections::BTreeMap;
 use std::collections::TryReserveError;
@@ -40,6 +41,13 @@ pub trait Message: Sized {
     /// wrong type, a required key missing or given twice, a oneof without
     /// exactly one variant, or bytes left over.
     fn from_bytes(bytes: &[u8]) -> Result<Self, DecodeError>;
+}
+
+/// A message that travels alone in a frame, under its own type number
+/// (ADR 0034).
+pub trait Framed: Message {
+    /// The type number a frame that carries the message holds.
+    const FRAME_TYPE: u32;
 }
 
 /// Why a message could not be written.

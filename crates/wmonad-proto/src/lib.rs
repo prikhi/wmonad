@@ -18,4 +18,4 @@ mod fixture;
 #[cfg(test)]
 mod tests;
 
-pub use wire::{DecodeError, EncodeError, Message};
+pub use wire::{DecodeError, EncodeError, Framed, Message};

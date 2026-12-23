@@ -12,6 +12,7 @@ import Data.Foldable (for_)
 import Data.Int (Int32)
 import Data.List (findIndex, isPrefixOf, tails)
 import Data.Map.Strict qualified as Map
+import Data.Proxy (Proxy (Proxy))
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word32, Word8)
@@ -24,13 +25,14 @@ import Test.Tasty.Hedgehog (testProperty)
 import Text.Printf (printf)
 import WMonad.Protocol.Fixture.Other
 import WMonad.Protocol.Fixture.Sample
-import WMonad.Protocol.Wire (DecodeError (..), Problem (..), fromBytes, toBytes)
+import WMonad.Protocol.Wire (DecodeError (..), Framed (frameType), Problem (..), fromBytes, toBytes)
 
 tests :: TestTree
 tests =
     testGroup
         "Protocol"
-        [ testCase "a record with every shape round-trips" everyShape
+        [ testCase "a framed message has its type and the schema its cap" framed
+        , testCase "a record with every shape round-trips" everyShape
         , testCase "a record with every shape writes the bytes the Rust codecs write" sharedBytes
         , testCase "a record is a map with integer keys" integerKeys
         , testCase "absent optional fields and empty lists are left out" leftOut
@@ -140,6 +142,11 @@ leftOut = do
     ByteString.take 1 (toBytes everything) @?= bytes [0xa0 + 18]
     ByteString.take 1 (toBytes sparse) @?= bytes [0xa0 + 14]
     fromBytes (toBytes sparse) @?= Right sparse
+
+framed :: Assertion
+framed = do
+    frameType (Proxy @Everything) @?= 4
+    frameCap @?= 1048576
 
 skipsUnknown :: Assertion
 skipsUnknown =
