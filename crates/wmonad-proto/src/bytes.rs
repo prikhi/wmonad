@@ -2,6 +2,10 @@
 //! same messages to. The hello's bytes are frozen (ADR 0034): a change to
 //! them is a change to what every build must read.
 
+use crate::generated::log::{
+    Level, LogBatch, LogDirective, LogField, LogFilterSet, LogLocation, LogRecord, LogValue,
+    Threshold,
+};
 use crate::generated::session::{
     Command, Event, Hello, HelloAck, HelloRefused, HelloVersion, ManageFinish, ManageStart,
 };
@@ -83,5 +87,44 @@ fn a_cycle_writes_its_events_and_commands_as_oneofs() {
             commands: vec![Command::Raise(Raise { window: 5 })],
         },
         "a201070281a103a10105",
+    );
+}
+
+#[test]
+fn a_log_filter_and_a_batch_write_their_bytes() {
+    // {1: 2, 2: info, 3: [{1: "wm.layout", 2: debug}]}
+    frozen(
+        &LogFilterSet {
+            filter_generation: 2,
+            default: Threshold::Info,
+            directives: vec![LogDirective {
+                target: "wm.layout".to_owned(),
+                threshold: Threshold::Debug,
+            }],
+        },
+        "a3010202030381a20169776d2e6c61796f75740204",
+    );
+    // One record with every key, nothing dropped, filter 2.
+    frozen(
+        &LogBatch {
+            records: vec![LogRecord {
+                level: Level::Warn,
+                target: "wm".to_owned(),
+                message: "m".to_owned(),
+                fields: vec![LogField {
+                    name: "n".to_owned(),
+                    value: LogValue::Uint(5),
+                }],
+                event: Some(7),
+                windows: vec![3],
+                location: Some(LogLocation {
+                    file: "f".to_owned(),
+                    line: 9,
+                }),
+            }],
+            dropped: 0,
+            filter_generation: 2,
+        },
+        "a30181a701010262776d03616d0481a201616e02a10305050706810307a2016166020902000302",
     );
 }

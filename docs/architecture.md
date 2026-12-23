@@ -603,7 +603,7 @@ Log messages form the `log` family. It has two messages:
 
 - `LogFilterSet` (compositor to WM), sent after the hello and on every
   change
-- `LogBatch{records, dropped, filter_gen}` (WM to compositor)
+- `LogBatch{records, dropped, filter_generation}` (WM to compositor)
 
 See section 9.
 

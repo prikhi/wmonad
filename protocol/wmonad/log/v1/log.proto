@@ -1,0 +1,145 @@
+// The log family: the WM's log records and the filter the compositor sets
+// for them (docs/architecture.md sections 4.5 and 9).
+//
+// Like every file under protocol/, only the IDL is used: the wire is CBOR
+// (docs/adr/0007).
+syntax = "proto3";
+
+package wmonad.log.v1;
+
+import "wmonad/options.proto";
+
+// How severe a record is.
+enum Level {
+  option (wmonad.enum_since) = 0;
+
+  // Something failed, and the user loses a feature.
+  LEVEL_ERROR = 0 [(wmonad.value_since) = 0];
+  // Something failed, but wmonad recovered.
+  LEVEL_WARN = 1 [(wmonad.value_since) = 0];
+  // A lifecycle event.
+  LEVEL_INFO = 2 [(wmonad.value_since) = 0];
+  // One decision.
+  LEVEL_DEBUG = 3 [(wmonad.value_since) = 0];
+  // One event or one frame.
+  LEVEL_TRACE = 4 [(wmonad.value_since) = 0];
+}
+
+// The most detailed level a filter lets through, or none at all.
+enum Threshold {
+  option (wmonad.enum_since) = 0;
+
+  // No record.
+  THRESHOLD_OFF = 0 [(wmonad.value_since) = 0];
+  // Errors only.
+  THRESHOLD_ERROR = 1 [(wmonad.value_since) = 0];
+  // Warnings and errors.
+  THRESHOLD_WARN = 2 [(wmonad.value_since) = 0];
+  // Info and above.
+  THRESHOLD_INFO = 3 [(wmonad.value_since) = 0];
+  // Debug and above.
+  THRESHOLD_DEBUG = 4 [(wmonad.value_since) = 0];
+  // Every record.
+  THRESHOLD_TRACE = 5 [(wmonad.value_since) = 0];
+}
+
+// The WM's log filter, from the compositor after the hello and on every
+// change. The WM builds no record the filter holds back.
+message LogFilterSet {
+  option (wmonad.message_since) = 0;
+  option (wmonad.frame_type) = 7;
+
+  // The filter's generation, which each `LogBatch` names, so the
+  // compositor can tell records made under an older filter.
+  uint64 filter_generation = 1 [(wmonad.since) = 0];
+  // The threshold of a target no directive names.
+  Threshold default = 2 [(wmonad.since) = 0];
+  // The threshold of each dotted target, such as `wm.layout`, and of the
+  // targets below it, by whole segments. The most specific one wins, and
+  // of two for the same target, the later.
+  repeated LogDirective directives = 3 [(wmonad.since) = 0];
+}
+
+// One target's threshold in a filter.
+message LogDirective {
+  option (wmonad.message_since) = 0;
+
+  // The dotted target, such as `wm.layout`, as `docs/agents/logging.md`
+  // ("Targets") shapes one: at most 64 bytes.
+  string target = 1 [(wmonad.since) = 0];
+  // Its threshold.
+  Threshold threshold = 2 [(wmonad.since) = 0];
+}
+
+// The WM's log records since its last batch.
+message LogBatch {
+  option (wmonad.message_since) = 0;
+  option (wmonad.frame_type) = 8;
+
+  // The records, oldest first.
+  repeated LogRecord records = 1 [(wmonad.since) = 0];
+  // How many records the WM dropped since its last batch, because its
+  // queue was full.
+  uint64 dropped = 2 [(wmonad.since) = 0];
+  // The generation of the filter the records were made under.
+  uint64 filter_generation = 3 [(wmonad.since) = 0];
+}
+
+// One log record the WM made. The compositor gives it its number, its
+// time, its process and the WM's generation.
+message LogRecord {
+  option (wmonad.message_since) = 0;
+
+  // How severe it is.
+  Level level = 1 [(wmonad.since) = 0];
+  // Where it comes from: a dotted target under `wm` or `user`, as
+  // `docs/agents/logging.md` ("Targets") shapes one: at most 64 bytes.
+  string target = 2 [(wmonad.since) = 0];
+  // The message.
+  string message = 3 [(wmonad.since) = 0];
+  // Named values, in order.
+  repeated LogField fields = 4 [(wmonad.since) = 0];
+  // The manage cycle it belongs to, by its `seq`, if any.
+  optional uint64 event = 5 [(wmonad.since) = 0];
+  // The windows it is about.
+  repeated uint64 windows = 6 [(wmonad.since) = 0];
+  // Where in the WM's source it was made, if known.
+  optional LogLocation location = 7 [(wmonad.since) = 0];
+}
+
+// One named value of a record.
+message LogField {
+  option (wmonad.message_since) = 0;
+
+  // The name.
+  string name = 1 [(wmonad.since) = 0];
+  // The value.
+  LogValue value = 2 [(wmonad.since) = 0];
+}
+
+// A field's value.
+message LogValue {
+  option (wmonad.message_since) = 0;
+
+  // The value.
+  oneof value {
+    // Text.
+    string text = 1 [(wmonad.since) = 0];
+    // A signed integer.
+    int64 int = 2 [(wmonad.since) = 0];
+    // An unsigned integer.
+    uint64 uint = 3 [(wmonad.since) = 0];
+    // A boolean.
+    bool flag = 4 [(wmonad.since) = 0];
+  }
+}
+
+// Where in the source a record was made.
+message LogLocation {
+  option (wmonad.message_since) = 0;
+
+  // The source file.
+  string file = 1 [(wmonad.since) = 0];
+  // The line in it.
+  uint32 line = 2 [(wmonad.since) = 0];
+}
