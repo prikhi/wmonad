@@ -1,0 +1,3 @@
+# Each protocol version with a fingerprint of its schema (ADR 0012).
+# Written by `just gen`. Never edit or remove a line.
+1.0 fnv1a64-c1:8ec220338191838a

@@ -518,6 +518,13 @@ The major is the `N` that ends every family's package,
 `just gen` writes both, as `wmonad_proto::generated::version` and
 `WMonad.Protocol.Generated.Version`.
 
+The version follows every schema change, before the first release too:
+an addition takes the next minor in its `since`, a break the next major.
+`just gen` keeps `protocol/versions.lock`, one line per version with a
+fingerprint of its schema. It refuses a schema that changed while its
+version did not, and `xtask versions-lock` refuses a branch that edits or
+removes a line (ADR 0012).
+
 The hello records the agreed version, and so does a trace file's header,
 so streams and replay files describe themselves.
 

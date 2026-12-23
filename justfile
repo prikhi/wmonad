@@ -28,6 +28,7 @@ _check-fast:
     cargo run -q --locked -p xtask -- core-reexports
     cargo run -q --locked -p xtask -- internal-fences
     cargo run -q --locked -p xtask -- changelog origin/master
+    cargo run -q --locked -p xtask -- versions-lock origin/master
     cargo run -q --locked -p xtask -- no-sleep
     cargo run -q --locked -p xtask -- console-places
     cargo run -q --locked -p xtask -- log-targets

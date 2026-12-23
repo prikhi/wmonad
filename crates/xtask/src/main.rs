@@ -117,6 +117,12 @@ enum Task {
         /// The branch this one merges into, such as origin/master.
         base: String,
     },
+    /// Refuse a branch that changes or removes a line of
+    /// protocol/versions.lock.
+    VersionsLock {
+        /// The branch this one merges into, such as origin/master.
+        base: String,
+    },
     /// Turn off each lint setting in turn and confirm checks/test-checks
     /// catches it.
     MutateConfigs {
@@ -212,6 +218,7 @@ fn main() -> ExitCode {
         Task::DocSnippets { ghc, root } => finish(checks::doc_snippets::run(&root, &ghc)),
         Task::CommitMsg { file } => finish(checks::commit_msg::run(&file)),
         Task::Changelog { base } => finish(checks::changelog::run(Path::new("."), &base)),
+        Task::VersionsLock { base } => finish(checks::versions_lock::run(Path::new("."), &base)),
         Task::MutateConfigs { root } => finish(checks::mutate_configs::run(&root)),
         Task::LintSettingsChanged { base } => {
             match checks::mutate_configs::settings_changed(Path::new("."), &base) {
