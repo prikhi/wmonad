@@ -26,7 +26,7 @@ use super::start::StartTimes;
 use super::supervisor::{
     RestartPolicy, Supervised, SupervisorSettings, WmCommand, WmStop, random_seed, supervise,
 };
-use super::tap::{NoTap, Tap};
+use super::tap::{Tap, TapSlot};
 use crate::control::toplevel_names;
 use crate::log::{Clock, SystemClock};
 use crate::state::{Comp, Session};
@@ -37,7 +37,7 @@ pub(crate) struct WmLink {
     /// Ends the joined WM, when the supervisor started it.
     stop: Option<WmStop>,
     /// Hears every byte between the compositor and its WMs.
-    pub(crate) tap: Rc<dyn Tap>,
+    pub(crate) tap: Rc<TapSlot>,
     /// Every open window that has an id, by its id.
     windows: BTreeMap<u64, Window>,
     /// The id the next window gets.
@@ -49,7 +49,7 @@ impl Default for WmLink {
         Self {
             session: None,
             stop: None,
-            tap: Rc::new(NoTap),
+            tap: TapSlot::new(),
             windows: BTreeMap::new(),
             next: 1,
         }
@@ -136,7 +136,7 @@ impl Comp {
             handle,
             agreed,
             clock,
-            Rc::clone(&self.wm.tap),
+            Rc::<TapSlot>::clone(&self.wm.tap),
             |report, session: &mut Session| match report {
                 SessionReport::Commands { seq, commands } => session.comp.apply(seq, commands),
                 // A WM whose session ended is ended too, so one that

@@ -23,7 +23,7 @@ use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{Level, Value};
 use wmonad_comp::wm::exchange::Agreed;
 use wmonad_comp::wm::supervisor::WmCommand;
-use wmonad_comp::wm::tap::{Direction, Tap};
+use wmonad_comp::wm::tap::Direction;
 use wmonad_proto::generated::outputs::{Connected, Rect};
 use wmonad_proto::generated::session::{
     Command, Event, HelloAck, ManageFinish, ManageStart, SessionStart,
@@ -34,6 +34,7 @@ use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::Fixture;
 use wmonad_test_support::keys::{A, ENTER, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
 use wmonad_test_support::log::capture;
+use wmonad_test_support::tap::RecordingTap;
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::{FakeWm, FakeWmProgram, frame_types, version};
 
@@ -735,33 +736,10 @@ fn waits_a_wm_that_breaks_the_protocol_is_ended_and_started_again() {
     );
 }
 
-/// A tap that keeps every run of bytes it hears.
-#[derive(Debug, Default)]
-struct Recording(std::cell::RefCell<Vec<(Direction, Vec<u8>)>>);
-
-impl Recording {
-    /// Every byte that moved `direction`, in order.
-    fn moved(&self, direction: Direction) -> Vec<u8> {
-        self.0
-            .borrow()
-            .iter()
-            .filter(|(way, _)| *way == direction)
-            .flat_map(|(_, bytes)| bytes.iter().copied())
-            .collect()
-    }
-}
-
-impl Tap for Recording {
-    fn bytes(&self, direction: Direction, bytes: &[u8]) {
-        self.0.borrow_mut().push((direction, bytes.to_vec()));
-    }
-}
-
 #[test]
 fn waits_the_tap_hears_every_byte_between_the_compositor_and_its_wm() {
     let mut headless = Headless::new(1).expect("start the headless compositor");
-    let tap = std::rc::Rc::new(Recording::default());
-    headless.set_wm_tap(tap.clone());
+    let tap = std::rc::Rc::new(RecordingTap::default());
     let folder = tempfile::tempdir().expect("a scratch folder");
     let record = folder.path().join("sent");
     let versions = vec![version(1, 0)];
@@ -770,6 +748,9 @@ fn waits_the_tap_hears_every_byte_between_the_compositor_and_its_wm() {
         program: FakeWmProgram::PROGRAM.into(),
         args: program.args().iter().map(Into::into).collect(),
     });
+    // Set after the supervisor started: the hello and the session must
+    // still reach the same tap.
+    headless.set_wm_tap(std::rc::Rc::<RecordingTap>::clone(&tap));
     let wanted = [
         HelloAck::FRAME_TYPE,
         SessionStart::FRAME_TYPE,

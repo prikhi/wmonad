@@ -89,16 +89,16 @@ impl Headless {
     }
 
     /// Let `tap` hear every byte between the compositor and its WMs from
-    /// now on: the sessions of WMs that join and the WMs a later
-    /// [`Headless::supervise_wm`] starts, as the flight recorder will.
+    /// now on, for every WM, whether its supervisor started before or
+    /// after, as the flight recorder will.
     pub fn set_wm_tap(&mut self, tap: Rc<dyn Tap>) {
-        self.session.comp.wm.tap = tap;
+        self.session.comp.wm.tap.set(tap);
     }
 
     /// Start the WM `command` runs, keep it supervised, and run the manage
     /// cycle with it once it joins, as [`Headless::join_wm`] does.
     pub fn supervise_wm(&mut self, command: WmCommand) {
-        let tap = Rc::clone(&self.session.comp.wm.tap);
+        let tap: Rc<dyn Tap> = Rc::<crate::wm::tap::TapSlot>::clone(&self.session.comp.wm.tap);
         supervise_wm(&self.event_loop.handle(), command, false, tap);
     }
 

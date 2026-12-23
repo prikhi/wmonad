@@ -23,5 +23,6 @@ pub mod fs;
 pub mod keys;
 pub mod log;
 pub mod process;
+pub mod tap;
 pub mod turns;
 pub mod wm;
