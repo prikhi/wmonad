@@ -43,6 +43,9 @@ File names here are the design. Where the code differs, the code is the truth.
 - Never reuse or renumber a key, remove a required field or change a
   field's type. Needing to means a new major version: ask first and write
   a decision record in `docs/adr/`.
+- A message sent as a frame takes the next unused `wmonad.frame_type`.
+  Never renumber a frame type, as with a key. The `wmonad.frame_cap`
+  changes only with a new major version.
 - Never change the magic, the hello's type numbers 1 to 3, or the
   framing or cap of a hello frame.
   Never change the meaning of a hello key, or remove one. The hello keys
