@@ -13,6 +13,7 @@
 
 pub mod exchange;
 pub mod hello;
+pub mod start;
 
 use std::ffi::OsStr;
 use std::io;
@@ -72,6 +73,12 @@ impl Wm {
     /// The WM process, to wait on or stop.
     pub const fn child_mut(&mut self) -> &mut Child {
         &mut self.child
+    }
+
+    /// The WM process and the compositor's end of its socket, apart.
+    #[must_use]
+    pub fn into_parts(self) -> (Child, UnixStream) {
+        (self.child, self.socket)
     }
 }
 

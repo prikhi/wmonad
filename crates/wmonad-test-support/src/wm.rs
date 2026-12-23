@@ -171,3 +171,71 @@ impl FakeWm {
         }
     }
 }
+
+/// A fake WM program for the compositor to spawn: a `/bin/sh` script with
+/// the WM's socket as its stdin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FakeWmProgram {
+    script: String,
+}
+
+impl FakeWmProgram {
+    /// The program to spawn.
+    pub const PROGRAM: &'static str = "/bin/sh";
+
+    /// The arguments to spawn [`Self::PROGRAM`] with.
+    #[must_use]
+    pub fn args(&self) -> [&str; 2] {
+        ["-c", &self.script]
+    }
+
+    /// Exits with `code` before it says anything.
+    #[must_use]
+    pub fn exits(code: u8) -> Self {
+        Self {
+            script: format!("exit {code}"),
+        }
+    }
+
+    /// Says nothing and never reads its socket. SIGTERM ends it.
+    #[must_use]
+    pub fn silent() -> Self {
+        Self {
+            script: "exec tail -f /dev/null".to_owned(),
+        }
+    }
+
+    /// Ignores SIGTERM, so only SIGKILL ends it, then says hello as a WM
+    /// that speaks `versions` and never reads its socket. Its hello comes
+    /// only once SIGTERM is ignored.
+    #[must_use]
+    pub fn deaf(versions: Vec<HelloVersion>) -> Self {
+        Self {
+            script: format!(
+                "trap '' TERM; printf '{}' >&0; exec tail -f /dev/null",
+                octal(&FakeWm::hello_bytes(versions))
+            ),
+        }
+    }
+
+    /// Says hello as a WM that speaks `versions`, then reads its socket
+    /// until the compositor closes it.
+    #[must_use]
+    pub fn hello(versions: Vec<HelloVersion>) -> Self {
+        Self {
+            script: format!(
+                "printf '{}' >&0; exec cat >/dev/null",
+                octal(&FakeWm::hello_bytes(versions))
+            ),
+        }
+    }
+}
+
+/// `bytes` as `printf` escapes, three octal digits each.
+fn octal(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes.iter().fold(String::new(), |mut out, byte| {
+        write!(out, "\\{byte:03o}").expect("write to a string");
+        out
+    })
+}
