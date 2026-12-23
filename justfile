@@ -83,7 +83,7 @@ check:
     nix build --no-link .#wmonad-xtask-mutants .#lint-mutants
 
 # List the copied code that jscpd finds in the Rust and the Haskell (ADR
-# 0035, .jscpd.json). It fails when it finds a copy.
+# 0036, .jscpd.json). It fails when it finds a copy.
 copies:
     jscpd --exit-code
 

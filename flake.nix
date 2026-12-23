@@ -22,7 +22,7 @@
     # Builds the Cargo workspace in steps Nix caches one by one. A build
     # tool only: nothing of it ships.
     crane.url = "github:ipetkov/crane";
-    # Finds copied code in the Rust and the Haskell (ADR 0035). A check
+    # Finds copied code in the Rust and the Haskell (ADR 0036). A check
     # tool only: nothing of it ships. It brings its own Rust toolchain, so
     # a bump of ours does not rebuild it.
     jscpd = {
