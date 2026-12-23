@@ -129,8 +129,12 @@
           wmonad-crates = craneLib.cargoNextest (
             craneCheckArgs
             // {
-              # The xtask checks' tests make git repositories.
-              nativeCheckInputs = [ pkgs.git ];
+              # The xtask checks' tests make git repositories, and the fake
+              # WMs run under util-linux's setpriv.
+              nativeCheckInputs = [
+                pkgs.git
+                pkgs.util-linux
+              ];
               # winit turns on wayland-client's run-time loading of
               # libwayland-client, which the headless tests' client uses.
               preCheck = ''
@@ -574,6 +578,8 @@
 
                 rustToolchain
                 pkgs.cargo-nextest
+                # setpriv, which the compositor tests' fake WMs run under.
+                pkgs.util-linux
                 pkgs.cargo-deny
                 pkgs.cargo-insta
                 pkgs.cargo-mutants

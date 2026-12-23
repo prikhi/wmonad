@@ -36,10 +36,11 @@ const PATIENT: StartTimes = StartTimes {
 fn run(program: &FakeWmProgram, times: StartTimes) -> WmStart {
     let mut event_loop: EventLoop<'static, Option<WmStart>> =
         EventLoop::try_new().expect("make an event loop");
+    let command = program.command();
     start_wm(
         &event_loop.handle(),
-        FakeWmProgram::PROGRAM,
-        program.args(),
+        &command.program,
+        &command.args,
         times,
         HelloSide {
             ours: ours(),
