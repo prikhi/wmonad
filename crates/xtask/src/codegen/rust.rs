@@ -217,16 +217,45 @@ impl Ctx<'_> {
             .and_then(|f| f.messages.iter().find(|m| m.name == name.name))
     }
 
-    fn derives(&self, m: &Message) -> &'static str {
+    /// Whether a value of `ty` copies bit for bit: it holds no text, bytes,
+    /// list or map. `path` holds the messages being looked into, so a
+    /// message reached twice by different fields is looked into twice.
+    fn is_copy(&self, ty: &Type, path: &mut BTreeSet<Name>) -> bool {
+        let Type::Message(name) = ty else {
+            return !matches!(ty, Type::String | Type::Bytes);
+        };
+        // A message that holds itself outside a list is refused before this
+        // runs, so a repeat here is never `Copy`.
+        if !path.insert(name.clone()) {
+            return false;
+        }
+        let copy = self.message(name).is_some_and(|m| match &m.body {
+            Body::Record(fields) => fields.iter().all(|f| match &f.shape {
+                Shape::Required(t) | Shape::Optional(t) => self.is_copy(t, path),
+                Shape::Repeated(_) | Shape::Map(..) => false,
+            }),
+            Body::Union(oneof) => oneof.variants.iter().all(|v| self.is_copy(&v.ty, path)),
+        });
+        path.remove(name);
+        copy
+    }
+
+    fn derives(&self, m: &Message) -> String {
         let own = Type::Message(Name {
             family: self.family.to_owned(),
             name: m.name.clone(),
         });
-        if self.holds_float(&own, &mut BTreeSet::new()) {
-            "#[derive(Debug, Clone, PartialEq)]"
+        let copy = if self.is_copy(&own, &mut BTreeSet::new()) {
+            " Copy,"
         } else {
-            "#[derive(Debug, Clone, PartialEq, Eq)]"
-        }
+            ""
+        };
+        let eq = if self.holds_float(&own, &mut BTreeSet::new()) {
+            ""
+        } else {
+            ", Eq"
+        };
+        format!("#[derive(Debug, Clone,{copy} PartialEq{eq})]")
     }
 
     fn enumeration(&self, out: &mut String, e: &Enum) {
@@ -530,6 +559,47 @@ mod tests {
         assert_eq!(grouped(100), "100");
         assert_eq!(grouped(1000), "1_000");
         assert_eq!(grouped(0), "0");
+    }
+
+    /// The derive line above the fixture type `name` in `file`.
+    fn derive_of(file: &str, name: &str) -> String {
+        let text = fixture().into_iter().find(|f| f.name == file).unwrap().text;
+        let heads = [
+            format!(" struct {name} {{"),
+            format!(" struct {name};"),
+            format!(" enum {name} {{"),
+        ];
+        let mut derive = None;
+        for line in text.lines() {
+            if line.starts_with("#[derive(") {
+                derive = Some(line);
+            } else if heads.iter().any(|h| line.contains(h.as_str())) {
+                return derive.unwrap().to_owned();
+            }
+        }
+        panic!("no type {name} in {file}")
+    }
+
+    #[test]
+    fn a_message_of_plain_values_derives_copy() {
+        // A count, an enum, and a message that holds another such message
+        // twice copy bit for bit.
+        for plain in ["Exact", "Shaded", "Corners"] {
+            assert_eq!(
+                derive_of("sample.rs", plain),
+                "#[derive(Debug, Clone, Copy, PartialEq, Eq)]",
+                "{plain}"
+            );
+        }
+        // Positive control: text, a list or a map rules `Copy` out.
+        assert_eq!(
+            derive_of("sample.rs", "Everything"),
+            "#[derive(Debug, Clone, PartialEq)]"
+        );
+        assert_eq!(
+            derive_of("sample.rs", "Scores"),
+            "#[derive(Debug, Clone, PartialEq)]"
+        );
     }
 
     #[test]

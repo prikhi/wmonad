@@ -11,6 +11,7 @@ module WMonad.Protocol.Fixture.Sample (
     Everything (..),
     Choice (..),
     Exact (..),
+    Corners (..),
     Scores (..),
     Shaded (..),
     EverythingInner (..),
@@ -218,6 +219,38 @@ type ExactSlots :: Type
 newtype ExactSlots
     = ExactSlots
         (Maybe Word32)
+
+{- | A record that holds another record twice, once optional, so it derives
+\`Copy\` as that record does.
+-}
+type Corners :: Type
+data Corners = Corners
+    { cornersFirst :: !Exact
+    -- ^ The first corner.
+    , cornersSecond :: !(Maybe Exact)
+    -- ^ The second corner, when there is one.
+    }
+    deriving stock (Eq, Show)
+
+instance Wire.Wire Corners where
+    encodeWire value =
+        Wire.mapHeader (1 + Wire.present (cornersSecond value))
+            <> Wire.field 1 (cornersFirst value)
+            <> Wire.optionalField 2 (cornersSecond value)
+    decodeWire = do
+        CornersSlots s1 s2 <- Wire.entries (CornersSlots Nothing Nothing) $ \slots@(CornersSlots a1 a2) key -> case key of
+            1 -> (\value -> CornersSlots value a2) <$> Wire.set "Corners" 1 a1 Wire.decodeWire
+            2 -> CornersSlots a1 <$> Wire.set "Corners" 2 a2 Wire.decodeWire
+            _ -> slots <$ Wire.skip
+        v1 <- Wire.required "Corners" "first" 1 s1
+        pure Corners{cornersFirst = v1, cornersSecond = s2}
+
+-- | The fields of 'Corners' read so far, while its map is read.
+type CornersSlots :: Type
+data CornersSlots
+    = CornersSlots
+        !(Maybe Exact)
+        !(Maybe Exact)
 
 -- | A map of floats, so it cannot derive \`Eq\`.
 type Scores :: Type
