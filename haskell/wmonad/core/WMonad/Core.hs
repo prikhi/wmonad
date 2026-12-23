@@ -19,6 +19,7 @@ module WMonad.Core (
 
     -- * Running
     update,
+    commands,
     run,
 ) where
 
@@ -162,7 +163,7 @@ and lands the same way once an output connects (ADR 0033).
 update :: Config -> Event -> Model -> (Model, [Effect])
 update config (Event now kind) model =
     let model' = apply config kind (stampTime now model)
-     in (model', layout config model')
+     in (model', commands config model')
 
 apply :: Config -> EventKind -> Model -> Model
 apply config kind model = case kind of
@@ -176,13 +177,16 @@ apply config kind model = case kind of
         | outputOrderPrimary (configOutputOrder config) == Just output = connection{connectionFocus = True}
         | otherwise = connection
 
-layout :: Config -> Model -> [Effect]
-layout config model = concat [commands output rect | output <- outputIds model, Just rect <- [rectOf output model]]
+{- | The commands that place every window of the model, as each cycle's
+answer gives them: absolute, so they say where everything is.
+-}
+commands :: Config -> Model -> [Effect]
+commands config model = concat [onOutput output rect | output <- outputIds model, Just rect <- [rectOf output model]]
   where
     first :| _ = configLayouts config
     -- No window can be fullscreen until the model has that state.
     bordering = Bordering{borderingChoice = configBorders config, borderingOutputs = length (outputIds model), borderingFullscreen = const False}
-    commands output rect =
+    onOutput output rect =
         concat
             [ [SetGeometry window (frameRect frame), SetBorder window (frameBorder frame)]
             | (window, frame) <- arrangeFramed bordering first (configTiling config) rect (visibleIn (configViewOrder config) output model)

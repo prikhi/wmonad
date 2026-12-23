@@ -72,6 +72,7 @@ library core
   -- cabal-gild: discover core
   exposed-modules:
     WMonad.Core
+    WMonad.Core.Act
     WMonad.Core.ChoiceName
     WMonad.Core.IndexedMap
     WMonad.Core.Layout
@@ -111,6 +112,9 @@ library runtime
     WMonad.Runtime.Control.Internal
     WMonad.Runtime.Frame
     WMonad.Runtime.Hello
+    WMonad.Runtime.Log
+    WMonad.Runtime.Manage
+    WMonad.Runtime.Run
     WMonad.Runtime.Socket
     WMonad.Runtime.Start
 
@@ -124,6 +128,7 @@ library runtime
     effectful-core >=2.6 && <2.8,
     filepath >=1.5 && <1.6,
     network >=3.2 && <3.3,
+    stm >=2.5 && <2.6,
     text >=2.1 && <2.2,
     transformers >=0.6 && <0.7,
     unix >=2.8 && <2.9,
@@ -188,18 +193,22 @@ test-suite wmonad-test
   main-is: Main.hs
   -- cabal-gild: discover test --exclude=test/Main.hs
   other-modules:
+    ActTest
     CliTest
     ControlTest
     CoreTest
     FrameTest
+    GuardTest
     HelloTest
     IndexedMapTest
     LayoutTest
     LogTest
+    ManageTest
     ModelTagsTest
     ModelTest
     ProtocolTest
     PublicLayoutTest
+    RunTest
     SocketTest
     StartTest
     WMonad.Core.Log.InternalTest
@@ -214,6 +223,7 @@ test-suite wmonad-test
     WMonad.Test.Golden
     WMonad.Test.Model
     WMonad.Test.Socket
+    WMonad.Test.StandIn
     WMonad.Test.SupportTest
 
   build-depends:

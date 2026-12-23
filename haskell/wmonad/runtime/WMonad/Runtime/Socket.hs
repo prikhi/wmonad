@@ -23,6 +23,10 @@ module WMonad.Runtime.Socket (
     receive,
     sendBytes,
     runWmSocket,
+    runQueuedSocket,
+    Chunks,
+    newChunks,
+    offerChunk,
     runScriptedSocket,
 
     -- * The reader thread
@@ -30,6 +34,7 @@ module WMonad.Runtime.Socket (
 ) where
 
 import Control.Concurrent (ThreadId)
+import Control.Concurrent.STM (TBQueue, TQueue, TVar, atomically, modifyTVar', newTQueueIO, newTVarIO, readTQueue, readTVar, writeTBQueue, writeTQueue, writeTVar)
 import Control.Exception (IOException, SomeException)
 import Control.Exception qualified as Exception
 import Data.ByteString (ByteString)
@@ -124,6 +129,45 @@ runWmSocket socket = interpret_ $ \case
         bytes <- recv socket chunkSize
         pure (if BS.null bytes then Nothing else Just bytes)
     SendBytes bytes -> liftIO (sendAll socket bytes)
+
+-- | The chunks a reader thread has read and the loop has not, with their size in bytes.
+type Chunks :: Type
+data Chunks = Chunks
+    { chunksQueue :: !(TQueue ByteString)
+    , chunksBytes :: !(TVar Int)
+    , chunksBudget :: !Int
+    }
+
+-- | An empty queue of chunks that holds at most this many bytes.
+newChunks :: Int -> IO Chunks
+newChunks budget = Chunks <$> newTQueueIO <*> newTVarIO 0 <*> pure budget
+
+{- | Put a chunk on the queue, or say 'False' without waiting when it would
+pass the budget. A reader that never waits always sees the end of file.
+-}
+offerChunk :: Chunks -> ByteString -> IO Bool
+offerChunk Chunks{chunksQueue, chunksBytes, chunksBudget} chunk = atomically $ do
+    held <- readTVar chunksBytes
+    if held + BS.length chunk > chunksBudget
+        then pure False
+        else do
+            writeTVar chunksBytes (held + BS.length chunk)
+            writeTQueue chunksQueue chunk
+            pure True
+
+{- | Run the effect on queues, for code that runs beside a reader thread
+and a writer thread: each 'receive' takes the next chunk the reader put on
+@chunks@, waiting while there is none, and each 'sendBytes' puts its bytes
+on @replies@ for the writer, waiting while it is full. 'receive' never
+gives 'Nothing': the reader ends the WM at end of file.
+-}
+runQueuedSocket :: (IOE :> es) => Chunks -> TBQueue ByteString -> Eff (WmSocket ': es) a -> Eff es a
+runQueuedSocket Chunks{chunksQueue, chunksBytes} replies = interpret_ $ \case
+    Receive -> liftIO . atomically $ do
+        chunk <- readTQueue chunksQueue
+        modifyTVar' chunksBytes (subtract (BS.length chunk))
+        pure (Just chunk)
+    SendBytes bytes -> liftIO (atomically (writeTBQueue replies bytes))
 
 {- | Run the effect on a script, for tests: each 'receive' takes the
 script's next chunk, and gets 'Nothing' once the script is used up. The

@@ -1,0 +1,237 @@
+{-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RequiredTypeArguments #-}
+
+{- | The WM's side of the manage cycle (@docs\/architecture.md@, sections 4
+and 5.1).
+
+After the hello, the compositor sends @ManageStart@ frames, each with one
+cycle's events. The WM runs each event through the core's 'update', in
+order, and answers with one @ManageFinish@: the commands after the last
+step that ran, which are absolute, so the last set says it all; a cycle in
+which no step ran answers with the commands of the model as it stands.
+The cycle's log records follow in one @LogBatch@, after the answer, so
+logging never delays a command. A step that throws is dropped with an
+error record, and the cycle goes on from the model before it.
+@LogFilterSet@ replaces the filter the records are made under.
+-}
+module WMonad.Runtime.Manage (
+    -- * Serving the session
+    serve,
+    ServeEnd (..),
+
+    -- * Translating
+    coreEvent,
+    wireCommand,
+    wireRecord,
+    coreFilter,
+) where
+
+import Control.Exception (AsyncException (StackOverflow), SomeAsyncException, SomeException, displayException, evaluate, fromException, throwIO)
+import Data.ByteString (ByteString)
+import Data.Kind (Type)
+import Data.Maybe (catMaybes)
+import Data.Proxy (Proxy (Proxy))
+import Data.Text qualified as Text
+import Data.Word (Word64)
+import Effectful (Eff, IOE, liftIO, (:>))
+import Effectful.Exception (try)
+import WMonad.Core (Config, Effect (Raise, SetBorder, SetGeometry), Event (Event), EventKind (OutputConnected, Started, WindowClosed, WindowOpened), commands, update)
+import WMonad.Core.Layout (Rect (Rect, rectHeight, rectWidth, rectX, rectY))
+import WMonad.Core.Log (
+    Field (Field),
+    Filter (Filter),
+    Level (Debug, Error, Info, Trace, Warn),
+    Location (Location, locationFile, locationLine),
+    LogRecord (recordFields, recordLevel, recordLocation, recordMessage, recordTarget),
+    LogW,
+    Threshold (Off, Through),
+    Value (FlagValue, IntValue, TextValue, UIntValue),
+    logWith,
+    runLogW,
+    target,
+    targetText,
+ )
+import WMonad.Core.Model (Model, emptyModel)
+import WMonad.Core.Model.Tag (mkOutputId)
+import WMonad.Core.Model.Window (WindowProps (WindowProps), X11Props (X11Props), windowIdFromWire, windowIdToWire)
+import WMonad.Core.Random (Seed (Seed))
+import WMonad.Core.Time (Time (Time))
+import WMonad.Protocol.Generated.Log qualified as L
+import WMonad.Protocol.Generated.Outputs qualified as O
+import WMonad.Protocol.Generated.Session qualified as S
+import WMonad.Protocol.Generated.Windows qualified as W
+import WMonad.Protocol.Wire (Framed (frameType))
+import WMonad.Runtime.Frame (Frame (frameNumber), FrameError, encodeFrame, frameMessage, takeFrame)
+import WMonad.Runtime.Hello (Agreed (agreedStart))
+import WMonad.Runtime.Log (guardRecord)
+import WMonad.Runtime.Socket (WmSocket, receive, sendBytes)
+
+-- | Why serving the session ended.
+type ServeEnd :: Type
+data ServeEnd
+    = -- | The compositor closed its end.
+      Closed
+    | -- | A frame from the compositor is not one, or does not decode.
+      BadFrame !FrameError
+    | -- | A frame of this type, which the WM never receives, came.
+      UnexpectedFrame !Word64
+    deriving stock (Eq, Show)
+
+-- | Where serving stands between frames.
+type Serving :: Type
+data Serving = Serving
+    { servingModel :: !Model
+    , servingFilter :: !Filter
+    , servingGeneration :: !Word64
+    }
+
+{- | Serve the session the hello agreed on, from the bytes that came after
+the answer, until the compositor closes its end or sends a frame that is
+not one. The model starts from the session's seed and clock.
+-}
+serve :: (IOE :> es, WmSocket :> es) => Config -> Agreed -> ByteString -> Eff es ServeEnd
+serve config agreed = go (Serving started (Filter Off []) 0)
+  where
+    start = agreedStart agreed
+    started = fst (update config (Event (Time (S.clockMonotonic (S.sessionStartClock start))) (Started (Seed (S.sessionStartRngSeed start)))) emptyModel)
+    go serving input = case takeFrame S.frameCap input of
+        Left err -> pure (BadFrame err)
+        Right Nothing -> receive >>= maybe (pure Closed) (go serving . (input <>))
+        Right (Just (frame, rest)) -> do
+            next <- handle serving frame
+            either pure (`go` rest) next
+    handle serving frame
+        | frameNumber frame == frameType (Proxy @S.ManageStart) =
+            case frameMessage frame of
+                Left err -> pure (Left (BadFrame err))
+                Right cycleStart -> Right <$> manage config serving cycleStart
+        | frameNumber frame == frameType (Proxy @L.LogFilterSet) =
+            pure $ case frameMessage frame of
+                Left err -> Left (BadFrame err)
+                Right set -> Right serving{servingFilter = coreFilter set, servingGeneration = L.logFilterSetFilterGeneration set}
+        | otherwise = pure (Left (UnexpectedFrame (fromIntegral (frameNumber frame))))
+
+-- | Run one cycle and send its records, then its answer.
+manage :: (IOE :> es, WmSocket :> es) => Config -> Serving -> S.ManageStart -> Eff es Serving
+manage config serving cycleStart = do
+    let now = Time (S.manageStartNow cycleStart)
+        (events, translated) = runLogW (servingFilter serving) (catMaybes <$> traverse (coreEvent now) (S.manageStartEvents cycleStart))
+    (model, effects, stepped) <- steps config (servingFilter serving) events (servingModel serving)
+    sendBytes (encodeFrame (S.ManageFinish (S.manageStartSeq cycleStart) (map wireCommand effects)))
+    guarded <- liftIO (traverse guardRecord (translated <> stepped))
+    let records = concat [record : maybe [] pure warning | (record, warning) <- guarded]
+    if null records
+        then pure ()
+        else sendBytes (encodeFrame (L.LogBatch (map wireRecord records) 0 (servingGeneration serving)))
+    pure serving{servingModel = model}
+
+{- | Run each event through 'update', in order. A step that throws is
+dropped, with an error record, and the next starts from the model before
+it. The commands are those of the last step that ran, or, when none ran,
+those of the model as it stands.
+-}
+steps :: (IOE :> es) => Config -> Filter -> [Event] -> Model -> Eff es (Model, [Effect], [LogRecord])
+steps config logFilter = go [] Nothing
+  where
+    go records latest [] model = case latest of
+        Just effects -> pure (model, effects, reverse records)
+        Nothing -> do
+            current <- guarded (forceStep (model, commands config model))
+            pure $ case current of
+                Right (_, effects) -> (model, effects, reverse records)
+                Left threw -> (model, [], reverse (threw <> records))
+    go records latest (event : rest) model = do
+        stepped <- guarded (forceStep (update config event model))
+        case stepped of
+            Right (model', effects) -> go records (Just effects) rest model'
+            Left threw -> go (threw <> records) latest rest model
+    -- The step's result, or the error record of its throw, newest first.
+    guarded step = do
+        result <- try (liftIO step)
+        case result of
+            Right ok -> pure (Right ok)
+            Left (err :: SomeException)
+                | Just StackOverflow <- fromException err -> pure (Left (threwRecord err))
+                | Just (_ :: SomeAsyncException) <- fromException err -> liftIO (throwIO err)
+                | otherwise -> pure (Left (threwRecord err))
+    threwRecord err =
+        reverse . snd . runLogW logFilter $
+            logWith Error (target "wm.runtime") [Field "error" (TextValue (Text.pack (displayException err)))] "an event's step threw; it is dropped"
+
+-- | The step's model and every command evaluated, so a throw happens here.
+forceStep :: (Model, [Effect]) -> IO (Model, [Effect])
+forceStep (model, effects) = do
+    _ <- evaluate model
+    mapM_ evaluate effects
+    pure (model, effects)
+
+{- | The core event of one wire event at the cycle's time, or 'Nothing' for
+one the core does not take, with a record of why.
+-}
+coreEvent :: Time -> S.Event -> LogW (Maybe Event)
+coreEvent now event = case event of
+    S.EventOutputConnected (O.Connected name rect) -> case mkOutputId name of
+        Left _ -> do
+            logWith Warn (target "wm.runtime") [Field "output" (TextValue name)] "an output's name is no name; its event is dropped"
+            pure Nothing
+        Right output -> pure (Just (Event now (OutputConnected output (coreRect rect))))
+    S.EventWindowOpened (W.Opened window props) -> pure (Just (Event now (WindowOpened (windowIdFromWire window) (coreProps props))))
+    S.EventWindowClosed (W.Closed window) -> pure (Just (Event now (WindowClosed (windowIdFromWire window))))
+    S.EventClockChanged _ -> do
+        logWith Debug (target "wm.runtime") [] "the clock record changed; the core reads time from each cycle"
+        pure Nothing
+  where
+    coreRect (O.Rect x y w h) = Rect{rectX = fromIntegral x, rectY = fromIntegral y, rectWidth = fromIntegral w, rectHeight = fromIntegral h}
+    coreProps (W.Props title appId x11) = WindowProps title appId (fmap (\(W.PropsX11 c i r) -> X11Props c i r) x11)
+
+-- | The wire command of a core effect. A negative size goes out as zero.
+wireCommand :: Effect -> S.Command
+wireCommand effect = case effect of
+    SetGeometry window rect -> S.CommandSetGeometry (W.SetGeometry (windowIdToWire window) (wireRect rect))
+    SetBorder window shown -> S.CommandSetBorder (W.SetBorder (windowIdToWire window) shown)
+    Raise window -> S.CommandRaise (W.Raise (windowIdToWire window))
+  where
+    wireRect Rect{rectX, rectY, rectWidth, rectHeight} =
+        O.Rect (fromIntegral rectX) (fromIntegral rectY) (fromIntegral (max 0 rectWidth)) (fromIntegral (max 0 rectHeight))
+
+-- | A guarded record on the wire.
+wireRecord :: LogRecord -> L.LogRecord
+wireRecord record =
+    L.LogRecord
+        { L.logRecordLevel = wireLevel (recordLevel record)
+        , L.logRecordTarget = targetText (recordTarget record)
+        , L.logRecordMessage = recordMessage record
+        , L.logRecordFields = [L.LogField name (wireValue value) | Field name value <- recordFields record]
+        , L.logRecordEvent = Nothing
+        , L.logRecordWindows = []
+        , L.logRecordLocation = fmap (\Location{locationFile, locationLine} -> L.LogLocation locationFile locationLine) (recordLocation record)
+        }
+  where
+    wireValue value = case value of
+        TextValue text -> L.LogValueText text
+        IntValue n -> L.LogValueInt n
+        UIntValue n -> L.LogValueUint n
+        FlagValue b -> L.LogValueFlag b
+
+wireLevel :: Level -> L.Level
+wireLevel level = case level of
+    Error -> L.LevelError
+    Warn -> L.LevelWarn
+    Info -> L.LevelInfo
+    Debug -> L.LevelDebug
+    Trace -> L.LevelTrace
+
+-- | The filter a @LogFilterSet@ sets.
+coreFilter :: L.LogFilterSet -> Filter
+coreFilter set =
+    Filter
+        (threshold (L.logFilterSetDefault set))
+        [(L.logDirectiveTarget directive, threshold (L.logDirectiveThreshold directive)) | directive <- L.logFilterSetDirectives set]
+  where
+    threshold t = case t of
+        L.ThresholdOff -> Off
+        L.ThresholdError -> Through Error
+        L.ThresholdWarn -> Through Warn
+        L.ThresholdInfo -> Through Info
+        L.ThresholdDebug -> Through Debug
+        L.ThresholdTrace -> Through Trace
