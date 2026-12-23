@@ -28,3 +28,15 @@ extend google.protobuf.EnumOptions {
 extend google.protobuf.EnumValueOptions {
   uint32 value_since = 50000;
 }
+
+// The most bytes a frame's body may hold under this protocol major, in
+// both directions (docs/adr/0034). One file of the schema sets it.
+extend google.protobuf.FileOptions {
+  uint32 frame_cap = 50000;
+}
+
+// The type number of the frame that carries this message (docs/adr/0034).
+// Only a top-level message that travels alone in a frame sets it.
+extend google.protobuf.MessageOptions {
+  uint32 frame_type = 50001;
+}

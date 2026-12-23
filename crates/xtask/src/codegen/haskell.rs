@@ -139,6 +139,22 @@ impl Ctx<'_> {
                 Body::Record(fields) => self.record(&mut body, m, fields),
                 Body::Union(oneof) => self.union(&mut body, m, oneof),
             }
+            if let Some(number) = m.frame_type {
+                writeln!(
+                    body,
+                    "instance Wire.Framed {} where\n    frameType _ = {number}\n",
+                    type_name(&m.name)
+                )
+                .unwrap_or_default();
+            }
+        }
+        if let Some(cap) = family.frame_cap {
+            exports.push("frameCap".to_owned());
+            writeln!(
+                body,
+                "{{- | The most bytes a frame's body may hold under this protocol major, in\nboth directions (ADR 0034).\n-}}\nframeCap :: Word32\nframeCap = {cap}\n"
+            )
+            .unwrap_or_default();
         }
         let mut out = String::new();
         if !exports.is_empty() {
@@ -209,6 +225,10 @@ impl Ctx<'_> {
                 _ => None,
             })
             .collect();
+        let mut words = words;
+        if family.frame_cap.is_some() {
+            words.insert("Word32");
+        }
         if !words.is_empty() {
             let list: Vec<&str> = words.into_iter().collect();
             lines.insert(format!("import Data.Word ({})", list.join(", ")));
@@ -521,6 +541,45 @@ mod tests {
         for file in fixture() {
             insta::assert_snapshot!(file.name.clone(), file.text);
         }
+    }
+
+    /// The module of a family with one empty message, and the frame cap
+    /// `cap` when it holds one.
+    fn capped(cap: Option<u32>) -> String {
+        let family = Family {
+            name: "session".to_owned(),
+            file: "wmonad/session/v1/session.proto".to_owned(),
+            messages: vec![Message {
+                name: "Bye".to_owned(),
+                since: 0,
+                frame_type: None,
+                doc: "Goodbye.".to_owned(),
+                body: Body::Record(Vec::new()),
+            }],
+            enums: Vec::new(),
+            frame_cap: cap,
+        };
+        let schema = Schema {
+            families: vec![family],
+        };
+        emit(&schema, "WMonad.Protocol.Generated", "protocol")
+            .remove(0)
+            .text
+    }
+
+    #[test]
+    fn a_family_with_the_frame_cap_exports_it_and_imports_its_type() {
+        let with = capped(Some(64));
+        assert!(with.contains("    frameCap,\n"), "{with}");
+        assert!(with.contains("import Data.Word (Word32)\n"), "{with}");
+        assert!(
+            with.contains("frameCap :: Word32\nframeCap = 64\n"),
+            "{with}"
+        );
+        // Positive control: without the cap, neither appears.
+        let without = capped(None);
+        assert!(!without.contains("frameCap"), "{without}");
+        assert!(!without.contains("Data.Word"), "{without}");
     }
 
     #[test]

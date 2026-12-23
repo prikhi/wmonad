@@ -6,6 +6,10 @@ use std::collections::BTreeMap;
 
 use crate::wire::{self, DecodeError, EncodeError, Reader, Wire, Writer};
 
+/// The most bytes a frame's body may hold under this protocol major, in
+/// both directions (ADR 0034).
+pub(crate) const FRAME_CAP: u32 = 1_048_576;
+
 /// What kind of window a record is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Kind {
@@ -222,6 +226,10 @@ impl wire::Message for Everything {
     fn from_bytes(bytes: &[u8]) -> Result<Self, DecodeError> {
         wire::from_bytes(bytes)
     }
+}
+
+impl wire::Framed for Everything {
+    const FRAME_TYPE: u32 = 4;
 }
 
 /// One of several things, a oneof alone in its message.

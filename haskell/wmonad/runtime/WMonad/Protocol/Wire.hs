@@ -13,6 +13,7 @@ The generated modules under "WMonad.Protocol.Generated" give each type a
 module WMonad.Protocol.Wire (
     -- * Messages
     Wire (..),
+    Framed (..),
     toBytes,
     fromBytes,
 
@@ -85,6 +86,7 @@ import Data.Kind (Constraint, Type)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust)
+import Data.Proxy (Proxy)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word32, Word64)
@@ -99,6 +101,14 @@ class Wire a where
 
     -- | Read one value.
     decodeWire :: Reader s a
+
+{- | A message that travels alone in a frame, under its own type number
+(ADR 0034).
+-}
+type Framed :: Type -> Constraint
+class (Wire a) => Framed a where
+    -- | The type number a frame that carries the message holds.
+    frameType :: Proxy a -> Word32
 
 -- | Reading CBOR, which stops at the first 'DecodeError'.
 type Reader :: Type -> Type -> Type
