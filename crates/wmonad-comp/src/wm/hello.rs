@@ -148,7 +148,7 @@ pub fn answer_bytes(answer: &Answer, start: &SessionStart) -> Result<Vec<u8>, En
 #[cfg(test)]
 mod tests {
     use test_assert::bytes::{hex, unhex};
-    use test_assert::{assert_contains, assert_matches, assert_ok, assert_some};
+    use test_assert::{assert_contains, assert_matches, assert_ok, assert_some, hint};
     use wmonad_proto::generated::session::{Clock, SessionStartFacts};
 
     use super::*;
@@ -224,7 +224,11 @@ mod tests {
         let (read, rest) = assert_some!("the hello read from all its bytes", whole);
         assert_eq!((read, rest), (sent, b"after".as_slice()));
         for end in 0..bytes.len() - 5 {
-            assert_eq!(read_hello(&bytes[..end]).unwrap(), None, "{end} bytes");
+            let part = assert_ok(
+                &hint!("the hello read from a part of its bytes").with(format!("{end} bytes")),
+                read_hello(&bytes[..end]),
+            );
+            assert_eq!(part, None, "{end} bytes");
         }
     }
 
@@ -289,13 +293,15 @@ mod tests {
         let hello_hex = "776d6e640000000a8201a10181a201010200";
         let sent = hello(vec![v(1, 0)]);
         assert_eq!(hex(&bytes_of(&sent)), hello_hex);
-        assert_eq!(
-            read_hello(&unhex(hello_hex)).unwrap().map(|(h, _)| h),
-            Some(sent)
-        );
+        let frozen = unhex(hello_hex);
+        let read = assert_ok!("the hello read from its frozen bytes", read_hello(&frozen));
+        assert_eq!(read.map(|(h, _)| h), Some(sent));
         // The magic, [2, {1: 1, 2: 0}], then [4, {1: 7, 2: 1, 3: {1: true,
         // 2: false}, 4: {1: 2000, 2: 1766000000000}}].
-        let ack = answer_bytes(&Answer::Ack(HelloAck { major: 1, minor: 0 }), &start()).unwrap();
+        let ack = assert_ok!(
+            "the bytes of an ack and its session start",
+            answer_bytes(&Answer::Ack(HelloAck { major: 1, minor: 0 }), &start())
+        );
         assert_eq!(
             hex(&ack),
             concat!(
@@ -310,9 +316,7 @@ mod tests {
         let refused = Answer::Refused(HelloRefused {
             reason: "no".to_owned(),
         });
-        assert_eq!(
-            hex(&answer_bytes(&refused, &start()).unwrap()),
-            "776d6e64000000078203a101626e6f"
-        );
+        let refusal = assert_ok!("the bytes of a refusal", answer_bytes(&refused, &start()));
+        assert_eq!(hex(&refusal), "776d6e64000000078203a101626e6f");
     }
 }
