@@ -294,8 +294,9 @@ packaged.
 | `wmonad-compositor --nested`, `--headless N`, each with `--wm PROGRAM [ARG...]` | compositor flags that the front door and tests pass; `--wm` names the WM the supervisor starts. Users run `wmonad --nested` | M0 |
 | `wmonad-replay [--shrink]` | developer tool in the repository, not packaged | M1 |
 
-The compositor learns the WM binary path from the front door as an argv
-flag (Proposal, recorded in the M0 ADR on the front door). An ADR is an
+The compositor learns the WM binary path from the front door as its
+`--wm` flag. How the front door finds the path is a Proposal, for the M0
+ADR on the front door. An ADR is an
 architecture decision record: a short document that records one
 decision.
 

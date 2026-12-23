@@ -46,6 +46,9 @@ fn parse(args: &[String]) -> Result<Run, String> {
     };
     let wm = match rest {
         [] => None,
+        [flag, program, ..] if flag == "--wm" && program.is_empty() => {
+            return Err("--wm takes a program, not an empty word".to_owned());
+        }
         [flag, program, wm_args @ ..] if flag == "--wm" => Some(WmCommand {
             program: OsString::from(program),
             args: wm_args.iter().map(OsString::from).collect(),
@@ -141,6 +144,14 @@ mod tests {
         assert_err!(
             "the run read from a WM flag with no program",
             parse(&args(&["--headless", "1", "--wm"]))
+        );
+    }
+
+    #[test]
+    fn a_wm_flag_with_an_empty_program() {
+        assert_err!(
+            "the run read from a WM flag with an empty program",
+            parse(&args(&["--nested", "--wm", ""]))
         );
     }
 
