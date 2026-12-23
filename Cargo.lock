@@ -2405,6 +2405,7 @@ dependencies = [
  "tracing-subscriber",
  "wayland-client",
  "wayland-protocols",
+ "wmonad-proto",
  "wmonad-test-support",
 ]
 
