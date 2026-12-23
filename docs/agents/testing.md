@@ -82,8 +82,10 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
   runners and log captures are general too. Look there before you write a helper. A helper
   about one module's own logic stays in that module's tests.
 - The compositor's shared Rust test support is the `wmonad-test-support`
-  crate. Only integration tests (`tests/`) use it, as a dev-dependency. A
-  unit test inside `wmonad-comp` would see a second copy of its types.
+  crate, a dev-dependency. Integration tests (`tests/`) use all of it. A
+  unit test inside `wmonad-comp` sees a second copy of that crate's types.
+  It may use only a helper that takes and returns no type of the crate
+  under test, such as one that makes a folder.
   xtask keeps its own `tests/support`. The `test-assert` crate depends on
   no wmonad crate, so unit tests use it too.
 - Tests read logs and diagnostics as typed records through the shared
