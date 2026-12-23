@@ -1,0 +1,84 @@
+{- | The WM's whole run: join the session on standard input, serve its
+manage cycles, and exit (@docs\/architecture.md@, section 5.1, and
+@docs\/adr\/0019-wm-socket-on-stdin-without-a-death-signal.md@).
+
+Three threads share the socket. A reader thread puts what the compositor
+sends on a queue of at most 'chunkBudget' bytes, and ends the whole WM at
+end of file, even while config code runs; it never waits, so it always
+sees that end. Past the budget the compositor counts the WM as hung, and
+the reader ends it. The main thread serves the cycles from that queue. A
+writer thread sends what the main thread queues, in order; a send that
+fails is dropped, so the main thread never waits on a writer that stopped,
+and the reader, which then sees the socket end, decides the exit code.
+
+A config's program must be built with GHC's threaded runtime, so the
+reader runs while a step computes.
+-}
+module WMonad.Runtime.Run (
+    runWm,
+    serveSession,
+    chunkBudget,
+    replySlots,
+) where
+
+import Control.Concurrent.STM (TBQueue, atomically, newTBQueueIO, readTBQueue)
+import Control.Exception (IOException)
+import Control.Monad (forever, unless)
+import Data.ByteString (ByteString)
+import Effectful (Eff, IOE, liftIO, runEff, (:>))
+import Effectful.Concurrent (forkIO, runConcurrent)
+import Effectful.Exception (try)
+import Numeric.Natural (Natural)
+import System.Exit (ExitCode (ExitFailure), exitWith)
+import System.Posix.Process (exitImmediately)
+import WMonad.Core (Config)
+import WMonad.Runtime.Manage (serve)
+import WMonad.Runtime.Socket (WmSocket, forkReader, newChunks, offerChunk, runQueuedSocket, runWmSocket, sendBytes)
+import WMonad.Runtime.Start (Session (Session, sessionAgreed, sessionRest, sessionSocket), startSession)
+
+{- | Run the WM with the config: join the session on standard input, serve
+it, and exit. Call it as the whole of @main@.
+-}
+runWm :: Config -> IO a
+runWm config = startSession >>= serveSession config >>= exitWith
+
+{- | Serve a joined session with its reader and writer threads. The reader
+ends the WM: with exit code 0 at end of file, and with 1 on a failed read
+or past the chunk budget. 'serveSession' itself returns only when the
+compositor sends a frame that is not one, with exit code 1.
+-}
+serveSession :: Config -> Session -> IO ExitCode
+serveSession config Session{sessionSocket, sessionAgreed, sessionRest} = do
+    chunks <- newChunks chunkBudget
+    replies <- newTBQueueIO replySlots
+    runEff . runConcurrent $ do
+        _ <- runWmSocket sessionSocket $ do
+            _ <- forkReader $ \chunk -> do
+                taken <- liftIO (offerChunk chunks chunk)
+                unless taken (liftIO (exitImmediately (ExitFailure 1)))
+            forkIO (writer replies)
+        -- 'serve' ends here only on a bad frame: the reader ends the WM at
+        -- end of file before the queue could report one.
+        _ <- runQueuedSocket chunks replies (serve config sessionAgreed sessionRest)
+        pure (ExitFailure 1)
+
+-- | Send what is queued, in order, dropping a send that fails.
+writer :: (IOE :> es, WmSocket :> es) => TBQueue ByteString -> Eff es ()
+writer replies = forever $ do
+    reply <- liftIO (atomically (readTBQueue replies))
+    sent <- try (sendBytes reply)
+    case sent of
+        Left (_ :: IOException) -> pure ()
+        Right () -> pure ()
+
+{- | How many bytes the chunk queue holds: the compositor's buffer toward
+the WM, past which it counts the WM as hung (architecture section 4.7).
+-}
+chunkBudget :: Int
+chunkBudget = 32 * 1024 * 1024
+
+{- | How many frames the reply queue holds: one cycle is in flight at a
+time (architecture section 4.7), and it sends its answer and its batch.
+-}
+replySlots :: Natural
+replySlots = 2

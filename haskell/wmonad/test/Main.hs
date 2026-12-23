@@ -15,6 +15,7 @@ import ManageTest qualified
 import ModelTest qualified
 import ProtocolTest qualified
 import PublicLayoutTest qualified
+import RunTest qualified
 import SocketTest qualified
 import StartTest qualified
 import System.Environment (lookupEnv)
@@ -52,6 +53,7 @@ main = do
                     , ControlTest.tests
                     , ControlInternalTest.tests
                     , CliTest.tests
+                    , RunTest.tests
                     , SocketTest.tests
                     , StartTest.tests
                     , SupportTest.tests
@@ -60,4 +62,4 @@ main = do
 
 -- | Each stand-in WM's role, and what it runs.
 standIns :: [(String, IO ())]
-standIns = [(SocketTest.childRole, SocketTest.childMain)]
+standIns = (SocketTest.childRole, SocketTest.childMain) : RunTest.standIns
