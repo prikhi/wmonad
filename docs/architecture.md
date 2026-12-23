@@ -276,7 +276,7 @@ packaged.
 | `wmonad msg version` | the running session's versions, as agreed in the hello | M0 |
 | `wmonad msg quit` | compositor: ends the session | M0 |
 | `wmonad msg dump-state` | compositor: its outputs and windows, with their places and sizes, as JSON | M0 |
-| `wmonad msg log-level <target>=<level>` | compositor | M0 |
+| `wmonad msg log-level [DIRECTIVES...] [--reset]` | compositor: prints, changes or resets the live log filter | M0 |
 | `wmonad log [--follow] [--json] [--event N]` | front door: the live session through the control socket, or the last session's file or journal | M0 |
 | `wmonad build [--json]` | front door. The compositor runs it on mod+q | M0 (store M2) |
 | `wmonad generations ...` | front door | M2 |
@@ -1412,7 +1412,9 @@ flooding WM gets its filter lowered to `info`.
 **CLI.** `wmonad log [--follow] [--json] [--event N] [--filter …]` reads
 the live session, or the last session's file or journal.
 
-`wmonad msg log-level <target>=<level>` changes filters live. The changes
+`wmonad msg log-level <target>=<level>...` changes filters live. Alone, it
+prints the live filter, and with `--reset` it restores the filter the
+session started with. The changes
 survive mod+q, not logout. A filter, live or in `WMONAD_LOG`, is a list of
 directives such as `info,comp.input=debug`. A directive with a target
 names a dotted target (`logging.md`, "Targets") and matches it and the
