@@ -60,8 +60,9 @@ its cap are those of the agreed major version, so a change to them is a
 major change. The schema states the cap once per major, for both
 directions, as the file option `wmonad.frame_cap`: 16 MiB in the first
 major. It numbers every other message type with the message option
-`wmonad.frame_type`. Both are part of the schema, so a check of the
-schema's versions covers them. A type the agreed version lacks is a
+`wmonad.frame_type`. Both are part of the schema, so
+`protocol/versions.lock` (#373) covers them, and a change to either
+without a version bump fails. A type the agreed version lacks is a
 decode error, like an unknown variant (ADR 0007). A length over a cap
 ends the stream, and a frame that does not decode takes the ordinary
 decode-failure path.
@@ -114,14 +115,15 @@ sequenceDiagram
 **A failed hello is a failed start.** The magic and `Hello` must arrive
 within the hello deadline, a compositor setting of its own, 2 s from the
 spawn by default. A refusal, a late hello or one that does not decode
-counts as a failed WM start, as a crash does. The compositor ends a WM
-that missed its deadline as it ends a hung one: SIGTERM, then SIGKILL
-after 500 ms. The fallback chain follows (`docs/architecture.md` section
-2.4, and ADR 0008 during probation). A refusal steps down at once, since
-a retry would be refused again, and it does not mark the generation
-`bad`, since a matching compositor can run it. The stock WM always
-matches, and if it fails too, the chain ends in safe mode. The banner
-shows the mismatch notice of section 6.4.
+counts as a failed WM start. A late or undecodable hello is retried with
+backoff, as a crash is, and steps down after a run of failures. The
+compositor ends a WM that missed its deadline as it ends a hung one:
+SIGTERM, then SIGKILL after 500 ms. The fallback chain follows
+(`docs/architecture.md` section 2.4, and ADR 0008 during probation). A
+refusal steps down at once, since a retry would be refused again. It
+does not mark the generation `bad`, since a matching compositor can run
+it. The stock WM always matches, and if it fails too, the chain ends in
+safe mode. The banner shows the mismatch notice of section 6.4.
 
 **Mismatches are caught before a spawn.** A generation's probe (section
 6.1) prints the same version list its `Hello` sends. On mod+q the
@@ -129,8 +131,9 @@ compositor checks a rebuilt generation's list before the switch. With no
 shared major, the compositor does not switch: the old WM keeps running,
 and the banner shows the section 6.4 notice to restart the session. The
 new generation stays `current`, so the next login starts it on the new
-compositor. Within the session, the fallback chain skips a generation
-whose list shares no major with the running compositor.
+compositor. Within the session, the chain's generation step takes the
+newest good generation whose list shares a major with the running
+compositor: the last one it would not refuse.
 
 **What is not frozen.** `SessionStart` is an ordinary message under the
 agreed version. It holds the clock record, `rng_seed`, the session's
@@ -157,7 +160,12 @@ type from 1 to 3 changes.
 - The owner's bounds and rulings above, in session on 2026-12-22. On the
   later-frame cap as one schema option per major: "yeah that seems
   fine". On the hello's own deadline: "3 seems fine". On the refusal, the
-  mod+q check and dropping the transport byte: "sure".
+  mod+q check and dropping the transport byte: "sure". After the
+  acceptance, on a refusal stepping down at once: "yeah, what else would
+  we do? retry seems more reasonable for the timeout failures, not
+  explicit refusals". On ending a WM that missed its deadline: "sure". On
+  the probe printing the hello's list: "sgtm". On the chain: "fallback
+  chain should go to last gen that it doesn't refuse".
 - `docs/architecture.md` 6.4: "The WM then runs at the highest shared
   versions." An old compositor that keeps running reads only what it
   knew when it was built. So the WM's list of versions must be there from
