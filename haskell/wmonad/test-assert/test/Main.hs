@@ -4,7 +4,7 @@ failure, and the line a failure names, in tasty-hunit and in hedgehog.
 module Main (main) where
 
 import BadHints (badHints)
-import Control.Exception (ArithException (DivideByZero), AsyncException (UserInterrupt), ErrorCall (ErrorCall), throwIO, try)
+import Control.Exception (ArithException (DivideByZero), AsyncException (UserInterrupt), ErrorCall (ErrorCall), evaluate, throwIO, try)
 import Control.Monad (void)
 import Data.Foldable (for_)
 import Data.List.NonEmpty (NonEmpty ((:|)))
@@ -325,6 +325,9 @@ details = do
 
 throwing :: Assertion
 throwing = do
+    -- A value that throws when forced, and not before.
+    assertThrows "a forced value that throws" (evaluate (throwsWhenForced :: Int)) >>= (@?= ThrownWhenForced)
+    assertDoesNotThrow "the length of a list whose elements throw when forced" (evaluate (length [throwsWhenForced :: Int, throwsWhenForced])) >>= (@?= 2)
     assertThrows "the division" (throwIO DivideByZero) >>= (@?= DivideByZero)
     assertThrows_ @ArithException "the division" (throwIO DivideByZero)
     failsWith "the division: Got no exception, Expected an exception of the type ArithException" (assertThrows @ArithException "the division" (pure 'a'))

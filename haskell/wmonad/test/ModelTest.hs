@@ -18,7 +18,7 @@ import Hedgehog (Gen, Property, annotateShow, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import ModelTagsTest qualified
-import Test.Assert (assertDistinct, assertDoesNotThrow_, assertElem, assertJust, assertLeft, assertLength, assertMatch, assertNotElem, assertRight_, assertSameElements, assertThrows_)
+import Test.Assert (ThrownWhenForced, assertDistinct, assertDoesNotThrow_, assertElem, assertJust, assertLeft, assertLength, assertMatch, assertNotElem, assertRight_, assertSameElements, assertThrows_, throwsWhenForced)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
@@ -484,12 +484,12 @@ A lazy map would let a long session pile up unevaluated updates.
 storedStrictly :: IO ()
 storedStrictly = do
     let one = NonEmptyMap.singleton term (0 :: Integer)
-    assertThrows_ @ErrorCall "the insert of a value that cannot be evaluated" (evaluate (NonEmptyMap.insert www unevaluated one))
-    assertThrows_ @ErrorCall "the change to a value that cannot be evaluated" (evaluate (NonEmptyMap.adjust (const unevaluated) term one))
+    assertThrows_ @ThrownWhenForced "the insert of a value that cannot be evaluated" (evaluate (NonEmptyMap.insert www unevaluated one))
+    assertThrows_ @ThrownWhenForced "the change to a value that cannot be evaluated" (evaluate (NonEmptyMap.adjust (const unevaluated) term one))
     assertDoesNotThrow_ "a map of evaluated values" (evaluate one)
   where
     unevaluated :: Integer
-    unevaluated = error "evaluated"
+    unevaluated = throwsWhenForced
 
 -- | Change what the model stores for one window. A window the model does not hold stops the test.
 onWindow :: (HasCallStack) => WindowId -> (Window -> Window) -> Model -> Model

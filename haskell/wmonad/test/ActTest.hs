@@ -9,6 +9,7 @@ import Data.Text qualified as Text
 import Hedgehog (Gen, Property, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import Test.Assert (throwsWhenForced)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
@@ -52,7 +53,7 @@ inOrder = do
 
 heldBack :: Assertion
 heldBack = do
-    let acted = runAct (Filter (Through Info) []) emptyModel (logDebug (error "boom") *> queue (Raise (window 1)))
+    let acted = runAct (Filter (Through Info) []) emptyModel (logDebug throwsWhenForced *> queue (Raise (window 1)))
     _ <- evaluate (length (actedRecords acted))
     (length (actedRecords acted), actedEffects acted) @?= (0, [Raise (window 1)])
 

@@ -12,7 +12,7 @@ import Data.Kind (Type)
 import Data.Proxy (Proxy (Proxy))
 import Data.Text qualified as Text
 import Effectful (runEff)
-import Test.Assert (assertLength, assertMatch, assertMatch_, matching)
+import Test.Assert (assertLength, assertMatch, assertMatch_, matching, throwsWhenForced)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Core (Config (configBorders), Effect, Event (Event), EventKind (OutputConnected, Started, WindowOpened), defaultConfig)
@@ -133,7 +133,7 @@ records = do
 
 -- | Borders that throw once a second window shares the screen.
 crowdThrows :: Config
-crowdThrows = defaultConfig{configBorders = Borders{bordersName = bordersName (configBorders defaultConfig), bordersPick = \framing -> framingAlone framing || error "boom"}}
+crowdThrows = defaultConfig{configBorders = Borders{bordersName = bordersName (configBorders defaultConfig), bordersPick = \framing -> framingAlone framing || throwsWhenForced}}
 
 coreRecords :: Assertion
 coreRecords = do

@@ -72,6 +72,8 @@ module Test.Assert (
     assertThrows_,
     assertDoesNotThrow,
     assertDoesNotThrow_,
+    throwsWhenForced,
+    ThrownWhenForced (ThrownWhenForced),
 
     -- * A function with what it expects
     Matching,
@@ -87,7 +89,7 @@ module Test.Assert (
     Hint,
 ) where
 
-import Control.Exception (Exception (fromException), SomeAsyncException, SomeException (SomeException), catch, throwIO, try)
+import Control.Exception (Exception (fromException), SomeAsyncException, SomeException (SomeException), catch, throw, throwIO, try)
 import Control.Monad (void)
 import Control.Monad.IO.Class (MonadIO (liftIO))
 import Control.Monad.Trans.Except (withExceptT)
@@ -419,6 +421,24 @@ assertDoesNotThrow hint action =
 -- | The action throws no exception.
 assertDoesNotThrow_ :: forall hint -> (HasCallStack, Hint hint, MonadAssert m, MonadIO m) => IO a -> m ()
 assertDoesNotThrow_ hint = void . assertDoesNotThrow hint
+
+{- | A value of any type that throws 'ThrownWhenForced' when something
+evaluates it. Give it to code that must not evaluate a value, or that
+must go on when a value throws.
+
+@
+assertThrows_ \@ThrownWhenForced "the insert of a value that throws" (evaluate (insert key throwsWhenForced values))
+@
+-}
+throwsWhenForced :: a
+throwsWhenForced = throw ThrownWhenForced
+
+-- | What 'throwsWhenForced' throws.
+type ThrownWhenForced :: Type
+data ThrownWhenForced = ThrownWhenForced
+    deriving stock (Eq, Show)
+
+instance Exception ThrownWhenForced
 
 {- | An exception that is no result of the action: one that stops the
 thread from outside, such as a test's timeout, or an assertion that
