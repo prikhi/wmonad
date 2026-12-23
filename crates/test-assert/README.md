@@ -148,6 +148,10 @@ would pass for another reason.
 This crate lives inside the wmonad repository and depends on nothing of
 wmonad's. It is not on crates.io yet.
 
+The limit of 80 characters on a hint is there only to match wmonad's
+Haskell assertion library, which needs a limit. It goes when this crate
+leaves the repository.
+
 ## License
 
 GPL-3.0-or-later, as the rest of wmonad.
