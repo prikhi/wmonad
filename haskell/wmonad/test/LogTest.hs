@@ -7,7 +7,7 @@ module LogTest (tests) where
 import Control.Exception (evaluate)
 import Data.Functor (($>))
 import Data.Text qualified as Text
-import Test.Assert (assertEndsWith, assertJust, assertMatch)
+import Test.Assert (assertEndsWith, assertJust, assertMatch, matching)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Core.Log
@@ -77,7 +77,7 @@ recordShape = do
             runLogW infoOnly $ do
                 logInfo "first"
                 logWith Warn (target "user.rules") [Field "count" (UIntValue 2), Field "name" (TextValue "x")] "second"
-    (first, second) <- assertMatch "the records of two log calls" "exactly two records" (\case [one, other] -> Just (one, other); _ -> Nothing) records
+    (first, second) <- assertMatch "the records of two log calls" (matching "exactly two records" (\case [one, other] -> Just (one, other); _ -> Nothing)) records
     (recordLevel first, recordTarget first, recordMessage first, recordFields first) @?= (Info, userTarget, "first", [])
     (recordLevel second, recordTarget second, recordMessage second) @?= (Warn, target "user.rules", "second")
     recordFields second @?= [Field "count" (UIntValue 2), Field "name" (TextValue "x")]

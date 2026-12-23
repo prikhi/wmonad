@@ -22,7 +22,7 @@ property still shrinks.
 ## Example
 
 ```haskell
-import Test.Assert (assertMatch, assertRight)
+import Test.Assert (assertMatch, assertRight, matching)
 import Test.Tasty.HUnit (Assertion, (@?=))
 
 data Reply = Answered Int | Refused String
@@ -31,7 +31,7 @@ data Reply = Answered Int | Refused String
 answers :: Assertion
 answers = do
     reply <- assertRight "the parsed reply" (parseReply "answer 3")
-    count <- assertMatch "the parsed reply" "an answer" answered reply
+    count <- assertMatch "the parsed reply" (matching "an answer" answered) reply
     count @?= 3
   where
     answered = \case
@@ -55,6 +55,18 @@ says what it expects.
 | --- | --- | --- |
 | `assertMatch` | what your function takes from the value | a value your function gives `Nothing` for |
 | `assertPredicate` | nothing | a value your check refuses |
+
+Each takes its function paired with a text that says what it expects.
+`matching` makes the pair for `assertMatch`, and `satisfying` makes it
+for `assertPredicate` and `assertAll`. Name a pair to use it in several
+tests, so that its text is written once:
+
+```haskell
+answered :: Matching Reply Int
+answered = matching "an answer" $ \case
+    Answered count -> Just count
+    Refused _ -> Nothing
+```
 
 The others are one of the two with the function fixed, so that the
 failure can say what was expected. Each takes the hint first.
@@ -98,8 +110,8 @@ Main.hs:93:5: error:
     • This hint starts with a space. Take the space away.
 ```
 
-The second text of `assertMatch`, `assertPredicate` and `assertAll` is
-checked the same way. A caller needs no language extension.
+The text you give `matching` and `satisfying` is checked the same way. A
+caller needs no language extension.
 
 A hint cannot hold a value that only the running test knows, such as the
 input of one turn of a loop. Wrap the assertions in `withDetail` for that:
@@ -128,7 +140,7 @@ helper of your own that calls an assertion:
 answerCount :: (HasCallStack) => Either String Reply -> IO Int
 answerCount =
     assertRight "the parsed reply"
-        >=> assertMatch "the parsed reply" "an answer" answered
+        >=> assertMatch "the parsed reply" (matching "an answer" answered)
 ```
 
 Without it, the failure names the line inside `answerCount`.

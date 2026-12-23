@@ -16,7 +16,7 @@ import Network.Socket.ByteString (sendAll)
 import System.FilePath ((</>))
 import System.IO.Error (doesNotExistErrorType, isDoesNotExistError, mkIOError)
 import System.IO.Temp (withSystemTempDirectory)
-import Test.Assert (assertContains, assertLeft_, assertMatch, assertNotContains, assertPredicate, withDetail)
+import Test.Assert (assertContains, assertLeft_, assertMatch, assertNotContains, assertPredicate, matching, satisfying, withDetail)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import WMonad.Runtime.Control
@@ -145,9 +145,10 @@ withServer answer body =
 
 -- | The fields of an answer; any other result fails the test.
 answered :: (HasCallStack) => Either ControlError Reply -> IO Aeson.Object
-answered = assertMatch "the reply" "an answer" $ \case
-    Right (Answered fields) -> Just fields
-    _ -> Nothing
+answered =
+    assertMatch "the reply" $ matching "an answer" $ \case
+        Right (Answered fields) -> Just fields
+        _ -> Nothing
 
 exchangeAnswered :: IO ()
 exchangeAnswered =
@@ -177,5 +178,5 @@ exchangeNoSocket :: IO ()
 exchangeNoSocket =
     withSystemTempDirectory "wmonad-control" $ \dir -> do
         reply <- sendRequest (dir </> "missing.sock") Version
-        err <- assertMatch "the reply from a missing socket" "a CannotConnect error" (\case Left (CannotConnect err) -> Just err; _ -> Nothing) reply
-        assertPredicate "the connect error" "an error that says the socket does not exist" isDoesNotExistError err
+        err <- assertMatch "the reply from a missing socket" (matching "a CannotConnect error" (\case Left (CannotConnect err) -> Just err; _ -> Nothing)) reply
+        assertPredicate "the connect error" (satisfying "an error that says the socket does not exist" isDoesNotExistError) err

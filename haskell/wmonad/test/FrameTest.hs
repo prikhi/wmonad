@@ -7,7 +7,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (for_)
 import GHC.Stack (HasCallStack)
-import Test.Assert (assertJust, assertMatch_, assertRight, withDetail)
+import Test.Assert (Matching, assertJust, assertMatch_, assertRight, matching, withDetail)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Protocol.Generated.Session (Hello (..), HelloAck, HelloRefused (..), HelloVersion (..))
@@ -44,14 +44,14 @@ taken :: (HasCallStack) => ByteString -> IO (Frame, ByteString)
 taken bytes = assertRight "the frame read from the bytes" (takeFrame helloCap bytes) >>= assertJust "the frame read from the bytes"
 
 -- | A refusal of a body that is not a frame.
-refusedAsNoFrame :: Either FrameError a -> Maybe ()
-refusedAsNoFrame = \case
+refusedAsNoFrame :: Matching (Either FrameError a) ()
+refusedAsNoFrame = matching "a NotAFrame refusal" $ \case
     Left (NotAFrame _) -> Just ()
     _ -> Nothing
 
 -- | A refusal of a message that does not decode.
-refusedAsBadMessage :: Either FrameError a -> Maybe ()
-refusedAsBadMessage = \case
+refusedAsBadMessage :: Matching (Either FrameError a) ()
+refusedAsBadMessage = matching "a BadMessage refusal" $ \case
     Left (BadMessage _) -> Just ()
     _ -> Nothing
 
@@ -99,7 +99,7 @@ notAFrame =
         , "821b0000000000000001" <> "a0" -- a type in eight bytes
         , "a0" -- a map, no array
         ]
-        $ \body -> withDetail body (assertMatch_ "the frame read from the body" "a NotAFrame refusal" refusedAsNoFrame (takeFrame helloCap (framed body)))
+        $ \body -> withDetail body (assertMatch_ "the frame read from the body" refusedAsNoFrame (takeFrame helloCap (framed body)))
 
 trailing :: Assertion
 trailing = do
@@ -112,15 +112,15 @@ indefinite = do
     frameMessage frame @?= Right HelloRefused{helloRefusedReason = "no"}
     -- A message that does not decode is refused for its own fault.
     (bad, _) <- taken (framed ("9f03" <> "a0" <> "ff"))
-    assertMatch_ "an empty refusal" "a BadMessage refusal" refusedAsBadMessage (frameMessage bad :: Either FrameError HelloRefused)
+    assertMatch_ "an empty refusal" refusedAsBadMessage (frameMessage bad :: Either FrameError HelloRefused)
     -- Bytes after the break, and a missing break, are the message's fault,
     -- as `frame.rs` reports them too.
     (after, _) <- taken (framed ("9f03" <> "a101626e6f" <> "ff00"))
     (frameMessage after :: Either FrameError HelloRefused) @?= Left (BadMessage (Trailing 1))
     (unended, _) <- taken (framed ("9f03" <> "a101626e6f"))
-    assertMatch_ "an array without its break" "a BadMessage refusal" refusedAsBadMessage (frameMessage unended :: Either FrameError HelloRefused)
+    assertMatch_ "an array without its break" refusedAsBadMessage (frameMessage unended :: Either FrameError HelloRefused)
     (longer, _) <- taken (framed ("9f03" <> "a101626e6f" <> "a0ff"))
-    assertMatch_ "a frame of three items" "a NotAFrame refusal" refusedAsNoFrame (frameMessage longer :: Either FrameError HelloRefused)
+    assertMatch_ "a frame of three items" refusedAsNoFrame (frameMessage longer :: Either FrameError HelloRefused)
 
 typeWidths :: Assertion
 typeWidths =

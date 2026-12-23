@@ -11,7 +11,7 @@ import Hedgehog (Gen, Property, forAll, property, (===))
 import Hedgehog qualified as H
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import Test.Assert (assertAll, assertElem, assertLength, assertNonEmpty, assertPredicate)
+import Test.Assert (assertAll, assertElem, assertLength, assertNonEmpty, assertPredicate, satisfying)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
@@ -292,8 +292,10 @@ visiblePlaced = property $ do
     map fst placed === concatMap (\output -> visibleIn (configViewOrder config) output model) (outputIds model)
     assertAll
         "the placed windows, each with its output and rectangle"
-        "every window inside its output"
-        (\(output, _, r) -> maybe False (`inside` r) (rectOf output model))
+        ( satisfying
+            "every window inside its output"
+            (\(output, _, r) -> maybe False (`inside` r) (rectOf output model))
+        )
         [ (output, w, r)
         | output <- outputIds model
         , w <- visibleIn (configViewOrder config) output model
@@ -423,7 +425,7 @@ timeAndSeed = do
     let model = fst (run defaultConfig emptyModel [Event (Time 5) (Started (Seed 42)), Event (Time 9) (WindowClosed (window 1))])
     modelNow model @?= Time 9
     take64 4 (modelGen model) @?= take64 4 (streamGen (Seed 42) LayoutStream)
-    assertPredicate "the numbers from a seeded model" "numbers unlike an empty model's" (/= take64 4 (modelGen emptyModel)) (take64 4 (modelGen model))
+    assertPredicate "the numbers from a seeded model" (satisfying "numbers unlike an empty model's" (/= take64 4 (modelGen emptyModel))) (take64 4 (modelGen model))
 
 {- | Windows 1 and 2 wait. Output @left@ connects with tags 1 and 2, and
 the config lands a new window on every viewed tag, below the focus,

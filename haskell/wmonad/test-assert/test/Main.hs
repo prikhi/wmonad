@@ -67,15 +67,15 @@ small n = if n < 10 then Just (n * 2) else Nothing
 
 match :: Assertion
 match = do
-    assertMatch "the count" "a number under 10" small 3 >>= (@?= 6)
-    assertMatch_ "the count" "a number under 10" small 3
-    failsWith "the count: Got 12, Expected a number under 10" (assertMatch "the count" "a number under 10" small 12)
-    failsWith "the count: Got 12, Expected a number under 10" (assertMatch_ "the count" "a number under 10" small 12)
+    assertMatch "the count" (matching "a number under 10" small) 3 >>= (@?= 6)
+    assertMatch_ "the count" (matching "a number under 10" small) 3
+    failsWith "the count: Got 12, Expected a number under 10" (assertMatch "the count" (matching "a number under 10" small) 12)
+    failsWith "the count: Got 12, Expected a number under 10" (assertMatch_ "the count" (matching "a number under 10" small) 12)
 
 predicate :: Assertion
 predicate = do
-    assertPredicate "the count" "an even number" even (4 :: Int)
-    failsWith "the count: Got 5, Expected an even number" (assertPredicate "the count" "an even number" even (5 :: Int))
+    assertPredicate "the count" (satisfying "an even number" even) (4 :: Int)
+    failsWith "the count: Got 5, Expected an even number" (assertPredicate "the count" (satisfying "an even number" even) (5 :: Int))
 
 eithers :: Assertion
 eithers = do
@@ -151,9 +151,9 @@ sameElements = do
 
 allPass :: Assertion
 allPass = do
-    assertAll "the counts" "every count even" even [2, 4 :: Int]
-    assertAll "the counts" "every count even" even ([] :: [Int])
-    failsWith "the counts: Got [3,5] among 3 elements, Expected every count even" (assertAll "the counts" "every count even" even [2, 3, 5 :: Int])
+    assertAll "the counts" (satisfying "every count even" even) [2, 4 :: Int]
+    assertAll "the counts" (satisfying "every count even" even) ([] :: [Int])
+    failsWith "the counts: Got [3,5] among 3 elements, Expected every count even" (assertAll "the counts" (satisfying "every count even" even) [2, 3, 5 :: Int])
 
 distinct :: Assertion
 distinct = do
@@ -184,9 +184,9 @@ callerLine = do
     reported <-
         traverse
             failureLine
-            [ void (assertMatch "x" "y" small 12)
-            , assertMatch_ "x" "y" small 12
-            , assertPredicate "x" "y" even (5 :: Int)
+            [ void (assertMatch "x" (matching "y" small) 12)
+            , assertMatch_ "x" (matching "y" small) 12
+            , assertPredicate "x" (satisfying "y" even) (5 :: Int)
             , void (assertRight "x" (Left 'a' :: Either Char ()))
             , assertRight_ "x" (Left 'a' :: Either Char Char)
             , void (assertLeft "x" (Right 'a' :: Either () Char))
@@ -202,7 +202,7 @@ callerLine = do
             , assertElem "x" 'd' "abc"
             , assertNotElem "x" 'a' "abc"
             , assertSameElements "x" "ab" "abc"
-            , assertAll "x" "y" even [1 :: Int]
+            , assertAll "x" (satisfying "y" even) [1 :: Int]
             , assertDistinct "x" "aa"
             , assertContains "x" "d" "abc"
             , assertThrows_ @ErrorCall "x" (pure ())
@@ -230,11 +230,11 @@ failureLine assertion =
 
 -- | A helper of a test, as a test would write one: it carries the call stack.
 evenCount :: (HasCallStack, MonadAssert m) => Int -> m ()
-evenCount = assertPredicate "the count" "an even number" even
+evenCount = assertPredicate "the count" (satisfying "an even number" even)
 
 throughHelper :: Assertion
 throughHelper = do
-    here <- failureLine (assertPredicate "x" "y" even (5 :: Int))
+    here <- failureLine (assertPredicate "x" (satisfying "y" even) (5 :: Int))
     viaHelper <- failureLine (evenCount 5)
     viaHelper @?= here + 1
     viaProperty <- failedProperty (evenCount 5)
@@ -251,7 +251,7 @@ failedProperty body = do
 
 propertyLine :: Assertion
 propertyLine = do
-    here <- failureLine (assertPredicate "x" "y" even (5 :: Int))
+    here <- failureLine (assertPredicate "x" (satisfying "y" even) (5 :: Int))
     failures <-
         traverse
             failedProperty
@@ -276,9 +276,9 @@ propertyShrinks :: Assertion
 propertyShrinks = do
     failure <- failedProperty $ do
         n <- forAll (Gen.int (Range.linear 0 1000))
-        assertPredicate "the number" "a number under 50" (< 50) n
+        assertPredicate "the number" (satisfying "a number under 50" (< 50)) n
     failureMessage failure @?= "the number: Got 50, Expected a number under 50"
-    assertPredicate "the shrinks of the failing property" "at least one shrink" (> 0) (failureShrinks failure)
+    assertPredicate "the shrinks of the failing property" (satisfying "at least one shrink" (> 0)) (failureShrinks failure)
 
 details :: Assertion
 details = do
@@ -301,7 +301,7 @@ details = do
     failureMessage viaTest @?= "the parse: Got Left 7, Expected a Right (the input 7)"
     -- Only the detail around the failure shows: not one of a turn that passed, nor one that ended.
     looped <- failedProperty $ do
-        for_ [1, 2, 3 :: Int] $ \turn -> withDetail ("turn " <> show turn) (assertPredicate "the turn" "a turn before the third" (< 3) turn)
+        for_ [1, 2, 3 :: Int] $ \turn -> withDetail ("turn " <> show turn) (assertPredicate "the turn" (satisfying "a turn before the third" (< 3)) turn)
     failureMessage looped @?= "the turn: Got 3, Expected a turn before the third (turn 3)"
     failureAnnotations looped @?= []
     after <- failedProperty (withDetail "over" (pure ()) >> assertJust_ "the first" (Nothing :: Maybe Char))

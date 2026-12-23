@@ -19,8 +19,9 @@ the bytes decode: Got Left (BadMagic "wmnx"), Expected a Right
 @
 
 Two assertions are general. 'assertMatch' takes a value apart with any
-function, and 'assertPredicate' checks any property. Each takes a second
-text that says what it expects. The others are one
+function, and 'assertPredicate' checks any property. Each takes its
+function paired with a text that says what it expects, from 'matching' or
+'satisfying'. The others are one
 of the two with the function fixed, so that the failure can say what was
 expected.
 
@@ -72,6 +73,12 @@ module Test.Assert (
     assertThrows_,
     assertDoesNotThrow,
     assertDoesNotThrow_,
+
+    -- * A function with what it expects
+    Matching,
+    matching,
+    Satisfying,
+    satisfying,
 
     -- * The test monads
     withDetail,
@@ -146,40 +153,69 @@ innermost call, which is a line of this module.
 testCall :: (HasCallStack) => CallStack
 testCall = freezeCallStack (fromCallSiteList (take 1 (reverse (getCallStack callStack))))
 
-{- | What @match@ takes from the value. A value that @match@ gives
+{- | A function that takes a value apart, with a text that says which
+values it takes something from. A failure shows the text after
+@Expected@.
+-}
+type Matching :: Type -> Type -> Type
+
+type role Matching representational representational
+data Matching a b = Matching String (a -> Maybe b)
+
+{- | Pair a function with what it expects. The text follows the rules of a
+hint and is checked when the test compiles. Name the pair to use it in
+several tests.
+
+@
+answered :: Matching Reply Int
+answered = matching "an answer" (\\case Answered n -> Just n; _ -> Nothing)
+@
+-}
+matching :: forall expected -> (Hint expected) => (a -> Maybe b) -> Matching a b
+matching expected = Matching (hintText expected)
+
+{- | A check of a value, with a text that says which values pass. A
+failure shows the text after @Expected@.
+-}
+type Satisfying :: Type -> Type
+
+type role Satisfying representational
+data Satisfying a = Satisfying String (a -> Bool)
+
+{- | Pair a check with what it expects. The text follows the rules of a
+hint and is checked when the test compiles.
+
+@
+insideTheOutput = satisfying "a rectangle inside the output" (inside output)
+@
+-}
+satisfying :: forall expected -> (Hint expected) => (a -> Bool) -> Satisfying a
+satisfying expected = Satisfying (hintText expected)
+
+{- | What the function takes from the value. A value that it gives
 'Nothing' for fails the test.
 
 @
-count <- assertMatch "the reply" "an answer" (\\case Answered n -> Just n; _ -> Nothing) reply
+count <- assertMatch "the reply" (matching "an answer" (\\case Answered n -> Just n; _ -> Nothing)) reply
 @
 -}
-assertMatch ::
-    forall hint expected ->
-    (HasCallStack, Hint hint, Hint expected, MonadAssert m, Show a) =>
-    (a -> Maybe b) ->
-    a ->
-    m b
-assertMatch hint expected match value = maybe (failed hint (show value) (hintText expected)) pure (match value)
+assertMatch :: forall hint -> (HasCallStack, Hint hint, MonadAssert m, Show a) => Matching a b -> a -> m b
+assertMatch hint (Matching expected match) value = maybe (failed hint (show value) expected) pure (match value)
 
--- | @match@ takes something from the value, as in 'assertMatch'.
-assertMatch_ :: forall hint expected -> (HasCallStack, Hint hint, Hint expected, MonadAssert m, Show a) => (a -> Maybe b) -> a -> m ()
-assertMatch_ hint expected match = void . assertMatch hint expected match
+-- | The function takes something from the value, as in 'assertMatch'.
+assertMatch_ :: forall hint -> (HasCallStack, Hint hint, MonadAssert m, Show a) => Matching a b -> a -> m ()
+assertMatch_ hint expectation = void . assertMatch hint expectation
 
 {- | The value passes the check.
 
 @
-assertPredicate "the first rectangle" "a rectangle inside the output" (inside output) rect
+assertPredicate "the first rectangle" (satisfying "a rectangle inside the output" (inside output)) rect
 @
 -}
-assertPredicate ::
-    forall hint expected ->
-    (HasCallStack, Hint hint, Hint expected, MonadAssert m, Show a) =>
-    (a -> Bool) ->
-    a ->
-    m ()
-assertPredicate hint expected check value
+assertPredicate :: forall hint -> (HasCallStack, Hint hint, MonadAssert m, Show a) => Satisfying a -> a -> m ()
+assertPredicate hint (Satisfying expected check) value
     | check value = pure ()
-    | otherwise = failed hint (show value) (hintText expected)
+    | otherwise = failed hint (show value) expected
 
 -- | The value inside a 'Right'.
 assertRight :: forall hint -> (HasCallStack, Hint hint, MonadAssert m, Show e) => Either e a -> m a
@@ -287,15 +323,10 @@ assertSameElements hint expected elements
     got = toList elements
 
 -- | Every element passes the check. A failure shows the elements that do not.
-assertAll ::
-    forall hint expected ->
-    (HasCallStack, Hint hint, Hint expected, MonadAssert m, Foldable t, Show a) =>
-    (a -> Bool) ->
-    t a ->
-    m ()
-assertAll hint expected check elements = case filter (not . check) (toList elements) of
+assertAll :: forall hint -> (HasCallStack, Hint hint, MonadAssert m, Foldable t, Show a) => Satisfying a -> t a -> m ()
+assertAll hint (Satisfying expected check) elements = case filter (not . check) (toList elements) of
     [] -> pure ()
-    failing -> failed hint (show failing <> " among " <> elementCount (length elements)) (hintText expected)
+    failing -> failed hint (show failing <> " among " <> elementCount (length elements)) expected
 
 -- | No element is in the collection twice. A failure names the ones that are.
 assertDistinct :: forall hint -> (HasCallStack, Hint hint, MonadAssert m, Foldable t, Ord a, Show a) => t a -> m ()

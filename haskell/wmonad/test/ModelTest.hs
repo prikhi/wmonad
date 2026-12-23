@@ -367,7 +367,7 @@ leavePassesFocus = do
     onTag focused @?= (Just [window 3, window 2, window 1], Just (window 2))
     onTag (valid (toggleTag defaultArrival focusNeighbor tag (window 2) focused)) @?= (Just [window 3, window 1], Just (window 1))
     onTag (valid (moveToTag defaultArrival focusNeighbor other (window 2) focused)) @?= (Just [window 3, window 1], Just (window 1))
-    closed <- assertMatch "the close of window 2 on its tag" "a window that stays open" staysOpen (closeHere focusNeighbor tag (window 2) focused)
+    closed <- assertMatch "the close of window 2 on its tag" staysOpen (closeHere focusNeighbor tag (window 2) focused)
     onTag closed @?= (Just [window 3, window 1], Just (window 1))
     -- A window that moves to a tag it is on keeps the focus it has there.
     onTag (valid (moveToTag defaultArrival focusNeighbor tag (window 2) focused)) @?= (Just [window 3, window 2, window 1], Just (window 2))
@@ -388,7 +388,7 @@ leaveFocusesRecent = do
         onTag model = (windowsOn tag model, focusOn tag model)
         leaves :: (HasCallStack) => Departure -> IO [(Maybe [WindowId], Maybe WindowId)]
         leaves departure = do
-            closed <- assertMatch "the close of window 2 on its tag" "a window that stays open" staysOpen (closeHere departure tag (window 2) history)
+            closed <- assertMatch "the close of window 2 on its tag" staysOpen (closeHere departure tag (window 2) history)
             pure
                 [ onTag (removeWindow departure (window 2) history)
                 , onTag (valid (toggleTag defaultArrival departure tag (window 2) history))

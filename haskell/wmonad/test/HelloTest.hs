@@ -7,7 +7,7 @@ import Data.ByteString qualified as ByteString
 import Data.Foldable (for_)
 import Data.Text qualified as Text
 import Effectful (runPureEff)
-import Test.Assert (assertContains, assertMatch_, assertNotContains, assertNothing, assertRight, withDetail)
+import Test.Assert (assertContains, assertMatch_, assertNotContains, assertNothing, assertRight, matching, withDetail)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Protocol.Generated.Session (Clock (..), HelloAck (..), SessionStart (..), SessionStartFacts (..))
@@ -84,7 +84,7 @@ refused = do
 notAnAnswer :: Assertion
 notAnAnswer = do
     readAnswer "wmnx" @?= Left (AnswerFrame (BadMagic "wmnx"))
-    assertMatch_ "a hello read as an answer" "an AnswerFrame refusal" (\case Left (AnswerFrame _) -> Just (); _ -> Nothing) (readAnswer (magic <> encodeFrame hello))
+    assertMatch_ "a hello read as an answer" (matching "an AnswerFrame refusal" (\case Left (AnswerFrame _) -> Just (); _ -> Nothing)) (readAnswer (magic <> encodeFrame hello))
     let message = failureMessage (AnswerFrame (BadMagic "wmnx"))
     assertContains "the message for a bad magic" "cannot be read" (Text.unpack message)
     assertNotContains "the message for a bad magic" "BadMagic" (Text.unpack message)

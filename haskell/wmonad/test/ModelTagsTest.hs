@@ -16,7 +16,7 @@ import Hedgehog (Property, annotateShow, classify, cover, forAll, property, (===
 import Hedgehog qualified as H
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import Test.Assert (assertDistinct, assertJust, assertLeft, assertLength, assertMatch, assertMatch_, assertRight_, assertSameElements)
+import Test.Assert (assertDistinct, assertJust, assertLeft, assertLength, assertMatch, assertMatch_, assertRight_, assertSameElements, matching)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
@@ -600,12 +600,12 @@ toggleRefuses = do
 closesHere :: IO ()
 closesHere = do
     let joined = valid (toggleTag defaultArrival focusNeighbor wwwTag (window 3) three)
-    after <- assertMatch "the close of window 3 on www" "a window that stays open" staysOpen (closeHere focusNeighbor wwwTag (window 3) joined)
+    after <- assertMatch "the close of window 3 on www" staysOpen (closeHere focusNeighbor wwwTag (window 3) joined)
     tagsOf (window 3) after @?= Just (termTag :| [])
     windowsOn wwwTag after @?= Just [window 2]
     focusOn wwwTag after @?= Just (window 2)
     windowsOn termTag after @?= Just [window 3, window 1]
-    assertMatch_ "the close of window 1 on its only tag" "a window that closes" (\case Right ClosesWindow -> Just (); _ -> Nothing) (closeHere focusNeighbor termTag (window 1) joined)
+    assertMatch_ "the close of window 1 on its only tag" (matching "a window that closes" (\case Right ClosesWindow -> Just (); _ -> Nothing)) (closeHere focusNeighbor termTag (window 1) joined)
     assertLeft "the close of window 1 on a tag it is not on" (closeHere focusNeighbor wwwTag (window 1) joined) >>= (@?= CloseHereNotOnTag (window 1) wwwTag)
     assertLeft "the close of window 1 on another output's tag" (closeHere focusNeighbor (TagId right term) (window 1) twoOutputs) >>= (@?= CloseHereNotOnTag (window 1) (TagId right term))
     assertLeft "the close of an unknown window" (closeHere focusNeighbor wwwTag (window 9) joined) >>= (@?= CloseHereUnknownWindow (window 9))
