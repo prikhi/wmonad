@@ -60,7 +60,8 @@ impl Drop for Running {
 const CHECK_EVERY: Duration = Duration::from_millis(200);
 
 /// Wait until a socket file appears in `dir`, which `watch` watches for
-/// created files, and return its path. Fails at the deadline, naming every
+/// created and renamed files, and return its path. Fails at the deadline,
+/// naming every
 /// file it saw, or as soon as the compositor exits, with its status and
 /// what it wrote to `stderr_file`.
 fn wait_for_socket(
@@ -126,7 +127,8 @@ fn waits_control_quit_ends_the_session_and_removes_the_socket() {
         .expect("control dir");
     let stderr_file = runtime.path().join("compositor.stderr");
     let watch = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).expect("inotify");
-    inotify::add_watch(&watch, &dir, WatchFlags::CREATE).expect("watch the control dir");
+    inotify::add_watch(&watch, &dir, WatchFlags::CREATE | WatchFlags::MOVED_TO)
+        .expect("watch the control dir");
     let child = Command::new(env!("CARGO_BIN_EXE_wmonad-compositor"))
         .args(["--headless", "1"])
         .env("XDG_RUNTIME_DIR", runtime.path())

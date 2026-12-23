@@ -1757,6 +1757,8 @@ must never unlock the session or expose anything.
 `$XDG_RUNTIME_DIR/wmonad/$WAYLAND_DISPLAY.sock`:
 
 - in a 0700 directory, with the socket at 0600
+- at its path only once it accepts: it is made under a staged name and
+  renamed into place, so a client that sees the path can connect
 - peer uid checked
 - no `/tmp` fallback
 - non-blocking, with per-client limits
