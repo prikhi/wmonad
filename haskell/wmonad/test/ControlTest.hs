@@ -16,7 +16,7 @@ import Network.Socket.ByteString (sendAll)
 import System.FilePath ((</>))
 import System.IO.Error (doesNotExistErrorType, isDoesNotExistError, mkIOError)
 import System.IO.Temp (withSystemTempDirectory)
-import Test.Assert (assertContains, assertLeft_, assertMatch, assertNotContains, assertPredicate, detail)
+import Test.Assert (assertContains, assertLeft_, assertMatch, assertNotContains, assertPredicate, withDetail)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import WMonad.Runtime.Control
@@ -108,7 +108,7 @@ replies = do
 malformedReplies :: IO ()
 malformedReplies =
     mapM_
-        (\line -> detail line (assertLeft_ "the reply decoded from the line" (decodeReply (BC.pack line))))
+        (\line -> withDetail line (assertLeft_ "the reply decoded from the line" (decodeReply (BC.pack line))))
         ["not json", "[1]", "{\"error\":7}", "{\"compositor\":\"0.0.0\"}"]
 
 -- messages -----------------------------------------------------------------

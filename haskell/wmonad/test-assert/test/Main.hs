@@ -282,46 +282,46 @@ propertyShrinks = do
 
 details :: Assertion
 details = do
-    detail "the input 7" (assertRight_ "the parse" (Right 'a' :: Either Int Char))
-    failsWith "the parse: Got Left 7, Expected a Right (the input 7)" (detail "the input 7" (assertRight_ "the parse" (Left 7 :: Either Int Char)))
+    withDetail "the input 7" (assertRight_ "the parse" (Right 'a' :: Either Int Char))
+    failsWith "the parse: Got Left 7, Expected a Right (the input 7)" (withDetail "the input 7" (assertRight_ "the parse" (Left 7 :: Either Int Char)))
     -- The spaces at the ends go, and a detail of only spaces adds nothing.
-    failsWith "the parse: Got Left 7, Expected a Right (the input 7)" (detail " the input 7\n" (assertRight_ "the parse" (Left 7 :: Either Int Char)))
-    failsWith "the parse: Got Left 7, Expected a Right" (detail "  " (assertRight_ "the parse" (Left 7 :: Either Int Char)))
-    failsWith "the parse: Got Left 7, Expected a Right (the input 7)" (detail "\xA0the input 7\f" (assertRight_ "the parse" (Left 7 :: Either Int Char)))
+    failsWith "the parse: Got Left 7, Expected a Right (the input 7)" (withDetail " the input 7\n" (assertRight_ "the parse" (Left 7 :: Either Int Char)))
+    failsWith "the parse: Got Left 7, Expected a Right" (withDetail "  " (assertRight_ "the parse" (Left 7 :: Either Int Char)))
+    failsWith "the parse: Got Left 7, Expected a Right (the input 7)" (withDetail "\xA0the input 7\f" (assertRight_ "the parse" (Left 7 :: Either Int Char)))
     -- A plain equality inside gets the detail too.
-    failsWith "expected: 2\n but got: 1 (the input 7)" (detail "the input 7" ((1 :: Int) @?= 2))
+    failsWith "expected: 2\n but got: 1 (the input 7)" (withDetail "the input 7" ((1 :: Int) @?= 2))
     -- The detail keeps the line of the assertion.
     here <- failureLine (assertRight_ "x" (Left 'a' :: Either Char Char))
-    inside <- failureLine (detail "the input" (assertRight_ "x" (Left 'a' :: Either Char Char)))
+    inside <- failureLine (withDetail "the input" (assertRight_ "x" (Left 'a' :: Either Char Char)))
     inside @?= here + 1
     -- A property and a hedgehog test show the detail the same way.
-    failure <- failedProperty (detail "the input 7" (assertRight_ "the parse" (Left 7 :: Either Int Char)))
+    failure <- failedProperty (withDetail "the input 7" (assertRight_ "the parse" (Left 7 :: Either Int Char)))
     failureMessage failure @?= "the parse: Got Left 7, Expected a Right (the input 7)"
-    viaTest <- failedProperty (test (detail "the input 7" (assertRight_ "the parse" (Left 7 :: Either Int Char))))
+    viaTest <- failedProperty (test (withDetail "the input 7" (assertRight_ "the parse" (Left 7 :: Either Int Char))))
     failureMessage viaTest @?= "the parse: Got Left 7, Expected a Right (the input 7)"
     -- Only the detail around the failure shows: not one of a turn that passed, nor one that ended.
     looped <- failedProperty $ do
-        for_ [1, 2, 3 :: Int] $ \turn -> detail ("turn " <> show turn) (assertPredicate "the turn" "a turn before the third" (< 3) turn)
+        for_ [1, 2, 3 :: Int] $ \turn -> withDetail ("turn " <> show turn) (assertPredicate "the turn" "a turn before the third" (< 3) turn)
     failureMessage looped @?= "the turn: Got 3, Expected a turn before the third (turn 3)"
     failureAnnotations looped @?= []
-    after <- failedProperty (detail "over" (pure ()) >> assertJust_ "the first" (Nothing :: Maybe Char))
+    after <- failedProperty (withDetail "over" (pure ()) >> assertJust_ "the first" (Nothing :: Maybe Char))
     failureMessage after @?= "the first: Got Nothing, Expected a Just"
     failureAnnotations after @?= []
     -- The detail nearest the assertion comes first.
-    failsWith "the first: Got Nothing, Expected a Just (inner) (outer)" (detail "outer" (detail "inner" (assertJust_ "the first" (Nothing :: Maybe Char))))
+    failsWith "the first: Got Nothing, Expected a Just (inner) (outer)" (withDetail "outer" (withDetail "inner" (assertJust_ "the first" (Nothing :: Maybe Char))))
     -- hedgehog's own equality fails with a difference and no message: the detail is the message, and the difference stays.
-    unequal <- failedProperty (detail "the input 7" ((1 :: Int) === 2))
+    unequal <- failedProperty (withDetail "the input 7" ((1 :: Int) === 2))
     failureMessage unequal @?= "the input 7"
     plain <- failedProperty ((1 :: Int) === 2)
     failureMessage plain @?= ""
     assertJust_ "the difference of a failed equality" (failureDiff plain)
     failureDiff unequal @?= failureDiff plain
-    nested <- failedProperty (detail "outer" (detail "inner" (assertJust_ "the first" (Nothing :: Maybe Char))))
+    nested <- failedProperty (withDetail "outer" (withDetail "inner" (assertJust_ "the first" (Nothing :: Maybe Char))))
     failureMessage nested @?= "the first: Got Nothing, Expected a Just (inner) (outer)"
-    blank <- failedProperty (detail "  " ((1 :: Int) === 2))
+    blank <- failedProperty (withDetail "  " ((1 :: Int) === 2))
     failureMessage blank @?= ""
     -- An exception that is no failed assertion passes through without the detail.
-    try (detail "the input 7" (throwIO DivideByZero :: IO ())) >>= (@?= Left DivideByZero)
+    try (withDetail "the input 7" (throwIO DivideByZero :: IO ())) >>= (@?= Left DivideByZero)
 
 throwing :: Assertion
 throwing = do

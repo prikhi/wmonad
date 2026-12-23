@@ -74,7 +74,7 @@ module Test.Assert (
     assertDoesNotThrow_,
 
     -- * The test monads
-    detail,
+    withDetail,
     MonadAssert (failAssertion),
 
     -- * The hint
@@ -117,28 +117,28 @@ class (Monad m) => MonadAssert m where
     assertion is such an exception.
 
     @
-    for_ inputs $ \\input -> detail input (assertRight_ "the parsed input" (parse input))
+    for_ inputs $ \\input -> withDetail input (assertRight_ "the parsed input" (parse input))
     @
     -}
-    detail :: String -> m a -> m a
+    withDetail :: String -> m a -> m a
 
 -- | Fails as tasty-hunit's @assertFailure@ does. A detail follows the message in parentheses.
 instance MonadAssert IO where
     failAssertion = assertFailure
-    detail said assertions =
+    withDetail said assertions =
         assertions `catch` \(HUnitFailure location message) -> throwIO (HUnitFailure location (detailed said message))
 
 -- | Fails as hedgehog's own assertions do, so the property still shrinks. A detail follows the message in parentheses.
 instance (Monad m) => MonadAssert (PropertyT m) where
     failAssertion message = let ?callStack = testCall in failWith Nothing message
-    detail said (PropertyT assertions) = PropertyT (detail said assertions)
+    withDetail said (PropertyT assertions) = PropertyT (withDetail said assertions)
 
 -- | Fails as hedgehog's own assertions do. A detail follows the message in parentheses.
 instance (Monad m) => MonadAssert (TestT m) where
     failAssertion message = let ?callStack = testCall in failWith Nothing message
-    detail said (TestT assertions) = TestT (withExceptT withDetail assertions)
+    withDetail said (TestT assertions) = TestT (withExceptT addDetail assertions)
       where
-        withDetail (Failure location message difference) = Failure location (detailed said message) difference
+        addDetail (Failure location message difference) = Failure location (detailed said message) difference
 
 {- | The call stack cut down to its outermost call. Hedgehog reports the
 innermost call, which is a line of this module.

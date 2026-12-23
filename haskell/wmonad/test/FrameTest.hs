@@ -7,7 +7,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (for_)
 import GHC.Stack (HasCallStack)
-import Test.Assert (assertJust, assertMatch_, assertRight, detail)
+import Test.Assert (assertJust, assertMatch_, assertRight, withDetail)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Protocol.Generated.Session (Hello (..), HelloAck, HelloRefused (..), HelloVersion (..))
@@ -99,7 +99,7 @@ notAFrame =
         , "821b0000000000000001" <> "a0" -- a type in eight bytes
         , "a0" -- a map, no array
         ]
-        $ \body -> detail body (assertMatch_ "the frame read from the body" "a NotAFrame refusal" refusedAsNoFrame (takeFrame helloCap (framed body)))
+        $ \body -> withDetail body (assertMatch_ "the frame read from the body" "a NotAFrame refusal" refusedAsNoFrame (takeFrame helloCap (framed body)))
 
 trailing :: Assertion
 trailing = do

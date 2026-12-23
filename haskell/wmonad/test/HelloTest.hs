@@ -7,7 +7,7 @@ import Data.ByteString qualified as ByteString
 import Data.Foldable (for_)
 import Data.Text qualified as Text
 import Effectful (runPureEff)
-import Test.Assert (assertContains, assertMatch_, assertNotContains, assertNothing, assertRight, detail)
+import Test.Assert (assertContains, assertMatch_, assertNotContains, assertNothing, assertRight, withDetail)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Protocol.Generated.Session (Clock (..), HelloAck (..), SessionStart (..), SessionStartFacts (..))
@@ -57,7 +57,7 @@ incremental = do
     let whole = unhex ackHex <> "after"
     readAnswer whole @?= Right (Just (Agreed 1 0 start, "after"))
     for_ [0 .. ByteString.length whole - 6] $ \end ->
-        detail ("the first " <> show end <> " bytes") (assertRight "the answer read from a part of the bytes" (readAnswer (ByteString.take end whole)) >>= assertNothing "the answer read from a part of the bytes")
+        withDetail ("the first " <> show end <> " bytes") (assertRight "the answer read from a part of the bytes" (readAnswer (ByteString.take end whole)) >>= assertNothing "the answer read from a part of the bytes")
 
 -- | The magic, an Ack of @major.minor@, then 'start'.
 ackOf :: Word -> Word -> ByteString.ByteString

@@ -3,7 +3,7 @@ module CliTest (tests) where
 
 import Data.Text qualified as T
 import GHC.Stack (HasCallStack)
-import Test.Assert (assertContains, assertLeft, assertLeft_, detail)
+import Test.Assert (assertContains, assertLeft, assertLeft_, withDetail)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import WMonad.Cli
@@ -59,7 +59,7 @@ refusals = do
   where
     refused :: (HasCallStack) => [String] -> String -> IO ()
     refused args fragment =
-        detail (unwords args) (assertLeft "the parse of a refused command" (parseCommand args) >>= assertContains "the refusal of the command" fragment)
+        withDetail (unwords args) (assertLeft "the parse of a refused command" (parseCommand args) >>= assertContains "the refusal of the command" fragment)
 
 helpTexts :: IO ()
 helpTexts = do

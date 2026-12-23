@@ -102,11 +102,11 @@ The second text of `assertMatch`, `assertPredicate` and `assertAll` is
 checked the same way. A caller needs no language extension.
 
 A hint cannot hold a value that only the running test knows, such as the
-input of one turn of a loop. Wrap the assertions in `detail` for that:
+input of one turn of a loop. Wrap the assertions in `withDetail` for that:
 
 ```haskell
 for_ inputs $ \input ->
-    detail input (assertRight_ "the parsed input" (parse input))
+    withDetail input (assertRight_ "the parsed input" (parse input))
 ```
 
 ```text
