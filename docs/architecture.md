@@ -367,8 +367,8 @@ per family on the hand-written `WMonad.Protocol.Wire`. A fixture schema
 that uses every construct the generator writes gets codecs on both sides
 too, for the tests only. Both sides' tests hold one of its values to the
 same bytes. The output is committed, so a Hackage build never needs
-Rust. Issue #15 adds the check that regenerates the code and fails on any
-difference.
+Rust. The flake check `wmonad-gen` regenerates the code with the same
+formatters and fails on any difference.
 
 **Haskell tiers.** `wmonad:core` is the pure model. It depends on no
 `process`, `network`, `unix` or `stm`.
