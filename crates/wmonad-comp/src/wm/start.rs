@@ -192,26 +192,7 @@ impl<D: 'static> Starting<D> {
     /// End the WM: SIGTERM now, SIGKILL after the grace period, and report
     /// once the process has exited and is reaped.
     fn end(self, why: StartFailure, data: &mut D) {
-        signal(&self.pidfd, Signal::TERM);
-        let handle = self.handle.clone();
-        let Ok(kill_pidfd) = self.pidfd.try_clone() else {
-            // Without a second pidfd the grace period cannot be timed.
-            signal(&self.pidfd, Signal::KILL);
-            return self.watch(why, None, data);
-        };
-        let kill = handle.insert_source(Timer::from_duration(self.grace), move |_, (), _| {
-            debug!("the WM outlived its grace period; killing it");
-            signal(&kill_pidfd, Signal::KILL);
-            TimeoutAction::Drop
-        });
-        let kill = match kill {
-            Ok(token) => Some(token),
-            Err(err) => {
-                warn!(err = %err.error, "could not time the WM's grace period; killing it");
-                signal(&self.pidfd, Signal::KILL);
-                None
-            }
-        };
+        let kill = terminate(&self.handle, &self.pidfd, self.grace);
         self.watch(why, kill, data);
     }
 
@@ -283,6 +264,34 @@ fn pidfd_of(child: &Child) -> io::Result<OwnedFd> {
     let pid = Pid::from_raw(i32::try_from(child.id()).map_err(io::Error::other)?)
         .ok_or_else(|| io::Error::other("the WM has no pid"))?;
     pidfd_open(pid, PidfdFlags::empty()).map_err(io::Error::from)
+}
+
+/// End the process: SIGTERM now, and SIGKILL once `grace` passes, by the
+/// timer this returns. Whoever watches the process reaps it.
+pub(super) fn terminate<D: 'static>(
+    handle: &LoopHandle<'static, D>,
+    pidfd: &OwnedFd,
+    grace: Duration,
+) -> Option<RegistrationToken> {
+    signal(pidfd, Signal::TERM);
+    let Ok(kill_pidfd) = pidfd.try_clone() else {
+        // Without a second pidfd the grace period cannot be timed.
+        signal(pidfd, Signal::KILL);
+        return None;
+    };
+    let kill = handle.insert_source(Timer::from_duration(grace), move |_, (), _| {
+        debug!("the WM's grace period passed; sending SIGKILL");
+        signal(&kill_pidfd, Signal::KILL);
+        TimeoutAction::Drop
+    });
+    match kill {
+        Ok(token) => Some(token),
+        Err(err) => {
+            warn!(err = %err.error, "could not time the WM's grace period; killing it");
+            signal(pidfd, Signal::KILL);
+            None
+        }
+    }
 }
 
 /// Send `signal` to the process. One that has exited already takes it

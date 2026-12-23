@@ -702,3 +702,34 @@ fn waits_a_supervised_wm_joins_and_gets_its_first_cycle() {
         }
     });
 }
+
+#[test]
+fn waits_a_wm_that_breaks_the_protocol_is_ended_and_started_again() {
+    // The fake ignores the end of its socket, so it exits only when the
+    // compositor ends it. Each start and each end adds a line: three
+    // starts, each ended.
+    let mut headless = Headless::new(1).expect("start the headless compositor");
+    let folder = tempfile::tempdir().expect("a scratch folder");
+    let log = folder.path().join("log");
+    let program = FakeWmProgram::hello_then_garbage(vec![version(1, 0)], &log);
+    headless.supervise_wm(WmCommand {
+        program: FakeWmProgram::PROGRAM.into(),
+        args: program.args().iter().map(Into::into).collect(),
+    });
+    let ended = ["started", "ended"].repeat(3);
+    until_filled(
+        "third end of the WM that breaks the protocol",
+        &mut None,
+        |third| {
+            headless.dispatch().expect("dispatch");
+            let lines: Vec<String> = std::fs::read_to_string(&log)
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_owned)
+                .collect();
+            if lines == ended {
+                *third = Some(());
+            }
+        },
+    );
+}

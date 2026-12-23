@@ -23,7 +23,7 @@ use super::hello::ours;
 use super::session::{SessionReport, WmSession};
 use super::start::StartTimes;
 use super::supervisor::{
-    RestartPolicy, Supervised, SupervisorSettings, WmCommand, random_seed, supervise,
+    RestartPolicy, Supervised, SupervisorSettings, WmCommand, WmStop, random_seed, supervise,
 };
 use crate::control::toplevel_names;
 use crate::log::{Clock, SystemClock};
@@ -32,6 +32,8 @@ use crate::state::{Comp, Session};
 /// The WM's session, if one is joined, and the windows it knows by id.
 pub(crate) struct WmLink {
     session: Option<WmSession<Session>>,
+    /// Ends the joined WM, when the supervisor started it.
+    stop: Option<WmStop>,
     /// Every open window that has an id, by its id.
     windows: BTreeMap<u64, Window>,
     /// The id the next window gets.
@@ -42,6 +44,7 @@ impl Default for WmLink {
     fn default() -> Self {
         Self {
             session: None,
+            stop: None,
             windows: BTreeMap::new(),
             next: 1,
         }
@@ -122,6 +125,7 @@ impl Comp {
         handle: &LoopHandle<'static, Session>,
         agreed: Agreed,
         clock: impl Clock,
+        stop: Option<WmStop>,
     ) {
         let open =
             WmSession::open(
@@ -130,19 +134,33 @@ impl Comp {
                 clock,
                 |report, session: &mut Session| match report {
                     SessionReport::Commands { seq, commands } => session.comp.apply(seq, commands),
-                    SessionReport::Ended(_) => session.comp.wm.session = None,
+                    // A WM whose session ended is ended too, so one that
+                    // ignores its socket's end still exits, and the
+                    // supervisor starts it again.
+                    SessionReport::Ended(_) => {
+                        session.comp.wm.session = None;
+                        if let Some(ended) = session.comp.wm.stop.take() {
+                            ended.stop();
+                        }
+                    }
                 },
             );
         let session = match open {
             Ok(session) => session,
             Err(err) => {
-                warn!(%err, "the WM's session could not open");
+                warn!(%err, "the WM's session could not open; ending the WM");
+                if let Some(unused) = stop {
+                    unused.stop();
+                }
                 return;
             }
         };
         if let Some(old) = self.wm.session.replace(session) {
             info!("a new WM joined; the session of the one before ends");
             old.close();
+        }
+        if let Some(old) = std::mem::replace(&mut self.wm.stop, stop) {
+            old.stop();
         }
         let names: Vec<String> = self.outputs.iter().map(|o| o.output.name()).collect();
         for name in names {
@@ -241,7 +259,11 @@ pub(crate) fn supervise_wm(
         clock,
         random_seed,
         move |report, session: &mut Session| match report {
-            Supervised::Joined(joined) => session.comp.join_wm(&joining, joined.agreed, clock),
+            Supervised::Joined(joined) => {
+                session
+                    .comp
+                    .join_wm(&joining, joined.agreed, clock, Some(joined.stop));
+            }
             // The supervisor logs the end of the chain.
             Supervised::GaveUp => {}
         },
