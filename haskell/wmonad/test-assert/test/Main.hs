@@ -312,9 +312,14 @@ details = do
     -- hedgehog's own equality fails with a difference and no message: the detail is the message, and the difference stays.
     unequal <- failedProperty (detail "the input 7" ((1 :: Int) === 2))
     failureMessage unequal @?= "the input 7"
-    assertJust_ "the difference of a failed equality inside a detail" (failureDiff unequal)
     plain <- failedProperty ((1 :: Int) === 2)
     failureMessage plain @?= ""
+    assertJust_ "the difference of a failed equality" (failureDiff plain)
+    failureDiff unequal @?= failureDiff plain
+    nested <- failedProperty (detail "outer" (detail "inner" (assertJust_ "the first" (Nothing :: Maybe Char))))
+    failureMessage nested @?= "the first: Got Nothing, Expected a Just (inner) (outer)"
+    blank <- failedProperty (detail "  " ((1 :: Int) === 2))
+    failureMessage blank @?= ""
     -- An exception that is no failed assertion passes through without the detail.
     try (detail "the input 7" (throwIO DivideByZero :: IO ())) >>= (@?= Left DivideByZero)
 

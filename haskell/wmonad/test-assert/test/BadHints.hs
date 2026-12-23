@@ -34,6 +34,8 @@ badHints = do
             , ('\xA0', hintText "a\xA0")
             ]
     filter isHintSpace [minBound .. maxBound] @?= sort (map fst spaces)
+    -- No other character counts: these near misses end a hint, and start one, and it compiles.
+    map length [hintText "a\x2003", hintText "a\x1F", hintText "a_", hintText "a\x85", hintText "\x2003\&a", hintText "_a"] @?= [2, 2, 2, 2, 2, 2]
     for_ spaces $ \(space, text) ->
         try (evaluate (length text)) >>= \case
             Left (TypeError said) -> detail (show space) (assertContains "the compile error of a hint that ends in a space" "This hint ends with a space." said)
