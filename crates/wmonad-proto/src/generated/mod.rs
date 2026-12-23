@@ -5,4 +5,5 @@
 pub mod log;
 pub mod outputs;
 pub mod session;
+pub mod version;
 pub mod windows;

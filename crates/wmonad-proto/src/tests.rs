@@ -39,6 +39,19 @@ fn everything() -> Everything {
     }
 }
 
+/// The fixture's families end `v1`, and its newest elements carry
+/// `since = 1`; the Haskell side reads the same numbers.
+#[test]
+fn the_schema_defines_its_version() {
+    assert_eq!(
+        (
+            crate::fixture::version::MAJOR,
+            crate::fixture::version::MINOR
+        ),
+        (1, 1)
+    );
+}
+
 #[test]
 fn a_framed_message_has_its_type_and_the_schema_its_cap() {
     assert_eq!(<Everything as Framed>::FRAME_TYPE, 4);

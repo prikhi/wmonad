@@ -12,8 +12,10 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use super::File;
-use super::names::{lower_first, pascal, type_name, value_case};
-use super::schema::{Body, Enum, Family, Field, Message, Name, Oneof, Schema, Shape, Type};
+use super::names::{VERSION_MODULE, lower_first, pascal, type_name, value_case};
+use super::schema::{
+    Body, Enum, Family, Field, Message, Name, Oneof, Schema, Shape, Type, Version,
+};
 
 /// The Haskell modules for `schema`, one per family under the module
 /// prefix `prefix` (such as `WMonad.Protocol.Generated`), with `source`
@@ -34,8 +36,22 @@ pub(crate) fn emit(schema: &Schema, prefix: &str, source: &str) -> Vec<File> {
             }
         })
         .collect::<Vec<_>>();
+    files.push(File {
+        name: format!("{}.hs", pascal(VERSION_MODULE)),
+        text: version_module(schema, prefix, source),
+    });
     files.sort_by(|a, b| a.name.cmp(&b.name));
     files
+}
+
+/// The module of the protocol version `schema` defines.
+fn version_module(schema: &Schema, prefix: &str, source: &str) -> String {
+    let Version { major, minor } = schema.version;
+    format!(
+        "{{- | The protocol version the schema in {} defines.\n\nWritten by just gen. Do not edit: change the schema and run it again.\n-}}\nmodule {prefix}.{} (\n    major,\n    minor,\n) where\n\nimport Data.Word (Word32)\n\n-- | The major version: every family's package ends with v{major}.\nmajor :: Word32\nmajor = {major}\n\n-- | The minor version: the highest since of any element.\nminor :: Word32\nminor = {minor}\n",
+        escape(source),
+        pascal(VERSION_MODULE)
+    )
 }
 
 struct Ctx<'a> {
@@ -533,7 +549,7 @@ mod tests {
     #[test]
     fn the_fixture_schema_emits_one_module_per_family() {
         let names: Vec<String> = fixture().into_iter().map(|f| f.name).collect();
-        assert_eq!(names, ["Other.hs", "Sample.hs"]);
+        assert_eq!(names, ["Other.hs", "Sample.hs", "Version.hs"]);
     }
 
     #[test]
@@ -548,6 +564,7 @@ mod tests {
     fn capped(cap: Option<u32>) -> String {
         let family = Family {
             name: "session".to_owned(),
+            major: 1,
             file: "wmonad/session/v1/session.proto".to_owned(),
             messages: vec![Message {
                 name: "Bye".to_owned(),
@@ -561,6 +578,7 @@ mod tests {
         };
         let schema = Schema {
             families: vec![family],
+            version: Version { major: 1, minor: 0 },
         };
         emit(&schema, "WMonad.Protocol.Generated", "protocol")
             .remove(0)

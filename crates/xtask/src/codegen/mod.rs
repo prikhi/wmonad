@@ -268,7 +268,7 @@ mod tests {
         assert!(generated.join("mod.rs").is_file());
         assert!(!generated.join("stale.rs").exists());
         let fixture = dir.path().join("crates/wmonad-proto/src/fixture");
-        for name in ["mod.rs", "other.rs", "sample.rs"] {
+        for name in ["mod.rs", "other.rs", "sample.rs", "version.rs"] {
             assert!(fixture.join(name).is_file(), "{name}");
         }
         assert!(
@@ -279,11 +279,11 @@ mod tests {
         let haskell = dir
             .path()
             .join("haskell/wmonad/test/WMonad/Protocol/Fixture");
-        for name in ["Other.hs", "Sample.hs"] {
+        for name in ["Other.hs", "Sample.hs", "Version.hs"] {
             assert!(haskell.join(name).is_file(), "{name}");
         }
         let rust_log = fs::read_to_string(dir.path().join("rustfmt.log")).unwrap();
-        assert_eq!(rust_log.lines().count(), 4, "{rust_log}");
+        assert_eq!(rust_log.lines().count(), 6, "{rust_log}");
         assert!(
             rust_log.lines().all(|l| l.starts_with("--edition 2024 ")),
             "{rust_log}"
@@ -296,7 +296,14 @@ mod tests {
                     .unwrap_or(l)
             })
             .collect();
-        let expected = [haskell.join("Other.hs"), haskell.join("Sample.hs")];
+        // The real schema here has no family, so it gets only its version.
+        let expected = [
+            dir.path()
+                .join("haskell/wmonad/runtime/WMonad/Protocol/Generated/Version.hs"),
+            haskell.join("Other.hs"),
+            haskell.join("Sample.hs"),
+            haskell.join("Version.hs"),
+        ];
         assert_eq!(
             formatted,
             expected

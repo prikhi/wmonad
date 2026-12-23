@@ -97,6 +97,7 @@ library runtime
     WMonad.Protocol.Generated.Log
     WMonad.Protocol.Generated.Outputs
     WMonad.Protocol.Generated.Session
+    WMonad.Protocol.Generated.Version
     WMonad.Protocol.Generated.Windows
     WMonad.Protocol.Wire
     WMonad.Runtime
@@ -172,6 +173,7 @@ test-suite wmonad-test
     SocketTest
     WMonad.Protocol.Fixture.Other
     WMonad.Protocol.Fixture.Sample
+    WMonad.Protocol.Fixture.Version
     WMonad.Runtime.Control.InternalTest
     WMonad.Test
     WMonad.Test.Assert

@@ -24,6 +24,7 @@ import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
 import WMonad.Protocol.Fixture.Other
 import WMonad.Protocol.Fixture.Sample
+import WMonad.Protocol.Fixture.Version qualified as Version
 import WMonad.Protocol.Generated.Log (
     Level (..),
     LogBatch (..),
@@ -49,6 +50,7 @@ tests =
         , testCase "a cycle writes its events and commands as oneofs" cycleBytes
         , testCase "a log filter and a batch write their bytes" logBytes
         , testCase "a framed message has its type and the schema its cap" framed
+        , testCase "the schema defines its version, as in the Rust codecs" schemaVersion
         , testCase "a record with every shape round-trips" everyShape
         , testCase "a record with every shape writes the bytes the Rust codecs write" sharedBytes
         , testCase "a record is a map with integer keys" integerKeys
@@ -207,6 +209,10 @@ framed :: Assertion
 framed = do
     frameType (Proxy @Everything) @?= 4
     frameCap @?= 1048576
+
+-- | The fixture's families end v1, and its newest elements carry since 1.
+schemaVersion :: Assertion
+schemaVersion = (Version.major, Version.minor) @?= (1, 1)
 
 skipsUnknown :: Assertion
 skipsUnknown =

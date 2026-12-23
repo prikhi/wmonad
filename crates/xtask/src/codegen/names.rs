@@ -1,6 +1,11 @@
 //! The schema's names as the names of generated types and values, shared by
 //! the Rust and the Haskell emitters.
 
+/// The generated module that holds the protocol version, beside the
+/// families' modules: `version` in Rust, `Version` in Haskell. No family
+/// may take its name (`check.rs`).
+pub(crate) const VERSION_MODULE: &str = "version";
+
 /// `Window.Rect` as a type name: `WindowRect`.
 pub(crate) fn type_name(name: &str) -> String {
     name.split('.').collect()
