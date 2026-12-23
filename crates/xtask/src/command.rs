@@ -36,6 +36,8 @@ pub(crate) fn stdout(command: &mut Command) -> Result<String, RunError> {
 
 #[cfg(test)]
 mod tests {
+    use test_assert::{assert_err, assert_matches};
+
     use super::*;
 
     fn sh(script: &str) -> Result<String, RunError> {
@@ -49,17 +51,24 @@ mod tests {
 
     #[test]
     fn a_failure_gives_its_trimmed_stderr() {
-        let err = sh("echo out; echo '  why  ' >&2; exit 3").unwrap_err();
-        assert!(
-            matches!(&err, RunError::Failed(why) if why == "why"),
-            "{err:?}"
+        let err = assert_err!(
+            "the output of a script that fails",
+            sh("echo out; echo '  why  ' >&2; exit 3")
+        );
+        assert_matches!(
+            "the error of a script that fails",
+            &err,
+            RunError::Failed(why) if why == "why"
         );
         assert_eq!(err.to_string(), "why");
     }
 
     #[test]
     fn a_program_that_cannot_start_is_an_error() {
-        let err = stdout(&mut Command::new("/nonexistent/program")).unwrap_err();
-        assert!(matches!(&err, RunError::Start(e) if e.kind() == io::ErrorKind::NotFound));
+        assert_matches!(
+            "the output of a program that is not there",
+            stdout(&mut Command::new("/nonexistent/program")),
+            Err(RunError::Start(e)) if e.kind() == io::ErrorKind::NotFound
+        );
     }
 }

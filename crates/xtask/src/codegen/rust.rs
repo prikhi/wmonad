@@ -572,6 +572,7 @@ mod tests {
     use crate::codegen::schema::load;
 
     /// The fixture schema's Rust, before rustfmt lays it out.
+    #[track_caller]
     fn fixture() -> Vec<File> {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let schema = load(
@@ -614,6 +615,7 @@ mod tests {
     }
 
     /// The derive line above the fixture type `name` in `file`.
+    #[track_caller]
     fn derive_of(file: &str, name: &str) -> String {
         let text = fixture().into_iter().find(|f| f.name == file).unwrap().text;
         let heads = [

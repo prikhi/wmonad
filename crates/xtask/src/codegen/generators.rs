@@ -303,6 +303,8 @@ fn round_trips(out: &mut String, schema: &Schema) {
 mod tests {
     use std::path::Path;
 
+    use test_assert::{assert_contains, assert_not_contains};
+
     use super::*;
     use crate::codegen::sample::{enumeration, family, record, schema};
     use crate::codegen::schema::load;
@@ -321,22 +323,36 @@ mod tests {
     #[test]
     fn a_schema_of_no_element_imports_no_generator_module() {
         let empty = module(Vec::new());
-        assert!(empty.contains("roundTrips = []\n"), "{empty}");
-        assert!(!empty.contains("Hedgehog.Gen"), "{empty}");
-        assert!(!empty.contains("Data.Map"), "{empty}");
+        assert_contains!(
+            "the generators of a schema of no element",
+            "roundTrips = []\n",
+            &empty
+        );
+        assert_not_contains!(
+            "the generators of a schema of no element",
+            "Hedgehog.Gen",
+            &empty
+        );
+        assert_not_contains!(
+            "the generators of a schema of no element",
+            "Data.Map",
+            &empty
+        );
         // Positive control: one enum brings the generator modules.
         let one = module(vec![family(
             "windows",
             Vec::new(),
             vec![enumeration("Kind", &["KIND_A"])],
         )]);
-        assert!(
-            one.contains("import Hedgehog.Gen qualified as Gen\n"),
-            "{one}"
+        assert_contains!(
+            "the generators of a schema of one enum",
+            "import Hedgehog.Gen qualified as Gen\n",
+            &one
         );
-        assert!(
-            one.contains("(\"windows Kind\", roundTrip (genWindowsKind depth))"),
-            "{one}"
+        assert_contains!(
+            "the generators of a schema of one enum",
+            "(\"windows Kind\", roundTrip (genWindowsKind depth))",
+            &one
         );
     }
 
@@ -350,8 +366,12 @@ mod tests {
             )],
             Vec::new(),
         )]);
-        assert!(!scalars.contains("Data.Map"), "{scalars}");
-        assert!(scalars.contains("genWindowsMarks _ ="), "{scalars}");
+        assert_not_contains!("the generators of a map of numbers", "Data.Map", &scalars);
+        assert_contains!(
+            "the generators of a map of numbers",
+            "genWindowsMarks _ =",
+            &scalars
+        );
         let named = |name: &str| Name {
             family: "windows".to_owned(),
             name: name.to_owned(),
@@ -370,11 +390,16 @@ mod tests {
             ],
             Vec::new(),
         )]);
-        assert!(
-            messages.contains("import Data.Map.Strict qualified as Map\n"),
-            "{messages}"
+        assert_contains!(
+            "the generators of a map of messages",
+            "import Data.Map.Strict qualified as Map\n",
+            &messages
         );
-        assert!(messages.contains("genWindowsMarks d ="), "{messages}");
+        assert_contains!(
+            "the generators of a map of messages",
+            "genWindowsMarks d =",
+            &messages
+        );
     }
 
     #[test]
