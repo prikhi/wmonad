@@ -1,0 +1,81 @@
+// The windows family: windows opening and closing, and where they go.
+//
+// Like every file under protocol/, only the IDL is used: the wire is CBOR
+// (docs/adr/0007).
+syntax = "proto3";
+
+package wmonad.windows.v1;
+
+import "wmonad/options.proto";
+import "wmonad/outputs/v1/outputs.proto";
+
+// What a program says about its window.
+message Props {
+  option (wmonad.message_since) = 0;
+
+  // The title. It is empty when the program sets none.
+  string title = 1 [(wmonad.since) = 0];
+  // The Wayland app id. For an X11 window it is the class.
+  string app_id = 2 [(wmonad.since) = 0];
+  // What only an X11 window reports. It is absent for a Wayland window.
+  optional X11 x11 = 3 [(wmonad.since) = 0];
+
+  // The properties only an X11 window has.
+  message X11 {
+    option (wmonad.message_since) = 0;
+
+    // The class part of `WM_CLASS`.
+    string class = 1 [(wmonad.since) = 0];
+    // The instance part of `WM_CLASS`.
+    string instance = 2 [(wmonad.since) = 0];
+    // `WM_WINDOW_ROLE`. It is empty when the program sets none.
+    string role = 3 [(wmonad.since) = 0];
+  }
+}
+
+// A window opened.
+message Opened {
+  option (wmonad.message_since) = 0;
+
+  // The window's id, which the compositor never gives another window in
+  // the session.
+  uint64 window = 1 [(wmonad.since) = 0];
+  // What its program says about it.
+  Props props = 2 [(wmonad.since) = 0];
+}
+
+// A window closed.
+message Closed {
+  option (wmonad.message_since) = 0;
+
+  // The window's id.
+  uint64 window = 1 [(wmonad.since) = 0];
+}
+
+// Place a window in a rectangle.
+message SetGeometry {
+  option (wmonad.message_since) = 0;
+
+  // The window's id.
+  uint64 window = 1 [(wmonad.since) = 0];
+  // Where it goes, in the layout of all outputs.
+  wmonad.outputs.v1.Rect rect = 2 [(wmonad.since) = 0];
+}
+
+// Draw a window's border, or draw none.
+message SetBorder {
+  option (wmonad.message_since) = 0;
+
+  // The window's id.
+  uint64 window = 1 [(wmonad.since) = 0];
+  // Whether the border shows.
+  bool shown = 2 [(wmonad.since) = 0];
+}
+
+// Put a window above the other windows of its output.
+message Raise {
+  option (wmonad.message_since) = 0;
+
+  // The window's id.
+  uint64 window = 1 [(wmonad.since) = 0];
+}

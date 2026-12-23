@@ -1,3 +1,7 @@
 //! The protocol's families, generated from `protocol`.
 //!
 //! Written by `just gen`. Do not edit: change the schema and run it again.
+
+pub mod outputs;
+pub mod session;
+pub mod windows;
