@@ -90,8 +90,8 @@ reply <- assertRight "the parsed reply" <=< readReply $ socket
 ## Hints
 
 A hint is a string literal, and the compiler checks it. A hint that is
-empty, only spaces, or has a space at either end stops the build at the
-call:
+empty, only spaces, longer than 80 characters, or has a space at either
+end stops the build at the call:
 
 ```text
 Main.hs:93:5: error:
@@ -114,8 +114,9 @@ the parsed input: Got Left "no verb", Expected a Right (3)
 ```
 
 The detail follows the message of an assertion that fails inside it, in
-a test case and in a property alike, also for a plain `@?=` or `===`. An
-exception that is no failed assertion passes through as it is.
+a test case and in a property alike. That holds for a plain `@?=` in a
+test case and a plain `===` in a property too. An exception that is no
+failed assertion passes through as it is.
 
 ## Your own helpers
 

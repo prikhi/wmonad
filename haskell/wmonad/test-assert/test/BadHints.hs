@@ -8,8 +8,9 @@ module BadHints (badHints) where
 
 import Control.Exception (ErrorCall (ErrorCall), TypeError (TypeError), evaluate, throwIO, try)
 import Data.Foldable (for_)
+import Data.List (sort)
 import Test.Assert
-import Test.Assert.Hint (hintText)
+import Test.Assert.Hint (hintText, isHintSpace)
 import Test.Tasty.HUnit (Assertion, HUnitFailure (HUnitFailure), assertFailure, (@?=))
 
 badHints :: Assertion
@@ -20,6 +21,23 @@ badHints = do
     hintText "two  words" @?= "two  words"
     -- 80 characters, the most a hint may have.
     length (hintText "the reply that the compositor sends back once the first session start has passed") @?= 80
+    -- The seven characters that count as a space, each at a hint's end. A
+    -- literal and a detail must agree on them: this list is the one place
+    -- that holds the type-level check and 'isHintSpace' together.
+    let spaces =
+            [ (' ', hintText "a ")
+            , ('\t', hintText "a\t")
+            , ('\n', hintText "a\n")
+            , ('\r', hintText "a\r")
+            , ('\f', hintText "a\f")
+            , ('\v', hintText "a\v")
+            , ('\xA0', hintText "a\xA0")
+            ]
+    filter isHintSpace [minBound .. maxBound] @?= sort (map fst spaces)
+    for_ spaces $ \(space, text) ->
+        try (evaluate (length text)) >>= \case
+            Left (TypeError said) -> detail (show space) (assertContains "the compile error of a hint that ends in a space" "This hint ends with a space." said)
+            Right _ -> assertFailure ("a hint that ends in " <> show space <> " compiled")
     for_
         [ ("This hint is empty.", hintText "")
         , ("This hint is only spaces.", hintText " ")

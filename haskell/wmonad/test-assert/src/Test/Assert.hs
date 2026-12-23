@@ -111,8 +111,10 @@ class (Monad m) => MonadAssert m where
     {- | Run assertions with a detail that only the running test knows, such
     as the input of this turn of a loop. An assertion that fails inside
     shows the detail after its message, in parentheses, without the spaces
-    at the detail's ends. That holds for a plain @\@?=@ or @===@ too. An
-    exception that is no failed assertion passes through as it is.
+    at the detail's ends. That holds for a plain @\@?=@ in a test case and
+    a plain @===@ in a property too. An exception that is no failed
+    assertion passes through as it is, and in a property a tasty-hunit
+    assertion is such an exception.
 
     @
     for_ inputs $ \\input -> detail input (assertRight_ "the parsed input" (parse input))
@@ -354,7 +356,7 @@ assertEndsWith hint fragment whole
 {- | The exception that the action throws. The type of the result picks
 which exception: one of another type, and an action that throws none,
 fail the test. An assertion that fails inside the action fails the test
-as itself.
+as itself, unless its failure is the exception you ask for.
 
 @
 refusal <- assertThrows \@ErrorCall "the lookup of a missing key" (evaluate (table ! key))
@@ -400,12 +402,15 @@ exceptionType :: SomeException -> String
 exceptionType (SomeException thrown) = show (typeOf thrown)
 
 {- | A failure's message with a detail after it, in parentheses. The detail
-loses the spaces at its ends, and one of only spaces adds nothing.
+loses the spaces at its ends, and one of only spaces adds nothing. A
+failure with no message, such as hedgehog's @===@, which shows a
+difference in its place, gets the detail as its message.
 -}
 detailed :: String -> String -> String
-detailed said message = case dropWhileEnd isHintSpace (dropWhile isHintSpace said) of
-    "" -> message
-    shown -> message <> " (" <> shown <> ")"
+detailed said message = case (dropWhileEnd isHintSpace (dropWhile isHintSpace said), message) of
+    ("", _) -> message
+    (shown, "") -> shown
+    (shown, _) -> message <> " (" <> shown <> ")"
 
 -- | Fail the test: the hint, what the value was, and what was expected.
 failed :: forall hint -> (HasCallStack, Hint hint, MonadAssert m) => String -> String -> m a

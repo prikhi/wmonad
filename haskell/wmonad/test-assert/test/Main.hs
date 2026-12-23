@@ -9,10 +9,10 @@ import Control.Monad (void)
 import Data.Foldable (for_)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import GHC.Stack (HasCallStack, SrcLoc (srcLocFile, srcLocStartLine))
-import Hedgehog (PropertyT, forAll)
+import Hedgehog (PropertyT, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Internal.Property (defaultConfig, test)
-import Hedgehog.Internal.Report (FailureReport (failureAnnotations, failureLocation, failureMessage, failureShrinks), Report (reportStatus), Result (Failed, GaveUp, OK))
+import Hedgehog.Internal.Report (FailureReport (failureAnnotations, failureDiff, failureLocation, failureMessage, failureShrinks), Report (reportStatus), Result (Failed, GaveUp, OK))
 import Hedgehog.Internal.Runner (checkReport)
 import Hedgehog.Internal.Seed qualified as Seed
 import Hedgehog.Internal.Source (LineNo (LineNo), Span (spanFile, spanStartLine))
@@ -47,7 +47,7 @@ tests =
         , testCase "a failure through a helper with a call stack names the line of the test" throughHelper
         , testCase "a failure in a property names the line of the test, with the message" propertyLine
         , testCase "a failing property still shrinks" propertyShrinks
-        , testCase "a detail follows the message of a test case and annotates a property" details
+        , testCase "a detail follows the message of the assertion that fails inside it" details
         , testCase "a hint that says nothing does not compile" badHints
         ]
 
@@ -306,6 +306,15 @@ details = do
     failureAnnotations looped @?= []
     after <- failedProperty (detail "over" (pure ()) >> assertJust_ "the first" (Nothing :: Maybe Char))
     failureMessage after @?= "the first: Got Nothing, Expected a Just"
+    failureAnnotations after @?= []
+    -- The detail nearest the assertion comes first.
+    failsWith "the first: Got Nothing, Expected a Just (inner) (outer)" (detail "outer" (detail "inner" (assertJust_ "the first" (Nothing :: Maybe Char))))
+    -- hedgehog's own equality fails with a difference and no message: the detail is the message, and the difference stays.
+    unequal <- failedProperty (detail "the input 7" ((1 :: Int) === 2))
+    failureMessage unequal @?= "the input 7"
+    assertJust_ "the difference of a failed equality inside a detail" (failureDiff unequal)
+    plain <- failedProperty ((1 :: Int) === 2)
+    failureMessage plain @?= ""
     -- An exception that is no failed assertion passes through without the detail.
     try (detail "the input 7" (throwIO DivideByZero :: IO ())) >>= (@?= Left DivideByZero)
 
@@ -327,6 +336,11 @@ throwing = do
     -- An assertion that fails inside the action fails the test as itself, at its own line.
     failsWith "the first: Got Nothing, Expected a Just" (assertDoesNotThrow_ "the division" (assertJust_ "the first" (Nothing :: Maybe Char)))
     failsWith "the first: Got Nothing, Expected a Just" (assertThrows_ @ErrorCall "the division" (assertJust_ "the first" (Nothing :: Maybe Char)))
+    here <- failureLine (assertJust_ "x" (Nothing :: Maybe Char))
+    inner <-
+        failureLine . assertDoesNotThrow_ "the division" $
+            assertJust_ "x" (Nothing :: Maybe Char)
+    inner @?= here + 3
     -- In a property too.
     failure <- failedProperty (assertDoesNotThrow_ "the division" (throwIO DivideByZero))
     failureMessage failure @?= "the division: Got the exception ArithException divide by zero, Expected no exception"
