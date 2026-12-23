@@ -8,9 +8,9 @@
 //! line is written to it, so a full disk never prunes the history.
 
 use std::ffi::OsStr;
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt, symlink};
+use std::os::unix::fs::{OpenOptionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
@@ -20,6 +20,7 @@ use thiserror::Error;
 use super::format::json_line;
 use super::record::LogRecord;
 use super::sink::Sink;
+use crate::private_dir::{Existing, Parents, PrivateDirError, private_dir};
 
 /// A file is rotated before it would pass this many bytes.
 pub const ROTATE_BYTES: u64 = 20 * 1024 * 1024;
@@ -113,15 +114,12 @@ impl JsonlSink {
             path: dir.to_path_buf(),
             source,
         };
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)
-            .map_err(dir_error)?;
-        let mode = fs::metadata(dir).map_err(dir_error)?.permissions().mode();
-        if mode & 0o777 != 0o700 {
-            fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(dir_error)?;
-        }
+        private_dir(dir, Parents::Make, Existing::Followed).map_err(|err| match err {
+            PrivateDirError::Io(err) => dir_error(err),
+            // A folder that is followed has no owner to check, so only
+            // something other than a folder is refused.
+            PrivateDirError::NotOurs => dir_error(io::ErrorKind::NotADirectory.into()),
+        })?;
         let (number, file) = create_next(dir)?;
         Ok(Self {
             dir: dir.to_path_buf(),

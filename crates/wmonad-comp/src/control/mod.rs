@@ -14,10 +14,10 @@ mod protocol;
 
 use std::cell::Cell;
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, DirBuilder, Permissions};
+use std::fs::{self, Permissions};
 use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -35,6 +35,7 @@ use thiserror::Error;
 use tracing::{debug, info, warn};
 
 use self::protocol::{LogLevel, MAX_LINE, Refusal, Request};
+use crate::private_dir::{Existing, Parents, PrivateDirError, private_dir};
 use crate::state::{Comp, Session};
 
 /// The most replies, in bytes, that wait for a client to read them. A
@@ -120,7 +121,10 @@ pub(crate) fn listen(
     }
     let uid = rustix::process::getuid().as_raw();
     let dir = runtime_dir.join("wmonad");
-    private_dir(&dir, uid)?;
+    private_dir(&dir, Parents::Exist, Existing::OwnedBy(uid)).map_err(|err| match err {
+        PrivateDirError::Io(err) => ControlError::Directory(dir.clone(), err),
+        PrivateDirError::NotOurs => ControlError::NotOurs(dir.clone()),
+    })?;
     let mut name = display.to_owned();
     name.push(".sock");
     let path = dir.join(&name);
@@ -168,24 +172,6 @@ pub(crate) fn listen(
         handle: handle.clone(),
         token,
     })
-}
-
-/// Make `dir` with mode 0700, or check that the one already there is a
-/// directory of user `uid`, and set its mode to 0700.
-fn private_dir(dir: &Path, uid: u32) -> Result<(), ControlError> {
-    let dir_error = |err| ControlError::Directory(dir.to_owned(), err);
-    match DirBuilder::new().mode(0o700).create(dir) {
-        Err(err) if err.kind() != io::ErrorKind::AlreadyExists => return Err(dir_error(err)),
-        _ => {}
-    }
-    let meta = fs::symlink_metadata(dir).map_err(dir_error)?;
-    if !meta.is_dir() || meta.uid() != uid {
-        return Err(ControlError::NotOurs(dir.to_owned()));
-    }
-    if meta.mode() & 0o777 != 0o700 {
-        fs::set_permissions(dir, Permissions::from_mode(0o700)).map_err(dir_error)?;
-    }
-    Ok(())
 }
 
 /// Take every waiting connection off the listener.
