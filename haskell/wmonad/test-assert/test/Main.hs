@@ -12,7 +12,7 @@ import GHC.Stack (HasCallStack, SrcLoc (srcLocFile, srcLocStartLine))
 import Hedgehog (PropertyT, forAll)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Internal.Property (defaultConfig, test)
-import Hedgehog.Internal.Report (FailedAnnotation (failedValue), FailureReport (failureAnnotations, failureLocation, failureMessage, failureShrinks), Report (reportStatus), Result (Failed, GaveUp, OK))
+import Hedgehog.Internal.Report (FailureReport (failureAnnotations, failureLocation, failureMessage, failureShrinks), Report (reportStatus), Result (Failed, GaveUp, OK))
 import Hedgehog.Internal.Runner (checkReport)
 import Hedgehog.Internal.Seed qualified as Seed
 import Hedgehog.Internal.Source (LineNo (LineNo), Span (spanFile, spanStartLine))
@@ -287,15 +287,27 @@ details = do
     -- The spaces at the ends go, and a detail of only spaces adds nothing.
     failsWith "the parse: Got Left 7, Expected a Right (the input 7)" (detail " the input 7\n" (assertRight_ "the parse" (Left 7 :: Either Int Char)))
     failsWith "the parse: Got Left 7, Expected a Right" (detail "  " (assertRight_ "the parse" (Left 7 :: Either Int Char)))
+    failsWith "the parse: Got Left 7, Expected a Right (the input 7)" (detail "\xA0the input 7\f" (assertRight_ "the parse" (Left 7 :: Either Int Char)))
     -- A plain equality inside gets the detail too.
     failsWith "expected: 2\n but got: 1 (the input 7)" (detail "the input 7" ((1 :: Int) @?= 2))
     -- The detail keeps the line of the assertion.
     here <- failureLine (assertRight_ "x" (Left 'a' :: Either Char Char))
     inside <- failureLine (detail "the input" (assertRight_ "x" (Left 'a' :: Either Char Char)))
     inside @?= here + 1
+    -- A property and a hedgehog test show the detail the same way.
     failure <- failedProperty (detail "the input 7" (assertRight_ "the parse" (Left 7 :: Either Int Char)))
-    failureMessage failure @?= "the parse: Got Left 7, Expected a Right"
-    map failedValue (failureAnnotations failure) @?= ["the input 7"]
+    failureMessage failure @?= "the parse: Got Left 7, Expected a Right (the input 7)"
+    viaTest <- failedProperty (test (detail "the input 7" (assertRight_ "the parse" (Left 7 :: Either Int Char))))
+    failureMessage viaTest @?= "the parse: Got Left 7, Expected a Right (the input 7)"
+    -- Only the detail around the failure shows: not one of a turn that passed, nor one that ended.
+    looped <- failedProperty $ do
+        for_ [1, 2, 3 :: Int] $ \turn -> detail ("turn " <> show turn) (assertPredicate "the turn" "a turn before the third" (< 3) turn)
+    failureMessage looped @?= "the turn: Got 3, Expected a turn before the third (turn 3)"
+    failureAnnotations looped @?= []
+    after <- failedProperty (detail "over" (pure ()) >> assertJust_ "the first" (Nothing :: Maybe Char))
+    failureMessage after @?= "the first: Got Nothing, Expected a Just"
+    -- An exception that is no failed assertion passes through without the detail.
+    try (detail "the input 7" (throwIO DivideByZero :: IO ())) >>= (@?= Left DivideByZero)
 
 throwing :: Assertion
 throwing = do
@@ -312,6 +324,9 @@ throwing = do
     -- An exception from outside the action, such as a timeout, is no result: it passes through.
     try (assertDoesNotThrow_ "the division" (throwIO UserInterrupt)) >>= (@?= Left UserInterrupt)
     try (assertThrows_ @ErrorCall "the division" (throwIO UserInterrupt)) >>= (@?= Left UserInterrupt)
+    -- An assertion that fails inside the action fails the test as itself, at its own line.
+    failsWith "the first: Got Nothing, Expected a Just" (assertDoesNotThrow_ "the division" (assertJust_ "the first" (Nothing :: Maybe Char)))
+    failsWith "the first: Got Nothing, Expected a Just" (assertThrows_ @ErrorCall "the division" (assertJust_ "the first" (Nothing :: Maybe Char)))
     -- In a property too.
     failure <- failedProperty (assertDoesNotThrow_ "the division" (throwIO DivideByZero))
     failureMessage failure @?= "the division: Got the exception ArithException divide by zero, Expected no exception"

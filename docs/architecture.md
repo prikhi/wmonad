@@ -388,8 +388,9 @@ so the public library does not depend on it, and no config links it.
 The executable's `Main` is one line that calls into it.
 
 A fourth private sublibrary, `wmonad:test-assert`, holds the assertions
-the tests share: each binds the value it checks, or fails with a hint,
-the value it got and the test's line. It depends on nothing of wmonad's
+the tests share: each takes a value apart or checks a property of it,
+and fails with a hint, the value it got, what it expected and the test's
+line. It depends on nothing of wmonad's
 and has a README and a test suite of its own in `test-assert/`, so it can
 become a package of its own later. Only test suites depend on it.
 

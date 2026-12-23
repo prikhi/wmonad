@@ -110,11 +110,12 @@ for_ inputs $ \input ->
 ```
 
 ```text
-the parsed input: Got Left "no verb", Expected a Right (answer)
+the parsed input: Got Left "no verb", Expected a Right (3)
 ```
 
-`detail` covers every failure inside it, also one of a plain `@?=`. In a
-hedgehog property the detail is an annotation.
+The detail follows the message of an assertion that fails inside it, in
+a test case and in a property alike, also for a plain `@?=` or `===`. An
+exception that is no failed assertion passes through as it is.
 
 ## Your own helpers
 
@@ -123,23 +124,27 @@ test and the assertion carries `HasCallStack`. Give the constraint to each
 helper of your own that calls an assertion:
 
 ```haskell
-answered :: (HasCallStack) => Either String Reply -> IO Int
-answered = assertRight "the parsed reply" >=> assertMatch "the parsed reply" "an answer" count
+answerCount :: (HasCallStack) => Either String Reply -> IO Int
+answerCount =
+    assertRight "the parsed reply"
+        >=> assertMatch "the parsed reply" "an answer" answered
 ```
 
-Without it, the failure names the line inside `answered`.
+Without it, the failure names the line inside `answerCount`.
 
 ## Another test monad
 
-`MonadAssert` says how a test monad fails. It has instances for `IO` and
-for hedgehog's `PropertyT` and `TestT`. To use the assertions in another
-monad, give it an instance.
+`MonadAssert` says how a test monad fails and how it adds a detail. It
+has instances for `IO` and for hedgehog's `PropertyT` and `TestT`. To use
+the assertions in another monad, give it an instance.
 
 ## Status
 
 This library lives inside the wmonad repository, as a private sublibrary
 of the `wmonad` package. It depends on nothing of wmonad's. It is not on
-Hackage yet.
+Hackage yet. Its hedgehog side uses `Hedgehog.Internal.Property`, which
+hedgehog may change in any release, so the dependency is held to one
+minor version.
 
 ## License
 

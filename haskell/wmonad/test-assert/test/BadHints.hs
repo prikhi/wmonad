@@ -6,11 +6,11 @@ run time, so a test can hold the message of each.
 -}
 module BadHints (badHints) where
 
-import Control.Exception (TypeError (TypeError), evaluate, try)
+import Control.Exception (ErrorCall (ErrorCall), TypeError (TypeError), evaluate, throwIO, try)
 import Data.Foldable (for_)
 import Test.Assert
 import Test.Assert.Hint (hintText)
-import Test.Tasty.HUnit (Assertion, assertFailure, (@?=))
+import Test.Tasty.HUnit (Assertion, HUnitFailure (HUnitFailure), assertFailure, (@?=))
 
 badHints :: Assertion
 badHints = do
@@ -18,6 +18,8 @@ badHints = do
     hintText "the first" @?= "the first"
     hintText "a" @?= "a"
     hintText "two  words" @?= "two  words"
+    -- 80 characters, the most a hint may have.
+    length (hintText "the reply that the compositor sends back once the first session start has passed") @?= 80
     for_
         [ ("This hint is empty.", hintText "")
         , ("This hint is only spaces.", hintText " ")
@@ -28,8 +30,37 @@ badHints = do
         , ("This hint ends with a space.", hintText "the first\n")
         , ("This hint ends with a space.", hintText "a ")
         , ("This hint ends with a space.", hintText "the first\r")
+        , ("This hint starts with a space.", hintText "\xA0the first")
+        , ("This hint ends with a space.", hintText "the first\f")
+        , ("This hint is longer than 80 characters.", hintText "the reply that the compositor sends back once the first session start has passed!")
+        , -- Far past the compiler's own limit of steps: the walk stops first.
+
+            ( "This hint is longer than 80 characters."
+            , hintText
+                "the reply that the compositor sends back once the first session start has passed, and then the next one, and the one after that, and so on until the session ends and the compositor closes the socket of the WM for good"
+            )
         ]
         $ \(message, text) ->
             try (evaluate (length text)) >>= \case
                 Left (TypeError said) -> assertContains "the compile error of a bad hint" message said
                 Right _ -> assertFailure ("a hint that should not compile did: " <> message)
+    -- Each text of an assertion goes through the same check. The text is
+    -- read when the assertion fails, so each of these fails.
+    for_
+        [ ("This hint is empty.", assertJust_ "" (Nothing :: Maybe Char))
+        , ("This hint ends with a space.", assertRight_ "the parse " (Left 'a' :: Either Char Char))
+        , ("This hint starts with a space.", assertLength " the tags" 1 "ab")
+        , ("This hint is empty.", assertMatch_ "" "a letter" (const (Nothing :: Maybe Char)) 'a')
+        , ("This hint ends with a space.", assertMatch_ "the first" "a letter " (const (Nothing :: Maybe Char)) 'a')
+        , ("This hint is only spaces.", assertPredicate "the first" " " (const False) 'a')
+        , ("This hint starts with a space.", assertAll "the letters" " every letter" (const False) "a")
+        , ("This hint is empty.", assertThrows_ @ErrorCall "" (pure ()))
+        , ("This hint is empty.", assertDoesNotThrow_ "" (throwIO (ErrorCall "boom")))
+        ]
+        $ \(message, assertion) ->
+            try assertion >>= \case
+                Left (HUnitFailure _ failure) ->
+                    try (evaluate (length failure)) >>= \case
+                        Left (TypeError said) -> assertContains "the compile error of a bad hint" message said
+                        Right _ -> assertFailure ("an assertion with a bad hint failed as usual: " <> failure)
+                Right () -> assertFailure ("an assertion that must fail passed: " <> message)

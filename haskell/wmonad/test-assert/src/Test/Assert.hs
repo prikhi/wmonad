@@ -84,7 +84,7 @@ module Test.Assert (
 import Control.Exception (Exception (fromException), SomeAsyncException, SomeException (SomeException), catch, throwIO, try)
 import Control.Monad (void)
 import Control.Monad.IO.Class (MonadIO (liftIO))
-import Data.Char (isSpace)
+import Control.Monad.Trans.Except (withExceptT)
 import Data.Foldable (toList)
 import Data.Kind (Constraint, Type)
 import Data.List (dropWhileEnd, group, isInfixOf, isPrefixOf, isSuffixOf, sort, (\\))
@@ -93,9 +93,8 @@ import Data.Maybe (isJust)
 import Data.Proxy (Proxy (Proxy))
 import Data.Typeable (typeOf, typeRep)
 import GHC.Stack (CallStack, HasCallStack, callStack, freezeCallStack, fromCallSiteList, getCallStack)
-import Hedgehog (PropertyT, annotate)
-import Hedgehog.Internal.Property (TestT, failWith)
-import Test.Assert.Hint (Hint, hintText)
+import Hedgehog.Internal.Property (Failure (Failure), PropertyT (PropertyT), TestT (TestT), failWith)
+import Test.Assert.Hint (Hint, hintText, isHintSpace)
 import Test.Tasty.HUnit (HUnitFailure (HUnitFailure), assertFailure)
 
 {- | A monad that a test runs in, which can fail the test with a message at
@@ -110,36 +109,34 @@ class (Monad m) => MonadAssert m where
     failAssertion :: (HasCallStack) => String -> m a
 
     {- | Run assertions with a detail that only the running test knows, such
-    as the input of this turn of a loop. A failure inside shows the detail,
-    without the spaces at its ends. This covers any failure inside, also
-    one of a plain @\@?=@.
+    as the input of this turn of a loop. An assertion that fails inside
+    shows the detail after its message, in parentheses, without the spaces
+    at the detail's ends. That holds for a plain @\@?=@ or @===@ too. An
+    exception that is no failed assertion passes through as it is.
 
     @
     for_ inputs $ \\input -> detail input (assertRight_ "the parsed input" (parse input))
     @
     -}
-    detail :: (HasCallStack) => String -> m a -> m a
+    detail :: String -> m a -> m a
 
 -- | Fails as tasty-hunit's @assertFailure@ does. A detail follows the message in parentheses.
 instance MonadAssert IO where
     failAssertion = assertFailure
-    detail said assertions = case trimmed said of
-        "" -> assertions
-        shown -> assertions `catch` \(HUnitFailure location message) -> throwIO (HUnitFailure location (message <> " (" <> shown <> ")"))
+    detail said assertions =
+        assertions `catch` \(HUnitFailure location message) -> throwIO (HUnitFailure location (detailed said message))
 
--- | Fails as hedgehog's own assertions do, so the property still shrinks. A detail is an annotation.
+-- | Fails as hedgehog's own assertions do, so the property still shrinks. A detail follows the message in parentheses.
 instance (Monad m) => MonadAssert (PropertyT m) where
     failAssertion message = let ?callStack = testCall in failWith Nothing message
-    detail said assertions = case trimmed said of
-        "" -> assertions
-        shown -> (let ?callStack = testCall in annotate shown) >> assertions
+    detail said (PropertyT assertions) = PropertyT (detail said assertions)
 
--- | Fails as hedgehog's own assertions do.
+-- | Fails as hedgehog's own assertions do. A detail follows the message in parentheses.
 instance (Monad m) => MonadAssert (TestT m) where
     failAssertion message = let ?callStack = testCall in failWith Nothing message
-    detail said assertions = case trimmed said of
-        "" -> assertions
-        shown -> (let ?callStack = testCall in annotate shown) >> assertions
+    detail said (TestT assertions) = TestT (withExceptT withDetail assertions)
+      where
+        withDetail (Failure location message difference) = Failure location (detailed said message) difference
 
 {- | The call stack cut down to its outermost call. Hedgehog reports the
 innermost call, which is a line of this module.
@@ -356,7 +353,8 @@ assertEndsWith hint fragment whole
 
 {- | The exception that the action throws. The type of the result picks
 which exception: one of another type, and an action that throws none,
-fail the test.
+fail the test. An assertion that fails inside the action fails the test
+as itself.
 
 @
 refusal <- assertThrows \@ErrorCall "the lookup of a missing key" (evaluate (table ! key))
@@ -367,7 +365,7 @@ assertThrows hint action =
     liftIO (try action) >>= \case
         Left thrown
             | Just wanted <- fromException thrown -> pure wanted
-            | isAsync thrown -> liftIO (throwIO thrown)
+            | isNoResult thrown -> liftIO (throwIO thrown)
             | otherwise -> failed hint ("the exception " <> inside (exceptionType thrown) thrown) expected
         Right _ -> failed hint "no exception" expected
   where
@@ -377,12 +375,12 @@ assertThrows hint action =
 assertThrows_ :: forall e a m. forall hint -> (HasCallStack, Hint hint, MonadAssert m, MonadIO m, Exception e) => IO a -> m ()
 assertThrows_ hint action = void (assertThrows @e hint action)
 
--- | What the action gives. An exception that it throws fails the test.
+-- | What the action gives. An exception that it throws fails the test. An assertion that fails inside the action fails the test as itself.
 assertDoesNotThrow :: forall hint -> (HasCallStack, Hint hint, MonadAssert m, MonadIO m) => IO a -> m a
 assertDoesNotThrow hint action =
     liftIO (try action) >>= \case
         Left thrown
-            | isAsync thrown -> liftIO (throwIO thrown)
+            | isNoResult thrown -> liftIO (throwIO thrown)
             | otherwise -> failed hint ("the exception " <> inside (exceptionType thrown) thrown) "no exception"
         Right value -> pure value
 
@@ -390,17 +388,24 @@ assertDoesNotThrow hint action =
 assertDoesNotThrow_ :: forall hint -> (HasCallStack, Hint hint, MonadAssert m, MonadIO m) => IO a -> m ()
 assertDoesNotThrow_ hint = void . assertDoesNotThrow hint
 
--- | An exception that stops the thread from outside, such as a test's timeout. It is no result of the action.
-isAsync :: SomeException -> Bool
-isAsync thrown = isJust (fromException @SomeAsyncException thrown)
+{- | An exception that is no result of the action: one that stops the
+thread from outside, such as a test's timeout, or an assertion that
+failed inside the action. Both pass through as they are.
+-}
+isNoResult :: SomeException -> Bool
+isNoResult thrown = isJust (fromException @SomeAsyncException thrown) || isJust (fromException @HUnitFailure thrown)
 
 -- | The name of the type of the exception inside.
 exceptionType :: SomeException -> String
 exceptionType (SomeException thrown) = show (typeOf thrown)
 
--- | A detail without the spaces at its ends. A detail of only spaces says nothing.
-trimmed :: String -> String
-trimmed = dropWhileEnd isSpace . dropWhile isSpace
+{- | A failure's message with a detail after it, in parentheses. The detail
+loses the spaces at its ends, and one of only spaces adds nothing.
+-}
+detailed :: String -> String -> String
+detailed said message = case dropWhileEnd isHintSpace (dropWhile isHintSpace said) of
+    "" -> message
+    shown -> message <> " (" <> shown <> ")"
 
 -- | Fail the test: the hint, what the value was, and what was expected.
 failed :: forall hint -> (HasCallStack, Hint hint, MonadAssert m) => String -> String -> m a
