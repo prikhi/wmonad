@@ -30,7 +30,7 @@ use wmonad_proto::generated::session::{
 };
 
 use super::exchange::Agreed;
-use super::start::{StartFailure, StartTimes, WmStart, kill_and_reap, start_wm};
+use super::start::{StartFailure, StartTimes, WmStart, kill_and_reap, start_wm, terminate};
 use crate::log::Clock;
 
 /// A WM program and its arguments: one link of the fallback chain.
@@ -130,6 +130,25 @@ pub struct JoinedWm {
     pub start: SessionStart,
     /// The agreed version and the socket.
     pub agreed: Agreed,
+    /// Ends the WM, for a session the compositor gave up on.
+    pub stop: WmStop,
+}
+
+/// Ends a joined WM: SIGTERM, then SIGKILL once the grace period passes.
+/// The supervisor still reaps it and counts its exit as a failure.
+pub struct WmStop(Box<dyn FnOnce()>);
+
+impl WmStop {
+    /// End the WM.
+    pub fn stop(self) {
+        (self.0)();
+    }
+}
+
+impl std::fmt::Debug for WmStop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WmStop")
+    }
 }
 
 /// What the supervisor starts each WM with.
@@ -292,6 +311,7 @@ fn started<D: 'static>(
 ) {
     match end {
         WmStart::Joined(joined) => {
+            let stop = stopper(supervisor, &joined.pidfd);
             if !watch(supervisor, joined.child, joined.pidfd) {
                 return;
             }
@@ -301,6 +321,7 @@ fn started<D: 'static>(
                     link,
                     start,
                     agreed: joined.agreed,
+                    stop,
                 }),
                 data,
             );
@@ -309,6 +330,22 @@ fn started<D: 'static>(
             StartFailure::Refused(_) => step_down(supervisor),
             StartFailure::Hello(_) => failed(supervisor),
         },
+    }
+}
+
+/// How to end the joined WM whose pidfd is `pidfd`.
+fn stopper<D: 'static>(supervisor: &Rc<Supervisor<D>>, pidfd: &OwnedFd) -> WmStop {
+    let state = supervisor.state.borrow();
+    let handle = state.handle.clone();
+    let grace = state.settings.times.kill_grace;
+    match pidfd.try_clone() {
+        Ok(pidfd) => WmStop(Box::new(move || {
+            let _kill = terminate(&handle, &pidfd, grace);
+        })),
+        Err(err) => {
+            warn!(%err, "no second pidfd of the WM; it cannot be ended, only its socket shut");
+            WmStop(Box::new(|| {}))
+        }
     }
 }
 

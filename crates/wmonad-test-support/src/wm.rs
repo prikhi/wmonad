@@ -320,6 +320,29 @@ impl FakeWmProgram {
     }
 }
 
+impl FakeWmProgram {
+    /// Adds `started` to the file at `log` each time it starts, says hello
+    /// as a WM that speaks `versions`, sends a frame of length zero, which
+    /// no frame may have, and then lives on with its socket ignored, so
+    /// only a signal ends it. SIGTERM adds `ended` to the file and ends it.
+    ///
+    /// # Panics
+    ///
+    /// When `starts` is not UTF-8, which a test's own folder always is.
+    #[must_use]
+    #[track_caller]
+    pub fn hello_then_garbage(versions: Vec<HelloVersion>, log: &std::path::Path) -> Self {
+        let log = log.to_str().expect("a UTF-8 path");
+        Self {
+            script: format!(
+                "echo started >>'{log}'; trap 'echo ended >>\"{log}\"; kill $!; exit' TERM; \
+                 printf '{}\\000\\000\\000\\000' >&0; tail -f /dev/null & wait",
+                octal(&FakeWm::hello_bytes(versions))
+            ),
+        }
+    }
+}
+
 /// The type numbers of the frames in `bytes`, a WM's record of what the
 /// compositor sent: the magic, then frames. A frame not yet whole ends the
 /// list.

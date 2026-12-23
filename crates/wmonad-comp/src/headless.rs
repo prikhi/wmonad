@@ -83,7 +83,7 @@ impl Headless {
     /// start came from.
     pub fn join_wm(&mut self, agreed: Agreed, clock: impl Clock) {
         let handle = self.event_loop.handle();
-        self.session.comp.join_wm(&handle, agreed, clock);
+        self.session.comp.join_wm(&handle, agreed, clock, None);
     }
 
     /// Start the WM `command` runs, keep it supervised, and run the manage
