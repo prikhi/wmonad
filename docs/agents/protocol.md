@@ -22,6 +22,8 @@ File names here are the design. Where the code differs, the code is the truth.
 - The protocol has one version, `major.minor`. Messages are grouped into
   families by subject (windows, outputs, input, status, session, log). A
   family has no version of its own.
+- Never write the version by hand: `just gen` derives it from the schema
+  (`docs/architecture.md`, section 4.2).
 - On a major mismatch the compositor refuses the WM, and the fallback
   chain follows (`docs/architecture.md`, section 2.4).
 - On a version mismatch the compositor shows a notice (never a prompt)
