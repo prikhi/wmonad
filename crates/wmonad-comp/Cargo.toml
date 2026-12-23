@@ -15,7 +15,7 @@ thiserror = "2.0.21"
 tracing = "0.1.44"
 # The real origin of events the `log` crate sends through tracing-log.
 tracing-log = { version = "0.2.0", default-features = false, features = ["std", "log-tracer"] }
-tracing-subscriber = { version = "0.3.24", default-features = false, features = ["env-filter", "registry", "std", "tracing-log"] }
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["registry", "std", "tracing-log"] }
 
 [dependencies.smithay]
 git = "https://github.com/Smithay/smithay"

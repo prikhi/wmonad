@@ -6,10 +6,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use jiff::Timestamp;
-use tracing_subscriber::EnvFilter;
+use tracing::level_filters::LevelFilter;
+use tracing_subscriber::Layer as _;
 use tracing_subscriber::layer::SubscriberExt;
 
-use super::{Clock, Draft, Hub, HubLayer, Level, Process, Target, Value, json_line};
+use super::{
+    Clock, Directives, Draft, Hub, HubLayer, Level, LiveFilter, Process, Target, Value, json_line,
+};
 
 /// A clock that moves 1 ms each time it is read.
 #[derive(Debug, Default)]
@@ -51,9 +54,9 @@ fn scenario(hub: &Arc<Hub>) {
 #[test]
 fn merged_stream_golden() {
     let hub = Hub::new(Ticks::default());
-    let subscriber = tracing_subscriber::registry()
-        .with(EnvFilter::new("debug"))
-        .with(HubLayer::new(Arc::clone(&hub)));
+    let debug = LiveFilter::new(Directives::new(LevelFilter::DEBUG));
+    let subscriber =
+        tracing_subscriber::registry().with(HubLayer::new(Arc::clone(&hub)).with_filter(debug));
     tracing::subscriber::with_default(subscriber, || scenario(&hub));
     let mut stream = String::new();
     for record in hub.ring() {
