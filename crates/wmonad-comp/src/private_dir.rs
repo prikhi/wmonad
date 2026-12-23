@@ -86,17 +86,12 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     use test_assert::{assert_matches, assert_that};
+    use wmonad_test_support::fs::{make_dir, mode};
 
     use super::*;
 
     fn uid() -> u32 {
         rustix::process::getuid().as_raw()
-    }
-
-    /// The permission bits of `path`.
-    #[track_caller]
-    fn mode(path: &Path) -> u32 {
-        fs::metadata(path).unwrap().permissions().mode() & 0o777
     }
 
     #[test]
@@ -132,7 +127,7 @@ mod tests {
         for existing in [Existing::Followed, Existing::OwnedBy(uid())] {
             let root = tempfile::tempdir().unwrap();
             let dir = root.path().join("wmonad");
-            DirBuilder::new().mode(0o755).create(&dir).unwrap();
+            make_dir(&dir, 0o755);
             private_dir(&dir, Parents::Exist, existing).unwrap();
             assert_eq!(mode(&dir), 0o700, "{existing:?}");
         }
@@ -142,7 +137,7 @@ mod tests {
     fn a_followed_symlink_is_accepted_and_its_folder_tightened() {
         let root = tempfile::tempdir().unwrap();
         let target = root.path().join("elsewhere");
-        DirBuilder::new().mode(0o755).create(&target).unwrap();
+        make_dir(&target, 0o755);
         let link = root.path().join("logs");
         symlink(&target, &link).unwrap();
         private_dir(&link, Parents::Make, Existing::Followed).unwrap();
@@ -153,7 +148,7 @@ mod tests {
     fn an_owned_folder_refuses_a_symlink_and_leaves_its_target() {
         let root = tempfile::tempdir().unwrap();
         let target = root.path().join("elsewhere");
-        DirBuilder::new().mode(0o755).create(&target).unwrap();
+        make_dir(&target, 0o755);
         let link = root.path().join("wmonad");
         symlink(&target, &link).unwrap();
         let result = private_dir(&link, Parents::Exist, Existing::OwnedBy(uid()));
@@ -169,7 +164,7 @@ mod tests {
     fn an_owned_folder_refuses_another_users_folder() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("wmonad");
-        DirBuilder::new().mode(0o755).create(&dir).unwrap();
+        make_dir(&dir, 0o755);
         let result = private_dir(&dir, Parents::Exist, Existing::OwnedBy(uid() + 1));
         assert_matches!(
             "the owned folder made over another user's folder",
