@@ -12,8 +12,9 @@ import Data.Kind (Type)
 import Data.Proxy (Proxy (Proxy))
 import Data.Text qualified as Text
 import Effectful (runEff)
+import Test.Assert (assertLength, assertMatch, assertMatch_, matching)
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
+import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Core (Config (configBorders), Effect, Event (Event), EventKind (OutputConnected, Started, WindowOpened), defaultConfig, run)
 import WMonad.Core.Layout (Borders (Borders, bordersName, bordersPick), Framing (framingAlone), Rect (Rect))
 import WMonad.Core.Model (emptyModel)
@@ -101,16 +102,14 @@ oneCycle = do
     (end, sent) <- served defaultConfig [cycleOf 1 5 [connected, opened 1]]
     end @?= Closed
     -- Positive control: the core places the window, so there is something to answer.
-    length (coreCommands defaultConfig placedOne) @?= 2
+    assertLength "the commands the core gives for one placed window" 2 (coreCommands defaultConfig placedOne)
     sent @?= [Finish (S.ManageFinish 1 (coreCommands defaultConfig placedOne))]
 
 twoCycles :: Assertion
 twoCycles = do
     (_, sent) <- served defaultConfig [cycleOf 1 5 [connected, opened 1], cycleOf 2 5 [opened 2]]
-    case sent of
-        [_, Finish (S.ManageFinish 2 commands)] ->
-            commands @?= coreCommands defaultConfig (placedOne <> [WindowOpened (window 2) (plainProps "w2")])
-        other -> assertFailure ("two answers, not " <> show other)
+    commands <- assertMatch "the frames sent for two cycles" (matching "two answers, the second to cycle 2" (\case [_, Finish (S.ManageFinish 2 commands)] -> Just commands; _ -> Nothing)) sent
+    commands @?= coreCommands defaultConfig (placedOne <> [WindowOpened (window 2) (plainProps "w2")])
 
 emptyCycle :: Assertion
 emptyCycle = do
@@ -130,10 +129,8 @@ records = do
     (_, quiet) <- served defaultConfig [cycleOf 1 5 [S.EventOutputConnected (O.Connected "" screen)]]
     quiet @?= [Finish (S.ManageFinish 1 [])]
     (_, sent) <- served defaultConfig [warnings 3, cycleOf 1 5 [S.EventOutputConnected (O.Connected "" screen)]]
-    case sent of
-        [Finish (S.ManageFinish 1 []), Batch (L.LogBatch [record] 0 3)] ->
-            (L.logRecordLevel record, L.logRecordTarget record) @?= (L.LevelWarn, "wm.runtime")
-        other -> assertFailure ("the answer, then a batch, not " <> show other)
+    record <- assertMatch "the frames sent under a filter of warnings" (matching "the answer, then a batch of one record" (\case [Finish (S.ManageFinish 1 []), Batch (L.LogBatch [record] 0 3)] -> Just record; _ -> Nothing)) sent
+    (L.logRecordLevel record, L.logRecordTarget record) @?= (L.LevelWarn, "wm.runtime")
 
 -- | Borders that throw once a second window shares the screen.
 crowdThrows :: Config
@@ -144,13 +141,11 @@ throwing = do
     let config = crowdThrows
     (end, sent) <- served config [warnings 1, cycleOf 1 5 [connected, opened 1, opened 2]]
     end @?= Closed
-    case sent of
-        [Finish (S.ManageFinish 1 commands), Batch (L.LogBatch recs 0 1)] -> do
-            map (\r -> (L.logRecordLevel r, L.logRecordTarget r)) recs @?= [(L.LevelError, "wm.runtime")]
-            -- The second window's step threw, so the answer is the step before it.
-            commands @?= coreCommands config placedOne
-            length commands @?= 2
-        other -> assertFailure ("an error record, then the answer, not " <> show other)
+    (commands, recs) <- assertMatch "the frames sent when a step throws" (matching "the answer, then a batch of records" (\case [Finish (S.ManageFinish 1 commands), Batch (L.LogBatch recs 0 1)] -> Just (commands, recs); _ -> Nothing)) sent
+    map (\r -> (L.logRecordLevel r, L.logRecordTarget r)) recs @?= [(L.LevelError, "wm.runtime")]
+    -- The second window's step threw, so the answer is the step before it.
+    commands @?= coreCommands config placedOne
+    assertLength "the commands of the step before the one that threw" 2 commands
 
 overflowing :: Assertion
 overflowing = do
@@ -163,9 +158,8 @@ afterDropped = do
     -- The second window's step throws; closing it then finds the model
     -- without it, which places the first alone, as before.
     (_, sent) <- served crowdThrows [cycleOf 1 5 [connected, opened 1, opened 2, S.EventWindowClosed (W.Closed 2), opened 3]]
-    case sent of
-        [Finish (S.ManageFinish 1 commands)] -> commands @?= coreCommands crowdThrows placedOne
-        other -> assertFailure ("one answer, not " <> show other)
+    commands <- assertMatch "the frames sent after a dropped step" (matching "one answer" (\case [Finish (S.ManageFinish 1 commands)] -> Just commands; _ -> Nothing)) sent
+    commands @?= coreCommands crowdThrows placedOne
 
 allThrow :: Assertion
 allThrow = do
@@ -192,6 +186,4 @@ ends = do
     bad @?= BadFrame ZeroLength
     -- A ManageStart frame whose map lacks its fields does not decode.
     (undecoded, _) <- served defaultConfig ["\0\0\0\3\x82\x05\xa0"]
-    case undecoded of
-        BadFrame _ -> pure ()
-        other -> assertFailure ("a bad frame, not " <> show other)
+    assertMatch_ "the end of a frame that does not decode" (matching "a BadFrame end" (\case BadFrame _ -> Just (); _ -> Nothing)) undecoded
