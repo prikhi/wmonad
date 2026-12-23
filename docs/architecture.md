@@ -214,21 +214,24 @@ itself:
 
 No answer for a **hard 2 s**, or three soft misses in 10 s, means the WM
 is hung. The compositor sends SIGTERM, then SIGKILL after 500 ms, and
-respawns the WM with backoff.
+starts the WM again at once.
 
 The WM's `Hello` must arrive within the **hello deadline**, a setting of
 its own, 2 s after the spawn by default. A late or undecodable hello is a
 failed start: the compositor ends the WM as it ends a hung one, and
-respawns it with backoff.
+starts it again at once.
 
 The key that triggered a killed cycle is not replayed into the new WM.
 So a hang that the same key always triggers cannot become a crash loop.
 
 These numbers are starting points, to be measured.
 
-**Fallback chain.** Repeated failures step down this chain. A refused
-hello steps down at once, since a retry would be refused again
-(section 4.2):
+**Fallback chain.** A failed WM starts again at once, with no backoff.
+Three failures within 30 s step down this chain. The count and the
+window are settings with those defaults. A failure is a failed start, a
+crash or a hung WM. A failed build is none, and the old WM keeps
+running. A refused hello steps down at once, since a retry would be
+refused again (section 4.2):
 
 1. the new generation
 2. the newest good generation the compositor would not refuse

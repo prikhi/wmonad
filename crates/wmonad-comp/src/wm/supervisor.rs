@@ -1,0 +1,436 @@
+//! The WM's supervisor: it starts the WM, watches it by pidfd, and starts
+//! it again when it fails (`docs/architecture.md`, section 2.4).
+//!
+//! A WM that fails starts again at once, with no backoff. Three failures
+//! within 30 s, the defaults of [`RestartPolicy`], step down to the next
+//! WM of the chain, and a refused hello steps down at once, since a retry
+//! would be refused again (ADR 0034). Past the last WM the session goes
+//! on without one: the session never ends because of the WM. A failure is
+//! a start that fails, a WM that does not spawn, or a joined WM that
+//! exits. Each WM gets a fresh random seed in its session start.
+//!
+//! Every start is scheduled on the event loop, so the supervisor never
+//! starts a WM inside the callback of the one before.
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::ffi::OsString;
+use std::os::fd::OwnedFd;
+use std::process::Child;
+use std::rc::Rc;
+use std::time::Duration;
+
+use smithay::reexports::calloop::generic::Generic;
+use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction};
+use tracing::{error, info, warn};
+use wmonad_proto::generated::session::{
+    Clock as StartClock, HelloVersion, SessionStart, SessionStartFacts,
+};
+
+use super::exchange::Agreed;
+use super::start::{StartFailure, StartTimes, WmStart, kill_and_reap, start_wm};
+use crate::log::Clock;
+
+/// A WM program and its arguments: one link of the fallback chain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WmCommand {
+    /// The program to run.
+    pub program: OsString,
+    /// Its arguments.
+    pub args: Vec<OsString>,
+}
+
+/// How many failures, how close together, step down the chain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RestartPolicy {
+    /// How many failures step down.
+    pub failures: usize,
+    /// How close together they must come.
+    pub within: Duration,
+}
+
+impl Default for RestartPolicy {
+    /// The owner's: three failures within 30 s.
+    fn default() -> Self {
+        Self {
+            failures: 3,
+            within: Duration::from_secs(30),
+        }
+    }
+}
+
+/// What the supervisor does after a failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Next {
+    /// Start the same WM again.
+    Restart,
+    /// Step down to the next WM of the chain.
+    StepDown,
+}
+
+/// The recent failures of one WM, under a policy.
+#[derive(Debug, Clone)]
+pub struct Failures {
+    policy: RestartPolicy,
+    /// When the failures inside the window came, the oldest first.
+    recent: VecDeque<Duration>,
+}
+
+impl Failures {
+    /// No failures yet.
+    #[must_use]
+    pub const fn new(policy: RestartPolicy) -> Self {
+        Self {
+            policy,
+            recent: VecDeque::new(),
+        }
+    }
+
+    /// Count a failure at `at` on the monotonic clock, and say what comes
+    /// next. A step down starts the count again.
+    pub fn count(&mut self, at: Duration) -> Next {
+        self.recent.push_back(at);
+        while let Some(&oldest) = self.recent.front() {
+            if at.saturating_sub(oldest) < self.policy.within {
+                break;
+            }
+            self.recent.pop_front();
+        }
+        if self.recent.len() >= self.policy.failures {
+            self.recent.clear();
+            Next::StepDown
+        } else {
+            Next::Restart
+        }
+    }
+
+    /// Forget every failure, as a step down does.
+    pub fn clear(&mut self) {
+        self.recent.clear();
+    }
+}
+
+/// What the supervisor tells the compositor.
+#[derive(Debug)]
+pub enum Supervised {
+    /// A WM joined its session.
+    Joined(JoinedWm),
+    /// No WM is left to start; the session goes on without one.
+    GaveUp,
+}
+
+/// A WM that joined, for the manage cycle to run on.
+#[derive(Debug)]
+pub struct JoinedWm {
+    /// Which WM of the chain it is, from 0.
+    pub link: usize,
+    /// The session start it was sent.
+    pub start: SessionStart,
+    /// The agreed version and the socket.
+    pub agreed: Agreed,
+}
+
+/// What the supervisor starts each WM with.
+#[derive(Debug, Clone)]
+pub struct SupervisorSettings {
+    /// The hello deadline and the grace period of an ended WM.
+    pub times: StartTimes,
+    /// When failures step down.
+    pub restarts: RestartPolicy,
+    /// The versions the compositor speaks.
+    pub ours: Vec<HelloVersion>,
+    /// What this session has.
+    pub facts: SessionStartFacts,
+}
+
+/// Where the supervisor reports.
+type Report<D> = Box<dyn FnMut(Supervised, &mut D)>;
+
+/// The supervisor's state, shared by the event loop's callbacks.
+struct State<D: 'static> {
+    handle: LoopHandle<'static, D>,
+    chain: Vec<WmCommand>,
+    /// The WM of the chain that starts now.
+    link: usize,
+    settings: SupervisorSettings,
+    clock: Box<dyn Clock>,
+    seeds: Box<dyn FnMut() -> u64>,
+    /// How many WMs this supervisor spawned.
+    spawns: u32,
+    failures: Failures,
+}
+
+/// The state and the report, apart, so a report never runs while the
+/// state is borrowed.
+struct Supervisor<D: 'static> {
+    state: RefCell<State<D>>,
+    report: RefCell<Report<D>>,
+}
+
+/// Start the first WM of `chain` on the event loop, and keep a WM running
+/// from then on, as the module says.
+///
+/// `seeds` gives each WM its random seed, `clock` times the failures and
+/// the session start, and `report` hears of each WM that joins, and of
+/// the end of the chain.
+pub fn supervise<D: 'static>(
+    handle: &LoopHandle<'static, D>,
+    chain: Vec<WmCommand>,
+    settings: SupervisorSettings,
+    clock: impl Clock,
+    seeds: impl FnMut() -> u64 + 'static,
+    report: impl FnMut(Supervised, &mut D) + 'static,
+) {
+    let failures = Failures::new(settings.restarts);
+    let supervisor = Rc::new(Supervisor {
+        state: RefCell::new(State {
+            handle: handle.clone(),
+            chain,
+            link: 0,
+            settings,
+            clock: Box::new(clock),
+            seeds: Box::new(seeds),
+            spawns: 0,
+            failures,
+        }),
+        report: RefCell::new(Box::new(report)),
+    });
+    schedule(&supervisor);
+}
+
+/// A seed from the kernel's random source, or from the clock when it fails.
+#[must_use]
+pub fn random_seed() -> u64 {
+    let mut bytes = [0_u8; 8];
+    match rustix::rand::getrandom(&mut bytes, rustix::rand::GetRandomFlags::empty()) {
+        Ok(8) => u64::from_ne_bytes(bytes),
+        outcome => {
+            warn!(
+                ?outcome,
+                "no random seed came from the kernel; seeding from the clock"
+            );
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| {
+                    u64::try_from(since.as_nanos() & u128::from(u64::MAX)).unwrap_or(0)
+                })
+        }
+    }
+}
+
+/// Start the current WM on the loop's next idle turn, or give up when the
+/// chain is spent.
+fn schedule<D: 'static>(supervisor: &Rc<Supervisor<D>>) {
+    let handle = supervisor.state.borrow().handle.clone();
+    let next = Rc::clone(supervisor);
+    handle.insert_idle(move |data| start(&next, data));
+}
+
+/// Start the current WM.
+fn start<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
+    let (handle, command, link, times, ours, start) = {
+        let mut state = supervisor.state.borrow_mut();
+        let Some(command) = state.chain.get(state.link).cloned() else {
+            return;
+        };
+        let start = SessionStart {
+            rng_seed: (state.seeds)(),
+            spawn: state.spawns,
+            facts: state.settings.facts,
+            clock: start_clock(state.clock.as_ref()),
+        };
+        state.spawns += 1;
+        (
+            state.handle.clone(),
+            command,
+            state.link,
+            state.settings.times,
+            state.settings.ours.clone(),
+            start,
+        )
+    };
+    let ended = Rc::clone(supervisor);
+    let sent = start;
+    let begun = start_wm(
+        &handle,
+        &command.program,
+        &command.args,
+        times,
+        ours,
+        start,
+        move |end, at_end| started(&ended, link, sent, end, at_end),
+    );
+    if let Err(err) = begun {
+        warn!(%err, link, "the WM could not start");
+        failed(supervisor, data);
+    }
+}
+
+/// The time of a session start, from the supervisor's clock.
+fn start_clock(clock: &dyn Clock) -> StartClock {
+    StartClock {
+        monotonic: u64::try_from(clock.mono().as_millis()).unwrap_or(u64::MAX),
+        unix: clock.wall().as_millisecond(),
+    }
+}
+
+/// A start ended: watch the WM that joined, or count the failure.
+fn started<D: 'static>(
+    supervisor: &Rc<Supervisor<D>>,
+    link: usize,
+    start: SessionStart,
+    end: WmStart,
+    data: &mut D,
+) {
+    match end {
+        WmStart::Joined(joined) => {
+            watch(supervisor, joined.child, joined.pidfd, data);
+            let mut report = supervisor.report.borrow_mut();
+            report(
+                Supervised::Joined(JoinedWm {
+                    link,
+                    start,
+                    agreed: joined.agreed,
+                }),
+                data,
+            );
+        }
+        WmStart::Failed(failure) => match failure.why {
+            StartFailure::Refused(_) => step_down(supervisor, data),
+            StartFailure::Hello(_) => failed(supervisor, data),
+        },
+    }
+}
+
+/// Reap the joined WM once its pidfd says it exited, and count that as a
+/// failure.
+fn watch<D: 'static>(supervisor: &Rc<Supervisor<D>>, child: Child, pidfd: OwnedFd, data: &mut D) {
+    let handle = supervisor.state.borrow().handle.clone();
+    let pid = child.id();
+    let slot = Rc::new(RefCell::new(Some(child)));
+    let watched = Rc::clone(&slot);
+    let exited = Rc::clone(supervisor);
+    let inserted = handle.insert_source(
+        Generic::new(pidfd, Interest::READ, Mode::Level),
+        move |_, _, at_exit| {
+            let mut held = watched.borrow_mut();
+            let Some(running) = held.as_mut() else {
+                return Ok(PostAction::Remove);
+            };
+            match running.try_wait() {
+                Ok(Some(status)) => {
+                    warn!(pid, %status, "the WM exited");
+                    *held = None;
+                    drop(held);
+                    failed(&exited, at_exit);
+                    Ok(PostAction::Remove)
+                }
+                Ok(None) => Ok(PostAction::Continue),
+                Err(err) => {
+                    // Only a child that is not ours fails here, so watching
+                    // on would spin; stop, and say so.
+                    error!(pid, %err, "could not reap the WM; it is no longer watched");
+                    *held = None;
+                    Ok(PostAction::Remove)
+                }
+            }
+        },
+    );
+    if let Err(err) = inserted {
+        // Nothing can watch the WM, so end it here: a WM no one watches
+        // could not be restarted.
+        warn!(pid, err = %err.error, "could not watch the WM; killing it");
+        if let Some(mut running) = slot.borrow_mut().take() {
+            let _ = kill_and_reap(&mut running);
+        }
+        failed(supervisor, data);
+    }
+}
+
+/// Count a failure of the current WM, and start it again or step down.
+fn failed<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
+    let next = {
+        let mut state = supervisor.state.borrow_mut();
+        let now = state.clock.mono();
+        state.failures.count(now)
+    };
+    match next {
+        Next::Restart => {
+            info!("starting the WM again");
+            schedule(supervisor);
+        }
+        Next::StepDown => step_down(supervisor, data),
+    }
+}
+
+/// Move to the next WM of the chain, or give up past its end.
+fn step_down<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
+    let left = {
+        let mut state = supervisor.state.borrow_mut();
+        state.link += 1;
+        state.failures.clear();
+        state.link < state.chain.len()
+    };
+    if left {
+        warn!("the WM keeps failing; stepping down to the next WM");
+        schedule(supervisor);
+    } else {
+        error!("no WM is left to start; the session goes on without one");
+        let mut report = supervisor.report.borrow_mut();
+        report(Supervised::GaveUp, data);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const fn at(seconds: u64) -> Duration {
+        Duration::from_secs(seconds)
+    }
+
+    #[test]
+    fn the_third_failure_within_the_window_steps_down() {
+        let mut failures = Failures::new(RestartPolicy::default());
+        assert_eq!(
+            [
+                failures.count(at(0)),
+                failures.count(at(10)),
+                failures.count(at(29))
+            ],
+            [Next::Restart, Next::Restart, Next::StepDown]
+        );
+    }
+
+    #[test]
+    fn failures_further_apart_than_the_window_restart_forever() {
+        let mut failures = Failures::new(RestartPolicy::default());
+        let nexts: Vec<Next> = (0..10).map(|n| failures.count(at(n * 15))).collect();
+        assert_eq!(nexts, vec![Next::Restart; 10]);
+    }
+
+    #[test]
+    fn a_failure_exactly_the_window_after_another_does_not_count_it() {
+        let mut failures = Failures::new(RestartPolicy::default());
+        failures.count(at(0));
+        failures.count(at(1));
+        // The window drops the failure at 0 s, so two are left.
+        assert_eq!(failures.count(at(30)), Next::Restart);
+        // 1 s, 30 s and 30.5 s lie within 30 s.
+        assert_eq!(
+            failures.count(Duration::from_millis(30_500)),
+            Next::StepDown
+        );
+    }
+
+    #[test]
+    fn a_step_down_starts_the_count_again() {
+        let mut failures = Failures::new(RestartPolicy {
+            failures: 2,
+            within: at(30),
+        });
+        assert_eq!(failures.count(at(0)), Next::Restart);
+        assert_eq!(failures.count(at(1)), Next::StepDown);
+        assert_eq!(failures.count(at(2)), Next::Restart);
+    }
+}

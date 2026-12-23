@@ -295,7 +295,7 @@ fn signal(pidfd: &OwnedFd, signal: Signal) {
 
 /// Kill `child` and wait for it, for a start that cannot be watched, and
 /// its exit status.
-fn kill_and_reap(child: &mut Child) -> Option<ExitStatus> {
+pub(super) fn kill_and_reap(child: &mut Child) -> Option<ExitStatus> {
     if let Err(err) = child.kill() {
         debug!(%err, "could not kill the WM");
     }
