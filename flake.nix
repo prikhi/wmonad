@@ -216,20 +216,14 @@
 
           # The committed codecs are what `xtask gen` writes from the schemas:
           # generating them again with the same formatters changes nothing.
+          # It reads the whole tracked tree, so no list of the generator's
+          # folders can fall behind the generator.
           wmonad-gen =
             pkgs.runCommand "wmonad-gen"
               {
                 src = lib.fileset.toSource {
                   root = ./.;
-                  fileset = lib.fileset.unions [
-                    ./protocol
-                    ./crates/wmonad-proto/fixture
-                    ./crates/wmonad-proto/src/generated
-                    ./crates/wmonad-proto/src/fixture
-                    ./haskell/wmonad/wmonad.cabal
-                    ./haskell/wmonad/runtime/WMonad/Protocol/Generated
-                    ./haskell/wmonad/test/WMonad/Protocol/Fixture
-                  ];
+                  fileset = ./.;
                 };
                 nativeBuildInputs = [
                   rustToolchain
