@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -24,7 +24,12 @@ build script for anything custom ("minimum required, w/ a build script
 like my ~/.config/xmonad/build if something custom needed?"). The front
 door detects `stack.yaml` and `flake.nix`, but each is weighed for the
 MVP: "consider if they are MVP worthy or deferred, based on the size of
-the ask". The generation path stands ("sure").
+the ask". The generation path stands ("sure"). Plain `ghc` stays: "we'd
+want to support plain ghc as soon as we publish anyways". The owner
+accepted the decision in session on the same day, with stack and a git
+`extra-deps` entry as the way to the library before Hackage: "the first,
+we don't need the MVP to add in a hack around the fact that we haven't
+published to hackage yet".
 
 ## Decision
 
