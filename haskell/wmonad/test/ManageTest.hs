@@ -12,13 +12,12 @@ import Data.Kind (Type)
 import Data.Proxy (Proxy (Proxy))
 import Data.Text qualified as Text
 import Effectful (runEff)
-import Test.Assert (assertLength, assertMatch, assertMatch_, matching)
+import Test.Assert (assertLength, assertMatch, assertMatch_, matching, throwsWhenForced)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Core (Config (configBorders), Effect, Event (Event), EventKind (OutputConnected, Started, WindowOpened), defaultConfig)
 import WMonad.Core.Layout (Borders (Borders, bordersName, bordersPick), Framing (framingAlone), Rect (Rect))
 import WMonad.Core.Model (emptyModel)
-import WMonad.Core.Model.Tag (mkOutputId)
 import WMonad.Core.Random (Seed (Seed))
 import WMonad.Core.Time (Time (Time))
 import WMonad.Protocol.Generated.Log qualified as L
@@ -30,7 +29,7 @@ import WMonad.Runtime.Frame (Frame (frameNumber), FrameError (ZeroLength), encod
 import WMonad.Runtime.Hello (Agreed (Agreed))
 import WMonad.Runtime.Manage (ServeEnd (BadFrame, Closed, UnexpectedFrame), serve, wireCommand)
 import WMonad.Runtime.Socket (runScriptedSocket)
-import WMonad.Test (plainProps, runUnlogged, window)
+import WMonad.Test (outputNamed, plainProps, runUnlogged, window)
 import WMonad.Test.Session (sessionStart)
 
 tests :: TestTree
@@ -94,7 +93,7 @@ coreCommands config kinds =
 
 -- | The core's events for 'connected' and @opened 1@.
 placedOne :: [EventKind]
-placedOne = [OutputConnected (either (error . show) id (mkOutputId "DP-1")) (Rect 0 0 1000 800), WindowOpened (window 1) (plainProps "w1")]
+placedOne = [OutputConnected (outputNamed "DP-1") (Rect 0 0 1000 800), WindowOpened (window 1) (plainProps "w1")]
 
 oneCycle :: Assertion
 oneCycle = do
@@ -133,7 +132,7 @@ records = do
 
 -- | Borders that throw once a second window shares the screen.
 crowdThrows :: Config
-crowdThrows = defaultConfig{configBorders = Borders{bordersName = bordersName (configBorders defaultConfig), bordersPick = \framing -> framingAlone framing || error "boom"}}
+crowdThrows = defaultConfig{configBorders = Borders{bordersName = bordersName (configBorders defaultConfig), bordersPick = \framing -> framingAlone framing || throwsWhenForced}}
 
 coreRecords :: Assertion
 coreRecords = do

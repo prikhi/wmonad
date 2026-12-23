@@ -7,7 +7,7 @@ module LogTest (tests) where
 import Control.Exception (evaluate)
 import Data.Functor (($>))
 import Data.Text qualified as Text
-import Test.Assert (assertEndsWith, assertJust, assertLength, assertMatch, matching)
+import Test.Assert (assertEndsWith, assertJust, assertLength, assertMatch, matching, throwsWhenForced)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Core.Log
@@ -61,13 +61,13 @@ infoOnly = Filter (Through Info) []
 
 heldBack :: Assertion
 heldBack = do
-    let (result, records) = runLogW infoOnly ((logDebug (error "boom") *> logWith Trace userTarget [error "boom"] "x") $> (3 :: Int))
+    let (result, records) = runLogW infoOnly ((logDebug throwsWhenForced *> logWith Trace userTarget [throwsWhenForced] "x") $> (3 :: Int))
     _ <- evaluate (length records)
     (result, length records) @?= (3, 0)
 
 letThrough :: Assertion
 letThrough = do
-    let (_, records) = runLogW (Filter (Through Debug) []) (logDebug (error "boom"))
+    let (_, records) = runLogW (Filter (Through Debug) []) (logDebug throwsWhenForced)
     -- One record, whose message would throw only if forced.
     assertLength "the records of a debug call under a debug filter" 1 records
 
