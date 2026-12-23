@@ -38,4 +38,5 @@
 #     - {name: [X.Internal, X.Internal.**], within: [X, X.**]}
 - modules:
     - {name: Debug.Trace, within: [], message: "Debug.Trace prints to stderr: log it (docs/agents/logging.md)"}
+    - {name: [WMonad.Core.Log.Internal, WMonad.Core.Log.Internal.**], within: [WMonad.Core.Log, WMonad.Core.Log.**]}
     - {name: [WMonad.Runtime.Control.Internal, WMonad.Runtime.Control.Internal.**], within: [WMonad.Runtime.Control, WMonad.Runtime.Control.**]}
