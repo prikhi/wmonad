@@ -11,8 +11,10 @@
 //! `docs/adr/0019-wm-socket-on-stdin-without-a-death-signal.md` records the
 //! decision.
 
+pub mod cycle;
 pub mod exchange;
 pub mod hello;
+pub mod session;
 pub mod start;
 pub mod supervisor;
 

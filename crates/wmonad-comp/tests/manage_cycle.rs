@@ -1,0 +1,274 @@
+//! The compositor's side of the manage cycle on a joined WM's socket:
+//! events go out in one `ManageStart`, the answer to the cycle in flight
+//! comes back as commands, events during a cycle wait for the next, a late
+//! answer is dropped, and a frame the WM may not send, a frame over the
+//! cap, the WM closing, or a WM that reads too slowly ends the session. A
+//! fake WM plays the other end.
+
+#![expect(
+    clippy::expect_used,
+    reason = "the test's helpers are test code and should fail loudly"
+)]
+
+use std::time::Duration;
+
+use jiff::Timestamp;
+use smithay::reexports::calloop::EventLoop;
+use test_assert::assert_matches;
+use wmonad_comp::wm::exchange::Agreed;
+use wmonad_comp::wm::session::{SessionEnd, SessionReport, WmSession};
+use wmonad_proto::frame::{self, FrameError};
+use wmonad_proto::generated::log::LogBatch;
+use wmonad_proto::generated::session::{
+    Command, Event, FRAME_CAP, HelloAck, ManageFinish, ManageStart,
+};
+use wmonad_proto::generated::windows::{Closed, Opened, Props, Raise};
+use wmonad_test_support::clock::FakeClock;
+use wmonad_test_support::turns::until_filled;
+use wmonad_test_support::wm::{FakeWm, session_start};
+
+/// What the session reported, in order.
+type Reports = Vec<SessionReport>;
+
+/// A session on one end of a socket pair, and the fake WM on the other.
+struct Run {
+    event_loop: EventLoop<'static, Reports>,
+    session: WmSession<Reports>,
+    wm: FakeWm,
+    reports: Reports,
+    clock: FakeClock,
+}
+
+impl Run {
+    /// A session whose hello left `rest` unread.
+    #[track_caller]
+    fn with_rest(rest: Vec<u8>) -> Self {
+        let event_loop = EventLoop::try_new().expect("make an event loop");
+        let (socket, wm) = FakeWm::pair();
+        socket.set_nonblocking(true).expect("a non-blocking socket");
+        let clock = FakeClock::at(Timestamp::UNIX_EPOCH);
+        let agreed = Agreed {
+            ack: HelloAck { major: 1, minor: 0 },
+            socket,
+            rest,
+        };
+        let session = WmSession::open(
+            &event_loop.handle(),
+            agreed,
+            clock.clone(),
+            |report, reports: &mut Reports| reports.push(report),
+        )
+        .expect("open the session");
+        Self {
+            event_loop,
+            session,
+            wm,
+            reports: Vec::new(),
+            clock,
+        }
+    }
+
+    #[track_caller]
+    fn new() -> Self {
+        Self::with_rest(Vec::new())
+    }
+
+    /// Dispatch once, without waiting.
+    #[track_caller]
+    fn turn(&mut self) {
+        self.event_loop
+            .dispatch(Some(Duration::ZERO), &mut self.reports)
+            .expect("dispatch");
+    }
+
+    /// Dispatch until the session reported `count` times in all.
+    #[track_caller]
+    fn until_reports(&mut self, count: usize) {
+        let Self {
+            event_loop,
+            reports,
+            ..
+        } = self;
+        until_filled("report", &mut None, |done| {
+            event_loop
+                .dispatch(Some(Duration::from_millis(50)), reports)
+                .expect("dispatch");
+            if reports.len() >= count {
+                *done = Some(());
+            }
+        });
+    }
+
+    /// The session's end, once it came, as the last report.
+    #[track_caller]
+    fn ended(&mut self) -> &SessionEnd {
+        self.until_reports(self.reports.len() + 1);
+        assert_matches!("the last report", self.reports.last(), Some(SessionReport::Ended(why)) => why)
+    }
+}
+
+const fn closed(window: u64) -> Event {
+    Event::WindowClosed(Closed { window })
+}
+
+const fn raise(window: u64) -> Command {
+    Command::Raise(Raise { window })
+}
+
+/// The commands of each report that carries commands.
+fn commands(reports: &Reports) -> Vec<Vec<Command>> {
+    let mut all = Vec::new();
+    for report in reports {
+        if let SessionReport::Commands(commands) = report {
+            all.push(commands.clone());
+        }
+    }
+    all
+}
+
+#[test]
+fn waits_events_go_out_in_one_manage_start_and_the_answer_comes_back() {
+    let mut run = Run::new();
+    run.clock.advance(Duration::from_millis(1500));
+    run.session.push(closed(1));
+    run.session.push(closed(2));
+    run.turn();
+    let start: ManageStart = run.wm.read_message();
+    assert_eq!(
+        (start.seq, start.now, start.events),
+        (1, 1500, vec![closed(1), closed(2)])
+    );
+    run.wm.send_message(&ManageFinish {
+        seq: 1,
+        commands: vec![raise(1)],
+    });
+    run.until_reports(1);
+    assert_eq!(commands(&run.reports), [vec![raise(1)]]);
+    assert!(!run.session.ended(), "the session ended after one cycle");
+}
+
+#[test]
+fn waits_events_during_a_cycle_go_out_together_after_its_answer() {
+    let mut run = Run::new();
+    run.session.push(closed(1));
+    run.turn();
+    let first: ManageStart = run.wm.read_message();
+    run.session.push(closed(2));
+    run.turn();
+    run.session.push(closed(3));
+    run.turn();
+    run.wm.send_message(&ManageFinish {
+        seq: first.seq,
+        commands: Vec::new(),
+    });
+    run.until_reports(1);
+    run.turn();
+    let second: ManageStart = run.wm.read_message();
+    assert_eq!((second.seq, second.events), (2, vec![closed(2), closed(3)]));
+}
+
+#[test]
+fn waits_a_late_answer_is_dropped() {
+    let mut run = Run::new();
+    run.session.push(closed(1));
+    run.turn();
+    let start: ManageStart = run.wm.read_message();
+    run.wm.send_message(&ManageFinish {
+        seq: start.seq + 6,
+        commands: vec![raise(7)],
+    });
+    run.wm.send_message(&ManageFinish {
+        seq: start.seq,
+        commands: vec![raise(1)],
+    });
+    run.until_reports(1);
+    run.turn();
+    assert_eq!(commands(&run.reports), [vec![raise(1)]]);
+}
+
+#[test]
+fn waits_a_log_batch_is_taken_without_ending_the_session() {
+    let mut run = Run::new();
+    run.session.push(closed(1));
+    run.turn();
+    let start: ManageStart = run.wm.read_message();
+    run.wm.send_message(&LogBatch {
+        records: Vec::new(),
+        dropped: 0,
+        filter_generation: 0,
+    });
+    run.wm.send_message(&ManageFinish {
+        seq: start.seq,
+        commands: Vec::new(),
+    });
+    run.until_reports(1);
+    assert_eq!(commands(&run.reports), [Vec::new()]);
+}
+
+#[test]
+fn waits_the_bytes_after_the_hello_are_read_first() {
+    // A second session start, which the WM may never send, came with the
+    // hello's last read.
+    let rest = frame::encode_frame(&session_start()).expect("encode a frame");
+    let mut run = Run::with_rest(rest);
+    assert_matches!("the end", run.ended(), SessionEnd::Unexpected(4));
+    run.wm.read_end();
+}
+
+#[test]
+fn waits_a_frame_the_wm_may_not_send_ends_the_session_and_closes_it() {
+    let mut run = Run::new();
+    run.wm.send_message(&session_start());
+    assert_matches!("the end", run.ended(), SessionEnd::Unexpected(4));
+    run.wm.read_end();
+}
+
+#[test]
+fn waits_a_frame_over_the_cap_ends_the_session() {
+    let mut run = Run::new();
+    run.wm.send(&(FRAME_CAP + 1).to_be_bytes());
+    assert_matches!(
+        "the end",
+        run.ended(),
+        SessionEnd::Frame(FrameError::OverCap { .. })
+    );
+}
+
+#[test]
+fn waits_the_wm_closing_its_end_ends_the_session() {
+    let mut run = Run::new();
+    run.wm.close();
+    assert_matches!("the end", run.ended(), SessionEnd::Closed);
+}
+
+#[test]
+fn waits_a_wm_that_reads_too_slowly_is_hung() {
+    // Each cycle carries a 9 MiB title; the fake answers every cycle but
+    // reads nothing, so the cycles pile up past 32 MiB unwritten.
+    let mut run = Run::new();
+    let title = "x".repeat(9 * 1024 * 1024);
+    for seq in 1..=5 {
+        run.session.push(Event::WindowOpened(Opened {
+            window: seq,
+            props: Props {
+                title: title.clone(),
+                app_id: String::new(),
+                x11: None,
+            },
+        }));
+        run.turn();
+        if run.session.ended() {
+            break;
+        }
+        run.wm.send_message(&ManageFinish {
+            seq,
+            commands: Vec::new(),
+        });
+        run.until_reports(usize::try_from(seq).expect("a small number"));
+    }
+    assert_matches!(
+        "the last report",
+        run.reports.last(),
+        Some(SessionReport::Ended(SessionEnd::Hung))
+    );
+}

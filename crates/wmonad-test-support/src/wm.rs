@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use wmonad_proto::frame::{self, HELLO_CAP, MAGIC};
 use wmonad_proto::generated::session::{
-    Clock, Hello, HelloAck, HelloRefused, HelloVersion, SessionStart, SessionStartFacts,
+    Clock, FRAME_CAP, Hello, HelloAck, HelloRefused, HelloVersion, SessionStart, SessionStartFacts,
 };
 use wmonad_proto::wire::Framed;
 
@@ -152,6 +152,37 @@ impl FakeWm {
         self.input.drain(..count).collect()
     }
 
+    /// The next frame the compositor sends, read as an `M`.
+    ///
+    /// # Panics
+    ///
+    /// When it does not come whole within the read bound, or is not an `M`.
+    #[must_use]
+    #[track_caller]
+    pub fn read_message<M: Framed>(&mut self) -> M {
+        loop {
+            let taken = frame::take_frame(FRAME_CAP, &self.input).expect("a frame");
+            if let Some((frame, rest)) = taken {
+                let message = frame.message().expect("a message of the type asked for");
+                let used = self.input.len() - rest.len();
+                self.input.drain(..used);
+                return message;
+            }
+            self.read_more();
+        }
+    }
+
+    /// Send `message` as one frame.
+    ///
+    /// # Panics
+    ///
+    /// When it does not encode, or the write fails.
+    #[track_caller]
+    pub fn send_message<M: Framed>(&mut self, message: &M) {
+        let bytes = frame::encode_frame(message).expect("encode the message");
+        self.send(&bytes);
+    }
+
     /// Whether the compositor closed its end, once what it sent is read.
     ///
     /// # Panics
@@ -190,7 +221,7 @@ impl FakeWm {
         loop {
             match self.stream.read(&mut buf) {
                 Ok(0) => panic!(
-                    "the compositor closed its end after {} bytes of an answer",
+                    "the compositor closed its end after {} bytes of what it sent",
                     self.input.len()
                 ),
                 Ok(read) => {
@@ -199,7 +230,7 @@ impl FakeWm {
                 }
                 Err(err) if err.kind() == ErrorKind::Interrupted => {}
                 Err(err) => panic!(
-                    "no answer within {READ_WAIT:?}, {} bytes in: {err}",
+                    "nothing more within {READ_WAIT:?}, {} bytes in: {err}",
                     self.input.len()
                 ),
             }
