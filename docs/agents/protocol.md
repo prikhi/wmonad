@@ -15,13 +15,15 @@ File names here are the design. Where the code differs, the code is the truth.
 - Work happens in batches: the compositor sends one
   `ManageStart{seq, events}`, the WM answers with one
   `ManageFinish{seq, commands}`. Frames are CBOR.
-- The hello is the first message each side sends: it says which protocol
-  version the side speaks. Its own shape never changes.
+- Each side starts its stream with the magic `wmnd`, then its hello
+  frame. The WM's `Hello` lists the versions it speaks, and the
+  compositor's `HelloAck` names the one both use, with `SessionStart` after
+  it (`docs/adr/0034-the-transport-and-a-frozen-hello.md`).
 - The protocol has one version, `major.minor`. Messages are grouped into
   families by subject (windows, outputs, input, status, session, log). A
   family has no version of its own.
-- On a major mismatch the compositor starts the stock WM (the default
-  config that ships with wmonad), which always matches.
+- On a major mismatch the compositor refuses the WM, and the fallback
+  chain follows (`docs/architecture.md`, section 2.4).
 - On a version mismatch the compositor shows a notice (never a prompt)
   that suggests restarting the session. `wmonad doctor` reports the fix.
 
@@ -41,15 +43,20 @@ File names here are the design. Where the code differs, the code is the truth.
 - Never reuse or renumber a key, remove a required field or change a
   field's type. Needing to means a new major version: ask first and write
   a decision record in `docs/adr/`.
-- Never change the hello's shape. It holds no enum and no oneof, so any
-  build reads any peer's hello.
+- Never change the magic, the hello's type numbers 1 to 3, or the
+  framing or cap of a hello frame.
+  Never change the meaning of a hello key, or remove one. The hello keys
+  are those of `Hello`, `HelloAck`, `HelloRefused` and a version entry.
+  A new hello key is optional, takes a number up to 23 and carries no
+  bulk data. The hello holds no enum and no oneof, so any build reads any
+  peer's hello.
 - Every message has valid and invalid examples in `protocol/vectors/`,
   which both sides decode in their tests. Released vectors are never
   edited or removed.
 - Change both sides in the same pull request: the schema, the Rust handler, the
   Haskell handler and both test fakes.
 - WM logic never reads the wall clock or a random source. Use the batch's
-  `now`, the hello's clock record and the generator seeded from
+  `now`, the clock record in `SessionStart` and the generator seeded from
   `rng_seed`, so any trace replays exactly.
 - Leave the fields reserved for accessibility, input-method preedit and
   commit, and HDR and color hints alone.
