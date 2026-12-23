@@ -98,6 +98,17 @@ message Exact {
   uint32 count = 1 [(wmonad.since) = 0];
 }
 
+// A record that holds another record twice, once optional, so it derives
+// `Copy` as that record does.
+message Corners {
+  option (wmonad.message_since) = 0;
+
+  // The first corner.
+  Exact first = 1 [(wmonad.since) = 0];
+  // The second corner, when there is one.
+  optional Exact second = 2 [(wmonad.since) = 0];
+}
+
 // A map of floats, so it cannot derive `Eq`.
 message Scores {
   option (wmonad.message_since) = 0;
