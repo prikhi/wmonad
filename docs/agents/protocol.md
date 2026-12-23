@@ -11,7 +11,8 @@ File names here are the design. Where the code differs, the code is the truth.
   uses only the Protocol Buffers IDL: the wire is CBOR, and a field's
   number is its CBOR key. `just gen` runs the generator, which writes the
   Rust codecs (`wmonad-proto`) and the Haskell codecs (committed inside
-  `haskell/wmonad/`).
+  `haskell/wmonad/`). For the tests, it also writes a generator and a
+  round trip of every message and enum in each language.
 - Work happens in batches: the compositor sends one
   `ManageStart{seq, events}`, the WM answers with one
   `ManageFinish{seq, commands}`. Frames are CBOR.
@@ -37,6 +38,12 @@ File names here are the design. Where the code differs, the code is the truth.
   minor it arrived in: `wmonad.since` on a field, `wmonad.message_since`,
   `wmonad.enum_since` or `wmonad.value_since` on the others. A new field
   is optional.
+- Every change on the wire raises the version, before the first release
+  too. A new element's `since` is the minor after the newest one in
+  `protocol/versions.lock`, and `just gen` adds that version's line. If
+  another branch took that minor first, move your `since` to the next one
+  and run `just gen` again. Never edit or remove a line that `master`
+  holds.
 - Readers skip keys they do not know, but refuse an enum value or oneof
   variant the schema lacks as a decode error. So before sending one, check
   that the protocol version from the hello has it.
