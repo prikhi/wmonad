@@ -361,7 +361,7 @@ fn waits_the_tap_hears_the_session_both_ways_and_not_the_bytes_of_the_hello() {
     };
     let mut run = Run::tapped(
         frame::encode_frame(&late).expect("encode a frame"),
-        tap.clone(),
+        Rc::<RecordingTap>::clone(&tap),
     );
     run.session.push(closed(1));
     run.turn();
