@@ -9,10 +9,6 @@
     reason = "the test client's helpers are test code and should fail loudly"
 )]
 
-mod support;
-
-use std::ffi::OsStr;
-use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 
 use wayland_client::protocol::{wl_compositor, wl_keyboard, wl_registry, wl_seat, wl_surface};
@@ -21,19 +17,9 @@ use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_ba
 use wmonad_comp::chords::ReservedAction;
 use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{Level, Value};
-
-/// xkb keycodes: the evdev code plus 8.
-const LEFT_META: u32 = 133;
-const LEFT_SHIFT: u32 = 50;
-const KEY_Q: u32 = 24;
-const KEY_A: u32 = 38;
-const LEFT_CTRL: u32 = 37;
-const KEY_ENTER: u32 = 36;
-/// The same keys as `wl_keyboard` reports them: evdev codes.
-const EVDEV_Q: u32 = 16;
-const EVDEV_A: u32 = 30;
-const EVDEV_LEFT_CTRL: u32 = 29;
-const EVDEV_ENTER: u32 = 28;
+use wmonad_test_support::control::Fixture;
+use wmonad_test_support::keys::{A, ENTER, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
+use wmonad_test_support::log::capture;
 
 /// What the test client has seen.
 #[derive(Default)]
@@ -284,16 +270,16 @@ fn reserved_chords_never_reach_the_focused_client() {
     client.open_window(&mut headless);
 
     // Positive control: a plain key reaches the window.
-    assert_eq!(headless.key(KEY_A, true), None);
-    assert_eq!(headless.key(KEY_A, false), None);
+    assert_eq!(headless.key(A.xkb(), true), None);
+    assert_eq!(headless.key(A.xkb(), false), None);
 
     // mod+q restarts the WM; mod+shift+q quits.
-    assert_eq!(headless.key(LEFT_META, true), None);
-    assert_eq!(headless.key(KEY_Q, true), Some(ReservedAction::RestartWm));
-    assert_eq!(headless.key(KEY_Q, false), None);
-    assert_eq!(headless.key(LEFT_SHIFT, true), None);
-    let records = support::capture("info", || {
-        assert_eq!(headless.key(KEY_Q, true), Some(ReservedAction::Quit));
+    assert_eq!(headless.key(LEFT_META.xkb(), true), None);
+    assert_eq!(headless.key(Q.xkb(), true), Some(ReservedAction::RestartWm));
+    assert_eq!(headless.key(Q.xkb(), false), None);
+    assert_eq!(headless.key(LEFT_SHIFT.xkb(), true), None);
+    let records = capture("info", || {
+        assert_eq!(headless.key(Q.xkb(), true), Some(ReservedAction::Quit));
     });
     let quit = records.last().expect("the quit chord is logged").draft();
     assert_eq!(
@@ -301,20 +287,23 @@ fn reserved_chords_never_reach_the_focused_client() {
         (Level::Info, "comp.input")
     );
     assert!(quit.message.contains("quit chord"), "{}", quit.message);
-    assert_eq!(headless.key(KEY_Q, false), None);
+    assert_eq!(headless.key(Q.xkb(), false), None);
     client.exchange(&mut headless);
 
-    assert!(client.seen.keys.contains(&EVDEV_A), "the plain key arrives");
     assert!(
-        client.seen.released.contains(&EVDEV_A),
+        client.seen.keys.contains(&A.evdev()),
+        "the plain key arrives"
+    );
+    assert!(
+        client.seen.released.contains(&A.evdev()),
         "the plain key's release arrives"
     );
     assert!(
-        !client.seen.released.contains(&EVDEV_Q),
+        !client.seen.released.contains(&Q.evdev()),
         "a reserved chord's release reaches no client"
     );
     assert!(
-        !client.seen.keys.contains(&EVDEV_Q),
+        !client.seen.keys.contains(&Q.evdev()),
         "a reserved chord's key reaches no client"
     );
 }
@@ -328,16 +317,16 @@ fn keys_held_when_focus_is_lost_are_released() {
     client.open_window(&mut headless);
 
     // Positive control: Enter pressed with Ctrl held carries Ctrl.
-    headless.key(LEFT_CTRL, true);
-    headless.key(KEY_ENTER, true);
-    headless.key(KEY_ENTER, false);
+    headless.key(LEFT_CTRL.xkb(), true);
+    headless.key(ENTER.xkb(), true);
+    headless.key(ENTER.xkb(), false);
     client.exchange(&mut headless);
     let (_, with_ctrl) = *client.seen.keys_with_mods.last().expect("Enter arrived");
     assert_ne!(with_ctrl, 0, "Enter with Ctrl held carries a modifier");
 
     // The host takes focus away while Ctrl is down; its release never
     // reaches the compositor.
-    let records = support::capture("debug", || headless.focus_lost());
+    let records = capture("debug", || headless.focus_lost());
     let released = records
         .iter()
         .map(|r| r.draft())
@@ -346,16 +335,16 @@ fn keys_held_when_focus_is_lost_are_released() {
     assert_eq!(released.level, Level::Debug);
     assert_eq!(released.target.as_str(), "comp.input");
     assert_eq!(released.fields, [("keys".to_owned(), Value::Uint(1))]);
-    headless.key(KEY_ENTER, true);
+    headless.key(ENTER.xkb(), true);
     client.exchange(&mut headless);
 
     assert!(
-        client.seen.released.contains(&EVDEV_LEFT_CTRL),
+        client.seen.released.contains(&LEFT_CTRL.evdev()),
         "the client sees Ctrl released"
     );
     assert_eq!(
         client.seen.keys_with_mods.last(),
-        Some(&(EVDEV_ENTER, 0)),
+        Some(&(ENTER.evdev(), 0)),
         "Enter after the focus loss carries no modifier"
     );
 }
@@ -368,42 +357,31 @@ fn a_chord_held_when_focus_is_lost_still_reaches_no_client() {
     client.exchange(&mut headless);
     client.open_window(&mut headless);
 
-    headless.key(LEFT_META, true);
-    assert_eq!(headless.key(KEY_Q, true), Some(ReservedAction::RestartWm));
+    headless.key(LEFT_META.xkb(), true);
+    assert_eq!(headless.key(Q.xkb(), true), Some(ReservedAction::RestartWm));
     headless.focus_lost();
     client.exchange(&mut headless);
 
     assert!(
-        !client.seen.released.contains(&EVDEV_Q),
+        !client.seen.released.contains(&Q.evdev()),
         "a reserved chord's release reaches no client, even at a focus loss"
     );
     // The chord key is forgotten: pressed again, it is a chord again.
-    headless.key(LEFT_META, true);
-    assert_eq!(headless.key(KEY_Q, true), Some(ReservedAction::RestartWm));
+    headless.key(LEFT_META.xkb(), true);
+    assert_eq!(headless.key(Q.xkb(), true), Some(ReservedAction::RestartWm));
 }
 
 #[test]
 fn waits_control_dump_state_lists_a_mapped_window() {
-    let runtime = tempfile::tempdir().expect("runtime dir");
-    let mut headless = Headless::new(1).expect("headless");
-    let path = headless
-        .listen_control(runtime.path(), OsStr::new("wayland-test"))
-        .expect("control socket");
-    let mut client = Client::connect(&mut headless);
-    let toplevel = client.open_window(&mut headless);
+    let mut fixture = Fixture::new();
+    let mut client = Client::connect(&mut fixture.headless);
+    let toplevel = client.open_window(&mut fixture.headless);
     toplevel.set_app_id("stand-in".to_owned());
     toplevel.set_title("stand-in title".to_owned());
-    client.exchange(&mut headless);
+    client.exchange(&mut fixture.headless);
 
-    let mut control = UnixStream::connect(path).expect("connect");
-    control
-        .write_all(b"{\"request\":\"dump-state\"}\n")
-        .expect("write");
-    headless.dispatch().expect("accept");
-    headless.dispatch().expect("answer");
-    let mut line = String::new();
-    BufReader::new(control).read_line(&mut line).expect("reply");
-    let reply: serde_json::Value = serde_json::from_str(&line).expect("JSON");
+    let mut control = fixture.connect();
+    let reply = control.ask(&mut fixture.headless, r#"{"request":"dump-state"}"#);
     let windows = reply["windows"].as_array().expect("windows");
     assert_eq!(windows.len(), 1, "{reply}");
     assert_eq!(windows[0]["app_id"], "stand-in");

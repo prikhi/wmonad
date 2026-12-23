@@ -14,7 +14,9 @@ use std::time::Duration;
 use jiff::Timestamp;
 use wmonad_comp::log::{Clock, Hub, Level, LogRecord, Process, Sink, flush_on_panic};
 
-use crate::{FakeClock, draft, lock, wall0};
+use wmonad_test_support::clock::{FakeClock, lock};
+
+use crate::{draft, wall0};
 
 type Shared = Arc<Mutex<Vec<String>>>;
 

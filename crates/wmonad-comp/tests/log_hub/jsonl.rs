@@ -10,11 +10,10 @@ use wmonad_comp::log::{
     Hub, JsonlCaps, JsonlSink, KEEP_FILES, LATEST, Process, ROTATE_BYTES, Sink, log_dir,
 };
 
-use crate::{FakeClock, draft, wall0};
+use wmonad_test_support::clock::FakeClock;
+use wmonad_test_support::fs::mode;
 
-fn mode(path: &Path) -> u32 {
-    fs::metadata(path).unwrap().permissions().mode() & 0o777
-}
+use crate::{draft, wall0};
 
 fn names(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(dir)

@@ -8,132 +8,20 @@
 )]
 
 use std::ffi::OsStr;
-use std::fs::{self, DirBuilder};
-use std::io::{self, Read, Write};
+use std::fs;
+use std::io::{self, Write};
 use std::net::Shutdown;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::Value;
-use tempfile::TempDir;
 use tracing::level_filters::LevelFilter;
 use wmonad_comp::ControlError;
 use wmonad_comp::headless::Headless;
 use wmonad_comp::log::LiveFilter;
-
-/// xkb keycodes: the evdev code plus 8.
-const LEFT_META: u32 = 133;
-const KEY_Q: u32 = 24;
-
-/// How many compositor dispatches a reply may take to arrive.
-const ROUNDS: usize = 8;
-
-/// A headless compositor with its control socket in a fresh runtime
-/// directory.
-struct Fixture {
-    headless: Headless,
-    path: PathBuf,
-    runtime: TempDir,
-}
-
-impl Fixture {
-    fn new() -> Self {
-        let runtime = tempfile::tempdir().expect("runtime dir");
-        let mut headless = Headless::new(1).expect("headless");
-        let path = headless
-            .listen_control(runtime.path(), OsStr::new("wayland-test"))
-            .expect("control socket");
-        Self {
-            headless,
-            path,
-            runtime,
-        }
-    }
-
-    fn connect(&mut self) -> Control {
-        self.connect_sending("")
-    }
-
-    /// Connect and write `text` before the compositor accepts, as a
-    /// one-shot client like `wmonad msg` does.
-    fn connect_sending(&mut self, text: &str) -> Control {
-        let mut stream = UnixStream::connect(&self.path).expect("connect");
-        stream.write_all(text.as_bytes()).expect("write");
-        stream.set_nonblocking(true).expect("non-blocking");
-        self.headless.dispatch().expect("dispatch");
-        Control {
-            stream,
-            input: Vec::new(),
-            closed: false,
-        }
-    }
-}
-
-/// A control client.
-struct Control {
-    stream: UnixStream,
-    input: Vec<u8>,
-    /// The compositor closed the connection.
-    closed: bool,
-}
-
-impl Control {
-    fn send(&mut self, text: &str) {
-        self.stream.write_all(text.as_bytes()).expect("write");
-    }
-
-    /// Let the compositor run, then read whatever arrived.
-    fn exchange(&mut self, headless: &mut Headless) {
-        headless.dispatch().expect("dispatch");
-        let mut buf = [0; 4096];
-        loop {
-            match self.stream.read(&mut buf) {
-                Ok(0) => {
-                    self.closed = true;
-                    return;
-                }
-                Ok(read) => self.input.extend_from_slice(&buf[..read]),
-                Err(err) if err.kind() == io::ErrorKind::WouldBlock => return,
-                Err(err) => panic!("read: {err}"),
-            }
-        }
-    }
-
-    /// The whole reply lines received so far, decoded.
-    fn take_replies(&mut self) -> Vec<Value> {
-        let end = self
-            .input
-            .iter()
-            .rposition(|byte| *byte == b'\n')
-            .map_or(0, |end| end + 1);
-        let lines: Vec<u8> = self.input.drain(..end).collect();
-        lines
-            .split(|byte| *byte == b'\n')
-            .filter(|line| !line.is_empty())
-            .map(|line| serde_json::from_slice(line).expect("a reply is JSON"))
-            .collect()
-    }
-
-    /// Send `line` and return the one reply to it.
-    fn ask(&mut self, headless: &mut Headless, line: &str) -> Value {
-        self.send(line);
-        self.send("\n");
-        for _ in 0..ROUNDS {
-            self.exchange(headless);
-            if self.input.contains(&b'\n') {
-                break;
-            }
-        }
-        let mut replies = self.take_replies();
-        assert_eq!(replies.len(), 1, "one reply to {line}: {replies:?}");
-        replies.remove(0)
-    }
-}
-
-fn mode(path: &Path) -> u32 {
-    fs::metadata(path).expect("metadata").permissions().mode() & 0o777
-}
+use wmonad_test_support::control::{Control, Fixture, ROUNDS};
+use wmonad_test_support::fs::{make_dir, mode};
+use wmonad_test_support::keys::{LEFT_META, Q};
 
 #[test]
 fn control_socket_is_private_and_named_for_its_display() {
@@ -153,10 +41,7 @@ fn control_socket_appears_only_once_it_listens() {
 
     let runtime = tempfile::tempdir().expect("runtime dir");
     let dir = runtime.path().join("wmonad");
-    DirBuilder::new()
-        .mode(0o700)
-        .create(&dir)
-        .expect("control dir");
+    make_dir(&dir, 0o700);
     let watch = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).expect("inotify");
     inotify::add_watch(&watch, &dir, WatchFlags::CREATE | WatchFlags::MOVED_TO).expect("watch");
     let mut headless = Headless::new(1).expect("headless");
@@ -198,7 +83,7 @@ fn control_socket_appears_only_once_it_listens() {
 fn control_tightens_a_loose_directory() {
     let runtime = tempfile::tempdir().expect("runtime dir");
     let dir = runtime.path().join("wmonad");
-    DirBuilder::new().mode(0o755).create(&dir).expect("dir");
+    make_dir(&dir, 0o755);
     let mut headless = Headless::new(1).expect("headless");
     headless
         .listen_control(runtime.path(), OsStr::new("wayland-test"))
@@ -253,7 +138,7 @@ fn control_needs_an_absolute_runtime_dir_and_a_plain_display_name() {
 fn control_replaces_a_stale_socket_file() {
     let runtime = tempfile::tempdir().expect("runtime dir");
     let dir = runtime.path().join("wmonad");
-    DirBuilder::new().mode(0o700).create(&dir).expect("dir");
+    make_dir(&dir, 0o700);
     fs::write(dir.join("wayland-test.sock"), "stale").expect("stale file");
     let mut headless = Headless::new(1).expect("headless");
     let path = headless
@@ -393,14 +278,17 @@ fn control_answers_a_last_line_without_a_newline() {
     let mut fixture = Fixture::new();
     let mut control = fixture.connect();
     control.send(r#"{"request":"version"}"#);
-    control.stream.shutdown(Shutdown::Write).expect("shutdown");
+    control
+        .stream()
+        .shutdown(Shutdown::Write)
+        .expect("shutdown");
     for _ in 0..ROUNDS {
         control.exchange(&mut fixture.headless);
     }
     let replies = control.take_replies();
     assert_eq!(replies.len(), 1, "{replies:?}");
     assert_eq!(replies[0]["reply"], "version");
-    assert!(control.closed);
+    assert!(control.closed());
 }
 
 #[test]
@@ -414,17 +302,17 @@ fn control_refuses_a_too_long_line_and_closes() {
     let replies = control.take_replies();
     assert_eq!(replies.len(), 1, "{replies:?}");
     assert_eq!(replies[0]["error"], "too-long");
-    assert!(control.closed, "the connection is closed");
+    assert!(control.closed(), "the connection is closed");
 }
 
 #[test]
 fn control_keeps_answering_after_mod_q() {
     let mut fixture = Fixture::new();
     let mut control = fixture.connect();
-    fixture.headless.key(LEFT_META, true);
-    assert!(fixture.headless.key(KEY_Q, true).is_some());
-    fixture.headless.key(KEY_Q, false);
-    fixture.headless.key(LEFT_META, false);
+    fixture.headless.key(LEFT_META.xkb(), true);
+    assert!(fixture.headless.key(Q.xkb(), true).is_some());
+    fixture.headless.key(Q.xkb(), false);
+    fixture.headless.key(LEFT_META.xkb(), false);
     let reply = control.ask(&mut fixture.headless, r#"{"request":"version"}"#);
     assert_eq!(reply["reply"], "version");
 }
@@ -441,7 +329,7 @@ fn flood(reading: bool, count: usize) -> (usize, bool) {
     for _ in 0..count / 256 {
         let mut rest = batch.as_bytes();
         while !rest.is_empty() {
-            match control.stream.write(rest) {
+            match Write::write(&mut control.stream(), rest) {
                 Ok(written) => rest = &rest[written..],
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
                 Err(err)
@@ -464,11 +352,11 @@ fn flood(reading: bool, count: usize) -> (usize, bool) {
     for _ in 0..ROUNDS {
         control.exchange(&mut fixture.headless);
         replies += control.take_replies().len();
-        if control.closed {
+        if control.closed() {
             break;
         }
     }
-    (replies, control.closed)
+    (replies, control.closed())
 }
 
 #[test]
@@ -497,7 +385,7 @@ fn control_serves_128_clients_and_tells_the_next_one_it_is_busy() {
     let replies = extra.take_replies();
     assert_eq!(replies.len(), 1, "{replies:?}");
     assert_eq!(replies[0]["error"], "busy");
-    assert!(extra.closed, "the 129th client is closed");
+    assert!(extra.closed(), "the 129th client is closed");
 
     // A client that leaves makes room for one more.
     clients.pop();

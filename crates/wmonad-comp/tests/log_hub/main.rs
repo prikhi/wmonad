@@ -8,9 +8,6 @@
     reason = "the tests' helpers are test code and should fail loudly"
 )]
 
-#[path = "../support/mod.rs"]
-mod support;
-
 mod format;
 mod hub;
 mod jsonl;
@@ -20,50 +17,11 @@ mod record;
 mod start;
 
 use std::io;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
 
 use jiff::Timestamp;
-use wmonad_comp::log::{Clock, Draft, Level, LogRecord, Sink, Target};
-
-/// A clock tests set by hand.
-#[derive(Clone, Debug)]
-struct FakeClock {
-    now: Arc<Mutex<(Duration, Timestamp)>>,
-}
-
-impl FakeClock {
-    /// A clock at monotonic zero and the given wall time.
-    fn at(wall: Timestamp) -> Self {
-        Self {
-            now: Arc::new(Mutex::new((Duration::ZERO, wall))),
-        }
-    }
-
-    /// Move both clocks forward.
-    fn advance(&self, by: Duration) {
-        let mut now = lock(&self.now);
-        now.0 += by;
-        now.1 = now.1.checked_add(by).unwrap();
-    }
-}
-
-impl Clock for FakeClock {
-    fn mono(&self) -> Duration {
-        lock(&self.now).0
-    }
-
-    fn wall(&self) -> Timestamp {
-        lock(&self.now).1
-    }
-}
-
-/// The mutex's value, even when a panicking holder poisoned it: the panic
-/// tests poison locks on purpose.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
+use wmonad_comp::log::{Draft, Level, LogRecord, Sink, Target};
 
 /// A fixed wall time: 2026-12-21 08:00:00 UTC.
 fn wall0() -> Timestamp {

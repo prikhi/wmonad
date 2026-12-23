@@ -314,6 +314,7 @@ wmonad/
     wmonad-backend/         DRM/KMS, EGL, libseat, libc (unsafe allowed)
     wmonad-proto/           codecs generated from protocol/
     wmonad-text/            text drawing: bitmap fonts pixel-exact, outline fonts (from M1)
+    wmonad-test-support/    the compositor tests' shared support (dev only)
     xtask/                  schema code generator, repo checks
   cabal.project stack.yaml .hlint.yaml fourmolu.yaml
   haskell/
