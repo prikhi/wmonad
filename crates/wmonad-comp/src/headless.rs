@@ -23,6 +23,8 @@ use crate::error::HeadlessError;
 use crate::log::Clock;
 use crate::state::{ClientState, Comp, Session};
 use crate::wm::exchange::Agreed;
+use crate::wm::link::supervise_wm;
+use crate::wm::supervisor::WmCommand;
 
 /// The size of every virtual output, in pixels.
 const OUTPUT_SIZE: (i32, i32) = (1920, 1080);
@@ -82,6 +84,12 @@ impl Headless {
     pub fn join_wm(&mut self, agreed: Agreed, clock: impl Clock) {
         let handle = self.event_loop.handle();
         self.session.comp.join_wm(&handle, agreed, clock);
+    }
+
+    /// Start the WM `command` runs, keep it supervised, and run the manage
+    /// cycle with it once it joins, as [`Headless::join_wm`] does.
+    pub fn supervise_wm(&mut self, command: WmCommand) {
+        supervise_wm(&self.event_loop.handle(), command, false);
     }
 
     /// Plug in one more virtual output, and return its name.

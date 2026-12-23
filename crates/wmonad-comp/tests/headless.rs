@@ -22,14 +22,19 @@ use wmonad_comp::chords::ReservedAction;
 use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{Level, Value};
 use wmonad_comp::wm::exchange::Agreed;
+use wmonad_comp::wm::supervisor::WmCommand;
 use wmonad_proto::generated::outputs::{Connected, Rect};
-use wmonad_proto::generated::session::{Command, Event, HelloAck, ManageFinish, ManageStart};
+use wmonad_proto::generated::session::{
+    Command, Event, HelloAck, ManageFinish, ManageStart, SessionStart,
+};
 use wmonad_proto::generated::windows::{Closed, Raise, SetGeometry};
+use wmonad_proto::wire::Framed as _;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::Fixture;
 use wmonad_test_support::keys::{A, ENTER, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
 use wmonad_test_support::log::capture;
-use wmonad_test_support::wm::FakeWm;
+use wmonad_test_support::turns::until_filled;
+use wmonad_test_support::wm::{FakeWm, FakeWmProgram, frame_types, version};
 
 /// What the test client has seen.
 #[derive(Default)]
@@ -671,4 +676,29 @@ fn waits_a_wm_that_joins_ends_the_session_of_the_one_before() {
     fixture.headless.dispatch().expect("dispatch");
     old.read_end();
     assert_eq!(answer(&mut new, Vec::new()), vec![first_output()]);
+}
+
+#[test]
+fn waits_a_supervised_wm_joins_and_gets_its_first_cycle() {
+    let mut headless = Headless::new(1).expect("start the headless compositor");
+    let folder = tempfile::tempdir().expect("a scratch folder");
+    let record = folder.path().join("sent");
+    let program = FakeWmProgram::hello_recording(vec![version(1, 0)], &record);
+    headless.supervise_wm(WmCommand {
+        program: FakeWmProgram::PROGRAM.into(),
+        args: program.args().iter().map(Into::into).collect(),
+    });
+    // The answer to the hello, the session start, then the first cycle.
+    let wanted = [
+        HelloAck::FRAME_TYPE,
+        SessionStart::FRAME_TYPE,
+        ManageStart::FRAME_TYPE,
+    ];
+    until_filled("first cycle of the supervised WM", &mut None, |got| {
+        headless.dispatch().expect("dispatch");
+        let sent = std::fs::read(&record).unwrap_or_default();
+        if frame_types(&sent).starts_with(&wanted) {
+            *got = Some(());
+        }
+    });
 }

@@ -15,13 +15,18 @@ use smithay::reexports::calloop::LoopHandle;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use tracing::{debug, info, info_span, warn};
 use wmonad_proto::generated::outputs::{Connected, Rect};
-use wmonad_proto::generated::session::{Command, Event};
+use wmonad_proto::generated::session::{Command, Event, SessionStartFacts};
 use wmonad_proto::generated::windows::{Closed, Opened, Props};
 
 use super::exchange::Agreed;
+use super::hello::ours;
 use super::session::{SessionReport, WmSession};
+use super::start::StartTimes;
+use super::supervisor::{
+    RestartPolicy, Supervised, SupervisorSettings, WmCommand, random_seed, supervise,
+};
 use crate::control::toplevel_names;
-use crate::log::Clock;
+use crate::log::{Clock, SystemClock};
 use crate::state::{Comp, Session};
 
 /// The WM's session, if one is joined, and the windows it knows by id.
@@ -208,4 +213,37 @@ fn opened(id: u64, window: &Window) -> Event {
             x11: None,
         },
     })
+}
+
+/// Keep the WM `command` runs supervised on the event loop, and run the
+/// manage cycle with each WM of it that joins (`docs/architecture.md`,
+/// section 2.4). `nested` says whether the session runs in a window on
+/// another one. One clock times the session starts and the cycles.
+pub(crate) fn supervise_wm(
+    handle: &LoopHandle<'static, Session>,
+    command: WmCommand,
+    nested: bool,
+) {
+    let clock = SystemClock::new();
+    let joining = handle.clone();
+    supervise(
+        handle,
+        vec![command],
+        SupervisorSettings {
+            times: StartTimes::default(),
+            restarts: RestartPolicy::default(),
+            ours: ours(),
+            facts: SessionStartFacts {
+                nested,
+                xwayland: false,
+            },
+        },
+        clock,
+        random_seed,
+        move |report, session: &mut Session| match report {
+            Supervised::Joined(joined) => session.comp.join_wm(&joining, joined.agreed, clock),
+            // The supervisor logs the end of the chain.
+            Supervised::GaveUp => {}
+        },
+    );
 }

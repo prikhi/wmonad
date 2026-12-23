@@ -299,6 +299,48 @@ impl FakeWmProgram {
     }
 }
 
+impl FakeWmProgram {
+    /// Says hello as a WM that speaks `versions`, then writes everything
+    /// the compositor sends into the file at `record`, until the
+    /// compositor closes the socket.
+    ///
+    /// # Panics
+    ///
+    /// When `record` is not UTF-8, which a test's own folder always is.
+    #[must_use]
+    #[track_caller]
+    pub fn hello_recording(versions: Vec<HelloVersion>, record: &std::path::Path) -> Self {
+        let record = record.to_str().expect("a UTF-8 path");
+        Self {
+            script: format!(
+                "printf '{}' >&0; exec cat >'{record}'",
+                octal(&FakeWm::hello_bytes(versions))
+            ),
+        }
+    }
+}
+
+/// The type numbers of the frames in `bytes`, a WM's record of what the
+/// compositor sent: the magic, then frames. A frame not yet whole ends the
+/// list.
+///
+/// # Panics
+///
+/// When the bytes do not start with the magic or hold a bad frame.
+#[must_use]
+#[track_caller]
+pub fn frame_types(bytes: &[u8]) -> Vec<u32> {
+    let mut types = Vec::new();
+    let Some(mut rest) = frame::take_magic(bytes).expect("the magic") else {
+        return types;
+    };
+    while let Some((frame, after)) = frame::take_frame(FRAME_CAP, rest).expect("a frame") {
+        types.push(frame.number);
+        rest = after;
+    }
+    types
+}
+
 /// `bytes` as `printf` escapes, three octal digits each.
 #[track_caller]
 fn octal(bytes: &[u8]) -> String {
