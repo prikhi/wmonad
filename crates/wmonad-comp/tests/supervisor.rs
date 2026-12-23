@@ -57,7 +57,11 @@ fn supervised(chain: Vec<WmCommand>, on_join: impl Fn(&FakeClock) + 'static) -> 
         &event_loop.handle(),
         chain,
         SupervisorSettings {
-            times: StartTimes::default(),
+            // A deadline no test reaches, so a slow machine fails no hello.
+            times: StartTimes {
+                hello_deadline: Duration::from_secs(3600),
+                ..StartTimes::default()
+            },
             restarts: RestartPolicy::default(),
             ours: ours(),
             facts: SessionStartFacts {
@@ -164,8 +168,22 @@ fn waits_a_refused_hello_steps_down_at_once() {
 
 #[test]
 fn waits_a_wm_whose_hello_fails_counts_each_failure() {
-    let seen = supervised(vec![link(&FakeWmProgram::exits(1))], |_| {});
-    assert_eq!(seen, [Seen::GaveUp]);
+    let seen = supervised(
+        vec![
+            link(&FakeWmProgram::exits(1)),
+            link(&FakeWmProgram::hello(vec![v(1, 0)])),
+        ],
+        |_| {},
+    );
+    // Three WMs spawned and failed their hello, with seeds 100 to 102.
+    assert_eq!(
+        seen.first(),
+        Some(&Seen::Joined {
+            link: 1,
+            spawn: 3,
+            seed: 103
+        })
+    );
 }
 
 #[test]
@@ -174,5 +192,23 @@ fn waits_a_wm_that_cannot_spawn_counts_each_failure() {
         program: OsString::from("/nonexistent/wmonad-test-wm"),
         args: Vec::new(),
     };
-    assert_eq!(supervised(vec![missing], |_| {}), [Seen::GaveUp]);
+    let seen = supervised(
+        vec![missing, link(&FakeWmProgram::hello(vec![v(1, 0)]))],
+        |_| {},
+    );
+    // Three seeds went to starts that never spawned, so no WM started
+    // before the one that joins.
+    assert_eq!(
+        seen.first(),
+        Some(&Seen::Joined {
+            link: 1,
+            spawn: 0,
+            seed: 103
+        })
+    );
+}
+
+#[test]
+fn waits_an_empty_chain_gives_up_at_once() {
+    assert_eq!(supervised(Vec::new(), |_| {}), [Seen::GaveUp]);
 }

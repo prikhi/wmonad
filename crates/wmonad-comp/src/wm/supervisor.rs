@@ -10,7 +10,9 @@
 //! exits. Each WM gets a fresh random seed in its session start.
 //!
 //! Every start is scheduled on the event loop, so the supervisor never
-//! starts a WM inside the callback of the one before.
+//! starts a WM inside the callback of the one before; past the last WM
+//! that start reports that the supervisor gave up. The compositor learns
+//! that a joined WM exited from its socket, which reaches end of file.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -155,7 +157,7 @@ struct State<D: 'static> {
     settings: SupervisorSettings,
     clock: Box<dyn Clock>,
     seeds: Box<dyn FnMut() -> u64>,
-    /// How many WMs this supervisor spawned.
+    /// How many WMs this supervisor started: each one that spawned.
     spawns: u32,
     failures: Failures,
 }
@@ -231,6 +233,8 @@ fn start<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
     let (handle, command, link, times, ours, start) = {
         let mut state = supervisor.state.borrow_mut();
         let Some(command) = state.chain.get(state.link).cloned() else {
+            drop(state);
+            give_up(supervisor, data);
             return;
         };
         let start = SessionStart {
@@ -239,7 +243,6 @@ fn start<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
             facts: state.settings.facts,
             clock: start_clock(state.clock.as_ref()),
         };
-        state.spawns += 1;
         (
             state.handle.clone(),
             command,
@@ -260,9 +263,14 @@ fn start<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
         start,
         move |end, at_end| started(&ended, link, sent, end, at_end),
     );
-    if let Err(err) = begun {
-        warn!(%err, link, "the WM could not start");
-        failed(supervisor, data);
+    match begun {
+        // The schema counts the WMs started, so a spawn that failed takes
+        // no number.
+        Ok(()) => supervisor.state.borrow_mut().spawns += 1,
+        Err(err) => {
+            warn!(%err, link, "the WM could not start");
+            failed(supervisor);
+        }
     }
 }
 
@@ -284,7 +292,9 @@ fn started<D: 'static>(
 ) {
     match end {
         WmStart::Joined(joined) => {
-            watch(supervisor, joined.child, joined.pidfd, data);
+            if !watch(supervisor, joined.child, joined.pidfd) {
+                return;
+            }
             let mut report = supervisor.report.borrow_mut();
             report(
                 Supervised::Joined(JoinedWm {
@@ -296,15 +306,16 @@ fn started<D: 'static>(
             );
         }
         WmStart::Failed(failure) => match failure.why {
-            StartFailure::Refused(_) => step_down(supervisor, data),
-            StartFailure::Hello(_) => failed(supervisor, data),
+            StartFailure::Refused(_) => step_down(supervisor),
+            StartFailure::Hello(_) => failed(supervisor),
         },
     }
 }
 
 /// Reap the joined WM once its pidfd says it exited, and count that as a
-/// failure.
-fn watch<D: 'static>(supervisor: &Rc<Supervisor<D>>, child: Child, pidfd: OwnedFd, data: &mut D) {
+/// failure. Whether the WM is watched: one that cannot be is killed,
+/// reaped and counted as a failure here.
+fn watch<D: 'static>(supervisor: &Rc<Supervisor<D>>, child: Child, pidfd: OwnedFd) -> bool {
     let handle = supervisor.state.borrow().handle.clone();
     let pid = child.id();
     let slot = Rc::new(RefCell::new(Some(child)));
@@ -312,7 +323,7 @@ fn watch<D: 'static>(supervisor: &Rc<Supervisor<D>>, child: Child, pidfd: OwnedF
     let exited = Rc::clone(supervisor);
     let inserted = handle.insert_source(
         Generic::new(pidfd, Interest::READ, Mode::Level),
-        move |_, _, at_exit| {
+        move |_, _, _| {
             let mut held = watched.borrow_mut();
             let Some(running) = held.as_mut() else {
                 return Ok(PostAction::Remove);
@@ -322,7 +333,7 @@ fn watch<D: 'static>(supervisor: &Rc<Supervisor<D>>, child: Child, pidfd: OwnedF
                     warn!(pid, %status, "the WM exited");
                     *held = None;
                     drop(held);
-                    failed(&exited, at_exit);
+                    failed(&exited);
                     Ok(PostAction::Remove)
                 }
                 Ok(None) => Ok(PostAction::Continue),
@@ -343,12 +354,14 @@ fn watch<D: 'static>(supervisor: &Rc<Supervisor<D>>, child: Child, pidfd: OwnedF
         if let Some(mut running) = slot.borrow_mut().take() {
             let _ = kill_and_reap(&mut running);
         }
-        failed(supervisor, data);
+        failed(supervisor);
+        return false;
     }
+    true
 }
 
 /// Count a failure of the current WM, and start it again or step down.
-fn failed<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
+fn failed<D: 'static>(supervisor: &Rc<Supervisor<D>>) {
     let next = {
         let mut state = supervisor.state.borrow_mut();
         let now = state.clock.mono();
@@ -359,26 +372,27 @@ fn failed<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
             info!("starting the WM again");
             schedule(supervisor);
         }
-        Next::StepDown => step_down(supervisor, data),
+        Next::StepDown => step_down(supervisor),
     }
 }
 
-/// Move to the next WM of the chain, or give up past its end.
-fn step_down<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
-    let left = {
+/// Move to the next WM of the chain. Its start gives up past the end.
+fn step_down<D: 'static>(supervisor: &Rc<Supervisor<D>>) {
+    let link = {
         let mut state = supervisor.state.borrow_mut();
         state.link += 1;
         state.failures.clear();
-        state.link < state.chain.len()
+        state.link
     };
-    if left {
-        warn!("the WM keeps failing; stepping down to the next WM");
-        schedule(supervisor);
-    } else {
-        error!("no WM is left to start; the session goes on without one");
-        let mut report = supervisor.report.borrow_mut();
-        report(Supervised::GaveUp, data);
-    }
+    warn!(link, "stepping down to the next WM of the chain");
+    schedule(supervisor);
+}
+
+/// Report that no WM is left to start.
+fn give_up<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
+    error!("no WM is left to start; the session goes on without one");
+    let mut report = supervisor.report.borrow_mut();
+    report(Supervised::GaveUp, data);
 }
 
 #[cfg(test)]
