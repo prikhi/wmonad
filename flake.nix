@@ -139,6 +139,11 @@
             }
           );
 
+          # The examples in the crates' doc comments, which nextest does not
+          # run: one that stops compiling fails, and so does a
+          # `compile_fail` one that compiles.
+          wmonad-doc-tests = craneLib.cargoDocTest craneCheckArgs;
+
           # Licenses, banned crates and sources of the shipped dependencies
           # (deny.toml), checked offline against the vendored crates.
           wmonad-deny = craneLib.cargoDeny (
@@ -533,6 +538,7 @@
               wmonad-crates
               wmonad-clippy
               wmonad-deny
+              wmonad-doc-tests
               wmonad-gen
               wmonad-unsafe-crates
               wmonad-xtask-docs

@@ -13,7 +13,8 @@ import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Protocol.Generated.Session (Hello (..), HelloAck, HelloRefused (..), HelloVersion (..))
 import WMonad.Protocol.Wire (DecodeError (Trailing))
 import WMonad.Runtime.Frame
-import WMonad.Test.Bytes (hex, unhex)
+import WMonad.Test (unhex)
+import WMonad.Test.Bytes (hex)
 
 tests :: TestTree
 tests =
