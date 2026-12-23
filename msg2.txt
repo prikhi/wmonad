@@ -1,12 +1,10 @@
-Refuse A Type Number Written In Eight Bytes, As Rust Does
+Fix Found Debt Without An Issue Of Its Own
 
-A frame's type number is a 32-bit number, and the codecs read a 32-bit
-field in at most four bytes on both sides. The Haskell frame reader used
-cborg's own decoder, which takes an eight-byte head when the value
-fits, so `1b0000000000000001` read as type 1 here and was refused by
-`wmonad_proto::frame`. It is refused here too now, and a test reads the
-one-, two- and four-byte widths as type 1. Two more cases pin what the
-Rust side reports the same way: bytes after an array's break, and an
-array without its break, are the message's fault.
-
-Part of #24.
+The owner asked in session why found debt needs an issue when it is
+about to be fixed. An issue for a
+fix done at once costs a filing, a triage, a claim and a close, and
+counts in the burn-down, while the pull request already records why. So
+debt found is fixed right away in a pull request of its own, and an
+issue is filed only for debt that cannot be fixed now. Such a fix has
+no issue number for its branch, so it uses `agent/fix-<slug>`. The owner
+agreed: "sgtm".

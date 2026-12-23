@@ -63,9 +63,10 @@ Outside contributors claim an issue with a draft pull request that has
 - Stay inside the issue's acceptance criteria and its out-of-scope list.
   Anything else you find becomes a new issue. File it, and name it in
   your report.
-- **Take the debt you find next.** Debt is a copy of a shared helper, a
-  stale line or a wrong shape. File it as an issue, and take that issue
-  next, root cause first, before new work. Debt left waiting is copied by
+- **Fix the debt you find right away.** Debt is a copy of a shared
+  helper, a stale line or a wrong shape. Fix it in a pull request of its
+  own, root cause first, before new work. File an issue only for debt you
+  cannot fix now, and take that issue next. Debt left waiting is copied by
   the next change that reads it.
 - **Blocked:** comment on the issue with what blocks you and what you
   tried. Add the blocked-by link, and stop. Never widen the scope to get

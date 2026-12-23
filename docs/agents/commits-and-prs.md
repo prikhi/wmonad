@@ -58,7 +58,8 @@ Every change reaches `master` through a pull request. Nobody pushes to
 `master` directly.
 
 1. Work in your own worktree, on a branch named `agent/<N>-<slug>`. `<N>`
-   is the issue number.
+   is the issue number. A fix with no issue, such as debt you found, uses
+   `agent/fix-<slug>`.
 2. Before the branch's first push, tidy it with a rebase onto
    `origin/master`. Squash your `fixup!` commits in with
    `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash origin/master`.
