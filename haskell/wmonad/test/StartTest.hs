@@ -11,11 +11,13 @@ import Control.Concurrent.STM (atomically, newEmptyTMVarIO, putTMVar, takeTMVar)
 import Control.Exception (finally, try)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import GHC.Stack (HasCallStack)
 import Network.Socket (Family (AF_UNIX), Socket, SocketType (Stream), close, defaultProtocol, socketPair)
 import Network.Socket.ByteString (sendAll)
 import System.Exit (ExitCode)
+import Test.Assert (assertLeft, assertRight)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
-import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
+import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Protocol.Generated.Session (Clock (..), HelloAck (..), HelloRefused (..), SessionStart (..), SessionStartFacts (..))
 import WMonad.Runtime.Frame (encodeFrame, magic)
 import WMonad.Runtime.Hello (Agreed (Agreed), helloBytes)
@@ -45,25 +47,24 @@ start =
 joins :: Assertion
 joins = do
     joined <- asCompositor (\socket -> sendAll socket (magic <> encodeFrame (HelloAck 1 0) <> encodeFrame start <> "after"))
-    case joined of
-        Right session -> (sessionAgreed session, sessionRest session) @?= (Agreed 1 0 start, "after")
-        Left code -> assertFailure ("the WM exited " <> show code)
+    session <- assertRight "the session a WM joins after an Ack" joined
+    (sessionAgreed session, sessionRest session) @?= (Agreed 1 0 start, "after")
 
 exitsOnRefusal :: Assertion
 exitsOnRefusal = do
     joined <- asCompositor (\socket -> sendAll socket (magic <> encodeFrame (HelloRefused "no")))
-    either (@?= cannotJoin) (const (assertFailure "the WM joined a refused session")) joined
+    assertLeft "the exit of a WM whose hello is refused" (sessionAgreed <$> joined) >>= (@?= cannotJoin)
 
 exitsOnClose :: Assertion
 exitsOnClose = do
     joined <- asCompositor close
-    either (@?= cannotJoin) (const (assertFailure "the WM joined without an answer")) joined
+    assertLeft "the exit of a WM that gets no answer" (sessionAgreed <$> joined) >>= (@?= cannotJoin)
 
 {- | Run 'joinSession' on one end of a socket pair. On the other, check
 that the WM's hello comes first, then answer with @answer@. The result is
 the session, or the exit code the WM exited with.
 -}
-asCompositor :: (Socket -> IO ()) -> IO (Either ExitCode Session)
+asCompositor :: (HasCallStack) => (Socket -> IO ()) -> IO (Either ExitCode Session)
 asCompositor answer = do
     (ours, theirs) <- socketPair AF_UNIX Stream defaultProtocol
     result <- newEmptyTMVarIO

@@ -35,6 +35,7 @@ module WMonad.Test.Model (
 
     -- * Comparing
     observe,
+    staysOpen,
 ) where
 
 import Data.Either (fromRight)
@@ -46,6 +47,7 @@ import Data.Maybe (listToMaybe)
 import Hedgehog (Gen)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import Test.Assert (Matching, matching)
 import WMonad.Core.ChoiceName
 import WMonad.Core.Layout
 import WMonad.Core.Model
@@ -222,3 +224,9 @@ observe model =
     ( [(tag, windowsOn tag model) | tag <- tagIds model]
     , [(w, tagsOf w model) | w <- windowIds model]
     )
+
+-- | The model after a close that left the window open on another tag.
+staysOpen :: Matching (Either CloseHereError CloseHere) Model
+staysOpen = matching "a window that stays open" $ \case
+    Right (StaysOpen after) -> Just after
+    _ -> Nothing
