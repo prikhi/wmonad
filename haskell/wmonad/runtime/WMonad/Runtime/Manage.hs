@@ -90,10 +90,12 @@ the answer, until the compositor closes its end or sends a frame that is
 not one. The model starts from the session's seed and clock.
 -}
 serve :: (IOE :> es, WmSocket :> es) => Config -> Agreed -> ByteString -> Eff es ServeEnd
-serve config agreed = go (Serving started (Filter Off []) 0)
+serve config agreed = go (Serving started quiet 0)
   where
     start = agreedStart agreed
-    started = fst (update config (Event (Time (S.clockMonotonic (S.sessionStartClock start))) (Started (Seed (S.sessionStartRngSeed start)))) emptyModel)
+    -- No record can pass the filter before the compositor sends one.
+    quiet = Filter Off []
+    started = fst (fst (runLogW quiet (update config (Event (Time (S.clockMonotonic (S.sessionStartClock start))) (Started (Seed (S.sessionStartRngSeed start)))) emptyModel)))
     go serving input = case takeFrame S.frameCap input of
         Left err -> pure (BadFrame err)
         Right Nothing -> receive >>= maybe (pure Closed) (go serving . (input <>))
@@ -125,9 +127,9 @@ manage config serving cycleStart = do
         else sendBytes (encodeFrame (L.LogBatch (map wireRecord records) 0 (servingGeneration serving)))
     pure serving{servingModel = model}
 
-{- | Run each event through 'update', in order. A step that throws is
-dropped, with an error record, and the next starts from the model before
-it. The commands are those of the last step that ran, or, when none ran,
+{- | Run each event through 'update', in order, under the filter. A step
+that throws is dropped, with its records and an error record, and the
+next starts from the model before it. The commands are those of the last step that ran, or, when none ran,
 those of the model as it stands.
 -}
 steps :: (IOE :> es) => Config -> Filter -> [Event] -> Model -> Eff es (Model, [Effect], [LogRecord])
@@ -136,14 +138,14 @@ steps config logFilter = go [] Nothing
     go records latest [] model = case latest of
         Just effects -> pure (model, effects, reverse records)
         Nothing -> do
-            current <- guarded (forceStep (model, commands config model))
+            current <- guarded (forceStep ((model, commands config model), []))
             pure $ case current of
-                Right (_, effects) -> (model, effects, reverse records)
+                Right ((_, effects), _) -> (model, effects, reverse records)
                 Left threw -> (model, [], reverse (threw <> records))
     go records latest (event : rest) model = do
-        stepped <- guarded (forceStep (update config event model))
+        stepped <- guarded (forceStep (runLogW logFilter (update config event model)))
         case stepped of
-            Right (model', effects) -> go records (Just effects) rest model'
+            Right ((model', effects), made) -> go (reverse made <> records) (Just effects) rest model'
             Left threw -> go (threw <> records) latest rest model
     -- The step's result, or the error record of its throw, newest first.
     guarded step = do
@@ -158,12 +160,16 @@ steps config logFilter = go [] Nothing
         reverse . snd . runLogW logFilter $
             logWith Error (target "wm.runtime") [Field "error" (TextValue (Text.pack (displayException err)))] "an event's step threw; it is dropped"
 
--- | The step's model and every command evaluated, so a throw happens here.
-forceStep :: (Model, [Effect]) -> IO (Model, [Effect])
-forceStep (model, effects) = do
+{- | The step's model, every command and the list of its records
+evaluated, so a throw happens here. A record's message is forced later,
+by 'guardRecord'.
+-}
+forceStep :: ((Model, [Effect]), [LogRecord]) -> IO ((Model, [Effect]), [LogRecord])
+forceStep ((model, effects), made) = do
     _ <- evaluate model
     mapM_ evaluate effects
-    pure (model, effects)
+    _ <- evaluate (length made)
+    pure ((model, effects), made)
 
 {- | The core event of one wire event at the cycle's time, or 'Nothing' for
 one the core does not take, with a record of why.

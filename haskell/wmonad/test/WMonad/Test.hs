@@ -14,6 +14,11 @@ module WMonad.Test (
     plainProps,
     tiling,
 
+    -- * Running the core
+    unlogged,
+    runUnlogged,
+    updateUnlogged,
+
     -- * Rectangles
     inside,
 
@@ -36,7 +41,10 @@ import GHC.Stack (HasCallStack)
 import Hedgehog (Gen)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import WMonad.Core (Config, Effect, Event, run, update)
 import WMonad.Core.Layout
+import WMonad.Core.Log (Filter (Filter), LogW, Threshold (Off), runLogW)
+import WMonad.Core.Model (Model)
 import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Window
 
@@ -128,3 +136,15 @@ genProps = do
     appId <- Gen.element ["firefox", "foot", "mpv", "URxvt"]
     x11 <- Gen.maybe (X11Props appId (Text.toLower appId) <$> Gen.element ["", "browser"])
     pure WindowProps{propsTitle = title, propsAppId = appId, propsX11 = x11}
+
+-- | The result of pure code run with every record held back.
+unlogged :: LogW a -> a
+unlogged = fst . runLogW (Filter Off [])
+
+-- | The core's 'run', with every record held back.
+runUnlogged :: Config -> Model -> [Event] -> (Model, [[Effect]])
+runUnlogged config model = unlogged . run config model
+
+-- | The core's 'update', with every record held back.
+updateUnlogged :: Config -> Event -> Model -> (Model, [Effect])
+updateUnlogged config event = unlogged . update config event

@@ -14,7 +14,7 @@ import Data.Text qualified as Text
 import Effectful (runEff)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
-import WMonad.Core (Config (configBorders), Effect, Event (Event), EventKind (OutputConnected, Started, WindowOpened), defaultConfig, run)
+import WMonad.Core (Config (configBorders), Effect, Event (Event), EventKind (OutputConnected, Started, WindowOpened), defaultConfig)
 import WMonad.Core.Layout (Borders (Borders, bordersName, bordersPick), Framing (framingAlone), Rect (Rect))
 import WMonad.Core.Model (emptyModel)
 import WMonad.Core.Model.Tag (mkOutputId)
@@ -29,7 +29,7 @@ import WMonad.Runtime.Frame (Frame (frameNumber), FrameError (ZeroLength), encod
 import WMonad.Runtime.Hello (Agreed (Agreed))
 import WMonad.Runtime.Manage (ServeEnd (BadFrame, Closed, UnexpectedFrame), serve, wireCommand)
 import WMonad.Runtime.Socket (runScriptedSocket)
-import WMonad.Test (plainProps, window)
+import WMonad.Test (plainProps, runUnlogged, window)
 
 tests :: TestTree
 tests =
@@ -86,7 +86,7 @@ decodeSent bytes = case takeFrame S.frameCap bytes of
 -- | The core's commands after these events, from the session's start.
 coreCommands :: Config -> [EventKind] -> [S.Command]
 coreCommands config kinds =
-    let (_, effects) = run config emptyModel (Event (Time 2000) (Started (Seed 7)) : [Event (Time 5) kind | kind <- kinds])
+    let (_, effects) = runUnlogged config emptyModel (Event (Time 2000) (Started (Seed 7)) : [Event (Time 5) kind | kind <- kinds])
      in map wireCommand (lastOf effects)
   where
     lastOf :: [[Effect]] -> [Effect]
