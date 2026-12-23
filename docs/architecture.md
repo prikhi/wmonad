@@ -433,8 +433,9 @@ Once there is Haskell code, report-only CI lanes also build against the
 latest Stack LTS and Stack Nightly. These are the GHCs users are likely
 to have. When these lanes start to block is decided later.
 
-Support for building configs with Stack, and publishing the library to
-Hackage, come later. Distro GHCs are older, so native packages will ship
+The front door builds a config with Stack when its folder has a
+`stack.yaml` (ADR 0035). Publishing the library to Hackage comes
+later. Distro GHCs are older, so native packages will ship
 Haskell binaries built in CI. `wmonad init` will scaffold a
 config project. Until the library is on Hackage (M8), a config gets it
 from git or Nix (section 6.4).

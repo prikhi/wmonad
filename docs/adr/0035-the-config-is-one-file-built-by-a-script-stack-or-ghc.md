@@ -36,15 +36,32 @@ of ADR 0008's generations, and starts the compositor with
 `--wm <that path>`. A missing config builds the example config shipped
 with the package (#26).
 
-The front door picks the first of these that applies:
+The front door picks the first of these that applies. Each runs in the
+config folder, so `wmonad.hs` imports the modules beside it.
 
-1. An executable `build` in the config folder. It runs in that folder
-   with the output path as its one argument, and must leave the WM
-   binary there, as xmonad's build script does.
-2. A `stack.yaml` in the config folder: `stack build`, then `stack ghc`
-   with the same flags as plain `ghc`.
-3. Plain `ghc` from `PATH`, with `-threaded`, building `wmonad.hs` to the
-   output path.
+1. An executable `build` in the config folder, run with the output path
+   as its one argument. It must leave the WM binary there, as xmonad's
+   build script does. A `build` that is not executable is skipped with a
+   warning that names `chmod u+x`, as xmonad does.
+2. A `stack.yaml` in the config folder: `stack build --stack-yaml
+   stack.yaml`, then `stack ghc --stack-yaml stack.yaml --` with the
+   flags of route 3. The `stack.yaml` names the wmonad library: before
+   Hackage, as a git `extra-deps` entry (`docs/architecture.md` 6.4).
+3. Plain `ghc` from `PATH`: `ghc --make wmonad.hs -threaded -outputdir
+   <slot>/build -o <slot>/wmonad`. It needs the wmonad library in GHC's
+   package environment, which Hackage gives from M8. Before that, this
+   route serves a library installed from a checkout, and the repository's
+   own example, which `just nested` builds in the dev shell's package
+   database.
+
+A build goes to a fresh folder that replaces slot 1 only when it
+succeeds. A failed build keeps the WM that runs (section 6.2 of
+`docs/architecture.md`), and shows GHC's errors on stderr (#26). In M0 a
+slot holds the binary and `build.log`. The rest of a generation
+(`meta.json`, the source snapshot, the build key, `current` and
+`last-good`) comes with M2's generations (#69). When the route's tool
+is missing, the front door refuses with the tool it looked for, why,
+and how to get it (`docs/agents/ui.md`).
 
 A `flake.nix` is detected after the MVP (#454). Until then a Nix user
 writes a one-line `build`. The front door adds `-threaded` to every
@@ -66,17 +83,18 @@ flowchart TD
 
 ## Evidence
 
-- xmonad's detection order and commands, read 2026-12-23 in the owner's
-  checkout of xmonad (`~/.config/xmonad/xmonad/src/XMonad/Core.hs`,
-  `detectCompile` and `compile`). It tries, in order:
+- xmonad's detection order and commands, in `src/XMonad/Core.hs`
+  (`detectCompile`, `compile`) of a checkout of
+  <https://github.com/xmonad/xmonad>, read 2026-12-23. Each runs in the
+  config folder. It tries, in order:
   - an executable `build`, run with the output path
   - `stack.yaml`, with `stack build` and then `stack ghc -- <ghc flags>`
   - `flake.nix`, with `nix build` and then the first executable in
     `result/bin`
   - `default.nix`
   - `ghc`
-- The owner's build script (`~/.config/xmonad/build`, read 2026-12-23)
-  runs `stack build` and links the built binary to its first argument.
+- The owner's xmonad build script, read 2026-12-23, runs `stack build`
+  and links the built binary to its first argument.
 - Size of the deferred route: xmonad's flake build is two steps and a
   copy. Its cost for wmonad is the trap of flakes seeing only the files
   git tracks, which needs its own error message (#454).
@@ -86,14 +104,22 @@ flowchart TD
   read 2026-12-23). A Nix user's setup can call the `build` route
   meanwhile.
 - `-threaded`: #425's test of the WM's run, and the #26 comment that
-  records the need.
+  records the need, both read 2026-12-23.
 
 ## Alternatives
 
-**Only a `build` script, no detection.** Least code: the front door runs
-one command or plain `ghc`. It loses on the MVP path: the owner's
-config builds with stack, and every stack user would write the same
-script. Stack detection is two commands that xmonad already proves.
+**Plain `ghc` only, as xmonad first did.** Least code, and a `build`
+script covers everything else. Plain `ghc` stays as route 3 regardless:
+it is the route a published library serves. As the only route it loses
+before Hackage: plain `ghc`
+cannot see a library that comes from git, and a `stack.yaml` with a git
+`extra-deps` entry is how `docs/architecture.md` 6.4 gives a config the
+library until M8. Without stack detection, every such config would need
+the same two-line script. Stack detection is two commands that xmonad
+already proves.
+
+**Only a `build` script, no detection.** It loses for the same reason,
+and asks every user to write a script before a first build.
 
 **A full cabal or stack project as the only form.** Every dependency is
 explicit. It loses because a first config is one file, and xmonad's
