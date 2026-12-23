@@ -251,7 +251,9 @@ mod tests {
 
     #[test]
     fn waits_a_message_that_is_not_utf8_is_still_checked() {
-        let dir = tempfile::tempdir().unwrap();
+        // The message is bytes that are not UTF-8, which the shared tree's
+        // text cannot hold, so the test writes them itself.
+        let dir = crate::support::tree(&[]);
         let file = dir.path().join("MSG");
         fs::write(&file, b"Fix The \xff Byte\n\nWhy.\n").unwrap();
         assert_eq!(run(&file).unwrap(), []);

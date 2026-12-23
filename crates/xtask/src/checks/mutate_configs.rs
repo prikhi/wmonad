@@ -336,7 +336,7 @@ mod tests {
     /// A root with every settings file, and a `checks/test-checks` that
     /// passes only while `Cargo.toml` denies `unwrap_used`.
     fn root() -> tempfile::TempDir {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::support::tree(&[]);
         let write = |path: &str, text: &str| write_file(&dir.path().join(path), text);
         write(
             ".hlint.yaml",

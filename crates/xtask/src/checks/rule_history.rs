@@ -212,10 +212,11 @@ mod tests {
 
     #[test]
     fn run_reads_the_files_it_is_given() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::support::tree(&[
+            ("a.md", "- Log less.\n"),
+            ("b.md", "- Changed on 2026-12-20.\n"),
+        ]);
         let (plain, dated) = (dir.path().join("a.md"), dir.path().join("b.md"));
-        std::fs::write(&plain, "- Log less.\n").unwrap();
-        std::fs::write(&dated, "- Changed on 2026-12-20.\n").unwrap();
         let found = run(&[plain, dated.clone()]).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].path, dated);
