@@ -25,12 +25,14 @@ is an annotated git tag in the repository and nothing else is published:
 equivalent, `0.0.N`. The first Hackage upload is `0.1.0.0`, and the PVP
 applies strictly from then on.
 
-**Protocol version.** The protocol has one version, `major.minor`, of its
-own. Messages are grouped into families by subject, and a family has no
-version of its own. Every field and message records the minor it arrived
-in. Readers skip keys they do not know. On a major mismatch the
-compositor starts the stock WM. Adapters for an older WM wait for the
-first public release (`docs/architecture.md`, section 4.2).
+**Protocol version.** The protocol has one version, `major.minor`, of
+its own. Messages are grouped into families by subject, and a family has
+no version of its own. Every field and message records the minor it
+arrived in. Readers skip keys they do not know. On a major mismatch the
+compositor refuses the WM, and the fallback chain takes the newest good
+generation it would not refuse, else the stock WM (ADR 0034). Adapters
+for an older WM wait for the first public release
+(`docs/architecture.md`, section 4.2).
 
 ## Evidence
 
@@ -67,3 +69,8 @@ numbers would mean nothing to anyone.
 - The protocol version never follows the package version.
 - The first Hackage upload starts strict PVP, and from then on a change
   to the stable API needs a deprecation first.
+
+## Amendments
+
+- 2026-12-22: a major mismatch now refuses the WM and walks the fallback
+  chain, as ADR 0034 decides, which the owner accepted in session (#369).

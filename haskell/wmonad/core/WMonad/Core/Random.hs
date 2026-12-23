@@ -17,7 +17,7 @@ import Data.Kind (Type)
 import Data.Word (Word64)
 import System.Random.SplitMix qualified as SM
 
--- | The seed the compositor sends in the hello.
+-- | The seed the compositor sends in @SessionStart@, after the hello.
 type Seed :: Type
 newtype Seed = Seed Word64
     deriving stock (Eq, Show)

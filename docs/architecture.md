@@ -155,8 +155,9 @@ What each part holds:
    puts `/dev/null` on standard input. There is no death signal: the WM
    exits when its socket reports end of file, which happens when the
    compositor exits (ADR 0019).
-4. The two sides exchange `Hello` and `HelloAck`. Then the first manage
-   cycle runs, and it is a full snapshot (section 4.4).
+4. The WM sends its `Hello`, and the compositor answers with `HelloAck`
+   and `SessionStart` (section 4.1). Then the first manage cycle runs,
+   and it is a full snapshot (section 4.4).
 
 `wmonad --nested` runs the same compositor in a window on an X11 session.
 Milestones M0-M3 happen there. M4a moves to DRM.
@@ -215,15 +216,22 @@ No answer for a **hard 2 s**, or three soft misses in 10 s, means the WM
 is hung. The compositor sends SIGTERM, then SIGKILL after 500 ms, and
 respawns the WM with backoff.
 
+The WM's `Hello` must arrive within the **hello deadline**, a setting of
+its own, 2 s after the spawn by default. A late or undecodable hello is a
+failed start: the compositor ends the WM as it ends a hung one, and
+respawns it with backoff.
+
 The key that triggered a killed cycle is not replayed into the new WM.
 So a hang that the same key always triggers cannot become a crash loop.
 
 These numbers are starting points, to be measured.
 
-**Fallback chain.** Repeated failures step down this chain:
+**Fallback chain.** Repeated failures step down this chain. A refused
+hello steps down at once, since a retry would be refused again
+(section 4.2):
 
 1. the new generation
-2. the last good generation
+2. the newest good generation the compositor would not refuse
 3. the stock WM
 4. compositor **safe mode**: the fallback layout plus emergency binds for
    terminal, rebuild, rollback and exit
@@ -265,7 +273,7 @@ packaged.
 | `wmonad --drm` | front door: a developer DRM start from a TTY, for the early 4090 smoke checklist. M4a makes DRM the normal start (Proposal) | M1 |
 | `wmonad version` (alias `wmonad --version`) | front door: its own, library, GHC, compositor and protocol versions, without a running session | M0 |
 | `wmonad msg <request>` | the running compositor, over the control socket. WM-level requests are forwarded with request ids | M0 |
-| `wmonad msg version` | the running session's versions, as negotiated in the hello | M0 |
+| `wmonad msg version` | the running session's versions, as agreed in the hello | M0 |
 | `wmonad msg quit` | compositor: ends the session | M0 |
 | `wmonad msg dump-state` | compositor: its outputs and windows, with their places and sizes, as JSON | M0 |
 | `wmonad msg log-level <target>=<level>` | compositor | M0 |
@@ -278,7 +286,7 @@ packaged.
 | `wmonad preview`, `wmonad repl` | front door | M6 |
 | `wmonad msg explain`, `wmonad msg pick` | compositor, forwarded to the WM | M6 |
 | `wmonad init` | front door | M8 |
-| `<wm binary> --probe` | each built WM binary: prints its protocol range and exits. The front door calls it | M2 |
+| `<wm binary> --probe` | each built WM binary: prints the version list its `Hello` sends, and exits. The front door calls it | M2 |
 | `<wm binary> --check` | each built WM binary: loads the config values (keymap, rules) and prints diagnostics without connecting. The rebuild runs it before switching | M1 |
 | `wmonad-compositor --nested`, `--headless N` | compositor flags that the front door and tests pass. Users run `wmonad --nested` | M0 |
 | `wmonad-replay [--shrink]` | developer tool in the repository, not packaged | M1 |
@@ -470,24 +478,30 @@ sees what the user types.
 Commands are absolute ("geometry is X"). So they are idempotent: applying
 one twice has the same result as applying it once.
 
-The transport is:
+The transport is a `SOCK_STREAM` socketpair (ADR 0034):
 
-- a `SOCK_STREAM` socketpair
-- a 4-byte length prefix
-- a 16 MiB frame cap
-- magic `wmnd` plus an envelope version
+- Each side starts its stream once with the magic `wmnd`, which never
+  changes.
+- Then come frames: a 4-byte length in network byte order, then a CBOR
+  array of the message's type number and its map.
+- The first frame each way is the hello frame, which holds at most 1 MiB,
+  frozen. Types 1 to 3 are `Hello`, `HelloAck` and `HelloRefused`, and a
+  first frame of another type is a failed start. Every later frame's
+  framing and cap belong to the agreed protocol major: 16 MiB in the
+  first, set in the schema.
 
 Each language hides the transport behind one small framing module, so an
 in-process transport stays possible.
 
 ### 4.2 Versioning
 
-The hello envelope is frozen. Keys 1-15 of `Hello`, `HelloAck` and
-`HelloRefused` never change meaning, so any build can read any peer's
-hello.
+The hello is frozen (ADR 0034). Every key of `Hello`, `HelloAck` and
+`HelloRefused` keeps its meaning forever, so any build can read any
+peer's hello. A new key is optional and takes a number up to 23.
 
-The protocol has one version, `major.minor`, and the hello carries each
-side's version. Messages are grouped into families by subject:
+The protocol has one version, `major.minor`. The WM's `Hello` lists the
+versions it speaks, and the compositor's `HelloAck` names the one they
+agree on. Messages are grouped into families by subject:
 **windows, outputs, input, status, session, log**. A family is a
 namespace in the schema. It has no version of its own.
 
@@ -500,8 +514,10 @@ version before it sends one. A breaking change bumps the major version.
 The hello records the agreed version, and so does a trace file's header,
 so streams and replay files describe themselves.
 
-On a major mismatch the compositor starts the stock WM, which ships with
-it and always matches, and shows the mismatch notice. Adapters would let
+On a major mismatch the compositor refuses the WM. The fallback chain
+then takes the newest good generation it would not refuse, else the
+stock WM, which ships with the compositor and always matches. The banner
+shows the mismatch notice. Adapters would let
 an older WM keep running across a major change. They would be generated
 from the schema diff, for the messages that changed. They wait for the
 first public release, because until then the stock WM and the owner's
@@ -526,8 +542,8 @@ versions.
 `buf breaking` checks the schema against the last of these releases.
 Until the first release exists, it checks against `master`.
 
-Runtime facts (`xwayland`, `nested`, `drm_lease`, `hdr`) are feature
-names in the hello.
+Runtime facts (`xwayland`, `nested`, `drm_lease`, `hdr`) are typed
+fields of `SessionStart`, which follows the Ack.
 
 Fields are reserved now for accessibility, input-method preedit and
 commit, and HDR hints. Preedit is the text an input method shows while
@@ -597,7 +613,7 @@ The Haskell core never reads the clock or a random source. Instead it
 gets them as inputs:
 
 - one monotonic `now` per `ManageStart`
-- a clock record and `rng_seed` in the hello
+- a clock record and `rng_seed` in `SessionStart`
 - a `ClockChanged` event
 - timers as `SetTimer` and `TimerFired`
 - a wmonad-owned SplitMix64 generator with named streams
@@ -607,7 +623,8 @@ ship in M0, because adding them later breaks every config that reads time
 through `IO`.
 
 Recording happens in the compositor's framing module. Both directions
-pass through it, and it survives a WM crash. It has two modes:
+pass through it, the magic and the hello frames included, and it
+survives a WM crash. It has two modes:
 
 - a **flight recorder**: a ring buffer, dumped on a crash, deadline miss,
   invariant failure or request
@@ -1100,15 +1117,19 @@ A successful build becomes an immutable numbered **generation** in
 `current` and `last-good` are symlinks, flipped atomically. An identical
 build key reuses its generation. The last good binary is never deleted.
 
-Each new binary is probed with `--probe`, which prints its protocol range
-without starting it.
+Each new binary is probed with `--probe`, which prints the version list
+its `Hello` sends, without starting it.
 
 ### 6.2 mod+q: build, switch, probation
 
 1. The compositor runs `wmonad build --json` as its own child. The old WM
    keeps running. A compile or lint failure keeps the old WM and puts the
    first error on the banner.
-2. On success, the compositor snapshots the WM blobs and sends the old WM
+2. On success, the compositor checks the new generation's probed
+   version list. With no shared major it does not switch: the old WM
+   keeps running, the banner shows the restart notice of section 6.4, and
+   the new generation stays `current` for the next login. Otherwise the
+   compositor snapshots the WM blobs and sends the old WM
    `Bye`. It starts generation N with `StartReason = Reload` and marks N
    `trial`.
 3. **No prompt.** The switch is immediate. Probation follows: a trial
@@ -1422,8 +1443,8 @@ Precedence, lowest first:
 3. `WMONAD_LOG`
 4. live `wmonad msg log-level`
 
-The WM sends the config option's directives in its hello (log family),
-and the compositor merges them.
+The WM sends the config option's directives in its first message after
+the hello (log family), and the compositor merges them.
 
 **Sinks.** A sink is a place records are written to.
 
