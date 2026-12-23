@@ -107,10 +107,8 @@ mod tests {
 
     #[test]
     fn run_reads_the_files_it_is_given() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::support::tree(&[("ok.md", "Fine.\n"), ("dash.md", "A \u{2014} b.\n")]);
         let (clean, dashed) = (dir.path().join("ok.md"), dir.path().join("dash.md"));
-        std::fs::write(&clean, "Fine.\n").unwrap();
-        std::fs::write(&dashed, "A \u{2014} b.\n").unwrap();
         let found = run(&[clean.clone(), dashed.clone()]).unwrap();
         assert_eq!(
             found,

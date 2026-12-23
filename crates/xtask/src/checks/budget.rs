@@ -241,8 +241,6 @@ fn tiers(budgets: &Path) -> Result<BTreeMap<String, Option<Seconds>>, TiersError
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
 
     const BUDGETS: &str = "[tiers]\nquick = 60\nnone = 0\n";
@@ -253,9 +251,8 @@ mod tests {
 
     /// Run `args` under `tier` with the test budgets.
     fn budgeted(tier: &str, args: &[&str]) -> Outcome {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::support::tree(&[("test-budgets.toml", BUDGETS)]);
         let budgets = dir.path().join("test-budgets.toml");
-        fs::write(&budgets, BUDGETS).unwrap();
         run(&budgets, tier, &command(args)).unwrap()
     }
 
@@ -300,9 +297,8 @@ mod tests {
 
     #[test]
     fn a_command_that_cannot_start_is_an_error() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::support::tree(&[("b.toml", BUDGETS)]);
         let budgets = dir.path().join("b.toml");
-        fs::write(&budgets, BUDGETS).unwrap();
         let err = run(&budgets, "quick", &command(&["/no/such/program"])).unwrap_err();
         assert!(
             matches!(err, BudgetError::Start(StartError::Start { .. })),
@@ -312,9 +308,8 @@ mod tests {
 
     #[test]
     fn waits_a_decimal_budget_counts() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::support::tree(&[("b.toml", "[tiers]\nquick = 60.5\n")]);
         let budgets = dir.path().join("b.toml");
-        fs::write(&budgets, "[tiers]\nquick = 60.5\n").unwrap();
         assert_eq!(
             run(&budgets, "quick", &command(&["true"])).unwrap(),
             Outcome::Ran(Vec::new())
@@ -331,9 +326,8 @@ mod tests {
 
     #[test]
     fn no_command_is_an_error() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::support::tree(&[("b.toml", BUDGETS)]);
         let budgets = dir.path().join("b.toml");
-        fs::write(&budgets, BUDGETS).unwrap();
         assert!(matches!(
             run(&budgets, "quick", &[]),
             Err(BudgetError::Start(StartError::NoCommand))
@@ -369,9 +363,8 @@ mod tests {
 
     #[test]
     fn a_budgets_file_without_tiers_is_an_error() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::support::tree(&[("b.toml", "[properties]\nmax-cases = 1\n")]);
         let budgets = dir.path().join("b.toml");
-        fs::write(&budgets, "[properties]\nmax-cases = 1\n").unwrap();
         assert!(matches!(
             run(&budgets, "quick", &command(&["true"])),
             Err(BudgetError::Tiers(TiersError::NoTiers(_)))
@@ -380,9 +373,8 @@ mod tests {
 
     #[test]
     fn waits_only_the_tier_asked_for_must_be_seconds() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::support::tree(&[("b.toml", "[tiers]\nquick = 60\nodd = \"soon\"\n")]);
         let budgets = dir.path().join("b.toml");
-        fs::write(&budgets, "[tiers]\nquick = 60\nodd = \"soon\"\n").unwrap();
         assert_eq!(
             run(&budgets, "quick", &command(&["true"])).unwrap(),
             Outcome::Ran(Vec::new())

@@ -188,7 +188,7 @@ mod tests {
     /// A small crate tree, `wmonad-comp` (safe) and `wmonad-backend`
     /// (unsafe), then the given files.
     fn tree(files: &[(&str, &str)]) -> tempfile::TempDir {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::support::tree(&[]);
         let write = |path: &str, text: &str| write_file(&dir.path().join(path), text);
         write(
             "crates/wmonad-comp/Cargo.toml",

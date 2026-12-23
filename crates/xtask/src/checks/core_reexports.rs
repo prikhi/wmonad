@@ -139,8 +139,6 @@ fn stanza(text: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
     use crate::refusal::report;
 
@@ -149,14 +147,12 @@ mod tests {
     /// A package with a public module, the re-export list and the cabal
     /// file whose core stanza has `visibility`.
     fn refusals(module: &str, list: &str, visibility: &str) -> Vec<CoreReexports> {
-        let dir = tempfile::tempdir().unwrap();
-        crate::support::write_file(&dir.path().join(PACKAGE).join("src/WMonad.hs"), module);
-        fs::write(dir.path().join(LIST), list).unwrap();
-        fs::write(
-            dir.path().join(PACKAGE).join("wmonad.cabal"),
-            format!("cabal-version: 3.4\nname: wmonad\n\nlibrary core\n{visibility}  hs-source-dirs: core\n\nexecutable wmonad\n  main-is: Main.hs\n"),
-        )
-        .unwrap();
+        let source = format!("{PACKAGE}/src/WMonad.hs");
+        let cabal = format!("{PACKAGE}/wmonad.cabal");
+        let stanzas = format!(
+            "cabal-version: 3.4\nname: wmonad\n\nlibrary core\n{visibility}  hs-source-dirs: core\n\nexecutable wmonad\n  main-is: Main.hs\n"
+        );
+        let dir = crate::support::tree(&[(&source, module), (LIST, list), (&cabal, &stanzas)]);
         run(dir.path()).unwrap()
     }
 
@@ -250,7 +246,7 @@ mod tests {
 
     #[test]
     fn a_missing_list_allows_nothing() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::support::tree(&[]);
         assert_eq!(allowed(dir.path()).unwrap(), BTreeSet::new());
     }
 }

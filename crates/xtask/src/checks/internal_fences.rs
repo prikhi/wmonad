@@ -183,8 +183,6 @@ fn fences(root: &Path) -> Result<Fences, ReadError> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
     use crate::refusal::report;
 
@@ -193,8 +191,7 @@ mod tests {
 
     /// A tree with `.hlint.yaml` and one module file per name.
     fn refusals(hlint: &str, modules: &[&str]) -> Vec<InternalFences> {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join(HLINT), hlint).unwrap();
+        let dir = crate::support::tree(&[(HLINT, hlint)]);
         for module in modules {
             let file = dir
                 .path()
@@ -307,7 +304,7 @@ mod tests {
 
     #[test]
     fn no_hlint_file_fences_nothing() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::support::tree(&[]);
         assert_eq!(run(dir.path()).unwrap(), []);
     }
 }

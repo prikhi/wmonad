@@ -213,7 +213,7 @@ mod tests {
     /// generated file on each side, and a fake rustfmt and fourmolu that
     /// log each file they are given.
     fn repo() -> tempfile::TempDir {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::support::tree(&[]);
         let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         for path in [
             "protocol/wmonad/options.proto",

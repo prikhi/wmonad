@@ -319,8 +319,7 @@ mod tests {
 
     #[test]
     fn under_a_file_is_an_error() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("plain"), "").unwrap();
+        let dir = crate::support::tree(&[("plain", "")]);
         let err = under(dir.path(), Path::new("plain"), "hs").unwrap_err();
         assert!(err.path.ends_with("plain"), "{err}");
     }
@@ -421,7 +420,7 @@ mod tests {
 
     #[test]
     fn git_files_outside_a_repository_is_an_error() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::support::tree(&[]);
         // Positive control: the same call works in a repository.
         assert!(git_files(repo().path(), &["*.md"]).is_ok_and(|f| !f.is_empty()));
         assert!(matches!(

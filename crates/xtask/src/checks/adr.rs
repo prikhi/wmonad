@@ -363,9 +363,8 @@ mod tests {
 
     #[test]
     fn run_reads_the_files_it_is_given() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::support::tree(&[("0001-a-decision.md", &record("Maybe"))]);
         let path = dir.path().join("0001-a-decision.md");
-        std::fs::write(&path, record("Maybe")).unwrap();
         let found = run(std::slice::from_ref(&path)).unwrap();
         assert_eq!(
             found,

@@ -131,19 +131,20 @@ mod tests {
     /// A tree with every file at its limit's last good length, then the
     /// given files: `(path, lines)`, or `CLAUDE.md` with text.
     fn tree(lengths: &[(&str, usize)], claude: Option<&str>) -> tempfile::TempDir {
-        let dir = tempfile::tempdir().unwrap();
-        fs::create_dir_all(dir.path().join("docs/agents/ref")).unwrap();
         let numbered = |n: usize| {
             (1..=n).fold(String::new(), |mut out, i| {
                 writeln!(out, "{i}").unwrap();
                 out
             })
         };
-        fs::write(dir.path().join("CLAUDE.md"), claude.unwrap_or(CLAUDE)).unwrap();
-        fs::write(dir.path().join("AGENTS.md"), numbered(149)).unwrap();
-        fs::write(dir.path().join("docs/agents/rust.md"), numbered(199)).unwrap();
+        let dir = crate::support::tree(&[
+            ("CLAUDE.md", claude.unwrap_or(CLAUDE)),
+            ("AGENTS.md", &numbered(149)),
+            ("docs/agents/rust.md", &numbered(199)),
+        ]);
+        fs::create_dir_all(dir.path().join("docs/agents/ref")).unwrap();
         for (path, n) in lengths {
-            fs::write(dir.path().join(path), numbered(*n)).unwrap();
+            crate::support::write_file(&dir.path().join(path), &numbered(*n));
         }
         dir
     }

@@ -576,7 +576,7 @@ mod tests {
     /// tool and a folder that is no crate, and a fake `cargo` that prints
     /// the report for the crate whose manifest it is given.
     fn root_with_fake_cargo(memchr: u64) -> tempfile::TempDir {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::support::tree(&[]);
         fake_root(dir.path(), memchr);
         dir
     }

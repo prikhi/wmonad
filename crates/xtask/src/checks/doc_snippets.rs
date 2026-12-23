@@ -398,9 +398,8 @@ mod tests {
 
     #[test]
     fn a_scratch_folder_that_cannot_be_made_is_an_error() {
-        let parent = tempfile::tempdir().unwrap();
+        let parent = crate::support::tree(&[("plain", "")]);
         let file = parent.path().join("plain");
-        fs::write(&file, "").unwrap();
         let err = scratch_in(&file).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::NotADirectory, "{err}");
     }
