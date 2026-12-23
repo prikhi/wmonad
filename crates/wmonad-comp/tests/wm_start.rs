@@ -9,13 +9,17 @@
 
 use std::os::unix::process::ExitStatusExt as _;
 use std::process::ExitStatus;
+use std::rc::Rc;
 use std::time::Duration;
 
 use smithay::reexports::calloop::EventLoop;
 use test_assert::{assert_matches, assert_none, assert_that};
 use wmonad_comp::wm::exchange::HelloFailure;
 use wmonad_comp::wm::hello::ours;
-use wmonad_comp::wm::start::{FailedStart, Joined, StartFailure, StartTimes, WmStart, start_wm};
+use wmonad_comp::wm::start::{
+    FailedStart, HelloSide, Joined, StartFailure, StartTimes, WmStart, start_wm,
+};
+use wmonad_comp::wm::tap::NoTap;
 use wmonad_proto::generated::session::HelloAck;
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::{FakeWmProgram, session_start, version as v};
@@ -37,8 +41,11 @@ fn run(program: &FakeWmProgram, times: StartTimes) -> WmStart {
         FakeWmProgram::PROGRAM,
         program.args(),
         times,
-        ours(),
-        session_start(),
+        HelloSide {
+            ours: ours(),
+            start: session_start(),
+            tap: Rc::new(NoTap),
+        },
         |end, slot: &mut Option<WmStart>| *slot = Some(end),
     )
     .expect("start the WM");

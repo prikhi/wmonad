@@ -26,6 +26,7 @@ use tracing::{debug, error, info, warn};
 use wmonad_proto::generated::session::{HelloRefused, HelloVersion, SessionStart};
 
 use super::exchange::{Agreed, ExchangeError, HelloEnd, HelloFailure, exchange};
+use super::tap::Tap;
 use super::{Wm, WmSpawnError};
 
 /// How long a start may take, and how long an ended WM gets to exit.
@@ -46,6 +47,17 @@ impl Default for StartTimes {
             kill_grace: Duration::from_millis(500),
         }
     }
+}
+
+/// The compositor's side of a WM's hello.
+#[derive(Debug)]
+pub struct HelloSide {
+    /// The versions the compositor speaks.
+    pub ours: Vec<HelloVersion>,
+    /// What the WM is sent after an agreement.
+    pub start: SessionStart,
+    /// Hears every byte the hello moves.
+    pub tap: Rc<dyn Tap>,
 }
 
 /// How a start ended.
@@ -102,9 +114,8 @@ pub enum StartError {
     Exchange(#[from] ExchangeError),
 }
 
-/// Spawn `program` with `args` as the WM, run its hello as a compositor
-/// that speaks `ours`, with `start` after an agreement, and call `done`
-/// once with how the start ended.
+/// Spawn `program` with `args` as the WM, run its hello as `hello` says,
+/// and call `done` once with how the start ended.
 ///
 /// # Errors
 ///
@@ -115,8 +126,7 @@ pub fn start_wm<D: 'static, I, S>(
     program: impl AsRef<OsStr>,
     args: I,
     times: StartTimes,
-    ours: Vec<HelloVersion>,
-    start: SessionStart,
+    hello: HelloSide,
     done: impl FnOnce(WmStart, &mut D) + 'static,
 ) -> Result<(), StartError>
 where
@@ -141,11 +151,20 @@ where
         done: Box::new(done),
     })));
     let on_hello = Rc::clone(&shared);
-    let begun = exchange(handle, socket, ours, start, deadline, move |end, data| {
-        if let Some(starting) = on_hello.borrow_mut().take() {
-            starting.hello_ended(end, data);
-        }
-    });
+    let HelloSide { ours, start, tap } = hello;
+    let begun = exchange(
+        handle,
+        socket,
+        ours,
+        start,
+        deadline,
+        tap,
+        move |end, data| {
+            if let Some(starting) = on_hello.borrow_mut().take() {
+                starting.hello_ended(end, data);
+            }
+        },
+    );
     if let Err(err) = begun {
         if let Some(mut starting) = shared.borrow_mut().take() {
             kill_and_reap(&mut starting.child);

@@ -18,6 +18,7 @@ pub(crate) mod link;
 pub mod session;
 pub mod start;
 pub mod supervisor;
+pub mod tap;
 
 use std::ffi::OsStr;
 use std::io;

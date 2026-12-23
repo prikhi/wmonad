@@ -9,6 +9,7 @@
 //! Its commands apply together, in the `manage` span of their cycle.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use smithay::desktop::Window;
 use smithay::reexports::calloop::LoopHandle;
@@ -25,6 +26,7 @@ use super::start::StartTimes;
 use super::supervisor::{
     RestartPolicy, Supervised, SupervisorSettings, WmCommand, WmStop, random_seed, supervise,
 };
+use super::tap::{NoTap, Tap};
 use crate::control::toplevel_names;
 use crate::log::{Clock, SystemClock};
 use crate::state::{Comp, Session};
@@ -34,6 +36,8 @@ pub(crate) struct WmLink {
     session: Option<WmSession<Session>>,
     /// Ends the joined WM, when the supervisor started it.
     stop: Option<WmStop>,
+    /// Hears every byte between the compositor and its WMs.
+    pub(crate) tap: Rc<dyn Tap>,
     /// Every open window that has an id, by its id.
     windows: BTreeMap<u64, Window>,
     /// The id the next window gets.
@@ -45,6 +49,7 @@ impl Default for WmLink {
         Self {
             session: None,
             stop: None,
+            tap: Rc::new(NoTap),
             windows: BTreeMap::new(),
             next: 1,
         }
@@ -127,24 +132,24 @@ impl Comp {
         clock: impl Clock,
         stop: Option<WmStop>,
     ) {
-        let open =
-            WmSession::open(
-                handle,
-                agreed,
-                clock,
-                |report, session: &mut Session| match report {
-                    SessionReport::Commands { seq, commands } => session.comp.apply(seq, commands),
-                    // A WM whose session ended is ended too, so one that
-                    // ignores its socket's end still exits, and the
-                    // supervisor starts it again.
-                    SessionReport::Ended(_) => {
-                        session.comp.wm.session = None;
-                        if let Some(ended) = session.comp.wm.stop.take() {
-                            ended.stop();
-                        }
+        let open = WmSession::open(
+            handle,
+            agreed,
+            clock,
+            Rc::clone(&self.wm.tap),
+            |report, session: &mut Session| match report {
+                SessionReport::Commands { seq, commands } => session.comp.apply(seq, commands),
+                // A WM whose session ended is ended too, so one that
+                // ignores its socket's end still exits, and the
+                // supervisor starts it again.
+                SessionReport::Ended(_) => {
+                    session.comp.wm.session = None;
+                    if let Some(ended) = session.comp.wm.stop.take() {
+                        ended.stop();
                     }
-                },
-            );
+                }
+            },
+        );
         let session = match open {
             Ok(session) => session,
             Err(err) => {
@@ -236,11 +241,13 @@ fn opened(id: u64, window: &Window) -> Event {
 /// Keep the WM `command` runs supervised on the event loop, and run the
 /// manage cycle with each WM of it that joins (`docs/architecture.md`,
 /// section 2.4). `nested` says whether the session runs in a window on
-/// another one. One clock times the session starts and the cycles.
+/// another one, and `tap` hears every byte. One clock times the session
+/// starts and the cycles.
 pub(crate) fn supervise_wm(
     handle: &LoopHandle<'static, Session>,
     command: WmCommand,
     nested: bool,
+    tap: Rc<dyn Tap>,
 ) {
     let clock = SystemClock::new();
     let joining = handle.clone();
@@ -255,6 +262,7 @@ pub(crate) fn supervise_wm(
                 nested,
                 xwayland: false,
             },
+            tap,
         },
         clock,
         random_seed,

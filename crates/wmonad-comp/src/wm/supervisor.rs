@@ -30,7 +30,10 @@ use wmonad_proto::generated::session::{
 };
 
 use super::exchange::Agreed;
-use super::start::{StartFailure, StartTimes, WmStart, kill_and_reap, start_wm, terminate};
+use super::start::{
+    HelloSide, StartFailure, StartTimes, WmStart, kill_and_reap, start_wm, terminate,
+};
+use super::tap::Tap;
 use crate::log::Clock;
 
 /// A WM program and its arguments: one link of the fallback chain.
@@ -162,6 +165,8 @@ pub struct SupervisorSettings {
     pub ours: Vec<HelloVersion>,
     /// What this session has.
     pub facts: SessionStartFacts,
+    /// Hears every byte between the compositor and each WM.
+    pub tap: Rc<dyn Tap>,
 }
 
 /// Where the supervisor reports.
@@ -249,7 +254,7 @@ fn schedule<D: 'static>(supervisor: &Rc<Supervisor<D>>) {
 
 /// Start the current WM.
 fn start<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
-    let (handle, command, link, times, ours, start) = {
+    let (handle, command, link, times, ours, tap, start) = {
         let mut state = supervisor.state.borrow_mut();
         let Some(command) = state.chain.get(state.link).cloned() else {
             drop(state);
@@ -268,6 +273,7 @@ fn start<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
             state.link,
             state.settings.times,
             state.settings.ours.clone(),
+            Rc::clone(&state.settings.tap),
             start,
         )
     };
@@ -278,8 +284,7 @@ fn start<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
         &command.program,
         &command.args,
         times,
-        ours,
-        start,
+        HelloSide { ours, start, tap },
         move |end, at_end| started(&ended, link, sent, end, at_end),
     );
     match begun {

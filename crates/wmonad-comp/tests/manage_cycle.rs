@@ -10,6 +10,7 @@
     reason = "the test's helpers are test code and should fail loudly"
 )]
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -17,6 +18,7 @@ use smithay::reexports::calloop::EventLoop;
 use test_assert::assert_matches;
 use wmonad_comp::wm::exchange::Agreed;
 use wmonad_comp::wm::session::{SessionEnd, SessionReport, WmSession};
+use wmonad_comp::wm::tap::NoTap;
 use wmonad_proto::frame::{self, FrameError};
 use wmonad_proto::generated::log::LogBatch;
 use wmonad_proto::generated::session::{
@@ -57,6 +59,7 @@ impl Run {
             &event_loop.handle(),
             agreed,
             clock.clone(),
+            Rc::new(NoTap),
             |report, reports: &mut Reports| reports.push(report),
         )
         .expect("open the session");

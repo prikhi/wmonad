@@ -23,6 +23,7 @@ use wmonad_proto::EncodeError;
 use wmonad_proto::generated::session::{HelloAck, HelloRefused, HelloVersion, SessionStart};
 
 use super::hello::{Answer, HelloError, agree, answer_bytes, read_hello};
+use super::tap::{Direction, Tap};
 
 /// How a hello ended.
 #[derive(Debug)]
@@ -103,6 +104,7 @@ pub fn exchange<D: 'static>(
     ours: Vec<HelloVersion>,
     start: SessionStart,
     deadline: Instant,
+    tap: Rc<dyn Tap>,
     done: impl FnOnce(HelloEnd, &mut D) + 'static,
 ) -> Result<(), ExchangeError> {
     socket
@@ -112,6 +114,7 @@ pub fn exchange<D: 'static>(
         stage: Stage::Reading { input: Vec::new() },
         ours,
         start,
+        tap,
         done: Some(Box::new(done)),
         handle: handle.clone(),
         timer: None,
@@ -148,6 +151,8 @@ struct Exchange<D: 'static> {
     stage: Stage,
     ours: Vec<HelloVersion>,
     start: SessionStart,
+    /// Hears every byte the hello moves.
+    tap: Rc<dyn Tap>,
     /// Taken when the hello ends, so it runs once.
     done: Option<Done<D>>,
     handle: LoopHandle<'static, D>,
@@ -180,7 +185,9 @@ impl<D: 'static> Exchange<D> {
     fn ready(&mut self, socket: &UnixStream, data: &mut D) -> PostAction {
         let end = match std::mem::replace(&mut self.stage, Stage::Ended) {
             Stage::Reading { input } => self.read(socket, input),
-            Stage::Answering { output, then } => Self::answer(socket, output, then),
+            Stage::Answering { output, then } => {
+                Self::answer(socket, self.tap.as_ref(), output, then)
+            }
             Stage::Ended => return PostAction::Remove,
         };
         match end {
@@ -212,13 +219,16 @@ impl<D: 'static> Exchange<D> {
                         Answer::Ack(ack) => Then::Agree(ack, rest),
                         Answer::Refused(refused) => Then::Refuse(refused),
                     };
-                    return Self::answer(socket, output, then);
+                    return Self::answer(socket, self.tap.as_ref(), output, then);
                 }
                 Ok(None) => {}
             }
             match socket.read(&mut buf) {
                 Ok(0) => return Step::End(HelloEnd::Failed(HelloFailure::Closed)),
-                Ok(read) => input.extend_from_slice(&buf[..read]),
+                Ok(read) => {
+                    self.tap.bytes(Direction::FromWm, &buf[..read]);
+                    input.extend_from_slice(&buf[..read]);
+                }
                 Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
                     return Step::Wait(Stage::Reading { input });
@@ -230,7 +240,7 @@ impl<D: 'static> Exchange<D> {
 
     /// Write what the socket takes of the answer; once all of it is out,
     /// the hello ends as `then` says.
-    fn answer(mut socket: &UnixStream, mut output: Vec<u8>, then: Then) -> Step {
+    fn answer(mut socket: &UnixStream, tap: &dyn Tap, mut output: Vec<u8>, then: Then) -> Step {
         while !output.is_empty() {
             match socket.write(&output) {
                 Ok(0) => {
@@ -239,6 +249,7 @@ impl<D: 'static> Exchange<D> {
                     )));
                 }
                 Ok(written) => {
+                    tap.bytes(Direction::ToWm, &output[..written]);
                     output.drain(..written);
                 }
                 Err(err) if err.kind() == io::ErrorKind::Interrupted => {}

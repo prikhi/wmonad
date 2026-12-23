@@ -20,6 +20,7 @@ use wmonad_comp::wm::start::StartTimes;
 use wmonad_comp::wm::supervisor::{
     RestartPolicy, Supervised, SupervisorSettings, WmCommand, supervise,
 };
+use wmonad_comp::wm::tap::NoTap;
 use wmonad_proto::generated::session::SessionStartFacts;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::turns::until_filled;
@@ -68,6 +69,7 @@ fn supervised(chain: Vec<WmCommand>, on_join: impl Fn(&FakeClock) + 'static) -> 
                 nested: true,
                 xwayland: false,
             },
+            tap: Rc::new(NoTap),
         },
         clock,
         move || seeds.next().expect("seeds"),
