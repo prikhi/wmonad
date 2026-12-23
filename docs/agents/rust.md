@@ -15,6 +15,7 @@ Every other crate is fully safe.
 | `wmonad-backend`    | DRM/KMS, EGL and libseat setup, anything FFI                  | allowed, audited |
 | `wmonad-proto`      | codecs generated from `protocol/`                             | forbidden        |
 | `wmonad-text`       | text drawing: bitmap fonts pixel-exact, outline fonts         | forbidden        |
+| `wmonad-test-support` | the compositor tests' shared support, a dev-dependency only | forbidden        |
 | `xtask`             | the schema code generator and repository checks               | forbidden        |
 
 Prefer a crate the workspace already uses, and the defaults in
