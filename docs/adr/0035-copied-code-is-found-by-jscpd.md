@@ -19,7 +19,8 @@ The owner accepted this decision in session on 2026-12-23. On the
 smallest copy that counts: "50 is fine". On the packaging and the order
 of work below: "our nixpkgs & your order sgtm". On a comment that
 switches the tool off: "yes no switchoff, if we need one we should
-re-eval our settings instead".
+re-eval our settings instead". On the floor of 5 lines: "sure, both
+line count & token count can be iterated by copy counter".
 
 ## Decision
 
@@ -58,9 +59,12 @@ change to a check.
   must report no such fragment, so the smallest copy is 50 tokens. The
   cost is the real copies under 50, such as one error type in five
   checks at 40 tokens.
-- The 5-line floor leaves out 27 more at 40 tokens, a mix of dense real
-  copies and of two-line match arms and three-line test openings. It
-  depends on how the formatter wraps a line.
+- The 5-line floor leaves out 27 more at 40 tokens and 6 more at 50, a
+  mix of dense real copies and of two-line match arms and three-line
+  test openings. It depends on how the formatter wraps a line.
+- Tripwire for both settings: the count of copies is watched once the
+  check is live. A copy that slips under them, or a fragment that is no
+  copy and is refused, reopens the token count and the line floor.
 - Speed: a scan of both languages took 0.03 to 0.08 s on the same day,
   timed around the command.
 - PMD's CPD 7.30 refuses Haskell ("Unknown language: haskell"), and
