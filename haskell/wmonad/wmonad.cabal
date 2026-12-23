@@ -104,6 +104,7 @@ library runtime
     WMonad.Runtime.Control
     WMonad.Runtime.Control.Internal
     WMonad.Runtime.Frame
+    WMonad.Runtime.Hello
     WMonad.Runtime.Socket
 
   build-depends:
@@ -164,6 +165,7 @@ test-suite wmonad-test
     ControlTest
     CoreTest
     FrameTest
+    HelloTest
     IndexedMapTest
     LayoutTest
     ModelTagsTest

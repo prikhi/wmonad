@@ -12,6 +12,7 @@ jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-sys
 rustix = { version = "1.1.6", default-features = false, features = ["fs", "net", "process", "std"] }
 serde_json = "1.0.157"
 thiserror = "2.0.21"
+wmonad-proto = { path = "../wmonad-proto" }
 tracing = "0.1.44"
 # The real origin of events the `log` crate sends through tracing-log.
 tracing-log = { version = "0.2.0", default-features = false, features = ["std", "log-tracer"] }
