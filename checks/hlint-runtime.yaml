@@ -1,0 +1,28 @@
+# hlint settings for the WM's runtime only (haskell/wmonad/runtime). A
+# runtime thread starts only through Effectful.Concurrent, which gives it a
+# copy of its parent's effects, and runtime code never unlifts Eff to IO
+# (docs/adr/0021-runtime-effects-with-effectful.md; docs/agents/haskell.md,
+# "Design").
+- functions:
+  - {name: Control.Concurrent.forkIO, within: [], message: "start a runtime thread with Effectful.Concurrent.forkIO (docs/agents/haskell.md, Design)"}
+  - {name: Control.Concurrent.forkOS, within: [], message: "start a runtime thread with Effectful.Concurrent (docs/agents/haskell.md, Design)"}
+  - {name: Control.Concurrent.forkOn, within: [], message: "start a runtime thread with Effectful.Concurrent (docs/agents/haskell.md, Design)"}
+  - {name: Control.Concurrent.forkIOWithUnmask, within: [], message: "start a runtime thread with Effectful.Concurrent (docs/agents/haskell.md, Design)"}
+  - {name: Control.Concurrent.forkOnWithUnmask, within: [], message: "start a runtime thread with Effectful.Concurrent (docs/agents/haskell.md, Design)"}
+  - {name: Control.Concurrent.forkFinally, within: [], message: "start a runtime thread with Effectful.Concurrent (docs/agents/haskell.md, Design)"}
+  - {name: GHC.Conc.forkIO, within: [], message: "start a runtime thread with Effectful.Concurrent.forkIO (docs/agents/haskell.md, Design)"}
+  - {name: GHC.Conc.forkOn, within: [], message: "start a runtime thread with Effectful.Concurrent (docs/agents/haskell.md, Design)"}
+  - {name: GHC.Conc.forkIOWithUnmask, within: [], message: "start a runtime thread with Effectful.Concurrent (docs/agents/haskell.md, Design)"}
+  - {name: GHC.Conc.forkOnWithUnmask, within: [], message: "start a runtime thread with Effectful.Concurrent (docs/agents/haskell.md, Design)"}
+  - {name: withEffToIO, within: [], message: "runtime code never unlifts Eff to IO: write the IO as an effect's interpreter (docs/agents/haskell.md, Design)"}
+  - {name: withSeqEffToIO, within: [], message: "runtime code never unlifts Eff to IO: write the IO as an effect's interpreter (docs/agents/haskell.md, Design)"}
+  - {name: withRunInIO, within: [], message: "runtime code never unlifts Eff to IO: write the IO as an effect's interpreter (docs/agents/haskell.md, Design)"}
+  - {name: seqUnliftIO, within: [], message: "runtime code never unlifts Eff to IO: write the IO as an effect's interpreter (docs/agents/haskell.md, Design)"}
+  - {name: concUnliftIO, within: [], message: "runtime code never unlifts Eff to IO: write the IO as an effect's interpreter (docs/agents/haskell.md, Design)"}
+  - {name: seqForkUnliftIO, within: [], message: "runtime code never unlifts Eff to IO: write the IO as an effect's interpreter (docs/agents/haskell.md, Design)"}
+  - {name: unsafeSeqUnliftIO, within: [], message: "runtime code never unlifts Eff to IO: write the IO as an effect's interpreter (docs/agents/haskell.md, Design)"}
+  - {name: unsafeConcUnliftIO, within: [], message: "runtime code never unlifts Eff to IO: write the IO as an effect's interpreter (docs/agents/haskell.md, Design)"}
+  - {name: reallyUnsafeUnliftIO, within: [], message: "runtime code never unlifts Eff to IO: write the IO as an effect's interpreter (docs/agents/haskell.md, Design)"}
+  - {name: localUnliftIO, within: [], message: "runtime code never unlifts Eff to IO: write the IO as an effect's interpreter (docs/agents/haskell.md, Design)"}
+  - {name: localSeqUnliftIO, within: [], message: "runtime code never unlifts Eff to IO: write the IO as an effect's interpreter (docs/agents/haskell.md, Design)"}
+  - {name: localLiftUnliftIO, within: [], message: "runtime code never unlifts Eff to IO: write the IO as an effect's interpreter (docs/agents/haskell.md, Design)"}

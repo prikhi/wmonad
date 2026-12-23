@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Table tests for the lint settings: .hlint.yaml, checks/hlint-core.yaml,
-# the workspace lints, clippy.toml and deny.toml, each run through its tool.
+# checks/hlint-runtime.yaml, the workspace lints, clippy.toml and deny.toml,
+# each run through its tool.
 # Each case either passes or names the reason it must be refused, so a case
 # only counts as caught when the rule it targets catches it. The checks
 # themselves are Rust, in crates/xtask, with their own tests.
@@ -162,6 +163,17 @@ hlintbans "clocks and random sources in the core" "$checks/hlint-core.yaml" "$cl
     newSMGen initSMGen
 hlintclean "time from the event in the core" "$checks/hlint-core.yaml" Fixture \
     $'module Fixture where\n\nnow :: Event -> Time\nnow = eventNow\n'
+forks=$'module Fixture where\n\nimport Control.Concurrent\nimport GHC.Conc qualified as Conc\n\na = forkIO x\nb = forkOS x\nc = forkOn 1 x\nd = forkIOWithUnmask f\ne = forkOnWithUnmask 1 f\ng = forkFinally x h\ni = Conc.forkIO x\nj = Conc.forkOn 1 x\nk = Conc.forkIOWithUnmask f\nl = Conc.forkOnWithUnmask 1 f\n'
+hlintbans "threads outside effectful in the runtime" "$checks/hlint-runtime.yaml" "$forks" \
+    forkIO forkOS forkOn forkIOWithUnmask forkOnWithUnmask forkFinally Conc.forkIO Conc.forkOn \
+    Conc.forkIOWithUnmask Conc.forkOnWithUnmask
+unlifts=$'module Fixture where\n\na = withEffToIO s f\nb = withSeqEffToIO f\nc = withRunInIO f\nd = seqUnliftIO e f\ng = concUnliftIO e p n f\nh = seqForkUnliftIO e f\ni = unsafeSeqUnliftIO f\nj = unsafeConcUnliftIO p n f\nk = reallyUnsafeUnliftIO f\nl = localUnliftIO e s f\nm = localSeqUnliftIO e f\nn = localLiftUnliftIO e s f\n'
+hlintbans "unlifting Eff to IO in the runtime" "$checks/hlint-runtime.yaml" "$unlifts" \
+    withEffToIO withSeqEffToIO withRunInIO seqUnliftIO concUnliftIO seqForkUnliftIO \
+    unsafeSeqUnliftIO unsafeConcUnliftIO reallyUnsafeUnliftIO localUnliftIO localSeqUnliftIO \
+    localLiftUnliftIO
+hlintclean "threads through effectful in the runtime" "$checks/hlint-runtime.yaml" Fixture \
+    $'module Fixture where\n\nimport Effectful.Concurrent (forkIO)\nimport Effectful.Dispatch.Dynamic (localSeqUnlift)\n\na = forkIO x\nb = localSeqUnlift e f\n'
 
 clippycase "unwrap, expect, todo, unimplemented and bare allows" $'//! Fixture.\n\n/// Doc.\n#[must_use]\npub fn a(x: Option<u8>) -> u8 {\n    x.unwrap()\n}\n\n/// Doc.\n#[must_use]\npub fn b(x: Option<u8>) -> u8 {\n    x.expect("b")\n}\n\n/// Doc.\npub fn c() {\n    todo!()\n}\n\n/// Doc.\npub fn d() {\n    unimplemented!()\n}\n\n#[allow(dead_code, reason = "fixture")]\nfn e() {}\n\n#[allow(dead_code)]\nfn f() {}\n' \
     unwrap_used expect_used todo unimplemented allow_attributes allow_attributes_without_reason
