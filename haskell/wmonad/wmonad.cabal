@@ -222,6 +222,7 @@ test-suite wmonad-test
     WMonad.Test.Bytes
     WMonad.Test.Golden
     WMonad.Test.Model
+    WMonad.Test.Session
     WMonad.Test.Socket
     WMonad.Test.StandIn
     WMonad.Test.SupportTest

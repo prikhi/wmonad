@@ -50,10 +50,14 @@ lock file or this list changes.
 - Never block the calloop event loop: no `std::thread::sleep`, no
   blocking file or socket IO, no waiting on the WM. Use calloop timers
   and sources.
-- Spawn processes only through the supervisor (the part of the
-  compositor that starts, watches and restarts child processes), never
-  `std::process::Command::new` directly. Never depend at runtime on
-  another compositor's executable.
+- In the compositor, only the supervisor (`Wm::spawn`, the part of the
+  compositor that starts, watches and restarts child processes) starts a
+  process. No other compositor code calls `std::process::Command::new`.
+- A test that starts a child that keeps running holds it in
+  `wmonad-test-support`'s `Running`, which kills and reaps it. A test
+  that waits for its child, with `output` or `status`, uses `Command`
+  directly. Tools such as `xtask` use `Command` too.
+- Never depend at runtime on another compositor's executable.
 - Document every public item.
 - Each operation that can fail has its own error type.
 - Reuse before you write. Search for a function of the same shape before

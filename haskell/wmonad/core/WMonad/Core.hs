@@ -1,3 +1,6 @@
+{-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RequiredTypeArguments #-}
+
 {- | The pure core of the window manager.
 
 Every event goes through one pure function, 'update'. Time comes only from
@@ -23,11 +26,10 @@ module WMonad.Core (
     run,
 ) where
 
-import Data.Either (fromRight)
 import Data.Kind (Type)
-import Data.List (mapAccumL)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Maybe (listToMaybe)
+import Data.Traversable (mapAccumM)
 import WMonad.Core.Layout (
     Bordering (Bordering, borderingChoice, borderingFullscreen, borderingOutputs),
     Borders,
@@ -42,12 +44,14 @@ import WMonad.Core.Layout (
     smartBorders,
     tall,
  )
+import WMonad.Core.Log (Field (Field), Level (Warn), LogW, Value (UIntValue), logWith, target)
 import WMonad.Core.Model (
     Arrival,
     Connection (connectionFocus),
     Departure,
     Landing,
     Model,
+    OpenError (OpenWindowExists),
     OutputOrder (outputOrderPrimary),
     ViewOrder,
     byListed,
@@ -69,7 +73,7 @@ import WMonad.Core.Model (
     visibleIn,
  )
 import WMonad.Core.Model.Tag (OutputId, TagName, defaultTagNames)
-import WMonad.Core.Model.Window (WindowId, WindowProps)
+import WMonad.Core.Model.Window (WindowId, WindowProps, windowIdToWire)
 import WMonad.Core.Random (Seed)
 import WMonad.Core.Time (Time (Time))
 
@@ -158,19 +162,26 @@ data Effect
 {- | Apply one event. A new window opens on the focused output's viewed
 tags that the config's 'Landing' picks, and lands on each as its
 'Arrival' says. A window that opens while no output shows a tag waits,
-and lands the same way once an output connects (ADR 0033).
+and lands the same way once an output connects (ADR 0033). A window that
+opens with the id of one the model holds changes nothing, and makes a
+warning record under @wm.core@. The records are made under the session's
+log filter, and the filter never changes the model or the commands.
 -}
-update :: Config -> Event -> Model -> (Model, [Effect])
-update config (Event now kind) model =
-    let model' = apply config kind (stampTime now model)
-     in (model', commands config model')
+update :: Config -> Event -> Model -> LogW (Model, [Effect])
+update config (Event now kind) model = do
+    model' <- apply config kind (stampTime now model)
+    pure (model', commands config model')
 
-apply :: Config -> EventKind -> Model -> Model
+apply :: Config -> EventKind -> Model -> LogW Model
 apply config kind model = case kind of
-    Started seed -> reseed seed model
-    OutputConnected output rect -> placeWaiting (configArrival config) (configLanding config) (connectOutput (primaryTakes output (configConnection config)) (configTags config) output rect model)
-    WindowOpened window props -> fromRight model (openWindow (configArrival config) (configLanding config) window props model)
-    WindowClosed window -> removeWindow (configDeparture config) window model
+    Started seed -> pure (reseed seed model)
+    OutputConnected output rect -> pure (placeWaiting (configArrival config) (configLanding config) (connectOutput (primaryTakes output (configConnection config)) (configTags config) output rect model))
+    WindowOpened window props -> case openWindow (configArrival config) (configLanding config) window props model of
+        Right opened -> pure opened
+        Left (OpenWindowExists known) -> do
+            logWith Warn (target "wm.core") [Field "window" (UIntValue (windowIdToWire known))] "a window opened with an id the model already holds; the model keeps its window"
+            pure model
+    WindowClosed window -> pure (removeWindow (configDeparture config) window model)
   where
     -- The primary output takes the focus when it connects, whatever the connection says.
     primaryTakes output connection
@@ -194,6 +205,6 @@ commands config model = concat [onOutput output rect | output <- outputIds model
             -- In a layout that stacks, only the top window shows, so the focused one goes on top.
             <> [Raise focus | activeShape rect first == Stacks, Just focus <- [listToMaybe (viewedIn (configViewOrder config) output model) >>= (`focusOn` model)]]
 
--- | Run a list of events from a model, and collect each event's effects.
-run :: Config -> Model -> [Event] -> (Model, [[Effect]])
-run config = mapAccumL (flip (update config))
+-- | Run a list of events from a model, and collect each event's effects and records.
+run :: Config -> Model -> [Event] -> LogW (Model, [[Effect]])
+run config = mapAccumM (flip (update config))

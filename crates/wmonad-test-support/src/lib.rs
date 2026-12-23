@@ -7,8 +7,9 @@
 //!
 //! It holds wmonad's own support: the headless control fixture and its
 //! client, a fake clock, the log capture, key codes, private folders, a
-//! child-process guard and a fake WM. A helper about one module's own
-//! logic stays in that module's tests (`docs/agents/testing.md`).
+//! child-process guard, a fake WM with the session start it gets, and a
+//! driver that turns an event loop until a result arrives. A helper about
+//! one module's own logic stays in that module's tests (`docs/agents/testing.md`).
 
 #![forbid(unsafe_code)]
 #![expect(
@@ -22,4 +23,5 @@ pub mod fs;
 pub mod keys;
 pub mod log;
 pub mod process;
+pub mod turns;
 pub mod wm;

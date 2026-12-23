@@ -382,7 +382,8 @@ The IO shell lives in a second private sublibrary, `wmonad:runtime`,
 which depends on `wmonad:core`. The shell holds the socket reader and
 writer threads, the framing and the bounded log queue. Its effects are
 effectful effects, each with a pure test double (ADR 0021). The public library
-depends on both sublibraries.
+depends on both sublibraries. Its root module, `WMonad`, holds a config's
+entry: `main = wmonad defaultConfig` runs the WM with the default settings.
 
 A third private sublibrary, `wmonad:cli`, holds the `wmonad` command
 line: its parser and the `wmonad msg` client. It prints to the terminal,
@@ -692,7 +693,7 @@ Every event goes through one update function:
 
 ```haskell
 -- The update function every event goes through (a proposal).
-update :: Config -> Event -> Model -> (Model, [Effect])
+update :: Config -> Event -> Model -> LogW (Model, [Effect])
 ```
 
 - `Event` is everything the compositor reports, plus internal events:
@@ -701,8 +702,11 @@ update :: Config -> Event -> Model -> (Model, [Effect])
   that an operation could break and no check to run (ADR 0027,
   ADR 0028). A later shape that could be invalid argues for its check in
   its own ADR.
-- `Effect` is data: compositor commands, status, log records, spawn
-  requests, timers and `RunIO` tasks.
+- `Effect` is data: compositor commands, status, spawn requests, timers
+  and `RunIO` tasks.
+- `LogW` is the pure writer of log records: a step's records come back
+  beside its effects, made under the session's log filter, which never
+  changes the model or the effects.
 
 User actions run in `Act`. `Act` is a pure state monad over the model, an
 effect queue and a trace, with no `IO` and no `MonadIO`. The library

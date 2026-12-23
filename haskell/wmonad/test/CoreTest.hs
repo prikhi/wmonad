@@ -18,6 +18,7 @@ import Test.Tasty.Hedgehog (testProperty)
 import Text.Read (readMaybe)
 import WMonad.Core
 import WMonad.Core.Layout
+import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Trace, Warn), LogRecord (recordFields, recordLevel, recordTarget), Threshold (Off, Through), Value (UIntValue), runLogW, targetText)
 import WMonad.Core.Model
 import WMonad.Core.Model.Stored (Model (modelGen, modelNow))
 import WMonad.Core.Model.Tag
@@ -35,6 +36,7 @@ tests =
         , testGroup
             "update"
             [ testProperty "the same events give the same commands" deterministic
+            , testProperty "the log filter all on or all off gives the same model and commands" filterChangesNothing
             , testCase "the master ratio and the master count come from the config" tilingFromConfig
             , testCase "the config's first layout places the windows" layoutFromConfig
             , testCase "the config says where a new window lands" arrivalFromConfig
@@ -52,6 +54,7 @@ tests =
             , testCase "the config's view order says whose master leads an output that shows two tags" viewOrderFromConfig
             , testCase "each output gets the config's tags" tagsFromConfig
             , testCase "a closed window is no longer placed" closedWindowGone
+            , testCase "a window id that opens again keeps its window, with a warning record" openedTwice
             , testCase "a window that opens with no output waits, and lands when one connects" noOutput
             , testCase "a waiting window lands by the config's landing and arrival, and only once" waitingByConfig
             , testProperty "once an output is connected, no window waits" nothingWaitsWithAnOutput
@@ -119,7 +122,7 @@ threeWindows =
 
 -- | Where the last event of 'threeWindows' places each window.
 placedBy :: Config -> [(WindowId, Rect)]
-placedBy config = [(w, rect) | SetGeometry w rect <- concat (drop 4 (snd (run config emptyModel threeWindows)))]
+placedBy config = [(w, rect) | SetGeometry w rect <- concat (drop 4 (snd (runUnlogged config emptyModel threeWindows)))]
 
 tilingFromConfig :: IO ()
 tilingFromConfig = do
@@ -149,7 +152,7 @@ departureFromConfig = do
             | Raise w <-
                 last
                     ( snd
-                        ( run
+                        ( runUnlogged
                             defaultConfig{configLayouts = full :| [], configArrival = Arrival belowFocus False, configDeparture = departure}
                             emptyModel
                             (threeWindows <> at [WindowClosed (window 1)])
@@ -167,7 +170,7 @@ layout that tiles raises none.
 -}
 focusRaised :: IO ()
 focusRaised = do
-    let raised layouts focus = [w | Raise w <- concat (drop 4 (snd (run defaultConfig{configLayouts = layouts, configArrival = Arrival atEnd focus} emptyModel threeWindows)))]
+    let raised layouts focus = [w | Raise w <- concat (drop 4 (snd (runUnlogged defaultConfig{configLayouts = layouts, configArrival = Arrival atEnd focus} emptyModel threeWindows)))]
     -- Each new window takes the focus: window 3 has it.
     raised (full :| []) True @?= [window 3]
     raised (tall :| []) True @?= []
@@ -177,17 +180,17 @@ focusRaised = do
     raised (ifWider 999 full tall :| []) True @?= [window 3]
     raised (ifWider 1000 full tall :| []) True @?= []
     -- The raise comes after every window of the output is placed, and the windows keep the tag's order.
-    let effects = concat (drop 4 (snd (run defaultConfig{configLayouts = full :| [], configArrival = Arrival atEnd True} emptyModel threeWindows)))
+    let effects = concat (drop 4 (snd (runUnlogged defaultConfig{configLayouts = full :| [], configArrival = Arrival atEnd True} emptyModel threeWindows)))
     [w | SetGeometry w _ <- effects] @?= [window 1, window 2, window 3]
     drop (length effects - 1) effects @?= [Raise (window 3)]
     -- With no window there is none to raise.
-    [() | Raise _ <- concat (snd (run defaultConfig{configLayouts = full :| []} emptyModel (take 2 threeWindows)))] @?= []
+    [() | Raise _ <- concat (snd (runUnlogged defaultConfig{configLayouts = full :| []} emptyModel (take 2 threeWindows)))] @?= []
 
 raisesOnlyStacked :: Property
 raisesOnlyStacked = property $ do
     config <- forAll genConfig
     events <- forAll genEvents
-    let (model, effects) = run config emptyModel events
+    let (model, effects) = runUnlogged config emptyModel events
         raised = case reverse effects of
             [] -> []
             lastEffects : _ -> [w | Raise w <- lastEffects]
@@ -209,13 +212,13 @@ layoutFromConfig = do
 bordersFromConfig :: IO ()
 bordersFromConfig = do
     let events = at [Started (Seed 1), OutputConnected left (Rect 0 0 1000 800), WindowOpened (window 1) (plainProps "one"), OutputConnected right (Rect 1000 0 1000 800)]
-        flags config = [[flag | SetBorder _ flag <- effects] | effects <- drop 2 (snd (run config emptyModel events))]
+        flags config = [[flag | SetBorder _ flag <- effects] | effects <- drop 2 (snd (runUnlogged config emptyModel events))]
     flags defaultConfig @?= [[False], [True]]
     flags defaultConfig{configBorders = alwaysBorders} @?= [[True], [True]]
     flags defaultConfig{configBorders = noBorderWhenAlone} @?= [[False], [False]]
     flags defaultConfig{configLayouts = noBorders tall :| []} @?= [[False], [False]]
     -- Every placed window gets its geometry and then its border command.
-    map (map command) (drop 4 (snd (run defaultConfig emptyModel threeWindows))) @?= [concat [[(window n, "geometry"), (window n, "border")] | n <- [3, 2, 1]]]
+    map (map command) (drop 4 (snd (runUnlogged defaultConfig emptyModel threeWindows))) @?= [concat [[(window n, "geometry"), (window n, "border")] | n <- [3, 2, 1]]]
   where
     command :: Effect -> (WindowId, String)
     command = \case
@@ -260,13 +263,25 @@ deterministic :: Property
 deterministic = property $ do
     config <- forAll genConfig
     events <- forAll genEvents
-    snd (run config emptyModel events) === snd (run config emptyModel events)
+    snd (runUnlogged config emptyModel events) === snd (runUnlogged config emptyModel events)
+
+filterChangesNothing :: Property
+filterChangesNothing = property $ do
+    config <- forAll genConfig
+    events <- forAll genEvents
+    let ((allOn, onEffects), records) = runLogW (Filter (Through Trace) []) (run config emptyModel events)
+        ((allOff, offEffects), held) = runLogW (Filter Off []) (run config emptyModel events)
+    H.cover 5 "a step made a record" (not (null records))
+    held === []
+    onEffects === offEffects
+    -- The model has no Eq; its Show shows every part of it.
+    show allOn === show allOff
 
 nothingWaitsWithAnOutput :: Property
 nothingWaitsWithAnOutput = property $ do
     config <- forAll genConfig
     events <- forAll genEvents
-    let models = scanl (\model event -> fst (update config event model)) emptyModel events
+    let models = scanl (\model event -> fst (updateUnlogged config event model)) emptyModel events
     H.cover 5 "a window waited at some point" (not (all (null . waitingWindows) models))
     for_ models $ \model -> case outputIds model of
         [] -> H.success
@@ -276,7 +291,7 @@ focusAfterEveryEvent :: Property
 focusAfterEveryEvent = property $ do
     config <- forAll genConfig
     events <- forAll genEvents
-    let models = scanl (\model event -> fst (update config event model)) emptyModel events
+    let models = scanl (\model event -> fst (updateUnlogged config event model)) emptyModel events
     for_ models $ \model -> case focusedOutput model of
         Nothing -> outputIds model === []
         Just output -> assertElem "the connected outputs" output (outputIds model)
@@ -285,7 +300,7 @@ visiblePlaced :: Property
 visiblePlaced = property $ do
     config <- forAll genConfig
     events <- forAll genEvents
-    let (model, effects) = run config emptyModel events
+    let (model, effects) = runUnlogged config emptyModel events
         placed = case reverse effects of
             [] -> []
             lastEffects : _ -> [(w, r) | SetGeometry w r <- lastEffects]
@@ -313,7 +328,7 @@ opensOnFocusedTag = do
                 , WindowOpened (window 2) (plainProps "two")
                 , WindowOpened (window 2) (plainProps "again")
                 ]
-        model = fst (run defaultConfig emptyModel events)
+        model = fst (runUnlogged defaultConfig emptyModel events)
         one = TagId left (tagNamed "1")
     focusedOutput model @?= Just left
     windowsOn one model @?= Just [window 2, window 1]
@@ -328,8 +343,8 @@ landingFromConfig :: IO ()
 landingFromConfig = do
     let one = TagId left (tagNamed "1")
         two = TagId left (tagNamed "2")
-        shown = valid (viewToggle two (fst (run defaultConfig emptyModel (at [OutputConnected left (Rect 0 0 1000 800)]))))
-        opened config = fst (update config (Event (Time 99) (WindowOpened (window 1) (plainProps "one"))) shown)
+        shown = valid (viewToggle two (fst (runUnlogged defaultConfig emptyModel (at [OutputConnected left (Rect 0 0 1000 800)]))))
+        opened config = fst (updateUnlogged config (Event (Time 99) (WindowOpened (window 1) (plainProps "one"))) shown)
     viewedOn left shown @?= [one, two]
     tagsOf (window 1) (opened defaultConfig) @?= Just (one :| [])
     tagsOf (window 1) (opened defaultConfig{configLanding = landAllViewed}) @?= Just (one :| [two])
@@ -337,7 +352,7 @@ landingFromConfig = do
 -- | By default the outputs are in order of their places, as a config that names none lists them.
 outputOrderFromConfig :: IO ()
 outputOrderFromConfig = do
-    let model = fst (run defaultConfig emptyModel (at [OutputConnected right (Rect 1000 0 1000 800), OutputConnected left (Rect 0 0 1000 800)]))
+    let model = fst (runUnlogged defaultConfig emptyModel (at [OutputConnected right (Rect 1000 0 1000 800), OutputConnected left (Rect 0 0 1000 800)]))
     outputsInOrder (configOutputOrder defaultConfig) model @?= [left, right]
     outputsInOrder (configOutputOrder defaultConfig{configOutputOrder = byListed [right]}) model @?= [right, left]
 
@@ -347,19 +362,19 @@ tag 1's window is the master; with 'byLastViewed', tag 2's.
 viewOrderFromConfig :: IO ()
 viewOrderFromConfig = do
     let two = TagId left (tagNamed "2")
-        started = fst (run defaultConfig emptyModel (at [OutputConnected left (Rect 0 0 1000 800), WindowOpened (window 1) (plainProps "one")]))
+        started = fst (runUnlogged defaultConfig emptyModel (at [OutputConnected left (Rect 0 0 1000 800), WindowOpened (window 1) (plainProps "one")]))
         shown = valid (insertWindow defaultArrival (window 2) (plainProps "two") two (valid (viewToggle two started)))
-        master config = take 1 [w | SetGeometry w _ <- snd (update config (Event (Time 99) (WindowClosed (window 9))) shown)]
+        master config = take 1 [w | SetGeometry w _ <- snd (updateUnlogged config (Event (Time 99) (WindowClosed (window 9))) shown)]
     master defaultConfig @?= [window 1]
     master defaultConfig{configViewOrder = byLastViewed} @?= [window 2]
     -- In a layout that stacks, the focus of the tag that comes first goes on top.
-    let raised config = [w | Raise w <- snd (update config{configLayouts = full :| []} (Event (Time 99) (WindowClosed (window 9))) shown)]
+    let raised config = [w | Raise w <- snd (updateUnlogged config{configLayouts = full :| []} (Event (Time 99) (WindowClosed (window 9))) shown)]
     raised defaultConfig @?= [window 1]
     raised defaultConfig{configViewOrder = byLastViewed} @?= [window 2]
 
 primaryFromConfig :: IO ()
 primaryFromConfig = do
-    let focusAfter config outputs = focusedOutput (fst (run config emptyModel (at [OutputConnected output rect | (output, rect) <- outputs])))
+    let focusAfter config outputs = focusedOutput (fst (runUnlogged config emptyModel (at [OutputConnected output rect | (output, rect) <- outputs])))
         leftFirst = [(left, Rect 0 0 1000 800), (right, Rect 1000 0 1000 800)]
         listed = defaultConfig{configOutputOrder = byListed [right, left]}
     -- Without a list there is no primary: the first output keeps the focus.
@@ -375,17 +390,26 @@ primaryFromConfig = do
 
 connectionFromConfig :: IO ()
 connectionFromConfig = do
-    let twoOutputs config = fst (run config emptyModel (at [OutputConnected left (Rect 0 0 1000 800), OutputConnected right (Rect 1000 0 1000 800)]))
+    let twoOutputs config = fst (runUnlogged config emptyModel (at [OutputConnected left (Rect 0 0 1000 800), OutputConnected right (Rect 1000 0 1000 800)]))
     focusedOutput (twoOutputs defaultConfig) @?= Just left
     focusedOutput (twoOutputs defaultConfig{configConnection = defaultConnection{connectionFocus = True}}) @?= Just right
 
 tagsFromConfig :: IO ()
 tagsFromConfig = do
     let config = defaultConfig{configTags = tagNamed "term" :| [tagNamed "www"]}
-        model = fst (run config emptyModel (at [OutputConnected left (Rect 0 0 1000 800)]))
+        model = fst (runUnlogged config emptyModel (at [OutputConnected left (Rect 0 0 1000 800)]))
     tagIds model @?= [TagId left (tagNamed "term"), TagId left (tagNamed "www")]
     viewedOn left model @?= [TagId left (tagNamed "term")]
-    assertLength "the tags of the default config on one output" 9 (tagIds (fst (run defaultConfig emptyModel (at [OutputConnected left (Rect 0 0 1000 800)]))))
+    assertLength "the tags of the default config on one output" 9 (tagIds (fst (runUnlogged defaultConfig emptyModel (at [OutputConnected left (Rect 0 0 1000 800)]))))
+
+openedTwice :: IO ()
+openedTwice = do
+    let first = fst (runUnlogged defaultConfig emptyModel (at [OutputConnected left (Rect 0 0 1000 800), WindowOpened (window 1) (plainProps "one")]))
+        ((again, effects), records) = runLogW (Filter (Through Trace) []) (update defaultConfig (Event (Time 99) (WindowOpened (window 1) (plainProps "two"))) first)
+    -- The model has no Eq; its Show shows every part of it.
+    (show again, effects) @?= (show (stampTime (Time 99) first), commands defaultConfig first)
+    [(recordLevel record, targetText (recordTarget record), recordFields record) | record <- records]
+        @?= [(Warn, "wm.core", [Field "window" (UIntValue 1)])]
 
 closedWindowGone :: IO ()
 closedWindowGone = do
@@ -398,7 +422,7 @@ closedWindowGone = do
                 , WindowOpened (window 2) (plainProps "two")
                 , WindowClosed (window 1)
                 ]
-        effects = snd (run defaultConfig emptyModel events)
+        effects = snd (runUnlogged defaultConfig emptyModel events)
     drop 4 effects @?= [[SetGeometry (window 2) screen, SetBorder (window 2) False]]
 
 {- | Two windows open before any output, as after a KVM switch takes every
@@ -408,8 +432,8 @@ they opened, once an output connects.
 noOutput :: IO ()
 noOutput = do
     let events = at [Started (Seed 1), WindowOpened (window 1) (plainProps "one"), WindowOpened (window 2) (plainProps "two"), OutputConnected left (Rect 0 0 1000 800)]
-        (model, effects) = run defaultConfig emptyModel events
-        waited = fst (run defaultConfig emptyModel (take 3 events))
+        (model, effects) = runUnlogged defaultConfig emptyModel events
+        waited = fst (runUnlogged defaultConfig emptyModel (take 3 events))
     windowIds waited @?= [window 1, window 2]
     tagsOf (window 1) waited @?= Nothing
     take 3 effects @?= [[], [], []]
@@ -418,11 +442,11 @@ noOutput = do
     [w | SetGeometry w _ <- concat (drop 3 effects)] @?= [window 2, window 1]
     -- A waiting window that closes is gone, and lands nowhere.
     let closed = at [Started (Seed 1), WindowOpened (window 1) (plainProps "one"), WindowClosed (window 1), OutputConnected left (Rect 0 0 1000 800)]
-    windowIds (fst (run defaultConfig emptyModel closed)) @?= []
+    windowIds (fst (runUnlogged defaultConfig emptyModel closed)) @?= []
 
 timeAndSeed :: IO ()
 timeAndSeed = do
-    let model = fst (run defaultConfig emptyModel [Event (Time 5) (Started (Seed 42)), Event (Time 9) (WindowClosed (window 1))])
+    let model = fst (runUnlogged defaultConfig emptyModel [Event (Time 5) (Started (Seed 42)), Event (Time 9) (WindowClosed (window 1))])
     modelNow model @?= Time 9
     take64 4 (modelGen model) @?= take64 4 (streamGen (Seed 42) LayoutStream)
     assertPredicate "the numbers from a seeded model" (satisfying "numbers unlike an empty model's" (/= take64 4 (modelGen emptyModel))) (take64 4 (modelGen model))
@@ -437,12 +461,12 @@ waitingByConfig = do
     let one = TagId left (tagNamed "1")
         config = defaultConfig{configLanding = landAllViewed, configArrival = defaultArrival{arrivalPlace = belowFocus, arrivalFocus = False}}
         events = at [Started (Seed 1), WindowOpened (window 1) (plainProps "one"), WindowOpened (window 2) (plainProps "two"), OutputConnected left (Rect 0 0 1000 800), OutputConnected right (Rect 1000 0 1000 800)]
-        (model, effects) = run config emptyModel events
+        (model, effects) = runUnlogged config emptyModel events
     -- Window 1 lands first and takes the tag's focus, as a first window does; window 2 lands below it without the focus.
     windowsOn one model @?= Just [window 1, window 2]
     focusOn one model @?= Just (window 1)
     -- The default config's master place would put window 2 first: the config decided.
-    windowsOn one (fst (run defaultConfig emptyModel events)) @?= Just [window 2, window 1]
+    windowsOn one (fst (runUnlogged defaultConfig emptyModel events)) @?= Just [window 2, window 1]
     -- The second output places no window.
     afterEach <- assertNonEmpty "the effects of each event" effects
     [w | SetGeometry w _ <- NonEmpty.last afterEach, w `elem` [window 1, window 2]] @?= [window 1, window 2]
