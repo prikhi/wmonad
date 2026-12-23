@@ -142,6 +142,56 @@ fn control_socket_is_private_and_named_for_its_display() {
     assert_eq!(mode(&fixture.path), 0o600);
 }
 
+/// A client that sees the socket's path can connect: the path appears
+/// only by a rename, once the socket listens, and never as a file that
+/// `bind` made before `listen`.
+#[test]
+fn control_socket_appears_only_once_it_listens() {
+    use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
+
+    let runtime = tempfile::tempdir().expect("runtime dir");
+    let dir = runtime.path().join("wmonad");
+    DirBuilder::new()
+        .mode(0o700)
+        .create(&dir)
+        .expect("control dir");
+    let watch = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).expect("inotify");
+    inotify::add_watch(&watch, &dir, WatchFlags::CREATE | WatchFlags::MOVED_TO).expect("watch");
+    let mut headless = Headless::new(1).expect("headless");
+    let path = headless
+        .listen_control(runtime.path(), OsStr::new("wayland-test"))
+        .expect("control socket");
+    let mut buf = [std::mem::MaybeUninit::uninit(); 4096];
+    let mut events = inotify::Reader::new(&watch, &mut buf);
+    let mut seen = Vec::new();
+    while let Ok(event) = events.next() {
+        let name = event
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let how = if event.events().contains(ReadFlags::MOVED_TO) {
+            "moved"
+        } else {
+            "created"
+        };
+        seen.push((how, name));
+    }
+    let final_name = path
+        .file_name()
+        .expect("name")
+        .to_string_lossy()
+        .into_owned();
+    assert!(
+        seen.contains(&("moved", final_name.clone())),
+        "the socket arrives by a rename: {seen:?}"
+    );
+    assert!(
+        !seen.contains(&("created", final_name)),
+        "the socket's own name is never created before it listens: {seen:?}"
+    );
+    // Positive control: it accepts at once.
+    UnixStream::connect(&path).expect("connect");
+}
+
 #[test]
 fn control_tightens_a_loose_directory() {
     let runtime = tempfile::tempdir().expect("runtime dir");
