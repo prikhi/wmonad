@@ -16,36 +16,13 @@ use test_assert::{assert_matches, assert_none, assert_that};
 use wmonad_comp::wm::exchange::{HelloEnd, HelloFailure, exchange};
 use wmonad_comp::wm::hello::{HelloError, ours};
 use wmonad_proto::frame::FrameError;
-use wmonad_proto::generated::session::{
-    Clock, HelloAck, HelloVersion, SessionStart, SessionStartFacts,
-};
-use wmonad_test_support::wm::{FakeAnswer, FakeWm};
-
-/// How long a test drives the event loop before it gives up.
-const GIVE_UP: Duration = Duration::from_secs(10);
+use wmonad_proto::generated::session::{HelloAck, HelloVersion};
+use wmonad_test_support::turns::until_filled;
+use wmonad_test_support::wm::{FakeAnswer, FakeWm, session_start, version as v};
 
 /// A deadline no test reaches.
 fn far() -> Instant {
     Instant::now() + Duration::from_secs(3600)
-}
-
-const fn v(major: u32, max_minor: u32) -> HelloVersion {
-    HelloVersion { major, max_minor }
-}
-
-const fn start() -> SessionStart {
-    SessionStart {
-        rng_seed: 7,
-        spawn: 1,
-        facts: SessionStartFacts {
-            nested: true,
-            xwayland: false,
-        },
-        clock: Clock {
-            monotonic: 2000,
-            unix: 1_766_000_000_000,
-        },
-    }
 }
 
 /// A hello in flight on an event loop of its own.
@@ -63,7 +40,7 @@ impl Run {
             &event_loop.handle(),
             socket,
             ours(),
-            start(),
+            session_start(),
             deadline,
             |end, slot: &mut Option<HelloEnd>| *slot = Some(end),
         )
@@ -85,19 +62,12 @@ impl Run {
     /// Dispatch until the hello ends, and how it ended.
     #[track_caller]
     fn until_end(mut self) -> HelloEnd {
-        let give_up = Instant::now() + GIVE_UP;
-        let mut turns = 0;
-        while self.end.is_none() {
-            assert!(
-                Instant::now() < give_up,
-                "the hello did not end after {turns} dispatches"
-            );
-            self.event_loop
-                .dispatch(Some(Duration::from_millis(100)), &mut self.end)
+        let event_loop = &mut self.event_loop;
+        until_filled("the end of the hello", &mut self.end, |end| {
+            event_loop
+                .dispatch(Some(Duration::from_millis(100)), end)
                 .expect("dispatch");
-            turns += 1;
-        }
-        self.end.take().expect("the end")
+        })
     }
 }
 
@@ -116,7 +86,7 @@ fn waits_a_hello_is_answered_and_the_socket_handed_on() {
     assert_eq!(agreed.rest, b"after");
     assert_eq!(
         wm.read_answer(),
-        FakeAnswer::Ack(HelloAck { major: 1, minor: 0 }, start())
+        FakeAnswer::Ack(HelloAck { major: 1, minor: 0 }, session_start())
     );
     // The socket handed on is the WM's: what goes in comes out there.
     let mut handed = &agreed.socket;
@@ -256,7 +226,7 @@ fn waits_an_answer_waits_until_the_wm_reads() {
     );
     assert_eq!(
         wm.read_answer(),
-        FakeAnswer::Ack(HelloAck { major: 1, minor: 0 }, start())
+        FakeAnswer::Ack(HelloAck { major: 1, minor: 0 }, session_start())
     );
 }
 

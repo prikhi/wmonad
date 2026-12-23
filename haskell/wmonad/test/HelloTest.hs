@@ -10,11 +10,12 @@ import Effectful (runPureEff)
 import Test.Assert (assertContains, assertMatch_, assertNotContains, assertNothing, assertRight, matching, withDetail)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
-import WMonad.Protocol.Generated.Session (Clock (..), HelloAck (..), SessionStart (..), SessionStartFacts (..))
+import WMonad.Protocol.Generated.Session (HelloAck (..))
 import WMonad.Runtime.Frame (FrameError (BadMagic), encodeFrame, magic)
 import WMonad.Runtime.Hello
 import WMonad.Runtime.Socket (runScriptedSocket)
 import WMonad.Test.Bytes (hex, unhex)
+import WMonad.Test.Session (sessionStart)
 
 tests :: TestTree
 tests =
@@ -30,17 +31,7 @@ tests =
         , testCase "on the socket, an answer cut short is a failure" cutShort
         ]
 
--- | The session start of the Rust side's shared bytes test.
-start :: SessionStart
-start =
-    SessionStart
-        { sessionStartRngSeed = 7
-        , sessionStartSpawn = 1
-        , sessionStartFacts = SessionStartFacts{sessionStartFactsNested = True, sessionStartFactsXwayland = False}
-        , sessionStartClock = Clock{clockMonotonic = 2000, clockUnix = 1766000000000}
-        }
-
-{- | The compositor's Ack of protocol 1.0 and 'start', as the Rust test
+{- | The compositor's Ack of protocol 1.0 and 'sessionStart', as the Rust test
 @the_hello_and_its_answers_are_these_bytes@ writes it.
 -}
 ackHex :: String
@@ -49,26 +40,26 @@ ackHex = "776d6e64" <> "00000007" <> "8202a201010200" <> "0000001d" <> "8204a401
 sharedBytes :: Assertion
 sharedBytes = do
     hex helloBytes @?= "776d6e640000000a8201a10181a201010200"
-    readAnswer (unhex ackHex) @?= Right (Just (Agreed 1 0 start, ""))
+    readAnswer (unhex ackHex) @?= Right (Just (Agreed 1 0 sessionStart, ""))
     readAnswer (unhex "776d6e64000000078203a101626e6f") @?= Left (Refused "no")
 
 incremental :: Assertion
 incremental = do
     let whole = unhex ackHex <> "after"
-    readAnswer whole @?= Right (Just (Agreed 1 0 start, "after"))
+    readAnswer whole @?= Right (Just (Agreed 1 0 sessionStart, "after"))
     for_ [0 .. ByteString.length whole - 6] $ \end ->
         withDetail ("the first " <> show end <> " bytes") (assertRight "the answer read from a part of the bytes" (readAnswer (ByteString.take end whole)) >>= assertNothing "the answer read from a part of the bytes")
 
--- | The magic, an Ack of @major.minor@, then 'start'.
+-- | The magic, an Ack of @major.minor@, then 'sessionStart'.
 ackOf :: Word -> Word -> ByteString.ByteString
-ackOf major minor = magic <> encodeFrame (HelloAck (fromIntegral major) (fromIntegral minor)) <> encodeFrame start
+ackOf major minor = magic <> encodeFrame (HelloAck (fromIntegral major) (fromIntegral minor)) <> encodeFrame sessionStart
 
 notListed :: Assertion
 notListed = do
     readAnswer (ackOf 2 0) @?= Left (NotListed 2 0)
     readAnswer (ackOf 1 5) @?= Left (NotListed 1 5)
     -- Positive control: the version this WM offered.
-    fmap (fmap fst) (readAnswer (ackOf 1 0)) @?= Right (Just (Agreed 1 0 start))
+    fmap (fmap fst) (readAnswer (ackOf 1 0)) @?= Right (Just (Agreed 1 0 sessionStart))
 
 noStart :: Assertion
 noStart =
@@ -95,7 +86,7 @@ exchanged = do
         (first, rest) = ByteString.splitAt 9 whole
         (second, third) = ByteString.splitAt 20 rest
     runPureEff (runScriptedSocket [first, second, third] exchangeHello)
-        @?= (Right (Agreed 1 0 start, "after"), [helloBytes])
+        @?= (Right (Agreed 1 0 sessionStart, "after"), [helloBytes])
     runPureEff (runScriptedSocket [unhex "776d6e64000000078203a101626e6f"] exchangeHello)
         @?= (Left (Refused "no"), [helloBytes])
 

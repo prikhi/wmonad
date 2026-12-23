@@ -14,6 +14,7 @@ use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::Control;
 use wmonad_test_support::fs::{make_dir, mode};
 use wmonad_test_support::keys::{A, ENTER, Key, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
+use wmonad_test_support::turns::{until_filled, until_filled_within};
 
 #[test]
 fn a_key_is_its_evdev_code_and_its_xkb_code_eight_above() {
@@ -118,4 +119,35 @@ fn waits_ask_waiting_names_what_arrived_before_a_close() {
     );
     assert_contains!("the failure's message", "closed: true", message);
     assert_contains!("the failure's message", r#"{\"rep"#, message);
+}
+
+#[test]
+fn until_filled_takes_what_the_turn_that_filled_the_slot_put() {
+    let mut turns = 0;
+    let taken = until_filled("the third turn", &mut None, |slot| {
+        turns += 1;
+        if turns == 3 {
+            *slot = Some(turns);
+        }
+    });
+    assert_eq!((taken, turns), (3, 3));
+}
+
+#[test]
+fn until_filled_gives_up_naming_what_it_waited_for_and_its_turns() {
+    let failed = assert_err!(
+        "the wait for a slot no turn fills",
+        panic::catch_unwind(|| {
+            until_filled_within(Duration::ZERO, "the start", &mut None::<()>, |_| {})
+        })
+    );
+    let message = assert_some!(
+        "the failure's message, as a text",
+        failed.downcast_ref::<String>()
+    );
+    assert_contains!(
+        "the failure's message",
+        "the start did not happen after 0 turns",
+        message
+    );
 }
