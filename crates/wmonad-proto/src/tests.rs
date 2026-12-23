@@ -310,7 +310,7 @@ fn a_record_with_every_shape_writes_the_bytes_haskell_writes() {
 }
 
 /// `hex` as bytes.
-fn unhex(hex: &str) -> Vec<u8> {
+pub(crate) fn unhex(hex: &str) -> Vec<u8> {
     hex.as_bytes()
         .chunks(2)
         .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())

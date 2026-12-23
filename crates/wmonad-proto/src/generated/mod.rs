@@ -2,6 +2,7 @@
 //!
 //! Written by `just gen`. Do not edit: change the schema and run it again.
 
+pub mod log;
 pub mod outputs;
 pub mod session;
 pub mod windows;

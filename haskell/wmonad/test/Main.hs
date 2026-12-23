@@ -4,6 +4,7 @@ module Main (main) where
 import CliTest qualified
 import ControlTest qualified
 import CoreTest qualified
+import FrameTest qualified
 import IndexedMapTest qualified
 import LayoutTest qualified
 import ModelTest qualified
@@ -28,5 +29,5 @@ main = do
             defaultMain
                 ( testGroup
                     "wmonad"
-                    [CoreTest.tests, LayoutTest.tests, PublicLayoutTest.tests, ProtocolTest.tests, IndexedMapTest.tests, ModelTest.tests, ControlTest.tests, ControlInternalTest.tests, CliTest.tests, SocketTest.tests, SupportTest.tests]
+                    [CoreTest.tests, LayoutTest.tests, PublicLayoutTest.tests, ProtocolTest.tests, FrameTest.tests, IndexedMapTest.tests, ModelTest.tests, ControlTest.tests, ControlInternalTest.tests, CliTest.tests, SocketTest.tests, SupportTest.tests]
                 )
