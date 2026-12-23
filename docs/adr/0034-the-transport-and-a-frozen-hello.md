@@ -38,9 +38,16 @@ conformance test suite?" On the plan below: "sure sgtm".
 preamble, once: the magic `wmnd` in ASCII, then a transport version byte,
 now 1. Then come frames. A frame is a 4-byte unsigned length in network
 byte order, as CBOR writes its own integers, then that many bytes of
-body. A body holds at most 16 MiB, and a longer length ends the stream.
-The body is a CBOR array of two items: the message's type number, then
-the message's map.
+body. The body is a CBOR array of two items: the message's type number,
+then the message's map.
+
+**Two caps on a frame's length.** A reader trusts the length to decide
+what to allocate and how long to wait, so a garbled length must not make
+it allocate or wait for gigabytes. A hello frame, read before any
+version is agreed, holds at most 1 MiB, and that cap is frozen. Every
+later frame's cap belongs to the agreed protocol version: 16 MiB from
+the first version, and a minor version may raise it. A length over the
+cap ends the stream.
 
 **Types 1 to 3 are the hello, frozen.** `1` is `Hello`, `2` is `HelloAck`
 and `3` is `HelloRefused`. The schema numbers every other message type,
@@ -48,7 +55,9 @@ under the protocol version, so a type the agreed version lacks is a
 decode error, like an unknown variant (ADR 0007).
 
 **The hello, frozen.** Keys 1 to 15 of the three messages never change
-meaning, and a key added there later is `optional`.
+meaning, and a key added there later is `optional`. A hello key never
+carries bulk data, so the hello stays far below its cap: what is not
+needed to agree on a version goes in `SessionStart`.
 
 - `Hello`, from the WM: `1 versions`, a list of `{1 major, 2 max_minor}`,
   never empty, and `2 build`, an optional string such as the WM
@@ -166,9 +175,12 @@ many independent implementations, as Wayland has. It loses because this
 protocol has one compositor and one WM library, and typed fields under
 the version say the same thing.
 
-**A smaller cap for frames before the hello.** It loses because the 16
-MiB cap already bounds what a garbage length can make a reader allocate,
-and the deadline ends the wait.
+**One cap for every frame, frozen at 16 MiB.** It is one number. It
+loses because a version that needs bigger frames would then need a new
+transport version, and only the hello is read before a version is
+agreed. A hello cap as small as 64 KiB was weighed too: a reader
+allocates only the length it is sent, so headroom costs nothing in normal
+use, and 1 MiB leaves room for keys 3 to 15.
 
 ## Consequences
 
@@ -182,3 +194,9 @@ and the deadline ends the wait.
   numbers.
 - The protocol reference page (M2) documents the transport, the CBOR
   profile and the hello, for anyone who writes a WM.
+
+## Amendments
+
+- 2026-12-22: a frozen 1 MiB cap for hello frames and a versioned cap,
+  16 MiB at first, for every later frame, in place of one frozen 16 MiB
+  cap. Asked of the owner in session (#369).
