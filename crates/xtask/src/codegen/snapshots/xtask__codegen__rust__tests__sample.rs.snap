@@ -276,7 +276,7 @@ impl wire::Message for Choice {
 }
 
 /// A record without floats, so it derives `Eq`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Exact {
     /// A count.
     pub(crate) count: u32,
@@ -307,6 +307,57 @@ impl Wire for Exact {
 }
 
 impl wire::Message for Exact {
+    fn to_bytes(&self) -> Result<Vec<u8>, EncodeError> {
+        wire::to_bytes(self)
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, DecodeError> {
+        wire::from_bytes(bytes)
+    }
+}
+
+/// A record that holds another record twice, once optional, so it derives
+/// `Copy` as that record does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Corners {
+    /// The first corner.
+    pub(crate) first: Exact,
+    /// The second corner, when there is one.
+    pub(crate) second: Option<Exact>,
+}
+
+impl Wire for Corners {
+    fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        wire::map_header(1 + usize::from(self.second.is_some()), w)?;
+        wire::key(1, w)?;
+        self.first.write(w)?;
+        if let Some(value) = &self.second {
+            wire::key(2, w)?;
+            value.write(w)?;
+        }
+        Ok(())
+    }
+
+    fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        #[derive(Default)]
+        struct Slots {
+            first: Option<Exact>,
+            second: Option<Exact>,
+        }
+        let mut slots = Slots::default();
+        wire::entries(r, "Corners", |r, key| match key {
+            1 => wire::set(&mut slots.first, <Exact>::read(r)?, "Corners", 1),
+            2 => wire::set(&mut slots.second, <Exact>::read(r)?, "Corners", 2),
+            _ => wire::skip(r),
+        })?;
+        Ok(Self {
+            first: wire::required(slots.first, "Corners", "first", 1)?,
+            second: slots.second,
+        })
+    }
+}
+
+impl wire::Message for Corners {
     fn to_bytes(&self) -> Result<Vec<u8>, EncodeError> {
         wire::to_bytes(self)
     }
@@ -360,7 +411,7 @@ impl wire::Message for Scores {
 }
 
 /// A record that holds an enum of another family.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Shaded {
     /// The shade.
     pub(crate) shade: crate::fixture::other::SparseShade,

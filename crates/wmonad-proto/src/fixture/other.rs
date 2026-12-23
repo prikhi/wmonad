@@ -35,7 +35,7 @@ impl Wire for SparseShade {
 }
 
 /// A point, from another family.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Point {
     /// Across.
     pub(crate) x: i32,
@@ -83,7 +83,7 @@ impl wire::Message for Point {
 }
 
 /// A record with no fields.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Empty;
 
 impl Wire for Empty {

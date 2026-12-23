@@ -8,7 +8,7 @@ use proptest::prelude::*;
 
 use crate::fixture::other::{Empty, Point, Sparse, SparseShade};
 use crate::fixture::sample::{
-    Choice, Everything, EverythingInner, Exact, FRAME_CAP, Kind, Scores, Shaded,
+    Choice, Corners, Everything, EverythingInner, Exact, FRAME_CAP, Kind, Scores, Shaded,
 };
 use crate::wire::{DecodeError, Framed, Message};
 
@@ -43,6 +43,16 @@ fn everything() -> Everything {
 fn a_framed_message_has_its_type_and_the_schema_its_cap() {
     assert_eq!(<Everything as Framed>::FRAME_TYPE, 4);
     assert_eq!(FRAME_CAP, 1_048_576);
+}
+
+#[test]
+fn a_record_of_plain_records_copies_and_round_trips() {
+    let corners = Corners {
+        first: Exact { count: 1 },
+        second: Some(Exact { count: 2 }),
+    };
+    let copy = corners;
+    assert_eq!(Corners::from_bytes(&copy.to_bytes().unwrap()), Ok(corners));
 }
 
 #[test]
