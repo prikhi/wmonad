@@ -6,6 +6,10 @@
 /// may take its name (`check.rs`).
 pub(crate) const VERSION_MODULE: &str = "version";
 
+/// The Rust module of the strategies for property tests, beside the
+/// families' modules. No family may take its name (`check.rs`).
+pub(crate) const ARBITRARY_MODULE: &str = "arbitrary";
+
 /// `Window.Rect` as a type name: `WindowRect`.
 pub(crate) fn type_name(name: &str) -> String {
     name.split('.').collect()
@@ -42,6 +46,11 @@ pub(crate) fn value_case(enumeration: &str, value: &str) -> String {
     pascal(value.strip_prefix(&prefix).unwrap_or(value))
 }
 
+/// `WindowRect` as `window_rect`, a Rust function name.
+pub(crate) fn snake(name: &str) -> String {
+    to_screaming(name).to_lowercase()
+}
+
 /// `WindowKind` as `WINDOW_KIND`, the prefix of its values' names.
 fn to_screaming(name: &str) -> String {
     let mut out = String::new();
@@ -64,6 +73,7 @@ mod tests {
         assert_eq!(pascal("KIND_DIALOG"), "KindDialog");
         assert_eq!(pascal("new_window"), "NewWindow");
         assert_eq!(to_screaming("WindowKind"), "WINDOW_KIND");
+        assert_eq!(snake("WindowRect"), "window_rect");
         assert_eq!(value_case("Kind", "KIND_DIALOG"), "Dialog");
         assert_eq!(value_case("Window.Kind", "KIND_NORMAL"), "Normal");
         assert_eq!(value_case("Kind", "OTHER"), "Other");

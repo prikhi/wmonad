@@ -5,7 +5,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::names::{VERSION_MODULE, lower_first, pascal, type_name, value_case};
+use super::generators;
+use super::names::{ARBITRARY_MODULE, VERSION_MODULE, lower_first, pascal, type_name, value_case};
 use super::rust::{KEYWORDS, NOT_RAW};
 use super::schema::{Body, Family, Message, Name, Schema, Shape, Type};
 
@@ -244,6 +245,48 @@ impl Scope {
     }
 }
 
+/// Each message or enum whose Haskell generator would take the name of
+/// another family's (`generators.rs` names one `gen<Family><Type>` in one
+/// module for the whole schema), with its family. The element it clashes
+/// with is named by its full name. A clash within one family is a clash
+/// of type names, which [`names`] refuses.
+pub(crate) fn generator_names(schema: &Schema) -> Vec<(String, BadName)> {
+    let mut taken: BTreeMap<String, (&str, String)> = BTreeMap::new();
+    let mut bad = Vec::new();
+    for family in &schema.families {
+        let names = family
+            .enums
+            .iter()
+            .map(|e| (&e.name, Element::Enum(e.name.clone())))
+            .chain(
+                family
+                    .messages
+                    .iter()
+                    .map(|m| (&m.name, Element::Message(m.name.clone()))),
+            );
+        for (name, element) in names {
+            let generator = generators::function(&family.name, name);
+            let full = format!("wmonad.{}.v{}.{name}", family.name, family.major);
+            match taken.get(&generator) {
+                Some((owner, _)) if *owner == family.name => {}
+                Some((_, first)) => bad.push((
+                    family.name.clone(),
+                    BadName {
+                        element,
+                        language: Language::Haskell,
+                        name: generator,
+                        fault: Fault::Clash(Element::Message(first.clone())),
+                    },
+                )),
+                None => {
+                    taken.insert(generator, (&family.name, full));
+                }
+            }
+        }
+    }
+    bad
+}
+
 /// Every element of `family` whose Rust or Haskell name cannot be used.
 pub(crate) fn names(family: &Family) -> Vec<BadName> {
     let mut bad = rust_names(family);
@@ -259,6 +302,7 @@ fn rust_names(family: &Family) -> Vec<BadName> {
     if KEYWORDS.contains(&family.name.as_str())
         || NOT_RAW.contains(&family.name.as_str())
         || family.name == VERSION_MODULE
+        || family.name == ARBITRARY_MODULE
     {
         bad.push(BadName {
             element: Element::Family(family.name.clone()),
@@ -362,6 +406,25 @@ fn haskell_message(m: &Message, upper: &mut Scope, selectors: &mut Scope) {
 /// not lists or maps, directly or through other messages, sorted. The Rust
 /// codecs store such a field inline, which needs a `Box` they do not write.
 pub(crate) fn cycles(schema: &Schema) -> Vec<Name> {
+    holding_itself(schema, Through::Inline)
+}
+
+/// The messages of `schema` that hold themselves through any field, a list
+/// or a map too, directly or through other messages, sorted.
+pub(crate) fn self_holding(schema: &Schema) -> Vec<Name> {
+    holding_itself(schema, Through::Any)
+}
+
+/// Which fields a message holds another through, for [`holding_itself`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Through {
+    /// Only a required or optional field, or a oneof's variant.
+    Inline,
+    /// Any field: a list or a map too.
+    Any,
+}
+
+fn holding_itself(schema: &Schema, through: Through) -> Vec<Name> {
     let mut edges: BTreeMap<Name, Vec<Name>> = BTreeMap::new();
     for family in &schema.families {
         for m in &family.messages {
@@ -375,6 +438,12 @@ pub(crate) fn cycles(schema: &Schema) -> Vec<Name> {
                     .filter_map(|f| match &f.shape {
                         Shape::Required(Type::Message(name))
                         | Shape::Optional(Type::Message(name)) => Some(name.clone()),
+                        Shape::Repeated(Type::Message(name))
+                        | Shape::Map(_, Type::Message(name))
+                            if through == Through::Any =>
+                        {
+                            Some(name.clone())
+                        }
                         _ => None,
                     })
                     .collect(),

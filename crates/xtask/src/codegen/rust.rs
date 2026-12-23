@@ -9,10 +9,11 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use super::File;
-use super::names::{VERSION_MODULE, pascal, type_name, value_case};
+use super::names::{ARBITRARY_MODULE, VERSION_MODULE, pascal, type_name, value_case};
 use super::schema::{
     Body, Enum, Family, Field, Message, Name, Oneof, Schema, Shape, Type, Version,
 };
+use super::strategies;
 
 /// Rust's reserved words that a field name writes as a raw identifier.
 pub(crate) const KEYWORDS: [&str; 48] = [
@@ -43,6 +44,13 @@ pub(crate) fn emit(schema: &Schema, module: &str, vis: &str, source: &str) -> Ve
         });
     }
     writeln!(root, "{vis} mod {VERSION_MODULE};").unwrap_or_default();
+    writeln!(
+        root,
+        "#[cfg(test)]
+pub(crate) mod {ARBITRARY_MODULE};"
+    )
+    .unwrap_or_default();
+    files.push(strategies::emit(schema, module, source));
     files.push(File {
         name: format!("{VERSION_MODULE}.rs"),
         text: version_text(schema, vis, source),
@@ -143,7 +151,7 @@ struct Ctx<'a> {
 }
 
 /// A field name as a Rust identifier.
-fn ident(name: &str) -> String {
+pub(crate) fn ident(name: &str) -> String {
     if NOT_RAW.contains(&name) {
         format!("{name}_")
     } else if KEYWORDS.contains(&name) {
@@ -195,11 +203,21 @@ impl Ctx<'_> {
     }
 
     fn field_type(&self, shape: &Shape) -> String {
+        self.field_type_in(shape, None)
+    }
+
+    /// A field's type, in the struct of the message `own` when given: it
+    /// names itself `Self` in a list or a map of itself.
+    fn field_type_in(&self, shape: &Shape, own: Option<&Name>) -> String {
+        let one = |ty: &Type| match ty {
+            Type::Message(name) if Some(name) == own => "Self".to_owned(),
+            other => self.rust_type(other),
+        };
         match shape {
-            Shape::Required(ty) => self.rust_type(ty),
-            Shape::Optional(ty) => format!("Option<{}>", self.rust_type(ty)),
-            Shape::Repeated(ty) => format!("Vec<{}>", self.rust_type(ty)),
-            Shape::Map(k, v) => format!("BTreeMap<{}, {}>", self.rust_type(k), self.rust_type(v)),
+            Shape::Required(ty) => one(ty),
+            Shape::Optional(ty) => format!("Option<{}>", one(ty)),
+            Shape::Repeated(ty) => format!("Vec<{}>", one(ty)),
+            Shape::Map(k, v) => format!("BTreeMap<{}, {}>", one(k), one(v)),
         }
     }
 
@@ -340,6 +358,10 @@ impl Ctx<'_> {
             return;
         }
         writeln!(out, "{} struct {name} {{", self.vis).unwrap_or_default();
+        let own = Name {
+            family: self.family.to_owned(),
+            name: m.name.clone(),
+        };
         for f in fields {
             doc(out, &f.doc, "    ");
             writeln!(
@@ -347,7 +369,7 @@ impl Ctx<'_> {
                 "    {} {}: {},",
                 self.vis,
                 ident(&f.name),
-                self.field_type(&f.shape)
+                self.field_type_in(&f.shape, Some(&own))
             )
             .unwrap_or_default();
         }
@@ -563,7 +585,16 @@ mod tests {
     #[test]
     fn the_fixture_schema_emits_one_file_per_family_and_a_root() {
         let names: Vec<String> = fixture().into_iter().map(|f| f.name).collect();
-        assert_eq!(names, ["mod.rs", "other.rs", "sample.rs", "version.rs"]);
+        assert_eq!(
+            names,
+            [
+                "arbitrary.rs",
+                "mod.rs",
+                "other.rs",
+                "sample.rs",
+                "version.rs"
+            ]
+        );
     }
 
     #[test]

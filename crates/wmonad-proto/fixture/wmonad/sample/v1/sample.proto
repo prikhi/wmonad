@@ -124,3 +124,16 @@ message Shaded {
   // The shade.
   wmonad.other.v1.Sparse.Shade shade = 1 [(wmonad.since) = 0];
 }
+
+// A record that holds itself through a list and a map, so its strategy and
+// generator must stop at a depth.
+message Tree {
+  option (wmonad.message_since) = 0;
+
+  // The node's label.
+  string label = 1 [(wmonad.since) = 0];
+  // The nodes below it.
+  repeated Tree children = 2 [(wmonad.since) = 0];
+  // Nodes below it, by name.
+  map<string, Tree> named = 3 [(wmonad.since) = 0];
+}

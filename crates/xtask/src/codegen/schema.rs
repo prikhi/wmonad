@@ -510,6 +510,21 @@ pub(crate) fn load(root: &Path, includes: &[&Path]) -> Result<Schema, LoadError>
     families.sort_by(|a, b| a.name.cmp(&b.name));
     let version = version(&families, &pool, &mut refusals);
     let schema = Schema { families, version };
+    for (family, bad) in check::generator_names(&schema) {
+        let file = schema
+            .families
+            .iter()
+            .find(|f| f.name == family)
+            .map_or_else(String::new, |f| f.file.clone());
+        let line = pool
+            .get_file_by_name(&file)
+            .map_or(0, |f| line_of(&f, &element_path(&f, &bad.element)));
+        refusals.push(Refusal {
+            file,
+            line,
+            what: Wrong::Name(bad),
+        });
+    }
     for name in check::cycles(&schema) {
         let major = schema
             .families
@@ -1967,6 +1982,11 @@ mod tests {
         assert_eq!(family("wire"), [wire_name("wire")]);
         assert_eq!(family("match"), [family_bad("match", Language::Rust)]);
         assert_eq!(family("self"), [family_bad("self", Language::Rust)]);
+        // The strategies' module sits beside the families' in Rust.
+        assert_eq!(
+            family("arbitrary"),
+            [family_bad("arbitrary", Language::Rust)]
+        );
         // The protocol version's module sits beside the families' in both
         // languages.
         assert_eq!(
@@ -1981,6 +2001,50 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn two_families_whose_generators_share_a_name_are_refused() {
+        let family = |name: &str, message: &str| {
+            (
+                format!("wmonad/{name}/v1/{name}.proto"),
+                format!(
+                    "syntax = \"proto3\";\npackage wmonad.{name}.v1;\nimport \"wmonad/options.proto\";\n{}",
+                    documented(&format!(
+                        "message {message} {{\n  option (wmonad.message_since) = 0;\n}}\n"
+                    ))
+                ),
+            )
+        };
+        let (window, window_text) = family("window", "RectKind");
+        let (rect, rect_text) = family("window_rect", "Kind");
+        let found = refused(load(
+            root(&[(&window, &window_text), (&rect, &rect_text)]).path(),
+            &[],
+        ));
+        assert_eq!(
+            found
+                .iter()
+                .map(|r| (r.file.as_str(), r.what.clone()))
+                .collect::<Vec<_>>(),
+            [(
+                rect.as_str(),
+                bad(
+                    Element::Message("Kind".to_owned()),
+                    Language::Haskell,
+                    "genWindowRectKind",
+                    Fault::Clash(Element::Message("wmonad.window.v1.RectKind".to_owned()))
+                )
+            )]
+        );
+        assert_ne!(found[0].line, 0);
+        // Positive control: another name in the second family loads.
+        let (other, other_text) = family("window_rect", "Shape");
+        load(
+            root(&[(&window, &window_text), (&other, &other_text)]).path(),
+            &[],
+        )
+        .unwrap();
     }
 
     #[test]

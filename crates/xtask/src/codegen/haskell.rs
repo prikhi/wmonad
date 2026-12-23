@@ -533,6 +533,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+    use crate::codegen::sample;
     use crate::codegen::schema::load;
 
     /// The fixture schema's Haskell, before fourmolu lays it out.
@@ -562,27 +563,15 @@ mod tests {
     /// The module of a family with one empty message, and the frame cap
     /// `cap` when it holds one.
     fn capped(cap: Option<u32>) -> String {
-        let family = Family {
-            name: "session".to_owned(),
-            major: 1,
-            file: "wmonad/session/v1/session.proto".to_owned(),
-            messages: vec![Message {
-                name: "Bye".to_owned(),
-                since: 0,
-                frame_type: None,
-                doc: "Goodbye.".to_owned(),
-                body: Body::Record(Vec::new()),
-            }],
-            enums: Vec::new(),
-            frame_cap: cap,
-        };
-        let schema = Schema {
-            families: vec![family],
-            version: Version { major: 1, minor: 0 },
-        };
-        emit(&schema, "WMonad.Protocol.Generated", "protocol")
-            .remove(0)
-            .text
+        let mut family = sample::family("session", vec![sample::record("Bye", &[])], Vec::new());
+        family.frame_cap = cap;
+        emit(
+            &sample::schema(vec![family]),
+            "WMonad.Protocol.Generated",
+            "protocol",
+        )
+        .remove(0)
+        .text
     }
 
     #[test]

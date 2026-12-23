@@ -2,6 +2,8 @@
 //!
 //! Written by `just gen`. Do not edit: change the schema and run it again.
 
+#[cfg(test)]
+pub(crate) mod arbitrary;
 pub mod log;
 pub mod outputs;
 pub mod session;

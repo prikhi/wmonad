@@ -473,6 +473,69 @@ impl wire::Message for Shaded {
     }
 }
 
+/// A record that holds itself through a list and a map, so its strategy and
+/// generator must stop at a depth.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Tree {
+    /// The node's label.
+    pub(crate) label: String,
+    /// The nodes below it.
+    pub(crate) children: Vec<Self>,
+    /// Nodes below it, by name.
+    pub(crate) named: BTreeMap<String, Self>,
+}
+
+impl Wire for Tree {
+    fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        wire::map_header(
+            1 + usize::from(!self.children.is_empty()) + usize::from(!self.named.is_empty()),
+            w,
+        )?;
+        wire::key(1, w)?;
+        self.label.write(w)?;
+        if !self.children.is_empty() {
+            wire::key(2, w)?;
+            wire::write_list(&self.children, w)?;
+        }
+        if !self.named.is_empty() {
+            wire::key(3, w)?;
+            wire::write_map(&self.named, w)?;
+        }
+        Ok(())
+    }
+
+    fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        #[derive(Default)]
+        struct Slots {
+            label: Option<String>,
+            children: Option<Vec<Tree>>,
+            named: Option<BTreeMap<String, Tree>>,
+        }
+        let mut slots = Slots::default();
+        wire::entries(r, "Tree", |r, key| match key {
+            1 => wire::set(&mut slots.label, <String>::read(r)?, "Tree", 1),
+            2 => wire::set(&mut slots.children, wire::read_list(r)?, "Tree", 2),
+            3 => wire::set(&mut slots.named, wire::read_map(r)?, "Tree", 3),
+            _ => wire::skip(r),
+        })?;
+        Ok(Self {
+            label: wire::required(slots.label, "Tree", "label", 1)?,
+            children: slots.children.unwrap_or_default(),
+            named: slots.named.unwrap_or_default(),
+        })
+    }
+}
+
+impl wire::Message for Tree {
+    fn to_bytes(&self) -> Result<Vec<u8>, EncodeError> {
+        wire::to_bytes(self)
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, DecodeError> {
+        wire::from_bytes(bytes)
+    }
+}
+
 /// A record inside another.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct EverythingInner {

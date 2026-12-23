@@ -1,0 +1,614 @@
+//! A strategy and a round trip for every message and enum of the schema
+//! in `protocol`, for the crate's tests.
+//!
+//! Written by `just gen`. Do not edit: change the schema and run it again.
+
+/// How many lists or maps of messages deep a value goes before they are
+/// empty.
+pub(crate) const DEPTH: u32 = 3;
+
+/// The `log` family's strategies and round trips.
+pub(crate) mod log {
+    use proptest::prelude::*;
+
+    /// Any `Level`.
+    pub(crate) fn any_level(_depth: u32) -> BoxedStrategy<crate::generated::log::Level> {
+        prop::sample::select(vec![
+            crate::generated::log::Level::Error,
+            crate::generated::log::Level::Warn,
+            crate::generated::log::Level::Info,
+            crate::generated::log::Level::Debug,
+            crate::generated::log::Level::Trace,
+        ])
+        .boxed()
+    }
+
+    /// Any `Threshold`.
+    pub(crate) fn any_threshold(_depth: u32) -> BoxedStrategy<crate::generated::log::Threshold> {
+        prop::sample::select(vec![
+            crate::generated::log::Threshold::Off,
+            crate::generated::log::Threshold::Error,
+            crate::generated::log::Threshold::Warn,
+            crate::generated::log::Threshold::Info,
+            crate::generated::log::Threshold::Debug,
+            crate::generated::log::Threshold::Trace,
+        ])
+        .boxed()
+    }
+
+    /// Any `LogFilterSet`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_log_filter_set(
+        depth: u32,
+    ) -> BoxedStrategy<crate::generated::log::LogFilterSet> {
+        (
+            any::<u64>(),
+            any_threshold(depth),
+            (if depth == 0 {
+                Just(Vec::new()).boxed()
+            } else {
+                prop::collection::vec(any_log_directive(depth - 1), 0..4).boxed()
+            }),
+        )
+            .prop_map(|(filter_generation, default, directives)| {
+                crate::generated::log::LogFilterSet {
+                    filter_generation,
+                    default,
+                    directives,
+                }
+            })
+            .boxed()
+    }
+
+    /// Any `LogDirective`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_log_directive(
+        depth: u32,
+    ) -> BoxedStrategy<crate::generated::log::LogDirective> {
+        ("(?s).{0,32}", any_threshold(depth))
+            .prop_map(|(target, threshold)| crate::generated::log::LogDirective {
+                target,
+                threshold,
+            })
+            .boxed()
+    }
+
+    /// Any `LogBatch`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_log_batch(depth: u32) -> BoxedStrategy<crate::generated::log::LogBatch> {
+        (
+            (if depth == 0 {
+                Just(Vec::new()).boxed()
+            } else {
+                prop::collection::vec(any_log_record(depth - 1), 0..4).boxed()
+            }),
+            any::<u64>(),
+            any::<u64>(),
+        )
+            .prop_map(
+                |(records, dropped, filter_generation)| crate::generated::log::LogBatch {
+                    records,
+                    dropped,
+                    filter_generation,
+                },
+            )
+            .boxed()
+    }
+
+    /// Any `LogRecord`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_log_record(depth: u32) -> BoxedStrategy<crate::generated::log::LogRecord> {
+        (
+            any_level(depth),
+            "(?s).{0,32}",
+            "(?s).{0,32}",
+            (if depth == 0 {
+                Just(Vec::new()).boxed()
+            } else {
+                prop::collection::vec(any_log_field(depth - 1), 0..4).boxed()
+            }),
+            prop::option::of(any::<u64>()),
+            prop::collection::vec(any::<u64>(), 0..32),
+            prop::option::of(any_log_location(depth)),
+        )
+            .prop_map(
+                |(level, target, message, fields, event, windows, location)| {
+                    crate::generated::log::LogRecord {
+                        level,
+                        target,
+                        message,
+                        fields,
+                        event,
+                        windows,
+                        location,
+                    }
+                },
+            )
+            .boxed()
+    }
+
+    /// Any `LogField`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_log_field(depth: u32) -> BoxedStrategy<crate::generated::log::LogField> {
+        ("(?s).{0,32}", any_log_value(depth))
+            .prop_map(|(name, value)| crate::generated::log::LogField { name, value })
+            .boxed()
+    }
+
+    /// Any `LogValue`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_log_value(_depth: u32) -> BoxedStrategy<crate::generated::log::LogValue> {
+        prop_oneof![
+            Strategy::prop_map("(?s).{0,32}", crate::generated::log::LogValue::Text),
+            Strategy::prop_map(any::<i64>(), crate::generated::log::LogValue::Int),
+            Strategy::prop_map(any::<u64>(), crate::generated::log::LogValue::Uint),
+            Strategy::prop_map(any::<bool>(), crate::generated::log::LogValue::Flag),
+        ]
+        .boxed()
+    }
+
+    /// Any `LogLocation`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_log_location(
+        _depth: u32,
+    ) -> BoxedStrategy<crate::generated::log::LogLocation> {
+        ("(?s).{0,32}", any::<u32>())
+            .prop_map(|(file, line)| crate::generated::log::LogLocation { file, line })
+            .boxed()
+    }
+
+    proptest! {
+        #[test]
+        fn level_round_trips(value in any_level(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::log::Level>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn threshold_round_trips(value in any_threshold(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::log::Threshold>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn log_filter_set_round_trips(value in any_log_filter_set(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::log::LogFilterSet>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn log_directive_round_trips(value in any_log_directive(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::log::LogDirective>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn log_batch_round_trips(value in any_log_batch(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::log::LogBatch>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn log_record_round_trips(value in any_log_record(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::log::LogRecord>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn log_field_round_trips(value in any_log_field(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::log::LogField>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn log_value_round_trips(value in any_log_value(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::log::LogValue>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn log_location_round_trips(value in any_log_location(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::log::LogLocation>(&bytes).unwrap(), value);
+        }
+
+    }
+}
+
+/// The `outputs` family's strategies and round trips.
+pub(crate) mod outputs {
+    use proptest::prelude::*;
+
+    /// Any `Rect`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_rect(_depth: u32) -> BoxedStrategy<crate::generated::outputs::Rect> {
+        (any::<i32>(), any::<i32>(), any::<u32>(), any::<u32>())
+            .prop_map(|(x, y, width, height)| crate::generated::outputs::Rect {
+                x,
+                y,
+                width,
+                height,
+            })
+            .boxed()
+    }
+
+    /// Any `Connected`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_connected(depth: u32) -> BoxedStrategy<crate::generated::outputs::Connected> {
+        ("(?s).{0,32}", any_rect(depth))
+            .prop_map(|(output, rect)| crate::generated::outputs::Connected { output, rect })
+            .boxed()
+    }
+
+    proptest! {
+        #[test]
+        fn rect_round_trips(value in any_rect(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::outputs::Rect>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn connected_round_trips(value in any_connected(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::outputs::Connected>(&bytes).unwrap(), value);
+        }
+
+    }
+}
+
+/// The `session` family's strategies and round trips.
+pub(crate) mod session {
+    use proptest::prelude::*;
+
+    /// Any `Hello`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_hello(depth: u32) -> BoxedStrategy<crate::generated::session::Hello> {
+        (
+            (if depth == 0 {
+                Just(Vec::new()).boxed()
+            } else {
+                prop::collection::vec(any_hello_version(depth - 1), 0..4).boxed()
+            }),
+            prop::option::of("(?s).{0,32}"),
+        )
+            .prop_map(|(versions, build)| crate::generated::session::Hello { versions, build })
+            .boxed()
+    }
+
+    /// Any `HelloAck`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_hello_ack(_depth: u32) -> BoxedStrategy<crate::generated::session::HelloAck> {
+        (any::<u32>(), any::<u32>())
+            .prop_map(|(major, minor)| crate::generated::session::HelloAck { major, minor })
+            .boxed()
+    }
+
+    /// Any `HelloRefused`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_hello_refused(
+        _depth: u32,
+    ) -> BoxedStrategy<crate::generated::session::HelloRefused> {
+        ("(?s).{0,32}",)
+            .prop_map(|(reason,)| crate::generated::session::HelloRefused { reason })
+            .boxed()
+    }
+
+    /// Any `SessionStart`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_session_start(
+        depth: u32,
+    ) -> BoxedStrategy<crate::generated::session::SessionStart> {
+        (
+            any::<u64>(),
+            any::<u32>(),
+            any_session_start_facts(depth),
+            any_clock(depth),
+        )
+            .prop_map(
+                |(rng_seed, spawn, facts, clock)| crate::generated::session::SessionStart {
+                    rng_seed,
+                    spawn,
+                    facts,
+                    clock,
+                },
+            )
+            .boxed()
+    }
+
+    /// Any `Clock`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_clock(_depth: u32) -> BoxedStrategy<crate::generated::session::Clock> {
+        (any::<u64>(), any::<i64>())
+            .prop_map(|(monotonic, unix)| crate::generated::session::Clock { monotonic, unix })
+            .boxed()
+    }
+
+    /// Any `ClockChanged`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_clock_changed(
+        depth: u32,
+    ) -> BoxedStrategy<crate::generated::session::ClockChanged> {
+        (any_clock(depth),)
+            .prop_map(|(clock,)| crate::generated::session::ClockChanged { clock })
+            .boxed()
+    }
+
+    /// Any `ManageStart`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_manage_start(
+        depth: u32,
+    ) -> BoxedStrategy<crate::generated::session::ManageStart> {
+        (
+            any::<u64>(),
+            any::<u64>(),
+            (if depth == 0 {
+                Just(Vec::new()).boxed()
+            } else {
+                prop::collection::vec(any_event(depth - 1), 0..4).boxed()
+            }),
+        )
+            .prop_map(
+                |(seq, now, events)| crate::generated::session::ManageStart { seq, now, events },
+            )
+            .boxed()
+    }
+
+    /// Any `Event`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_event(depth: u32) -> BoxedStrategy<crate::generated::session::Event> {
+        prop_oneof![
+            Strategy::prop_map(
+                super::outputs::any_connected(depth),
+                crate::generated::session::Event::OutputConnected
+            ),
+            Strategy::prop_map(
+                super::windows::any_opened(depth),
+                crate::generated::session::Event::WindowOpened
+            ),
+            Strategy::prop_map(
+                super::windows::any_closed(depth),
+                crate::generated::session::Event::WindowClosed
+            ),
+            Strategy::prop_map(
+                any_clock_changed(depth),
+                crate::generated::session::Event::ClockChanged
+            ),
+        ]
+        .boxed()
+    }
+
+    /// Any `ManageFinish`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_manage_finish(
+        depth: u32,
+    ) -> BoxedStrategy<crate::generated::session::ManageFinish> {
+        (
+            any::<u64>(),
+            (if depth == 0 {
+                Just(Vec::new()).boxed()
+            } else {
+                prop::collection::vec(any_command(depth - 1), 0..4).boxed()
+            }),
+        )
+            .prop_map(|(seq, commands)| crate::generated::session::ManageFinish { seq, commands })
+            .boxed()
+    }
+
+    /// Any `Command`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_command(depth: u32) -> BoxedStrategy<crate::generated::session::Command> {
+        prop_oneof![
+            Strategy::prop_map(
+                super::windows::any_set_geometry(depth),
+                crate::generated::session::Command::SetGeometry
+            ),
+            Strategy::prop_map(
+                super::windows::any_set_border(depth),
+                crate::generated::session::Command::SetBorder
+            ),
+            Strategy::prop_map(
+                super::windows::any_raise(depth),
+                crate::generated::session::Command::Raise
+            ),
+        ]
+        .boxed()
+    }
+
+    /// Any `Hello.Version`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_hello_version(
+        _depth: u32,
+    ) -> BoxedStrategy<crate::generated::session::HelloVersion> {
+        (any::<u32>(), any::<u32>())
+            .prop_map(
+                |(major, max_minor)| crate::generated::session::HelloVersion { major, max_minor },
+            )
+            .boxed()
+    }
+
+    /// Any `SessionStart.Facts`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_session_start_facts(
+        _depth: u32,
+    ) -> BoxedStrategy<crate::generated::session::SessionStartFacts> {
+        (any::<bool>(), any::<bool>())
+            .prop_map(
+                |(nested, xwayland)| crate::generated::session::SessionStartFacts {
+                    nested,
+                    xwayland,
+                },
+            )
+            .boxed()
+    }
+
+    proptest! {
+        #[test]
+        fn hello_round_trips(value in any_hello(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::session::Hello>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn hello_ack_round_trips(value in any_hello_ack(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::session::HelloAck>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn hello_refused_round_trips(value in any_hello_refused(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::session::HelloRefused>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn session_start_round_trips(value in any_session_start(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::session::SessionStart>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn clock_round_trips(value in any_clock(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::session::Clock>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn clock_changed_round_trips(value in any_clock_changed(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::session::ClockChanged>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn manage_start_round_trips(value in any_manage_start(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::session::ManageStart>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn event_round_trips(value in any_event(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::session::Event>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn manage_finish_round_trips(value in any_manage_finish(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::session::ManageFinish>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn command_round_trips(value in any_command(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::session::Command>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn hello_version_round_trips(value in any_hello_version(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::session::HelloVersion>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn session_start_facts_round_trips(value in any_session_start_facts(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::session::SessionStartFacts>(&bytes).unwrap(), value);
+        }
+
+    }
+}
+
+/// The `windows` family's strategies and round trips.
+pub(crate) mod windows {
+    use proptest::prelude::*;
+
+    /// Any `Props`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_props(depth: u32) -> BoxedStrategy<crate::generated::windows::Props> {
+        (
+            "(?s).{0,32}",
+            "(?s).{0,32}",
+            prop::option::of(any_props_x11(depth)),
+        )
+            .prop_map(|(title, app_id, x11)| crate::generated::windows::Props {
+                title,
+                app_id,
+                x11,
+            })
+            .boxed()
+    }
+
+    /// Any `Opened`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_opened(depth: u32) -> BoxedStrategy<crate::generated::windows::Opened> {
+        (any::<u64>(), any_props(depth))
+            .prop_map(|(window, props)| crate::generated::windows::Opened { window, props })
+            .boxed()
+    }
+
+    /// Any `Closed`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_closed(_depth: u32) -> BoxedStrategy<crate::generated::windows::Closed> {
+        (any::<u64>(),)
+            .prop_map(|(window,)| crate::generated::windows::Closed { window })
+            .boxed()
+    }
+
+    /// Any `SetGeometry`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_set_geometry(
+        depth: u32,
+    ) -> BoxedStrategy<crate::generated::windows::SetGeometry> {
+        (any::<u64>(), super::outputs::any_rect(depth))
+            .prop_map(|(window, rect)| crate::generated::windows::SetGeometry { window, rect })
+            .boxed()
+    }
+
+    /// Any `SetBorder`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_set_border(
+        _depth: u32,
+    ) -> BoxedStrategy<crate::generated::windows::SetBorder> {
+        (any::<u64>(), any::<bool>())
+            .prop_map(|(window, shown)| crate::generated::windows::SetBorder { window, shown })
+            .boxed()
+    }
+
+    /// Any `Raise`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_raise(_depth: u32) -> BoxedStrategy<crate::generated::windows::Raise> {
+        (any::<u64>(),)
+            .prop_map(|(window,)| crate::generated::windows::Raise { window })
+            .boxed()
+    }
+
+    /// Any `Props.X11`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_props_x11(_depth: u32) -> BoxedStrategy<crate::generated::windows::PropsX11> {
+        ("(?s).{0,32}", "(?s).{0,32}", "(?s).{0,32}")
+            .prop_map(
+                |(class, instance, role)| crate::generated::windows::PropsX11 {
+                    class,
+                    instance,
+                    role,
+                },
+            )
+            .boxed()
+    }
+
+    proptest! {
+        #[test]
+        fn props_round_trips(value in any_props(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::windows::Props>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn opened_round_trips(value in any_opened(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::windows::Opened>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn closed_round_trips(value in any_closed(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::windows::Closed>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn set_geometry_round_trips(value in any_set_geometry(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::windows::SetGeometry>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn set_border_round_trips(value in any_set_border(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::windows::SetBorder>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn raise_round_trips(value in any_raise(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::windows::Raise>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn props_x11_round_trips(value in any_props_x11(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::windows::PropsX11>(&bytes).unwrap(), value);
+        }
+
+    }
+}
