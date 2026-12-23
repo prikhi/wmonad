@@ -17,8 +17,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use tempfile::TempDir;
+use tracing::level_filters::LevelFilter;
 use wmonad_comp::ControlError;
 use wmonad_comp::headless::Headless;
+use wmonad_comp::log::LiveFilter;
 
 /// xkb keycodes: the evdev code plus 8.
 const LEFT_META: u32 = 133;
@@ -142,6 +144,56 @@ fn control_socket_is_private_and_named_for_its_display() {
     assert_eq!(mode(&fixture.path), 0o600);
 }
 
+/// A client that sees the socket's path can connect: the path appears
+/// only by a rename, once the socket listens, and never as a file that
+/// `bind` made before `listen`.
+#[test]
+fn control_socket_appears_only_once_it_listens() {
+    use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
+
+    let runtime = tempfile::tempdir().expect("runtime dir");
+    let dir = runtime.path().join("wmonad");
+    DirBuilder::new()
+        .mode(0o700)
+        .create(&dir)
+        .expect("control dir");
+    let watch = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).expect("inotify");
+    inotify::add_watch(&watch, &dir, WatchFlags::CREATE | WatchFlags::MOVED_TO).expect("watch");
+    let mut headless = Headless::new(1).expect("headless");
+    let path = headless
+        .listen_control(runtime.path(), OsStr::new("wayland-test"))
+        .expect("control socket");
+    let mut buf = [std::mem::MaybeUninit::uninit(); 4096];
+    let mut events = inotify::Reader::new(&watch, &mut buf);
+    let mut seen = Vec::new();
+    while let Ok(event) = events.next() {
+        let name = event
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let how = if event.events().contains(ReadFlags::MOVED_TO) {
+            "moved"
+        } else {
+            "created"
+        };
+        seen.push((how, name));
+    }
+    let final_name = path
+        .file_name()
+        .expect("name")
+        .to_string_lossy()
+        .into_owned();
+    assert!(
+        seen.contains(&("moved", final_name.clone())),
+        "the socket arrives by a rename: {seen:?}"
+    );
+    assert!(
+        !seen.contains(&("created", final_name)),
+        "the socket's own name is never created before it listens: {seen:?}"
+    );
+    // Positive control: it accepts at once.
+    UnixStream::connect(&path).expect("connect");
+}
+
 #[test]
 fn control_tightens_a_loose_directory() {
     let runtime = tempfile::tempdir().expect("runtime dir");
@@ -217,6 +269,60 @@ fn control_socket_is_removed_with_the_compositor() {
     let Fixture { headless, path, .. } = fixture;
     drop(headless);
     assert!(!path.exists());
+}
+
+#[test]
+fn control_log_level_shows_sets_and_resets_the_live_filter() {
+    let mut fixture = Fixture::new();
+    let filter = LiveFilter::new("warn,comp.input=debug".parse().expect("directives"));
+    fixture.headless.set_log_filter(filter.clone());
+    let mut control = fixture.connect();
+    let mut ask = |line: &str| control.ask(&mut fixture.headless, line);
+    let directives = |reply: &Value| reply["directives"].as_str().map(str::to_owned);
+    let shown = ask(r#"{"request":"log-level"}"#);
+    assert_eq!(shown["reply"], "log-level");
+    assert_eq!(directives(&shown).as_deref(), Some("warn,comp.input=debug"));
+    let set = ask(r#"{"request":"log-level","set":"comp.output=trace,error"}"#);
+    assert_eq!(
+        directives(&set).as_deref(),
+        Some("error,comp.input=debug,comp.output=trace")
+    );
+    // The change reached the filter the process logs through.
+    assert_eq!(
+        filter.current().level_for("comp.output.mode"),
+        LevelFilter::TRACE
+    );
+    let reset = ask(r#"{"request":"log-level","reset":true}"#);
+    assert_eq!(directives(&reset).as_deref(), Some("warn,comp.input=debug"));
+    assert_eq!(filter.current().to_string(), "warn,comp.input=debug");
+}
+
+#[test]
+fn control_log_level_refuses_a_regex_and_keeps_the_filter() {
+    let mut fixture = Fixture::new();
+    let filter = LiveFilter::new("info".parse().expect("directives"));
+    fixture.headless.set_log_filter(filter.clone());
+    let mut control = fixture.connect();
+    let refused = control.ask(
+        &mut fixture.headless,
+        r#"{"request":"log-level","set":"comp.in.*=debug"}"#,
+    );
+    assert_eq!(refused["error"], "directive");
+    assert!(
+        refused["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("comp.in.*")),
+        "{refused}"
+    );
+    assert_eq!(filter.current().to_string(), "info");
+}
+
+#[test]
+fn control_log_level_says_when_there_is_no_live_filter() {
+    let mut fixture = Fixture::new();
+    let mut control = fixture.connect();
+    let reply = control.ask(&mut fixture.headless, r#"{"request":"log-level"}"#);
+    assert_eq!(reply["error"], "no-log-filter");
 }
 
 #[test]

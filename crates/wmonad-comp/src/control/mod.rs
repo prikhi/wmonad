@@ -34,7 +34,7 @@ use smithay::wayland::compositor::with_states;
 use smithay::wayland::shell::xdg::XdgToplevelSurfaceData;
 use tracing::{debug, info, warn};
 
-use self::protocol::{MAX_LINE, Refusal, Request};
+use self::protocol::{LogLevel, MAX_LINE, Refusal, Request};
 use crate::state::{Comp, Session};
 
 /// The most replies, in bytes, that wait for a client to read them. A
@@ -149,16 +149,33 @@ pub(crate) fn listen(
     private_dir(&dir, uid)?;
     let mut name = display.to_owned();
     name.push(".sock");
-    let path = dir.join(name);
+    let path = dir.join(&name);
+    // The socket is made under a name no display can have, since a display
+    // name never starts with a dot, and renamed into place once it listens
+    // with its mode set. So a client that sees the path can connect: a
+    // socket file exists from `bind`, before `listen`, and a connect in
+    // between is refused.
+    let mut staged_name = OsString::from(".");
+    staged_name.push(&name);
+    staged_name.push(".new");
+    let staged = dir.join(staged_name);
     let socket_error = |err| ControlError::Socket(path.clone(), err);
     // The Wayland socket's lock file makes this display name ours, so a
-    // file left at this path belongs to a session that has ended.
-    match fs::remove_file(&path) {
-        Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(socket_error(err)),
-        _ => {}
+    // file left at either path belongs to a session that has ended.
+    for old in [&path, &staged] {
+        match fs::remove_file(old) {
+            Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(socket_error(err)),
+            _ => {}
+        }
     }
-    let listener = UnixListener::bind(&path).map_err(socket_error)?;
-    fs::set_permissions(&path, Permissions::from_mode(0o600)).map_err(socket_error)?;
+    let listener = UnixListener::bind(&staged).map_err(socket_error)?;
+    let placed = fs::set_permissions(&staged, Permissions::from_mode(0o600))
+        .and_then(|()| fs::rename(&staged, &path));
+    if let Err(err) = placed {
+        // The staged socket never reached its path, so nothing will use it.
+        fs::remove_file(&staged).ok();
+        return Err(socket_error(err));
+    }
     listener.set_nonblocking(true).map_err(socket_error)?;
     let clients = Rc::new(Cell::new(0));
     let accept_handle = handle.clone();
@@ -448,10 +465,37 @@ fn reply(request: Request, comp: &Comp) -> Value {
             json!({"reply": "quit"})
         }
         Request::DumpState => comp.dump_state(),
+        Request::LogLevel(change) => comp.log_level(&change),
     }
 }
 
 impl Comp {
+    /// The `log-level` reply: the live filter after the change.
+    fn log_level(&self, change: &LogLevel) -> Value {
+        let Some(filter) = &self.log_filter else {
+            return json!({
+                "error": "no-log-filter",
+                "message": "this compositor did not start the process's logging, so it has no live filter",
+            });
+        };
+        let now = match change {
+            LogLevel::Show => filter.current(),
+            LogLevel::Set(directives) => match filter.change(directives) {
+                Ok(now) => {
+                    info!(directives = %now, "log filter changed on the control socket");
+                    now
+                }
+                Err(err) => return Refusal::Directive(err).reply(),
+            },
+            LogLevel::Reset => {
+                let now = filter.reset();
+                info!(directives = %now, "log filter reset on the control socket");
+                now
+            }
+        };
+        json!({"reply": "log-level", "directives": now.to_string()})
+    }
+
     /// The `dump-state` reply: each output and each window with its place
     /// and size in the global space.
     fn dump_state(&self) -> Value {

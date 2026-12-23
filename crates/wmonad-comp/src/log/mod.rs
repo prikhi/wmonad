@@ -7,6 +7,7 @@
 //! on its own thread: colored text on stderr, and JSON lines in the
 //! session file for nested runs.
 
+mod filter;
 mod format;
 #[cfg(test)]
 mod golden;
@@ -18,6 +19,7 @@ mod sink;
 mod start;
 mod stderr;
 
+pub use filter::{Change, DirectiveError, Directives, LiveFilter};
 pub use format::{TextStyle, json_line, text_line};
 pub use hub::{
     AttachError, Caps, Clock, FlushTicket, FlushTimedOut, Hub, PANIC_WAIT, QUEUE_BYTES,

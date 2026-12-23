@@ -7,10 +7,10 @@ use std::time::Duration;
 
 use jiff::tz::TimeZone;
 use tracing::warn;
-use tracing_subscriber::EnvFilter;
-use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::layer::{Layer as _, SubscriberExt};
 use tracing_subscriber::util::SubscriberInitExt;
 
+use super::filter::{Directives, LiveFilter};
 use super::hub::{Hub, SystemClock, flush_on_panic};
 use super::jsonl::{JsonlCaps, JsonlSink, log_dir};
 use super::layer::HubLayer;
@@ -130,6 +130,7 @@ pub fn session_sinks(to: LogTo, env: &LogEnv) -> SessionSinks {
 #[derive(Debug)]
 pub struct Logging {
     hub: Arc<Hub>,
+    filter: LiveFilter,
 }
 
 impl Logging {
@@ -137,6 +138,12 @@ impl Logging {
     #[must_use]
     pub const fn hub(&self) -> &Arc<Hub> {
         &self.hub
+    }
+
+    /// The live filter, which `wmonad msg log-level` changes.
+    #[must_use]
+    pub const fn filter(&self) -> &LiveFilter {
+        &self.filter
     }
 }
 
@@ -153,10 +160,10 @@ impl Drop for Logging {
 pub fn start_logging(to: LogTo) -> Logging {
     let env = LogEnv::from_process();
     let hub = Hub::new(SystemClock::new());
-    let (filter, bad_filter) = filter(env.wmonad_log.as_ref());
+    let (directives, bad_filter) = filter(env.wmonad_log.as_ref());
+    let live = LiveFilter::new(directives);
     let installed = tracing_subscriber::registry()
-        .with(filter)
-        .with(HubLayer::new(Arc::clone(&hub)))
+        .with(HubLayer::new(Arc::clone(&hub)).with_filter(live.clone()))
         .try_init();
     let sinks = session_sinks(to, &env);
     let attached = hub.attach(sinks.sinks);
@@ -173,36 +180,64 @@ pub fn start_logging(to: LogTo) -> Logging {
     for note in sinks.notes {
         warn!("{note}");
     }
-    Logging { hub }
+    Logging { hub, filter: live }
 }
 
-/// The filter from `WMONAD_LOG`, and the value when it was not valid.
-fn filter(value: Option<&OsString>) -> (EnvFilter, Option<String>) {
-    let default = || EnvFilter::new(DEFAULT_FILTER);
+/// The directives from `WMONAD_LOG`, and the value with why it was not
+/// valid when it was not.
+fn filter(value: Option<&OsString>) -> (Directives, Option<String>) {
+    let default = || Directives::new(tracing::level_filters::LevelFilter::INFO);
     match value.map(|v| v.to_str().ok_or_else(|| v.to_string_lossy().into_owned())) {
         None => (default(), None),
         Some(Err(lossy)) => (default(), Some(lossy)),
-        Some(Ok(text)) => EnvFilter::try_new(text)
-            .map_or_else(|_| (default(), Some(text.to_owned())), |f| (f, None)),
+        Some(Ok(text)) => text.parse().map_or_else(
+            |err| (default(), Some(format!("{text} ({err})"))),
+            |d| (d, None),
+        ),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use tracing::level_filters::LevelFilter;
+
     use super::*;
 
     #[test]
     fn a_valid_filter_is_used() {
         let value = OsString::from("debug,smithay=warn");
-        let (_, bad) = filter(Some(&value));
+        let (directives, bad) = filter(Some(&value));
         assert_eq!(bad, None);
+        assert_eq!(directives.to_string(), "debug,smithay=warn");
+    }
+
+    /// The directive names the dotted target the hub records, which a
+    /// module path such as `wmonad_comp::input::keys` maps to.
+    #[test]
+    fn a_dotted_directive_matches_the_recorded_target() {
+        let value = OsString::from("warn,comp.input=debug");
+        let (directives, _) = filter(Some(&value));
+        let recorded = super::super::record::Target::from_module_path("wmonad_comp::input::keys");
+        assert_eq!(recorded.as_str(), "comp.input.keys");
+        assert_eq!(directives.level_for(recorded.as_str()), LevelFilter::DEBUG);
+        assert_eq!(directives.level_for("comp.output"), LevelFilter::WARN);
     }
 
     #[test]
-    fn a_bad_filter_is_reported() {
+    fn a_bad_filter_is_reported_with_its_reason() {
         let value = OsString::from("comp=loud");
+        let (directives, bad) = filter(Some(&value));
+        let bad = bad.expect("reported");
+        assert!(bad.starts_with("comp=loud ("), "{bad}");
+        assert!(bad.contains("not a level"), "{bad}");
+        assert_eq!(directives.to_string(), DEFAULT_FILTER);
+    }
+
+    #[test]
+    fn a_regex_filter_is_reported_not_ignored() {
+        let value = OsString::from("wmonad_comp::input=debug");
         let (_, bad) = filter(Some(&value));
-        assert_eq!(bad.as_deref(), Some("comp=loud"));
+        assert!(bad.is_some_and(|b| b.contains("not supported")));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! The nested backend: wmonad runs in a window on the host session.
 
+use crate::log::LiveFilter;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -31,12 +32,13 @@ const BACKGROUND: [f32; 4] = [0.106, 0.114, 0.118, 1.0];
 ///
 /// Fails when the window, the display, the socket or the keyboard cannot
 /// be set up, or when the event loop fails.
-pub fn run() -> Result<(), NestedError> {
+pub fn run(log_filter: LiveFilter) -> Result<(), NestedError> {
     let mut event_loop: EventLoop<'static, Session> =
         EventLoop::try_new().map_err(NestedError::EventLoop)?;
     let display = Display::new().map_err(|e| NestedError::Wayland(std::io::Error::other(e)))?;
     let comp = Comp::new(&display, event_loop.get_signal()).map_err(NestedError::Keyboard)?;
     let mut session = Session { display, comp };
+    session.comp.log_filter = Some(log_filter);
 
     let socket = ListeningSocketSource::new_auto()
         .map_err(|e| NestedError::Wayland(std::io::Error::other(e)))?;
