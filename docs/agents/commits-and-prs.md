@@ -37,6 +37,10 @@ change. Never mix a refactor with a change in behavior, with one
 exception. A change may move an existing helper into a shared module to
 reuse it. That move goes in a commit of its own.
 
+A change keeps its parts together in one pull request, such as both
+languages of a protocol change (`protocol.md`). One issue may take
+several pull requests, and a pull request never mixes two changes.
+
 Put a rule-file fix in a pull request of its own.
 
 ## Changelog fragments
@@ -54,7 +58,8 @@ Every change reaches `master` through a pull request. Nobody pushes to
 `master` directly.
 
 1. Work in your own worktree, on a branch named `agent/<N>-<slug>`. `<N>`
-   is the issue number.
+   is the issue number. A fix with no issue, such as debt you found, uses
+   `agent/fix-<slug>`.
 2. Before the branch's first push, tidy it with a rebase onto
    `origin/master`. Squash your `fixup!` commits in with
    `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash origin/master`.
