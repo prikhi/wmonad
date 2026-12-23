@@ -1,5 +1,6 @@
 //! The compositor's state, shared by every backend.
 
+use crate::log::LiveFilter;
 use std::time::Instant;
 
 use smithay::desktop::{PopupManager, Space, Window};
@@ -39,6 +40,10 @@ pub(crate) struct Comp {
     /// sent to a client that never saw the press.
     pub(crate) suppressed: Vec<Keycode>,
     pub(crate) outputs: Vec<VirtualOutput>,
+    /// The process's live log filter, which the control socket's
+    /// `log-level` request changes. None in a compositor whose logging the
+    /// binary did not start, as in tests.
+    pub(crate) log_filter: Option<LiveFilter>,
     /// Kept alive for the `wl_output` and `xdg_output` globals.
     _output_manager_state: OutputManagerState,
 }
@@ -71,6 +76,7 @@ impl Comp {
             chords: ReservedChords::default(),
             suppressed: Vec::new(),
             outputs: Vec::new(),
+            log_filter: None,
         })
     }
 }

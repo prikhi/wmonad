@@ -39,9 +39,14 @@ fn main() -> ExitCode {
         Ok(Backend::Headless(_)) | Err(_) => LogTo::Stderr,
     });
     let result = match backend {
-        Ok(Backend::Nested) => wmonad_comp::nested::run().map_err(|e| e.to_string()),
+        Ok(Backend::Nested) => {
+            wmonad_comp::nested::run(logging.filter().clone()).map_err(|e| e.to_string())
+        }
         Ok(Backend::Headless(outputs)) => Headless::new(outputs)
-            .and_then(Headless::run)
+            .and_then(|mut headless| {
+                headless.set_log_filter(logging.filter().clone());
+                headless.run()
+            })
             .map_err(|e| e.to_string()),
         Err(usage) => Err(usage),
     };

@@ -1,6 +1,7 @@
 //! A backend with no screen: virtual outputs that tests add and remove,
 //! and input that tests inject.
 
+use crate::log::LiveFilter;
 use std::ffi::OsStr;
 use std::fmt;
 use std::os::unix::net::UnixStream;
@@ -64,6 +65,12 @@ impl Headless {
             headless.add_output();
         }
         Ok(headless)
+    }
+
+    /// Let the control socket's `log-level` request show and change this
+    /// filter: the process's live log filter, which the binary starts.
+    pub fn set_log_filter(&mut self, filter: LiveFilter) {
+        self.session.comp.log_filter = Some(filter);
     }
 
     /// Plug in one more virtual output, and return its name.

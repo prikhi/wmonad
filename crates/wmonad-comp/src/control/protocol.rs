@@ -2,14 +2,16 @@
 //! encoded by hand. The schema generator emits only CBOR, so nothing here
 //! is generated.
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
+
+use crate::log::{Change, DirectiveError};
 
 /// The longest request line the socket reads, in bytes, without its
 /// newline.
 pub(crate) const MAX_LINE: usize = 16 * 1024;
 
 /// A request a control client can send.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Request {
     /// The running compositor's version.
     Version,
@@ -17,14 +19,25 @@ pub(crate) enum Request {
     Quit,
     /// The outputs and windows the compositor holds.
     DumpState,
+    /// Show, change or reset the live log filter.
+    LogLevel(LogLevel),
+}
+
+/// What a `log-level` request does to the live log filter. Each answers
+/// with the filter as it is after.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum LogLevel {
+    /// Change nothing: `{"request":"log-level"}`.
+    Show,
+    /// Apply these directives: `{"request":"log-level","set":"comp.input=debug"}`.
+    Set(Change),
+    /// Go back to the filter the compositor started with:
+    /// `{"request":"log-level","reset":true}`.
+    Reset,
 }
 
 /// Every request, by the name a client sends in its `request` field.
-const REQUESTS: [(&str, Request); 3] = [
-    ("version", Request::Version),
-    ("quit", Request::Quit),
-    ("dump-state", Request::DumpState),
-];
+const REQUESTS: [&str; 4] = ["version", "quit", "dump-state", "log-level"];
 
 /// Why the compositor refused a request line or a connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +48,8 @@ pub(crate) enum Refusal {
     Unknown(String),
     /// The line is longer than `MAX_LINE`.
     TooLong,
+    /// A `log-level` directive does not parse.
+    Directive(DirectiveError),
     /// This many clients are connected already, the most the socket serves.
     Busy(usize),
 }
@@ -56,19 +71,42 @@ impl Request {
             Some(_) => return Err(malformed("the request field is a string")),
             None => return Err(malformed("a request has a request field")),
         };
-        let request = REQUESTS
-            .iter()
-            .find(|(known, _)| known == name)
-            .map(|(_, request)| *request)
-            .ok_or_else(|| Refusal::Unknown(name.clone()))?;
-        fields
+        let takes: &[&str] = match name.as_str() {
+            "log-level" => &["set", "reset"],
+            known if REQUESTS.contains(&known) => &[],
+            _ => return Err(Refusal::Unknown(name.clone())),
+        };
+        if let Some(extra) = fields
             .keys()
-            .find(|key| *key != "request")
-            .map_or(Ok(request), |extra| {
-                Err(Refusal::Malformed(format!(
-                    "{name} takes no field named {extra}"
-                )))
-            })
+            .find(|key| *key != "request" && !takes.contains(&key.as_str()))
+        {
+            return Err(Refusal::Malformed(format!(
+                "{name} takes no field named {extra}"
+            )));
+        }
+        Ok(match name.as_str() {
+            "version" => Self::Version,
+            "quit" => Self::Quit,
+            "dump-state" => Self::DumpState,
+            _ => Self::LogLevel(log_level(&fields)?),
+        })
+    }
+}
+
+/// The `log-level` request's change, from its `set` or `reset` field.
+fn log_level(fields: &Map<String, Value>) -> Result<LogLevel, Refusal> {
+    let malformed = |why: &str| Refusal::Malformed(why.to_owned());
+    match (fields.get("set"), fields.get("reset")) {
+        (None, None) => Ok(LogLevel::Show),
+        (Some(Value::String(text)), None) => {
+            text.parse().map(LogLevel::Set).map_err(Refusal::Directive)
+        }
+        (Some(_), None) => Err(malformed(
+            "set is a string of directives, such as comp.input=debug",
+        )),
+        (None, Some(Value::Bool(true))) => Ok(LogLevel::Reset),
+        (None, Some(_)) => Err(malformed("reset is true")),
+        (Some(_), Some(_)) => Err(malformed("log-level takes set or reset, not both")),
     }
 }
 
@@ -78,13 +116,13 @@ impl Refusal {
         match self {
             Self::Malformed(message) => json!({"error": "malformed", "message": message}),
             Self::Unknown(name) => {
-                let known: Vec<&str> = REQUESTS.iter().map(|(known, _)| *known).collect();
                 json!({
                     "error": "unknown-request",
                     "request": name,
-                    "message": format!("the requests are: {}", known.join(", ")),
+                    "message": format!("the requests are: {}", REQUESTS.join(", ")),
                 })
             }
+            Self::Directive(err) => json!({"error": "directive", "message": err.to_string()}),
             Self::TooLong => json!({
                 "error": "too-long",
                 "message": format!("a request line has at most {MAX_LINE} bytes"),
@@ -119,6 +157,57 @@ mod tests {
         assert_eq!(
             decode(r#"{"request":"dump-state"}"#),
             Ok(Request::DumpState)
+        );
+    }
+
+    #[test]
+    fn log_level_shows_sets_or_resets() {
+        assert_eq!(
+            decode(r#"{"request":"log-level"}"#),
+            Ok(Request::LogLevel(LogLevel::Show))
+        );
+        assert_eq!(
+            decode(r#"{"request":"log-level","set":"comp.input=debug"}"#),
+            Ok(Request::LogLevel(LogLevel::Set(
+                "comp.input=debug".parse().unwrap()
+            )))
+        );
+        assert_eq!(
+            decode(r#"{"request":"log-level","reset":true}"#),
+            Ok(Request::LogLevel(LogLevel::Reset))
+        );
+        assert!(is_malformed(&decode(
+            r#"{"request":"log-level","set":"debug","reset":true}"#
+        )));
+        assert!(is_malformed(&decode(
+            r#"{"request":"log-level","reset":false}"#
+        )));
+        assert!(is_malformed(&decode(r#"{"request":"log-level","set":3}"#)));
+        assert!(is_malformed(&decode(
+            r#"{"request":"log-level","level":"debug"}"#
+        )));
+        assert!(is_malformed(&decode(
+            r#"{"request":"version","set":"debug"}"#
+        )));
+    }
+
+    #[test]
+    fn a_regex_directive_is_a_directive_error_not_a_no_op() {
+        let refused = decode(r#"{"request":"log-level","set":"wmonad_comp::input=debug"}"#);
+        assert!(
+            matches!(
+                refused,
+                Err(Refusal::Directive(DirectiveError::Pattern { .. }))
+            ),
+            "{refused:?}"
+        );
+        let reply = refused.unwrap_err().reply();
+        assert_eq!(reply["error"], "directive");
+        assert!(
+            reply["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("wmonad_comp::input")),
+            "{reply}"
         );
     }
 

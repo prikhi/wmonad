@@ -17,8 +17,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use tempfile::TempDir;
+use tracing::level_filters::LevelFilter;
 use wmonad_comp::ControlError;
 use wmonad_comp::headless::Headless;
+use wmonad_comp::log::LiveFilter;
 
 /// xkb keycodes: the evdev code plus 8.
 const LEFT_META: u32 = 133;
@@ -217,6 +219,60 @@ fn control_socket_is_removed_with_the_compositor() {
     let Fixture { headless, path, .. } = fixture;
     drop(headless);
     assert!(!path.exists());
+}
+
+#[test]
+fn control_log_level_shows_sets_and_resets_the_live_filter() {
+    let mut fixture = Fixture::new();
+    let filter = LiveFilter::new("warn,comp.input=debug".parse().expect("directives"));
+    fixture.headless.set_log_filter(filter.clone());
+    let mut control = fixture.connect();
+    let mut ask = |line: &str| control.ask(&mut fixture.headless, line);
+    let directives = |reply: &Value| reply["directives"].as_str().map(str::to_owned);
+    let shown = ask(r#"{"request":"log-level"}"#);
+    assert_eq!(shown["reply"], "log-level");
+    assert_eq!(directives(&shown).as_deref(), Some("warn,comp.input=debug"));
+    let set = ask(r#"{"request":"log-level","set":"comp.output=trace,error"}"#);
+    assert_eq!(
+        directives(&set).as_deref(),
+        Some("error,comp.input=debug,comp.output=trace")
+    );
+    // The change reached the filter the process logs through.
+    assert_eq!(
+        filter.current().level_for("comp.output.mode"),
+        LevelFilter::TRACE
+    );
+    let reset = ask(r#"{"request":"log-level","reset":true}"#);
+    assert_eq!(directives(&reset).as_deref(), Some("warn,comp.input=debug"));
+    assert_eq!(filter.current().to_string(), "warn,comp.input=debug");
+}
+
+#[test]
+fn control_log_level_refuses_a_regex_and_keeps_the_filter() {
+    let mut fixture = Fixture::new();
+    let filter = LiveFilter::new("info".parse().expect("directives"));
+    fixture.headless.set_log_filter(filter.clone());
+    let mut control = fixture.connect();
+    let refused = control.ask(
+        &mut fixture.headless,
+        r#"{"request":"log-level","set":"comp.in.*=debug"}"#,
+    );
+    assert_eq!(refused["error"], "directive");
+    assert!(
+        refused["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("comp.in.*")),
+        "{refused}"
+    );
+    assert_eq!(filter.current().to_string(), "info");
+}
+
+#[test]
+fn control_log_level_says_when_there_is_no_live_filter() {
+    let mut fixture = Fixture::new();
+    let mut control = fixture.connect();
+    let reply = control.ask(&mut fixture.headless, r#"{"request":"log-level"}"#);
+    assert_eq!(reply["error"], "no-log-filter");
 }
 
 #[test]
