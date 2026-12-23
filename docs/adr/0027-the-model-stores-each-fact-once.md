@@ -24,12 +24,13 @@ index in a module of its own, behind an API that keeps its invariant.
 
 ## Decision
 
-**Only the window says where it is.** A window stores its home output
-once and, for each of its tags, a spot: a rank, and when the window last
-got the tag's focus. "When" is a sequence number, as ADR 0028 defines
-it: each new one is above every other on the tag, so the highest is the
-most recent. A window's spots cannot be empty and cannot name a tag
-twice. No tag of a window is primary.
+**Only the window says where it is.** A placed window stores its home
+output once and, for each of its tags, a spot: a rank, and when the
+window last got the tag's focus. "When" is a sequence number, as ADR
+0028 defines it: each new one is above every other on the tag, so the
+highest is the most recent. A window's spots cannot be empty and cannot
+name a tag twice. No tag of a window is primary. A window that opened
+with no output waits for one, and stores neither (ADR 0033).
 
 **A tag's order and focus are read from its windows.** The order is by
 rank, and the focus is the window with the highest sequence number. The
@@ -137,3 +138,5 @@ these facts, but it pins the build to one GHC release and adds a solver.
   decided (#336).
 - 2026-12-22: the window that gets the focus when the focused window
   leaves a tag is the config's choice, as ADR 0015 decided (#348).
+- 2026-12-22: a stored window is placed or waiting, and only a placed one
+  stores a home output and spots (ADR 0033, #365).

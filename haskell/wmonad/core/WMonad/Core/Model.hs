@@ -57,6 +57,8 @@ module WMonad.Core.Model (
     insertWindow,
     OpenError (..),
     openWindow,
+    placeWaiting,
+    waitingWindows,
     removeWindow,
     stampTime,
     reseed,
@@ -123,7 +125,7 @@ import Data.List (elemIndex, find, nub, sortBy, sortOn)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, isNothing, listToMaybe, mapMaybe)
+import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
 import Data.Ord (Down (Down), comparing)
 import Data.Set qualified as Set
 import Data.Text qualified as Text
@@ -132,9 +134,11 @@ import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Layout (Rect (rectX, rectY))
 import WMonad.Core.Model.Spot (Spot (Spot, spotFocusedAt, spotRank))
 import WMonad.Core.Model.Stored (
+    Home (Home, homeOutput, homeSpots),
     Model (Model, modelGen, modelNow, modelOutputs, modelTags, modelViewedAt, modelWindows),
     Output (Output, outputFocusedAt, outputRect, outputViews),
-    Window (Window, windowOutput, windowProps, windowSpots),
+    Placement (Placed, Waiting),
+    Window (Window, windowPlacement, windowProps),
     WindowGroup (ByFocus, ByRank),
  )
 import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput), TagName, outputIdText)
@@ -254,48 +258,75 @@ insertWindow arrival window props tag model = case IndexedMap.lookup window (mod
     Just _ -> Left (WindowExists window)
     Nothing ->
         let (spot, made) = arrive arrival props tag model
-         in Right (putWindow window Window{windowProps = props, windowOutput = tagOutput tag, windowSpots = NonEmptyMap.singleton (tagName tag) spot} made)
+         in Right (putWindow window Window{windowProps = props, windowPlacement = Placed Home{homeOutput = tagOutput tag, homeSpots = NonEmptyMap.singleton (tagName tag) spot}} made)
 
--- | Why a new window cannot be opened on the focused output.
+-- | Why a new window cannot be opened.
 type OpenError :: Type
-data OpenError
-    = -- | No output is connected, so no tag is shown.
-      OpenNoOutput
-    | -- | The model holds this window already.
-      OpenWindowExists !WindowId
+newtype OpenError
+    = -- | The model holds this window already.
+      OpenWindowExists WindowId
     deriving stock (Eq, Show)
 
 {- | Open a new window on the tags of the focused output that the
-'Landing' picks, arriving on each as the 'Arrival' says.
+'Landing' picks, arriving on each as the 'Arrival' says. With no output
+connected, the window waits for one (ADR 0033): 'placeWaiting' lands it
+once one connects.
 -}
 openWindow :: Arrival -> Landing -> WindowId -> WindowProps -> Model -> Either OpenError Model
-openWindow arrival landing window props model = case focusedOutput model >>= NonEmpty.nonEmpty . (`viewedOn` model) of
-    Nothing -> Left OpenNoOutput
-    Just viewed ->
-        let first :| rest = NonEmpty.nub (landingPick landing NewWindow{newWindowViewed = viewed, newWindowProps = props})
-         in case insertWindow arrival window props first model of
-                Left (WindowExists known) -> Left (OpenWindowExists known)
-                Right inserted -> Right (foldl' joinTag inserted rest)
+openWindow arrival landing window props model
+    | isJust (IndexedMap.lookup window (modelWindows model)) = Left (OpenWindowExists window)
+    | otherwise = Right (fromMaybe waiting (land arrival landing window props model))
   where
-    -- Each picked tag is a viewed tag of the window's own output, and the window is not on it yet.
-    joinTag made tag = maybe made (\known -> addSpot arrival tag window known made) (IndexedMap.lookup window (modelWindows made))
+    waiting = putWindow window Window{windowProps = props, windowPlacement = Waiting (aboveAll (map fst (waitingInOrder model)))} model
 
--- | Put a window on one more tag, arriving there as the 'Arrival' says.
-addSpot :: Arrival -> TagId -> WindowId -> Window -> Model -> Model
-addSpot arrival tag window known model =
-    let (spot, made) = arrive arrival (windowProps known) tag model
-     in putWindow window known{windowSpots = NonEmptyMap.insert (tagName tag) spot (windowSpots known)} made
+{- | Land the waiting windows, the one that opened first first, as
+'openWindow' lands a new window. With no output connected they wait on.
+-}
+placeWaiting :: Arrival -> Landing -> Model -> Model
+placeWaiting arrival landing model = foldl' landOne model (waitingInOrder model)
+  where
+    landOne made (_, (window, props)) = fromMaybe made (land arrival landing window props made)
 
-{- | Take a window out of the model, and so out of every tag. Where it had
-a tag's focus, the 'Departure' says which window gets it. An unknown
-window changes nothing.
+-- | The windows that wait for an output, the one that opened first first.
+waitingWindows :: Model -> [WindowId]
+waitingWindows = map (fst . snd) . waitingInOrder
+
+-- | The waiting windows with their numbers and props, lowest number first.
+waitingInOrder :: Model -> [(Integer, (WindowId, WindowProps))]
+waitingInOrder model = sortOn fst [(n, (window, windowProps known)) | (window, known@Window{windowPlacement = Waiting n}) <- Map.toList (IndexedMap.toMap (modelWindows model))]
+
+{- | Put a window on the tags of the focused output that the 'Landing'
+picks, whatever the model held for it. Nothing when no output shows a
+tag.
+-}
+land :: Arrival -> Landing -> WindowId -> WindowProps -> Model -> Maybe Model
+land arrival landing window props model = do
+    viewed <- focusedOutput model >>= NonEmpty.nonEmpty . (`viewedOn` model)
+    let first :| rest = NonEmpty.nub (landingPick landing NewWindow{newWindowViewed = viewed, newWindowProps = props})
+        cleared = model{modelWindows = IndexedMap.delete window (modelWindows model)}
+        (spot, made) = arrive arrival props first cleared
+        home = Home{homeOutput = tagOutput first, homeSpots = NonEmptyMap.singleton (tagName first) spot}
+    -- Each other picked tag is a viewed tag of the same output, and the window is not on it yet.
+    pure (foldl' (\changed tag -> addSpot arrival tag window changed) (putWindow window Window{windowProps = props, windowPlacement = Placed home} made) rest)
+
+{- | Put a placed window on one more tag of its home output, arriving
+there as the 'Arrival' says. Any other window stays as it is.
+-}
+addSpot :: Arrival -> TagId -> WindowId -> Model -> Model
+addSpot arrival tag window model = case IndexedMap.lookup window (modelWindows model) of
+    Just known@Window{windowPlacement = Placed home} ->
+        let (spot, made) = arrive arrival (windowProps known) tag model
+         in putWindow window known{windowPlacement = Placed home{homeSpots = NonEmptyMap.insert (tagName tag) spot (homeSpots home)}} made
+    _ -> model
+
+{- | Take a window out of the model, and so out of every tag, or out of
+the waiting windows. Where it had a tag's focus, the 'Departure' says
+which window gets it. An unknown window changes nothing.
 -}
 removeWindow :: Departure -> WindowId -> Model -> Model
-removeWindow departure window model = case tagsOf window model of
-    Nothing -> model
-    Just tags ->
-        let passed = foldr (passFocus departure window) model tags
-         in passed{modelWindows = IndexedMap.delete window (modelWindows passed)}
+removeWindow departure window model =
+    let passed = foldr (passFocus departure window) model (maybe [] toList (tagsOf window model))
+     in passed{modelWindows = IndexedMap.delete window (modelWindows passed)}
 
 {- | What a 'Departure' sees when the focused window leaves a tag: the
 windows that stay on it, at least one. A pick returns one of them, and
@@ -405,9 +436,9 @@ nextFocus tag = maybe 0 ((+ 1) . fst) . IndexedMap.groupMax (ByFocus tag) . mode
 -- | Change a window's spot on a tag. A window that is not on the tag stays as it is.
 onSpot :: WindowId -> TagId -> (Spot -> Spot) -> Model -> Model
 onSpot window tag change model = case IndexedMap.lookup window (modelWindows model) of
-    Just known
-        | windowOutput known == tagOutput tag ->
-            model{modelWindows = IndexedMap.insert window known{windowSpots = NonEmptyMap.adjust change (tagName tag) (windowSpots known)} (modelWindows model)}
+    Just known@Window{windowPlacement = Placed home}
+        | homeOutput home == tagOutput tag ->
+            putWindow window known{windowPlacement = Placed home{homeSpots = NonEmptyMap.adjust change (tagName tag) (homeSpots home)}} model
     _ -> model
 
 {- | What a 'Place' sees when a window comes to a tag: the tag's windows in
@@ -513,17 +544,17 @@ arrive arrival props tag model = (Spot{spotRank = rank, spotFocusedAt = focusedA
 
 -- | A window's spot on a tag, if the window is on the tag.
 spotOn :: TagId -> Window -> Maybe Spot
-spotOn tag known
-    | windowOutput known == tagOutput tag = NonEmptyMap.lookup (tagName tag) (windowSpots known)
-    | otherwise = Nothing
+spotOn tag known = case windowPlacement known of
+    Placed home | homeOutput home == tagOutput tag -> NonEmptyMap.lookup (tagName tag) (homeSpots home)
+    _ -> Nothing
 
-{- | Take a window off one of its tags, and pass the tag's focus on first.
-Nothing if the tag is the window's last.
+{- | Take a placed window off one of its tags, and pass the tag's focus on
+first. Nothing if the tag is the window's last.
 -}
-leaveTag :: Departure -> TagId -> WindowId -> Window -> Model -> Maybe Model
-leaveTag departure tag window known model = do
-    rest <- NonEmptyMap.delete (tagName tag) (windowSpots known)
-    pure (putWindow window known{windowSpots = rest} (passFocus departure window tag model))
+leaveTag :: Departure -> TagId -> WindowId -> Window -> Home -> Model -> Maybe Model
+leaveTag departure tag window known home model = do
+    rest <- NonEmptyMap.delete (tagName tag) (homeSpots home)
+    pure (putWindow window known{windowPlacement = Placed home{homeSpots = rest}} (passFocus departure window tag model))
 
 putWindow :: WindowId -> Window -> Model -> Model
 putWindow window known model = model{modelWindows = IndexedMap.insert window known (modelWindows model)}
@@ -598,9 +629,9 @@ moveToTag arrival departure tag window model = case IndexedMap.lookup window (mo
     Just known
         | isNothing (spotOn tag known) && tagOutput tag `Map.notMember` modelOutputs model -> Left (MoveNotConnected (tagOutput tag))
         | otherwise ->
-            let passed = foldr (passFocus departure window) model (NonEmpty.filter (/= tag) (windowTagIds known))
+            let passed = foldr (passFocus departure window) model (filter (/= tag) (windowTagIds known))
                 (spot, made) = maybe (arrive arrival (windowProps known) tag passed) (,passed) (spotOn tag known)
-             in Right (putWindow window known{windowOutput = tagOutput tag, windowSpots = NonEmptyMap.singleton (tagName tag) spot} made)
+             in Right (putWindow window known{windowPlacement = Placed Home{homeOutput = tagOutput tag, homeSpots = NonEmptyMap.singleton (tagName tag) spot}} made)
 
 -- | Why a tag cannot be added to a window or taken from it.
 type ToggleTagError :: Type
@@ -611,6 +642,10 @@ data ToggleTagError
       ToggleTagOtherOutput !WindowId !OutputId
     | -- | The tag is the window's last, and a window must have a tag.
       ToggleTagLastTag !WindowId !TagId
+    | {- | The window waits for an output, so it has no home output whose
+      tags it could take. A move gives it a place.
+      -}
+      ToggleTagWaiting !WindowId
     deriving stock (Eq, Show)
 
 {- | Add a tag of the window's home output to the window, or take the tag
@@ -620,11 +655,12 @@ window leaves passes its focus on. The window's last tag stays.
 toggleTag :: Arrival -> Departure -> TagId -> WindowId -> Model -> Either ToggleTagError Model
 toggleTag arrival departure tag window model = case IndexedMap.lookup window (modelWindows model) of
     Nothing -> Left (ToggleTagUnknownWindow window)
-    Just known
-        | windowOutput known /= tagOutput tag -> Left (ToggleTagOtherOutput window (windowOutput known))
+    Just Window{windowPlacement = Waiting _} -> Left (ToggleTagWaiting window)
+    Just known@Window{windowPlacement = Placed home}
+        | homeOutput home /= tagOutput tag -> Left (ToggleTagOtherOutput window (homeOutput home))
         | otherwise -> case spotOn tag known of
-            Nothing -> Right (addSpot arrival tag window known model)
-            Just _ -> maybe (Left (ToggleTagLastTag window tag)) Right (leaveTag departure tag window known model)
+            Nothing -> Right (addSpot arrival tag window model)
+            Just _ -> maybe (Left (ToggleTagLastTag window tag)) Right (leaveTag departure tag window known home model)
 
 -- | Why a window cannot be closed on a tag.
 type CloseHereError :: Type
@@ -652,9 +688,9 @@ tag and stays open. A window on this tag alone must close.
 closeHere :: Departure -> TagId -> WindowId -> Model -> Either CloseHereError CloseHere
 closeHere departure tag window model = case IndexedMap.lookup window (modelWindows model) of
     Nothing -> Left (CloseHereUnknownWindow window)
-    Just known -> case spotOn tag known of
-        Nothing -> Left (CloseHereNotOnTag window tag)
-        Just _ -> Right (maybe ClosesWindow StaysOpen (leaveTag departure tag window known model))
+    Just known -> case (spotOn tag known, windowPlacement known) of
+        (Just _, Placed home) -> Right (maybe ClosesWindow StaysOpen (leaveTag departure tag window known home model))
+        _ -> Left (CloseHereNotOnTag window tag)
 
 -- | Record the time of the event the model handles now.
 stampTime :: Time -> Model -> Model
@@ -672,9 +708,12 @@ windowIds = Map.keys . IndexedMap.toMap . modelWindows
 propsOf :: WindowId -> Model -> Maybe WindowProps
 propsOf window = fmap windowProps . IndexedMap.lookup window . modelWindows
 
--- | A window's tags, in the order of their names. They share one home output.
+{- | A window's tags, in the order of their names. They share one home
+output. Nothing for a window the model does not hold, or one that waits
+for an output.
+-}
 tagsOf :: WindowId -> Model -> Maybe (NonEmpty TagId)
-tagsOf window = fmap windowTagIds . IndexedMap.lookup window . modelWindows
+tagsOf window model = IndexedMap.lookup window (modelWindows model) >>= NonEmpty.nonEmpty . windowTagIds
 
 {- | Every tag, in the order of the ids. A tag exists when an output got
 it on connecting, when an output shows it, or when a window is on it.
@@ -944,8 +983,11 @@ previousTag output model = fmap snd (Set.lookupMax (Set.fromList viewedBefore))
     shown = viewedOn output model
     viewedBefore = [(at, tag) | tag <- tagIds model, tagOutput tag == output, tag `notElem` shown, Just at <- [Map.lookup tag (modelViewedAt model)]]
 
-windowTagIds :: Window -> NonEmpty TagId
-windowTagIds known = fmap (TagId (windowOutput known) . fst) (NonEmptyMap.toList (windowSpots known))
+-- | A window's tags, none for a waiting window.
+windowTagIds :: Window -> [TagId]
+windowTagIds known = case windowPlacement known of
+    Placed home -> map (TagId (homeOutput home) . fst) (toList (NonEmptyMap.toList (homeSpots home)))
+    Waiting _ -> []
 
 tagWindows :: TagId -> Model -> [WindowId]
 tagWindows tag = map snd . IndexedMap.group (ByRank tag) . modelWindows

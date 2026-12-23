@@ -2,7 +2,7 @@
 tag, with stand-in types so the sketch typechecks. The lines between the
 snippet markers appear in docs/architecture.md exactly as written here.
 -}
-module WindowPlace (TagId (..), Window (..), Spot (..), Output (..)) where
+module WindowPlace (TagId (..), Window (..), Placement (..), Home (..), Spot (..), Output (..)) where
 
 data OutputId
 
@@ -21,8 +21,14 @@ data Rect
 data TagId = TagId {tagOutput :: !OutputId, tagName :: !TagName}
 data Window = Window
     { windowProps :: !WindowProps
-    , windowOutput :: !OutputId -- the home output of all its tags
-    , windowSpots :: !Spots -- a Spot per TagName, never empty
+    , windowPlacement :: !Placement
+    }
+data Placement
+    = Placed !Home
+    | Waiting !Integer -- no output yet; the lowest opened first
+data Home = Home
+    { homeOutput :: !OutputId -- the home output of all its tags
+    , homeSpots :: !Spots -- a Spot per TagName, never empty
     }
 data Spot = Spot
     { spotRank :: !Integer -- lower comes first on the tag

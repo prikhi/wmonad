@@ -50,7 +50,9 @@ tests =
             , testCase "the config's view order says whose master leads an output that shows two tags" viewOrderFromConfig
             , testCase "each output gets the config's tags" tagsFromConfig
             , testCase "a closed window is no longer placed" closedWindowGone
-            , testCase "a window that opens with no output is ignored" noOutput
+            , testCase "a window that opens with no output waits, and lands when one connects" noOutput
+            , testCase "a waiting window lands by the config's landing and arrival, and only once" waitingByConfig
+            , testProperty "once an output is connected, no window waits" nothingWaitsWithAnOutput
             , testCase "the model keeps the last event's time and the seed's layout stream" timeAndSeed
             ]
         ]
@@ -258,6 +260,16 @@ deterministic = property $ do
     events <- forAll genEvents
     snd (run config emptyModel events) === snd (run config emptyModel events)
 
+nothingWaitsWithAnOutput :: Property
+nothingWaitsWithAnOutput = property $ do
+    config <- forAll genConfig
+    events <- forAll genEvents
+    let models = scanl (\model event -> fst (update config event model)) emptyModel events
+    H.cover 5 "a window waited at some point" (not (all (null . waitingWindows) models))
+    for_ models $ \model -> case outputIds model of
+        [] -> H.success
+        _ -> waitingWindows model === []
+
 focusAfterEveryEvent :: Property
 focusAfterEveryEvent = property $ do
     config <- forAll genConfig
@@ -384,11 +396,24 @@ closedWindowGone = do
         effects = snd (run defaultConfig emptyModel events)
     drop 4 effects @?= [[SetGeometry (window 2) screen, SetBorder (window 2) False]]
 
+{- | Two windows open before any output, as after a KVM switch takes every
+output away. Neither is lost: each waits, and both land, in the order
+they opened, once an output connects.
+-}
 noOutput :: IO ()
 noOutput = do
-    let (model, effects) = run defaultConfig emptyModel (at [WindowOpened (window 1) (plainProps "one")])
-    windowIds model @?= []
-    effects @?= [[]]
+    let events = at [Started (Seed 1), WindowOpened (window 1) (plainProps "one"), WindowOpened (window 2) (plainProps "two"), OutputConnected left (Rect 0 0 1000 800)]
+        (model, effects) = run defaultConfig emptyModel events
+        waited = fst (run defaultConfig emptyModel (take 3 events))
+    windowIds waited @?= [window 1, window 2]
+    tagsOf (window 1) waited @?= Nothing
+    take 3 effects @?= [[], [], []]
+    -- Both land on the output's first tag, as if they had opened there: the later one is the master.
+    windowsOn (TagId left (tagNamed "1")) model @?= Just [window 2, window 1]
+    [w | SetGeometry w _ <- concat (drop 3 effects)] @?= [window 2, window 1]
+    -- A waiting window that closes is gone, and lands nowhere.
+    let closed = at [Started (Seed 1), WindowOpened (window 1) (plainProps "one"), WindowClosed (window 1), OutputConnected left (Rect 0 0 1000 800)]
+    windowIds (fst (run defaultConfig emptyModel closed)) @?= []
 
 timeAndSeed :: IO ()
 timeAndSeed = do
@@ -396,3 +421,23 @@ timeAndSeed = do
     modelNow model @?= Time 9
     take64 4 (modelGen model) @?= take64 4 (streamGen (Seed 42) LayoutStream)
     (take64 4 (modelGen emptyModel) == take64 4 (modelGen model)) @?= False
+
+{- | Windows 1 and 2 wait. Output @left@ connects with tags 1 and 2, and
+the config lands a new window on every viewed tag, below the focus,
+without taking the focus. A second output that connects later finds no
+window waiting.
+-}
+waitingByConfig :: IO ()
+waitingByConfig = do
+    let one = TagId left (tagNamed "1")
+        config = defaultConfig{configLanding = landAllViewed, configArrival = defaultArrival{arrivalPlace = belowFocus, arrivalFocus = False}}
+        events = at [Started (Seed 1), WindowOpened (window 1) (plainProps "one"), WindowOpened (window 2) (plainProps "two"), OutputConnected left (Rect 0 0 1000 800), OutputConnected right (Rect 1000 0 1000 800)]
+        (model, effects) = run config emptyModel events
+    -- Window 1 lands first and takes the tag's focus, as a first window does; window 2 lands below it without the focus.
+    windowsOn one model @?= Just [window 1, window 2]
+    focusOn one model @?= Just (window 1)
+    -- The default config's master place would put window 2 first: the config decided.
+    windowsOn one (fst (run defaultConfig emptyModel events)) @?= Just [window 2, window 1]
+    -- The second output places no window.
+    [w | SetGeometry w _ <- last effects, w `elem` [window 1, window 2]] @?= [window 1, window 2]
+    windowsOn (TagId right (tagNamed "1")) model @?= Just []

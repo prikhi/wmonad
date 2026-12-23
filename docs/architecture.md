@@ -681,23 +681,35 @@ Effects reach the compositor only as that cycle's commands.
 
 ### 5.2 Windows and tags
 
-Only the window says where it is (ADR 0027). It stores its home output
-and, for each of its tags, a spot: its rank on the tag and when it last
-got the tag's focus. "When" is a sequence number, not a time: each new
-one is above every other, so the highest is the most recent. A tag's
-order is read from its windows, lowest rank first, and its focus is the
-window that got it last. The windows live in an
+Only the window says where it is (ADR 0027). A placed window stores its
+home output and, for each of its tags, a spot: its rank on the tag and
+when it last got the tag's focus. "When" is a sequence number, not a
+time: each new one is above every other, so the highest is the most
+recent. A tag's order is read from its windows, lowest rank first, and
+its focus is the window that got it last. The windows live in an
 `IndexedMap`, a map that keeps an index of its values, so a tag's order
 is read with no pass over every window. The index is the only second
 copy of a stored fact, and one module alone builds it.
+
+A window that opens while no output shows a tag is not placed but waits
+(ADR 0033). It stores only the order it opened in, and it lands as a new
+window does once an output connects. So no window is lost, and once the
+unplug policy (#91) handles outputs going away, a KVM switch that takes
+every output away loses none either.
 
 ```haskell
 -- The stored shape, private to the core.
 data TagId = TagId {tagOutput :: !OutputId, tagName :: !TagName}
 data Window = Window
     { windowProps :: !WindowProps
-    , windowOutput :: !OutputId -- the home output of all its tags
-    , windowSpots :: !Spots -- a Spot per TagName, never empty
+    , windowPlacement :: !Placement
+    }
+data Placement
+    = Placed !Home
+    | Waiting !Integer -- no output yet; the lowest opened first
+data Home = Home
+    { homeOutput :: !OutputId -- the home output of all its tags
+    , homeSpots :: !Spots -- a Spot per TagName, never empty
     }
 data Spot = Spot
     { spotRank :: !Integer -- lower comes first on the tag
