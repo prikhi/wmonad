@@ -12,6 +12,7 @@ import ModelTest qualified
 import ProtocolTest qualified
 import PublicLayoutTest qualified
 import SocketTest qualified
+import StartTest qualified
 import System.Environment (lookupEnv)
 import Test.Tasty (defaultMain, testGroup)
 import WMonad.Runtime.Control.InternalTest qualified as ControlInternalTest
@@ -30,5 +31,5 @@ main = do
             defaultMain
                 ( testGroup
                     "wmonad"
-                    [CoreTest.tests, LayoutTest.tests, PublicLayoutTest.tests, ProtocolTest.tests, FrameTest.tests, HelloTest.tests, IndexedMapTest.tests, ModelTest.tests, ControlTest.tests, ControlInternalTest.tests, CliTest.tests, SocketTest.tests, SupportTest.tests]
+                    [CoreTest.tests, LayoutTest.tests, PublicLayoutTest.tests, ProtocolTest.tests, FrameTest.tests, HelloTest.tests, IndexedMapTest.tests, ModelTest.tests, ControlTest.tests, ControlInternalTest.tests, CliTest.tests, SocketTest.tests, StartTest.tests, SupportTest.tests]
                 )

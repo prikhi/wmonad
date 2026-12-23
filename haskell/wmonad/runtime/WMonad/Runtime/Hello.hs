@@ -9,7 +9,8 @@ magic and a @HelloAck@ followed by @SessionStart@, or with the magic and a
 @HelloRefused@. The WM never refuses: on a refusal, on an Ack naming a
 version it did not list, and on an answer that is not one, it exits.
 
-Everything here is pure: the socket's reader hands it what it has read.
+'exchangeHello' runs the hello on the socket through the 'WmSocket'
+effect. Everything else here is pure: it reads what has come.
 -}
 module WMonad.Runtime.Hello (
     -- * The hello
@@ -20,6 +21,9 @@ module WMonad.Runtime.Hello (
     -- * The answer
     Agreed (..),
     readAnswer,
+
+    -- * On the socket
+    exchangeHello,
 
     -- * Failures
     HelloFailure (..),
@@ -32,10 +36,12 @@ import Data.Proxy (Proxy (Proxy))
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word32)
+import Effectful (Eff, (:>))
 import WMonad.Protocol.Generated.Session (Hello (Hello, helloBuild, helloVersions), HelloAck (HelloAck, helloAckMajor, helloAckMinor), HelloRefused (helloRefusedReason), HelloVersion (HelloVersion, helloVersionMajor, helloVersionMaxMinor), SessionStart, frameCap)
 import WMonad.Protocol.Generated.Version qualified as Version
 import WMonad.Protocol.Wire (Framed (frameType))
 import WMonad.Runtime.Frame (Frame (frameNumber), FrameError, encodeFrame, frameMessage, helloCap, magic, takeFrame, takeMagic)
+import WMonad.Runtime.Socket (WmSocket, receive, sendBytes)
 
 -- | The versions this WM speaks: the schema's own, as @just gen@ derives it.
 ourVersions :: [HelloVersion]
@@ -72,6 +78,8 @@ data HelloFailure
       NotListed !Word32 !Word32
     | -- | A frame of this type came where @SessionStart@ belongs.
       NoSessionStart !Word32
+    | -- | The compositor closed its end before its answer came whole.
+      AnswerEnded
     deriving stock (Eq, Show)
 
 {- | The compositor's answer from the start of its stream, and the bytes
@@ -113,6 +121,18 @@ readAnswer bytes = do
     listed major minor =
         any (\v -> helloVersionMajor v == major && minor <= helloVersionMaxMinor v) ourVersions
 
+{- | Send the WM's hello and read the compositor's answer: the version
+both sides agreed on, and what the compositor sent after its answer.
+-}
+exchangeHello :: (WmSocket :> es) => Eff es (Either HelloFailure (Agreed, ByteString))
+exchangeHello = sendBytes helloBytes *> go mempty
+  where
+    go :: (WmSocket :> es) => ByteString -> Eff es (Either HelloFailure (Agreed, ByteString))
+    go input = case readAnswer input of
+        Left failure -> pure (Left failure)
+        Right (Just agreed) -> pure (Right agreed)
+        Right Nothing -> receive >>= maybe (pure (Left AnswerEnded)) (go . (input <>))
+
 {- | What the WM reports before it exits: the fact, both sides' versions as
 far as it knows them, and what to do next.
 -}
@@ -124,6 +144,7 @@ failureMessage failure = case failure of
     Refused reason -> "the compositor refused this WM: " <> reason
     NotListed major minor -> "the compositor agreed on protocol " <> version major minor <> ", which this WM, speaking " <> ours <> ", never offered. Restart the session, and run `wmonad doctor` if it happens again."
     NoSessionStart _ -> "the compositor's answer to the hello has no session start after it. This WM speaks " <> ours <> "; restart the session, and run `wmonad doctor` if it happens again."
+    AnswerEnded -> "the compositor closed the WM's socket before it answered the hello. This WM speaks " <> ours <> "; restart the session, and run `wmonad doctor` if it happens again."
   where
     ours :: Text
     ours = "protocol " <> Text.intercalate ", " [version (helloVersionMajor v) (helloVersionMaxMinor v) | v <- ourVersions]

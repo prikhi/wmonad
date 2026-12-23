@@ -1,0 +1,173 @@
+//! A fake WM: the WM's end of its socket, played by a test.
+//!
+//! The test keeps the compositor's end, from [`FakeWm::pair`], for the
+//! code under test. The fake sends what a WM would and reads the
+//! compositor's answer with a bound on each wait.
+
+use std::io::{ErrorKind, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::time::Duration;
+
+use wmonad_proto::frame::{self, HELLO_CAP, MAGIC};
+use wmonad_proto::generated::session::{Hello, HelloAck, HelloRefused, HelloVersion, SessionStart};
+use wmonad_proto::wire::Framed;
+
+/// How long one read by the fake may wait for the compositor.
+const READ_WAIT: Duration = Duration::from_secs(5);
+
+/// The WM's end of a socket pair.
+#[derive(Debug)]
+pub struct FakeWm {
+    stream: UnixStream,
+    /// What the compositor sent that no answer took yet.
+    input: Vec<u8>,
+}
+
+/// What the compositor answered to the fake's hello.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FakeAnswer {
+    /// The agreed version and the session start after it.
+    Ack(HelloAck, SessionStart),
+    /// The refusal.
+    Refused(HelloRefused),
+}
+
+impl FakeWm {
+    /// A socket pair: the compositor's end, and the fake on the other.
+    ///
+    /// # Panics
+    ///
+    /// When the pair cannot be made.
+    #[must_use]
+    pub fn pair() -> (UnixStream, Self) {
+        let (compositor, wm) = UnixStream::pair().expect("make the WM's socket pair");
+        wm.set_read_timeout(Some(READ_WAIT))
+            .expect("bound the fake WM's reads");
+        (
+            compositor,
+            Self {
+                stream: wm,
+                input: Vec::new(),
+            },
+        )
+    }
+
+    /// The bytes a WM that speaks `versions` starts its stream with: the
+    /// magic, then its hello.
+    ///
+    /// # Panics
+    ///
+    /// When the hello does not encode.
+    #[must_use]
+    pub fn hello_bytes(versions: Vec<HelloVersion>) -> Vec<u8> {
+        let hello = Hello {
+            versions,
+            build: None,
+        };
+        let mut bytes = MAGIC.to_vec();
+        bytes.extend(frame::encode_frame(&hello).expect("encode the hello"));
+        bytes
+    }
+
+    /// Send `bytes` as they are.
+    ///
+    /// # Panics
+    ///
+    /// When the write fails.
+    pub fn send(&mut self, bytes: &[u8]) {
+        self.stream
+            .write_all(bytes)
+            .expect("write to the compositor");
+    }
+
+    /// Close the fake's sending side, as a WM that exits does.
+    ///
+    /// # Panics
+    ///
+    /// When the shutdown fails.
+    pub fn close(&self) {
+        self.stream
+            .shutdown(std::net::Shutdown::Write)
+            .expect("close the fake WM's side");
+    }
+
+    /// The compositor's answer: the magic, then `HelloAck` and
+    /// `SessionStart`, or `HelloRefused`.
+    ///
+    /// # Panics
+    ///
+    /// When the answer does not come whole within the read bound, or is not
+    /// an answer.
+    pub fn read_answer(&mut self) -> FakeAnswer {
+        loop {
+            if let Some((answer, taken)) = self.whole_answer() {
+                self.input.drain(..taken);
+                return answer;
+            }
+            self.read_more();
+        }
+    }
+
+    /// The next `count` bytes the compositor sends after its answer.
+    ///
+    /// # Panics
+    ///
+    /// When they do not come within the read bound.
+    pub fn read_bytes(&mut self, count: usize) -> Vec<u8> {
+        while self.input.len() < count {
+            self.read_more();
+        }
+        self.input.drain(..count).collect()
+    }
+
+    /// Whether the compositor closed its end, once what it sent is read.
+    ///
+    /// # Panics
+    ///
+    /// When the compositor sends more, or neither sends nor closes within
+    /// the read bound.
+    pub fn read_end(&mut self) {
+        let mut buf = [0; 64];
+        match self.stream.read(&mut buf) {
+            Ok(0) => {}
+            Ok(read) => panic!("the compositor sent {read} more bytes, not an end"),
+            Err(err) => panic!("the compositor did not close its end: {err}"),
+        }
+    }
+
+    /// The answer, once all of it has come, and how many bytes it took.
+    fn whole_answer(&self) -> Option<(FakeAnswer, usize)> {
+        let after_magic = frame::take_magic(&self.input).expect("the magic")?;
+        let (first, rest) = frame::take_frame(HELLO_CAP, after_magic).expect("a frame")?;
+        if first.number == HelloRefused::FRAME_TYPE {
+            let refused = first.message().expect("a refusal");
+            return Some((FakeAnswer::Refused(refused), self.input.len() - rest.len()));
+        }
+        let ack: HelloAck = first.message().expect("an Ack");
+        let (second, rest) = frame::take_frame(HELLO_CAP, rest).expect("a frame")?;
+        let start = second.message().expect("a session start");
+        Some((FakeAnswer::Ack(ack, start), self.input.len() - rest.len()))
+    }
+
+    /// Read what the compositor sent next.
+    fn read_more(&mut self) {
+        let mut buf = [0; 4096];
+        loop {
+            match self.stream.read(&mut buf) {
+                Ok(0) => panic!(
+                    "the compositor closed its end after {} bytes of an answer",
+                    self.input.len()
+                ),
+                Ok(read) => {
+                    self.input.extend_from_slice(&buf[..read]);
+                    return;
+                }
+                Err(err) if err.kind() == ErrorKind::Interrupted => {}
+                Err(err) => panic!(
+                    "no answer within {READ_WAIT:?}, {} bytes in: {err}",
+                    self.input.len()
+                ),
+            }
+        }
+    }
+}

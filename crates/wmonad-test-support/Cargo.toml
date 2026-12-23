@@ -1,6 +1,6 @@
 [package]
 name = "wmonad-test-support"
-description = "Test support shared by the compositor's tests: fixtures, a control client, fake clocks and the log capture"
+description = "Test support shared by the compositor's tests: fixtures, a control client, fake clocks, a fake WM and the log capture"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,6 +15,7 @@ tempfile = "3.27.0"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["registry", "std"] }
 wmonad-comp = { path = "../wmonad-comp" }
+wmonad-proto = { path = "../wmonad-proto" }
 
 [lints]
 workspace = true

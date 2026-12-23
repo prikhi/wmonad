@@ -106,6 +106,7 @@ library runtime
     WMonad.Runtime.Frame
     WMonad.Runtime.Hello
     WMonad.Runtime.Socket
+    WMonad.Runtime.Start
 
   build-depends:
     aeson >=2.2 && <2.3,
@@ -175,6 +176,7 @@ test-suite wmonad-test
     ProtocolTest
     PublicLayoutTest
     SocketTest
+    StartTest
     WMonad.Protocol.Fixture.Other
     WMonad.Protocol.Fixture.Sample
     WMonad.Protocol.Fixture.Version
