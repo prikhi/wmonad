@@ -621,7 +621,8 @@ gets them as inputs:
 
 - one monotonic `now` per `ManageStart`
 - a clock record and `rng_seed` in `SessionStart`
-- a `ClockChanged` event
+- a `ClockChanged` event, which carries a fresh clock record when the last
+  one went stale
 - timers as `SetTimer` and `TimerFired`
 - a wmonad-owned SplitMix64 generator with named streams
 

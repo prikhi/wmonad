@@ -36,7 +36,7 @@ import WMonad.Protocol.Generated.Log (
     LogValue (..),
     Threshold (..),
  )
-import WMonad.Protocol.Generated.Session (Command (..), Event (..), Hello (..), HelloAck (..), HelloRefused (..), HelloVersion (..), ManageFinish (..), ManageStart (..))
+import WMonad.Protocol.Generated.Session (Clock (..), ClockChanged (..), Command (..), Event (..), Hello (..), HelloAck (..), HelloRefused (..), HelloVersion (..), ManageFinish (..), ManageStart (..))
 import WMonad.Protocol.Generated.Windows (Closed (..), Raise (..))
 import WMonad.Protocol.Wire (DecodeError (..), Framed (frameType), Problem (..), Wire, fromBytes, toBytes)
 import WMonad.Test.Bytes (hex, unhex)
@@ -171,6 +171,13 @@ same message expected = do
 cycleBytes :: Assertion
 cycleBytes = do
     same (ManageStart{manageStartSeq = 7, manageStartNow = 1000, manageStartEvents = [EventWindowClosed (Closed 5)]}) "a30107021903e80381a103a10105"
+    same
+        ManageStart
+            { manageStartSeq = 8
+            , manageStartNow = 2000
+            , manageStartEvents = [EventClockChanged ClockChanged{clockChangedClock = Clock{clockMonotonic = 2000, clockUnix = 1766000000000}}]
+            }
+        "a30108021907d00381a104a101a2011907d0021b0000019b2dcd7c00"
     same (ManageFinish{manageFinishSeq = 7, manageFinishCommands = [CommandRaise (Raise 5)]}) "a201070281a103a10105"
 
 -- | The log family's bytes, as the Rust test @bytes.rs@ holds them.

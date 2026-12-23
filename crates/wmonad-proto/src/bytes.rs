@@ -7,7 +7,8 @@ use crate::generated::log::{
     Threshold,
 };
 use crate::generated::session::{
-    Command, Event, Hello, HelloAck, HelloRefused, HelloVersion, ManageFinish, ManageStart,
+    Clock, ClockChanged, Command, Event, Hello, HelloAck, HelloRefused, HelloVersion, ManageFinish,
+    ManageStart,
 };
 use crate::generated::windows::{Closed, Raise};
 use crate::tests::hex;
@@ -79,6 +80,21 @@ fn a_cycle_writes_its_events_and_commands_as_oneofs() {
             events: vec![Event::WindowClosed(Closed { window: 5 })],
         },
         "a30107021903e80381a103a10105",
+    );
+    // {1: 8, 2: 2000, 3: [{4: {1: {1: 2000, 2: 1766000000000}}}]}: a fresh
+    // clock record under key 4.
+    frozen(
+        &ManageStart {
+            seq: 8,
+            now: 2000,
+            events: vec![Event::ClockChanged(ClockChanged {
+                clock: Clock {
+                    monotonic: 2000,
+                    unix: 1_766_000_000_000,
+                },
+            })],
+        },
+        "a30108021907d00381a104a101a2011907d0021b0000019b2dcd7c00",
     );
     // {1: 7, 2: [{3: {1: 5}}]}: the raise under key 3.
     frozen(
