@@ -16,8 +16,10 @@ repository, and a check tool is a new kind of thing, so its choice needs a
 record.
 
 The owner accepted this decision in session on 2026-12-23. On the
-smallest copy that counts: "40 tokens seems fine". On the packaging and
-the order of work below: "our nixpkgs & your order sgtm".
+smallest copy that counts: "50 is fine". On the packaging and the order
+of work below: "our nixpkgs & your order sgtm". On a comment that
+switches the tool off: "yes no switchoff, if we need one we should
+re-eval our settings instead".
 
 ## Decision
 
@@ -25,7 +27,7 @@ jscpd finds copied code in the Rust and the Haskell. It comes from its
 own flake at a release tag, and that flake's `nixpkgs` and `crane` inputs
 follow ours. Its settings are in `.jscpd.json`:
 
-- A copy is 40 tokens or more, over 5 lines or more.
+- A copy is 50 tokens or more, over 5 lines or more.
 - Comments do not count, nor do imports, module headers, Rust
   attributes, Haskell pragmas and `deriving` lines.
 - The five folders of generated code are left out, each by its full
@@ -48,12 +50,17 @@ change to a check.
 
 - The count on `master` at `bc756f4` by the smallest copy, with
   `jscpd -k N` and the settings above, on 2026-12-23: 262 at 20 tokens,
-  117 at 30, 57 at 40, 26 at 50, 7 at 70 and none at 150. Every copy
-  between 30 and 50 tokens was read on a tree a few commits older. From
-  40 up nearly all are real: one error type in five checks, a fixture in
-  two crates, a helper in both the unit and the integration tests. Below
-  40 many are five lines that span the end of one function and the start
-  of the next.
+  117 at 30, 57 at 40, 38 at 45, 26 at 50, 7 at 70 and none at 150.
+- All 57 copies at 40 tokens were read. Three are no copies: five or six
+  lines where a method of one code generator ends and a method of the
+  same name begins in the other, at 42, 43 and 46 tokens. None of the 26
+  at 50 tokens is of that kind. A check with no way to switch it off
+  must report no such fragment, so the smallest copy is 50 tokens. The
+  cost is the real copies under 50, such as one error type in five
+  checks at 40 tokens.
+- The 5-line floor leaves out 27 more at 40 tokens, a mix of dense real
+  copies and of two-line match arms and three-line test openings. It
+  depends on how the formatter wraps a line.
 - Speed: a scan of both languages took 0.03 to 0.08 s on the same day,
   timed around the command.
 - PMD's CPD 7.30 refuses Haskell ("Unknown language: haskell"), and

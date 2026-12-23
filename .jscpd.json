@@ -7,7 +7,7 @@
     "rust",
     "haskell"
   ],
-  "minTokens": 40,
+  "minTokens": 50,
   "minLines": 5,
   "maxLines": 100000,
   "maxSize": "1mb",
