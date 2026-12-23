@@ -14,7 +14,8 @@ import WMonad.Protocol.Generated.Session (Clock (..), HelloAck (..), SessionStar
 import WMonad.Runtime.Frame (FrameError (BadMagic), encodeFrame, magic)
 import WMonad.Runtime.Hello
 import WMonad.Runtime.Socket (runScriptedSocket)
-import WMonad.Test.Bytes (hex, unhex)
+import WMonad.Test (unhex)
+import WMonad.Test.Bytes (hex)
 
 tests :: TestTree
 tests =
