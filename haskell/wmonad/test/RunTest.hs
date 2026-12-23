@@ -34,6 +34,7 @@ import WMonad.Runtime.Hello (helloBytes)
 import WMonad.Runtime.Run (runWm)
 import WMonad.Runtime.Socket (newChunks, offerChunk, receive, runQueuedSocket)
 import WMonad.Test (plainProps, window)
+import WMonad.Test.Session (sessionStart)
 import WMonad.Test.Socket (recvExactly)
 import WMonad.Test.StandIn (withStandIn)
 
@@ -63,9 +64,6 @@ standIns =
 stuck :: Config
 stuck = defaultConfig{configBorders = Borders{bordersName = bordersName (configBorders defaultConfig), bordersPick = \_ -> sum [0 :: Integer ..] > 0}}
 
-start :: S.SessionStart
-start = S.SessionStart 7 1 (S.SessionStartFacts True False) (S.Clock 2000 1766000000000)
-
 {- | Read the WM's hello and answer it with an Ack of 1.0 and the session
 start.
 -}
@@ -73,7 +71,7 @@ joinAs :: (HasCallStack) => Socket -> IO ()
 joinAs socket = do
     hello <- recvExactly (ByteString.length helloBytes) socket
     hello @?= helloBytes
-    sendAll socket (magic <> encodeFrame (S.HelloAck 1 0) <> encodeFrame start)
+    sendAll socket (magic <> encodeFrame (S.HelloAck 1 0) <> encodeFrame sessionStart)
 
 -- | One cycle that connects an output and opens a window.
 placing :: ByteString

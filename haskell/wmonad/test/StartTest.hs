@@ -18,10 +18,11 @@ import System.Exit (ExitCode)
 import Test.Assert (assertLeft, assertRight)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
-import WMonad.Protocol.Generated.Session (Clock (..), HelloAck (..), HelloRefused (..), SessionStart (..), SessionStartFacts (..))
+import WMonad.Protocol.Generated.Session (HelloAck (..), HelloRefused (..))
 import WMonad.Runtime.Frame (encodeFrame, magic)
 import WMonad.Runtime.Hello (Agreed (Agreed), helloBytes)
 import WMonad.Runtime.Start (Session (sessionAgreed, sessionRest), cannotJoin, joinSession)
+import WMonad.Test.Session (sessionStart)
 import WMonad.Test.Socket (recvExactly)
 
 tests :: TestTree
@@ -35,20 +36,11 @@ tests =
             , testCase "the WM exits when the compositor closes before answering" exitsOnClose
             ]
 
-start :: SessionStart
-start =
-    SessionStart
-        { sessionStartRngSeed = 7
-        , sessionStartSpawn = 1
-        , sessionStartFacts = SessionStartFacts{sessionStartFactsNested = True, sessionStartFactsXwayland = False}
-        , sessionStartClock = Clock{clockMonotonic = 2000, clockUnix = 1766000000000}
-        }
-
 joins :: Assertion
 joins = do
-    joined <- asCompositor (\socket -> sendAll socket (magic <> encodeFrame (HelloAck 1 0) <> encodeFrame start <> "after"))
+    joined <- asCompositor (\socket -> sendAll socket (magic <> encodeFrame (HelloAck 1 0) <> encodeFrame sessionStart <> "after"))
     session <- assertRight "the session a WM joins after an Ack" joined
-    (sessionAgreed session, sessionRest session) @?= (Agreed 1 0 start, "after")
+    (sessionAgreed session, sessionRest session) @?= (Agreed 1 0 sessionStart, "after")
 
 exitsOnRefusal :: Assertion
 exitsOnRefusal = do

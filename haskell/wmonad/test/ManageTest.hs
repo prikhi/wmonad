@@ -31,6 +31,7 @@ import WMonad.Runtime.Hello (Agreed (Agreed))
 import WMonad.Runtime.Manage (ServeEnd (BadFrame, Closed, UnexpectedFrame), serve, wireCommand)
 import WMonad.Runtime.Socket (runScriptedSocket)
 import WMonad.Test (plainProps, window)
+import WMonad.Test.Session (sessionStart)
 
 tests :: TestTree
 tests =
@@ -48,11 +49,8 @@ tests =
         , testCase "serving ends on a closed socket, an unexpected frame or a bad one" ends
         ]
 
-start :: S.SessionStart
-start = S.SessionStart 7 1 (S.SessionStartFacts True False) (S.Clock 2000 1766000000000)
-
 agreed :: Agreed
-agreed = Agreed 1 0 start
+agreed = Agreed 1 0 sessionStart
 
 screen :: O.Rect
 screen = O.Rect 0 0 1000 800
