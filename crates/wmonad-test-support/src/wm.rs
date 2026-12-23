@@ -245,9 +245,11 @@ impl FakeWm {
 ///
 /// It runs under `setpriv --pdeathsig KILL`, so the kernel kills it when
 /// the thread that started it ends, even when a failed test never stops it
-/// and it ignores SIGTERM. Only [`Self::command`] hands it out, so every
-/// fake has that bound. Start it from the thread that outlives it: the
-/// event loop's, as the supervisor does.
+/// and it ignores SIGTERM. A parent that ended before setpriv set the
+/// signal sends none, so the script first checks that its parent is still
+/// this test process, and exits 0 if not. Only [`Self::command`] hands it
+/// out, so every fake has that bound. Start it from the thread that
+/// outlives it: the event loop's, as the supervisor does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FakeWmProgram {
     script: String,
@@ -257,9 +259,16 @@ impl FakeWmProgram {
     /// The command that starts the fake, with its bound in front.
     #[must_use]
     pub fn command(&self) -> WmCommand {
+        // The shell reads its parent after setpriv set the signal: a
+        // parent gone by then is no longer this process.
+        let script = format!(
+            "[ \"$PPID\" = {} ] || exit 0; {}",
+            std::process::id(),
+            self.script
+        );
         WmCommand {
             program: OsString::from("setpriv"),
-            args: ["--pdeathsig", "KILL", "--", "/bin/sh", "-c", &self.script]
+            args: ["--pdeathsig", "KILL", "--", "/bin/sh", "-c", &script]
                 .map(OsString::from)
                 .to_vec(),
         }

@@ -164,3 +164,26 @@ fn waits_a_fake_wm_ends_with_the_thread_that_started_it() {
         "the signal that ended the fake WM"
     );
 }
+
+#[test]
+fn waits_a_fake_wm_whose_parent_is_not_the_test_exits_at_once() {
+    // A shell between the test and the fake stands for a parent that
+    // ended before the death signal was set: the fake's parent is then not
+    // this process. A deaf fake would otherwise live on, and the shell
+    // with it, until nextest's limit.
+    let command = FakeWmProgram::deaf(vec![version(1, 0)]).command();
+    let output = Command::new("/bin/sh")
+        .arg("-c")
+        .arg(r#""$@"; echo "fake exited $?""#)
+        .arg("sh")
+        .arg(&command.program)
+        .args(&command.args)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run the fake under a shell");
+    assert_exit!("the shell that started the fake", 0, &output);
+    assert_eq!(
+        String::from_utf8(output.stdout).expect("utf-8 output"),
+        "fake exited 0\n"
+    );
+}
