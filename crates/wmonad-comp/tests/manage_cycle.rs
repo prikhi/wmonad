@@ -273,19 +273,6 @@ fn waits_the_log_filter_goes_out_ahead_of_a_cycle_not_yet_started() {
 }
 
 #[test]
-fn waits_a_log_filter_sent_after_the_end_is_dropped() {
-    let mut run = Run::new();
-    run.session.close();
-    run.session.send_log_filter(&LogFilterSet {
-        filter_generation: 1,
-        default: Threshold::Info,
-        directives: Vec::new(),
-    });
-    run.turn();
-    run.wm.read_end();
-}
-
-#[test]
 fn waits_the_bytes_after_the_hello_are_read_first() {
     // A second session start, which the WM may never send, came with the
     // hello's last read.

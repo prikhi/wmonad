@@ -208,14 +208,12 @@ impl<D: 'static> WmSession<D> {
 
     /// Send the WM its log filter: it is queued now, so it goes out ahead
     /// of any cycle not yet started, and written on the loop's next idle
-    /// turn.
+    /// turn. After the end it goes nowhere.
     pub fn send_log_filter(&self, set: &LogFilterSet) {
+        if self.ended() {
+            return;
+        }
         let queued = {
-            let state = self.shared.state.borrow();
-            if state.ended {
-                return;
-            }
-            drop(state);
             frame::encode_frame(set)
                 .map_err(SessionEnd::EncodeFilter)
                 .and_then(|bytes| {

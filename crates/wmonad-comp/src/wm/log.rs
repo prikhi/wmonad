@@ -6,9 +6,10 @@
 //! `user` targets, the only roots its records have, with the filter's
 //! generation. Each record of a batch becomes a record of the WM in the
 //! hub, whatever filter generation it was made under: the WM filtered it
-//! already. A target outside `wm` and `user`, or one that is no target,
-//! comes in as `wm`, with the target it had as a field, so no record is
-//! lost to a WM's mistake.
+//! already. A target outside `wm` and `user`, one that is no target, or
+//! `wm.stderr`, which only the WM's captured stderr has, comes in as `wm`,
+//! with the target it had as a field, so no record is lost to a WM's
+//! mistake and none poses as another source.
 
 use std::borrow::Cow;
 
@@ -22,6 +23,10 @@ use crate::log::{Directives, Draft, Level, Location, Target, Value};
 
 /// The roots a WM's records have.
 const WM_ROOTS: [&str; 2] = ["wm", "user"];
+
+/// The target of the WM's captured stderr, which no record of the WM may
+/// have.
+const STDERR_TARGET: &str = "wm.stderr";
 
 /// The field that keeps a target the WM may not use.
 pub const BAD_TARGET_FIELD: &str = "wm_target";
@@ -107,7 +112,7 @@ fn comp_target() -> Target {
 fn draft(record: WireRecord) -> (Draft, bool) {
     let checked = Target::new(record.target.clone())
         .ok()
-        .filter(|target| under_wm_roots(target.as_str()));
+        .filter(|target| under_wm_roots(target.as_str()) && !under(STDERR_TARGET, target.as_str()));
     let ok = checked.is_some();
     let target = checked.unwrap_or_else(wm_target);
     let mut out = Draft::new(level(record.level), target, record.message);
@@ -138,6 +143,13 @@ fn wm_target() -> Target {
 /// Whether `target` is `wm`, `user` or below one of them.
 fn under_wm_roots(target: &str) -> bool {
     WM_ROOTS.contains(&target.split('.').next().unwrap_or_default())
+}
+
+/// Whether `target` is `parent` or below it, by whole segments.
+fn under(parent: &str, target: &str) -> bool {
+    target
+        .strip_prefix(parent)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
 
 const fn level(level: WireLevel) -> Level {
@@ -306,10 +318,13 @@ mod tests {
             record("comp.input"),
             record("Not A Target"),
             record("user.mine"),
+            record("wm.stderr"),
+            record("wm.stderr.more"),
+            record("wm.stderrs"),
         ]));
-        assert_eq!(bad, 2);
+        assert_eq!(bad, 4);
         let targets: Vec<&str> = drafts.iter().map(|d| d.target.as_str()).collect();
-        assert_eq!(targets, ["wm", "wm", "user.mine"]);
+        assert_eq!(targets, ["wm", "wm", "user.mine", "wm", "wm", "wm.stderrs"]);
         assert_eq!(
             drafts[0].fields[0],
             (

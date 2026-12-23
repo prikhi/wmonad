@@ -776,8 +776,8 @@ fn waits_the_tap_hears_every_byte_between_the_compositor_and_its_wm() {
     assert_eq!(tap.moved(Direction::FromWm), FakeWm::hello_bytes(versions));
 }
 
-/// A compositor with a live log filter of `directives` and a log hub, as
-/// the binary starts them, and its control client.
+/// A compositor listening on its control socket, with a live log filter
+/// of `directives` and a log hub, as the binary starts them.
 #[track_caller]
 fn logging_fixture(directives: &str) -> (Fixture, Arc<Hub>) {
     let mut fixture = Fixture::new();
@@ -871,7 +871,11 @@ fn waits_wm_log_a_batch_reaches_the_hub_with_a_warning_for_its_dropped_records()
     // Made under an older filter than the one the WM was sent: still
     // merged.
     wm.send_message(&LogBatch {
-        records: vec![record("wm.layout", "laid out"), record("user", "hello")],
+        records: vec![
+            record("wm.layout", "laid out"),
+            record("user", "hello"),
+            record("comp.input", "posing"),
+        ],
         dropped: 3,
         filter_generation: 0,
     });
@@ -882,7 +886,7 @@ fn waits_wm_log_a_batch_reaches_the_hub_with_a_warning_for_its_dropped_records()
     let records = until_filled("the WM's records in the hub", &mut None, |done| {
         fixture.headless.dispatch().expect("dispatch");
         let ring = hub.ring();
-        if ring.len() >= 3 {
+        if ring.len() >= 5 {
             *done = Some(ring);
         }
     });
@@ -898,11 +902,18 @@ fn waits_wm_log_a_batch_reaches_the_hub_with_a_warning_for_its_dropped_records()
         [
             (Process::Wm, Level::Info, "wm.layout", "laid out"),
             (Process::Wm, Level::Info, "user", "hello"),
+            (Process::Wm, Level::Info, "wm", "posing"),
             (
                 Process::Comp,
                 Level::Warn,
                 "comp.wm.log",
                 "the WM dropped log records: its queue was full"
+            ),
+            (
+                Process::Comp,
+                Level::Warn,
+                "comp.wm.log",
+                "the WM logged under targets outside wm and user; they show under wm with wm_target"
             ),
         ]
     );
@@ -920,7 +931,32 @@ fn waits_wm_log_a_batch_reaches_the_hub_with_a_warning_for_its_dropped_records()
         })
     );
     assert_eq!(
-        records[2].draft().fields,
+        records[2].draft().fields[0],
+        ("wm_target".to_owned(), Value::Text("comp.input".to_owned()))
+    );
+    assert_eq!(
+        records[3].draft().fields,
         [("dropped".to_owned(), Value::Uint(3))]
+    );
+    assert_eq!(
+        records[4].draft().fields,
+        [("records".to_owned(), Value::Uint(1))]
+    );
+}
+
+#[test]
+fn waits_wm_log_a_wm_that_joins_after_a_change_gets_the_filter_as_it_is_now() {
+    let (mut fixture, _hub) = logging_fixture("info");
+    let mut control = fixture.connect();
+    control.ask(
+        &mut fixture.headless,
+        r#"{"request":"log-level","set":"wm=trace"}"#,
+    );
+    let mut wm = join_fake_wm(&mut fixture.headless);
+    fixture.headless.dispatch().expect("dispatch");
+    let first: LogFilterSet = wm.read_message();
+    assert_eq!(
+        first,
+        filter_set(2, Threshold::Info, &[("wm", Threshold::Trace)])
     );
 }
