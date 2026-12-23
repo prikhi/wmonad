@@ -200,6 +200,7 @@ test-suite wmonad-test
     WMonad.Test.Golden
     WMonad.Test.Model
     WMonad.Test.Socket
+    WMonad.Test.StandIn
     WMonad.Test.SupportTest
 
   build-depends:

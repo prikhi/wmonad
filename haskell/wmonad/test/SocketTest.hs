@@ -8,7 +8,6 @@ compositor on the other end.
 module SocketTest (tests, childRole, childMain) where
 
 import Control.Concurrent.STM (atomically, newTQueueIO, readTQueue, writeTQueue)
-import Control.Exception (finally)
 import Control.Monad (forever, (>=>))
 import Data.ByteString (ByteString)
 import Data.ByteString.Char8 qualified as BC
@@ -17,40 +16,19 @@ import Effectful (Eff, liftIO, runEff, runPureEff, (:>))
 import Effectful.Concurrent (runConcurrent)
 import Effectful.Exception (throwIO)
 import Foreign.StablePtr (newStablePtr)
-import Network.Socket (
-    Family (AF_UNIX),
-    Socket,
-    SocketType (Stream),
-    close,
-    defaultProtocol,
-    setCloseOnExecIfNeeded,
-    socketPair,
-    socketToHandle,
-    withFdSocket,
- )
+import Network.Socket (close, withFdSocket)
 import Network.Socket.ByteString (sendAll)
-import System.Environment (getEnvironment, getExecutablePath)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess), exitWith)
-import System.IO (Handle, IOMode (ReadMode, ReadWriteMode), openFile)
+import System.IO (IOMode (ReadMode), openFile)
 import System.Posix.Files (readSymbolicLink)
 import System.Posix.IO (FdOption (CloseOnExec), queryFdOption)
 import System.Posix.Types (Fd (Fd))
-import System.Process.Typed (
-    Process,
-    ProcessConfig,
-    getExitCode,
-    proc,
-    setCloseFds,
-    setEnv,
-    setStdin,
-    useHandleClose,
-    waitExitCode,
-    withProcessTerm,
- )
+import System.Process.Typed (getExitCode, waitExitCode, withProcessTerm)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import WMonad.Runtime.Socket (AdoptError (StdinNotASocket), WmSocket, adoptSocket, forkReader, receive, runScriptedSocket, runWmSocket, sendBytes)
 import WMonad.Test.Socket (recvExactly, recvLine)
+import WMonad.Test.StandIn (standInConfig, withStandIn)
 
 tests :: TestTree
 tests =
@@ -65,9 +43,9 @@ tests =
             , testCase "the scripted socket hands out its chunks, then end of file" scripted
             ]
 
--- | The environment variable that makes this test program the stand-in WM.
-childRole :: (String, String)
-childRole = ("WMONAD_TEST_ROLE", "stdin-wm")
+-- | The role of this module's stand-in WM ("WMonad.Test.StandIn").
+childRole :: String
+childRole = "stdin-wm"
 
 {- | The stand-in WM. It takes over its socket, reports what is on fd 0 and
 whether the socket is close-on-exec, then echoes every chunk it reads. Its
@@ -103,13 +81,13 @@ report stdinTarget closeOnExec =
     "stdin=" <> stdinTarget <> " cloexec=" <> show closeOnExec <> "\n"
 
 talks :: IO ()
-talks = withWm $ \socket _ -> do
+talks = withStandIn childRole $ \socket _ -> do
     recvLine socket >>= (@?= BC.pack (report "/dev/null" True))
     sendAll socket (BC.pack "ping")
     recvExactly 4 socket >>= (@?= BC.pack "ping")
 
 exitsOnClose :: IO ()
-exitsOnClose = withWm $ \socket wm -> do
+exitsOnClose = withStandIn childRole $ \socket wm -> do
     recvLine socket >>= (@?= BC.pack (report "/dev/null" True))
     -- Positive control: the WM is alive and answering before the close.
     sendAll socket (BC.pack "ping")
@@ -119,7 +97,7 @@ exitsOnClose = withWm $ \socket wm -> do
     waitExitCode wm >>= (@?= ExitSuccess)
 
 exitsOnThrow :: IO ()
-exitsOnThrow = withWm $ \socket wm -> do
+exitsOnThrow = withStandIn childRole $ \socket wm -> do
     recvLine socket >>= (@?= BC.pack (report "/dev/null" True))
     sendAll socket (BC.pack "boom")
     waitExitCode wm >>= (@?= ExitFailure 1)
@@ -127,7 +105,7 @@ exitsOnThrow = withWm $ \socket wm -> do
 notASocket :: IO ()
 notASocket = do
     devNull <- openFile "/dev/null" ReadMode
-    config <- wmConfig devNull
+    config <- standInConfig childRole devNull
     withProcessTerm config (waitExitCode >=> (@?= ExitFailure notASocketCode))
 
 scripted :: IO ()
@@ -143,29 +121,3 @@ scripted =
             Just chunk -> do
                 sendBytes (BC.map toUpper chunk)
                 (chunk :) <$> echoAll
-
-{- | Start the stand-in WM with one end of a fresh socket pair as its
-stdin, and run the test with the other end. Afterwards the WM is stopped
-and reaped, and our end is closed.
--}
-withWm :: (Socket -> Process () () () -> IO a) -> IO a
-withWm test = do
-    (ours, theirs) <- socketPair AF_UNIX Stream defaultProtocol
-    withFdSocket ours setCloseOnExecIfNeeded
-    theirHandle <- socketToHandle theirs ReadWriteMode
-    config <- wmConfig theirHandle
-    withProcessTerm config (test ours) `finally` close ours
-
-{- | This test program as the stand-in WM, with the handle as its stdin.
-Starting it closes our copy of the handle.
--}
-wmConfig :: Handle -> IO (ProcessConfig () () ())
-wmConfig stdinHandle = do
-    exe <- getExecutablePath
-    environment <- getEnvironment
-    pure
-        ( setStdin (useHandleClose stdinHandle)
-            . setEnv (childRole : environment)
-            . setCloseFds True
-            $ proc exe []
-        )
