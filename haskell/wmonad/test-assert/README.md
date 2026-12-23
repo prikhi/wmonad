@@ -48,22 +48,21 @@ the parsed reply: Got Left "no verb", Expected a Right
 
 ## The assertions
 
-Two assertions are general. Each takes the hint, then a second text that
-says what it expects.
+Two assertions are general. Each takes the hint, then a function paired
+with a text that says what it expects.
 
 | Assertion | Gives | Fails on |
 | --- | --- | --- |
 | `assertMatch` | what your function takes from the value | a value your function gives `Nothing` for |
 | `assertPredicate` | nothing | a value your check refuses |
 
-Each takes its function paired with a text that says what it expects.
 `matching` makes the pair for `assertMatch`, and `satisfying` makes it
 for `assertPredicate` and `assertAll`. Name a pair to use it in several
 tests, so that its text is written once:
 
 ```haskell
-answered :: Matching Reply Int
-answered = matching "an answer" $ \case
+anAnswer :: Matching Reply Int
+anAnswer = matching "an answer" $ \case
     Answered count -> Just count
     Refused _ -> Nothing
 ```

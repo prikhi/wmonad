@@ -69,7 +69,7 @@ it has a limit of its own, with a message that names no hint.
 type ToEnd :: Symbol -> Natural -> Maybe (Char, Symbol) -> Symbol
 type family ToEnd text left rest where
     ToEnd text _ 'Nothing = text
-    ToEnd _ 0 _ = TypeError ('Text "This hint is longer than 80 characters. Say what the value is in fewer words, and give the rest to `detail`.")
+    ToEnd _ 0 _ = TypeError ('Text "This hint is longer than 80 characters. Say what the value is in fewer words, and give the rest to `withDetail`.")
     ToEnd text _ ('Just '(c, "")) = EndsInInk text (IsSpace c)
     ToEnd text left ('Just '(_, rest)) = ToEnd text (left - 1) (UnconsSymbol rest)
 

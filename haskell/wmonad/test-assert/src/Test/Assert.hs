@@ -21,9 +21,8 @@ the bytes decode: Got Left (BadMagic "wmnx"), Expected a Right
 Two assertions are general. 'assertMatch' takes a value apart with any
 function, and 'assertPredicate' checks any property. Each takes its
 function paired with a text that says what it expects, from 'matching' or
-'satisfying'. The others are one
-of the two with the function fixed, so that the failure can say what was
-expected.
+'satisfying'. The others are one of the two with the function fixed, so
+that the failure can say what was expected.
 
 An assertion that gives a value back has a twin whose name ends in @_@.
 The twin checks the same thing and gives unit.

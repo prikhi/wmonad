@@ -52,7 +52,7 @@ badHints = do
         , ("This hint ends with a space.", hintText "the first\r")
         , ("This hint starts with a space.", hintText "\xA0the first")
         , ("This hint ends with a space.", hintText "the first\f")
-        , ("This hint is longer than 80 characters.", hintText "the reply that the compositor sends back once the first session start has passed!")
+        , ("This hint is longer than 80 characters. Say what the value is in fewer words, and give the rest to `withDetail`.", hintText "the reply that the compositor sends back once the first session start has passed!")
         , -- Far past the compiler's own limit of steps: the walk stops first.
 
             ( "This hint is longer than 80 characters."
