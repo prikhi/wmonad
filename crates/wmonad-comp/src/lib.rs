@@ -15,6 +15,7 @@ mod input;
 pub mod log;
 pub mod nested;
 mod outputs;
+mod private_dir;
 mod state;
 pub mod wm;
 
