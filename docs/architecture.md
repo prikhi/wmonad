@@ -380,7 +380,8 @@ The IO shell lives in a second private sublibrary, `wmonad:runtime`,
 which depends on `wmonad:core`. The shell holds the socket reader and
 writer threads, the framing and the bounded log queue. Its effects are
 effectful effects, each with a pure test double (ADR 0021). The public library
-depends on both sublibraries.
+depends on both sublibraries. Its root module, `WMonad`, holds a config's
+entry: `main = wmonad defaultConfig` runs the WM with the default settings.
 
 A third private sublibrary, `wmonad:cli`, holds the `wmonad` command
 line: its parser and the `wmonad msg` client. It prints to the terminal,

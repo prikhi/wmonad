@@ -22,7 +22,7 @@ import WMonad.Core (Config, defaultConfig)
 import WMonad.Runtime.Run (runWm)
 
 {- | Run the WM with the config: join the compositor's session, serve it,
-and exit when it ends. It never returns.
+and end the program when the session ends.
 -}
 wmonad :: Config -> IO ()
 wmonad = runWm
