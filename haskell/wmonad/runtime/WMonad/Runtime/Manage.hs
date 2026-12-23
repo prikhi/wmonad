@@ -113,7 +113,7 @@ serve config agreed = go (Serving started quiet 0)
                 Right set -> Right serving{servingFilter = coreFilter set, servingGeneration = L.logFilterSetFilterGeneration set}
         | otherwise = pure (Left (UnexpectedFrame (fromIntegral (frameNumber frame))))
 
--- | Run one cycle and send its records, then its answer.
+-- | Run one cycle and send its answer, then its records.
 manage :: (IOE :> es, WmSocket :> es) => Config -> Serving -> S.ManageStart -> Eff es Serving
 manage config serving cycleStart = do
     let now = Time (S.manageStartNow cycleStart)
