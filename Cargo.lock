@@ -1663,6 +1663,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "test-assert"
+version = "0.0.0"
+dependencies = [
+ "proptest",
+]
+
+[[package]]
 name = "thiserror"
 version = "1.0.69"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2399,6 +2406,7 @@ dependencies = [
  "serde_json",
  "smithay",
  "tempfile",
+ "test-assert",
  "thiserror 2.0.21",
  "tracing",
  "tracing-log",
@@ -2416,6 +2424,7 @@ dependencies = [
  "rustix",
  "serde_json",
  "tempfile",
+ "test-assert",
  "tracing",
  "wmonad-backend",
  "wmonad-comp",
@@ -2428,6 +2437,7 @@ version = "0.0.0"
 dependencies = [
  "cbor4ii",
  "proptest",
+ "test-assert",
  "thiserror 2.0.21",
 ]
 
@@ -2439,6 +2449,7 @@ dependencies = [
  "rustix",
  "serde_json",
  "tempfile",
+ "test-assert",
  "tracing",
  "tracing-subscriber",
  "wmonad-comp",
@@ -2536,6 +2547,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "test-assert",
  "thiserror 2.0.21",
  "toml",
 ]

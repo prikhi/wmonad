@@ -10,6 +10,7 @@ use std::path::Path;
 ///
 /// If `path` cannot be read.
 #[must_use]
+#[track_caller]
 pub fn mode(path: &Path) -> u32 {
     fs::metadata(path)
         .expect("read the path's metadata")
@@ -25,6 +26,7 @@ pub fn mode(path: &Path) -> u32 {
 /// # Panics
 ///
 /// If the folder cannot be made, or exists already.
+#[track_caller]
 pub fn make_dir(path: &Path, mode: u32) {
     DirBuilder::new()
         .mode(mode)

@@ -147,6 +147,8 @@ pub fn answer_bytes(answer: &Answer, start: &SessionStart) -> Result<Vec<u8>, En
 
 #[cfg(test)]
 mod tests {
+    use test_assert::bytes::{hex, unhex};
+    use test_assert::{assert_contains, assert_matches, assert_ok, assert_some};
     use wmonad_proto::generated::session::{Clock, SessionStartFacts};
 
     use super::*;
@@ -174,41 +176,42 @@ mod tests {
 
     #[test]
     fn no_shared_major_is_refused_naming_both_sides() {
-        let Answer::Refused(refused) = agree(&hello(vec![v(2, 0), v(3, 1)]), &[v(1, 0)]) else {
-            panic!("refused");
-        };
-        assert!(
-            refused.reason.contains(
-                "the WM speaks protocol major 2, 3 and this compositor speaks protocol major 1"
-            ),
-            "{}",
-            refused.reason
+        let refused = assert_matches!(
+            "the answer to a hello that shares no major",
+            agree(&hello(vec![v(2, 0), v(3, 1)]), &[v(1, 0)]),
+            Answer::Refused(refused) => refused
         );
-        assert!(
-            refused.reason.contains("wmonad doctor"),
-            "{}",
-            refused.reason
+        assert_contains!(
+            "the refusal's reason",
+            "the WM speaks protocol major 2, 3 and this compositor speaks protocol major 1",
+            &refused.reason
         );
+        assert_contains!("the refusal's reason", "wmonad doctor", &refused.reason);
     }
 
     #[test]
     fn a_refusal_names_at_most_eight_majors_of_a_side() {
         let many: Vec<HelloVersion> = (2..=20).map(|major| v(major, 0)).collect();
-        let Answer::Refused(refused) = agree(&hello(many), &[v(1, 0)]) else {
-            panic!("refused");
-        };
-        assert!(
-            refused
-                .reason
-                .contains("major 2, 3, 4, 5, 6, 7, 8, 9 and 11 more and"),
-            "{}",
-            refused.reason
+        let refused = assert_matches!(
+            "the answer to a hello of nineteen majors that shares none",
+            agree(&hello(many), &[v(1, 0)]),
+            Answer::Refused(refused) => refused
+        );
+        assert_contains!(
+            "the refusal's reason",
+            "major 2, 3, 4, 5, 6, 7, 8, 9 and 11 more and",
+            &refused.reason
         );
     }
 
+    /// The magic and `hello` as its frame, as the WM sends them.
+    #[track_caller]
     fn bytes_of(hello: &Hello) -> Vec<u8> {
         let mut out = MAGIC.to_vec();
-        out.extend(frame::encode_frame(hello).unwrap());
+        out.extend(assert_ok!(
+            "the frame of the hello",
+            frame::encode_frame(hello)
+        ));
         out
     }
 
@@ -217,7 +220,8 @@ mod tests {
         let sent = hello(vec![v(1, 0)]);
         let mut bytes = bytes_of(&sent);
         bytes.extend(b"after");
-        let (read, rest) = read_hello(&bytes).unwrap().unwrap();
+        let whole = assert_ok!("the hello read from all its bytes", read_hello(&bytes));
+        let (read, rest) = assert_some!("the hello read from all its bytes", whole);
         assert_eq!((read, rest), (sent, b"after".as_slice()));
         for end in 0..bytes.len() - 5 {
             assert_eq!(read_hello(&bytes[..end]).unwrap(), None, "{end} bytes");
@@ -234,25 +238,28 @@ mod tests {
             read_hello(&bytes_of(&hello(vec![v(1, 0), v(1, 2)]))),
             Err(HelloError::MajorTwice(1))
         );
-        assert!(matches!(
+        assert_matches!(
+            "the hello read from another magic",
             read_hello(b"wmnx"),
             Err(HelloError::Frame(FrameError::BadMagic(_)))
-        ));
+        );
         let mut ack = MAGIC.to_vec();
         ack.extend(frame::encode_frame(&HelloAck { major: 1, minor: 0 }).unwrap());
-        assert!(matches!(
+        assert_matches!(
+            "the hello read from an ack's frame",
             read_hello(&ack),
             Err(HelloError::Frame(FrameError::WrongType {
                 expected: 1,
                 found: 2
             }))
-        ));
+        );
         let mut huge = MAGIC.to_vec();
         huge.extend((HELLO_CAP + 1).to_be_bytes());
-        assert!(matches!(
+        assert_matches!(
+            "the hello read from a length over the cap",
             read_hello(&huge),
             Err(HelloError::Frame(FrameError::OverCap { .. }))
-        ));
+        );
     }
 
     /// The session start of the shared bytes test.
@@ -305,20 +312,5 @@ mod tests {
             hex(&answer_bytes(&refused, &start()).unwrap()),
             "776d6e64000000078203a101626e6f"
         );
-    }
-
-    fn unhex(text: &str) -> Vec<u8> {
-        text.as_bytes()
-            .chunks(2)
-            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
-            .collect()
-    }
-
-    fn hex(bytes: &[u8]) -> String {
-        use std::fmt::Write as _;
-        bytes.iter().fold(String::new(), |mut out, b| {
-            write!(out, "{b:02x}").unwrap();
-            out
-        })
     }
 }

@@ -150,6 +150,8 @@ fn check(path: &Path, text: &str) -> Vec<History> {
 
 #[cfg(test)]
 mod tests {
+    use test_assert::{assert_len, assert_one};
+
     use super::*;
 
     /// The kinds found in one rule file's text.
@@ -218,8 +220,8 @@ mod tests {
         ]);
         let (plain, dated) = (dir.path().join("a.md"), dir.path().join("b.md"));
         let found = run(&[plain, dated.clone()]).unwrap();
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].path, dated);
+        let only = assert_one!("the history found in the two files", &found);
+        assert_eq!(only.path, dated);
     }
 
     #[test]
@@ -232,7 +234,11 @@ mod tests {
 
     #[test]
     fn one_line_can_hold_two_kinds() {
-        assert_eq!(kinds("- Fixed in #42 on 2026-12-20.\n").len(), 2);
+        assert_len!(
+            "the kinds found in a line with a number and a date",
+            2,
+            &kinds("- Fixed in #42 on 2026-12-20.\n")
+        );
     }
 
     #[test]

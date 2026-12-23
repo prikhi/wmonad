@@ -281,11 +281,16 @@ fn split_lines<'a>(text: &'a str, breaks: &[char]) -> Vec<&'a str> {
 
 #[cfg(test)]
 mod tests {
+    use test_assert::{
+        assert_err, assert_len, assert_matches, assert_same_elements, assert_that, hint,
+    };
+
     use super::*;
     use crate::support::{Repo, write_file};
 
     /// A git repository with a tracked, an untracked and an ignored
     /// Markdown file, and a tracked text file.
+    #[track_caller]
     fn repo() -> Repo {
         let repo = Repo::init();
         for (name, text) in [
@@ -320,8 +325,16 @@ mod tests {
     #[test]
     fn under_a_file_is_an_error() {
         let dir = crate::support::tree(&[("plain", "")]);
-        let err = under(dir.path(), Path::new("plain"), "hs").unwrap_err();
-        assert!(err.path.ends_with("plain"), "{err}");
+        let err = assert_err!(
+            "the files found under a plain file",
+            under(dir.path(), Path::new("plain"), "hs")
+        );
+        assert_that!(
+            "the path the error names",
+            "a path that ends with plain",
+            &err.path,
+            |path| path.ends_with("plain")
+        );
     }
 
     #[test]
@@ -357,30 +370,52 @@ mod tests {
             ("\n\n", 2),
         ];
         for (text, count) in cases {
-            assert_eq!(splitlines(text).len(), count, "{text:?}");
+            assert_len(
+                &hint!("the lines split from").with(format!("{text:?}")),
+                count,
+                &splitlines(text),
+            );
         }
     }
 
     #[test]
     fn git_files_lists_tracked_and_untracked_but_not_ignored() {
         let dir = repo();
-        let mut found = git_files(dir.path(), &["*.md"]).unwrap();
-        found.sort();
-        assert_eq!(
-            found,
-            [PathBuf::from("new.md"), PathBuf::from("tracked.md")]
+        let found = git_files(dir.path(), &["*.md"]).unwrap();
+        assert_same_elements!(
+            "the Markdown files git lists",
+            &[PathBuf::from("new.md"), PathBuf::from("tracked.md")],
+            &found
         );
     }
 
     #[test]
     fn a_missing_folder_is_an_error_or_empty() {
         let dir = crate::support::tree(&[("here/a.md", "")]);
-        assert_eq!(entries(&dir.path().join("here")).unwrap().len(), 1);
-        assert_eq!(entries_if_any(&dir.path().join("here")).unwrap().len(), 1);
-        entries(&dir.path().join("gone")).unwrap_err();
-        assert!(entries_if_any(&dir.path().join("gone")).unwrap().is_empty());
+        assert_len!(
+            "the entries of a folder of one file",
+            1,
+            &entries(&dir.path().join("here")).unwrap()
+        );
+        assert_len!(
+            "the entries, if any, of a folder of one file",
+            1,
+            &entries_if_any(&dir.path().join("here")).unwrap()
+        );
+        assert_err!(
+            "the entries of a folder that is not there",
+            entries(&dir.path().join("gone"))
+        );
+        assert_len!(
+            "the entries, if any, of a folder that is not there",
+            0,
+            &entries_if_any(&dir.path().join("gone")).unwrap()
+        );
         // A file in place of a folder is still an error.
-        entries_if_any(&dir.path().join("here/a.md")).unwrap_err();
+        assert_err!(
+            "the entries, if any, of a file",
+            entries_if_any(&dir.path().join("here/a.md"))
+        );
     }
 
     #[test]
@@ -395,7 +430,10 @@ mod tests {
             ("crates/d/Cargo.toml/inner", ""),
         ]);
         assert_eq!(crate_names(dir.path()).unwrap(), ["a", "b", "c"]);
-        crate_names(&dir.path().join("crates/a")).unwrap_err();
+        assert_err!(
+            "the crate names of a root without a crates folder",
+            crate_names(&dir.path().join("crates/a"))
+        );
     }
 
     #[test]
@@ -408,13 +446,11 @@ mod tests {
     #[test]
     fn no_paths_lists_what_git_knows() {
         let dir = repo();
-        let mut paths = given_or_listed(dir.path(), &[], &["*.md"])
-            .unwrap()
-            .into_owned();
-        paths.sort();
-        assert_eq!(
-            paths,
-            [PathBuf::from("new.md"), PathBuf::from("tracked.md")]
+        let paths = given_or_listed(dir.path(), &[], &["*.md"]).unwrap();
+        assert_same_elements!(
+            "the paths listed when none is given",
+            &[PathBuf::from("new.md"), PathBuf::from("tracked.md")],
+            &paths
         );
     }
 
@@ -422,10 +458,15 @@ mod tests {
     fn git_files_outside_a_repository_is_an_error() {
         let dir = crate::support::tree(&[]);
         // Positive control: the same call works in a repository.
-        assert!(git_files(repo().path(), &["*.md"]).is_ok_and(|f| !f.is_empty()));
-        assert!(matches!(
+        assert_matches!(
+            "the files git lists in a repository",
+            git_files(repo().path(), &["*.md"]),
+            Ok(files) if !files.is_empty()
+        );
+        assert_matches!(
+            "the files git lists outside a repository",
             git_files(dir.path(), &["*.md"]),
             Err(ListError(_))
-        ));
+        );
     }
 }

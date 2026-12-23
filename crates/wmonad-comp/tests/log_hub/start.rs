@@ -4,6 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 
 use jiff::tz::TimeZone;
+use test_assert::{assert_len, assert_one, assert_some, assert_starts_with, assert_that};
 use wmonad_comp::log::{LogEnv, LogTo, session_sinks, use_color, zone_or_utc};
 
 #[test]
@@ -45,7 +46,8 @@ fn a_headless_run_logs_to_stderr_and_leaves_the_state_dir_alone() {
     let (names, notes) = sink_names(LogTo::Stderr, &env_with_state(tmp.path()));
     assert_eq!(names, ["stderr"]);
     assert_eq!(notes, Vec::<String>::new());
-    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
+    let entries: Vec<_> = fs::read_dir(tmp.path()).unwrap().collect();
+    assert_len!("the entries of the state folder", 0, &entries);
 }
 
 #[test]
@@ -54,7 +56,12 @@ fn a_nested_run_logs_to_stderr_and_the_session_file() {
     let (names, notes) = sink_names(LogTo::StderrAndFile, &env_with_state(tmp.path()));
     assert_eq!(names, ["stderr", "file"]);
     assert_eq!(notes, Vec::<String>::new());
-    assert!(tmp.path().join("wmonad/logs/wmonad-1.jsonl").exists());
+    assert_that!(
+        "the session file's path",
+        "a path that exists",
+        &tmp.path().join("wmonad/logs/wmonad-1.jsonl"),
+        |path| path.exists()
+    );
 }
 
 #[test]
@@ -64,8 +71,8 @@ fn an_unusable_log_dir_leaves_stderr_only_and_says_why() {
     fs::write(&file, "").unwrap();
     let (names, notes) = sink_names(LogTo::StderrAndFile, &env_with_state(&file));
     assert_eq!(names, ["stderr"]);
-    assert_eq!(notes.len(), 1);
-    assert!(notes[0].starts_with("no log file: "), "{notes:?}");
+    let note = assert_one!("the notes of an unusable log folder", &notes);
+    assert_starts_with!("the note of an unusable log folder", "no log file: ", note);
 }
 
 #[test]
@@ -76,15 +83,19 @@ fn no_usable_state_path_leaves_stderr_only_and_says_why() {
     };
     let (names, notes) = sink_names(LogTo::StderrAndFile, &env);
     assert_eq!(names, ["stderr"]);
-    assert_eq!(notes.len(), 1);
+    assert_len!("the notes without a usable state path", 1, &notes);
 }
 
 #[test]
 fn a_missing_time_zone_falls_back_to_utc_and_says_so() {
     let (zone, note) = zone_or_utc(TimeZone::get("Nowhere/Never"));
     assert_eq!(zone, TimeZone::UTC);
-    let note = note.unwrap();
-    assert!(note.starts_with("stderr shows UTC: "), "{note}");
+    let note = assert_some!("the note of a missing time zone", note);
+    assert_starts_with!(
+        "the note of a missing time zone",
+        "stderr shows UTC: ",
+        &note
+    );
 }
 
 #[test]

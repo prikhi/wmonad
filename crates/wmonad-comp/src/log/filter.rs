@@ -360,12 +360,16 @@ impl<S: Subscriber> Filter<S> for LiveFilter {
 
 #[cfg(test)]
 mod tests {
+    use test_assert::assert_matches;
+
     use super::*;
 
+    #[track_caller]
     fn parsed(text: &str) -> Directives {
         text.parse().unwrap()
     }
 
+    #[track_caller]
     fn change(text: &str) -> Change {
         text.parse().unwrap()
     }
@@ -443,10 +447,11 @@ mod tests {
                 level: "quiet".to_owned()
             })
         );
-        assert!(matches!(
+        assert_matches!(
+            "the directives parsed from an upper-case target",
             "Comp=debug".parse::<Directives>(),
             Err(DirectiveError::Target { .. })
-        ));
+        );
         // A Rust module path, or a name with no root, would match nothing.
         for directive in ["wmonad_comp=debug", "info=debug", "input=debug"] {
             assert_eq!(

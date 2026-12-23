@@ -26,6 +26,7 @@ use crate::clock::FakeClock;
 /// # Panics
 ///
 /// If `filter` does not parse.
+#[track_caller]
 pub fn capture(filter: &str, body: impl FnOnce()) -> Vec<Arc<LogRecord>> {
     let hub = Hub::new(FakeClock::at(Timestamp::UNIX_EPOCH));
     let directives: Directives = filter.parse().expect("the capture's directives parse");

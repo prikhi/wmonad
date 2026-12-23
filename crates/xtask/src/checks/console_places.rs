@@ -95,6 +95,8 @@ fn check(path: &Path, text: &str) -> Vec<ConsolePlace> {
 
 #[cfg(test)]
 mod tests {
+    use test_assert::assert_len;
+
     use super::*;
     use crate::refusal::report;
     use crate::support::{hide, tree};
@@ -108,20 +110,21 @@ mod tests {
     }
 
     /// Write `files` under a scratch root and run the check on them.
+    #[track_caller]
     fn refusals(files: &[(&str, &str)]) -> Vec<ConsolePlace> {
         let dir = tree(files);
         let paths: Vec<PathBuf> = files
             .iter()
             .map(|(path, _)| dir.path().join(path))
             .collect();
-        run(&paths)
-            .unwrap()
-            .into_iter()
-            .map(|r| ConsolePlace {
-                path: r.path.strip_prefix(dir.path()).unwrap().to_path_buf(),
-                line: r.line,
-            })
-            .collect()
+        let mut found = Vec::new();
+        for refusal in run(&paths).unwrap() {
+            found.push(ConsolePlace {
+                path: refusal.path.strip_prefix(dir.path()).unwrap().to_path_buf(),
+                line: refusal.line,
+            });
+        }
+        found
     }
 
     #[test]
@@ -161,7 +164,7 @@ mod tests {
     #[test]
     fn a_file_merely_named_like_the_sink_may_not() {
         let found = refusals(&[("crates/b/src/log/stderr.rs", &exception())]);
-        assert_eq!(found.len(), 1);
+        assert_len!("the refusals of a file named as the sink is", 1, &found);
     }
 
     #[test]

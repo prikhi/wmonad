@@ -11,8 +11,10 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use tempfile::TempDir;
+use test_assert::{assert_exit, hint};
 
 /// Write `text` to `path`, making its folders first.
+#[track_caller]
 pub(crate) fn write_file(path: &Path, text: &str) {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).expect("make the file's folders");
@@ -22,6 +24,7 @@ pub(crate) fn write_file(path: &Path, text: &str) {
 
 /// A fresh scratch folder holding `files`, each a path under the folder
 /// and its text.
+#[track_caller]
 pub(crate) fn tree(files: &[(&str, &str)]) -> TempDir {
     let dir = tempfile::tempdir().expect("make a scratch folder");
     for (path, text) in files {
@@ -32,6 +35,7 @@ pub(crate) fn tree(files: &[(&str, &str)]) -> TempDir {
 
 /// Write a shell script with `body` to `path` and make it executable,
 /// to stand in for a tool a check runs.
+#[track_caller]
 pub(crate) fn executable(path: &Path, body: &str) {
     use std::os::unix::fs::PermissionsExt;
     write_file(path, body);
@@ -68,6 +72,7 @@ pub(crate) struct Repo {
 
 impl Repo {
     /// An empty repository.
+    #[track_caller]
     pub(crate) fn init() -> Self {
         let repo = Self {
             dir: tempfile::tempdir().expect("make a scratch folder"),
@@ -82,6 +87,7 @@ impl Repo {
     }
 
     /// Run git here and return its output; fail the test when git fails.
+    #[track_caller]
     pub(crate) fn git(&self, args: &[&str]) -> Output {
         let out = without_git_env(&mut Command::new("git"))
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -90,15 +96,16 @@ impl Repo {
             .args(args)
             .output()
             .expect("git runs");
-        assert!(
-            out.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
+        assert_exit(
+            &hint!("the git run with").with(format!("{args:?}")),
+            0,
+            &out,
         );
         out
     }
 
     /// Write `files`, stage everything and commit it as `message`.
+    #[track_caller]
     pub(crate) fn commit(&self, files: &[(&str, &str)], message: &str) {
         for (path, text) in files {
             write_file(&self.path().join(path), text);

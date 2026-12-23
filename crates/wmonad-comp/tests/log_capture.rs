@@ -14,6 +14,7 @@ mod chatty {
 }
 
 /// The level, target and message of each record `filter` lets through.
+#[track_caller]
 fn seen(filter: &str) -> Vec<(Level, String, String)> {
     capture(filter, || {
         chatty::log();

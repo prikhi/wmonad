@@ -254,12 +254,15 @@ fn format(path: &Path, formatter: &Formatter<'_>) -> Result<(), GenError> {
 
 #[cfg(test)]
 mod tests {
+    use test_assert::{assert_all, assert_len, assert_matches, assert_that, hint};
+
     use super::*;
     use crate::support::{executable, write_file};
 
     /// A repository with the real options file and fixture schema, a stale
     /// generated file on each side, and a fake rustfmt and fourmolu that
     /// log each file they are given.
+    #[track_caller]
     fn repo() -> tempfile::TempDir {
         let dir = crate::support::tree(&[]);
         let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -313,8 +316,18 @@ mod tests {
         let dir = repo();
         gen_in(dir.path()).unwrap();
         let generated = dir.path().join("crates/wmonad-proto/src/generated");
-        assert!(generated.join("mod.rs").is_file());
-        assert!(!generated.join("stale.rs").exists());
+        assert_that!(
+            "the generated root module",
+            "a file that is there",
+            &generated.join("mod.rs"),
+            |path| path.is_file()
+        );
+        assert_that!(
+            "the stale generated file",
+            "a path that is not there",
+            &generated.join("stale.rs"),
+            |path| !path.exists()
+        );
         let fixture = dir.path().join("crates/wmonad-proto/src/fixture");
         for name in [
             "arbitrary.rs",
@@ -323,24 +336,39 @@ mod tests {
             "sample.rs",
             "version.rs",
         ] {
-            assert!(fixture.join(name).is_file(), "{name}");
+            assert_that!(
+                "a generated file of the fixture",
+                "a file that is there",
+                &fixture.join(name),
+                |path| path.is_file()
+            );
         }
-        assert!(
-            !dir.path()
-                .join("haskell/wmonad/runtime/WMonad/Protocol/Generated/Stale.hs")
-                .exists()
+        assert_that!(
+            "the stale generated module",
+            "a path that is not there",
+            &dir.path()
+                .join("haskell/wmonad/runtime/WMonad/Protocol/Generated/Stale.hs"),
+            |path| !path.exists()
         );
         let haskell = dir
             .path()
             .join("haskell/wmonad/test/WMonad/Protocol/Fixture");
         for name in ["Other.hs", "Sample.hs", "Version.hs"] {
-            assert!(haskell.join(name).is_file(), "{name}");
+            assert_that!(
+                "a generated module of the fixture",
+                "a file that is there",
+                &haskell.join(name),
+                |path| path.is_file()
+            );
         }
         let rust_log = fs::read_to_string(dir.path().join("rustfmt.log")).unwrap();
-        assert_eq!(rust_log.lines().count(), 8, "{rust_log}");
-        assert!(
-            rust_log.lines().all(|l| l.starts_with("--edition 2024 ")),
-            "{rust_log}"
+        let rust_lines: Vec<&str> = rust_log.lines().collect();
+        assert_len!("the lines of the rustfmt log", 8, &rust_lines);
+        assert_all!(
+            "the lines of the rustfmt log",
+            "a line that starts with the 2024 edition",
+            &rust_lines,
+            |line| line.starts_with("--edition 2024 ")
         );
         let haskell_log = fs::read_to_string(dir.path().join("fourmolu.log")).unwrap();
         let formatted: Vec<&str> = haskell_log
@@ -377,10 +405,10 @@ mod tests {
         for tool in ["rustfmt", "fourmolu"] {
             let dir = repo();
             executable(&dir.path().join(tool), "#!/bin/sh\necho bad >&2\nexit 1\n");
-            let err = gen_in(dir.path()).unwrap_err();
-            assert!(
-                matches!(&err, GenError::Format { tool: t, reason, .. } if *t == tool && reason == "bad"),
-                "{err:?}"
+            assert_matches!(
+                hint: hint!("the run with a failing").with(tool),
+                gen_in(dir.path()),
+                Err(GenError::Format { tool: t, reason, .. }) if t == tool && reason == "bad"
             );
         }
     }
@@ -399,19 +427,20 @@ mod tests {
             ["1.0"]
         );
         // The fixture is no protocol, so it has no lock.
-        assert!(
-            !dir.path()
-                .join("crates/wmonad-proto/fixture/versions.lock")
-                .exists()
+        assert_that!(
+            "the lock of the fixture",
+            "a path that is not there",
+            &dir.path().join("crates/wmonad-proto/fixture/versions.lock"),
+            |path| !path.exists()
         );
         write_file(
             &dir.path().join(lock::LOCK),
             "1.0 fnv1a64-c1:0000000000000000\n",
         );
-        let err = gen_in(dir.path()).unwrap_err();
-        assert!(
-            matches!(&err, GenError::Lock(lock::LockError::Stale { .. })),
-            "{err:?}"
+        assert_matches!(
+            "the run with a lock line of another fingerprint",
+            gen_in(dir.path()),
+            Err(GenError::Lock(lock::LockError::Stale { .. }))
         );
     }
 
@@ -428,10 +457,10 @@ mod tests {
             &path,
             &family("repeated Node below = 1 [(wmonad.since) = 0];"),
         );
-        let err = gen_in(dir.path()).unwrap_err();
-        assert!(
-            matches!(&err, GenError::SelfHolding { messages } if messages == "windows.Node"),
-            "{err:?}"
+        assert_matches!(
+            "the run with a protocol message that holds itself",
+            gen_in(dir.path()),
+            Err(GenError::SelfHolding { messages }) if messages == "windows.Node"
         );
         // Positive control: the fixture's `Tree` holds itself and is
         // generated, and a protocol message that holds a list of numbers is.
@@ -450,16 +479,13 @@ mod tests {
                 .join("crates/wmonad-proto/fixture/wmonad/sample/v1/sample.proto"),
             "syntax = \"proto3\";\npackage wrong;\n",
         );
-        let err = gen_in(dir.path()).unwrap_err();
-        assert!(
-            matches!(
-                &err,
-                GenError::Schema {
-                    schema: FIXTURE,
-                    ..
-                }
-            ),
-            "{err:?}"
+        assert_matches!(
+            "the run with a broken fixture schema",
+            gen_in(dir.path()),
+            Err(GenError::Schema {
+                schema: FIXTURE,
+                ..
+            })
         );
     }
 }

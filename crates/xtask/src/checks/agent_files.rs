@@ -125,11 +125,14 @@ mod tests {
 
     use std::fmt::Write as _;
 
+    use test_assert::{assert_contains, assert_err, assert_len, assert_that};
+
     use super::*;
     use crate::refusal::report;
 
     /// A tree with every file at its limit's last good length, then the
     /// given files: `(path, lines)`, or `CLAUDE.md` with text.
+    #[track_caller]
     fn tree(lengths: &[(&str, usize)], claude: Option<&str>) -> tempfile::TempDir {
         let numbered = |n: usize| {
             (1..=n).fold(String::new(), |mut out, i| {
@@ -149,6 +152,8 @@ mod tests {
         dir
     }
 
+    /// What the check refuses in that tree.
+    #[track_caller]
     fn refusals(lengths: &[(&str, usize)], claude: Option<&str>) -> Vec<AgentFiles> {
         run(tree(lengths, claude).path()).unwrap()
     }
@@ -178,9 +183,10 @@ mod tests {
     #[test]
     fn a_rule_file_at_200_lines_is_refused() {
         let found = refusals(&[("docs/agents/rust.md", 200)], None);
-        assert!(
-            report(&found).contains("the limit is under 200"),
-            "{found:?}"
+        assert_contains!(
+            "the report of a rule file of 200 lines",
+            "the limit is under 200",
+            &report(&found)
         );
     }
 
@@ -229,7 +235,11 @@ mod tests {
     #[test]
     fn hidden_markdown_files_count_too() {
         let dir = tree(&[("docs/agents/.draft.md", 300)], None);
-        assert_eq!(run(dir.path()).unwrap().len(), 1);
+        assert_len!(
+            "the refusals of a hidden rule file of 300 lines",
+            1,
+            &run(dir.path()).unwrap()
+        );
     }
 
     #[test]
@@ -256,11 +266,15 @@ mod tests {
         let dir = tree(&[], None);
         fs::remove_dir(dir.path().join("docs/agents/ref")).unwrap();
         fs::write(dir.path().join("docs/agents/ref"), "").unwrap();
-        assert!(
+        let err = assert_err!(
+            "the run with a file as the reference folder",
             run(dir.path())
-                .unwrap_err()
-                .path
-                .ends_with("docs/agents/ref")
+        );
+        assert_that!(
+            "the path the error names",
+            "a path that ends with docs/agents/ref",
+            &err.path,
+            |path| path.ends_with("docs/agents/ref")
         );
     }
 
@@ -268,6 +282,12 @@ mod tests {
     fn a_missing_agents_md_is_an_error() {
         let dir = tree(&[], None);
         fs::remove_file(dir.path().join("AGENTS.md")).unwrap();
-        assert!(run(dir.path()).unwrap_err().path.ends_with("AGENTS.md"));
+        let err = assert_err!("the run without the agents file", run(dir.path()));
+        assert_that!(
+            "the path the error names",
+            "a path that ends with AGENTS.md",
+            &err.path,
+            |path| path.ends_with("AGENTS.md")
+        );
     }
 }

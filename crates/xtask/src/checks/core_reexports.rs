@@ -146,6 +146,7 @@ mod tests {
 
     /// A package with a public module, the re-export list and the cabal
     /// file whose core stanza has `visibility`.
+    #[track_caller]
     fn refusals(module: &str, list: &str, visibility: &str) -> Vec<CoreReexports> {
         let source = format!("{PACKAGE}/src/WMonad.hs");
         let cabal = format!("{PACKAGE}/wmonad.cabal");

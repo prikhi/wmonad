@@ -302,6 +302,8 @@ fn nest(strategies: &[String], names: &[String]) -> (String, String) {
 
 #[cfg(test)]
 mod tests {
+    use test_assert::{assert_contains, assert_not_contains};
+
     use super::*;
     use crate::codegen::sample::{enumeration, family, record, schema};
 
@@ -312,8 +314,12 @@ mod tests {
     #[test]
     fn a_family_of_no_element_has_no_module_and_a_schema_of_none_no_depth() {
         let empty = module(vec![family("windows", Vec::new(), Vec::new())]);
-        assert!(!empty.contains("mod windows"), "{empty}");
-        assert!(!empty.contains("DEPTH"), "{empty}");
+        assert_not_contains!(
+            "the strategies of a family of no element",
+            "mod windows",
+            &empty
+        );
+        assert_not_contains!("the strategies of a family of no element", "DEPTH", &empty);
         // Positive controls: an enum alone, or a message alone, brings both.
         let enums = module(vec![family(
             "windows",
@@ -326,8 +332,16 @@ mod tests {
             Vec::new(),
         )]);
         for text in [enums, messages] {
-            assert!(text.contains("pub(crate) mod windows {"), "{text}");
-            assert!(text.contains("pub(crate) const DEPTH: u32 = 3;"), "{text}");
+            assert_contains!(
+                "the strategies of the family",
+                "pub(crate) mod windows {",
+                &text
+            );
+            assert_contains!(
+                "the strategies of the family",
+                "pub(crate) const DEPTH: u32 = 3;",
+                &text
+            );
         }
     }
 
@@ -351,7 +365,15 @@ mod tests {
             ],
             Vec::new(),
         )]);
-        assert!(text.contains("fn any_plain(_depth: u32)"), "{text}");
-        assert!(text.contains("fn any_held(depth: u32)"), "{text}");
+        assert_contains!(
+            "the strategies of the family",
+            "fn any_plain(_depth: u32)",
+            &text
+        );
+        assert_contains!(
+            "the strategies of the family",
+            "fn any_held(depth: u32)",
+            &text
+        );
     }
 }

@@ -183,6 +183,10 @@ fn fences(root: &Path) -> Result<Fences, ReadError> {
 
 #[cfg(test)]
 mod tests {
+    use test_assert::{
+        assert_contains, assert_len, assert_some, assert_starts_with, assert_that, hint,
+    };
+
     use super::*;
     use crate::refusal::report;
 
@@ -190,6 +194,7 @@ mod tests {
     const FENCED: &str = "- modules:\n    - {name: [WMonad.Core.Internal, WMonad.Core.Internal.**], within: [WMonad.Core, WMonad.Core.**]}\n";
 
     /// A tree with `.hlint.yaml` and one module file per name.
+    #[track_caller]
     fn refusals(hlint: &str, modules: &[&str]) -> Vec<InternalFences> {
         let dir = crate::support::tree(&[(HLINT, hlint)]);
         for module in modules {
@@ -245,8 +250,12 @@ mod tests {
     #[test]
     fn the_internal_root_module_without_a_fence_is_refused() {
         let found = refusals(NO_FENCES, &["WMonad.Core.Internal"]);
-        assert_eq!(found.len(), 1);
-        assert!(report(&found).contains("WMonad.Core.Internal has no fence"));
+        assert_len!("the refusals of an internal root with no fence", 1, &found);
+        assert_contains!(
+            "the report of an internal root with no fence",
+            "WMonad.Core.Internal has no fence",
+            &report(&found)
+        );
     }
 
     #[test]
@@ -273,10 +282,12 @@ mod tests {
     fn a_fence_that_admits_more_is_refused() {
         let loose = "- modules:\n    - {name: [WMonad.Core.Internal, WMonad.Core.Internal.**], within: [WMonad.**]}\n";
         let found = refusals(loose, &["WMonad.Core.Internal.Tile"]);
-        assert_eq!(found.len(), 2, "{found:?}");
-        assert!(report(&found).starts_with(
-            "\ninternal-fences: .hlint.yaml:2: this line names an Internal tree but is not a fence: - {name:"
-        ));
+        assert_len!("the refusals of a fence that admits more", 2, &found);
+        assert_starts_with!(
+            "the report of a fence that admits more",
+            "\ninternal-fences: .hlint.yaml:2: this line names an Internal tree but is not a fence: - {name:",
+            &report(&found)
+        );
     }
 
     #[test]
@@ -287,11 +298,15 @@ mod tests {
             "    - {name: [A.Internal, A.Internal.**], within: [A, B.**]}\n",
         ] {
             let found = refusals(odd, &["A.Internal"]);
-            assert!(
-                found
-                    .iter()
-                    .any(|r| matches!(r, InternalFences::NotAFence { line: 1, .. })),
-                "{odd}: {found:?}"
+            assert_that(
+                &hint!("the refusals of the fence").with(odd),
+                &hint!("a line 1 that is not a fence among them"),
+                &found,
+                |found| {
+                    found
+                        .iter()
+                        .any(|r| matches!(r, InternalFences::NotAFence { line: 1, .. }))
+                },
             );
         }
     }
@@ -299,7 +314,11 @@ mod tests {
     #[test]
     fn the_first_file_of_a_tree_is_named() {
         let found = refusals(NO_FENCES, &["A.Internal.Z", "A.Internal.B"]);
-        assert_eq!(found[0].place(), "haskell/A/Internal/B.hs");
+        let first = assert_some!(
+            "the first refusal of a tree of two files with no fence",
+            found.first()
+        );
+        assert_eq!(first.place(), "haskell/A/Internal/B.hs");
     }
 
     #[test]

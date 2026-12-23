@@ -149,18 +149,22 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, ChangelogError> {
 
 #[cfg(test)]
 mod tests {
+    use test_assert::{assert_contains, assert_err, assert_len, assert_starts_with, hint};
+
     use super::*;
     use crate::refusal::report;
     use crate::support::{Repo, write_file};
 
     /// A repository with a base commit on master and one commit on a
     /// topic branch that adds `paths`, each holding `x`.
+    #[track_caller]
     fn branch(paths: &[&str]) -> Repo {
         let files: Vec<(&str, &str)> = paths.iter().map(|p| (*p, "x\n")).collect();
         branch_with(&files)
     }
 
     /// As `branch`, with each file's text given.
+    #[track_caller]
     fn branch_with(files: &[(&str, &str)]) -> Repo {
         let repo = Repo::init();
         repo.commit(&[("README.md", "base\n")], "base");
@@ -169,6 +173,8 @@ mod tests {
         repo
     }
 
+    /// What the check refuses on a branch that adds `paths`.
+    #[track_caller]
     fn refusals(paths: &[&str]) -> Vec<Changelog> {
         run(branch(paths).path(), "master").unwrap()
     }
@@ -215,10 +221,10 @@ mod tests {
         // Named here, not read from NOT_FRAGMENTS, so a change to it shows.
         for not_fragment in ["README.md", "template.jinja", ".markdownlint.jsonc"] {
             let added = format!("changelog.d/{not_fragment}");
-            assert_eq!(
-                refusals(&["haskell/wmonad/src/WMonad.hs", &added]).len(),
+            assert_len(
+                &hint!("the refusals of a branch that adds a module and").with(&added),
                 1,
-                "{added}"
+                &refusals(&["haskell/wmonad/src/WMonad.hs", &added]),
             );
         }
     }
@@ -231,7 +237,11 @@ mod tests {
             "\nchangelog: this branch changes what users see (examples/a, examples/b, examples/c and more) but adds no changelog fragment.\n    Add one with `towncrier create <issue>.<type>.md --content '...'`; changelog.d/README.md says how."
         );
         let three = refusals(&["examples/a", "examples/b", "examples/c"]);
-        assert!(report(&three).contains("(examples/a, examples/b, examples/c) but"));
+        assert_contains!(
+            "the report of a branch that changes three paths",
+            "(examples/a, examples/b, examples/c) but",
+            &report(&three)
+        );
     }
 
     #[test]
@@ -293,7 +303,11 @@ mod tests {
             &dir.path().join("changelog.d/+output.internal.md"),
             "A reason written but never committed here.\n",
         );
-        assert_eq!(run(dir.path(), "master").unwrap().len(), 1);
+        assert_len!(
+            "the refusals of a fragment whose reason is not committed",
+            1,
+            &run(dir.path(), "master").unwrap()
+        );
     }
 
     #[test]
@@ -336,11 +350,14 @@ mod tests {
     #[test]
     fn waits_an_unknown_base_is_an_error() {
         let dir = branch(&["README.md"]);
-        let err = run(dir.path(), "no-such-branch").unwrap_err();
-        assert!(
-            err.to_string()
-                .starts_with("git merge-base no-such-branch HEAD failed"),
-            "{err}"
+        let err = assert_err!(
+            "the run against a base that is not there",
+            run(dir.path(), "no-such-branch")
+        );
+        assert_starts_with!(
+            "the error's text",
+            "git merge-base no-such-branch HEAD failed",
+            &err.to_string()
         );
     }
 }

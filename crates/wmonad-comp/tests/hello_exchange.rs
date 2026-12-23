@@ -12,6 +12,7 @@ use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 use smithay::reexports::calloop::EventLoop;
+use test_assert::{assert_matches, assert_none, assert_that};
 use wmonad_comp::wm::exchange::{HelloEnd, HelloFailure, exchange};
 use wmonad_comp::wm::hello::{HelloError, ours};
 use wmonad_proto::frame::FrameError;
@@ -55,6 +56,7 @@ struct Run {
 
 impl Run {
     /// Start the hello on `socket`, late at `deadline`.
+    #[track_caller]
     fn start(socket: UnixStream, deadline: Instant) -> Self {
         let event_loop = EventLoop::try_new().expect("make an event loop");
         exchange(
@@ -73,6 +75,7 @@ impl Run {
     }
 
     /// Dispatch once, without waiting.
+    #[track_caller]
     fn turn(&mut self) {
         self.event_loop
             .dispatch(Some(Duration::ZERO), &mut self.end)
@@ -80,6 +83,7 @@ impl Run {
     }
 
     /// Dispatch until the hello ends, and how it ended.
+    #[track_caller]
     fn until_end(mut self) -> HelloEnd {
         let give_up = Instant::now() + GIVE_UP;
         let mut turns = 0;
@@ -103,9 +107,11 @@ fn waits_a_hello_is_answered_and_the_socket_handed_on() {
     let mut sent = FakeWm::hello_bytes(vec![v(1, 0)]);
     sent.extend(b"after");
     wm.send(&sent);
-    let HelloEnd::Agreed(agreed) = Run::start(socket, far()).until_end() else {
-        panic!("agreed");
-    };
+    let agreed = assert_matches!(
+        "the end of a hello with bytes after it",
+        Run::start(socket, far()).until_end(),
+        HelloEnd::Agreed(agreed) => agreed
+    );
     assert_eq!(agreed.ack, HelloAck { major: 1, minor: 0 });
     assert_eq!(agreed.rest, b"after");
     assert_eq!(
@@ -126,19 +132,25 @@ fn waits_a_hello_in_pieces_is_read_whole() {
     for byte in &sent[..sent.len() - 1] {
         wm.send(&[*byte]);
         run.turn();
-        assert!(run.end.is_none(), "ended before the hello was whole");
+        assert_none!("the hello's end before its last byte", run.end.as_ref());
     }
     wm.send(&sent[sent.len() - 1..]);
-    assert!(matches!(run.until_end(), HelloEnd::Agreed(_)));
+    assert_matches!(
+        "the end of a hello sent in pieces",
+        run.until_end(),
+        HelloEnd::Agreed(_)
+    );
 }
 
 #[test]
 fn waits_no_shared_major_is_refused_and_the_socket_closed() {
     let (socket, mut wm) = FakeWm::pair();
     wm.send(&FakeWm::hello_bytes(vec![v(2, 0)]));
-    let HelloEnd::Refused(refused) = Run::start(socket, far()).until_end() else {
-        panic!("refused");
-    };
+    let refused = assert_matches!(
+        "the end of a hello that shares no major",
+        Run::start(socket, far()).until_end(),
+        HelloEnd::Refused(refused) => refused
+    );
     assert_eq!(wm.read_answer(), FakeAnswer::Refused(refused));
     wm.read_end();
 }
@@ -147,9 +159,10 @@ fn waits_no_shared_major_is_refused_and_the_socket_closed() {
 fn waits_no_hello_by_the_deadline_is_a_failed_start() {
     let (socket, mut wm) = FakeWm::pair();
     let end = Run::start(socket, Instant::now()).until_end();
-    assert!(
-        matches!(end, HelloEnd::Failed(HelloFailure::Late)),
-        "{end:?}"
+    assert_matches!(
+        "the end of a hello that never came",
+        end,
+        HelloEnd::Failed(HelloFailure::Late)
     );
     wm.read_end();
 }
@@ -161,9 +174,10 @@ fn waits_a_wm_that_closes_first_is_a_failed_start() {
     wm.send(&sent[..3]);
     wm.close();
     let end = Run::start(socket, far()).until_end();
-    assert!(
-        matches!(end, HelloEnd::Failed(HelloFailure::Closed)),
-        "{end:?}"
+    assert_matches!(
+        "the end of a hello cut short by a close",
+        end,
+        HelloEnd::Failed(HelloFailure::Closed)
     );
     wm.read_end();
 }
@@ -173,14 +187,12 @@ fn waits_a_stream_that_is_not_a_hello_is_a_failed_start() {
     let (socket, mut wm) = FakeWm::pair();
     wm.send(b"wmnx");
     let end = Run::start(socket, far()).until_end();
-    assert!(
-        matches!(
-            end,
-            HelloEnd::Failed(HelloFailure::Hello(HelloError::Frame(
-                FrameError::BadMagic(_)
-            )))
-        ),
-        "{end:?}"
+    assert_matches!(
+        "the end of a stream with another magic",
+        end,
+        HelloEnd::Failed(HelloFailure::Hello(HelloError::Frame(
+            FrameError::BadMagic(_)
+        )))
     );
     wm.read_end();
 }
@@ -192,14 +204,24 @@ fn waits_a_hello_longer_than_one_read_is_read_whole() {
     // once: one readiness edge must be read to its end.
     let versions: Vec<HelloVersion> = (1..=2000).map(|major| v(major, 0)).collect();
     let sent = FakeWm::hello_bytes(versions);
-    assert!(sent.len() > 3 * 4096, "{} bytes", sent.len());
+    assert_that!(
+        "the length of the hello's bytes",
+        "more than three reads of 4096 bytes",
+        &sent.len(),
+        |len| *len > 3 * 4096
+    );
     wm.send(&sent);
     let end = Run::start(socket, far()).until_end();
-    assert!(matches!(end, HelloEnd::Agreed(_)), "{end:?}");
+    assert_matches!(
+        "the end of a hello longer than one read",
+        end,
+        HelloEnd::Agreed(_)
+    );
 }
 
 /// Fill the compositor's sending side of `socket` until it would block,
 /// and say how many bytes it took.
+#[track_caller]
 fn fill(socket: &UnixStream) -> usize {
     socket.set_nonblocking(true).expect("non-blocking");
     let chunk = [0; 4096];
@@ -222,9 +244,16 @@ fn waits_an_answer_waits_until_the_wm_reads() {
     for _ in 0..3 {
         run.turn();
     }
-    assert!(run.end.is_none(), "ended with the answer unwritten");
+    assert_none!(
+        "the hello's end while its answer is unwritten",
+        run.end.as_ref()
+    );
     assert_eq!(wm.read_bytes(filler).len(), filler);
-    assert!(matches!(run.until_end(), HelloEnd::Agreed(_)));
+    assert_matches!(
+        "the end of a hello once the WM reads",
+        run.until_end(),
+        HelloEnd::Agreed(_)
+    );
     assert_eq!(
         wm.read_answer(),
         FakeAnswer::Ack(HelloAck { major: 1, minor: 0 }, start())
@@ -239,11 +268,9 @@ fn waits_an_answer_unread_by_the_deadline_is_a_failed_start() {
     let end = Run::start(socket, Instant::now()).until_end();
     // Which of the two comes first in one dispatch is calloop's choice, so
     // the hello is late or its answer unread; never agreed.
-    assert!(
-        matches!(
-            end,
-            HelloEnd::Failed(HelloFailure::Unread | HelloFailure::Late)
-        ),
-        "{end:?}"
+    assert_matches!(
+        "the end of a hello whose answer stays unread",
+        end,
+        HelloEnd::Failed(HelloFailure::Unread | HelloFailure::Late)
     );
 }

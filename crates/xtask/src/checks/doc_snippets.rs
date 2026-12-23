@@ -290,6 +290,7 @@ fn typecheck(ghc: &Path, path: &Path, scratch: &Path) -> Result<Option<String>, 
 
 #[cfg(test)]
 mod tests {
+    use test_assert::{assert_ends_with, assert_err, assert_matches};
 
     use super::*;
     use crate::support::write_file;
@@ -300,6 +301,7 @@ mod tests {
     /// A tree with a doc and, if given, a snippet file, and a stand-in
     /// GHC that passes every file, or fails each one whose text holds
     /// "BROKEN".
+    #[track_caller]
     fn tree(doc: &str, doc_path: &str, snippet: Option<&str>) -> tempfile::TempDir {
         let dir = crate::support::tree(&[(doc_path, doc)]);
         if let Some(text) = snippet {
@@ -313,6 +315,8 @@ mod tests {
         dir
     }
 
+    /// What the check refuses in that tree.
+    #[track_caller]
     fn refusals(doc: &str, doc_path: &str, snippet: Option<&str>) -> Vec<DocSnippets> {
         let dir = tree(doc, doc_path, snippet);
         run(dir.path(), &dir.path().join("fake-ghc")).unwrap()
@@ -361,11 +365,17 @@ mod tests {
     fn waits_a_snippet_that_does_not_typecheck_is_refused() {
         let broken = GOOD.replace("answer = 42", "answer = BROKEN");
         let found = refusals(FENCE, "README.md", Some(&broken));
-        let [DocSnippets::Broken { path, output }] = found.as_slice() else {
-            unreachable!("one broken file: {found:?}")
-        };
+        let (path, output) = assert_matches!(
+            "the refusals of a snippet that does not typecheck",
+            found.as_slice(),
+            [DocSnippets::Broken { path, output }] => (path, output)
+        );
         assert_eq!(path, Path::new("docs/snippets/Sketch.hs"));
-        assert!(output.ends_with("Sketch.hs: type error\n"), "{output}");
+        assert_ends_with!(
+            "the compiler's output in the refusal",
+            "Sketch.hs: type error\n",
+            output
+        );
     }
 
     #[test]
@@ -378,8 +388,11 @@ mod tests {
     #[test]
     fn waits_a_missing_ghc_is_an_error() {
         let dir = tree(FENCE, "README.md", Some(GOOD));
-        let err = run(dir.path(), Path::new("/no/such/ghc")).unwrap_err();
-        assert!(matches!(err, DocSnippetsError::Ghc(_)), "{err}");
+        assert_matches!(
+            "the run with a compiler that is not there",
+            run(dir.path(), Path::new("/no/such/ghc")),
+            Err(DocSnippetsError::Ghc(_))
+        );
     }
 
     #[test]
@@ -400,7 +413,7 @@ mod tests {
     fn a_scratch_folder_that_cannot_be_made_is_an_error() {
         let parent = crate::support::tree(&[("plain", "")]);
         let file = parent.path().join("plain");
-        let err = scratch_in(&file).unwrap_err();
+        let err = assert_err!("the scratch folder made under a file", scratch_in(&file));
         assert_eq!(err.kind(), io::ErrorKind::NotADirectory, "{err}");
     }
 
@@ -415,10 +428,11 @@ mod tests {
     #[test]
     fn a_snippets_folder_that_is_a_file_is_an_error() {
         let dir = crate::support::tree(&[("docs/snippets", "")]);
-        assert!(matches!(
+        assert_matches!(
+            "the snippet files of a snippets folder that is a file",
             snippet_files(dir.path()),
             Err(DocSnippetsError::Read(_))
-        ));
+        );
     }
 
     #[test]

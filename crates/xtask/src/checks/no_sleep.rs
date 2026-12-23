@@ -140,6 +140,8 @@ fn check(path: &Path, text: &str, whole: bool) -> Vec<Sleep> {
 
 #[cfg(test)]
 mod tests {
+    use test_assert::{assert_ends_with, assert_len, hint};
+
     use super::*;
     use crate::refusal::report;
     use crate::support::{hide, tree};
@@ -155,6 +157,7 @@ mod tests {
     }
 
     /// Run the check on one file at `path` under a fresh root.
+    #[track_caller]
     fn refusals(path: &str, text: &str) -> Vec<Sleep> {
         let dir = tree(&[(path, text)]);
         run(&[dir.path().join(path)]).unwrap()
@@ -177,7 +180,11 @@ mod tests {
             "{text}#[cfg(test)]\nmod tests {{\n    fn t() {{ std::thread::{}(d); }}\n}}\n",
             "sle\u{65}p"
         );
-        assert_eq!(refusals("crates/x/src/main.rs", &inline).len(), 1);
+        assert_len!(
+            "the refusals of a file with an inline test module below",
+            1,
+            &refusals("crates/x/src/main.rs", &inline)
+        );
     }
 
     #[test]
@@ -190,7 +197,11 @@ mod tests {
             "#[cfg(test)]\nfn helper(\n    a: u8,\n) {",
         ] {
             let text = format!("{head}\nfn t() {{ std::thread::{sleep}(d); }}\n}}\n");
-            assert_eq!(refusals("crates/x/src/lib.rs", &text).len(), 1, "{head}");
+            assert_len(
+                &hint!("the refusals of a file whose tests start with").with(head),
+                1,
+                &refusals("crates/x/src/lib.rs", &text),
+            );
         }
     }
 
@@ -213,9 +224,13 @@ mod tests {
         );
         assert_eq!(names(&found), [fixture("std::thread::{sleep}").as_str()]);
         assert_eq!(found[0].line, 2);
-        assert!(report(&found).ends_with(&fixture(
-            ":2: a test calls std::thread::{sleep}.\n    Wait on the event itself, or use the fake clock; never sleep in a test. Rules: docs/agents/testing.md."
-        )));
+        assert_ends_with!(
+            "the report of the refusal",
+            &fixture(
+                ":2: a test calls std::thread::{sleep}.\n    Wait on the event itself, or use the fake clock; never sleep in a test. Rules: docs/agents/testing.md."
+            ),
+            &report(&found)
+        );
     }
 
     #[test]

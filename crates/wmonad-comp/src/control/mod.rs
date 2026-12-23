@@ -511,13 +511,15 @@ fn toplevel_names(window: &Window) -> (Option<String>, Option<String>) {
 mod tests {
     use super::*;
     use smithay::reexports::calloop::EventLoop;
+    use test_assert::{assert_matches, assert_ok};
 
     /// A connected client end, with the server end admitted for `uid`.
     /// Returns the client end and the client count.
+    #[track_caller]
     fn admitted(uid: u32) -> (UnixStream, Rc<Cell<usize>>, EventLoop<'static, Session>) {
         let event_loop: EventLoop<'static, Session> =
-            EventLoop::try_new().unwrap_or_else(|err| panic!("event loop: {err}"));
-        let (client, server) = UnixStream::pair().unwrap_or_else(|err| panic!("pair: {err}"));
+            assert_ok!("the new event loop", EventLoop::try_new());
+        let (client, server) = assert_ok!("the socket pair", UnixStream::pair());
         let clients = Rc::new(Cell::new(0));
         admit(&event_loop.handle(), server, uid, &clients);
         (client, clients, event_loop)
@@ -536,9 +538,10 @@ mod tests {
             .unwrap_or_else(|err| panic!("{err}"));
         let mut buf = [0; 1];
         let read = (&client).read(&mut buf);
-        assert!(
-            matches!(&read, Err(err) if err.kind() == io::ErrorKind::WouldBlock),
-            "the connection stays open: {read:?}"
+        assert_matches!(
+            "the read on a connection that stays open",
+            &read,
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock
         );
     }
 
@@ -548,6 +551,6 @@ mod tests {
         assert_eq!(clients.get(), 0);
         let mut buf = [0; 1];
         let read = (&client).read(&mut buf);
-        assert!(matches!(read, Ok(0)), "the connection is closed: {read:?}");
+        assert_matches!("the read on a connection that is closed", read, Ok(0));
     }
 }

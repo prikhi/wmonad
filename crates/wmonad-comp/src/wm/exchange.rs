@@ -308,19 +308,32 @@ enum Step {
 
 #[cfg(test)]
 mod tests {
+    use test_assert::{assert_matches, assert_none};
+
     use super::*;
 
     #[test]
     fn a_deadline_names_the_stage_it_caught() {
         let reading = Stage::Reading { input: Vec::new() };
-        assert!(matches!(overdue(&reading), Some(HelloFailure::Late)));
+        assert_matches!(
+            "the failure of a deadline that caught the reading",
+            overdue(&reading),
+            Some(HelloFailure::Late)
+        );
         let answering = Stage::Answering {
             output: vec![1],
             then: Then::Refuse(HelloRefused {
                 reason: String::new(),
             }),
         };
-        assert!(matches!(overdue(&answering), Some(HelloFailure::Unread)));
-        assert!(overdue(&Stage::Ended).is_none());
+        assert_matches!(
+            "the failure of a deadline that caught the answering",
+            overdue(&answering),
+            Some(HelloFailure::Unread)
+        );
+        assert_none!(
+            "the failure of a deadline after the end",
+            overdue(&Stage::Ended)
+        );
     }
 }

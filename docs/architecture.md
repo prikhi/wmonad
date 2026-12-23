@@ -315,6 +315,8 @@ wmonad/
     wmonad-proto/           codecs generated from protocol/
     wmonad-text/            text drawing: bitmap fonts pixel-exact, outline fonts (from M1)
     wmonad-test-support/    the compositor tests' shared support (dev only)
+    test-assert/            test assertions that depend on nothing of
+                            wmonad's (dev only)
     xtask/                  schema code generator, repo checks
   cabal.project stack.yaml .hlint.yaml fourmolu.yaml
   haskell/

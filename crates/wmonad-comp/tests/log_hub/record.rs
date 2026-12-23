@@ -1,5 +1,6 @@
 //! Targets, numbering and the ring.
 
+use test_assert::{assert_matches, assert_ok, assert_one, assert_that, hint};
 use wmonad_comp::log::{Caps, Hub, Process, QueueCaps, TARGET_MAX, Target, TargetError};
 
 use wmonad_test_support::clock::FakeClock;
@@ -27,7 +28,12 @@ fn a_long_module_path_is_cut_at_a_whole_segment() {
     let path = format!("wmonad_comp::{}::{}", "a".repeat(40), "b".repeat(30));
     let target = Target::from_module_path(&path);
     assert_eq!(target.as_str(), format!("comp.{}", "a".repeat(40)));
-    assert!(target.as_str().len() <= TARGET_MAX);
+    assert_that!(
+        "the target cut from a long module path",
+        "at most TARGET_MAX bytes",
+        target.as_str(),
+        |target| target.len() <= TARGET_MAX
+    );
 }
 
 #[test]
@@ -55,9 +61,10 @@ fn malformed_targets_are_refused() {
         "9comp",
         "comp.in put",
     ] {
-        assert!(
-            matches!(Target::new(bad), Err(TargetError::Malformed(_))),
-            "{bad:?}"
+        assert_matches!(
+            hint: hint!("the target made from").with(format_args!("{bad:?}")),
+            Target::new(bad),
+            Err(TargetError::Malformed(_))
         );
     }
     assert_eq!(
@@ -69,9 +76,12 @@ fn malformed_targets_are_refused() {
 #[test]
 fn well_formed_targets_are_taken() {
     for good in ["comp", "comp.input", "wm.stderr", "user", "comp.x_1.9"] {
-        Target::new(good).unwrap();
+        assert_ok(&hint!("the target made from").with(good), Target::new(good));
     }
-    Target::new("c".repeat(TARGET_MAX)).unwrap();
+    assert_ok!(
+        "the target of the longest length",
+        Target::new("c".repeat(TARGET_MAX))
+    );
 }
 
 #[test]
@@ -112,7 +122,7 @@ fn the_ring_drops_the_oldest_past_its_record_cap() {
 fn the_ring_drops_the_oldest_past_its_byte_cap() {
     let sizer = Hub::with_caps(FakeClock::at(wall0()), caps(100, 1 << 20));
     sizer.record(Process::Comp, draft("probe"));
-    let one = sizer.ring()[0].size();
+    let one = assert_one!("the ring after one record", sizer.ring()).size();
     let hub = Hub::with_caps(FakeClock::at(wall0()), caps(100, one * 2));
     for m in ["a1", "b1", "c1"] {
         hub.record(Process::Comp, draft(m));
@@ -125,6 +135,6 @@ fn the_ring_keeps_the_newest_record_even_when_it_is_too_big() {
     let hub = Hub::with_caps(FakeClock::at(wall0()), caps(100, 10));
     hub.record(Process::Comp, draft("small"));
     hub.record(Process::Comp, draft(&"x".repeat(1000)));
-    assert_eq!(hub.ring().len(), 1);
-    assert_eq!(hub.ring()[0].seq(), 2);
+    let kept = assert_one!("the ring after a record over its byte cap", hub.ring());
+    assert_eq!(kept.seq(), 2);
 }
