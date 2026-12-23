@@ -34,6 +34,7 @@ use wmonad_proto::wire::Framed;
 
 use super::cycle::{Answer, Cycles};
 use super::exchange::Agreed;
+use super::tap::{Direction, Tap};
 use crate::log::Clock;
 
 /// How much may wait to be written to the WM: two frames at the cap.
@@ -121,6 +122,8 @@ struct State<D: 'static> {
     handle: LoopHandle<'static, D>,
     socket: UnixStream,
     clock: Box<dyn Clock>,
+    /// Hears every byte the session moves.
+    tap: Rc<dyn Tap>,
     cycles: Cycles,
     /// What came from the WM that is not a whole frame yet.
     input: Vec<u8>,
@@ -138,8 +141,9 @@ struct State<D: 'static> {
 impl<D: 'static> WmSession<D> {
     /// Run the session of `agreed` on the event loop, reading the bytes
     /// that came after the hello first. `clock` gives each cycle its
-    /// `now`, on the clock the session start was sent from, and `report`
-    /// hears each answer and the end.
+    /// `now`, on the clock the session start was sent from, `tap` hears
+    /// every byte the session moves, and `report` hears each answer and
+    /// the end.
     ///
     /// # Errors
     ///
@@ -149,6 +153,7 @@ impl<D: 'static> WmSession<D> {
         handle: &LoopHandle<'static, D>,
         agreed: Agreed,
         clock: impl Clock,
+        tap: Rc<dyn Tap>,
         report: impl FnMut(SessionReport, &mut D) + 'static,
     ) -> Result<Self, SessionError> {
         let reading = agreed.socket.try_clone().map_err(SessionError::Socket)?;
@@ -157,6 +162,7 @@ impl<D: 'static> WmSession<D> {
                 handle: handle.clone(),
                 socket: agreed.socket,
                 clock: Box::new(clock),
+                tap,
                 cycles: Cycles::new(),
                 input: agreed.rest,
                 output: Vec::new(),
@@ -273,6 +279,10 @@ fn write_out<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
                     break;
                 }
                 Ok(count) => {
+                    let from = state.written;
+                    state
+                        .tap
+                        .bytes(Direction::ToWm, &state.output[from..from + count]);
                     state.written += count;
                 }
                 Err(err) if err.kind() == ErrorKind::WouldBlock => break,
@@ -316,11 +326,11 @@ fn on_ready<D: 'static>(
                 return closing(shared, SessionEnd::Closed, data);
             }
             Ok(count) => {
-                shared
-                    .state
-                    .borrow_mut()
-                    .input
-                    .extend_from_slice(&buf[..count]);
+                {
+                    let mut state = shared.state.borrow_mut();
+                    state.tap.bytes(Direction::FromWm, &buf[..count]);
+                    state.input.extend_from_slice(&buf[..count]);
+                }
                 // Act on each frame as it comes, so a frame over the cap
                 // ends the session before more of it is read.
                 take_frames(shared, data);

@@ -10,6 +10,7 @@
     reason = "the test's helpers are test code and should fail loudly"
 )]
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -17,6 +18,7 @@ use smithay::reexports::calloop::EventLoop;
 use test_assert::assert_matches;
 use wmonad_comp::wm::exchange::Agreed;
 use wmonad_comp::wm::session::{SessionEnd, SessionReport, WmSession};
+use wmonad_comp::wm::tap::{Direction, NoTap, Tap};
 use wmonad_proto::frame::{self, FrameError};
 use wmonad_proto::generated::log::LogBatch;
 use wmonad_proto::generated::session::{
@@ -25,6 +27,7 @@ use wmonad_proto::generated::session::{
 use wmonad_proto::generated::windows::{Closed, Opened, Props, Raise};
 use wmonad_proto::wire::Framed as _;
 use wmonad_test_support::clock::FakeClock;
+use wmonad_test_support::tap::RecordingTap;
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::{FakeWm, session_start};
 
@@ -44,6 +47,12 @@ impl Run {
     /// A session whose hello left `rest` unread.
     #[track_caller]
     fn with_rest(rest: Vec<u8>) -> Self {
+        Self::tapped(rest, Rc::new(NoTap))
+    }
+
+    /// A session whose hello left `rest` unread, telling `tap` its bytes.
+    #[track_caller]
+    fn tapped(rest: Vec<u8>, tap: Rc<dyn Tap>) -> Self {
         let event_loop = EventLoop::try_new().expect("make an event loop");
         let (socket, wm) = FakeWm::pair();
         socket.set_nonblocking(true).expect("a non-blocking socket");
@@ -57,6 +66,7 @@ impl Run {
             &event_loop.handle(),
             agreed,
             clock.clone(),
+            tap,
             |report, reports: &mut Reports| reports.push(report),
         )
         .expect("open the session");
@@ -337,5 +347,36 @@ fn waits_a_wm_that_reads_too_slowly_is_hung() {
         "the last report",
         run.reports.last(),
         Some(SessionReport::Ended(SessionEnd::Hung))
+    );
+}
+
+#[test]
+fn waits_the_tap_hears_the_session_both_ways_and_not_the_bytes_of_the_hello() {
+    // The bytes after the hello were the hello reader's to tell; the
+    // session tells only what it reads and writes itself.
+    let tap = Rc::new(RecordingTap::default());
+    let late = ManageFinish {
+        seq: 9,
+        commands: Vec::new(),
+    };
+    let mut run = Run::tapped(
+        frame::encode_frame(&late).expect("encode a frame"),
+        Rc::<RecordingTap>::clone(&tap),
+    );
+    run.session.push(closed(1));
+    run.turn();
+    let start: ManageStart = run.wm.read_message();
+    let finish = ManageFinish {
+        seq: start.seq,
+        commands: vec![raise(1)],
+    };
+    run.wm.send_message(&finish);
+    run.until_reports(1);
+    assert_eq!(
+        (tap.moved(Direction::ToWm), tap.moved(Direction::FromWm)),
+        (
+            frame::encode_frame(&start).expect("encode a frame"),
+            frame::encode_frame(&finish).expect("encode a frame")
+        )
     );
 }

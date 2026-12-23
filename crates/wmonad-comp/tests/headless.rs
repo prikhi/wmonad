@@ -23,6 +23,7 @@ use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{Level, Value};
 use wmonad_comp::wm::exchange::Agreed;
 use wmonad_comp::wm::supervisor::WmCommand;
+use wmonad_comp::wm::tap::Direction;
 use wmonad_proto::generated::outputs::{Connected, Rect};
 use wmonad_proto::generated::session::{
     Command, Event, HelloAck, ManageFinish, ManageStart, SessionStart,
@@ -33,6 +34,7 @@ use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::Fixture;
 use wmonad_test_support::keys::{A, ENTER, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
 use wmonad_test_support::log::capture;
+use wmonad_test_support::tap::RecordingTap;
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::{FakeWm, FakeWmProgram, frame_types, version};
 
@@ -732,4 +734,39 @@ fn waits_a_wm_that_breaks_the_protocol_is_ended_and_started_again() {
             }
         },
     );
+}
+
+#[test]
+fn waits_the_tap_hears_every_byte_between_the_compositor_and_its_wm() {
+    let mut headless = Headless::new(1).expect("start the headless compositor");
+    let tap = std::rc::Rc::new(RecordingTap::default());
+    let folder = tempfile::tempdir().expect("a scratch folder");
+    let record = folder.path().join("sent");
+    let versions = vec![version(1, 0)];
+    let program = FakeWmProgram::hello_recording(versions.clone(), &record);
+    headless.supervise_wm(WmCommand {
+        program: FakeWmProgram::PROGRAM.into(),
+        args: program.args().iter().map(Into::into).collect(),
+    });
+    // Set after the supervisor started: the hello and the session must
+    // still reach the same tap.
+    headless.set_wm_tap(std::rc::Rc::<RecordingTap>::clone(&tap));
+    let wanted = [
+        HelloAck::FRAME_TYPE,
+        SessionStart::FRAME_TYPE,
+        ManageStart::FRAME_TYPE,
+    ];
+    until_filled(
+        "first cycle, as the WM and the tap both saw it",
+        &mut None,
+        |got| {
+            headless.dispatch().expect("dispatch");
+            let received = std::fs::read(&record).unwrap_or_default();
+            if frame_types(&received).starts_with(&wanted) && received == tap.moved(Direction::ToWm)
+            {
+                *got = Some(());
+            }
+        },
+    );
+    assert_eq!(tap.moved(Direction::FromWm), FakeWm::hello_bytes(versions));
 }

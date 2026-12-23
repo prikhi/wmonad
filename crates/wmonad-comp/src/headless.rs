@@ -6,6 +6,7 @@ use std::ffi::OsStr;
 use std::fmt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -25,6 +26,7 @@ use crate::state::{ClientState, Comp, Session};
 use crate::wm::exchange::Agreed;
 use crate::wm::link::supervise_wm;
 use crate::wm::supervisor::WmCommand;
+use crate::wm::tap::Tap;
 
 /// The size of every virtual output, in pixels.
 const OUTPUT_SIZE: (i32, i32) = (1920, 1080);
@@ -86,10 +88,18 @@ impl Headless {
         self.session.comp.join_wm(&handle, agreed, clock, None);
     }
 
+    /// Let `tap` hear every byte between the compositor and its WMs from
+    /// now on, for every WM, whether its supervisor started before or
+    /// after, as the flight recorder will.
+    pub fn set_wm_tap(&mut self, tap: Rc<dyn Tap>) {
+        self.session.comp.wm.tap.set(tap);
+    }
+
     /// Start the WM `command` runs, keep it supervised, and run the manage
     /// cycle with it once it joins, as [`Headless::join_wm`] does.
     pub fn supervise_wm(&mut self, command: WmCommand) {
-        supervise_wm(&self.event_loop.handle(), command, false);
+        let tap: Rc<dyn Tap> = Rc::<crate::wm::tap::TapSlot>::clone(&self.session.comp.wm.tap);
+        supervise_wm(&self.event_loop.handle(), command, false, tap);
     }
 
     /// Plug in one more virtual output, and return its name.

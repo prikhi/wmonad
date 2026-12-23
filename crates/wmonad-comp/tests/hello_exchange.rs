@@ -9,12 +9,14 @@
 
 use std::io::{ErrorKind, Write as _};
 use std::os::unix::net::UnixStream;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use smithay::reexports::calloop::EventLoop;
 use test_assert::{assert_matches, assert_none, assert_that};
 use wmonad_comp::wm::exchange::{HelloEnd, HelloFailure, exchange};
 use wmonad_comp::wm::hello::{HelloError, ours};
+use wmonad_comp::wm::tap::NoTap;
 use wmonad_proto::frame::FrameError;
 use wmonad_proto::generated::session::{HelloAck, HelloVersion};
 use wmonad_test_support::turns::until_filled;
@@ -42,6 +44,7 @@ impl Run {
             ours(),
             session_start(),
             deadline,
+            Rc::new(NoTap),
             |end, slot: &mut Option<HelloEnd>| *slot = Some(end),
         )
         .expect("start the hello");

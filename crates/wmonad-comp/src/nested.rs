@@ -57,7 +57,9 @@ pub fn run(log_filter: LiveFilter, wm: Option<WmCommand>) -> Result<(), NestedEr
         .map_err(|e| NestedError::EventLoop(e.error))?;
     let _control = control::listen_in_session(&handle, &name).map_err(NestedError::Control)?;
     if let Some(command) = wm {
-        supervise_wm(&handle, command, true);
+        let tap: std::rc::Rc<dyn crate::wm::tap::Tap> =
+            std::rc::Rc::<crate::wm::tap::TapSlot>::clone(&session.comp.wm.tap);
+        supervise_wm(&handle, command, true, tap);
     }
     let poll = session
         .display
