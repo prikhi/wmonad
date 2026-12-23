@@ -285,6 +285,13 @@ pub(crate) fn read_list<T: Wire>(r: &mut Reader<'_>) -> Result<Vec<T>, DecodeErr
 }
 
 /// Write a map, in key order.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "no message of the protocol holds a map yet; the fixture's do"
+    )
+)]
 pub(crate) fn write_map<K: Wire, V: Wire>(
     map: &BTreeMap<K, V>,
     w: &mut Writer,
@@ -298,6 +305,13 @@ pub(crate) fn write_map<K: Wire, V: Wire>(
 }
 
 /// Read a map, refusing a key given twice.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "no message of the protocol holds a map yet; the fixture's do"
+    )
+)]
 pub(crate) fn read_map<K: Wire + Ord, V: Wire>(
     r: &mut Reader<'_>,
 ) -> Result<BTreeMap<K, V>, DecodeError> {
