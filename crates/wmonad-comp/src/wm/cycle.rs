@@ -81,8 +81,7 @@ impl Cycles {
 #[cfg(test)]
 mod tests {
     use test_assert::{assert_none, assert_some};
-    use wmonad_proto::generated::session::Clock;
-    use wmonad_proto::generated::session::ClockChanged;
+    use wmonad_proto::generated::session::{Clock, ClockChanged};
     use wmonad_proto::generated::windows::{Closed, Raise};
 
     use super::*;

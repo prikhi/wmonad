@@ -20,9 +20,10 @@ use wmonad_comp::wm::session::{SessionEnd, SessionReport, WmSession};
 use wmonad_proto::frame::{self, FrameError};
 use wmonad_proto::generated::log::LogBatch;
 use wmonad_proto::generated::session::{
-    Command, Event, FRAME_CAP, HelloAck, ManageFinish, ManageStart,
+    Command, Event, FRAME_CAP, HelloAck, ManageFinish, ManageStart, SessionStart,
 };
 use wmonad_proto::generated::windows::{Closed, Opened, Props, Raise};
+use wmonad_proto::wire::Framed as _;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::{FakeWm, session_start};
@@ -102,9 +103,34 @@ impl Run {
     /// The session's end, once it came, as the last report.
     #[track_caller]
     fn ended(&mut self) -> &SessionEnd {
-        self.until_reports(self.reports.len() + 1);
+        let Self {
+            event_loop,
+            reports,
+            ..
+        } = self;
+        until_filled("end of the session", &mut None, |done| {
+            if matches!(reports.last(), Some(SessionReport::Ended(_))) {
+                *done = Some(());
+                return;
+            }
+            event_loop
+                .dispatch(Some(Duration::from_millis(50)), reports)
+                .expect("dispatch");
+        });
         assert_matches!("the last report", self.reports.last(), Some(SessionReport::Ended(why)) => why)
     }
+}
+
+/// A window whose title is `size` bytes long.
+fn opened_with_title(window: u64, size: usize) -> Event {
+    Event::WindowOpened(Opened {
+        window,
+        props: Props {
+            title: "x".repeat(size),
+            app_id: String::new(),
+            x11: None,
+        },
+    })
 }
 
 const fn closed(window: u64) -> Event {
@@ -211,7 +237,11 @@ fn waits_the_bytes_after_the_hello_are_read_first() {
     // hello's last read.
     let rest = frame::encode_frame(&session_start()).expect("encode a frame");
     let mut run = Run::with_rest(rest);
-    assert_matches!("the end", run.ended(), SessionEnd::Unexpected(4));
+    assert_matches!(
+        "the end",
+        run.ended(),
+        SessionEnd::Unexpected(SessionStart::FRAME_TYPE)
+    );
     run.wm.read_end();
 }
 
@@ -219,7 +249,11 @@ fn waits_the_bytes_after_the_hello_are_read_first() {
 fn waits_a_frame_the_wm_may_not_send_ends_the_session_and_closes_it() {
     let mut run = Run::new();
     run.wm.send_message(&session_start());
-    assert_matches!("the end", run.ended(), SessionEnd::Unexpected(4));
+    assert_matches!(
+        "the end",
+        run.ended(),
+        SessionEnd::Unexpected(SessionStart::FRAME_TYPE)
+    );
     run.wm.read_end();
 }
 
@@ -242,20 +276,53 @@ fn waits_the_wm_closing_its_end_ends_the_session() {
 }
 
 #[test]
+fn waits_a_start_larger_than_the_socket_takes_is_written_whole() {
+    // 8 MiB is more than a socket's buffer holds, so the write waits for
+    // the socket to be writable again, which the fake's reads make it.
+    let mut run = Run::new();
+    run.session.push(opened_with_title(1, 8 * 1024 * 1024));
+    run.turn();
+    let Run {
+        event_loop,
+        reports,
+        wm,
+        ..
+    } = &mut run;
+    let reader = std::thread::scope(|scope| {
+        let reading = scope.spawn(|| wm.read_message::<ManageStart>());
+        until_filled("the whole start read", &mut None, |done| {
+            event_loop
+                .dispatch(Some(Duration::from_millis(50)), reports)
+                .expect("dispatch");
+            if reading.is_finished() {
+                *done = Some(());
+            }
+        });
+        reading.join().expect("the fake's read")
+    });
+    assert_eq!(reader.events, vec![opened_with_title(1, 8 * 1024 * 1024)]);
+}
+
+#[test]
+fn waits_a_start_over_the_frame_cap_ends_the_session() {
+    let mut run = Run::new();
+    run.session.push(opened_with_title(
+        1,
+        usize::try_from(FRAME_CAP).expect("16 MiB"),
+    ));
+    run.turn();
+    assert_matches!("the end", run.ended(), SessionEnd::StartOverCap { .. });
+}
+
+#[test]
 fn waits_a_wm_that_reads_too_slowly_is_hung() {
     // Each cycle carries a 9 MiB title; the fake answers every cycle but
-    // reads nothing, so the cycles pile up past 32 MiB unwritten.
+    // reads nothing, so the cycles pile up past 32 MiB unwritten. A real
+    // WM that stops reading also stops answering, so the bound is the
+    // last guard; a cycle's deadline (#56) catches a stall first.
     let mut run = Run::new();
-    let title = "x".repeat(9 * 1024 * 1024);
     for seq in 1..=5 {
-        run.session.push(Event::WindowOpened(Opened {
-            window: seq,
-            props: Props {
-                title: title.clone(),
-                app_id: String::new(),
-                x11: None,
-            },
-        }));
+        run.session.push(opened_with_title(seq, 9 * 1024 * 1024));
         run.turn();
         if run.session.ended() {
             break;

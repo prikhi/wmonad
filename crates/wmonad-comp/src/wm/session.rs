@@ -10,10 +10,12 @@
 //!
 //! The socket is read and written without blocking, through one calloop
 //! source. What waits to be written is bounded at 32 MiB, two frames at
-//! the cap: past it the WM is hung. A frame over the cap, one that does not
-//! decode, or one the WM may not send ends the session, as does the WM
-//! closing its end. The end closes the socket, so the WM exits at its end
-//! of file, and the supervisor counts the failure.
+//! the cap: past it the WM is hung. That bound is the last guard, for a WM
+//! that answers without reading; a WM that stops reading stops answering,
+//! which the cycle's deadline catches (#56). A frame over the cap, one that
+//! does not decode, or one the WM may not send ends the session, as does
+//! the WM closing its end. The end shuts the socket down, so the WM exits
+//! at its end of file, and the supervisor counts the failure.
 
 use std::cell::RefCell;
 use std::io::{self, ErrorKind, Read, Write};
@@ -42,7 +44,7 @@ pub const OUTPUT_CAP: usize = 2 * FRAME_CAP as usize;
 pub enum SessionReport {
     /// The WM's answer to the cycle in flight: apply these together.
     Commands(Vec<Command>),
-    /// The session ended, and its socket is closed.
+    /// The session ended, and its socket is shut down.
     Ended(SessionEnd),
 }
 
@@ -64,6 +66,12 @@ pub enum SessionEnd {
     /// The socket failed.
     #[error("the WM's socket failed: {0}")]
     Io(#[source] io::Error),
+    /// A `ManageStart` is longer than a frame may be.
+    #[error("a ManageStart of {length} bytes is over the frame cap of {FRAME_CAP}")]
+    StartOverCap {
+        /// The frame's length.
+        length: usize,
+    },
     /// A `ManageStart` did not encode.
     #[error("a ManageStart did not encode: {0}")]
     Encode(#[source] EncodeError),
@@ -111,8 +119,10 @@ struct State<D: 'static> {
     cycles: Cycles,
     /// What came from the WM that is not a whole frame yet.
     input: Vec<u8>,
-    /// What waits to be written to the WM.
+    /// What waits to be written to the WM, from `written` on.
     output: Vec<u8>,
+    /// How much of `output` is written already.
+    written: usize,
     /// The socket's source, which reads it and writes what waits.
     reader: Option<RegistrationToken>,
     /// Whether an idle turn will start a cycle.
@@ -128,7 +138,8 @@ impl<D: 'static> WmSession<D> {
     ///
     /// # Errors
     ///
-    /// When the socket cannot be watched. The socket is then closed.
+    /// When the socket cannot be watched. The socket is then closed, as it
+    /// drops.
     pub fn open(
         handle: &LoopHandle<'static, D>,
         agreed: Agreed,
@@ -144,6 +155,7 @@ impl<D: 'static> WmSession<D> {
                 cycles: Cycles::new(),
                 input: agreed.rest,
                 output: Vec::new(),
+                written: 0,
                 reader: None,
                 flush_due: false,
                 ended: false,
@@ -215,9 +227,15 @@ fn flush<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
         Ok(bytes) => bytes,
         Err(err) => return end(shared, SessionEnd::Encode(err), data),
     };
+    // The frame's body, after its four bytes of length, is what the cap
+    // bounds.
+    let length = bytes.len().saturating_sub(4);
+    if length > FRAME_CAP as usize {
+        return end(shared, SessionEnd::StartOverCap { length }, data);
+    }
     let over = {
         let mut state = shared.state.borrow_mut();
-        let over = state.output.len() + bytes.len() > OUTPUT_CAP;
+        let over = state.output.len() - state.written + bytes.len() > OUTPUT_CAP;
         if !over {
             state.output.extend(bytes);
         }
@@ -235,15 +253,15 @@ fn write_out<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
     let failed = {
         let mut state = shared.state.borrow_mut();
         let mut failed = None;
-        while !state.output.is_empty() {
-            let written = (&state.socket).write(&state.output);
+        while state.written < state.output.len() {
+            let written = (&state.socket).write(&state.output[state.written..]);
             match written {
                 Ok(0) => {
                     failed = Some(io::Error::from(ErrorKind::WriteZero));
                     break;
                 }
                 Ok(count) => {
-                    state.output.drain(..count);
+                    state.written += count;
                 }
                 Err(err) if err.kind() == ErrorKind::WouldBlock => break,
                 Err(err) if err.kind() == ErrorKind::Interrupted => {}
@@ -252,6 +270,10 @@ fn write_out<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
                     break;
                 }
             }
+        }
+        if state.written == state.output.len() {
+            state.output.clear();
+            state.written = 0;
         }
         failed
     };
@@ -281,11 +303,19 @@ fn on_ready<D: 'static>(
                 take_frames(shared, data);
                 return closing(shared, SessionEnd::Closed, data);
             }
-            Ok(count) => shared
-                .state
-                .borrow_mut()
-                .input
-                .extend_from_slice(&buf[..count]),
+            Ok(count) => {
+                shared
+                    .state
+                    .borrow_mut()
+                    .input
+                    .extend_from_slice(&buf[..count]);
+                // Act on each frame as it comes, so a frame over the cap
+                // ends the session before more of it is read.
+                take_frames(shared, data);
+                if shared.state.borrow().ended {
+                    return PostAction::Remove;
+                }
+            }
             Err(err) if err.kind() == ErrorKind::WouldBlock => break,
             Err(err) if err.kind() == ErrorKind::Interrupted => {}
             Err(err) => return closing(shared, SessionEnd::Io(err), data),
@@ -339,12 +369,8 @@ fn take_frames<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
                     Answer::Late { seq } => warn!(seq, "dropped a late answer from the WM"),
                 }
             }
-            Ok(Taken::Batch(records)) => {
-                debug!(
-                    records,
-                    "the hub does not take the WM's records yet (#443); dropped a batch"
-                );
-            }
+            // The hub takes the WM's records with #443.
+            Ok(Taken::Batch(records)) => debug!(records, "dropped the WM's log batch"),
             Err(why) => return end(shared, why, data),
         }
     }
@@ -375,8 +401,8 @@ fn decode(frame: frame::Frame<'_>) -> Result<Taken, SessionEnd> {
     }
 }
 
-/// End the session once: stop watching the socket, close it, and report
-/// why.
+/// End the session once: stop watching the socket, shut it down, and
+/// report why.
 fn end<D: 'static>(shared: &Rc<Shared<D>>, why: SessionEnd, data: &mut D) {
     {
         let mut state = shared.state.borrow_mut();
@@ -389,14 +415,15 @@ fn end<D: 'static>(shared: &Rc<Shared<D>>, why: SessionEnd, data: &mut D) {
             handle.remove(reader);
         }
         state.output.clear();
+        state.written = 0;
         if let Err(err) = state.socket.shutdown(std::net::Shutdown::Both) {
             debug!(%err, "the WM's socket was closed already");
         }
     }
     if matches!(why, SessionEnd::Closed) {
-        debug!("the WM's session ended: {why}");
+        debug!(%why, "the WM's session ended");
     } else {
-        warn!("the WM's session ended: {why}");
+        warn!(%why, "the WM's session ended");
     }
     let mut report = shared.report.borrow_mut();
     report(SessionReport::Ended(why), data);
