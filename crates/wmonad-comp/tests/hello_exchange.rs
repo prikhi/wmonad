@@ -63,7 +63,7 @@ impl Run {
     #[track_caller]
     fn until_end(mut self) -> HelloEnd {
         let event_loop = &mut self.event_loop;
-        until_filled("the end of the hello", &mut self.end, |end| {
+        until_filled("end of the hello", &mut self.end, |end| {
             event_loop
                 .dispatch(Some(Duration::from_millis(100)), end)
                 .expect("dispatch");

@@ -124,7 +124,7 @@ fn waits_ask_waiting_names_what_arrived_before_a_close() {
 #[test]
 fn until_filled_takes_what_the_turn_that_filled_the_slot_put() {
     let mut turns = 0;
-    let taken = until_filled("the third turn", &mut None, |slot| {
+    let taken = until_filled("third turn", &mut None, |slot| {
         turns += 1;
         if turns == 3 {
             *slot = Some(turns);
@@ -138,16 +138,12 @@ fn until_filled_gives_up_naming_what_it_waited_for_and_its_turns() {
     let failed = assert_err!(
         "the wait for a slot no turn fills",
         panic::catch_unwind(|| {
-            until_filled_within(Duration::ZERO, "the start", &mut None::<()>, |_| {})
+            until_filled_within(Duration::ZERO, "start", &mut None::<()>, |_| {})
         })
     );
     let message = assert_some!(
         "the failure's message, as a text",
         failed.downcast_ref::<String>()
     );
-    assert_contains!(
-        "the failure's message",
-        "the start did not happen after 0 turns",
-        message
-    );
+    assert_contains!("the failure's message", "no start after 0 turns", message);
 }

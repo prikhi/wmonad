@@ -36,10 +36,7 @@ pub fn until_filled_within<T>(
         if let Some(value) = slot.take() {
             return value;
         }
-        assert!(
-            Instant::now() < give_up,
-            "{what} did not happen after {turns} turns"
-        );
+        assert!(Instant::now() < give_up, "no {what} after {turns} turns");
         turn(slot);
         turns += 1;
     }

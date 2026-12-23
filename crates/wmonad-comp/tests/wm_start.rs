@@ -42,7 +42,7 @@ fn run(program: &FakeWmProgram, times: StartTimes) -> WmStart {
         |end, slot: &mut Option<WmStart>| *slot = Some(end),
     )
     .expect("start the WM");
-    until_filled("the end of the start", &mut None, |end| {
+    until_filled("end of the start", &mut None, |end| {
         event_loop
             .dispatch(Some(Duration::from_millis(100)), end)
             .expect("dispatch");
