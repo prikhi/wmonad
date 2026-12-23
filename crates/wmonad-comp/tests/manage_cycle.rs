@@ -84,6 +84,17 @@ impl Run {
         Self::with_rest(Vec::new())
     }
 
+    /// A session that told its WM of one closed window, and that
+    /// `ManageStart` as the WM read it.
+    #[track_caller]
+    fn started() -> (Self, ManageStart) {
+        let mut run = Self::new();
+        run.session.push(closed(1));
+        run.turn();
+        let start = run.wm.read_message();
+        (run, start)
+    }
+
     /// Dispatch once, without waiting.
     #[track_caller]
     fn turn(&mut self) {
@@ -185,10 +196,7 @@ fn waits_events_go_out_in_one_manage_start_and_the_answer_comes_back() {
 
 #[test]
 fn waits_events_during_a_cycle_go_out_together_after_its_answer() {
-    let mut run = Run::new();
-    run.session.push(closed(1));
-    run.turn();
-    let first: ManageStart = run.wm.read_message();
+    let (mut run, first) = Run::started();
     run.session.push(closed(2));
     run.turn();
     run.session.push(closed(3));
@@ -205,10 +213,7 @@ fn waits_events_during_a_cycle_go_out_together_after_its_answer() {
 
 #[test]
 fn waits_a_late_answer_is_dropped() {
-    let mut run = Run::new();
-    run.session.push(closed(1));
-    run.turn();
-    let start: ManageStart = run.wm.read_message();
+    let (mut run, start) = Run::started();
     run.wm.send_message(&ManageFinish {
         seq: start.seq + 6,
         commands: vec![raise(7)],
@@ -224,10 +229,7 @@ fn waits_a_late_answer_is_dropped() {
 
 #[test]
 fn waits_a_log_batch_is_taken_without_ending_the_session() {
-    let mut run = Run::new();
-    run.session.push(closed(1));
-    run.turn();
-    let start: ManageStart = run.wm.read_message();
+    let (mut run, start) = Run::started();
     run.wm.send_message(&LogBatch {
         records: Vec::new(),
         dropped: 0,

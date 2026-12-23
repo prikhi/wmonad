@@ -12,7 +12,7 @@ use std::thread;
 use std::time::Duration;
 
 use jiff::Timestamp;
-use test_assert::{assert_err, assert_some};
+use test_assert::{assert_err, assert_ok, assert_some};
 use wmonad_comp::log::{Clock, Hub, Level, LogRecord, Process, Sink, flush_on_panic};
 
 use wmonad_test_support::clock::{FakeClock, lock};
@@ -90,6 +90,18 @@ fn hooks(hub: &Arc<Hub>, written: &Shared, open: Sender<()>) -> Arc<Mutex<Option
     at_hook
 }
 
+/// Attach a gated recorder to `hub`, set the hooks and queue the records
+/// "one" and "two". Returns what the earlier hook saw.
+#[track_caller]
+fn queue_two(hub: &Arc<Hub>) -> Arc<Mutex<Option<Vec<String>>>> {
+    let (sink, open, written) = recorder();
+    assert_ok!("attaching the recorder", hub.attach(vec![Box::new(sink)]));
+    let at_hook = hooks(hub, &written, open);
+    hub.record(Process::Comp, draft("one"));
+    hub.record(Process::Comp, draft("two"));
+    at_hook
+}
+
 fn recorder() -> (Recorder, Sender<()>, Shared) {
     let (open, gate) = mpsc::channel();
     let out = Shared::default();
@@ -103,11 +115,7 @@ fn recorder() -> (Recorder, Sender<()>, Shared) {
 #[test]
 fn waits_a_panic_writes_queued_records_then_its_own_before_the_earlier_hook() {
     let hub = Hub::new(FakeClock::at(wall0()));
-    let (sink, open, written) = recorder();
-    hub.attach(vec![Box::new(sink)]).unwrap();
-    let at_hook = hooks(&hub, &written, open);
-    hub.record(Process::Comp, draft("one"));
-    hub.record(Process::Comp, draft("two"));
+    let at_hook = queue_two(&hub);
     let panicked = thread::spawn(|| panic!("the event loop broke")).join();
     assert_err!("the join of the thread that panicked", panicked);
     let seen = lock(&at_hook).clone();
@@ -158,11 +166,7 @@ fn waits_a_panic_under_the_hub_lock_still_flushes() {
         armed: Arc::clone(&armed),
     };
     let hub = Hub::new(clock);
-    let (sink, open, written) = recorder();
-    hub.attach(vec![Box::new(sink)]).unwrap();
-    let at_hook = hooks(&hub, &written, open);
-    hub.record(Process::Comp, draft("one"));
-    hub.record(Process::Comp, draft("two"));
+    let at_hook = queue_two(&hub);
     let theirs = Arc::clone(&hub);
     let panicked = thread::spawn(move || {
         armed.store(true, Ordering::SeqCst);
