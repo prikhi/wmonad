@@ -6,7 +6,6 @@ a pass over the values gives.
 module IndexedMapTest (tests) where
 
 import Data.Kind (Type)
-import Data.List (sort)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (listToMaybe)
@@ -14,6 +13,7 @@ import Data.Set qualified as Set
 import Hedgehog (Gen, Property, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import Test.Assert (assertPredicate, assertSameElements, satisfying)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
@@ -142,13 +142,13 @@ emptyGroupGone = do
     IndexedMap.groups m @?= Set.fromList "a"
     IndexedMap.groups (IndexedMap.delete 1 m) @?= Set.empty
     IndexedMap.groups (IndexedMap.insert 1 (Member []) m) @?= Set.empty
-    sort (Map.keys (IndexedMap.toMap (IndexedMap.insert 1 (Member []) m))) @?= [1]
+    assertSameElements "the keys of a map whose one value is in no group" [1] (Map.keys (IndexedMap.toMap (IndexedMap.insert 1 (Member []) m)))
 
 eqAndShow :: IO ()
 eqAndShow = do
     let one = IndexedMap.insert (1 :: Int) (Member [('a', 1)]) IndexedMap.empty
         viaDelete = IndexedMap.delete 2 (IndexedMap.insert 2 (Member [('b', 2)]) one)
     viaDelete @?= one
-    (one == IndexedMap.empty) @?= False
+    assertPredicate "a map with one value" (satisfying "a map that differs from the empty one" (/= IndexedMap.empty)) one
     show one @?= "fromMap (fromList [(1,Member [('a',1)])])"
     showsPrec 11 one "" @?= "(fromMap (fromList [(1,Member [('a',1)])]))"
