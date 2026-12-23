@@ -26,7 +26,9 @@ CBOR, and each field's number is its CBOR key. Each schema file says so
 in its header.
 
 A generator in `crates/xtask` reads the schema with protox and writes the
-Rust types, the Haskell codecs and the shared test vectors. It accepts
+Rust types, the Haskell codecs and the shared test vectors. For the tests
+it also writes a generator and a round trip of every message and enum, in
+each language. It accepts
 messages, scalars, `string`, `bytes`, `optional`, `repeated`, `map`,
 `oneof`, enums, nested messages, `reserved` and wmonad's own options. It
 refuses anything else, naming the construct and its line.
@@ -149,3 +151,5 @@ frames dump without a schema.
   lacks (#366).
 - 2026-12-22: every hello key is frozen, not keys 1 to 15, as ADR 0034
   decides, which the owner accepted in session (#369).
+- 2026-12-23: the generator also writes the tests' generators and round
+  trips of every message, as the owner ruled in session (#15).

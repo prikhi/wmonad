@@ -13,18 +13,17 @@ import Data.Int (Int32)
 import Data.List (findIndex, isPrefixOf, tails)
 import Data.Map.Strict qualified as Map
 import Data.Proxy (Proxy (Proxy))
-import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word32, Word8)
-import Hedgehog (Gen, Property, forAll, property, tripping)
-import Hedgehog.Gen qualified as Gen
-import Hedgehog.Range qualified as Range
+import Hedgehog (Property, cover, forAll, property)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
 import WMonad.Protocol.Fixture.Other
 import WMonad.Protocol.Fixture.Sample
 import WMonad.Protocol.Fixture.Version qualified as Version
+import WMonad.Protocol.Gen.Fixture qualified as Fixture
+import WMonad.Protocol.Gen.Generated qualified as Generated
 import WMonad.Protocol.Generated.Log (
     Level (..),
     LogBatch (..),
@@ -65,8 +64,9 @@ tests =
         , testCase "a variant the schema does not name is refused" unknownVariant
         , testCase "a oneof without exactly one key is refused" notOneVariant
         , testCase "a map that gives one key twice is refused" mapKeyTwice
-        , testProperty "every record round-trips" roundTrips
+        , testGroup "every message round-trips" [testProperty name check | (name, check) <- Generated.roundTrips <> Fixture.roundTrips]
         , testCase "a map of floats round-trips" floatMap
+        , testProperty "the generated tree generator nests" treeNests
         , testCase "values at each width write the bytes the Rust codecs write" eachWidth
         , testCase "text and bytes without a length read as their chunks" chunks
         , testCase "integers and floats of another width are refused" otherWidths
@@ -289,44 +289,14 @@ mapKeyTwice = do
     let twice = bytes [0xa1, 0x01, 0xa2, 0x61, 0x61, 0xfb, 0x3f, 0xf0, 0, 0, 0, 0, 0, 0, 0x61, 0x61, 0xfb, 0x3f, 0xf0, 0, 0, 0, 0, 0, 0]
     fromBytes @Scores twice @?= Left MapKeyTwice
 
-genText :: Gen Text
-genText = Gen.text (Range.linear 0 8) Gen.unicode
-
-genInner :: Gen EverythingInner
-genInner = EverythingInner <$> genText
-
-genPoint :: Gen Point
-genPoint = Point <$> Gen.int32 Range.linearBounded <*> Gen.int32 Range.linearBounded
-
-genChoice :: Gen Choice
-genChoice = Gen.choice [ChoiceNumber <$> Gen.word32 Range.linearBounded, ChoiceInner <$> genInner, ChoicePoint <$> genPoint]
-
-genEverything :: Gen Everything
-genEverything =
-    Everything
-        <$> Gen.bool
-        <*> Gen.word32 Range.linearBounded
-        <*> Gen.word64 Range.linearBounded
-        <*> Gen.int32 Range.linearBounded
-        <*> Gen.int64 Range.linearBounded
-        <*> Gen.float (Range.linearFrac (-1.0e6) 1.0e6)
-        <*> Gen.double (Range.linearFrac (-1.0e12) 1.0e12)
-        <*> genText
-        <*> Gen.bytes (Range.linear 0 64)
-        <*> Gen.enumBounded
-        <*> genInner
-        <*> genPoint
-        <*> Gen.maybe genText
-        <*> Gen.list (Range.linear 0 8) (Gen.word32 Range.linearBounded)
-        <*> Gen.list (Range.linear 0 4) genInner
-        <*> Gen.map (Range.linear 0 4) ((,) <$> genText <*> Gen.word64 Range.linearBounded)
-        <*> genChoice
-        <*> Gen.word32 Range.linearBounded
-
-roundTrips :: Property
-roundTrips = property $ do
-    value <- forAll genEverything
-    tripping value toBytes fromBytes
+{- | The generated generators nest: a @Tree@ often reaches a grandchild,
+through a list or a map, so the round trips see more than empty lists.
+-}
+treeNests :: Property
+treeNests = property $ do
+    tree <- forAll (Fixture.genSampleTree Fixture.depth)
+    let below t = treeChildren t <> Map.elems (treeNamed t)
+    cover 10 "a grandchild" (not (all (null . below) (below tree)))
 
 floatMap :: Assertion
 floatMap = do

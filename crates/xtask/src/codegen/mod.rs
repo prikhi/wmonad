@@ -8,10 +8,14 @@
 //! tests compile and round-trip them.
 
 pub(crate) mod check;
+pub(crate) mod generators;
 pub(crate) mod haskell;
 pub(crate) mod names;
 pub(crate) mod rust;
+#[cfg(test)]
+pub(crate) mod sample;
 pub(crate) mod schema;
+pub(crate) mod strategies;
 
 use std::fs;
 use std::io;
@@ -53,7 +57,14 @@ struct Target {
     /// Their module prefix. `WMonad.Protocol.Wire`, which they import, is
     /// its parent's `Wire`.
     haskell_prefix: &'static str,
+    /// The name of its module of hedgehog generators in [`HASKELL_GEN_OUT`].
+    haskell_gen: &'static str,
 }
+
+/// The test suite's folder of generated hedgehog generators, one module per
+/// target, and its module prefix.
+const HASKELL_GEN_OUT: &str = "haskell/wmonad/test/WMonad/Protocol/Gen";
+const HASKELL_GEN_PREFIX: &str = "WMonad.Protocol.Gen";
 
 const TARGETS: [Target; 2] = [
     Target {
@@ -63,6 +74,7 @@ const TARGETS: [Target; 2] = [
         vis: "pub",
         haskell_out: "haskell/wmonad/runtime/WMonad/Protocol/Generated",
         haskell_prefix: "WMonad.Protocol.Generated",
+        haskell_gen: "Generated",
     },
     Target {
         schema: FIXTURE,
@@ -71,6 +83,7 @@ const TARGETS: [Target; 2] = [
         vis: "pub(crate)",
         haskell_out: "haskell/wmonad/test/WMonad/Protocol/Fixture",
         haskell_prefix: "WMonad.Protocol.Fixture",
+        haskell_gen: "Fixture",
     },
 ];
 
@@ -92,6 +105,15 @@ pub(crate) enum GenError {
         schema: &'static str,
         /// What went wrong.
         source: schema::LoadError,
+    },
+    /// A message of the protocol holds itself, which its decoders cannot
+    /// follow safely yet: they do not bound how deep they go (#408).
+    #[error(
+        "{messages} holds itself through a list or a map; the decoders do not bound how deep they follow it yet (#408)"
+    )]
+    SelfHolding {
+        /// The messages, by family and name.
+        messages: String,
     },
     /// An output folder could not be read or written.
     #[error("could not write {path}: {source}")]
@@ -126,6 +148,14 @@ pub(crate) enum GenError {
 /// formatter fails.
 pub(crate) fn run(root: &Path, formatters: &Formatters<'_>) -> Result<(), GenError> {
     let protocol = root.join(SCHEMA);
+    let fourmolu = Formatter {
+        tool: "fourmolu",
+        program: formatters.fourmolu,
+        // The language edition of `wmonad.cabal`, which fourmolu cannot
+        // find for a module the cabal file does not list yet.
+        args: &["--mode", "inplace", "--ghc-opt", "-XGHC2024"],
+    };
+    let mut gens = Vec::new();
     for target in &TARGETS {
         let dir = root.join(target.schema);
         let includes: Vec<&Path> = if target.schema == SCHEMA {
@@ -137,6 +167,16 @@ pub(crate) fn run(root: &Path, formatters: &Formatters<'_>) -> Result<(), GenErr
             schema: target.schema,
             source,
         })?;
+        let holding = check::self_holding(&loaded);
+        if target.schema == SCHEMA && !holding.is_empty() {
+            return Err(GenError::SelfHolding {
+                messages: holding
+                    .iter()
+                    .map(|n| format!("{}.{}", n.family, n.name))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            });
+        }
         let rust_files = rust::emit(&loaded, target.module, target.vis, target.schema);
         let rustfmt = Formatter {
             tool: "rustfmt",
@@ -145,15 +185,16 @@ pub(crate) fn run(root: &Path, formatters: &Formatters<'_>) -> Result<(), GenErr
         };
         write_folder(&root.join(target.out), &rust_files, &rustfmt)?;
         let haskell_files = haskell::emit(&loaded, target.haskell_prefix, target.schema);
-        let fourmolu = Formatter {
-            tool: "fourmolu",
-            program: formatters.fourmolu,
-            // The language edition of `wmonad.cabal`, which fourmolu cannot
-            // find for a module the cabal file does not list yet.
-            args: &["--mode", "inplace", "--ghc-opt", "-XGHC2024"],
-        };
         write_folder(&root.join(target.haskell_out), &haskell_files, &fourmolu)?;
+        gens.push(generators::emit(
+            &loaded,
+            HASKELL_GEN_PREFIX,
+            target.haskell_gen,
+            target.haskell_prefix,
+            target.schema,
+        ));
     }
+    write_folder(&root.join(HASKELL_GEN_OUT), &gens, &fourmolu)?;
     Ok(())
 }
 
@@ -268,7 +309,13 @@ mod tests {
         assert!(generated.join("mod.rs").is_file());
         assert!(!generated.join("stale.rs").exists());
         let fixture = dir.path().join("crates/wmonad-proto/src/fixture");
-        for name in ["mod.rs", "other.rs", "sample.rs", "version.rs"] {
+        for name in [
+            "arbitrary.rs",
+            "mod.rs",
+            "other.rs",
+            "sample.rs",
+            "version.rs",
+        ] {
             assert!(fixture.join(name).is_file(), "{name}");
         }
         assert!(
@@ -283,7 +330,7 @@ mod tests {
             assert!(haskell.join(name).is_file(), "{name}");
         }
         let rust_log = fs::read_to_string(dir.path().join("rustfmt.log")).unwrap();
-        assert_eq!(rust_log.lines().count(), 6, "{rust_log}");
+        assert_eq!(rust_log.lines().count(), 8, "{rust_log}");
         assert!(
             rust_log.lines().all(|l| l.starts_with("--edition 2024 ")),
             "{rust_log}"
@@ -303,6 +350,10 @@ mod tests {
             haskell.join("Other.hs"),
             haskell.join("Sample.hs"),
             haskell.join("Version.hs"),
+            dir.path()
+                .join("haskell/wmonad/test/WMonad/Protocol/Gen/Generated.hs"),
+            dir.path()
+                .join("haskell/wmonad/test/WMonad/Protocol/Gen/Fixture.hs"),
         ];
         assert_eq!(
             formatted,
@@ -325,6 +376,33 @@ mod tests {
                 "{err:?}"
             );
         }
+    }
+
+    #[test]
+    fn waits_a_message_of_the_protocol_that_holds_itself_is_refused() {
+        let dir = repo();
+        let family = |body: &str| {
+            format!(
+                "syntax = \"proto3\";\npackage wmonad.windows.v1;\nimport \"wmonad/options.proto\";\n// A node.\nmessage Node {{\n  option (wmonad.message_since) = 0;\n  // Below it.\n  {body}\n}}\n"
+            )
+        };
+        let path = dir.path().join("protocol/wmonad/windows/v1/windows.proto");
+        write_file(
+            &path,
+            &family("repeated Node below = 1 [(wmonad.since) = 0];"),
+        );
+        let err = gen_in(dir.path()).unwrap_err();
+        assert!(
+            matches!(&err, GenError::SelfHolding { messages } if messages == "windows.Node"),
+            "{err:?}"
+        );
+        // Positive control: the fixture's `Tree` holds itself and is
+        // generated, and a protocol message that holds a list of numbers is.
+        write_file(
+            &path,
+            &family("repeated uint32 below = 1 [(wmonad.since) = 0];"),
+        );
+        gen_in(dir.path()).unwrap();
     }
 
     #[test]

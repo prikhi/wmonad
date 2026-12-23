@@ -565,10 +565,13 @@ family, in the package `wmonad.<family>.v1`, and one file for wmonad's
 options. Only the IDL is used. The wire is CBOR, and each field's number
 is its CBOR key. A Rust `xtask` generator (a build helper program kept in
 the repository) reads the schema with protox, a `.proto` compiler in pure
-Rust. It emits three things, and in M0 that is all it does:
+Rust. It emits four things, and in M0 that is all it does:
 
 - Rust types with cbor4ii codecs
 - Haskell records with `cborg` codecs
+- for the tests, a proptest strategy and a hedgehog generator for every
+  message and enum, with a round-trip property for every message in each
+  language
 - the shared test vectors
 
 The CDDL (a schema language for CBOR) and the Markdown reference page
@@ -585,7 +588,8 @@ Checks:
 - golden bytes for the hello (saved expected output to compare against)
 - a vector corpus that each side writes and the other reads
 - fuzzing of the Rust decoder
-- Haskell round-trip properties
+- round-trip properties of every message in both languages, over the
+  generated generators
 - a cross-version CI matrix
 
 ### 4.4 Snapshot, who owns which facts, state blobs

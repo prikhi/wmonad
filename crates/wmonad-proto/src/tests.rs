@@ -4,8 +4,6 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use proptest::prelude::*;
-
 use crate::fixture::other::{Empty, Point, Sparse, SparseShade};
 use crate::fixture::sample::{
     Choice, Corners, Everything, EverythingInner, Exact, FRAME_CAP, Kind, Scores, Shaded,
@@ -215,61 +213,26 @@ fn a_oneof_without_exactly_one_key_is_refused() {
     );
 }
 
-fn inner() -> impl Strategy<Value = EverythingInner> {
-    ".*".prop_map(|name| EverythingInner { name })
-}
+/// The generated strategies nest: a `Tree` reaches a grandchild, through
+/// a list or a map, so the round trips see more than empty lists.
+#[test]
+fn the_generated_tree_strategy_nests() {
+    use proptest::strategy::{Strategy, ValueTree};
+    use proptest::test_runner::TestRunner;
 
-fn point() -> impl Strategy<Value = Point> {
-    (any::<i32>(), any::<i32>()).prop_map(|(x, y)| Point { x, y })
-}
+    use crate::fixture::arbitrary::{DEPTH, sample::any_tree};
+    use crate::fixture::sample::Tree;
 
-fn kind() -> impl Strategy<Value = Kind> {
-    prop_oneof![
-        Just(Kind::Unspecified),
-        Just(Kind::Normal),
-        Just(Kind::Dialog),
-    ]
-}
-
-fn choice() -> impl Strategy<Value = Choice> {
-    prop_oneof![
-        any::<u32>().prop_map(Choice::Number),
-        inner().prop_map(Choice::Inner),
-        point().prop_map(Choice::Point),
-    ]
-}
-
-prop_compose! {
-    fn any_everything()(
-        scalars in (any::<bool>(), any::<u32>(), any::<u64>(), any::<i32>(), any::<i64>()),
-        floats in (-1.0e6_f32..1.0e6, -1.0e12_f64..1.0e12),
-        text in ".*",
-        blob in prop::collection::vec(any::<u8>(), 0..64),
-        kind in kind(),
-        inner in inner(),
-        point in point(),
-        note in prop::option::of(".*"),
-        numbers in prop::collection::vec(any::<u32>(), 0..8),
-        inners in prop::collection::vec(inner(), 0..4),
-        marks in prop::collection::btree_map(".*", any::<u64>(), 0..4),
-        choice in choice(),
-        r#type in any::<u32>(),
-    ) -> Everything {
-        let (flag, small, large, signed_small, signed_large) = scalars;
-        Everything {
-            flag, small, large, signed_small, signed_large,
-            single: floats.0, double: floats.1,
-            text, blob, kind, inner, point, note, numbers, inners, marks, choice, r#type,
-        }
+    fn below(tree: &Tree) -> impl Iterator<Item = &Tree> {
+        tree.children.iter().chain(tree.named.values())
     }
-}
-
-proptest! {
-    #[test]
-    fn every_record_round_trips(value in any_everything()) {
-        let bytes = value.to_bytes().unwrap();
-        prop_assert_eq!(Everything::from_bytes(&bytes).unwrap(), value);
-    }
+    let mut runner = TestRunner::deterministic();
+    let strategy = any_tree(DEPTH);
+    let nested = (0..64).any(|_| {
+        let tree = strategy.new_tree(&mut runner).unwrap().current();
+        below(&tree).any(|child| below(child).next().is_some())
+    });
+    assert!(nested, "no tree of 64 reached a grandchild");
 }
 
 #[test]
