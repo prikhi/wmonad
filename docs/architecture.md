@@ -769,8 +769,9 @@ tags, for scratchpads and sticky windows (#112).
 - A tag belongs to an output (ADR 0025). Its identity is its home output
   (one monitor) plus its name. So `www` on the left output and `www` on
   the right output are two tags.
-- All of a window's tags share one home output. The window stores that
-  output once, so its tags cannot be on two outputs.
+- All of a placed window's tags share one home output. The window stores
+  that output once, so its tags cannot be on two outputs. A window that
+  waits for an output has no tags and no home output (ADR 0033).
 - Tags are dynamic, in tyrannical's style. They are created at run time
   from specs. Volatile tags vanish when empty. Rules can create tags.
 - A tag in the config's spec exists on every output, unless the spec

@@ -14,7 +14,6 @@ mod protocol;
 
 use std::cell::Cell;
 use std::ffi::{OsStr, OsString};
-use std::fmt;
 use std::fs::{self, DirBuilder, Permissions};
 use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
@@ -32,6 +31,7 @@ use smithay::reexports::calloop::{
 };
 use smithay::wayland::compositor::with_states;
 use smithay::wayland::shell::xdg::XdgToplevelSurfaceData;
+use thiserror::Error;
 use tracing::{debug, info, warn};
 
 use self::protocol::{LogLevel, MAX_LINE, Refusal, Request};
@@ -45,53 +45,27 @@ const MAX_BACKLOG: usize = 1024 * 1024;
 const MAX_CLIENTS: usize = 128;
 
 /// Why the control socket could not start.
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum ControlError {
     /// `XDG_RUNTIME_DIR` is unset or not an absolute path.
+    #[error("XDG_RUNTIME_DIR is unset or not an absolute path, so the control socket has no place")]
     NoRuntimeDir,
     /// The Wayland display name cannot be part of a file name.
+    #[error("the display name {} cannot name a control socket", .0.display())]
     DisplayName(OsString),
     /// The socket directory could not be made or read.
-    Directory(PathBuf, io::Error),
+    #[error("the control directory {path} failed: {err}", path = .0.display(), err = .1)]
+    Directory(PathBuf, #[source] io::Error),
     /// The socket directory is not a directory that this user owns.
+    #[error("{} is not a directory that this user owns", .0.display())]
     NotOurs(PathBuf),
     /// The socket could not be made.
-    Socket(PathBuf, io::Error),
+    #[error("the control socket {path} failed: {err}", path = .0.display(), err = .1)]
+    Socket(PathBuf, #[source] io::Error),
     /// The event loop did not take the socket.
-    EventLoop(smithay::reexports::calloop::Error),
+    #[error("the event loop refused the control socket: {0}")]
+    EventLoop(#[source] smithay::reexports::calloop::Error),
 }
-
-impl fmt::Display for ControlError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NoRuntimeDir => write!(
-                f,
-                "XDG_RUNTIME_DIR is unset or not an absolute path, so the control socket has no place"
-            ),
-            Self::DisplayName(name) => {
-                write!(
-                    f,
-                    "the display name {} cannot name a control socket",
-                    name.display()
-                )
-            }
-            Self::Directory(path, err) => {
-                write!(f, "the control directory {} failed: {err}", path.display())
-            }
-            Self::NotOurs(path) => write!(
-                f,
-                "{} is not a directory that this user owns",
-                path.display()
-            ),
-            Self::Socket(path, err) => {
-                write!(f, "the control socket {} failed: {err}", path.display())
-            }
-            Self::EventLoop(err) => write!(f, "the event loop refused the control socket: {err}"),
-        }
-    }
-}
-
-impl std::error::Error for ControlError {}
 
 /// A listening control socket. Dropping it stops the listener and removes
 /// the socket file. Connected clients stay until they hang up.

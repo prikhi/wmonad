@@ -1,60 +1,88 @@
 //! The ways starting or running a backend can fail.
 
-use std::fmt;
+use thiserror::Error;
 
 use crate::control::ControlError;
 
 /// Why the nested backend could not start or stopped with an error.
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum NestedError {
     /// The event loop could not be created or run.
-    EventLoop(smithay::reexports::calloop::Error),
+    #[error("the event loop failed: {0}")]
+    EventLoop(#[source] smithay::reexports::calloop::Error),
     /// The Wayland display or its socket could not be set up.
-    Wayland(std::io::Error),
+    #[error("the Wayland display could not start: {0}")]
+    Wayland(#[source] std::io::Error),
     /// The seat's keyboard could not load its keymap.
-    Keyboard(smithay::input::keyboard::Error),
+    #[error("the keyboard could not load its keymap: {0}")]
+    Keyboard(#[source] smithay::input::keyboard::Error),
     /// The window on the host session could not be opened.
-    Window(smithay::backend::winit::Error),
+    #[error("the nested window could not open: {0}")]
+    Window(#[source] smithay::backend::winit::Error),
     /// The control socket could not start.
+    #[error(transparent)]
     Control(ControlError),
 }
-
-impl fmt::Display for NestedError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::EventLoop(err) => write!(f, "the event loop failed: {err}"),
-            Self::Wayland(err) => write!(f, "the Wayland display could not start: {err}"),
-            Self::Keyboard(err) => write!(f, "the keyboard could not load its keymap: {err}"),
-            Self::Window(err) => write!(f, "the nested window could not open: {err}"),
-            Self::Control(err) => write!(f, "{err}"),
-        }
-    }
-}
-
-impl std::error::Error for NestedError {}
 
 /// Why the headless backend could not start, accept a client or run.
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum HeadlessError {
     /// The event loop could not be created or run.
-    EventLoop(smithay::reexports::calloop::Error),
+    #[error("the event loop failed: {0}")]
+    EventLoop(#[source] smithay::reexports::calloop::Error),
     /// The Wayland display, its socket or a client connection failed.
-    Wayland(std::io::Error),
+    #[error("the Wayland display failed: {0}")]
+    Wayland(#[source] std::io::Error),
     /// The seat's keyboard could not load its keymap.
-    Keyboard(smithay::input::keyboard::Error),
+    #[error("the keyboard could not load its keymap: {0}")]
+    Keyboard(#[source] smithay::input::keyboard::Error),
     /// The control socket could not start.
+    #[error(transparent)]
     Control(ControlError),
 }
 
-impl fmt::Display for HeadlessError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::EventLoop(err) => write!(f, "the event loop failed: {err}"),
-            Self::Wayland(err) => write!(f, "the Wayland display failed: {err}"),
-            Self::Keyboard(err) => write!(f, "the keyboard could not load its keymap: {err}"),
-            Self::Control(err) => write!(f, "{err}"),
-        }
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::path::PathBuf;
+
+    use super::*;
+
+    #[test]
+    fn an_error_that_wraps_a_cause_reports_it() {
+        let cause = || io::Error::other("no space left");
+        let reported = |err: &dyn std::error::Error| err.source().map(ToString::to_string);
+        assert_eq!(
+            reported(&NestedError::Wayland(cause())),
+            Some("no space left".to_owned())
+        );
+        assert_eq!(
+            reported(&HeadlessError::Wayland(cause())),
+            Some("no space left".to_owned())
+        );
+        assert_eq!(
+            reported(&ControlError::Socket(PathBuf::from("/run/x.sock"), cause())),
+            Some("no space left".to_owned())
+        );
+        assert_eq!(
+            reported(&ControlError::Directory(PathBuf::from("/run"), cause())),
+            Some("no space left".to_owned())
+        );
+        // A wrapped control error passes its own cause on, and its message.
+        assert_eq!(
+            reported(&HeadlessError::Control(ControlError::Socket(
+                PathBuf::from("/s"),
+                cause()
+            ))),
+            Some("no space left".to_owned())
+        );
+        // A wrapped control error is the cause itself, as its message is.
+        let control = NestedError::Control(ControlError::Socket(PathBuf::from("/s"), cause()));
+        assert_eq!(
+            control.to_string(),
+            "the control socket /s failed: no space left"
+        );
+        // Positive control: an error with no cause reports none.
+        assert_eq!(reported(&ControlError::NoRuntimeDir), None);
     }
 }
-
-impl std::error::Error for HeadlessError {}
