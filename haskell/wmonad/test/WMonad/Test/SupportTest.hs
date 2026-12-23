@@ -2,12 +2,13 @@
 module WMonad.Test.SupportTest (tests) where
 
 import Control.Exception (try)
+import Control.Monad (void)
 import Data.ByteString.Char8 qualified as BC
 import Network.Socket (Family (AF_UNIX), SocketType (Stream), close, defaultProtocol, socketPair)
 import Network.Socket.ByteString (sendAll)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
-import Test.Tasty.HUnit (Assertion, HUnitFailure, assertBool, testCase, (@?=))
-import WMonad.Test.Assert (assertInfix, assertNotInfix)
+import Test.Tasty.HUnit (Assertion, HUnitFailure (HUnitFailure), assertBool, testCase, (@?=))
+import WMonad.Test.Assert (assertInfix, assertMatch, assertNotInfix, assertRight)
 import WMonad.Test.Golden (differs)
 import WMonad.Test.Socket (recvExactly, recvLine)
 
@@ -19,6 +20,7 @@ tests =
             "test support"
             [ testCase "assertInfix fails without the fragment" infixFails
             , testCase "assertNotInfix fails with the fragment" notInfixFails
+            , testCase "assertRight and assertMatch fail with their hint and the value" bindingFails
             , testCase "a typed golden fails on another value and on a file that does not parse" goldenDiffers
             , testCase "the readers stop at their end" readersStop
             , testCase "the readers return a short read when the peer closes" readersShort
@@ -36,6 +38,21 @@ fails :: Assertion -> Assertion
 fails assertion = do
     result <- try @HUnitFailure assertion
     assertBool "the assertion passed" (either (const True) (const False) result)
+
+-- | The assertion fails, and its message holds each fragment.
+failsWith :: [String] -> Assertion -> Assertion
+failsWith fragments assertion =
+    try @HUnitFailure assertion >>= \case
+        Left (HUnitFailure _ message) -> mapM_ (`assertInfix` message) fragments
+        Right () -> assertBool "the assertion passed" False
+
+bindingFails :: Assertion
+bindingFails = do
+    assertRight "the parse" (Right 'a' :: Either Int Char) >>= (@?= 'a')
+    failsWith ["the parse", "Left 7"] (void (assertRight "the parse" (Left 7 :: Either Int Char)))
+    let small n = if n < (10 :: Int) then Just (n * 2) else Nothing
+    assertMatch "a small number" small 3 >>= (@?= 6)
+    failsWith ["a small number", "12"] (void (assertMatch "a small number" small 12))
 
 infixFails :: Assertion
 infixFails = do

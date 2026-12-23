@@ -16,11 +16,12 @@ import Data.Proxy (Proxy (Proxy))
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word32, Word8)
+import GHC.Stack (HasCallStack)
 import Hedgehog (Gen, Property, forAll, property, tripping)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
+import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
 import Text.Printf (printf)
 import WMonad.Protocol.Fixture.Other
@@ -39,6 +40,7 @@ import WMonad.Protocol.Generated.Log (
 import WMonad.Protocol.Generated.Session (Command (..), Event (..), Hello (..), HelloAck (..), HelloRefused (..), HelloVersion (..), ManageFinish (..), ManageStart (..))
 import WMonad.Protocol.Generated.Windows (Closed (..), Raise (..))
 import WMonad.Protocol.Wire (DecodeError (..), Framed (frameType), Problem (..), Wire, fromBytes, toBytes)
+import WMonad.Test.Assert (assertMatch)
 
 tests :: TestTree
 tests =
@@ -238,9 +240,13 @@ missingOrDoubled = do
 wrongType :: Assertion
 wrongType =
     -- {1: "x"}
-    case fromBytes @Exact (bytes [0xa1, 0x01, 0x61, 0x78]) of
-        Left (NotCbor _ _) -> pure ()
-        other -> assertFailure ("expected NotCbor, got " <> show other)
+    notCbor (fromBytes @Exact (bytes [0xa1, 0x01, 0x61, 0x78]))
+
+-- | The bytes are refused as not the CBOR the schema asks for.
+notCbor :: (HasCallStack, Show a) => Either DecodeError a -> Assertion
+notCbor = assertMatch "refused as not CBOR" $ \case
+    Left (NotCbor _ _) -> Just ()
+    _ -> Nothing
 
 trailing :: Assertion
 trailing = fromBytes @Exact (bytes [0xa1, 0x01, 0x05, 0x00, 0x00]) @?= Left (Trailing 2)
@@ -392,10 +398,6 @@ otherWidths = do
     let replaced old new = case findIndex (old `isPrefixOf`) (tails everythingHex) of
             Just at -> take at everythingHex <> new <> drop (at + length old) everythingHex
             Nothing -> error ("not in the bytes: " <> old)
-        notCbor :: (Show a) => Either DecodeError a -> Assertion
-        notCbor = \case
-            Left (NotCbor _ _) -> pure ()
-            other -> assertFailure ("expected NotCbor, got " <> show other)
     -- Positive control: the bytes as written decode.
     fromBytes (unhex everythingHex) @?= Right everything
     -- {1: 5}, the count in eight bytes.

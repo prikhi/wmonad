@@ -17,9 +17,9 @@ import System.FilePath ((</>))
 import System.IO.Error (doesNotExistErrorType, isDoesNotExistError, mkIOError)
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
-import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
+import Test.Tasty.HUnit (assertBool, testCase, (@?=))
 import WMonad.Runtime.Control
-import WMonad.Test.Assert (assertInfix, assertNotInfix)
+import WMonad.Test.Assert (assertInfix, assertMatch, assertNotInfix)
 import WMonad.Test.Socket (recvLine)
 
 tests :: TestTree
@@ -143,11 +143,17 @@ withServer answer body =
             bracket (forkIO serve) killThread $ \_ ->
                 body path (atomically (readTMVar received))
 
+-- | The error of a request that could not connect.
+cannotConnect :: Either ControlError Reply -> Maybe IOException
+cannotConnect = \case
+    Left (CannotConnect err) -> Just err
+    _ -> Nothing
+
 -- | The fields of an answer; any other result fails the test.
 answered :: Either ControlError Reply -> IO Aeson.Object
-answered = \case
-    Right (Answered fields) -> pure fields
-    other -> assertFailure ("not answered: " <> show other)
+answered = assertMatch "an answer" $ \case
+    Right (Answered fields) -> Just fields
+    _ -> Nothing
 
 exchangeAnswered :: IO ()
 exchangeAnswered =
@@ -177,6 +183,5 @@ exchangeNoSocket :: IO ()
 exchangeNoSocket =
     withSystemTempDirectory "wmonad-control" $ \dir -> do
         reply <- sendRequest (dir </> "missing.sock") Version
-        case reply of
-            Left (CannotConnect err) -> assertBool (show err) (isDoesNotExistError err)
-            other -> assertFailure ("connected: " <> show other)
+        err <- assertMatch "a socket that cannot be reached" cannotConnect reply
+        assertBool (show err) (isDoesNotExistError err)

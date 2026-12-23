@@ -8,11 +8,12 @@ import Data.ByteString qualified as ByteString
 import Data.Foldable (for_)
 import Data.Word (Word8)
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
+import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import Text.Printf (printf)
 import WMonad.Protocol.Generated.Session (Hello (..), HelloAck, HelloRefused (..), HelloVersion (..))
 import WMonad.Protocol.Wire (DecodeError (Trailing))
 import WMonad.Runtime.Frame
+import WMonad.Test.Assert (assertMatch, assertRight)
 
 tests :: TestTree
 tests =
@@ -52,9 +53,7 @@ hello = Hello{helloVersions = [HelloVersion{helloVersionMajor = 1, helloVersionM
 
 -- | The whole first frame of the bytes and what follows it.
 taken :: ByteString -> IO (Frame, ByteString)
-taken bytes = case takeFrame helloCap bytes of
-    Right (Just whole) -> pure whole
-    other -> assertFailure ("not a whole frame: " <> show other)
+taken bytes = assertRight "the frame" (takeFrame helloCap bytes) >>= assertMatch "a whole frame" id
 
 frameBytes :: Assertion
 frameBytes = do
@@ -100,9 +99,7 @@ notAFrame =
         , "821b0000000000000001" <> "a0" -- a type in eight bytes
         , "a0" -- a map, no array
         ]
-        $ \body -> case takeFrame helloCap (framed body) of
-            Left (NotAFrame _) -> pure ()
-            other -> assertFailure (body <> ": " <> show other)
+        $ \body -> assertMatch (body <> " refused as not a frame") notAFrame' (takeFrame helloCap (framed body))
 
 trailing :: Assertion
 trailing = do
@@ -115,26 +112,32 @@ indefinite = do
     frameMessage frame @?= Right HelloRefused{helloRefusedReason = "no"}
     -- A message that does not decode is refused for its own fault.
     (bad, _) <- taken (framed ("9f03" <> "a0" <> "ff"))
-    case frameMessage bad :: Either FrameError HelloRefused of
-        Left (BadMessage _) -> pure ()
-        other -> assertFailure ("an empty refusal read as " <> show other)
+    assertMatch "an empty refusal refused as a bad message" badMessage (frameMessage bad :: Either FrameError HelloRefused)
     -- Bytes after the break, and a missing break, are the message's fault,
     -- as `frame.rs` reports them too.
     (after, _) <- taken (framed ("9f03" <> "a101626e6f" <> "ff00"))
     (frameMessage after :: Either FrameError HelloRefused) @?= Left (BadMessage (Trailing 1))
     (unended, _) <- taken (framed ("9f03" <> "a101626e6f"))
-    case frameMessage unended :: Either FrameError HelloRefused of
-        Left (BadMessage _) -> pure ()
-        other -> assertFailure ("an array without its break read as " <> show other)
+    assertMatch "an array without its break refused as a bad message" badMessage (frameMessage unended :: Either FrameError HelloRefused)
     (longer, _) <- taken (framed ("9f03" <> "a101626e6f" <> "a0ff"))
-    case frameMessage longer :: Either FrameError HelloRefused of
-        Left (NotAFrame _) -> pure ()
-        other -> assertFailure ("three items read as " <> show other)
+    assertMatch "three items refused as not a frame" notAFrame' (frameMessage longer :: Either FrameError HelloRefused)
 
 typeWidths :: Assertion
 typeWidths =
     for_ ["01", "1801", "190001", "1a00000001"] $ \number ->
         fmap (fmap (frameNumber . fst)) (takeFrame helloCap (framed ("82" <> number <> "a0"))) @?= Right (Just 1)
+
+-- | A refusal of a body that is not a frame.
+notAFrame' :: Either FrameError a -> Maybe ()
+notAFrame' = \case
+    Left (NotAFrame _) -> Just ()
+    _ -> Nothing
+
+-- | A refusal of a message that does not decode.
+badMessage :: Either FrameError a -> Maybe ()
+badMessage = \case
+    Left (BadMessage _) -> Just ()
+    _ -> Nothing
 
 theMagic :: Assertion
 theMagic = do
