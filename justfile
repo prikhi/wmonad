@@ -88,7 +88,9 @@ test-hs *pattern:
     TASTY_PATTERN='{{ pattern }}' cargo run -q --locked -p xtask -- budget test-hs -- cabal test all --offline --test-show-details=direct
 
 # Regenerate the codecs from protocol/ (ADR 0007): the Rust codecs in
-# wmonad-proto, and those of its fixture schema for the crate's tests.
+# wmonad-proto and the Haskell ones in wmonad:runtime, and those of the
+# fixture schema for both sides' tests. The `wmonad-gen` flake check fails
+# when the committed codecs differ from what this writes.
 gen:
     cargo run -q --locked -p xtask -- gen
 
