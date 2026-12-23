@@ -532,11 +532,14 @@ impl Ctx<'_> {
 mod tests {
     use std::path::Path;
 
+    use test_assert::{assert_contains, assert_not_contains};
+
     use super::*;
     use crate::codegen::sample;
     use crate::codegen::schema::load;
 
     /// The fixture schema's Haskell, before fourmolu lays it out.
+    #[track_caller]
     fn fixture() -> Vec<File> {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let schema = load(
@@ -562,6 +565,7 @@ mod tests {
 
     /// The module of a family with one empty message, and the frame cap
     /// `cap` when it holds one.
+    #[track_caller]
     fn capped(cap: Option<u32>) -> String {
         let mut family = sample::family("session", vec![sample::record("Bye", &[])], Vec::new());
         family.frame_cap = cap;
@@ -577,16 +581,33 @@ mod tests {
     #[test]
     fn a_family_with_the_frame_cap_exports_it_and_imports_its_type() {
         let with = capped(Some(64));
-        assert!(with.contains("    frameCap,\n"), "{with}");
-        assert!(with.contains("import Data.Word (Word32)\n"), "{with}");
-        assert!(
-            with.contains("frameCap :: Word32\nframeCap = 64\n"),
-            "{with}"
+        assert_contains!(
+            "the module of a family with the frame cap",
+            "    frameCap,\n",
+            &with
+        );
+        assert_contains!(
+            "the module of a family with the frame cap",
+            "import Data.Word (Word32)\n",
+            &with
+        );
+        assert_contains!(
+            "the module of a family with the frame cap",
+            "frameCap :: Word32\nframeCap = 64\n",
+            &with
         );
         // Positive control: without the cap, neither appears.
         let without = capped(None);
-        assert!(!without.contains("frameCap"), "{without}");
-        assert!(!without.contains("Data.Word"), "{without}");
+        assert_not_contains!(
+            "the module of a family without the frame cap",
+            "frameCap",
+            &without
+        );
+        assert_not_contains!(
+            "the module of a family without the frame cap",
+            "Data.Word",
+            &without
+        );
     }
 
     #[test]

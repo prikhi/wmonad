@@ -1120,6 +1120,10 @@ fn enumeration(
 mod tests {
     use std::fmt::Write as _;
 
+    use test_assert::{
+        assert_contains, assert_err, assert_matches, assert_one, assert_some, assert_starts_with,
+    };
+
     use super::*;
     use crate::support::tree;
 
@@ -1127,6 +1131,7 @@ mod tests {
     const WINDOWS: &str = "wmonad/windows/v1/windows.proto";
 
     /// A schema root holding the options file and `files`.
+    #[track_caller]
     fn root(files: &[(&str, &str)]) -> tempfile::TempDir {
         let mut all = vec![(OPTIONS_FILE, OPTIONS)];
         all.extend_from_slice(files);
@@ -1159,17 +1164,24 @@ mod tests {
         )
     }
 
+    /// The schema loaded from the `windows` family `body`, documented.
+    #[track_caller]
     fn load_windows(body: &str) -> Result<Schema, LoadError> {
         load(root(&[(WINDOWS, &windows(&documented(body)))]).path(), &[])
     }
 
+    /// The refusals of a load that was refused.
+    #[track_caller]
     fn refused(result: Result<Schema, LoadError>) -> Vec<Refusal> {
-        match result {
-            Err(LoadError::Refused(found)) => found,
-            other => panic!("expected refusals, got {other:?}"),
-        }
+        assert_matches!(
+            "the result of the load",
+            result,
+            Err(LoadError::Refused(found)) => found
+        )
     }
 
+    /// What each refusal of the `windows` family `body` says is wrong.
+    #[track_caller]
     fn wrongs(body: &str) -> Vec<Wrong> {
         refused(load_windows(body))
             .into_iter()
@@ -1194,9 +1206,7 @@ mod tests {
             "enum Kind {\n  option (wmonad.enum_since) = 0;\n  KIND_NORMAL = 0 [(wmonad.value_since) = 0];\n  KIND_DIALOG = 2 [(wmonad.value_since) = 1];\n}\nmessage Window {\n  option (wmonad.message_since) = 0;\n  uint64 id = 1 [(wmonad.since) = 0];\n  optional string title = 3 [(wmonad.since) = 1];\n  repeated string tags = 4 [(wmonad.since) = 0];\n  map<string, uint32> marks = 5 [(wmonad.since) = 0];\n  Kind kind = 2 [(wmonad.since) = 0];\n  Place place = 6 [(wmonad.since) = 0];\n  message Rect {\n    option (wmonad.message_since) = 0;\n    int32 x = 1 [(wmonad.since) = 0];\n  }\n}\nmessage Place {\n  option (wmonad.message_since) = 0;\n  oneof place {\n    Window.Rect rect = 7 [(wmonad.since) = 0];\n    bool hidden = 6 [(wmonad.since) = 0];\n  }\n}\n",
         )
         .unwrap();
-        let [family] = schema.families.as_slice() else {
-            panic!("{schema:?}");
-        };
+        let family = assert_one!("the families of the schema", &schema.families);
         assert_eq!(
             (family.name.as_str(), family.file.as_str()),
             ("windows", WINDOWS)
@@ -1369,6 +1379,7 @@ mod tests {
     }
 
     /// The line and what of each refusal.
+    #[track_caller]
     fn placed(result: Result<Schema, LoadError>) -> Vec<(usize, Wrong)> {
         refused(result)
             .into_iter()
@@ -1479,12 +1490,12 @@ mod tests {
         let schema = load(dir.path(), &[]).unwrap();
         let names: Vec<&str> = schema.families.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, ["outputs", "windows"]);
-        let Body::Record(fields) = &schema.families[1].messages[0].body else {
-            panic!("{schema:?}");
-        };
-        let [on] = fields.as_slice() else {
-            panic!("{schema:?}");
-        };
+        let fields = assert_matches!(
+            "the body of the second family's first message",
+            &schema.families[1].messages[0].body,
+            Body::Record(fields) => fields
+        );
+        let on = assert_one!("the fields of the second family's first message", fields);
         assert_eq!(
             on.shape,
             Shape::Required(Type::Message(Name {
@@ -1601,15 +1612,18 @@ mod tests {
 
     #[test]
     fn the_package_and_the_path_must_match_the_family() {
-        let file = |package: &str| {
+        /// A family file of `package` with no element.
+        fn file(package: &str) -> String {
             format!("syntax = \"proto3\";\npackage {package};\nimport \"wmonad/options.proto\";\n")
-        };
-        let wrong = |path: &str, package: &str| {
+        }
+        /// What is wrong with that file at `path`.
+        #[track_caller]
+        fn wrong(path: &str, package: &str) -> Vec<Wrong> {
             refused(load(root(&[(path, &file(package))]).path(), &[]))
                 .into_iter()
                 .map(|r| r.what)
-                .collect::<Vec<_>>()
-        };
+                .collect()
+        }
         for package in ["wmonad.windows", "windows.v1", "wmonad.a.b.v1"] {
             assert_eq!(
                 wrong(WINDOWS, package),
@@ -1717,12 +1731,14 @@ mod tests {
     fn the_minor_version_is_the_highest_since_of_any_element() {
         // The sinces of a message, its field, a oneof's variant, an enum and
         // its value, in that order.
-        let minor = |[message, field, variant, enumeration, value]: [u32; 5]| {
+        /// The version of a schema whose elements have these sinces.
+        #[track_caller]
+        fn minor([message, field, variant, enumeration, value]: [u32; 5]) -> Version {
             let body = format!(
                 "message Window {{\n  option (wmonad.message_since) = {message};\n  optional uint64 id = 1 [(wmonad.since) = {field}];\n}}\nmessage Place {{\n  option (wmonad.message_since) = 0;\n  oneof place {{\n    bool hidden = 1 [(wmonad.since) = {variant}];\n  }}\n}}\nenum Kind {{\n  option (wmonad.enum_since) = {enumeration};\n  KIND_NORMAL = 0 [(wmonad.value_since) = {value}];\n}}\n"
             );
             load_windows(&body).unwrap().version
-        };
+        }
         assert_eq!(minor([0; 5]), Version { major: 1, minor: 0 });
         for at in 0..5 {
             let mut sinces = [1; 5];
@@ -1767,10 +1783,12 @@ mod tests {
             .path(),
             &[],
         ));
-        let held = found
-            .iter()
-            .find(|r| matches!(r.what, Wrong::HoldsItself { .. }))
-            .expect("the cycle is refused");
+        let held = assert_some!(
+            "the refusal of the message that holds itself",
+            found
+                .iter()
+                .find(|r| matches!(r.what, Wrong::HoldsItself { .. }))
+        );
         assert_eq!(
             (held.file.as_str(), &held.what),
             (
@@ -1803,16 +1821,18 @@ mod tests {
 
     #[test]
     fn a_broken_file_or_options_file_is_an_error() {
-        assert!(matches!(
+        assert_matches!(
+            "the load of a file that does not compile",
             load_windows("message {"),
             Err(LoadError::Compile(_))
-        ));
+        );
         let no_value_since = OPTIONS.replace("uint32 value_since = 50000;", "");
         let dir = tree(&[(OPTIONS_FILE, no_value_since.as_str())]);
-        assert!(matches!(
+        assert_matches!(
+            "the load with an options file that lacks an option",
             load(dir.path(), &[]),
             Err(LoadError::NoOption(VALUE_SINCE))
-        ));
+        );
     }
 
     /// A message `name` with one `uint32` field `field`, both documented.
@@ -1897,6 +1917,7 @@ mod tests {
     }
 
     /// The refusals of the `windows` family `body`, each with its line.
+    #[track_caller]
     fn at(body: &str) -> Vec<(usize, Wrong)> {
         refused(load_windows(body))
             .into_iter()
@@ -1946,7 +1967,9 @@ mod tests {
 
     #[test]
     fn a_family_named_like_a_module_the_code_uses_is_refused() {
-        let family = |name: &str| {
+        /// What is wrong with a family `name` of one plain message.
+        #[track_caller]
+        fn family(name: &str) -> Vec<Wrong> {
             let header = format!(
                 "syntax = \"proto3\";\npackage wmonad.{name}.v1;\nimport \"wmonad/options.proto\";\n"
             );
@@ -1961,8 +1984,8 @@ mod tests {
             ))
             .into_iter()
             .map(|r| r.what)
-            .collect::<Vec<_>>()
-        };
+            .collect()
+        }
         let family_bad = |name: &str, language| {
             bad(
                 Element::Family(name.to_owned()),
@@ -2169,16 +2192,21 @@ mod tests {
 
     #[test]
     fn a_refused_schema_lists_each_refusal() {
-        let err = load_windows("message A {\n}\nmessage B {\n}\n").unwrap_err();
+        let err = assert_err!(
+            "the load of two messages without their options",
+            load_windows("message A {\n}\nmessage B {\n}\n")
+        );
         let text = err.to_string();
-        assert!(
-            text.starts_with("the schema breaks 2 rule(s):\n  "),
-            "{text}"
+        assert_starts_with!(
+            "the error's text",
+            "the schema breaks 2 rule(s):\n  ",
+            &text
         );
         assert_eq!(text.lines().count(), 3, "{text}");
-        assert!(
-            text.contains("wmonad.windows.v1.B lacks (wmonad.message_since)"),
-            "{text}"
+        assert_contains!(
+            "the error's text",
+            "wmonad.windows.v1.B lacks (wmonad.message_since)",
+            &text
         );
     }
 
@@ -2192,11 +2220,12 @@ mod tests {
             },
         };
         let text = refusal.to_string();
-        assert!(
-            text.starts_with("wmonad/windows/v1/windows.proto:4: "),
-            "{text}"
+        assert_starts_with!(
+            "the refusal's text",
+            "wmonad/windows/v1/windows.proto:4: ",
+            &text
         );
-        assert!(text.contains("must be `optional`"), "{text}");
+        assert_contains!("the refusal's text", "must be `optional`", &text);
     }
 
     #[test]
@@ -2245,11 +2274,12 @@ mod tests {
             )),
             "wmonad/windows/v1/windows.proto:9: wire becomes the Haskell name Wire, which the generated code uses for something else; rename it"
         );
-        assert!(
-            at(Wrong::HoldsItself {
+        assert_contains!(
+            "the text of the refusal of a message that holds itself",
+            "wmonad.windows.v1.Node holds itself",
+            &at(Wrong::HoldsItself {
                 message: "wmonad.windows.v1.Node".to_owned()
             })
-            .contains("wmonad.windows.v1.Node holds itself"),
         );
     }
 }

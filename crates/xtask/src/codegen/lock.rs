@@ -288,6 +288,8 @@ fn ty(ty: &Type) -> String {
 
 #[cfg(test)]
 mod tests {
+    use test_assert::{assert_contains, assert_err, assert_matches, hint};
+
     use super::*;
     use crate::codegen::sample::{enumeration, family, record, schema};
     use crate::codegen::schema::{Family, Field, Name, Oneof, Variant};
@@ -334,19 +336,23 @@ mod tests {
     type Edit = (&'static str, fn(&mut Family));
 
     /// The record's fields.
+    #[track_caller]
     fn fields(family: &mut Family) -> &mut Vec<Field> {
-        match &mut family.messages[0].body {
-            Body::Record(fields) => fields,
-            Body::Union(_) => unreachable!("a record"),
-        }
+        assert_matches!(
+            "the body of the family's first message",
+            &mut family.messages[0].body,
+            Body::Record(fields) => fields
+        )
     }
 
     /// The union's variants.
+    #[track_caller]
     fn variants(family: &mut Family) -> &mut Vec<Variant> {
-        match &mut family.messages[1].body {
-            Body::Union(oneof) => &mut oneof.variants,
-            Body::Record(_) => unreachable!("a union"),
-        }
+        assert_matches!(
+            "the body of the family's second message",
+            &mut family.messages[1].body,
+            Body::Union(oneof) => &mut oneof.variants
+        )
     }
 
     fn edited(edit: fn(&mut Family)) -> String {
@@ -392,6 +398,7 @@ mod tests {
     }
 
     /// The fingerprint of [`windows`] with its record's first field of `shape`.
+    #[track_caller]
     fn edited_with(shape: Shape) -> String {
         let mut family = windows();
         fields(&mut family)[0].shape = shape;
@@ -447,20 +454,26 @@ mod tests {
         let before = fs::read_to_string(dir.path().join(LOCK)).unwrap();
         let mut changed = windows();
         changed.messages.push(record("Close", &[]));
-        let err = update(dir.path(), &schema(vec![changed])).unwrap_err();
-        assert!(
-            matches!(&err, LockError::Stale { version, .. } if version == "1.0"),
-            "{err:?}"
+        let err = assert_err!(
+            "the update with a schema that changed under its version",
+            update(dir.path(), &schema(vec![changed]))
         );
-        assert!(
-            err.to_string().contains("the next minor in its `since`"),
-            "{err}"
+        assert_matches!(
+            "the error of a schema that changed under its version",
+            &err,
+            LockError::Stale { version, .. } if version == "1.0"
+        );
+        assert_contains!(
+            "the error's text",
+            "the next minor in its `since`",
+            &err.to_string()
         );
         // A refused schema leaves the lock as it was.
         assert_eq!(fs::read_to_string(dir.path().join(LOCK)).unwrap(), before);
     }
 
     /// A repository root whose lock holds `lines` under its header.
+    #[track_caller]
     fn locked(lines: &str) -> tempfile::TempDir {
         tree(&[(LOCK, &format!("{HEADER}{lines}"))])
     }
@@ -472,10 +485,10 @@ mod tests {
             "1.0 {}\n1.1 {FORMAT}0000000000000001\n",
             fingerprint(&v1)
         ));
-        let err = update(dir.path(), &v1).unwrap_err();
-        assert!(
-            matches!(&err, LockError::Behind { version, newest } if version == "1.0" && newest == "1.1"),
-            "{err:?}"
+        assert_matches!(
+            "the update with a version below the newest of its major",
+            update(dir.path(), &v1),
+            Err(LockError::Behind { version, newest }) if version == "1.0" && newest == "1.1"
         );
         // Positive control: a newer version of another major is no bar.
         let other = locked(&format!(
@@ -490,10 +503,10 @@ mod tests {
         let dir = locked(&format!(
             "1.0 {FORMAT}0000000000000001\n1.0 {FORMAT}0000000000000002\n"
         ));
-        let err = update(dir.path(), &schema(vec![windows()])).unwrap_err();
-        assert!(
-            matches!(&err, LockError::Twice { version } if version == "1.0"),
-            "{err:?}"
+        assert_matches!(
+            "the update with a lock that holds a version twice",
+            update(dir.path(), &schema(vec![windows()])),
+            Err(LockError::Twice { version }) if version == "1.0"
         );
     }
 
@@ -516,9 +529,16 @@ mod tests {
         let path = dir.path().join(LOCK);
         // Write-only: a lock that is there but unreadable is not a new one.
         fs::set_permissions(&path, fs::Permissions::from_mode(0o200)).unwrap();
-        let err = update(dir.path(), &schema(vec![windows()])).unwrap_err();
+        let err = assert_err!(
+            "the update with a lock that cannot be read",
+            update(dir.path(), &schema(vec![windows()]))
+        );
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-        assert!(matches!(&err, LockError::Io { .. }), "{err:?}");
+        assert_matches!(
+            "the error of a lock that cannot be read",
+            &err,
+            LockError::Io { .. }
+        );
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             format!("{HEADER}1.0 fnv1a64-c1:0000000000000001\n")
@@ -535,12 +555,10 @@ mod tests {
             }]
         );
         for line in ["1.0", "1.0 a b"] {
-            assert!(
-                matches!(
-                    entries(&format!("# c\n{line}\n")),
-                    Err(LockError::Malformed { line: 2, .. })
-                ),
-                "{line}"
+            assert_matches!(
+                hint: hint!("the entries of a lock whose second line is").with(line),
+                entries(&format!("# c\n{line}\n")),
+                Err(LockError::Malformed { line: 2, .. })
             );
         }
     }
