@@ -88,8 +88,17 @@ refuses anything else, naming the construct and its line.
   license list does not name as GPL-compatible. cbor4ii is MIT.
   <https://github.com/prikhi/wmonad/issues/15#issuecomment-7944256231>,
   run 2026-12-22.
-- Thin: the generator's size is not measured. Tripwire: past 2,000 lines,
-  weigh hand-written codecs checked against the shared vectors.
+- The generator, without its tests, is 2,448 lines in
+  `crates/xtask/src/codegen/` at eb4f3ca. The fixture schema's 11 types
+  generate 1,055 formatted lines on the two sides, about 96 a type, and
+  hand-written codecs would cost about as much, with every field written
+  twice. So the generator breaks even near 25 types, and M0 and M1 bring
+  more: `docs/architecture.md` names 14 protocol types for them, beside
+  the event and command unions with a type for each variant. Counted with
+  `wc -l` on 2026-12-22. It writes every construct this record allows,
+  and the roadmap asks for none it lacks. Tripwire: a schema that needs a
+  construct this record does not list reopens the choice between growing
+  the generator and writing that part by hand.
 
 ## Alternatives
 
@@ -135,3 +144,6 @@ frames dump without a schema.
   unknown case. Also: one option name per kind of element, a oneof alone
   in its message, a comment on every element, and empty lists may be left
   out. The codec libraries are named (#15).
+- 2026-12-22: measured the generator against the codecs it replaces, and
+  replaced the 2,000-line tripwire with one on a construct the generator
+  lacks (#366).
