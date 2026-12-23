@@ -1,0 +1,33 @@
+// The outputs family: the screens the compositor shows windows on.
+//
+// Like every file under protocol/, only the IDL is used: the wire is CBOR
+// (docs/adr/0007).
+syntax = "proto3";
+
+package wmonad.outputs.v1;
+
+import "wmonad/options.proto";
+
+// A rectangle in physical pixels.
+message Rect {
+  option (wmonad.message_since) = 0;
+
+  // The left edge.
+  int32 x = 1 [(wmonad.since) = 0];
+  // The top edge.
+  int32 y = 2 [(wmonad.since) = 0];
+  // The width.
+  uint32 width = 3 [(wmonad.since) = 0];
+  // The height.
+  uint32 height = 4 [(wmonad.since) = 0];
+}
+
+// An output was connected, or a connected output changed its rectangle.
+message Connected {
+  option (wmonad.message_since) = 0;
+
+  // The output's connector name, such as `DP-1`.
+  string output = 1 [(wmonad.since) = 0];
+  // Where the output sits in the layout of all outputs.
+  Rect rect = 2 [(wmonad.since) = 0];
+}

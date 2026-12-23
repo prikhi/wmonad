@@ -318,7 +318,7 @@ fn unhex(hex: &str) -> Vec<u8> {
 }
 
 /// `bytes` as hex.
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().fold(String::new(), |mut hex, b| {
         write!(hex, "{b:02x}").unwrap();
         hex

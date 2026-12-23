@@ -25,13 +25,18 @@ import Test.Tasty.Hedgehog (testProperty)
 import Text.Printf (printf)
 import WMonad.Protocol.Fixture.Other
 import WMonad.Protocol.Fixture.Sample
-import WMonad.Protocol.Wire (DecodeError (..), Framed (frameType), Problem (..), fromBytes, toBytes)
+import WMonad.Protocol.Generated.Session (Command (..), Event (..), Hello (..), HelloAck (..), HelloRefused (..), HelloVersion (..), ManageFinish (..), ManageStart (..))
+import WMonad.Protocol.Generated.Windows (Closed (..), Raise (..))
+import WMonad.Protocol.Wire (DecodeError (..), Framed (frameType), Problem (..), Wire, fromBytes, toBytes)
 
 tests :: TestTree
 tests =
     testGroup
         "Protocol"
-        [ testCase "a framed message has its type and the schema its cap" framed
+        [ testCase "the hello messages write their frozen bytes" frozenHello
+        , testCase "the hello messages are frame types 1 to 3" helloTypes
+        , testCase "a cycle writes its events and commands as oneofs" cycleBytes
+        , testCase "a framed message has its type and the schema its cap" framed
         , testCase "a record with every shape round-trips" everyShape
         , testCase "a record with every shape writes the bytes the Rust codecs write" sharedBytes
         , testCase "a record is a map with integer keys" integerKeys
@@ -142,6 +147,33 @@ leftOut = do
     ByteString.take 1 (toBytes everything) @?= bytes [0xa0 + 18]
     ByteString.take 1 (toBytes sparse) @?= bytes [0xa0 + 14]
     fromBytes (toBytes sparse) @?= Right sparse
+
+{- | The bytes of the frozen hello (ADR 0034), as the Rust test
+@bytes.rs@ holds them. They never change.
+-}
+frozenHello :: Assertion
+frozenHello = do
+    let version = HelloVersion{helloVersionMajor = 1, helloVersionMaxMinor = 3}
+    same (Hello{helloVersions = [version], helloBuild = Just "b"}) "a20181a201010203026162"
+    same (Hello{helloVersions = [version], helloBuild = Nothing}) "a10181a201010203"
+    same (HelloAck{helloAckMajor = 1, helloAckMinor = 3}) "a201010203"
+    same (HelloRefused{helloRefusedReason = "no"}) "a101626e6f"
+
+-- | The message writes these bytes and reads back from them.
+same :: (Wire a, Eq a, Show a) => a -> String -> Assertion
+same message expected = do
+    hex (toBytes message) @?= expected
+    fromBytes (unhex expected) @?= Right message
+
+-- | A cycle's bytes, as the Rust test @bytes.rs@ holds them.
+cycleBytes :: Assertion
+cycleBytes = do
+    same (ManageStart{manageStartSeq = 7, manageStartNow = 1000, manageStartEvents = [EventWindowClosed (Closed 5)]}) "a30107021903e80381a103a10105"
+    same (ManageFinish{manageFinishSeq = 7, manageFinishCommands = [CommandRaise (Raise 5)]}) "a201070281a103a10105"
+
+helloTypes :: Assertion
+helloTypes =
+    [frameType (Proxy @Hello), frameType (Proxy @HelloAck), frameType (Proxy @HelloRefused)] @?= [1, 2, 3]
 
 framed :: Assertion
 framed = do
