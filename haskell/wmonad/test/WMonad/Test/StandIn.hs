@@ -1,14 +1,16 @@
-{- | Stand-in WMs: this test program started again with one end of a
-socket pair as its standard input, as the compositor starts a WM. The
-test plays the compositor on the other end.
+{- | Stand-ins: this test program started again in a role, for a test
+that needs a process of its own. A stand-in WM gets one end of a socket
+pair as its standard input, as the compositor starts a WM, and the test
+plays the compositor on the other end.
 
-A stand-in has a role, which the test program's @main@ reads from
-'roleVariable' to pick what the stand-in runs.
+The test program's @main@ reads the role from 'roleVariable' to pick
+what the stand-in runs.
 -}
 module WMonad.Test.StandIn (
     roleVariable,
     withStandIn,
     standInConfig,
+    roleProcess,
 ) where
 
 import Control.Exception (finally)
@@ -56,12 +58,22 @@ withStandIn role test = do
 stdin. Starting it closes our copy of the handle.
 -}
 standInConfig :: String -> Handle -> IO (ProcessConfig () () ())
-standInConfig role stdinHandle = do
+standInConfig role stdinHandle = setStdin (useHandleClose stdinHandle) <$> roleProcess role []
+
+{- | This test program in @role@, with the variables set over this
+program's environment.
+-}
+roleProcess :: String -> [(String, String)] -> IO (ProcessConfig () () ())
+roleProcess role variables = do
     exe <- getExecutablePath
     environment <- getEnvironment
+    let overridden = map fst variables
     pure
-        ( setStdin (useHandleClose stdinHandle)
-            . setEnv ((roleVariable, role) : environment)
+        ( setEnv
+            ( (roleVariable, role)
+                : variables
+                    <> filter ((`notElem` (roleVariable : overridden)) . fst) environment
+            )
             . setCloseFds True
             $ proc exe []
         )

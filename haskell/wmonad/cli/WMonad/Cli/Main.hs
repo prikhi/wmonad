@@ -1,5 +1,6 @@
-{- | The @wmonad@ command. Today it has one subcommand, @wmonad msg@, which
-sends a request to the running compositor and prints its reply.
+{- | The @wmonad@ command. @wmonad --nested@ builds the config and starts
+the compositor with it, and @wmonad msg@ sends a request to the running
+compositor and prints its reply.
 -}
 module WMonad.Cli.Main (main) where
 
@@ -7,8 +8,9 @@ import Data.Aeson qualified as Aeson
 import Data.Text qualified as T
 import System.Environment (getArgs, lookupEnv)
 import System.Exit (ExitCode (ExitFailure), exitSuccess, exitWith)
-import WMonad.Cli (Command (Send, ShowHelp), helpFor, parseCommand, refusalTeaching)
+import WMonad.Cli (Command (Send, ShowHelp, Start), helpFor, parseCommand, refusalTeaching)
 import WMonad.Cli.Console (showError, showHelp, showReply)
+import WMonad.Cli.Start (start)
 import WMonad.Runtime.Control (
     Refusal (Refusal),
     Reply (Answered, Refused),
@@ -27,6 +29,7 @@ main = do
         Left err -> usageError args err
         Right (ShowHelp for) -> showHelp (helpFor for) *> exitSuccess
         Right (Send request) -> send request
+        Right (Start backend) -> start backend
 
 -- | Send the request to the session's compositor and print its reply.
 send :: Request -> IO ()

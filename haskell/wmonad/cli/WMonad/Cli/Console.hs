@@ -6,11 +6,15 @@ module WMonad.Cli.Console (
     showHelp,
     showReply,
     showError,
+    showMessage,
+    showOutput,
 ) where
 
+import Data.ByteString qualified as BS
 import Data.ByteString.Lazy (ByteString)
 import Data.ByteString.Lazy.Char8 qualified as BLC
-import System.IO (hPutStr, stderr)
+import System.IO (hPutStr, hPutStrLn, stderr)
+import WMonad.Cli.Build (Message (Message), Severity (Failure, Notice, Success, Warning))
 
 -- | Print help text on stdout.
 showHelp :: String -> IO ()
@@ -23,3 +27,19 @@ showReply = BLC.putStrLn
 -- | Print an error on stderr, as written.
 showError :: String -> IO ()
 showError = hPutStr stderr
+
+{- | Print a message of the front door on stderr, as one line that starts
+with the program's name and, for a failure or a warning, the severity.
+-}
+showMessage :: Message -> IO ()
+showMessage (Message severity text) = hPutStrLn stderr ("wmonad: " <> label <> text)
+  where
+    label = case severity of
+        Failure -> "error: "
+        Warning -> "warning: "
+        Notice -> ""
+        Success -> ""
+
+-- | Print another tool's output on stderr, byte for byte.
+showOutput :: BS.ByteString -> IO ()
+showOutput = BS.hPut stderr
