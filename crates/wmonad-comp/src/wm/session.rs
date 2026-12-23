@@ -1,0 +1,430 @@
+//! A joined WM's session on its socket: the compositor's side of the
+//! manage cycle (`docs/architecture.md`, sections 4.1 and 4.7).
+//!
+//! [`WmSession::open`] takes the socket a hello agreed on. The compositor
+//! pushes events with [`WmSession::push`]; on the loop's next idle turn
+//! they go out in one `ManageStart`, unless a cycle is in flight, when
+//! they wait for its answer. The WM's `ManageFinish` for the cycle in
+//! flight is reported as the commands to apply together; one for another
+//! cycle is late and dropped.
+//!
+//! The socket is read and written without blocking, through one calloop
+//! source. What waits to be written is bounded at 32 MiB, two frames at
+//! the cap: past it the WM is hung. That bound is the last guard, for a WM
+//! that answers without reading; a WM that stops reading stops answering,
+//! which the cycle's deadline catches (#56). A frame over the cap, one that
+//! does not decode, or one the WM may not send ends the session, as does
+//! the WM closing its end. The end shuts the socket down, so the WM exits
+//! at its end of file, and the supervisor counts the failure.
+
+use std::cell::RefCell;
+use std::io::{self, ErrorKind, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::rc::Rc;
+
+use smithay::reexports::calloop::generic::{Generic, NoIoDrop};
+use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
+use thiserror::Error;
+use tracing::{debug, warn};
+use wmonad_proto::EncodeError;
+use wmonad_proto::frame::{self, FrameError};
+use wmonad_proto::generated::log::LogBatch;
+use wmonad_proto::generated::session::{Command, Event, FRAME_CAP, ManageFinish};
+use wmonad_proto::wire::Framed;
+
+use super::cycle::{Answer, Cycles};
+use super::exchange::Agreed;
+use crate::log::Clock;
+
+/// How much may wait to be written to the WM: two frames at the cap.
+pub const OUTPUT_CAP: usize = 2 * FRAME_CAP as usize;
+
+/// What a session tells the compositor.
+#[derive(Debug)]
+pub enum SessionReport {
+    /// The WM's answer to the cycle in flight: apply these together.
+    Commands(Vec<Command>),
+    /// The session ended, and its socket is shut down.
+    Ended(SessionEnd),
+}
+
+/// Why a session ended.
+#[derive(Debug, Error)]
+pub enum SessionEnd {
+    /// The WM closed its end.
+    #[error("the WM closed its socket")]
+    Closed,
+    /// A frame from the WM is over the cap or does not decode.
+    #[error("the WM sent a bad frame: {0}")]
+    Frame(#[source] FrameError),
+    /// The WM sent a frame of a type it may not send.
+    #[error("the WM sent a frame of type {0}, which it may not send")]
+    Unexpected(u32),
+    /// More than [`OUTPUT_CAP`] bytes waited for the WM to read.
+    #[error("the WM read too slowly: over {OUTPUT_CAP} bytes waited for it")]
+    Hung,
+    /// The socket failed.
+    #[error("the WM's socket failed: {0}")]
+    Io(#[source] io::Error),
+    /// A `ManageStart` is longer than a frame may be.
+    #[error("a ManageStart of {length} bytes is over the frame cap of {FRAME_CAP}")]
+    StartOverCap {
+        /// The frame's length.
+        length: usize,
+    },
+    /// A `ManageStart` did not encode.
+    #[error("a ManageStart did not encode: {0}")]
+    Encode(#[source] EncodeError),
+}
+
+/// Why a session could not open.
+#[derive(Debug, Error)]
+pub enum SessionError {
+    /// The socket could not be watched.
+    #[error("the WM's socket could not be watched: {0}")]
+    Watch(String),
+    /// The socket could not be copied for its reader.
+    #[error("the WM's socket could not be copied: {0}")]
+    Socket(#[source] io::Error),
+}
+
+/// A joined WM's session, for the compositor to push events to.
+pub struct WmSession<D: 'static> {
+    shared: Rc<Shared<D>>,
+}
+
+impl<D: 'static> std::fmt::Debug for WmSession<D> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WmSession")
+            .field("ended", &self.ended())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Where a session reports.
+type Report<D> = Box<dyn FnMut(SessionReport, &mut D)>;
+
+/// The session's state and its report, apart, so a report never runs
+/// while the state is borrowed.
+struct Shared<D: 'static> {
+    state: RefCell<State<D>>,
+    report: RefCell<Report<D>>,
+}
+
+/// The session's state.
+struct State<D: 'static> {
+    handle: LoopHandle<'static, D>,
+    socket: UnixStream,
+    clock: Box<dyn Clock>,
+    cycles: Cycles,
+    /// What came from the WM that is not a whole frame yet.
+    input: Vec<u8>,
+    /// What waits to be written to the WM, from `written` on.
+    output: Vec<u8>,
+    /// How much of `output` is written already.
+    written: usize,
+    /// The socket's source, which reads it and writes what waits.
+    reader: Option<RegistrationToken>,
+    /// Whether an idle turn will start a cycle.
+    flush_due: bool,
+    ended: bool,
+}
+
+impl<D: 'static> WmSession<D> {
+    /// Run the session of `agreed` on the event loop, reading the bytes
+    /// that came after the hello first. `clock` gives each cycle its
+    /// `now`, on the clock the session start was sent from, and `report`
+    /// hears each answer and the end.
+    ///
+    /// # Errors
+    ///
+    /// When the socket cannot be watched. The socket is then closed, as it
+    /// drops.
+    pub fn open(
+        handle: &LoopHandle<'static, D>,
+        agreed: Agreed,
+        clock: impl Clock,
+        report: impl FnMut(SessionReport, &mut D) + 'static,
+    ) -> Result<Self, SessionError> {
+        let reading = agreed.socket.try_clone().map_err(SessionError::Socket)?;
+        let shared = Rc::new(Shared {
+            state: RefCell::new(State {
+                handle: handle.clone(),
+                socket: agreed.socket,
+                clock: Box::new(clock),
+                cycles: Cycles::new(),
+                input: agreed.rest,
+                output: Vec::new(),
+                written: 0,
+                reader: None,
+                flush_due: false,
+                ended: false,
+            }),
+            report: RefCell::new(Box::new(report)),
+        });
+        let ready = Rc::clone(&shared);
+        let reader = handle
+            .insert_source(
+                Generic::new(reading, Interest::BOTH, Mode::Edge),
+                move |_, socket, data| Ok(on_ready(&ready, socket, data)),
+            )
+            .map_err(|err| SessionError::Watch(err.error.to_string()))?;
+        shared.state.borrow_mut().reader = Some(reader);
+        let first = Rc::clone(&shared);
+        // The bytes after the hello may hold whole frames already.
+        handle.insert_idle(move |data| take_frames(&first, data));
+        Ok(Self { shared })
+    }
+
+    /// Keep an event for the next cycle, which starts on the loop's next
+    /// idle turn unless one is in flight.
+    pub fn push(&self, event: Event) {
+        let mut state = self.shared.state.borrow_mut();
+        if state.ended {
+            return;
+        }
+        state.cycles.push(event);
+        drop(state);
+        schedule_flush(&self.shared);
+    }
+
+    /// Whether the session ended.
+    #[must_use]
+    pub fn ended(&self) -> bool {
+        self.shared.state.borrow().ended
+    }
+}
+
+/// Start a cycle on the loop's next idle turn, once.
+fn schedule_flush<D: 'static>(shared: &Rc<Shared<D>>) {
+    let handle = {
+        let mut state = shared.state.borrow_mut();
+        if state.flush_due || state.ended {
+            return;
+        }
+        state.flush_due = true;
+        state.handle.clone()
+    };
+    let due = Rc::clone(shared);
+    handle.insert_idle(move |data| flush(&due, data));
+}
+
+/// Start a cycle if one can start, and write what waits.
+fn flush<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
+    let started = {
+        let mut state = shared.state.borrow_mut();
+        state.flush_due = false;
+        if state.ended {
+            return;
+        }
+        let now = u64::try_from(state.clock.mono().as_millis()).unwrap_or(u64::MAX);
+        state.cycles.start(now)
+    };
+    let Some(start) = started else {
+        return;
+    };
+    let bytes = match frame::encode_frame(&start) {
+        Ok(bytes) => bytes,
+        Err(err) => return end(shared, SessionEnd::Encode(err), data),
+    };
+    // The frame's body, after its four bytes of length, is what the cap
+    // bounds.
+    let length = bytes.len().saturating_sub(4);
+    if length > FRAME_CAP as usize {
+        return end(shared, SessionEnd::StartOverCap { length }, data);
+    }
+    let over = {
+        let mut state = shared.state.borrow_mut();
+        let over = state.output.len() - state.written + bytes.len() > OUTPUT_CAP;
+        if !over {
+            state.output.extend(bytes);
+        }
+        over
+    };
+    if over {
+        return end(shared, SessionEnd::Hung, data);
+    }
+    write_out(shared, data);
+}
+
+/// Write what waits until the socket would block. The socket's source
+/// writes the rest once it is writable again.
+fn write_out<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
+    let failed = {
+        let mut state = shared.state.borrow_mut();
+        let mut failed = None;
+        while state.written < state.output.len() {
+            let written = (&state.socket).write(&state.output[state.written..]);
+            match written {
+                Ok(0) => {
+                    failed = Some(io::Error::from(ErrorKind::WriteZero));
+                    break;
+                }
+                Ok(count) => {
+                    state.written += count;
+                }
+                Err(err) if err.kind() == ErrorKind::WouldBlock => break,
+                Err(err) if err.kind() == ErrorKind::Interrupted => {}
+                Err(err) => {
+                    failed = Some(err);
+                    break;
+                }
+            }
+        }
+        if state.written == state.output.len() {
+            state.output.clear();
+            state.written = 0;
+        }
+        failed
+    };
+    if let Some(err) = failed {
+        end(shared, SessionEnd::Io(err), data);
+    }
+}
+
+/// The socket is readable or writable: read all that came and act on its
+/// frames, then write what waits. Edge-triggered, so both run until the
+/// socket would block.
+fn on_ready<D: 'static>(
+    shared: &Rc<Shared<D>>,
+    socket: &NoIoDrop<UnixStream>,
+    data: &mut D,
+) -> PostAction {
+    // While the source runs, `end` must not remove it: it removes itself
+    // by its answer.
+    let token = shared.state.borrow_mut().reader.take();
+    // `Read` is for a shared reference to a socket, so the source's copy
+    // reads through one.
+    let mut stream: &UnixStream = socket;
+    let mut buf = [0_u8; 16_384];
+    loop {
+        match stream.read(&mut buf) {
+            Ok(0) => {
+                take_frames(shared, data);
+                return closing(shared, SessionEnd::Closed, data);
+            }
+            Ok(count) => {
+                shared
+                    .state
+                    .borrow_mut()
+                    .input
+                    .extend_from_slice(&buf[..count]);
+                // Act on each frame as it comes, so a frame over the cap
+                // ends the session before more of it is read.
+                take_frames(shared, data);
+                if shared.state.borrow().ended {
+                    return PostAction::Remove;
+                }
+            }
+            Err(err) if err.kind() == ErrorKind::WouldBlock => break,
+            Err(err) if err.kind() == ErrorKind::Interrupted => {}
+            Err(err) => return closing(shared, SessionEnd::Io(err), data),
+        }
+    }
+    take_frames(shared, data);
+    write_out(shared, data);
+    let mut state = shared.state.borrow_mut();
+    if state.ended {
+        PostAction::Remove
+    } else {
+        state.reader = token;
+        PostAction::Continue
+    }
+}
+
+/// End the session from inside its socket's source, which removes itself.
+fn closing<D: 'static>(shared: &Rc<Shared<D>>, why: SessionEnd, data: &mut D) -> PostAction {
+    end(shared, why, data);
+    PostAction::Remove
+}
+
+/// Act on each whole frame that came from the WM.
+fn take_frames<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
+    loop {
+        let taken = {
+            let mut state = shared.state.borrow_mut();
+            if state.ended {
+                return;
+            }
+            let (frame, rest_len) = match frame::take_frame(FRAME_CAP, &state.input) {
+                Ok(Some((frame, rest))) => (decode(frame), rest.len()),
+                Ok(None) => return,
+                Err(err) => (Err(SessionEnd::Frame(err)), 0),
+            };
+            let used = state.input.len() - rest_len;
+            state.input.drain(..used);
+            frame
+        };
+        match taken {
+            Ok(Taken::Finish(finish)) => {
+                let answer = shared.state.borrow_mut().cycles.finish(finish);
+                match answer {
+                    Answer::Apply(commands) => {
+                        {
+                            let mut report = shared.report.borrow_mut();
+                            report(SessionReport::Commands(commands), data);
+                        }
+                        schedule_flush(shared);
+                    }
+                    Answer::Late { seq } => warn!(seq, "dropped a late answer from the WM"),
+                }
+            }
+            // The hub takes the WM's records with #443.
+            Ok(Taken::Batch(records)) => debug!(records, "dropped the WM's log batch"),
+            Err(why) => return end(shared, why, data),
+        }
+    }
+}
+
+/// A frame the WM may send, read.
+enum Taken {
+    /// An answer to a cycle.
+    Finish(ManageFinish),
+    /// A batch of log records, with how many it held.
+    Batch(usize),
+}
+
+/// Read a frame as one the WM may send.
+fn decode(frame: frame::Frame<'_>) -> Result<Taken, SessionEnd> {
+    if frame.number == ManageFinish::FRAME_TYPE {
+        frame
+            .message()
+            .map(Taken::Finish)
+            .map_err(SessionEnd::Frame)
+    } else if frame.number == LogBatch::FRAME_TYPE {
+        frame
+            .message::<LogBatch>()
+            .map(|batch| Taken::Batch(batch.records.len()))
+            .map_err(SessionEnd::Frame)
+    } else {
+        Err(SessionEnd::Unexpected(frame.number))
+    }
+}
+
+/// End the session once: stop watching the socket, shut it down, and
+/// report why.
+fn end<D: 'static>(shared: &Rc<Shared<D>>, why: SessionEnd, data: &mut D) {
+    {
+        let mut state = shared.state.borrow_mut();
+        if state.ended {
+            return;
+        }
+        state.ended = true;
+        let handle = state.handle.clone();
+        if let Some(reader) = state.reader.take() {
+            handle.remove(reader);
+        }
+        state.output.clear();
+        state.written = 0;
+        if let Err(err) = state.socket.shutdown(std::net::Shutdown::Both) {
+            debug!(%err, "the WM's socket was closed already");
+        }
+    }
+    if matches!(why, SessionEnd::Closed) {
+        debug!(%why, "the WM's session ended");
+    } else {
+        warn!(%why, "the WM's session ended");
+    }
+    let mut report = shared.report.borrow_mut();
+    report(SessionReport::Ended(why), data);
+}
