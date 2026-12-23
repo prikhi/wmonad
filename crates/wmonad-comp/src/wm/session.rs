@@ -43,7 +43,12 @@ pub const OUTPUT_CAP: usize = 2 * FRAME_CAP as usize;
 #[derive(Debug)]
 pub enum SessionReport {
     /// The WM's answer to the cycle in flight: apply these together.
-    Commands(Vec<Command>),
+    Commands {
+        /// The cycle's number.
+        seq: u64,
+        /// Its commands.
+        commands: Vec<Command>,
+    },
     /// The session ended, and its socket is shut down.
     Ended(SessionEnd),
 }
@@ -357,16 +362,19 @@ fn take_frames<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
         };
         match taken {
             Ok(Taken::Finish(finish)) => {
+                let seq = finish.seq;
                 let answer = shared.state.borrow_mut().cycles.finish(finish);
                 match answer {
                     Answer::Apply(commands) => {
                         {
                             let mut report = shared.report.borrow_mut();
-                            report(SessionReport::Commands(commands), data);
+                            report(SessionReport::Commands { seq, commands }, data);
                         }
                         schedule_flush(shared);
                     }
-                    Answer::Late { seq } => warn!(seq, "dropped a late answer from the WM"),
+                    Answer::Late { seq: late } => {
+                        warn!(seq = late, "dropped a late answer from the WM")
+                    }
                 }
             }
             // The hub takes the WM's records with #443.

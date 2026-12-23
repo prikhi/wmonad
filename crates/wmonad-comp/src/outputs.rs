@@ -54,6 +54,7 @@ impl Comp {
             output: output.clone(),
             global,
         });
+        self.output_placed(name);
         output
     }
 
@@ -69,8 +70,8 @@ impl Comp {
         true
     }
 
-    /// Change the size of an existing output.
-    pub(crate) fn resize_output(output: &Output, size: Size<i32, Physical>) {
+    /// Change the size of an existing output, and tell the WM.
+    pub(crate) fn resize_output(&self, output: &Output, size: Size<i32, Physical>) {
         output.change_current_state(
             Some(Mode {
                 size,
@@ -80,5 +81,6 @@ impl Comp {
             None,
             None,
         );
+        self.output_placed(&output.name());
     }
 }

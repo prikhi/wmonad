@@ -21,9 +21,15 @@ use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_ba
 use wmonad_comp::chords::ReservedAction;
 use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{Level, Value};
+use wmonad_comp::wm::exchange::Agreed;
+use wmonad_proto::generated::outputs::{Connected, Rect};
+use wmonad_proto::generated::session::{Command, Event, HelloAck, ManageFinish, ManageStart};
+use wmonad_proto::generated::windows::{Closed, Raise, SetGeometry};
+use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::Fixture;
 use wmonad_test_support::keys::{A, ENTER, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
 use wmonad_test_support::log::capture;
+use wmonad_test_support::wm::FakeWm;
 
 /// What the test client has seen.
 #[derive(Default)]
@@ -37,6 +43,8 @@ struct Seen {
     mods_depressed: u32,
     /// Each pressed key with the modifiers held when it arrived.
     keys_with_mods: Vec<(u32, u32)>,
+    /// The size of each toplevel configure, in order.
+    sizes: Vec<(i32, i32)>,
 }
 
 impl Seen {
@@ -157,7 +165,20 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Seen {
 
 wayland_client::delegate_noop!(Seen: ignore wl_compositor::WlCompositor);
 wayland_client::delegate_noop!(Seen: ignore wl_surface::WlSurface);
-wayland_client::delegate_noop!(Seen: ignore xdg_toplevel::XdgToplevel);
+impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Seen {
+    fn event(
+        state: &mut Self,
+        _: &xdg_toplevel::XdgToplevel,
+        event: xdg_toplevel::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_toplevel::Event::Configure { width, height, .. } = event {
+            state.sizes.push((width, height));
+        }
+    }
+}
 
 /// A client connected to a headless compositor.
 struct Client {
@@ -422,4 +443,141 @@ fn waits_control_dump_state_lists_a_mapped_window() {
         &window["geometry"]["width"],
         Json::is_number,
     );
+}
+
+/// Join a fake WM to the compositor: the compositor's end of its socket
+/// runs the manage cycle, and the fake plays the WM.
+#[track_caller]
+fn join_fake_wm(headless: &mut Headless) -> FakeWm {
+    let (socket, wm) = FakeWm::pair();
+    socket.set_nonblocking(true).expect("a non-blocking socket");
+    headless.join_wm(
+        Agreed {
+            ack: HelloAck { major: 1, minor: 0 },
+            socket,
+            rest: Vec::new(),
+        },
+        FakeClock::at(jiff::Timestamp::UNIX_EPOCH),
+    );
+    wm
+}
+
+/// The first output of a headless compositor, as the WM hears it.
+fn first_output() -> Event {
+    Event::OutputConnected(Connected {
+        output: "headless-1".to_owned(),
+        rect: Rect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        },
+    })
+}
+
+/// The id the WM heard of in a `WindowOpened` event.
+#[track_caller]
+fn opened_id(event: &Event) -> u64 {
+    test_assert::assert_matches!("the event", event, Event::WindowOpened(opened) => opened.window)
+}
+
+#[test]
+fn waits_a_joined_wm_hears_the_outputs_then_a_window_and_its_commands_apply() {
+    let mut fixture = Fixture::new();
+    let mut wm = join_fake_wm(&mut fixture.headless);
+    fixture.headless.dispatch().expect("dispatch");
+    let first: ManageStart = wm.read_message();
+    assert_eq!(first.events, vec![first_output()]);
+    wm.send_message(&ManageFinish {
+        seq: first.seq,
+        commands: Vec::new(),
+    });
+
+    let mut client = Client::connect(&mut fixture.headless);
+    client.open_window(&mut fixture.headless);
+    let second: ManageStart = wm.read_message();
+    let window = opened_id(assert_one(
+        &hint!("the events of the second cycle"),
+        &second.events,
+    ));
+    wm.send_message(&ManageFinish {
+        seq: second.seq,
+        commands: vec![
+            Command::SetGeometry(SetGeometry {
+                window,
+                rect: Rect {
+                    x: 10,
+                    y: 20,
+                    width: 300,
+                    height: 200,
+                },
+            }),
+            Command::Raise(Raise { window }),
+        ],
+    });
+    client.exchange(&mut fixture.headless);
+    assert_eq!(client.seen.sizes.last(), Some(&(300, 200)));
+
+    let mut control = fixture.connect();
+    let reply = control.ask(&mut fixture.headless, r#"{"request":"dump-state"}"#);
+    let windows = assert_some(
+        &hint!("the windows, as an array, of the reply").with(&reply),
+        reply.get("windows").and_then(Json::as_array),
+    );
+    let placed = assert_one(&hint!("the windows of the reply").with(&reply), windows);
+    assert_eq!(
+        (&placed["geometry"]["x"], &placed["geometry"]["y"]),
+        (&Json::from(10), &Json::from(20))
+    );
+}
+
+#[test]
+fn waits_a_wm_that_joins_late_hears_every_open_window_first() {
+    let mut fixture = Fixture::new();
+    let mut client = Client::connect(&mut fixture.headless);
+    client.open_window(&mut fixture.headless);
+    let mut wm = join_fake_wm(&mut fixture.headless);
+    fixture.headless.dispatch().expect("dispatch");
+    let first: ManageStart = wm.read_message();
+    assert_eq!(first.events.len(), 2, "the events: {:?}", first.events);
+    assert_eq!(first.events[0], first_output());
+    assert_eq!(opened_id(&first.events[1]), 1);
+}
+
+#[test]
+fn waits_a_closed_window_is_reported_and_its_id_never_comes_back() {
+    let mut fixture = Fixture::new();
+    let mut wm = join_fake_wm(&mut fixture.headless);
+    fixture.headless.dispatch().expect("dispatch");
+    let first: ManageStart = wm.read_message();
+    wm.send_message(&ManageFinish {
+        seq: first.seq,
+        commands: Vec::new(),
+    });
+    let mut client = Client::connect(&mut fixture.headless);
+    let toplevel = client.open_window(&mut fixture.headless);
+    let opened: ManageStart = wm.read_message();
+    let id = opened_id(assert_one(&hint!("the events of the open"), &opened.events));
+    wm.send_message(&ManageFinish {
+        seq: opened.seq,
+        commands: Vec::new(),
+    });
+    toplevel.destroy();
+    client.exchange(&mut fixture.headless);
+    let closed: ManageStart = wm.read_message();
+    assert_eq!(
+        closed.events,
+        vec![Event::WindowClosed(Closed { window: id })]
+    );
+    wm.send_message(&ManageFinish {
+        seq: closed.seq,
+        commands: Vec::new(),
+    });
+    client.open_window(&mut fixture.headless);
+    let reopened: ManageStart = wm.read_message();
+    let next = opened_id(assert_one(
+        &hint!("the events of the second open"),
+        &reopened.events,
+    ));
+    assert_eq!(next, id + 1);
 }

@@ -55,6 +55,7 @@ impl CompositorHandler for Comp {
             }
             if let Some(window) = self.window_for(&root) {
                 window.on_commit();
+                self.window_committed(&window);
             }
         }
         self.popups.commit(surface);
@@ -127,6 +128,10 @@ impl XdgShellHandler for Comp {
             keyboard.set_focus(self, Some(surface.wl_surface().clone()), serial);
         }
         debug!("mapped a toplevel");
+    }
+
+    fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
+        self.toplevel_gone(surface.wl_surface());
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {

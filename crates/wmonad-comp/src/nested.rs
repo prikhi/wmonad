@@ -77,7 +77,7 @@ pub fn run(log_filter: LiveFilter) -> Result<(), NestedError> {
     let mut damage = OutputDamageTracker::from_output(&output);
     handle
         .insert_source(window_events, move |event, (), state| match event {
-            WinitEvent::Resized { size, .. } => Comp::resize_output(&output, size),
+            WinitEvent::Resized { size, .. } => state.comp.resize_output(&output, size),
             WinitEvent::Input(event) => state.comp.process_input(event),
             WinitEvent::Redraw => redraw(&mut backend, &output, &mut damage, &mut state.comp),
             WinitEvent::CloseRequested => state.comp.loop_signal.stop(),
