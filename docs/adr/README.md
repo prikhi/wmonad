@@ -62,8 +62,10 @@ pull request that causes it.
 **Amend it in place** when the decision stands and part of the record is
 wrong or out of date: a reason, a fact, a detail of the decision.
 
-1. Ask the owner in session, as for a contentious decision. The commit
-   message says what changed and why, and it quotes the owner.
+1. Ask the owner in session, as for a contentious decision. A ruling the
+   owner already gave in session on what changes is that answer: amend
+   the record without asking again. The commit message says what changed
+   and why, and it quotes the owner.
 2. Edit the text where it is wrong, so that the record always reads as
    the decision of today. Keep no old wording: git has it.
 3. Add one line to an `## Amendments` section at the end of the record,
