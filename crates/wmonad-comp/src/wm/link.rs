@@ -148,7 +148,10 @@ impl Comp {
         let session = match open {
             Ok(session) => session,
             Err(err) => {
-                warn!(%err, "the WM's session could not open");
+                warn!(%err, "the WM's session could not open; ending the WM");
+                if let Some(unused) = stop {
+                    unused.stop();
+                }
                 return;
             }
         };

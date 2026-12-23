@@ -707,7 +707,7 @@ fn waits_a_supervised_wm_joins_and_gets_its_first_cycle() {
 fn waits_a_wm_that_breaks_the_protocol_is_ended_and_started_again() {
     // The fake ignores the end of its socket, so it exits only when the
     // compositor ends it. Each start and each end adds a line: three
-    // starts, each ended, then the supervisor gives up.
+    // starts, each ended.
     let mut headless = Headless::new(1).expect("start the headless compositor");
     let folder = tempfile::tempdir().expect("a scratch folder");
     let log = folder.path().join("log");

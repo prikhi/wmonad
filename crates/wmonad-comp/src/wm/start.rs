@@ -280,7 +280,7 @@ pub(super) fn terminate<D: 'static>(
         return None;
     };
     let kill = handle.insert_source(Timer::from_duration(grace), move |_, (), _| {
-        debug!("the WM outlived its grace period; killing it");
+        debug!("the WM's grace period passed; sending SIGKILL");
         signal(&kill_pidfd, Signal::KILL);
         TimeoutAction::Drop
     });

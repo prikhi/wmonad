@@ -325,10 +325,11 @@ impl FakeWmProgram {
     /// as a WM that speaks `versions`, sends a frame of length zero, which
     /// no frame may have, and then lives on with its socket ignored, so
     /// only a signal ends it. SIGTERM adds `ended` to the file and ends it.
+    /// Left alive, as by a test that fails, it ends itself after 30 s.
     ///
     /// # Panics
     ///
-    /// When `starts` is not UTF-8, which a test's own folder always is.
+    /// When `log` is not UTF-8, which a test's own folder always is.
     #[must_use]
     #[track_caller]
     pub fn hello_then_garbage(versions: Vec<HelloVersion>, log: &std::path::Path) -> Self {
@@ -336,7 +337,7 @@ impl FakeWmProgram {
         Self {
             script: format!(
                 "echo started >>'{log}'; trap 'echo ended >>\"{log}\"; kill $!; exit' TERM; \
-                 printf '{}\\000\\000\\000\\000' >&0; tail -f /dev/null & wait",
+                 printf '{}\\000\\000\\000\\000' >&0; sleep 30 & wait",
                 octal(&FakeWm::hello_bytes(versions))
             ),
         }
