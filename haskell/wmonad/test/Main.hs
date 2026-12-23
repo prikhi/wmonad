@@ -15,24 +15,25 @@ import ManageTest qualified
 import ModelTest qualified
 import ProtocolTest qualified
 import PublicLayoutTest qualified
+import RunTest qualified
 import SocketTest qualified
 import StartTest qualified
 import System.Environment (lookupEnv)
 import Test.Tasty (defaultMain, testGroup)
 import WMonad.Core.Log.InternalTest qualified as LogInternalTest
 import WMonad.Runtime.Control.InternalTest qualified as ControlInternalTest
+import WMonad.Test.StandIn (roleVariable)
 import WMonad.Test.SupportTest qualified as SupportTest
 
-{- | Run every test of the package. 'SocketTest' starts this program again
-as a stand-in WM, which the role variable selects.
+{- | Run every test of the package. Some tests start this program again
+as a stand-in WM ("WMonad.Test.StandIn"), which the role variable selects.
 -}
 main :: IO ()
 main = do
-    let (roleVar, role) = SocketTest.childRole
-    selected <- lookupEnv roleVar
-    if selected == Just role
-        then SocketTest.childMain
-        else
+    selected <- lookupEnv roleVariable
+    case selected >>= (`lookup` standIns) of
+        Just standIn -> standIn
+        Nothing ->
             defaultMain
                 ( testGroup
                     "wmonad"
@@ -52,8 +53,13 @@ main = do
                     , ControlTest.tests
                     , ControlInternalTest.tests
                     , CliTest.tests
+                    , RunTest.tests
                     , SocketTest.tests
                     , StartTest.tests
                     , SupportTest.tests
                     ]
                 )
+
+-- | Each stand-in WM's role, and what it runs.
+standIns :: [(String, IO ())]
+standIns = (SocketTest.childRole, SocketTest.childMain) : RunTest.standIns
