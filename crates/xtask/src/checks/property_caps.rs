@@ -168,15 +168,19 @@ fn check(path: &Path, text: &str, limit: &Count) -> Vec<TooManyCases> {
 
 #[cfg(test)]
 mod tests {
+    use test_assert::{assert_ends_with, assert_matches, assert_that};
+
     use super::*;
     use crate::refusal::report;
 
     /// A folder with the budgets file and one source file.
+    #[track_caller]
     fn tree(budgets: &str, name: &str, text: &str) -> tempfile::TempDir {
         crate::support::tree(&[("test-budgets.toml", budgets), (name, text)])
     }
 
     /// The check run on `tree`'s files.
+    #[track_caller]
     fn refusals(
         budgets: &str,
         name: &str,
@@ -254,9 +258,11 @@ mod tests {
         assert_eq!(counts(&found), ["1001"]);
         assert_eq!(found[0].line, 2);
         let text = format!("{}\n{}", report(&found), TooManyCases::TRAILER);
-        assert!(text.ends_with(
-            ":2: a property sets 1001 cases; the limit is 1000.\n    Lower the count. Raise it for long runs from outside, with PROPTEST_CASES or --hedgehog-tests.\n\nRules: docs/agents/testing.md\n"
-        ), "{text}");
+        assert_ends_with!(
+            "the report and its trailer",
+            ":2: a property sets 1001 cases; the limit is 1000.\n    Lower the count. Raise it for long runs from outside, with PROPTEST_CASES or --hedgehog-tests.\n\nRules: docs/agents/testing.md\n",
+            &text
+        );
     }
 
     #[test]
@@ -287,9 +293,24 @@ mod tests {
 
     #[test]
     fn counts_compare_by_value_not_by_text() {
-        assert!(Count::new("0999") < Count::new("1000"));
-        assert!(Count::new("10_000") > Count::new("9_999"));
-        assert!(Count::new("123456789012345678901234567890") > Count::new("1000"));
+        assert_that!(
+            "the count written 0999",
+            "a count below 1000",
+            &Count::new("0999"),
+            |count| *count < Count::new("1000")
+        );
+        assert_that!(
+            "the count written 10_000",
+            "a count above 9_999",
+            &Count::new("10_000"),
+            |count| *count > Count::new("9_999")
+        );
+        assert_that!(
+            "the count written with thirty digits",
+            "a count above 1000",
+            &Count::new("123456789012345678901234567890"),
+            |count| *count > Count::new("1000")
+        );
         assert_eq!(Count::new("000"), Count::new("0"));
         let leading = refusals(LIMIT, "props.rs", &fixture("{with_cases}(0_02000)\n")).unwrap();
         assert_eq!(counts(&leading), ["2000"]);
@@ -297,22 +318,24 @@ mod tests {
 
     #[test]
     fn a_budgets_file_without_a_limit_is_an_error() {
-        let err = refusals("[tiers]\nquick = 60\n", "props.rs", &fixture("")).unwrap_err();
-        assert!(matches!(err, PropertyCapsError::NoLimit(_)), "{err}");
-        let negative =
-            refusals("[properties]\nmax-cases = -1\n", "props.rs", &fixture("")).unwrap_err();
-        assert!(
-            matches!(negative, PropertyCapsError::NoLimit(_)),
-            "{negative}"
+        assert_matches!(
+            "the run with a budgets file that has no limit",
+            refusals("[tiers]\nquick = 60\n", "props.rs", &fixture("")),
+            Err(PropertyCapsError::NoLimit(_))
+        );
+        assert_matches!(
+            "the run with a budgets file whose limit is negative",
+            refusals("[properties]\nmax-cases = -1\n", "props.rs", &fixture("")),
+            Err(PropertyCapsError::NoLimit(_))
         );
     }
 
     #[test]
     fn a_budgets_file_that_is_not_toml_is_an_error() {
-        let err = refusals("[properties\n", "props.rs", &fixture("")).unwrap_err();
-        assert!(
-            matches!(err, PropertyCapsError::Toml(TomlError::Parse { .. })),
-            "{err}"
+        assert_matches!(
+            "the run with a budgets file that is not TOML",
+            refusals("[properties\n", "props.rs", &fixture("")),
+            Err(PropertyCapsError::Toml(TomlError::Parse { .. }))
         );
     }
 }

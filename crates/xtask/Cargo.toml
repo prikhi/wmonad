@@ -23,6 +23,7 @@ toml = "1.2.3"
 [dev-dependencies]
 insta = "1.49.0"
 tempfile = "3.27.0"
+test-assert = { path = "../test-assert" }
 
 [lints]
 workspace = true

@@ -367,6 +367,11 @@ fn check(
 
 #[cfg(test)]
 mod tests {
+    use test_assert::{
+        assert_contains, assert_ends_with, assert_err, assert_len, assert_matches,
+        assert_starts_with, assert_that,
+    };
+
     use super::*;
     use crate::support::{Repo, executable, write_file};
 
@@ -404,6 +409,8 @@ mod tests {
         )
     }
 
+    /// The allow-list of the test's rule file.
+    #[track_caller]
     fn allowed() -> BTreeSet<String> {
         allow_list(RULES_TEXT).unwrap()
     }
@@ -430,16 +437,18 @@ mod tests {
     #[test]
     fn a_rule_file_without_the_table_is_an_error() {
         let no_section = RULES_TEXT.replace("Third-party crates", "Other crates");
-        assert!(matches!(
+        assert_matches!(
+            "the allow-list of a rule file without the section",
             allow_list(&no_section),
             Err(UnsafeCratesError::NoAllowList)
-        ));
+        );
         let no_rows =
             "## Third-party crates with `unsafe`\n\n| Crate | Used for |\n| --- | --- |\n";
-        assert!(matches!(
+        assert_matches!(
+            "the allow-list of a table without rows",
             allow_list(no_rows),
             Err(UnsafeCratesError::NoAllowList)
-        ));
+        );
     }
 
     #[test]
@@ -458,7 +467,7 @@ mod tests {
     #[test]
     fn unsafe_in_code_that_is_not_built_counts() {
         let found = check("wmonad-text", &text_with(&[("memchr", 0, 1)]), &allowed()).unwrap();
-        assert_eq!(found.len(), 1);
+        assert_len!("the refusals of a dependency with unbuilt code", 1, &found);
     }
 
     #[test]
@@ -470,11 +479,10 @@ mod tests {
         );
         // Positive control: the same report refuses rustix off the list.
         let fewer: BTreeSet<String> = ["tracing-log".to_owned()].into();
-        assert_eq!(
-            check("wmonad-text", &text_with(&deps), &fewer)
-                .unwrap()
-                .len(),
-            1
+        assert_len!(
+            "the refusals of the same report with rustix off the list",
+            1,
+            &check("wmonad-text", &text_with(&deps), &fewer).unwrap()
         );
     }
 
@@ -508,9 +516,10 @@ mod tests {
             scanned(&new, &[], 6, 0),
         ]);
         let found = check("wmonad-text", &text, &allowed()).unwrap();
-        assert!(
-            matches!(found.as_slice(), [UnsafeCrates::NotListed { count: 6, .. }]),
-            "{found:?}"
+        assert_matches!(
+            "the refusals of a crate that depends on the newer version",
+            found.as_slice(),
+            [UnsafeCrates::NotListed { count: 6, .. }]
         );
     }
 
@@ -530,17 +539,22 @@ mod tests {
     #[test]
     fn a_report_without_the_crate_or_not_json_is_an_error() {
         let other = report(&[scanned(&id("wmonad-proto", "0.0.0", true), &[], 0, 0)]);
-        assert!(matches!(
+        assert_matches!(
+            "the check of a report without the crate",
             check("wmonad-text", &other, &allowed()),
             Err(UnsafeCratesError::Report { .. })
-        ));
+        );
         // A registry crate of the same name is not the workspace crate.
         let impostor = report(&[scanned(&id("wmonad-text", "0.0.0", false), &[], 0, 0)]);
-        check("wmonad-text", &impostor, &allowed()).unwrap_err();
-        assert!(matches!(
+        assert_err!(
+            "the check of a report with a registry crate of the same name",
+            check("wmonad-text", &impostor, &allowed())
+        );
+        assert_matches!(
+            "the check of a report that is not JSON",
             check("wmonad-text", "not json", &allowed()),
             Err(UnsafeCratesError::Report { .. })
-        ));
+        );
     }
 
     #[test]
@@ -551,25 +565,25 @@ mod tests {
             count: 2,
         };
         assert_eq!(refusal.place(), "crates/wmonad-text/Cargo.toml");
-        assert!(
-            refusal
-                .what()
-                .contains("depends on memchr, which has 2 `unsafe` items")
+        assert_contains!(
+            "what the refusal of an unlisted crate says",
+            "depends on memchr, which has 2 `unsafe` items",
+            &refusal.what()
         );
-        assert!(
-            refusal
-                .fix()
-                .ends_with("(docs/agents/rust.md, Third-party crates with `unsafe`).")
+        assert_ends_with!(
+            "the fix the refusal of an unlisted crate gives",
+            "(docs/agents/rust.md, Third-party crates with `unsafe`).",
+            &refusal.fix()
         );
         let uncounted = UnsafeCrates::NotCounted {
             krate: "wmonad-text".to_owned(),
             dependency: "memchr".to_owned(),
         };
         assert_eq!(uncounted.place(), "crates/wmonad-text/Cargo.toml");
-        assert!(
-            uncounted
-                .what()
-                .starts_with("cargo-geiger could not count the `unsafe` in memchr")
+        assert_starts_with!(
+            "what the refusal of an uncounted crate says",
+            "cargo-geiger could not count the `unsafe` in memchr",
+            &uncounted.what()
         );
     }
 
@@ -586,6 +600,7 @@ mod tests {
     /// A repository root with the rule file, two shipped crates, the xtask
     /// tool and a folder that is no crate, and a fake `cargo` that prints
     /// the report for the crate whose manifest it is given.
+    #[track_caller]
     fn root_with_fake_cargo(memchr: u64) -> tempfile::TempDir {
         let dir = crate::support::tree(&[]);
         fake_root(dir.path(), memchr);
@@ -594,6 +609,7 @@ mod tests {
 
     /// Write [`root_with_fake_cargo`]'s files into `root`. Its wmonad-text
     /// depends on memchr with `memchr` unsafe items.
+    #[track_caller]
     fn fake_root(root: &Path, memchr: u64) {
         for (path, text) in [
             (RULES_FILE, RULES_TEXT),
@@ -640,9 +656,10 @@ mod tests {
     fn waits_a_refusal_from_any_crate_is_reported() {
         let dir = root_with_fake_cargo(5);
         let found = run(dir.path(), Reports::Run(&dir.path().join("cargo")), None).unwrap();
-        assert!(
-            matches!(found.as_slice(), [UnsafeCrates::NotListed { count: 5, .. }]),
-            "{found:?}"
+        assert_matches!(
+            "the refusals of a root whose text crate has an unlisted crate",
+            found.as_slice(),
+            [UnsafeCrates::NotListed { count: 5, .. }]
         );
     }
 
@@ -653,13 +670,17 @@ mod tests {
             &dir.path().join("cargo"),
             "#!/bin/sh\necho broken >&2\nexit 1\n",
         );
-        let err = run(dir.path(), Reports::Run(&dir.path().join("cargo")), None).unwrap_err();
-        assert!(
-            matches!(&err, UnsafeCratesError::Geiger { krate, reason } if krate == "wmonad-proto" && reason == "broken"),
-            "{err:?}"
+        assert_matches!(
+            "the run with a cargo that fails",
+            run(dir.path(), Reports::Run(&dir.path().join("cargo")), None),
+            Err(UnsafeCratesError::Geiger { krate, reason })
+                if krate == "wmonad-proto" && reason == "broken"
         );
-        let gone = run(dir.path(), Reports::Run(&dir.path().join("missing")), None).unwrap_err();
-        assert!(matches!(gone, UnsafeCratesError::Geiger { .. }));
+        assert_matches!(
+            "the run with a cargo that is not there",
+            run(dir.path(), Reports::Run(&dir.path().join("missing")), None),
+            Err(UnsafeCratesError::Geiger { .. })
+        );
     }
 
     #[test]
@@ -694,29 +715,43 @@ mod tests {
         let cargo = dir.join("cargo");
         let cargo = Reports::Run(&cargo);
         assert_eq!(run(dir, cargo, Some("master")).unwrap(), []);
-        assert!(!dir.join("asked").exists());
+        assert_that!(
+            "the file that records what cargo was asked",
+            "a path that is not there",
+            &dir.join("asked"),
+            |asked| !asked.exists()
+        );
         repo.commit(
             &[("crates/wmonad-text/Cargo.toml", "[package]\n")],
             "manifest",
         );
-        assert_eq!(run(dir, cargo, Some("master")).unwrap().len(), 1);
-        run(dir, cargo, Some("no-such-base")).unwrap_err();
+        assert_len!(
+            "the refusals since a base once a manifest changed",
+            1,
+            &run(dir, cargo, Some("master")).unwrap()
+        );
+        assert_err!(
+            "the run since a base that is not there",
+            run(dir, cargo, Some("no-such-base"))
+        );
     }
 
     #[test]
     fn saved_reports_are_read_by_crate_name() {
         let dir = root_with_fake_cargo(4);
         let found = run(dir.path(), Reports::Saved(dir.path()), None).unwrap();
-        assert!(
-            matches!(found.as_slice(), [UnsafeCrates::NotListed { count: 4, .. }]),
-            "{found:?}"
+        assert_matches!(
+            "the refusals read from the saved reports",
+            found.as_slice(),
+            [UnsafeCrates::NotListed { count: 4, .. }]
         );
         // A missing report is an error, not a pass.
         std::fs::remove_file(dir.path().join("wmonad-proto.json")).unwrap();
-        assert!(matches!(
+        assert_matches!(
+            "the run with a saved report missing",
             run(dir.path(), Reports::Saved(dir.path()), None),
             Err(UnsafeCratesError::Read(_))
-        ));
+        );
     }
 
     #[test]
@@ -728,9 +763,10 @@ mod tests {
         );
         let text = report(&[root, scanned(&dep, &[], 2, 0)]);
         let found = check("wmonad-text", &text, &allowed()).unwrap();
-        assert!(
-            matches!(found.as_slice(), [UnsafeCrates::NotListed { dependency, .. }] if dependency == "cc"),
-            "{found:?}"
+        assert_matches!(
+            "the refusals of a build dependency with the word",
+            found.as_slice(),
+            [UnsafeCrates::NotListed { dependency, .. }] if dependency == "cc"
         );
     }
 }

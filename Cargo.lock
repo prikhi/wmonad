@@ -2547,6 +2547,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "test-assert",
  "thiserror 2.0.21",
  "toml",
 ]

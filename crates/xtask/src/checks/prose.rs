@@ -312,6 +312,8 @@ fn check(relative: &Path, text: &str, standard: Standard) -> Vec<Prose> {
 
 #[cfg(test)]
 mod tests {
+    use test_assert::assert_one;
+
     use super::*;
 
     fn words(n: usize) -> String {
@@ -472,8 +474,8 @@ mod tests {
             ("docs/agents/r.md", "Fine.\n"),
         ]);
         let found = run(dir.path(), &[]).unwrap();
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].path, PathBuf::from("AGENTS.md"));
+        let only = assert_one!("the problems found under the root", &found);
+        assert_eq!(only.path, PathBuf::from("AGENTS.md"));
         assert_eq!(
             run(dir.path(), &[PathBuf::from("docs/agents/r.md")]).unwrap(),
             []

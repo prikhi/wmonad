@@ -241,6 +241,8 @@ fn tiers(budgets: &Path) -> Result<BTreeMap<String, Option<Seconds>>, TiersError
 
 #[cfg(test)]
 mod tests {
+    use test_assert::{assert_matches, assert_one, assert_starts_with};
+
     use super::*;
 
     const BUDGETS: &str = "[tiers]\nquick = 60\nnone = 0\n";
@@ -250,6 +252,7 @@ mod tests {
     }
 
     /// Run `args` under `tier` with the test budgets.
+    #[track_caller]
     fn budgeted(tier: &str, args: &[&str]) -> Outcome {
         let dir = crate::support::tree(&[("test-budgets.toml", BUDGETS)]);
         let budgets = dir.path().join("test-budgets.toml");
@@ -263,24 +266,26 @@ mod tests {
 
     #[test]
     fn waits_a_run_over_a_budget_of_zero_is_refused() {
-        let Outcome::Ran(found) = budgeted("none", &["true"]) else {
-            unreachable!("true passes")
-        };
-        assert_eq!(found.len(), 1);
-        assert!(
-            found[0]
-                .what()
-                .starts_with("the none tier took 0 s; its budget is 0 s"),
-            "{found:?}"
+        let found = assert_matches!(
+            "the outcome of a passing run under a budget of zero",
+            budgeted("none", &["true"]),
+            Outcome::Ran(found) => found
+        );
+        let only = assert_one!("the refusals of a run under a budget of zero", found);
+        assert_starts_with!(
+            "what the refusal says",
+            "the none tier took 0 s; its budget is 0 s",
+            &only.what()
         );
     }
 
     #[test]
     fn an_unknown_tier_is_refused_and_runs_nothing() {
-        let found = budgeted("nosuch", &["false"]);
-        let Outcome::Ran(found) = found else {
-            unreachable!("refused before running")
-        };
+        let found = assert_matches!(
+            "the outcome of a run under a tier that is not there",
+            budgeted("nosuch", &["false"]),
+            Outcome::Ran(found) => found
+        );
         assert_eq!(
             Budget::stderr(&found),
             "\nbudget: the tier 'nosuch' has no budget.\n    Add it to test-budgets.toml, or use one of: none, quick.\n"
@@ -299,10 +304,10 @@ mod tests {
     fn a_command_that_cannot_start_is_an_error() {
         let dir = crate::support::tree(&[("b.toml", BUDGETS)]);
         let budgets = dir.path().join("b.toml");
-        let err = run(&budgets, "quick", &command(&["/no/such/program"])).unwrap_err();
-        assert!(
-            matches!(err, BudgetError::Start(StartError::Start { .. })),
-            "{err}"
+        assert_matches!(
+            "the run of a program that is not there",
+            run(&budgets, "quick", &command(&["/no/such/program"])),
+            Err(BudgetError::Start(StartError::Start { .. }))
         );
     }
 
@@ -328,10 +333,11 @@ mod tests {
     fn no_command_is_an_error() {
         let dir = crate::support::tree(&[("b.toml", BUDGETS)]);
         let budgets = dir.path().join("b.toml");
-        assert!(matches!(
+        assert_matches!(
+            "the run of no command",
             run(&budgets, "quick", &[]),
             Err(BudgetError::Start(StartError::NoCommand))
-        ));
+        );
     }
 
     #[test]
@@ -365,10 +371,11 @@ mod tests {
     fn a_budgets_file_without_tiers_is_an_error() {
         let dir = crate::support::tree(&[("b.toml", "[properties]\nmax-cases = 1\n")]);
         let budgets = dir.path().join("b.toml");
-        assert!(matches!(
+        assert_matches!(
+            "the run with a budgets file that has no tiers",
             run(&budgets, "quick", &command(&["true"])),
             Err(BudgetError::Tiers(TiersError::NoTiers(_)))
-        ));
+        );
     }
 
     #[test]
@@ -379,9 +386,10 @@ mod tests {
             run(&budgets, "quick", &command(&["true"])).unwrap(),
             Outcome::Ran(Vec::new())
         );
-        assert!(matches!(
+        assert_matches!(
+            "the run under a tier whose budget is a text",
             run(&budgets, "odd", &command(&["true"])),
             Err(BudgetError::Tiers(TiersError::NotSeconds { .. }))
-        ));
+        );
     }
 }
