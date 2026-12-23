@@ -348,11 +348,13 @@ fn a_built_hint_carries_a_detail_without_the_spaces_at_its_ends() {
             .to_string(),
         "the reply to 3"
     );
-    // A character near them is kept.
-    assert_eq!(
-        hint!("the reply to").with("\u{2003}3").to_string(),
-        "the reply to \u{2003}3"
-    );
+    // Characters near them are kept.
+    for near in ["\u{2003}3", "\u{85}3", "\u{1f}3", "3\u{2003}", "_3_"] {
+        assert_eq!(
+            hint!("the reply to").with(near).to_string(),
+            format!("the reply to {near}")
+        );
+    }
     assert_eq!(
         hint!("the reply to").with("\u{a0}3\u{c}").to_string(),
         "the reply to 3"
