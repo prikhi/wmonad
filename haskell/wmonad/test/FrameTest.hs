@@ -6,13 +6,12 @@ module FrameTest (tests) where
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (for_)
-import Data.Word (Word8)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
-import Text.Printf (printf)
 import WMonad.Protocol.Generated.Session (Hello (..), HelloAck, HelloRefused (..), HelloVersion (..))
 import WMonad.Protocol.Wire (DecodeError (Trailing))
 import WMonad.Runtime.Frame
+import WMonad.Test.Bytes (hex, unhex)
 
 tests :: TestTree
 tests =
@@ -28,18 +27,6 @@ tests =
         , testCase "a type number may take one to four bytes" typeWidths
         , testCase "the stream starts with the magic" theMagic
         ]
-
--- | Hexadecimal as bytes.
-unhex :: String -> ByteString
-unhex = ByteString.pack . go
-  where
-    go :: String -> [Word8]
-    go (high : low : rest) = read ['0', 'x', high, low] : go rest
-    go _ = []
-
--- | Bytes as lower-case hexadecimal.
-hex :: ByteString -> String
-hex = concatMap (printf "%02x") . ByteString.unpack
 
 -- | A frame of the body, given as hexadecimal.
 framed :: String -> ByteString

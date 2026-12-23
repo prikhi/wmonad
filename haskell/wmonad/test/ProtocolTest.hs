@@ -22,7 +22,6 @@ import Hedgehog.Range qualified as Range
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
-import Text.Printf (printf)
 import WMonad.Protocol.Fixture.Other
 import WMonad.Protocol.Fixture.Sample
 import WMonad.Protocol.Generated.Log (
@@ -39,6 +38,7 @@ import WMonad.Protocol.Generated.Log (
 import WMonad.Protocol.Generated.Session (Command (..), Event (..), Hello (..), HelloAck (..), HelloRefused (..), HelloVersion (..), ManageFinish (..), ManageStart (..))
 import WMonad.Protocol.Generated.Windows (Closed (..), Raise (..))
 import WMonad.Protocol.Wire (DecodeError (..), Framed (frameType), Problem (..), Wire, fromBytes, toBytes)
+import WMonad.Test.Bytes (hex, unhex)
 
 tests :: TestTree
 tests =
@@ -72,18 +72,6 @@ tests =
 
 bytes :: [Word8] -> ByteString
 bytes = ByteString.pack
-
--- | Hexadecimal as bytes.
-unhex :: String -> ByteString
-unhex = ByteString.pack . go
-  where
-    go :: String -> [Word8]
-    go (high : low : rest) = read ['0', 'x', high, low] : go rest
-    go _ = []
-
--- | Bytes as lower-case hexadecimal.
-hex :: ByteString -> String
-hex = concatMap (printf "%02x") . ByteString.unpack
 
 everything :: Everything
 everything =
