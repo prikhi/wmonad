@@ -89,6 +89,9 @@ test-rust *filter:
 
 # Haskell tests: cabal test with a tasty pattern.
 test-hs *pattern:
+    # cabal runs a suite that does not use the main library before that
+    # library is built, and then fails to find it.
+    cabal build all --offline --enable-tests
     TASTY_PATTERN='{{ pattern }}' cargo run -q --locked -p xtask -- budget test-hs -- cabal test all --offline --test-show-details=direct
 
 # Regenerate the codecs from protocol/ (ADR 0007): the Rust codecs in
