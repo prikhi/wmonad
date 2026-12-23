@@ -325,6 +325,8 @@ wmonad/
                             wmonad:runtime (IO shell) and wmonad:cli
                             (command line), executable `wmonad`
                             (front door, build store, stock WM),
+                            wmonad:test-assert (test assertions that
+                            depend on nothing of wmonad's),
                             generated WMonad/Protocol/Generated/ (committed)
     wmonad-status/          stopgap bar feeder (M3)
   protocol/  *.proto (the schema: a file per family, one for options),
@@ -387,6 +389,13 @@ A third private sublibrary, `wmonad:cli`, holds the `wmonad` command
 line: its parser and the `wmonad msg` client. It prints to the terminal,
 so the public library does not depend on it, and no config links it.
 The executable's `Main` is one line that calls into it.
+
+A fourth private sublibrary, `wmonad:test-assert`, holds the assertions
+the tests share: each takes a value apart or checks a property of it,
+and fails with a hint, the value it got, what it expected and the test's
+line. It depends on nothing of wmonad's
+and has a README and a test suite of its own in `test-assert/`, so it can
+become a package of its own later. Only test suites depend on it.
 
 Modules are named `WMonad.*`, like xmonad's `XMonad.*`. Three rules apply
 to them:

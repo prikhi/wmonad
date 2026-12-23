@@ -1,13 +1,12 @@
 -- | Tests of the shared test helpers, so a helper that stops failing shows.
 module WMonad.Test.SupportTest (tests) where
 
-import Control.Exception (try)
 import Data.ByteString.Char8 qualified as BC
 import Network.Socket (Family (AF_UNIX), SocketType (Stream), close, defaultProtocol, socketPair)
 import Network.Socket.ByteString (sendAll)
+import Test.Assert (assertContains, assertJust, assertStartsWith)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
-import Test.Tasty.HUnit (Assertion, HUnitFailure, assertBool, testCase, (@?=))
-import WMonad.Test.Assert (assertInfix, assertNotInfix)
+import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Test.Bytes (hex, unhex)
 import WMonad.Test.Golden (differs)
 import WMonad.Test.Socket (recvExactly, recvLine)
@@ -18,9 +17,7 @@ tests =
     localOption (mkTimeout 5_000_000) $
         testGroup
             "test support"
-            [ testCase "assertInfix fails without the fragment" infixFails
-            , testCase "assertNotInfix fails with the fragment" notInfixFails
-            , testCase "a typed golden fails on another value and on a file that does not parse" goldenDiffers
+            [ testCase "a typed golden fails on another value and on a file that does not parse" goldenDiffers
             , testCase "the readers stop at their end" readersStop
             , testCase "the readers return a short read when the peer closes" readersShort
             , testCase "recvExactly takes no more than asked" exactlyNoMore
@@ -38,31 +35,15 @@ hexBytes = do
 goldenDiffers :: Assertion
 goldenDiffers = do
     differs "file" (Just 'a') (Just 'a') @?= Nothing
-    maybe (fail "equal") (assertInfix "differs") (differs "file" (Just 'a') (Just 'b'))
-    maybe (fail "equal") (assertInfix "does not parse") (differs "file" Nothing (Just 'b'))
-
--- | The assertion fails.
-fails :: Assertion -> Assertion
-fails assertion = do
-    result <- try @HUnitFailure assertion
-    assertBool "the assertion passed" (either (const True) (const False) result)
-
-infixFails :: Assertion
-infixFails = do
-    assertInfix "b" "abc"
-    fails (assertInfix "x" "abc")
-
-notInfixFails :: Assertion
-notInfixFails = do
-    assertNotInfix "x" "abc"
-    fails (assertNotInfix "b" "abc")
+    assertJust "the difference from another value" (differs "file" (Just 'a') (Just 'b')) >>= assertContains "the difference from another value" "differs"
+    assertJust "the difference from a file that does not parse" (differs "file" Nothing (Just 'b')) >>= assertContains "the difference from a file that does not parse" "does not parse"
 
 readersStop :: Assertion
 readersStop = do
     (ours, theirs) <- socketPair AF_UNIX Stream defaultProtocol
     sendAll theirs (BC.pack "one\ntwo")
     line <- recvLine ours
-    assertBool (show line) (BC.pack "one\n" `BC.isPrefixOf` line)
+    assertStartsWith "the line the reader stopped at" "one\n" (BC.unpack line)
     close theirs
     close ours
 

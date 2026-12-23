@@ -1,16 +1,16 @@
 -- | Tests of the @wmonad@ command line's parser.
 module CliTest (tests) where
 
-import Data.Either (isLeft)
 import Data.Text qualified as T
+import GHC.Stack (HasCallStack)
+import Test.Assert (assertContains, assertLeft, assertLeft_, withDetail)
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (assertBool, testCase, (@?=))
+import Test.Tasty.HUnit (testCase, (@?=))
 import WMonad.Cli
 import WMonad.Runtime.Control (
     LevelChange (ResetLevels, SetLevels, ShowLevels),
     Request (DumpState, LogLevel, Quit, Version),
  )
-import WMonad.Test.Assert (assertInfix)
 
 tests :: TestTree
 tests =
@@ -55,21 +55,21 @@ refusals = do
     refused ["msg", "quit", "--reset"] "--reset is for wmonad msg log-level only, not quit"
     refused ["msg", "version", "comp=debug"] "version takes no DIRECTIVES"
     refused ["msg", "--reset"] "needs a REQUEST"
-    assertBool "an unknown subcommand" (isLeft (parseCommand ["frobnicate"]))
+    assertLeft_ "the parse of an unknown subcommand" (parseCommand ["frobnicate"])
   where
-    refused args fragment = case parseCommand args of
-        Left message -> assertInfix fragment message
-        Right command -> assertBool ("parsed: " <> show command) False
+    refused :: (HasCallStack) => [String] -> String -> IO ()
+    refused args fragment =
+        withDetail (unwords args) (assertLeft "the parse of a refused command" (parseCommand args) >>= assertContains "the refusal of the command" fragment)
 
 helpTexts :: IO ()
 helpTexts = do
-    assertInfix "msg" (helpFor TopHelp)
-    assertInfix "version, quit, dump-state, log-level" (helpFor MsgHelp)
-    assertInfix "--reset" (helpFor MsgHelp)
+    assertContains "the top help" "msg" (helpFor TopHelp)
+    assertContains "the help of msg" "version, quit, dump-state, log-level" (helpFor MsgHelp)
+    assertContains "the help of msg" "--reset" (helpFor MsgHelp)
 
 teaching :: IO ()
 teaching = do
-    assertInfix "Usage: wmonad msg [OPTIONS] REQUEST" (refusalTeaching ["msg", "bogus"])
-    assertInfix "wmonad msg --help" (refusalTeaching ["msg", "bogus"])
-    assertInfix "Usage: wmonad [COMMAND]" (refusalTeaching ["frobnicate"])
-    assertInfix "Run `wmonad --help`" (refusalTeaching ["frobnicate"])
+    assertContains "what a refused msg teaches" "Usage: wmonad msg [OPTIONS] REQUEST" (refusalTeaching ["msg", "bogus"])
+    assertContains "what a refused msg teaches" "wmonad msg --help" (refusalTeaching ["msg", "bogus"])
+    assertContains "what a refused command teaches" "Usage: wmonad [COMMAND]" (refusalTeaching ["frobnicate"])
+    assertContains "what a refused command teaches" "Run `wmonad --help`" (refusalTeaching ["frobnicate"])

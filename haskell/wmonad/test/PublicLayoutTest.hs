@@ -5,7 +5,7 @@ module PublicLayoutTest (tests) where
 
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty ((:|)))
-import Data.Maybe (fromMaybe)
+import Test.Assert (assertJust)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import WMonad.Core.Layout qualified as Core
@@ -25,6 +25,7 @@ tests =
 -}
 layoutList :: IO ()
 layoutList = do
+    half <- assertJust "the master ratio 0.5" (masterRatio 0.5)
     let layouts = ifWider 1050 tall (mirror tall) :| [mirror tall, noBorders full]
         placed screen = [map snd (Core.arrange layout defaultTiling{tilingRatio = half} screen "ab") | layout <- toList layouts]
         wide = Core.Rect 0 0 1200 600
@@ -32,8 +33,6 @@ layoutList = do
     placed wide @?= [[Core.Rect 0 0 600 600, Core.Rect 600 0 600 600], [Core.Rect 0 0 1200 300, Core.Rect 0 300 1200 300], [wide, wide]]
     placed narrow @?= [[Core.Rect 0 0 1000 300, Core.Rect 0 300 1000 300], [Core.Rect 0 0 1000 300, Core.Rect 0 300 1000 300], [narrow, narrow]]
     map (layoutNameText . Core.activeName wide) (toList layouts) @?= ["tall", "mirror tall", "full"]
-  where
-    half = fromMaybe defaultMasterRatio (masterRatio 0.5)
 
 parameters :: IO ()
 parameters = do
