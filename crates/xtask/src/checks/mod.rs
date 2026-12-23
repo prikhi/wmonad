@@ -18,3 +18,4 @@ pub(crate) mod prose;
 pub(crate) mod rule_history;
 pub(crate) mod unsafe_crates;
 pub(crate) mod unsafe_placement;
+pub(crate) mod versions_lock;

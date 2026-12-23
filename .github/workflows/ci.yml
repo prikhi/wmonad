@@ -81,6 +81,11 @@ jobs:
       - name: Changelog fragment
         if: github.event_name == 'pull_request'
         run: nix run .#xtask -- changelog HEAD^1
+      # No line of the protocol's versions lock changes or goes (`xtask
+      # versions-lock`); `xtask gen` in the flake check covers new lines.
+      - name: Versions lock
+        if: github.event_name == 'pull_request'
+        run: nix run .#xtask -- versions-lock HEAD^1
       # Roots every check, package and flake input this commit built, so the
       # cache step's garbage collection keeps them and drops the rest.
       - name: Root what master built

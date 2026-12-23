@@ -28,7 +28,16 @@ applies strictly from then on.
 **Protocol version.** The protocol has one version, `major.minor`, of
 its own. Messages are grouped into families by subject, and a family has
 no version of its own. Every field and message records the minor it
-arrived in. Readers skip keys they do not know. On a major mismatch the
+arrived in. The version follows every schema change, before the first
+release too: an addition takes the next minor, a break the next major,
+and a release snapshots the version it ships. Nobody writes the version
+down: the major is the `N` that ends every family's package
+(`wmonad.<family>.vN`), and the minor is the highest `since` of any
+element. `just gen` writes `protocol/versions.lock`, which holds each
+version with a fingerprint of its schema, and nobody edits it. A schema
+that changes while its version does not fails, and two branches that
+take the same next version conflict in the lock. Readers skip keys they
+do not know. On a major mismatch the
 compositor refuses the WM, and the fallback chain takes the newest good
 generation it would not refuse, else the stock WM (ADR 0034). Adapters
 for an older WM wait for the first public release
@@ -74,3 +83,6 @@ numbers would mean nothing to anyone.
 
 - 2026-12-22: a major mismatch now refuses the WM and walks the fallback
   chain, as ADR 0034 decides, which the owner accepted in session (#369).
+- 2026-12-23: the version follows every schema change and is derived from
+  the schema, and a versions lock checks it, as the owner ruled in session
+  (#373).

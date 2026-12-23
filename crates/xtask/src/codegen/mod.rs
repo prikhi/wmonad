@@ -10,6 +10,7 @@
 pub(crate) mod check;
 pub(crate) mod generators;
 pub(crate) mod haskell;
+pub(crate) mod lock;
 pub(crate) mod names;
 pub(crate) mod rust;
 #[cfg(test)]
@@ -115,6 +116,9 @@ pub(crate) enum GenError {
         /// The messages, by family and name.
         messages: String,
     },
+    /// The versions lock refused the schema or could not be updated.
+    #[error(transparent)]
+    Lock(#[from] lock::LockError),
     /// An output folder could not be read or written.
     #[error("could not write {path}: {source}")]
     Write {
@@ -176,6 +180,9 @@ pub(crate) fn run(root: &Path, formatters: &Formatters<'_>) -> Result<(), GenErr
                     .collect::<Vec<_>>()
                     .join(", "),
             });
+        }
+        if target.schema == SCHEMA {
+            lock::update(root, &loaded)?;
         }
         let rust_files = rust::emit(&loaded, target.module, target.vis, target.schema);
         let rustfmt = Formatter {
@@ -376,6 +383,36 @@ mod tests {
                 "{err:?}"
             );
         }
+    }
+
+    #[test]
+    fn waits_gen_locks_the_protocols_version_and_stops_on_a_stale_line() {
+        let dir = repo();
+        gen_in(dir.path()).unwrap();
+        let lock = fs::read_to_string(dir.path().join(lock::LOCK)).unwrap();
+        assert_eq!(
+            lock::entries(&lock)
+                .unwrap()
+                .iter()
+                .map(|e| e.version.as_str())
+                .collect::<Vec<_>>(),
+            ["1.0"]
+        );
+        // The fixture is no protocol, so it has no lock.
+        assert!(
+            !dir.path()
+                .join("crates/wmonad-proto/fixture/versions.lock")
+                .exists()
+        );
+        write_file(
+            &dir.path().join(lock::LOCK),
+            "1.0 fnv1a64-c1:0000000000000000\n",
+        );
+        let err = gen_in(dir.path()).unwrap_err();
+        assert!(
+            matches!(&err, GenError::Lock(lock::LockError::Stale { .. })),
+            "{err:?}"
+        );
     }
 
     #[test]
