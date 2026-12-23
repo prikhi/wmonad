@@ -9,11 +9,37 @@ use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use wmonad_proto::frame::{self, HELLO_CAP, MAGIC};
-use wmonad_proto::generated::session::{Hello, HelloAck, HelloRefused, HelloVersion, SessionStart};
+use wmonad_proto::generated::session::{
+    Clock, Hello, HelloAck, HelloRefused, HelloVersion, SessionStart, SessionStartFacts,
+};
 use wmonad_proto::wire::Framed;
 
 /// How long one read by the fake may wait for the compositor.
 const READ_WAIT: Duration = Duration::from_secs(5);
+
+/// A version a WM speaks: `major`, with every minor up to `max_minor`.
+#[must_use]
+pub const fn version(major: u32, max_minor: u32) -> HelloVersion {
+    HelloVersion { major, max_minor }
+}
+
+/// The session start the compositor's tests send after an Ack. The
+/// Haskell runtime's tests send the same one.
+#[must_use]
+pub const fn session_start() -> SessionStart {
+    SessionStart {
+        rng_seed: 7,
+        spawn: 1,
+        facts: SessionStartFacts {
+            nested: true,
+            xwayland: false,
+        },
+        clock: Clock {
+            monotonic: 2000,
+            unix: 1_766_000_000_000,
+        },
+    }
+}
 
 /// The WM's end of a socket pair.
 #[derive(Debug)]

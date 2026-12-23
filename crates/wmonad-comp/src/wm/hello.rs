@@ -262,7 +262,9 @@ mod tests {
         );
     }
 
-    /// The session start of the shared bytes test.
+    /// The session start of the shared bytes test: the values of
+    /// `wmonad_test_support::wm::session_start`, which a unit test cannot
+    /// use (`docs/agents/testing.md`).
     fn start() -> SessionStart {
         SessionStart {
             rng_seed: 7,
