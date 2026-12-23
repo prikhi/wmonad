@@ -512,6 +512,12 @@ Within a major version, readers skip keys they do not know. They refuse an
 enum value or variant the schema lacks, so a sender checks the agreed
 version before it sends one. A breaking change bumps the major version.
 
+Nobody writes the version down: the generator derives it from the schema.
+The major is the `N` that ends every family's package,
+`wmonad.<family>.vN`, and the minor is the highest `since` of any element.
+`just gen` writes both, as `wmonad_proto::generated::version` and
+`WMonad.Protocol.Generated.Version`.
+
 The hello records the agreed version, and so does a trace file's header,
 so streams and replay files describe themselves.
 

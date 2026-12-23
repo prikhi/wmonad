@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::names::{lower_first, pascal, type_name, value_case};
+use super::names::{VERSION_MODULE, lower_first, pascal, type_name, value_case};
 use super::rust::{KEYWORDS, NOT_RAW};
 use super::schema::{Body, Family, Message, Name, Schema, Shape, Type};
 
@@ -256,7 +256,10 @@ fn rust_names(family: &Family) -> Vec<BadName> {
     let mut types = Scope::new(Language::Rust, &RUST_RESERVED);
     let mut bad = Vec::new();
     // A family is a Rust module, named as the family is.
-    if KEYWORDS.contains(&family.name.as_str()) || NOT_RAW.contains(&family.name.as_str()) {
+    if KEYWORDS.contains(&family.name.as_str())
+        || NOT_RAW.contains(&family.name.as_str())
+        || family.name == VERSION_MODULE
+    {
         bad.push(BadName {
             element: Element::Family(family.name.clone()),
             language: Language::Rust,
@@ -315,6 +318,16 @@ fn haskell_names(family: &Family) -> Vec<BadName> {
     }
     let mut bad = upper.bad;
     bad.extend(selectors.bad);
+    // A family is a Haskell module, named as the family is in Pascal case.
+    let module = pascal(&family.name);
+    if module == pascal(VERSION_MODULE) {
+        bad.push(BadName {
+            element: Element::Family(family.name.clone()),
+            language: Language::Haskell,
+            name: module,
+            fault: Fault::Reserved,
+        });
+    }
     bad
 }
 

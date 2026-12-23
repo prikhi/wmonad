@@ -32,19 +32,35 @@ const FRAME_CAP: &str = "wmonad.frame_cap";
 /// The option on a message that sets the type number of its frame.
 const FRAME_TYPE: &str = "wmonad.frame_type";
 
-/// Every family in the schema.
+/// Every family in the schema, and the protocol version it defines.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Schema {
     /// The families, sorted by name.
     pub(crate) families: Vec<Family>,
+    /// The protocol version, derived from the families.
+    pub(crate) version: Version,
+}
+
+/// The protocol version a schema defines. Nobody writes it down: the major
+/// is the `N` that ends every family's package, `wmonad.<family>.vN`, and
+/// the minor is the highest `since` of any element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Version {
+    /// The major version.
+    pub(crate) major: u32,
+    /// The minor version.
+    pub(crate) minor: u32,
 }
 
 /// One family: the messages and enums of one `.proto` file, in the package
-/// `wmonad.<name>.v1`.
+/// `wmonad.<name>.v<major>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Family {
     /// The family's name, such as `windows`.
     pub(crate) name: String,
+    /// The major version its package ends with, such as 1 for
+    /// `wmonad.windows.v1`.
+    pub(crate) major: u32,
     /// The file, from the schema root.
     pub(crate) file: String,
     /// The messages, nested ones after their parent, in file order.
@@ -215,12 +231,12 @@ pub(crate) struct Refusal {
 pub(crate) enum Wrong {
     /// The file is not proto3.
     NotProto3,
-    /// A family's package is not `wmonad.<family>.v1`.
+    /// A family's package is not `wmonad.<family>.v<major>`.
     Package {
         /// The package the file declares.
         found: String,
     },
-    /// The file is not `<family>/v1/<family>.proto` for its package.
+    /// The file is not `<family>/v<major>/<family>.proto` for its package.
     Path {
         /// Where the file should be.
         expected: String,
@@ -292,6 +308,16 @@ pub(crate) enum Wrong {
         /// The message's full name.
         message: String,
     },
+    /// A family whose package ends with another major version than the
+    /// first family's: the protocol has one version.
+    OtherMajor {
+        /// This family's major version.
+        major: u32,
+        /// The first family's file.
+        first: String,
+        /// The first family's major version.
+        first_major: u32,
+    },
 }
 
 impl fmt::Display for Refusal {
@@ -301,7 +327,7 @@ impl fmt::Display for Refusal {
             Wrong::NotProto3 => write!(f, "the file is not proto3; write `syntax = \"proto3\";`"),
             Wrong::Package { found } => write!(
                 f,
-                "the package is {found:?}; a family's package is wmonad.<family>.v1"
+                "the package is {found:?}; a family's package is wmonad.<family>.v<major>, such as wmonad.windows.v1"
             ),
             Wrong::Path { expected } => {
                 write!(f, "the file must be {expected} for its package")
@@ -383,6 +409,14 @@ impl fmt::Display for Refusal {
             Wrong::NoFrameCap { message } => write!(
                 f,
                 "{message} has a ({FRAME_TYPE}), but no file sets ({FRAME_CAP}); set it in the file of the hello"
+            ),
+            Wrong::OtherMajor {
+                major,
+                first,
+                first_major,
+            } => write!(
+                f,
+                "the package ends with major version {major}, but {first} ends with {first_major}; the protocol has one version, so every family shares its major"
             ),
         }
     }
@@ -474,9 +508,15 @@ pub(crate) fn load(root: &Path, includes: &[&Path]) -> Result<Schema, LoadError>
         }
     }
     families.sort_by(|a, b| a.name.cmp(&b.name));
-    let schema = Schema { families };
+    let version = version(&families, &pool, &mut refusals);
+    let schema = Schema { families, version };
     for name in check::cycles(&schema) {
-        let full = full_name(&name);
+        let major = schema
+            .families
+            .iter()
+            .find(|f| f.name == name.family)
+            .map_or(version.major, |f| f.major);
+        let full = full_name(&name, major);
         refusals.push(refusal_at(
             &pool,
             &full,
@@ -492,9 +532,72 @@ pub(crate) fn load(root: &Path, includes: &[&Path]) -> Result<Schema, LoadError>
     Ok(schema)
 }
 
-/// A message's or enum's full name, such as `wmonad.windows.v1.Window`.
-fn full_name(name: &Name) -> String {
-    format!("wmonad.{}.v1.{}", name.family, name.name)
+/// The protocol version `families` define, with a refusal for each family
+/// whose major version is not the first family's. A schema of no family is
+/// version 1.0, the first.
+fn version(families: &[Family], pool: &DescriptorPool, refusals: &mut Vec<Refusal>) -> Version {
+    let Some(first) = families.first() else {
+        return Version { major: 1, minor: 0 };
+    };
+    for family in &families[1..] {
+        if family.major != first.major {
+            refusals.push(Refusal {
+                file: family.file.clone(),
+                line: pool
+                    .get_file_by_name(&family.file)
+                    .map_or(0, |file| line_of(&file, &PACKAGE_PATH)),
+                what: Wrong::OtherMajor {
+                    major: family.major,
+                    first: first.file.clone(),
+                    first_major: first.major,
+                },
+            });
+        }
+    }
+    let minor = families
+        .iter()
+        .flat_map(|family| {
+            let messages = family.messages.iter().flat_map(|m| {
+                let members: Vec<u32> = match &m.body {
+                    Body::Record(fields) => fields.iter().map(|f| f.since).collect(),
+                    Body::Union(oneof) => oneof.variants.iter().map(|v| v.since).collect(),
+                };
+                std::iter::once(m.since).chain(members)
+            });
+            let enums = family
+                .enums
+                .iter()
+                .flat_map(|e| std::iter::once(e.since).chain(e.values.iter().map(|v| v.since)));
+            messages.chain(enums).collect::<Vec<u32>>()
+        })
+        .max()
+        .unwrap_or(0);
+    Version {
+        major: first.major,
+        minor,
+    }
+}
+
+/// The family and the major version of a package `wmonad.<family>.v<major>`,
+/// where the family is one word and the major a number from 1 written
+/// without a leading zero.
+fn split_package(package: &str) -> Option<(&str, u32)> {
+    let (family, suffix) = package.strip_prefix("wmonad.")?.split_once('.')?;
+    let digits = suffix.strip_prefix('v')?;
+    let valid = !family.is_empty()
+        && !digits.starts_with('0')
+        && !digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_digit());
+    valid
+        .then(|| digits.parse().ok())
+        .flatten()
+        .map(|major| (family, major))
+}
+
+/// A message's or enum's full name in a schema of major version `major`,
+/// such as `wmonad.windows.v1.Window`.
+fn full_name(name: &Name, major: u32) -> String {
+    format!("wmonad.{}.v{major}.{}", name.family, name.name)
 }
 
 /// A refusal of the message `full`, at its file and line.
@@ -510,6 +613,10 @@ fn refusal_at(pool: &DescriptorPool, full: &str, what: Wrong) -> Refusal {
     );
     Refusal { file, line, what }
 }
+
+/// The source path of the package statement in a file: field 2 of a file
+/// descriptor.
+const PACKAGE_PATH: [i32; 1] = [2];
 
 /// The source path of the frame cap in a file: its options (field 8 of a
 /// file descriptor), then the extension's number.
@@ -548,10 +655,13 @@ fn frames(schema: &Schema, pool: &DescriptorPool, refusals: &mut Vec<Refusal>) {
             let Some(number) = m.frame_type.filter(|&n| n != 0) else {
                 continue;
             };
-            let full = full_name(&Name {
-                family: family.name.clone(),
-                name: m.name.clone(),
-            });
+            let full = full_name(
+                &Name {
+                    family: family.name.clone(),
+                    name: m.name.clone(),
+                },
+                family.major,
+            );
             if cap.is_none() {
                 refusals.push(refusal_at(
                     pool,
@@ -681,20 +791,16 @@ fn family(file: &FileDescriptor, options: &Options, refusals: &mut Vec<Refusal>)
         return None;
     }
     let package = file.package_name();
-    let Some(family_name) = package
-        .strip_prefix("wmonad.")
-        .and_then(|rest| rest.strip_suffix(".v1"))
-        .filter(|f| !f.is_empty() && !f.contains('.'))
-    else {
+    let Some((family_name, major)) = split_package(package) else {
         refuse_at(
-            &[2],
+            &PACKAGE_PATH,
             Wrong::Package {
                 found: package.to_owned(),
             },
         );
         return None;
     };
-    let expected = format!("wmonad/{family_name}/v1/{family_name}.proto");
+    let expected = format!("wmonad/{family_name}/v{major}/{family_name}.proto");
     if name != expected {
         refuse_at(&[], Wrong::Path { expected });
     }
@@ -741,6 +847,7 @@ fn family(file: &FileDescriptor, options: &Options, refusals: &mut Vec<Refusal>)
     });
     Some(Family {
         name: family_name.to_owned(),
+        major,
         file: name.clone(),
         messages,
         enums,
@@ -904,10 +1011,8 @@ fn shape(
 /// The type of one value of `f`, or `None` after a refusal.
 fn field_type(f: &FieldDescriptor, family: &str, refuse: &mut dyn FnMut(Wrong)) -> Option<Type> {
     let named = |full: &str, package: &str| Name {
-        family: package
-            .strip_prefix("wmonad.")
-            .and_then(|rest| rest.strip_suffix(".v1"))
-            .unwrap_or(family)
+        family: split_package(package)
+            .map_or(family, |(name, _)| name)
             .to_owned(),
         name: local_name(full, package),
     };
@@ -1510,6 +1615,168 @@ mod tests {
     }
 
     #[test]
+    fn the_major_version_is_the_number_that_ends_the_package() {
+        let file = |package: &str| {
+            format!("syntax = \"proto3\";\npackage {package};\nimport \"wmonad/options.proto\";\n")
+        };
+        for package in [
+            "wmonad.windows.v0",
+            "wmonad.windows.v01",
+            "wmonad.windows.v",
+            "wmonad.windows.v1x",
+            "wmonad.windows.V1",
+        ] {
+            assert_eq!(
+                refused(load(root(&[(WINDOWS, &file(package))]).path(), &[]))
+                    .into_iter()
+                    .map(|r| r.what)
+                    .collect::<Vec<_>>(),
+                [Wrong::Package {
+                    found: package.to_owned()
+                }],
+                "{package}"
+            );
+        }
+        let v2 = "wmonad/windows/v2/windows.proto";
+        assert_eq!(
+            refused(load(
+                root(&[(WINDOWS, &file("wmonad.windows.v2"))]).path(),
+                &[]
+            ))
+            .into_iter()
+            .map(|r| r.what)
+            .collect::<Vec<_>>(),
+            [Wrong::Path {
+                expected: v2.to_owned()
+            }]
+        );
+        let loaded = load(root(&[(v2, &file("wmonad.windows.v2"))]).path(), &[]).unwrap();
+        assert_eq!(loaded.version, Version { major: 2, minor: 0 });
+        assert_eq!(loaded.families[0].major, 2);
+    }
+
+    #[test]
+    fn every_family_shares_the_major_version() {
+        let file = |family: &str, major: u32| {
+            (
+                format!("wmonad/{family}/v{major}/{family}.proto"),
+                format!(
+                    "syntax = \"proto3\";\npackage wmonad.{family}.v{major};\nimport \"wmonad/options.proto\";\n"
+                ),
+            )
+        };
+        let (outputs, outputs_text) = file("outputs", 2);
+        let (windows, windows_text) = file("windows", 1);
+        let found = refused(load(
+            root(&[(&outputs, &outputs_text), (&windows, &windows_text)]).path(),
+            &[],
+        ));
+        assert_eq!(
+            found,
+            [Refusal {
+                file: windows.clone(),
+                line: 2,
+                what: Wrong::OtherMajor {
+                    major: 1,
+                    first: outputs.clone(),
+                    first_major: 2,
+                },
+            }]
+        );
+        assert_eq!(
+            found[0].to_string(),
+            format!(
+                "{windows}:2: the package ends with major version 1, but {outputs} ends with 2; the protocol has one version, so every family shares its major"
+            )
+        );
+        // Positive control: the same major in both loads.
+        let (same, same_text) = file("windows", 2);
+        load(
+            root(&[(&outputs, &outputs_text), (&same, &same_text)]).path(),
+            &[],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn the_minor_version_is_the_highest_since_of_any_element() {
+        // The sinces of a message, its field, a oneof's variant, an enum and
+        // its value, in that order.
+        let minor = |[message, field, variant, enumeration, value]: [u32; 5]| {
+            let body = format!(
+                "message Window {{\n  option (wmonad.message_since) = {message};\n  optional uint64 id = 1 [(wmonad.since) = {field}];\n}}\nmessage Place {{\n  option (wmonad.message_since) = 0;\n  oneof place {{\n    bool hidden = 1 [(wmonad.since) = {variant}];\n  }}\n}}\nenum Kind {{\n  option (wmonad.enum_since) = {enumeration};\n  KIND_NORMAL = 0 [(wmonad.value_since) = {value}];\n}}\n"
+            );
+            load_windows(&body).unwrap().version
+        };
+        assert_eq!(minor([0; 5]), Version { major: 1, minor: 0 });
+        for at in 0..5 {
+            let mut sinces = [1; 5];
+            sinces[at] = 3;
+            assert_eq!(minor(sinces).minor, 3, "the highest at {at}");
+        }
+    }
+
+    #[test]
+    fn the_minor_version_spans_every_family() {
+        let family = |name: &str, since: u32| {
+            (
+                format!("wmonad/{name}/v1/{name}.proto"),
+                format!(
+                    "syntax = \"proto3\";\npackage wmonad.{name}.v1;\nimport \"wmonad/options.proto\";\n{}",
+                    documented(&format!(
+                        "message Thing {{\n  option (wmonad.message_since) = {since};\n}}\n"
+                    ))
+                ),
+            )
+        };
+        // The newest element is in the second family by name, then the first.
+        for (outputs, windows) in [(1, 4), (4, 1)] {
+            let (a, a_text) = family("outputs", outputs);
+            let (b, b_text) = family("windows", windows);
+            let loaded = load(root(&[(&a, &a_text), (&b, &b_text)]).path(), &[]).unwrap();
+            assert_eq!(loaded.version, Version { major: 1, minor: 4 });
+        }
+    }
+
+    #[test]
+    fn a_cycle_beside_another_major_is_named_in_its_own_family() {
+        let outputs = "wmonad/outputs/v2/outputs.proto";
+        let outputs_text =
+            "syntax = \"proto3\";\npackage wmonad.outputs.v2;\nimport \"wmonad/options.proto\";\n";
+        let direct = "message Node {\n  option (wmonad.message_since) = 0;\n  optional Node next = 1 [(wmonad.since) = 0];\n}\n";
+        let found = refused(load(
+            root(&[
+                (outputs, outputs_text),
+                (WINDOWS, &windows(&documented(direct))),
+            ])
+            .path(),
+            &[],
+        ));
+        let held = found
+            .iter()
+            .find(|r| matches!(r.what, Wrong::HoldsItself { .. }))
+            .expect("the cycle is refused");
+        assert_eq!(
+            (held.file.as_str(), &held.what),
+            (
+                WINDOWS,
+                &Wrong::HoldsItself {
+                    message: "wmonad.windows.v1.Node".to_owned()
+                }
+            )
+        );
+        assert_ne!(held.line, 0);
+    }
+
+    #[test]
+    fn a_schema_of_no_family_is_the_first_version() {
+        assert_eq!(
+            load(root(&[]).path(), &[]).unwrap().version,
+            Version { major: 1, minor: 0 }
+        );
+    }
+
+    #[test]
     fn proto2_is_refused() {
         let file = "syntax = \"proto2\";\npackage wmonad.windows.v1;\n";
         let found = refused(load(root(&[(WINDOWS, file)]).path(), &[]));
@@ -1700,6 +1967,20 @@ mod tests {
         assert_eq!(family("wire"), [wire_name("wire")]);
         assert_eq!(family("match"), [family_bad("match", Language::Rust)]);
         assert_eq!(family("self"), [family_bad("self", Language::Rust)]);
+        // The protocol version's module sits beside the families' in both
+        // languages.
+        assert_eq!(
+            family("version"),
+            [
+                family_bad("version", Language::Rust),
+                bad(
+                    Element::Family("version".to_owned()),
+                    Language::Haskell,
+                    "Version",
+                    Fault::Reserved
+                ),
+            ]
+        );
     }
 
     #[test]

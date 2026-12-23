@@ -9,8 +9,10 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use super::File;
-use super::names::{pascal, type_name, value_case};
-use super::schema::{Body, Enum, Family, Field, Message, Name, Oneof, Schema, Shape, Type};
+use super::names::{VERSION_MODULE, pascal, type_name, value_case};
+use super::schema::{
+    Body, Enum, Family, Field, Message, Name, Oneof, Schema, Shape, Type, Version,
+};
 
 /// Rust's reserved words that a field name writes as a raw identifier.
 pub(crate) const KEYWORDS: [&str; 48] = [
@@ -40,12 +42,31 @@ pub(crate) fn emit(schema: &Schema, module: &str, vis: &str, source: &str) -> Ve
             text: family_text(schema, family, module, vis, source),
         });
     }
+    writeln!(root, "{vis} mod {VERSION_MODULE};").unwrap_or_default();
+    files.push(File {
+        name: format!("{VERSION_MODULE}.rs"),
+        text: version_text(schema, vis, source),
+    });
     files.push(File {
         name: "mod.rs".to_owned(),
         text: root,
     });
     files.sort_by(|a, b| a.name.cmp(&b.name));
     files
+}
+
+/// The module of the protocol version `schema` defines.
+fn version_text(schema: &Schema, vis: &str, source: &str) -> String {
+    let Version { major, minor } = schema.version;
+    let mut out = header(&format!(
+        "The protocol version the schema in `{source}` defines."
+    ));
+    writeln!(
+        out,
+        "/// The major version: every family's package ends with `v{major}`.\n{vis} const MAJOR: u32 = {major};\n/// The minor version: the highest `since` of any element.\n{vis} const MINOR: u32 = {minor};"
+    )
+    .unwrap_or_default();
+    out
 }
 
 fn header(what: &str) -> String {
@@ -542,7 +563,7 @@ mod tests {
     #[test]
     fn the_fixture_schema_emits_one_file_per_family_and_a_root() {
         let names: Vec<String> = fixture().into_iter().map(|f| f.name).collect();
-        assert_eq!(names, ["mod.rs", "other.rs", "sample.rs"]);
+        assert_eq!(names, ["mod.rs", "other.rs", "sample.rs", "version.rs"]);
     }
 
     #[test]

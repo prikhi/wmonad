@@ -4,3 +4,4 @@
 
 pub(crate) mod other;
 pub(crate) mod sample;
+pub(crate) mod version;
