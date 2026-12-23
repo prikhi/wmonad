@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use thiserror::Error;
 
-use crate::files::{self, ListError, ReadError, TomlError};
+use crate::files::{self, FilesError, TomlError};
 use crate::refusal::Refusal;
 use crate::regexes::pattern;
 
@@ -95,12 +95,9 @@ impl Refusal for TooManyCases {
 /// Why `property-caps` could not run.
 #[derive(Debug, Error)]
 pub(crate) enum PropertyCapsError {
-    /// The source files could not be listed.
+    /// The source files could not be listed, or one could not be read.
     #[error(transparent)]
-    List(#[from] ListError),
-    /// A file could not be read.
-    #[error(transparent)]
-    Read(#[from] ReadError),
+    Files(#[from] FilesError),
     /// The budgets file could not be read, or is not TOML.
     #[error(transparent)]
     Toml(#[from] TomlError),
@@ -122,12 +119,13 @@ pub(crate) fn run(
     paths: &[PathBuf],
 ) -> Result<Vec<TooManyCases>, PropertyCapsError> {
     let limit = limit(budgets)?;
-    let paths = files::given_or_listed(Path::new("."), paths, &["*.rs", "*.hs"])?;
-    let mut refusals = Vec::new();
-    for path in paths.iter() {
-        refusals.extend(check(path, &files::read(path)?, &limit));
-    }
-    Ok(refusals)
+    let found = files::in_each(
+        paths,
+        &["*.rs", "*.hs"],
+        |_| true,
+        |path, text| check(path, text, &limit),
+    )?;
+    Ok(found)
 }
 
 /// `[properties] max-cases` in the budgets file.

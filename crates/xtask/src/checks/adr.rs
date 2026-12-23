@@ -8,13 +8,12 @@
 //! dated list items.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use regex::Regex;
-use thiserror::Error;
 
-use crate::files::{self, ListError, ReadError};
+use crate::files::{self, FilesError};
 use crate::refusal::Refusal;
 use crate::regexes::pattern;
 
@@ -90,33 +89,25 @@ impl Refusal for Adr {
     }
 }
 
-/// Why `adr` could not run.
-#[derive(Debug, Error)]
-pub(crate) enum AdrError {
-    /// The ADRs could not be listed.
-    #[error(transparent)]
-    List(#[from] ListError),
-    /// An ADR could not be read.
-    #[error(transparent)]
-    Read(#[from] ReadError),
-}
-
 /// Check `paths`, or every ADR git knows about when there are none.
 ///
 /// # Errors
 ///
 /// Fails when the ADRs cannot be listed or read.
-pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<Adr>, AdrError> {
-    let paths = files::given_or_listed(Path::new("."), paths, &["docs/adr/[0-9]*.md"])?;
-    let mut refusals = Vec::new();
-    for path in paths.iter() {
-        let problems = check(&path.to_string_lossy(), &files::read(path)?);
-        refusals.extend(problems.into_iter().map(|problem| Adr {
-            path: path.clone(),
-            problem,
-        }));
-    }
-    Ok(refusals)
+pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<Adr>, FilesError> {
+    files::in_each(
+        paths,
+        &["docs/adr/[0-9]*.md"],
+        |_| true,
+        |path, text| {
+            let problems = check(&path.to_string_lossy(), text);
+            let refused = problems.into_iter().map(|problem| Adr {
+                path: path.to_path_buf(),
+                problem,
+            });
+            refused.collect()
+        },
+    )
 }
 
 /// Every problem in one ADR, named `name`, with `text`.
