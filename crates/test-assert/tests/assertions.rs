@@ -2,12 +2,12 @@
 //! a failure names. The exact text is compared here, and only here,
 //! because the message is what this crate makes.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::panic::{self, AssertUnwindSafe};
 use std::process::Command;
 use std::sync::Once;
 
-use proptest::test_runner::{Config, TestCaseError, TestError, TestRunner};
+use proptest::test_runner::{Config, TestError, TestRunner};
 use test_assert::{
     Hint, assert_all, assert_contains, assert_distinct, assert_elem, assert_ends_with, assert_err,
     assert_exactly, assert_exit, assert_len, assert_matches, assert_none, assert_not_contains,
@@ -29,6 +29,9 @@ struct Failure {
 }
 
 thread_local! {
+    /// Whether this thread expects the panic it is about to catch. Such a
+    /// panic is recorded and not printed.
+    static QUIET: Cell<bool> = const { Cell::new(false) };
     /// The last panic of this thread, as the panic hook saw it.
     static LAST: RefCell<Option<Failure>> = const { RefCell::new(None) };
 }
@@ -63,11 +66,15 @@ fn failure<R>(body: impl FnOnce() -> R) -> Failure {
                 });
             });
             // A failure of the test itself still shows, as without the hook.
-            print(info);
+            if !QUIET.get() {
+                print(info);
+            }
         }));
     });
     LAST.with_borrow_mut(|last| *last = None);
+    QUIET.set(true);
     let outcome = panic::catch_unwind(AssertUnwindSafe(body));
+    QUIET.set(false);
     assert!(outcome.is_err(), "the body passed, and must fail");
     LAST.with_borrow_mut(Option::take)
         .unwrap_or_else(|| panic!("the body failed, and the hook saw no panic"))
@@ -149,6 +156,9 @@ fn len_counts_the_elements() {
 #[test]
 fn elem_and_not_elem_look_for_an_element() {
     assert_elem!("the outputs", &2, &[1, 2, 3]);
+    // The element and the collection's own may be of two types that compare.
+    assert_elem!("the names", "b", &["a".to_owned(), "b".to_owned()]);
+    assert_not_elem!("the names", "c", &["a".to_owned(), "b".to_owned()]);
     assert_not_elem!("the outputs", &4, &[1, 2, 3]);
     assert_eq!(
         message(|| assert_elem!("the outputs", &4, &[1, 2, 3])),
@@ -182,10 +192,13 @@ fn same_elements_ignores_the_order_and_counts_each_element() {
 #[test]
 fn distinct_names_the_elements_that_are_there_twice() {
     assert_distinct!("the windows", &[2, 1, 3]);
+    // Elements that only compare for equality, such as floats, will do.
+    assert_distinct!("the ratios", &[0.5, 0.66]);
+    assert_same_elements!("the ratios", &[0.5, 0.66], &[0.66, 0.5]);
     assert_distinct!("the windows", NO_BYTES);
     assert_eq!(
         message(|| assert_distinct!("the windows", &[2, 1, 2, 3, 1, 2])),
-        "the windows: Got [2, 1, 2, 3, 1, 2], Expected no element twice (repeated [1, 2])"
+        "the windows: Got [2, 1, 2, 3, 1, 2], Expected no element twice (repeated [2, 1])"
     );
 }
 
@@ -274,6 +287,12 @@ fn matches_gives_what_the_pattern_takes() {
         ),
         "the reply: Got Answered(1), Expected Reply::Answered(count) if count > 2"
     );
+    // A pattern that matches every value only takes the value apart.
+    assert_eq!(
+        assert_matches!("the pair", (1, 2), (first, second) => first + second),
+        3
+    );
+    assert_matches!("the pair", (1, 2), _);
     // A built hint goes after `hint:`.
     assert_eq!(
         message(
@@ -427,6 +446,23 @@ fn a_failure_names_the_line_of_the_test() {
     );
 }
 
+#[test]
+fn a_call_over_several_lines_names_its_first_line() {
+    let here = line!();
+    #[rustfmt::skip]
+    let spread = failure(|| assert_ok!(
+        "x",
+        Err::<u8, _>('a'),
+    ));
+    #[rustfmt::skip]
+    let matched = failure(|| assert_matches!(
+        "x",
+        Some(1),
+        None,
+    ));
+    assert_eq!((spread.line, matched.line), (here + 2, here + 7));
+}
+
 /// A helper of a test, as a test would write one: it tracks its caller.
 #[track_caller]
 fn even(count: u32) {
@@ -461,18 +497,26 @@ fn a_failing_property_still_shrinks() {
         failure_persistence: None,
         ..Config::default()
     });
+    // The assertion panics inside the property, as it would in `proptest!`.
+    // The runner takes the panic as a failed case and shrinks the number.
+    QUIET.set(true);
     let outcome = runner.run(&(0_u32..1000), |number| {
-        panic::catch_unwind(|| {
-            assert_that!("the number", "a number under 50", &number, |number| *number
-                < 50);
-        })
-        .map_err(|_panic| TestCaseError::fail("the assertion failed"))
+        assert_that!("the number", "a number under 50", &number, |small| *small
+            < 50);
+        Ok(())
     });
-    // The smallest number that fails, found by shrinking.
-    assert_matches!(
+    QUIET.set(false);
+    // The smallest number that fails, with the assertion's message as the reason.
+    let (reason, smallest) = assert_matches!(
         "the outcome of a property that must fail",
         outcome,
-        Err(TestError::Fail(_, 50))
+        Err(TestError::Fail(reason, smallest)) => (reason.to_string(), smallest)
+    );
+    assert_eq!(smallest, 50);
+    assert_contains!(
+        "the reason the property failed",
+        "the number: Got 50, Expected a number under 50",
+        &reason
     );
 }
 
@@ -487,14 +531,19 @@ fn hex_and_unhex_undo_each_other() {
         test_assert::bytes::unhex(&test_assert::bytes::hex(&all)),
         all
     );
+    // A character of several bytes is named whole, whatever the length.
+    assert_eq!(
+        message(|| test_assert::bytes::unhex("aéb")),
+        r#"the hexadecimal text: Got "aéb", Expected hexadecimal digits only, and found 'é'"#
+    );
     // Bytes that a test dropped without a word would let it pass for another reason.
     assert_eq!(
         message(|| test_assert::bytes::unhex("0a1")),
-        r#"the hexadecimal text: Got "0a1" (3 characters), Expected two digits for each byte"#
+        r#"the hexadecimal text: Got "0a1" (3 digits), Expected two digits for each byte"#
     );
     assert_eq!(
         message(|| test_assert::bytes::unhex("zz0b")),
-        r#"the hexadecimal text: Got "zz0b", Expected hexadecimal digits only, and found "zz""#
+        r#"the hexadecimal text: Got "zz0b", Expected hexadecimal digits only, and found 'z'"#
     );
 }
 

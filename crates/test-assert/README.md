@@ -83,11 +83,12 @@ the shape.
 
 The hint of a macro is a string literal, and the compiler checks it. A
 hint that is empty, only spaces, longer than 80 characters, or has a
-space at either end stops the build:
+space at either end stops the build. A space is the space, the tab, a
+line break, the vertical tab, the form feed or the no-break space. The
+compiler's error holds a line that says which rule the hint broke:
 
 ```text
-error[E0080]: evaluation panicked: This hint starts with a space.
-Take the space away.
+This hint starts with a space. Take the space away.
 ```
 
 A literal cannot hold what only the running test knows, such as the input
@@ -99,7 +100,7 @@ name, which takes a `Hint`. Make one with `hint!`, and add the rest with
 use test_assert::{assert_ok, hint};
 
 for input in inputs {
-    let hint = hint!("the reply parsed from").with(input);
+    let hint = hint!("the reply parsed from").with(&input);
     let reply = assert_ok(&hint, parse_reply(input));
 }
 ```
@@ -126,12 +127,14 @@ fn answer_count(text: &str) -> u32 {
 
 Without it, the failure names the line inside `answer_count`. A closure
 cannot carry the attribute, so an assertion inside a closure that a
-helper calls names the closure's line.
+helper calls names the closure's line. An assertion that is passed as a
+function, such as `.map(assert_some)`, loses its caller in the same way.
 
 ## Properties
 
-The assertions panic, and proptest takes a panic as a failed case: the
-property still shrinks to the smallest input that fails.
+The assertions panic, and proptest takes a panic as a failed case. The
+property still shrinks to the smallest input that fails, and its report
+holds the assertion's message.
 
 ## Bytes
 

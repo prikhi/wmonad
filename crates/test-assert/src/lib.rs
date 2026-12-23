@@ -35,7 +35,10 @@
 //! failure can say what was expected.
 //!
 //! A helper of your own that calls an assertion needs `#[track_caller]`.
-//! Without it, a failure names the line inside the helper.
+//! Without it, a failure names the line inside the helper. A closure
+//! cannot carry the attribute. An assertion that is passed as a function,
+//! such as `.map(assert_some)`, loses its caller too. Call it from the
+//! test itself.
 
 #![forbid(unsafe_code)]
 
@@ -145,8 +148,12 @@ pub fn assert_len<T: Debug>(hint: &Hint, count: usize, elements: &[T]) {
 
 /// The collection holds the element.
 #[track_caller]
-pub fn assert_elem<T: Debug + PartialEq>(hint: &Hint, element: &T, elements: &[T]) {
-    if !elements.contains(element) {
+pub fn assert_elem<T, E>(hint: &Hint, element: &E, elements: &[T])
+where
+    T: Debug + PartialEq<E>,
+    E: Debug + ?Sized,
+{
+    if !elements.iter().any(|held| held == element) {
         failed(
             hint,
             &format!("{elements:?}"),
@@ -157,8 +164,12 @@ pub fn assert_elem<T: Debug + PartialEq>(hint: &Hint, element: &T, elements: &[T
 
 /// The collection does not hold the element.
 #[track_caller]
-pub fn assert_not_elem<T: Debug + PartialEq>(hint: &Hint, element: &T, elements: &[T]) {
-    if elements.contains(element) {
+pub fn assert_not_elem<T, E>(hint: &Hint, element: &E, elements: &[T])
+where
+    T: Debug + PartialEq<E>,
+    E: Debug + ?Sized,
+{
+    if elements.iter().any(|held| held == element) {
         failed(
             hint,
             &format!("{elements:?}"),
@@ -171,7 +182,7 @@ pub fn assert_not_elem<T: Debug + PartialEq>(hint: &Hint, element: &T, elements:
 /// order. A failure also names the elements that are missing and the ones
 /// that are extra.
 #[track_caller]
-pub fn assert_same_elements<T: Debug + Ord>(hint: &Hint, expected: &[T], elements: &[T]) {
+pub fn assert_same_elements<T: Debug + PartialEq>(hint: &Hint, expected: &[T], elements: &[T]) {
     let mut missing: Vec<&T> = expected.iter().collect();
     let mut extra = Vec::new();
     for element in elements {
@@ -194,14 +205,16 @@ pub fn assert_same_elements<T: Debug + Ord>(hint: &Hint, expected: &[T], element
 /// No element is in the collection twice. A failure names the ones that
 /// are.
 #[track_caller]
-pub fn assert_distinct<T: Debug + Ord>(hint: &Hint, elements: &[T]) {
-    let mut sorted: Vec<&T> = elements.iter().collect();
-    sorted.sort();
-    let mut repeated: Vec<&T> = sorted
-        .windows(2)
-        .filter_map(|pair| (pair[0] == pair[1]).then_some(pair[0]))
-        .collect();
-    repeated.dedup();
+pub fn assert_distinct<T: Debug + PartialEq>(hint: &Hint, elements: &[T]) {
+    let mut seen: Vec<&T> = Vec::new();
+    let mut repeated: Vec<&T> = Vec::new();
+    for element in elements {
+        if !seen.contains(&element) {
+            seen.push(element);
+        } else if !repeated.contains(&element) {
+            repeated.push(element);
+        }
+    }
     if !repeated.is_empty() {
         failed(
             hint,
@@ -343,12 +356,20 @@ macro_rules! assert_matches {
     (hint: $hint:expr, $value:expr, $pattern:pat $(if $guard:expr)? => $taken:expr $(,)?) => {
         match $value {
             $pattern $(if $guard)? => $taken,
+            #[allow(
+                unreachable_patterns,
+                reason = "a pattern that matches every value leaves nothing for this arm"
+            )]
             ref other => $crate::no_match(&$hint, other, stringify!($pattern $(if $guard)?)),
         }
     };
     (hint: $hint:expr, $value:expr, $pattern:pat $(if $guard:expr)? $(,)?) => {
         match $value {
             $pattern $(if $guard)? => (),
+            #[allow(
+                unreachable_patterns,
+                reason = "a pattern that matches every value leaves nothing for this arm"
+            )]
             ref other => $crate::no_match(&$hint, other, stringify!($pattern $(if $guard)?)),
         }
     };
@@ -367,6 +388,15 @@ macro_rules! literal_forms {
             macro_rules! $name {
                 ($dollar hint:literal, $dollar ($dollar rest:tt)+) => {
                     $crate::$name(&$crate::hint!($dollar hint), $dollar ($dollar rest)+)
+                };
+                ($dollar ($dollar rest:tt)*) => {
+                    compile_error!(concat!(
+                        "the hint of `",
+                        stringify!($name),
+                        "!` is a string literal, and other arguments follow it; for a hint built with `hint!(..).with(..)`, call the function `",
+                        stringify!($name),
+                        "`"
+                    ))
                 };
             }
         )+

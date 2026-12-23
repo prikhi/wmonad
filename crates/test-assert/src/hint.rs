@@ -62,10 +62,7 @@ impl Display for Hint {
 #[must_use]
 pub const fn checked(text: &'static str) -> &'static str {
     let bytes = text.as_bytes();
-    let Some(&first) = bytes.first() else {
-        panic!("This hint is empty. Say what the value is, such as \"the parsed reply\".");
-    };
-    let Some(&last) = bytes.last() else {
+    let (Some(&first), Some(&last)) = (bytes.first(), bytes.last()) else {
         panic!("This hint is empty. Say what the value is, such as \"the parsed reply\".");
     };
     assert!(
@@ -141,7 +138,10 @@ const fn char_count(bytes: &[u8]) -> usize {
 /// compiles.
 ///
 /// A literal that is empty, only spaces, longer than 80 characters, or
-/// has a space at either end does not compile.
+/// has a space at either end does not compile. A space here is one of
+/// seven characters: the space, the tab, the line feed, the carriage
+/// return, the vertical tab, the form feed and the no-break space.
+/// [`Hint::with`] trims a detail by the same seven.
 ///
 /// ```
 /// use test_assert::hint;
