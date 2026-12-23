@@ -132,11 +132,11 @@ impl Ctx<'_> {
         let (body, used) = match &m.body {
             Body::Record(fields) => (
                 Self::record(&family.name, &ty, fields),
-                fields.iter().any(|f| uses_depth(&f.shape)),
+                fields.iter().any(|f| f.shape.holds_named()),
             ),
             Body::Union(oneof) => (
                 Self::union(&family.name, &ty, oneof),
-                oneof.variants.iter().any(|v| is_named(&v.ty)),
+                oneof.variants.iter().any(|v| v.ty.is_named()),
             ),
         };
         let depth = if used { "depth" } else { "_depth" };
@@ -265,20 +265,6 @@ const fn length(ty: &Type) -> &'static str {
         "0..4"
     } else {
         "0..32"
-    }
-}
-
-/// Whether `ty` is a message or an enum, whose strategy takes the depth.
-const fn is_named(ty: &Type) -> bool {
-    matches!(ty, Type::Message(_) | Type::Enum(_))
-}
-
-/// Whether a field's strategy reads `depth`.
-const fn uses_depth(shape: &Shape) -> bool {
-    match shape {
-        Shape::Required(ty) | Shape::Optional(ty) | Shape::Repeated(ty) => is_named(ty),
-        // A map key is a scalar: protobuf allows no other.
-        Shape::Map(_, v) => is_named(v),
     }
 }
 

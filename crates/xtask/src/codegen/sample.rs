@@ -1,7 +1,11 @@
 //! Schemas built by hand for the emitters' tests, so a test names only the
 //! elements it is about.
 
-use super::schema::{Body, Enum, Family, Field, Message, Schema, Shape, Value, Version};
+use std::path::Path;
+
+use test_assert::assert_ok;
+
+use super::schema::{Body, Enum, Family, Field, Message, Schema, Shape, Value, Version, load};
 
 /// A schema of `families`, at version 1.0.
 pub(crate) fn schema(families: Vec<Family>) -> Schema {
@@ -63,4 +67,22 @@ pub(crate) fn enumeration(name: &str, values: &[&str]) -> Enum {
             })
             .collect(),
     }
+}
+
+/// The fixture schema of `crates/wmonad-proto/fixture`, read from this
+/// repository.
+///
+/// # Panics
+///
+/// If the schema cannot be loaded.
+#[track_caller]
+pub(crate) fn fixture() -> Schema {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    assert_ok!(
+        "the fixture schema",
+        load(
+            &repo.join("crates/wmonad-proto/fixture"),
+            &[&repo.join("protocol")],
+        )
+    )
 }

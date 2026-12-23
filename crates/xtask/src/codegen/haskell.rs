@@ -14,7 +14,7 @@ use std::fmt::Write as _;
 use super::File;
 use super::names::{VERSION_MODULE, lower_first, pascal, type_name, value_case};
 use super::schema::{
-    Body, Enum, Family, Field, Message, Name, Oneof, Schema, Shape, Type, Version,
+    Body, Enum, Family, Field, Message, Name, Oneof, Schema, Shape, Type, Version, required,
 };
 
 /// The Haskell modules for `schema`, one per family under the module
@@ -73,6 +73,29 @@ fn escape(text: &str) -> String {
         out.push(c);
     }
     out
+}
+
+/// The head of the sum type `name` under its doc comment, then each
+/// constructor under its own: a constructor is its doc and its text.
+fn sum_type<'a>(
+    out: &mut String,
+    name: &str,
+    about: &str,
+    constructors: impl Iterator<Item = (&'a str, String)>,
+) {
+    doc(out, about, "|", "");
+    writeln!(out, "type {name} :: Type\ndata {name}").unwrap_or_default();
+    for (i, (text, constructor)) in constructors.enumerate() {
+        let lead = if i == 0 { "=" } else { "|" };
+        let mut comment = String::new();
+        doc(&mut comment, text, "|", "");
+        writeln!(
+            out,
+            "    {lead} {}\n      {constructor}",
+            comment.trim_end().replace('\n', "\n      ")
+        )
+        .unwrap_or_default();
+    }
 }
 
 /// `doc` as a Haddock comment starting with `marker` (`|` or `^`),
@@ -292,20 +315,8 @@ impl Ctx<'_> {
     fn enumeration(out: &mut String, e: &Enum) {
         let name = type_name(&e.name);
         let case = |value: &str| format!("{name}{}", value_case(&e.name, value));
-        doc(out, &e.doc, "|", "");
-        writeln!(out, "type {name} :: Type\ndata {name}").unwrap_or_default();
-        for (i, v) in e.values.iter().enumerate() {
-            let lead = if i == 0 { "=" } else { "|" };
-            let mut comment = String::new();
-            doc(&mut comment, &v.doc, "|", "");
-            writeln!(
-                out,
-                "    {lead} {}\n      {}",
-                comment.trim_end().replace('\n', "\n      "),
-                case(&v.name)
-            )
-            .unwrap_or_default();
-        }
+        let constructors = e.values.iter().map(|v| (v.doc.as_str(), case(&v.name)));
+        sum_type(out, &name, &e.doc, constructors);
         writeln!(out, "    deriving stock (Eq, Ord, Show, Bounded, Enum)\n").unwrap_or_default();
         writeln!(out, "instance Wire.Wire {name} where").unwrap_or_default();
         for v in &e.values {
@@ -388,10 +399,7 @@ impl Ctx<'_> {
     }
 
     fn encode_record(out: &mut String, fields: &[Field], selector: &impl Fn(&Field) -> String) {
-        let always = fields
-            .iter()
-            .filter(|f| matches!(f.shape, Shape::Required(_)))
-            .count();
+        let always = required(fields);
         let mut terms: Vec<String> = Vec::new();
         if always > 0 || fields.iter().all(|f| matches!(f.shape, Shape::Required(_))) {
             terms.push(always.to_string());
@@ -488,21 +496,11 @@ impl Ctx<'_> {
     fn union(&self, out: &mut String, m: &Message, oneof: &Oneof) {
         let name = type_name(&m.name);
         let case = |variant: &str| format!("{name}{}", pascal(variant));
-        doc(out, &m.doc, "|", "");
-        writeln!(out, "type {name} :: Type\ndata {name}").unwrap_or_default();
-        for (i, v) in oneof.variants.iter().enumerate() {
-            let lead = if i == 0 { "=" } else { "|" };
-            let mut comment = String::new();
-            doc(&mut comment, &v.doc, "|", "");
-            writeln!(
-                out,
-                "    {lead} {}\n      {} !{}",
-                comment.trim_end().replace('\n', "\n      "),
-                case(&v.name),
-                atom(&self.haskell_type(&v.ty))
-            )
-            .unwrap_or_default();
-        }
+        let constructors = oneof.variants.iter().map(|v| {
+            let field = atom(&self.haskell_type(&v.ty));
+            (v.doc.as_str(), format!("{} !{field}", case(&v.name)))
+        });
+        sum_type(out, &name, &m.doc, constructors);
         writeln!(out, "    deriving stock (Eq, Show)\n").unwrap_or_default();
         writeln!(out, "instance Wire.Wire {name} where").unwrap_or_default();
         for v in &oneof.variants {
@@ -530,24 +528,15 @@ impl Ctx<'_> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use test_assert::{assert_contains, assert_not_contains};
 
     use super::*;
     use crate::codegen::sample;
-    use crate::codegen::schema::load;
 
     /// The fixture schema's Haskell, before fourmolu lays it out.
     #[track_caller]
     fn fixture() -> Vec<File> {
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let schema = load(
-            &repo.join("crates/wmonad-proto/fixture"),
-            &[&repo.join("protocol")],
-        )
-        .unwrap();
-        emit(&schema, "WMonad.Protocol.Fixture", "fixture")
+        emit(&sample::fixture(), "WMonad.Protocol.Fixture", "fixture")
     }
 
     #[test]

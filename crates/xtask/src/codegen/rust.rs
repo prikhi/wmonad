@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 use super::File;
 use super::names::{ARBITRARY_MODULE, VERSION_MODULE, pascal, type_name, value_case};
 use super::schema::{
-    Body, Enum, Family, Field, Message, Name, Oneof, Schema, Shape, Type, Version,
+    Body, Enum, Family, Field, Message, Name, Oneof, Schema, Shape, Type, Version, required,
 };
 use super::strategies;
 
@@ -506,10 +506,7 @@ fn write_record(out: &mut String, fields: &[Field]) {
         "    fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {{"
     )
     .unwrap_or_default();
-    let always = fields
-        .iter()
-        .filter(|f| matches!(f.shape, Shape::Required(_)))
-        .count();
+    let always = required(fields);
     let mut terms: Vec<String> = Vec::new();
     if always > 0 {
         terms.push(always.to_string());
@@ -566,21 +563,18 @@ fn write_record(out: &mut String, fields: &[Field]) {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
-    use crate::codegen::schema::load;
+    use crate::codegen::sample;
 
     /// The fixture schema's Rust, before rustfmt lays it out.
     #[track_caller]
     fn fixture() -> Vec<File> {
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let schema = load(
-            &repo.join("crates/wmonad-proto/fixture"),
-            &[&repo.join("protocol")],
+        emit(
+            &sample::fixture(),
+            "crate::fixture",
+            "pub(crate)",
+            "fixture",
         )
-        .unwrap();
-        emit(&schema, "crate::fixture", "pub(crate)", "fixture")
     }
 
     #[test]
