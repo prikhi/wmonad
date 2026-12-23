@@ -149,7 +149,10 @@ library cli
     WMonad.Cli.Console
     WMonad.Cli.Main
     WMonad.Cli.Start
+    WMonad.Cli.Version
 
+  other-modules: Paths_wmonad
+  autogen-modules: Paths_wmonad
   build-depends:
     aeson >=2.2 && <2.3,
     base >=4.21 && <4.23,
@@ -220,6 +223,7 @@ test-suite wmonad-test
     RunTest
     SocketTest
     StartTest
+    VersionTest
     WMonad.Core.Log.InternalTest
     WMonad.Protocol.Fixture.Other
     WMonad.Protocol.Fixture.Sample

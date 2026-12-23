@@ -8,9 +8,12 @@ import Data.Aeson qualified as Aeson
 import Data.Text qualified as T
 import System.Environment (getArgs, lookupEnv)
 import System.Exit (ExitCode (ExitFailure), exitSuccess, exitWith)
-import WMonad.Cli (Command (Send, ShowHelp, Start), helpFor, parseCommand, refusalTeaching)
-import WMonad.Cli.Console (showError, showHelp, showReply)
+import System.FilePath (splitSearchPath)
+import WMonad.Cli (Command (Send, ShowHelp, ShowVersion, Start), helpFor, parseCommand, refusalTeaching)
+import WMonad.Cli.Build (Message (Message), Severity (Failure))
+import WMonad.Cli.Console (showError, showHelp, showLines, showMessage, showReply)
 import WMonad.Cli.Start (start)
+import WMonad.Cli.Version (describeCompositorVersion, ownLines, readCompositorVersion)
 import WMonad.Runtime.Control (
     Refusal (Refusal),
     Reply (Answered, Refused),
@@ -30,6 +33,7 @@ main = do
         Right (ShowHelp for) -> showHelp (helpFor for) *> exitSuccess
         Right (Send request) -> send request
         Right (Start backend) -> start backend
+        Right ShowVersion -> versions
 
 -- | Send the request to the session's compositor and print its reply.
 send :: Request -> IO ()
@@ -72,3 +76,15 @@ failWith :: Int -> String -> IO a
 failWith code message = do
     showError ("wmonad msg: error: " <> message <> "\n")
     exitWith (ExitFailure code)
+
+{- | Print the versions, the compositor's last. Exit 1 when the compositor
+cannot say its version.
+-}
+versions :: IO ()
+versions = do
+    showLines ownLines
+    path <- maybe [] splitSearchPath <$> lookupEnv "PATH"
+    compositor <- describeCompositorVersion <$> readCompositorVersion path
+    case compositor of
+        Right line -> showLines [line]
+        Left why -> showMessage (Message Failure why) *> exitWith (ExitFailure 1)
