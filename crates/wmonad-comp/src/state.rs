@@ -17,6 +17,7 @@ use smithay::wayland::shm::ShmState;
 
 use crate::chords::ReservedChords;
 use crate::outputs::VirtualOutput;
+use crate::wm::link::WmLink;
 
 /// Key repeat delay and rate sent to clients.
 const REPEAT_DELAY_MS: i32 = 200;
@@ -44,6 +45,8 @@ pub(crate) struct Comp {
     /// `log-level` request changes. None in a compositor whose logging the
     /// binary did not start, as in tests.
     pub(crate) log_filter: Option<LiveFilter>,
+    /// The WM's session and the ids of the windows it knows.
+    pub(crate) wm: WmLink,
     /// Kept alive for the `wl_output` and `xdg_output` globals.
     _output_manager_state: OutputManagerState,
 }
@@ -77,6 +80,7 @@ impl Comp {
             suppressed: Vec::new(),
             outputs: Vec::new(),
             log_filter: None,
+            wm: WmLink::default(),
         })
     }
 }

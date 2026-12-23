@@ -43,7 +43,12 @@ pub const OUTPUT_CAP: usize = 2 * FRAME_CAP as usize;
 #[derive(Debug)]
 pub enum SessionReport {
     /// The WM's answer to the cycle in flight: apply these together.
-    Commands(Vec<Command>),
+    Commands {
+        /// The cycle's number.
+        seq: u64,
+        /// Its commands.
+        commands: Vec<Command>,
+    },
     /// The session ended, and its socket is shut down.
     Ended(SessionEnd),
 }
@@ -192,6 +197,13 @@ impl<D: 'static> WmSession<D> {
     #[must_use]
     pub fn ended(&self) -> bool {
         self.shared.state.borrow().ended
+    }
+
+    /// End the session from the compositor's side, as for a WM that is
+    /// replaced: stop watching the socket and shut it down. Nothing is
+    /// reported, and an answer still on its way is never applied.
+    pub fn close(&self) {
+        stop(&self.shared);
     }
 }
 
@@ -357,16 +369,19 @@ fn take_frames<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
         };
         match taken {
             Ok(Taken::Finish(finish)) => {
+                let seq = finish.seq;
                 let answer = shared.state.borrow_mut().cycles.finish(finish);
                 match answer {
                     Answer::Apply(commands) => {
                         {
                             let mut report = shared.report.borrow_mut();
-                            report(SessionReport::Commands(commands), data);
+                            report(SessionReport::Commands { seq, commands }, data);
                         }
                         schedule_flush(shared);
                     }
-                    Answer::Late { seq } => warn!(seq, "dropped a late answer from the WM"),
+                    Answer::Late { seq: late } => {
+                        warn!(seq = late, "dropped a late answer from the WM");
+                    }
                 }
             }
             // The hub takes the WM's records with #443.
@@ -404,10 +419,24 @@ fn decode(frame: frame::Frame<'_>) -> Result<Taken, SessionEnd> {
 /// End the session once: stop watching the socket, shut it down, and
 /// report why.
 fn end<D: 'static>(shared: &Rc<Shared<D>>, why: SessionEnd, data: &mut D) {
+    if !stop(shared) {
+        return;
+    }
+    if matches!(why, SessionEnd::Closed) {
+        debug!(%why, "the WM's session ended");
+    } else {
+        warn!(%why, "the WM's session ended");
+    }
+    let mut report = shared.report.borrow_mut();
+    report(SessionReport::Ended(why), data);
+}
+
+/// Stop watching the socket and shut it down, once; whether this call did.
+fn stop<D: 'static>(shared: &Rc<Shared<D>>) -> bool {
     {
         let mut state = shared.state.borrow_mut();
         if state.ended {
-            return;
+            return false;
         }
         state.ended = true;
         let handle = state.handle.clone();
@@ -420,11 +449,5 @@ fn end<D: 'static>(shared: &Rc<Shared<D>>, why: SessionEnd, data: &mut D) {
             debug!(%err, "the WM's socket was closed already");
         }
     }
-    if matches!(why, SessionEnd::Closed) {
-        debug!(%why, "the WM's session ended");
-    } else {
-        warn!(%why, "the WM's session ended");
-    }
-    let mut report = shared.report.borrow_mut();
-    report(SessionReport::Ended(why), data);
+    true
 }

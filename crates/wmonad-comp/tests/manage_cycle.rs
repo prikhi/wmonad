@@ -145,7 +145,7 @@ const fn raise(window: u64) -> Command {
 fn commands(reports: &Reports) -> Vec<Vec<Command>> {
     let mut all = Vec::new();
     for report in reports {
-        if let SessionReport::Commands(commands) = report {
+        if let SessionReport::Commands { commands, .. } = report {
             all.push(commands.clone());
         }
     }

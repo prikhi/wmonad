@@ -492,7 +492,7 @@ fn rectangle<K>(rect: smithay::utils::Rectangle<i32, K>) -> Value {
 }
 
 /// A window's app id and title, each absent until the client sets it.
-fn toplevel_names(window: &Window) -> (Option<String>, Option<String>) {
+pub(crate) fn toplevel_names(window: &Window) -> (Option<String>, Option<String>) {
     window
         .toplevel()
         .and_then(|toplevel| {

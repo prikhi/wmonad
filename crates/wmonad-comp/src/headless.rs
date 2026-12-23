@@ -20,7 +20,9 @@ use tracing::{info, warn};
 use crate::chords::ReservedAction;
 use crate::control::{self, ControlError, ControlSocket};
 use crate::error::HeadlessError;
+use crate::log::Clock;
 use crate::state::{ClientState, Comp, Session};
+use crate::wm::exchange::Agreed;
 
 /// The size of every virtual output, in pixels.
 const OUTPUT_SIZE: (i32, i32) = (1920, 1080);
@@ -71,6 +73,15 @@ impl Headless {
     /// filter: the process's live log filter, which the binary starts.
     pub fn set_log_filter(&mut self, filter: LiveFilter) {
         self.session.comp.log_filter = Some(filter);
+    }
+
+    /// Run the manage cycle with a WM that joined on `agreed`: it hears
+    /// every output and window, then each change, and its commands apply.
+    /// `clock` gives each cycle its `now`, on the clock the WM's session
+    /// start came from.
+    pub fn join_wm(&mut self, agreed: Agreed, clock: impl Clock) {
+        let handle = self.event_loop.handle();
+        self.session.comp.join_wm(&handle, agreed, clock);
     }
 
     /// Plug in one more virtual output, and return its name.
