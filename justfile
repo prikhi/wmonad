@@ -39,6 +39,8 @@ _check-fast:
     # dir of its own so that `just test-hs` keeps its build.
     cabal build all --offline --enable-tests --ghc-options=-Werror --builddir=dist-newstyle/werror
     cargo clippy --workspace --all-targets --locked -- -D warnings
+    # The examples in doc comments, which nextest does not run.
+    cargo test --workspace --doc --locked
     cargo deny --offline check licenses bans sources
     cargo run -q --locked -p xtask -- unsafe-crates --since origin/master
     just _lint-settings
