@@ -79,10 +79,10 @@ check:
     nix flake check
     nix build --no-link .#wmonad-xtask-mutants .#lint-mutants
 
-# Rust tests: cargo nextest, one crate or filter. Zero tests only warn
-# while the workspace has none.
+# Rust tests: cargo nextest, one crate or filter. A run that finds no test
+# fails, so a mistyped filter never reads as a pass.
 test-rust *filter:
-    cargo run -q --locked -p xtask -- budget test-rust -- cargo nextest run --locked --no-tests=warn {{ filter }}
+    cargo run -q --locked -p xtask -- budget test-rust -- cargo nextest run --locked {{ filter }}
 
 # Haskell tests: cabal test with a tasty pattern.
 test-hs *pattern:

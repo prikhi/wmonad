@@ -54,7 +54,7 @@ jobs:
         if: matrix.lane == 'cargo-update'
         run: |
           nix develop -c cargo update
-          nix develop -c cargo nextest run --workspace --no-tests=warn
+          nix develop -c cargo nextest run --workspace
       - name: Check the advisory database
         if: matrix.lane == 'cargo-deny-advisories'
         run: nix develop -c cargo deny check advisories

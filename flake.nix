@@ -124,8 +124,8 @@
             doInstallCargoArtifacts = false;
           };
 
-          # The workspace's tests, with the committed lock file. Zero tests
-          # only warn while the workspace has none.
+          # The workspace's tests, with the committed lock file. A run that
+          # finds no test fails.
           wmonad-crates = craneLib.cargoNextest (
             craneCheckArgs
             // {
@@ -136,7 +136,6 @@
               preCheck = ''
                 export LD_LIBRARY_PATH=${lib.makeLibraryPath [ pkgs.wayland ]}
               '';
-              cargoNextestExtraArgs = "--no-tests=warn";
             }
           );
 
