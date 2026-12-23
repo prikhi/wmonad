@@ -13,6 +13,7 @@ module WMonad.Test (
     window,
     plainProps,
     tiling,
+    unhex,
 
     -- * Running the core
     unlogged,
@@ -33,6 +34,7 @@ module WMonad.Test (
     genProps,
 ) where
 
+import Data.ByteString (ByteString)
 import Data.Foldable (toList)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -47,12 +49,20 @@ import WMonad.Core.Log (Filter (Filter), LogW, Threshold (Off), runLogW)
 import WMonad.Core.Model (Model)
 import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Window
+import WMonad.Test.Bytes (badHexMessage, parseHex)
 
 {- | The value a smart constructor or an operation gave, which the test
 knows is valid. A refusal stops the test with what was refused.
 -}
 valid :: (HasCallStack, Show e) => Either e a -> a
 valid = either (error . show) id
+
+{- | The bytes that a test wrote as hexadecimal, two digits a byte. A pair
+that is not two hex digits stops the test, and so does an odd count of
+digits, so a test never holds other bytes than the ones it wrote.
+-}
+unhex :: (HasCallStack) => String -> ByteString
+unhex = either (error . ("unhex: " <>) . badHexMessage) id . parseHex
 
 -- | The tag name with this text, which must be a valid name.
 tagNamed :: (HasCallStack) => Text -> TagName
