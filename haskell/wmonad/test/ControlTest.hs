@@ -35,7 +35,7 @@ tests =
             ]
         , testGroup
             "codecs"
-            [ testCase "every request has a name" requestNames
+            [ testCase "every request has a name" namesRoundTrip
             , testCase "a request is one JSON line" requestLine
             , testCase "a reply is answered or refused" replies
             , testCase "a reply that is neither is malformed" malformedReplies
@@ -79,16 +79,24 @@ displayNeeded = do
 
 -- codecs -------------------------------------------------------------------
 
-requestNames :: IO ()
-requestNames = do
-    [requestNamed (requestName r) | r <- [minBound .. maxBound]]
-        @?= map Just [minBound .. maxBound]
+namesRoundTrip :: IO ()
+namesRoundTrip = do
+    map requestNamed ["version", "quit", "dump-state", "log-level"]
+        @?= map Just [Version, Quit, DumpState, LogLevel ShowLevels]
+    map requestName [Version, Quit, DumpState, LogLevel ResetLevels]
+        @?= ["version", "quit", "dump-state", "log-level"]
+    requestNames @?= ["version", "quit", "dump-state", "log-level"]
     requestNamed "exec" @?= Nothing
 
 requestLine :: IO ()
 requestLine = do
     encodeRequest Version @?= BC.pack "{\"request\":\"version\"}\n"
     encodeRequest DumpState @?= BC.pack "{\"request\":\"dump-state\"}\n"
+    -- The shapes the compositor reads (docs/architecture.md, section 13).
+    encodeRequest (LogLevel ShowLevels) @?= BC.pack "{\"request\":\"log-level\"}\n"
+    encodeRequest (LogLevel (SetLevels (T.pack "comp.input=debug")))
+        @?= BC.pack "{\"request\":\"log-level\",\"set\":\"comp.input=debug\"}\n"
+    encodeRequest (LogLevel ResetLevels) @?= BC.pack "{\"request\":\"log-level\",\"reset\":true}\n"
 
 replies :: IO ()
 replies = do

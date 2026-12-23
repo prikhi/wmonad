@@ -8,8 +8,10 @@ lists them.
 module WMonad.Runtime.Control (
     -- * Requests
     Request (..),
+    LevelChange (..),
     requestName,
     requestNamed,
+    requestNames,
     encodeRequest,
 
     -- * Finding the socket
@@ -70,24 +72,76 @@ data Request
       Quit
     | -- | The outputs and windows the compositor holds.
       DumpState
+    | -- | Show the live log filter, or change it.
+      LogLevel !LevelChange
+    deriving stock (Eq, Show)
+
+-- | What a @log-level@ request does to the live log filter.
+type LevelChange :: Type
+data LevelChange
+    = -- | Change nothing, and show the filter.
+      ShowLevels
+    | -- | Apply these directives, such as @comp.input=debug@, over the filter.
+      SetLevels !Text
+    | -- | Go back to the filter the session started with.
+      ResetLevels
+    deriving stock (Eq, Show)
+
+{- | Which request, without what it carries. 'kindOf' names one for each
+request, so a new request cannot be left out of 'requestNames'.
+-}
+type RequestKind :: Type
+data RequestKind = VersionKind | QuitKind | DumpStateKind | LogLevelKind
     deriving stock (Eq, Show, Enum, Bounded)
+
+-- | The kind of a request.
+kindOf :: Request -> RequestKind
+kindOf = \case
+    Version -> VersionKind
+    Quit -> QuitKind
+    DumpState -> DumpStateKind
+    LogLevel _ -> LogLevelKind
+
+-- | The name of a kind of request on the wire and on the command line.
+kindName :: RequestKind -> String
+kindName = \case
+    VersionKind -> "version"
+    QuitKind -> "quit"
+    DumpStateKind -> "dump-state"
+    LogLevelKind -> "log-level"
+
+-- | The request a name alone asks for: a @log-level@ shows the filter.
+bare :: RequestKind -> Request
+bare = \case
+    VersionKind -> Version
+    QuitKind -> Quit
+    DumpStateKind -> DumpState
+    LogLevelKind -> LogLevel ShowLevels
 
 -- | The name of a request on the wire and on the command line.
 requestName :: Request -> String
-requestName = \case
-    Version -> "version"
-    Quit -> "quit"
-    DumpState -> "dump-state"
+requestName = kindName . kindOf
 
--- | The request with this name, if there is one.
+{- | The request with this name, if there is one. A @log-level@ request
+shows the filter.
+-}
 requestNamed :: String -> Maybe Request
-requestNamed name = lookup name [(requestName r, r) | r <- [minBound .. maxBound]]
+requestNamed name = lookup name [(kindName kind, bare kind) | kind <- [minBound .. maxBound]]
+
+-- | Every request's name, in the order help lists them.
+requestNames :: [String]
+requestNames = map kindName [minBound .. maxBound]
 
 -- | The request as one JSON line, with its newline.
 encodeRequest :: Request -> ByteString
 encodeRequest request =
-    BL.toStrict (Aeson.encode (Aeson.object [Key.fromString "request" .= requestName request]))
-        <> BS.singleton newline
+    BL.toStrict (Aeson.encode (Aeson.object fields)) <> BS.singleton newline
+  where
+    fields = Key.fromString "request" .= requestName request : change
+    change = case request of
+        LogLevel (SetLevels directives) -> [Key.fromString "set" .= directives]
+        LogLevel ResetLevels -> [Key.fromString "reset" .= True]
+        _ -> []
 
 -- | Why the socket of the session cannot be found.
 type SocketPathError :: Type

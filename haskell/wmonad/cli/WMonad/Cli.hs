@@ -11,11 +11,13 @@ module WMonad.Cli (
 
 import Data.Kind (Type)
 import Data.List (intercalate)
+import Data.Text qualified as T
 import System.Console.CmdArgs.Explicit (
     HelpFormat (HelpFormatDefault, HelpFormatOne),
     Mode (modeGroupFlags, modeNames),
     flagArg,
     flagHelpSimple,
+    flagNone,
     helpText,
     mode,
     modeModes,
@@ -24,7 +26,12 @@ import System.Console.CmdArgs.Explicit (
     toGroup,
  )
 import System.Console.CmdArgs.Text (TextFormat (Wrap), showText)
-import WMonad.Runtime.Control (Request, requestName, requestNamed)
+import WMonad.Runtime.Control (
+    LevelChange (ResetLevels, SetLevels, ShowLevels),
+    Request (LogLevel),
+    requestNamed,
+    requestNames,
+ )
 
 -- | What the command line asks for.
 type Command :: Type
@@ -53,8 +60,9 @@ parseCommand args = process commandLine args >>= finish
     finish = \case
         Parsed (ShowHelp for) -> Right (ShowHelp for)
         Parsed (Send request) -> Right (Send request)
-        MsgWithout -> Left "wmonad msg needs a REQUEST"
-        MsgWith name -> Send <$> readRequest name
+        Msg MsgArgs{msgName = Nothing} -> Left "wmonad msg needs a REQUEST"
+        Msg MsgArgs{msgName = Just name, msgDirectives, msgReset} ->
+            Send <$> (readRequest name >>= withArguments name (reverse msgDirectives) msgReset)
 
 -- | The help text of @wmonad@ or of a subcommand, wrapped at 80 columns.
 helpFor :: HelpFor -> String
@@ -94,10 +102,19 @@ type Parse :: Type
 data Parse
     = -- | A finished command.
       Parsed Command
-    | -- | @wmonad msg@ with no request yet.
-      MsgWithout
-    | -- | @wmonad msg@ with the name of a request, not yet checked.
-      MsgWith String
+    | -- | @wmonad msg@, with its words and flags not yet checked.
+      Msg MsgArgs
+
+-- | What @wmonad msg@ was given, while it is read.
+type MsgArgs :: Type
+data MsgArgs = MsgArgs
+    { msgName :: Maybe String
+    -- ^ The request's name, the first word.
+    , msgDirectives :: [String]
+    -- ^ The words after it, the last first.
+    , msgReset :: Bool
+    -- ^ Whether @--reset@ was given.
+    }
 
 -- | @wmonad@ and its subcommands.
 commandLine :: Mode Parse
@@ -111,21 +128,56 @@ msgMode :: Mode Parse
 msgMode =
     mode
         "msg"
-        MsgWithout
+        (Msg MsgArgs{msgName = Nothing, msgDirectives = [], msgReset = False})
         ( "Send REQUEST to the running compositor and print its reply as one"
             <> " JSON line. REQUEST is one of: "
             <> knownRequests
-            <> ". Exits 1 when the compositor refuses it, 2 on a wrong command"
+            <> ". log-level alone prints the live log filter; with DIRECTIVES,"
+            <> " such as comp.input=debug wm=trace, it changes the filter, and"
+            <> " with --reset it restores the filter the session started with."
+            <> " Exits 1 when the compositor refuses it, 2 on a wrong command"
             <> " line, and 3 when no reply comes."
         )
-        (flagArg setRequest "REQUEST")
-        [flagHelpSimple (const (Parsed (ShowHelp MsgHelp)))]
+        (flagArg setArgument "REQUEST [DIRECTIVES...]")
+        [ flagNone ["reset"] setReset "log-level: restore the filter the session started with"
+        , flagHelpSimple (const (Parsed (ShowHelp MsgHelp)))
+        ]
 
--- | Take the request's name from the command line. A second one is an error.
-setRequest :: String -> Parse -> Either String Parse
-setRequest name = \case
-    MsgWithout -> Right (MsgWith name)
-    _ -> Left "wmonad msg takes one REQUEST"
+{- | Take the request's name, then each of its directives, from the
+command line. After @--help@ the words change nothing: the help shows.
+-}
+setArgument :: String -> Parse -> Either String Parse
+setArgument word = \case
+    Msg args@MsgArgs{msgName = Nothing} -> Right (Msg args{msgName = Just word})
+    Msg args -> Right (Msg args{msgDirectives = word : msgDirectives args})
+    help -> Right help
+
+-- | Note @--reset@. After @--help@ it changes nothing: the help shows.
+setReset :: Parse -> Parse
+setReset = \case
+    Msg args -> Msg args{msgReset = True}
+    help -> help
+
+{- | The request with its directives and @--reset@, or why they do not
+fit it. Directives given as several words join into one list, as the
+compositor reads them.
+-}
+withArguments :: String -> [String] -> Bool -> Request -> Either String Request
+withArguments name directives reset = \case
+    LogLevel _ -> case (directives, reset) of
+        ([], False) -> Right (LogLevel ShowLevels)
+        (_, False) -> Right (LogLevel (SetLevels (T.pack (intercalate "," directives))))
+        ([], True) -> Right (LogLevel ResetLevels)
+        (_, True) -> Left "wmonad msg log-level takes DIRECTIVES or --reset, not both"
+    request -> case (directives, reset) of
+        ([], False) -> Right request
+        (_ : _, _) ->
+            Left
+                ( "wmonad msg takes one REQUEST, and "
+                    <> name
+                    <> " takes no DIRECTIVES; only log-level does"
+                )
+        ([], True) -> Left ("--reset is for wmonad msg log-level only, not " <> name)
 
 -- | The request with this name, or a message that lists the known ones.
 readRequest :: String -> Either String Request
@@ -137,4 +189,4 @@ readRequest name =
 
 -- | Every request name, for help and errors.
 knownRequests :: String
-knownRequests = intercalate ", " (map requestName [minBound .. maxBound])
+knownRequests = intercalate ", " requestNames
