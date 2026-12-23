@@ -7,7 +7,7 @@ module LogTest (tests) where
 import Control.Exception (evaluate)
 import Data.Functor (($>))
 import Data.Text qualified as Text
-import Test.Assert (assertEndsWith, assertJust, assertMatch, matching)
+import Test.Assert (assertEndsWith, assertJust, assertLength, assertMatch, matching)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Core.Log
@@ -69,7 +69,7 @@ letThrough :: Assertion
 letThrough = do
     let (_, records) = runLogW (Filter (Through Debug) []) (logDebug (error "boom"))
     -- One record, whose message would throw only if forced.
-    length records @?= 1
+    assertLength "the records of a debug call under a debug filter" 1 records
 
 recordShape :: Assertion
 recordShape = do

@@ -5,7 +5,6 @@
 module GuardTest (tests) where
 
 import Control.Exception (AsyncException (StackOverflow, ThreadKilled), throw, try)
-import Data.Maybe (isJust)
 import Test.Assert (assertJust_, assertMatch_, matching)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
@@ -84,7 +83,8 @@ warningShape = do
 overflow :: Assertion
 overflow = do
     (guarded, warning) <- guardRecord (record []){recordMessage = throw StackOverflow}
-    (recordMessage guarded, isJust warning) @?= (messageThrew, True)
+    recordMessage guarded @?= messageThrew
+    assertJust_ "the warning for a message that overflows the stack" warning
 
 asyncOn :: Assertion
 asyncOn = do
