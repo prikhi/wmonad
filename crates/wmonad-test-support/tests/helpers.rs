@@ -12,7 +12,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use serde_json::json;
 use tempfile::TempDir;
-use test_assert::{assert_contains, assert_err, assert_some};
+use test_assert::{assert_contains, assert_err, assert_ok, assert_some};
 use wmonad_comp::log::Clock as _;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::Control;
@@ -30,9 +30,9 @@ struct Listening {
 
 impl Listening {
     fn start() -> Self {
-        let dir = tempfile::tempdir().expect("scratch folder");
+        let dir = assert_ok!("the scratch folder", tempfile::tempdir());
         let path = dir.path().join("control.sock");
-        let listener = UnixListener::bind(&path).expect("listen");
+        let listener = assert_ok!("the listening socket", UnixListener::bind(&path));
         Self {
             _dir: dir,
             path,
@@ -43,14 +43,15 @@ impl Listening {
     /// A peer on its own thread: it takes one client, reads one request
     /// line, writes `answer` and closes. It returns the line it read.
     fn answering(&self, answer: &'static [u8]) -> JoinHandle<String> {
-        let listener = self.listener.try_clone().expect("a second handle");
+        let listener = assert_ok!("a second handle on the socket", self.listener.try_clone());
         std::thread::spawn(move || {
-            let (stream, _) = listener.accept().expect("accept");
+            let (stream, _) = assert_ok!("the client the peer takes", listener.accept());
             let mut line = String::new();
-            BufReader::new(&stream)
-                .read_line(&mut line)
-                .expect("read the request");
-            (&stream).write_all(answer).expect("answer");
+            assert_ok!(
+                "the request the peer reads",
+                BufReader::new(&stream).read_line(&mut line)
+            );
+            assert_ok!("the answer the peer writes", (&stream).write_all(answer));
             line
         })
     }
