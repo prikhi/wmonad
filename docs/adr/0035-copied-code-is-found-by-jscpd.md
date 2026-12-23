@@ -23,9 +23,13 @@ the order of work below: "our nixpkgs & your order sgtm".
 
 jscpd finds copied code in the Rust and the Haskell. It comes from its
 own flake at a release tag, and that flake's `nixpkgs` and `crane` inputs
-follow ours. Its settings are in `.jscpd.json`: a copy is 40 tokens or
-more over 5 lines or more, and imports, module headers, attributes and
-generated files do not count.
+follow ours. Its settings are in `.jscpd.json`:
+
+- A copy is 40 tokens or more, over 5 lines or more.
+- Comments do not count, nor do imports, module headers, Rust
+  attributes, Haskell pragmas and `deriving` lines.
+- The five folders of generated code are left out, each by its full
+  path.
 
 `master` holds no copy. The work goes in this order, so that the check
 never has copies to catch up on:
@@ -42,9 +46,10 @@ change to a check.
 
 ## Evidence
 
-- The count on `master` by the smallest copy, with `jscpd -k N -r json`
-  on 2026-12-23: 259 at 20 tokens, 115 at 30, 55 at 40, 25 at 50, 7 at
-  70 and none at 150. Every copy between 30 and 50 tokens was read. From
+- The count on `master` at `bc756f4` by the smallest copy, with
+  `jscpd -k N` and the settings above, on 2026-12-23: 262 at 20 tokens,
+  117 at 30, 57 at 40, 26 at 50, 7 at 70 and none at 150. Every copy
+  between 30 and 50 tokens was read on a tree a few commits older. From
   40 up nearly all are real: one error type in five checks, a fixture in
   two crates, a helper in both the unit and the integration tests. Below
   40 many are five lines that span the end of one function and the start
@@ -96,6 +101,7 @@ flake.
 - A fix that must copy five lines has no way around the check of step 3.
   The shared part goes in one place first.
 - Two pieces of code that mirror each other on purpose, such as the two
-  code generators, count as copies. Each such pair is shared or reshaped
+  code generators, count as copies. Each such pair gets its own decision
   when step 2 reaches it.
-- Until step 3 lands, nothing stops a new copy. `just copies` shows them.
+- Until step 3 lands, nothing stops a new copy. `just copies` lists
+  them, and fails while there is one.
