@@ -108,6 +108,7 @@ library runtime
     WMonad.Runtime.Control.Internal
     WMonad.Runtime.Frame
     WMonad.Runtime.Hello
+    WMonad.Runtime.Log
     WMonad.Runtime.Socket
     WMonad.Runtime.Start
 
@@ -171,6 +172,7 @@ test-suite wmonad-test
     ControlTest
     CoreTest
     FrameTest
+    GuardTest
     HelloTest
     IndexedMapTest
     LayoutTest
