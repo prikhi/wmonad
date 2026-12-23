@@ -2424,6 +2424,7 @@ dependencies = [
 name = "wmonad-compositor"
 version = "0.0.0"
 dependencies = [
+ "rustix",
  "serde_json",
  "tempfile",
  "tracing",

@@ -26,6 +26,10 @@ impl Clock for Stopped {
 /// Run `body` on this thread under `filter`, and return the records it
 /// logged, as the log hub keeps them: typed, with their level, target,
 /// message and fields. Tests read logs this way, never as rendered text.
+/// tracing caches whether a log line is wanted across all threads, so a
+/// line that another test of the same binary reaches at the same moment,
+/// with no subscriber, can be missed: keep such a test in a binary of its
+/// own, as `control_log.rs` is.
 pub(crate) fn capture(filter: &str, body: impl FnOnce()) -> Vec<Arc<LogRecord>> {
     let hub = Hub::new(Stopped);
     let subscriber = tracing_subscriber::registry()
