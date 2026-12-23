@@ -4,12 +4,14 @@
 
 #![forbid(unsafe_code)]
 
+use std::ffi::OsString;
 use std::process::ExitCode;
 
 use tracing::error;
 use wmonad_backend as _;
 use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{LogTo, start_logging};
+use wmonad_comp::wm::supervisor::WmCommand;
 
 /// How the compositor runs, from its command line.
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
@@ -20,32 +22,63 @@ enum Backend {
     Headless(u32),
 }
 
-/// Read the backend from the arguments after the program name.
-fn parse(args: &[String]) -> Result<Backend, String> {
-    match args {
-        [flag] if flag == "--nested" => Ok(Backend::Nested),
-        [flag, count] if flag == "--headless" => count
-            .parse()
-            .map(Backend::Headless)
-            .map_err(|err| format!("--headless takes a number of outputs, not '{count}': {err}")),
-        _ => Err("usage: wmonad-compositor --nested | --headless N".to_owned()),
-    }
+/// The command line: the backend, and the WM to supervise, if any.
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+struct Run {
+    backend: Backend,
+    wm: Option<WmCommand>,
+}
+
+/// The usage line.
+const USAGE: &str = "usage: wmonad-compositor (--nested | --headless N) [--wm PROGRAM [ARG...]]";
+
+/// Read the command line after the program name.
+fn parse(args: &[String]) -> Result<Run, String> {
+    let (backend, rest) = match args {
+        [flag, rest @ ..] if flag == "--nested" => (Backend::Nested, rest),
+        [flag, count, rest @ ..] if flag == "--headless" => (
+            count.parse().map(Backend::Headless).map_err(|err| {
+                format!("--headless takes a number of outputs, not '{count}': {err}")
+            })?,
+            rest,
+        ),
+        _ => return Err(USAGE.to_owned()),
+    };
+    let wm = match rest {
+        [] => None,
+        [flag, program, wm_args @ ..] if flag == "--wm" => Some(WmCommand {
+            program: OsString::from(program),
+            args: wm_args.iter().map(OsString::from).collect(),
+        }),
+        _ => return Err(USAGE.to_owned()),
+    };
+    Ok(Run { backend, wm })
 }
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let backend = parse(&args);
-    let logging = start_logging(match backend {
-        Ok(Backend::Nested) => LogTo::StderrAndFile,
-        Ok(Backend::Headless(_)) | Err(_) => LogTo::Stderr,
+    let run = parse(&args);
+    let logging = start_logging(match run {
+        Ok(Run {
+            backend: Backend::Nested,
+            ..
+        }) => LogTo::StderrAndFile,
+        Ok(_) | Err(_) => LogTo::Stderr,
     });
-    let result = match backend {
-        Ok(Backend::Nested) => {
-            wmonad_comp::nested::run(logging.filter().clone()).map_err(|e| e.to_string())
-        }
-        Ok(Backend::Headless(outputs)) => Headless::new(outputs)
+    let result = match run {
+        Ok(Run {
+            backend: Backend::Nested,
+            wm,
+        }) => wmonad_comp::nested::run(logging.filter().clone(), wm).map_err(|e| e.to_string()),
+        Ok(Run {
+            backend: Backend::Headless(outputs),
+            wm,
+        }) => Headless::new(outputs)
             .and_then(|mut headless| {
                 headless.set_log_filter(logging.filter().clone());
+                if let Some(command) = wm {
+                    headless.supervise_wm(command);
+                }
                 headless.run()
             })
             .map_err(|e| e.to_string()),
@@ -72,14 +105,51 @@ mod tests {
         list.iter().map(|s| (*s).to_owned()).collect()
     }
 
+    const fn alone(backend: Backend) -> Run {
+        Run { backend, wm: None }
+    }
+
     #[test]
     fn nested_flag() {
-        assert_eq!(parse(&args(&["--nested"])), Ok(Backend::Nested));
+        assert_eq!(parse(&args(&["--nested"])), Ok(alone(Backend::Nested)));
     }
 
     #[test]
     fn headless_with_a_count() {
-        assert_eq!(parse(&args(&["--headless", "3"])), Ok(Backend::Headless(3)));
+        assert_eq!(
+            parse(&args(&["--headless", "3"])),
+            Ok(alone(Backend::Headless(3)))
+        );
+    }
+
+    #[test]
+    fn a_wm_and_its_arguments_follow_the_backend() {
+        assert_eq!(
+            parse(&args(&["--nested", "--wm", "/bin/wm", "-v", "--wm"])),
+            Ok(Run {
+                backend: Backend::Nested,
+                wm: Some(WmCommand {
+                    program: OsString::from("/bin/wm"),
+                    args: vec![OsString::from("-v"), OsString::from("--wm")],
+                }),
+            })
+        );
+    }
+
+    #[test]
+    fn a_wm_flag_without_a_program() {
+        assert_err!(
+            "the run read from a WM flag with no program",
+            parse(&args(&["--headless", "1", "--wm"]))
+        );
+    }
+
+    #[test]
+    fn something_else_after_the_backend() {
+        assert_err!(
+            "the run read from an unknown flag after the backend",
+            parse(&args(&["--nested", "--verbose"]))
+        );
     }
 
     #[test]

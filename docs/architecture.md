@@ -291,7 +291,7 @@ packaged.
 | `wmonad init` | front door | M8 |
 | `<wm binary> --probe` | each built WM binary: prints the version list its `Hello` sends, and exits. The front door calls it | M2 |
 | `<wm binary> --check` | each built WM binary: loads the config values (keymap, rules) and prints diagnostics without connecting. The rebuild runs it before switching | M1 |
-| `wmonad-compositor --nested`, `--headless N` | compositor flags that the front door and tests pass. Users run `wmonad --nested` | M0 |
+| `wmonad-compositor --nested`, `--headless N`, each with `--wm PROGRAM [ARG...]` | compositor flags that the front door and tests pass; `--wm` names the WM the supervisor starts. Users run `wmonad --nested` | M0 |
 | `wmonad-replay [--shrink]` | developer tool in the repository, not packaged | M1 |
 
 The compositor learns the WM binary path from the front door as an argv

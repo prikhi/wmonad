@@ -21,18 +21,21 @@ use tracing::{info, warn};
 use crate::control;
 use crate::error::NestedError;
 use crate::state::{ClientState, Comp, Session};
+use crate::wm::link::supervise_wm;
+use crate::wm::supervisor::WmCommand;
 
 /// The background drawn where no window is.
 const BACKGROUND: [f32; 4] = [0.106, 0.114, 0.118, 1.0];
 
 /// Open a window on the host session, listen on a new Wayland socket and
-/// run until the window closes or the quit chord is pressed.
+/// run until the window closes or the quit chord is pressed, with the WM
+/// `wm` runs supervised, if one is given.
 ///
 /// # Errors
 ///
 /// Fails when the window, the display, the socket or the keyboard cannot
 /// be set up, or when the event loop fails.
-pub fn run(log_filter: LiveFilter) -> Result<(), NestedError> {
+pub fn run(log_filter: LiveFilter, wm: Option<WmCommand>) -> Result<(), NestedError> {
     let mut event_loop: EventLoop<'static, Session> =
         EventLoop::try_new().map_err(NestedError::EventLoop)?;
     let display = Display::new().map_err(|e| NestedError::Wayland(std::io::Error::other(e)))?;
@@ -53,6 +56,9 @@ pub fn run(log_filter: LiveFilter) -> Result<(), NestedError> {
         })
         .map_err(|e| NestedError::EventLoop(e.error))?;
     let _control = control::listen_in_session(&handle, &name).map_err(NestedError::Control)?;
+    if let Some(command) = wm {
+        supervise_wm(&handle, command, true);
+    }
     let poll = session
         .display
         .backend()
