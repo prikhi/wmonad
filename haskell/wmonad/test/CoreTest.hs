@@ -5,11 +5,13 @@ module CoreTest (tests) where
 
 import Data.Foldable (for_)
 import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Word (Word64)
 import Hedgehog (Gen, Property, forAll, property, (===))
 import Hedgehog qualified as H
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import Test.Assert (assertAll, assertElem, assertLength, assertNonEmpty, assertPredicate)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
@@ -99,7 +101,7 @@ parseGolden = go Nothing [] . lines
 streamsDiffer :: Property
 streamsDiffer = property $ do
     seed <- forAll genSeed
-    H.assert (take64 8 (streamGen seed LayoutStream) /= take64 8 (streamGen seed UserStream))
+    take64 8 (streamGen seed LayoutStream) H./== take64 8 (streamGen seed UserStream)
 
 at :: [EventKind] -> [Event]
 at kinds = [Event (Time t) k | (t, k) <- zip [0, 16 ..] kinds]
@@ -193,7 +195,7 @@ raisesOnlyStacked = property $ do
         stacked = [output | output <- outputIds model, Just rect <- [rectOf output model], activeShape rect first == Stacks, not (null (visibleIn (configViewOrder config) output model))]
     H.cover 4 "an output stacks its windows" (not (null stacked))
     length raised === length stacked
-    for_ (zip stacked raised) $ \(output, w) -> H.assert (w `elem` visibleIn (configViewOrder config) output model)
+    for_ (zip stacked raised) $ \(output, w) -> assertElem "the windows visible on the raised window's output" w (visibleIn (configViewOrder config) output model)
 
 layoutFromConfig :: IO ()
 layoutFromConfig = do
@@ -277,7 +279,7 @@ focusAfterEveryEvent = property $ do
     let models = scanl (\model event -> fst (update config event model)) emptyModel events
     for_ models $ \model -> case focusedOutput model of
         Nothing -> outputIds model === []
-        Just output -> H.assert (output `elem` outputIds model)
+        Just output -> assertElem "the connected outputs" output (outputIds model)
 
 visiblePlaced :: Property
 visiblePlaced = property $ do
@@ -288,15 +290,16 @@ visiblePlaced = property $ do
             [] -> []
             lastEffects : _ -> [(w, r) | SetGeometry w r <- lastEffects]
     map fst placed === concatMap (\output -> visibleIn (configViewOrder config) output model) (outputIds model)
-    H.assert
-        ( and
-            [ maybe False (`inside` r) (rectOf output model)
-            | output <- outputIds model
-            , w <- visibleIn (configViewOrder config) output model
-            , (placedWindow, r) <- placed
-            , placedWindow == w
-            ]
-        )
+    assertAll
+        "the placed windows, each with its output and rectangle"
+        "every window inside its output"
+        (\(output, _, r) -> maybe False (`inside` r) (rectOf output model))
+        [ (output, w, r)
+        | output <- outputIds model
+        , w <- visibleIn (configViewOrder config) output model
+        , (placedWindow, r) <- placed
+        , placedWindow == w
+        ]
 
 opensOnFocusedTag :: IO ()
 opensOnFocusedTag = do
@@ -380,7 +383,7 @@ tagsFromConfig = do
         model = fst (run config emptyModel (at [OutputConnected left (Rect 0 0 1000 800)]))
     tagIds model @?= [TagId left (tagNamed "term"), TagId left (tagNamed "www")]
     viewedOn left model @?= [TagId left (tagNamed "term")]
-    length (tagIds (fst (run defaultConfig emptyModel (at [OutputConnected left (Rect 0 0 1000 800)])))) @?= 9
+    assertLength "the tags of the default config on one output" 9 (tagIds (fst (run defaultConfig emptyModel (at [OutputConnected left (Rect 0 0 1000 800)]))))
 
 closedWindowGone :: IO ()
 closedWindowGone = do
@@ -420,7 +423,7 @@ timeAndSeed = do
     let model = fst (run defaultConfig emptyModel [Event (Time 5) (Started (Seed 42)), Event (Time 9) (WindowClosed (window 1))])
     modelNow model @?= Time 9
     take64 4 (modelGen model) @?= take64 4 (streamGen (Seed 42) LayoutStream)
-    (take64 4 (modelGen emptyModel) == take64 4 (modelGen model)) @?= False
+    assertPredicate "the numbers from a seeded model" "numbers unlike an empty model's" (/= take64 4 (modelGen emptyModel)) (take64 4 (modelGen model))
 
 {- | Windows 1 and 2 wait. Output @left@ connects with tags 1 and 2, and
 the config lands a new window on every viewed tag, below the focus,
@@ -439,5 +442,6 @@ waitingByConfig = do
     -- The default config's master place would put window 2 first: the config decided.
     windowsOn one (fst (run defaultConfig emptyModel events)) @?= Just [window 2, window 1]
     -- The second output places no window.
-    [w | SetGeometry w _ <- last effects, w `elem` [window 1, window 2]] @?= [window 1, window 2]
+    afterEach <- assertNonEmpty "the effects of each event" effects
+    [w | SetGeometry w _ <- NonEmpty.last afterEach, w `elem` [window 1, window 2]] @?= [window 1, window 2]
     windowsOn (TagId right (tagNamed "1")) model @?= Just []

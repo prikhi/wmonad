@@ -3,23 +3,22 @@
 -- | Tests of the model: its names and ids, a window's spots, and the operations.
 module ModelTest (tests) where
 
-import Control.Exception (ErrorCall, evaluate, try)
-import Control.Monad (void)
+import Control.Exception (ErrorCall, evaluate)
 import Data.Char (isControl)
 import Data.Foldable (for_, toList)
 import Data.Kind (Type)
-import Data.List (nub, sort)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Ord (comparing)
 import Data.Text qualified as Text
+import GHC.Stack (HasCallStack)
 import Hedgehog (Gen, Property, annotateShow, forAll, property, (===))
-import Hedgehog qualified as H
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import ModelTagsTest qualified
+import Test.Assert (assertDistinct, assertDoesNotThrow_, assertElem, assertJust, assertLeft, assertLength, assertMatch, assertNotElem, assertRight_, assertSameElements, assertThrows_)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
@@ -164,7 +163,7 @@ focusIsConnected = property $ do
         annotateShow model
         case focusedOutput model of
             Nothing -> outputIds model === []
-            Just output -> H.assert (output `elem` outputIds model)
+            Just output -> assertElem "the connected outputs" output (outputIds model)
 
 {- | A new output takes the focus only when its connection says so, and
 an output that connects again never moves the focus.
@@ -176,7 +175,7 @@ connectKeepsFocus = property $ do
     output <- forAll genOutputId
     after <- connectOutput connection <$> forAll genNames <*> pure output <*> forAll genRect <*> pure model
     case focusedOutput model of
-        Nothing -> length (outputIds after) === 1
+        Nothing -> assertLength "the outputs once the first one connects" 1 (outputIds after)
         Just focused
             | output `notElem` outputIds model && connectionFocus connection -> focusedOutput after === Just output
             | otherwise -> focusedOutput after === Just focused
@@ -194,7 +193,7 @@ focusByNumber = do
     focusedOutput (valid (focusOutput left onRight)) @?= Just left
     -- Focusing the focused output again keeps it there, and an output that is not connected is refused.
     focusedOutput (valid (focusOutput right onRight)) @?= Just right
-    either Just (const Nothing) (focusOutput portrait two) @?= Just (FocusNotConnected portrait)
+    assertLeft "the focus of an output that is not connected" (focusOutput portrait two) >>= (@?= FocusNotConnected portrait)
 
 firstOutput :: IO ()
 firstOutput = do
@@ -254,9 +253,9 @@ insertPlaces = do
 
 insertRefuses :: IO ()
 insertRefuses = do
-    let refused w tag = either Just (const Nothing) (insertWindow defaultArrival w (plainProps "x") tag base)
-    refused (window 1) wwwTag @?= Just (WindowExists (window 1))
-    refused (window 2) wwwTag @?= Nothing
+    let inserted w tag = insertWindow defaultArrival w (plainProps "x") tag base
+    assertLeft "the insert of a known window" (inserted (window 1) wwwTag) >>= (@?= WindowExists (window 1))
+    assertRight_ "the insert of a new window" (inserted (window 2) wwwTag)
 
 -- | A tag that no output got exists while a window is on it, and on an output that is not connected too.
 tagExistsByWindow :: IO ()
@@ -264,9 +263,9 @@ tagExistsByWindow = do
     let away = TagId right ghost
         model = valid (insertWindow defaultArrival (window 2) (plainProps "two") away base)
     windowsOn away base @?= Nothing
-    (away `elem` tagIds base) @?= False
+    assertNotElem "the tags before a window is on the tag" away (tagIds base)
     windowsOn away model @?= Just [window 2]
-    (away `elem` tagIds model) @?= True
+    assertElem "the tags while a window is on the tag" away (tagIds model)
     windowsOn away (removeWindow focusNeighbor (window 2) model) @?= Nothing
     tagIds (removeWindow focusNeighbor (window 2) model) @?= tagIds base
     -- A tag that only a view names exists too.
@@ -277,18 +276,22 @@ tagExistsByWindow = do
 tagsAgreeWithWindows :: Property
 tagsAgreeWithWindows = property $ do
     model <- forAll genModel
-    let fromTags = sort [(w, tag) | tag <- tagIds model, w <- concat (windowsOn tag model)]
-        fromWindows = sort [(w, tag) | w <- windowIds model, tag <- maybe [] toList (tagsOf w model)]
-    fromTags === fromWindows
-    nub fromTags === fromTags
+    let fromTags = [(w, tag) | tag <- tagIds model, w <- concat (windowsOn tag model)]
+        fromWindows = [(w, tag) | w <- windowIds model, tag <- maybe [] toList (tagsOf w model)]
+    assertSameElements "the windows that the tags list" fromWindows fromTags
+    assertDistinct "the windows that the tags list" fromTags
 
 focusIsOnTag :: Property
 focusIsOnTag = property $ do
     model <- forAll genModel
-    for_ (tagIds model) $ \tag -> case (windowsOn tag model, focusOn tag model) of
-        (Just [], focus) -> focus === Nothing
-        (Just ws, Just focus) -> H.assert (focus `elem` ws)
-        other -> annotateShow other >> H.failure
+    for_ (tagIds model) $ \tag -> do
+        annotateShow tag
+        ws <- assertJust "the windows of a tag the model lists" (windowsOn tag model)
+        if null ws
+            then focusOn tag model === Nothing
+            else do
+                focus <- assertJust "the focus of a tag with windows" (focusOn tag model)
+                assertElem "the windows of the focused window's tag" focus ws
 
 removeEverywhere :: Property
 removeEverywhere = property $ do
@@ -296,7 +299,7 @@ removeEverywhere = property $ do
     w <- forAll genWindowId
     let after = removeWindow focusNeighbor w model
         (tags, windows) = observe model
-    H.assert (w `notElem` windowIds after)
+    assertNotElem "the windows after the removal" w (windowIds after)
     let gone = [(tag, ws) | (tag, ws) <- tags, tag `notElem` tagIds after]
     observe after === ([(tag, fmap (filter (/= w)) ws) | (tag, ws) <- tags, tag `elem` tagIds after], filter ((/= w) . fst) windows)
     -- A tag goes only when the removed window was the one thing that kept it.
@@ -319,11 +322,11 @@ visibleOnce = do
     visibleOn left base @?= [window 1]
     visibleOn right base @?= []
 
--- | Change a placed window's spots, as a test does by hand. A waiting window stays as it is.
-onSpots :: (Spots -> Spots) -> Window -> Window
+-- | Change a placed window's spots, as a test does by hand. A waiting window stops the test.
+onSpots :: (HasCallStack) => (Spots -> Spots) -> Window -> Window
 onSpots change known = case windowPlacement known of
     Placed home -> known{windowPlacement = Placed home{homeSpots = change (homeSpots home)}}
-    Waiting _ -> known
+    Waiting _ -> error "onSpots: the window waits for an output, so it has no spots"
 
 -- | No operation moves a tag's focus yet, so the test gives window 1 a higher number by hand.
 focusNotMaster :: IO ()
@@ -364,9 +367,8 @@ leavePassesFocus = do
     onTag focused @?= (Just [window 3, window 2, window 1], Just (window 2))
     onTag (valid (toggleTag defaultArrival focusNeighbor tag (window 2) focused)) @?= (Just [window 3, window 1], Just (window 1))
     onTag (valid (moveToTag defaultArrival focusNeighbor other (window 2) focused)) @?= (Just [window 3, window 1], Just (window 1))
-    case closeHere focusNeighbor tag (window 2) focused of
-        Right (StaysOpen after) -> onTag after @?= (Just [window 3, window 1], Just (window 1))
-        result -> error ("the window should stay open: " <> show result)
+    closed <- assertMatch "the close of window 2 on its tag" "a window that stays open" staysOpen (closeHere focusNeighbor tag (window 2) focused)
+    onTag closed @?= (Just [window 3, window 1], Just (window 1))
     -- A window that moves to a tag it is on keeps the focus it has there.
     onTag (valid (moveToTag defaultArrival focusNeighbor tag (window 2) focused)) @?= (Just [window 3, window 2, window 1], Just (window 2))
     focusOn other (valid (moveToTag defaultArrival focusNeighbor tag (window 2) focused)) @?= Nothing
@@ -384,17 +386,18 @@ leaveFocusesRecent = do
         focusedAt n at = onWindow (window n) (onSpots (NonEmptyMap.adjust (\spot -> spot{spotFocusedAt = at}) term))
         history = focusedAt 1 10 (focusedAt 3 50 (focusedAt 2 99 shared))
         onTag model = (windowsOn tag model, focusOn tag model)
-        leaves departure =
-            [ onTag (removeWindow departure (window 2) history)
-            , onTag (valid (toggleTag defaultArrival departure tag (window 2) history))
-            , onTag (valid (moveToTag defaultArrival departure wwwTag (window 2) history))
-            , case closeHere departure tag (window 2) history of
-                Right (StaysOpen after) -> onTag after
-                result -> error ("the window should stay open: " <> show result)
-            ]
+        leaves :: (HasCallStack) => Departure -> IO [(Maybe [WindowId], Maybe WindowId)]
+        leaves departure = do
+            closed <- assertMatch "the close of window 2 on its tag" "a window that stays open" staysOpen (closeHere departure tag (window 2) history)
+            pure
+                [ onTag (removeWindow departure (window 2) history)
+                , onTag (valid (toggleTag defaultArrival departure tag (window 2) history))
+                , onTag (valid (moveToTag defaultArrival departure wwwTag (window 2) history))
+                , onTag closed
+                ]
     onTag history @?= (Just [window 3, window 2, window 1], Just (window 2))
-    leaves focusNeighbor @?= replicate 4 (Just [window 3, window 1], Just (window 1))
-    leaves focusRecent @?= replicate 4 (Just [window 3, window 1], Just (window 3))
+    leaves focusNeighbor >>= (@?= replicate 4 (Just [window 3, window 1], Just (window 1)))
+    leaves focusRecent >>= (@?= replicate 4 (Just [window 3, window 1], Just (window 3)))
     -- A window without the focus passes nothing, whatever the departure.
     focusOn tag (removeWindow focusRecent (window 1) history) @?= Just (window 2)
 
@@ -451,9 +454,9 @@ viewOrdersShowAll = property $ do
     model <- forAll genModel
     for_ (outputIds model) $ \output -> do
         let shown = visibleIn byShownOrder output model
-        sort (visibleIn byLastViewed output model) === sort shown
-        length (nub shown) === length shown
-        sort (viewedIn byLastViewed output model) === sort (viewedOn output model)
+        assertSameElements "the windows shown by last viewed" shown (visibleIn byLastViewed output model)
+        assertDistinct "the windows shown in their order" shown
+        assertSameElements "the tags viewed by last viewed" (viewedOn output model) (viewedIn byLastViewed output model)
 
 -- | The output shows @term@ and then @www@.
 opensWhereLanded :: IO ()
@@ -468,7 +471,7 @@ opensWhereLanded = do
     fmap (tagsOf (window 2)) (open twice) @?= Right (Just (termTag :| [wwwTag]))
     -- On each tag it opens on, the window arrives as the arrival says: here, as the master with the focus.
     fmap (\model -> (focusOn termTag model, focusOn wwwTag model)) (open landAllViewed) @?= Right (Just (window 2), Just (window 2))
-    void (openWindow defaultArrival landAllViewed (window 1) (plainProps "one") shown) @?= Left (OpenWindowExists (window 1))
+    assertLeft "the open of a known window" (openWindow defaultArrival landAllViewed (window 1) (plainProps "one") shown) >>= (@?= OpenWindowExists (window 1))
     -- With no output the window waits, on no tag, for one to connect.
     let waited = openWindow defaultArrival landAllViewed (window 2) (plainProps "two") emptyModel
     fmap waitingWindows waited @?= Right [window 2]
@@ -481,20 +484,18 @@ A lazy map would let a long session pile up unevaluated updates.
 storedStrictly :: IO ()
 storedStrictly = do
     let one = NonEmptyMap.singleton term (0 :: Integer)
-    throws (NonEmptyMap.insert www unevaluated one) >>= (@?= True)
-    throws (NonEmptyMap.adjust (const unevaluated) term one) >>= (@?= True)
-    throws one >>= (@?= False)
+    assertThrows_ @ErrorCall "the insert of a value that cannot be evaluated" (evaluate (NonEmptyMap.insert www unevaluated one))
+    assertThrows_ @ErrorCall "the change to a value that cannot be evaluated" (evaluate (NonEmptyMap.adjust (const unevaluated) term one))
+    assertDoesNotThrow_ "a map of evaluated values" (evaluate one)
   where
     unevaluated :: Integer
     unevaluated = error "evaluated"
-    throws :: a -> IO Bool
-    throws value = either (\(_ :: ErrorCall) -> True) (const False) <$> try (evaluate value)
 
--- | Change what the model stores for one window.
-onWindow :: WindowId -> (Window -> Window) -> Model -> Model
+-- | Change what the model stores for one window. A window the model does not hold stops the test.
+onWindow :: (HasCallStack) => WindowId -> (Window -> Window) -> Model -> Model
 onWindow w change model = case IndexedMap.lookup w (modelWindows model) of
     Just known -> model{modelWindows = IndexedMap.insert w (change known) (modelWindows model)}
-    Nothing -> model
+    Nothing -> error ("onWindow: the model holds no " <> show w)
 
 {- | Windows 1 and 2 open while no output is connected, and so wait. The
 output connects, but nothing has placed them yet.
@@ -514,8 +515,8 @@ waitingWindow = do
     windowsOn termTag placed @?= Just [window 2, window 1]
     -- A waiting window is on no tag: it cannot take another or be closed on one, and a move gives it a place.
     tagsOf (window 1) connected @?= Nothing
-    void (toggleTag defaultArrival focusNeighbor termTag (window 1) connected) @?= Left (ToggleTagWaiting (window 1))
-    void (closeHere focusNeighbor termTag (window 1) connected) @?= Left (CloseHereNotOnTag (window 1) termTag)
+    assertLeft "the toggle of a tag on a waiting window" (toggleTag defaultArrival focusNeighbor termTag (window 1) connected) >>= (@?= ToggleTagWaiting (window 1))
+    assertLeft "the close of a waiting window on a tag" (closeHere focusNeighbor termTag (window 1) connected) >>= (@?= CloseHereNotOnTag (window 1) termTag)
     let moved = valid (moveToTag defaultArrival focusNeighbor wwwTag (window 1) connected)
     tagsOf (window 1) moved @?= Just (wwwTag :| [])
     waitingWindows moved @?= [window 2]

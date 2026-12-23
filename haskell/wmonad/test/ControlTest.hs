@@ -9,17 +9,17 @@ import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString (ByteString)
 import Data.ByteString.Char8 qualified as BC
-import Data.Either (isLeft)
 import Data.Text qualified as T
+import GHC.Stack (HasCallStack)
 import Network.Socket
 import Network.Socket.ByteString (sendAll)
 import System.FilePath ((</>))
 import System.IO.Error (doesNotExistErrorType, isDoesNotExistError, mkIOError)
 import System.IO.Temp (withSystemTempDirectory)
+import Test.Assert (assertContains, assertLeft_, assertMatch, assertNotContains, assertPredicate, detail)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
-import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
+import Test.Tasty.HUnit (testCase, (@?=))
 import WMonad.Runtime.Control
-import WMonad.Test.Assert (assertInfix, assertNotInfix)
 import WMonad.Test.Socket (recvLine)
 
 tests :: TestTree
@@ -108,7 +108,7 @@ replies = do
 malformedReplies :: IO ()
 malformedReplies =
     mapM_
-        (\line -> assertBool line (isLeft (decodeReply (BC.pack line))))
+        (\line -> detail line (assertLeft_ "the reply decoded from the line" (decodeReply (BC.pack line))))
         ["not json", "[1]", "{\"error\":7}", "{\"compositor\":\"0.0.0\"}"]
 
 -- messages -----------------------------------------------------------------
@@ -117,8 +117,8 @@ connectMessage :: IO ()
 connectMessage = do
     let err = mkIOError doesNotExistErrorType "Network.Socket.connect: <socket: 6>" Nothing Nothing
         message = describeControlError "/run/wmonad/wayland-1.sock" (CannotConnect err)
-    assertInfix "the socket does not exist" message
-    assertNotInfix "<socket" message
+    assertContains "the message for a missing socket" "the socket does not exist" message
+    assertNotContains "the message for a missing socket" "<socket" message
 
 -- sendRequest --------------------------------------------------------------
 
@@ -144,10 +144,10 @@ withServer answer body =
                 body path (atomically (readTMVar received))
 
 -- | The fields of an answer; any other result fails the test.
-answered :: Either ControlError Reply -> IO Aeson.Object
-answered = \case
-    Right (Answered fields) -> pure fields
-    other -> assertFailure ("not answered: " <> show other)
+answered :: (HasCallStack) => Either ControlError Reply -> IO Aeson.Object
+answered = assertMatch "the reply" "an answer" $ \case
+    Right (Answered fields) -> Just fields
+    _ -> Nothing
 
 exchangeAnswered :: IO ()
 exchangeAnswered =
@@ -177,6 +177,5 @@ exchangeNoSocket :: IO ()
 exchangeNoSocket =
     withSystemTempDirectory "wmonad-control" $ \dir -> do
         reply <- sendRequest (dir </> "missing.sock") Version
-        case reply of
-            Left (CannotConnect err) -> assertBool (show err) (isDoesNotExistError err)
-            other -> assertFailure ("connected: " <> show other)
+        err <- assertMatch "the reply from a missing socket" "a CannotConnect error" (\case Left (CannotConnect err) -> Just err; _ -> Nothing) reply
+        assertPredicate "the connect error" "an error that says the socket does not exist" isDoesNotExistError err

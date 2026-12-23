@@ -32,6 +32,7 @@ import Data.Foldable (toList)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word64)
+import GHC.Stack (HasCallStack)
 import Hedgehog (Gen)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
@@ -42,15 +43,15 @@ import WMonad.Core.Model.Window
 {- | The value a smart constructor or an operation gave, which the test
 knows is valid. A refusal stops the test with what was refused.
 -}
-valid :: (Show e) => Either e a -> a
+valid :: (HasCallStack, Show e) => Either e a -> a
 valid = either (error . show) id
 
 -- | The tag name with this text, which must be a valid name.
-tagNamed :: Text -> TagName
+tagNamed :: (HasCallStack) => Text -> TagName
 tagNamed = valid . mkTagName
 
 -- | The output key with this text, which must be a valid key.
-outputNamed :: Text -> OutputId
+outputNamed :: (HasCallStack) => Text -> OutputId
 outputNamed = valid . mkOutputId
 
 -- | Two outputs that tests place side by side.
@@ -75,7 +76,7 @@ inside outer r =
         && rectY r + rectHeight r <= rectY outer + rectHeight outer
 
 -- | The tiling parameters with this ratio and this many masters, which must both be valid.
-tiling :: Rational -> Int -> Tiling
+tiling :: (HasCallStack) => Rational -> Int -> Tiling
 tiling ratio count = case (masterRatio ratio, masterCount count) of
     (Just r, Just c) -> Tiling r c
     _ -> error ("not a tiling parameter: " <> show (ratio, count))

@@ -7,8 +7,9 @@ import Data.ByteString qualified as ByteString
 import Data.Foldable (for_)
 import Data.Text qualified as Text
 import Effectful (runPureEff)
+import Test.Assert (assertContains, assertMatch_, assertNotContains, assertNothing, assertRight, detail)
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, (@?=))
+import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Protocol.Generated.Session (Clock (..), HelloAck (..), SessionStart (..), SessionStartFacts (..))
 import WMonad.Runtime.Frame (FrameError (BadMagic), encodeFrame, magic)
 import WMonad.Runtime.Hello
@@ -56,9 +57,7 @@ incremental = do
     let whole = unhex ackHex <> "after"
     readAnswer whole @?= Right (Just (Agreed 1 0 start, "after"))
     for_ [0 .. ByteString.length whole - 6] $ \end ->
-        case readAnswer (ByteString.take end whole) of
-            Right Nothing -> pure ()
-            other -> assertFailure ("after " <> show end <> " bytes: " <> show other)
+        detail ("the first " <> show end <> " bytes") (assertRight "the answer read from a part of the bytes" (readAnswer (ByteString.take end whole)) >>= assertNothing "the answer read from a part of the bytes")
 
 -- | The magic, an Ack of @major.minor@, then 'start'.
 ackOf :: Word -> Word -> ByteString.ByteString
@@ -79,16 +78,16 @@ refused :: Assertion
 refused = do
     failureMessage (Refused "they share none") @?= "the compositor refused this WM: they share none"
     let missing = failureMessage (NoSessionStart 1)
-    assertBool (Text.unpack missing) ("protocol 1.0" `Text.isInfixOf` missing && not ("type" `Text.isInfixOf` missing))
+    assertContains "the message for a missing session start" "protocol 1.0" (Text.unpack missing)
+    assertNotContains "the message for a missing session start" "type" (Text.unpack missing)
 
 notAnAnswer :: Assertion
 notAnAnswer = do
     readAnswer "wmnx" @?= Left (AnswerFrame (BadMagic "wmnx"))
-    case readAnswer (magic <> encodeFrame hello) of
-        Left (AnswerFrame _) -> pure ()
-        other -> assertFailure ("a hello is no answer: " <> show other)
+    assertMatch_ "a hello read as an answer" "an AnswerFrame refusal" (\case Left (AnswerFrame _) -> Just (); _ -> Nothing) (readAnswer (magic <> encodeFrame hello))
     let message = failureMessage (AnswerFrame (BadMagic "wmnx"))
-    assertBool (Text.unpack message) ("cannot be read" `Text.isInfixOf` message && not ("BadMagic" `Text.isInfixOf` message))
+    assertContains "the message for a bad magic" "cannot be read" (Text.unpack message)
+    assertNotContains "the message for a bad magic" "BadMagic" (Text.unpack message)
 
 exchanged :: Assertion
 exchanged = do
@@ -106,4 +105,5 @@ cutShort = do
         @?= (Left AnswerEnded, [helloBytes])
     runPureEff (runScriptedSocket [] exchangeHello) @?= (Left AnswerEnded, [helloBytes])
     let message = failureMessage AnswerEnded
-    assertBool (Text.unpack message) ("closed" `Text.isInfixOf` message && "protocol 1.0" `Text.isInfixOf` message)
+    assertContains "the message for an answer that ended" "closed" (Text.unpack message)
+    assertContains "the message for an answer that ended" "protocol 1.0" (Text.unpack message)

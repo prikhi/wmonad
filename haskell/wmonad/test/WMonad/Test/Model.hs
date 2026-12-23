@@ -35,6 +35,7 @@ module WMonad.Test.Model (
 
     -- * Comparing
     observe,
+    staysOpen,
 ) where
 
 import Data.Either (fromRight)
@@ -222,3 +223,9 @@ observe model =
     ( [(tag, windowsOn tag model) | tag <- tagIds model]
     , [(w, tagsOf w model) | w <- windowIds model]
     )
+
+-- | The model after a close that left the window open on another tag.
+staysOpen :: Either CloseHereError CloseHere -> Maybe Model
+staysOpen = \case
+    Right (StaysOpen after) -> Just after
+    _ -> Nothing

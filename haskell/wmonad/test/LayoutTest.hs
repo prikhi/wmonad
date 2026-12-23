@@ -7,10 +7,11 @@ import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.List (nub, sort, tails)
 import Data.Text qualified as Text
-import Hedgehog (Property, annotateShow, cover, forAll, property, (===))
+import Hedgehog (Property, cover, forAll, property, (===))
 import Hedgehog qualified as H
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import Test.Assert (assertAll, assertLength, assertPredicate)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
@@ -81,17 +82,17 @@ arranged = do
 oneEach :: Property
 oneEach = property $ do
     (_, _, n, rects) <- arranged
-    length rects === n
+    assertLength "the rectangles the layout gives" n rects
 
 allInside :: Property
 allInside = property $ do
     (output, _, _, rects) <- arranged
-    mapM_ (\r -> annotateShow r >> H.assert (inside output r)) rects
+    assertAll "the rectangles the layout gives" "every rectangle inside the screen" (inside output) rects
 
 coversScreen :: Property
 coversScreen = property $ do
     (output, _, n, rects) <- arranged
-    if n == 0 then H.success else H.assert (covers output rects)
+    if n == 0 then H.success else assertPredicate "the rectangles the layout gives" "rectangles that cover the screen" (covers output) rects
 
 noOverlap :: Property
 noOverlap = property $ do
@@ -99,7 +100,7 @@ noOverlap = property $ do
     case shape of
         Stacks -> H.success
         Tiles -> do
-            H.assert (and [not (overlap a b) | (a : rest) <- tails rects, b <- rest])
+            assertAll "the pairs of rectangles the layout gives" "no pair that overlaps" (not . uncurry overlap) [(a, b) | (a : rest) <- tails rects, b <- rest]
             -- With no overlap and a full cover, the areas add up to the screen's.
             if null rects then H.success else sum (map area rects) === area output
 

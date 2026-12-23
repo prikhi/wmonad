@@ -15,9 +15,11 @@ import Data.Map.Strict qualified as Map
 import Data.Proxy (Proxy (Proxy))
 import Data.Text qualified as Text
 import Data.Word (Word32, Word8)
+import GHC.Stack (HasCallStack)
 import Hedgehog (Property, cover, forAll, property)
+import Test.Assert (assertMatch_, assertPredicate)
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
+import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
 import WMonad.Protocol.Fixture.Other
 import WMonad.Protocol.Fixture.Sample
@@ -162,7 +164,7 @@ frozenHello = do
     same (HelloRefused{helloRefusedReason = "no"}) "a101626e6f"
 
 -- | The message writes these bytes and reads back from them.
-same :: (Wire a, Eq a, Show a) => a -> String -> Assertion
+same :: (HasCallStack, Wire a, Eq a, Show a) => a -> String -> Assertion
 same message expected = do
     hex (toBytes message) @?= expected
     fromBytes (unhex expected) @?= Right message
@@ -239,9 +241,13 @@ missingOrDoubled = do
 wrongType :: Assertion
 wrongType =
     -- {1: "x"}
-    case fromBytes @Exact (bytes [0xa1, 0x01, 0x61, 0x78]) of
-        Left (NotCbor _ _) -> pure ()
-        other -> assertFailure ("expected NotCbor, got " <> show other)
+    notCbor (fromBytes @Exact (bytes [0xa1, 0x01, 0x61, 0x78]))
+
+-- | The bytes are refused as not the CBOR that the schema asks for.
+notCbor :: (HasCallStack, Show a) => Either DecodeError a -> Assertion
+notCbor = assertMatch_ "the decoded bytes" "a NotCbor refusal" $ \case
+    Left (NotCbor _ _) -> Just ()
+    _ -> Nothing
 
 trailing :: Assertion
 trailing = fromBytes @Exact (bytes [0xa1, 0x01, 0x05, 0x00, 0x00]) @?= Left (Trailing 2)
@@ -255,7 +261,7 @@ unknownValue = do
     -- Kind is key 10 and Normal is 1; 7 is a value Kind does not have.
     let (before, after) = ByteString.breakSubstring (bytes [0x0a, 0x01]) written
         changed = before <> bytes [0x0a, 0x07] <> ByteString.drop 2 after
-    ByteString.null after @?= False
+    assertPredicate "the bytes from the kind's key on" "at least one byte" (not . ByteString.null) after
     fromBytes @Everything changed @?= Left (Refused "Kind" (UnknownValue 7))
 
 oneKey :: Assertion
@@ -360,13 +366,10 @@ chunks = do
 -}
 otherWidths :: Assertion
 otherWidths = do
-    let replaced old new = case findIndex (old `isPrefixOf`) (tails everythingHex) of
+    let replaced :: (HasCallStack) => String -> String -> String
+        replaced old new = case findIndex (old `isPrefixOf`) (tails everythingHex) of
             Just at -> take at everythingHex <> new <> drop (at + length old) everythingHex
             Nothing -> error ("not in the bytes: " <> old)
-        notCbor :: (Show a) => Either DecodeError a -> Assertion
-        notCbor = \case
-            Left (NotCbor _ _) -> pure ()
-            other -> assertFailure ("expected NotCbor, got " <> show other)
     -- Positive control: the bytes as written decode.
     fromBytes (unhex everythingHex) @?= Right everything
     -- {1: 5}, the count in eight bytes.

@@ -14,6 +14,9 @@ homepage: https://github.com/prikhi/wmonad
 bug-reports: https://github.com/prikhi/wmonad/issues
 category: System
 build-type: Simple
+extra-doc-files:
+  test-assert/README.md
+
 extra-source-files:
   test/golden/*.txt
   test/golden/layout/*.txt
@@ -143,6 +146,23 @@ library cli
     text >=2.1 && <2.2,
     wmonad:runtime,
 
+-- Assertions that bind the value they check. It depends on nothing of
+-- wmonad's, so it can become a package of its own: its folder holds what
+-- that package would.
+library test-assert
+  import: warnings
+  visibility: private
+  hs-source-dirs: test-assert/src
+  -- cabal-gild: discover test-assert/src
+  exposed-modules:
+    Test.Assert
+    Test.Assert.Hint
+
+  build-depends:
+    base >=4.21 && <4.23,
+    hedgehog >=1.7 && <1.8,
+    tasty-hunit >=0.10 && <0.11,
+
 executable wmonad
   import: warnings
   hs-source-dirs: app
@@ -184,7 +204,6 @@ test-suite wmonad-test
     WMonad.Protocol.Gen.Generated
     WMonad.Runtime.Control.InternalTest
     WMonad.Test
-    WMonad.Test.Assert
     WMonad.Test.Bytes
     WMonad.Test.Golden
     WMonad.Test.Model
@@ -214,3 +233,21 @@ test-suite wmonad-test
     wmonad:cli,
     wmonad:core,
     wmonad:runtime,
+    wmonad:test-assert,
+
+test-suite test-assert-test
+  import: warnings
+  ghc-options: -Wno-missing-import-lists
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test-assert/test
+  main-is: Main.hs
+  -- cabal-gild: discover test-assert/test --exclude=test-assert/test/Main.hs
+  other-modules:
+    BadHints
+
+  build-depends:
+    base >=4.21 && <4.23,
+    hedgehog >=1.7 && <1.8,
+    tasty >=1.5 && <1.6,
+    tasty-hunit >=0.10 && <0.11,
+    wmonad:test-assert,

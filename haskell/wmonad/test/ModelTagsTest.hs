@@ -3,7 +3,6 @@
 -- | Tests of the model's tag operations: views, a window's tags, and tags by number.
 module ModelTagsTest (tests) where
 
-import Control.Monad (void)
 import Data.Either (fromRight)
 import Data.Foldable (for_, toList)
 import Data.Kind (Type)
@@ -12,10 +11,12 @@ import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (isJust, listToMaybe, mapMaybe)
 import Data.Ord (comparing)
+import GHC.Stack (HasCallStack)
 import Hedgehog (Property, annotateShow, classify, cover, forAll, property, (===))
 import Hedgehog qualified as H
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import Test.Assert (assertDistinct, assertJust, assertLeft, assertLength, assertMatch, assertMatch_, assertRight_, assertSameElements)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
@@ -72,10 +73,6 @@ tests =
 spec :: NonEmpty TagName
 spec = term :| [www]
 
--- | Why an operation was refused, or nothing if it was not.
-refusal :: Either e a -> Maybe e
-refusal = either Just (const Nothing)
-
 -- | What an operation gave, or nothing if it was refused.
 accepted :: Either e a -> Maybe a
 accepted = either (const Nothing) Just
@@ -100,8 +97,8 @@ shownOnce = property $ do
         shown = concatMap (`visibleOn` model) (outputIds model)
         onViewedTag = [w | w <- windowIds model, any (\tag -> tag `elem` viewedOn (tagOutput tag) model) (maybe [] toList (tagsOf w model))]
     cover 20 "a window is on two tags that one output shows" (any (\w -> length (filter (\tag -> tag `elem` viewedOn (tagOutput tag) model) (maybe [] toList (tagsOf w model))) > 1) (windowIds model))
-    nub shown === shown
-    sort shown === onViewedTag
+    assertDistinct "the windows the outputs show" shown
+    assertSameElements "the windows the outputs show" onViewedTag shown
 
 {- | The operations that put a window on a second tag of its output and
 make the output show both of the window's tags.
@@ -206,7 +203,7 @@ of its spec alone. From there, viewing one tag of the output after another
 makes no tag go: each is in the spec or has a window. An empty tag outside
 the spec would go when the output stops showing it.
 -}
-settled :: H.PropertyT IO (Model, NonEmpty TagName, OutputId)
+settled :: (HasCallStack) => H.PropertyT IO (Model, NonEmpty TagName, OutputId)
 settled = do
     built <- forAll genModel
     names@(first :| _) <- forAll genNames
@@ -228,8 +225,8 @@ cycleVisitsAll = property $ do
         -- With one tag there is nowhere to step to.
         [_] -> tagBeside stepWrapping direction names output model === Nothing
         _ -> do
-            seen <- maybe H.failure pure (traverse (fmap (viewedOn output)) visited)
-            sort (concat seen) === sort tags
+            seen <- assertJust "the views after each step" (traverse (fmap (viewedOn output)) visited)
+            assertSameElements "the tags the steps showed" tags (concat seen)
             drop (length tags - 1) seen === [viewedOn output model]
 
 cycleThereAndBack :: Property
@@ -237,7 +234,7 @@ cycleThereAndBack = property $ do
     (model, names, output) <- settled
     case tagBeside stepWrapping Forward names output model of
         -- Only an output with one tag has nowhere to step to.
-        Nothing -> length (numberedTags names output model) === 1
+        Nothing -> assertLength "the tags of an output with nowhere to step to" 1 (numberedTags names output model)
         Just forward -> do
             stepped <- H.evalEither (viewTag forward model)
             fmap pure (tagBeside stepWrapping Backward names output stepped) === Just (viewedOn output model)
@@ -255,7 +252,7 @@ previousIsLastViewed = property $ do
     let between = foldl (\m tag -> fromRight m (viewTag tag m)) viewedFirst elsewhere
     model <- H.evalEither (viewTag second between)
     if first == second
-        then H.assert (previousTag output model /= Just first)
+        then previousTag output model H./== Just first
         else do
             previousTag output model === Just first
             back <- H.evalEither (viewTag first model)
@@ -274,7 +271,7 @@ viewShowsAlone = do
     viewedOn left onGhost @?= [ghostTag]
     windowsOn ghostTag onGhost @?= Just []
     windowsOn ghostTag (valid (viewTag termTag onGhost)) @?= Nothing
-    refusal (viewTag (TagId right term) base) @?= Just (ViewNotConnected right)
+    assertLeft "the view of a tag on an output that is not connected" (viewTag (TagId right term) base) >>= (@?= ViewNotConnected right)
 
 viewToggles :: IO ()
 viewToggles = do
@@ -287,8 +284,8 @@ viewToggles = do
     viewedOn left (valid (viewToggle termTag all3)) @?= [wwwTag, ghostTag]
     viewedOn left (valid (viewToggle termTag (valid (viewToggle termTag all3)))) @?= [wwwTag, ghostTag, termTag]
     viewedOn left (valid (viewToggle termTag both)) @?= [wwwTag]
-    refusal (viewToggle termTag base) @?= Just (ViewToggleLastView termTag)
-    refusal (viewToggle (TagId right term) base) @?= Just (ViewToggleNotConnected right)
+    assertLeft "the toggle of the only viewed tag" (viewToggle termTag base) >>= (@?= ViewToggleLastView termTag)
+    assertLeft "the toggle of a tag on an output that is not connected" (viewToggle (TagId right term) base) >>= (@?= ViewToggleNotConnected right)
     -- The other output's views stay as they are.
     viewedOn right (valid (viewToggle wwwTag twoOutputs)) @?= [TagId right term]
 
@@ -521,7 +518,7 @@ moveReplaces = do
     -- Moving to the one tag a window has changes nothing.
     observe (valid (moveToTag defaultArrival focusNeighbor termTag (window 3) three)) @?= observe three
     focusOn termTag (valid (moveToTag defaultArrival focusNeighbor termTag (window 1) three)) @?= Just (window 3)
-    refusal (moveToTag defaultArrival focusNeighbor wwwTag (window 9) three) @?= Just (MoveUnknownWindow (window 9))
+    assertLeft "the move of an unknown window" (moveToTag defaultArrival focusNeighbor wwwTag (window 9) three) >>= (@?= MoveUnknownWindow (window 9))
 
 moveAcrossOutputs :: IO ()
 moveAcrossOutputs = do
@@ -542,15 +539,15 @@ moveAcrossOutputs = do
     windowsOn target arrived @?= Just [window 2, window 5]
     focusOn target arrived @?= Just (window 2)
     -- Its new home output is where a tag can be added now.
-    refusal (toggleTag defaultArrival focusNeighbor termTag (window 3) moved) @?= Just (ToggleTagOtherOutput (window 3) right)
+    assertLeft "the toggle of a tag on the output the window left" (toggleTag defaultArrival focusNeighbor termTag (window 3) moved) >>= (@?= ToggleTagOtherOutput (window 3) right)
     tagsOf (window 3) (valid (toggleTag defaultArrival focusNeighbor (TagId right term) (window 3) moved)) @?= Just (TagId right term :| [TagId right www])
     -- A tag of an output that is not connected is refused: no output would show the window there.
-    refusal (moveToTag defaultArrival focusNeighbor away (window 3) both) @?= Just (MoveNotConnected (outputNamed "portrait"))
+    assertLeft "the move to a tag of an output that is not connected" (moveToTag defaultArrival focusNeighbor away (window 3) both) >>= (@?= MoveNotConnected (outputNamed "portrait"))
     -- A window that is on such a tag already may shed its other tags there: it gets no harder to reach.
     let there = valid (insertWindow defaultArrival (window 7) (plainProps "seven") away both)
     tagsOf (window 7) (valid (moveToTag defaultArrival focusNeighbor away (window 7) there)) @?= Just (away :| [])
     -- An unknown window is named first, whatever the tag.
-    refusal (moveToTag defaultArrival focusNeighbor away (window 9) both) @?= Just (MoveUnknownWindow (window 9))
+    assertLeft "the move of an unknown window" (moveToTag defaultArrival focusNeighbor away (window 9) both) >>= (@?= MoveUnknownWindow (window 9))
 
 sendAndFollow :: IO ()
 sendAndFollow = do
@@ -594,26 +591,21 @@ toggleKeepsOtherTag = do
 
 toggleRefuses :: IO ()
 toggleRefuses = do
-    refusal (toggleTag defaultArrival focusNeighbor termTag (window 1) twoOutputs) @?= Just (ToggleTagLastTag (window 1) termTag)
-    refusal (toggleTag defaultArrival focusNeighbor (TagId right www) (window 1) twoOutputs) @?= Just (ToggleTagOtherOutput (window 1) left)
-    refusal (toggleTag defaultArrival focusNeighbor wwwTag (window 9) twoOutputs) @?= Just (ToggleTagUnknownWindow (window 9))
+    assertLeft "the toggle of the window's last tag" (toggleTag defaultArrival focusNeighbor termTag (window 1) twoOutputs) >>= (@?= ToggleTagLastTag (window 1) termTag)
+    assertLeft "the toggle of a tag on another output" (toggleTag defaultArrival focusNeighbor (TagId right www) (window 1) twoOutputs) >>= (@?= ToggleTagOtherOutput (window 1) left)
+    assertLeft "the toggle of a tag on an unknown window" (toggleTag defaultArrival focusNeighbor wwwTag (window 9) twoOutputs) >>= (@?= ToggleTagUnknownWindow (window 9))
     -- The same name on the window's own output is accepted.
-    refusal (toggleTag defaultArrival focusNeighbor wwwTag (window 1) twoOutputs) @?= Nothing
+    assertRight_ "the toggle of the same name on the window's own output" (toggleTag defaultArrival focusNeighbor wwwTag (window 1) twoOutputs)
 
 closesHere :: IO ()
 closesHere = do
     let joined = valid (toggleTag defaultArrival focusNeighbor wwwTag (window 3) three)
-        result = closeHere focusNeighbor wwwTag (window 3) joined
-    case result of
-        Right (StaysOpen after) -> do
-            tagsOf (window 3) after @?= Just (termTag :| [])
-            windowsOn wwwTag after @?= Just [window 2]
-            focusOn wwwTag after @?= Just (window 2)
-            windowsOn termTag after @?= Just [window 3, window 1]
-        other -> error ("the window should stay open: " <> show other)
-    case closeHere focusNeighbor termTag (window 1) joined of
-        Right ClosesWindow -> pure ()
-        other -> error ("the window should close: " <> show other)
-    refusal (void (closeHere focusNeighbor wwwTag (window 1) joined)) @?= Just (CloseHereNotOnTag (window 1) wwwTag)
-    refusal (void (closeHere focusNeighbor (TagId right term) (window 1) twoOutputs)) @?= Just (CloseHereNotOnTag (window 1) (TagId right term))
-    refusal (void (closeHere focusNeighbor wwwTag (window 9) joined)) @?= Just (CloseHereUnknownWindow (window 9))
+    after <- assertMatch "the close of window 3 on www" "a window that stays open" staysOpen (closeHere focusNeighbor wwwTag (window 3) joined)
+    tagsOf (window 3) after @?= Just (termTag :| [])
+    windowsOn wwwTag after @?= Just [window 2]
+    focusOn wwwTag after @?= Just (window 2)
+    windowsOn termTag after @?= Just [window 3, window 1]
+    assertMatch_ "the close of window 1 on its only tag" "a window that closes" (\case Right ClosesWindow -> Just (); _ -> Nothing) (closeHere focusNeighbor termTag (window 1) joined)
+    assertLeft "the close of window 1 on a tag it is not on" (closeHere focusNeighbor wwwTag (window 1) joined) >>= (@?= CloseHereNotOnTag (window 1) wwwTag)
+    assertLeft "the close of window 1 on another output's tag" (closeHere focusNeighbor (TagId right term) (window 1) twoOutputs) >>= (@?= CloseHereNotOnTag (window 1) (TagId right term))
+    assertLeft "the close of an unknown window" (closeHere focusNeighbor wwwTag (window 9) joined) >>= (@?= CloseHereUnknownWindow (window 9))

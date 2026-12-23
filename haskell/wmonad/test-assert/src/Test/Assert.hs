@@ -1,0 +1,420 @@
+{-# LANGUAGE ImplicitParams #-}
+{-# LANGUAGE RequiredTypeArguments #-}
+
+{- | Assertions that name what failed.
+
+A test often looks at a value through a function before it goes on. It
+takes the value apart on the assumption that it has one shape, or it
+checks a property of it. Each assertion here does one of the two. A
+failure shows your hint, the value the test got, what the assertion
+expected, and the line of the test that called it.
+
+@
+frame <- assertRight "the bytes decode" (decode bytes)
+frameNumber frame \@?= 1
+@
+
+@
+the bytes decode: Got Left (BadMagic "wmnx"), Expected a Right
+@
+
+Two assertions are general. 'assertMatch' takes a value apart with any
+function, and 'assertPredicate' checks any property. Each takes a second
+text that says what it expects. The others are one
+of the two with the function fixed, so that the failure can say what was
+expected.
+
+An assertion that gives a value back has a twin whose name ends in @_@.
+The twin checks the same thing and gives unit.
+
+The assertions work in tasty-hunit's @testCase@ and in a hedgehog
+property alike. 'MonadAssert' says how each fails.
+-}
+module Test.Assert (
+    -- * Any shape, any property
+    assertMatch,
+    assertMatch_,
+    assertPredicate,
+
+    -- * Either
+    assertRight,
+    assertRight_,
+    assertLeft,
+    assertLeft_,
+
+    -- * Maybe
+    assertJust,
+    assertJust_,
+    assertNothing,
+
+    -- * How many elements
+    assertOne,
+    assertOne_,
+    assertNonEmpty,
+    assertNonEmpty_,
+    assertLength,
+
+    -- * Which elements
+    assertElem,
+    assertNotElem,
+    assertSameElements,
+    assertAll,
+    assertDistinct,
+
+    -- * Parts of a list or a text
+    assertContains,
+    assertNotContains,
+    assertStartsWith,
+    assertEndsWith,
+
+    -- * Exceptions
+    assertThrows,
+    assertThrows_,
+    assertDoesNotThrow,
+    assertDoesNotThrow_,
+
+    -- * The test monads
+    detail,
+    MonadAssert (failAssertion),
+
+    -- * The hint
+    Hint,
+) where
+
+import Control.Exception (Exception (fromException), SomeAsyncException, SomeException (SomeException), catch, throwIO, try)
+import Control.Monad (void)
+import Control.Monad.IO.Class (MonadIO (liftIO))
+import Data.Char (isSpace)
+import Data.Foldable (toList)
+import Data.Kind (Constraint, Type)
+import Data.List (dropWhileEnd, group, isInfixOf, isPrefixOf, isSuffixOf, sort, (\\))
+import Data.List.NonEmpty (NonEmpty, nonEmpty)
+import Data.Maybe (isJust)
+import Data.Proxy (Proxy (Proxy))
+import Data.Typeable (typeOf, typeRep)
+import GHC.Stack (CallStack, HasCallStack, callStack, freezeCallStack, fromCallSiteList, getCallStack)
+import Hedgehog (PropertyT, annotate)
+import Hedgehog.Internal.Property (TestT, failWith)
+import Test.Assert.Hint (Hint, hintText)
+import Test.Tasty.HUnit (HUnitFailure (HUnitFailure), assertFailure)
+
+{- | A monad that a test runs in, which can fail the test with a message at
+the line of the test.
+-}
+type MonadAssert :: (Type -> Type) -> Constraint
+class (Monad m) => MonadAssert m where
+    {- | Fail the test with this message. The failure names the outermost
+    call that carries 'HasCallStack', which is the line of the test when
+    every helper in between carries it.
+    -}
+    failAssertion :: (HasCallStack) => String -> m a
+
+    {- | Run assertions with a detail that only the running test knows, such
+    as the input of this turn of a loop. A failure inside shows the detail,
+    without the spaces at its ends. This covers any failure inside, also
+    one of a plain @\@?=@.
+
+    @
+    for_ inputs $ \\input -> detail input (assertRight_ "the parsed input" (parse input))
+    @
+    -}
+    detail :: (HasCallStack) => String -> m a -> m a
+
+-- | Fails as tasty-hunit's @assertFailure@ does. A detail follows the message in parentheses.
+instance MonadAssert IO where
+    failAssertion = assertFailure
+    detail said assertions = case trimmed said of
+        "" -> assertions
+        shown -> assertions `catch` \(HUnitFailure location message) -> throwIO (HUnitFailure location (message <> " (" <> shown <> ")"))
+
+-- | Fails as hedgehog's own assertions do, so the property still shrinks. A detail is an annotation.
+instance (Monad m) => MonadAssert (PropertyT m) where
+    failAssertion message = let ?callStack = testCall in failWith Nothing message
+    detail said assertions = case trimmed said of
+        "" -> assertions
+        shown -> (let ?callStack = testCall in annotate shown) >> assertions
+
+-- | Fails as hedgehog's own assertions do.
+instance (Monad m) => MonadAssert (TestT m) where
+    failAssertion message = let ?callStack = testCall in failWith Nothing message
+    detail said assertions = case trimmed said of
+        "" -> assertions
+        shown -> (let ?callStack = testCall in annotate shown) >> assertions
+
+{- | The call stack cut down to its outermost call. Hedgehog reports the
+innermost call, which is a line of this module.
+-}
+testCall :: (HasCallStack) => CallStack
+testCall = freezeCallStack (fromCallSiteList (take 1 (reverse (getCallStack callStack))))
+
+{- | What @match@ takes from the value. A value that @match@ gives
+'Nothing' for fails the test.
+
+@
+count <- assertMatch "the reply" "an answer" (\\case Answered n -> Just n; _ -> Nothing) reply
+@
+-}
+assertMatch ::
+    forall hint expected ->
+    (HasCallStack, Hint hint, Hint expected, MonadAssert m, Show a) =>
+    (a -> Maybe b) ->
+    a ->
+    m b
+assertMatch hint expected match value = maybe (failed hint (show value) (hintText expected)) pure (match value)
+
+-- | @match@ takes something from the value, as in 'assertMatch'.
+assertMatch_ :: forall hint expected -> (HasCallStack, Hint hint, Hint expected, MonadAssert m, Show a) => (a -> Maybe b) -> a -> m ()
+assertMatch_ hint expected match = void . assertMatch hint expected match
+
+{- | The value passes the check.
+
+@
+assertPredicate "the first rectangle" "a rectangle inside the output" (inside output) rect
+@
+-}
+assertPredicate ::
+    forall hint expected ->
+    (HasCallStack, Hint hint, Hint expected, MonadAssert m, Show a) =>
+    (a -> Bool) ->
+    a ->
+    m ()
+assertPredicate hint expected check value
+    | check value = pure ()
+    | otherwise = failed hint (show value) (hintText expected)
+
+-- | The value inside a 'Right'.
+assertRight :: forall hint -> (HasCallStack, Hint hint, MonadAssert m, Show e) => Either e a -> m a
+assertRight hint = either (\err -> failed hint (inside "Left" err) "a Right") pure
+
+-- | The value is a 'Right'.
+assertRight_ :: forall hint -> (HasCallStack, Hint hint, MonadAssert m, Show e) => Either e a -> m ()
+assertRight_ hint = void . assertRight hint
+
+-- | The error inside a 'Left'.
+assertLeft :: forall hint -> (HasCallStack, Hint hint, MonadAssert m, Show a) => Either e a -> m e
+assertLeft hint = either pure (\value -> failed hint (inside "Right" value) "a Left")
+
+-- | The value is a 'Left'.
+assertLeft_ :: forall hint -> (HasCallStack, Hint hint, MonadAssert m, Show a) => Either e a -> m ()
+assertLeft_ hint = void . assertLeft hint
+
+-- | The value inside a 'Just'.
+assertJust :: forall hint -> (HasCallStack, Hint hint, MonadAssert m) => Maybe a -> m a
+assertJust hint = maybe (failed hint "Nothing" "a Just") pure
+
+-- | The value is a 'Just'.
+assertJust_ :: forall hint -> (HasCallStack, Hint hint, MonadAssert m) => Maybe a -> m ()
+assertJust_ hint = void . assertJust hint
+
+-- | The value is 'Nothing'.
+assertNothing :: forall hint -> (HasCallStack, Hint hint, MonadAssert m, Show a) => Maybe a -> m ()
+assertNothing hint = maybe (pure ()) (\value -> failed hint (inside "Just" value) "Nothing")
+
+-- | The only element of a collection that holds exactly one.
+assertOne :: forall hint -> (HasCallStack, Hint hint, MonadAssert m, Foldable t, Show a) => t a -> m a
+assertOne hint elements = case toList elements of
+    [only] -> pure only
+    several -> failed hint (counted several) "exactly 1 element"
+
+-- | The collection holds exactly one element.
+assertOne_ :: forall hint -> (HasCallStack, Hint hint, MonadAssert m, Foldable t, Show a) => t a -> m ()
+assertOne_ hint = void . assertOne hint
+
+{- | The elements of a collection that holds at least one, so that the
+first and the last can be taken without a partial function.
+-}
+assertNonEmpty :: forall hint -> (HasCallStack, Hint hint, MonadAssert m, Foldable t) => t a -> m (NonEmpty a)
+assertNonEmpty hint elements = maybe (failed hint "no elements" "at least 1 element") pure (nonEmpty (toList elements))
+
+-- | The collection holds at least one element.
+assertNonEmpty_ :: forall hint -> (HasCallStack, Hint hint, MonadAssert m, Foldable t) => t a -> m ()
+assertNonEmpty_ hint = void . assertNonEmpty hint
+
+-- | The collection holds this many elements. A failure shows the elements.
+assertLength ::
+    forall hint ->
+    (HasCallStack, Hint hint, MonadAssert m, Foldable t, Show a) =>
+    -- | How many elements.
+    Int ->
+    t a ->
+    m ()
+assertLength hint count elements
+    | length elements == count = pure ()
+    | otherwise = failed hint (counted (toList elements)) (elementCount count)
+
+-- | The collection holds the element.
+assertElem ::
+    forall hint ->
+    (HasCallStack, Hint hint, MonadAssert m, Foldable t, Eq a, Show a) =>
+    -- | The element.
+    a ->
+    t a ->
+    m ()
+assertElem hint element elements
+    | element `elem` elements = pure ()
+    | otherwise = failed hint (show (toList elements)) ("the element " <> show element <> " among them")
+
+-- | The collection does not hold the element.
+assertNotElem ::
+    forall hint ->
+    (HasCallStack, Hint hint, MonadAssert m, Foldable t, Eq a, Show a) =>
+    -- | The element.
+    a ->
+    t a ->
+    m ()
+assertNotElem hint element elements
+    | element `notElem` elements = pure ()
+    | otherwise = failed hint (show (toList elements)) ("no element " <> show element <> " among them")
+
+{- | The collection holds the expected elements, each as many times, in any
+order. A failure also names the elements that are missing and the ones
+that are extra.
+-}
+assertSameElements ::
+    forall hint ->
+    (HasCallStack, Hint hint, MonadAssert m, Foldable t, Ord a, Show a) =>
+    -- | The expected elements.
+    [a] ->
+    t a ->
+    m ()
+assertSameElements hint expected elements
+    | sort expected == sort got = pure ()
+    | otherwise =
+        failed
+            hint
+            (show got)
+            ("the elements of " <> show expected <> " in any order (missing " <> show (expected \\ got) <> ", extra " <> show (got \\ expected) <> ")")
+  where
+    got = toList elements
+
+-- | Every element passes the check. A failure shows the elements that do not.
+assertAll ::
+    forall hint expected ->
+    (HasCallStack, Hint hint, Hint expected, MonadAssert m, Foldable t, Show a) =>
+    (a -> Bool) ->
+    t a ->
+    m ()
+assertAll hint expected check elements = case filter (not . check) (toList elements) of
+    [] -> pure ()
+    failing -> failed hint (show failing <> " among " <> elementCount (length elements)) (hintText expected)
+
+-- | No element is in the collection twice. A failure names the ones that are.
+assertDistinct :: forall hint -> (HasCallStack, Hint hint, MonadAssert m, Foldable t, Ord a, Show a) => t a -> m ()
+assertDistinct hint elements = case [repeated | repeated : _ : _ <- group (sort got)] of
+    [] -> pure ()
+    several -> failed hint (show got) ("no element twice (repeated " <> show several <> ")")
+  where
+    got = toList elements
+
+-- | The list holds the fragment in one piece. A 'String' is such a list.
+assertContains ::
+    forall hint ->
+    (HasCallStack, Hint hint, MonadAssert m, Eq a, Show a) =>
+    -- | The fragment.
+    [a] ->
+    [a] ->
+    m ()
+assertContains hint fragment whole
+    | fragment `isInfixOf` whole = pure ()
+    | otherwise = failed hint (show whole) ("it to contain " <> show fragment)
+
+-- | The list does not hold the fragment in one piece.
+assertNotContains ::
+    forall hint ->
+    (HasCallStack, Hint hint, MonadAssert m, Eq a, Show a) =>
+    -- | The fragment.
+    [a] ->
+    [a] ->
+    m ()
+assertNotContains hint fragment whole
+    | fragment `isInfixOf` whole = failed hint (show whole) ("it not to contain " <> show fragment)
+    | otherwise = pure ()
+
+-- | The list starts with the fragment.
+assertStartsWith ::
+    forall hint ->
+    (HasCallStack, Hint hint, MonadAssert m, Eq a, Show a) =>
+    -- | The fragment.
+    [a] ->
+    [a] ->
+    m ()
+assertStartsWith hint fragment whole
+    | fragment `isPrefixOf` whole = pure ()
+    | otherwise = failed hint (show whole) ("it to start with " <> show fragment)
+
+-- | The list ends with the fragment.
+assertEndsWith ::
+    forall hint ->
+    (HasCallStack, Hint hint, MonadAssert m, Eq a, Show a) =>
+    -- | The fragment.
+    [a] ->
+    [a] ->
+    m ()
+assertEndsWith hint fragment whole
+    | fragment `isSuffixOf` whole = pure ()
+    | otherwise = failed hint (show whole) ("it to end with " <> show fragment)
+
+{- | The exception that the action throws. The type of the result picks
+which exception: one of another type, and an action that throws none,
+fail the test.
+
+@
+refusal <- assertThrows \@ErrorCall "the lookup of a missing key" (evaluate (table ! key))
+@
+-}
+assertThrows :: forall e a m. forall hint -> (HasCallStack, Hint hint, MonadAssert m, MonadIO m, Exception e) => IO a -> m e
+assertThrows hint action =
+    liftIO (try action) >>= \case
+        Left thrown
+            | Just wanted <- fromException thrown -> pure wanted
+            | isAsync thrown -> liftIO (throwIO thrown)
+            | otherwise -> failed hint ("the exception " <> inside (exceptionType thrown) thrown) expected
+        Right _ -> failed hint "no exception" expected
+  where
+    expected = "an exception of the type " <> show (typeRep (Proxy @e))
+
+-- | The action throws an exception of this type, as in 'assertThrows'.
+assertThrows_ :: forall e a m. forall hint -> (HasCallStack, Hint hint, MonadAssert m, MonadIO m, Exception e) => IO a -> m ()
+assertThrows_ hint action = void (assertThrows @e hint action)
+
+-- | What the action gives. An exception that it throws fails the test.
+assertDoesNotThrow :: forall hint -> (HasCallStack, Hint hint, MonadAssert m, MonadIO m) => IO a -> m a
+assertDoesNotThrow hint action =
+    liftIO (try action) >>= \case
+        Left thrown
+            | isAsync thrown -> liftIO (throwIO thrown)
+            | otherwise -> failed hint ("the exception " <> inside (exceptionType thrown) thrown) "no exception"
+        Right value -> pure value
+
+-- | The action throws no exception.
+assertDoesNotThrow_ :: forall hint -> (HasCallStack, Hint hint, MonadAssert m, MonadIO m) => IO a -> m ()
+assertDoesNotThrow_ hint = void . assertDoesNotThrow hint
+
+-- | An exception that stops the thread from outside, such as a test's timeout. It is no result of the action.
+isAsync :: SomeException -> Bool
+isAsync thrown = isJust (fromException @SomeAsyncException thrown)
+
+-- | The name of the type of the exception inside.
+exceptionType :: SomeException -> String
+exceptionType (SomeException thrown) = show (typeOf thrown)
+
+-- | A detail without the spaces at its ends. A detail of only spaces says nothing.
+trimmed :: String -> String
+trimmed = dropWhileEnd isSpace . dropWhile isSpace
+
+-- | Fail the test: the hint, what the value was, and what was expected.
+failed :: forall hint -> (HasCallStack, Hint hint, MonadAssert m) => String -> String -> m a
+failed hint got expected = failAssertion (hintText hint <> ": Got " <> got <> ", Expected " <> expected)
+
+-- | A constructor applied to a shown value, with parentheses where 'show' needs them.
+inside :: (Show a) => String -> a -> String
+inside constructor value = constructor <> " " <> showsPrec 11 value ""
+
+-- | The elements and how many they are.
+counted :: (Show a) => [a] -> String
+counted elements = show elements <> " (" <> elementCount (length elements) <> ")"
+
+-- | A count of elements in words: @1 element@, @2 elements@.
+elementCount :: Int -> String
+elementCount 1 = "1 element"
+elementCount count = show count <> " elements"
