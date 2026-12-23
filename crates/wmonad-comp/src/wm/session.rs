@@ -198,6 +198,13 @@ impl<D: 'static> WmSession<D> {
     pub fn ended(&self) -> bool {
         self.shared.state.borrow().ended
     }
+
+    /// End the session from the compositor's side, as for a WM that is
+    /// replaced: stop watching the socket and shut it down. Nothing is
+    /// reported, and an answer still on its way is never applied.
+    pub fn close(&self) {
+        stop(&self.shared);
+    }
 }
 
 /// Start a cycle on the loop's next idle turn, once.
@@ -373,7 +380,7 @@ fn take_frames<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
                         schedule_flush(shared);
                     }
                     Answer::Late { seq: late } => {
-                        warn!(seq = late, "dropped a late answer from the WM")
+                        warn!(seq = late, "dropped a late answer from the WM");
                     }
                 }
             }
@@ -412,10 +419,24 @@ fn decode(frame: frame::Frame<'_>) -> Result<Taken, SessionEnd> {
 /// End the session once: stop watching the socket, shut it down, and
 /// report why.
 fn end<D: 'static>(shared: &Rc<Shared<D>>, why: SessionEnd, data: &mut D) {
+    if !stop(shared) {
+        return;
+    }
+    if matches!(why, SessionEnd::Closed) {
+        debug!(%why, "the WM's session ended");
+    } else {
+        warn!(%why, "the WM's session ended");
+    }
+    let mut report = shared.report.borrow_mut();
+    report(SessionReport::Ended(why), data);
+}
+
+/// Stop watching the socket and shut it down, once; whether this call did.
+fn stop<D: 'static>(shared: &Rc<Shared<D>>) -> bool {
     {
         let mut state = shared.state.borrow_mut();
         if state.ended {
-            return;
+            return false;
         }
         state.ended = true;
         let handle = state.handle.clone();
@@ -428,11 +449,5 @@ fn end<D: 'static>(shared: &Rc<Shared<D>>, why: SessionEnd, data: &mut D) {
             debug!(%err, "the WM's socket was closed already");
         }
     }
-    if matches!(why, SessionEnd::Closed) {
-        debug!(%why, "the WM's session ended");
-    } else {
-        warn!(%why, "the WM's session ended");
-    }
-    let mut report = shared.report.borrow_mut();
-    report(SessionReport::Ended(why), data);
+    true
 }

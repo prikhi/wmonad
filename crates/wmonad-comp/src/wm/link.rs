@@ -109,7 +109,8 @@ impl Comp {
 
     /// Run the manage cycle with a WM that joined on `agreed`: first every
     /// output and window, then each change as it comes. A WM that was
-    /// joined before is dropped. `clock` gives each cycle its `now`, on
+    /// joined before is closed, and nothing of its session applies from
+    /// then on. `clock` gives each cycle its `now`, on
     /// the clock the WM's session start came from.
     pub(crate) fn join_wm(
         &mut self,
@@ -124,10 +125,7 @@ impl Comp {
                 clock,
                 |report, session: &mut Session| match report {
                     SessionReport::Commands { seq, commands } => session.comp.apply(seq, commands),
-                    SessionReport::Ended(why) => {
-                        info!(%why, "the WM's session is over");
-                        session.comp.wm.session = None;
-                    }
+                    SessionReport::Ended(_) => session.comp.wm.session = None,
                 },
             );
         let session = match open {
@@ -137,7 +135,10 @@ impl Comp {
                 return;
             }
         };
-        self.wm.session = Some(session);
+        if let Some(old) = self.wm.session.replace(session) {
+            info!("a new WM joined; the session of the one before ends");
+            old.close();
+        }
         let names: Vec<String> = self.outputs.iter().map(|o| o.output.name()).collect();
         for name in names {
             self.output_placed(&name);
@@ -154,7 +155,10 @@ impl Comp {
             match command {
                 Command::SetGeometry(set) => {
                     let Some(window) = self.wm.windows.get(&set.window).cloned() else {
-                        debug!(win = set.window, "no such window to place");
+                        warn!(
+                            win = set.window,
+                            "the WM placed a window the compositor does not know"
+                        );
                         continue;
                     };
                     if let Some(toplevel) = window.toplevel() {
@@ -164,19 +168,29 @@ impl Comp {
                             .with_pending_state(|state| state.size = Some((width, height).into()));
                         toplevel.send_pending_configure();
                     }
+                    // The window keeps its place in the stack: only `Raise`
+                    // changes that.
                     self.space
-                        .map_element(window, (set.rect.x, set.rect.y), false);
+                        .relocate_element(&window, (set.rect.x, set.rect.y));
                 }
                 Command::Raise(raise) => {
                     if let Some(window) = self.wm.windows.get(&raise.window).cloned() {
-                        self.space.raise_element(&window, true);
+                        // Raising does not activate: the keyboard focus does.
+                        self.space.raise_element(&window, false);
                     } else {
-                        debug!(win = raise.window, "no such window to raise");
+                        warn!(
+                            win = raise.window,
+                            "the WM raised a window the compositor does not know"
+                        );
                     }
                 }
                 // The compositor draws no border yet (#58).
                 Command::SetBorder(border) => {
-                    debug!(win = border.window, shown = border.shown, "kept no border")
+                    debug!(
+                        win = border.window,
+                        shown = border.shown,
+                        "drew no border: the compositor draws none yet"
+                    );
                 }
             }
         }

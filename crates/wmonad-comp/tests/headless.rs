@@ -581,3 +581,93 @@ fn waits_a_closed_window_is_reported_and_its_id_never_comes_back() {
     ));
     assert_eq!(next, id + 1);
 }
+
+/// The windows of the compositor's state, back to front.
+#[track_caller]
+fn dumped_windows(fixture: &mut Fixture) -> Vec<Json> {
+    let mut control = fixture.connect();
+    let reply = control.ask(&mut fixture.headless, r#"{"request":"dump-state"}"#);
+    assert_some(
+        &hint!("the windows, as an array, of the reply").with(&reply),
+        reply.get("windows").and_then(Json::as_array),
+    )
+    .clone()
+}
+
+/// Answer the cycle the fake WM reads next with `commands`, and return its
+/// events.
+#[track_caller]
+fn answer(wm: &mut FakeWm, commands: Vec<Command>) -> Vec<Event> {
+    let start: ManageStart = wm.read_message();
+    wm.send_message(&ManageFinish {
+        seq: start.seq,
+        commands,
+    });
+    start.events
+}
+
+/// A command to place `window` at `x`, 0.
+const fn place(window: u64, x: i32) -> Command {
+    Command::SetGeometry(SetGeometry {
+        window,
+        rect: Rect {
+            x,
+            y: 0,
+            width: 100,
+            height: 100,
+        },
+    })
+}
+
+#[test]
+fn waits_a_window_the_wm_places_keeps_its_place_in_the_stack() {
+    let mut fixture = Fixture::new();
+    let mut wm = join_fake_wm(&mut fixture.headless);
+    fixture.headless.dispatch().expect("dispatch");
+    answer(&mut wm, Vec::new());
+    let mut client = Client::connect(&mut fixture.headless);
+    client.open_window(&mut fixture.headless);
+    let first = opened_id(assert_one(
+        &hint!("the first open"),
+        &answer(&mut wm, Vec::new()),
+    ));
+    client.open_window(&mut fixture.headless);
+    let second: ManageStart = wm.read_message();
+    let other = opened_id(assert_one(&hint!("the second open"), &second.events));
+    // The first window goes on top, then the second is only moved.
+    wm.send_message(&ManageFinish {
+        seq: second.seq,
+        commands: vec![
+            place(first, 500),
+            Command::Raise(Raise { window: first }),
+            place(other, 0),
+        ],
+    });
+    client.exchange(&mut fixture.headless);
+    let windows = dumped_windows(&mut fixture);
+    let top = assert_some(&hint!("the top window"), windows.last());
+    assert_eq!(top["geometry"]["x"], 500, "the windows: {windows:?}");
+}
+
+#[test]
+fn waits_a_destroyed_toplevel_leaves_the_space() {
+    let mut fixture = Fixture::new();
+    let mut client = Client::connect(&mut fixture.headless);
+    let toplevel = client.open_window(&mut fixture.headless);
+    toplevel.destroy();
+    client.exchange(&mut fixture.headless);
+    assert_eq!(dumped_windows(&mut fixture), Vec::<Json>::new());
+}
+
+#[test]
+fn waits_a_wm_that_joins_ends_the_session_of_the_one_before() {
+    let mut fixture = Fixture::new();
+    let mut old = join_fake_wm(&mut fixture.headless);
+    fixture.headless.dispatch().expect("dispatch");
+    // The old WM reads its cycle and is replaced before it answers.
+    let _: ManageStart = old.read_message();
+    let mut new = join_fake_wm(&mut fixture.headless);
+    fixture.headless.dispatch().expect("dispatch");
+    old.read_end();
+    assert_eq!(answer(&mut new, Vec::new()), vec![first_output()]);
+}
