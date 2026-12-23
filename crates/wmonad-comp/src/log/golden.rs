@@ -30,6 +30,7 @@ impl Clock for Ticks {
     }
 }
 
+#[track_caller]
 fn wm(level: Level, target: &'static str, message: &str) -> Draft {
     let mut draft = Draft::new(level, Target::new(target).unwrap(), message.to_owned());
     draft.event = Some(7);

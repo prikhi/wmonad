@@ -12,6 +12,7 @@ use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{LogTo, start_logging};
 
 /// How the compositor runs, from its command line.
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 enum Backend {
     /// In a window on the host session.
     Nested,
@@ -63,6 +64,8 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    use test_assert::assert_err;
+
     use super::*;
 
     fn args(list: &[&str]) -> Vec<String> {
@@ -71,24 +74,24 @@ mod tests {
 
     #[test]
     fn nested_flag() {
-        assert!(matches!(parse(&args(&["--nested"])), Ok(Backend::Nested)));
+        assert_eq!(parse(&args(&["--nested"])), Ok(Backend::Nested));
     }
 
     #[test]
     fn headless_with_a_count() {
-        assert!(matches!(
-            parse(&args(&["--headless", "3"])),
-            Ok(Backend::Headless(3))
-        ));
+        assert_eq!(parse(&args(&["--headless", "3"])), Ok(Backend::Headless(3)));
     }
 
     #[test]
     fn headless_without_a_number() {
-        assert!(parse(&args(&["--headless", "two"])).is_err());
+        assert_err!(
+            "the backend read from a count that is no number",
+            parse(&args(&["--headless", "two"]))
+        );
     }
 
     #[test]
     fn no_flag() {
-        assert!(parse(&args(&[])).is_err());
+        assert_err!("the backend read from no arguments", parse(&args(&[])));
     }
 }
