@@ -1392,8 +1392,18 @@ flooding WM gets its filter lowered to `info`.
 the live session, or the last session's file or journal.
 
 `wmonad msg log-level <target>=<level>` changes filters live. The changes
-survive mod+q, not logout. A follower's filter counts only while it is
-connected.
+survive mod+q, not logout. A filter, live or in `WMONAD_LOG`, is a list of
+directives such as `info,comp.input=debug`. A directive with a target
+names a dotted target (`logging.md`, "Targets") and matches it and the
+targets below it by whole segments. The most specific directive wins.
+`tracing`'s span, field and pattern directives are refused with an error,
+never ignored. So are Rust module paths such as `wmonad_comp::input`
+and numeric levels. A target must start with a root of the targets
+(`comp`, `smithay`, `wm` or `user`), or it would match nothing. A
+`WMONAD_LOG` with any such directive is refused whole, and the compositor
+starts at the built-in default with a warning that says why. An empty
+directive, as after a trailing comma, is skipped. A follower's filter
+counts only while it is connected.
 
 Live changes are for debugging a config or collecting logs for a bug
 report. So there is no saved level file.
@@ -1764,6 +1774,7 @@ allowed in the object yet:
 | `{"request":"version"}` | `{"reply":"version","compositor":"0.0.0"}` |
 | `{"request":"quit"}` | `{"reply":"quit"}`, then the session ends |
 | `{"request":"dump-state"}` | `{"reply":"dump-state","outputs":[...],"windows":[...]}` |
+| `{"request":"log-level"}`, with `"set":"comp.input=debug"` or `"reset":true` | `{"reply":"log-level","directives":"info,comp.input=debug"}`, the live filter after the change |
 
 Each output has a `name` and a `geometry` (`x`, `y`, `width`, `height`).
 Each window has an `app_id`, a `title` and a `geometry`. The app id and
@@ -1781,6 +1792,11 @@ KIND is one of these:
 - `busy`: 128 clients are connected already, the most the compositor
   serves at once. It sends this reply to the next client that connects,
   then closes that connection.
+- `directive`: a `log-level` directive does not parse, or the change
+  would leave the live filter more than 256 targets. The filter stays as
+  it was.
+- `no-log-filter`: the compositor did not start the process's logging, so
+  it has no live filter. Only a test builds one so.
 
 Blank lines get no reply. A client with more than 1 MiB of unread replies
 has stopped reading, and the compositor drops it.

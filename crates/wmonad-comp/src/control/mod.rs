@@ -34,7 +34,7 @@ use smithay::wayland::compositor::with_states;
 use smithay::wayland::shell::xdg::XdgToplevelSurfaceData;
 use tracing::{debug, info, warn};
 
-use self::protocol::{MAX_LINE, Refusal, Request};
+use self::protocol::{LogLevel, MAX_LINE, Refusal, Request};
 use crate::state::{Comp, Session};
 
 /// The most replies, in bytes, that wait for a client to read them. A
@@ -465,10 +465,37 @@ fn reply(request: Request, comp: &Comp) -> Value {
             json!({"reply": "quit"})
         }
         Request::DumpState => comp.dump_state(),
+        Request::LogLevel(change) => comp.log_level(&change),
     }
 }
 
 impl Comp {
+    /// The `log-level` reply: the live filter after the change.
+    fn log_level(&self, change: &LogLevel) -> Value {
+        let Some(filter) = &self.log_filter else {
+            return json!({
+                "error": "no-log-filter",
+                "message": "this compositor did not start the process's logging, so it has no live filter",
+            });
+        };
+        let now = match change {
+            LogLevel::Show => filter.current(),
+            LogLevel::Set(directives) => match filter.change(directives) {
+                Ok(now) => {
+                    info!(directives = %now, "log filter changed on the control socket");
+                    now
+                }
+                Err(err) => return Refusal::Directive(err).reply(),
+            },
+            LogLevel::Reset => {
+                let now = filter.reset();
+                info!(directives = %now, "log filter reset on the control socket");
+                now
+            }
+        };
+        json!({"reply": "log-level", "directives": now.to_string()})
+    }
+
     /// The `dump-state` reply: each output and each window with its place
     /// and size in the global space.
     fn dump_state(&self) -> Value {
