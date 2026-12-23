@@ -179,7 +179,7 @@ apply config kind model = case kind of
     WindowOpened window props -> case openWindow (configArrival config) (configLanding config) window props model of
         Right opened -> pure opened
         Left (OpenWindowExists known) -> do
-            logWith Warn (target "wm.core") [Field "window" (UIntValue (windowIdToWire known))] "a window opened with the id of one the model holds; the model keeps the one it has"
+            logWith Warn (target "wm.core") [Field "window" (UIntValue (windowIdToWire known))] "a window opened with an id the model already holds; the model keeps its window"
             pure model
     WindowClosed window -> pure (removeWindow (configDeparture config) window model)
   where
@@ -205,6 +205,6 @@ commands config model = concat [onOutput output rect | output <- outputIds model
             -- In a layout that stacks, only the top window shows, so the focused one goes on top.
             <> [Raise focus | activeShape rect first == Stacks, Just focus <- [listToMaybe (viewedIn (configViewOrder config) output model) >>= (`focusOn` model)]]
 
--- | Run a list of events from a model, and collect each event's effects.
+-- | Run a list of events from a model, and collect each event's effects and records.
 run :: Config -> Model -> [Event] -> LogW (Model, [[Effect]])
 run config = mapAccumM (flip (update config))

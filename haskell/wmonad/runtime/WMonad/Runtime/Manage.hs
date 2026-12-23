@@ -129,8 +129,8 @@ manage config serving cycleStart = do
 
 {- | Run each event through 'update', in order, under the filter. A step
 that throws is dropped, with its records and an error record, and the
-next starts from the model before it. The commands are those of the last step that ran, or, when none ran,
-those of the model as it stands.
+next starts from the model before it. The commands are those of the
+last step that ran, or, when none ran, those of the model as it stands.
 -}
 steps :: (IOE :> es) => Config -> Filter -> [Event] -> Model -> Eff es (Model, [Effect], [LogRecord])
 steps config logFilter = go [] Nothing
@@ -160,9 +160,9 @@ steps config logFilter = go [] Nothing
         reverse . snd . runLogW logFilter $
             logWith Error (target "wm.runtime") [Field "error" (TextValue (Text.pack (displayException err)))] "an event's step threw; it is dropped"
 
-{- | The step's model, every command and the list of its records
-evaluated, so a throw happens here. A record's message is forced later,
-by 'guardRecord'.
+{- | The step's model, every command and the spine of its record list
+evaluated, so a throw happens here. Each record's contents are forced
+later, by 'guardRecord'.
 -}
 forceStep :: ((Model, [Effect]), [LogRecord]) -> IO ((Model, [Effect]), [LogRecord])
 forceStep ((model, effects), made) = do

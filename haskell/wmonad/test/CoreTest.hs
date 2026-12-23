@@ -406,7 +406,8 @@ openedTwice :: IO ()
 openedTwice = do
     let first = fst (runUnlogged defaultConfig emptyModel (at [OutputConnected left (Rect 0 0 1000 800), WindowOpened (window 1) (plainProps "one")]))
         ((again, effects), records) = runLogW (Filter (Through Trace) []) (update defaultConfig (Event (Time 99) (WindowOpened (window 1) (plainProps "two"))) first)
-    (propsOf (window 1) again, effects) @?= (propsOf (window 1) first, commands defaultConfig first)
+    -- The model has no Eq; its Show shows every part of it.
+    (show again, effects) @?= (show (stampTime (Time 99) first), commands defaultConfig first)
     [(recordLevel record, targetText (recordTarget record), recordFields record) | record <- records]
         @?= [(Warn, "wm.core", [Field "window" (UIntValue 1)])]
 
