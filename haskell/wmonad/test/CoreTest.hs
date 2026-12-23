@@ -11,7 +11,7 @@ import Hedgehog (Gen, Property, forAll, property, (===))
 import Hedgehog qualified as H
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import Test.Assert (assertAll, assertElem, assertLength, assertNonEmpty, assertPredicate, satisfying)
+import Test.Assert (assertAll, assertElem, assertLength, assertNonEmpty, assertPredicate, assertRight, satisfying)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
@@ -343,8 +343,8 @@ landingFromConfig :: IO ()
 landingFromConfig = do
     let one = TagId left (tagNamed "1")
         two = TagId left (tagNamed "2")
-        shown = valid (viewToggle two (fst (runUnlogged defaultConfig emptyModel (at [OutputConnected left (Rect 0 0 1000 800)]))))
-        opened config = fst (updateUnlogged config (Event (Time 99) (WindowOpened (window 1) (plainProps "one"))) shown)
+    shown <- assertRight "the model that shows tag 2 beside tag 1" (viewToggle two (fst (runUnlogged defaultConfig emptyModel (at [OutputConnected left (Rect 0 0 1000 800)]))))
+    let opened config = fst (updateUnlogged config (Event (Time 99) (WindowOpened (window 1) (plainProps "one"))) shown)
     viewedOn left shown @?= [one, two]
     tagsOf (window 1) (opened defaultConfig) @?= Just (one :| [])
     tagsOf (window 1) (opened defaultConfig{configLanding = landAllViewed}) @?= Just (one :| [two])
@@ -363,8 +363,9 @@ viewOrderFromConfig :: IO ()
 viewOrderFromConfig = do
     let two = TagId left (tagNamed "2")
         started = fst (runUnlogged defaultConfig emptyModel (at [OutputConnected left (Rect 0 0 1000 800), WindowOpened (window 1) (plainProps "one")]))
-        shown = valid (insertWindow defaultArrival (window 2) (plainProps "two") two (valid (viewToggle two started)))
-        master config = take 1 [w | SetGeometry w _ <- snd (updateUnlogged config (Event (Time 99) (WindowClosed (window 9))) shown)]
+    bothViewed <- assertRight "the model that shows tag 2 beside tag 1" (viewToggle two started)
+    shown <- assertRight "the model after window 2 opens on tag 2" (insertWindow defaultArrival (window 2) (plainProps "two") two bothViewed)
+    let master config = take 1 [w | SetGeometry w _ <- snd (updateUnlogged config (Event (Time 99) (WindowClosed (window 9))) shown)]
     master defaultConfig @?= [window 1]
     master defaultConfig{configViewOrder = byLastViewed} @?= [window 2]
     -- In a layout that stacks, the focus of the tag that comes first goes on top.

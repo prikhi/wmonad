@@ -17,7 +17,7 @@ import Data.Text qualified as Text
 import Data.Word (Word32, Word8)
 import GHC.Stack (HasCallStack)
 import Hedgehog (Property, cover, forAll, property)
-import Test.Assert (assertMatch_, assertPredicate, matching, satisfying)
+import Test.Assert (assertJust, assertMatch_, assertPredicate, matching, satisfying, withDetail)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
@@ -368,10 +368,10 @@ chunks = do
 -}
 otherWidths :: Assertion
 otherWidths = do
-    let replaced :: (HasCallStack) => String -> String -> String
-        replaced old new = case findIndex (old `isPrefixOf`) (tails everythingHex) of
-            Just at -> take at everythingHex <> new <> drop (at + length old) everythingHex
-            Nothing -> error ("not in the bytes: " <> old)
+    let replaced :: (HasCallStack) => String -> String -> IO String
+        replaced old new = do
+            at <- withDetail old (assertJust "the place of the old digits in the bytes" (findIndex (old `isPrefixOf`) (tails everythingHex)))
+            pure (take at everythingHex <> new <> drop (at + length old) everythingHex)
     -- Positive control: the bytes as written decode.
     fromBytes (unhex everythingHex) @?= Right everything
     -- {1: 5}, the count in eight bytes.
@@ -379,6 +379,8 @@ otherWidths = do
     -- {1: -5, 2: 0}, x in eight bytes.
     notCbor (fromBytes @Point (unhex "a2013b00000000000000040200"))
     -- The single as a half-precision 1.5.
-    notCbor (fromBytes @Everything (unhex (replaced "06fa3fc00000" "06f93e00")))
+    halfSingle <- replaced "06fa3fc00000" "06f93e00"
+    notCbor (fromBytes @Everything (unhex halfSingle))
     -- The double as a single-precision -0.25.
-    notCbor (fromBytes @Everything (unhex (replaced "07fbbfd0000000000000" "07fabe800000")))
+    singleDouble <- replaced "07fbbfd0000000000000" "07fabe800000"
+    notCbor (fromBytes @Everything (unhex singleDouble))

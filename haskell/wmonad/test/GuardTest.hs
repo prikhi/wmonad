@@ -5,7 +5,7 @@
 module GuardTest (tests) where
 
 import Control.Exception (AsyncException (StackOverflow, ThreadKilled), throw, try)
-import Test.Assert (assertJust_, assertMatch_, matching)
+import Test.Assert (assertJust_, assertMatch_, matching, throwsWhenForced)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Core.Log
@@ -35,21 +35,21 @@ clean = do
 
 messageThrows :: Assertion
 messageThrows = do
-    (guarded, warning) <- guardRecord (record []){recordMessage = error "boom"}
+    (guarded, warning) <- guardRecord (record []){recordMessage = throwsWhenForced}
     guarded @?= (record []){recordMessage = messageThrew}
     fmap (\w -> (recordLevel w, recordTarget w, recordFields w)) warning
         @?= Just (Warn, target "wm.log", [Field "target" (TextValue "user.rules"), Field "threw" (TextValue "message")])
 
 fieldThrows :: Assertion
 fieldThrows = do
-    (guarded, warning) <- guardRecord (record [Field "a" (UIntValue 1), Field "b" (TextValue (error "boom")), Field "c" (IntValue 3)])
+    (guarded, warning) <- guardRecord (record [Field "a" (UIntValue 1), Field "b" (TextValue throwsWhenForced), Field "c" (IntValue 3)])
     recordFields guarded @?= [Field "a" (UIntValue 1), Field "b" (TextValue messageThrew), Field "c" (IntValue 3)]
     recordMessage guarded @?= "matched"
     assertJust_ "the warning for a field that throws" warning
 
 spineThrows :: Assertion
 spineThrows = do
-    (guarded, warning) <- guardRecord (record (Field "a" (UIntValue 1) : error "boom"))
+    (guarded, warning) <- guardRecord (record (Field "a" (UIntValue 1) : throwsWhenForced))
     recordFields guarded @?= [Field "a" (UIntValue 1), Field "fields" (TextValue messageThrew)]
     assertJust_ "the warning for a list of fields that throws" warning
 
@@ -58,10 +58,10 @@ eachKind = do
     (guarded, _) <-
         guardRecord
             ( record
-                [ Field (error "boom") (UIntValue 1)
-                , Field "i" (IntValue (error "boom"))
-                , Field "u" (UIntValue (error "boom"))
-                , Field "f" (FlagValue (error "boom"))
+                [ Field throwsWhenForced (UIntValue 1)
+                , Field "i" (IntValue throwsWhenForced)
+                , Field "u" (UIntValue throwsWhenForced)
+                , Field "f" (FlagValue throwsWhenForced)
                 , Field "t" (TextValue "fine")
                 ]
             )
@@ -76,7 +76,7 @@ eachKind = do
 warningShape :: Assertion
 warningShape = do
     let here = Just (Location "Rules.hs" 12)
-    (_, warning) <- guardRecord (record [Field "b" (TextValue (error "boom"))]){recordMessage = error "boom", recordLocation = here}
+    (_, warning) <- guardRecord (record [Field "b" (TextValue throwsWhenForced)]){recordMessage = throwsWhenForced, recordLocation = here}
     fmap (\w -> (recordFields w, recordLocation w)) warning
         @?= Just ([Field "target" (TextValue "user.rules"), Field "threw" (TextValue "message, b")], here)
 

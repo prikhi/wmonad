@@ -88,6 +88,10 @@ failure can say what was expected. Each takes the hint first.
 | `assertThrows` | the exception, of the type you ask for | an action that throws none, or one of another type |
 | `assertDoesNotThrow` | what the action gives | an action that throws |
 
+`throwsWhenForced` is a value of any type that throws `ThrownWhenForced`
+when something evaluates it. Give it to code that must not evaluate a
+value, or that must go on when a value throws.
+
 An assertion that gives a value has a twin whose name ends in `_`, such
 as `assertRight_`. The twin checks the same thing and gives unit, so a
 test that only checks the shape needs no `void`.

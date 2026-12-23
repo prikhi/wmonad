@@ -24,7 +24,6 @@ import WMonad qualified
 import WMonad.Core (Config (configBorders), Event (Event), EventKind (OutputConnected, WindowOpened), commands, defaultConfig)
 import WMonad.Core.Layout (Borders (Borders, bordersName, bordersPick), Rect (Rect))
 import WMonad.Core.Model (emptyModel)
-import WMonad.Core.Model.Tag (mkOutputId)
 import WMonad.Core.Time (Time (Time))
 import WMonad.Protocol.Generated.Outputs qualified as O
 import WMonad.Protocol.Generated.Session qualified as S
@@ -33,7 +32,7 @@ import WMonad.Runtime.Frame (encodeFrame, frameMessage, magic, takeFrame)
 import WMonad.Runtime.Hello (helloBytes)
 import WMonad.Runtime.Run (runWm)
 import WMonad.Runtime.Socket (newChunks, offerChunk, receive, runQueuedSocket)
-import WMonad.Test (plainProps, runUnlogged, window)
+import WMonad.Test (outputNamed, plainProps, runUnlogged, window)
 import WMonad.Test.Session (sessionStart)
 import WMonad.Test.Socket (recvExactly)
 import WMonad.Test.StandIn (withStandIn)
@@ -137,7 +136,7 @@ would not be stuck, and 'exitsWhileStuck' would prove nothing.
 reachesBorders :: Assertion
 reachesBorders = do
     let asks = defaultConfig{configBorders = Borders{bordersName = bordersName (configBorders defaultConfig), bordersPick = \_ -> throw (userError "asked")}}
-        output = either (error . show) id (mkOutputId "DP-1")
+        output = outputNamed "DP-1"
         events = [Event (Time 5) (OutputConnected output (Rect 0 0 1000 800)), Event (Time 5) (WindowOpened (window 1) (plainProps "one"))]
         (model, _) = runUnlogged asks emptyModel events
     -- Each command forced, as the loop forces a step's commands.
