@@ -25,8 +25,9 @@ use crate::regexes::pattern;
 const RULES_FILE: &str = "docs/agents/rust.md";
 /// The heading of the allow list's section.
 const SECTION: &str = "## Third-party crates with `unsafe`";
-/// Workspace crates that are tools and never ship.
-const TOOLS: [&str; 1] = ["xtask"];
+/// Workspace crates that never ship: the repository's tool, and the test
+/// support that is only ever a dev-dependency.
+const TOOLS: [&str; 2] = ["xtask", "wmonad-test-support"];
 const RULES: &str = "docs/agents/rust.md, Third-party crates with `unsafe`";
 
 static NAME: LazyLock<Regex> = LazyLock::new(|| pattern("`([^`]+)`"));
@@ -570,6 +571,16 @@ mod tests {
                 .what()
                 .starts_with("cargo-geiger could not count the `unsafe` in memchr")
         );
+    }
+
+    #[test]
+    fn the_tool_and_the_test_support_never_ship() {
+        let dir = crate::support::tree(&[
+            ("crates/wmonad-comp/Cargo.toml", ""),
+            ("crates/wmonad-test-support/Cargo.toml", ""),
+            ("crates/xtask/Cargo.toml", ""),
+        ]);
+        assert_eq!(shipped(dir.path()).unwrap(), ["wmonad-comp"]);
     }
 
     /// A repository root with the rule file, two shipped crates, the xtask
