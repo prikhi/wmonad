@@ -7,7 +7,7 @@ locale = "en-us"
 EIS = "EIS"
 # The Haskell CBOR library.
 serialise = "serialise"
-# GHC's module of type-level literals, GHC.TypeLits.
+# GHC.TypeLits, GHC's module of type-level literals.
 Lits = "Lits"
 
 [files]

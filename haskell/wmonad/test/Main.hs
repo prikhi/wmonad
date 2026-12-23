@@ -8,6 +8,7 @@ import FrameTest qualified
 import HelloTest qualified
 import IndexedMapTest qualified
 import LayoutTest qualified
+import LogTest qualified
 import ModelTest qualified
 import ProtocolTest qualified
 import PublicLayoutTest qualified
@@ -15,6 +16,7 @@ import SocketTest qualified
 import StartTest qualified
 import System.Environment (lookupEnv)
 import Test.Tasty (defaultMain, testGroup)
+import WMonad.Core.Log.InternalTest qualified as LogInternalTest
 import WMonad.Runtime.Control.InternalTest qualified as ControlInternalTest
 import WMonad.Test.SupportTest qualified as SupportTest
 
@@ -31,5 +33,5 @@ main = do
             defaultMain
                 ( testGroup
                     "wmonad"
-                    [CoreTest.tests, LayoutTest.tests, PublicLayoutTest.tests, ProtocolTest.tests, FrameTest.tests, HelloTest.tests, IndexedMapTest.tests, ModelTest.tests, ControlTest.tests, ControlInternalTest.tests, CliTest.tests, SocketTest.tests, StartTest.tests, SupportTest.tests]
+                    [CoreTest.tests, LayoutTest.tests, LogTest.tests, LogInternalTest.tests, PublicLayoutTest.tests, ProtocolTest.tests, FrameTest.tests, HelloTest.tests, IndexedMapTest.tests, ModelTest.tests, ControlTest.tests, ControlInternalTest.tests, CliTest.tests, SocketTest.tests, StartTest.tests, SupportTest.tests]
                 )

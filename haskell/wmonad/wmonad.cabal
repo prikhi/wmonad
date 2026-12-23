@@ -56,6 +56,7 @@ library
   exposed-modules:
     WMonad
     WMonad.Layout
+    WMonad.Log
     WMonad.Model
 
   build-depends:
@@ -74,6 +75,8 @@ library core
     WMonad.Core.ChoiceName
     WMonad.Core.IndexedMap
     WMonad.Core.Layout
+    WMonad.Core.Log
+    WMonad.Core.Log.Internal
     WMonad.Core.Model
     WMonad.Core.Model.Spot
     WMonad.Core.Model.Stored
@@ -192,12 +195,14 @@ test-suite wmonad-test
     HelloTest
     IndexedMapTest
     LayoutTest
+    LogTest
     ModelTagsTest
     ModelTest
     ProtocolTest
     PublicLayoutTest
     SocketTest
     StartTest
+    WMonad.Core.Log.InternalTest
     WMonad.Protocol.Fixture.Other
     WMonad.Protocol.Fixture.Sample
     WMonad.Protocol.Fixture.Version
