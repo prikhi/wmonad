@@ -162,7 +162,10 @@ data Effect
 {- | Apply one event. A new window opens on the focused output's viewed
 tags that the config's 'Landing' picks, and lands on each as its
 'Arrival' says. A window that opens while no output shows a tag waits,
-and lands the same way once an output connects (ADR 0033).
+and lands the same way once an output connects (ADR 0033). A window that
+opens with the id of one the model holds changes nothing, and makes a
+warning record under @wm.core@. The records are made under the session's
+log filter, and the filter never changes the model or the commands.
 -}
 update :: Config -> Event -> Model -> LogW (Model, [Effect])
 update config (Event now kind) model = do

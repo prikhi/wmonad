@@ -18,7 +18,7 @@ import Test.Tasty.Hedgehog (testProperty)
 import Text.Read (readMaybe)
 import WMonad.Core
 import WMonad.Core.Layout
-import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Trace, Warn), LogRecord (recordFields, recordLevel, recordTarget), Threshold (Through), Value (UIntValue), runLogW, targetText)
+import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Trace, Warn), LogRecord (recordFields, recordLevel, recordTarget), Threshold (Off, Through), Value (UIntValue), runLogW, targetText)
 import WMonad.Core.Model
 import WMonad.Core.Model.Stored (Model (modelGen, modelNow))
 import WMonad.Core.Model.Tag
@@ -36,6 +36,7 @@ tests =
         , testGroup
             "update"
             [ testProperty "the same events give the same commands" deterministic
+            , testProperty "the log filter all on or all off gives the same model and commands" filterChangesNothing
             , testCase "the master ratio and the master count come from the config" tilingFromConfig
             , testCase "the config's first layout places the windows" layoutFromConfig
             , testCase "the config says where a new window lands" arrivalFromConfig
@@ -263,6 +264,18 @@ deterministic = property $ do
     config <- forAll genConfig
     events <- forAll genEvents
     snd (runUnlogged config emptyModel events) === snd (runUnlogged config emptyModel events)
+
+filterChangesNothing :: Property
+filterChangesNothing = property $ do
+    config <- forAll genConfig
+    events <- forAll genEvents
+    let ((allOn, onEffects), records) = runLogW (Filter (Through Trace) []) (run config emptyModel events)
+        ((allOff, offEffects), held) = runLogW (Filter Off []) (run config emptyModel events)
+    H.cover 5 "a step made a record" (not (null records))
+    held === []
+    onEffects === offEffects
+    -- The model has no Eq; its Show shows every part of it.
+    show allOn === show allOff
 
 nothingWaitsWithAnOutput :: Property
 nothingWaitsWithAnOutput = property $ do
