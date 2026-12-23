@@ -8,6 +8,7 @@ import Network.Socket.ByteString (sendAll)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, HUnitFailure, assertBool, testCase, (@?=))
 import WMonad.Test.Assert (assertInfix, assertNotInfix)
+import WMonad.Test.Bytes (hex, unhex)
 import WMonad.Test.Golden (differs)
 import WMonad.Test.Socket (recvExactly, recvLine)
 
@@ -23,7 +24,16 @@ tests =
             , testCase "the readers stop at their end" readersStop
             , testCase "the readers return a short read when the peer closes" readersShort
             , testCase "recvExactly takes no more than asked" exactlyNoMore
+            , testCase "hex and unhex undo each other" hexBytes
             ]
+
+hexBytes :: Assertion
+hexBytes = do
+    hex (unhex "00a1ff") @?= "00a1ff"
+    unhex "0a" @?= BC.pack "\n"
+    -- A trailing odd digit, and a pair that is not hex, are dropped.
+    hex (unhex "0a1") @?= "0a"
+    hex (unhex "zz0b") @?= "0b"
 
 goldenDiffers :: Assertion
 goldenDiffers = do
