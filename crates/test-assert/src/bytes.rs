@@ -51,8 +51,7 @@ pub fn unhex(text: &str) -> Vec<u8> {
     let (pairs, odd) = text.as_bytes().as_chunks::<2>();
     assert!(
         odd.is_empty(),
-        "the hexadecimal text: Got {text:?} ({} digits), Expected two digits for each byte",
-        text.len()
+        "the hexadecimal text: Got {text:?}, Expected two digits for each byte, and found an odd digit at the end"
     );
     pairs
         .iter()

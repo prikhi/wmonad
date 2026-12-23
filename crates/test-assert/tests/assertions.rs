@@ -36,10 +36,9 @@ thread_local! {
     static LAST: RefCell<Option<Failure>> = const { RefCell::new(None) };
 }
 
-/// The failure of a body that must fail. The body's panic is caught, and
-/// a hook records its message and its place.
-#[track_caller]
-fn failure<R>(body: impl FnOnce() -> R) -> Failure {
+/// Install, once, a panic hook that records the panic of a thread, and
+/// prints it only when the thread did not expect it.
+fn record_panics() {
     static HOOK: Once = Once::new();
     HOOK.call_once(|| {
         let print = panic::take_hook();
@@ -71,6 +70,13 @@ fn failure<R>(body: impl FnOnce() -> R) -> Failure {
             }
         }));
     });
+}
+
+/// The failure of a body that must fail. The body's panic is caught, and
+/// a hook records its message and its place.
+#[track_caller]
+fn failure<R>(body: impl FnOnce() -> R) -> Failure {
+    record_panics();
     LAST.with_borrow_mut(|last| *last = None);
     QUIET.set(true);
     let outcome = panic::catch_unwind(AssertUnwindSafe(body));
@@ -335,6 +341,18 @@ fn a_built_hint_carries_a_detail_without_the_spaces_at_its_ends() {
         hint!("the reply to").with(" request 3\n").to_string(),
         "the reply to request 3"
     );
+    // Each of the seven characters that count as a space is trimmed.
+    assert_eq!(
+        hint!("the reply to")
+            .with(" \t\n\r\u{b}\u{c}\u{a0}3\u{a0}\u{c}\u{b}\r\n\t ")
+            .to_string(),
+        "the reply to 3"
+    );
+    // A character near them is kept.
+    assert_eq!(
+        hint!("the reply to").with("\u{2003}3").to_string(),
+        "the reply to \u{2003}3"
+    );
     assert_eq!(
         hint!("the reply to").with("\u{a0}3\u{c}").to_string(),
         "the reply to 3"
@@ -499,6 +517,7 @@ fn a_failing_property_still_shrinks() {
     });
     // The assertion panics inside the property, as it would in `proptest!`.
     // The runner takes the panic as a failed case and shrinks the number.
+    record_panics();
     QUIET.set(true);
     let outcome = runner.run(&(0_u32..1000), |number| {
         assert_that!("the number", "a number under 50", &number, |small| *small
@@ -536,10 +555,15 @@ fn hex_and_unhex_undo_each_other() {
         message(|| test_assert::bytes::unhex("aéb")),
         r#"the hexadecimal text: Got "aéb", Expected hexadecimal digits only, and found 'é'"#
     );
+    // A text that breaks both rules names the stray character first.
+    assert_eq!(
+        message(|| test_assert::bytes::unhex("zzz")),
+        r#"the hexadecimal text: Got "zzz", Expected hexadecimal digits only, and found 'z'"#
+    );
     // Bytes that a test dropped without a word would let it pass for another reason.
     assert_eq!(
         message(|| test_assert::bytes::unhex("0a1")),
-        r#"the hexadecimal text: Got "0a1" (3 digits), Expected two digits for each byte"#
+        r#"the hexadecimal text: Got "0a1", Expected two digits for each byte, and found an odd digit at the end"#
     );
     assert_eq!(
         message(|| test_assert::bytes::unhex("zz0b")),

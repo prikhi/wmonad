@@ -146,7 +146,7 @@ pub fn assert_len<T: Debug>(hint: &Hint, count: usize, elements: &[T]) {
     }
 }
 
-/// The collection holds the element.
+/// The collection holds the element. Elements compare with `==`.
 #[track_caller]
 pub fn assert_elem<T, E>(hint: &Hint, element: &E, elements: &[T])
 where
@@ -162,7 +162,7 @@ where
     }
 }
 
-/// The collection does not hold the element.
+/// The collection does not hold the element. Elements compare with `==`.
 #[track_caller]
 pub fn assert_not_elem<T, E>(hint: &Hint, element: &E, elements: &[T])
 where
@@ -179,8 +179,11 @@ where
 }
 
 /// The collection holds the expected elements, each as many times, in any
-/// order. A failure also names the elements that are missing and the ones
-/// that are extra.
+/// order.
+///
+/// A failure also names the elements that are missing and the ones that
+/// are extra. Elements compare with `==`, so a `NaN` equals nothing, not
+/// even itself.
 #[track_caller]
 pub fn assert_same_elements<T: Debug + PartialEq>(hint: &Hint, expected: &[T], elements: &[T]) {
     let mut missing: Vec<&T> = expected.iter().collect();
@@ -203,7 +206,7 @@ pub fn assert_same_elements<T: Debug + PartialEq>(hint: &Hint, expected: &[T], e
 }
 
 /// No element is in the collection twice. A failure names the ones that
-/// are.
+/// are. Elements compare with `==`.
 #[track_caller]
 pub fn assert_distinct<T: Debug + PartialEq>(hint: &Hint, elements: &[T]) {
     let mut seen: Vec<&T> = Vec::new();
@@ -356,20 +359,12 @@ macro_rules! assert_matches {
     (hint: $hint:expr, $value:expr, $pattern:pat $(if $guard:expr)? => $taken:expr $(,)?) => {
         match $value {
             $pattern $(if $guard)? => $taken,
-            #[allow(
-                unreachable_patterns,
-                reason = "a pattern that matches every value leaves nothing for this arm"
-            )]
             ref other => $crate::no_match(&$hint, other, stringify!($pattern $(if $guard)?)),
         }
     };
     (hint: $hint:expr, $value:expr, $pattern:pat $(if $guard:expr)? $(,)?) => {
         match $value {
             $pattern $(if $guard)? => (),
-            #[allow(
-                unreachable_patterns,
-                reason = "a pattern that matches every value leaves nothing for this arm"
-            )]
             ref other => $crate::no_match(&$hint, other, stringify!($pattern $(if $guard)?)),
         }
     };
@@ -391,11 +386,11 @@ macro_rules! literal_forms {
                 };
                 ($dollar ($dollar rest:tt)*) => {
                     compile_error!(concat!(
-                        "the hint of `",
+                        "`",
                         stringify!($name),
-                        "!` is a string literal, and other arguments follow it; for a hint built with `hint!(..).with(..)`, call the function `",
+                        "!` takes a string literal as its hint, then its other arguments. For a hint built with `hint!(..).with(..)`, call the function `",
                         stringify!($name),
-                        "`"
+                        "`."
                     ))
                 };
             }
@@ -452,6 +447,11 @@ macro_rules! assert_that {
     ($hint:literal, $expected:literal, $($rest:tt)+) => {
         $crate::assert_that(&$crate::hint!($hint), &$crate::hint!($expected), $($rest)+)
     };
+    ($($rest:tt)*) => {
+        compile_error!(
+            "`assert_that!` takes two string literals, the hint and what is expected, then its other arguments. For a hint built with `hint!(..).with(..)`, call the function `assert_that`."
+        )
+    };
 }
 
 /// Every element passes the check: [`assert_all`](fn@crate::assert_all)
@@ -461,5 +461,10 @@ macro_rules! assert_that {
 macro_rules! assert_all {
     ($hint:literal, $expected:literal, $($rest:tt)+) => {
         $crate::assert_all(&$crate::hint!($hint), &$crate::hint!($expected), $($rest)+)
+    };
+    ($($rest:tt)*) => {
+        compile_error!(
+            "`assert_all!` takes two string literals, the hint and what is expected, then its other arguments. For a hint built with `hint!(..).with(..)`, call the function `assert_all`."
+        )
     };
 }
