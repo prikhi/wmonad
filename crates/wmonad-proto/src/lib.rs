@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod frame;
 pub mod generated;
 pub mod wire;
 
