@@ -2,7 +2,10 @@
 
 use std::fmt::{self, Display};
 
-/// The most characters a hint literal may have.
+/// The most characters a hint literal may have. Rust needs no limit. The
+/// Haskell library beside this crate, `wmonad:test-assert`, needs one,
+/// and the two share one rule while they live in one repository. Drop the
+/// limit when this crate leaves the repository.
 const MAX_LENGTH: usize = 80;
 
 /// What a value is, in the words of the test: the start of a failure's
