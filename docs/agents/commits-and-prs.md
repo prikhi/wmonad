@@ -37,6 +37,10 @@ change. Never mix a refactor with a change in behavior, with one
 exception. A change may move an existing helper into a shared module to
 reuse it. That move goes in a commit of its own.
 
+A change keeps its parts together in one pull request, such as both
+languages of a protocol change (`protocol.md`). One issue may take
+several pull requests, and a pull request never mixes two changes.
+
 Put a rule-file fix in a pull request of its own.
 
 ## Changelog fragments
