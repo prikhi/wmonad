@@ -175,6 +175,7 @@ test-suite wmonad-test
     WMonad.Runtime.Control.InternalTest
     WMonad.Test
     WMonad.Test.Assert
+    WMonad.Test.Bytes
     WMonad.Test.Golden
     WMonad.Test.Model
     WMonad.Test.Socket
