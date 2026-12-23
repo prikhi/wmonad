@@ -1,6 +1,7 @@
 -- | The tests of the wmonad package.
 module Main (main) where
 
+import ActTest qualified
 import CliTest qualified
 import ControlTest qualified
 import CoreTest qualified
@@ -33,5 +34,5 @@ main = do
             defaultMain
                 ( testGroup
                     "wmonad"
-                    [CoreTest.tests, LayoutTest.tests, LogTest.tests, LogInternalTest.tests, PublicLayoutTest.tests, ProtocolTest.tests, FrameTest.tests, HelloTest.tests, IndexedMapTest.tests, ModelTest.tests, ControlTest.tests, ControlInternalTest.tests, CliTest.tests, SocketTest.tests, StartTest.tests, SupportTest.tests]
+                    [ActTest.tests, CoreTest.tests, LayoutTest.tests, LogTest.tests, LogInternalTest.tests, PublicLayoutTest.tests, ProtocolTest.tests, FrameTest.tests, HelloTest.tests, IndexedMapTest.tests, ModelTest.tests, ControlTest.tests, ControlInternalTest.tests, CliTest.tests, SocketTest.tests, StartTest.tests, SupportTest.tests]
                 )
