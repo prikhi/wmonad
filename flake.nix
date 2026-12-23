@@ -496,6 +496,12 @@
               entry = "${lib.getExe haskellPackages.hlint} --hint=${./checks/hlint-core.yaml}";
               files = "^haskell/wmonad/core/.*\\.hs$";
             };
+            hlint-runtime = {
+              enable = true;
+              name = "hlint: runtime threads through effectful";
+              entry = "${lib.getExe haskellPackages.hlint} --hint=${./checks/hlint-runtime.yaml}";
+              files = "^haskell/wmonad/runtime/.*\\.hs$";
+            };
             check-fast = {
               enable = true;
               name = "just check-fast";

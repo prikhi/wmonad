@@ -1,27 +1,47 @@
+{-# LANGUAGE RoleAnnotations #-}
+{-# LANGUAGE TypeFamilies #-}
+
 {- | The WM's end of its socket to the compositor.
 
 The compositor starts the WM with this socket as its standard input.
 'adoptSocket' takes it over at the start of @main@: it moves the socket to
 a new file descriptor that no program the WM starts inherits, and puts
-@\/dev\/null@ in its place. 'forkReader' then reads the socket, and ends the
-WM when the compositor closes its end or exits.
+@\/dev\/null@ in its place. The runtime then reads and writes it through
+the 'WmSocket' effect, and 'forkReader' reads it on a thread of its own,
+ending the WM when the compositor closes its end or exits.
 
 @docs\/adr\/0019-wm-socket-on-stdin-without-a-death-signal.md@ records
 the design.
 -}
 module WMonad.Runtime.Socket (
+    -- * Taking the socket over
     AdoptError (..),
     adoptSocket,
+
+    -- * The socket as an effect
+    WmSocket,
+    receive,
+    sendBytes,
+    runWmSocket,
+    runScriptedSocket,
+
+    -- * The reader thread
     forkReader,
 ) where
 
-import Control.Concurrent (ThreadId, forkIO)
-import Control.Exception (IOException, SomeException, try)
+import Control.Concurrent (ThreadId)
+import Control.Exception (IOException, SomeException)
+import Control.Exception qualified as Exception
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.Kind (Type)
+import Effectful (Dispatch (Dynamic), DispatchOf, Eff, Effect, IOE, liftIO, (:>))
+import Effectful.Concurrent (Concurrent, forkIO)
+import Effectful.Dispatch.Dynamic (interpret_, reinterpret_, send)
+import Effectful.Exception (try)
+import Effectful.State.Static.Local (State, modify, runState, state)
 import Network.Socket (Socket, mkSocket, setNonBlockIfNeeded)
-import Network.Socket.ByteString (recv)
+import Network.Socket.ByteString (recv, sendAll)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.Posix.Files (getFdStatus, isSocket)
 import System.Posix.IO (
@@ -61,11 +81,11 @@ close-on-exec file descriptor whose number the caller never needs.
 -}
 adoptSocket :: IO (Either AdoptError Socket)
 adoptSocket = do
-    status <- try (getFdStatus stdInput)
+    status <- Exception.try (getFdStatus stdInput)
     case status of
         Left err -> pure (Left (CannotInspect err))
         Right st
-            | isSocket st -> either (Left . CannotMove) Right <$> try move
+            | isSocket st -> either (Left . CannotMove) Right <$> Exception.try move
             | otherwise -> pure (Left StdinNotASocket)
   where
     move = do
@@ -77,6 +97,58 @@ adoptSocket = do
         setNonBlockIfNeeded fd
         mkSocket fd
 
+-- | The WM's socket to the compositor: bytes in, bytes out.
+type WmSocket :: Effect
+
+type role WmSocket phantom nominal
+data WmSocket m a where
+    Receive :: WmSocket m (Maybe ByteString)
+    SendBytes :: ByteString -> WmSocket m ()
+
+type instance DispatchOf WmSocket = 'Dynamic
+
+{- | The next bytes the compositor sent, as many as have come, or 'Nothing'
+once it has closed its end. It waits while nothing has come.
+-}
+receive :: (WmSocket :> es) => Eff es (Maybe ByteString)
+receive = send Receive
+
+-- | Send the bytes to the compositor, all of them.
+sendBytes :: (WmSocket :> es) => ByteString -> Eff es ()
+sendBytes = send . SendBytes
+
+-- | Run the effect on the socket.
+runWmSocket :: (IOE :> es) => Socket -> Eff (WmSocket ': es) a -> Eff es a
+runWmSocket socket = interpret_ $ \case
+    Receive -> liftIO $ do
+        bytes <- recv socket chunkSize
+        pure (if BS.null bytes then Nothing else Just bytes)
+    SendBytes bytes -> liftIO (sendAll socket bytes)
+
+{- | Run the effect on a script, for tests: each 'receive' takes the
+script's next chunk, and gets 'Nothing' once the script is used up. The
+result comes with what was sent, one entry per 'sendBytes', in order.
+-}
+runScriptedSocket :: forall es a. [ByteString] -> Eff (WmSocket ': es) a -> Eff es (a, [ByteString])
+runScriptedSocket script program = do
+    (result, end) <- reinterpret_ (runState (Script script [])) handle program
+    pure (result, reverse (scriptSent end))
+  where
+    handle :: WmSocket m b -> Eff (State Script ': es) b
+    handle = \case
+        Receive -> state $ \now -> case scriptChunks now of
+            chunk : rest -> (Just chunk, now{scriptChunks = rest})
+            [] -> (Nothing, now)
+        SendBytes bytes -> modify (\now -> now{scriptSent = bytes : scriptSent now})
+
+-- | Where a script stands: the chunks still to come, and what was sent.
+type Script :: Type
+data Script = Script
+    { scriptChunks :: ![ByteString]
+    , scriptSent :: ![ByteString]
+    -- ^ Newest first.
+    }
+
 {- | Start a thread that reads the socket and hands each chunk it reads to
 the handler, in order.
 
@@ -85,15 +157,16 @@ WM process at once, even while other threads still run. The exit code is
 0 on end of file, and 1 when the read fails or the handler throws, so the
 WM never keeps running without its reader.
 -}
-forkReader :: Socket -> (ByteString -> IO ()) -> IO ThreadId
-forkReader socket handle =
-    forkIO (try loop >>= exitImmediately . either failed id)
+forkReader ::
+    (Concurrent :> es, IOE :> es, WmSocket :> es) =>
+    (ByteString -> Eff es ()) ->
+    Eff es ThreadId
+forkReader handle =
+    forkIO (try loop >>= liftIO . exitImmediately . either failed id)
   where
     failed :: SomeException -> ExitCode
     failed _ = ExitFailure 1
-    loop = do
-        bytes <- recv socket chunkSize
-        if BS.null bytes then pure ExitSuccess else handle bytes *> loop
+    loop = receive >>= maybe (pure ExitSuccess) (\bytes -> handle bytes *> loop)
 
 -- | The most bytes one read takes from the socket.
 chunkSize :: Int

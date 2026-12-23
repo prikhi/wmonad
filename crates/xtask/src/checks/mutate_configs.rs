@@ -122,6 +122,24 @@ pub(crate) fn settings_changed(dir: &Path, base: &str) -> Result<bool, files::Ch
     }))
 }
 
+/// The hlint settings under `root`: `.hlint.yaml`, then every
+/// `checks/hlint-*.yaml`, sorted, as paths from `root`.
+fn hlint_files(root: &Path) -> Result<Vec<String>, ReadError> {
+    let mut scoped: Vec<String> = files::entries(&root.join("checks"))?
+        .into_iter()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| {
+            let path = Path::new(name);
+            name.starts_with("hlint-") && path.extension().is_some_and(|ext| ext == "yaml")
+        })
+        .map(|name| format!("checks/{name}"))
+        .collect();
+    scoped.sort();
+    let mut found = vec![".hlint.yaml".to_owned()];
+    found.append(&mut scoped);
+    Ok(found)
+}
+
 /// Every mutant of the lint settings under `root`.
 ///
 /// # Errors
@@ -137,7 +155,8 @@ pub(crate) fn mutants(root: &Path) -> Result<Vec<Mutant>, MutateError> {
             text,
         });
     };
-    for file in [".hlint.yaml", "checks/hlint-core.yaml"] {
+    for file in hlint_files(root)? {
+        let file = file.as_str();
         let text = files::read(&root.join(file))?;
         for line in text.split_inclusive('\n') {
             if line.trim_start().starts_with("- {name:") {
@@ -347,6 +366,14 @@ mod tests {
             "- functions:\n  - {name: getCurrentTime, within: []}\n",
         );
         write(
+            "checks/hlint-runtime.yaml",
+            "- functions:\n  - {name: Control.Concurrent.forkIO, within: []}\n",
+        );
+        write(
+            "checks/not-hlint.yaml",
+            "- functions:\n  - {name: ignored, within: []}\n",
+        );
+        write(
             "Cargo.toml",
             "[lints]\npedantic = { level = \"warn\", priority = -1 }\nnursery = { level = \"warn\", priority = -1 }\nunwrap_used = \"deny\"\ntodo = \"deny\"\nother = \"warn\"\n",
         );
@@ -377,6 +404,7 @@ mod tests {
             [
                 ".hlint.yaml: drop - {name: [A.Internal], within: [A]}",
                 "checks/hlint-core.yaml: drop - {name: getCurrentTime, within: []}",
+                "checks/hlint-runtime.yaml: drop - {name: Control.Concurrent.forkIO, with",
                 "Cargo.toml: unwrap_used allowed",
                 "Cargo.toml: todo allowed",
                 "Cargo.toml: pedantic off",
@@ -440,7 +468,7 @@ mod tests {
     fn waits_only_the_setting_the_tests_depend_on_is_killed() {
         let survivors = run(root().path()).unwrap();
         let names: Vec<&str> = survivors.iter().map(|s| s.0.as_str()).collect();
-        assert_eq!(names.len(), 10, "{names:?}");
+        assert_eq!(names.len(), 11, "{names:?}");
         assert!(
             !names.contains(&"Cargo.toml: unwrap_used allowed"),
             "{names:?}"
@@ -453,7 +481,7 @@ mod tests {
         let dir = root();
         let cargo = dir.path().join("Cargo.toml");
         fs::set_permissions(&cargo, fs::Permissions::from_mode(0o444)).unwrap();
-        assert_eq!(run(dir.path()).unwrap().len(), 10);
+        assert_eq!(run(dir.path()).unwrap().len(), 11);
     }
 
     #[test]

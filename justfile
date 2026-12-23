@@ -34,6 +34,7 @@ _check-fast:
     cargo run -q --locked -p xtask -- log-targets
     hlint haskell/
     hlint --hint=checks/hlint-core.yaml haskell/wmonad/core
+    hlint --hint=checks/hlint-runtime.yaml haskell/wmonad/runtime
     # The Haskell with -Werror, as the flake's build in CI has it, in a build
     # dir of its own so that `just test-hs` keeps its build.
     cabal build all --offline --enable-tests --ghc-options=-Werror --builddir=dist-newstyle/werror
