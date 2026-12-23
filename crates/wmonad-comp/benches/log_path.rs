@@ -8,11 +8,12 @@ use std::sync::Arc;
 use divan::{Bencher, black_box};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use tracing_subscriber::EnvFilter;
+use tracing::level_filters::LevelFilter;
+use tracing_subscriber::Layer as _;
 use tracing_subscriber::layer::SubscriberExt;
 use wmonad_comp::log::{
-    Draft, Hub, HubLayer, Level, LogRecord, Process, Sink, SystemClock, Target, TextStyle, Value,
-    json_line, text_line,
+    Directives, Draft, Hub, HubLayer, Level, LiveFilter, LogRecord, Process, Sink, SystemClock,
+    Target, TextStyle, Value, json_line, text_line,
 };
 
 fn main() {
@@ -57,9 +58,8 @@ fn hub_record(bencher: Bencher<'_, '_>) {
 
 fn with_subscriber(bencher: Bencher<'_, '_>, run: fn()) {
     let hub = hub();
-    let subscriber = tracing_subscriber::registry()
-        .with(EnvFilter::new("info"))
-        .with(HubLayer::new(hub));
+    let info = LiveFilter::new(Directives::new(LevelFilter::INFO));
+    let subscriber = tracing_subscriber::registry().with(HubLayer::new(hub).with_filter(info));
     tracing::subscriber::with_default(subscriber, || bencher.bench_local(run));
 }
 

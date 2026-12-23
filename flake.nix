@@ -214,6 +214,38 @@
                 touch $out
               '';
 
+          # The committed codecs are what `xtask gen` writes from the schemas:
+          # generating them again with the same formatters changes nothing.
+          wmonad-gen =
+            pkgs.runCommand "wmonad-gen"
+              {
+                src = lib.fileset.toSource {
+                  root = ./.;
+                  fileset = lib.fileset.unions [
+                    ./protocol
+                    ./crates/wmonad-proto/fixture
+                    ./crates/wmonad-proto/src/generated
+                    ./crates/wmonad-proto/src/fixture
+                    ./haskell/wmonad/wmonad.cabal
+                    ./haskell/wmonad/runtime/WMonad/Protocol/Generated
+                    ./haskell/wmonad/test/WMonad/Protocol/Fixture
+                  ];
+                };
+                nativeBuildInputs = [
+                  rustToolchain
+                  haskellPackages.fourmolu
+                ];
+              }
+              ''
+                cp -r $src work && chmod -R u+w work && cd work
+                ${xtask}/bin/xtask gen
+                if ! diff -r $src .; then
+                  echo "The committed codecs differ from what \`just gen\` writes: run it and commit the result."
+                  exit 1
+                fi
+                touch $out
+              '';
+
           # cargo-geiger's count of the `unsafe` in every crate each
           # workspace crate builds with, one `<crate>.json` per crate. It
           # reads crane's stand-in sources, so only a manifest or the lock
@@ -502,6 +534,7 @@
               wmonad-crates
               wmonad-clippy
               wmonad-deny
+              wmonad-gen
               wmonad-unsafe-crates
               wmonad-xtask-docs
               ;
