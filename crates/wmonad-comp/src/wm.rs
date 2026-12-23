@@ -14,6 +14,7 @@
 pub mod exchange;
 pub mod hello;
 pub mod start;
+pub mod supervisor;
 
 use std::ffi::OsStr;
 use std::io;
