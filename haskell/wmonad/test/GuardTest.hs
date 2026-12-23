@@ -5,9 +5,9 @@
 module GuardTest (tests) where
 
 import Control.Exception (AsyncException (StackOverflow, ThreadKilled), throw, try)
-import Data.Maybe (isJust)
+import Test.Assert (assertJust_, assertMatch_, matching)
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (Assertion, assertBool, testCase, (@?=))
+import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Core.Log
 import WMonad.Runtime.Log (guardRecord, messageThrew)
 
@@ -45,13 +45,13 @@ fieldThrows = do
     (guarded, warning) <- guardRecord (record [Field "a" (UIntValue 1), Field "b" (TextValue (error "boom")), Field "c" (IntValue 3)])
     recordFields guarded @?= [Field "a" (UIntValue 1), Field "b" (TextValue messageThrew), Field "c" (IntValue 3)]
     recordMessage guarded @?= "matched"
-    assertBool "a warning" (isJust warning)
+    assertJust_ "the warning for a field that throws" warning
 
 spineThrows :: Assertion
 spineThrows = do
     (guarded, warning) <- guardRecord (record (Field "a" (UIntValue 1) : error "boom"))
     recordFields guarded @?= [Field "a" (UIntValue 1), Field "fields" (TextValue messageThrew)]
-    assertBool "a warning" (isJust warning)
+    assertJust_ "the warning for a list of fields that throws" warning
 
 eachKind :: Assertion
 eachKind = do
@@ -83,12 +83,10 @@ warningShape = do
 overflow :: Assertion
 overflow = do
     (guarded, warning) <- guardRecord (record []){recordMessage = throw StackOverflow}
-    (recordMessage guarded, isJust warning) @?= (messageThrew, True)
+    recordMessage guarded @?= messageThrew
+    assertJust_ "the warning for a message that overflows the stack" warning
 
 asyncOn :: Assertion
 asyncOn = do
     result <- try (guardRecord (record []){recordMessage = throw ThreadKilled})
-    case result of
-        Left ThreadKilled -> pure ()
-        Left other -> assertBool ("another exception: " <> show other) False
-        Right _ -> assertBool "the guard swallowed an asynchronous exception" False
+    assertMatch_ "the guard of a message that throws ThreadKilled" (matching "ThreadKilled, thrown on" (\case Left ThreadKilled -> Just (); _ -> Nothing)) result
