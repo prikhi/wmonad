@@ -1,0 +1,309 @@
+//! One start of the WM: spawn it, say hello, and end it if the hello fails
+//! (`docs/adr/0034-the-transport-and-a-frozen-hello.md`, "A failed hello is
+//! a failed start").
+//!
+//! [`start_wm`] spawns the WM with its socket as stdin and runs the hello
+//! with a deadline counted from the spawn. A WM that joins is handed on
+//! with its process and a pidfd to watch it by. A WM whose hello fails is
+//! ended as a hung one is: SIGTERM, then SIGKILL once the grace period
+//! passes. It is reaped before the start reports, so while the event loop
+//! runs, no start leaves a zombie behind.
+
+use std::cell::RefCell;
+use std::ffi::OsStr;
+use std::io;
+use std::os::fd::OwnedFd;
+use std::process::{Child, ExitStatus};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
+use smithay::reexports::calloop::generic::Generic;
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
+use thiserror::Error;
+use tracing::{debug, error, info, warn};
+use wmonad_proto::generated::session::{HelloRefused, HelloVersion, SessionStart};
+
+use super::exchange::{Agreed, ExchangeError, HelloEnd, HelloFailure, exchange};
+use super::{Wm, WmSpawnError};
+
+/// How long a start may take, and how long an ended WM gets to exit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StartTimes {
+    /// How long after the spawn the WM's hello must have come.
+    pub hello_deadline: Duration,
+    /// How long a WM gets to exit after SIGTERM before SIGKILL.
+    pub kill_grace: Duration,
+}
+
+impl Default for StartTimes {
+    /// ADR 0034's: a hello within 2 s of the spawn, and SIGKILL 500 ms
+    /// after SIGTERM.
+    fn default() -> Self {
+        Self {
+            hello_deadline: Duration::from_secs(2),
+            kill_grace: Duration::from_millis(500),
+        }
+    }
+}
+
+/// How a start ended.
+#[derive(Debug)]
+pub enum WmStart {
+    /// The WM said hello and both sides agreed on a version.
+    Joined(Joined),
+    /// The start failed. The WM is ended and reaped.
+    Failed(FailedStart),
+}
+
+/// A WM that joined its session.
+#[derive(Debug)]
+pub struct Joined {
+    /// The WM process. Nothing has reaped it.
+    pub child: Child,
+    /// A pidfd of the WM process, readable once it exits.
+    pub pidfd: OwnedFd,
+    /// The version both sides speak and the socket the session runs on.
+    pub agreed: Agreed,
+}
+
+/// A start that failed, and how the WM exited.
+#[derive(Debug)]
+pub struct FailedStart {
+    /// Why the start failed.
+    pub why: StartFailure,
+    /// How the WM process exited.
+    pub status: ExitStatus,
+}
+
+/// Why a start failed.
+#[derive(Debug, Error)]
+pub enum StartFailure {
+    /// The compositor refused the WM's hello: they share no major.
+    #[error("the compositor refused the WM's hello: {}", .0.reason)]
+    Refused(HelloRefused),
+    /// The hello failed.
+    #[error(transparent)]
+    Hello(#[from] HelloFailure),
+}
+
+/// Why a start could not begin.
+#[derive(Debug, Error)]
+pub enum StartError {
+    /// The WM did not spawn.
+    #[error(transparent)]
+    Spawn(#[from] WmSpawnError),
+    /// No pidfd of the WM could be opened. The WM was killed and reaped.
+    #[error("no pidfd of the WM could be opened: {0}")]
+    Pidfd(#[source] io::Error),
+    /// The hello did not start. The WM was killed and reaped.
+    #[error(transparent)]
+    Exchange(#[from] ExchangeError),
+}
+
+/// Spawn `program` with `args` as the WM, run its hello as a compositor
+/// that speaks `ours`, with `start` after an agreement, and call `done`
+/// once with how the start ended.
+///
+/// # Errors
+///
+/// When the WM does not spawn, or the start cannot be watched. A WM that
+/// spawned is then killed and reaped, and `done` is never called.
+pub fn start_wm<D: 'static, I, S>(
+    handle: &LoopHandle<'static, D>,
+    program: impl AsRef<OsStr>,
+    args: I,
+    times: StartTimes,
+    ours: Vec<HelloVersion>,
+    start: SessionStart,
+    done: impl FnOnce(WmStart, &mut D) + 'static,
+) -> Result<(), StartError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let wm = Wm::spawn(program, args)?;
+    let deadline = Instant::now() + times.hello_deadline;
+    let (mut child, socket) = wm.into_parts();
+    let pidfd = match pidfd_of(&child) {
+        Ok(pidfd) => pidfd,
+        Err(err) => {
+            kill_and_reap(&mut child);
+            return Err(StartError::Pidfd(err));
+        }
+    };
+    let shared = Rc::new(RefCell::new(Some(Starting {
+        child,
+        pidfd,
+        grace: times.kill_grace,
+        handle: handle.clone(),
+        done: Box::new(done),
+    })));
+    let on_hello = Rc::clone(&shared);
+    let begun = exchange(handle, socket, ours, start, deadline, move |end, data| {
+        if let Some(starting) = on_hello.borrow_mut().take() {
+            starting.hello_ended(end, data);
+        }
+    });
+    if let Err(err) = begun {
+        if let Some(mut starting) = shared.borrow_mut().take() {
+            kill_and_reap(&mut starting.child);
+        }
+        return Err(err.into());
+    }
+    Ok(())
+}
+
+/// Called once, with how the start ended.
+type Done<D> = Box<dyn FnOnce(WmStart, &mut D)>;
+
+/// A start whose hello is in flight.
+struct Starting<D: 'static> {
+    child: Child,
+    pidfd: OwnedFd,
+    grace: Duration,
+    handle: LoopHandle<'static, D>,
+    done: Done<D>,
+}
+
+impl<D: 'static> Starting<D> {
+    /// The hello ended: hand the WM on, or end it.
+    fn hello_ended(self, end: HelloEnd, data: &mut D) {
+        let why = match end {
+            HelloEnd::Agreed(agreed) => {
+                info!(pid = self.child.id(), "the WM joined its session");
+                (self.done)(
+                    WmStart::Joined(Joined {
+                        child: self.child,
+                        pidfd: self.pidfd,
+                        agreed,
+                    }),
+                    data,
+                );
+                return;
+            }
+            HelloEnd::Refused(refused) => StartFailure::Refused(refused),
+            HelloEnd::Failed(failure) => StartFailure::Hello(failure),
+        };
+        self.end(why, data);
+    }
+
+    /// End the WM: SIGTERM now, SIGKILL after the grace period, and report
+    /// once the process has exited and is reaped.
+    fn end(self, why: StartFailure, data: &mut D) {
+        signal(&self.pidfd, Signal::TERM);
+        let handle = self.handle.clone();
+        let Ok(kill_pidfd) = self.pidfd.try_clone() else {
+            // Without a second pidfd the grace period cannot be timed.
+            signal(&self.pidfd, Signal::KILL);
+            return self.watch(why, None, data);
+        };
+        let kill = handle.insert_source(Timer::from_duration(self.grace), move |_, (), _| {
+            debug!("the WM outlived its grace period; killing it");
+            signal(&kill_pidfd, Signal::KILL);
+            TimeoutAction::Drop
+        });
+        let kill = match kill {
+            Ok(token) => Some(token),
+            Err(err) => {
+                warn!(err = %err.error, "could not time the WM's grace period; killing it");
+                signal(&self.pidfd, Signal::KILL);
+                None
+            }
+        };
+        self.watch(why, kill, data);
+    }
+
+    /// Reap the WM once its pidfd says it exited, and report the start.
+    fn watch(self, why: StartFailure, kill: Option<RegistrationToken>, data: &mut D) {
+        let Self {
+            child,
+            pidfd,
+            handle,
+            done,
+            ..
+        } = self;
+        let shared = Rc::new(RefCell::new(Some((child, why, done))));
+        let on_exit = Rc::clone(&shared);
+        let remover = handle.clone();
+        let inserted = handle.insert_source(
+            Generic::new(pidfd, Interest::READ, Mode::Level),
+            move |_, _, exit_data| {
+                let mut slot = on_exit.borrow_mut();
+                let Some((running, _, _)) = slot.as_mut() else {
+                    return Ok(PostAction::Remove);
+                };
+                let status = match running.try_wait() {
+                    Ok(Some(status)) => status,
+                    Ok(None) => return Ok(PostAction::Continue),
+                    Err(err) => {
+                        // Only a child that is not ours fails here, so
+                        // watching on would spin; stop, and say so.
+                        error!(%err, "could not reap the ended WM; it is no longer watched");
+                        if let Some(kill) = kill {
+                            remover.remove(kill);
+                        }
+                        return Ok(PostAction::Remove);
+                    }
+                };
+                if let Some(kill) = kill {
+                    remover.remove(kill);
+                }
+                if let Some((_, failure, report_to)) = slot.take() {
+                    report(failure, status, report_to, exit_data);
+                }
+                Ok(PostAction::Remove)
+            },
+        );
+        if let Err(err) = inserted {
+            // Nothing can watch the WM, so end it here: SIGKILL makes the
+            // wait short, and no start may leave a zombie.
+            warn!(err = %err.error, "could not watch the ended WM; killing it");
+            if let Some(kill) = kill {
+                handle.remove(kill);
+            }
+            if let Some((mut running, failure, report_to)) = shared.borrow_mut().take()
+                && let Some(status) = kill_and_reap(&mut running)
+            {
+                report(failure, status, report_to, data);
+            }
+        }
+    }
+}
+
+/// Report a failed start.
+fn report<D>(why: StartFailure, status: ExitStatus, done: Done<D>, data: &mut D) {
+    warn!(%why, %status, "the WM did not start");
+    done(WmStart::Failed(FailedStart { why, status }), data);
+}
+
+/// A pidfd of `child`, which nothing has reaped, so its pid is still its.
+fn pidfd_of(child: &Child) -> io::Result<OwnedFd> {
+    let pid = Pid::from_raw(i32::try_from(child.id()).map_err(io::Error::other)?)
+        .ok_or_else(|| io::Error::other("the WM has no pid"))?;
+    pidfd_open(pid, PidfdFlags::empty()).map_err(io::Error::from)
+}
+
+/// Send `signal` to the process. One that has exited already takes it
+/// without effect.
+fn signal(pidfd: &OwnedFd, signal: Signal) {
+    if let Err(err) = pidfd_send_signal(pidfd, signal) {
+        debug!(%err, "could not signal the WM");
+    }
+}
+
+/// Kill `child` and wait for it, for a start that cannot be watched, and
+/// its exit status.
+fn kill_and_reap(child: &mut Child) -> Option<ExitStatus> {
+    if let Err(err) = child.kill() {
+        debug!(%err, "could not kill the WM");
+    }
+    match child.wait() {
+        Ok(status) => Some(status),
+        Err(err) => {
+            warn!(%err, "could not reap the WM");
+            None
+        }
+    }
+}
