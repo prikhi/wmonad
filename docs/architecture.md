@@ -295,10 +295,9 @@ packaged.
 | `wmonad-replay [--shrink]` | developer tool in the repository, not packaged | M1 |
 
 The compositor learns the WM binary path from the front door as its
-`--wm` flag. How the front door finds the path is a Proposal, for the M0
-ADR on the front door. An ADR is an
-architecture decision record: a short document that records one
-decision.
+`--wm` flag. The front door builds the config into that path as ADR 0035
+says. An ADR is an architecture decision record: a short document that
+records one decision.
 
 ## 3. Repository layout
 
@@ -390,8 +389,9 @@ depends on both sublibraries. Its root module, `WMonad`, holds a config's
 entry: `main = wmonad defaultConfig` runs the WM with the default settings.
 
 A third private sublibrary, `wmonad:cli`, holds the `wmonad` command
-line: its parser and the `wmonad msg` client. It prints to the terminal,
-so the public library does not depend on it, and no config links it.
+line: its parser, the config's build and the `wmonad msg` client. It
+prints to the terminal, so the public library does not depend on it, and
+no config links it.
 The executable's `Main` is one line that calls into it.
 
 A fourth private sublibrary, `wmonad:test-assert`, holds the assertions

@@ -134,8 +134,9 @@ library runtime
     unix >=2.8 && <2.9,
     wmonad:core,
 
--- The `wmonad` command line: its parser and the `wmonad msg` client. It
--- prints to the terminal, so no config and no WM links it.
+-- The `wmonad` command line: its parser, the config's build and the
+-- `wmonad msg` client. It prints to the terminal, so no config and no WM
+-- links it.
 library cli
   import: warnings
   visibility: private
@@ -143,15 +144,22 @@ library cli
   -- cabal-gild: discover cli
   exposed-modules:
     WMonad.Cli
+    WMonad.Cli.Build
+    WMonad.Cli.Build.Run
     WMonad.Cli.Console
     WMonad.Cli.Main
+    WMonad.Cli.Start
 
   build-depends:
     aeson >=2.2 && <2.3,
     base >=4.21 && <4.23,
     bytestring >=0.12 && <0.13,
     cmdargs >=0.10.22 && <0.11,
+    directory >=1.3.8 && <1.4,
+    filepath >=1.5 && <1.6,
     text >=2.1 && <2.2,
+    typed-process >=0.2.13 && <0.3,
+    unix >=2.8 && <2.9,
     wmonad:runtime,
 
 -- Assertions that name what failed. It depends on nothing of
@@ -198,6 +206,7 @@ test-suite wmonad-test
     ControlTest
     CoreTest
     FrameTest
+    FrontDoorTest
     GuardTest
     HelloTest
     IndexedMapTest
@@ -220,6 +229,7 @@ test-suite wmonad-test
     WMonad.Runtime.Control.InternalTest
     WMonad.Test
     WMonad.Test.Bytes
+    WMonad.Test.FakeTool
     WMonad.Test.Golden
     WMonad.Test.Model
     WMonad.Test.Session
@@ -232,6 +242,7 @@ test-suite wmonad-test
     base >=4.21 && <4.23,
     bytestring >=0.12 && <0.13,
     containers >=0.7 && <0.9,
+    directory >=1.3.8 && <1.4,
     effectful >=2.6 && <2.8,
     effectful-core >=2.6 && <2.8,
     filepath >=1.5 && <1.6,

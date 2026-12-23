@@ -3,6 +3,7 @@ explicit modes, and its help text. Nothing here does IO.
 -}
 module WMonad.Cli (
     Command (..),
+    Backend (..),
     HelpFor (..),
     parseCommand,
     helpFor,
@@ -40,6 +41,15 @@ data Command
       ShowHelp HelpFor
     | -- | Send a request to the running compositor.
       Send Request
+    | -- | Build the config and start the compositor on the backend.
+      Start Backend
+    deriving stock (Eq, Show)
+
+-- | Where the compositor draws.
+type Backend :: Type
+data Backend
+    = -- | In a window of the X11 session it runs in.
+      Nested
     deriving stock (Eq, Show)
 
 -- | Which help to print.
@@ -60,6 +70,7 @@ parseCommand args = process commandLine args >>= finish
     finish = \case
         Parsed (ShowHelp for) -> Right (ShowHelp for)
         Parsed (Send request) -> Right (Send request)
+        Parsed (Start backend) -> Right (Start backend)
         Msg MsgArgs{msgName = Nothing} -> Left "wmonad msg needs a REQUEST"
         Msg MsgArgs{msgName = Just name, msgDirectives, msgReset} ->
             Send <$> (readRequest name >>= withArguments name (reverse msgDirectives) msgReset)
@@ -120,7 +131,14 @@ data MsgArgs = MsgArgs
 commandLine :: Mode Parse
 commandLine =
     (modes "wmonad" (Parsed (ShowHelp TopHelp)) "wmonad - a tiling window manager for Wayland" [msgMode])
-        { modeGroupFlags = toGroup [flagHelpSimple (const (Parsed (ShowHelp TopHelp)))]
+        { modeGroupFlags =
+            toGroup
+                [ flagNone
+                    ["nested"]
+                    (const (Parsed (Start Nested)))
+                    "Build the config in ~/.config/wmonad, then start the compositor in a window with it"
+                , flagHelpSimple (const (Parsed (ShowHelp TopHelp)))
+                ]
         }
 
 -- | @wmonad msg REQUEST@.
