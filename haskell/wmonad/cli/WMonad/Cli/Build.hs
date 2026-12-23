@@ -206,6 +206,8 @@ data BuildEvent
       ScriptSkipped
     | -- | The build starts on this route.
       Building Route
+    | -- | A step starts.
+      StepStarted Step
     | -- | A step succeeded after this many seconds.
       StepSucceeded Step Double
     | -- | The build failed, and the last good WM in the slot starts.
@@ -223,6 +225,8 @@ data BuildFailure
       StepFailed Step Int Double
     | -- | Every step succeeded, but no WM binary is where it should be.
       NoBinary Route
+    | -- | The build could not write this folder, for this reason.
+      CannotWrite FilePath String
     deriving stock (Eq, Show)
 
 {- | The message for an event. Paths under the home folder, the first
@@ -240,6 +244,7 @@ describeEvent home layout = \case
             )
     Building route ->
         Message Notice ("building " <> short (layoutConfig layout) <> " " <> routeWords route)
+    StepStarted step -> Message Notice ("running " <> stepLine step)
     StepSucceeded step seconds ->
         Message Success (stepLine step <> ": done in " <> duration seconds)
     StartingLastGood ->
@@ -247,7 +252,7 @@ describeEvent home layout = \case
             Warning
             ( "starting the last WM that built, "
                 <> short (slotBinary (layoutSlot layout))
-                <> ". Fix the errors above and run wmonad again to use your changes."
+                <> ". Fix the problem above and run wmonad again to use your changes."
             )
   where
     short = shortPath home
@@ -283,6 +288,12 @@ describeFailure home layout =
                 <> ". The build log above holds its output, and stays in "
                 <> short (buildLog (layoutFresh layout))
                 <> "."
+        CannotWrite folder reason ->
+            "cannot write "
+                <> short folder
+                <> ": "
+                <> reason
+                <> ". Check that you can write there and that the disk has room."
         NoBinary route ->
             "the build succeeded but left no WM at "
                 <> short (slotBinary (layoutFresh layout))
@@ -302,16 +313,15 @@ describeFailure home layout =
         ScriptRoute -> "The build script must leave the WM binary at the path it gets as its argument."
         _ -> "Report this as a bug, with the build log beside it."
 
-{- | The build log, which holds each tool's output in its own words,
-inside a frame that names the log.
+{- | The frame around the build log, which holds each tool's output in
+its own words: the line before it, which names the log, and the line
+after it.
 -}
-framedOutput :: FilePath -> Layout -> String -> String
-framedOutput home layout output =
-    unlines
-        ( ("--- build log, " <> shortPath home (buildLog (layoutFresh layout)) <> " ---")
-            : lines output
-                <> ["--- end of the build log ---"]
-        )
+framedOutput :: FilePath -> Layout -> (String, String)
+framedOutput home layout =
+    ( "--- build log, " <> shortPath home (buildLog (layoutFresh layout)) <> " ---"
+    , "--- end of the build log ---"
+    )
 
 -- | A path, with the home folder as @~@.
 shortPath :: FilePath -> FilePath -> FilePath

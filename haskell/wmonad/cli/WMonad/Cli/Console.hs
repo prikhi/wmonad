@@ -10,6 +10,7 @@ module WMonad.Cli.Console (
     showOutput,
 ) where
 
+import Data.ByteString qualified as BS
 import Data.ByteString.Lazy (ByteString)
 import Data.ByteString.Lazy.Char8 qualified as BLC
 import System.IO (hPutStr, hPutStrLn, stderr)
@@ -39,6 +40,6 @@ showMessage (Message severity text) = hPutStrLn stderr ("wmonad: " <> label <> t
         Notice -> ""
         Success -> ""
 
--- | Print another tool's output on stderr, as written.
-showOutput :: String -> IO ()
-showOutput = hPutStr stderr
+-- | Print another tool's output on stderr, byte for byte.
+showOutput :: BS.ByteString -> IO ()
+showOutput = BS.hPut stderr

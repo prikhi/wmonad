@@ -14,7 +14,7 @@ import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
 import System.Process.Typed (readProcess)
-import Test.Assert (assertContains, assertLeft, assertMatch, assertNotContains, assertRight, assertRight_, matching)
+import Test.Assert (assertContains, assertLeft, assertLeft_, assertMatch, assertNotContains, assertRight, assertRight_, matching)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Cli (Backend (Nested), Command (Start), parseCommand)
@@ -46,6 +46,9 @@ tests =
                 , testCase "a build that leaves no binary is refused" noBinary
                 , testCase "a folder with nothing to build is refused" missingConfig
                 , testCase "a new build replaces the slot's old one" replaces
+                , testCase "a state folder that cannot be written is refused" cannotWrite
+                , testCase "a slot that a stopped run left behind comes back" strandedSlot
+                , testCase "stack missing is refused with the stack route's advice" missingStack
                 ]
         , localOption (mkTimeout 10_000_000) $
             testGroup
@@ -53,6 +56,7 @@ tests =
                 [ testCase "wmonad --nested becomes the compositor with the built WM" startsBuilt
                 , testCase "a failed build starts the last WM that built" startsLastGood
                 , testCase "a failed build with no WM before exits 1" exitsWithoutWm
+                , testCase "a log that is not ASCII shows under the C locale" showsUtf8Log
                 , testCase "a missing compositor exits 1 before any build" exitsWithoutCompositor
                 ]
         ]
@@ -152,7 +156,8 @@ ghcBuild = withScratch $ \(env, bin) -> do
     readFile built >>= (@?= "new wm")
     calls <- fakeToolCalls ghc
     calls @?= map (Call (envConfig env) . stepArgs) (NonEmpty.toList (steps GhcRoute layout))
-    withoutTimes events @?= [Building GhcRoute, StepSucceeded (NonEmpty.head (steps GhcRoute layout)) 0]
+    let step = NonEmpty.head (steps GhcRoute layout)
+    withoutTimes events @?= [Building GhcRoute, StepStarted step, StepSucceeded step 0]
     readFile (buildLog slot) >>= assertContains "the slot's build log" "$ ghc --make wmonad.hs -threaded"
     doesDirectoryExist (layoutFresh layout) >>= (@?= False)
 
@@ -258,6 +263,50 @@ replaces = withScratch $ \(env, bin) -> do
     readFile old >>= (@?= "new wm")
     doesDirectoryExist (envState env </> "generations" </> "old") >>= (@?= False)
 
+cannotWrite :: Assertion
+cannotWrite = withScratch $ \(env, bin) -> do
+    configFile env "wmonad.hs" "main = pure ()"
+    -- A file where the generations folder should be.
+    createDirectoryIfMissing True (envState env)
+    writeFile (envState env </> "generations") ""
+    ghc <- fakeGhc bin
+    (result, _) <- buildIn env
+    failure <- assertLeft "the build into a state folder that is a file" result
+    assertMatch
+        "the failure"
+        (matching "a refusal to write the fresh folder" (\case CannotWrite written _ -> Just written; _ -> Nothing))
+        failure
+        >>= (@?= layoutFresh (layoutOf env))
+    fakeToolCalls ghc >>= (@?= [])
+    assertContains
+        "the refusal"
+        "cannot write ~/state/generations/new: "
+        (messageText (describeFailure (envHome env) (layoutOf env) failure))
+
+strandedSlot :: Assertion
+strandedSlot = withScratch $ \(env, bin) -> do
+    configFile env "wmonad.hs" "main = oops"
+    let generations = envState env </> "generations"
+    createDirectoryIfMissing True (generations </> "old")
+    writeFile (slotBinary (generations </> "old")) "old wm"
+    _ <- writeFakeTool bin "ghc" "exit 1"
+    (result, _) <- buildIn env
+    assertLeft_ "the failed build" result
+    readFile (slotBinary (layoutSlot (layoutOf env))) >>= (@?= "old wm")
+
+missingStack :: Assertion
+missingStack = withScratch $ \(env, bin) -> do
+    configFile env "wmonad.hs" "main = pure ()"
+    configFile env "stack.yaml" "snapshot: lts"
+    _ <- fakeGhc bin
+    (result, _) <- buildIn env
+    failure <- assertLeft "the build without stack" result
+    failure @?= MissingTool StackRoute StackTool
+    assertContains
+        "the refusal"
+        "remove stack.yaml to build with plain ghc"
+        (messageText (describeFailure (envHome env) (layoutOf env) failure))
+
 -- | Each stand-in role of these tests, and what it runs.
 standIns :: [(String, IO ())]
 standIns = [("front-door-nested", start Nested)]
@@ -266,15 +315,21 @@ standIns = [("front-door-nested", start Nested)]
 exit code and stderr.
 -}
 runFrontDoor :: Scratch -> IO (ExitCode, String)
-runFrontDoor (env, bin) = do
+runFrontDoor = runFrontDoorWith []
+
+-- | 'runFrontDoor', with more variables set.
+runFrontDoorWith :: [(String, String)] -> Scratch -> IO (ExitCode, String)
+runFrontDoorWith extra (env, bin) = do
     config <-
         roleProcess
             "front-door-nested"
-            [ ("HOME", envHome env)
-            , ("XDG_CONFIG_HOME", envHome env)
-            , ("XDG_STATE_HOME", envHome env </> "xdg-state")
-            , ("PATH", bin)
-            ]
+            ( [ ("HOME", envHome env)
+              , ("XDG_CONFIG_HOME", envHome env)
+              , ("XDG_STATE_HOME", envHome env </> "xdg-state")
+              , ("PATH", bin)
+              ]
+                <> extra
+            )
     (code, _, err) <- readProcess config
     pure (code, BLC.unpack err)
 
@@ -324,7 +379,20 @@ exitsWithoutWm = withScratch $ \scratch@(env, bin) -> do
     (code, err) <- runFrontDoor scratch
     code @?= ExitFailure 1
     fakeToolCalls compositor >>= (@?= [])
+    assertContains "the stderr" "wmonad: error: ghc --make" err
     assertNotContains "the stderr" "starting the last WM" err
+
+showsUtf8Log :: Assertion
+showsUtf8Log = withScratch $ \scratch@(env, bin) -> do
+    standInConfigFile env
+    old <- earlierWm (standInEnv env)
+    -- GHC quotes names in UTF-8: \226\128\152 and \226\128\153 are its quotes.
+    _ <- writeFakeTool bin "ghc" "printf 'Not in scope: \\342\\200\\230oops\\342\\200\\231\\n'\nexit 1"
+    compositor <- fakeCompositor bin
+    (code, err) <- runFrontDoorWith [("LANG", "C"), ("LC_ALL", "C")] scratch
+    code @?= ExitSuccess
+    fakeToolCalls compositor >>= (@?= [["--nested", "--wm", old]]) . map callArgs
+    assertContains "the stderr" "Not in scope: \226\128\152oops" err
 
 exitsWithoutCompositor :: Assertion
 exitsWithoutCompositor = withScratch $ \scratch@(env, bin) -> do

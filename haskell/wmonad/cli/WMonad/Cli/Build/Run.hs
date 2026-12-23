@@ -12,10 +12,13 @@ module WMonad.Cli.Build.Run (
     build,
 ) where
 
-import Control.Exception (IOException, try)
+import Control.Exception (IOException, onException, try)
 import Control.Monad (when)
+import Data.ByteString qualified as BS
 import Data.Foldable (foldlM)
 import Data.Kind (Type)
+import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
 import GHC.Clock (getMonotonicTime)
 import System.Directory (
     XdgDirectory (XdgConfig, XdgState),
@@ -34,6 +37,7 @@ import System.Environment (getEnvironment)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (splitSearchPath, takeDirectory, (</>))
 import System.IO (IOMode (AppendMode), withFile)
+import System.IO.Error (ioeGetErrorString, isPermissionError)
 import System.Process.Typed (
     nullStream,
     proc,
@@ -46,8 +50,8 @@ import System.Process.Typed (
     useHandleOpen,
  )
 import WMonad.Cli.Build (
-    BuildEvent (Building, ScriptSkipped, StepSucceeded),
-    BuildFailure (MissingConfig, MissingTool, NoBinary, StepFailed),
+    BuildEvent (Building, ScriptSkipped, StepStarted, StepSucceeded),
+    BuildFailure (CannotWrite, MissingConfig, MissingTool, NoBinary, StepFailed),
     BuildScript (BuildScriptExecutable, BuildScriptNotExecutable, NoBuildScript),
     Folder (Folder, folderBuildScript),
     Layout (layoutConfig, layoutFresh, layoutSlot),
@@ -123,9 +127,8 @@ build env report = do
         Left NoConfig -> pure (Left MissingConfig)
         Right route -> do
             report (Building route)
-            removePathForcibly (layoutFresh layout)
-            createDirectoryIfMissing True (layoutFresh layout)
-            ran <- foldlM (runStep route) (Right ()) (steps route layout)
+            prepared <- writing (layoutFresh layout) (freshFolder layout)
+            ran <- foldlM (runStep route) prepared (steps route layout)
             either (pure . Left) (const (finish route)) ran
   where
     layout = layoutOf env
@@ -136,6 +139,7 @@ build env report = do
             case found of
                 Nothing -> pure (Left (MissingTool route (stepTool step)))
                 Just program -> do
+                    report (StepStarted step)
                     started <- getMonotonicTime
                     code <- runLogged program step
                     seconds <- subtract started <$> getMonotonicTime
@@ -148,12 +152,14 @@ build env report = do
             found <- findExecutablesInDirectories (searchPath env) (toolName tool)
             pure (case found of first : _ -> Just first; [] -> Nothing)
     runLogged program step = do
-        appendFile (buildLog (layoutFresh layout)) ("$ " <> stepLine step <> "\n")
+        logLine ("$ " <> stepLine step)
         result <- withFile (buildLog (layoutFresh layout)) AppendMode (try . runProcess . stepProcess program step)
         case result of
             Right code -> pure code
             -- The program could not start: its reason goes in the log.
-            Left (err :: IOException) -> ExitFailure 127 <$ appendFile (buildLog (layoutFresh layout)) (show err <> "\n")
+            Left (err :: IOException) -> ExitFailure 127 <$ logLine (show err)
+    -- The log holds UTF-8, as the tools write it, whatever the locale.
+    logLine line = BS.appendFile (buildLog (layoutFresh layout)) (TE.encodeUtf8 (T.pack (line <> "\n")))
     stepProcess program step output =
         setWorkingDir (layoutConfig layout)
             . setEnv (envVariables env)
@@ -163,18 +169,44 @@ build env report = do
             $ proc program (stepArgs step)
     finish route = do
         made <- doesFileExist (slotBinary (layoutFresh layout))
-        if made then Right <$> replaceSlot layout else pure (Left (NoBinary route))
+        if made then writing (layoutSlot layout) (replaceSlot layout) else pure (Left (NoBinary route))
+
+-- | Run the action that writes the folder, or say why it could not.
+writing :: FilePath -> IO a -> IO (Either BuildFailure a)
+writing folder action = either (Left . CannotWrite folder . reason) Right <$> try action
+  where
+    reason err
+        | isPermissionError err = "permission denied"
+        | otherwise = ioeGetErrorString err
+
+{- | Empty the fresh build folder, making it if it is missing. A slot that
+a stopped run left in @old@ goes back first.
+-}
+freshFolder :: Layout -> IO ()
+freshFolder layout = do
+    hasSlot <- doesDirectoryExist (layoutSlot layout)
+    stranded <- doesDirectoryExist (oldSlot layout)
+    when (stranded && not hasSlot) (renameDirectory (oldSlot layout) (layoutSlot layout))
+    removePathForcibly (layoutFresh layout)
+    createDirectoryIfMissing True (layoutFresh layout)
 
 {- | Move the fresh build into the slot, and give the WM binary's new
-path. The slot's old build goes.
+path. The slot's old build goes. A run that stopped between the two
+moves left the old build in @old@ and no slot: 'freshFolder' puts it
+back before the next build.
 -}
 replaceSlot :: Layout -> IO FilePath
 replaceSlot layout = do
-    let slot = layoutSlot layout
-        old = takeDirectory slot </> "old"
-    removePathForcibly old
+    removePathForcibly (oldSlot layout)
     hadSlot <- doesDirectoryExist slot
-    when hadSlot (renameDirectory slot old)
+    when hadSlot (renameDirectory slot (oldSlot layout))
     renameDirectory (layoutFresh layout) slot
-    when hadSlot (removePathForcibly old)
+        `onException` when hadSlot (renameDirectory (oldSlot layout) slot)
+    when hadSlot (removePathForcibly (oldSlot layout))
     pure (slotBinary slot)
+  where
+    slot = layoutSlot layout
+
+-- | Where the slot's old build waits while a new one moves in.
+oldSlot :: Layout -> FilePath
+oldSlot layout = takeDirectory (layoutSlot layout) </> "old"

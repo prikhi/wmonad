@@ -8,6 +8,9 @@ module WMonad.Cli.Start (
     compositorArgs,
 ) where
 
+import Data.ByteString qualified as BS
+import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
 import System.Directory (doesFileExist, findExecutablesInDirectories)
 import System.Exit (ExitCode (ExitFailure), exitWith)
 import System.Posix.Process (executeFile)
@@ -79,6 +82,8 @@ showLogOf env = \case
     layout = layoutOf env
     showLog = do
         let path = buildLog (layoutFresh layout)
+            (before, after) = framedOutput (envHome env) layout
         exists <- doesFileExist path
-        output <- if exists then readFile path else pure ""
-        showOutput (framedOutput (envHome env) layout output)
+        output <- if exists then BS.readFile path else pure BS.empty
+        showOutput (encode (before <> "\n") <> output <> encode (after <> "\n"))
+    encode = TE.encodeUtf8 . T.pack
