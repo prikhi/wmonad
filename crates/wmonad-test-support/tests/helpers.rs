@@ -138,7 +138,7 @@ fn until_filled_gives_up_naming_what_it_waited_for_and_its_turns() {
     let failed = assert_err!(
         "the wait for a slot no turn fills",
         panic::catch_unwind(|| {
-            until_filled_within(Duration::ZERO, "start", &mut None::<()>, |_| {})
+            until_filled_within(Duration::ZERO, "start", &mut None::<()>, |_| {});
         })
     );
     let message = assert_some!(
