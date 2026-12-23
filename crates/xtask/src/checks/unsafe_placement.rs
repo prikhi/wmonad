@@ -181,37 +181,43 @@ fn dependencies(manifest: &toml::Table) -> BTreeSet<String> {
 
 #[cfg(test)]
 mod tests {
+    use test_assert::{assert_contains, assert_len, assert_matches, assert_one};
+
     use super::*;
     use crate::refusal::report;
     use crate::support::write_file;
 
     /// A small crate tree, `wmonad-comp` (safe) and `wmonad-backend`
     /// (unsafe), then the given files.
+    #[track_caller]
     fn tree(files: &[(&str, &str)]) -> tempfile::TempDir {
         let dir = crate::support::tree(&[]);
-        let write = |path: &str, text: &str| write_file(&dir.path().join(path), text);
-        write(
-            "crates/wmonad-comp/Cargo.toml",
-            "[package]\nname = \"wmonad-comp\"\n\n[dependencies]\nsmithay = \"1\"\n",
-        );
-        write(
-            "crates/wmonad-comp/src/lib.rs",
-            "//! Policy.\n\n#![forbid(unsafe_code)]\n",
-        );
-        write(
-            "crates/wmonad-backend/Cargo.toml",
-            "[package]\nname = \"wmonad-backend\"\n",
-        );
-        write(
-            "crates/wmonad-backend/src/lib.rs",
-            "//! FFI.\n\npub fn f() {\n    // SAFETY: none needed.\n    unsafe { g() }\n}\n",
-        );
-        for (path, text) in files {
-            write(path, text);
+        let crates = [
+            (
+                "crates/wmonad-comp/Cargo.toml",
+                "[package]\nname = \"wmonad-comp\"\n\n[dependencies]\nsmithay = \"1\"\n",
+            ),
+            (
+                "crates/wmonad-comp/src/lib.rs",
+                "//! Policy.\n\n#![forbid(unsafe_code)]\n",
+            ),
+            (
+                "crates/wmonad-backend/Cargo.toml",
+                "[package]\nname = \"wmonad-backend\"\n",
+            ),
+            (
+                "crates/wmonad-backend/src/lib.rs",
+                "//! FFI.\n\npub fn f() {\n    // SAFETY: none needed.\n    unsafe { g() }\n}\n",
+            ),
+        ];
+        for (path, text) in crates.iter().chain(files) {
+            write_file(&dir.path().join(path), text);
         }
         dir
     }
 
+    /// What the check refuses in the small tree with `files`.
+    #[track_caller]
     fn refusals(files: &[(&str, &str)]) -> Vec<UnsafePlacement> {
         run(tree(files).path()).unwrap()
     }
@@ -251,8 +257,8 @@ mod tests {
             "crates/wmonad-comp/src/a/b.rs",
             "fn f() { unsafe { g() } }\n",
         )]);
-        assert_eq!(found.len(), 1, "{found:?}");
-        assert_eq!(found[0].place(), "crates/wmonad-comp/src/a/b.rs:1");
+        let only = assert_one!("the refusals of the word in a nested module", &found);
+        assert_eq!(only.place(), "crates/wmonad-comp/src/a/b.rs:1");
     }
 
     #[test]
@@ -264,9 +270,11 @@ mod tests {
                 path: PathBuf::from("crates/wmonad-comp/src/lib.rs")
             }]
         );
-        assert!(report(&found).contains(
-            "crates/wmonad-comp/src/lib.rs: the crate root lacks #![forbid(unsafe_code)].\n    Add it at the top of the crate root. (docs/agents/rust.md, Crates)"
-        ));
+        assert_contains!(
+            "the report of a crate root without the attribute",
+            "crates/wmonad-comp/src/lib.rs: the crate root lacks #![forbid(unsafe_code)].\n    Add it at the top of the crate root. (docs/agents/rust.md, Crates)",
+            &report(&found)
+        );
     }
 
     #[test]
@@ -305,18 +313,20 @@ mod tests {
     #[test]
     fn a_dev_dependency_on_the_backend_is_refused() {
         let manifest = "[package]\nname = \"wmonad-comp\"\n\n[dev-dependencies]\nwmonad-backend = { path = \"../wmonad-backend\" }\n";
-        assert_eq!(
-            refusals(&[("crates/wmonad-comp/Cargo.toml", manifest)]).len(),
-            1
+        assert_len!(
+            "the refusals of a dev-dependency on the backend",
+            1,
+            &refusals(&[("crates/wmonad-comp/Cargo.toml", manifest)])
         );
     }
 
     #[test]
     fn a_target_dependency_on_the_backend_is_refused() {
         let manifest = "[package]\nname = \"wmonad-comp\"\n\n[target.'cfg(unix)'.build-dependencies]\nwmonad-backend = \"1\"\n";
-        assert_eq!(
-            refusals(&[("crates/wmonad-comp/Cargo.toml", manifest)]).len(),
-            1
+        assert_len!(
+            "the refusals of a target's dependency on the backend",
+            1,
+            &refusals(&[("crates/wmonad-comp/Cargo.toml", manifest)])
         );
     }
 
@@ -332,9 +342,10 @@ mod tests {
                 "//! Spawn.\n\nfn f() { unsafe { g() } }\n",
             ),
         ]);
-        assert!(
-            report(&found).contains("`unsafe` in wmonad-spawn"),
-            "{found:?}"
+        assert_contains!(
+            "the report of the word in the retired spawn crate",
+            "`unsafe` in wmonad-spawn",
+            &report(&found)
         );
     }
 
@@ -349,9 +360,10 @@ mod tests {
     #[test]
     fn a_manifest_that_is_not_toml_is_an_error() {
         let dir = tree(&[("crates/wmonad-comp/Cargo.toml", "[package\n")]);
-        assert!(matches!(
+        assert_matches!(
+            "the run with a manifest that is not TOML",
             run(dir.path()),
             Err(UnsafePlacementError::Toml(TomlError::Parse { .. }))
-        ));
+        );
     }
 }

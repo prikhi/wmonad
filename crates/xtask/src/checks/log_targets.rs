@@ -101,6 +101,8 @@ fn check(path: &Path, text: &str) -> Vec<HandTarget> {
 
 #[cfg(test)]
 mod tests {
+    use test_assert::assert_ends_with;
+
     use super::*;
     use crate::refusal::report;
     use crate::support::{hide, tree};
@@ -112,6 +114,7 @@ mod tests {
     }
 
     /// Run the check on one file at `path` under a fresh root.
+    #[track_caller]
     fn refusals(path: &str, text: &str) -> Vec<HandTarget> {
         let dir = tree(&[(path, &fixture(text))]);
         run(&[dir.path().join(path)]).unwrap()
@@ -161,9 +164,11 @@ mod tests {
         let text = "fn f() {\n    info!(\n        {t}: \"a\",\n        \"x\"\n    );\n}\n";
         let found = refusals("crates/a/src/lib.rs", text);
         assert_eq!(lines(&found), [3]);
-        assert!(report(&found).ends_with(
-            ":3: a log target is written by hand.\n    Drop the target; the log hub maps the module path to it. Rules: docs/agents/logging.md, \"Rust\"."
-        ));
+        assert_ends_with!(
+            "the report of a hand-written name on the third line",
+            ":3: a log target is written by hand.\n    Drop the target; the log hub maps the module path to it. Rules: docs/agents/logging.md, \"Rust\".",
+            &report(&found)
+        );
     }
 
     #[test]

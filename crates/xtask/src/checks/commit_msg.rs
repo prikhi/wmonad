@@ -210,6 +210,8 @@ fn check(text: &str) -> Option<CommitMsg> {
 
 #[cfg(test)]
 mod tests {
+    use test_assert::{assert_len, assert_matches, assert_starts_with};
+
     use super::*;
 
     #[test]
@@ -243,10 +245,11 @@ mod tests {
     #[test]
     fn a_no_break_space_does_not_split_a_word() {
         assert_eq!(check("Fix\u{a0}the Crash\n\nWhy.\n"), None);
-        assert!(matches!(
+        assert_matches!(
+            "the refusal of a subject with a tab before a small word",
             check("Fix\tthe Crash\n\nWhy.\n"),
             Some(CommitMsg::NotTitleCase { .. })
-        ));
+        );
     }
 
     #[test]
@@ -258,7 +261,11 @@ mod tests {
         fs::write(&file, b"Fix The \xff Byte\n\nWhy.\n").unwrap();
         assert_eq!(run(&file).unwrap(), []);
         fs::write(&file, b"Fix the \xff byte\n\nWhy.\n").unwrap();
-        assert_eq!(run(&file).unwrap().len(), 1);
+        assert_len!(
+            "the refusals of a subject in small letters with a bad byte",
+            1,
+            &run(&file).unwrap()
+        );
     }
 
     #[test]
@@ -285,14 +292,16 @@ mod tests {
                 word: "the".to_owned()
             })
         );
-        assert!(matches!(
+        assert_matches!(
+            "the refusal of a subject with a conventional prefix",
             check("feat(wm): Match Tags\n\nWhy.\n"),
             Some(CommitMsg::NotTitleCase { .. })
-        ));
-        assert!(matches!(
+        );
+        assert_matches!(
+            "the refusal of a subject with a small word in brackets",
             check("Fix (the) Crash\n\nWhy.\n"),
             Some(CommitMsg::NotTitleCase { .. })
-        ));
+        );
     }
 
     #[test]
@@ -305,10 +314,11 @@ mod tests {
 
     #[test]
     fn an_issue_number_in_the_subject_is_refused() {
-        assert!(matches!(
+        assert_matches!(
+            "the refusal of a subject with an issue number",
             check("Fix #42 Crash\n\nWhy.\n"),
             Some(CommitMsg::IssueNumber(_))
-        ));
+        );
         assert_eq!(check("Fix # Crash\n\nWhy.\n"), None);
     }
 
@@ -352,10 +362,11 @@ mod tests {
             check("Fix The Crash\n\n- one\n- two\n"),
             Some(CommitMsg::OnlyList("- one".to_owned()))
         );
-        assert!(matches!(
+        assert_matches!(
+            "the refusal of a body that is only a numbered list",
             check("Fix The Crash\n\n1. one\n2) two\n"),
             Some(CommitMsg::OnlyList(_))
-        ));
+        );
         assert_eq!(
             check("Fix The Crash\n\n- one\n42\n"),
             Some(CommitMsg::OnlyList("- one".to_owned()))
@@ -372,9 +383,10 @@ mod tests {
             "\ncommit-msg: the subject ends with a full stop.\n\n    Fix The Crash.\n\nDrop the full stop.\n\nRules: docs/agents/commits-and-prs.md, \"The commit message\"\n\n"
         );
         let empty = vec![CommitMsg::Empty];
-        assert!(
-            CommitMsg::stderr(&empty)
-                .starts_with("\ncommit-msg: the message is empty.\n\n    \n\nWrite a subject line")
+        assert_starts_with!(
+            "the report of an empty message",
+            "\ncommit-msg: the message is empty.\n\n    \n\nWrite a subject line",
+            &CommitMsg::stderr(&empty)
         );
     }
 }

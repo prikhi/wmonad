@@ -99,6 +99,8 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, VersionsLockError> {
 
 #[cfg(test)]
 mod tests {
+    use test_assert::{assert_len, assert_matches};
+
     use super::*;
     use crate::refusal::report;
     use crate::support::Repo;
@@ -107,6 +109,7 @@ mod tests {
 
     /// A repository whose master holds `base` as the lock, or no lock, and
     /// a topic branch that writes `topic`, or removes the lock.
+    #[track_caller]
     fn branch(base: Option<&str>, topic: Option<&str>) -> Repo {
         let repo = Repo::init();
         let mut files = vec![("README.md", "base\n")];
@@ -124,6 +127,8 @@ mod tests {
         repo
     }
 
+    /// What the check refuses on that branch.
+    #[track_caller]
     fn refusals(base: Option<&str>, topic: Option<&str>) -> Vec<VersionsLock> {
         run(branch(base, topic).path(), "master").unwrap()
     }
@@ -149,8 +154,16 @@ mod tests {
             report(&changed),
             "\nversions-lock: protocol/versions.lock: the line `1.0 fnv1a64:0000000000000001` changed or went.\n    Put it back as it was: a line is never edited or removed (ADR 0012). A schema that changed takes a new version, which `just gen` adds."
         );
-        assert_eq!(refusals(Some(BASE), Some("# A comment.\n")).len(), 1);
-        assert_eq!(refusals(Some(BASE), None).len(), 1);
+        assert_len!(
+            "the refusals of a lock that keeps only its comment",
+            1,
+            &refusals(Some(BASE), Some("# A comment.\n"))
+        );
+        assert_len!(
+            "the refusals of a branch that removes the lock",
+            1,
+            &refusals(Some(BASE), None)
+        );
         // Positive control: a comment that changes leaves every line.
         assert_eq!(
             refusals(
@@ -164,17 +177,19 @@ mod tests {
     #[test]
     fn waits_an_unknown_base_or_an_unreadable_lock_is_an_error() {
         let repo = branch(Some(BASE), Some(BASE));
-        assert!(matches!(
+        assert_matches!(
+            "the run against a base that is not there",
             run(repo.path(), "no-such-branch"),
             Err(VersionsLockError::Git { .. })
-        ));
+        );
         let broken = branch(Some(BASE), Some("1.0\n"));
-        assert!(matches!(
+        assert_matches!(
+            "the run on a lock whose first line has no hash",
             run(broken.path(), "master"),
             Err(VersionsLockError::Lock(LockError::Malformed {
                 line: 1,
                 ..
             }))
-        ));
+        );
     }
 }

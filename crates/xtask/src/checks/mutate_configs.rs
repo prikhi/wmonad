@@ -349,11 +349,14 @@ fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use test_assert::{assert_err, assert_len, assert_matches, assert_not_elem, assert_some};
+
     use super::*;
     use crate::support::{Repo, write_file};
 
     /// A root with every settings file, and a `checks/test-checks` that
     /// passes only while `Cargo.toml` denies `unwrap_used`.
+    #[track_caller]
     fn root() -> tempfile::TempDir {
         let dir = crate::support::tree(&[]);
         let write = |path: &str, text: &str| write_file(&dir.path().join(path), text);
@@ -421,15 +424,15 @@ mod tests {
     #[test]
     fn a_mutant_changes_only_its_setting() {
         let found = mutants(root().path()).unwrap();
-        let allowed = found
-            .iter()
-            .find(|m| m.name == "Cargo.toml: todo allowed")
-            .unwrap();
+        let allowed = assert_some!(
+            "the mutant that allows todo",
+            found.iter().find(|m| m.name == "Cargo.toml: todo allowed")
+        );
         assert_eq!(
             allowed.text,
             "[lints]\npedantic = { level = \"warn\", priority = -1 }\nnursery = { level = \"warn\", priority = -1 }\nunwrap_used = \"deny\"\ntodo = \"allow\"\nother = \"warn\"\n"
         );
-        let dropped = &found[0];
+        let dropped = assert_some!("the first mutant", found.first());
         assert_eq!(dropped.text, "- modules:\n- ignore: {}\n");
     }
 
@@ -437,7 +440,11 @@ mod tests {
     fn a_stale_deny_edit_is_an_error() {
         let dir = root();
         fs::write(dir.path().join("deny.toml"), "exclude-dev = false\n").unwrap();
-        assert!(matches!(mutants(dir.path()), Err(MutateError::Stale(_))));
+        assert_matches!(
+            "the mutants of a deny file without the edited text",
+            mutants(dir.path()),
+            Err(MutateError::Stale(_))
+        );
     }
 
     #[test]
@@ -448,10 +455,11 @@ mod tests {
             "[lints]\nunwrap_used = \"deny\"\n",
         )
         .unwrap();
-        assert!(matches!(
+        assert_matches!(
+            "the mutants of a manifest without the lint groups",
             mutants(dir.path()),
             Err(MutateError::StaleGroup("pedantic"))
-        ));
+        );
     }
 
     #[test]
@@ -468,10 +476,11 @@ mod tests {
     fn waits_only_the_setting_the_tests_depend_on_is_killed() {
         let survivors = run(root().path()).unwrap();
         let names: Vec<&str> = survivors.iter().map(|s| s.0.as_str()).collect();
-        assert_eq!(names.len(), 11, "{names:?}");
-        assert!(
-            !names.contains(&"Cargo.toml: unwrap_used allowed"),
-            "{names:?}"
+        assert_len!("the names of the mutants that survived", 11, &names);
+        assert_not_elem!(
+            "the names of the mutants that survived",
+            &"Cargo.toml: unwrap_used allowed",
+            &names
         );
     }
 
@@ -481,14 +490,22 @@ mod tests {
         let dir = root();
         let cargo = dir.path().join("Cargo.toml");
         fs::set_permissions(&cargo, fs::Permissions::from_mode(0o444)).unwrap();
-        assert_eq!(run(dir.path()).unwrap().len(), 11);
+        assert_len!(
+            "the mutants that survived with a read-only manifest",
+            11,
+            &run(dir.path()).unwrap()
+        );
     }
 
     #[test]
     fn waits_tests_that_fail_unmutated_are_an_error() {
         let dir = root();
         fs::write(dir.path().join("checks/test-checks"), "exit 1\n").unwrap();
-        assert!(matches!(run(dir.path()), Err(MutateError::Baseline)));
+        assert_matches!(
+            "the run with table tests that fail unmutated",
+            run(dir.path()),
+            Err(MutateError::Baseline)
+        );
     }
 
     /// A file that `trigger` covers: the file itself, or `name` in the
@@ -504,6 +521,7 @@ mod tests {
     /// A repository whose `topic` branch leaves `master` after a commit
     /// that holds a file for every trigger, so a branch may change or
     /// remove each.
+    #[track_caller]
     fn topic() -> Repo {
         let repo = Repo::init();
         let mut paths: Vec<String> = EXPECTED_TRIGGERS
@@ -593,7 +611,10 @@ mod tests {
     #[test]
     fn waits_an_unknown_base_is_an_error() {
         let repo = topic();
-        settings_changed(repo.path(), "no-such-branch").unwrap_err();
+        assert_err!(
+            "the answer against a base that is not there",
+            settings_changed(repo.path(), "no-such-branch")
+        );
         // Positive control: the same repository answers for a real base.
         settings_changed(repo.path(), "master").unwrap();
     }
