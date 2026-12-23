@@ -54,10 +54,13 @@ and `3` is `HelloRefused`. The schema numbers every other message type,
 under the protocol version, so a type the agreed version lacks is a
 decode error, like an unknown variant (ADR 0007).
 
-**The hello, frozen.** Keys 1 to 15 of the three messages never change
-meaning, and a key added there later is `optional`. A hello key never
-carries bulk data, so the hello stays far below its cap: what is not
-needed to agree on a version goes in `SessionStart`.
+**The hello, frozen.** Every key of the three messages never changes
+meaning, whatever its number, because a hello is read before a version
+says what a key means. A key added later is `optional`, and takes a
+number from 1 to 23, which CBOR writes in one byte (RFC 8949, section
+3). A hello key never carries bulk data, so the hello stays far below
+its cap: what is not needed to agree on a version goes in
+`SessionStart`.
 
 - `Hello`, from the WM: `1 versions`, a list of `{1 major, 2 max_minor}`,
   never empty, and `2 build`, an optional string such as the WM
@@ -116,7 +119,8 @@ wmonad's readers keep this today, pinned by their shared tests (#363).
 
 **Conformance.** The shared vectors (#19) hold hellos that are never
 edited, and messages with unknown keys of every CBOR type for a reader to
-skip. A check fails if keys 1 to 15 or types 1 to 3 change.
+skip. A check fails if a key of the three hello messages, or a type
+from 1 to 3, changes.
 
 ## Evidence
 
@@ -199,4 +203,6 @@ use, and 1 MiB leaves room for keys 3 to 15.
 
 - 2026-12-22: a frozen 1 MiB cap for hello frames and a versioned cap,
   16 MiB at first, for every later frame, in place of one frozen 16 MiB
-  cap. Asked of the owner in session (#369).
+  cap. Every key of the hello messages is frozen, not keys 1 to 15, and a
+  new one takes a number from 1 to 23. Asked of the owner in session
+  (#369).
