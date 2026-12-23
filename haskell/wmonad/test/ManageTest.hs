@@ -15,7 +15,7 @@ import Effectful (runEff)
 import Test.Assert (assertLength, assertMatch, assertMatch_, matching)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
-import WMonad.Core (Config (configBorders), Effect, Event (Event), EventKind (OutputConnected, Started, WindowOpened), defaultConfig, run)
+import WMonad.Core (Config (configBorders), Effect, Event (Event), EventKind (OutputConnected, Started, WindowOpened), defaultConfig)
 import WMonad.Core.Layout (Borders (Borders, bordersName, bordersPick), Framing (framingAlone), Rect (Rect))
 import WMonad.Core.Model (emptyModel)
 import WMonad.Core.Model.Tag (mkOutputId)
@@ -30,7 +30,8 @@ import WMonad.Runtime.Frame (Frame (frameNumber), FrameError (ZeroLength), encod
 import WMonad.Runtime.Hello (Agreed (Agreed))
 import WMonad.Runtime.Manage (ServeEnd (BadFrame, Closed, UnexpectedFrame), serve, wireCommand)
 import WMonad.Runtime.Socket (runScriptedSocket)
-import WMonad.Test (plainProps, window)
+import WMonad.Test (plainProps, runUnlogged, window)
+import WMonad.Test.Session (sessionStart)
 
 tests :: TestTree
 tests =
@@ -40,6 +41,7 @@ tests =
         , testCase "the model carries over from one cycle to the next" twoCycles
         , testCase "a cycle in which no step runs answers with the model as it stands" emptyCycle
         , testCase "records follow the answer, under the filter the compositor set" records
+        , testCase "a step's own records go in the cycle's batch" coreRecords
         , testCase "a step that throws is dropped with an error record, and the cycle is answered" throwing
         , testCase "a step that overflows the stack is dropped like any other" overflowing
         , testCase "the steps after a dropped one start from the model before it" afterDropped
@@ -48,11 +50,8 @@ tests =
         , testCase "serving ends on a closed socket, an unexpected frame or a bad one" ends
         ]
 
-start :: S.SessionStart
-start = S.SessionStart 7 1 (S.SessionStartFacts True False) (S.Clock 2000 1766000000000)
-
 agreed :: Agreed
-agreed = Agreed 1 0 start
+agreed = Agreed 1 0 sessionStart
 
 screen :: O.Rect
 screen = O.Rect 0 0 1000 800
@@ -87,7 +86,7 @@ decodeSent bytes = case takeFrame S.frameCap bytes of
 -- | The core's commands after these events, from the session's start.
 coreCommands :: Config -> [EventKind] -> [S.Command]
 coreCommands config kinds =
-    let (_, effects) = run config emptyModel (Event (Time 2000) (Started (Seed 7)) : [Event (Time 5) kind | kind <- kinds])
+    let (_, effects) = runUnlogged config emptyModel (Event (Time 2000) (Started (Seed 7)) : [Event (Time 5) kind | kind <- kinds])
      in map wireCommand (lastOf effects)
   where
     lastOf :: [[Effect]] -> [Effect]
@@ -135,6 +134,12 @@ records = do
 -- | Borders that throw once a second window shares the screen.
 crowdThrows :: Config
 crowdThrows = defaultConfig{configBorders = Borders{bordersName = bordersName (configBorders defaultConfig), bordersPick = \framing -> framingAlone framing || error "boom"}}
+
+coreRecords :: Assertion
+coreRecords = do
+    (_, sent) <- served defaultConfig [warnings 1, cycleOf 1 5 [connected, opened 1, opened 1]]
+    recs <- assertMatch "the frames sent when a window id opens twice" (matching "the answer, then a batch of records" (\case [Finish _, Batch (L.LogBatch recs 0 1)] -> Just recs; _ -> Nothing)) sent
+    map (\r -> (L.logRecordLevel r, L.logRecordTarget r)) recs @?= [(L.LevelWarn, "wm.core")]
 
 throwing :: Assertion
 throwing = do

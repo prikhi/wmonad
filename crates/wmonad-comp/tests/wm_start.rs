@@ -9,45 +9,22 @@
 
 use std::os::unix::process::ExitStatusExt as _;
 use std::process::ExitStatus;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use smithay::reexports::calloop::EventLoop;
 use test_assert::{assert_matches, assert_none, assert_that};
 use wmonad_comp::wm::exchange::HelloFailure;
 use wmonad_comp::wm::hello::ours;
 use wmonad_comp::wm::start::{FailedStart, Joined, StartFailure, StartTimes, WmStart, start_wm};
-use wmonad_proto::generated::session::{
-    Clock, HelloAck, HelloVersion, SessionStart, SessionStartFacts,
-};
-use wmonad_test_support::wm::FakeWmProgram;
-
-/// How long a test drives the event loop before it gives up.
-const GIVE_UP: Duration = Duration::from_secs(10);
+use wmonad_proto::generated::session::HelloAck;
+use wmonad_test_support::turns::until_filled;
+use wmonad_test_support::wm::{FakeWmProgram, session_start, version as v};
 
 /// A deadline and a grace period that no test reaches.
 const PATIENT: StartTimes = StartTimes {
     hello_deadline: Duration::from_secs(3600),
     kill_grace: Duration::from_secs(3600),
 };
-
-const fn start() -> SessionStart {
-    SessionStart {
-        rng_seed: 7,
-        spawn: 1,
-        facts: SessionStartFacts {
-            nested: true,
-            xwayland: false,
-        },
-        clock: Clock {
-            monotonic: 2000,
-            unix: 1_766_000_000_000,
-        },
-    }
-}
-
-const fn v(major: u32, max_minor: u32) -> HelloVersion {
-    HelloVersion { major, max_minor }
-}
 
 /// Start `program` as the WM and drive the event loop until the start
 /// ends.
@@ -61,24 +38,15 @@ fn run(program: &FakeWmProgram, times: StartTimes) -> WmStart {
         program.args(),
         times,
         ours(),
-        start(),
+        session_start(),
         |end, slot: &mut Option<WmStart>| *slot = Some(end),
     )
     .expect("start the WM");
-    let mut end = None;
-    let give_up = Instant::now() + GIVE_UP;
-    let mut turns = 0;
-    while end.is_none() {
-        assert!(
-            Instant::now() < give_up,
-            "the start did not end after {turns} dispatches"
-        );
+    until_filled("end of the start", &mut None, |end| {
         event_loop
-            .dispatch(Some(Duration::from_millis(100)), &mut end)
+            .dispatch(Some(Duration::from_millis(100)), end)
             .expect("dispatch");
-        turns += 1;
-    }
-    end.expect("the end")
+    })
 }
 
 /// The failure of a start that failed.
