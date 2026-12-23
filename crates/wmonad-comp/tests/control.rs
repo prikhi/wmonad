@@ -15,6 +15,10 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 
 use serde_json::Value;
+use test_assert::{
+    assert_contains, assert_elem, assert_exactly, assert_matches, assert_not_elem, assert_one,
+    assert_some, assert_that, hint,
+};
 use tracing::level_filters::LevelFilter;
 use wmonad_comp::ControlError;
 use wmonad_comp::headless::Headless;
@@ -67,13 +71,17 @@ fn control_socket_appears_only_once_it_listens() {
         .expect("name")
         .to_string_lossy()
         .into_owned();
-    assert!(
-        seen.contains(&("moved", final_name.clone())),
-        "the socket arrives by a rename: {seen:?}"
+    // The socket arrives by a rename.
+    assert_elem!(
+        "the events in the socket's folder",
+        &("moved", final_name.clone()),
+        &seen
     );
-    assert!(
-        !seen.contains(&("created", final_name)),
-        "the socket's own name is never created before it listens: {seen:?}"
+    // The socket's own name is never created before it listens.
+    assert_not_elem!(
+        "the events in the socket's folder",
+        &("created", final_name),
+        &seen
     );
     // Positive control: it accepts at once.
     UnixStream::connect(&path).expect("connect");
@@ -96,10 +104,10 @@ fn control_refuses_a_file_in_place_of_its_directory() {
     let runtime = tempfile::tempdir().expect("runtime dir");
     fs::write(runtime.path().join("wmonad"), "").expect("file");
     let mut headless = Headless::new(1).expect("headless");
-    let result = headless.listen_control(runtime.path(), OsStr::new("wayland-test"));
-    assert!(
-        matches!(result, Err(ControlError::NotOurs(_))),
-        "{result:?}"
+    assert_matches!(
+        "the listening over a file in place of the folder",
+        headless.listen_control(runtime.path(), OsStr::new("wayland-test")),
+        Err(ControlError::NotOurs(_))
     );
 }
 
@@ -109,10 +117,10 @@ fn control_refuses_a_directory_symlink() {
     let elsewhere = tempfile::tempdir().expect("elsewhere");
     std::os::unix::fs::symlink(elsewhere.path(), runtime.path().join("wmonad")).expect("link");
     let mut headless = Headless::new(1).expect("headless");
-    let result = headless.listen_control(runtime.path(), OsStr::new("wayland-test"));
-    assert!(
-        matches!(result, Err(ControlError::NotOurs(_))),
-        "{result:?}"
+    assert_matches!(
+        "the listening over a link in place of the folder",
+        headless.listen_control(runtime.path(), OsStr::new("wayland-test")),
+        Err(ControlError::NotOurs(_))
     );
 }
 
@@ -120,16 +128,16 @@ fn control_refuses_a_directory_symlink() {
 fn control_needs_an_absolute_runtime_dir_and_a_plain_display_name() {
     let runtime = tempfile::tempdir().expect("runtime dir");
     let mut headless = Headless::new(1).expect("headless");
-    let relative = headless.listen_control(Path::new("run"), OsStr::new("wayland-test"));
-    assert!(
-        matches!(relative, Err(ControlError::NoRuntimeDir)),
-        "{relative:?}"
+    assert_matches!(
+        "the listening in a relative runtime folder",
+        headless.listen_control(Path::new("run"), OsStr::new("wayland-test")),
+        Err(ControlError::NoRuntimeDir)
     );
     for name in ["", "../wayland-0", "a/b", ".hidden"] {
-        let result = headless.listen_control(runtime.path(), OsStr::new(name));
-        assert!(
-            matches!(result, Err(ControlError::DisplayName(_))),
-            "{name}: {result:?}"
+        assert_matches!(
+            hint: hint!("the listening for the display named").with(format_args!("{name:?}")),
+            headless.listen_control(runtime.path(), OsStr::new(name)),
+            Err(ControlError::DisplayName(_))
         );
     }
 }
@@ -150,10 +158,20 @@ fn control_replaces_a_stale_socket_file() {
 #[test]
 fn control_socket_is_removed_with_the_compositor() {
     let fixture = Fixture::new();
-    assert!(fixture.path.exists());
+    assert_that!(
+        "the socket's path while the compositor runs",
+        "a path that exists",
+        &fixture.path,
+        |path| path.exists()
+    );
     let Fixture { headless, path, .. } = fixture;
     drop(headless);
-    assert!(!path.exists());
+    assert_that!(
+        "the socket's path after the compositor is gone",
+        "a path that does not exist",
+        &path,
+        |path| !path.exists()
+    );
 }
 
 #[test]
@@ -193,12 +211,11 @@ fn control_log_level_refuses_a_regex_and_keeps_the_filter() {
         r#"{"request":"log-level","set":"comp.in.*=debug"}"#,
     );
     assert_eq!(refused["error"], "directive");
-    assert!(
-        refused["message"]
-            .as_str()
-            .is_some_and(|m| m.contains("comp.in.*")),
-        "{refused}"
+    let message = assert_some(
+        &hint!("the message, as text, of the refusal").with(&refused),
+        refused.get("message").and_then(Value::as_str),
     );
+    assert_contains!("the refusal's message", "comp.in.*", message);
     assert_eq!(filter.current().to_string(), "info");
 }
 
@@ -226,7 +243,10 @@ fn control_dump_state_lists_the_outputs() {
     let mut control = fixture.connect();
     let reply = control.ask(&mut fixture.headless, r#"{"request":"dump-state"}"#);
     assert_eq!(reply["reply"], "dump-state");
-    let outputs = reply["outputs"].as_array().expect("outputs");
+    let outputs = assert_some(
+        &hint!("the outputs, as an array, of the reply").with(&reply),
+        reply.get("outputs").and_then(Value::as_array),
+    );
     let names: Vec<&str> = outputs.iter().filter_map(|o| o["name"].as_str()).collect();
     assert_eq!(names, ["headless-1", "headless-2"]);
     assert_eq!(outputs[1]["geometry"]["x"], 1920);
@@ -267,10 +287,12 @@ fn control_answers_lines_in_order_and_skips_blank_ones() {
     let mut control = fixture.connect();
     control.send("{\"request\":\"version\"}\r\n\n   \n{\"request\":\"exec\"}\n");
     control.exchange(&mut fixture.headless);
-    let replies = control.take_replies();
-    assert_eq!(replies.len(), 2, "{replies:?}");
-    assert_eq!(replies[0]["reply"], "version");
-    assert_eq!(replies[1]["error"], "unknown-request");
+    let [version, unknown] = assert_exactly!(
+        "the replies to two requests among blank lines",
+        control.take_replies()
+    );
+    assert_eq!(version["reply"], "version");
+    assert_eq!(unknown["error"], "unknown-request");
 }
 
 #[test]
@@ -285,10 +307,17 @@ fn control_answers_a_last_line_without_a_newline() {
     for _ in 0..ROUNDS {
         control.exchange(&mut fixture.headless);
     }
-    let replies = control.take_replies();
-    assert_eq!(replies.len(), 1, "{replies:?}");
-    assert_eq!(replies[0]["reply"], "version");
-    assert!(control.closed());
+    let reply = assert_one!(
+        "the replies to a last line without a newline",
+        control.take_replies()
+    );
+    assert_eq!(reply["reply"], "version");
+    assert_that!(
+        "the client after its last line was answered",
+        "a connection the compositor closed",
+        &control,
+        Control::closed
+    );
 }
 
 #[test]
@@ -299,10 +328,14 @@ fn control_refuses_a_too_long_line_and_closes() {
     for _ in 0..ROUNDS {
         control.exchange(&mut fixture.headless);
     }
-    let replies = control.take_replies();
-    assert_eq!(replies.len(), 1, "{replies:?}");
-    assert_eq!(replies[0]["error"], "too-long");
-    assert!(control.closed(), "the connection is closed");
+    let reply = assert_one!("the replies to a too long line", control.take_replies());
+    assert_eq!(reply["error"], "too-long");
+    assert_that!(
+        "the client that sent a too long line",
+        "a connection the compositor closed",
+        &control,
+        Control::closed
+    );
 }
 
 #[test]
@@ -310,7 +343,10 @@ fn control_keeps_answering_after_mod_q() {
     let mut fixture = Fixture::new();
     let mut control = fixture.connect();
     fixture.headless.key(LEFT_META.xkb(), true);
-    assert!(fixture.headless.key(Q.xkb(), true).is_some());
+    assert_some!(
+        "the reserved action of mod+q",
+        fixture.headless.key(Q.xkb(), true)
+    );
     fixture.headless.key(Q.xkb(), false);
     fixture.headless.key(LEFT_META.xkb(), false);
     let reply = control.ask(&mut fixture.headless, r#"{"request":"version"}"#);
@@ -321,6 +357,7 @@ fn control_keeps_answering_after_mod_q() {
 /// write, and read the replies as they come only when `reading`. Then read
 /// what is left. Returns how many replies arrived and whether the
 /// compositor closed the connection.
+#[track_caller]
 fn flood(reading: bool, count: usize) -> (usize, bool) {
     let mut fixture = Fixture::new();
     let mut control = fixture.connect();
@@ -382,10 +419,14 @@ fn control_serves_128_clients_and_tells_the_next_one_it_is_busy() {
 
     let mut extra = fixture.connect_sending("{\"request\":\"version\"}\n");
     extra.exchange(&mut fixture.headless);
-    let replies = extra.take_replies();
-    assert_eq!(replies.len(), 1, "{replies:?}");
-    assert_eq!(replies[0]["error"], "busy");
-    assert!(extra.closed(), "the 129th client is closed");
+    let busy = assert_one!("the replies to the 129th client", extra.take_replies());
+    assert_eq!(busy["error"], "busy");
+    assert_that!(
+        "the 129th client",
+        "a connection the compositor closed",
+        &extra,
+        Control::closed
+    );
 
     // A client that leaves makes room for one more.
     clients.pop();

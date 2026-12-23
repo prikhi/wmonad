@@ -4,8 +4,12 @@ use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, ExitStatus};
 
+use test_assert::{
+    assert_contains, assert_ends_with, assert_err, assert_len, assert_ok, assert_one,
+    assert_starts_with, assert_that, hint,
+};
 use wmonad_comp::log::{
     Hub, JsonlCaps, JsonlSink, KEEP_FILES, LATEST, Process, ROTATE_BYTES, Sink, log_dir,
 };
@@ -15,20 +19,25 @@ use wmonad_test_support::fs::mode;
 
 use crate::{draft, wall0};
 
+/// The names of the entries of `dir`, sorted.
+#[track_caller]
 fn names(dir: &Path) -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(dir)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().into_string().unwrap())
-        .collect();
+    let mut names = Vec::new();
+    // A loop, not a `map`: a closure does not track its caller.
+    for entry in fs::read_dir(dir).unwrap() {
+        names.push(entry.unwrap().file_name().into_string().unwrap());
+    }
     names.sort();
     names
 }
 
 /// Write one record with `message` through `sink`.
+#[track_caller]
 fn write(sink: &mut JsonlSink, message: &str) -> std::io::Result<()> {
     let hub = Hub::new(FakeClock::at(wall0()));
     hub.record(Process::Comp, draft(message));
-    sink.write(&hub.ring()[0], wall0())
+    let record = assert_one!("the ring after one record", hub.ring());
+    sink.write(&record, wall0())
 }
 
 #[test]
@@ -90,7 +99,10 @@ fn opening_makes_a_private_dir_a_private_file_and_the_latest_link() {
         PathBuf::from("wmonad-1.jsonl")
     );
     let text = fs::read_to_string(dir.join(LATEST)).unwrap();
-    let value: serde_json::Value = serde_json::from_str(text.trim_end()).unwrap();
+    let value: serde_json::Value = assert_ok(
+        &hint!("the JSON read from the session file's text").with(format_args!("{text:?}")),
+        serde_json::from_str(text.trim_end()),
+    );
     assert_eq!(value["msg"], "hello");
     assert_eq!(value["wall"], "2026-12-21T08:00:00Z");
 }
@@ -127,7 +139,11 @@ fn a_full_file_rotates_and_old_files_are_pruned() {
     }
     let files = names(tmp.path());
     let numbered: Vec<&String> = files.iter().filter(|n| n.starts_with("wmonad-")).collect();
-    assert_eq!(numbered.len(), 3, "{files:?}");
+    assert_len(
+        &hint!("the numbered files among").with(format_args!("{files:?}")),
+        3,
+        &numbered,
+    );
     let newest = sink.path();
     assert_eq!(
         fs::read_link(tmp.path().join(LATEST)).unwrap(),
@@ -135,11 +151,16 @@ fn a_full_file_rotates_and_old_files_are_pruned() {
     );
     for name in numbered {
         let text = fs::read_to_string(tmp.path().join(name)).unwrap();
-        assert!(text.len() <= 300, "{name} has {} bytes", text.len());
-        assert!(text.ends_with('\n'));
+        assert_that(
+            &hint!("the length in bytes of the file").with(name),
+            &hint!("at most 300 bytes"),
+            &text.len(),
+            |len| *len <= 300,
+        );
+        assert_ends_with(&hint!("the text of the file").with(name), "\n", &text);
     }
     let last = fs::read_to_string(&newest).unwrap();
-    assert!(last.contains("record 19"));
+    assert_contains!("the text of the newest file", "record 19", &last);
 }
 
 #[test]
@@ -184,18 +205,20 @@ fn a_failed_link_leaves_no_staged_link() {
     write(&mut sink, "first").unwrap();
     assert_eq!(names(tmp.path()), ["latest.jsonl", "wmonad-1.jsonl"]);
     let notes = sink.take_notes();
-    assert!(
-        notes
+    assert_that!(
+        "the sink's notes after a failed link",
+        "a note that holds \"could not update latest.jsonl\"",
+        &notes,
+        |notes| notes
             .iter()
-            .any(|n| n.contains("could not update latest.jsonl")),
-        "{notes:?}"
+            .any(|n| n.contains("could not update latest.jsonl"))
     );
     write(&mut sink, "still written").unwrap();
     assert_eq!(sink.take_notes(), Vec::<String>::new());
-    assert!(
-        fs::read_to_string(sink.path())
-            .unwrap()
-            .contains("still written")
+    assert_contains!(
+        "the session file's text after a failed link",
+        "still written",
+        &fs::read_to_string(sink.path()).unwrap()
     );
 }
 
@@ -214,11 +237,14 @@ fn an_unusable_dir_fails_to_open() {
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join("file");
     fs::write(&file, "").unwrap();
-    let err = JsonlSink::open(&file.join("logs"), JsonlCaps::default()).unwrap_err();
-    assert!(
-        err.to_string()
-            .starts_with("could not set up the log directory"),
-        "{err}"
+    let err = assert_err!(
+        "the sink opened in a folder under a file",
+        JsonlSink::open(&file.join("logs"), JsonlCaps::default())
+    );
+    assert_starts_with!(
+        "the error of a sink opened under a file",
+        "could not set up the log directory",
+        &err.to_string()
     );
 }
 
@@ -235,6 +261,7 @@ const HISTORY: [&str; 4] = [
 ];
 
 /// Fill `dir` with the history files.
+#[track_caller]
 fn write_history(dir: &Path) {
     for name in HISTORY {
         fs::write(dir.join(name), format!("{{\"history\":\"{name}\"}}\n")).unwrap();
@@ -242,6 +269,7 @@ fn write_history(dir: &Path) {
 }
 
 /// Check every history file is still there, unchanged.
+#[track_caller]
 fn assert_history(dir: &Path) {
     for name in HISTORY {
         let text = fs::read_to_string(dir.join(name)).unwrap();
@@ -252,6 +280,7 @@ fn assert_history(dir: &Path) {
 /// Run the test `name` of this binary again as a child, with `dir` in
 /// [`CHILD_DIR`] and a file size limit of a few KiB standing in for a
 /// full disk: writes past it fail with EFBIG once SIGXFSZ is ignored.
+#[track_caller]
 fn run_child(name: &str, dir: &Path) {
     let status = Command::new("/bin/sh")
         .arg("-c")
@@ -261,7 +290,12 @@ fn run_child(name: &str, dir: &Path) {
         .env(CHILD_DIR, dir)
         .status()
         .unwrap();
-    assert!(status.success(), "the child failed: {status}");
+    assert_that!(
+        "the exit status of the child",
+        "a success",
+        &status,
+        ExitStatus::success
+    );
 }
 
 /// The last 60 characters of `text`, for a short failure message.
@@ -293,13 +327,19 @@ fn waits_a_full_disk_keeps_the_history() {
         ]
     );
     let live = fs::read_to_string(tmp.path().join("wmonad-5.jsonl")).unwrap();
-    assert!(
-        !live.is_empty() && live.ends_with('\n'),
-        "the live file ends {:?}",
-        tail(&live)
+    // The last characters stand for the file: they are empty only when it
+    // is, and end as it does.
+    assert_that!(
+        "the end of the live file",
+        "a text that is not empty and ends with a line break",
+        &tail(&live),
+        |end| !end.is_empty() && end.ends_with('\n')
     );
     for line in live.lines() {
-        serde_json::from_str::<serde_json::Value>(line).unwrap();
+        assert_ok(
+            &hint!("the JSON read from the live file's line").with(line),
+            serde_json::from_str::<serde_json::Value>(line),
+        );
     }
 }
 
@@ -317,7 +357,12 @@ fn full_disk_child(dir: &Path) {
             failures += 1;
         }
     }
-    assert!(failures > 100, "only {failures} writes failed");
+    assert_that!(
+        "the count of writes that failed",
+        "more than 100",
+        &failures,
+        |failures| *failures > 100
+    );
 }
 
 #[test]
@@ -334,7 +379,7 @@ fn waits_a_failed_write_after_a_rotation_prunes_nothing() {
     );
     assert_history(tmp.path());
     let live = fs::read_to_string(tmp.path().join("wmonad-5.jsonl")).unwrap();
-    assert!(live.contains("short"), "{live:?}");
+    assert_contains!("the live file after a failed write", "short", &live);
 }
 
 /// Write one short line, then one too big for the file size limit: it
@@ -346,7 +391,10 @@ fn rotation_child(dir: &Path) {
     };
     let mut sink = JsonlSink::open(dir, caps).unwrap();
     write(&mut sink, "short").unwrap();
-    let err = write(&mut sink, &"z".repeat(20_000)).unwrap_err();
+    let err = assert_err!(
+        "the write of a line over the file size limit",
+        write(&mut sink, &"z".repeat(20_000))
+    );
     assert_eq!(err.raw_os_error(), Some(27), "{err}");
 }
 

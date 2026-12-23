@@ -9,15 +9,17 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::{AsRawFd, OwnedFd};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::time::Duration;
 
+use test_assert::{assert_elem, assert_exit, assert_not_elem, assert_starts_with, assert_that};
 use wmonad_comp::wm::Wm;
 
 /// How long a read on the WM's socket may wait for the shell child.
 const READ_WAIT: Duration = Duration::from_secs(5);
 
 /// What `/proc` shows for an fd of this process, such as `socket:[1234]`.
+#[track_caller]
 fn fd_link(fd: &impl AsRawFd) -> String {
     let path = format!("/proc/self/fd/{}", fd.as_raw_fd());
     std::fs::read_link(path)
@@ -29,6 +31,7 @@ fn fd_link(fd: &impl AsRawFd) -> String {
 /// The fd links of a fresh `/bin/sh` child, which gets `stdin`. The fd
 /// that the shell opened to list the directory is gone by the time
 /// `readlink` reaches it, so a failed `readlink` is skipped.
+#[track_caller]
 fn child_fd_links(stdin: Stdio) -> Vec<String> {
     let output = Command::new("/bin/sh")
         .args([
@@ -38,7 +41,7 @@ fn child_fd_links(stdin: Stdio) -> Vec<String> {
         .stdin(stdin)
         .output()
         .expect("run the listing child");
-    assert!(output.status.success(), "listing child failed: {output:?}");
+    assert_exit!("the listing child", 0, &output);
     String::from_utf8(output.stdout)
         .expect("utf-8 listing")
         .lines()
@@ -68,27 +71,38 @@ fn waits_wm_talks_over_its_stdin_socket() {
     let mut rest = Vec::new();
     reader.read_to_end(&mut rest).expect("read to end of file");
     assert_eq!(rest, b"");
-    assert!(wm.child_mut().wait().expect("wait").success());
+    assert_that!(
+        "the exit status of the WM that answered",
+        "a success",
+        &wm.child_mut().wait().expect("wait"),
+        ExitStatus::success
+    );
 }
 
 #[test]
 fn waits_later_children_do_not_inherit_the_compositor_end() {
     let mut wm = Wm::spawn("/bin/sh", ["-c", "read line"]).expect("spawn the WM");
     let ours = fd_link(wm.socket());
-    assert!(ours.starts_with("socket:["), "unexpected link {ours}");
+    assert_starts_with!("the link of the compositor's end", "socket:[", &ours);
 
     // Positive control: a child given the compositor's end does list it.
     let given = OwnedFd::from(wm.socket().try_clone().expect("clone"));
     let with_it = child_fd_links(Stdio::from(given));
-    assert!(with_it.contains(&ours), "{ours} missing from {with_it:?}");
+    assert_elem!(
+        "the fd links of a child given the compositor's end",
+        &ours,
+        &with_it
+    );
 
     let without_it = child_fd_links(Stdio::null());
-    assert!(
-        !without_it.contains(&ours),
-        "{ours} leaked into {without_it:?}"
-    );
+    assert_not_elem!("the fd links of a later child", &ours, &without_it);
 
     let mut socket = wm.socket();
     socket.write_all(b"\n").expect("let the WM finish");
-    assert!(wm.child_mut().wait().expect("wait").success());
+    assert_that!(
+        "the exit status of the WM that read its line",
+        "a success",
+        &wm.child_mut().wait().expect("wait"),
+        ExitStatus::success
+    );
 }

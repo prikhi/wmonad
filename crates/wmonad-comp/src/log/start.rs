@@ -199,6 +199,7 @@ fn filter(value: Option<&OsString>) -> (Directives, Option<String>) {
 
 #[cfg(test)]
 mod tests {
+    use test_assert::{assert_contains, assert_some, assert_starts_with};
     use tracing::level_filters::LevelFilter;
 
     use super::*;
@@ -227,9 +228,9 @@ mod tests {
     fn a_bad_filter_is_reported_with_its_reason() {
         let value = OsString::from("comp=loud");
         let (directives, bad) = filter(Some(&value));
-        let bad = bad.expect("reported");
-        assert!(bad.starts_with("comp=loud ("), "{bad}");
-        assert!(bad.contains("not a level"), "{bad}");
+        let bad = assert_some!("the report of a bad filter", bad);
+        assert_starts_with!("the report of a bad filter", "comp=loud (", &bad);
+        assert_contains!("the report of a bad filter", "not a level", &bad);
         assert_eq!(directives.to_string(), DEFAULT_FILTER);
     }
 
@@ -237,7 +238,8 @@ mod tests {
     fn a_regex_filter_is_reported_not_ignored() {
         let value = OsString::from("wmonad_comp::input=debug");
         let (_, bad) = filter(Some(&value));
-        assert!(bad.is_some_and(|b| b.contains("not supported")));
+        let bad = assert_some!("the report of a regex filter", bad);
+        assert_contains!("the report of a regex filter", "not supported", &bad);
     }
 
     #[test]

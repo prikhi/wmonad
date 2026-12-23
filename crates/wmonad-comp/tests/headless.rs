@@ -11,6 +11,10 @@
 
 use std::os::unix::net::UnixStream;
 
+use serde_json::Value as Json;
+use test_assert::{
+    assert_contains, assert_elem, assert_not_elem, assert_one, assert_some, assert_that, hint,
+};
 use wayland_client::protocol::{wl_compositor, wl_keyboard, wl_registry, wl_seat, wl_surface};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
@@ -40,11 +44,14 @@ impl Seen {
         self.globals.iter().filter(|g| g.1 == "wl_output").count()
     }
 
+    /// The name and version of the global of `interface`.
+    #[track_caller]
     fn global(&self, interface: &str) -> (u32, u32) {
-        self.globals
-            .iter()
-            .find(|g| g.1 == interface)
-            .map_or_else(|| panic!("no {interface} global"), |g| (g.0, g.2))
+        let (name, _, version) = assert_some(
+            &hint!("the global of").with(format_args!("{interface} among {:?}", self.globals)),
+            self.globals.iter().find(|g| g.1 == interface),
+        );
+        (*name, *version)
     }
 }
 
@@ -161,6 +168,8 @@ struct Client {
 }
 
 impl Client {
+    /// A client the compositor has taken in, after its first exchange.
+    #[track_caller]
     fn connect(headless: &mut Headless) -> Self {
         let (server_end, client_end) = UnixStream::pair().expect("socket pair");
         headless.insert_client(server_end).expect("client inserted");
@@ -178,6 +187,7 @@ impl Client {
     }
 
     /// Let the server and then the client handle what the other sent.
+    #[track_caller]
     fn exchange(&mut self, headless: &mut Headless) {
         for _ in 0..4 {
             self.conn.flush().expect("flush");
@@ -192,6 +202,8 @@ impl Client {
         }
     }
 
+    /// Bind the global of `interface`.
+    #[track_caller]
     fn bind<I: Proxy + 'static>(&self, interface: &str) -> I
     where
         Seen: Dispatch<I, ()>,
@@ -206,6 +218,7 @@ impl Client {
     }
 
     /// Open one xdg toplevel and commit it, as a terminal does.
+    #[track_caller]
     fn open_window(&mut self, headless: &mut Headless) -> xdg_toplevel::XdgToplevel {
         let compositor: wl_compositor::WlCompositor = self.bind("wl_compositor");
         let base: xdg_wm_base::XdgWmBase = self.bind("xdg_wm_base");
@@ -281,30 +294,36 @@ fn reserved_chords_never_reach_the_focused_client() {
     let records = capture("info", || {
         assert_eq!(headless.key(Q.xkb(), true), Some(ReservedAction::Quit));
     });
-    let quit = records.last().expect("the quit chord is logged").draft();
+    let quit = assert_some!("the last record after the quit chord", records.last()).draft();
     assert_eq!(
         (quit.level, quit.target.as_str()),
         (Level::Info, "comp.input")
     );
-    assert!(quit.message.contains("quit chord"), "{}", quit.message);
+    assert_contains!("the quit record's message", "quit chord", &quit.message);
     assert_eq!(headless.key(Q.xkb(), false), None);
     client.exchange(&mut headless);
 
-    assert!(
-        client.seen.keys.contains(&A.evdev()),
-        "the plain key arrives"
+    // The plain key and its release arrive.
+    assert_elem!(
+        "the keys the client saw pressed",
+        &A.evdev(),
+        &client.seen.keys
     );
-    assert!(
-        client.seen.released.contains(&A.evdev()),
-        "the plain key's release arrives"
+    assert_elem!(
+        "the keys the client saw released",
+        &A.evdev(),
+        &client.seen.released
     );
-    assert!(
-        !client.seen.released.contains(&Q.evdev()),
-        "a reserved chord's release reaches no client"
+    // A reserved chord's key and its release reach no client.
+    assert_not_elem!(
+        "the keys the client saw released",
+        &Q.evdev(),
+        &client.seen.released
     );
-    assert!(
-        !client.seen.keys.contains(&Q.evdev()),
-        "a reserved chord's key reaches no client"
+    assert_not_elem!(
+        "the keys the client saw pressed",
+        &Q.evdev(),
+        &client.seen.keys
     );
 }
 
@@ -321,26 +340,32 @@ fn keys_held_when_focus_is_lost_are_released() {
     headless.key(ENTER.xkb(), true);
     headless.key(ENTER.xkb(), false);
     client.exchange(&mut headless);
-    let (_, with_ctrl) = *client.seen.keys_with_mods.last().expect("Enter arrived");
+    let (_, with_ctrl) = *assert_some!(
+        "the last key the client saw, Enter with its modifiers",
+        client.seen.keys_with_mods.last()
+    );
     assert_ne!(with_ctrl, 0, "Enter with Ctrl held carries a modifier");
 
     // The host takes focus away while Ctrl is down; its release never
     // reaches the compositor.
     let records = capture("debug", || headless.focus_lost());
-    let released = records
-        .iter()
-        .map(|r| r.draft())
-        .find(|d| d.message == "releasing held keys")
-        .expect("the release is logged");
+    let released = assert_some(
+        &hint!("the record of the held keys' release, among").with(format_args!("{records:?}")),
+        records
+            .iter()
+            .map(|r| r.draft())
+            .find(|d| d.message == "releasing held keys"),
+    );
     assert_eq!(released.level, Level::Debug);
     assert_eq!(released.target.as_str(), "comp.input");
     assert_eq!(released.fields, [("keys".to_owned(), Value::Uint(1))]);
     headless.key(ENTER.xkb(), true);
     client.exchange(&mut headless);
 
-    assert!(
-        client.seen.released.contains(&LEFT_CTRL.evdev()),
-        "the client sees Ctrl released"
+    assert_elem!(
+        "the keys the client saw released",
+        &LEFT_CTRL.evdev(),
+        &client.seen.released
     );
     assert_eq!(
         client.seen.keys_with_mods.last(),
@@ -362,9 +387,11 @@ fn a_chord_held_when_focus_is_lost_still_reaches_no_client() {
     headless.focus_lost();
     client.exchange(&mut headless);
 
-    assert!(
-        !client.seen.released.contains(&Q.evdev()),
-        "a reserved chord's release reaches no client, even at a focus loss"
+    // A reserved chord's release reaches no client, even at a focus loss.
+    assert_not_elem!(
+        "the keys the client saw released",
+        &Q.evdev(),
+        &client.seen.released
     );
     // The chord key is forgotten: pressed again, it is a chord again.
     headless.key(LEFT_META.xkb(), true);
@@ -382,9 +409,17 @@ fn waits_control_dump_state_lists_a_mapped_window() {
 
     let mut control = fixture.connect();
     let reply = control.ask(&mut fixture.headless, r#"{"request":"dump-state"}"#);
-    let windows = reply["windows"].as_array().expect("windows");
-    assert_eq!(windows.len(), 1, "{reply}");
-    assert_eq!(windows[0]["app_id"], "stand-in");
-    assert_eq!(windows[0]["title"], "stand-in title");
-    assert!(windows[0]["geometry"]["width"].is_number(), "{reply}");
+    let windows = assert_some(
+        &hint!("the windows, as an array, of the reply").with(&reply),
+        reply.get("windows").and_then(Json::as_array),
+    );
+    let window = assert_one(&hint!("the windows of the reply").with(&reply), windows);
+    assert_eq!(window["app_id"], "stand-in");
+    assert_eq!(window["title"], "stand-in title");
+    assert_that(
+        &hint!("the width of the window in the reply").with(&reply),
+        &hint!("a number"),
+        &window["geometry"]["width"],
+        Json::is_number,
+    );
 }

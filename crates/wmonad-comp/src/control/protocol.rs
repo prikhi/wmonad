@@ -140,14 +140,22 @@ impl Refusal {
 
 #[cfg(test)]
 mod tests {
+    use test_assert::{assert_contains, assert_matches, assert_some, hint};
+
     use super::*;
 
     fn decode(line: &str) -> Result<Request, Refusal> {
         Request::decode(line.as_bytes())
     }
 
-    fn is_malformed(result: &Result<Request, Refusal>) -> bool {
-        matches!(result, Err(Refusal::Malformed(_)))
+    /// The line was refused as malformed.
+    #[track_caller]
+    fn assert_malformed(result: &Result<Request, Refusal>) {
+        assert_matches!(
+            "the request decoded from the line",
+            result,
+            Err(Refusal::Malformed(_))
+        );
     }
 
     #[test]
@@ -176,39 +184,30 @@ mod tests {
             decode(r#"{"request":"log-level","reset":true}"#),
             Ok(Request::LogLevel(LogLevel::Reset))
         );
-        assert!(is_malformed(&decode(
-            r#"{"request":"log-level","set":"debug","reset":true}"#
-        )));
-        assert!(is_malformed(&decode(
-            r#"{"request":"log-level","reset":false}"#
-        )));
-        assert!(is_malformed(&decode(r#"{"request":"log-level","set":3}"#)));
-        assert!(is_malformed(&decode(
-            r#"{"request":"log-level","level":"debug"}"#
-        )));
-        assert!(is_malformed(&decode(
-            r#"{"request":"version","set":"debug"}"#
-        )));
+        assert_malformed(&decode(
+            r#"{"request":"log-level","set":"debug","reset":true}"#,
+        ));
+        assert_malformed(&decode(r#"{"request":"log-level","reset":false}"#));
+        assert_malformed(&decode(r#"{"request":"log-level","set":3}"#));
+        assert_malformed(&decode(r#"{"request":"log-level","level":"debug"}"#));
+        assert_malformed(&decode(r#"{"request":"version","set":"debug"}"#));
     }
 
     #[test]
     fn a_regex_directive_is_a_directive_error_not_a_no_op() {
         let refused = decode(r#"{"request":"log-level","set":"wmonad_comp::input=debug"}"#);
-        assert!(
-            matches!(
-                refused,
-                Err(Refusal::Directive(DirectiveError::Pattern { .. }))
-            ),
-            "{refused:?}"
+        let refusal = assert_matches!(
+            "the request decoded from a regex directive",
+            refused,
+            Err(refusal @ Refusal::Directive(DirectiveError::Pattern { .. })) => refusal
         );
-        let reply = refused.unwrap_err().reply();
+        let reply = refusal.reply();
         assert_eq!(reply["error"], "directive");
-        assert!(
-            reply["message"]
-                .as_str()
-                .is_some_and(|m| m.contains("wmonad_comp::input")),
-            "{reply}"
+        let message = assert_some(
+            &hint!("the message, as text, of the reply").with(&reply),
+            reply.get("message").and_then(Value::as_str),
         );
+        assert_contains!("the reply's message", "wmonad_comp::input", message);
     }
 
     #[test]
@@ -221,21 +220,21 @@ mod tests {
 
     #[test]
     fn a_line_that_is_not_json_is_malformed() {
-        assert!(is_malformed(&decode("version")));
-        assert!(is_malformed(&decode(r#"{"request":"version""#)));
-        assert!(is_malformed(&Request::decode(b"\xff\xfe")));
+        assert_malformed(&decode("version"));
+        assert_malformed(&decode(r#"{"request":"version""#));
+        assert_malformed(&Request::decode(b"\xff\xfe"));
     }
 
     #[test]
     fn a_request_is_an_object_with_a_string_name() {
-        assert!(is_malformed(&decode(r#"["version"]"#)));
-        assert!(is_malformed(&decode(r#"{"request":7}"#)));
-        assert!(is_malformed(&decode(r#"{"name":"version"}"#)));
+        assert_malformed(&decode(r#"["version"]"#));
+        assert_malformed(&decode(r#"{"request":7}"#));
+        assert_malformed(&decode(r#"{"name":"version"}"#));
     }
 
     #[test]
     fn an_extra_field_is_malformed() {
-        assert!(is_malformed(&decode(r#"{"request":"version","all":true}"#)));
+        assert_malformed(&decode(r#"{"request":"version","all":true}"#));
     }
 
     #[test]
@@ -262,7 +261,11 @@ mod tests {
         assert_eq!(reply["error"], "unknown-request");
         assert_eq!(reply["request"], "exec");
         let message = reply["message"].as_str().unwrap_or_default();
-        assert!(message.contains("version, quit, dump-state"), "{message}");
+        assert_contains!(
+            "the message of the reply to an unknown request",
+            "version, quit, dump-state",
+            message
+        );
     }
 
     #[test]

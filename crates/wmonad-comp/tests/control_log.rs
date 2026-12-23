@@ -5,6 +5,7 @@
 
 use std::ffi::OsStr;
 
+use test_assert::{assert_one, hint};
 use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{Level, Value};
 use wmonad_test_support::log::capture;
@@ -29,13 +30,16 @@ fn control_logs_where_it_listens_as_a_record() {
         .map(|record| record.draft())
         .filter(|draft| draft.message == "control socket listening")
         .collect();
-    assert_eq!(listening.len(), 1, "{records:?}");
+    let listening = assert_one(
+        &hint!("the records that the socket listens, among").with(format_args!("{records:?}")),
+        listening,
+    );
     assert_eq!(
-        (listening[0].level, listening[0].target.as_str()),
+        (listening.level, listening.target.as_str()),
         (Level::Info, "comp.control")
     );
     assert_eq!(
-        listening[0].fields,
+        listening.fields,
         [("path".to_owned(), Value::Text(path.display().to_string()))]
     );
 }

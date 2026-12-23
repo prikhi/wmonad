@@ -39,6 +39,7 @@ impl FakeWm {
     ///
     /// When the pair cannot be made.
     #[must_use]
+    #[track_caller]
     pub fn pair() -> (UnixStream, Self) {
         let (compositor, wm) = UnixStream::pair().expect("make the WM's socket pair");
         wm.set_read_timeout(Some(READ_WAIT))
@@ -59,6 +60,7 @@ impl FakeWm {
     ///
     /// When the hello does not encode.
     #[must_use]
+    #[track_caller]
     pub fn hello_bytes(versions: Vec<HelloVersion>) -> Vec<u8> {
         let hello = Hello {
             versions,
@@ -74,6 +76,7 @@ impl FakeWm {
     /// # Panics
     ///
     /// When the write fails.
+    #[track_caller]
     pub fn send(&mut self, bytes: &[u8]) {
         self.stream
             .write_all(bytes)
@@ -85,6 +88,7 @@ impl FakeWm {
     /// # Panics
     ///
     /// When the shutdown fails.
+    #[track_caller]
     pub fn close(&self) {
         self.stream
             .shutdown(std::net::Shutdown::Write)
@@ -98,6 +102,7 @@ impl FakeWm {
     ///
     /// When the answer does not come whole within the read bound, or is not
     /// an answer.
+    #[track_caller]
     pub fn read_answer(&mut self) -> FakeAnswer {
         loop {
             if let Some((answer, taken)) = self.whole_answer() {
@@ -113,6 +118,7 @@ impl FakeWm {
     /// # Panics
     ///
     /// When they do not come within the read bound.
+    #[track_caller]
     pub fn read_bytes(&mut self, count: usize) -> Vec<u8> {
         while self.input.len() < count {
             self.read_more();
@@ -126,6 +132,7 @@ impl FakeWm {
     ///
     /// When the compositor sends more, or neither sends nor closes within
     /// the read bound.
+    #[track_caller]
     pub fn read_end(&mut self) {
         let mut buf = [0; 64];
         match self.stream.read(&mut buf) {
@@ -136,6 +143,7 @@ impl FakeWm {
     }
 
     /// The answer, once all of it has come, and how many bytes it took.
+    #[track_caller]
     fn whole_answer(&self) -> Option<(FakeAnswer, usize)> {
         let after_magic = frame::take_magic(&self.input).expect("the magic")?;
         let (first, rest) = frame::take_frame(HELLO_CAP, after_magic).expect("a frame")?;
@@ -150,6 +158,7 @@ impl FakeWm {
     }
 
     /// Read what the compositor sent next.
+    #[track_caller]
     fn read_more(&mut self) {
         let mut buf = [0; 4096];
         loop {
@@ -209,6 +218,7 @@ impl FakeWmProgram {
     /// that speaks `versions` and never reads its socket. Its hello comes
     /// only once SIGTERM is ignored.
     #[must_use]
+    #[track_caller]
     pub fn deaf(versions: Vec<HelloVersion>) -> Self {
         Self {
             script: format!(
@@ -221,6 +231,7 @@ impl FakeWmProgram {
     /// Says hello as a WM that speaks `versions`, then reads its socket
     /// until the compositor closes it.
     #[must_use]
+    #[track_caller]
     pub fn hello(versions: Vec<HelloVersion>) -> Self {
         Self {
             script: format!(
@@ -232,10 +243,12 @@ impl FakeWmProgram {
 }
 
 /// `bytes` as `printf` escapes, three octal digits each.
+#[track_caller]
 fn octal(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
-    bytes.iter().fold(String::new(), |mut out, byte| {
+    let mut out = String::new();
+    for byte in bytes {
         write!(out, "\\{byte:03o}").expect("write to a string");
-        out
-    })
+    }
+    out
 }

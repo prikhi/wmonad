@@ -12,6 +12,7 @@ use std::thread;
 use std::time::Duration;
 
 use jiff::Timestamp;
+use test_assert::{assert_err, assert_some};
 use wmonad_comp::log::{Clock, Hub, Level, LogRecord, Process, Sink, flush_on_panic};
 
 use wmonad_test_support::clock::{FakeClock, lock};
@@ -108,7 +109,7 @@ fn waits_a_panic_writes_queued_records_then_its_own_before_the_earlier_hook() {
     hub.record(Process::Comp, draft("one"));
     hub.record(Process::Comp, draft("two"));
     let panicked = thread::spawn(|| panic!("the event loop broke")).join();
-    assert!(panicked.is_err());
+    assert_err!("the join of the thread that panicked", panicked);
     let seen = lock(&at_hook).clone();
     assert_eq!(
         seen,
@@ -118,10 +119,16 @@ fn waits_a_panic_writes_queued_records_then_its_own_before_the_earlier_hook() {
             "the event loop broke".to_owned()
         ])
     );
-    let panic_record = hub.ring().pop().unwrap();
+    let panic_record = assert_some!(
+        "the last record of the ring after a panic",
+        hub.ring().pop()
+    );
     assert_eq!(panic_record.draft().level, Level::Error);
     assert_eq!(panic_record.draft().target.as_str(), "comp.panic");
-    assert!(panic_record.draft().location.is_some());
+    assert_some!(
+        "the panic record's location",
+        panic_record.draft().location.as_ref()
+    );
 }
 
 /// A clock that panics once, on the next monotonic read after it is armed.
@@ -162,7 +169,7 @@ fn waits_a_panic_under_the_hub_lock_still_flushes() {
         theirs.record(Process::Comp, draft("never"));
     })
     .join();
-    assert!(panicked.is_err());
+    assert_err!("the join of the thread whose clock broke", panicked);
     let seen = lock(&at_hook).clone();
     // The panicking thread held the lock, so its record is left out, but
     // what was queued before it is written.
@@ -229,7 +236,7 @@ fn waits_a_panic_record_waits_out_another_threads_brief_hold() {
     let holder = thread::spawn(move || theirs.record(Process::Comp, draft("held")));
     held_rx.recv().unwrap();
     let panicked = thread::spawn(|| panic!("broke while another thread logged")).join();
-    assert!(panicked.is_err());
+    assert_err!("the join of the thread that panicked", panicked);
     holder.join().unwrap();
     let messages: Vec<String> = hub
         .ring()

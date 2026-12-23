@@ -85,12 +85,16 @@ fn examine(dir: &Path, existing: Existing) -> Result<Metadata, PrivateDirError> 
 mod tests {
     use std::os::unix::fs::symlink;
 
+    use test_assert::{assert_matches, assert_that};
+
     use super::*;
 
     fn uid() -> u32 {
         rustix::process::getuid().as_raw()
     }
 
+    /// The permission bits of `path`.
+    #[track_caller]
     fn mode(path: &Path) -> u32 {
         fs::metadata(path).unwrap().permissions().mode() & 0o777
     }
@@ -109,9 +113,10 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("missing/wmonad");
         let result = private_dir(&dir, Parents::Exist, Existing::OwnedBy(uid()));
-        assert!(
-            matches!(&result, Err(PrivateDirError::Io(err)) if err.kind() == io::ErrorKind::NotFound),
-            "{result:?}"
+        assert_matches!(
+            "the folder made under a missing parent",
+            &result,
+            Err(PrivateDirError::Io(err)) if err.kind() == io::ErrorKind::NotFound
         );
         // Positive control: an existing parent is enough.
         private_dir(
@@ -152,9 +157,10 @@ mod tests {
         let link = root.path().join("wmonad");
         symlink(&target, &link).unwrap();
         let result = private_dir(&link, Parents::Exist, Existing::OwnedBy(uid()));
-        assert!(
-            matches!(result, Err(PrivateDirError::NotOurs)),
-            "{result:?}"
+        assert_matches!(
+            "the owned folder made over a link",
+            result,
+            Err(PrivateDirError::NotOurs)
         );
         assert_eq!(mode(&target), 0o755);
     }
@@ -165,9 +171,10 @@ mod tests {
         let dir = root.path().join("wmonad");
         DirBuilder::new().mode(0o755).create(&dir).unwrap();
         let result = private_dir(&dir, Parents::Exist, Existing::OwnedBy(uid() + 1));
-        assert!(
-            matches!(result, Err(PrivateDirError::NotOurs)),
-            "{result:?}"
+        assert_matches!(
+            "the owned folder made over another user's folder",
+            result,
+            Err(PrivateDirError::NotOurs)
         );
         assert_eq!(mode(&dir), 0o755);
     }
@@ -178,15 +185,23 @@ mod tests {
         let link = root.path().join("wmonad");
         symlink(root.path().join("gone"), &link).unwrap();
         let owned = private_dir(&link, Parents::Exist, Existing::OwnedBy(uid()));
-        assert!(matches!(owned, Err(PrivateDirError::NotOurs)), "{owned:?}");
-        let made = private_dir(&link, Parents::Make, Existing::Followed);
-        assert!(
-            matches!(&made, Err(PrivateDirError::Io(err)) if err.kind() == io::ErrorKind::AlreadyExists),
-            "{made:?}"
+        assert_matches!(
+            "the owned folder made over a dangling link",
+            owned,
+            Err(PrivateDirError::NotOurs)
         );
-        assert!(
-            !root.path().join("gone").exists(),
-            "nothing is made at the target"
+        let made = private_dir(&link, Parents::Make, Existing::Followed);
+        assert_matches!(
+            "the followed folder made over a dangling link",
+            &made,
+            Err(PrivateDirError::Io(err)) if err.kind() == io::ErrorKind::AlreadyExists
+        );
+        // Nothing is made at the target.
+        assert_that!(
+            "the path of the dangling link's target",
+            "a path that does not exist",
+            &root.path().join("gone"),
+            |path| !path.exists()
         );
     }
 
@@ -196,11 +211,16 @@ mod tests {
         let file = root.path().join("wmonad");
         fs::write(&file, "").unwrap();
         let owned = private_dir(&file, Parents::Exist, Existing::OwnedBy(uid()));
-        assert!(matches!(owned, Err(PrivateDirError::NotOurs)), "{owned:?}");
+        assert_matches!(
+            "the owned folder made over a file",
+            owned,
+            Err(PrivateDirError::NotOurs)
+        );
         let made = private_dir(&file, Parents::Make, Existing::Followed);
-        assert!(
-            matches!(&made, Err(PrivateDirError::Io(err)) if err.kind() == io::ErrorKind::AlreadyExists),
-            "{made:?}"
+        assert_matches!(
+            "the followed folder made over a file",
+            &made,
+            Err(PrivateDirError::Io(err)) if err.kind() == io::ErrorKind::AlreadyExists
         );
         assert_ne!(mode(&file), 0o700, "the file is left as it was");
     }

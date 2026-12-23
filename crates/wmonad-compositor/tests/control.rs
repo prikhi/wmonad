@@ -12,11 +12,12 @@
 use std::ffi::OsString;
 use std::mem::MaybeUninit;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
 use serde_json::json;
+use test_assert::assert_that;
 use wmonad_test_support::control::Control;
 use wmonad_test_support::fs::make_dir;
 use wmonad_test_support::process::{Running, readable};
@@ -34,6 +35,7 @@ const CHECK_EVERY: Duration = Duration::from_millis(200);
 /// created and renamed files, and return its path. Fails at the deadline,
 /// naming every file it saw, or as soon as the compositor exits, with its
 /// status and what it wrote to `stderr_file`.
+#[track_caller]
 fn wait_for_socket(
     watch: &impl rustix::fd::AsFd,
     dir: &Path,
@@ -107,6 +109,16 @@ fn waits_control_quit_ends_the_session_and_removes_the_socket() {
     assert_eq!(reply, json!({"reply": "quit"}));
 
     let status = running.wait().expect("wait for the compositor");
-    assert!(status.success(), "{status}");
-    assert!(!path.exists(), "the socket is removed on exit");
+    assert_that!(
+        "the compositor's exit status after a quit request",
+        "a success",
+        &status,
+        ExitStatus::success
+    );
+    assert_that!(
+        "the socket's path after the compositor exits",
+        "a path that does not exist",
+        &path,
+        |path| !path.exists()
+    );
 }

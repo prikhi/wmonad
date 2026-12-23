@@ -37,6 +37,7 @@ impl FakeClock {
     /// # Panics
     ///
     /// If the wall time leaves jiff's range.
+    #[track_caller]
     pub fn advance(&self, by: Duration) {
         let mut now = lock(&self.now);
         now.mono += by;

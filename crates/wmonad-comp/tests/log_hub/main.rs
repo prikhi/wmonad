@@ -24,6 +24,7 @@ use jiff::Timestamp;
 use wmonad_comp::log::{Draft, Level, LogRecord, Sink, Target};
 
 /// A fixed wall time: 2026-12-21 08:00:00 UTC.
+#[track_caller]
 fn wall0() -> Timestamp {
     "2026-12-21T08:00:00Z".parse().unwrap()
 }
@@ -86,6 +87,7 @@ impl Sink for Probe {
 }
 
 /// A draft with a fixed target and the given message.
+#[track_caller]
 fn draft(message: &str) -> Draft {
     Draft::new(
         Level::Info,

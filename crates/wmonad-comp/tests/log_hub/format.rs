@@ -5,6 +5,9 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use jiff::tz::{Offset, TimeZone};
+use test_assert::{
+    assert_ends_with, assert_ok, assert_one, assert_some, assert_starts_with, assert_that, hint,
+};
 use wmonad_comp::log::{
     Draft, Hub, Level, Location, LogRecord, Process, Target, TextStyle, Value, json_line, text_line,
 };
@@ -14,6 +17,7 @@ use wmonad_test_support::clock::FakeClock;
 use crate::wall0;
 
 /// A record with every part filled in.
+#[track_caller]
 fn full() -> Arc<LogRecord> {
     let clock = FakeClock::at(wall0());
     let hub = Hub::new(clock.clone());
@@ -38,15 +42,16 @@ fn full() -> Arc<LogRecord> {
         line: 77,
     });
     hub.record(Process::Comp, draft);
-    hub.ring().remove(0)
+    assert_one!("the ring after one record", hub.ring())
 }
 
 /// A record with only a level, target and message.
+#[track_caller]
 fn bare(level: Level, message: &str) -> Arc<LogRecord> {
     let hub = Hub::new(FakeClock::at(wall0()));
     let draft = Draft::new(level, Target::new("wm.layout").unwrap(), message.to_owned());
     hub.record(Process::Wm, draft);
-    hub.ring().remove(0)
+    assert_one!("the ring after one record", hub.ring())
 }
 
 fn text(record: &LogRecord, wall: Timestamp, color: bool, zone: TimeZone) -> String {
@@ -62,6 +67,7 @@ fn json(record: &LogRecord, wall: Option<Timestamp>) -> String {
 }
 
 /// 08:00:01.500 UTC, the full record's wall time.
+#[track_caller]
 fn wall1() -> Timestamp {
     wall0().checked_add(Duration::from_millis(1500)).unwrap()
 }
@@ -99,18 +105,25 @@ fn bare_json_line_snapshot() {
 fn the_text_time_is_in_the_given_zone() {
     let zone = TimeZone::fixed(Offset::from_hours(-5).unwrap());
     let line = text(&bare(Level::Info, "m"), wall0(), false, zone);
-    assert!(line.starts_with("03:00:00.000 INFO  wm.layout m"), "{line}");
+    assert_starts_with!(
+        "the text line in a zone five hours behind",
+        "03:00:00.000 INFO  wm.layout m",
+        &line
+    );
 }
 
 #[test]
 fn json_lines_parse_and_keep_the_message() {
     let tricky = "quote \" backslash \\ tab \t newline \n bell \u{7} del \u{7f} c1 \u{85} rlo \u{202e} ok é 😀";
     let line = json(&bare(Level::Info, tricky), Some(wall0()));
-    let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+    let value: serde_json::Value = assert_ok(
+        &hint!("the JSON read from the line").with(format_args!("{line:?}")),
+        serde_json::from_str(&line),
+    );
     assert_eq!(value["msg"], tricky);
     assert_eq!(value["wall"], "2026-12-21T08:00:00Z");
     assert_eq!(line.matches('\n').count(), 1);
-    assert!(line.ends_with('\n'));
+    assert_ends_with!("the JSON line", "\n", &line);
 }
 
 /// Every character a client could use to forge or reorder a line.
@@ -131,7 +144,7 @@ fn unsafe_characters_are_escaped_in_both_forms() {
             .push((format!("k{c}"), Value::Text(message)));
         let hub = Hub::new(FakeClock::at(wall0()));
         hub.record(Process::Wm, field_record);
-        let with_field = hub.ring().remove(0);
+        let with_field = assert_one!("the ring after one record", hub.ring());
         for line in [
             text(&record, wall0(), true, TimeZone::UTC),
             text(&with_field, wall0(), false, TimeZone::UTC),
@@ -139,8 +152,17 @@ fn unsafe_characters_are_escaped_in_both_forms() {
             json(&with_field, None),
         ] {
             // The color escapes are the sink's own; nothing else may be raw.
-            let body = without_colors(line.strip_suffix('\n').unwrap());
-            assert!(!body.contains(UNSAFE), "{c:?} raw in {line:?}");
+            let whole = assert_some(
+                &hint!("the line without its line break, from").with(format_args!("{line:?}")),
+                line.strip_suffix('\n'),
+            );
+            let body = without_colors(whole);
+            assert_that(
+                &hint!("the line's body for the character").with(format_args!("{c:?}")),
+                &hint!("no unsafe character written raw"),
+                body.as_str(),
+                |body| !body.contains(UNSAFE),
+            );
         }
     }
 }
@@ -161,5 +183,5 @@ fn safe_text_is_written_as_is() {
         false,
         TimeZone::UTC,
     );
-    assert!(line.ends_with(" é 😀 [x]\n"), "{line}");
+    assert_ends_with!("the text line of safe text", " é 😀 [x]\n", &line);
 }
