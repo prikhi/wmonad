@@ -665,7 +665,8 @@ fn waits_a_wm_that_joins_ends_the_session_of_the_one_before() {
     let mut old = join_fake_wm(&mut fixture.headless);
     fixture.headless.dispatch().expect("dispatch");
     // The old WM reads its cycle and is replaced before it answers.
-    let _: ManageStart = old.read_message();
+    let unanswered: ManageStart = old.read_message();
+    assert_eq!(unanswered.events, vec![first_output()]);
     let mut new = join_fake_wm(&mut fixture.headless);
     fixture.headless.dispatch().expect("dispatch");
     old.read_end();
