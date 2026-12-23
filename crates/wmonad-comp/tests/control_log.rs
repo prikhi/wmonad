@@ -1,0 +1,42 @@
+//! What the control socket logs, read as typed records through the shared
+//! capture. It is a test binary of its own: tracing caches whether a log
+//! line is wanted across all threads, so a line that other tests reach at
+//! the same moment with no subscriber could be missed by a scoped capture.
+
+use std::ffi::OsStr;
+
+use wmonad_comp::headless::Headless;
+use wmonad_comp::log::{Level, Value};
+
+mod support;
+
+/// The record a client or a test waits for: it names the socket's path in
+/// a field, not only in its text.
+#[test]
+fn control_logs_where_it_listens_as_a_record() {
+    let runtime = tempfile::tempdir().expect("runtime dir");
+    let mut headless = Headless::new(1).expect("headless");
+    let mut path = None;
+    let records = support::capture("info", || {
+        path = Some(
+            headless
+                .listen_control(runtime.path(), OsStr::new("wayland-test"))
+                .expect("control socket"),
+        );
+    });
+    let path = path.expect("listening");
+    let listening: Vec<_> = records
+        .iter()
+        .map(|record| record.draft())
+        .filter(|draft| draft.message == "control socket listening")
+        .collect();
+    assert_eq!(listening.len(), 1, "{records:?}");
+    assert_eq!(
+        (listening[0].level, listening[0].target.as_str()),
+        (Level::Info, "comp.control")
+    );
+    assert_eq!(
+        listening[0].fields,
+        [("path".to_owned(), Value::Text(path.display().to_string()))]
+    );
+}
