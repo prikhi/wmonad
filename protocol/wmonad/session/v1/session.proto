@@ -76,17 +76,6 @@ message SessionStart {
   // day from a cycle's `now` and never from a clock of its own.
   Clock clock = 4 [(wmonad.since) = 0];
 
-  // One instant on both of the compositor's clocks.
-  message Clock {
-    option (wmonad.message_since) = 0;
-
-    // The monotonic clock, in milliseconds, as a cycle's `now` reads it.
-    uint64 monotonic = 1 [(wmonad.since) = 0];
-    // The wall clock at the same instant, in milliseconds since
-    // 1970-01-01 00:00 UTC.
-    int64 unix = 2 [(wmonad.since) = 0];
-  }
-
   // What this session has, each a typed fact.
   message Facts {
     option (wmonad.message_since) = 0;
@@ -96,6 +85,31 @@ message SessionStart {
     // Whether `XWayland` runs, so X11 windows can open.
     bool xwayland = 2 [(wmonad.since) = 0];
   }
+}
+
+// One instant on both of the compositor's clocks. The WM reads the time of
+// day as `unix + (now - monotonic)` for a cycle's `now`.
+message Clock {
+  option (wmonad.message_since) = 0;
+
+  // The monotonic clock, in milliseconds, as a cycle's `now` reads it.
+  uint64 monotonic = 1 [(wmonad.since) = 0];
+  // The wall clock at the same instant, in milliseconds since
+  // 1970-01-01 00:00 UTC.
+  int64 unix = 2 [(wmonad.since) = 0];
+}
+
+// A fresh clock record, sent when the last one went stale.
+//
+// The monotonic clock does not count a suspend, and the wall clock can be
+// set. This record replaces the one from `SessionStart` or from the last
+// `ClockChanged`, and the WM reads the time of day from it from this cycle
+// on.
+message ClockChanged {
+  option (wmonad.message_since) = 0;
+
+  // The fresh record.
+  Clock clock = 1 [(wmonad.since) = 0];
 }
 
 // One manage cycle's events, from the compositor.
@@ -124,6 +138,8 @@ message Event {
     wmonad.windows.v1.Opened window_opened = 2 [(wmonad.since) = 0];
     // A window closed.
     wmonad.windows.v1.Closed window_closed = 3 [(wmonad.since) = 0];
+    // The clock record went stale.
+    ClockChanged clock_changed = 4 [(wmonad.since) = 0];
   }
 }
 

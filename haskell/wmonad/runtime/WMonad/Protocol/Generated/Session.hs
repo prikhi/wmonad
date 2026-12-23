@@ -11,12 +11,13 @@ module WMonad.Protocol.Generated.Session (
     HelloAck (..),
     HelloRefused (..),
     SessionStart (..),
+    Clock (..),
+    ClockChanged (..),
     ManageStart (..),
     Event (..),
     ManageFinish (..),
     Command (..),
     HelloVersion (..),
-    SessionStartClock (..),
     SessionStartFacts (..),
     frameCap,
 ) where
@@ -144,7 +145,7 @@ data SessionStart = SessionStart
     -}
     , sessionStartFacts :: !SessionStartFacts
     -- ^ What this session has.
-    , sessionStartClock :: !SessionStartClock
+    , sessionStartClock :: !Clock
     {- ^ The wall clock against the monotonic clock, so the WM reads the time of
     day from a cycle\'s \`now\` and never from a clock of its own.
     -}
@@ -178,10 +179,76 @@ data SessionStartSlots
         !(Maybe Word64)
         !(Maybe Word32)
         !(Maybe SessionStartFacts)
-        !(Maybe SessionStartClock)
+        !(Maybe Clock)
 
 instance Wire.Framed SessionStart where
     frameType _ = 4
+
+{- | One instant on both of the compositor\'s clocks. The WM reads the time of
+day as \`unix + (now - monotonic)\` for a cycle\'s \`now\`.
+-}
+type Clock :: Type
+data Clock = Clock
+    { clockMonotonic :: !Word64
+    -- ^ The monotonic clock, in milliseconds, as a cycle\'s \`now\` reads it.
+    , clockUnix :: !Int64
+    {- ^ The wall clock at the same instant, in milliseconds since
+    1970-01-01 00:00 UTC.
+    -}
+    }
+    deriving stock (Eq, Show)
+
+instance Wire.Wire Clock where
+    encodeWire value =
+        Wire.mapHeader 2
+            <> Wire.field 1 (clockMonotonic value)
+            <> Wire.field 2 (clockUnix value)
+    decodeWire = do
+        ClockSlots s1 s2 <- Wire.entries (ClockSlots Nothing Nothing) $ \slots@(ClockSlots a1 a2) key -> case key of
+            1 -> (\value -> ClockSlots value a2) <$> Wire.set "Clock" 1 a1 Wire.decodeWire
+            2 -> ClockSlots a1 <$> Wire.set "Clock" 2 a2 Wire.decodeWire
+            _ -> slots <$ Wire.skip
+        v1 <- Wire.required "Clock" "monotonic" 1 s1
+        v2 <- Wire.required "Clock" "unix" 2 s2
+        pure Clock{clockMonotonic = v1, clockUnix = v2}
+
+-- | The fields of 'Clock' read so far, while its map is read.
+type ClockSlots :: Type
+data ClockSlots
+    = ClockSlots
+        !(Maybe Word64)
+        !(Maybe Int64)
+
+{- | A fresh clock record, sent when the last one went stale.
+
+The monotonic clock does not count a suspend, and the wall clock can be
+set. This record replaces the one from \`SessionStart\` or from the last
+\`ClockChanged\`, and the WM reads the time of day from it from this cycle
+on.
+-}
+type ClockChanged :: Type
+newtype ClockChanged = ClockChanged
+    { clockChangedClock :: Clock
+    -- ^ The fresh record.
+    }
+    deriving stock (Eq, Show)
+
+instance Wire.Wire ClockChanged where
+    encodeWire value =
+        Wire.mapHeader 1
+            <> Wire.field 1 (clockChangedClock value)
+    decodeWire = do
+        ClockChangedSlots s1 <- Wire.entries (ClockChangedSlots Nothing) $ \slots@(ClockChangedSlots a1) key -> case key of
+            1 -> ClockChangedSlots <$> Wire.set "ClockChanged" 1 a1 Wire.decodeWire
+            _ -> slots <$ Wire.skip
+        v1 <- Wire.required "ClockChanged" "clock" 1 s1
+        pure ClockChanged{clockChangedClock = v1}
+
+-- | The fields of 'ClockChanged' read so far, while its map is read.
+type ClockChangedSlots :: Type
+newtype ClockChangedSlots
+    = ClockChangedSlots
+        (Maybe Clock)
 
 -- | One manage cycle\'s events, from the compositor.
 type ManageStart :: Type
@@ -233,16 +300,20 @@ data Event
       EventWindowOpened !Windows.Opened
     | -- | A window closed.
       EventWindowClosed !Windows.Closed
+    | -- | The clock record went stale.
+      EventClockChanged !ClockChanged
     deriving stock (Eq, Show)
 
 instance Wire.Wire Event where
     encodeWire (EventOutputConnected value) = Wire.variant 1 value
     encodeWire (EventWindowOpened value) = Wire.variant 2 value
     encodeWire (EventWindowClosed value) = Wire.variant 3 value
+    encodeWire (EventClockChanged value) = Wire.variant 4 value
     decodeWire = Wire.union "Event" $ \case
         1 -> Just (EventOutputConnected <$> Wire.decodeWire)
         2 -> Just (EventWindowOpened <$> Wire.decodeWire)
         3 -> Just (EventWindowClosed <$> Wire.decodeWire)
+        4 -> Just (EventClockChanged <$> Wire.decodeWire)
         _ -> Nothing
 
 -- | One manage cycle\'s commands, from the WM.
@@ -329,39 +400,6 @@ data HelloVersionSlots
     = HelloVersionSlots
         !(Maybe Word32)
         !(Maybe Word32)
-
--- | One instant on both of the compositor\'s clocks.
-type SessionStartClock :: Type
-data SessionStartClock = SessionStartClock
-    { sessionStartClockMonotonic :: !Word64
-    -- ^ The monotonic clock, in milliseconds, as a cycle\'s \`now\` reads it.
-    , sessionStartClockUnix :: !Int64
-    {- ^ The wall clock at the same instant, in milliseconds since
-    1970-01-01 00:00 UTC.
-    -}
-    }
-    deriving stock (Eq, Show)
-
-instance Wire.Wire SessionStartClock where
-    encodeWire value =
-        Wire.mapHeader 2
-            <> Wire.field 1 (sessionStartClockMonotonic value)
-            <> Wire.field 2 (sessionStartClockUnix value)
-    decodeWire = do
-        SessionStartClockSlots s1 s2 <- Wire.entries (SessionStartClockSlots Nothing Nothing) $ \slots@(SessionStartClockSlots a1 a2) key -> case key of
-            1 -> (\value -> SessionStartClockSlots value a2) <$> Wire.set "SessionStart.Clock" 1 a1 Wire.decodeWire
-            2 -> SessionStartClockSlots a1 <$> Wire.set "SessionStart.Clock" 2 a2 Wire.decodeWire
-            _ -> slots <$ Wire.skip
-        v1 <- Wire.required "SessionStart.Clock" "monotonic" 1 s1
-        v2 <- Wire.required "SessionStart.Clock" "unix" 2 s2
-        pure SessionStartClock{sessionStartClockMonotonic = v1, sessionStartClockUnix = v2}
-
--- | The fields of 'SessionStartClock' read so far, while its map is read.
-type SessionStartClockSlots :: Type
-data SessionStartClockSlots
-    = SessionStartClockSlots
-        !(Maybe Word64)
-        !(Maybe Int64)
 
 -- | What this session has, each a typed fact.
 type SessionStartFacts :: Type

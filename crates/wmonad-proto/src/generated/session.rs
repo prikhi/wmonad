@@ -181,7 +181,7 @@ pub struct SessionStart {
     pub facts: SessionStartFacts,
     /// The wall clock against the monotonic clock, so the WM reads the time of
     /// day from a cycle's `now` and never from a clock of its own.
-    pub clock: SessionStartClock,
+    pub clock: Clock,
 }
 
 impl Wire for SessionStart {
@@ -204,7 +204,7 @@ impl Wire for SessionStart {
             rng_seed: Option<u64>,
             spawn: Option<u32>,
             facts: Option<SessionStartFacts>,
-            clock: Option<SessionStartClock>,
+            clock: Option<Clock>,
         }
         let mut slots = Slots::default();
         wire::entries(r, "SessionStart", |r, key| match key {
@@ -216,12 +216,7 @@ impl Wire for SessionStart {
                 "SessionStart",
                 3,
             ),
-            4 => wire::set(
-                &mut slots.clock,
-                <SessionStartClock>::read(r)?,
-                "SessionStart",
-                4,
-            ),
+            4 => wire::set(&mut slots.clock, <Clock>::read(r)?, "SessionStart", 4),
             _ => wire::skip(r),
         })?;
         Ok(Self {
@@ -245,6 +240,102 @@ impl wire::Message for SessionStart {
 
 impl wire::Framed for SessionStart {
     const FRAME_TYPE: u32 = 4;
+}
+
+/// One instant on both of the compositor's clocks. The WM reads the time of
+/// day as `unix + (now - monotonic)` for a cycle's `now`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Clock {
+    /// The monotonic clock, in milliseconds, as a cycle's `now` reads it.
+    pub monotonic: u64,
+    /// The wall clock at the same instant, in milliseconds since
+    /// 1970-01-01 00:00 UTC.
+    pub unix: i64,
+}
+
+impl Wire for Clock {
+    fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        wire::map_header(2, w)?;
+        wire::key(1, w)?;
+        self.monotonic.write(w)?;
+        wire::key(2, w)?;
+        self.unix.write(w)?;
+        Ok(())
+    }
+
+    fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        #[derive(Default)]
+        struct Slots {
+            monotonic: Option<u64>,
+            unix: Option<i64>,
+        }
+        let mut slots = Slots::default();
+        wire::entries(r, "Clock", |r, key| match key {
+            1 => wire::set(&mut slots.monotonic, <u64>::read(r)?, "Clock", 1),
+            2 => wire::set(&mut slots.unix, <i64>::read(r)?, "Clock", 2),
+            _ => wire::skip(r),
+        })?;
+        Ok(Self {
+            monotonic: wire::required(slots.monotonic, "Clock", "monotonic", 1)?,
+            unix: wire::required(slots.unix, "Clock", "unix", 2)?,
+        })
+    }
+}
+
+impl wire::Message for Clock {
+    fn to_bytes(&self) -> Result<Vec<u8>, EncodeError> {
+        wire::to_bytes(self)
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, DecodeError> {
+        wire::from_bytes(bytes)
+    }
+}
+
+/// A fresh clock record, sent when the last one went stale.
+///
+/// The monotonic clock does not count a suspend, and the wall clock can be
+/// set. This record replaces the one from `SessionStart` or from the last
+/// `ClockChanged`, and the WM reads the time of day from it from this cycle
+/// on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClockChanged {
+    /// The fresh record.
+    pub clock: Clock,
+}
+
+impl Wire for ClockChanged {
+    fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        wire::map_header(1, w)?;
+        wire::key(1, w)?;
+        self.clock.write(w)?;
+        Ok(())
+    }
+
+    fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        #[derive(Default)]
+        struct Slots {
+            clock: Option<Clock>,
+        }
+        let mut slots = Slots::default();
+        wire::entries(r, "ClockChanged", |r, key| match key {
+            1 => wire::set(&mut slots.clock, <Clock>::read(r)?, "ClockChanged", 1),
+            _ => wire::skip(r),
+        })?;
+        Ok(Self {
+            clock: wire::required(slots.clock, "ClockChanged", "clock", 1)?,
+        })
+    }
+}
+
+impl wire::Message for ClockChanged {
+    fn to_bytes(&self) -> Result<Vec<u8>, EncodeError> {
+        wire::to_bytes(self)
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, DecodeError> {
+        wire::from_bytes(bytes)
+    }
 }
 
 /// One manage cycle's events, from the compositor.
@@ -318,6 +409,8 @@ pub enum Event {
     WindowOpened(crate::generated::windows::Opened),
     /// A window closed.
     WindowClosed(crate::generated::windows::Closed),
+    /// The clock record went stale.
+    ClockChanged(ClockChanged),
 }
 
 impl Wire for Event {
@@ -338,6 +431,11 @@ impl Wire for Event {
                 wire::key(3, w)?;
                 value.write(w)
             }
+            Self::ClockChanged(value) => {
+                wire::map_header(1, w)?;
+                wire::key(4, w)?;
+                value.write(w)
+            }
         }
     }
 
@@ -347,6 +445,7 @@ impl Wire for Event {
             1 => Self::OutputConnected(<crate::generated::outputs::Connected>::read(r)?),
             2 => Self::WindowOpened(<crate::generated::windows::Opened>::read(r)?),
             3 => Self::WindowClosed(<crate::generated::windows::Closed>::read(r)?),
+            4 => Self::ClockChanged(<ClockChanged>::read(r)?),
             key => {
                 return Err(DecodeError::UnknownVariant {
                     message: "Event",
@@ -522,60 +621,6 @@ impl Wire for HelloVersion {
 }
 
 impl wire::Message for HelloVersion {
-    fn to_bytes(&self) -> Result<Vec<u8>, EncodeError> {
-        wire::to_bytes(self)
-    }
-
-    fn from_bytes(bytes: &[u8]) -> Result<Self, DecodeError> {
-        wire::from_bytes(bytes)
-    }
-}
-
-/// One instant on both of the compositor's clocks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SessionStartClock {
-    /// The monotonic clock, in milliseconds, as a cycle's `now` reads it.
-    pub monotonic: u64,
-    /// The wall clock at the same instant, in milliseconds since
-    /// 1970-01-01 00:00 UTC.
-    pub unix: i64,
-}
-
-impl Wire for SessionStartClock {
-    fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {
-        wire::map_header(2, w)?;
-        wire::key(1, w)?;
-        self.monotonic.write(w)?;
-        wire::key(2, w)?;
-        self.unix.write(w)?;
-        Ok(())
-    }
-
-    fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
-        #[derive(Default)]
-        struct Slots {
-            monotonic: Option<u64>,
-            unix: Option<i64>,
-        }
-        let mut slots = Slots::default();
-        wire::entries(r, "SessionStart.Clock", |r, key| match key {
-            1 => wire::set(
-                &mut slots.monotonic,
-                <u64>::read(r)?,
-                "SessionStart.Clock",
-                1,
-            ),
-            2 => wire::set(&mut slots.unix, <i64>::read(r)?, "SessionStart.Clock", 2),
-            _ => wire::skip(r),
-        })?;
-        Ok(Self {
-            monotonic: wire::required(slots.monotonic, "SessionStart.Clock", "monotonic", 1)?,
-            unix: wire::required(slots.unix, "SessionStart.Clock", "unix", 2)?,
-        })
-    }
-}
-
-impl wire::Message for SessionStartClock {
     fn to_bytes(&self) -> Result<Vec<u8>, EncodeError> {
         wire::to_bytes(self)
     }
