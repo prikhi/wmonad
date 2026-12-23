@@ -1,0 +1,24 @@
+{
+  "path": ["crates", "haskell"],
+  "format": ["rust", "haskell"],
+  "minTokens": 40,
+  "minLines": 5,
+  "maxLines": 100000,
+  "maxSize": "1mb",
+  "mode": "weak",
+  "ignore": [
+    "**/generated/**", "**/Generated/**", "**/Gen/**",
+    "**/fixture/**", "**/Fixture/**",
+    "**/snapshots/**", "**/golden/**"
+  ],
+  "ignorePattern": [
+    "(?m)^[ \\t]*(?:pub(?:\\([a-z: ]+\\))? )?use [^;]*;",
+    "(?m)^[ \\t]*(?:pub(?:\\([a-z: ]+\\))? )?mod [A-Za-z0-9_]+;",
+    "(?m)^[ \\t]*#!?\\[[^\\n]*\\]$",
+    "(?m)^import [^\\n]*(?:\\n[ \\t]+[^\\n]*)*",
+    "(?m)^module [^\\n]*(?:\\n[ \\t]+[^\\n]*)*",
+    "(?m)^[ \\t]+deriving [^\\n]*",
+    "\\{-#[\\s\\S]*?#-\\}"
+  ],
+  "reporters": ["console"]
+}

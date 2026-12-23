@@ -82,6 +82,11 @@ check:
     nix flake check
     nix build --no-link .#wmonad-xtask-mutants .#lint-mutants
 
+# List the copied code that jscpd finds in the Rust and the Haskell (ADR
+# 0035, .jscpd.json). It fails when it finds a copy.
+copies:
+    jscpd --exit-code
+
 # Rust tests: cargo nextest, one crate or filter. A run that finds no test
 # fails, so a mistyped filter never reads as a pass.
 test-rust *filter:
