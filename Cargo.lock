@@ -2406,6 +2406,7 @@ dependencies = [
  "serde_json",
  "smithay",
  "tempfile",
+ "test-assert",
  "thiserror 2.0.21",
  "tracing",
  "tracing-log",
@@ -2435,6 +2436,7 @@ version = "0.0.0"
 dependencies = [
  "cbor4ii",
  "proptest",
+ "test-assert",
  "thiserror 2.0.21",
 ]
 

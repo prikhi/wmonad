@@ -2,6 +2,9 @@
 //! same messages to. The hello's bytes are frozen (ADR 0034): a change to
 //! them is a change to what every build must read.
 
+use test_assert::assert_ok;
+use test_assert::bytes::hex;
+
 use crate::generated::log::{
     Level, LogBatch, LogDirective, LogField, LogFilterSet, LogLocation, LogRecord, LogValue,
     Threshold,
@@ -11,12 +14,12 @@ use crate::generated::session::{
     ManageStart,
 };
 use crate::generated::windows::{Closed, Raise};
-use crate::tests::hex;
 use crate::wire::{Framed, Message};
 
 /// `message` writes `expected` and reads back from it.
+#[track_caller]
 fn frozen<M: Message + PartialEq + std::fmt::Debug>(message: &M, expected: &str) {
-    let bytes = message.to_bytes().unwrap();
+    let bytes = assert_ok!("the bytes the message writes", message.to_bytes());
     assert_eq!(hex(&bytes), expected);
     assert_eq!(M::from_bytes(&bytes).as_ref(), Ok(message));
 }

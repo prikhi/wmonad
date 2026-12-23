@@ -225,11 +225,14 @@ fn second_item(r: &mut Reader<'_>) -> Result<(), FrameError> {
 
 #[cfg(test)]
 mod tests {
+    use test_assert::bytes::{hex, unhex};
+    use test_assert::{assert_matches, assert_ok, assert_some, hint};
+
     use super::*;
     use crate::generated::session::{Hello, HelloAck, HelloRefused, HelloVersion};
-    use crate::tests::{hex, unhex};
 
     /// A frame of `body`, given as hexadecimal.
+    #[track_caller]
     fn framed(body: &str) -> Vec<u8> {
         let body = unhex(body);
         let mut frame = u32::try_from(body.len()).unwrap().to_be_bytes().to_vec();
@@ -248,8 +251,13 @@ mod tests {
     }
 
     /// The whole first frame of `bytes` and what follows it.
+    #[track_caller]
     fn taken(bytes: &[u8]) -> (Frame<'_>, &[u8]) {
-        take_frame(HELLO_CAP, bytes).unwrap().unwrap()
+        let whole = assert_ok!(
+            "the frame taken from the bytes",
+            take_frame(HELLO_CAP, bytes)
+        );
+        assert_some!("the frame taken from the bytes", whole)
     }
 
     #[test]
@@ -320,12 +328,10 @@ mod tests {
             "821b0000000000000001a0", // a type in eight bytes
             "a0",                     // a map, no array
         ] {
-            assert!(
-                matches!(
-                    take_frame(HELLO_CAP, &framed(body)),
-                    Err(FrameError::NotAFrame(_))
-                ),
-                "{body}"
+            assert_matches!(
+                hint: hint!("the frame taken from the body").with(body),
+                take_frame(HELLO_CAP, &framed(body)),
+                Err(FrameError::NotAFrame(_))
             );
         }
     }
@@ -350,10 +356,11 @@ mod tests {
         );
         // A message that does not decode is refused for its own fault.
         let bad = framed("9f03a0ff");
-        assert!(matches!(
+        assert_matches!(
+            "the message read from a map without its reason",
             taken(&bad).0.message::<HelloRefused>(),
             Err(FrameError::Message(DecodeError::Missing { .. }))
-        ));
+        );
         // Bytes after the break, and a missing break, are the message's
         // fault, as `FrameTest` holds them too.
         let after = framed("9f03a101626e6fff00");
@@ -362,15 +369,17 @@ mod tests {
             Err(FrameError::Message(DecodeError::Trailing { count: 1 }))
         );
         let unended = framed("9f03a101626e6f");
-        assert!(matches!(
+        assert_matches!(
+            "the message read from an array without its break",
             taken(&unended).0.message::<HelloRefused>(),
             Err(FrameError::Message(_))
-        ));
+        );
         let longer = framed("9f03a101626e6fa0ff");
-        assert!(matches!(
+        assert_matches!(
+            "the message read from an array of three items",
             taken(&longer).0.message::<HelloRefused>(),
             Err(FrameError::NotAFrame(_))
-        ));
+        );
     }
 
     #[test]

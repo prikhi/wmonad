@@ -2,7 +2,10 @@
 //! generator writes, against hand-written CBOR bytes.
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
+use std::fmt::Debug;
+
+use test_assert::bytes::{hex, unhex};
+use test_assert::{assert_err, assert_matches, assert_some};
 
 use crate::fixture::other::{Empty, Point, Sparse, SparseShade};
 use crate::fixture::sample::{
@@ -138,7 +141,11 @@ fn a_missing_or_doubled_key_is_refused() {
 fn a_value_of_the_wrong_type_is_refused() {
     // {1: "x"}
     let found = Exact::from_bytes(&[0xa1, 0x01, 0x61, 0x78]);
-    assert!(matches!(found, Err(DecodeError::Cbor { .. })), "{found:?}");
+    assert_matches!(
+        "the record read from a text count",
+        found,
+        Err(DecodeError::Cbor { .. })
+    );
 }
 
 #[test]
@@ -157,7 +164,10 @@ fn an_enum_value_the_schema_does_not_name_is_refused() {
     // Positive control: the bytes as written decode.
     assert_eq!(Everything::from_bytes(&bytes).unwrap(), value);
     // Kind is key 10 and Normal is 1; 7 is a value Kind does not have.
-    let at = bytes.windows(2).position(|w| w == [0x0a, 0x01]).unwrap();
+    let at = assert_some!(
+        "the place of the kind's key and value in the bytes",
+        bytes.windows(2).position(|w| w == [0x0a, 0x01])
+    );
     bytes[at + 1] = 0x07;
     assert_eq!(
         Everything::from_bytes(&bytes),
@@ -274,31 +284,7 @@ const EVERYTHING_HEX: &str = concat!(
 
 #[test]
 fn a_record_with_every_shape_writes_the_bytes_haskell_writes() {
-    let hex = everything()
-        .to_bytes()
-        .unwrap()
-        .iter()
-        .fold(String::new(), |mut hex, b| {
-            write!(hex, "{b:02x}").unwrap();
-            hex
-        });
-    assert_eq!(hex, EVERYTHING_HEX);
-}
-
-/// `hex` as bytes.
-pub(crate) fn unhex(hex: &str) -> Vec<u8> {
-    hex.as_bytes()
-        .chunks(2)
-        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
-        .collect()
-}
-
-/// `bytes` as hex.
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::new(), |mut hex, b| {
-        write!(hex, "{b:02x}").unwrap();
-        hex
-    })
+    assert_eq!(hex(&everything().to_bytes().unwrap()), EVERYTHING_HEX);
 }
 
 /// Each width of an integer's head, at its edges, and the other new
@@ -384,6 +370,17 @@ fn text_and_bytes_without_a_length_read_as_their_chunks() {
     );
 }
 
+/// `found` is refused as CBOR the message's types do not allow.
+#[track_caller]
+fn refused<M: Debug>(found: Result<M, DecodeError>) {
+    let error = assert_err!("the message read from another width", found);
+    assert_matches!(
+        "the refusal of another width",
+        error,
+        DecodeError::Cbor { .. }
+    );
+}
+
 /// The widths the schema's types do not allow. `ProtocolTest` refuses the
 /// same bytes.
 #[test]
@@ -393,23 +390,16 @@ fn integers_and_floats_of_another_width_are_refused() {
         Everything::from_bytes(&unhex(EVERYTHING_HEX)).unwrap(),
         everything()
     );
-    let refused = |found: Result<_, DecodeError>| {
-        assert!(matches!(found, Err(DecodeError::Cbor { .. })), "{found:?}");
-    };
     // {1: 5}, the count in eight bytes.
-    refused(Exact::from_bytes(&unhex("a1011b0000000000000005")).map(drop));
+    refused(Exact::from_bytes(&unhex("a1011b0000000000000005")));
     // {1: -5, 2: 0}, x in eight bytes.
-    refused(Point::from_bytes(&unhex("a2013b00000000000000040200")).map(drop));
+    refused(Point::from_bytes(&unhex("a2013b00000000000000040200")));
     // The single as a half-precision 1.5.
-    refused(
-        Everything::from_bytes(&unhex(&EVERYTHING_HEX.replace("06fa3fc00000", "06f93e00")))
-            .map(drop),
-    );
+    refused(Everything::from_bytes(&unhex(
+        &EVERYTHING_HEX.replace("06fa3fc00000", "06f93e00"),
+    )));
     // The double as a single-precision -0.25.
-    refused(
-        Everything::from_bytes(&unhex(
-            &EVERYTHING_HEX.replace("07fbbfd0000000000000", "07fabe800000"),
-        ))
-        .map(drop),
-    );
+    refused(Everything::from_bytes(&unhex(
+        &EVERYTHING_HEX.replace("07fbbfd0000000000000", "07fabe800000"),
+    )));
 }
