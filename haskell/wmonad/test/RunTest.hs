@@ -8,16 +8,18 @@ and plays the compositor on the other end.
 module RunTest (tests, standIns) where
 
 import Control.Concurrent.STM (newTBQueueIO)
-import Control.Exception (IOException, evaluate, throw, try)
+import Control.Exception (IOException, evaluate, throw)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Effectful (runEff)
+import GHC.Stack (HasCallStack)
 import Network.Socket (Socket, close)
 import Network.Socket.ByteString (sendAll)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.Process.Typed (getExitCode, waitExitCode)
+import Test.Assert (assertJust, assertThrows_)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
-import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
+import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad qualified
 import WMonad.Core (Config (configBorders), Event (Event), EventKind (OutputConnected, WindowOpened), commands, defaultConfig, run)
 import WMonad.Core.Layout (Borders (Borders, bordersName, bordersPick), Rect (Rect))
@@ -67,7 +69,7 @@ start = S.SessionStart 7 1 (S.SessionStartFacts True False) (S.Clock 2000 176600
 {- | Read the WM's hello and answer it with an Ack of 1.0 and the session
 start.
 -}
-joinAs :: Socket -> IO ()
+joinAs :: (HasCallStack) => Socket -> IO ()
 joinAs socket = do
     hello <- recvExactly (ByteString.length helloBytes) socket
     hello @?= helloBytes
@@ -99,10 +101,8 @@ answersThenExits :: String -> Assertion
 answersThenExits role = withStandIn role $ \socket wm -> do
     joinAs socket
     sendAll socket placing
-    finish <- readFinish socket
-    case finish of
-        Just answer -> (S.manageFinishSeq answer, length (S.manageFinishCommands answer)) @?= (9, 2)
-        Nothing -> assertFailure "no ManageFinish"
+    answer <- assertJust "the ManageFinish read from the socket" =<< readFinish socket
+    (S.manageFinishSeq answer, length (S.manageFinishCommands answer)) @?= (9, 2)
     close socket
     waitExitCode wm >>= (@?= ExitSuccess)
 
@@ -143,7 +143,4 @@ reachesBorders = do
         events = [Event (Time 5) (OutputConnected output (Rect 0 0 1000 800)), Event (Time 5) (WindowOpened (window 1) (plainProps "one"))]
         (model, _) = run asks emptyModel events
     -- Each command forced, as the loop forces a step's commands.
-    result <- try (mapM_ evaluate (commands asks model))
-    case result of
-        Left (_ :: IOException) -> pure ()
-        Right () -> assertFailure "the layout gave its commands without asking for the border choice"
+    assertThrows_ @IOException "the commands of a layout whose border choice throws" (mapM_ evaluate (commands asks model))
