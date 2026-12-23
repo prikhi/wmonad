@@ -14,6 +14,7 @@ truth.
 | the model's update loop against a small reference model, and recorded event traces | CI, long runs nightly |
 | protocol round trips and the shared vector files, from both sides | pre-push, CI   |
 | compositor policy unit tests and proptest                    | pre-push, CI   |
+| the examples in Rust doc comments, `compile_fail` ones included | pre-push, CI |
 | the real compositor with a fake WM and test clients in one process | CI             |
 | pixel goldens from the CPU renderer at scale 1 and 2         | CI             |
 | fakes of logind, libseat, journald and the display manager, with wmonad's calls asserted | CI |
@@ -58,6 +59,18 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
 - Goldens and assertions compare typed values, not rendered text: the model, the
   commands, the wire frames. To check an error, assert the fragment that
   matters, not the whole message.
+- Take a value apart, or check a property of it, through the assertion
+  library: `Test.Assert` in Haskell (`haskell/wmonad/test-assert/`) and
+  the `test-assert` crate in Rust. Each README lists its assertions. Do
+  not write by hand what one of them covers: a `case` that ends in
+  `assertFailure`, `assertBool` over `isJust`, `unwrap` on the value
+  under test, or `assert!(matches!(..))`.
+- A hint names the value, such as "the parsed reply". The failure then
+  reads `<hint>: Got <value>, Expected <what>` at the line of the test.
+- Every function that can fail an assertion carries `HasCallStack`
+  (Rust: `#[track_caller]`), a test's own helper included, so that a
+  failure names the line of the test. In Rust a closure and a function
+  pointer lose the caller: write the helper as a function.
 - Test support is shared, as code reuse requires (`rust.md`, `haskell.md`).
   A helper of a general shape lives in its language's shared test-support
   code and is reused, never written again in one test module. General shapes include a scripted source of bytes or
@@ -67,7 +80,8 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
 - The compositor's shared Rust test support is the `wmonad-test-support`
   crate. Only integration tests (`tests/`) use it, as a dev-dependency. A
   unit test inside `wmonad-comp` would see a second copy of its types.
-  xtask keeps its own `tests/support`.
+  xtask keeps its own `tests/support`. The `test-assert` crate depends on
+  no wmonad crate, so unit tests use it too.
 - Tests read logs and diagnostics as typed records through the shared
   capture, never by parsing rendered output.
 - A test that can time out reports how far it got. It records its progress,
