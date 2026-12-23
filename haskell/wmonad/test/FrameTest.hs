@@ -25,6 +25,7 @@ tests =
         , testCase "a body that is not a type and a map is refused" notAFrame
         , testCase "bytes after the message are refused" trailing
         , testCase "an array without a length reads the same" indefinite
+        , testCase "a type number may take one to four bytes" typeWidths
         , testCase "the stream starts with the magic" theMagic
         ]
 
@@ -96,6 +97,7 @@ notAFrame =
         , "82" -- the header cut short
         , "8261" <> "78" <> "a0" -- a text type
         , "8220" <> "a0" -- a negative type
+        , "821b0000000000000001" <> "a0" -- a type in eight bytes
         , "a0" -- a map, no array
         ]
         $ \body -> case takeFrame helloCap (framed body) of
@@ -116,10 +118,23 @@ indefinite = do
     case frameMessage bad :: Either FrameError HelloRefused of
         Left (BadMessage _) -> pure ()
         other -> assertFailure ("an empty refusal read as " <> show other)
+    -- Bytes after the break, and a missing break, are the message's fault,
+    -- as `frame.rs` reports them too.
+    (after, _) <- taken (framed ("9f03" <> "a101626e6f" <> "ff00"))
+    (frameMessage after :: Either FrameError HelloRefused) @?= Left (BadMessage (Trailing 1))
+    (unended, _) <- taken (framed ("9f03" <> "a101626e6f"))
+    case frameMessage unended :: Either FrameError HelloRefused of
+        Left (BadMessage _) -> pure ()
+        other -> assertFailure ("an array without its break read as " <> show other)
     (longer, _) <- taken (framed ("9f03" <> "a101626e6f" <> "a0ff"))
     case frameMessage longer :: Either FrameError HelloRefused of
         Left (NotAFrame _) -> pure ()
         other -> assertFailure ("three items read as " <> show other)
+
+typeWidths :: Assertion
+typeWidths =
+    for_ ["01", "1801", "190001", "1a00000001"] $ \number ->
+        fmap (fmap (frameNumber . fst)) (takeFrame helloCap (framed ("82" <> number <> "a0"))) @?= Right (Just 1)
 
 theMagic :: Assertion
 theMagic = do

@@ -28,7 +28,7 @@ module WMonad.Runtime.Frame (
     FrameError (..),
 ) where
 
-import Codec.CBOR.Decoding (Decoder, TokenType (TypeUInt), decodeBreakOr, decodeListLenOrIndef, decodeWord32, peekTokenType)
+import Codec.CBOR.Decoding (Decoder, TokenType (TypeUInt, TypeUInt64), decodeBreakOr, decodeListLenOrIndef, decodeWord32, peekTokenType)
 import Codec.CBOR.Encoding (encodeListLen, encodeWord32)
 import Codec.CBOR.Read (DeserialiseFailure (DeserialiseFailure), deserialiseFromBytes)
 import Codec.CBOR.Write (toStrictByteString)
@@ -176,9 +176,12 @@ secondItem = do
     ended <- lift decodeBreakOr
     when ended (throwE "the array holds one item, not 2")
 
--- | A type number: an unsigned integer that fits 32 bits.
+{- | A type number: an unsigned integer that fits 32 bits, in at most four
+bytes, as the codecs read a 32-bit field.
+-}
 typeNumber :: Header s Word32
 typeNumber =
     lift peekTokenType >>= \case
         TypeUInt -> lift decodeWord32
+        TypeUInt64 -> throwE "the type number is written in eight bytes, where a 32-bit number takes at most four"
         other -> throwE ("the type number is a " <> Text.pack (show other) <> ", not an unsigned integer")
