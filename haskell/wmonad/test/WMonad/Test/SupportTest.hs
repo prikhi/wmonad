@@ -1,13 +1,15 @@
 -- | Tests of the shared test helpers, so a helper that stops failing shows.
 module WMonad.Test.SupportTest (tests) where
 
+import Control.Exception (ErrorCall, evaluate)
 import Data.ByteString.Char8 qualified as BC
 import Network.Socket (Family (AF_UNIX), SocketType (Stream), close, defaultProtocol, socketPair)
 import Network.Socket.ByteString (sendAll)
-import Test.Assert (assertContains, assertJust, assertStartsWith)
+import Test.Assert (assertContains, assertJust, assertStartsWith, assertThrows)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
-import WMonad.Test.Bytes (hex, unhex)
+import WMonad.Test (unhex)
+import WMonad.Test.Bytes (BadHex (NotHexPair, OddDigits), hex, parseHex)
 import WMonad.Test.Golden (differs)
 import WMonad.Test.Socket (recvExactly, recvLine)
 
@@ -22,15 +24,25 @@ tests =
             , testCase "the readers return a short read when the peer closes" readersShort
             , testCase "recvExactly takes no more than asked" exactlyNoMore
             , testCase "hex and unhex undo each other" hexBytes
+            , testCase "unhex refuses a pair that is not hex and an odd count of digits" hexRefuses
             ]
 
 hexBytes :: Assertion
 hexBytes = do
     hex (unhex "00a1ff") @?= "00a1ff"
     unhex "0a" @?= BC.pack "\n"
-    -- A trailing odd digit, and a pair that is not hex, are dropped.
-    hex (unhex "0a1") @?= "0a"
-    hex (unhex "zz0b") @?= "0b"
+    unhex "" @?= BC.pack ""
+
+hexRefuses :: Assertion
+hexRefuses = do
+    parseHex "zz0b" @?= Left (NotHexPair "zz" "zz0b")
+    parseHex "0a1" @?= Left (OddDigits "0a1")
+    -- The pair is refused before the count.
+    parseHex "zz1" @?= Left (NotHexPair "zz" "zz1")
+    notHex <- assertThrows @ErrorCall "the bytes of a text with a pair that is not hex" (evaluate (unhex "zz0b"))
+    assertContains "the refusal of a pair that is not hex" "\"zz\" in \"zz0b\" is not two hexadecimal digits" (show notHex)
+    oddCount <- assertThrows @ErrorCall "the bytes of a text with an odd count of digits" (evaluate (unhex "0a1"))
+    assertContains "the refusal of an odd count of digits" "\"0a1\" has 3 digits" (show oddCount)
 
 goldenDiffers :: Assertion
 goldenDiffers = do

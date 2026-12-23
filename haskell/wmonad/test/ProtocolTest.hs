@@ -40,7 +40,8 @@ import WMonad.Protocol.Generated.Log (
 import WMonad.Protocol.Generated.Session (Clock (..), ClockChanged (..), Command (..), Event (..), Hello (..), HelloAck (..), HelloRefused (..), HelloVersion (..), ManageFinish (..), ManageStart (..))
 import WMonad.Protocol.Generated.Windows (Closed (..), Raise (..))
 import WMonad.Protocol.Wire (DecodeError (..), Framed (frameType), Problem (..), Wire, fromBytes, toBytes)
-import WMonad.Test.Bytes (hex, unhex)
+import WMonad.Test (unhex)
+import WMonad.Test.Bytes (hex)
 
 tests :: TestTree
 tests =
