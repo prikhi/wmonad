@@ -133,8 +133,8 @@ frames dump without a schema.
 - `buf` joins the dev shell and the checks, and replaces a hand-written
   schema lock.
 - Field numbers, and so CBOR keys, start at 1, and 19000 to 19999 stay
-  unused, as protobuf reserves them. The hello's frozen keys become 1 to
-  15.
+  unused, as protobuf reserves them. Every key of the hello is frozen,
+  and a new one takes a number up to 23 (ADR 0034).
 - `docs/architecture.md` sections 3 and 4.3 and `docs/agents/protocol.md`
   name the files under `protocol/`.
 
@@ -147,3 +147,5 @@ frames dump without a schema.
 - 2026-12-22: measured the generator against the codecs it replaces, and
   replaced the 2,000-line tripwire with one on a construct the generator
   lacks (#366).
+- 2026-12-22: every hello key is frozen, not keys 1 to 15, as ADR 0034
+  decides, which the owner accepted in session (#369).
