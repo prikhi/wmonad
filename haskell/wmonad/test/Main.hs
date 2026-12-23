@@ -6,6 +6,7 @@ import CliTest qualified
 import ControlTest qualified
 import CoreTest qualified
 import FrameTest qualified
+import FrontDoorTest qualified
 import GuardTest qualified
 import HelloTest qualified
 import IndexedMapTest qualified
@@ -46,6 +47,7 @@ main = do
                     , PublicLayoutTest.tests
                     , ProtocolTest.tests
                     , FrameTest.tests
+                    , FrontDoorTest.tests
                     , GuardTest.tests
                     , HelloTest.tests
                     , IndexedMapTest.tests
@@ -62,4 +64,4 @@ main = do
 
 -- | Each stand-in WM's role, and what it runs.
 standIns :: [(String, IO ())]
-standIns = (SocketTest.childRole, SocketTest.childMain) : RunTest.standIns
+standIns = (SocketTest.childRole, SocketTest.childMain) : RunTest.standIns <> FrontDoorTest.standIns

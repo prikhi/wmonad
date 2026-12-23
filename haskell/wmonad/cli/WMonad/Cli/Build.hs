@@ -1,0 +1,325 @@
+{- | How the front door builds a config into the WM binary (ADR 0035):
+the route the config folder picks, the commands each route runs, where
+the build goes, and what the build tells the person who started it.
+Nothing here does IO. "WMonad.Cli.Build.Run" gathers the facts and
+carries the plan out.
+-}
+module WMonad.Cli.Build (
+    -- * The config folder
+    Folder (..),
+    BuildScript (..),
+    NoConfig (..),
+    Route (..),
+    choose,
+
+    -- * Where builds go
+    Layout (..),
+    layoutFor,
+    slotBinary,
+    buildLog,
+
+    -- * Steps
+    Step (..),
+    Tool (..),
+    toolName,
+    steps,
+    stepLine,
+
+    -- * What the build reports
+    Severity (..),
+    Message (..),
+    BuildEvent (..),
+    BuildFailure (..),
+    describeEvent,
+    describeFailure,
+    framedOutput,
+    shortPath,
+) where
+
+import Data.Kind (Type)
+import Data.List (isPrefixOf)
+import Data.List.NonEmpty (NonEmpty ((:|)))
+import Numeric (showFFloat)
+import System.FilePath ((</>))
+
+-- | Whether the config folder has a @build@ script, and if it may run.
+type BuildScript :: Type
+data BuildScript
+    = -- | The folder has no @build@.
+      NoBuildScript
+    | -- | The folder has a @build@ that is not executable.
+      BuildScriptNotExecutable
+    | -- | The folder has an executable @build@.
+      BuildScriptExecutable
+    deriving stock (Eq, Show)
+
+-- | What the config folder holds, as far as the choice of a route goes.
+type Folder :: Type
+data Folder = Folder
+    { folderBuildScript :: BuildScript
+    -- ^ The @build@ script, if any.
+    , folderHasStackYaml :: Bool
+    -- ^ Whether the folder has a @stack.yaml@.
+    , folderHasConfig :: Bool
+    -- ^ Whether the folder has a @wmonad.hs@.
+    }
+    deriving stock (Eq, Show)
+
+-- | The folder has nothing the front door can build.
+type NoConfig :: Type
+data NoConfig = NoConfig
+    deriving stock (Eq, Show)
+
+-- | How a config is built.
+type Route :: Type
+data Route
+    = -- | The folder's own @build@ script.
+      ScriptRoute
+    | -- | @stack build@, then @stack ghc@ on @wmonad.hs@.
+      StackRoute
+    | -- | Plain @ghc@ on @wmonad.hs@.
+      GhcRoute
+    deriving stock (Eq, Show)
+
+{- | The route for the folder: an executable @build@, else a @stack.yaml@,
+else plain @ghc@. The last two need a @wmonad.hs@.
+-}
+choose :: Folder -> Either NoConfig Route
+choose folder
+    | folderBuildScript folder == BuildScriptExecutable = Right ScriptRoute
+    | not (folderHasConfig folder) = Left NoConfig
+    | folderHasStackYaml folder = Right StackRoute
+    | otherwise = Right GhcRoute
+
+-- | The folders a build uses.
+type Layout :: Type
+data Layout = Layout
+    { layoutConfig :: FilePath
+    -- ^ The config folder, where every step runs.
+    , layoutFresh :: FilePath
+    {- ^ The folder a build writes to. It replaces the slot only when the
+    build succeeds.
+    -}
+    , layoutSlot :: FilePath
+    {- ^ The one generation slot, @generations/1@, that holds the WM the
+    compositor starts.
+    -}
+    }
+    deriving stock (Eq, Show)
+
+-- | The folders for a config folder and wmonad's state folder.
+layoutFor :: FilePath -> FilePath -> Layout
+layoutFor config state =
+    Layout
+        { layoutConfig = config
+        , layoutFresh = state </> "generations" </> "new"
+        , layoutSlot = state </> "generations" </> "1"
+        }
+
+-- | The WM binary inside a slot or a fresh build folder.
+slotBinary :: FilePath -> FilePath
+slotBinary folder = folder </> "wmonad"
+
+-- | The build's log inside a slot or a fresh build folder.
+buildLog :: FilePath -> FilePath
+buildLog folder = folder </> "build.log"
+
+-- | A program that a build step runs.
+type Tool :: Type
+data Tool
+    = -- | The config folder's @build@ script.
+      BuildScriptTool
+    | -- | @stack@, found on @PATH@.
+      StackTool
+    | -- | @ghc@, found on @PATH@.
+      GhcTool
+    deriving stock (Eq, Show)
+
+-- | The name a person knows the tool by.
+toolName :: Tool -> String
+toolName = \case
+    BuildScriptTool -> "build"
+    StackTool -> "stack"
+    GhcTool -> "ghc"
+
+-- | One command of a build, run in the config folder.
+type Step :: Type
+data Step = Step
+    { stepTool :: Tool
+    -- ^ The program.
+    , stepArgs :: [String]
+    -- ^ Its arguments.
+    }
+    deriving stock (Eq, Show)
+
+{- | The commands of a route that builds into the fresh folder. Every
+step that the front door writes itself links the threaded runtime, so
+the WM ends while config code runs.
+-}
+steps :: Route -> Layout -> NonEmpty Step
+steps route layout = case route of
+    ScriptRoute -> Step BuildScriptTool [slotBinary fresh] :| []
+    StackRoute ->
+        Step StackTool ["build", "--stack-yaml", "stack.yaml"]
+            :| [Step StackTool (["ghc", "--stack-yaml", "stack.yaml", "--"] <> ghcFlags)]
+    GhcRoute -> Step GhcTool ghcFlags :| []
+  where
+    fresh = layoutFresh layout
+    ghcFlags =
+        ["--make", "wmonad.hs", "-threaded", "-outputdir", fresh </> "build", "-o", slotBinary fresh]
+
+-- | The step as a person would type it.
+stepLine :: Step -> String
+stepLine step = unwords (toolLine (stepTool step) : stepArgs step)
+  where
+    toolLine = \case
+        BuildScriptTool -> "./build"
+        tool -> toolName tool
+
+-- | How much a message matters.
+type Severity :: Type
+data Severity
+    = -- | Something failed.
+      Failure
+    | -- | Something is wrong, and the front door goes on.
+      Warning
+    | -- | What happens now.
+      Notice
+    | -- | Something finished well.
+      Success
+    deriving stock (Eq, Show)
+
+-- | A message for the person who runs @wmonad@.
+type Message :: Type
+data Message = Message
+    { messageSeverity :: Severity
+    -- ^ How much it matters.
+    , messageText :: String
+    -- ^ What it says, without the program's name.
+    }
+    deriving stock (Eq, Show)
+
+-- | What the build does, as it does it.
+type BuildEvent :: Type
+data BuildEvent
+    = -- | The folder's @build@ is not executable, so another route builds.
+      ScriptSkipped
+    | -- | The build starts on this route.
+      Building Route
+    | -- | A step succeeded after this many seconds.
+      StepSucceeded Step Double
+    | -- | The build failed, and the last good WM in the slot starts.
+      StartingLastGood
+    deriving stock (Eq, Show)
+
+-- | Why a build made no WM.
+type BuildFailure :: Type
+data BuildFailure
+    = -- | The folder has no executable @build@ and no @wmonad.hs@.
+      MissingConfig
+    | -- | The route's tool is not on @PATH@.
+      MissingTool Route Tool
+    | -- | A step exited with this code after this many seconds.
+      StepFailed Step Int Double
+    | -- | Every step succeeded, but no WM binary is where it should be.
+      NoBinary Route
+    deriving stock (Eq, Show)
+
+{- | The message for an event. Paths under the home folder, the first
+argument, show as @~@.
+-}
+describeEvent :: FilePath -> Layout -> BuildEvent -> Message
+describeEvent home layout = \case
+    ScriptSkipped ->
+        Message
+            Warning
+            ( "not running "
+                <> short (layoutConfig layout </> "build")
+                <> ", because it is not executable. To build with it, run: chmod u+x "
+                <> short (layoutConfig layout </> "build")
+            )
+    Building route ->
+        Message Notice ("building " <> short (layoutConfig layout) <> " " <> routeWords route)
+    StepSucceeded step seconds ->
+        Message Success (stepLine step <> ": done in " <> duration seconds)
+    StartingLastGood ->
+        Message
+            Warning
+            ( "starting the last WM that built, "
+                <> short (slotBinary (layoutSlot layout))
+                <> ". Fix the errors above and run wmonad again to use your changes."
+            )
+  where
+    short = shortPath home
+    routeWords = \case
+        ScriptRoute -> "with its build script"
+        StackRoute -> "with stack, because it has a stack.yaml"
+        GhcRoute -> "with ghc, because it has no build script and no stack.yaml"
+
+{- | The message for a failed build: what failed, where, and what to do
+next. Paths under the home folder, the first argument, show as @~@.
+-}
+describeFailure :: FilePath -> Layout -> BuildFailure -> Message
+describeFailure home layout =
+    Message Failure . \case
+        MissingConfig ->
+            "no config to build: "
+                <> short config
+                <> " has no wmonad.hs and no executable build script."
+                <> " Write a wmonad.hs there, such as: main = wmonad defaultConfig"
+        MissingTool route tool ->
+            "cannot build "
+                <> short config
+                <> ": "
+                <> toolName tool
+                <> " is not on PATH. "
+                <> missingWhy route
+        StepFailed step code seconds ->
+            stepLine step
+                <> ": failed with exit code "
+                <> show code
+                <> " after "
+                <> duration seconds
+                <> ". The build log above holds its output, and stays in "
+                <> short (buildLog (layoutFresh layout))
+                <> "."
+        NoBinary route ->
+            "the build succeeded but left no WM at "
+                <> short (slotBinary (layoutFresh layout))
+                <> ". "
+                <> noBinaryWhy route
+  where
+    config = layoutConfig layout
+    short = shortPath home
+    missingWhy = \case
+        StackRoute ->
+            "The folder has a stack.yaml, so wmonad builds with stack."
+                <> " Install stack, or remove stack.yaml to build with plain ghc."
+        _ ->
+            "With no build script and no stack.yaml, wmonad builds wmonad.hs with plain ghc."
+                <> " Install GHC, or add a stack.yaml or a build script."
+    noBinaryWhy = \case
+        ScriptRoute -> "The build script must leave the WM binary at the path it gets as its argument."
+        _ -> "Report this as a bug, with the build log beside it."
+
+{- | The build log, which holds each tool's output in its own words,
+inside a frame that names the log.
+-}
+framedOutput :: FilePath -> Layout -> String -> String
+framedOutput home layout output =
+    unlines
+        ( ("--- build log, " <> shortPath home (buildLog (layoutFresh layout)) <> " ---")
+            : lines output
+                <> ["--- end of the build log ---"]
+        )
+
+-- | A path, with the home folder as @~@.
+shortPath :: FilePath -> FilePath -> FilePath
+shortPath home path
+    | not (null home), (home <> "/") `isPrefixOf` path = "~" <> drop (length home) path
+    | path == home, not (null home) = "~"
+    | otherwise = path
+
+-- | Seconds, with one decimal.
+duration :: Double -> String
+duration seconds = showFFloat (Just 1) seconds " s"
