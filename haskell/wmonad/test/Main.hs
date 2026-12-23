@@ -6,6 +6,7 @@ import CliTest qualified
 import ControlTest qualified
 import CoreTest qualified
 import FrameTest qualified
+import GuardTest qualified
 import HelloTest qualified
 import IndexedMapTest qualified
 import LayoutTest qualified
@@ -34,5 +35,23 @@ main = do
             defaultMain
                 ( testGroup
                     "wmonad"
-                    [ActTest.tests, CoreTest.tests, LayoutTest.tests, LogTest.tests, LogInternalTest.tests, PublicLayoutTest.tests, ProtocolTest.tests, FrameTest.tests, HelloTest.tests, IndexedMapTest.tests, ModelTest.tests, ControlTest.tests, ControlInternalTest.tests, CliTest.tests, SocketTest.tests, StartTest.tests, SupportTest.tests]
+                    [ ActTest.tests
+                    , CoreTest.tests
+                    , LayoutTest.tests
+                    , LogTest.tests
+                    , LogInternalTest.tests
+                    , PublicLayoutTest.tests
+                    , ProtocolTest.tests
+                    , FrameTest.tests
+                    , GuardTest.tests
+                    , HelloTest.tests
+                    , IndexedMapTest.tests
+                    , ModelTest.tests
+                    , ControlTest.tests
+                    , ControlInternalTest.tests
+                    , CliTest.tests
+                    , SocketTest.tests
+                    , StartTest.tests
+                    , SupportTest.tests
+                    ]
                 )

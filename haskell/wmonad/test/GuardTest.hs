@@ -1,0 +1,94 @@
+{-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RequiredTypeArguments #-}
+
+-- | The runtime forces a record before it sends it, and a record that throws never stops anything (#33).
+module GuardTest (tests) where
+
+import Control.Exception (AsyncException (StackOverflow, ThreadKilled), throw, try)
+import Data.Maybe (isJust)
+import Test.Tasty (TestTree, testGroup)
+import Test.Tasty.HUnit (Assertion, assertBool, testCase, (@?=))
+import WMonad.Core.Log
+import WMonad.Runtime.Log (guardRecord, messageThrew)
+
+tests :: TestTree
+tests =
+    testGroup
+        "Guard"
+        [ testCase "a record that forces cleanly goes out as it is, with no warning" clean
+        , testCase "a message that throws becomes <log message threw>, with a warning" messageThrows
+        , testCase "a field that throws gets the same text, and the others stay" fieldThrows
+        , testCase "a field list that throws partway keeps the fields before it" spineThrows
+        , testCase "a field whose name throws is called field, and each value kind is forced" eachKind
+        , testCase "the warning names what threw and keeps the record's place" warningShape
+        , testCase "a stack overflow is the record's fault" overflow
+        , testCase "an asynchronous exception is thrown on" asyncOn
+        ]
+
+record :: [Field] -> LogRecord
+record fields = LogRecord Info (target "user.rules") "matched" fields Nothing
+
+clean :: Assertion
+clean = do
+    let fields = [Field "count" (UIntValue 2), Field "name" (TextValue "x"), Field "on" (FlagValue True), Field "n" (IntValue (-1))]
+    guardRecord (record fields) >>= (@?= (record fields, Nothing))
+
+messageThrows :: Assertion
+messageThrows = do
+    (guarded, warning) <- guardRecord (record []){recordMessage = error "boom"}
+    guarded @?= (record []){recordMessage = messageThrew}
+    fmap (\w -> (recordLevel w, recordTarget w, recordFields w)) warning
+        @?= Just (Warn, target "wm.log", [Field "target" (TextValue "user.rules"), Field "threw" (TextValue "message")])
+
+fieldThrows :: Assertion
+fieldThrows = do
+    (guarded, warning) <- guardRecord (record [Field "a" (UIntValue 1), Field "b" (TextValue (error "boom")), Field "c" (IntValue 3)])
+    recordFields guarded @?= [Field "a" (UIntValue 1), Field "b" (TextValue messageThrew), Field "c" (IntValue 3)]
+    recordMessage guarded @?= "matched"
+    assertBool "a warning" (isJust warning)
+
+spineThrows :: Assertion
+spineThrows = do
+    (guarded, warning) <- guardRecord (record (Field "a" (UIntValue 1) : error "boom"))
+    recordFields guarded @?= [Field "a" (UIntValue 1), Field "fields" (TextValue messageThrew)]
+    assertBool "a warning" (isJust warning)
+
+eachKind :: Assertion
+eachKind = do
+    (guarded, _) <-
+        guardRecord
+            ( record
+                [ Field (error "boom") (UIntValue 1)
+                , Field "i" (IntValue (error "boom"))
+                , Field "u" (UIntValue (error "boom"))
+                , Field "f" (FlagValue (error "boom"))
+                , Field "t" (TextValue "fine")
+                ]
+            )
+    recordFields guarded
+        @?= [ Field "field" (UIntValue 1)
+            , Field "i" (TextValue messageThrew)
+            , Field "u" (TextValue messageThrew)
+            , Field "f" (TextValue messageThrew)
+            , Field "t" (TextValue "fine")
+            ]
+
+warningShape :: Assertion
+warningShape = do
+    let here = Just (Location "Rules.hs" 12)
+    (_, warning) <- guardRecord (record [Field "b" (TextValue (error "boom"))]){recordMessage = error "boom", recordLocation = here}
+    fmap (\w -> (recordFields w, recordLocation w)) warning
+        @?= Just ([Field "target" (TextValue "user.rules"), Field "threw" (TextValue "message, b")], here)
+
+overflow :: Assertion
+overflow = do
+    (guarded, warning) <- guardRecord (record []){recordMessage = throw StackOverflow}
+    (recordMessage guarded, isJust warning) @?= (messageThrew, True)
+
+asyncOn :: Assertion
+asyncOn = do
+    result <- try (guardRecord (record []){recordMessage = throw ThreadKilled})
+    case result of
+        Left ThreadKilled -> pure ()
+        Left other -> assertBool ("another exception: " <> show other) False
+        Right _ -> assertBool "the guard swallowed an asynchronous exception" False
