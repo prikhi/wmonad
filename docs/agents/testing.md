@@ -63,10 +63,14 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
   library: `Test.Assert` in Haskell (`haskell/wmonad/test-assert/`) and
   the `test-assert` crate in Rust. Each README lists its assertions. Do
   not write by hand what one of them covers: a `case` that ends in
-  `assertFailure`, `assertBool` over `isJust`, `unwrap` on the value
-  under test, or `assert!(matches!(..))`.
+  `assertFailure`, `assertBool` over `isJust`, `assert!(matches!(..))`,
+  or `unwrap` on the result of the function the test is about. `unwrap`
+  on a value the test only sets up is fine.
 - A hint names the value, such as "the parsed reply". The failure then
   reads `<hint>: Got <value>, Expected <what>` at the line of the test.
+  A hint is a string literal, and the compiler refuses a bad one. A text
+  that only the running test knows goes through `withDetail` (Rust:
+  `Hint::with`).
 - Every function that can fail an assertion carries `HasCallStack`
   (Rust: `#[track_caller]`), a test's own helper included, so that a
   failure names the line of the test. In Rust a closure and a function
