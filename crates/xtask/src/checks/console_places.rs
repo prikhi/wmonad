@@ -9,9 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use thiserror::Error;
-
-use crate::files::{self, ListError, ReadError};
+use crate::files::{self, FilesError};
 use crate::refusal::Refusal;
 
 /// The lint every exception to the output rule names, spelled in pieces
@@ -47,32 +45,15 @@ impl Refusal for ConsolePlace {
     }
 }
 
-/// Why `console-places` could not run.
-#[derive(Debug, Error)]
-pub(crate) enum ConsolePlacesError {
-    /// The source files could not be listed.
-    #[error(transparent)]
-    List(#[from] ListError),
-    /// A source file could not be read.
-    #[error(transparent)]
-    Read(#[from] ReadError),
-}
-
 /// Check `paths`, or every Rust file under `crates/` that git knows about
 /// when there are none.
 ///
 /// # Errors
 ///
 /// Fails when the files cannot be listed or one cannot be read.
-pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<ConsolePlace>, ConsolePlacesError> {
-    let paths = files::given_or_listed(Path::new("."), paths, &["crates"])?;
-    let mut refusals = Vec::new();
-    for path in paths.iter() {
-        if path.extension().is_some_and(|ext| ext == "rs") && !allowed(path) {
-            refusals.extend(check(path, &files::read(path)?));
-        }
-    }
-    Ok(refusals)
+pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<ConsolePlace>, FilesError> {
+    let checked = |path: &Path| path.extension().is_some_and(|ext| ext == "rs") && !allowed(path);
+    files::in_each(paths, &["crates"], checked, check)
 }
 
 /// Whether `path` may write to stdout or stderr.

@@ -4,9 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use thiserror::Error;
-
-use crate::files::{self, ListError, ReadError};
+use crate::files::{self, FilesError};
 use crate::refusal::Refusal;
 
 const EM_DASH: char = '\u{2014}';
@@ -36,30 +34,14 @@ impl Refusal for EmDash {
     }
 }
 
-/// Why `no-em-dash` could not run.
-#[derive(Debug, Error)]
-pub(crate) enum NoEmDashError {
-    /// The Markdown files could not be listed.
-    #[error(transparent)]
-    List(#[from] ListError),
-    /// A file could not be read.
-    #[error(transparent)]
-    Read(#[from] ReadError),
-}
-
 /// Check `paths`, or every Markdown file git knows about when there are
 /// none.
 ///
 /// # Errors
 ///
 /// Fails when the files cannot be listed or read.
-pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<EmDash>, NoEmDashError> {
-    let paths = files::given_or_listed(Path::new("."), paths, &["*.md"])?;
-    let mut refusals = Vec::new();
-    for path in paths.iter() {
-        refusals.extend(check(path, &files::read(path)?));
-    }
-    Ok(refusals)
+pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<EmDash>, FilesError> {
+    files::in_each(paths, &["*.md"], |_| true, check)
 }
 
 /// The em-dashes in one file's text.

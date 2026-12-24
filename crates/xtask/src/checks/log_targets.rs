@@ -11,9 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use regex::Regex;
-use thiserror::Error;
 
-use crate::files::{self, ListError, ReadError};
+use crate::files::{self, FilesError};
 use crate::refusal::Refusal;
 use crate::regexes::pattern;
 
@@ -54,32 +53,15 @@ impl Refusal for HandTarget {
     }
 }
 
-/// Why `log-targets` could not run.
-#[derive(Debug, Error)]
-pub(crate) enum LogTargetsError {
-    /// The source files could not be listed.
-    #[error(transparent)]
-    List(#[from] ListError),
-    /// A Rust file could not be read.
-    #[error(transparent)]
-    Read(#[from] ReadError),
-}
-
 /// Check `paths`, or every Rust file under `crates/` that git knows about
 /// when there are none.
 ///
 /// # Errors
 ///
 /// Fails when the files cannot be listed, or a Rust file cannot be read.
-pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<HandTarget>, LogTargetsError> {
-    let paths = files::given_or_listed(Path::new("."), paths, &["crates"])?;
-    let mut refusals = Vec::new();
-    for path in paths.iter() {
-        if RUST_FILE.is_match(&path.to_string_lossy()) {
-            refusals.extend(check(path, &files::read(path)?));
-        }
-    }
-    Ok(refusals)
+pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<HandTarget>, FilesError> {
+    let rust = |path: &Path| RUST_FILE.is_match(&path.to_string_lossy());
+    files::in_each(paths, &["crates"], rust, check)
 }
 
 /// The hand-written targets in one file.
