@@ -23,9 +23,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use check_engine::cli::{self, Config};
-use check_engine::report::USAGE;
 use check_engine::{CouldNotRun, Refusal, Rules, System, refusals};
-use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 
 use crate::checks::{HOOKS_FILE, REGISTRY};
 
@@ -87,12 +86,9 @@ fn main() -> ExitCode {
         };
         return ExitCode::from(cli::run(&config, Path::new("."), check));
     }
-    match Cli::from_arg_matches(&matches) {
+    match cli::typed::<Cli>(&matches) {
         Ok(cli) => run(cli.task),
-        Err(err) => {
-            console::report(&format!("{err}\n"));
-            ExitCode::from(USAGE)
-        }
+        Err(code) => ExitCode::from(code),
     }
 }
 

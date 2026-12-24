@@ -10,7 +10,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use clap::error::ErrorKind;
-use clap::{Arg, ArgAction, ArgMatches, Command, value_parser};
+use clap::{Arg, ArgAction, ArgMatches, Command, FromArgMatches, value_parser};
 
 use crate::console;
 use crate::hooks;
@@ -108,6 +108,22 @@ where
             ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => 0,
             _ => USAGE,
         }
+    })
+}
+
+/// The typed command line `T` that `matches` holds.
+///
+/// It serves a tool's commands other than `check`. Matches that do not fit
+/// `T` are shown as [`parse`] shows a command line it cannot parse, and end
+/// the program with [`USAGE`]: the error holds that code.
+///
+/// # Errors
+///
+/// Fails with [`USAGE`] when `matches` does not fit `T`.
+pub fn typed<T: FromArgMatches>(matches: &ArgMatches) -> Result<T, u8> {
+    T::from_arg_matches(matches).map_err(|err| {
+        console::command_line(&err);
+        USAGE
     })
 }
 
@@ -358,6 +374,48 @@ mod tests {
             .subcommand(command(&ENTRIES));
         assert_eq!(
             assert_err!("the matches of no task", parse(tasks, ["tool"])),
+            USAGE
+        );
+    }
+
+    /// A typed command line with one required option, `--name`.
+    #[derive(Debug, PartialEq, Eq)]
+    struct Named(String);
+
+    impl FromArgMatches for Named {
+        fn from_arg_matches(matches: &ArgMatches) -> Result<Self, clap::Error> {
+            matches
+                .get_one::<String>("name")
+                .cloned()
+                .map(Self)
+                .ok_or_else(|| clap::Error::new(ErrorKind::MissingRequiredArgument))
+        }
+
+        fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> Result<(), clap::Error> {
+            *self = Self::from_arg_matches(matches)?;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn typed_gives_the_command_line_that_fits() {
+        let tool = Command::new("tool").arg(Arg::new("name").long("name"));
+        let matches = assert_ok!(
+            "the matches with a name",
+            parse(tool, ["tool", "--name", "x"])
+        );
+        assert_eq!(
+            assert_ok!("the named command line", typed::<Named>(&matches)),
+            Named("x".to_owned())
+        );
+    }
+
+    #[test]
+    fn typed_ends_with_64_when_the_matches_do_not_fit() {
+        let tool = Command::new("tool").arg(Arg::new("name").long("name"));
+        let matches = assert_ok!("the matches with no name", parse(tool, ["tool"]));
+        assert_eq!(
+            assert_err!("a command line with no name", typed::<Named>(&matches)),
             USAGE
         );
     }
