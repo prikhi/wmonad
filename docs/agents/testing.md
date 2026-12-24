@@ -42,6 +42,9 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
   `xtask lint-settings-changed` decides. CI on `master` runs every mutant
   of both.
   Each mutant reported as missed needs a test that kills it.
+- `mutate-configs` drops a whole rule, never one alternative of a regex
+  inside it. Give each alternative of a lint rule's regex its own case in
+  `checks/test-checks`, so that losing any one of them turns a case red.
 - Each negative test has a positive control beside it: the same setup
   where the check must pass.
 - Flaky is failing: a test that passes only on retry counts as failing.
