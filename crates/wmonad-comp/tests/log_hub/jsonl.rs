@@ -6,6 +6,8 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
+use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+
 use test_assert::{
     assert_contains, assert_ends_with, assert_err, assert_len, assert_ok, assert_one,
     assert_starts_with, assert_that, hint,
@@ -289,11 +291,12 @@ fn assert_history(dir: &Path) {
 /// Run the test `name` of this binary again as a child, with `dir` in
 /// [`CHILD_DIR`] and a file size limit of a few KiB standing in for a
 /// full disk: writes past it fail with EFBIG once SIGXFSZ is ignored.
+/// Only the soft limit drops, so the child can lift it again ([`in_child`]).
 #[track_caller]
 fn run_child(name: &str, dir: &Path) {
     let status = Command::new("/bin/sh")
         .arg("-c")
-        .arg("trap '' XFSZ; ulimit -f 8; exec \"$0\" \"$@\"")
+        .arg("trap '' XFSZ; ulimit -S -f 8; exec \"$0\" \"$@\"")
         .arg(std::env::current_exe().unwrap())
         .args(["--exact", name, "--nocapture"])
         .env(CHILD_DIR, dir)
@@ -307,6 +310,30 @@ fn run_child(name: &str, dir: &Path) {
     );
 }
 
+/// Whether this process is the child [`run_child`] started; if so, after
+/// `body` has run on the child's directory. The child then lifts its file
+/// size limit back to the hard one, so that what it writes as it exits,
+/// such as a coverage profile, is written whole.
+#[track_caller]
+fn in_child(body: fn(&Path)) -> bool {
+    let Some(dir) = std::env::var_os(CHILD_DIR) else {
+        return false;
+    };
+    body(Path::new(&dir));
+    let maximum = getrlimit(Resource::Fsize).maximum;
+    assert_ok!(
+        "the child's file size limit lifted to its hard limit",
+        setrlimit(
+            Resource::Fsize,
+            Rlimit {
+                current: maximum,
+                maximum,
+            },
+        )
+    );
+    true
+}
+
 /// The last 60 characters of `text`, for a short failure message.
 fn tail(text: &str) -> String {
     let mut last: Vec<char> = text.chars().rev().take(60).collect();
@@ -316,8 +343,7 @@ fn tail(text: &str) -> String {
 
 #[test]
 fn waits_a_full_disk_keeps_the_history() {
-    if let Some(dir) = std::env::var_os(CHILD_DIR) {
-        full_disk_child(Path::new(&dir));
+    if in_child(full_disk_child) {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -376,8 +402,7 @@ fn full_disk_child(dir: &Path) {
 
 #[test]
 fn waits_a_failed_write_after_a_rotation_prunes_nothing() {
-    if let Some(dir) = std::env::var_os(CHILD_DIR) {
-        rotation_child(Path::new(&dir));
+    if in_child(rotation_child) {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();

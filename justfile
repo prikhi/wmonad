@@ -117,6 +117,46 @@ bench:
     cargo bench --locked --workspace --benches
     cabal bench all --offline
 
+# Measure what the tests cover (docs/agents/testing.md, "Measuring"):
+# llvm-cov's summary of the Rust in coverage/rust.txt, and hpc's of the
+# Haskell libraries in coverage/haskell.txt. Test code is left out.
+coverage:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p coverage
+    cargo llvm-cov nextest --workspace --locked --summary-only --output-path coverage/rust.txt
+    # A program that a test starts, such as `wmonad version`, reads no
+    # earlier tix file: reading one writes a warning to its stderr, which
+    # the tests check.
+    options=(--offline --enable-tests --enable-coverage --builddir=dist-newstyle/coverage --ghc-options=-with-rtsopts=--read-tix-file=no)
+    # A test suite's coverage report reads every library of the package,
+    # so all of them are built before the first suite runs.
+    cabal build all "${options[@]}"
+    shopt -s nullglob
+    builds=(dist-newstyle/coverage/build/*/*/wmonad-*)
+    if (( ${#builds[@]} != 1 )); then
+        echo "coverage: expected one build of the package under dist-newstyle/coverage, found ${#builds[@]}; delete dist-newstyle/coverage and run it again" >&2
+        exit 1
+    fi
+    build=${builds[0]}
+    # Each run counts afresh: no tix file of an earlier run is summed.
+    rm -rf "$build"/t/*/hpc/dyn/tix
+    cabal test all "${options[@]}"
+    hpcdirs=() excludes=()
+    mapfile -d '' dirs < <(find "$build" -type d -name mix -print0)
+    for dir in "${dirs[@]}"; do
+        hpcdirs+=(--hpcdir="$dir")
+    done
+    # The test suites are measured too: leave their own modules out.
+    for unit in "$build"/t/*/build/*/*-tmp/extra-compilation-artifacts/hpc/dyn/mix/*/; do
+        excludes+=(--exclude="$(basename "$unit"):")
+    done
+    tix=$(mktemp --suffix=.tix)
+    trap 'rm -f "$tix"' EXIT
+    hpc sum --union "${excludes[@]}" "$build"/t/*/hpc/dyn/tix/*.tix --output="$tix"
+    hpc report "$tix" "${hpcdirs[@]}" >coverage/haskell.txt
+    cat coverage/rust.txt coverage/haskell.txt
+
 # Build the docs site.
 docs:
     @just _not-built docs
