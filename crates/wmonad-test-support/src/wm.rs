@@ -9,6 +9,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
+use wmonad_comp::wm::exchange::Agreed;
 use wmonad_comp::wm::supervisor::WmCommand;
 use wmonad_proto::frame::{self, HELLO_CAP, MAGIC};
 use wmonad_proto::generated::session::{
@@ -79,6 +80,28 @@ impl FakeWm {
                 input: Vec::new(),
             },
         )
+    }
+
+    /// A fake WM whose hello is done at version 1.0, and the agreement the
+    /// compositor holds for it: the compositor's end of the socket, made
+    /// non-blocking, and `rest`, what the compositor read past the hello.
+    ///
+    /// # Panics
+    ///
+    /// When the pair cannot be made.
+    #[must_use]
+    #[track_caller]
+    pub fn agreed(rest: Vec<u8>) -> (Agreed, Self) {
+        let (socket, wm) = Self::pair();
+        socket
+            .set_nonblocking(true)
+            .expect("make the compositor's end non-blocking");
+        let agreed = Agreed {
+            ack: HelloAck { major: 1, minor: 0 },
+            socket,
+            rest,
+        };
+        (agreed, wm)
     }
 
     /// The bytes a WM that speaks `versions` starts its stream with: the
