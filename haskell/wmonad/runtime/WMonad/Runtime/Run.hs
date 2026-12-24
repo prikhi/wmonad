@@ -78,7 +78,8 @@ chunkBudget :: Int
 chunkBudget = 32 * 1024 * 1024
 
 {- | How many frames the reply queue holds: one cycle is in flight at a
-time (architecture section 4.7), and it sends its answer and its batch.
+time (architecture section 4.7), and it sends its answer and up to four
+log batches ("WMonad.Runtime.LogQueue").
 -}
 replySlots :: Natural
-replySlots = 2
+replySlots = 5

@@ -113,6 +113,7 @@ library runtime
     WMonad.Runtime.Frame
     WMonad.Runtime.Hello
     WMonad.Runtime.Log
+    WMonad.Runtime.LogQueue
     WMonad.Runtime.Manage
     WMonad.Runtime.Run
     WMonad.Runtime.Socket
@@ -215,6 +216,7 @@ test-suite wmonad-test
     HelloTest
     IndexedMapTest
     LayoutTest
+    LogQueueTest
     LogTest
     ManageTest
     ModelTagsTest

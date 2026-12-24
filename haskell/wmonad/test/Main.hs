@@ -11,6 +11,7 @@ import GuardTest qualified
 import HelloTest qualified
 import IndexedMapTest qualified
 import LayoutTest qualified
+import LogQueueTest qualified
 import LogTest qualified
 import ManageTest qualified
 import ModelTest qualified
@@ -44,6 +45,7 @@ main = do
                     , CoreTest.tests
                     , LayoutTest.tests
                     , LogTest.tests
+                    , LogQueueTest.tests
                     , ManageTest.tests
                     , LogInternalTest.tests
                     , PublicLayoutTest.tests
