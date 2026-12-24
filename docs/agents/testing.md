@@ -143,6 +143,13 @@ a while.
   commands. Use `criterion` or `tasty-bench` in Haskell and `criterion` or
   `divan` in Rust, with the change against `master` reported on each pull
   request.
+- A benchmark that cannot run fails the run. In Haskell, a `testCase`
+  before the benchmarks in the same `defaultMain` checks what they measure.
+  In Rust, check the setup and each measured call that can fail through the
+  assertion library (above). Make the hint of a measured call before the
+  measuring starts, so the call allocates nothing for it. A Rust bench target
+  sets `test = true` in its `Cargo.toml`, so the tests run each of its
+  benchmarks once.
 
 ## Turning a bug into a test
 
