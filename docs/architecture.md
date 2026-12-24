@@ -310,7 +310,12 @@ Names are proposals until the M0 scaffold:
 
 ```text
 wmonad/
-  flake.nix nix/            dev shells and checks (dev and CI only)
+  flake.nix                 the flake's inputs; it imports nix/
+  nix/                      the flake's Nix code, a file per concern: Rust
+                            and Haskell builds, repository checks, hooks,
+                            formatters, dev shells (dev and CI only); and
+                            checks.json, the hooks the check registry
+                            lists (ADR 0037)
   Cargo.toml rust-toolchain.toml clippy.toml deny.toml
   crates/
     wmonad-comp/            compositor policy, compat::smithay (safe)
