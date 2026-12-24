@@ -5,22 +5,28 @@ the steps it runs, the build into the generation slot with fake tools on
 module FrontDoorTest (tests, standIns) where
 
 import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, readTVarIO)
+import Data.ByteString qualified as BS
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist)
+import System.Environment (getExecutablePath, withArgs)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Assert (assertContains, assertLeft, assertLeft_, assertMatch, assertNotContains, assertRight, assertRight_, matching)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
-import WMonad.Cli (Backend (Nested), Command (Start), parseCommand)
+import WMonad.Cli (Backend (Nested), Command (Start), parseCommand, stockWmRole)
 import WMonad.Cli.Build
 import WMonad.Cli.Build.Run (Environment (..), build, layoutOf)
+import WMonad.Cli.Main qualified as Cli
 import WMonad.Cli.Start (compositorName, start)
+import WMonad.Runtime.Hello (helloBytes)
+import WMonad.Test.Deadline (withinDeadline)
 import WMonad.Test.FakeTool (Call (Call, callArgs), fakeToolCalls, writeFakeTool, writesAfterFlag, writesFirstArgument)
-import WMonad.Test.StandIn (runRole)
+import WMonad.Test.Socket (recvExactly)
+import WMonad.Test.StandIn (runRole, withStandIn)
 
 tests :: TestTree
 tests =
@@ -53,6 +59,8 @@ tests =
                 "start"
                 [ testCase "wmonad --nested becomes the compositor with the built WM" startsBuilt
                 , testCase "a failed build starts the last WM that built" startsLastGood
+                , testCase "a missing config starts the stock WM, with no build" startsStock
+                , testCase "wmonad stock-wm runs the stock WM, which says its hello" runsStock
                 , testCase "a failed build with no WM before exits 1" exitsWithoutWm
                 , testCase "a log that is not ASCII shows under the C locale" showsUtf8Log
                 , testCase "a missing compositor exits 1 before any build" exitsWithoutCompositor
@@ -307,7 +315,7 @@ missingStack = withScratch $ \(env, bin) -> do
 
 -- | Each stand-in role of these tests, and what it runs.
 standIns :: [(String, IO ())]
-standIns = [("front-door-nested", start Nested)]
+standIns = [("front-door-nested", start Nested), ("front-door-stock-wm", withArgs [stockWmRole] Cli.main)]
 
 {- | Run @wmonad --nested@ as a stand-in in the scratch home, and give its
 exit code and stderr.
@@ -367,6 +375,25 @@ startsLastGood = withScratch $ \scratch@(env, bin) -> do
     assertContains "the stderr" "wmonad.hs: parse error" err
     assertContains "the stderr" "wmonad: error: ghc --make" err
     assertContains "the stderr" "wmonad: warning: starting the last WM that built" err
+
+startsStock :: Assertion
+startsStock = withScratch $ \scratch@(_, bin) -> do
+    ghc <- fakeGhc bin
+    compositor <- fakeCompositor bin
+    -- The stand-in is this test program, so the front door's own path is ours.
+    self <- getExecutablePath
+    (code, err) <- runFrontDoor scratch
+    code @?= ExitSuccess
+    fakeToolCalls compositor >>= (@?= [["--nested", "--wm", self, stockWmRole]]) . map callArgs
+    fakeToolCalls ghc >>= (@?= [])
+    assertContains "the stderr" "~/wmonad has no wmonad.hs and no executable build script, so wmonad is starting the stock WM" err
+    assertContains "the stderr" "write a wmonad.hs there, such as: main = wmonad defaultConfig" err
+
+-- | The front door's own main as the compositor starts the stock WM: it joins with its hello.
+runsStock :: Assertion
+runsStock = withStandIn "front-door-stock-wm" $ \socket _ -> do
+    hello <- withinDeadline (pure "waiting for the stock WM's hello") (recvExactly (BS.length helloBytes) socket)
+    hello @?= helloBytes
 
 exitsWithoutWm :: Assertion
 exitsWithoutWm = withScratch $ \scratch@(env, bin) -> do

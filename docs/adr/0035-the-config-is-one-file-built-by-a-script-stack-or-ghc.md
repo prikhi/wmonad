@@ -38,8 +38,10 @@ A config is one file, `~/.config/wmonad/wmonad.hs`, whose `main` is
 Modules beside it in the folder may be imported. The front door builds
 it into `$XDG_STATE_HOME/wmonad/generations/1/wmonad`, the one-slot form
 of ADR 0008's generations, and starts the compositor with
-`--wm <that path>`. A missing config builds the example config shipped
-with the package (#26).
+`--wm <that path>`. A missing config starts the stock WM: `defaultConfig`,
+built into `wmonad` itself, which the compositor runs as
+`wmonad stock-wm`, with no build and no GHC, as xmonad runs its defaults
+with no config (#26).
 
 The front door picks the first of these that applies. Each runs in the
 config folder, so `wmonad.hs` imports the modules beside it.
@@ -75,7 +77,9 @@ compositor cannot end while config code runs, which the docs say.
 
 ```mermaid
 flowchart TD
-    A[wmonad] --> B{executable build in the config folder?}
+    A[wmonad] --> S{wmonad.hs or an executable build in the config folder?}
+    S -- no --> T[wmonad-compositor --wm wmonad stock-wm]
+    S -- yes --> B{executable build in the config folder?}
     B -- yes --> C[run build with the output path]
     B -- no --> D{stack.yaml?}
     D -- yes --> E[stack build, then stack ghc -threaded]
@@ -144,3 +148,8 @@ untracked-files trap needs care (#454).
 - The config docs give the order above and the `-threaded` warning for
   build scripts.
 - #454 adds `flake.nix`. `default.nix` waits for someone to ask.
+
+## Amendments
+
+- 2026-12-24: a missing config starts the stock WM built into `wmonad`, in
+  place of building an example config, on the owner's ruling on #26 (#497).

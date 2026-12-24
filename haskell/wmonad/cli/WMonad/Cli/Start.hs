@@ -1,6 +1,8 @@
 {- | @wmonad --nested@: build the config, then become the compositor
 with the built WM (@docs/architecture.md@ 2.2, ADR 0035). A build that
-fails starts the last WM that built, when there is one.
+fails starts the last WM that built, when there is one. With no config to
+build, the compositor starts the stock WM: this program, as
+@wmonad stock-wm@.
 -}
 module WMonad.Cli.Start (
     start,
@@ -12,12 +14,13 @@ import Data.ByteString qualified as BS
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import System.Directory (doesFileExist, findExecutablesInDirectories)
+import System.Environment (getExecutablePath)
 import System.Exit (ExitCode (ExitFailure), exitWith)
 import System.Posix.Process (executeFile)
-import WMonad.Cli (Backend (Nested))
+import WMonad.Cli (Backend (Nested), stockWmRole)
 import WMonad.Cli.Build (
-    BuildEvent (StartingLastGood),
-    BuildFailure (NoBinary, StepFailed),
+    BuildEvent (StartingLastGood, StartingStockWm),
+    BuildFailure (MissingConfig, NoBinary, StepFailed),
     Layout (layoutFresh, layoutSlot),
     Message (Message),
     Severity (Failure),
@@ -34,10 +37,12 @@ import WMonad.Cli.Console (showMessage, showOutput)
 compositorName :: String
 compositorName = "wmonad-compositor"
 
--- | The compositor's arguments that start it on the backend with the WM.
-compositorArgs :: Backend -> FilePath -> [String]
+{- | The compositor's arguments that start it on the backend with the WM:
+its program, then the program's arguments.
+-}
+compositorArgs :: Backend -> [String] -> [String]
 compositorArgs backend wm = case backend of
-    Nested -> ["--nested", "--wm", wm]
+    Nested -> "--nested" : "--wm" : wm
 
 {- | Build the config and become the compositor with the WM. Exit 1 when
 the compositor is not on @PATH@, or no WM can start.
@@ -63,13 +68,17 @@ start backend = do
             exitWith (ExitFailure 1)
     built <- build env say
     wm <- case built of
-        Right wm -> pure wm
+        Right wm -> pure [wm]
+        Left MissingConfig -> do
+            say StartingStockWm
+            self <- getExecutablePath
+            pure [self, stockWmRole]
         Left failure -> do
             showLogOf env failure
             showMessage (describeFailure home layout failure)
             let lastGood = slotBinary (layoutSlot layout)
             hasLastGood <- doesFileExist lastGood
-            if hasLastGood then lastGood <$ say StartingLastGood else exitWith (ExitFailure 1)
+            if hasLastGood then [lastGood] <$ say StartingLastGood else exitWith (ExitFailure 1)
     executeFile compositor False (compositorArgs backend wm) (Just (envVariables env))
 
 -- | The build log of a failure that ran a tool, framed.
