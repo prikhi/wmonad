@@ -1,4 +1,4 @@
 # wmonad:core modules the public library may re-export, one per line.
 # The core is private, so a re-export makes its module part of the
 # public API (docs/agents/haskell.md, "Public API"). Checked by
-# `xtask core-reexports`.
+# `xtask check core-reexports`.

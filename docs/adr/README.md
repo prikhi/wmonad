@@ -22,10 +22,10 @@ only a reason. Each record fits on one page.
 6. Name no person. Write "the owner" or "a contributor" instead.
 7. Open a pull request. The ADR may come with the code it decides.
 
-`xtask adr` refuses an ADR that lacks a section, has an empty Evidence
-or Alternatives section, or has a status this page does not name. It
-also refuses an Amendments section that is not a list of dated items. It
-runs in the pre-commit hook and in `just check-fast`.
+`xtask check adr` refuses an ADR that lacks a section, has an empty
+Evidence or Alternatives section, or has a status this page does not
+name. It also refuses an Amendments section that is not a list of dated
+items. It runs in the pre-commit hook and in `just check-fast`.
 
 ## Accept or reject a decision
 

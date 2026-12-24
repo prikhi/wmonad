@@ -1,7 +1,7 @@
 //! Repository tasks: the schema code generator and repository checks.
 //!
 //! `xtask check` runs the checks of the registry (ADR 0037), and `xtask
-//! check NAME` runs one. Some checks are also subcommands of their own.
+//! check NAME` runs one.
 //! A check prints each thing it refuses to stderr, with where it is, what
 //! is wrong and how to fix it, and exits 1. It exits 2 when it cannot run
 //! at all, and xtask exits 64 on a command line it cannot parse.
@@ -23,7 +23,6 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use check_engine::cli::{self, Config};
-use check_engine::registry::{Given, Options, Selection};
 use check_engine::report::USAGE;
 use check_engine::{CouldNotRun, Refusal, Rules, System, refusals};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
@@ -41,41 +40,6 @@ struct Cli {
 /// One task.
 #[derive(Debug, Subcommand)]
 enum Task {
-    /// Refuse em-dashes in Markdown.
-    NoEmDash {
-        /// The files to check; with none, every Markdown file git knows.
-        files: Vec<PathBuf>,
-    },
-    /// Keep the agent rule files short enough to be read whole.
-    AgentFiles {
-        /// The repository root.
-        #[arg(default_value = ".")]
-        root: PathBuf,
-    },
-    /// Refuse a log target written by hand in Rust.
-    LogTargets {
-        /// The files to check; with none, every Rust file git knows under
-        /// `crates/`.
-        files: Vec<PathBuf>,
-    },
-    /// Refuse writing to stdout or stderr outside a console module.
-    ConsolePlaces {
-        /// The files to check; with none, every Rust file git knows under
-        /// `crates/`.
-        files: Vec<PathBuf>,
-    },
-    /// Refuse sleeps in tests.
-    NoSleep {
-        /// The files to check; with none, every file git knows under
-        /// `crates/` and `haskell/`.
-        files: Vec<PathBuf>,
-    },
-    /// Refuse a property that sets more cases than the limit.
-    PropertyCaps {
-        /// The files to check; with none, every Rust and Haskell file git
-        /// knows.
-        files: Vec<PathBuf>,
-    },
     /// Run a test tier's command and fail it when it takes too long.
     Budget {
         /// The tier, such as check-fast.
@@ -87,42 +51,6 @@ enum Task {
         /// The command, after `--`.
         #[arg(last = true, required = true)]
         command: Vec<String>,
-    },
-    /// Keep the rule files to current rules: no history in them.
-    RuleHistory {
-        /// The rule files to check; with none, every rule file git knows.
-        files: Vec<PathBuf>,
-    },
-    /// Hold the Markdown prose to the plain-language rules.
-    Prose {
-        /// The repository root.
-        root: PathBuf,
-        /// The files to check, from the root; with none, every file in its
-        /// scope that git lists.
-        files: Vec<PathBuf>,
-    },
-    /// Keep the Haskell in the docs for people in files that typecheck.
-    DocSnippets {
-        /// The repository root.
-        #[arg(default_value = ".")]
-        root: PathBuf,
-    },
-    /// Check a commit message: the commit-msg hook.
-    CommitMsg {
-        /// The file git wrote the message to.
-        file: PathBuf,
-    },
-    /// Refuse a branch that changes what users see with no changelog
-    /// fragment.
-    Changelog {
-        /// The branch this one merges into, such as origin/master.
-        base: String,
-    },
-    /// Refuse a branch that changes or removes a line of
-    /// protocol/versions.lock.
-    VersionsLock {
-        /// The branch this one merges into, such as origin/master.
-        base: String,
     },
     /// Turn off each lint setting in turn and confirm checks/test-checks
     /// catches it.
@@ -138,46 +66,8 @@ enum Task {
         /// The branch this one merges into, such as origin/master.
         base: String,
     },
-    /// Keep every ADR in one shape.
-    Adr {
-        /// The ADRs to check; with none, every ADR git knows.
-        files: Vec<PathBuf>,
-    },
-    /// Keep the pure core out of the public library.
-    CoreReexports {
-        /// The repository root.
-        #[arg(default_value = ".")]
-        root: PathBuf,
-    },
-    /// Fence every `X.Internal` tree in hlint.
-    InternalFences {
-        /// The repository root.
-        #[arg(default_value = ".")]
-        root: PathBuf,
-    },
-    /// Refuse a shipped crate's direct dependency that contains `unsafe`
-    /// and is not on the allow list in docs/agents/rust.md.
-    UnsafeCrates {
-        /// Read `<crate>.json` reports from this folder instead of running
-        /// cargo-geiger.
-        #[arg(long)]
-        reports: Option<PathBuf>,
-        /// Check nothing unless the branch changes a manifest, the lock
-        /// file or the allow list since it left this base.
-        #[arg(long)]
-        since: Option<String>,
-        /// The repository root.
-        #[arg(default_value = ".")]
-        root: PathBuf,
-    },
     /// Generate the protocol codecs from the schema under protocol/.
     Gen {
-        /// The repository root.
-        #[arg(default_value = ".")]
-        root: PathBuf,
-    },
-    /// Keep `unsafe` Rust in wmonad-backend.
-    UnsafePlacement {
         /// The repository root.
         #[arg(default_value = ".")]
         root: PathBuf,
@@ -209,12 +99,6 @@ fn main() -> ExitCode {
 /// Run one of the tasks that is not `check`.
 fn run(task: Task) -> ExitCode {
     match task {
-        Task::NoEmDash { files } => registered("no-em-dash", Path::new("."), &files),
-        Task::AgentFiles { root } => registered("agent-files", &root, &[]),
-        Task::LogTargets { files } => registered("log-targets", Path::new("."), &files),
-        Task::NoSleep { files } => registered("no-sleep", Path::new("."), &files),
-        Task::ConsolePlaces { files } => registered("console-places", Path::new("."), &files),
-        Task::PropertyCaps { files } => registered("property-caps", Path::new("."), &files),
         Task::Budget {
             tier,
             units,
@@ -228,19 +112,6 @@ fn run(task: Task) -> ExitCode {
             ),
             Err(err) => fail("budget", BUDGET_RULES, err),
         },
-        Task::RuleHistory { files } => registered("rule-history", Path::new("."), &files),
-        Task::Prose { root, files } => registered("prose", &root, &files),
-        Task::DocSnippets { root } => registered("doc-snippets", &root, &[]),
-        Task::CommitMsg { file } => one(
-            "commit-msg",
-            Path::new("."),
-            Given {
-                message: Some(&file),
-                ..Given::default()
-            },
-        ),
-        Task::Changelog { base } => one("changelog", Path::new("."), with_base(&base)),
-        Task::VersionsLock { base } => one("versions-lock", Path::new("."), with_base(&base)),
         Task::MutateConfigs { root } => finish(
             "mutate-configs",
             LINT_RULES,
@@ -258,65 +129,11 @@ fn run(task: Task) -> ExitCode {
                 Err(err) => fail("lint-settings-changed", LINT_RULES, err),
             }
         }
-        Task::Adr { files } => registered("adr", Path::new("."), &files),
-        Task::CoreReexports { root } => registered("core-reexports", &root, &[]),
-        Task::InternalFences { root } => registered("internal-fences", &root, &[]),
-        Task::UnsafeCrates {
-            reports,
-            since,
-            root,
-        } => {
-            let options = reports.map_or_else(Options::new, |dir| {
-                Options::new().with(checks::unsafe_crates::REPORTS.name, dir)
-            });
-            let given = Given {
-                base: since.as_deref(),
-                ..Given::default()
-            };
-            ExitCode::from(cli::run_checks(
-                REGISTRY,
-                &root,
-                Selection::One {
-                    name: "unsafe-crates",
-                    given,
-                },
-                &options,
-            ))
-        }
         Task::Gen { root } => match codegen::run(&root, &System) {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => fail("gen", GEN_RULES, err),
         },
-        Task::UnsafePlacement { root } => registered("unsafe-placement", &root, &[]),
     }
-}
-
-/// Run the check `name` of the registry at `root` over `files`, as `xtask
-/// check NAME FILES` does.
-fn registered(name: &str, root: &Path, files: &[PathBuf]) -> ExitCode {
-    let given = Given {
-        files,
-        ..Given::default()
-    };
-    one(name, root, given)
-}
-
-/// What a Branch check gets: the base alone.
-fn with_base(base: &str) -> Given<'_> {
-    Given {
-        base: Some(base),
-        ..Given::default()
-    }
-}
-
-/// Run the check `name` of the registry at `root` with `given`.
-fn one(name: &str, root: &Path, given: Given<'_>) -> ExitCode {
-    ExitCode::from(cli::run_checks(
-        REGISTRY,
-        root,
-        Selection::One { name, given },
-        &Options::new(),
-    ))
 }
 
 /// The file that holds the `[tiers]` budgets, from the root.
