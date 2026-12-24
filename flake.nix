@@ -22,6 +22,14 @@
     # Builds the Cargo workspace in steps Nix caches one by one. A build
     # tool only: nothing of it ships.
     crane.url = "github:ipetkov/crane";
+    # Finds copied code in the Rust and the Haskell (ADR 0036). A check
+    # tool only: nothing of it ships. It brings its own Rust toolchain, so
+    # a bump of ours does not rebuild it.
+    jscpd = {
+      url = "github:kucherenko/jscpd/v5.4.4";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.crane.follows = "crane";
+    };
   };
 
   outputs =
@@ -40,6 +48,7 @@
           pkgs,
           lib,
           system,
+          inputs',
           ...
         }:
         let
@@ -334,6 +343,7 @@
             pkgs.cargo-geiger
             pkgs.cargo-mutants
             pkgs.cargo-nextest
+            inputs'.jscpd.packages.jscpd
           ];
 
           # The lint settings' table tests, from a root that holds the
