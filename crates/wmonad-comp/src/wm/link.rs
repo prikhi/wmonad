@@ -15,12 +15,14 @@ use smithay::desktop::Window;
 use smithay::reexports::calloop::LoopHandle;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use tracing::{debug, info, info_span, warn};
+use wmonad_proto::generated::log::LogBatch;
 use wmonad_proto::generated::outputs::{Connected, Rect};
 use wmonad_proto::generated::session::{Command, Event, SessionStartFacts};
 use wmonad_proto::generated::windows::{Closed, Opened, Props};
 
 use super::exchange::Agreed;
 use super::hello::ours;
+use super::log;
 use super::session::{SessionReport, WmSession};
 use super::start::StartTimes;
 use super::supervisor::{
@@ -28,7 +30,7 @@ use super::supervisor::{
 };
 use super::tap::{Tap, TapSlot};
 use crate::control::toplevel_names;
-use crate::log::{Clock, SystemClock};
+use crate::log::{Clock, Process, SystemClock};
 use crate::state::{Comp, Session};
 
 /// The WM's session, if one is joined, and the windows it knows by id.
@@ -139,6 +141,7 @@ impl Comp {
             Rc::<TapSlot>::clone(&self.wm.tap),
             |report, session: &mut Session| match report {
                 SessionReport::Commands { seq, commands } => session.comp.apply(seq, commands),
+                SessionReport::Log(batch) => session.comp.merge_wm_log(batch),
                 // A WM whose session ended is ended too, so one that
                 // ignores its socket's end still exits, and the
                 // supervisor starts it again.
@@ -164,6 +167,8 @@ impl Comp {
             info!("a new WM joined; the session of the one before ends");
             old.close();
         }
+        // Ahead of the first cycle, so the WM logs under it from the start.
+        self.send_wm_log_filter();
         if let Some(old) = std::mem::replace(&mut self.wm.stop, stop) {
             old.stop();
         }
@@ -173,6 +178,39 @@ impl Comp {
         }
         for (id, window) in &self.wm.windows {
             self.wm.push(opened(*id, window));
+        }
+    }
+
+    /// Send the joined WM the live log filter, if there are both.
+    pub(crate) fn send_wm_log_filter(&self) {
+        if let (Some(session), Some(filter)) = (&self.wm.session, &self.log_filter) {
+            let (generation, directives) = filter.current_with_generation();
+            session.send_log_filter(&log::filter_set(generation, &directives));
+        }
+    }
+
+    /// Merge the WM's log records into the hub, followed by a warning for
+    /// the records it dropped and one for targets it may not use. Without a
+    /// hub, as in tests, the records are dropped and the warnings logged.
+    fn merge_wm_log(&self, batch: LogBatch) {
+        let dropped = batch.dropped;
+        let (drafts, bad) = log::drafts(batch);
+        let warnings = log::warnings(dropped, bad);
+        let Some(hub) = &self.log_hub else {
+            debug!(
+                records = drafts.len(),
+                "dropped the WM's log records: this compositor keeps no log hub"
+            );
+            for warning in warnings {
+                warn!(fields = ?warning.fields, "{}", warning.message);
+            }
+            return;
+        };
+        for draft in drafts {
+            hub.record(Process::Wm, draft);
+        }
+        for warning in warnings {
+            hub.record(Process::Comp, warning);
         }
     }
 
