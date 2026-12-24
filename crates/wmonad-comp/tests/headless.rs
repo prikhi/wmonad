@@ -10,6 +10,7 @@
 )]
 
 use std::os::unix::net::UnixStream;
+use std::sync::Arc;
 
 use serde_json::Value as Json;
 use test_assert::{
@@ -20,10 +21,13 @@ use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use wmonad_comp::chords::ReservedAction;
 use wmonad_comp::headless::Headless;
-use wmonad_comp::log::{Level, Value};
+use wmonad_comp::log::{Hub, Level, LiveFilter, Location, Process, Value};
 use wmonad_comp::wm::exchange::Agreed;
-use wmonad_comp::wm::supervisor::WmCommand;
 use wmonad_comp::wm::tap::Direction;
+use wmonad_proto::generated::log::{
+    Level as WireLevel, LogBatch, LogDirective, LogField, LogFilterSet, LogLocation,
+    LogRecord as WireRecord, LogValue, Threshold,
+};
 use wmonad_proto::generated::outputs::{Connected, Rect};
 use wmonad_proto::generated::session::{
     Command, Event, HelloAck, ManageFinish, ManageStart, SessionStart,
@@ -686,10 +690,7 @@ fn waits_a_supervised_wm_joins_and_gets_its_first_cycle() {
     let folder = tempfile::tempdir().expect("a scratch folder");
     let record = folder.path().join("sent");
     let program = FakeWmProgram::hello_recording(vec![version(1, 0)], &record);
-    headless.supervise_wm(WmCommand {
-        program: FakeWmProgram::PROGRAM.into(),
-        args: program.args().iter().map(Into::into).collect(),
-    });
+    headless.supervise_wm(program.command());
     // The answer to the hello, the session start, then the first cycle.
     let wanted = [
         HelloAck::FRAME_TYPE,
@@ -714,10 +715,7 @@ fn waits_a_wm_that_breaks_the_protocol_is_ended_and_started_again() {
     let folder = tempfile::tempdir().expect("a scratch folder");
     let log = folder.path().join("log");
     let program = FakeWmProgram::hello_then_garbage(vec![version(1, 0)], &log);
-    headless.supervise_wm(WmCommand {
-        program: FakeWmProgram::PROGRAM.into(),
-        args: program.args().iter().map(Into::into).collect(),
-    });
+    headless.supervise_wm(program.command());
     let ended = ["started", "ended"].repeat(3);
     until_filled(
         "third end of the WM that breaks the protocol",
@@ -744,10 +742,7 @@ fn waits_the_tap_hears_every_byte_between_the_compositor_and_its_wm() {
     let record = folder.path().join("sent");
     let versions = vec![version(1, 0)];
     let program = FakeWmProgram::hello_recording(versions.clone(), &record);
-    headless.supervise_wm(WmCommand {
-        program: FakeWmProgram::PROGRAM.into(),
-        args: program.args().iter().map(Into::into).collect(),
-    });
+    headless.supervise_wm(program.command());
     // Set after the supervisor started: the hello and the session must
     // still reach the same tap.
     headless.set_wm_tap(std::rc::Rc::<RecordingTap>::clone(&tap));
@@ -769,4 +764,189 @@ fn waits_the_tap_hears_every_byte_between_the_compositor_and_its_wm() {
         },
     );
     assert_eq!(tap.moved(Direction::FromWm), FakeWm::hello_bytes(versions));
+}
+
+/// A compositor listening on its control socket, with a live log filter
+/// of `directives` and a log hub, as the binary starts them.
+#[track_caller]
+fn logging_fixture(directives: &str) -> (Fixture, Arc<Hub>) {
+    let mut fixture = Fixture::new();
+    fixture.headless.set_log_filter(LiveFilter::new(
+        directives.parse().expect("the directives parse"),
+    ));
+    let hub = Hub::new(FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
+    fixture.headless.set_log_hub(Arc::clone(&hub));
+    (fixture, hub)
+}
+
+/// A filter of generation `generation` with `default` and `directives`.
+fn filter_set(
+    generation: u64,
+    default: Threshold,
+    directives: &[(&str, Threshold)],
+) -> LogFilterSet {
+    LogFilterSet {
+        filter_generation: generation,
+        default,
+        directives: directives
+            .iter()
+            .map(|(target, threshold)| LogDirective {
+                target: (*target).to_owned(),
+                threshold: *threshold,
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn waits_wm_log_a_joined_wm_gets_the_filter_before_its_first_cycle_and_on_each_change() {
+    let (mut fixture, _hub) = logging_fixture("info,wm.layout=debug,comp.input=trace");
+    let mut wm = join_fake_wm(&mut fixture.headless);
+    fixture.headless.dispatch().expect("dispatch");
+    let first: LogFilterSet = wm.read_message();
+    assert_eq!(
+        first,
+        filter_set(1, Threshold::Info, &[("wm.layout", Threshold::Debug)])
+    );
+    let start: ManageStart = wm.read_message();
+    assert_eq!(start.events, vec![first_output()]);
+
+    let mut control = fixture.connect();
+    control.ask(
+        &mut fixture.headless,
+        r#"{"request":"log-level","set":"user=trace"}"#,
+    );
+    let changed: LogFilterSet = wm.read_message();
+    assert_eq!(
+        changed,
+        filter_set(
+            2,
+            Threshold::Info,
+            &[("wm.layout", Threshold::Debug), ("user", Threshold::Trace)]
+        )
+    );
+    control.ask(
+        &mut fixture.headless,
+        r#"{"request":"log-level","reset":true}"#,
+    );
+    let reset: LogFilterSet = wm.read_message();
+    assert_eq!(
+        reset,
+        filter_set(3, Threshold::Info, &[("wm.layout", Threshold::Debug)])
+    );
+}
+
+#[test]
+fn waits_wm_log_a_batch_reaches_the_hub_with_a_warning_for_its_dropped_records() {
+    let (mut fixture, hub) = logging_fixture("info");
+    let mut wm = join_fake_wm(&mut fixture.headless);
+    fixture.headless.dispatch().expect("dispatch");
+    let _filter: LogFilterSet = wm.read_message();
+    let start: ManageStart = wm.read_message();
+    let record = |target: &str, message: &str| WireRecord {
+        level: WireLevel::Info,
+        target: target.to_owned(),
+        message: message.to_owned(),
+        fields: vec![LogField {
+            name: "windows".to_owned(),
+            value: LogValue::Uint(1),
+        }],
+        event: Some(start.seq),
+        windows: vec![1],
+        location: Some(LogLocation {
+            file: "src/Config.hs".to_owned(),
+            line: 12,
+        }),
+    };
+    // Made under an older filter than the one the WM was sent: still
+    // merged.
+    wm.send_message(&LogBatch {
+        records: vec![
+            record("wm.layout", "laid out"),
+            record("user", "hello"),
+            record("comp.input", "posing"),
+        ],
+        dropped: 3,
+        filter_generation: 0,
+    });
+    wm.send_message(&ManageFinish {
+        seq: start.seq,
+        commands: Vec::new(),
+    });
+    let records = until_filled("the WM's records in the hub", &mut None, |done| {
+        fixture.headless.dispatch().expect("dispatch");
+        let ring = hub.ring();
+        if ring.len() >= 5 {
+            *done = Some(ring);
+        }
+    });
+    let shown: Vec<(Process, Level, &str, &str)> = records
+        .iter()
+        .map(|r| {
+            let d = r.draft();
+            (r.process(), d.level, d.target.as_str(), d.message.as_str())
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (Process::Wm, Level::Info, "wm.layout", "laid out"),
+            (Process::Wm, Level::Info, "user", "hello"),
+            (Process::Wm, Level::Info, "wm", "posing"),
+            (
+                Process::Comp,
+                Level::Warn,
+                "comp.wm.log",
+                "the WM dropped log records: its queue was full"
+            ),
+            (
+                Process::Comp,
+                Level::Warn,
+                "comp.wm.log",
+                "the WM logged under targets outside wm and user; they show under wm with wm_target"
+            ),
+        ]
+    );
+    let first = records[0].draft();
+    assert_eq!(first.fields, [("windows".to_owned(), Value::Uint(1))]);
+    assert_eq!(
+        (first.event, first.windows.as_slice()),
+        (Some(start.seq), &[1][..])
+    );
+    assert_eq!(
+        first.location,
+        Some(Location {
+            file: "src/Config.hs".into(),
+            line: 12
+        })
+    );
+    assert_eq!(
+        records[2].draft().fields[0],
+        ("wm_target".to_owned(), Value::Text("comp.input".to_owned()))
+    );
+    assert_eq!(
+        records[3].draft().fields,
+        [("dropped".to_owned(), Value::Uint(3))]
+    );
+    assert_eq!(
+        records[4].draft().fields,
+        [("records".to_owned(), Value::Uint(1))]
+    );
+}
+
+#[test]
+fn waits_wm_log_a_wm_that_joins_after_a_change_gets_the_filter_as_it_is_now() {
+    let (mut fixture, _hub) = logging_fixture("info");
+    let mut control = fixture.connect();
+    control.ask(
+        &mut fixture.headless,
+        r#"{"request":"log-level","set":"wm=trace"}"#,
+    );
+    let mut wm = join_fake_wm(&mut fixture.headless);
+    fixture.headless.dispatch().expect("dispatch");
+    let first: LogFilterSet = wm.read_message();
+    assert_eq!(
+        first,
+        filter_set(2, Threshold::Info, &[("wm", Threshold::Trace)])
+    );
 }

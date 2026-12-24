@@ -2,19 +2,60 @@
 //! notice a fault: a deadline that never fires, a clock clone that does not
 //! share its time, a key code off by one.
 
+use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::net::UnixListener;
 use std::panic;
+use std::path::PathBuf;
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use jiff::Timestamp;
 use serde_json::json;
-use test_assert::{assert_contains, assert_err, assert_some};
+use tempfile::TempDir;
+use test_assert::{assert_contains, assert_err, assert_ok, assert_some};
 use wmonad_comp::log::Clock as _;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::Control;
 use wmonad_test_support::fs::{make_dir, mode};
 use wmonad_test_support::keys::{A, ENTER, Key, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
 use wmonad_test_support::turns::{until_filled, until_filled_within};
+
+/// A control socket in a scratch folder that nothing has connected to yet.
+struct Listening {
+    /// The scratch folder, kept so that the socket's path stays.
+    _dir: TempDir,
+    path: PathBuf,
+    listener: UnixListener,
+}
+
+impl Listening {
+    fn start() -> Self {
+        let dir = assert_ok!("the scratch folder", tempfile::tempdir());
+        let path = dir.path().join("control.sock");
+        let listener = assert_ok!("the listening socket", UnixListener::bind(&path));
+        Self {
+            _dir: dir,
+            path,
+            listener,
+        }
+    }
+
+    /// A peer on its own thread: it takes one client, reads one request
+    /// line, writes `answer` and closes. It returns the line it read.
+    fn answering(&self, answer: &'static [u8]) -> JoinHandle<String> {
+        let listener = assert_ok!("a second handle on the socket", self.listener.try_clone());
+        std::thread::spawn(move || {
+            let (stream, _) = assert_ok!("the client the peer takes", listener.accept());
+            let mut line = String::new();
+            assert_ok!(
+                "the request the peer reads",
+                BufReader::new(&stream).read_line(&mut line)
+            );
+            assert_ok!("the answer the peer writes", (&stream).write_all(answer));
+            line
+        })
+    }
+}
 
 #[test]
 fn a_key_is_its_evdev_code_and_its_xkb_code_eight_above() {
@@ -45,22 +86,9 @@ fn a_folder_is_made_with_its_mode() {
 
 #[test]
 fn waits_ask_waiting_returns_the_reply_of_another_thread() {
-    let dir = tempfile::tempdir().expect("scratch folder");
-    let path = dir.path().join("control.sock");
-    let listener = UnixListener::bind(&path).expect("listen");
-    let server = std::thread::spawn(move || {
-        use std::io::{BufRead, BufReader, Write};
-        let (stream, _) = listener.accept().expect("accept");
-        let mut line = String::new();
-        BufReader::new(&stream)
-            .read_line(&mut line)
-            .expect("read the request");
-        (&stream)
-            .write_all(b"{\"reply\":\"version\"}\n")
-            .expect("answer");
-        line
-    });
-    let mut control = Control::connect(&path);
+    let socket = Listening::start();
+    let server = socket.answering(b"{\"reply\":\"version\"}\n");
+    let mut control = Control::connect(&socket.path);
     let reply = control.ask_waiting(r#"{"request":"version"}"#, Duration::from_secs(10));
     assert_eq!(reply, json!({"reply": "version"}));
     assert_eq!(
@@ -71,11 +99,9 @@ fn waits_ask_waiting_returns_the_reply_of_another_thread() {
 
 #[test]
 fn waits_ask_waiting_fails_at_its_deadline_with_what_arrived() {
-    let dir = tempfile::tempdir().expect("scratch folder");
-    let path = dir.path().join("control.sock");
-    let listener = UnixListener::bind(&path).expect("listen");
-    let mut control = Control::connect(&path);
-    let (stream, _) = listener.accept().expect("accept");
+    let socket = Listening::start();
+    let mut control = Control::connect(&socket.path);
+    let (stream, _) = socket.listener.accept().expect("accept");
     std::io::Write::write_all(&mut &stream, b"{\"rep").expect("half a reply");
     let failed = assert_err!(
         "the outcome of asking when half a reply arrives",
@@ -93,19 +119,9 @@ fn waits_ask_waiting_fails_at_its_deadline_with_what_arrived() {
 
 #[test]
 fn waits_ask_waiting_names_what_arrived_before_a_close() {
-    let dir = tempfile::tempdir().expect("scratch folder");
-    let path = dir.path().join("control.sock");
-    let listener = UnixListener::bind(&path).expect("listen");
-    let server = std::thread::spawn(move || {
-        use std::io::{BufRead, BufReader, Write};
-        let (stream, _) = listener.accept().expect("accept");
-        let mut line = String::new();
-        BufReader::new(&stream)
-            .read_line(&mut line)
-            .expect("read the request");
-        (&stream).write_all(b"{\"rep").expect("half a reply");
-    });
-    let mut control = Control::connect(&path);
+    let socket = Listening::start();
+    let server = socket.answering(b"{\"rep");
+    let mut control = Control::connect(&socket.path);
     let failed = assert_err!(
         "the outcome of asking when the peer closes on half a reply",
         panic::catch_unwind(panic::AssertUnwindSafe(|| {

@@ -21,6 +21,7 @@ import SocketTest qualified
 import StartTest qualified
 import System.Environment (lookupEnv)
 import Test.Tasty (defaultMain, testGroup)
+import VersionTest qualified
 import WMonad.Core.Log.InternalTest qualified as LogInternalTest
 import WMonad.Runtime.Control.InternalTest qualified as ControlInternalTest
 import WMonad.Test.StandIn (roleVariable)
@@ -59,9 +60,10 @@ main = do
                     , SocketTest.tests
                     , StartTest.tests
                     , SupportTest.tests
+                    , VersionTest.tests
                     ]
                 )
 
 -- | Each stand-in WM's role, and what it runs.
 standIns :: [(String, IO ())]
-standIns = (SocketTest.childRole, SocketTest.childMain) : RunTest.standIns <> FrontDoorTest.standIns
+standIns = (SocketTest.childRole, SocketTest.childMain) : RunTest.standIns <> FrontDoorTest.standIns <> VersionTest.standIns

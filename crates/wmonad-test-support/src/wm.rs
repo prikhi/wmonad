@@ -4,10 +4,12 @@
 //! code under test. The fake sends what a WM would and reads the
 //! compositor's answer with a bound on each wait.
 
+use std::ffi::OsString;
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
+use wmonad_comp::wm::supervisor::WmCommand;
 use wmonad_proto::frame::{self, HELLO_CAP, MAGIC};
 use wmonad_proto::generated::session::{
     Clock, FRAME_CAP, Hello, HelloAck, HelloRefused, HelloVersion, SessionStart, SessionStartFacts,
@@ -240,19 +242,54 @@ impl FakeWm {
 
 /// A fake WM program for the compositor to spawn: a `/bin/sh` script with
 /// the WM's socket as its stdin.
+///
+/// It runs under `setpriv --pdeathsig KILL`, so the kernel kills it when
+/// the thread that started it ends, even when a failed test never stops it
+/// and it ignores SIGTERM. A parent that ended before setpriv set the
+/// signal sends none, so the script first checks that its parent is still
+/// this test process, and exits 0 if not. Only [`Self::command`] hands it
+/// out, so every fake has that bound. Start it from the thread that
+/// outlives it: the event loop's, as the supervisor does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FakeWmProgram {
     script: String,
 }
 
 impl FakeWmProgram {
-    /// The program to spawn.
-    pub const PROGRAM: &'static str = "/bin/sh";
-
-    /// The arguments to spawn [`Self::PROGRAM`] with.
+    /// The command that starts the fake, with its bound in front.
     #[must_use]
-    pub fn args(&self) -> [&str; 2] {
-        ["-c", &self.script]
+    pub fn command(&self) -> WmCommand {
+        // The shell reads its parent after setpriv set the signal: a
+        // parent gone by then is no longer this process.
+        let script = format!(
+            "[ \"$PPID\" = {} ] || exit 0; {}",
+            std::process::id(),
+            self.script
+        );
+        WmCommand {
+            program: OsString::from("setpriv"),
+            args: ["--pdeathsig", "KILL", "--", "/bin/sh", "-c", &script]
+                .map(OsString::from)
+                .to_vec(),
+        }
+    }
+
+    /// Reads one line from its socket, then writes back what it read and
+    /// the kind of file its stdin is, as `got <line> on a <kind>`.
+    #[must_use]
+    pub fn echo_line() -> Self {
+        Self {
+            script: r#"read line; printf 'got %s on a %s\n' "$line" "$(readlink /proc/$$/fd/0 | cut -d: -f1)" >&0"#
+                .to_owned(),
+        }
+    }
+
+    /// Reads one line from its socket, then exits 0.
+    #[must_use]
+    pub fn read_line() -> Self {
+        Self {
+            script: "read line".to_owned(),
+        }
     }
 
     /// Exits with `code` before it says anything.
