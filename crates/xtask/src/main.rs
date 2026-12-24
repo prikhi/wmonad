@@ -82,6 +82,10 @@ enum Task {
         budgets: PathBuf,
         /// The tier, such as check-fast.
         tier: String,
+        /// The size of the run, for a tier that grows with it, such as
+        /// the number of mutants.
+        #[arg(long)]
+        units: Option<u32>,
         /// The command, after `--`.
         #[arg(last = true, required = true)]
         command: Vec<String>,
@@ -228,8 +232,9 @@ fn run(task: Task) -> ExitCode {
         Task::Budget {
             budgets,
             tier,
+            units,
             command,
-        } => match checks::budget::run(&budgets, &tier, &command) {
+        } => match checks::budget::run(&budgets, &tier, units, &command) {
             Ok(checks::budget::Outcome::Failed(code)) => ExitCode::from(code),
             Ok(checks::budget::Outcome::Ran(refusals)) => {
                 finish::<_, checks::budget::BudgetError>(Ok(refusals))
