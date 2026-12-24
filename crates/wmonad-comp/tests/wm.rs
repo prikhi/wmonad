@@ -16,7 +16,7 @@ use std::thread;
 use std::time::Duration;
 
 use test_assert::{assert_elem, assert_exit, assert_not_elem, assert_starts_with, assert_that};
-use wmonad_comp::wm::Wm;
+use wmonad_comp::wm::{Wm, WmOutput};
 use wmonad_test_support::wm::{FakeWmProgram, version};
 
 /// How long a read on the WM's socket may wait for the shell child.
@@ -53,11 +53,12 @@ fn child_fd_links(stdin: Stdio) -> Vec<String> {
         .collect()
 }
 
-/// Start the fake as the compositor starts a WM.
+/// Start the fake as the compositor starts a WM, with its output the
+/// test's own.
 #[track_caller]
 fn spawn(program: &FakeWmProgram) -> Wm {
     let command = program.command();
-    Wm::spawn(&command.program, &command.args).expect("spawn the WM")
+    Wm::spawn(&command.program, &command.args, &WmOutput::Inherited).expect("spawn the WM")
 }
 
 #[test]

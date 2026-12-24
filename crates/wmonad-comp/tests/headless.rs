@@ -986,3 +986,19 @@ fn waits_wm_log_a_wm_that_joins_after_a_change_gets_the_filter_as_it_is_now() {
         filter_set(1, Threshold::Info, &[("wm", Threshold::Trace)])
     );
 }
+
+#[test]
+fn waits_wm_stderr_of_a_supervised_wm_reaches_the_hub() {
+    let (mut fixture, hub) = logging_fixture("info");
+    fixture
+        .headless
+        .supervise_wm(FakeWmProgram::writes("", "it broke\n", 1).command());
+    until_filled("the WM's stderr line in the hub", &mut None, |got| {
+        fixture.headless.dispatch().expect("dispatch");
+        if hub.ring().iter().any(|record| {
+            record.draft().target.as_str() == "wm.stderr" && record.draft().message == "it broke"
+        }) {
+            *got = Some(());
+        }
+    });
+}

@@ -27,7 +27,7 @@ use wmonad_proto::generated::session::{HelloRefused, HelloVersion, SessionStart}
 
 use super::exchange::{Agreed, ExchangeError, HelloEnd, HelloFailure, exchange};
 use super::tap::Tap;
-use super::{Wm, WmSpawnError};
+use super::{Wm, WmOutput, WmSpawnError};
 
 /// How long a start may take, and how long an ended WM gets to exit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,8 +114,9 @@ pub enum StartError {
     Exchange(#[from] ExchangeError),
 }
 
-/// Spawn `program` with `args` as the WM, run its hello as `hello` says,
-/// and call `done` once with how the start ended.
+/// Spawn `program` with `args` as the WM, its stdout and stderr where
+/// `output` says, run its hello as `hello` says, and call `done` once with
+/// how the start ended.
 ///
 /// # Errors
 ///
@@ -125,6 +126,7 @@ pub fn start_wm<D: 'static, I, S>(
     handle: &LoopHandle<'static, D>,
     program: impl AsRef<OsStr>,
     args: I,
+    output: &WmOutput,
     times: StartTimes,
     hello: HelloSide,
     done: impl FnOnce(WmStart, &mut D) + 'static,
@@ -133,7 +135,7 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let wm = Wm::spawn(program, args)?;
+    let wm = Wm::spawn(program, args, output)?;
     let deadline = Instant::now() + times.hello_deadline;
     let (mut child, socket) = wm.into_parts();
     let pidfd = match pidfd_of(&child) {

@@ -354,8 +354,14 @@ impl LiveFilter {
     // decides, not the bridge's `log` callsite.
     fn allows(&self, meta: &Metadata<'_>) -> bool {
         let target = Target::from_module_path(meta.module_path().unwrap_or_else(|| meta.target()));
+        self.lets(*meta.level(), target.as_str())
+    }
+
+    /// Whether a record at `level` for `target` passes the filter now.
+    #[must_use]
+    pub fn lets(&self, level: tracing::Level, target: &str) -> bool {
         let live = self.inner.read().unwrap_or_else(PoisonError::into_inner);
-        *meta.level() <= live.now.level_for(target.as_str())
+        level <= live.now.level_for(target)
     }
 }
 

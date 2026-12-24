@@ -358,6 +358,20 @@ impl FakeWmProgram {
         }
     }
 
+    /// Writes `out` to its stdout and then `err` to its stderr, and exits
+    /// with `code` before it says anything on its socket, as a WM that
+    /// crashed would.
+    #[must_use]
+    pub fn writes(out: &str, err: &str, code: u8) -> Self {
+        Self {
+            script: format!(
+                "printf '{}'; printf '{}' >&2; exit {code}",
+                octal(out.as_bytes()),
+                octal(err.as_bytes())
+            ),
+        }
+    }
+
     /// Says nothing and never reads its socket. SIGTERM ends it.
     #[must_use]
     pub fn silent() -> Self {
