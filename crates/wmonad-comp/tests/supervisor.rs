@@ -9,7 +9,6 @@
 )]
 
 use std::cell::RefCell;
-use std::ffi::OsString;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -24,7 +23,7 @@ use wmonad_comp::wm::tap::NoTap;
 use wmonad_proto::generated::session::SessionStartFacts;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::turns::until_filled;
-use wmonad_test_support::wm::{FakeWmProgram, version as v};
+use wmonad_test_support::wm::{FakeWmProgram, missing_wm, version as v};
 
 /// What the supervisor reported, in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,11 +159,7 @@ fn waits_a_wm_whose_hello_fails_counts_each_failure() {
 
 #[test]
 fn waits_a_wm_that_cannot_spawn_counts_each_failure() {
-    let missing = WmCommand {
-        program: OsString::from("/nonexistent/wmonad-test-wm"),
-        args: Vec::new(),
-    };
-    let seen = before_a_good_wm(missing);
+    let seen = before_a_good_wm(missing_wm());
     // Three seeds went to starts that never spawned, so no WM started
     // before the one that joins.
     assert_eq!(seen.first(), Some(&joined(1, 0, 103)));

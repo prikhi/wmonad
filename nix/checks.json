@@ -124,5 +124,12 @@
     "kind": "files",
     "files": "^haskell/[^/]+/test(-[^/]+)?/.*\\.hs$",
     "exclude": null
+  },
+  {
+    "name": "ast-grep-fake-wm",
+    "description": "ast-grep: a compositor test starts a fake WM only from FakeWmProgram",
+    "kind": "files",
+    "files": "^crates/wmonad-(comp|compositor)/tests/.*\\.rs$",
+    "exclude": null
   }
 ]

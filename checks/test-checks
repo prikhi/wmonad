@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Table tests for the lint settings: .hlint.yaml, checks/hlint-core.yaml,
 # checks/hlint-runtime.yaml, the workspace lints, clippy.toml, deny.toml,
-# .jscpd.json and checks/ast-grep-call-stack.yaml,
+# .jscpd.json, checks/ast-grep-call-stack.yaml and
+# checks/ast-grep-fake-wm.yaml,
 # each run through its tool.
 # Each case either passes or names the reason it must be refused, so a case
 # only counts as caught when the rule it targets catches it. The checks
@@ -337,18 +338,33 @@ for fenced in $fences; do
         $'module Fixture where\n\nimport '"$fenced"$' (x)\n' "import $fenced ( x )"
 done
 
+# An ast-grep rule on one source file: $1 rule file under checks/, $2 file
+# extension, $3 pass or a fragment its report must contain, $4 case name,
+# $5 the file's text.
+astgrep() {
+    runs ast-grep || return 0
+    local file=$scratch/ast-grep/case-$((++sgcount)).$2 out
+    mkdir -p "$(dirname "$file")" && printf '%s\n' "$5" >"$file"
+    out=$(ast-grep scan --rule "$checks/$1" --color never "$file" 2>&1)
+    expect "$3" "ast-grep: $4" $? "$out"
+}
+sgcount=0
+
 # The rule of `ast-grep-call-stack` on one Haskell module: $1 pass, or the
 # name it must report; $2 case name; $3 module text.
 callstack() {
-    runs ast-grep || return 0
-    local file=$scratch/ast-grep/case-$((++sgcount)).hs out
-    mkdir -p "$(dirname "$file")" && printf '%s\n' "$3" >"$file"
-    out=$(ast-grep scan --rule "$checks/ast-grep-call-stack.yaml" --color never "$file" 2>&1)
-    local code=$?
-    [[ $1 == pass ]] || set -- "$1 can fail an assertion" "${@:2}"
-    expect "$1" "ast-grep: $2" "$code" "$out"
+    local want=$1
+    [[ $want == pass ]] || want="$1 can fail an assertion"
+    astgrep ast-grep-call-stack.yaml hs "$want" "$2" "$3"
 }
-sgcount=0
+
+# The rule of `ast-grep-fake-wm` on one Rust file: $1 pass or refuse, $2
+# case name, $3 file text.
+fakewm() {
+    local want=$1
+    [[ $want == pass ]] || want="writes a WmCommand by hand"
+    astgrep ast-grep-fake-wm.yaml rs "$want" "$2" "$3"
+}
 
 callstack pass "a helper with HasCallStack" \
     $'good :: (HasCallStack) => Int -> IO ()\ngood x = x @?= 3'
@@ -383,6 +399,21 @@ callstack bad "a helper whose second clause asserts" \
     $'bad :: Int -> IO ()\nbad 0 = pure ()\nbad x = x @?= 3'
 callstack chk "a helper bound in a let, with a signature" \
     $'t :: Assertion\nt = do\n    let chk :: Int -> Assertion\n        chk x = x @?= 1\n    chk 1'
+
+fakewm refuse "a WmCommand written out" \
+    $'fn t() {\n    start(WmCommand { program: p, args: Vec::new() });\n}'
+fakewm refuse "a WmCommand named by its path" \
+    $'fn t() {\n    start(supervisor::WmCommand { program: p, args: a });\n}'
+fakewm refuse "a WmCommand inside vec!" \
+    $'fn t() {\n    let chain = vec![WmCommand { program: p, args: a }];\n}'
+fakewm refuse "a WmCommand inside assert_eq!" \
+    $'fn t() {\n    assert_eq!(x, Some(WmCommand { program: p, args: a }));\n}'
+fakewm pass "a command from FakeWmProgram" \
+    $'fn t() {\n    start(FakeWmProgram::echo_line().command());\n}'
+fakewm pass "the type named in a signature, a call and a macro" \
+    $'fn link(p: &FakeWmProgram) -> WmCommand {\n    p.command()\n}\nfn t() {\n    let c: Vec<WmCommand> = vec![WmCommand::from(x), f(WmCommand)];\n}'
+fakewm pass "another struct written out" \
+    $'fn t() {\n    let s = WmCommandish { a: 1 };\n    let v = vec![Settings { a: 1 }];\n}'
 
 hlintjudge
 

@@ -1,0 +1,29 @@
+# The ast-grep rule of `ast-grep-fake-wm`: a test of the compositor
+# starts a fake WM only from wmonad-test-support's FakeWmProgram::command,
+# which binds the fake to the test's thread (docs/agents/testing.md,
+# "Rules"). It finds a WmCommand written out by hand, also inside a
+# macro's arguments such as `vec![..]`. `checks/test-checks` holds its
+# cases.
+#
+# It cannot see a WmCommand renamed by `use .. as`, a program passed
+# straight to `Wm::spawn` or `start_wm` or to the compositor binary's
+# `--wm` flag, or a unit test under `src/`, which its scope leaves out.
+# It refuses a WmCommand pattern inside a macro, such as `matches!(c,
+# WmCommand { .. })`: match outside the macro, or compare the fields.
+id: fake-wm
+language: rust
+severity: error
+message: This test writes a WmCommand by hand, so the WM it starts is not bound to the test's thread.
+note: Take the command from FakeWmProgram::command, or missing_wm for a program that does not exist (wmonad-test-support's wm module; docs/agents/testing.md, "Rules").
+rule:
+  any:
+    - kind: struct_expression
+      has:
+        field: name
+        regex: '(^|::)WmCommand$'
+    # In a macro's arguments ast-grep sees only tokens: the name, then the
+    # group of its fields. A group of tokens is found only in a macro.
+    - kind: identifier
+      regex: '^WmCommand$'
+      precedes:
+        kind: token_tree
