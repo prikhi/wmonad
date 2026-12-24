@@ -30,7 +30,7 @@ pub use hub::{
 pub use jsonl::{JsonlCaps, JsonlError, JsonlSink, KEEP_FILES, LATEST, ROTATE_BYTES, log_dir};
 pub use layer::HubLayer;
 pub use record::{
-    Draft, Level, Location, LogRecord, Process, TARGET_MAX, Target, TargetError, Value,
+    Draft, Level, Location, LogRecord, MESSAGE_MAX, Process, TARGET_MAX, Target, TargetError, Value,
 };
 pub use sink::{QueueCaps, Sink};
 pub use start::{

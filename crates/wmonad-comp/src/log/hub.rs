@@ -413,7 +413,7 @@ impl Hub {
         let mono = self.clock.mono();
         let seq = state.next_seq;
         state.next_seq += 1;
-        let record = Arc::new(LogRecord::new(seq, mono, process, draft));
+        let record = Arc::new(LogRecord::new(seq, mono, process, draft.cut()));
         if let Sinks::Attached(threads) = &state.sinks {
             let wall = self.clock.wall();
             for thread in threads {
