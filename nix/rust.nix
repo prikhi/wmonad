@@ -1,0 +1,164 @@
+# The Rust toolchain, the Cargo workspace's builds through crane, and the
+# checks that build or test the crates.
+{ inputs, ... }:
+{
+  perSystem =
+    { pkgs, lib, ... }:
+    let
+      rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ../rust-toolchain.toml;
+      # The workspace's locked crates, for every build from Nix.
+      workspaceLock = {
+        lockFile = ../Cargo.lock;
+        outputHashes."smithay-0.7.0" = "sha256-19kKXUdS/dTRBUkJJoyauS6znT0I7uQcozA5VeNTyo8=";
+      };
+
+      # Libraries the compositor links against.
+      compositorLibs = [ pkgs.libxkbcommon ];
+
+      # The Cargo workspace's sources, for every Rust build below.
+      rustSrc = lib.fileset.unions [
+        ../Cargo.toml
+        ../Cargo.lock
+        ../clippy.toml
+        ../crates
+        ../.config/nextest.toml
+        # The codec generator's tests read the protocol schema.
+        ../protocol
+      ];
+
+      # Cargo builds through crane: the dependencies are built once per
+      # Cargo.lock change, in the dev profile that `cargo test`, `cargo
+      # run` and cargo-mutants use, and every Rust check starts from them.
+      craneLib = (inputs.crane.mkLib pkgs).overrideToolchain rustToolchain;
+      craneArgs = {
+        pname = "wmonad-crates";
+        version = "0.0.0";
+        src = lib.fileset.toSource {
+          root = ../.;
+          fileset = rustSrc;
+        };
+        strictDeps = true;
+        buildInputs = compositorLibs;
+        cargoExtraArgs = "--workspace --locked";
+        CARGO_PROFILE = "dev";
+      };
+      cargoArtifacts = craneLib.buildDepsOnly craneArgs;
+      # A check's own build output is only a pass, so it stores no target
+      # directory.
+      craneCheckArgs = craneArgs // {
+        inherit cargoArtifacts;
+        doInstallCargoArtifacts = false;
+      };
+
+      # The workspace's tests, with the committed lock file. A run that
+      # finds no test fails.
+      wmonad-crates = craneLib.cargoNextest (
+        craneCheckArgs
+        // {
+          # The xtask checks' tests make git repositories, and the fake
+          # WMs run under util-linux's setpriv.
+          nativeCheckInputs = [
+            pkgs.git
+            pkgs.util-linux
+          ];
+          # winit turns on wayland-client's run-time loading of
+          # libwayland-client, which the headless tests' client uses.
+          preCheck = ''
+            export LD_LIBRARY_PATH=${lib.makeLibraryPath [ pkgs.wayland ]}
+          '';
+        }
+      );
+
+      # The examples in the crates' doc comments, which nextest does not
+      # run: one that stops compiling fails, and so does a
+      # `compile_fail` one that compiles.
+      wmonad-doc-tests = craneLib.cargoDocTest craneCheckArgs;
+
+      # Licenses, banned crates and sources of the shipped dependencies
+      # (deny.toml), checked offline against the vendored crates.
+      wmonad-deny = craneLib.cargoDeny (
+        craneArgs
+        // {
+          pname = "wmonad";
+          src = lib.fileset.toSource {
+            root = ../.;
+            fileset = lib.fileset.unions [
+              rustSrc
+              ../deny.toml
+            ];
+          };
+          cargoExtraArgs = "";
+        }
+      );
+
+      # The repository checks alone, for CI steps outside the flake
+      # checks and for the check-scripts check.
+      xtask = craneLib.buildPackage (
+        craneArgs
+        // {
+          inherit cargoArtifacts;
+          pname = "xtask";
+          cargoExtraArgs = "--locked -p xtask";
+          doCheck = false;
+        }
+      );
+
+      # Mutation run over the xtask checks, their engine and the test
+      # assertions (ADR 0037): a mutant no test catches is code whose
+      # tests cannot fail. CI builds it on master; a pull
+      # request mutates only its own lines (.github/workflows/ci.yml). It
+      # mutates in place, so each build reuses the target directory and
+      # its dependencies.
+      wmonad-xtask-mutants = craneLib.mkCargoDerivation (
+        craneCheckArgs
+        // {
+          pname = "wmonad-xtask-mutants";
+          # Each mutant recompiles xtask. Crane turns incremental builds
+          # off; on, each rebuild redoes only what the mutant changed.
+          CARGO_BUILD_INCREMENTAL = "true";
+          nativeBuildInputs = [
+            pkgs.cargo-mutants
+            pkgs.cargo-nextest
+            pkgs.git
+          ];
+          buildPhaseCargoCommand = ''
+            cargo mutants -p xtask -p check-engine -p check-engine-test-support -p test-assert --test-package xtask --test-package check-engine --test-package check-engine-test-support --test-package test-assert --test-tool nextest --in-place
+          '';
+        }
+      );
+
+      # The workspace's clippy lints (Cargo.toml), every warning an error.
+      wmonad-clippy = craneLib.cargoClippy (
+        craneCheckArgs
+        // {
+          pname = "wmonad";
+          cargoClippyExtraArgs = "--all-targets -- -D warnings";
+        }
+      );
+    in
+    {
+      _module.args = {
+        inherit
+          rustToolchain
+          workspaceLock
+          compositorLibs
+          craneLib
+          craneArgs
+          xtask
+          ;
+      };
+
+      packages = {
+        inherit wmonad-crates xtask wmonad-xtask-mutants;
+      };
+
+      checks = {
+        inherit
+          wmonad-crates
+          wmonad-clippy
+          wmonad-deny
+          wmonad-doc-tests
+          ;
+      };
+    };
+}

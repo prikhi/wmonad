@@ -32,11 +32,13 @@ const ROOT_FILES: [&str; 5] = [
 ];
 /// What else a change must touch, besides [`ROOT_FILES`], for the table
 /// tests and the mutants to run: `checks/`, the code that makes the
-/// mutants and the toolchain. A path that ends in `/` is a folder.
-const OTHER_TRIGGERS: [&str; 5] = [
+/// mutants, the Nix code that builds them and the toolchain. A path that
+/// ends in `/` is a folder.
+const OTHER_TRIGGERS: [&str; 6] = [
     "checks/",
     "crates/xtask/src/checks/mutate_configs.rs",
     "flake.nix",
+    "nix/",
     "flake.lock",
     "rust-toolchain.toml",
 ];
@@ -879,7 +881,7 @@ mod tests {
     }
 
     /// The trigger list, written out here so a change to it shows.
-    const EXPECTED_TRIGGERS: [&str; 10] = [
+    const EXPECTED_TRIGGERS: [&str; 11] = [
         "Cargo.toml",
         "clippy.toml",
         ".hlint.yaml",
@@ -888,6 +890,7 @@ mod tests {
         "checks/",
         "crates/xtask/src/checks/mutate_configs.rs",
         "flake.nix",
+        "nix/",
         "flake.lock",
         "rust-toolchain.toml",
     ];
