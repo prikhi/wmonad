@@ -108,6 +108,7 @@ library runtime
     WMonad.Protocol.Generated.Windows
     WMonad.Protocol.Wire
     WMonad.Runtime
+    WMonad.Runtime.Console
     WMonad.Runtime.Control
     WMonad.Runtime.Control.Internal
     WMonad.Runtime.Frame
