@@ -1,11 +1,14 @@
-//! The log capture: what a test logged, as typed records.
+//! The log capture: what a test logged, as typed records, and a sink that
+//! hands a test each record the hub writes.
 
+use std::io;
 use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, Sender};
 
 use jiff::Timestamp;
 use tracing_subscriber::Layer as _;
 use tracing_subscriber::layer::SubscriberExt;
-use wmonad_comp::log::{Directives, Draft, Hub, HubLayer, LiveFilter, LogRecord, Value};
+use wmonad_comp::log::{Directives, Draft, Hub, HubLayer, LiveFilter, LogRecord, Sink, Value};
 
 use crate::clock::FakeClock;
 
@@ -55,4 +58,66 @@ pub fn field<'a>(draft: &'a Draft, name: &str) -> Option<&'a Value> {
         .iter()
         .find(|(known, _)| known == name)
         .map(|(_, value)| value)
+}
+
+/// What a probe saw: the record and the wall time it was given.
+#[derive(Clone, Debug)]
+pub struct Seen {
+    /// The record.
+    pub record: Arc<LogRecord>,
+    /// The wall time the hub gave it.
+    pub wall: Timestamp,
+}
+
+/// A sink that reports each record on a channel. With a gate, each write
+/// first waits for one token.
+#[derive(Debug)]
+pub struct Probe {
+    name: &'static str,
+    seen: Sender<Seen>,
+    gate: Option<Receiver<()>>,
+}
+
+impl Probe {
+    /// A probe and the receiver of what it sees.
+    #[must_use]
+    pub fn new(name: &'static str) -> (Self, Receiver<Seen>) {
+        let (seen, rx) = mpsc::channel();
+        (
+            Self {
+                name,
+                seen,
+                gate: None,
+            },
+            rx,
+        )
+    }
+
+    /// A probe that waits for a token before each write, the sender of
+    /// the tokens, and the receiver of what it sees.
+    #[must_use]
+    pub fn gated(name: &'static str) -> (Self, Sender<()>, Receiver<Seen>) {
+        let (mut probe, rx) = Self::new(name);
+        let (open, gate) = mpsc::channel();
+        probe.gate = Some(gate);
+        (probe, open, rx)
+    }
+}
+
+impl Sink for Probe {
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    fn write(&mut self, record: &LogRecord, wall: Timestamp) -> io::Result<()> {
+        if let Some(gate) = &self.gate {
+            gate.recv().map_err(io::Error::other)?;
+        }
+        self.seen
+            .send(Seen {
+                record: Arc::new(record.clone()),
+                wall,
+            })
+            .map_err(io::Error::other)
+    }
 }
