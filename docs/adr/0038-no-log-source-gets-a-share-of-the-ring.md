@@ -132,4 +132,4 @@ source that floods gets a filter at its source, or nothing.
 
 - 2026-12-24: the lock-wait measurement names the commit it ran at, since
   the benchmarks moved to tango-bench, which cannot time one call per
-  sample (ADR 0039, #528).
+  sample (ADR 0039, #530).

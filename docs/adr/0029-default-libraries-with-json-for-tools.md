@@ -116,4 +116,4 @@ reads.
 - 2026-12-24: the check is `xtask check unsafe-crates`, a mode of the
   check registry since ADR 0037 (#511).
 - 2026-12-24: the Rust benchmarks use tango-bench, whose comparison ADR
-  0039 chose, not criterion or divan (#528).
+  0039 chose, not criterion or divan (#530).
