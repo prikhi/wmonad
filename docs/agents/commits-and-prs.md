@@ -27,7 +27,7 @@ and configs that matched titles keep working unchanged. Closes #42
 
 The commit-msg hook checks the form, and its message says what to fix. It
 leaves merge commits and `fixup!` commits alone. To check another message,
-run `cargo run -q --locked -p xtask -- commit-msg <file>`.
+run `cargo run -q --locked -p xtask -- check commit-msg <file>`.
 
 ## One change per pull request
 
@@ -66,7 +66,8 @@ Every change reaches `master` through a pull request. Nobody pushes to
 3. Run `just check-fast`. The pre-push hook runs it again.
 4. Write the message for the squash commit to `msg.txt` in your
    worktree. Follow "The commit message", and do not commit the file.
-   Check it with `cargo run -q --locked -p xtask -- commit-msg msg.txt`.
+   Check it with `cargo run -q --locked -p xtask -- check commit-msg
+   msg.txt`.
 5. Push the branch and open the pull request with `gh pr create`. Use the
    message's subject as the title. Skip the template, which is for outside
    contributors. Put these in the body:

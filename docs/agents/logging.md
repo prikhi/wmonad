@@ -60,8 +60,8 @@ console module to a program needs no ask, though a new crate or package
 still does (`AGENTS.md`).
 
 The log hub's stderr sink is the only other code that writes to stdout or
-stderr. Everything else logs, and the lints and `xtask console-places`
-refuse printing anywhere else.
+stderr. Everything else logs, and the lints and `xtask check
+console-places` refuse printing anywhere else.
 
 ## Rust
 
