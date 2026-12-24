@@ -1,15 +1,17 @@
 -- | Tests of the shared test helpers, so a helper that stops failing shows.
 module WMonad.Test.SupportTest (tests) where
 
+import Control.Concurrent.STM (atomically, check, newTVarIO, readTVar, writeTVar)
 import Control.Exception (ErrorCall, evaluate)
 import Data.ByteString.Char8 qualified as BC
 import Network.Socket (Family (AF_UNIX), SocketType (Stream), close, defaultProtocol, socketPair)
 import Network.Socket.ByteString (sendAll)
 import Test.Assert (assertContains, assertJust, assertNothing, assertStartsWith, assertThrows)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
-import Test.Tasty.HUnit (Assertion, testCase, (@?=))
+import Test.Tasty.HUnit (Assertion, HUnitFailure, testCase, (@?=))
 import WMonad.Test (unhex)
 import WMonad.Test.Bytes (BadHex (NotHexPair, OddDigits), hex, parseHex)
+import WMonad.Test.Deadline (within)
 import WMonad.Test.Golden (differs)
 import WMonad.Test.Socket (recvExactly, recvLine)
 
@@ -25,7 +27,18 @@ tests =
             , testCase "recvExactly takes no more than asked" exactlyNoMore
             , testCase "hex and unhex undo each other" hexBytes
             , testCase "unhex refuses a pair that is not hex and an odd count of digits" hexRefuses
+            , testCase "a wait past its deadline fails with its progress" deadlinePassed
             ]
+
+deadlinePassed :: Assertion
+deadlinePassed = do
+    -- Positive control: a wait that ends gives its value.
+    within 1_000_000 (pure "unused") (pure 'a') >>= (@?= 'a')
+    -- The gate stays reachable, so the runtime never calls the wait deadlocked.
+    gate <- newTVarIO False
+    failure <- assertThrows @HUnitFailure "a wait that never ends" (within 1_000 (pure "two of three") (atomically (readTVar gate >>= check)))
+    assertContains "the failure of a wait past its deadline" "two of three" (show failure)
+    atomically (writeTVar gate True)
 
 hexBytes :: Assertion
 hexBytes = do
