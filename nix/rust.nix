@@ -66,6 +66,17 @@
           preCheck = ''
             export LD_LIBRARY_PATH=${lib.makeLibraryPath [ pkgs.wayland ]}
           '';
+          # tango's benchmarks cannot run under nextest (ADR 0039), so
+          # each bench binary runs once here (`solo -s 1`), and one that
+          # cannot run fails the check. A run that finds no binary fails.
+          postCheck = ''
+            cargo test --workspace --locked --benches --no-run 2>&1 |
+              sed -n 's|^ *Executable benches/.*\.rs (\(.*\))$|\1|p' >bench-binaries
+            test -s bench-binaries
+            while read -r bench; do
+              "$bench" solo -s 1 </dev/null
+            done <bench-binaries
+          '';
         }
       );
 

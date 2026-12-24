@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -18,8 +18,10 @@ The owner first asked for runs in alternating rounds ("shouldn't the
 benchmark be like A->B->A->B or something"). He then ruled that the
 tools as they are come first: "just use the tooling available to us for
 now, optimize it or extend or custom solutions when we don't have a
-deluge of milestones that need work". This record decides which tools
-compare, and what a recipe adds around them.
+deluge of milestones that need work". He accepted this plan ("sgtm"),
+and ruled on how the Rust benchmarks still run once ("sure", Decision).
+This record decides which tools compare, and what a recipe adds around
+them.
 
 ## Decision
 
@@ -79,6 +81,18 @@ false`, and the Rust flake check runs each bench binary once with
     the 223 ns benchmark within 1% four times, and once +24.9% not
     marked as a change. The 0.7 ns one was marked a change at 1.0% and
     1.6%.
+- `just bench-compare` of the branch against its own previous commit,
+  whose benchmark code is the same, while another build ran on the
+  machine (2026-12-24): tango marked 8 of the 16 Rust rows as changed,
+  from -13.9% to +4.8%, and tasty-bench marked all 8 Haskell rows the
+  same. tango's own threshold (`--noise-threshold`, 1% in its code) is
+  below this machine's noise.
+- tango-bench 0.9.0 exits 1 when a benchmark is slower and marked
+  (`src/cli.rs:570-571`), and a failed run of its `main` exits 1 too,
+  with an `Error:` line on stderr. Two spikes (2026-12-24): a base that
+  is no tango binary gave exit 1 and an `Error:` line, and a benchmark
+  whose setup panics gave "Error: Failed to estimate iterations
+  (candidate)".
 - tasty-bench: `--csv FILE`, then `--baseline FILE` on a later run
   (<https://github.com/Bodigrim/tasty-bench>, "Comparison against
   baseline", read 2026-12-24). On `wmonad-bench`, the two runs took
@@ -88,6 +102,11 @@ false`, and the Rust flake check runs each bench binary once with
   (2026-12-24).
 
 ## Alternatives
+
+**No comparison: one run of each side, read side by side.** It needs
+nothing new. It loses on the evidence: two runs of master alone differ
+by 30% to 100% on this machine, more than most changes a pull request
+makes.
 
 **Rounds of our own** (the first plan): an xtask command runs both
 sides' binaries in rounds of A B B A, takes each round's ratios, and
@@ -123,6 +142,20 @@ kept elsewhere.
 - Box 3 of #16 runs the recipe on each pull request and posts the
   tables. The noise threshold it names is tango's `--noise-threshold`
   and tasty-bench's spread, measured on GitHub's runners before the
-  report trusts them.
+  report trusts them. Until then a marked tango row is a lead, not a
+  change.
+- tango exits 1 for a slower benchmark and for a failure alike. The
+  recipe tells them apart by the `Error:` line a failure prints, says
+  when a benchmark is slower and goes on, and ends the run on a failure.
+- tango runs both sides' processes at once. Each side of the flood
+  benchmark starts its own flooding thread, so each of its rows runs
+  beside two floods, not one.
 - A new benchmark needs no edit to the recipe: tango and tasty-bench
   read every benchmark in their binaries.
+- tango has no counters of bytes or items, and picks how many calls go
+  in a sample itself. The two benchmarks of a record beside a stderr
+  flood now time ordinary samples. ADR 0038's slowest single call names
+  the commit it was measured at, with divan (the owner's ruling:
+  "sure").
+- A tango binary run with no command only lists its benchmarks, so `just
+  bench` runs each one's `solo`.

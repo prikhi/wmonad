@@ -12,15 +12,16 @@ cbor4ii = { version = "1.2.5", default-features = false, features = ["use_alloc"
 thiserror = "2.0.21"
 
 [dev-dependencies]
-divan = "0.1.21"
 proptest = "1.12.0"
+tango-bench = "0.9.0"
 test-assert = { path = "../test-assert" }
 
 [[bench]]
 name = "codec"
-# Each benchmark also runs once with the tests, so one that cannot run
-# fails them.
-test = true
+# tango's benchmarks cannot run under the test runner. The Rust flake
+# check runs each one once instead (`solo -s 1`), so one that cannot run
+# fails it.
+test = false
 harness = false
 
 [lints]

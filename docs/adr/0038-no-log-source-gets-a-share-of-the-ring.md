@@ -87,7 +87,8 @@ All measured on 2026-12-24 on the owner's desktop, in `nix develop` (GHC
   session files.
 - The event loop's cost: a reader with no rate takes the hub's lock for
   each line. `cargo bench -p wmonad-comp --bench log_path -- hub_record`
-  times 100,000 single records each way, in two runs. Beside a thread
+  at 8a9fa78, with divan, times 100,000 single records each way, in two
+  runs. Beside a thread
   recording about 650,000 lines a second, the median was 0.85 µs and the
   slowest 145 to 168 µs. Alone, they were 0.41 to 0.45 µs and 14 µs. A frame
   at 144 Hz is 6.9 ms. A scratch program timing 200,000 calls at the same
@@ -126,3 +127,9 @@ queues of #36 take the same rule. A flood of stderr can empty the ring of
 older records and rotate the older session files out, and the docs say
 so: `WMonad.Log` is the durable path, and stderr is best effort. A new
 source that floods gets a filter at its source, or nothing.
+
+## Amendments
+
+- 2026-12-24: the lock-wait measurement names the commit it ran at, since
+  the benchmarks moved to tango-bench, which cannot time one call per
+  sample (ADR 0039, #528).

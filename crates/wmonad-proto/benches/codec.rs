@@ -11,8 +11,9 @@
 //! measured call uses is made once, before the measuring, so that no
 //! measured call allocates one.
 
-use divan::counter::BytesCount;
-use divan::{Bencher, black_box};
+use std::hint::black_box;
+
+use tango_bench::{Benchmark, IntoBenchmarks, benchmark_fn, tango_benchmarks};
 use test_assert::{assert_ok, hint};
 use wmonad_proto::frame::{encode_frame, take_frame};
 use wmonad_proto::generated::outputs::Rect;
@@ -20,9 +21,7 @@ use wmonad_proto::generated::session::{Command, Event, FRAME_CAP, ManageFinish, 
 use wmonad_proto::generated::windows::{Opened, Props, SetBorder, SetGeometry};
 use wmonad_proto::wire::Framed;
 
-fn main() {
-    divan::main();
-}
+tango_benchmarks!(benchmarks());
 
 /// Windows in a cycle: one, and as many as a busy session opens at once.
 const WINDOWS: [u64; 2] = [1, 64];
@@ -72,14 +71,16 @@ fn finish(windows: u64) -> ManageFinish {
     }
 }
 
-/// Encode `message` into a frame, counting the frame's bytes.
+/// Encode `message` into a frame. tango may build a benchmark more than
+/// once, so each build takes its own copy of the message.
 #[track_caller]
-fn encode<M: Framed + Sync>(bencher: Bencher<'_, '_>, message: &M) {
-    let encoded = hint!("the encoded frame");
-    let bytes = assert_ok(&encoded, encode_frame(message)).len();
-    bencher
-        .counter(BytesCount::new(bytes))
-        .bench(|| assert_ok(&encoded, encode_frame(black_box(message))));
+fn encode<M: Framed + Clone + 'static>(name: String, message: M) -> Benchmark {
+    benchmark_fn(name, move |bencher| {
+        let message = message.clone();
+        let encoded = hint!("the encoded frame");
+        assert_ok(&encoded, encode_frame(&message));
+        bencher.iter(move || assert_ok(&encoded, encode_frame(black_box(&message))))
+    })
 }
 
 /// The message in the first frame of `bytes`, or why there is none.
@@ -89,38 +90,37 @@ fn decoded<M: Framed>(bytes: &[u8]) -> Result<M, String> {
     frame.message::<M>().map_err(|err| err.to_string())
 }
 
-/// Decode a frame of `message` back into an `M`, counting its bytes. The
-/// decode must give `message` back before it is measured.
+/// Decode a frame of `message` back into an `M`. The decode must give
+/// `message` back before it is measured.
 #[track_caller]
-fn decode<M: Framed + Sync + PartialEq + std::fmt::Debug>(bencher: Bencher<'_, '_>, message: &M) {
-    let bytes = assert_ok!("the encoded frame", encode_frame(message));
-    let message_back = hint!("the message decoded from the frame");
-    assert_eq!(
-        &assert_ok(&message_back, decoded::<M>(&bytes)),
-        message,
-        "the frame's round trip"
-    );
-    bencher
-        .counter(BytesCount::of_slice(&bytes))
-        .bench(|| assert_ok(&message_back, decoded::<M>(black_box(&bytes))));
+fn decode<M: Framed + PartialEq + std::fmt::Debug + 'static>(
+    name: String,
+    message: M,
+) -> Benchmark {
+    let bytes = assert_ok!("the encoded frame", encode_frame(&message));
+    benchmark_fn(name, move |bencher| {
+        let bytes = bytes.clone();
+        let message_back = hint!("the message decoded from the frame");
+        assert_eq!(
+            assert_ok(&message_back, decoded::<M>(&bytes)),
+            message,
+            "the frame's round trip"
+        );
+        bencher.iter(move || assert_ok(&message_back, decoded::<M>(black_box(&bytes))))
+    })
 }
 
-#[divan::bench(args = WINDOWS)]
-fn encode_manage_start(bencher: Bencher<'_, '_>, windows: u64) {
-    encode(bencher, &start(windows));
-}
-
-#[divan::bench(args = WINDOWS)]
-fn decode_manage_start(bencher: Bencher<'_, '_>, windows: u64) {
-    decode(bencher, &start(windows));
-}
-
-#[divan::bench(args = WINDOWS)]
-fn encode_manage_finish(bencher: Bencher<'_, '_>, windows: u64) {
-    encode(bencher, &finish(windows));
-}
-
-#[divan::bench(args = WINDOWS)]
-fn decode_manage_finish(bencher: Bencher<'_, '_>, windows: u64) {
-    decode(bencher, &finish(windows));
+/// Each frame's encode and decode, at each count of [`WINDOWS`].
+fn benchmarks() -> impl IntoBenchmarks {
+    WINDOWS
+        .into_iter()
+        .flat_map(|windows| {
+            [
+                encode(format!("encode_manage_start/{windows}"), start(windows)),
+                decode(format!("decode_manage_start/{windows}"), start(windows)),
+                encode(format!("encode_manage_finish/{windows}"), finish(windows)),
+                decode(format!("decode_manage_finish/{windows}"), finish(windows)),
+            ]
+        })
+        .collect::<Vec<_>>()
 }
