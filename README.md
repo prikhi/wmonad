@@ -83,7 +83,11 @@ and rpm. You will not need Nix to run wmonad.
 
 Not yet. Early builds run nested: inside a window on your existing X11
 session, so you can try wmonad without logging out. Later builds run
-from a display manager or a TTY.
+from a display manager or a TTY. With no config, wmonad runs its stock
+WM. [examples/minimal/wmonad.hs](examples/minimal/wmonad.hs) holds the
+same defaults as a config to copy to `~/.config/wmonad/wmonad.hs`.
+Until wmonad is on Hackage, the copy also needs a `stack.yaml` beside it
+that names the library from git (#76).
 
 ## Inspiration
 

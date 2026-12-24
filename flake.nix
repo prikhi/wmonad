@@ -248,6 +248,18 @@
                 touch $out
               '';
 
+          # The example config builds against the library, as a user's copy
+          # of it would, so the file to copy never falls behind the API.
+          wmonad-example-minimal =
+            pkgs.runCommand "wmonad-example-minimal"
+              {
+                nativeBuildInputs = [ (haskellPackages.ghcWithPackages (p: [ p.wmonad ])) ];
+              }
+              ''
+                ghc -threaded -outputdir build -o wmonad ${./examples/minimal/wmonad.hs}
+                touch $out
+              '';
+
           # The committed codecs are what `xtask gen` writes from the schemas:
           # generating them again with the same formatters changes nothing.
           # It reads the whole tracked tree, so no list of the generator's
@@ -574,6 +586,7 @@
               wmonad-doc-tests
               wmonad-gen
               wmonad-copies
+              wmonad-example-minimal
               wmonad-unsafe-crates
               wmonad-xtask-docs
               ;
