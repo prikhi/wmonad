@@ -121,6 +121,40 @@ pub(crate) fn given_or_listed<'a>(
     }
 }
 
+/// Why a check could not get its files: git could not list them, or one
+/// could not be read.
+#[derive(Debug, Error)]
+pub(crate) enum FilesError {
+    /// The files could not be listed.
+    #[error(transparent)]
+    List(#[from] ListError),
+    /// A file could not be read.
+    #[error(transparent)]
+    Read(#[from] ReadError),
+}
+
+/// What `check` refuses in each file, from its path and its text. The
+/// files are `paths` as given, or, when there are none, every file git
+/// knows about that `pathspecs` match. Only a file that `checked` accepts
+/// is read.
+///
+/// # Errors
+///
+/// Fails when the files cannot be listed, or one cannot be read.
+pub(crate) fn in_each<R>(
+    paths: &[PathBuf],
+    pathspecs: &[&str],
+    checked: impl Fn(&Path) -> bool,
+    mut check: impl FnMut(&Path, &str) -> Vec<R>,
+) -> Result<Vec<R>, FilesError> {
+    let paths = given_or_listed(Path::new("."), paths, pathspecs)?;
+    let mut refusals = Vec::new();
+    for path in paths.iter().filter(|path| checked(path)) {
+        refusals.extend(check(path, &read(path)?));
+    }
+    Ok(refusals)
+}
+
 /// A TOML file that could not be read or parsed.
 #[derive(Debug, Error)]
 pub(crate) enum TomlError {
@@ -287,6 +321,40 @@ mod tests {
 
     use super::*;
     use crate::support::{Repo, write_file};
+
+    #[test]
+    fn in_each_reads_only_the_files_its_filter_accepts() {
+        let dir = crate::support::tree(&[("a.md", "one\n"), ("b.md", "two\n")]);
+        // A file that is not there: reading it would fail the run.
+        let given = [
+            dir.path().join("a.md"),
+            dir.path().join("gone.txt"),
+            dir.path().join("b.md"),
+        ];
+        let markdown = |path: &Path| path.extension().is_some_and(|ext| ext == "md");
+        let texts = in_each(&given, &[], markdown, |path, text| {
+            vec![(path.to_path_buf(), text.to_owned())]
+        });
+        assert_eq!(
+            texts.ok(),
+            Some(vec![
+                (dir.path().join("a.md"), "one\n".to_owned()),
+                (dir.path().join("b.md"), "two\n".to_owned()),
+            ])
+        );
+    }
+
+    #[test]
+    fn in_each_fails_on_an_accepted_file_it_cannot_read() {
+        let dir = crate::support::tree(&[("a.md", "one\n")]);
+        let given = [dir.path().join("a.md"), dir.path().join("gone.md")];
+        let found = in_each(&given, &[], |_| true, |_, _| vec![()]);
+        assert_matches!(
+            "the run over a file that is gone",
+            found,
+            Err(FilesError::Read(ReadError { path, .. })) if path == dir.path().join("gone.md")
+        );
+    }
 
     /// A git repository with a tracked, an untracked and an ignored
     /// Markdown file, and a tracked text file.

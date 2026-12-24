@@ -1,6 +1,8 @@
 //! The compositor's state, shared by every backend.
 
-use crate::log::LiveFilter;
+use std::sync::Arc;
+
+use crate::log::{Hub, LiveFilter};
 use std::time::Instant;
 
 use smithay::desktop::{PopupManager, Space, Window};
@@ -45,6 +47,9 @@ pub(crate) struct Comp {
     /// `log-level` request changes. None in a compositor whose logging the
     /// binary did not start, as in tests.
     pub(crate) log_filter: Option<LiveFilter>,
+    /// The process's log hub, which the WM's records join. None in a
+    /// compositor whose logging the binary did not start, as in tests.
+    pub(crate) log_hub: Option<Arc<Hub>>,
     /// The WM's session and the ids of the windows it knows.
     pub(crate) wm: WmLink,
     /// Kept alive for the `wl_output` and `xdg_output` globals.
@@ -80,6 +85,7 @@ impl Comp {
             suppressed: Vec::new(),
             outputs: Vec::new(),
             log_filter: None,
+            log_hub: None,
             wm: WmLink::default(),
         })
     }

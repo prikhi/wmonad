@@ -443,6 +443,7 @@ impl Comp {
             LogLevel::Set(directives) => match filter.change(directives) {
                 Ok(now) => {
                     info!(directives = %now, "log filter changed on the control socket");
+                    self.send_wm_log_filter();
                     now
                 }
                 Err(err) => return Refusal::Directive(err).reply(),
@@ -450,6 +451,7 @@ impl Comp {
             LogLevel::Reset => {
                 let now = filter.reset();
                 info!(directives = %now, "log filter reset on the control socket");
+                self.send_wm_log_filter();
                 now
             }
         };

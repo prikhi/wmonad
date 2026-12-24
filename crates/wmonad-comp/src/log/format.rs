@@ -71,20 +71,20 @@ pub fn text_line(out: &mut String, record: &LogRecord, wall: Timestamp, style: &
         out.push(' ');
         push_text_token(out, key);
         out.push('=');
-        match value {
-            Value::Text(text) => push_text_token(out, text),
-            Value::Int(n) => {
-                write!(out, "{n}").unwrap_or_default();
-            }
-            Value::Uint(n) => {
-                write!(out, "{n}").unwrap_or_default();
-            }
-            Value::Bool(b) => {
-                write!(out, "{b}").unwrap_or_default();
-            }
-        }
+        push_value(out, value, push_text_token);
     }
     out.push('\n');
+}
+
+/// Write one field's value: a text through `text`, anything else as it
+/// stands.
+fn push_value(out: &mut String, value: &Value, text: fn(&mut String, &str)) {
+    match value {
+        Value::Text(value) => text(out, value),
+        Value::Int(n) => write!(out, "{n}").unwrap_or_default(),
+        Value::Uint(n) => write!(out, "{n}").unwrap_or_default(),
+        Value::Bool(b) => write!(out, "{b}").unwrap_or_default(),
+    }
 }
 
 /// The ANSI color code of a level.
@@ -165,18 +165,7 @@ pub fn json_line(out: &mut String, record: &LogRecord, wall: Option<Timestamp>) 
             }
             push_json_string(out, key);
             out.push(':');
-            match value {
-                Value::Text(text) => push_json_string(out, text),
-                Value::Int(n) => {
-                    write!(out, "{n}").unwrap_or_default();
-                }
-                Value::Uint(n) => {
-                    write!(out, "{n}").unwrap_or_default();
-                }
-                Value::Bool(b) => {
-                    write!(out, "{b}").unwrap_or_default();
-                }
-            }
+            push_value(out, value, push_json_string);
         }
         out.push('}');
     }
