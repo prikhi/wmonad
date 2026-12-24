@@ -28,6 +28,7 @@ module WMonad.Runtime.Manage (
 
 import Control.Exception (AsyncException (StackOverflow), SomeAsyncException, SomeException, displayException, evaluate, fromException, throwIO)
 import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
 import Data.Kind (Type)
 import Data.Maybe (catMaybes)
 import Data.Proxy (Proxy (Proxy))
@@ -60,10 +61,11 @@ import WMonad.Protocol.Generated.Log qualified as L
 import WMonad.Protocol.Generated.Outputs qualified as O
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Protocol.Generated.Windows qualified as W
-import WMonad.Protocol.Wire (Framed (frameType))
+import WMonad.Protocol.Wire (Framed (frameType), toBytes)
 import WMonad.Runtime.Frame (Frame (frameNumber), FrameError, encodeFrame, frameMessage, takeFrame)
 import WMonad.Runtime.Hello (Agreed (agreedStart))
 import WMonad.Runtime.Log (guardRecord)
+import WMonad.Runtime.LogQueue (LogQueue, Placement (InBatch, InNextBatch, NextCycle, TooBig), countDropped, emptyQueue, enqueue, place, pop, pushFront, startPacking, takeDropped)
 import WMonad.Runtime.Socket (WmSocket, receive, sendBytes)
 
 -- | Why serving the session ended.
@@ -83,6 +85,7 @@ data Serving = Serving
     { servingModel :: !Model
     , servingFilter :: !Filter
     , servingGeneration :: !Word64
+    , servingLog :: !(LogQueue LogRecord)
     }
 
 {- | Serve the session the hello agreed on, from the bytes that came after
@@ -90,7 +93,7 @@ the answer, until the compositor closes its end or sends a frame that is
 not one. The model starts from the session's seed and clock.
 -}
 serve :: (IOE :> es, WmSocket :> es) => Config -> Agreed -> ByteString -> Eff es ServeEnd
-serve config agreed = go (Serving started quiet 0)
+serve config agreed = go (Serving started quiet 0 emptyQueue)
   where
     start = agreedStart agreed
     -- No record can pass the filter before the compositor sends one.
@@ -120,12 +123,39 @@ manage config serving cycleStart = do
         (events, translated) = runLogW (servingFilter serving) (catMaybes <$> traverse (coreEvent now) (S.manageStartEvents cycleStart))
     (model, effects, stepped) <- steps config (servingFilter serving) events (servingModel serving)
     sendBytes (encodeFrame (S.ManageFinish (S.manageStartSeq cycleStart) (map wireCommand effects)))
-    guarded <- liftIO (traverse guardRecord (translated <> stepped))
-    let records = concat [record : maybe [] pure warning | (record, warning) <- guarded]
-    if null records
-        then pure ()
-        else sendBytes (encodeFrame (L.LogBatch (map wireRecord records) 0 (servingGeneration serving)))
-    pure serving{servingModel = model}
+    rest <- sendRecords (servingGeneration serving) (enqueue (translated <> stepped) (servingLog serving))
+    pure serving{servingModel = model, servingLog = rest}
+
+{- | Send what the queue holds, oldest first, in batches under the caps of
+"WMonad.Runtime.LogQueue", and give what is left for the next cycle. Each
+record is forced and encoded only when its turn comes. The first batch
+carries the count of records dropped since the last one; a count with no
+record left to send goes in a batch of its own.
+-}
+sendRecords :: (IOE :> es, WmSocket :> es) => Word64 -> LogQueue LogRecord -> Eff es (LogQueue LogRecord)
+sendRecords generation = go startPacking []
+  where
+    go packing batch queue = case pop queue of
+        Nothing -> finish batch queue
+        Just (record, rest) -> do
+            (guarded, warning) <- liftIO (guardRecord record)
+            fit packing batch rest (guarded : maybe [] pure warning)
+    fit packing batch queue = \case
+        [] -> go packing batch queue
+        record : more ->
+            let wire = wireRecord record
+             in case place (ByteString.length (toBytes wire)) packing of
+                    InBatch packed -> fit packed (wire : batch) queue more
+                    InNextBatch packed -> flush batch queue >>= \left -> fit packed [wire] left more
+                    NextCycle -> finish batch (pushFront (record : more) queue)
+                    TooBig -> fit packing batch (countDropped 1 queue) more
+    finish batch queue
+        | null batch, fst (takeDropped queue) == 0 = pure queue
+        | otherwise = flush batch queue
+    flush batch queue = do
+        let (dropped, left) = takeDropped queue
+        sendBytes (encodeFrame (L.LogBatch (reverse batch) dropped generation))
+        pure left
 
 {- | Run each event through 'update', in order, under the filter. A step
 that throws is dropped, with its records and an error record, and the
