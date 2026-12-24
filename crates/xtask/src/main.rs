@@ -10,7 +10,6 @@
 
 mod checks;
 mod codegen;
-mod command;
 mod console;
 mod files;
 mod regexes;

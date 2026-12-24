@@ -12,8 +12,7 @@ use check_engine::{Place, Refusal};
 use thiserror::Error;
 
 use crate::codegen::lock::{self, Entry, LOCK, LockError};
-use crate::command;
-use crate::files;
+use crate::files::{GitError, git_stdout};
 
 /// What `versions-lock` refuses.
 #[derive(Debug, PartialEq, Eq)]
@@ -40,13 +39,8 @@ impl From<VersionsLock> for Refusal {
 #[derive(Debug, Error)]
 pub(crate) enum VersionsLockError {
     /// Git could not find the merge base or a lock.
-    #[error("git {args} failed: {reason}")]
-    Git {
-        /// The git arguments.
-        args: String,
-        /// What git said, or why it could not run.
-        reason: String,
-    },
+    #[error(transparent)]
+    Git(#[from] GitError),
     /// A lock holds a line it cannot read.
     #[error(transparent)]
     Lock(#[from] LockError),
@@ -60,7 +54,7 @@ pub(crate) enum VersionsLockError {
 /// Fails when git cannot find the merge base or read a lock, or a lock
 /// holds a line it cannot read.
 pub(crate) fn run(dir: &Path, base: &str) -> Result<Vec<VersionsLock>, VersionsLockError> {
-    let merge_base = git(dir, &["merge-base", base, "HEAD"])?;
+    let merge_base = git_stdout(dir, &["merge-base", base, "HEAD"])?;
     let before = locked(dir, merge_base.trim())?;
     let after = locked(dir, "HEAD")?;
     Ok(before
@@ -74,20 +68,12 @@ pub(crate) fn run(dir: &Path, base: &str) -> Result<Vec<VersionsLock>, VersionsL
 
 /// The lock's entries at `commit`, none when it has no lock.
 fn locked(dir: &Path, commit: &str) -> Result<Vec<Entry>, VersionsLockError> {
-    let listed = git(dir, &["ls-tree", "--name-only", commit, "--", LOCK])?;
+    let listed = git_stdout(dir, &["ls-tree", "--name-only", commit, "--", LOCK])?;
     if listed.trim().is_empty() {
         return Ok(Vec::new());
     }
-    let text = git(dir, &["show", &format!("{commit}:{LOCK}")])?;
+    let text = git_stdout(dir, &["show", &format!("{commit}:{LOCK}")])?;
     Ok(lock::entries(&text)?)
-}
-
-/// Run git with `args` in `dir`, and return what it printed.
-fn git(dir: &Path, args: &[&str]) -> Result<String, VersionsLockError> {
-    command::stdout(files::git(dir).args(args)).map_err(|e| VersionsLockError::Git {
-        args: args.join(" "),
-        reason: e.to_string(),
-    })
 }
 
 #[cfg(test)]
@@ -176,7 +162,7 @@ mod tests {
         assert_matches!(
             "the run against a base that is not there",
             run(repo.path(), "no-such-branch"),
-            Err(VersionsLockError::Git { .. })
+            Err(VersionsLockError::Git(_))
         );
         let broken = branch(Some(BASE), Some("1.0\n"));
         assert_matches!(
