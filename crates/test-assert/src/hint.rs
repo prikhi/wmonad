@@ -100,13 +100,12 @@ const fn is_space_char(c: char) -> bool {
 
 /// Whether a byte that is no space is in the text. The two bytes of a
 /// no-break space count as a space.
-const fn has_ink(bytes: &[u8]) -> bool {
-    let mut at = 0;
-    while at < bytes.len() {
-        if bytes[at] == 0xc2 && at + 1 < bytes.len() && bytes[at + 1] == 0xa0 {
-            at += 2;
-        } else if is_space(bytes[at]) {
-            at += 1;
+const fn has_ink(mut bytes: &[u8]) -> bool {
+    while let [first, rest @ ..] = bytes {
+        if let [0xc2, 0xa0, after @ ..] = bytes {
+            bytes = after;
+        } else if is_space(*first) {
+            bytes = rest;
         } else {
             return true;
         }
