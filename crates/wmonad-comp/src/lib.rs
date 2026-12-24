@@ -21,4 +21,4 @@ pub mod version;
 pub mod wm;
 
 pub use control::ControlError;
-pub use error::{HeadlessError, NestedError};
+pub use error::{BackendError, HeadlessError, NestedError};
