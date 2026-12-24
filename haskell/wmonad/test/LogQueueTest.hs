@@ -3,7 +3,7 @@ and 'place' keeps each batch and each cycle under its cap.
 -}
 module LogQueueTest (tests) where
 
-import Test.Assert (assertNothing, throwsWhenForced)
+import Test.Assert (assertLength, assertNothing, throwsWhenForced)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Runtime.LogQueue
@@ -15,6 +15,7 @@ tests =
         [ testCase "the queue keeps the newest records and counts the ones it drops" newest
         , testCase "a dropped record is never evaluated" lazyDrops
         , testCase "records leave oldest first, and go back in front" order
+        , testCase "a queue that records put back filled past its limit is cut back at the next enqueue" overfull
         , testCase "a batch fills, then a new one starts, four to a cycle" batches
         , testCase "a record bigger than a batch is too big, one that fits the budget is not" tooBig
         ]
@@ -75,3 +76,17 @@ tooBig :: Assertion
 tooBig = do
     place (recordBudget + 1) startPacking @?= TooBig
     place recordBudget startPacking @?= InBatch (Packing recordBudget 0)
+
+overfull :: Assertion
+overfull = do
+    let full = enqueue [1 .. queueLimit] (emptyQueue :: LogQueue Int)
+        over = pushFront [-9 .. 0] full
+    -- Positive control: putting records back may fill the queue past its limit.
+    assertLength "the records of the queue put back past its limit" (queueLimit + 10) (queued over)
+    -- The next enqueue keeps the newest records only, and counts the rest.
+    let one = enqueue [queueLimit + 1] over
+    queued one @?= [2 .. queueLimit + 1]
+    fst (takeDropped one) @?= 11
+    let none = enqueue [] over
+    queued none @?= [1 .. queueLimit]
+    fst (takeDropped none) @?= 10
