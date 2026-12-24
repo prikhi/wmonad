@@ -11,7 +11,11 @@
 //!
 //! Every start is scheduled on the event loop, so the supervisor never
 //! starts a WM inside the callback of the one before; past the last WM
-//! that start reports that the supervisor gave up. The compositor learns
+//! that start reports that the supervisor gave up. So the WM is always
+//! started on the event loop's thread, which lives as long as the
+//! compositor. A death signal follows the thread that started a process,
+//! so the tests' fake WMs, which carry one, and ADR 0019's fallback, if
+//! its tripwire fires, both depend on that thread. The compositor learns
 //! that a joined WM exited from its socket, which reaches end of file.
 
 use std::cell::RefCell;

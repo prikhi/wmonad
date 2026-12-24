@@ -218,6 +218,18 @@ impl Directives {
             .map_or(self.default, |(_, lvl)| *lvl)
     }
 
+    /// The level of a target no directive names.
+    #[must_use]
+    pub const fn default_level(&self) -> LevelFilter {
+        self.default
+    }
+
+    /// Each target with its level, in the order written.
+    #[must_use]
+    pub fn targets(&self) -> &[(Target, LevelFilter)] {
+        &self.targets
+    }
+
     /// The most verbose level any directive allows.
     #[must_use]
     pub fn most_verbose(&self) -> LevelFilter {
@@ -258,6 +270,9 @@ struct Live {
     base: Directives,
     /// What it filters by now.
     now: Directives,
+    /// How many times it was set: 1 at the start, and one more for each
+    /// change or reset.
+    generation: u64,
 }
 
 impl LiveFilter {
@@ -268,6 +283,7 @@ impl LiveFilter {
             inner: Arc::new(RwLock::new(Live {
                 now: base.clone(),
                 base,
+                generation: 1,
             })),
         }
     }
@@ -282,8 +298,15 @@ impl LiveFilter {
             .clone()
     }
 
+    /// What the filter keeps now, with its generation, read together.
+    #[must_use]
+    pub fn current_with_generation(&self) -> (u64, Directives) {
+        let live = self.inner.read().unwrap_or_else(PoisonError::into_inner);
+        (live.generation, live.now.clone())
+    }
+
     /// Apply `change` on top of what the filter keeps now, and return the
-    /// result.
+    /// result. The generation rises.
     ///
     /// # Errors
     ///
@@ -304,17 +327,20 @@ impl LiveFilter {
                 return Err(DirectiveError::TooMany);
             }
             live.now = next;
+            live.generation += 1;
             live.now.clone()
         };
         applied(&now);
         Ok(now)
     }
 
-    /// Go back to what the compositor started with, and return it.
+    /// Go back to what the compositor started with, and return it. The
+    /// generation rises.
     pub fn reset(&self) -> Directives {
         let now = {
             let mut live = self.inner.write().unwrap_or_else(PoisonError::into_inner);
             live.now = live.base.clone();
+            live.generation += 1;
             live.now.clone()
         };
         applied(&now);
@@ -622,5 +648,22 @@ mod tests {
     fn the_hint_is_the_most_verbose_level() {
         assert_eq!(parsed("warn,comp=trace").most_verbose(), LevelFilter::TRACE);
         assert_eq!(parsed("off").most_verbose(), LevelFilter::OFF);
+    }
+
+    #[test]
+    fn each_change_and_reset_raises_the_generation() {
+        let live = LiveFilter::new(parsed("info"));
+        assert_eq!(live.current_with_generation(), (1, parsed("info")));
+        live.change(&change("wm=debug")).unwrap();
+        assert_eq!(live.current_with_generation(), (2, parsed("info,wm=debug")));
+        live.reset();
+        assert_eq!(live.current_with_generation(), (3, parsed("info")));
+        // A refused change keeps the generation.
+        let many: String = (0..=LIVE_TARGETS)
+            .map(|n| format!("comp.t{n}=debug"))
+            .collect::<Vec<_>>()
+            .join(",");
+        assert_eq!(live.change(&change(&many)), Err(DirectiveError::TooMany));
+        assert_eq!(live.current_with_generation().0, 3);
     }
 }

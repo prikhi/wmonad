@@ -20,7 +20,7 @@ use wmonad_comp::wm::exchange::Agreed;
 use wmonad_comp::wm::session::{SessionEnd, SessionReport, WmSession};
 use wmonad_comp::wm::tap::{Direction, NoTap, Tap};
 use wmonad_proto::frame::{self, FrameError};
-use wmonad_proto::generated::log::LogBatch;
+use wmonad_proto::generated::log::{Level, LogBatch, LogFilterSet, LogRecord, Threshold};
 use wmonad_proto::generated::session::{
     Command, Event, FRAME_CAP, HelloAck, ManageFinish, ManageStart, SessionStart,
 };
@@ -82,6 +82,17 @@ impl Run {
     #[track_caller]
     fn new() -> Self {
         Self::with_rest(Vec::new())
+    }
+
+    /// A session that told its WM of one closed window, and that
+    /// `ManageStart` as the WM read it.
+    #[track_caller]
+    fn started() -> (Self, ManageStart) {
+        let mut run = Self::new();
+        run.session.push(closed(1));
+        run.turn();
+        let start = run.wm.read_message();
+        (run, start)
     }
 
     /// Dispatch once, without waiting.
@@ -185,10 +196,7 @@ fn waits_events_go_out_in_one_manage_start_and_the_answer_comes_back() {
 
 #[test]
 fn waits_events_during_a_cycle_go_out_together_after_its_answer() {
-    let mut run = Run::new();
-    run.session.push(closed(1));
-    run.turn();
-    let first: ManageStart = run.wm.read_message();
+    let (mut run, first) = Run::started();
     run.session.push(closed(2));
     run.turn();
     run.session.push(closed(3));
@@ -205,10 +213,7 @@ fn waits_events_during_a_cycle_go_out_together_after_its_answer() {
 
 #[test]
 fn waits_a_late_answer_is_dropped() {
-    let mut run = Run::new();
-    run.session.push(closed(1));
-    run.turn();
-    let start: ManageStart = run.wm.read_message();
+    let (mut run, start) = Run::started();
     run.wm.send_message(&ManageFinish {
         seq: start.seq + 6,
         commands: vec![raise(7)],
@@ -223,22 +228,48 @@ fn waits_a_late_answer_is_dropped() {
 }
 
 #[test]
-fn waits_a_log_batch_is_taken_without_ending_the_session() {
-    let mut run = Run::new();
-    run.session.push(closed(1));
-    run.turn();
-    let start: ManageStart = run.wm.read_message();
-    run.wm.send_message(&LogBatch {
-        records: Vec::new(),
-        dropped: 0,
-        filter_generation: 0,
-    });
+fn waits_a_log_batch_is_reported_and_the_session_goes_on() {
+    let (mut run, start) = Run::started();
+    let batch = LogBatch {
+        records: vec![LogRecord {
+            level: Level::Info,
+            target: "wm.layout".to_owned(),
+            message: "laid out".to_owned(),
+            fields: Vec::new(),
+            event: Some(start.seq),
+            windows: Vec::new(),
+            location: None,
+        }],
+        dropped: 2,
+        filter_generation: 1,
+    };
+    run.wm.send_message(&batch);
     run.wm.send_message(&ManageFinish {
         seq: start.seq,
         commands: Vec::new(),
     });
-    run.until_reports(1);
+    run.until_reports(2);
+    let reported =
+        assert_matches!("the first report", &run.reports[0], SessionReport::Log(got) => got);
+    assert_eq!(reported, &batch);
     assert_eq!(commands(&run.reports), [Vec::new()]);
+}
+
+#[test]
+fn waits_the_log_filter_goes_out_ahead_of_a_cycle_not_yet_started() {
+    let mut run = Run::new();
+    let set = LogFilterSet {
+        filter_generation: 4,
+        default: Threshold::Debug,
+        directives: Vec::new(),
+    };
+    run.session.send_log_filter(&set);
+    run.session.push(closed(1));
+    run.turn();
+    let got: LogFilterSet = run.wm.read_message();
+    assert_eq!(got, set);
+    let start: ManageStart = run.wm.read_message();
+    assert_eq!(start.events, vec![closed(1)]);
 }
 
 #[test]

@@ -62,9 +62,11 @@ File names here are the design. Where the code differs, the code is the truth.
   A new hello key is optional, takes a number up to 23 and carries no
   bulk data. The hello holds no enum and no oneof, so any build reads any
   peer's hello.
-- Every message has valid and invalid examples in `protocol/vectors/`,
-  which both sides decode in their tests. Released vectors are never
-  edited or removed.
+- Every message that travels in a frame has a vector in
+  `protocol/vectors/`, which both sides decode in their tests.
+  `protocol/vectors/invalid/` holds frames a frame reader must not take
+  whole. `just gen` writes a missing vector. A vector on `master` is never
+  edited or removed, as with `protocol/versions.lock`.
 - Change both sides in the same pull request: the schema, the Rust handler, the
   Haskell handler and both test fakes.
 - WM logic never reads the wall clock or a random source. Use the batch's

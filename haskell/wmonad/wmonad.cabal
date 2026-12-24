@@ -149,7 +149,10 @@ library cli
     WMonad.Cli.Console
     WMonad.Cli.Main
     WMonad.Cli.Start
+    WMonad.Cli.Version
 
+  other-modules: Paths_wmonad
+  autogen-modules: Paths_wmonad
   build-depends:
     aeson >=2.2 && <2.3,
     base >=4.21 && <4.23,
@@ -157,6 +160,7 @@ library cli
     cmdargs >=0.10.22 && <0.11,
     directory >=1.3.8 && <1.4,
     filepath >=1.5 && <1.6,
+    stm >=2.5 && <2.6,
     text >=2.1 && <2.2,
     typed-process >=0.2.13 && <0.3,
     unix >=2.8 && <2.9,
@@ -220,6 +224,7 @@ test-suite wmonad-test
     RunTest
     SocketTest
     StartTest
+    VersionTest
     WMonad.Core.Log.InternalTest
     WMonad.Protocol.Fixture.Other
     WMonad.Protocol.Fixture.Sample

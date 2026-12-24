@@ -37,10 +37,7 @@ enum Seen {
 
 /// The chain link that runs `program`.
 fn link(program: &FakeWmProgram) -> WmCommand {
-    WmCommand {
-        program: OsString::from(FakeWmProgram::PROGRAM),
-        args: program.args().iter().map(OsString::from).collect(),
-    }
+    program.command()
 }
 
 /// Supervise `chain` until it gives up, ending each WM that joins by

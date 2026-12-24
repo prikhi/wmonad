@@ -1,0 +1,34 @@
+{
+  "path": [
+    "crates",
+    "haskell"
+  ],
+  "format": [
+    "rust",
+    "haskell"
+  ],
+  "minTokens": 50,
+  "minLines": 5,
+  "maxLines": 100000,
+  "maxSize": "1mb",
+  "mode": "weak",
+  "ignore": [
+    "crates/wmonad-proto/src/generated/**",
+    "crates/wmonad-proto/src/fixture/**",
+    "haskell/wmonad/runtime/WMonad/Protocol/Generated/**",
+    "haskell/wmonad/test/WMonad/Protocol/Fixture/**",
+    "haskell/wmonad/test/WMonad/Protocol/Gen/**"
+  ],
+  "ignorePattern": [
+    "(?m)^[ \\t]*(?:pub(?:\\([a-z: ]+\\))? )?use [^;]*;",
+    "(?m)^[ \\t]*(?:pub(?:\\([a-z: ]+\\))? )?mod [A-Za-z0-9_]+;",
+    "(?m)^[ \\t]*#!?\\[[^\\n]*\\]$",
+    "(?m)^import [^\\n]*(?:\\n[ \\t]+[^\\n]*)*",
+    "(?m)^module [^\\n]*(?:\\n[ \\t]+[^\\n]*)*",
+    "(?m)^[ \\t]+deriving [^\\n]*",
+    "\\{-#[\\s\\S]*?#-\\}"
+  ],
+  "reporters": [
+    "console"
+  ]
+}

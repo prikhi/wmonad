@@ -88,6 +88,10 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
   under test, such as one that makes a folder.
   xtask keeps its own `tests/support`. The `test-assert` crate depends on
   no wmonad crate, so unit tests use it too.
+- A test of `wmonad-comp` or `wmonad-compositor` starts a fake WM only
+  from `wmonad-test-support`'s `FakeWmProgram::command`. The kernel kills
+  the fake when the thread that started it ends. Start it from the test's
+  own thread or the event loop's thread.
 - Tests read logs and diagnostics as typed records through the shared
   capture, never by parsing rendered output.
 - A test that can time out reports how far it got. It records its progress,

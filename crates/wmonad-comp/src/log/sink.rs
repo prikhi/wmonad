@@ -166,13 +166,19 @@ impl Shared {
 
     /// Wait until `target` records are retired or the sink died. False when
     /// `deadline` passed first.
+    pub(super) fn wait_retired(&self, target: u64, deadline: Instant) -> bool {
+        self.wait_until(deadline, |q| q.retired >= target || q.dead)
+    }
+
+    /// Wait until `done` holds for the queue. False when `deadline` passed
+    /// first.
     #[expect(
         clippy::significant_drop_tightening,
         reason = "the guard is held across the condvar wait on purpose"
     )]
-    pub(super) fn wait_retired(&self, target: u64, deadline: Instant) -> bool {
+    fn wait_until(&self, deadline: Instant, done: impl Fn(&Queue) -> bool) -> bool {
         let mut q = lock(&self.queue);
-        while q.retired < target && !q.dead {
+        while !done(&q) {
             let Some(left) = deadline.checked_duration_since(Instant::now()) else {
                 return false;
             };
@@ -192,23 +198,8 @@ impl Shared {
     }
 
     /// Wait until the thread stopped. False when `deadline` passed first.
-    #[expect(
-        clippy::significant_drop_tightening,
-        reason = "the guard is held across the condvar wait on purpose"
-    )]
     pub(super) fn wait_finished(&self, deadline: Instant) -> bool {
-        let mut q = lock(&self.queue);
-        while !q.finished {
-            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
-                return false;
-            };
-            q = self
-                .changed
-                .wait_timeout(q, left)
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
-        }
-        true
+        self.wait_until(deadline, |q| q.finished)
     }
 
     /// The next item, and how many were dropped before it. `None` once the

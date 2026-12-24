@@ -187,12 +187,38 @@ fn waits_a_full_queue_drops_its_oldest_and_says_so() {
         open.send(()).unwrap();
     }
     assert_eq!(hub.flush(Duration::from_secs(20)), Ok(()));
-    let seen = texts(&rx.try_iter().collect::<Vec<_>>());
+    // The sink notes its drops as it takes its next record, and the hub
+    // turns a note into a record of its own at its next `record`, so a
+    // drop note can pass the queue among the texts: set the notes apart.
+    let (notes, sent): (Vec<Seen>, Vec<Seen>) = rx
+        .try_iter()
+        .partition(|s| s.record.draft().target.as_str() == "comp.log");
+    for note in texts(&notes) {
+        assert_starts_with(
+            &hint!("a note that passed the queue").with(format_args!("{note:?}")),
+            "dropped ",
+            &note,
+        );
+    }
+    // The cap holds for notes too: the record the probe held, then the two
+    // the queue keeps.
+    assert_that!(
+        "the records that passed a full queue, notes included",
+        "at most three",
+        &(notes.len() + sent.len()),
+        |count| *count <= 3
+    );
+    let seen = texts(&sent);
     let order = ["two", "three", "four", "five"];
-    let ranks: Vec<usize> = seen
-        .iter()
-        .map(|m| order.iter().position(|o| o == m).unwrap())
-        .collect();
+    // A loop, not a `map`: a closure does not track its caller.
+    let mut ranks = Vec::with_capacity(seen.len());
+    for text in &seen {
+        ranks.push(assert_some(
+            &hint!("the rank in the order sent of a text the probe saw")
+                .with(format_args!("{text:?}, of {seen:?}")),
+            order.iter().position(|o| o == text),
+        ));
+    }
     assert_that(
         &hint!("the ranks in the order sent of the texts").with(format_args!("{seen:?}")),
         &hint!("ranks that rise"),
