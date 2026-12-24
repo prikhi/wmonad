@@ -415,11 +415,20 @@ fn keys_held_when_focus_is_lost_are_released() {
 fn a_chord_held_when_focus_is_lost_still_reaches_no_client() {
     let (mut headless, mut client) = focused_window();
 
+    // A plain key held beside the chord, for the positive control below.
+    headless.key(A.xkb(), true);
     headless.key(LEFT_META.xkb(), true);
     assert_eq!(headless.key(Q.xkb(), true), Some(ReservedAction::RestartWm));
     headless.focus_lost();
     client.exchange(&mut headless);
 
+    // Positive control: the window had the focus, so the plain key's
+    // release reached it at the focus loss.
+    assert_elem!(
+        "the keys the client saw released",
+        &A.evdev(),
+        &client.seen.released
+    );
     // A reserved chord's release reaches no client, even at a focus loss.
     assert_not_elem!(
         "the keys the client saw released",
