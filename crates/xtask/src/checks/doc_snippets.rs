@@ -11,9 +11,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::process;
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use check_engine::{Detail, Input, Place as At, Program, Refusal, RunError};
 use regex::Regex;
@@ -124,7 +122,7 @@ pub(crate) fn run(input: &Input<'_>) -> Result<Vec<DocSnippets>, DocSnippetsErro
             });
         }
     }
-    let scratch = scratch_dir().map_err(DocSnippetsError::Scratch)?;
+    let scratch = files::scratch_dir("doc-snippets").map_err(DocSnippetsError::Scratch)?;
     let typechecked = snippet_files(root).and_then(|files| {
         let mut broken = Vec::new();
         for path in files {
@@ -137,44 +135,6 @@ pub(crate) fn run(input: &Input<'_>) -> Result<Vec<DocSnippets>, DocSnippetsErro
     fs::remove_dir_all(&scratch).unwrap_or_default();
     refusals.extend(typechecked?);
     Ok(refusals)
-}
-
-/// A new, empty scratch folder for GHC's output, named after the process
-/// and a counter. A folder already there is never reused.
-fn scratch_dir() -> io::Result<PathBuf> {
-    scratch_in(&std::env::temp_dir())
-}
-
-/// How many taken names `scratch_in` skips before it gives up.
-const SCRATCH_TRIES: usize = 1000;
-
-/// A new, empty folder in `base`, as `scratch_dir` makes them.
-fn scratch_in(base: &Path) -> io::Result<PathBuf> {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    for _ in 0..SCRATCH_TRIES {
-        let dir = base.join(format!(
-            "xtask-doc-snippets-{}-{}",
-            process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        match make_new_dir(&dir) {
-            Ok(()) => return Ok(dir),
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(err) => return Err(err),
-        }
-    }
-    Err(io::Error::other(
-        "every scratch folder name tried was taken",
-    ))
-}
-
-/// Make a folder that must not exist yet.
-#[expect(
-    clippy::create_dir,
-    reason = "create_dir fails on a folder that exists, which is the point: none is reused"
-)]
-fn make_new_dir(dir: &Path) -> io::Result<()> {
-    fs::create_dir(dir)
 }
 
 /// Text as Python's text mode reads it: `\r\n` and `\r` become `\n`.
@@ -270,7 +230,7 @@ fn typecheck(
 mod tests {
     use check_engine::Ran;
     use check_engine_test_support::{Scripted, input};
-    use test_assert::{assert_ends_with, assert_err, assert_matches};
+    use test_assert::{assert_ends_with, assert_matches};
 
     use super::*;
     use crate::support::write_file;
@@ -388,36 +348,6 @@ mod tests {
             run(&input(dir.path(), &Scripted::new().cannot_start())),
             Err(DocSnippetsError::Ghc(_))
         );
-    }
-
-    #[test]
-    fn a_scratch_folder_left_behind_is_skipped() {
-        // nextest runs each test in its own process, so the counter is 0.
-        let stale = std::env::temp_dir().join(format!("xtask-doc-snippets-{}-0", process::id()));
-        fs::create_dir_all(&stale).unwrap();
-        let fresh = scratch_dir().unwrap();
-        assert_eq!(
-            fresh.file_name().unwrap().to_string_lossy(),
-            format!("xtask-doc-snippets-{}-1", process::id())
-        );
-        fs::remove_dir(stale).unwrap();
-        fs::remove_dir(fresh).unwrap();
-    }
-
-    #[test]
-    fn a_scratch_folder_that_cannot_be_made_is_an_error() {
-        let parent = crate::support::tree(&[("plain", "")]);
-        let file = parent.path().join("plain");
-        let err = assert_err!("the scratch folder made under a file", scratch_in(&file));
-        assert_eq!(err.kind(), io::ErrorKind::NotADirectory, "{err}");
-    }
-
-    #[test]
-    fn scratch_folders_are_new_each_time() {
-        let (a, b) = (scratch_dir().unwrap(), scratch_dir().unwrap());
-        assert_ne!(a, b);
-        fs::remove_dir(a).unwrap();
-        fs::remove_dir(b).unwrap();
     }
 
     #[test]
