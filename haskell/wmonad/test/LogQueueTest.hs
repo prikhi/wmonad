@@ -3,7 +3,7 @@ and 'place' keeps each batch and each cycle under its cap.
 -}
 module LogQueueTest (tests) where
 
-import Test.Assert (throwsWhenForced)
+import Test.Assert (assertNothing, throwsWhenForced)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Runtime.LogQueue
@@ -45,7 +45,7 @@ order = do
     case pop queue of
         Just (_, rest) -> queued (pushFront [7, 8] rest) @?= [7, 8, 2, 3]
         Nothing -> pure ()
-    fmap fst (pop (emptyQueue :: LogQueue Int)) @?= Nothing
+    assertNothing "the first record of an empty queue" (fmap fst (pop (emptyQueue :: LogQueue Int)))
 
 -- | The placements of records of these sizes, one after another.
 placements :: [Int] -> [Placement]
