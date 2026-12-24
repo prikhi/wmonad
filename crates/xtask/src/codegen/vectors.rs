@@ -6,13 +6,19 @@
 //! is given, and `<Message>.expected.cbor`, the canonical bytes of the
 //! value it must decode them to. They come from one fixed sample of the
 //! message: every field present, each list and map with one entry, each
-//! oneof as its first variant and each enum as its first value. A hello's
-//! two files are the same bytes. Every other message's given bytes also
-//! carry keys no schema can name, of every CBOR type, in each of its maps
-//! but a oneof's, for the reader to skip (ADR 0034).
+//! oneof as its first variant, each enum as its last value, and each
+//! number past a one-byte head. The given bytes also carry keys no schema
+//! can name, of every CBOR type and every indefinite length, some nested,
+//! in each of the message's maps but a oneof's, for the reader to skip
+//! (ADR 0034).
 //!
-//! `invalid/` holds frames a reader must not take: one cut short, one of a
-//! type no message has, and one whose length is over the cap.
+//! Only the vectors of the schema's major version are read: a new major is
+//! a new wire, which an older major's vectors do not speak. They stay as
+//! they are.
+//!
+//! `invalid/` holds frames for a frame reader: one cut short, which it
+//! waits on, one of a type no message has, which it reads for the session
+//! to refuse, and one whose length is over the cap, which it refuses.
 //!
 //! `just gen` writes a vector that is missing, and never rewrites one, so
 //! a vector on `master` stays as it is (`docs/agents/protocol.md`). It then
@@ -34,8 +40,6 @@ use super::schema::{Body, Message, Name, Schema, Shape, Type};
 pub(crate) const VECTORS: &str = "protocol/vectors";
 /// The invalid frames' folder, inside [`VECTORS`].
 const INVALID: &str = "invalid";
-/// The frame types of the hello, which is frozen (ADR 0034).
-const HELLO_TYPES: [u32; 3] = [1, 2, 3];
 /// The first key the unknown entries take. Protobuf's field numbers stop
 /// below it, so no schema can ever name one.
 const UNKNOWN_KEY: u64 = 1 << 29;
@@ -60,6 +64,14 @@ pub(crate) enum Cbor {
     IndefiniteArray(Vec<Self>),
     /// A map of a definite length, its entries in the order given.
     Map(Vec<(Self, Self)>),
+    /// A map of an indefinite length, ended by a break.
+    IndefiniteMap(Vec<(Self, Self)>),
+    /// A byte string of an indefinite length, in chunks.
+    IndefiniteBytes(Vec<Vec<u8>>),
+    /// A text string of an indefinite length, in chunks.
+    IndefiniteText(Vec<String>),
+    /// A simple value of one byte, 32 or more.
+    Simple(u8),
     /// `true` or `false`.
     Bool(bool),
     /// `null`.
@@ -111,6 +123,29 @@ impl Cbor {
                     value.encode(out);
                 }
             }
+            Self::IndefiniteMap(entries) => {
+                out.push(0xbf);
+                for (key, value) in entries {
+                    key.encode(out);
+                    value.encode(out);
+                }
+                out.push(0xff);
+            }
+            Self::IndefiniteBytes(chunks) => {
+                out.push(0x5f);
+                for chunk in chunks {
+                    Self::Bytes(chunk.clone()).encode(out);
+                }
+                out.push(0xff);
+            }
+            Self::IndefiniteText(chunks) => {
+                out.push(0x7f);
+                for chunk in chunks {
+                    Self::Text(chunk.clone()).encode(out);
+                }
+                out.push(0xff);
+            }
+            Self::Simple(value) => out.extend([0xf8, *value]),
             Self::Tag(tag, value) => {
                 head(6, *tag, out);
                 value.encode(out);
@@ -170,21 +205,33 @@ fn head(major: u8, n: u64, out: &mut Vec<u8>) {
     }
 }
 
-/// The entries a reader must skip, one of each CBOR type, under keys no
-/// schema can name.
+/// The entries a reader must skip, one of each CBOR type and of each
+/// indefinite length, some nested inside others, under keys no schema can
+/// name.
 fn unknown_entries() -> Vec<(Cbor, Cbor)> {
     let values = [
         Cbor::Uint(u64::MAX),
-        Cbor::Nint(0),
+        Cbor::Nint(u64::MAX),
         Cbor::Bytes(vec![0, 255]),
         Cbor::Text("unknown".to_owned()),
         Cbor::Array(vec![Cbor::Uint(1), Cbor::Text("a".to_owned())]),
         Cbor::IndefiniteArray(vec![Cbor::Uint(1)]),
         Cbor::Map(vec![(Cbor::Uint(1), Cbor::Bool(false))]),
+        Cbor::IndefiniteMap(vec![(
+            Cbor::Text("deep".to_owned()),
+            Cbor::IndefiniteArray(vec![Cbor::Map(vec![(
+                Cbor::Uint(2),
+                Cbor::IndefiniteBytes(vec![vec![1], vec![2, 3]]),
+            )])]),
+        )]),
+        Cbor::IndefiniteBytes(vec![vec![0], vec![1, 2]]),
+        Cbor::IndefiniteText(vec!["un".to_owned(), "known".to_owned()]),
         Cbor::Tag(1, Box::new(Cbor::Uint(0))),
+        Cbor::Tag(1 << 40, Box::new(Cbor::Text("t".to_owned()))),
         Cbor::Bool(true),
         Cbor::Null,
         Cbor::Undefined,
+        Cbor::Simple(255),
         Cbor::F16(0x3e00),
         Cbor::F32(1.5),
         Cbor::F64(-0.25),
@@ -244,8 +291,12 @@ fn value(schema: &Schema, name: &str, key: u32, ty: &Type, unknown: bool) -> Opt
     let key = u64::from(key);
     Some(match ty {
         Type::Bool => Cbor::Bool(true),
-        Type::U32 | Type::U64 => Cbor::Uint(key),
-        Type::I32 | Type::I64 => Cbor::Nint(key),
+        // Each number takes a head wider than one byte, so a writer's
+        // shortest head is pinned: two bytes for 32 bits, eight for 64.
+        Type::U32 => Cbor::Uint(1000 + key),
+        Type::U64 => Cbor::Uint((1 << 32) + key),
+        Type::I32 => Cbor::Nint(300 + key),
+        Type::I64 => Cbor::Nint((1 << 33) + key),
         Type::F32 => Cbor::F32(1.5),
         Type::F64 => Cbor::F64(-0.25),
         Type::String => Cbor::Text(name.to_owned()),
@@ -255,7 +306,7 @@ fn value(schema: &Schema, name: &str, key: u32, ty: &Type, unknown: bool) -> Opt
                 .enums
                 .iter()
                 .find(|e| e.name == enumeration.name)?;
-            Cbor::Uint(u64::from(found.values.first()?.number))
+            Cbor::Uint(u64::from(found.values.last()?.number))
         }
         Type::Message(message) => sample(schema, message, unknown)?,
     })
@@ -314,13 +365,12 @@ pub(crate) enum VectorError {
         /// The vector's given file.
         path: PathBuf,
     },
-    /// A vector's given file has no expected file beside it.
-    #[error("{path} has no {expected} beside it; write it back from master")]
+    /// A vector's given file or its expected file is there without the
+    /// other.
+    #[error("{path} has no pair beside it; write the missing file back from master")]
     Unpaired {
-        /// The vector's given file.
+        /// The file that is there.
         path: PathBuf,
-        /// The expected file's name.
-        expected: String,
     },
     /// A message's sample could not be made from the schema.
     #[error("{family}.{message}: a type it holds is not in the schema")]
@@ -370,9 +420,9 @@ pub(crate) fn update(
     let version = format!("{}.{}", schema.version.major, schema.version.minor);
     for family in &schema.families {
         for message in &family.messages {
-            let Some(frame_type) = message.frame_type else {
+            if message.frame_type.is_none() {
                 continue;
-            };
+            }
             let name = Name {
                 family: family.name.clone(),
                 name: message.name.clone(),
@@ -380,18 +430,23 @@ pub(crate) fn update(
             let dir = base.join(&version).join(&family.name);
             let given = dir.join(format!("{}.cbor", message.name));
             let expected = dir.join(format!("{}.expected.cbor", message.name));
-            if given.exists() || expected.exists() {
-                continue;
+            match (given.exists(), expected.exists()) {
+                (true, true) => continue,
+                (false, false) => {}
+                _ => {
+                    return Err(VectorError::Unpaired {
+                        path: if given.exists() { given } else { expected },
+                    });
+                }
             }
             create_dir(&dir)?;
-            let unknown = !HELLO_TYPES.contains(&frame_type);
             let made = |with_unknown| {
                 sample(schema, &name, with_unknown).ok_or_else(|| VectorError::Unresolved {
                     family: name.family.clone(),
                     message: name.name.clone(),
                 })
             };
-            write(&given, &made(unknown)?.bytes())?;
+            write(&given, &made(true)?.bytes())?;
             write(&expected, &made(false)?.bytes())?;
         }
     }
@@ -422,12 +477,17 @@ pub(crate) fn update(
 /// Every vector under `base`, by version, family and message.
 fn read_vectors(base: &Path, schema: &Schema) -> Result<Vec<Vector>, VectorError> {
     let mut out = Vec::new();
+    let major = format!("{}.", schema.version.major);
     for version in sorted_entries(base)? {
         let version_name = file_name(&version);
-        if version_name == INVALID {
+        // Another major's vectors speak another wire.
+        if !version.is_dir() || !version_name.starts_with(&major) {
             continue;
         }
         for family in sorted_entries(&version)? {
+            if !family.is_dir() {
+                continue;
+            }
             let family_name = file_name(&family);
             for file in sorted_entries(&family)? {
                 let file_name = file_name(&file);
@@ -450,13 +510,9 @@ fn read_vectors(base: &Path, schema: &Schema) -> Result<Vec<Vector>, VectorError
                 if !known {
                     return Err(VectorError::Unknown { path: file });
                 }
-                let expected_name = format!("{message}.expected.cbor");
-                let expected_path = family.join(&expected_name);
+                let expected_path = family.join(format!("{message}.expected.cbor"));
                 if !expected_path.exists() {
-                    return Err(VectorError::Unpaired {
-                        path: file,
-                        expected: expected_name,
-                    });
+                    return Err(VectorError::Unpaired { path: file });
                 }
                 out.push(Vector {
                     version: version_name.clone(),
@@ -706,18 +762,18 @@ mod tests {
             plain,
             Cbor::Map(vec![
                 (Cbor::Uint(1), Cbor::Bool(true)),
-                (Cbor::Uint(2), Cbor::Uint(2)),
+                (Cbor::Uint(2), Cbor::Uint(1002)),
                 (
                     Cbor::Uint(3),
                     Cbor::Array(vec![Cbor::Text("names".to_owned())])
                 ),
                 (
                     Cbor::Uint(4),
-                    Cbor::Map(vec![(Cbor::Uint(1), Cbor::Nint(1))])
+                    Cbor::Map(vec![(Cbor::Uint(1), Cbor::Nint(301))])
                 ),
                 (
                     Cbor::Uint(5),
-                    Cbor::Map(vec![(Cbor::Text("key".to_owned()), Cbor::Uint(0))])
+                    Cbor::Map(vec![(Cbor::Text("key".to_owned()), Cbor::Uint(1))])
                 ),
             ])
         );
@@ -759,7 +815,7 @@ mod tests {
         let s = schema(vec![family("f", vec![choice], Vec::new())]);
         assert_eq!(
             sample(&s, &name("Choice"), true),
-            Some(Cbor::Map(vec![(Cbor::Uint(1), Cbor::Uint(1))]))
+            Some(Cbor::Map(vec![(Cbor::Uint(1), Cbor::Uint((1 << 32) + 1))]))
         );
     }
 
@@ -830,14 +886,18 @@ mod tests {
             .map(|v| format!("{}/{}/{}", v.version, v.name.family, v.name.name))
             .collect();
         assert_eq!(paths, ["1.0/f/Hello", "1.0/f/Ping"]);
-        // A hello carries no unknown key; another message does, in its
-        // nested map too.
+        // Every message carries unknown keys, the hello too, in its nested
+        // maps as well.
         let hello = &valid[0];
-        assert_eq!(hello.given, hello.expected);
+        assert_eq!(
+            hello.given,
+            sample(&s, &name("Hello"), true).unwrap().bytes()
+        );
         assert_eq!(
             hello.expected,
             sample(&s, &name("Hello"), false).unwrap().bytes()
         );
+        assert_ne!(hello.given, hello.expected);
         let ping = &valid[1];
         assert_eq!(ping.given, sample(&s, &name("Ping"), true).unwrap().bytes());
         assert_eq!(
@@ -882,20 +942,21 @@ mod tests {
             valid[0].expected,
             sample(&s, &name("Hello"), false).unwrap().bytes()
         );
-        // An older version's vectors are read too.
-        let old = base.join("0.9/f");
-        fs::create_dir_all(&old).unwrap();
-        fs::write(old.join("Ping.cbor"), [1]).unwrap();
-        fs::write(old.join("Ping.expected.cbor"), [2]).unwrap();
-        let (with_old, _) = update(dir.path(), &s).unwrap();
-        assert_eq!(
-            (
-                with_old[0].version.as_str(),
-                with_old[0].given.as_slice(),
-                with_old[0].expected.as_slice()
-            ),
-            ("0.9", &[1][..], &[2][..])
-        );
+        // A newer minor writes its own vectors and reads the older
+        // minor's too; another major's vectors are left alone.
+        let other_major = base.join("0.9/f");
+        fs::create_dir_all(&other_major).unwrap();
+        fs::write(other_major.join("Gone.cbor"), [1]).unwrap();
+        fs::write(base.join("stray.txt"), "x").unwrap();
+        let mut newer = s;
+        newer.version.minor = 1;
+        let (both, _) = update(dir.path(), &newer).unwrap();
+        let paths: Vec<String> = both
+            .iter()
+            .map(|v| format!("{}/{}", v.version, v.name.name))
+            .collect();
+        assert_eq!(paths, ["1.0/Hello", "1.0/Ping", "1.1/Hello", "1.1/Ping"]);
+        assert_eq!(both[1].given, vec![0xf6]);
     }
 
     #[test]
@@ -917,12 +978,23 @@ mod tests {
             fs::remove_file(&path).unwrap();
             fs::remove_file(family_dir.join(format!("{stray}.expected.cbor"))).unwrap();
         }
-        fs::remove_file(family_dir.join("Ping.expected.cbor")).unwrap();
-        // The expected file comes back only with its given file, never alone.
+        // A given file without its expected file, and the other way round,
+        // is refused: neither comes back alone.
+        let given = family_dir.join("Ping.cbor");
+        let expected = family_dir.join("Ping.expected.cbor");
+        let kept = fs::read(&expected).unwrap();
+        fs::remove_file(&expected).unwrap();
         let refused = update(dir.path(), &s);
         assert!(
-            matches!(&refused, Err(VectorError::Unpaired { expected, .. }) if expected == "Ping.expected.cbor"),
+            matches!(&refused, Err(VectorError::Unpaired { path }) if *path == given),
             "{refused:?}"
+        );
+        fs::write(&expected, kept).unwrap();
+        fs::remove_file(&given).unwrap();
+        let refused_alone = update(dir.path(), &s);
+        assert!(
+            matches!(&refused_alone, Err(VectorError::Unpaired { path }) if *path == expected),
+            "{refused_alone:?}"
         );
     }
 
@@ -993,33 +1065,38 @@ mod tests {
             bytes,
             [
                 "1a200000001bffffffffffffffff",
-                "1a2000000120",
+                "1a200000013bffffffffffffffff",
                 "1a200000024200ff",
                 "1a2000000367756e6b6e6f776e",
                 "1a2000000482016161",
                 "1a200000059f01ff",
                 "1a20000006a101f4",
-                "1a20000007c100",
-                "1a20000008f5",
-                "1a20000009f6",
-                "1a2000000af7",
-                "1a2000000bf93e00",
-                "1a2000000cfa3fc00000",
-                "1a2000000dfbbfd0000000000000",
+                "1a20000007bf64646565709fa1025f4101420203ffffff",
+                "1a200000085f4100420102ff",
+                "1a200000097f62756e656b6e6f776eff",
+                "1a2000000ac100",
+                "1a2000000bdb00000100000000006174",
+                "1a2000000cf5",
+                "1a2000000df6",
+                "1a2000000ef7",
+                "1a2000000ff8ff",
+                "1a20000010f93e00",
+                "1a20000011fa3fc00000",
+                "1a20000012fbbfd0000000000000",
             ]
         );
     }
 
     #[test]
-    fn a_sample_number_carries_its_key_and_sign() {
+    fn a_sample_number_takes_a_wide_head_and_keeps_its_key() {
         let s = framed_schema();
         assert_eq!(
             sample(&s, &name("Ping"), false),
             Some(Cbor::Map(vec![
-                (Cbor::Uint(1), Cbor::Uint(1)),
+                (Cbor::Uint(1), Cbor::Uint((1 << 32) + 1)),
                 (
                     Cbor::Uint(2),
-                    Cbor::Map(vec![(Cbor::Uint(1), Cbor::Nint(1))])
+                    Cbor::Map(vec![(Cbor::Uint(1), Cbor::Nint((1 << 33) + 1))])
                 ),
                 (Cbor::Uint(3), Cbor::F64(-0.25)),
             ]))

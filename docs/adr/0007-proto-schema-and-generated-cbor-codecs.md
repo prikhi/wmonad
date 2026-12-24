@@ -159,10 +159,14 @@ frames dump without a schema.
   travels in a frame has
   `protocol/vectors/<major>.<minor>/<family>/<Message>.cbor`, the bytes a
   reader is given, and `<Message>.expected.cbor`, the canonical bytes of
-  the value it must decode them to. They differ only by unknown keys: every
-  message but the frozen hello carries keys no schema can name, of every
-  CBOR type, in each of its maps but a oneof's (ADR 0034's conformance).
+  the value it must decode them to. They differ only by unknown keys.
+  Every message carries keys no schema can name, from 2^29, past
+  protobuf's field numbers. Their values are of every CBOR type and every
+  indefinite length, some nested, in each of the message's maps but a
+  oneof's (ADR 0034's conformance).
   Both languages decode both files, compare the values, and re-encode the
-  expected bytes exactly. `protocol/vectors/invalid/` holds frames a
-  reader must refuse: one cut short, one of an unknown type and one over
-  the cap. A vector is frozen once it is on `master`, under its version.
+  expected bytes exactly. `protocol/vectors/invalid/` holds frames for a
+  frame reader: one cut short, one of an unknown type and one over the
+  cap. A vector is frozen once it is on `master`, under its version. Only
+  the current major's vectors are decoded: a new major is a new wire, and
+  an older major's vectors stay as files.

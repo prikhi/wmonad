@@ -1,6 +1,8 @@
 {- | The shared test vectors under @protocol/vectors/@, which the Rust tests
-read too: every message's vector decodes to its expected value, and each
-invalid frame is refused as its name says.
+read too: every message's vector decodes to its expected value, and the
+frame reader takes each invalid frame as its name says. It waits on one
+cut short, reads one of an unknown type for the WM's loop to refuse, and
+refuses one over the cap.
 -}
 module VectorsTest (tests) where
 
@@ -24,7 +26,7 @@ tests =
         [ testCase "every vector decodes to its expected value" decodes
         , testCase "every framed message has a vector of this version" everyMessage
         , testCase "a check fails when the bytes do not decode to the expected value" fails
-        , testCase "each invalid frame is refused as its name says" refused
+        , testCase "the frame reader takes each invalid frame as its name says" refused
         ]
 
 decodes :: Assertion

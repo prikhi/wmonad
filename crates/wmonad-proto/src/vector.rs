@@ -1,7 +1,9 @@
 //! The shared test vectors' checks (ADR 0007): each message's vector
 //! decodes, from the bytes a reader is given and from the expected bytes,
-//! to the same value, which encodes to the expected bytes exactly; and each
-//! invalid frame is refused as its name says. `crate::vectors` holds the
+//! to the same value, which encodes to the expected bytes exactly; and the
+//! frame reader takes each invalid frame as its name says: it waits on one
+//! cut short, reads one of an unknown type for the session to refuse
+//! (`wmonad-comp`'s session ends on it), and refuses one over the cap. `crate::vectors` holds the
 //! table `just gen` writes from `protocol/vectors/`.
 
 use std::fmt::Debug;
@@ -65,7 +67,7 @@ fn read_frame(bytes: &[u8]) -> Result<Option<u32>, FrameError> {
 }
 
 #[test]
-fn every_vector_decodes_to_its_expected_value() {
+fn vectors_every_one_decodes_to_its_expected_value() {
     assert!(!VALID.is_empty(), "no vector at all");
     let failed: Vec<String> = VALID
         .iter()
@@ -79,7 +81,7 @@ fn every_vector_decodes_to_its_expected_value() {
 }
 
 #[test]
-fn every_framed_message_has_a_vector_of_this_version() {
+fn vectors_every_framed_message_has_one_of_this_version() {
     let version = format!(
         "{}.{}",
         crate::generated::version::MAJOR,
@@ -93,7 +95,7 @@ fn every_framed_message_has_a_vector_of_this_version() {
 }
 
 #[test]
-fn a_vector_whose_bytes_differ_from_their_value_fails_its_check() {
+fn vectors_a_check_of_bytes_that_differ_from_their_value_fails() {
     // Positive control: the first vector passes.
     let first = &VALID[0];
     (first.check)(&unhex(first.given), &unhex(first.expected)).unwrap();
@@ -103,7 +105,7 @@ fn a_vector_whose_bytes_differ_from_their_value_fails_its_check() {
 }
 
 #[test]
-fn each_invalid_frame_is_refused_as_its_name_says() {
+fn vectors_the_frame_reader_takes_each_invalid_frame_as_its_name_says() {
     let names: Vec<&str> = INVALID.iter().map(|i| i.name).collect();
     assert_eq!(names, ["over-cap", "truncated", "unknown-type"]);
     for invalid in INVALID {
