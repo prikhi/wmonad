@@ -189,8 +189,8 @@ fn entries(file: &str, text: &str) -> Result<Vec<Range<usize>>, MutateError> {
         // token, which may sit on a later entry's line: only text that is
         // there moves an entry's end.
         if !span.is_empty() {
-            for open in &mut open {
-                if let Open::Map { last, .. } = open {
+            for node in &mut open {
+                if let Open::Map { last, .. } = node {
                     *last = span.end;
                 }
             }
@@ -237,7 +237,7 @@ fn entries(file: &str, text: &str) -> Result<Vec<Range<usize>>, MutateError> {
                     found.push(lines);
                 }
                 if item || holds {
-                    let parent = open.iter_mut().rev().find_map(|open| match open {
+                    let parent = open.iter_mut().rev().find_map(|node| match node {
                         Open::Map { holds: above, .. } => Some(above),
                         Open::List => None,
                     });
