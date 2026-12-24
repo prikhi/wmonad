@@ -468,6 +468,15 @@ fn join_fake_wm(headless: &mut Headless) -> FakeWm {
     wm
 }
 
+/// A fake WM that joined `headless`, and the first log filter it read.
+#[track_caller]
+fn join_reading_filter(headless: &mut Headless) -> (FakeWm, LogFilterSet) {
+    let mut wm = join_fake_wm(headless);
+    assert_ok!("the dispatch after the WM joined", headless.dispatch());
+    let first = wm.read_message();
+    (wm, first)
+}
+
 /// A fake WM that joined `headless`, and the first `ManageStart` it read.
 #[track_caller]
 fn joined(headless: &mut Headless) -> (FakeWm, ManageStart) {
@@ -799,9 +808,7 @@ fn filter_set(
 #[test]
 fn waits_wm_log_a_joined_wm_gets_the_filter_before_its_first_cycle_and_on_each_change() {
     let (mut fixture, _hub) = logging_fixture("info,wm.layout=debug,comp.input=trace");
-    let mut wm = join_fake_wm(&mut fixture.headless);
-    fixture.headless.dispatch().expect("dispatch");
-    let first: LogFilterSet = wm.read_message();
+    let (mut wm, first) = join_reading_filter(&mut fixture.headless);
     assert_eq!(
         first,
         filter_set(1, Threshold::Info, &[("wm.layout", Threshold::Debug)])
@@ -837,9 +844,7 @@ fn waits_wm_log_a_joined_wm_gets_the_filter_before_its_first_cycle_and_on_each_c
 #[test]
 fn waits_wm_log_a_batch_reaches_the_hub_with_a_warning_for_its_dropped_records() {
     let (mut fixture, hub) = logging_fixture("info");
-    let mut wm = join_fake_wm(&mut fixture.headless);
-    fixture.headless.dispatch().expect("dispatch");
-    let _filter: LogFilterSet = wm.read_message();
+    let (mut wm, _filter) = join_reading_filter(&mut fixture.headless);
     let start: ManageStart = wm.read_message();
     let record = |target: &str, message: &str| WireRecord {
         level: WireLevel::Info,
@@ -940,11 +945,11 @@ fn waits_wm_log_a_wm_that_joins_after_a_change_gets_the_filter_as_it_is_now() {
         &mut fixture.headless,
         r#"{"request":"log-level","set":"wm=trace"}"#,
     );
-    let mut wm = join_fake_wm(&mut fixture.headless);
-    fixture.headless.dispatch().expect("dispatch");
-    let first: LogFilterSet = wm.read_message();
+    let (_wm, first) = join_reading_filter(&mut fixture.headless);
+    // Generation 1: the first filter sent to any WM, whatever the live
+    // filter's changes before it.
     assert_eq!(
         first,
-        filter_set(2, Threshold::Info, &[("wm", Threshold::Trace)])
+        filter_set(1, Threshold::Info, &[("wm", Threshold::Trace)])
     );
 }

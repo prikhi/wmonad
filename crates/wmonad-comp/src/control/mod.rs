@@ -291,7 +291,7 @@ impl Client {
         &mut self,
         readiness: Readiness,
         stream: &UnixStream,
-        session: &Session,
+        session: &mut Session,
     ) -> PostAction {
         if readiness.readable && !self.closing && self.read(stream, session).is_err() {
             return PostAction::Remove;
@@ -315,7 +315,7 @@ impl Client {
     }
 
     /// Read until the socket is empty, answering each whole line.
-    fn read(&mut self, stream: &UnixStream, session: &Session) -> io::Result<()> {
+    fn read(&mut self, stream: &UnixStream, session: &mut Session) -> io::Result<()> {
         let mut buf = [0; 4096];
         while !self.closing {
             match nonblocking::read(stream, &mut buf) {
@@ -342,7 +342,7 @@ impl Client {
 
     /// Answer every whole line in the input. Refuse and close once the
     /// unfinished line is too long.
-    fn answer_lines(&mut self, session: &Session) {
+    fn answer_lines(&mut self, session: &mut Session) {
         while let Some(end) = self.input.iter().position(|byte| *byte == b'\n') {
             let line: Vec<u8> = self.input.drain(..=end).collect();
             self.answer(&line[..end], session);
@@ -357,14 +357,14 @@ impl Client {
 
     /// Queue the reply to one line. Blank lines get none, unless they are
     /// too long.
-    fn answer(&mut self, line: &[u8], session: &Session) {
+    fn answer(&mut self, line: &[u8], session: &mut Session) {
         if line.len() <= MAX_LINE && line.iter().all(u8::is_ascii_whitespace) {
             return;
         }
         let reply = match Request::decode(line) {
             Ok(request) => {
                 debug!(?request, "control request");
-                reply(request, &session.comp)
+                reply(request, &mut session.comp)
             }
             Err(refusal) => {
                 debug!(?refusal, "refused a control request");
@@ -414,7 +414,7 @@ fn discard_input(mut stream: &UnixStream) {
 }
 
 /// Carry out `request` and return its reply.
-fn reply(request: Request, comp: &Comp) -> Value {
+fn reply(request: Request, comp: &mut Comp) -> Value {
     match request {
         Request::Version => json!({"reply": "version", "compositor": env!("CARGO_PKG_VERSION")}),
         Request::Quit => {
@@ -429,7 +429,7 @@ fn reply(request: Request, comp: &Comp) -> Value {
 
 impl Comp {
     /// The `log-level` reply: the live filter after the change.
-    fn log_level(&self, change: &LogLevel) -> Value {
+    fn log_level(&mut self, change: &LogLevel) -> Value {
         let Some(filter) = &self.log_filter else {
             return json!({
                 "error": "no-log-filter",
@@ -441,6 +441,7 @@ impl Comp {
             LogLevel::Set(directives) => match filter.change(directives) {
                 Ok(now) => {
                     info!(directives = %now, "log filter changed on the control socket");
+                    self.reset_flood();
                     self.send_wm_log_filter();
                     now
                 }
@@ -449,6 +450,7 @@ impl Comp {
             LogLevel::Reset => {
                 let now = filter.reset();
                 info!(directives = %now, "log filter reset on the control socket");
+                self.reset_flood();
                 self.send_wm_log_filter();
                 now
             }

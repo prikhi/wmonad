@@ -641,8 +641,9 @@ Unknown windows are adopted and run through the rules with
 
 Log messages form the `log` family. It has two messages:
 
-- `LogFilterSet` (compositor to WM), sent after the hello and on every
-  change
+- `LogFilterSet` (compositor to WM), sent after the hello, on every
+  change, and when the flood guard lowers or restores it. Each one sent
+  gets the next generation.
 - `LogBatch{records, dropped, filter_generation}` (WM to compositor)
 
 See section 9.
@@ -1452,7 +1453,20 @@ event.
 **Priority writer and caps.** Log batches share the socketpair but go
 after `ManageFinish`. A batch holds at most 16 KiB, and a cycle at most
 64 KiB. The queue drops the oldest records and counts the drops. A
-flooding WM gets its filter lowered to `info`.
+flooding WM gets its filter lowered to `info`. Its records count, those
+its queue dropped included. When its records within 5 s of the first
+reach 2000 a second, the compositor sends it the live filter with every
+level above `info` lowered to `info`. It logs one `comp.log.flood`
+warning. One cycle's burst floods as a steady stream does. A WM whose
+levels are at `info` or quieter is not lowered, since that would change
+nothing. `wmonad msg log-level` still shows the live filter. After a 5 s
+window the WM gets the live filter back, with one `comp.log.flood`
+record. A flood within the next window lowers the filter again for twice
+as long, up to 60 s, so the live filter comes back at least once a
+minute. A change to the live filter ends a lowering at once and starts
+the guard over. A WM that joins starts on the live filter with a guard
+of its own. The numbers are a config value, the compositor's
+`FloodPolicy`.
 
 **CLI.** `wmonad log [--follow] [--json] [--event N] [--filter …]` reads
 the live session, or the last session's file or journal.
