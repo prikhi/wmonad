@@ -35,6 +35,7 @@ use thiserror::Error;
 use super::File;
 use super::names::{pascal, type_name};
 use super::schema::{Body, Message, Name, Schema, Shape, Type};
+use crate::files;
 
 /// The vectors' folder, from the repository root.
 pub(crate) const VECTORS: &str = "protocol/vectors";
@@ -357,6 +358,9 @@ pub(crate) enum VectorError {
         /// What failed.
         source: io::Error,
     },
+    /// A folder listing failed.
+    #[error(transparent)]
+    Read(#[from] files::ReadError),
     /// A vector names a message the schema lacks.
     #[error(
         "{path} names a message the schema lacks; a vector on master is never removed (docs/agents/protocol.md)"
@@ -542,14 +546,10 @@ fn read_invalid(dir: &Path) -> Result<Vec<Invalid>, VectorError> {
 }
 
 fn sorted_entries(dir: &Path) -> Result<Vec<PathBuf>, VectorError> {
-    let failed = |source| VectorError::Io {
-        path: dir.to_path_buf(),
-        source,
-    };
-    let mut paths = Vec::new();
-    for entry in fs::read_dir(dir).map_err(failed)? {
-        paths.push(entry.map_err(failed)?.path());
-    }
+    let mut paths: Vec<PathBuf> = files::entries(dir)?
+        .iter()
+        .map(fs::DirEntry::path)
+        .collect();
     paths.sort();
     Ok(paths)
 }
@@ -697,6 +697,11 @@ fn frame_types(schema: &Schema) -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use super::super::sample::{enumeration, family, record, schema};
+    use test_assert::{
+        assert_all, assert_contains, assert_elem, assert_len, assert_matches, assert_ok,
+        assert_some, hint,
+    };
+
     use super::super::schema::{Oneof, Variant};
     use super::*;
 
@@ -757,7 +762,7 @@ mod tests {
             vec![message, point],
             vec![enumeration("Kind", &["KIND_A", "KIND_B"])],
         )]);
-        let plain = sample(&s, &name("M"), false).unwrap();
+        let plain = assert_some!("the sample of M", sample(&s, &name("M"), false));
         assert_eq!(
             plain,
             Cbor::Map(vec![
@@ -777,17 +782,21 @@ mod tests {
                 ),
             ])
         );
-        let Some(Cbor::Map(with_unknown)) = sample(&s, &name("M"), true) else {
-            panic!("a message's sample is a map");
-        };
+        let with_unknown = assert_matches!(
+            "the sample of M with unknown keys",
+            sample(&s, &name("M"), true),
+            Some(Cbor::Map(entries)) => entries
+        );
         let unknown = unknown_entries();
-        assert_eq!(with_unknown.len(), 5 + unknown.len());
+        assert_len!("the sample's entries", 5 + unknown.len(), &with_unknown);
         assert_eq!(with_unknown[5..], unknown[..]);
         // The nested message carries them too.
-        let Cbor::Map(nested) = &with_unknown[3].1 else {
-            panic!("the nested sample is a map");
-        };
-        assert_eq!(nested.len(), 1 + unknown.len());
+        let nested = assert_matches!(
+            "the nested sample",
+            &with_unknown[3].1,
+            Cbor::Map(entries) => entries
+        );
+        assert_len!("the nested sample's entries", 1 + unknown.len(), nested);
     }
 
     #[test]
@@ -823,17 +832,15 @@ mod tests {
     fn unknown_keys_are_past_every_field_number_and_of_every_type() {
         let unknown = unknown_entries();
         // Protobuf's highest field number is 2^29 - 1.
-        assert!(
-            unknown
-                .iter()
-                .all(|(key, _)| matches!(key, Cbor::Uint(k) if *k > 536_870_911))
+        assert_all!(
+            "the unknown entries",
+            "a key past the highest field number",
+            &unknown,
+            |(key, _)| matches!(key, Cbor::Uint(k) if *k > 536_870_911)
         );
         let majors: Vec<u8> = unknown.iter().map(|(_, v)| v.bytes()[0] >> 5).collect();
         for major in 0..=7 {
-            assert!(
-                majors.contains(&major),
-                "no unknown value of major type {major}"
-            );
+            assert_elem!("the major types of the unknown values", &major, &majors);
         }
     }
 
@@ -877,7 +884,7 @@ mod tests {
     fn gen_writes_each_framed_message_once_and_reads_back_every_vector() {
         let dir = crate::support::tree(&[]);
         let s = framed_schema();
-        let (valid, invalid) = update(dir.path(), &s).unwrap();
+        let (valid, invalid) = assert_ok!("the first update", update(dir.path(), &s));
         let base = dir.path().join(VECTORS);
         // `Inner` travels in no frame, so it has no vector.
         assert!(!base.join("1.0/f/Inner.cbor").exists());
@@ -922,7 +929,7 @@ mod tests {
     fn gen_never_rewrites_a_vector() {
         let dir = crate::support::tree(&[]);
         let s = framed_schema();
-        update(dir.path(), &s).unwrap();
+        assert_ok!("the first update", update(dir.path(), &s));
         let base = dir.path().join(VECTORS);
         for file in [
             "1.0/f/Ping.cbor",
@@ -934,7 +941,7 @@ mod tests {
         // Positive control: a missing one is written again.
         fs::remove_file(base.join("1.0/f/Hello.cbor")).unwrap();
         fs::remove_file(base.join("1.0/f/Hello.expected.cbor")).unwrap();
-        let (valid, invalid) = update(dir.path(), &s).unwrap();
+        let (valid, invalid) = assert_ok!("the second update", update(dir.path(), &s));
         assert_eq!(valid[1].given, vec![0xf6]);
         assert_eq!(valid[1].expected, vec![0xf6]);
         assert_eq!(invalid[0].bytes, vec![0xf6]);
@@ -950,7 +957,7 @@ mod tests {
         fs::write(base.join("stray.txt"), "x").unwrap();
         let mut newer = s;
         newer.version.minor = 1;
-        let (both, _) = update(dir.path(), &newer).unwrap();
+        let (both, _) = assert_ok!("the update of a newer minor", update(dir.path(), &newer));
         let paths: Vec<String> = both
             .iter()
             .map(|v| format!("{}/{}", v.version, v.name.name))
@@ -963,7 +970,7 @@ mod tests {
     fn a_vector_of_no_framed_message_or_without_its_pair_is_refused() {
         let dir = crate::support::tree(&[]);
         let s = framed_schema();
-        update(dir.path(), &s).unwrap();
+        assert_ok!("the first update", update(dir.path(), &s));
         let family_dir = dir.path().join(VECTORS).join("1.0/f");
         // Neither a message the schema lacks nor one that travels in no
         // frame may have a vector.
@@ -971,10 +978,12 @@ mod tests {
             let path = family_dir.join(format!("{stray}.cbor"));
             fs::write(&path, [0xa0]).unwrap();
             fs::write(family_dir.join(format!("{stray}.expected.cbor")), [0xa0]).unwrap();
-            assert!(
-                matches!(update(dir.path(), &s), Err(VectorError::Unknown { path: p }) if p == path),
-                "{stray}"
+            let refused = assert_matches!(
+                hint: hint!("the update with a stray vector").with(stray),
+                update(dir.path(), &s),
+                Err(VectorError::Unknown { path: refused }) => refused
             );
+            assert_eq!(refused, path);
             fs::remove_file(&path).unwrap();
             fs::remove_file(family_dir.join(format!("{stray}.expected.cbor"))).unwrap();
         }
@@ -984,25 +993,30 @@ mod tests {
         let expected = family_dir.join("Ping.expected.cbor");
         let kept = fs::read(&expected).unwrap();
         fs::remove_file(&expected).unwrap();
-        let refused = update(dir.path(), &s);
-        assert!(
-            matches!(&refused, Err(VectorError::Unpaired { path }) if *path == given),
-            "{refused:?}"
+        let refused = assert_matches!(
+            "the update without an expected file",
+            update(dir.path(), &s),
+            Err(VectorError::Unpaired { path }) => path
         );
+        assert_eq!(refused, given);
         fs::write(&expected, kept).unwrap();
         fs::remove_file(&given).unwrap();
-        let refused_alone = update(dir.path(), &s);
-        assert!(
-            matches!(&refused_alone, Err(VectorError::Unpaired { path }) if *path == expected),
-            "{refused_alone:?}"
+        let refused_alone = assert_matches!(
+            "the update without a given file",
+            update(dir.path(), &s),
+            Err(VectorError::Unpaired { path }) => path
         );
+        assert_eq!(refused_alone, expected);
     }
 
     #[test]
     fn a_schema_without_frames_has_no_vector_and_no_invalid_frame() {
         let dir = crate::support::tree(&[]);
         let s = schema(vec![family("f", vec![record("Inner", &[])], Vec::new())]);
-        assert_eq!(update(dir.path(), &s).unwrap(), (Vec::new(), Vec::new()));
+        assert_eq!(
+            assert_ok!("the update", update(dir.path(), &s)),
+            (Vec::new(), Vec::new())
+        );
         assert!(!dir.path().join(VECTORS).join(INVALID).exists());
     }
 
@@ -1037,7 +1051,7 @@ mod tests {
             "FRAME_TYPES: &[u32] = &[1, 9];",
             "UNKNOWN_TYPE: u32 = 999;",
         ] {
-            assert!(rust.text.contains(part), "the Rust table lacks {part}");
+            assert_contains!("the Rust table", part, &rust.text);
         }
         let haskell = emit_haskell(&valid, &invalid, &s);
         assert_eq!(haskell.name, "Generated.hs");
@@ -1048,10 +1062,7 @@ mod tests {
             "frameTypes = [1, 9]",
             "unknownType = 999",
         ] {
-            assert!(
-                haskell.text.contains(part),
-                "the Haskell table lacks {part}"
-            );
+            assert_contains!("the Haskell table", part, &haskell.text);
         }
     }
 
