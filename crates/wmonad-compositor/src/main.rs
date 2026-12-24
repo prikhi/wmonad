@@ -98,13 +98,19 @@ fn main() -> ExitCode {
         Ok(Run {
             backend: Backend::Nested,
             wm,
-        }) => wmonad_comp::nested::run(logging.filter().clone(), wm).map_err(|e| e.to_string()),
+        }) => wmonad_comp::nested::run(
+            logging.filter().clone(),
+            std::sync::Arc::clone(logging.hub()),
+            wm,
+        )
+        .map_err(|e| e.to_string()),
         Ok(Run {
             backend: Backend::Headless(outputs),
             wm,
         }) => Headless::new(outputs)
             .and_then(|mut headless| {
                 headless.set_log_filter(logging.filter().clone());
+                headless.set_log_hub(std::sync::Arc::clone(logging.hub()));
                 if let Some(command) = wm {
                     headless.supervise_wm(command);
                 }

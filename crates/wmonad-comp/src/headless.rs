@@ -1,7 +1,7 @@
 //! A backend with no screen: virtual outputs that tests add and remove,
 //! and input that tests inject.
 
-use crate::log::LiveFilter;
+use crate::log::{Hub, LiveFilter};
 use std::ffi::OsStr;
 use std::fmt;
 use std::os::unix::net::UnixStream;
@@ -77,6 +77,12 @@ impl Headless {
     /// filter: the process's live log filter, which the binary starts.
     pub fn set_log_filter(&mut self, filter: LiveFilter) {
         self.session.comp.log_filter = Some(filter);
+    }
+
+    /// Let the WM's log records join this hub: the process's log hub,
+    /// which the binary starts.
+    pub fn set_log_hub(&mut self, hub: Arc<Hub>) {
+        self.session.comp.log_hub = Some(hub);
     }
 
     /// Run the manage cycle with a WM that joined on `agreed`: it hears
