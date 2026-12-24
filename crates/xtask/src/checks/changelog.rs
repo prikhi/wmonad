@@ -6,11 +6,11 @@
 
 use std::path::Path;
 
+use check_engine::{Place, Refusal};
 use thiserror::Error;
 
 use crate::command;
 use crate::files;
-use crate::refusal::Refusal;
 
 /// Paths whose changes users see. The docs site joins this list when it
 /// exists.
@@ -41,16 +41,18 @@ pub(crate) enum Changelog {
     },
 }
 
-impl Refusal for Changelog {
-    const CHECK: &'static str = "changelog";
-
-    fn place(&self) -> String {
-        match self {
-            Self::NoFragment { .. } => String::new(),
-            Self::NoReason { fragment } => fragment.clone(),
-        }
+impl From<Changelog> for Refusal {
+    fn from(found: Changelog) -> Self {
+        let place = match &found {
+            Changelog::NoFragment { .. } => Place::Nowhere,
+            Changelog::NoReason { fragment } => Place::File(fragment.into()),
+        };
+        Self::new(place, found.what(), found.fix())
     }
+}
 
+impl Changelog {
+    /// What is wrong, as a sentence.
     fn what(&self) -> String {
         match self {
             Self::NoFragment { visible } => {
@@ -67,10 +69,15 @@ impl Refusal for Changelog {
         }
     }
 
-    fn fix(&self) -> String {
+    /// How to fix it, as a sentence.
+    const fn fix(&self) -> &'static str {
         match self {
-            Self::NoFragment { .. } => "Add one with `towncrier create <issue>.<type>.md --content '...'`; changelog.d/README.md says how.".to_owned(),
-            Self::NoReason { .. } => "Write what changed and why users cannot see it; changelog.d/README.md says how.".to_owned(),
+            Self::NoFragment { .. } => {
+                "Add one with `towncrier create <issue>.<type>.md --content '...'`; changelog.d/README.md says how."
+            }
+            Self::NoReason { .. } => {
+                "Write what changed and why users cannot see it; changelog.d/README.md says how."
+            }
         }
     }
 }
@@ -151,8 +158,9 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, ChangelogError> {
 mod tests {
     use test_assert::{assert_contains, assert_err, assert_len, assert_starts_with, hint};
 
+    use std::path::PathBuf;
+
     use super::*;
-    use crate::refusal::report;
     use crate::support::{Repo, write_file};
 
     /// A repository with a base commit on master and one commit on a
@@ -233,14 +241,18 @@ mod tests {
     fn waits_the_report_names_three_paths_and_more() {
         let found = refusals(&["examples/a", "examples/b", "examples/c", "examples/d"]);
         assert_eq!(
-            report(&found),
-            "\nchangelog: this branch changes what users see (examples/a, examples/b, examples/c and more) but adds no changelog fragment.\n    Add one with `towncrier create <issue>.<type>.md --content '...'`; changelog.d/README.md says how."
+            Refusal::from(found.into_iter().next().unwrap()),
+            Refusal::new(
+                Place::Nowhere,
+                "this branch changes what users see (examples/a, examples/b, examples/c and more) but adds no changelog fragment.",
+                "Add one with `towncrier create <issue>.<type>.md --content '...'`; changelog.d/README.md says how."
+            )
         );
         let three = refusals(&["examples/a", "examples/b", "examples/c"]);
         assert_contains!(
-            "the report of a branch that changes three paths",
+            "what the refusal of a branch that changes three paths says",
             "(examples/a, examples/b, examples/c) but",
-            &report(&three)
+            &three[0].what()
         );
     }
 
@@ -338,12 +350,16 @@ mod tests {
 
     #[test]
     fn the_no_reason_report_names_the_fragment() {
-        let found = [Changelog::NoReason {
+        let found = Changelog::NoReason {
             fragment: "changelog.d/+output.internal.md".to_owned(),
-        }];
+        };
         assert_eq!(
-            report(&found),
-            "\nchangelog: changelog.d/+output.internal.md: this internal fragment does not say why users see no change.\n    Write what changed and why users cannot see it; changelog.d/README.md says how."
+            Refusal::from(found),
+            Refusal::new(
+                Place::File(PathBuf::from("changelog.d/+output.internal.md")),
+                "this internal fragment does not say why users see no change.",
+                "Write what changed and why users cannot see it; changelog.d/README.md says how."
+            )
         );
     }
 

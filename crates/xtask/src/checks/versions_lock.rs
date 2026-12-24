@@ -8,12 +8,12 @@
 
 use std::path::Path;
 
+use check_engine::{Place, Refusal};
 use thiserror::Error;
 
 use crate::codegen::lock::{self, Entry, LOCK, LockError};
 use crate::command;
 use crate::files;
-use crate::refusal::Refusal;
 
 /// What `versions-lock` refuses.
 #[derive(Debug, PartialEq, Eq)]
@@ -25,21 +25,14 @@ pub(crate) enum VersionsLock {
     },
 }
 
-impl Refusal for VersionsLock {
-    const CHECK: &'static str = "versions-lock";
-
-    fn place(&self) -> String {
-        LOCK.to_owned()
-    }
-
-    fn what(&self) -> String {
-        match self {
-            Self::Changed { line } => format!("the line `{line}` changed or went."),
-        }
-    }
-
-    fn fix(&self) -> String {
-        "Put it back as it was: a line is never edited or removed (ADR 0012). A schema that changed takes a new version, which `just gen` adds.".to_owned()
+impl From<VersionsLock> for Refusal {
+    fn from(found: VersionsLock) -> Self {
+        let VersionsLock::Changed { line } = found;
+        Self::new(
+            Place::File(LOCK.into()),
+            format!("the line `{line}` changed or went."),
+            "Put it back as it was: a line is never edited or removed. A schema that changed takes a new version, which `just gen` adds.",
+        )
     }
 }
 
@@ -102,7 +95,6 @@ mod tests {
     use test_assert::{assert_len, assert_matches};
 
     use super::*;
-    use crate::refusal::report;
     use crate::support::Repo;
 
     const BASE: &str = "# A comment.\n1.0 fnv1a64:0000000000000001\n";
@@ -151,8 +143,12 @@ mod tests {
             }]
         );
         assert_eq!(
-            report(&changed),
-            "\nversions-lock: protocol/versions.lock: the line `1.0 fnv1a64:0000000000000001` changed or went.\n    Put it back as it was: a line is never edited or removed (ADR 0012). A schema that changed takes a new version, which `just gen` adds."
+            Refusal::from(changed.into_iter().next().unwrap()),
+            Refusal::new(
+                Place::File("protocol/versions.lock".into()),
+                "the line `1.0 fnv1a64:0000000000000001` changed or went.",
+                "Put it back as it was: a line is never edited or removed. A schema that changed takes a new version, which `just gen` adds."
+            )
         );
         assert_len!(
             "the refusals of a lock that keeps only its comment",

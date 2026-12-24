@@ -203,6 +203,33 @@ pub(crate) const REGISTRY: &[Entry] = &[
         },
     },
     Entry {
+        name: "changelog",
+        description: "a branch users can see adds a changelog fragment",
+        rules: section("docs/agents/commits-and-prs.md", "Changelog fragments"),
+        options: &[],
+        kind: Kind::Branch {
+            check: |input, base| refusals(changelog::run(input.root, base)),
+        },
+    },
+    Entry {
+        name: "versions-lock",
+        description: "no line of the protocol's versions lock changes or goes",
+        rules: whole("docs/adr/0012-versions-and-one-protocol-version.md"),
+        options: &[],
+        kind: Kind::Branch {
+            check: |input, base| refusals(versions_lock::run(input.root, base)),
+        },
+    },
+    Entry {
+        name: "commit-msg",
+        description: "commit message",
+        rules: section("docs/agents/commits-and-prs.md", "The commit message"),
+        options: &[],
+        kind: Kind::Message {
+            check: |input, message| refusals(commit_msg::run(input.root, message)),
+        },
+    },
+    Entry {
         name: "hlint-core",
         description: "hlint: no clock or random source in the core",
         rules: section("docs/agents/haskell.md", "Design"),
@@ -223,6 +250,9 @@ pub(crate) const REGISTRY: &[Entry] = &[
         },
     },
 ];
+
+// A mode's option that clashes stops the build here (ADR 0037).
+const _: () = check_engine::registry::assert_options(REGISTRY);
 
 #[cfg(test)]
 mod tests {

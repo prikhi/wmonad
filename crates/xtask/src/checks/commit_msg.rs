@@ -4,18 +4,16 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 use std::sync::LazyLock;
 
+use check_engine::{Detail, Place, Refusal};
 use regex::Regex;
 
-use crate::files::ReadError;
-use crate::refusal::{Refusal, report};
+use crate::files::{self, ReadError};
 use crate::regexes::pattern;
 
 /// The longest subject, in characters.
 pub(crate) const MAX_SUBJECT: usize = 72;
-const RULES: &str = "docs/agents/commits-and-prs.md, \"The commit message\"";
 
 static SCISSORS: LazyLock<Regex> = LazyLock::new(|| pattern("^# -{8,} >8 -{8,}$"));
 static ISSUE: LazyLock<Regex> = LazyLock::new(|| pattern("#[0-9]"));
@@ -53,14 +51,23 @@ pub(crate) enum CommitMsg {
     OnlyList(String),
 }
 
-impl Refusal for CommitMsg {
-    const CHECK: &'static str = "commit-msg";
+impl From<CommitMsg> for Refusal {
+    fn from(found: CommitMsg) -> Self {
+        let refusal = Self::new(Place::Nowhere, found.what(), found.fix());
+        match found.line() {
+            "" => refusal,
+            line => refusal.with(Detail::Quote(line.to_owned())),
+        }
+    }
+}
 
+impl CommitMsg {
+    /// What is wrong, as a sentence.
     fn what(&self) -> String {
         match self {
             Self::Empty => "the message is empty.".to_owned(),
             Self::Long { length, .. } => {
-                format!("the subject is {length} characters long; the limit is {MAX_SUBJECT}.")
+                format!("the subject is {length} characters long, and the limit is {MAX_SUBJECT}.")
             }
             Self::FullStop(_) => "the subject ends with a full stop.".to_owned(),
             Self::IssueNumber(_) => "the subject names an issue or pull request number.".to_owned(),
@@ -73,22 +80,32 @@ impl Refusal for CommitMsg {
         }
     }
 
-    fn fix(&self) -> String {
+    /// How to fix it, as a sentence.
+    const fn fix(&self) -> &'static str {
         match self {
             Self::Empty => "Write a subject line, a blank line, then a body that says why.",
             Self::Long { .. } => "Shorten it, and move the detail into the body.",
             Self::FullStop(_) => "Drop the full stop.",
-            Self::IssueNumber(_) => "Put 'Closes #N' in the body instead; the subject says what changes.",
-            Self::NotTitleCase { .. } => "Start every word with a capital letter, as in 'Fix The Layout Crash'. A word in backticks is left as written.",
+            Self::IssueNumber(_) => {
+                "Put 'Closes #N' in the body instead; the subject says what changes."
+            }
+            Self::NotTitleCase { .. } => {
+                "Start every word with a capital letter, as in 'Fix The Layout Crash'. A word in backticks is left as written."
+            }
             Self::NoBlankLine(_) => "Leave one blank line between the subject and the body.",
-            Self::NoBody(_) => "Add a body: prose that says why the change is needed, and a list of what it changes if there is more than a sentence's worth.",
-            Self::OnlyList(_) => "Add a sentence or two of prose that says why the change is needed; keep the list for what it changes.",
+            Self::NoBody(_) => {
+                "Add a body: prose that says why the change is needed, and a list of what it changes if there is more than a sentence's worth."
+            }
+            Self::OnlyList(_) => {
+                "Add a sentence or two of prose that says why the change is needed; keep the list for what it changes."
+            }
         }
-        .to_owned()
     }
 
-    fn show(&self) -> String {
-        let line = match self {
+    /// The line of the message that breaks the rule: none for an empty
+    /// message.
+    fn line(&self) -> &str {
+        match self {
             Self::Empty => "",
             Self::Long { subject, .. }
             | Self::FullStop(subject)
@@ -96,32 +113,23 @@ impl Refusal for CommitMsg {
             | Self::NotTitleCase { subject, .. }
             | Self::NoBody(subject) => subject,
             Self::NoBlankLine(line) | Self::OnlyList(line) => line,
-        };
-        format!(
-            "\n{}: {}\n\n    {line}\n\n{}\n\nRules: {RULES}\n\n",
-            Self::CHECK,
-            self.what(),
-            self.fix()
-        )
-    }
-
-    fn stderr(refusals: &[Self]) -> String {
-        report(refusals)
+        }
     }
 }
 
-/// Check the message in `path`, unless a merge is under way.
+/// Check the message in `path`, from `root`, unless a merge is under way
+/// in the repository at `root`.
 ///
 /// # Errors
 ///
 /// Fails when the message cannot be read.
-pub(crate) fn run(path: &Path) -> Result<Vec<CommitMsg>, ReadError> {
-    if merging() {
+pub(crate) fn run(root: &Path, path: &Path) -> Result<Vec<CommitMsg>, ReadError> {
+    if merging(root) {
         return Ok(Vec::new());
     }
     // A message in another encoding is checked as far as it reads: bytes
     // that are not UTF-8 never decide a rule.
-    let bytes = fs::read(path).map_err(|source| ReadError {
+    let bytes = fs::read(root.join(path)).map_err(|source| ReadError {
         path: path.to_path_buf(),
         source,
     })?;
@@ -131,8 +139,8 @@ pub(crate) fn run(path: &Path) -> Result<Vec<CommitMsg>, ReadError> {
 }
 
 /// Whether git is making a merge commit, which keeps git's own wording.
-fn merging() -> bool {
-    Command::new("git")
+fn merging(root: &Path) -> bool {
+    files::git(root)
         .args(["rev-parse", "-q", "--verify", "MERGE_HEAD"])
         .output()
         .is_ok_and(|out| out.status.success())
@@ -210,7 +218,7 @@ fn check(text: &str) -> Option<CommitMsg> {
 
 #[cfg(test)]
 mod tests {
-    use test_assert::{assert_len, assert_matches, assert_starts_with};
+    use test_assert::{assert_len, assert_matches, assert_some};
 
     use super::*;
 
@@ -259,12 +267,12 @@ mod tests {
         let dir = crate::support::tree(&[]);
         let file = dir.path().join("MSG");
         fs::write(&file, b"Fix The \xff Byte\n\nWhy.\n").unwrap();
-        assert_eq!(run(&file).unwrap(), []);
+        assert_eq!(run(dir.path(), Path::new("MSG")).unwrap(), []);
         fs::write(&file, b"Fix the \xff byte\n\nWhy.\n").unwrap();
         assert_len!(
             "the refusals of a subject in small letters with a bad byte",
             1,
-            &run(&file).unwrap()
+            &run(dir.path(), Path::new("MSG")).unwrap()
         );
     }
 
@@ -374,19 +382,24 @@ mod tests {
     }
 
     #[test]
-    fn the_report_shows_the_line_the_fix_and_the_rules() {
-        let found = check("Fix The Crash.\n\nWhy.\n")
-            .into_iter()
-            .collect::<Vec<_>>();
-        assert_eq!(
-            CommitMsg::stderr(&found),
-            "\ncommit-msg: the subject ends with a full stop.\n\n    Fix The Crash.\n\nDrop the full stop.\n\nRules: docs/agents/commits-and-prs.md, \"The commit message\"\n\n"
+    fn the_refusal_quotes_the_line_and_gives_the_fix() {
+        let found = assert_some!(
+            "the rule a subject with a full stop breaks",
+            check("Fix The Crash.\n\nWhy.\n")
         );
-        let empty = vec![CommitMsg::Empty];
-        assert_starts_with!(
-            "the report of an empty message",
-            "\ncommit-msg: the message is empty.\n\n    \n\nWrite a subject line",
-            &CommitMsg::stderr(&empty)
+        assert_eq!(
+            Refusal::from(found),
+            Refusal::new(
+                Place::Nowhere,
+                "the subject ends with a full stop.",
+                "Drop the full stop."
+            )
+            .with(Detail::Quote("Fix The Crash.".to_owned()))
+        );
+        assert_eq!(
+            Refusal::from(CommitMsg::Empty).details(),
+            [],
+            "an empty message quotes nothing"
         );
     }
 }

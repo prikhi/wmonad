@@ -239,9 +239,16 @@ fn run(task: Task) -> ExitCode {
         Task::RuleHistory { files } => registered("rule-history", Path::new("."), &files),
         Task::Prose { root, files } => registered("prose", &root, &files),
         Task::DocSnippets { root } => registered("doc-snippets", &root, &[]),
-        Task::CommitMsg { file } => finish(checks::commit_msg::run(&file)),
-        Task::Changelog { base } => finish(checks::changelog::run(Path::new("."), &base)),
-        Task::VersionsLock { base } => finish(checks::versions_lock::run(Path::new("."), &base)),
+        Task::CommitMsg { file } => one(
+            "commit-msg",
+            Path::new("."),
+            Given {
+                message: Some(&file),
+                ..Given::default()
+            },
+        ),
+        Task::Changelog { base } => one("changelog", Path::new("."), with_base(&base)),
+        Task::VersionsLock { base } => one("versions-lock", Path::new("."), with_base(&base)),
         Task::MutateConfigs { root } => finish(checks::mutate_configs::run(&root)),
         Task::LintSettingsChanged { base } => {
             match checks::mutate_configs::settings_changed(Path::new("."), &base) {
@@ -305,6 +312,19 @@ fn registered(name: &str, root: &Path, files: &[PathBuf]) -> ExitCode {
         files,
         ..Given::default()
     };
+    one(name, root, given)
+}
+
+/// What a Branch check gets: the base alone.
+fn with_base(base: &str) -> Given<'_> {
+    Given {
+        base: Some(base),
+        ..Given::default()
+    }
+}
+
+/// Run the check `name` of the registry at `root` with `given`.
+fn one(name: &str, root: &Path, given: Given<'_>) -> ExitCode {
     ExitCode::from(cli::run_checks(
         REGISTRY,
         root,
