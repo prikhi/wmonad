@@ -7,11 +7,12 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use test_assert::{
-    assert_contains, assert_exactly, assert_len, assert_ok, assert_some, assert_starts_with,
-    assert_that, hint,
+    assert_contains, assert_exactly, assert_len, assert_ok, assert_one, assert_some,
+    assert_starts_with, assert_that, hint,
 };
 use wmonad_comp::log::{
-    AttachError, Caps, FlushTimedOut, Hub, LogRecord, Process, QueueCaps, RING_RECORDS, Sink, Value,
+    AttachError, Caps, FlushTimedOut, Hub, LogRecord, MESSAGE_MAX, Process, QueueCaps,
+    RING_RECORDS, Sink, Value,
 };
 
 use wmonad_test_support::clock::FakeClock;
@@ -321,4 +322,78 @@ fn waits_closing_gives_up_on_a_stuck_sink() {
     hub.record(Process::Comp, draft("held"));
     hub.close(Duration::from_millis(50));
     drop(open);
+}
+
+/// The one record the hub keeps for a draft with `message`.
+#[track_caller]
+fn kept(message: &str) -> Arc<LogRecord> {
+    let hub = Hub::new(FakeClock::at(wall0()));
+    hub.record(Process::Wm, draft(message));
+    Arc::clone(assert_one(&hint!("the records of the ring"), &hub.ring()))
+}
+
+#[test]
+fn a_message_at_the_cap_is_kept_whole() {
+    let record = kept(&"x".repeat(MESSAGE_MAX));
+    assert_eq!(record.draft().message.len(), MESSAGE_MAX);
+    assert_eq!(record.draft().fields, []);
+}
+
+#[test]
+fn a_longer_message_is_cut_at_the_cap_and_says_how_long_it_was() {
+    let record = kept(&"x".repeat(MESSAGE_MAX + 1));
+    assert_eq!(record.draft().message, "x".repeat(MESSAGE_MAX));
+    assert_eq!(
+        record.draft().fields,
+        [("message_bytes".to_owned(), Value::Uint(16_385))]
+    );
+}
+
+#[test]
+fn a_message_is_cut_before_a_character_it_would_split() {
+    // The two bytes of the last character straddle the cap.
+    let record = kept(&format!("{}é", "x".repeat(MESSAGE_MAX - 1)));
+    assert_eq!(record.draft().message, "x".repeat(MESSAGE_MAX - 1));
+    assert_eq!(
+        record.draft().fields,
+        [("message_bytes".to_owned(), Value::Uint(16_385))]
+    );
+}
+
+#[test]
+fn a_cut_message_gives_back_the_memory_it_held() {
+    let record = kept(&"x".repeat(1 << 20));
+    assert_that!(
+        "the capacity of the cut message",
+        "no more than twice the cap, not the megabyte it was",
+        &record.draft().message.capacity(),
+        |capacity| *capacity <= 2 * MESSAGE_MAX
+    );
+}
+
+#[test]
+fn waits_sinks_and_the_ring_get_the_cut_record() {
+    let caps = Caps {
+        ring_bytes: 4 * MESSAGE_MAX,
+        ..Caps::default()
+    };
+    let hub = Hub::with_caps(FakeClock::at(wall0()), caps);
+    let (probe, rx) = Probe::new("probe");
+    hub.attach(vec![Box::new(probe)]).unwrap();
+    for _ in 0..3 {
+        let mut long = draft(&"x".repeat(1 << 20));
+        long.fields.push(("key".to_owned(), Value::Uint(7)));
+        // The compositor's own records, where `kept` gives the WM's.
+        hub.record(Process::Comp, long);
+    }
+    let expected = [
+        ("key".to_owned(), Value::Uint(7)),
+        ("message_bytes".to_owned(), Value::Uint(1 << 20)),
+    ];
+    for seen in take(&rx, 3) {
+        assert_eq!(seen.record.draft().message.len(), MESSAGE_MAX);
+        assert_eq!(seen.record.draft().fields, expected);
+    }
+    // The ring counts each record at its cut size, so all three fit.
+    assert_len(&hint!("the records of the ring"), 3, &hub.ring());
 }

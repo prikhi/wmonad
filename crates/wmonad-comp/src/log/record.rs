@@ -10,6 +10,10 @@ use thiserror::Error;
 /// The longest target, in bytes.
 pub const TARGET_MAX: usize = 64;
 
+/// The most bytes a record's message holds, for every source (ADR 0038):
+/// the cap that the WM's runtime holds each log batch to.
+pub const MESSAGE_MAX: usize = 16 * 1024;
+
 /// The process a record comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Process {
@@ -240,6 +244,24 @@ pub struct Draft {
 }
 
 impl Draft {
+    /// The draft with its message cut to [`MESSAGE_MAX`] bytes, at a
+    /// character boundary, and a `message_bytes` field with the length it
+    /// had. The cut message gives back the memory past its end. A message
+    /// that fits stays as it is.
+    pub(super) fn cut(mut self) -> Self {
+        let bytes = self.message.len();
+        if bytes > MESSAGE_MAX {
+            let end = self.message.floor_char_boundary(MESSAGE_MAX);
+            self.message.truncate(end);
+            self.message.shrink_to_fit();
+            self.fields.push((
+                "message_bytes".to_owned(),
+                Value::Uint(u64::try_from(bytes).unwrap_or(u64::MAX)),
+            ));
+        }
+        self
+    }
+
     /// A draft with only a level, target and message.
     #[must_use]
     pub const fn new(level: Level, target: Target, message: String) -> Self {
