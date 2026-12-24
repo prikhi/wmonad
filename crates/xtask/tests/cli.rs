@@ -235,27 +235,25 @@ fn internal_fences_runs_on_the_root_it_is_given() {
 
 #[test]
 fn waits_budget_passes_a_failing_commands_exit_code_on() {
-    let dir = tree(&[("b.toml", "[tiers]\nquick = 60\n")]);
-    let budgets = dir.path().join("b.toml");
-    let budgets = budgets.to_str().expect("utf-8");
-    let failed = xtask(&[
-        "budget",
-        "--budgets",
-        budgets,
-        "quick",
-        "--",
-        "sh",
-        "-c",
-        "exit 7",
-    ]);
+    let dir = tree(&[("checks/test-budgets.toml", "[tiers]\nquick = 60\n")]);
+    let budget = |args: &[&str]| {
+        let args: Vec<&str> = std::iter::once("budget")
+            .chain(args.iter().copied())
+            .collect();
+        xtask_in(Some(dir.path()), &args)
+    };
+    let failed = budget(&["quick", "--", "sh", "-c", "exit 7"]);
     assert_exit!("the run of a command that exits with 7", 7, &failed);
-    let passed = xtask(&["budget", "--budgets", budgets, "quick", "--", "true"]);
-    assert_exit!("the run of a command that passes", 0, &passed);
-    let unknown = xtask(&["budget", "--budgets", budgets, "slow", "--", "true"]);
+    assert_exit!(
+        "the run of a command that passes",
+        0,
+        &budget(&["quick", "--", "true"])
+    );
+    let unknown = budget(&["slow", "--", "true"]);
     assert_exit!("the run for a tier without a budget", 1, &unknown);
     assert_eq!(
         String::from_utf8_lossy(&unknown.stderr),
-        "\nbudget: the tier 'slow' has no budget.\n    Add it to b.toml, or use one of: quick.\n"
+        "budget: the tier 'slow' has no budget.\n    Add it to test-budgets.toml, or use one of: quick.\n\n1 refused. Rules: docs/agents/testing.md, \"Time budgets\"\n\nRefused: budget.\n"
     );
 }
 
@@ -402,7 +400,7 @@ fn waits_lint_settings_changed_answers_on_stdout() {
     assert_eq!(String::from_utf8_lossy(&broken.stdout), "");
     assert_starts_with!(
         "what the run printed as errors",
-        "lint-settings-changed: could not list the changes since nope: ",
+        "lint-settings-changed: could not run: could not list the changes since nope: ",
         &String::from_utf8_lossy(&broken.stderr)
     );
 }
@@ -476,7 +474,7 @@ fn waits_check_runs_every_check_and_goes_on_after_one_cannot_run() {
     let text = String::from_utf8_lossy(&out.stderr);
     assert_contains!(
         "what the run printed as errors",
-        "\nRefused: prose, no-em-dash. Could not run: ",
+        "\nRefused: prose, no-em-dash, hooks-file. Could not run: ",
         &text
     );
     assert_contains!(

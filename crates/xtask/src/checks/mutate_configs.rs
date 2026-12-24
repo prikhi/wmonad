@@ -19,8 +19,8 @@ use serde_json::Value;
 use thiserror::Error;
 
 use crate::files::{self, ReadError};
-use crate::refusal::Refusal;
 use crate::regexes::pattern;
+use check_engine::{Place, Refusal};
 
 /// Settings outside `checks/` that the table tests read from the root.
 const ROOT_FILES: [&str; 5] = [
@@ -67,20 +67,13 @@ pub(crate) struct Mutant {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Survived(pub(crate) String);
 
-impl Refusal for Survived {
-    const CHECK: &'static str = "mutate-configs";
-
-    fn place(&self) -> String {
-        self.0.clone()
-    }
-
-    fn what(&self) -> String {
-        "the table tests pass with this setting changed.".to_owned()
-    }
-
-    fn fix(&self) -> String {
-        "Add a case to checks/test-checks that this setting decides (docs/agents/testing.md)."
-            .to_owned()
+impl From<Survived> for Refusal {
+    fn from(Survived(setting): Survived) -> Self {
+        Self::new(
+            Place::Nowhere,
+            format!("the table tests pass with this setting changed: {setting}."),
+            "Add a case to checks/test-checks that this setting decides.",
+        )
     }
 }
 
@@ -811,10 +804,14 @@ mod tests {
     #[test]
     fn a_survivor_names_its_setting_and_the_fix() {
         assert_eq!(
-            crate::refusal::report(&[Survived(
+            Refusal::from(Survived(
                 "clippy.toml: allow-unwrap-in-tests off".to_owned()
-            )]),
-            "\nmutate-configs: clippy.toml: allow-unwrap-in-tests off: the table tests pass with this setting changed.\n    Add a case to checks/test-checks that this setting decides (docs/agents/testing.md)."
+            )),
+            Refusal::new(
+                Place::Nowhere,
+                "the table tests pass with this setting changed: clippy.toml: allow-unwrap-in-tests off.",
+                "Add a case to checks/test-checks that this setting decides."
+            )
         );
     }
 

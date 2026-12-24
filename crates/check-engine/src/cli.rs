@@ -14,8 +14,9 @@ use clap::{Arg, ArgAction, ArgMatches, Command, value_parser};
 
 use crate::console;
 use crate::hooks;
-use crate::registry::{Entry, Given, Input, Kind, Options, Registry, Selection};
-use crate::report::USAGE;
+use crate::refusal::{CouldNotRun, Refusal};
+use crate::registry::{Entry, Given, Input, Kind, Options, Registry, Rules, Selection};
+use crate::report::{Checked, Outcome, Report, USAGE};
 use crate::runner::System;
 
 /// What a repository gives the `check` command.
@@ -164,6 +165,22 @@ pub fn run(config: &Config<'_>, root: &Path, matches: &ArgMatches) -> u8 {
         Selection::One { name, given },
         &options,
     )
+}
+
+/// Show the outcome of a task that is no check of the registry, such as a
+/// code generator, as one report, and return its exit code.
+///
+/// The code is 0, 1 when it refused something, or 2 when it could not run.
+/// `rules` names where its rule is written, after any refusal.
+#[must_use]
+pub fn finish(name: &'static str, rules: Rules, result: Result<Vec<Refusal>, CouldNotRun>) -> u8 {
+    let report = Report::new(vec![Checked {
+        name,
+        rules,
+        outcome: Outcome::of(result),
+    }]);
+    console::report(&report.render());
+    report.exit_code()
 }
 
 /// Run the checks `selection` picks, with `options`, at `root`, show the
@@ -424,5 +441,15 @@ mod tests {
         // With no files the mode lists them, and fails there.
         let listed = assert_ok!("the matches", matches(&["one"]));
         assert_eq!(run(&config(), Path::new("/nonexistent"), &listed), 2);
+    }
+
+    #[test]
+    fn finish_gives_a_task_s_exit_code() {
+        let rules = crate::testing::RULES;
+        let refused = vec![Refusal::new(crate::refusal::Place::Nowhere, "bad.", "Fix.")];
+        assert_eq!(finish("task", rules, Ok(Vec::new())), 0);
+        assert_eq!(finish("task", rules, Ok(refused)), 1);
+        let broken = CouldNotRun::from(std::io::Error::other("no tool"));
+        assert_eq!(finish("task", rules, Err(broken)), 2);
     }
 }
