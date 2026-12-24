@@ -56,6 +56,55 @@
     "exclude": null
   },
   {
+    "name": "agent-files",
+    "description": "agent rule file lengths",
+    "kind": "tree",
+    "files": "^(AGENTS\\.md|CLAUDE\\.md|docs/agents/)",
+    "exclude": null
+  },
+  {
+    "name": "core-reexports",
+    "description": "the core stays private",
+    "kind": "tree",
+    "files": "^haskell/wmonad/",
+    "exclude": null
+  },
+  {
+    "name": "internal-fences",
+    "description": "every Internal tree has its hlint fence",
+    "kind": "tree",
+    "files": "^(haskell/|\\.hlint\\.yaml$)",
+    "exclude": null
+  },
+  {
+    "name": "unsafe-placement",
+    "description": "unsafe only in wmonad-backend",
+    "kind": "tree",
+    "files": "^crates/",
+    "exclude": null
+  },
+  {
+    "name": "doc-snippets",
+    "description": "the Haskell in the docs for people typechecks",
+    "kind": "tree",
+    "files": "^(README\\.md|docs/)",
+    "exclude": null
+  },
+  {
+    "name": "commit-msg",
+    "description": "commit message",
+    "kind": "message",
+    "files": null,
+    "exclude": null
+  },
+  {
+    "name": "hooks-file",
+    "description": "the hooks file is what the registry writes",
+    "kind": "tree",
+    "files": "^(nix/checks\\.json$|crates/(xtask|check-engine)/)",
+    "exclude": null
+  },
+  {
     "name": "hlint-core",
     "description": "hlint: no clock or random source in the core",
     "kind": "files",

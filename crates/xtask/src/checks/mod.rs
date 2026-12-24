@@ -13,6 +13,7 @@ pub(crate) mod console_places;
 pub(crate) mod core_reexports;
 pub(crate) mod doc_snippets;
 pub(crate) mod hlint;
+pub(crate) mod hooks_file;
 pub(crate) mod internal_fences;
 pub(crate) mod log_targets;
 pub(crate) mod mutate_configs;
@@ -26,7 +27,7 @@ pub(crate) mod unsafe_placement;
 pub(crate) mod versions_lock;
 
 /// Where `xtask check --write-hooks` writes the hooks file, from the root.
-pub(crate) const HOOKS_FILE: &str = "nix/checks.json";
+pub(crate) use hooks_file::HOOKS_FILE;
 
 /// Rules in a whole file.
 const fn whole(file: &'static str) -> Rules {
@@ -230,6 +231,19 @@ pub(crate) const REGISTRY: &[Entry] = &[
         },
     },
     Entry {
+        name: "hooks-file",
+        description: "the hooks file is what the registry writes",
+        rules: section(
+            "docs/adr/0037-the-checks-run-from-one-registry.md",
+            "Generated hooks",
+        ),
+        options: &[],
+        kind: Kind::Tree {
+            hook: Hook::On(takes(r"^(nix/checks\.json$|crates/(xtask|check-engine)/)")),
+            check: |input, _| refusals(hooks_file::run(input.root, REGISTRY)),
+        },
+    },
+    Entry {
         name: "hlint-core",
         description: "hlint: no clock or random source in the core",
         rules: section("docs/agents/haskell.md", "Design"),
@@ -338,6 +352,15 @@ mod tests {
             ("doc-snippets", "docs/snippets/A.hs", true),
             ("doc-snippets", "README.md", true),
             ("doc-snippets", "crates/a/README.md", false),
+            ("hooks-file", "nix/checks.json", true),
+            ("hooks-file", "crates/xtask/src/checks/mod.rs", true),
+            ("hooks-file", "crates/check-engine/src/hooks.rs", true),
+            (
+                "hooks-file",
+                "crates/check-engine-test-support/src/lib.rs",
+                false,
+            ),
+            ("hooks-file", "nix/checks.json.orig", false),
         ];
         // Every case that the registry answers the other way, all at once.
         let wrong: Vec<&(&str, &str, bool)> = cases
