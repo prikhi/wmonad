@@ -5,15 +5,20 @@ core, and its records and commands go back, against the scripted socket.
 -}
 module ManageTest (tests) where
 
+import Control.Concurrent (forkIO)
+import Control.Concurrent.STM (TBQueue, TMVar, atomically, flushTBQueue, lengthTBQueue, newEmptyTMVarIO, putTMVar, readTBQueue, retry, takeTMVar)
 import Control.Exception (AsyncException (StackOverflow), throw)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Kind (Type)
 import Data.Proxy (Proxy (Proxy))
 import Data.Text qualified as Text
+import Data.Word (Word64)
 import Effectful (runEff)
-import Test.Assert (assertAll, assertLength, assertMatch, assertMatch_, assertPredicate, matching, satisfying, throwsWhenForced)
-import Test.Tasty (TestTree, testGroup)
+import GHC.Stack (HasCallStack)
+import Numeric.Natural (Natural)
+import Test.Assert (assertAll, assertLength, assertMatch, assertMatch_, assertPredicate, matching, satisfying, throwsWhenForced, withDetail)
+import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Core (Config (configBorders), Effect, Event (Event), EventKind (OutputConnected, Started, WindowOpened), defaultConfig)
 import WMonad.Core.Layout (Borders (Borders, bordersName, bordersPick), Framing (framingAlone), Rect (Rect))
@@ -29,8 +34,10 @@ import WMonad.Runtime.Frame (Frame (frameNumber), FrameError (ZeroLength), encod
 import WMonad.Runtime.Hello (Agreed (Agreed))
 import WMonad.Runtime.LogQueue (Placement (InBatch), batchCap, place, recordBudget, startPacking)
 import WMonad.Runtime.Manage (ServeEnd (BadFrame, Closed, UnexpectedFrame), serve, wireCommand)
-import WMonad.Runtime.Socket (runScriptedSocket)
+import WMonad.Runtime.Run (chunkBudget, replySlots)
+import WMonad.Runtime.Socket (Chunks, newChunks, newReplies, offerChunk, repliesQueue, runQueuedSocket, runScriptedSocket, runScriptedSocketWithRoom)
 import WMonad.Test (outputNamed, plainProps, runUnlogged, window)
+import WMonad.Test.Deadline (withinDeadline)
 import WMonad.Test.Session (sessionStart)
 
 tests :: TestTree
@@ -53,6 +60,11 @@ tests =
         , testCase "a record no batch can hold is dropped, and its count still goes out" tooBig
         , testCase "records keep the filter generation they were made under" generations
         , testCase "a full batch with the widest count and generation stays under its cap" widest
+        , localOption (mkTimeout 10_000_000) $
+            testCase "a cycle is read and answered while its log batches wait for a stalled writer" stalledWriter
+        , testCase "a batch with no room at a change of filter generation goes back whole" refusedAtGeneration
+        , localOption (mkTimeout 10_000_000) $
+            testCase "the reply queue holds a cycle's answer and four batches with a slot to spare" replyRoom
         ]
 
 agreed :: Agreed
@@ -268,3 +280,126 @@ widest = do
     assertPredicate "the size of the widest full batch" (satisfying "at most 16 KiB" (<= batchCap)) (ByteString.length (toBytes batch))
     -- The frame around it adds its four bytes of length and its head.
     assertPredicate "the size of its frame" (satisfying "at most 16 KiB and the frame's own bytes" (<= batchCap + 8)) (ByteString.length (encodeFrame batch))
+
+-- | @count@ outputs, numbered from @from@, whose names are no names: each makes one warning, which carries the name.
+numbered :: Int -> Int -> [S.Event]
+numbered from count = [S.EventOutputConnected (O.Connected ("\t" <> Text.pack (show i)) screen) | i <- [from .. from + count - 1]]
+
+-- | The numbers of the records the batches sent, in order, each with the filter generation of its batch.
+numbersSent :: [Sent] -> [(Word64, Int)]
+numbersSent sent = [(L.logBatchFilterGeneration b, read (Text.unpack (Text.drop 1 name))) | Batch b <- sent, r <- L.logBatchRecords b, L.LogField "output" (L.LogValueText name) <- L.logRecordFields r]
+
+-- | Serve on the queues the WM's loop runs on, with this many reply slots; give the chunks, the replies and the end of serving.
+queuedServe :: Natural -> IO (Chunks, TBQueue ByteString, TMVar ServeEnd)
+queuedServe slots = do
+    chunks <- newChunks chunkBudget
+    replies <- newReplies slots
+    ended <- newEmptyTMVarIO
+    _ <- forkIO (runEff (runQueuedSocket chunks replies (serve defaultConfig agreed "")) >>= atomically . putTMVar ended)
+    pure (chunks, repliesQueue replies, ended)
+
+-- | Every frame in the queue, once it holds @count@; nothing reads it before.
+whenHolding :: (HasCallStack) => TBQueue ByteString -> Natural -> IO [Sent]
+whenHolding queue count =
+    withinDeadline (("the queue held " <>) . show <$> atomically (lengthTBQueue queue)) . atomically $ do
+        held <- lengthTBQueue queue
+        if held == count then map decodeSent <$> flushTBQueue queue else retry
+
+-- | Serving's end, once a frame that is not one has gone in.
+endServe :: (HasCallStack) => Chunks -> TMVar ServeEnd -> IO ServeEnd
+endServe chunks ended = do
+    _ <- offerChunk chunks "\0\0\0\0"
+    withinDeadline (pure "serving had not ended") (atomically (takeTMVar ended))
+
+{- | A writer that stalls: the loop still reads and answers each cycle, the
+batches that find no room wait in the log queue, and none of their records
+or counts is lost, nor their order.
+-}
+stalledWriter :: Assertion
+stalledWriter = do
+    -- Seven slots: the first cycle's answer and its four batches, the
+    -- second cycle's answer, and one more.
+    (chunks, queue, ended) <- queuedServe 7
+    mapM_ (offerChunk chunks) [warnings 1, cycleOf 1 5 (numbered 0 10000), cycleOf 2 6 (numbered 10000 10000), cycleOf 3 7 []]
+    -- The writer takes nothing until every slot is full. The second
+    -- cycle's batches, the first of them with its count of dropped
+    -- records, find no room behind its answer, and the third cycle is
+    -- still read and answered, in the last slot.
+    stalled <- whenHolding queue 7
+    [S.manageFinishSeq f | Finish f <- stalled] @?= [1, 2, 3]
+    -- Now the writer takes every frame, and empty cycles drain the log
+    -- queue: each of the 20000 warnings goes out or is counted as dropped.
+    (cycles, sent) <- drain chunks queue 20000 4 stalled
+    endServe chunks ended >>= (@?= BadFrame ZeroLength)
+    withDetail (show cycles <> " cycles") (accounted sent @?= 20000)
+    [S.manageFinishSeq f | Finish f <- sent] @?= [1 .. fromIntegral cycles]
+    -- A batch that went back keeps its place: the records go out in the
+    -- order they were made.
+    let numbers = map snd (numbersSent sent)
+    assertLength "the records sent, by their output's name" (20000 - fromIntegral (sum [L.logBatchDropped b | Batch b <- sent])) numbers
+    assertPredicate "the numbers of the records sent" (satisfying "increasing" (\ns -> and (zipWith (<) ns (drop 1 ns)))) numbers
+
+{- | A batch that finds no room where the filter generation changes goes
+back whole, and the records of the new generation stay behind it.
+-}
+refusedAtGeneration :: Assertion
+refusedAtGeneration = do
+    -- The first cycle's batch, of generation 1, finds no room. The second
+    -- cycle's records are of generation 2, so its first batch closes on
+    -- the leftovers of generation 1, and finds no room either. The third
+    -- cycle sends both.
+    let script = [warnings 1, cycleOf 1 5 (numbered 0 3), warnings 2, cycleOf 2 6 (numbered 3 3), cycleOf 3 7 []]
+    (_, raw) <- runEff (runScriptedSocketWithRoom [False, False] script (serve defaultConfig agreed ""))
+    let sent = map decodeSent raw
+    map shape sent @?= ["answer 1", "answer 2", "answer 3", "batch", "batch"]
+    numbersSent sent @?= [(1, 0), (1, 1), (1, 2), (2, 3), (2, 4), (2, 5)]
+    -- Positive control: with room for every offer, each cycle sends its own.
+    (_, roomy) <- runEff (runScriptedSocketWithRoom [] script (serve defaultConfig agreed ""))
+    let roomySent = map decodeSent roomy
+    map shape roomySent @?= ["answer 1", "batch", "answer 2", "batch", "answer 3"]
+    numbersSent roomySent @?= numbersSent sent
+
+{- | The WM's own reply queue holds a flooded cycle's answer and four
+batches with a slot to spare: nothing reads it, and the next cycle's
+answer still finds that slot.
+-}
+replyRoom :: Assertion
+replyRoom = do
+    (chunks, queue, ended) <- queuedServe replySlots
+    mapM_ (offerChunk chunks) [warnings 1, cycleOf 1 5 (numbered 0 10000), cycleOf 2 6 []]
+    frames <- whenHolding queue replySlots
+    map shape frames @?= ["answer 1", "batch", "batch", "batch", "batch", "answer 2"]
+    endServe chunks ended >>= (@?= BadFrame ZeroLength)
+
+-- | What kind of frame it is, and the cycle of an answer.
+shape :: Sent -> String
+shape = \case
+    Finish f -> "answer " <> show (S.manageFinishSeq f)
+    Batch _ -> "batch"
+    Other o -> o
+
+-- | The records the batches sent carry or count as dropped.
+accounted :: [Sent] -> Int
+accounted sent = sum [length (L.logBatchRecords b) + fromIntegral (L.logBatchDropped b) | Batch b <- sent]
+
+{- | Send empty cycles from @n@ on, taking every frame, until the frames
+account for @target@ records or 200 cycles have gone by. Give the cycles
+sent and every frame.
+-}
+drain :: (HasCallStack) => Chunks -> TBQueue ByteString -> Int -> Word -> [Sent] -> IO (Word, [Sent])
+drain chunks queue target n sent
+    | accounted sent >= target || n > 200 = pure (n - 1, sent)
+    | otherwise = do
+        _ <- offerChunk chunks (cycleOf n 8 [])
+        frames <- framesUntil queue n
+        drain chunks queue target (n + 1) (sent <> frames)
+
+-- | Take the frames from the queue up to the answer to cycle @n@, that answer last.
+framesUntil :: (HasCallStack) => TBQueue ByteString -> Word -> IO [Sent]
+framesUntil queue n = go []
+  where
+    go taken = do
+        frame <- withinDeadline (pure ("waiting for the answer to cycle " <> show n <> " after " <> show (length taken) <> " frames")) (decodeSent <$> atomically (readTBQueue queue))
+        case frame of
+            Finish f | S.manageFinishSeq f == fromIntegral n -> pure (reverse (frame : taken))
+            _ -> go (frame : taken)

@@ -21,10 +21,9 @@ module WMonad.Runtime.Run (
     replySlots,
 ) where
 
-import Control.Concurrent.STM (TBQueue, atomically, newTBQueueIO, readTBQueue)
+import Control.Concurrent.STM (atomically, readTBQueue)
 import Control.Exception (IOException)
 import Control.Monad (forever, unless)
-import Data.ByteString (ByteString)
 import Effectful (Eff, IOE, liftIO, runEff, (:>))
 import Effectful.Concurrent (forkIO, runConcurrent)
 import Effectful.Exception (try)
@@ -33,7 +32,7 @@ import System.Exit (ExitCode (ExitFailure), exitWith)
 import System.Posix.Process (exitImmediately)
 import WMonad.Core (Config)
 import WMonad.Runtime.Manage (serve)
-import WMonad.Runtime.Socket (WmSocket, forkReader, newChunks, offerChunk, runQueuedSocket, runWmSocket, sendBytes)
+import WMonad.Runtime.Socket (Replies, WmSocket, forkReader, newChunks, newReplies, offerChunk, repliesQueue, runQueuedSocket, runWmSocket, sendBytes)
 import WMonad.Runtime.Start (Session (Session, sessionAgreed, sessionRest, sessionSocket), startSession)
 
 {- | Run the WM with the config: join the session on standard input, serve
@@ -50,7 +49,7 @@ compositor sends a frame that is not one, with exit code 1.
 serveSession :: Config -> Session -> IO ExitCode
 serveSession config Session{sessionSocket, sessionAgreed, sessionRest} = do
     chunks <- newChunks chunkBudget
-    replies <- newTBQueueIO replySlots
+    replies <- newReplies replySlots
     runEff . runConcurrent $ do
         _ <- runWmSocket sessionSocket $ do
             _ <- forkReader $ \chunk -> do
@@ -63,9 +62,9 @@ serveSession config Session{sessionSocket, sessionAgreed, sessionRest} = do
         pure (ExitFailure 1)
 
 -- | Send what is queued, in order, dropping a send that fails.
-writer :: (IOE :> es, WmSocket :> es) => TBQueue ByteString -> Eff es ()
+writer :: (IOE :> es, WmSocket :> es) => Replies -> Eff es ()
 writer replies = forever $ do
-    reply <- liftIO (atomically (readTBQueue replies))
+    reply <- liftIO (atomically (readTBQueue (repliesQueue replies)))
     sent <- try (sendBytes reply)
     case sent of
         Left (_ :: IOException) -> pure ()
@@ -79,7 +78,9 @@ chunkBudget = 32 * 1024 * 1024
 
 {- | How many frames the reply queue holds: one cycle is in flight at a
 time (architecture section 4.7), and it sends its answer and up to four
-log batches ("WMonad.Runtime.LogQueue").
+log batches ("WMonad.Runtime.LogQueue"), and one slot stays free for the
+next answer: a batch is offered only while it does, so a stalled writer
+holds back the batches, never the loop.
 -}
 replySlots :: Natural
-replySlots = 5
+replySlots = 6
