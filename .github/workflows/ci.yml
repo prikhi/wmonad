@@ -78,15 +78,15 @@ jobs:
             nix build --print-build-logs --no-link .#lint-mutants
           fi
       # A pull request that changes what users see adds a changelog fragment
-      # (`xtask changelog`), against the base the step above fetched.
+      # (`xtask check changelog`), against the base the step above fetched.
       - name: Changelog fragment
         if: github.event_name == 'pull_request'
-        run: nix run .#xtask -- changelog HEAD^1
-      # No line of the protocol's versions lock changes or goes (`xtask
+        run: nix run .#xtask -- check changelog --base HEAD^1
+      # No line of the protocol's versions lock changes or goes (`xtask check
       # versions-lock`); `xtask gen` in the flake check covers new lines.
       - name: Versions lock
         if: github.event_name == 'pull_request'
-        run: nix run .#xtask -- versions-lock HEAD^1
+        run: nix run .#xtask -- check versions-lock --base HEAD^1
       # Roots every check, package and flake input this commit built, so the
       # cache step's garbage collection keeps them and drops the rest.
       - name: Root what master built

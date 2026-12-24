@@ -6,14 +6,16 @@
 default:
     @just --list
 
-# Format check, Markdown lint, spelling, rule files, prose, doc snippets,
-# and the checks' own tests and mutation runs for what the branch changes
-# (pre-push). The steps that always run share one time budget, and each
-# step that runs only for some branches has its own, the mutation run's
-# growing with the mutants in the diff (checks/test-budgets.toml).
+# Format check, Markdown lint, spelling, the registry's checks (`xtask
+# check`: rule files, prose, doc snippets and the rest), and the checks'
+# own tests and mutation runs for what the branch changes (pre-push). The
+# registry's run has a time budget of its own, the other steps that always
+# run share one, and each step that runs only for some branches has its
+# own, the mutation run's growing with the mutants in the diff
+# (checks/test-budgets.toml).
 check-fast:
     cargo run -q --locked -p xtask -- budget check-fast -- just _check-fast
-    cargo run -q --locked -p xtask -- budget unsafe-crates -- cargo run -q --locked -p xtask -- unsafe-crates --since origin/master
+    cargo run -q --locked -p xtask -- budget checks -- cargo run -q --locked -p xtask -- check --base origin/master
     cargo run -q --locked -p xtask -- budget lint-settings -- just _lint-settings
     just _mutants-xtask
 
@@ -23,24 +25,7 @@ _check-fast:
     markdownlint-cli2
     typos
     just copies
-    cargo run -q --locked -p xtask -- rule-history
-    cargo run -q --locked -p xtask -- prose .
-    cargo run -q --locked -p xtask -- doc-snippets
-    cargo run -q --locked -p xtask -- adr
-    cargo run -q --locked -p xtask -- property-caps
-    cargo run -q --locked -p xtask -- unsafe-placement
-    cargo run -q --locked -p xtask -- agent-files
-    cargo run -q --locked -p xtask -- no-em-dash
-    cargo run -q --locked -p xtask -- core-reexports
-    cargo run -q --locked -p xtask -- internal-fences
-    cargo run -q --locked -p xtask -- changelog origin/master
-    cargo run -q --locked -p xtask -- versions-lock origin/master
-    cargo run -q --locked -p xtask -- no-sleep
-    cargo run -q --locked -p xtask -- console-places
-    cargo run -q --locked -p xtask -- log-targets
     hlint haskell/
-    hlint --hint=checks/hlint-core.yaml haskell/wmonad/core
-    hlint --hint=checks/hlint-runtime.yaml haskell/wmonad/runtime
     # The Haskell with -Werror, as the flake's build in CI has it, in a build
     # dir of its own so that `just test-hs` keeps its build.
     cabal build all --offline --enable-tests --ghc-options=-Werror --builddir=dist-newstyle/werror
