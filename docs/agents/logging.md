@@ -15,7 +15,8 @@ are the truth.
   same stream.
 - **The WM filters before it encodes.** The compositor sends the level
   table to the WM as `LogFilterSet`. It sends the table right after the
-  hello and on every change.
+  hello and on every change. The flood guard sends it too, when it lowers
+  or restores the filter (`docs/architecture.md`, section 9).
 - **The filter replays.** The WM treats the level table as input. So the
   flight recorder keeps it, and a replay sees the same filter. The flight
   recorder is the compositor's recording of everything it sends to the
