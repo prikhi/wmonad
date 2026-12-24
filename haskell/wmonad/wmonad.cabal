@@ -279,6 +279,19 @@ test-suite wmonad-test
     wmonad:runtime,
     wmonad:test-assert,
 
+benchmark wmonad-bench
+  import: warnings
+  type: exitcode-stdio-1.0
+  hs-source-dirs: bench
+  main-is: Main.hs
+  build-depends:
+    base >=4.21 && <4.23,
+    bytestring >=0.12 && <0.13,
+    tasty-bench >=0.5 && <0.6,
+    tasty-hunit >=0.10 && <0.11,
+    text >=2.1 && <2.2,
+    wmonad:runtime,
+
 test-suite test-assert-test
   import: warnings
   ghc-options: -Wno-missing-import-lists

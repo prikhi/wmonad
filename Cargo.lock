@@ -2490,6 +2490,7 @@ name = "wmonad-proto"
 version = "0.0.0"
 dependencies = [
  "cbor4ii",
+ "divan",
  "proptest",
  "test-assert",
  "thiserror 2.0.21",
