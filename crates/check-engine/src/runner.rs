@@ -76,8 +76,9 @@ pub struct RunError {
     pub source: io::Error,
 }
 
-/// Runs programs for the checks.
-pub trait Runner: std::fmt::Debug {
+/// Runs programs for the checks. A check may run several programs at once,
+/// from several threads.
+pub trait Runner: std::fmt::Debug + Sync {
     /// Run `program` to its end and return what it did.
     ///
     /// # Errors

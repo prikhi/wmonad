@@ -445,7 +445,7 @@ pub(crate) fn mutants(root: &Path) -> Result<Vec<Mutant>, MutateError> {
 ///
 /// Fails when the mutants cannot be made, the tests cannot run, or they
 /// fail with no mutant.
-pub(crate) fn run(root: &Path, runner: &(dyn Runner + Sync)) -> Result<Vec<Survived>, MutateError> {
+pub(crate) fn run(root: &Path, runner: &dyn Runner) -> Result<Vec<Survived>, MutateError> {
     let mutants = mutants(root)?;
     if !passes(root, runner, None)? {
         return Err(MutateError::Baseline);
@@ -506,11 +506,7 @@ pub(crate) fn run(root: &Path, runner: &(dyn Runner + Sync)) -> Result<Vec<Survi
 
 /// Whether the table tests pass on a scratch copy of `checks/` and the
 /// root settings, with `mutant` written into it. `runner` runs them.
-fn passes(
-    root: &Path,
-    runner: &(dyn Runner + Sync),
-    mutant: Option<&Mutant>,
-) -> Result<bool, MutateError> {
+fn passes(root: &Path, runner: &dyn Runner, mutant: Option<&Mutant>) -> Result<bool, MutateError> {
     static COUNT: AtomicUsize = AtomicUsize::new(0);
     let scratch = std::env::temp_dir().join(format!(
         "xtask-mutate-{}-{}",

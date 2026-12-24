@@ -142,6 +142,6 @@ fn a_scripted_runner_shows_its_script_and_calls() {
         stderr: String::new(),
     });
     let shown = format!("{runner:?}");
-    test_assert::assert_starts_with!("the runner as shown", "Scripted { answers: RefCell", &shown);
+    test_assert::assert_starts_with!("the runner as shown", "Scripted { answers: Mutex", &shown);
     test_assert::assert_contains!("the runner as shown", "rule: Some(\"a rule\")", &shown);
 }

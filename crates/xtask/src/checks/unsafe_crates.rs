@@ -8,8 +8,10 @@
 //! direct dependencies count.
 
 use std::collections::BTreeSet;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
+use std::thread;
 
 use check_engine::registry::Opt;
 use check_engine::{Input, Place, Program, Refusal};
@@ -237,7 +239,9 @@ fn touches(path: &str) -> bool {
 
 /// Check every shipped crate under the root against its cargo-geiger
 /// report: read from the folder the `reports` option names, or made by
-/// running `cargo geiger` through the runner, once per crate. Given
+/// running `cargo geiger` through the runner, once per crate. The scans run
+/// at once, each in a scratch target folder of its own, since cargo-geiger
+/// rebuilds every crate it scans and cargo locks a target folder. Given
 /// `since`, a base such as `origin/master`, it checks nothing unless the
 /// branch changes what it reads since it left that base.
 ///
@@ -259,19 +263,54 @@ pub(crate) fn run(
         return Ok(Vec::new());
     }
     let allowed = allow_list(&files::read(&root.join(RULES_FILE))?)?;
+    let crates = shipped(root)?;
+    let reports = input.options.get(REPORTS.name).map_or_else(
+        || scan_all(input, &crates),
+        |dir| saved(Path::new(dir), &crates),
+    );
     let mut refusals = Vec::new();
-    for krate in shipped(root)? {
-        let report = match input.options.get(REPORTS.name) {
-            None => geiger_report(
-                input,
-                &krate,
-                &root.join("crates").join(&krate).join("Cargo.toml"),
-            )?,
-            Some(dir) => files::read(&Path::new(dir).join(format!("{krate}.json")))?,
-        };
-        refusals.extend(check(&krate, &report, &allowed)?);
+    for (krate, report) in crates.iter().zip(reports) {
+        refusals.extend(check(krate, &report?, &allowed)?);
     }
     Ok(refusals)
+}
+
+/// Each crate's report saved in `dir` as `<crate>.json`.
+fn saved(dir: &Path, crates: &[String]) -> Vec<Result<String, UnsafeCratesError>> {
+    crates
+        .iter()
+        .map(|krate| Ok(files::read(&dir.join(format!("{krate}.json")))?))
+        .collect()
+}
+
+/// Each crate's report from cargo-geiger, every scan running at once, in
+/// the order of `crates`.
+fn scan_all(input: &Input<'_>, crates: &[String]) -> Vec<Result<String, UnsafeCratesError>> {
+    thread::scope(|scope| {
+        #[expect(
+            clippy::needless_collect,
+            reason = "every scan starts before the first one is joined"
+        )]
+        let scans: Vec<_> = crates
+            .iter()
+            .map(|krate| {
+                let manifest = input.root.join("crates").join(krate).join("Cargo.toml");
+                scope.spawn(move || geiger_report(input, krate, &manifest))
+            })
+            .collect();
+        scans
+            .into_iter()
+            .zip(crates)
+            .map(|(scan, krate)| {
+                scan.join().unwrap_or_else(|_panic| {
+                    Err(UnsafeCratesError::Geiger {
+                        krate: krate.clone(),
+                        reason: "its scan panicked".to_owned(),
+                    })
+                })
+            })
+            .collect()
+    })
 }
 
 /// The crate names in the allow list's table: every name in backticks in
@@ -315,14 +354,15 @@ fn geiger_report(
         reason,
     };
     let manifest = std::path::absolute(manifest).map_err(|e| failed(e.to_string()))?;
+    let target = files::scratch_dir("unsafe-crates").map_err(|e| failed(e.to_string()))?;
     let program = Program::new("cargo", input.root)
         .args(["geiger", "--manifest-path"])
         .args([manifest])
-        .args(["--offline", "--output-format", "Json"]);
-    let ran = input
-        .runner
-        .run(&program)
-        .map_err(|e| failed(e.to_string()))?;
+        .args(["--offline", "--output-format", "Json"])
+        .env("CARGO_TARGET_DIR", &target);
+    let ran = input.runner.run(&program);
+    fs::remove_dir_all(&target).unwrap_or_default();
+    let ran = ran.map_err(|e| failed(e.to_string()))?;
     if ran.code == Some(0) {
         Ok(ran.stdout)
     } else {
@@ -659,10 +699,28 @@ mod tests {
         write_file(&root.join("wmonad-text.json"), &text);
     }
 
-    /// A runner whose cargo-geiger prints each crate's report in turn.
+    /// The crate whose manifest a cargo-geiger call names.
+    fn scanned_crate(program: &Program) -> String {
+        let manifest = PathBuf::from(&program.args[2]);
+        let folder = manifest.parent().and_then(Path::file_name);
+        folder.map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+    }
+
+    /// A runner whose cargo-geiger prints the report of the crate it scans.
     fn geiger(memchr: u64) -> Scripted {
-        let [proto, text] = reports(memchr);
-        Scripted::new().exits(0, &proto).exits(0, &text)
+        Scripted::new().answering(move |program| {
+            let [proto, text] = reports(memchr);
+            let report = if scanned_crate(program) == "wmonad-proto" {
+                proto
+            } else {
+                text
+            };
+            Ran {
+                code: Some(0),
+                stdout: report,
+                stderr: String::new(),
+            }
+        })
     }
 
     #[test]
@@ -673,8 +731,8 @@ mod tests {
             assert_ok!("the run", run(&input(dir.path(), &runner), None)),
             []
         );
-        let manifests: Vec<PathBuf> = runner
-            .calls()
+        let calls = runner.calls();
+        let mut manifests: Vec<PathBuf> = calls
             .iter()
             .map(|call| {
                 assert_eq!(call.name, "cargo");
@@ -682,6 +740,22 @@ mod tests {
                 PathBuf::from(&call.args[2])
             })
             .collect();
+        manifests.sort();
+        // Each scan builds in a scratch folder of its own, gone after it.
+        let targets: Vec<PathBuf> = calls
+            .iter()
+            .filter_map(|call| call.env.iter().find(|(name, _)| name == "CARGO_TARGET_DIR"))
+            .map(|(_, target)| PathBuf::from(target))
+            .collect();
+        assert_len!("the scans' target folders", 2, &targets);
+        assert_ne!(targets[0], targets[1]);
+        assert_eq!(
+            targets
+                .iter()
+                .map(|target| target.exists())
+                .collect::<Vec<_>>(),
+            [false, false]
+        );
         assert_eq!(
             manifests,
             [
@@ -705,10 +779,13 @@ mod tests {
     #[test]
     fn a_failing_geiger_is_an_error() {
         let dir = root_with_reports(0);
-        let failing = Scripted::new().ran(Ran {
-            code: Some(1),
-            stdout: String::new(),
-            stderr: "broken\n".to_owned(),
+        let failing = Scripted::new().answering(|program| {
+            let proto = scanned_crate(program) == "wmonad-proto";
+            Ran {
+                code: Some(i32::from(proto)),
+                stdout: reports(0)[1].clone(),
+                stderr: if proto { "broken\n" } else { "" }.to_owned(),
+            }
         });
         assert_matches!(
             "the run with a cargo that fails",
@@ -718,7 +795,10 @@ mod tests {
         );
         assert_matches!(
             "the run with a cargo that is not there",
-            run(&input(dir.path(), &Scripted::new().cannot_start()), None),
+            run(
+                &input(dir.path(), &Scripted::new().cannot_start().cannot_start()),
+                None
+            ),
             Err(UnsafeCratesError::Geiger { .. })
         );
     }
@@ -790,7 +870,7 @@ mod tests {
             [UnsafeCrates::NotListed { count: 4, .. }]
         );
         // A missing report is an error, not a pass.
-        std::fs::remove_file(dir.path().join("wmonad-proto.json")).unwrap();
+        fs::remove_file(dir.path().join("wmonad-proto.json")).unwrap();
         assert_matches!(
             "the run with a saved report missing",
             run(&saved, None),
