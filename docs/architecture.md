@@ -272,7 +272,7 @@ packaged.
 
 | Command | Answered by | Milestone |
 | --- | --- | --- |
-| `wmonad`, `wmonad --nested` | front door: builds the config, then `execve`s the compositor | M0 |
+| `wmonad`, `wmonad --nested` | front door: builds the config, then `execve`s the compositor; with no config, the compositor runs the stock WM, `wmonad stock-wm` | M0 |
 | `wmonad --drm` | front door: a developer DRM start from a TTY, for the early 4090 smoke checklist. M4a makes DRM the normal start (Proposal) | M1 |
 | `wmonad version` (alias `wmonad --version`) | front door: its own, library, GHC, compositor and protocol versions, without a running session | M0 |
 | `wmonad msg <request>` | the running compositor, over the control socket. WM-level requests are forwarded with request ids | M0 |

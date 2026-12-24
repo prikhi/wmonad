@@ -136,8 +136,9 @@ library runtime
     wmonad:core,
 
 -- The `wmonad` command line: its parser, the config's build and the
--- `wmonad msg` client. It prints to the terminal, so no config and no WM
--- links it.
+-- `wmonad msg` client. It prints to the terminal, so no config links it.
+-- The stock WM runs in the `wmonad` program, which links it, as a role
+-- that prints nothing.
 library cli
   import: warnings
   visibility: private
@@ -165,6 +166,7 @@ library cli
     text >=2.1 && <2.2,
     typed-process >=0.2.13 && <0.3,
     unix >=2.8 && <2.9,
+    wmonad,
     wmonad:runtime,
 
 -- Assertions that name what failed. It depends on nothing of
@@ -187,6 +189,9 @@ library test-assert
 
 executable wmonad
   import: warnings
+  -- The stock WM runs in this program (wmonad stock-wm), and a WM needs
+  -- the threaded runtime (WMonad.Runtime.Run).
+  ghc-options: -threaded
   hs-source-dirs: app
   main-is: Main.hs
   build-depends:

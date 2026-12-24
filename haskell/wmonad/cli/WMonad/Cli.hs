@@ -4,6 +4,7 @@ explicit modes, and its help text. Nothing here does IO.
 module WMonad.Cli (
     Command (..),
     Backend (..),
+    stockWmRole,
     HelpFor (..),
     parseCommand,
     helpFor,
@@ -45,7 +46,18 @@ data Command
       Start Backend
     | -- | Print the versions of wmonad's parts.
       ShowVersion
+    | {- | Run the stock WM, the defaults built into @wmonad@, as the
+      compositor starts a WM. The front door starts it for a missing config.
+      -}
+      RunStockWm
     deriving stock (Eq, Show)
+
+{- | The hidden subcommand that runs the stock WM, alone on the command
+line. The parser reads it before the modes, so no help names it: only the
+front door does, to the compositor.
+-}
+stockWmRole :: String
+stockWmRole = "stock-wm"
 
 -- | Where the compositor draws.
 type Backend :: Type
@@ -69,13 +81,16 @@ data HelpFor
 the message to show, without the help.
 -}
 parseCommand :: [String] -> Either String Command
-parseCommand args = process commandLine args >>= finish
+parseCommand = \case
+    [word] | word == stockWmRole -> Right RunStockWm
+    args -> process commandLine args >>= finish
   where
     finish = \case
         Parsed (ShowHelp for) -> Right (ShowHelp for)
         Parsed (Send request) -> Right (Send request)
         Parsed (Start backend) -> Right (Start backend)
         Parsed ShowVersion -> Right ShowVersion
+        Parsed RunStockWm -> Right RunStockWm
         Msg MsgArgs{msgName = Nothing} -> Left "wmonad msg needs a REQUEST"
         Msg MsgArgs{msgName = Just name, msgDirectives, msgReset} ->
             Send <$> (readRequest name >>= withArguments name (reverse msgDirectives) msgReset)

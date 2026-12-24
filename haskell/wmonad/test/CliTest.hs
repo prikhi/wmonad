@@ -3,7 +3,7 @@ module CliTest (tests) where
 
 import Data.Text qualified as T
 import GHC.Stack (HasCallStack)
-import Test.Assert (assertContains, assertLeft, assertLeft_, withDetail)
+import Test.Assert (assertContains, assertLeft, assertLeft_, assertNotContains, withDetail)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import WMonad.Cli
@@ -21,6 +21,7 @@ tests =
         , testCase "a wrong command line is refused with its reason" refusals
         , testCase "each help names what it covers" helpTexts
         , testCase "a refusal teaches the command it stopped in" teaching
+        , testCase "stock-wm runs the stock WM and stays out of the help" stockWm
         ]
 
 requestsParse :: IO ()
@@ -77,3 +78,12 @@ teaching = do
     assertContains "what a refused msg teaches" "wmonad msg --help" (refusalTeaching ["msg", "bogus"])
     assertContains "what a refused command teaches" "Usage: wmonad [COMMAND]" (refusalTeaching ["frobnicate"])
     assertContains "what a refused command teaches" "Run `wmonad --help`" (refusalTeaching ["frobnicate"])
+
+stockWm :: IO ()
+stockWm = do
+    parseCommand [stockWmRole] @?= Right RunStockWm
+    -- Only alone: with another word it is no command.
+    assertLeft_ "the parse of stock-wm with a word after it" (parseCommand [stockWmRole, "now"])
+    -- Positive control: the help names the commands it shows.
+    assertContains "the help of wmonad" "msg" (helpFor TopHelp)
+    assertNotContains "the help of wmonad" stockWmRole (helpFor TopHelp)

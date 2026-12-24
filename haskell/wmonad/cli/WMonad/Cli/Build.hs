@@ -212,6 +212,8 @@ data BuildEvent
       StepSucceeded Step Double
     | -- | The build failed, and the last good WM in the slot starts.
       StartingLastGood
+    | -- | There is no config to build, and the stock WM starts.
+      StartingStockWm
     deriving stock (Eq, Show)
 
 -- | Why a build made no WM.
@@ -253,6 +255,13 @@ describeEvent home layout = \case
             ( "starting the last WM that built, "
                 <> short (slotBinary (layoutSlot layout))
                 <> ". Fix the problem above and run wmonad again to use your changes."
+            )
+    StartingStockWm ->
+        Message
+            Notice
+            ( short (layoutConfig layout)
+                <> " has no wmonad.hs and no executable build script, so wmonad is starting the stock WM."
+                <> " To use your own, write a wmonad.hs there, such as: main = wmonad defaultConfig"
             )
   where
     short = shortPath home
