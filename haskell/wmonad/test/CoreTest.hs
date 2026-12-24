@@ -11,7 +11,7 @@ import Hedgehog (Gen, Property, forAll, property, (===))
 import Hedgehog qualified as H
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import Test.Assert (assertAll, assertElem, assertLength, assertNonEmpty, assertPredicate, assertRight, satisfying)
+import Test.Assert (assertAll, assertElem, assertLength, assertNonEmpty, assertNothing, assertPredicate, assertRight, satisfying)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
@@ -384,8 +384,8 @@ primaryFromConfig = do
     focusAfter listed leftFirst @?= Just right
     focusAfter listed (reverse leftFirst) @?= Just right
     outputOrderPrimary (configOutputOrder listed) @?= Just right
-    outputOrderPrimary (configOutputOrder defaultConfig) @?= Nothing
-    outputOrderPrimary (byListed []) @?= Nothing
+    assertNothing "the primary output of the default output order" (outputOrderPrimary (configOutputOrder defaultConfig))
+    assertNothing "the primary output of an empty listed order" (outputOrderPrimary (byListed []))
     -- An output connected later whose connection takes the focus takes it from the primary.
     focusAfter listed{configConnection = defaultConnection{connectionFocus = True}} (reverse leftFirst) @?= Just left
 
@@ -436,7 +436,7 @@ noOutput = do
         (model, effects) = runUnlogged defaultConfig emptyModel events
         waited = fst (runUnlogged defaultConfig emptyModel (take 3 events))
     windowIds waited @?= [window 1, window 2]
-    tagsOf (window 1) waited @?= Nothing
+    assertNothing "the tags of a window that waits for an output" (tagsOf (window 1) waited)
     take 3 effects @?= [[], [], []]
     -- Both land on the output's first tag, as if they had opened there: the later one is the master.
     windowsOn (TagId left (tagNamed "1")) model @?= Just [window 2, window 1]

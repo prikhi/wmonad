@@ -13,7 +13,7 @@ import Data.Set qualified as Set
 import Hedgehog (Gen, Property, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import Test.Assert (assertPredicate, assertSameElements, satisfying)
+import Test.Assert (assertNothing, assertPredicate, assertSameElements, satisfying)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
@@ -127,8 +127,8 @@ groupOrder = do
     IndexedMap.groupMax 'a' m @?= Just (5, 1)
     IndexedMap.group 'b' m @?= [(0, 2)]
     IndexedMap.group 'c' m @?= []
-    IndexedMap.groupMin 'c' m @?= Nothing
-    IndexedMap.groupMax 'c' m @?= Nothing
+    assertNothing "the least key of a group the map lacks" (IndexedMap.groupMin 'c' m)
+    assertNothing "the greatest key of a group the map lacks" (IndexedMap.groupMax 'c' m)
 
 twiceInGroup :: IO ()
 twiceInGroup = do

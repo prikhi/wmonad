@@ -20,7 +20,7 @@ badHints = do
     hintText "a" @?= "a"
     hintText "two  words" @?= "two  words"
     -- 80 characters, the most a hint may have.
-    length (hintText "the reply that the compositor sends back once the first session start has passed") @?= 80
+    assertLength "the characters of a hint at the limit" 80 (hintText "the reply that the compositor sends back once the first session start has passed")
     -- The seven characters that count as a space, each at a hint's end. A
     -- literal and a detail must agree on them: this list is the one place
     -- that holds the type-level check and 'isHintSpace' together.

@@ -16,7 +16,7 @@ import Network.Socket.ByteString (sendAll)
 import System.FilePath ((</>))
 import System.IO.Error (doesNotExistErrorType, isDoesNotExistError, mkIOError)
 import System.IO.Temp (withSystemTempDirectory)
-import Test.Assert (assertContains, assertLeft_, assertMatch, assertNotContains, assertPredicate, matching, satisfying, withDetail)
+import Test.Assert (assertContains, assertLeft_, assertMatch, assertNotContains, assertNothing, assertPredicate, matching, satisfying, withDetail)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import WMonad.Runtime.Control
@@ -86,7 +86,7 @@ namesRoundTrip = do
     map requestName [Version, Quit, DumpState, LogLevel ResetLevels]
         @?= ["version", "quit", "dump-state", "log-level"]
     requestNames @?= ["version", "quit", "dump-state", "log-level"]
-    requestNamed "exec" @?= Nothing
+    assertNothing "the request of a name that is no request" (requestNamed "exec")
 
 requestLine :: IO ()
 requestLine = do

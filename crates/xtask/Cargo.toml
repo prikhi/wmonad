@@ -17,6 +17,9 @@ regex = "1.13.2"
 # cargo-geiger's JSON report, for unsafe-crates.
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+# The entries of the hlint settings, with where each starts and ends, for
+# mutate-configs.
+saphyr-parser = "0.4.1"
 thiserror = "2.0.21"
 toml = "1.2.3"
 
