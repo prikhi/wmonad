@@ -104,7 +104,7 @@ _: {
       );
 
       # A shipped crate's direct dependencies contain no `unsafe` unless
-      # docs/agents/rust.md lists them (`xtask unsafe-crates`).
+      # docs/agents/rust.md lists them (`xtask check unsafe-crates`).
       wmonad-unsafe-crates =
         pkgs.runCommand "wmonad-unsafe-crates"
           {
@@ -118,7 +118,7 @@ _: {
           }
           ''
             cd $src
-            ${xtask}/bin/xtask unsafe-crates --reports ${unsafe-reports} .
+            ${xtask}/bin/xtask check unsafe-crates --reports ${unsafe-reports}
             touch $out
           '';
 

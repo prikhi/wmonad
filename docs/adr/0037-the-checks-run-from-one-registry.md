@@ -278,7 +278,9 @@ and opens once that one has merged:
   the build on a mode option named `base`, with the text "check
   `unsafe-crates`: its option --base is already an option of `xtask
   check` itself".
-- Tripwire: `xtask check --base origin/master` takes over 2 s warm.
+- Tripwire: `xtask check --base origin/master` on a branch that changes
+  no manifest or lock file takes over 5 s warm. Then the engine runs the
+  entries at once.
 
 ## Alternatives
 
@@ -339,3 +341,9 @@ it.
   Listing is then decided again, with a walk of the folder as one way.
 - Tripwire: a check needs an input that no kind gives. The engine gets a
   new kind, never a side door in `main.rs`.
+
+## Amendments
+
+- 2026-12-24: the run-time tripwire is 5 s on a branch that changes no
+  manifest or lock file, not 2 s, and its action is to run the entries
+  at once (#495).

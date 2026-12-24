@@ -6,11 +6,12 @@
 check-fast = 120
 test-rust = 60
 test-hs = 60
-# check-fast's steps that run only when a branch changes what they read:
-# the geiger scan (a manifest, the lock file or the allow list), and the
-# lint tables with their mutants (a lint setting, checks/ or xtask). Each
-# took about 25 s.
-unsafe-crates = 30
+# The registry's checks (`xtask check --base origin/master`): about 3 s,
+# and about 18 s when a branch changes a manifest or the lock file, which
+# starts the geiger scan. The lint tables with their mutants run only
+# when a branch changes a lint setting, checks/ or xtask, and took about
+# 25 s.
+checks = 30
 lint-settings = 30
 # check-fast's mutation run over a branch's diff grows with its mutants:
 # about 0.6 s each at a quarter of the cores (152 in 82 s, 156 in 76 s,

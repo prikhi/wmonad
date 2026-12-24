@@ -47,17 +47,33 @@ _: {
         pkgs.cargo-nextest
         inputs'.jscpd.packages.jscpd
       ];
-    in
-    {
-      _module.args = {
-        inherit checkFastTools;
+      # One hook per entry that the check registry lists in checks.json
+      # (`xtask check --write-hooks`, ADR 0037). The kind decides how prek
+      # calls it: a Files check gets the staged files in its scope, a Tree
+      # check runs once when one of them is staged, a Message check gets
+      # the commit message.
+      hookOfKind = {
+        files = { };
+        tree.pass_filenames = false;
+        message.stages = [ "commit-msg" ];
       };
-
-      # The hooks that run xtask build it in CI's sandbox from the
-      # vendored crates.
-      pre-commit.settings.settings.rust.check.cargoDeps = rustPlatform.importCargoLock workspaceLock;
-
-      pre-commit.settings.hooks = {
+      registryHook =
+        entry:
+        {
+          enable = true;
+          name = entry.description;
+          entry = xtaskHook "check ${entry.name}";
+        }
+        // lib.optionalAttrs (entry.files != null) { inherit (entry) files; }
+        // lib.optionalAttrs (entry.exclude != null) { excludes = [ entry.exclude ]; }
+        // hookOfKind.${entry.kind}
+          or (throw "nix/checks.json: ${entry.name} is a ${entry.kind} check, which no hook runs");
+      registryHooks = lib.listToAttrs (
+        map (entry: lib.nameValuePair entry.name (registryHook entry)) (lib.importJSON ./checks.json)
+      );
+      # The hooks of tools outside the registry, which git-hooks.nix
+      # provides or which run a whole recipe.
+      handWrittenHooks = {
         treefmt = {
           enable = true;
           package = config.treefmt.build.wrapper;
@@ -79,100 +95,6 @@ _: {
           enable = true;
           excludes = [ "^COPYING$" ];
         };
-        commit-msg = {
-          enable = true;
-          name = "commit message";
-          entry = xtaskHook "commit-msg";
-          stages = [ "commit-msg" ];
-        };
-        prose = {
-          enable = true;
-          name = "plain-language prose";
-          entry = xtaskHook "prose .";
-          files = "\\.md$";
-        };
-        rule-history = {
-          enable = true;
-          name = "no history in rule files";
-          entry = xtaskHook "rule-history";
-          files = "^(AGENTS\\.md|docs/agents/.*\\.md)$";
-        };
-        adr = {
-          enable = true;
-          name = "ADR shape";
-          entry = xtaskHook "adr";
-          files = "^docs/adr/[0-9].*\\.md$";
-        };
-        property-caps = {
-          enable = true;
-          name = "property case caps";
-          entry = xtaskHook "property-caps";
-          files = "\\.(rs|hs)$";
-        };
-        unsafe-placement = {
-          enable = true;
-          name = "unsafe only in wmonad-backend";
-          entry = xtaskHook "unsafe-placement";
-          files = "^crates/";
-          pass_filenames = false;
-        };
-        agent-files = {
-          enable = true;
-          name = "agent rule file lengths";
-          entry = xtaskHook "agent-files";
-          files = "^(AGENTS\\.md|CLAUDE\\.md|docs/agents/)";
-          pass_filenames = false;
-        };
-        core-reexports = {
-          enable = true;
-          name = "the core stays private";
-          entry = xtaskHook "core-reexports";
-          files = "^haskell/wmonad/";
-          pass_filenames = false;
-        };
-        internal-fences = {
-          enable = true;
-          name = "every Internal tree has its hlint fence";
-          entry = xtaskHook "internal-fences";
-          files = "^(haskell/|\\.hlint\\.yaml$)";
-          pass_filenames = false;
-        };
-        no-em-dash = {
-          enable = true;
-          name = "no em-dashes in Markdown";
-          entry = xtaskHook "no-em-dash";
-          files = "\\.md$";
-        };
-        log-targets = {
-          enable = true;
-          name = "no log targets written by hand";
-          entry = xtaskHook "log-targets";
-          files = "^crates/.*\\.rs$";
-        };
-        console-places = {
-          enable = true;
-          name = "stdout and stderr only from console modules";
-          entry = xtaskHook "console-places";
-          files = "^crates/.*\\.rs$";
-        };
-        no-sleep = {
-          enable = true;
-          name = "no sleeps in tests";
-          entry = xtaskHook "no-sleep";
-          files = "^(crates|haskell)/";
-        };
-        hlint-core = {
-          enable = true;
-          name = "hlint: no clock or random source in the core";
-          entry = "${lib.getExe haskellPackages.hlint} --hint=${../checks/hlint-core.yaml}";
-          files = "^haskell/wmonad/core/.*\\.hs$";
-        };
-        hlint-runtime = {
-          enable = true;
-          name = "hlint: runtime threads through effectful";
-          entry = "${lib.getExe haskellPackages.hlint} --hint=${../checks/hlint-runtime.yaml}";
-          files = "^haskell/wmonad/runtime/.*\\.hs$";
-        };
         check-fast = {
           enable = true;
           name = "just check-fast";
@@ -187,5 +109,22 @@ _: {
           stages = [ "pre-push" ];
         };
       };
+    in
+    {
+      _module.args = {
+        inherit checkFastTools;
+      };
+
+      # The hooks that run xtask build it in CI's sandbox from the
+      # vendored crates.
+      pre-commit.settings.settings.rust.check.cargoDeps = rustPlatform.importCargoLock workspaceLock;
+
+      pre-commit.settings.hooks =
+        let
+          clashes = lib.attrNames (lib.intersectAttrs registryHooks handWrittenHooks);
+        in
+        assert lib.assertMsg (clashes == [ ])
+          "nix/hooks.nix: a hand-written hook has the name of a registry entry: ${lib.concatStringsSep ", " clashes}. Rename the hook, or drop it and let the registry's entry run.";
+        registryHooks // handWrittenHooks;
     };
 }
