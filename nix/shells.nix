@@ -38,7 +38,8 @@ _: {
       ];
     in
     {
-      # Just enough to mutate xtask: CI's pull request runs use it, so they
+      # Just enough to mutate xtask, the check engine, its test support
+      # and the test assertions: CI's pull request runs use it, so they
       # skip the dev shell's editors and Haskell tools.
       devShells = {
         mutants = pkgs.mkShell {

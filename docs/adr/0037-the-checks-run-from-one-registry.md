@@ -172,7 +172,7 @@ its own config, or when it runs over the whole project with no hook.
 This rule decides each tool that comes later too.
 
 - In: the two hooks that run hlint with `checks/hlint-core.yaml` and
-  `checks/hlint-runtime.yaml`, and the planned ast-grep rule.
+  `checks/hlint-runtime.yaml`, and ast-grep with its rules.
 - Out, picking files from their own config: treefmt, typos,
   markdownlint, statix, deadnix, actionlint and plain hlint, which
   git-hooks.nix provides as ready modules.
@@ -180,6 +180,10 @@ This rule decides each tool that comes later too.
   `-Werror`, the doc tests and jscpd.
 
 ### How the checks move
+
+The checks when this was decided, by kind. The live list is the
+registry in `crates/xtask/src/checks/mod.rs`, which `xtask check --help`
+prints.
 
 | Kind    | Checks                                                                                                         |
 | ------- | -------------------------------------------------------------------------------------------------------------- |
@@ -349,3 +353,6 @@ it.
   at once (#507).
 - 2026-12-24: `nix/hooks.nix` builds the hooks, since #492 split the
   flake's Nix code into `nix/` (#511).
+- 2026-12-24: the table of checks is the list when this was decided and
+  names the registry as the live list, and ast-grep is no longer called
+  planned (#524).
