@@ -3,12 +3,10 @@ compositor's line read from a fake compositor on the search path.
 -}
 module VersionTest (tests, standIns) where
 
-import Data.ByteString.Lazy.Char8 qualified as BLC
 import System.Directory (createDirectoryIfMissing)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
-import System.Process.Typed (readProcess)
 import Test.Assert (assertContains, assertLeft, assertRight)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
@@ -16,7 +14,7 @@ import WMonad.Cli (Command (ShowVersion), parseCommand)
 import WMonad.Cli.Version
 import WMonad.Protocol.Generated.Version (major, minor)
 import WMonad.Test.FakeTool (Call (callArgs), fakeToolCalls, writeFakeTool)
-import WMonad.Test.StandIn (roleProcess)
+import WMonad.Test.StandIn (runRole)
 
 tests :: TestTree
 tests =
@@ -105,10 +103,7 @@ standIns = [("version", versions)]
 exit code, stdout and stderr.
 -}
 runVersion :: FilePath -> IO (ExitCode, String, String)
-runVersion bin = do
-    config <- roleProcess "version" [("PATH", bin)]
-    (code, out, err) <- readProcess config
-    pure (code, BLC.unpack out, BLC.unpack err)
+runVersion bin = runRole "version" [("PATH", bin)]
 
 printsAll :: Assertion
 printsAll = withPath $ \bin -> do
