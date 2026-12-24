@@ -24,6 +24,7 @@ thiserror = "2.0.21"
 toml = "1.2.3"
 
 [dev-dependencies]
+check-engine-test-support = { path = "../check-engine-test-support" }
 insta = "1.49.0"
 tempfile = "3.27.0"
 test-assert = { path = "../test-assert" }
