@@ -245,6 +245,7 @@ test-suite wmonad-test
     WMonad.Runtime.Control.InternalTest
     WMonad.Test
     WMonad.Test.Bytes
+    WMonad.Test.Console
     WMonad.Test.Deadline
     WMonad.Test.FakeTool
     WMonad.Test.Golden

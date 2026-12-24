@@ -16,7 +16,7 @@ import Data.Kind (Type)
 import Effectful (runEff)
 import Network.Socket (Socket)
 import System.Exit (ExitCode (ExitFailure), exitWith)
-import WMonad.Runtime.Console (sayWhyItExits)
+import WMonad.Runtime.Console (lineBuffered, sayWhyItExits)
 import WMonad.Runtime.Hello (Agreed, HelloFailure (AnswerEnded), exchangeHello, failureMessage)
 import WMonad.Runtime.Socket (adoptSocket, runWmSocket)
 
@@ -31,12 +31,13 @@ data Session = Session
     -- ^ What the compositor sent after its answer, to read first.
     }
 
-{- | Take the socket over from standard input and join the session on it.
-Call it first thing in @main@. It exits with 'cannotJoin' when standard
-input is not the compositor's socket or the hello fails.
+{- | Make stdout line-buffered, take the socket over from standard input
+and join the session on it. Call it first thing in @main@. It exits with
+'cannotJoin' when standard input is not the compositor's socket or the
+hello fails.
 -}
 startSession :: IO Session
-startSession = adoptSocket >>= either (const (exitWith cannotJoin)) joinSession
+startSession = lineBuffered *> adoptSocket >>= either (const (exitWith cannotJoin)) joinSession
 
 {- | Join the session on the socket: send the hello and read the answer.
 When the hello fails it says why on stderr, since no log record can reach

@@ -10,6 +10,7 @@ module WMonad.Test.StandIn (
     roleVariable,
     withStandIn,
     withStandInToItsEnd,
+    withStandInStdout,
     standInConfig,
     roleProcess,
     runRole,
@@ -36,13 +37,16 @@ import System.Process.Typed (
     Process,
     ProcessConfig,
     byteStringOutput,
+    createPipe,
     getStderr,
+    getStdout,
     proc,
     readProcess,
     setCloseFds,
     setEnv,
     setStderr,
     setStdin,
+    setStdout,
     useHandleClose,
     waitExitCode,
     withProcessTerm,
@@ -74,6 +78,15 @@ withStandInToItsEnd role test = do
         code <- withinDeadline (pure "waiting for the stand-in to exit") (waitExitCode standIn)
         err <- atomically (getStderr standIn)
         pure (result, code, BLC.unpack err)
+
+{- | Start the stand-in of @role@ as 'withStandIn' does, with its stdout a
+pipe, and run the test with our end of the socket and the pipe's read end
+while the stand-in runs.
+-}
+withStandInStdout :: String -> (Socket -> Handle -> IO a) -> IO a
+withStandInStdout role test = do
+    (ours, config) <- standInPair role
+    withProcessTerm (setStdout createPipe config) (test ours . getStdout) `finally` close ours
 
 {- | Our end of a fresh socket pair, and the stand-in of @role@ with the
 other end as its stdin.

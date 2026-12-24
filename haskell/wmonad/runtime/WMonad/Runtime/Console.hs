@@ -1,11 +1,12 @@
 {-# LANGUAGE OverloadedStrings #-}
 
-{- | What the WM writes on its own stderr: only the line that says why it
-exits when its socket cannot carry a log record, before the hello is
-agreed (@docs\/agents\/logging.md@). The compositor reads the WM's stderr
-into its log as @wm.stderr@ lines. Everything else the WM logs.
+{- | The WM's own stdout and stderr, which the compositor reads into its
+log as @wm.stderr@ lines. The WM itself writes only the line that says
+why it exits when its socket cannot carry a log record, before the hello
+is agreed (@docs\/agents\/logging.md@). Everything else the WM logs.
 -}
 module WMonad.Runtime.Console (
+    lineBuffered,
     sayWhyItExits,
 ) where
 
@@ -14,7 +15,14 @@ import Data.Char (isControl)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as Text
-import System.IO (stderr)
+import System.IO (BufferMode (LineBuffering), hSetBuffering, stderr, stdout)
+
+{- | Make stdout send each line as it ends. GHC buffers stdout into a pipe
+by the block, so a config's own output would reach the log late, and be
+lost when the WM is killed.
+-}
+lineBuffered :: IO ()
+lineBuffered = hSetBuffering stdout LineBuffering
 
 {- | Write @reason@ on stderr as one error line, with each control
 character, a newline among them, shown as a space. A stderr that cannot
