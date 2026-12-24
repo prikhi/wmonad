@@ -35,6 +35,7 @@ use thiserror::Error;
 use tracing::{debug, info, warn};
 
 use self::protocol::{LogLevel, MAX_LINE, Refusal, Request};
+use crate::nonblocking::{self, Got, Sent};
 use crate::private_dir::{Existing, Parents, PrivateDirError, private_dir};
 use crate::state::{Comp, Session};
 
@@ -314,23 +315,22 @@ impl Client {
     }
 
     /// Read until the socket is empty, answering each whole line.
-    fn read(&mut self, mut stream: &UnixStream, session: &Session) -> io::Result<()> {
+    fn read(&mut self, stream: &UnixStream, session: &Session) -> io::Result<()> {
         let mut buf = [0; 4096];
         while !self.closing {
-            match stream.read(&mut buf) {
-                Ok(0) => {
+            match nonblocking::read(stream, &mut buf) {
+                Ok(Got::End) => {
                     self.closing = true;
                     if !self.input.is_empty() {
                         let line = std::mem::take(&mut self.input);
                         self.answer(&line, session);
                     }
                 }
-                Ok(read) => {
+                Ok(Got::Bytes(read)) => {
                     self.input.extend_from_slice(&buf[..read]);
                     self.answer_lines(session);
                 }
-                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
-                Err(err) if err.kind() == io::ErrorKind::WouldBlock => return Ok(()),
+                Ok(Got::Nothing) => return Ok(()),
                 Err(err) => {
                     debug!(%err, "control client read failed");
                     return Err(err);
@@ -380,15 +380,13 @@ impl Client {
     }
 
     /// Write queued replies until the socket is full.
-    fn flush(&mut self, mut stream: &UnixStream) -> io::Result<()> {
+    fn flush(&mut self, stream: &UnixStream) -> io::Result<()> {
         while !self.output.is_empty() {
-            match stream.write(&self.output) {
-                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
-                Ok(written) => {
+            match nonblocking::write(stream, &self.output) {
+                Ok(Sent::Bytes(written)) => {
                     self.output.drain(..written);
                 }
-                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
-                Err(err) if err.kind() == io::ErrorKind::WouldBlock => return Ok(()),
+                Ok(Sent::Nothing) => return Ok(()),
                 Err(err) => {
                     debug!(%err, "control client write failed");
                     return Err(err);
