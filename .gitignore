@@ -8,5 +8,7 @@ result*
 # The squash message each pull request writes in its worktree
 # (docs/agents/commits-and-prs.md); it is never committed.
 msg*.txt
+# `just coverage`'s summaries
+/coverage/
 # cargo-mutants reports
 mutants.out*/
