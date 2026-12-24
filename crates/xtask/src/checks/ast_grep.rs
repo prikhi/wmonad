@@ -5,97 +5,26 @@
 //! tests that can fail an assertion but has no `HasCallStack`, and
 //! `checks/ast-grep-fake-wm.yaml` a compositor test that writes the WM it
 //! starts by hand. Each check runs ast-grep with its rule on the files in
-//! its scope, through the runner the engine hands it.
+//! its scope, as [`outside::run`] does.
 
 use std::path::PathBuf;
 
-use check_engine::{Detail, Input, Place, Program, Refusal, RunError};
-use thiserror::Error;
+use check_engine::{Input, Ran};
+
+use super::outside::{self, Found, Reading, Tool, ToolError};
 
 /// The rule of `ast-grep-call-stack`, from the root.
 const CALL_STACK: &str = "checks/ast-grep-call-stack.yaml";
 /// The rule of `ast-grep-fake-wm`, from the root.
 const FAKE_WM: &str = "checks/ast-grep-fake-wm.yaml";
 
-/// What ast-grep found with one rule, as it printed it.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Matches {
-    /// The rule file, from the root.
-    pub(crate) rule: &'static str,
-    /// What ast-grep printed on stdout: a line for each match, with the
-    /// rule's note under it.
-    pub(crate) output: String,
-}
-
-impl From<Matches> for Refusal {
-    fn from(matches: Matches) -> Self {
-        Self::new(
-            Place::Nowhere,
-            format!("ast-grep with {} finds matches.", matches.rule),
-            "Follow the note under each match.",
-        )
-        .with(Detail::ToolOutput(matches.output))
-    }
-}
-
-/// Why ast-grep could not check the files.
-#[derive(Debug, Error)]
-pub(crate) enum AstGrepError {
-    /// ast-grep could not start.
-    #[error(transparent)]
-    Start(#[from] RunError),
-    /// ast-grep failed without a match, or said on stderr that it skipped
-    /// something, such as a missing file.
-    #[error("ast-grep failed with exit code {code:?}: {stderr}")]
-    Failed {
-        /// Its exit code, or `None` when a signal ended it.
-        code: Option<i32>,
-        /// What it printed on stderr, trimmed.
-        stderr: String,
-    },
-}
-
-/// `ast-grep-call-stack` over `paths`, from the root.
-///
-/// # Errors
-///
-/// As [`run`].
-pub(crate) fn call_stack(
-    input: &Input<'_>,
-    paths: &[PathBuf],
-) -> Result<Vec<Matches>, AstGrepError> {
-    run(input, paths, CALL_STACK)
-}
-
-/// `ast-grep-fake-wm` over `paths`, from the root.
-///
-/// # Errors
-///
-/// As [`run`].
-pub(crate) fn fake_wm(input: &Input<'_>, paths: &[PathBuf]) -> Result<Vec<Matches>, AstGrepError> {
-    run(input, paths, FAKE_WM)
-}
-
-/// ast-grep with `rule` over `paths`. ast-grep exits 1 when a rule of
-/// severity error matches, 6 when it cannot read the rule and 8 when it
-/// cannot parse it. A file it cannot read it reports on stderr, and still
-/// exits 0.
-///
-/// # Errors
-///
-/// Fails when ast-grep cannot start, fails without a match, or reports a
-/// file it could not read.
-fn run(
-    input: &Input<'_>,
-    paths: &[PathBuf],
-    rule: &'static str,
-) -> Result<Vec<Matches>, AstGrepError> {
-    // With no file, ast-grep would scan the whole folder it runs in.
-    if paths.is_empty() {
-        return Ok(Vec::new());
-    }
-    let program = Program::new("ast-grep", input.root)
-        .args([
+/// ast-grep's `scan`, given one rule file with `--rule`.
+const AST_GREP: Tool = Tool {
+    name: "ast-grep",
+    finds: "matches",
+    fix: "Follow the note under each match.",
+    args: |rule| {
+        [
             "scan",
             "--rule",
             rule,
@@ -103,19 +32,40 @@ fn run(
             "medium",
             "--color",
             "never",
-        ])
-        .args(paths);
-    let ran = input.runner.run(&program)?;
+        ]
+        .map(str::to_owned)
+        .to_vec()
+    },
+    read,
+};
+
+/// `ast-grep-call-stack` over `paths`, from the root.
+///
+/// # Errors
+///
+/// As [`outside::run`].
+pub(crate) fn call_stack(input: &Input<'_>, paths: &[PathBuf]) -> Result<Vec<Found>, ToolError> {
+    outside::run(input, paths, &AST_GREP, CALL_STACK)
+}
+
+/// `ast-grep-fake-wm` over `paths`, from the root.
+///
+/// # Errors
+///
+/// As [`outside::run`].
+pub(crate) fn fake_wm(input: &Input<'_>, paths: &[PathBuf]) -> Result<Vec<Found>, ToolError> {
+    outside::run(input, paths, &AST_GREP, FAKE_WM)
+}
+
+/// What a run of ast-grep says. ast-grep exits 1 when a rule of severity
+/// error matches, 6 when it cannot read the rule and 8 when it cannot
+/// parse it. A file it cannot read it reports on stderr, and still exits
+/// 0, so that run is a failure too.
+fn read(ran: &Ran) -> Reading {
     match ran.code {
-        Some(0) if ran.stderr.trim().is_empty() => Ok(Vec::new()),
-        Some(1) if !ran.stdout.trim().is_empty() => Ok(vec![Matches {
-            rule,
-            output: ran.stdout,
-        }]),
-        code => Err(AstGrepError::Failed {
-            code,
-            stderr: ran.stderr.trim().to_owned(),
-        }),
+        Some(0) if ran.stderr.trim().is_empty() => Reading::Clean,
+        Some(1) if !ran.stdout.trim().is_empty() => Reading::Found,
+        _ => Reading::Failed,
     }
 }
 
@@ -123,7 +73,7 @@ fn run(
 mod tests {
     use std::path::Path;
 
-    use check_engine::Ran;
+    use check_engine::{Detail, Place, Program, Refusal};
     use check_engine_test_support::Scripted;
     use test_assert::{assert_err, assert_matches, assert_ok};
 
@@ -144,7 +94,7 @@ mod tests {
 
     #[test]
     fn each_check_runs_ast_grep_with_its_rule_on_its_files_at_the_root() {
-        type Check = fn(&Input<'_>, &[PathBuf]) -> Result<Vec<Matches>, AstGrepError>;
+        type Check = fn(&Input<'_>, &[PathBuf]) -> Result<Vec<Found>, ToolError>;
         let checks: [(Check, &str); 2] = [(call_stack, CALL_STACK), (fake_wm, FAKE_WM)];
         for (check, rule) in checks {
             let runner = Scripted::new().exits(0, "");
@@ -181,13 +131,6 @@ mod tests {
             call_stack(&input(&runner), &sources())
         );
         assert_eq!(
-            found,
-            [Matches {
-                rule: CALL_STACK,
-                output: FOUND.to_owned()
-            }]
-        );
-        assert_eq!(
             Refusal::from(found.into_iter().next().unwrap()),
             Refusal::new(
                 Place::Nowhere,
@@ -196,16 +139,6 @@ mod tests {
             )
             .with(Detail::ToolOutput(FOUND.to_owned()))
         );
-    }
-
-    #[test]
-    fn no_files_runs_no_ast_grep() {
-        let runner = Scripted::new();
-        assert_eq!(
-            assert_ok!("a run on no files", call_stack(&input(&runner), &[])),
-            []
-        );
-        assert_eq!(runner.calls(), []);
     }
 
     #[test]
@@ -223,7 +156,7 @@ mod tests {
         assert_matches!(
             "the error of a run on a missing file",
             err,
-            AstGrepError::Failed { code: Some(0), stderr } if stderr == "ERROR: haskell/wmonad/test/ATest.hs: No such file or directory (os error 2)"
+            ToolError::Failed { tool: "ast-grep", code: Some(0), stderr } if stderr == "ERROR: haskell/wmonad/test/ATest.hs: No such file or directory (os error 2)"
         );
     }
 
@@ -237,7 +170,7 @@ mod tests {
         assert_matches!(
             "the error of a run with a rule it cannot parse",
             call_stack(&input(&runner), &sources()),
-            Err(AstGrepError::Failed { code: Some(1), .. })
+            Err(ToolError::Failed { code: Some(1), .. })
         );
     }
 
@@ -252,18 +185,8 @@ mod tests {
             assert_matches!(
                 "the error of a run that ended oddly",
                 call_stack(&input(&runner), &sources()),
-                Err(AstGrepError::Failed { code: c, .. }) if c == code
+                Err(ToolError::Failed { code: c, .. }) if c == code
             );
         }
-    }
-
-    #[test]
-    fn ast_grep_that_cannot_start_could_not_run() {
-        let runner = Scripted::new().cannot_start();
-        assert_matches!(
-            "the error of a missing ast-grep",
-            call_stack(&input(&runner), &sources()),
-            Err(AstGrepError::Start(_))
-        );
     }
 }
