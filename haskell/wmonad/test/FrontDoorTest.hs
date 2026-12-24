@@ -5,7 +5,6 @@ the steps it runs, the build into the generation slot with fake tools on
 module FrontDoorTest (tests, standIns) where
 
 import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, readTVarIO)
-import Data.ByteString.Lazy.Char8 qualified as BLC
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
@@ -13,7 +12,6 @@ import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileE
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
-import System.Process.Typed (readProcess)
 import Test.Assert (assertContains, assertLeft, assertLeft_, assertMatch, assertNotContains, assertRight, assertRight_, matching)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
@@ -22,7 +20,7 @@ import WMonad.Cli.Build
 import WMonad.Cli.Build.Run (Environment (..), build, layoutOf)
 import WMonad.Cli.Start (compositorName, start)
 import WMonad.Test.FakeTool (Call (Call, callArgs), fakeToolCalls, writeFakeTool, writesAfterFlag, writesFirstArgument)
-import WMonad.Test.StandIn (roleProcess)
+import WMonad.Test.StandIn (runRole)
 
 tests :: TestTree
 tests =
@@ -320,8 +318,8 @@ runFrontDoor = runFrontDoorWith []
 -- | 'runFrontDoor', with more variables set.
 runFrontDoorWith :: [(String, String)] -> Scratch -> IO (ExitCode, String)
 runFrontDoorWith extra (env, bin) = do
-    config <-
-        roleProcess
+    (code, _, err) <-
+        runRole
             "front-door-nested"
             ( [ ("HOME", envHome env)
               , ("XDG_CONFIG_HOME", envHome env)
@@ -330,8 +328,7 @@ runFrontDoorWith extra (env, bin) = do
               ]
                 <> extra
             )
-    (code, _, err) <- readProcess config
-    pure (code, BLC.unpack err)
+    pure (code, err)
 
 -- | The scratch environment as the stand-in sees it: XDG folders under home.
 standInEnv :: Environment -> Environment

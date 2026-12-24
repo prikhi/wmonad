@@ -11,9 +11,11 @@ module WMonad.Test.StandIn (
     withStandIn,
     standInConfig,
     roleProcess,
+    runRole,
 ) where
 
 import Control.Exception (finally)
+import Data.ByteString.Lazy.Char8 qualified as BLC
 import Network.Socket (
     Family (AF_UNIX),
     Socket,
@@ -26,11 +28,13 @@ import Network.Socket (
     withFdSocket,
  )
 import System.Environment (getEnvironment, getExecutablePath)
+import System.Exit (ExitCode)
 import System.IO (Handle, IOMode (ReadWriteMode))
 import System.Process.Typed (
     Process,
     ProcessConfig,
     proc,
+    readProcess,
     setCloseFds,
     setEnv,
     setStdin,
@@ -77,3 +81,11 @@ roleProcess role variables = do
             . setCloseFds True
             $ proc exe []
         )
+
+{- | Run this test program in @role@ to its end, with the variables set as
+'roleProcess' sets them, and give its exit code, stdout and stderr.
+-}
+runRole :: String -> [(String, String)] -> IO (ExitCode, String, String)
+runRole role variables = do
+    (code, out, err) <- readProcess =<< roleProcess role variables
+    pure (code, BLC.unpack out, BLC.unpack err)
