@@ -14,19 +14,21 @@ import Data.ByteString qualified as ByteString
 import Data.Text qualified as Text
 import GHC.Stack (HasCallStack)
 import Network.Socket (Family (AF_UNIX), Socket, SocketType (Stream), close, defaultProtocol, socketPair)
-import Network.Socket.ByteString (sendAll)
+import Network.Socket.ByteString (recv, sendAll)
 import System.Exit (ExitCode (ExitSuccess), exitSuccess)
+import System.IO (BufferMode (LineBuffering), hGetBuffering, hGetLine, stdout)
 import Test.Assert (assertRight)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Protocol.Generated.Session (HelloAck (..), HelloRefused (..))
 import WMonad.Runtime.Frame (encodeFrame, magic)
 import WMonad.Runtime.Hello (Agreed (Agreed), HelloFailure (AnswerEnded), failureMessage, helloBytes)
-import WMonad.Runtime.Start (Session (sessionAgreed, sessionRest), cannotJoin, joinSession, startSession)
+import WMonad.Runtime.Start (Session (sessionAgreed, sessionRest, sessionSocket), cannotJoin, joinSession, startSession)
+import WMonad.Test.Console (sayLine)
 import WMonad.Test.Deadline (withinDeadline)
 import WMonad.Test.Session (sessionStart)
 import WMonad.Test.Socket (recvExactly)
-import WMonad.Test.StandIn (withStandInToItsEnd)
+import WMonad.Test.StandIn (withStandInStdout, withStandInToItsEnd)
 
 tests :: TestTree
 tests =
@@ -39,11 +41,26 @@ tests =
             , testCase "a WM whose compositor closes before answering exits and says so" saysWhyOnClose
             , testCase "a WM whose compositor is gone before its hello exits and says so" saysWhyWhenGone
             , testCase "a WM that joins writes nothing on stderr" quietOnJoin
+            , testCase "a line a joined WM writes on stdout arrives while it runs" stdoutByLine
             ]
 
 -- | The stand-ins of these tests: a WM that joins its session, then exits 0.
 standIns :: [(String, IO ())]
-standIns = [(joinRole, startSession *> exitSuccess)]
+standIns = [(joinRole, startSession *> exitSuccess), (printRole, printThenWait)]
+
+-- | The role of the WM that joins, writes a line on stdout and waits.
+printRole :: String
+printRole = "start-wm-print"
+
+{- | Join, write the buffering of its stdout as one line there, as a config
+would write, then wait for the socket's end and exit 0.
+-}
+printThenWait :: IO ()
+printThenWait = do
+    session <- startSession
+    sayLine . show =<< hGetBuffering stdout
+    _ <- recv (sessionSocket session) 1
+    exitSuccess
 
 -- | The role of the WM that joins and exits.
 joinRole :: String
@@ -90,6 +107,13 @@ saysWhyWhenGone = do
     (code, err) <- asStandIn close
     code @?= cannotJoin
     err @?= whyLine AnswerEnded
+
+stdoutByLine :: Assertion
+stdoutByLine = withStandInStdout printRole $ \socket out -> do
+    answering (magic <> encodeFrame (HelloAck 1 0) <> encodeFrame sessionStart) socket
+    -- Block-buffered, the line would wait for the stand-in's exit.
+    line <- withinDeadline (pure "waiting for the stand-in's line") (hGetLine out)
+    line @?= show LineBuffering
 
 quietOnJoin :: Assertion
 quietOnJoin = do
