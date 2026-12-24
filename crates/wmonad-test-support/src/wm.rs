@@ -4,6 +4,8 @@
 //! code under test. The fake sends what a WM would and reads the
 //! compositor's answer with a bound on each wait.
 
+pub mod modes;
+
 use std::ffi::OsString;
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -187,13 +189,23 @@ impl FakeWm {
     #[must_use]
     #[track_caller]
     pub fn read_message<M: Framed>(&mut self) -> M {
+        let (_, length) = self.whole_frame();
+        let (frame, _) = frame::take_frame(FRAME_CAP, &self.input[..length])
+            .expect("a frame")
+            .expect("the whole frame");
+        let message = frame.message().expect("a message of the type asked for");
+        self.input.drain(..length);
+        message
+    }
+
+    /// The type number and the length in bytes of the next frame, once
+    /// all of it has come.
+    #[track_caller]
+    fn whole_frame(&mut self) -> (u32, usize) {
         loop {
             let taken = frame::take_frame(FRAME_CAP, &self.input).expect("a frame");
             if let Some((frame, rest)) = taken {
-                let message = frame.message().expect("a message of the type asked for");
-                let used = self.input.len() - rest.len();
-                self.input.drain(..used);
-                return message;
+                return (frame.number, self.input.len() - rest.len());
             }
             self.read_more();
         }

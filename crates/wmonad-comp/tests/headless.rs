@@ -40,6 +40,7 @@ use wmonad_test_support::keys::{A, ENTER, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
 use wmonad_test_support::log::capture;
 use wmonad_test_support::tap::RecordingTap;
 use wmonad_test_support::turns::until_filled;
+use wmonad_test_support::wm::modes::{ModalWm, Mode};
 use wmonad_test_support::wm::{FakeWm, FakeWmProgram, frame_types, version};
 
 /// What the test client has seen.
@@ -667,6 +668,38 @@ fn waits_a_window_the_wm_places_keeps_its_place_in_the_stack() {
     let windows = dumped_windows(&mut fixture);
     let top = assert_some(&hint!("the top window"), windows.last());
     assert_eq!(top["geometry"]["x"], 500, "the windows: {windows:?}");
+}
+
+/// Each window's left edge, as the compositor's state has it.
+#[track_caller]
+fn left_edges(fixture: &mut Fixture) -> Vec<i64> {
+    dumped_windows(fixture)
+        .iter()
+        .map(|window| {
+            assert_some(
+                &hint!("the left edge of the window").with(window),
+                window["geometry"]["x"].as_i64(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn waits_a_modal_wm_on_time_lays_out_real_windows_in_columns() {
+    let mut fixture = Fixture::new();
+    let mut wm = ModalWm::new(join_fake_wm(&mut fixture.headless));
+    fixture.headless.dispatch().expect("dispatch");
+    wm.serve(Mode::OnTime);
+    let mut client = Client::connect(&mut fixture.headless);
+    client.open_window(&mut fixture.headless);
+    wm.serve(Mode::OnTime);
+    client.open_window(&mut fixture.headless);
+    wm.serve(Mode::OnTime);
+    client.exchange(&mut fixture.headless);
+    assert_eq!(left_edges(&mut fixture), [0, 960]);
+    // The windows' own sizes stay their buffers' until they draw again,
+    // so the configure carries the column's width.
+    assert_eq!(client.seen.sizes.last(), Some(&(960, 1080)));
 }
 
 #[test]
