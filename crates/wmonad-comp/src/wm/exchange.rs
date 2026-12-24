@@ -9,7 +9,7 @@
 //! the socket closed. An agreement hands the socket back for the session.
 
 use std::cell::RefCell;
-use std::io::{self, Read, Write};
+use std::io;
 use std::os::unix::net::UnixStream;
 use std::rc::Rc;
 use std::time::Instant;
@@ -24,6 +24,7 @@ use wmonad_proto::generated::session::{HelloAck, HelloRefused, HelloVersion, Ses
 
 use super::hello::{Answer, HelloError, agree, answer_bytes, read_hello};
 use super::tap::{Direction, Tap};
+use crate::nonblocking::{self, Got, Sent};
 
 /// How a hello ended.
 #[derive(Debug)]
@@ -203,7 +204,7 @@ impl<D: 'static> Exchange<D> {
     }
 
     /// Read until the socket is empty or the hello is whole; then answer.
-    fn read(&self, mut socket: &UnixStream, mut input: Vec<u8>) -> Step {
+    fn read(&self, socket: &UnixStream, mut input: Vec<u8>) -> Step {
         let mut buf = [0; CHUNK];
         loop {
             match read_hello(&input) {
@@ -223,16 +224,13 @@ impl<D: 'static> Exchange<D> {
                 }
                 Ok(None) => {}
             }
-            match socket.read(&mut buf) {
-                Ok(0) => return Step::End(HelloEnd::Failed(HelloFailure::Closed)),
-                Ok(read) => {
+            match nonblocking::read(socket, &mut buf) {
+                Ok(Got::End) => return Step::End(HelloEnd::Failed(HelloFailure::Closed)),
+                Ok(Got::Bytes(read)) => {
                     self.tap.bytes(Direction::FromWm, &buf[..read]);
                     input.extend_from_slice(&buf[..read]);
                 }
-                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
-                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                    return Step::Wait(Stage::Reading { input });
-                }
+                Ok(Got::Nothing) => return Step::Wait(Stage::Reading { input }),
                 Err(err) => return Step::End(HelloEnd::Failed(HelloFailure::Io(err))),
             }
         }
@@ -240,22 +238,14 @@ impl<D: 'static> Exchange<D> {
 
     /// Write what the socket takes of the answer; once all of it is out,
     /// the hello ends as `then` says.
-    fn answer(mut socket: &UnixStream, tap: &dyn Tap, mut output: Vec<u8>, then: Then) -> Step {
+    fn answer(socket: &UnixStream, tap: &dyn Tap, mut output: Vec<u8>, then: Then) -> Step {
         while !output.is_empty() {
-            match socket.write(&output) {
-                Ok(0) => {
-                    return Step::End(HelloEnd::Failed(HelloFailure::Io(
-                        io::ErrorKind::WriteZero.into(),
-                    )));
-                }
-                Ok(written) => {
+            match nonblocking::write(socket, &output) {
+                Ok(Sent::Bytes(written)) => {
                     tap.bytes(Direction::ToWm, &output[..written]);
                     output.drain(..written);
                 }
-                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
-                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                    return Step::Wait(Stage::Answering { output, then });
-                }
+                Ok(Sent::Nothing) => return Step::Wait(Stage::Answering { output, then }),
                 Err(err) => return Step::End(HelloEnd::Failed(HelloFailure::Io(err))),
             }
         }

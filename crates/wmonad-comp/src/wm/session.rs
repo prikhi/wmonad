@@ -20,7 +20,7 @@
 //! at its end of file, and the supervisor counts the failure.
 
 use std::cell::RefCell;
-use std::io::{self, ErrorKind, Read, Write};
+use std::io;
 use std::os::unix::net::UnixStream;
 use std::rc::Rc;
 
@@ -38,6 +38,7 @@ use super::cycle::{Answer, Cycles};
 use super::exchange::Agreed;
 use super::tap::{Direction, Tap};
 use crate::log::Clock;
+use crate::nonblocking::{self, Got, Sent};
 
 /// How much may wait to be written to the WM: two frames at the cap.
 pub const OUTPUT_CAP: usize = 2 * FRAME_CAP as usize;
@@ -308,21 +309,16 @@ fn write_out<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
         let mut state = shared.state.borrow_mut();
         let mut failed = None;
         while state.written < state.output.len() {
-            let written = (&state.socket).write(&state.output[state.written..]);
+            let written = nonblocking::write(&state.socket, &state.output[state.written..]);
             match written {
-                Ok(0) => {
-                    failed = Some(io::Error::from(ErrorKind::WriteZero));
-                    break;
-                }
-                Ok(count) => {
+                Ok(Sent::Bytes(count)) => {
                     let from = state.written;
                     state
                         .tap
                         .bytes(Direction::ToWm, &state.output[from..from + count]);
                     state.written += count;
                 }
-                Err(err) if err.kind() == ErrorKind::WouldBlock => break,
-                Err(err) if err.kind() == ErrorKind::Interrupted => {}
+                Ok(Sent::Nothing) => break,
                 Err(err) => {
                     failed = Some(err);
                     break;
@@ -353,15 +349,15 @@ fn on_ready<D: 'static>(
     let token = shared.state.borrow_mut().reader.take();
     // `Read` is for a shared reference to a socket, so the source's copy
     // reads through one.
-    let mut stream: &UnixStream = socket;
+    let stream: &UnixStream = socket;
     let mut buf = [0_u8; 16_384];
     loop {
-        match stream.read(&mut buf) {
-            Ok(0) => {
+        match nonblocking::read(stream, &mut buf) {
+            Ok(Got::End) => {
                 take_frames(shared, data);
                 return closing(shared, SessionEnd::Closed, data);
             }
-            Ok(count) => {
+            Ok(Got::Bytes(count)) => {
                 {
                     let mut state = shared.state.borrow_mut();
                     state.tap.bytes(Direction::FromWm, &buf[..count]);
@@ -374,8 +370,7 @@ fn on_ready<D: 'static>(
                     return PostAction::Remove;
                 }
             }
-            Err(err) if err.kind() == ErrorKind::WouldBlock => break,
-            Err(err) if err.kind() == ErrorKind::Interrupted => {}
+            Ok(Got::Nothing) => break,
             Err(err) => return closing(shared, SessionEnd::Io(err), data),
         }
     }

@@ -20,7 +20,7 @@ use tracing::{info, warn};
 
 use crate::chords::ReservedAction;
 use crate::control::{self, ControlError, ControlSocket};
-use crate::error::HeadlessError;
+use crate::error::{BackendError, HeadlessError};
 use crate::log::Clock;
 use crate::state::{ClientState, Comp, Session};
 use crate::wm::exchange::Agreed;
@@ -57,10 +57,10 @@ impl Headless {
     /// Fails when the event loop, the display or the keyboard cannot be set
     /// up.
     pub fn new(outputs: u32) -> Result<Self, HeadlessError> {
-        let event_loop = EventLoop::try_new().map_err(HeadlessError::EventLoop)?;
+        let event_loop = EventLoop::try_new().map_err(BackendError::EventLoop)?;
         let display =
             Display::new().map_err(|e| HeadlessError::Wayland(std::io::Error::other(e)))?;
-        let comp = Comp::new(&display, event_loop.get_signal()).map_err(HeadlessError::Keyboard)?;
+        let comp = Comp::new(&display, event_loop.get_signal()).map_err(BackendError::Keyboard)?;
         let mut headless = Self {
             event_loop,
             session: Session { display, comp },
@@ -189,7 +189,7 @@ impl Headless {
     pub fn dispatch(&mut self) -> Result<(), HeadlessError> {
         self.event_loop
             .dispatch(Some(Duration::ZERO), &mut self.session)
-            .map_err(HeadlessError::EventLoop)?;
+            .map_err(BackendError::EventLoop)?;
         self.session
             .dispatch_clients()
             .map_err(HeadlessError::Wayland)
@@ -236,9 +236,9 @@ impl Headless {
                     warn!(%err, "could not accept a client");
                 }
             })
-            .map_err(|e| HeadlessError::EventLoop(e.error))?;
+            .map_err(|e| BackendError::EventLoop(e.error))?;
         self.control =
-            Some(control::listen_in_session(&handle, &name).map_err(HeadlessError::Control)?);
+            Some(control::listen_in_session(&handle, &name).map_err(BackendError::Control)?);
         let poll = self
             .session
             .display
@@ -254,7 +254,7 @@ impl Headless {
                     Ok(PostAction::Continue)
                 },
             )
-            .map_err(|e| HeadlessError::EventLoop(e.error))?;
+            .map_err(|e| BackendError::EventLoop(e.error))?;
         info!(socket = ?name, "headless compositor listening");
         self.event_loop
             .run(None, &mut self.session, |session| {
@@ -262,6 +262,7 @@ impl Headless {
                     warn!(%err, "could not flush clients");
                 }
             })
-            .map_err(HeadlessError::EventLoop)
+            .map_err(BackendError::EventLoop)?;
+        Ok(())
     }
 }
