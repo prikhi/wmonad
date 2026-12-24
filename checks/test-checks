@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Table tests for the lint settings: .hlint.yaml, checks/hlint-core.yaml,
-# checks/hlint-runtime.yaml, the workspace lints, clippy.toml and deny.toml,
+# checks/hlint-runtime.yaml, the workspace lints, clippy.toml, deny.toml
+# and .jscpd.json,
 # each run through its tool.
 # Each case either passes or names the reason it must be refused, so a case
 # only counts as caught when the rule it targets catches it. The checks
@@ -219,6 +220,56 @@ hlintclean "a comparison no helper says better" "$root/.hlint.yaml" FixtureTest 
     $'module FixtureTest where\n\na = xs @?= [1]\nb = f x @?= Just 2\n'
 hlintclean "the assertion library's own tests call both forms" "$root/.hlint.yaml" Main \
     $'module Main where\n\no = void (assertMatch "x" p y)\np1 = void (assertRight "x" y)\nq = void (assertLeft "x" y)\nr = void (assertJust "x" y)\ns = void (assertOne "x" y)\nt = void (assertNonEmpty "x" y)\n'
+# The copy detector's settings (.jscpd.json): it finds one real copy in
+# each language, and no copy under an ignored folder or made only of the
+# lines a skipped pattern covers. Each setting changes what it finds.
+rustcopy() { # $1 name stem
+    printf 'fn %s(x: u64, y: u64) -> u64 {\n    let a = x.wrapping_mul(31).wrapping_add(y);\n    let b = a.rotate_left(7) ^ x;\n    let c = b.wrapping_sub(y).wrapping_mul(17);\n    let d = c ^ (c >> 13) ^ (a << 3);\n    d.wrapping_add(a).wrapping_add(%s)\n}\n' "$1" "$1_k"
+}
+hscopy() {
+    printf '%s :: Int -> Int -> Int\n%s x y =\n    let a = x * 31 + y\n        b = a `div` 7 + x\n        c = (b - y) * 17\n        d = c + (c `mod` 13) + (a * 3)\n     in d + a + b + %s\n' "$1" "$1" "$1K"
+}
+copyput() { mkdir -p "$(dirname "$1")" && cat >"$1"; }
+copypair() { # $1 $2 paths, $3 body (stdin of a generator name and arg)
+    local body; body=$($3 "$4")
+    printf '%s\n' "$body" | copyput "$1"; printf '%s\n' "$body" | copyput "$2"
+}
+copyfixture() {
+    local d=$1
+    rm -rf "$d" && mkdir -p "$d"
+    copypair "$d/crates/a.rs" "$d/crates/b.rs" rustcopy shared
+    copypair "$d/haskell/A.hs" "$d/haskell/B.hs" hscopy shared
+    copypair "$d/crates/wmonad-proto/src/generated/x.rs" "$d/crates/wmonad-proto/src/generated/y.rs" rustcopy gen
+    copypair "$d/crates/wmonad-proto/src/fixture/x.rs" "$d/crates/wmonad-proto/src/fixture/y.rs" rustcopy fix
+    copypair "$d/haskell/wmonad/runtime/WMonad/Protocol/Generated/X.hs" "$d/haskell/wmonad/runtime/WMonad/Protocol/Generated/Y.hs" hscopy gen
+    copypair "$d/haskell/wmonad/test/WMonad/Protocol/Fixture/X.hs" "$d/haskell/wmonad/test/WMonad/Protocol/Fixture/Y.hs" hscopy fix
+    copypair "$d/haskell/wmonad/test/WMonad/Protocol/Gen/X.hs" "$d/haskell/wmonad/test/WMonad/Protocol/Gen/Y.hs" hscopy gn
+    local i lines
+    lines=""; for i in 1 2 3 4 5 6 7 8; do lines+="use alpha::beta::{gamma, delta, epsilon, zeta};"$'\n'; done
+    printf '%sfn u1() {}\n' "$lines" | copyput "$d/crates/u1.rs"; printf '%sfn u2() {}\n' "$lines" | copyput "$d/crates/u2.rs"
+    lines=""; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do lines+="pub(crate) mod alpha_$i;"$'\n'; done
+    printf '%sfn m1() {}\n' "$lines" | copyput "$d/crates/m1.rs"; printf '%sfn m2() {}\n' "$lines" | copyput "$d/crates/m2.rs"
+    lines=""; for i in 1 2 3 4 5 6 7 8; do lines+="#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]"$'\n'; done
+    printf '%sstruct S1;\n' "$lines" | copyput "$d/crates/s1.rs"; printf '%sstruct S2;\n' "$lines" | copyput "$d/crates/s2.rs"
+    lines=""; for i in 1 2 3 4 5 6 7 8; do lines+="import Data.Map.Strict$i (Map, empty, insert, lookup, member)"$'\n'; done
+    printf 'module I1 where\n\n%s\ni1 :: Int\ni1 = 1\n' "$lines" | copyput "$d/haskell/I1.hs"; printf 'module I2 where\n\n%s\ni2 :: Int\ni2 = 2\n' "$lines" | copyput "$d/haskell/I2.hs"
+    lines=""; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do lines+="    exportA$i, exportB$i, exportC$i,"$'\n'; done
+    printf 'module H1 (\n%s) where\n\nh1 :: Int\nh1 = 1\n' "$lines" | copyput "$d/haskell/H1.hs"; printf 'module H2 (\n%s) where\n\nh2 :: Int\nh2 = 2\n' "$lines" | copyput "$d/haskell/H2.hs"
+    lines=""; for i in 1 2 3 4 5 6 7 8; do lines+="    deriving stock (Eq, Ord, Show, Read, Bounded, Enum)"$'\n'; done
+    printf 'module D1 where\n\ndata T1 = T1\n%s' "$lines" | copyput "$d/haskell/D1.hs"; printf 'module D2 where\n\ndata T2 = T2\n%s' "$lines" | copyput "$d/haskell/D2.hs"
+    lines=""; for i in 1 2 3 4 5 6 7 8; do lines+="{-# LANGUAGE DerivingStrategies, OverloadedStrings, LambdaCase #-}"$'\n'; done
+    printf '%smodule P1 where\n\np1 :: Int\np1 = 1\n' "$lines" | copyput "$d/haskell/P1.hs"; printf '%smodule P2 where\n\np2 :: Int\np2 = 2\n' "$lines" | copyput "$d/haskell/P2.hs"
+}
+# copypairs DIR: each copy jscpd reports in DIR, as "first~second", sorted.
+copypairs() {
+    (cd "$1" && jscpd 2>&1) | awk '/^ - /{a=$2} /^   [^ ]/{if(a!=""){print a"~"$1; a=""}}' | sort
+}
+if runs jscpd; then
+    copyfixture "$scratch/copies" && cp "$root/.jscpd.json" "$scratch/copies/.jscpd.json"
+    found=$(copypairs "$scratch/copies")
+    [[ $found == $'crates/a.rs~crates/b.rs\nhaskell/A.hs~haskell/B.hs' ]]
+    expect pass "jscpd: the copies the settings find" $? "$found"
+fi
 clocks=$'module Fixture where\n\na = getCurrentTime\nb = getPOSIXTime\nc = getZonedTime\nd = getCurrentTimeZone\ne = getMonotonicTime\nf = getMonotonicTimeNSec\ng = getCPUTime\nh = randomIO\ni = randomRIO r\nj = newStdGen\nk = getStdGen\nl = initStdGen\nm = newSMGen\nn = initSMGen\n'
 hlintbans "clocks and random sources in the core" "$checks/hlint-core.yaml" "$clocks" \
     getCurrentTime getPOSIXTime getZonedTime getCurrentTimeZone getMonotonicTime \

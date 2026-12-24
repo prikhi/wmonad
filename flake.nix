@@ -209,6 +209,23 @@
             }
           );
 
+          # No code is copied, and no comment switches the copy detector off
+          # (ADR 0036, checks/copies), in the tracked files as the flake sees
+          # them.
+          wmonad-copies =
+            pkgs.runCommand "wmonad-copies"
+              {
+                nativeBuildInputs = [
+                  inputs'.jscpd.packages.jscpd
+                  pkgs.bash
+                ];
+              }
+              ''
+                cd ${./.}
+                bash checks/copies
+                touch $out
+              '';
+
           # The docs meet their plain-language standard, and the Haskell in
           # the docs for people matches snippet files that typecheck.
           wmonad-xtask-docs =
@@ -359,6 +376,7 @@
                   haskellPackages.hlint
                   rustToolchain
                   pkgs.cargo-deny
+                  inputs'.jscpd.packages.jscpd
                 ];
               }
               ''
@@ -367,6 +385,7 @@
                 cp ${./Cargo.toml} Cargo.toml && cp ${./clippy.toml} clippy.toml
                 cp ${./deny.toml} deny.toml
                 cp ${./.hlint.yaml} .hlint.yaml
+                cp ${./.jscpd.json} .jscpd.json
                 ${script}
                 touch $out
               '';
@@ -554,6 +573,7 @@
               wmonad-deny
               wmonad-doc-tests
               wmonad-gen
+              wmonad-copies
               wmonad-unsafe-crates
               wmonad-xtask-docs
               ;

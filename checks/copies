@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# The copy check (ADR 0036): jscpd finds no copied code in the Rust and the
+# Haskell (.jscpd.json), and no tracked file holds jscpd's switch-off
+# comment, so no comment turns the check off. `just copies` and the flake
+# check `wmonad-copies` run it from the repository's root.
+set -euo pipefail
+
+jscpd --exit-code
+# Written in two parts, so that this script does not match itself.
+start="jscpd:ignore""-start" end="jscpd:ignore""-end"
+if command -v git >/dev/null && git rev-parse --git-dir >/dev/null 2>&1; then
+    found=$(git grep -nIF -e "$start" -e "$end" || true)
+else
+    # The flake check has no git: its tree is the tracked files.
+    found=$(grep -rnIF -e "$start" -e "$end" . || true)
+fi
+if [[ -n $found ]]; then
+    printf '%s\n' "$found"
+    echo "copies: jscpd's switch-off comment is refused (ADR 0036): move the copy into one place, or ask to change .jscpd.json" >&2
+    exit 1
+fi
