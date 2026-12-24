@@ -113,6 +113,7 @@ library runtime
     WMonad.Runtime.Frame
     WMonad.Runtime.Hello
     WMonad.Runtime.Log
+    WMonad.Runtime.LogQueue
     WMonad.Runtime.Manage
     WMonad.Runtime.Run
     WMonad.Runtime.Socket
@@ -215,6 +216,7 @@ test-suite wmonad-test
     HelloTest
     IndexedMapTest
     LayoutTest
+    LogQueueTest
     LogTest
     ManageTest
     ModelTagsTest
@@ -224,6 +226,7 @@ test-suite wmonad-test
     RunTest
     SocketTest
     StartTest
+    VectorsTest
     VersionTest
     WMonad.Core.Log.InternalTest
     WMonad.Protocol.Fixture.Other
@@ -231,6 +234,8 @@ test-suite wmonad-test
     WMonad.Protocol.Fixture.Version
     WMonad.Protocol.Gen.Fixture
     WMonad.Protocol.Gen.Generated
+    WMonad.Protocol.Vector
+    WMonad.Protocol.Vector.Generated
     WMonad.Runtime.Control.InternalTest
     WMonad.Test
     WMonad.Test.Bytes

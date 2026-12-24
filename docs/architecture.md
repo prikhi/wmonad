@@ -612,7 +612,8 @@ Checks:
   schema linter and compatibility checker), which refuse
   a change that keeps protobuf's encoding but changes CBOR's
 - golden bytes for the hello (saved expected output to compare against)
-- a vector corpus that each side writes and the other reads
+- the shared vectors, which the generator writes once and both sides
+  decode (ADR 0007)
 - fuzzing of the Rust decoder
 - round-trip properties of every message in both languages, over the
   generated generators
@@ -1736,8 +1737,8 @@ logs and screenshots from a real user session never enter the repository.
 test process, asserting text snapshots. Fake WM binaries exercise every
 fallback path. Pixel goldens use the CPU pixman renderer.
 
-**Protocol corpus.** Both languages read every vector. Frames from old
-releases must still decode.
+**Protocol corpus.** Both languages read every vector. The vectors of an
+older protocol version stay, and must still decode.
 
 **Nested, session fakes, hardware.** Daily development uses the nested
 backend. There are no VM tests. The session side (logind and libseat,

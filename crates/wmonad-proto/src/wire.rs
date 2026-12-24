@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 use std::collections::TryReserveError;
 
-use cbor4ii::core::dec::{self, Decode, IgnoredAny};
+use cbor4ii::core::dec::{self, Decode};
 use cbor4ii::core::enc::{self, Encode};
 use cbor4ii::core::types::{Array, Bytes, Map};
 use cbor4ii::core::utils::{BufWriter, SliceReader};
@@ -225,11 +225,91 @@ pub(crate) fn entries(
     Ok(())
 }
 
-/// Skip a value this build does not know.
+/// Skip a value this build does not know: any well-formed CBOR item, of
+/// every major type, with definite or indefinite lengths at any depth up to
+/// [`SKIP_DEPTH`] (ADR 0034's CBOR profile).
 pub(crate) fn skip(r: &mut Reader<'_>) -> Result<(), DecodeError> {
-    IgnoredAny::decode(r)
-        .map(drop)
-        .map_err(cbor("an unknown value"))
+    let Ok(rest) = dec::Read::fill(r, usize::MAX);
+    let length = item_length(rest.as_ref()).map_err(|reason| DecodeError::Cbor {
+        at: "an unknown value",
+        reason: reason.to_owned(),
+    })?;
+    dec::Read::advance(r, length);
+    Ok(())
+}
+
+/// How deep [`skip`] follows arrays, maps, tags and indefinite strings
+/// inside an unknown value.
+pub(crate) const SKIP_DEPTH: usize = 256;
+
+/// What an open container of an unknown value still holds.
+enum Open {
+    /// This many items more.
+    Items(u64),
+    /// Items until a break.
+    UntilBreak,
+}
+
+/// How many bytes the one CBOR item at the start of `bytes` takes, or why it
+/// is not one well-formed item.
+fn item_length(bytes: &[u8]) -> Result<usize, &'static str> {
+    let mut pos = 0_usize;
+    let mut open = vec![Open::Items(1)];
+    while let Some(top) = open.last_mut() {
+        match top {
+            Open::Items(0) => {
+                open.pop();
+                continue;
+            }
+            Open::Items(n) => *n -= 1,
+            Open::UntilBreak => {}
+        }
+        let initial = *bytes.get(pos).ok_or("the bytes end inside an item")?;
+        pos += 1;
+        if initial == 0xff {
+            if matches!(open.last(), Some(Open::UntilBreak)) {
+                open.pop();
+                continue;
+            }
+            return Err("a break outside an indefinite length");
+        }
+        let major = initial >> 5;
+        let argument = match initial & 0x1f {
+            info @ 0..=23 => Some(u64::from(info)),
+            info @ 24..=27 => {
+                let size = 1_usize << (info - 24);
+                let field = bytes
+                    .get(pos..pos + size)
+                    .ok_or("the bytes end inside a head")?;
+                pos += size;
+                Some(field.iter().fold(0_u64, |n, b| (n << 8) | u64::from(*b)))
+            }
+            31 if (2..=5).contains(&major) => None,
+            _ => return Err("a head with a reserved argument"),
+        };
+        let pushed = match (major, argument) {
+            (0 | 1 | 7, _) => None,
+            (2 | 3, Some(length)) => {
+                let length = usize::try_from(length).map_err(|_too_long| "a string past memory")?;
+                pos = pos
+                    .checked_add(length)
+                    .filter(|end| *end <= bytes.len())
+                    .ok_or("the bytes end inside a string")?;
+                None
+            }
+            (_, None) => Some(Open::UntilBreak),
+            (4, Some(count)) => Some(Open::Items(count)),
+            (5, Some(count)) => Some(Open::Items(count.saturating_mul(2))),
+            (_, Some(_)) => Some(Open::Items(1)),
+        };
+        if let Some(container) = pushed {
+            if open.len() > SKIP_DEPTH {
+                return Err("an unknown value nests deeper than a reader follows");
+            }
+            open.push(container);
+        }
+    }
+    Ok(pos)
 }
 
 /// Store a field's value, refusing a key seen before.
@@ -393,5 +473,82 @@ pub(crate) fn from_bytes<T: Wire>(bytes: &[u8]) -> Result<T, DecodeError> {
     match rest.as_ref().len() {
         0 => Ok(value),
         count => Err(DecodeError::Trailing { count }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_item_of_each_kind_is_measured_whole() {
+        for (bytes, length) in [
+            (&[0x17][..], 1),
+            (&[0x18, 0xff, 0x00][..], 2),
+            (&[0x3b, 0, 0, 0, 0, 0, 0, 0, 1][..], 9),
+            (&[0x42, 1, 2, 0x00][..], 3),
+            (&[0x5f, 0x41, 1, 0xff, 0x00][..], 4),
+            (&[0x7f, 0x61, b'a', 0xff][..], 4),
+            (&[0x82, 0x01, 0x81, 0x02, 0x00][..], 4),
+            (&[0x9f, 0x01, 0x9f, 0xff, 0xff][..], 5),
+            (&[0xa1, 0x01, 0xa0][..], 3),
+            (&[0xbf, 0x01, 0x02, 0xff][..], 4),
+            (&[0xc1, 0x00][..], 2),
+            (&[0xdb, 0, 0, 1, 0, 0, 0, 0, 0, 0x00][..], 10),
+            (&[0xf7][..], 1),
+            (&[0xf8, 0xff][..], 2),
+            (&[0xf9, 0x3e, 0x00][..], 3),
+            (&[0xfb, 0, 0, 0, 0, 0, 0, 0, 0][..], 9),
+        ] {
+            assert_eq!(item_length(bytes), Ok(length), "{bytes:02x?}");
+        }
+    }
+
+    #[test]
+    fn an_item_that_is_not_well_formed_is_refused() {
+        for (bytes, why) in [
+            (&[][..], "the bytes end inside an item"),
+            (&[0x19, 0x01][..], "the bytes end inside a head"),
+            (&[0x43, 1, 2][..], "the bytes end inside a string"),
+            (&[0x82, 0x01][..], "the bytes end inside an item"),
+            (&[0xff][..], "a break outside an indefinite length"),
+            (&[0x81, 0xff][..], "a break outside an indefinite length"),
+            (&[0x1c][..], "a head with a reserved argument"),
+            (&[0x1f][..], "a head with a reserved argument"),
+            (&[0xdf][..], "a head with a reserved argument"),
+        ] {
+            assert_eq!(item_length(bytes), Err(why), "{bytes:02x?}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_value_nests_only_so_deep() {
+        // Positive control: as deep as a reader follows.
+        let mut deep = vec![0x81; SKIP_DEPTH];
+        deep.push(0x00);
+        assert_eq!(item_length(&deep), Ok(SKIP_DEPTH + 1));
+        let mut deeper = vec![0x81; SKIP_DEPTH + 1];
+        deeper.push(0x00);
+        assert_eq!(
+            item_length(&deeper),
+            Err("an unknown value nests deeper than a reader follows")
+        );
+    }
+
+    #[test]
+    fn a_skip_moves_the_reader_past_one_item() {
+        let bytes = [0x9f, 0xf8, 0x20, 0xff, 0x07];
+        let mut r = Reader::new(&bytes);
+        skip(&mut r).unwrap();
+        let Ok(rest) = dec::Read::fill(&mut r, usize::MAX);
+        assert_eq!(rest.as_ref(), [0x07]);
+        let mut bad = Reader::new(&[0xff]);
+        assert!(matches!(
+            skip(&mut bad),
+            Err(DecodeError::Cbor {
+                at: "an unknown value",
+                ..
+            })
+        ));
     }
 }

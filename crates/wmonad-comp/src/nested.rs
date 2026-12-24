@@ -19,7 +19,7 @@ use smithay::wayland::socket::ListeningSocketSource;
 use tracing::{info, warn};
 
 use crate::control;
-use crate::error::NestedError;
+use crate::error::{BackendError, NestedError};
 use crate::state::{ClientState, Comp, Session};
 use crate::wm::link::supervise_wm;
 use crate::wm::supervisor::WmCommand;
@@ -44,9 +44,9 @@ pub fn run(
     wm: Option<WmCommand>,
 ) -> Result<(), NestedError> {
     let mut event_loop: EventLoop<'static, Session> =
-        EventLoop::try_new().map_err(NestedError::EventLoop)?;
+        EventLoop::try_new().map_err(BackendError::EventLoop)?;
     let display = Display::new().map_err(|e| NestedError::Wayland(std::io::Error::other(e)))?;
-    let comp = Comp::new(&display, event_loop.get_signal()).map_err(NestedError::Keyboard)?;
+    let comp = Comp::new(&display, event_loop.get_signal()).map_err(BackendError::Keyboard)?;
     let mut session = Session { display, comp };
     session.comp.log_filter = Some(log_filter);
     session.comp.log_hub = Some(log_hub);
@@ -62,8 +62,8 @@ pub fn run(
                 warn!(%err, "could not accept a client");
             }
         })
-        .map_err(|e| NestedError::EventLoop(e.error))?;
-    let _control = control::listen_in_session(&handle, &name).map_err(NestedError::Control)?;
+        .map_err(|e| BackendError::EventLoop(e.error))?;
+    let _control = control::listen_in_session(&handle, &name).map_err(BackendError::Control)?;
     if let Some(command) = wm {
         let tap: std::rc::Rc<dyn crate::wm::tap::Tap> =
             std::rc::Rc::<crate::wm::tap::TapSlot>::clone(&session.comp.wm.tap);
@@ -83,7 +83,7 @@ pub fn run(
                 Ok(PostAction::Continue)
             },
         )
-        .map_err(|e| NestedError::EventLoop(e.error))?;
+        .map_err(|e| BackendError::EventLoop(e.error))?;
 
     let (mut backend, window_events) =
         winit::init::<GlesRenderer>().map_err(NestedError::Window)?;
@@ -100,7 +100,7 @@ pub fn run(
             WinitEvent::Focus(false) => state.comp.release_held_keys(InputTime::now()),
             WinitEvent::Focus(true) => {}
         })
-        .map_err(|e| NestedError::EventLoop(e.error))?;
+        .map_err(|e| BackendError::EventLoop(e.error))?;
 
     info!(socket = ?name, "nested compositor listening; run clients with WAYLAND_DISPLAY set to it");
     event_loop
@@ -109,7 +109,8 @@ pub fn run(
                 warn!(%err, "could not flush clients");
             }
         })
-        .map_err(NestedError::EventLoop)
+        .map_err(BackendError::EventLoop)?;
+    Ok(())
 }
 
 /// Draw the windows on the nested output and tell clients a frame passed.

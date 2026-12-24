@@ -153,3 +153,20 @@ frames dump without a schema.
   decides, which the owner accepted in session (#369).
 - 2026-12-23: the generator also writes the tests' generators and round
   trips of every message, as the owner ruled in session (#15).
+- 2026-12-23: the vectors' form, as the owner ruled in session ("sure,
+  sgtm", #19). `just gen` writes a missing vector once, from one fixed
+  sample of its message, and never rewrites one. Each message that
+  travels in a frame has
+  `protocol/vectors/<major>.<minor>/<family>/<Message>.cbor`, the bytes a
+  reader is given, and `<Message>.expected.cbor`, the canonical bytes of
+  the value it must decode them to. They differ only by unknown keys.
+  Every message carries keys no schema can name, from 2^29, past
+  protobuf's field numbers. Their values are of every CBOR type and every
+  indefinite length, some nested, in each of the message's maps but a
+  oneof's (ADR 0034's conformance).
+  Both languages decode both files, compare the values, and re-encode the
+  expected bytes exactly. `protocol/vectors/invalid/` holds frames for a
+  frame reader: one cut short, one of an unknown type and one over the
+  cap. A vector is frozen once it is on `master`, under its version. Only
+  the current major's vectors are decoded: a new major is a new wire, and
+  an older major's vectors stay as files.
