@@ -132,9 +132,11 @@ fn standard_for(relative: &Path) -> Standard {
     if agents { STE } else { ISO }
 }
 
-/// A line's prose: code spans, links and emphasis reduced to words.
-fn plain(line: &str) -> String {
-    let line = CODE_SPAN.replace_all(line, "code");
+/// A block's prose: code spans, links and emphasis reduced to words. It
+/// reads the block's lines joined, as Markdown does, so a span or a link
+/// may wrap from one line to the next.
+fn plain(block: &str) -> String {
+    let line = CODE_SPAN.replace_all(block, "code");
     let line = INLINE_LINK.replace_all(&line, "$1");
     let line = REFERENCE_LINK.replace_all(&line, "$1");
     line.replace("**", "").replace('*', "")
@@ -152,7 +154,7 @@ impl Blocks {
     /// End the block being read, if any.
     fn flush(&mut self) {
         if !self.lines.is_empty() {
-            self.found.push((self.start, self.lines.join(" ")));
+            self.found.push((self.start, plain(&self.lines.join(" "))));
         }
         self.lines.clear();
     }
@@ -183,7 +185,7 @@ fn blocks(text: &str) -> Vec<(usize, String)> {
         if blocks.lines.is_empty() {
             blocks.start = index + 1;
         }
-        blocks.lines.push(plain(&LIST_ITEM.replace(line, "")));
+        blocks.lines.push(LIST_ITEM.replace(line, "").into_owned());
     }
     blocks.flush();
     blocks.found
@@ -350,6 +352,15 @@ mod tests {
             broken("AGENTS.md", SEVEN),
             [Broken::LongParagraph { sentences: 7 }]
         );
+    }
+
+    #[test]
+    fn a_code_span_may_wrap_across_lines() {
+        let text = "- Speed is not the reason. The 16 `xtask` lines of `_check-fast` took\n  \
+                    1.72 s warm in all, each run as `cargo run -q --locked -p xtask --\n  \
+                    CHECK` with `date` around it, on 2026-12-24. A `cargo run` start costs\n  \
+                    about 0.045 s, so one call saves about 0.7 s.\n";
+        assert_eq!(broken("docs/a.md", text), []);
     }
 
     #[test]
