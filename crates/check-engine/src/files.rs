@@ -12,6 +12,16 @@ use thiserror::Error;
 #[error("could not list the files git knows about: {0}")]
 pub struct ListError(String);
 
+/// Git could not start, or exited with a failure.
+#[derive(Debug, Clone, Error)]
+#[error("git {args} failed: {reason}")]
+pub struct GitError {
+    /// The git arguments, joined by spaces.
+    pub args: String,
+    /// What git printed on stderr, trimmed, or why it could not start.
+    pub reason: String,
+}
+
 /// A file could not be read, or is not UTF-8 text.
 #[derive(Debug, Error)]
 #[error("could not read {path}: {source}", path = .path.display())]
@@ -42,6 +52,30 @@ pub fn git(dir: &Path) -> Command {
     git
 }
 
+/// Git, run in `dir` with `args` as [`git`] runs it: what it printed on
+/// stdout, with any bytes that are not UTF-8 replaced.
+///
+/// # Errors
+///
+/// Fails when git cannot start or exits with a failure.
+pub fn git_stdout(dir: &Path, args: &[&str]) -> Result<String, GitError> {
+    let failed = |reason: String| GitError {
+        args: args.join(" "),
+        reason,
+    };
+    let out = git(dir)
+        .args(args)
+        .output()
+        .map_err(|err| failed(err.to_string()))?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        Err(failed(
+            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        ))
+    }
+}
+
 /// The files that git tracks under `root`, or would track, as paths from
 /// `root`: `git ls-files -co --exclude-standard`.
 ///
@@ -49,16 +83,9 @@ pub fn git(dir: &Path) -> Command {
 ///
 /// Fails when git cannot start or refuses.
 pub fn list(root: &Path) -> Result<Vec<PathBuf>, ListError> {
-    let out = git(root)
-        .args(["ls-files", "-z", "-co", "--exclude-standard"])
-        .output()
-        .map_err(|err| ListError(err.to_string()))?;
-    if !out.status.success() {
-        return Err(ListError(
-            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        ));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout)
+    let listed = git_stdout(root, &["ls-files", "-z", "-co", "--exclude-standard"])
+        .map_err(|err| ListError(err.reason))?;
+    Ok(listed
         .split('\0')
         .filter(|name| !name.is_empty())
         .map(PathBuf::from)
@@ -162,6 +189,60 @@ mod tests {
             "not a git repository",
             &err.to_string()
         );
+    }
+
+    #[test]
+    fn git_stdout_gives_what_git_printed_on_stdout() {
+        let dir = tree(&[("a.md", "")]);
+        run_git(dir.path(), &["init", "-q"]);
+        assert_eq!(
+            assert_ok!(
+                "the output of a git run",
+                git_stdout(dir.path(), &["rev-parse", "--is-inside-work-tree"])
+            ),
+            "true\n"
+        );
+    }
+
+    #[test]
+    fn git_stdout_leaves_out_what_git_printed_on_stderr() {
+        let dir = tree(&[("a.md", "")]);
+        run_git(dir.path(), &["init", "-q"]);
+        // git says "Switched to a new branch" on stderr, and nothing on
+        // stdout.
+        assert_eq!(
+            assert_ok!(
+                "the output of a git run that writes stderr",
+                git_stdout(dir.path(), &["checkout", "-b", "topic"])
+            ),
+            ""
+        );
+    }
+
+    #[test]
+    fn git_stdout_gives_the_arguments_and_the_trimmed_stderr_of_a_refusal() {
+        let dir = tree(&[("a.md", "")]);
+        let err = assert_err!(
+            "the output of git outside a repository",
+            git_stdout(dir.path(), &["rev-parse", "HEAD"])
+        );
+        assert_eq!(err.args, "rev-parse HEAD");
+        assert_contains!("the reason", "not a git repository", &err.reason);
+        assert_eq!(err.reason, err.reason.trim());
+        assert_eq!(
+            err.to_string(),
+            format!("git rev-parse HEAD failed: {}", err.reason)
+        );
+    }
+
+    #[test]
+    fn git_stdout_in_a_folder_that_is_not_there_could_not_start() {
+        let dir = tree(&[]);
+        let err = assert_err!(
+            "the output of git in a missing folder",
+            git_stdout(&dir.path().join("missing"), &["status"])
+        );
+        assert_contains!("the reason", "No such file or directory", &err.reason);
     }
 
     #[test]

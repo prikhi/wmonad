@@ -140,10 +140,7 @@ pub(crate) fn run(root: &Path, path: &Path) -> Result<Vec<CommitMsg>, ReadError>
 
 /// Whether git is making a merge commit, which keeps git's own wording.
 fn merging(root: &Path) -> bool {
-    files::git(root)
-        .args(["rev-parse", "-q", "--verify", "MERGE_HEAD"])
-        .output()
-        .is_ok_and(|out| out.status.success())
+    files::git_stdout(root, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok()
 }
 
 /// The first rule `text` breaks, as git keeps it: without comment lines

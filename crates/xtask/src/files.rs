@@ -8,8 +8,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use thiserror::Error;
 
-use crate::command;
-
 /// Git could not list what changed since a base.
 #[derive(Debug, Error)]
 #[error("could not list the changes since {base}: {reason}")]
@@ -22,7 +20,7 @@ pub(crate) struct ChangedError {
 
 pub(crate) use check_engine::files::ReadError;
 
-pub(crate) use check_engine::files::git;
+pub(crate) use check_engine::files::{GitError, git_stdout};
 
 /// The files that differ in `dir` from where its branch left `base`:
 /// committed, staged, unstaged and untracked, as paths from the repository
@@ -34,9 +32,9 @@ pub(crate) use check_engine::files::git;
 /// changes.
 pub(crate) fn changed_since(dir: &Path, base: &str) -> Result<Vec<String>, ChangedError> {
     let run = |args: &[&str]| {
-        command::stdout(git(dir).args(args)).map_err(|e| ChangedError {
+        git_stdout(dir, args).map_err(|e| ChangedError {
             base: base.to_owned(),
-            reason: e.to_string(),
+            reason: e.reason,
         })
     };
     let left = run(&["merge-base", base, "HEAD"])?;

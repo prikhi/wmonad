@@ -7,10 +7,8 @@
 use std::path::Path;
 
 use check_engine::{Place, Refusal};
-use thiserror::Error;
 
-use crate::command;
-use crate::files;
+use crate::files::{GitError, git_stdout};
 
 /// Paths whose changes users see. The docs site joins this list when it
 /// exists.
@@ -82,27 +80,17 @@ impl Changelog {
     }
 }
 
-/// Git could not compare the branch with its base.
-#[derive(Debug, Error)]
-#[error("git {args} failed: {reason}")]
-pub(crate) struct ChangelogError {
-    /// The git arguments.
-    args: String,
-    /// What git said, or why it could not run.
-    reason: String,
-}
-
 /// Check the branch checked out in `dir` against `base`, the branch it
 /// merges into, such as `origin/master`.
 ///
 /// # Errors
 ///
 /// Fails when git cannot find the merge base or list the changes.
-pub(crate) fn run(dir: &Path, base: &str) -> Result<Vec<Changelog>, ChangelogError> {
-    let merge_base = git(dir, &["merge-base", base, "HEAD"])?;
+pub(crate) fn run(dir: &Path, base: &str) -> Result<Vec<Changelog>, GitError> {
+    let merge_base = git_stdout(dir, &["merge-base", base, "HEAD"])?;
     let merge_base = merge_base.trim();
-    let changed = git(dir, &["diff", "--name-only", merge_base, "HEAD"])?;
-    let added = git(
+    let changed = git_stdout(dir, &["diff", "--name-only", merge_base, "HEAD"])?;
+    let added = git_stdout(
         dir,
         &["diff", "--name-only", "--diff-filter=A", merge_base, "HEAD"],
     )?;
@@ -120,7 +108,7 @@ pub(crate) fn run(dir: &Path, base: &str) -> Result<Vec<Changelog>, ChangelogErr
         .collect();
     let mut refusals = Vec::new();
     for fragment in fragments.iter().filter(|p| p.ends_with(INTERNAL)) {
-        let text = git(dir, &["show", &format!("HEAD:{fragment}")])?;
+        let text = git_stdout(dir, &["show", &format!("HEAD:{fragment}")])?;
         if !has_reason(&text) {
             refusals.push(Changelog::NoReason {
                 fragment: (*fragment).to_owned(),
@@ -144,14 +132,6 @@ fn has_reason(text: &str) -> bool {
         .filter(|word| word.chars().any(char::is_alphabetic))
         .count()
         >= REASON_WORDS
-}
-
-/// Run git with `args` in `dir`, and return what it printed.
-fn git(dir: &Path, args: &[&str]) -> Result<String, ChangelogError> {
-    command::stdout(files::git(dir).args(args)).map_err(|e| ChangelogError {
-        args: args.join(" "),
-        reason: e.to_string(),
-    })
 }
 
 #[cfg(test)]
