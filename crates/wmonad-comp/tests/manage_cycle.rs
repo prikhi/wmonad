@@ -16,13 +16,12 @@ use std::time::Duration;
 use jiff::Timestamp;
 use smithay::reexports::calloop::EventLoop;
 use test_assert::assert_matches;
-use wmonad_comp::wm::exchange::Agreed;
 use wmonad_comp::wm::session::{SessionEnd, SessionReport, WmSession};
 use wmonad_comp::wm::tap::{Direction, NoTap, Tap};
 use wmonad_proto::frame::{self, FrameError};
 use wmonad_proto::generated::log::{Level, LogBatch, LogFilterSet, LogRecord, Threshold};
 use wmonad_proto::generated::session::{
-    Command, Event, FRAME_CAP, HelloAck, ManageFinish, ManageStart, SessionStart,
+    Command, Event, FRAME_CAP, ManageFinish, ManageStart, SessionStart,
 };
 use wmonad_proto::generated::windows::{Closed, Opened, Props, Raise};
 use wmonad_proto::wire::Framed as _;
@@ -54,14 +53,8 @@ impl Run {
     #[track_caller]
     fn tapped(rest: Vec<u8>, tap: Rc<dyn Tap>) -> Self {
         let event_loop = EventLoop::try_new().expect("make an event loop");
-        let (socket, wm) = FakeWm::pair();
-        socket.set_nonblocking(true).expect("a non-blocking socket");
+        let (agreed, wm) = FakeWm::agreed(rest);
         let clock = FakeClock::at(Timestamp::UNIX_EPOCH);
-        let agreed = Agreed {
-            ack: HelloAck { major: 1, minor: 0 },
-            socket,
-            rest,
-        };
         let session = WmSession::open(
             &event_loop.handle(),
             agreed,

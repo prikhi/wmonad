@@ -23,7 +23,6 @@ use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_ba
 use wmonad_comp::chords::ReservedAction;
 use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{Hub, Level, LiveFilter, Location, Process, Value};
-use wmonad_comp::wm::exchange::Agreed;
 use wmonad_comp::wm::tap::Direction;
 use wmonad_proto::generated::log::{
     Level as WireLevel, LogBatch, LogDirective, LogField, LogFilterSet, LogLocation,
@@ -464,16 +463,8 @@ fn waits_control_dump_state_lists_a_mapped_window() {
 /// runs the manage cycle, and the fake plays the WM.
 #[track_caller]
 fn join_fake_wm(headless: &mut Headless) -> FakeWm {
-    let (socket, wm) = FakeWm::pair();
-    socket.set_nonblocking(true).expect("a non-blocking socket");
-    headless.join_wm(
-        Agreed {
-            ack: HelloAck { major: 1, minor: 0 },
-            socket,
-            rest: Vec::new(),
-        },
-        FakeClock::at(jiff::Timestamp::UNIX_EPOCH),
-    );
+    let (agreed, wm) = FakeWm::agreed(Vec::new());
+    headless.join_wm(agreed, FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
     wm
 }
 
