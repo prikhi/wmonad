@@ -32,9 +32,10 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
   test done, break the code it covers and watch the test fail. A test that
   cannot fail proves nothing. Mutation testing exists to find such tests.
 - `xtask mutate-configs` turns off each lint setting in turn and runs
-  `checks/test-checks`, and cargo-mutants mutates `xtask`. Check-fast and
-  CI on a pull request mutate the `xtask` lines a branch changes against
-  `master`. Check-fast runs `checks/test-checks` and `mutate-configs`
+  `checks/test-checks`, and cargo-mutants mutates `xtask`, `check-engine`,
+  `check-engine-test-support` and `test-assert`. Check-fast and CI on a
+  pull request mutate the lines of those crates that a branch changes
+  against `master`. Check-fast runs `checks/test-checks` and `mutate-configs`
   only when the branch changes a lint setting, `checks/`, the toolchain or
   the code that makes the mutants.
   CI on a pull request runs `mutate-configs` on the same condition, which
@@ -90,8 +91,11 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
   unit test inside `wmonad-comp` sees a second copy of that crate's types.
   It may use only a helper that takes and returns no type of the crate
   under test, such as one that makes a folder.
-  xtask keeps its own `tests/support`. The `test-assert` crate depends on
-  no wmonad crate, so unit tests use it too.
+  The `test-assert` crate depends on no wmonad crate, so unit tests use
+  it too.
+- The checks' shared test support is the `check-engine-test-support`
+  crate: the scripted runner, the scratch tree and a run of one entry.
+  xtask's `tests/support` adds only what xtask's own tests share.
 - A test of `wmonad-comp` or `wmonad-compositor` starts a fake WM only
   from `wmonad-test-support`'s `FakeWmProgram::command`. The kernel kills
   the fake when the thread that started it ends. Start it from the test's
@@ -117,7 +121,7 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
   takes more than 150% of it. Fix the slow tests, or move them to a later
   tier. Raise a budget only in a pull request that says why.
 - A property sets at most `max-cases` cases in its source
-  (`xtask property-caps`). Raise the count for a long run from outside:
+  (`xtask check property-caps`). Raise the count for a long run from outside:
   `PROPTEST_CASES` or `--hedgehog-tests`.
 - CI caches the Nix store in the GitHub Actions cache, which holds 10 GB.
   Only master saves it, once per commit, and keeps only its newest.

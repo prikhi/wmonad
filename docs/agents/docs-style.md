@@ -16,7 +16,7 @@ Markdown.
 ## Which standard applies
 
 Two plain-language standards apply. Each one fits a different kind of
-text. `xtask prose` counts what can be counted: sentence length,
+text. `xtask check prose` counts what can be counted: sentence length,
 paragraph length in agent files, and semicolons. Its limits are 25 words
 for agent files and 30 words for docs for people. Review covers the
 rest.
@@ -85,7 +85,7 @@ columns and give every code fence a language. Agent files under
 - A Haskell block in a doc for people is a copy of a marked region in a
   file under `docs/snippets/`. The region starts at `-- snippet: NAME`
   and ends at `-- end snippet`, and the file typechecks.
-  `xtask doc-snippets` keeps the doc and the file the same.
+  `xtask check doc-snippets` keeps the doc and the file the same.
 - Pictures come from the headless compositor in CI, not from hand-made
   screenshots. Diagrams are mermaid.
 - Generated pages (config reference, CLI, protocol) are rebuilt from

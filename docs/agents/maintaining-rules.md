@@ -17,7 +17,7 @@ rule came to be.
 | Rules for the code as it is                    | Dates, issue numbers, phrases tied to a time | git history                          |
 | A link to the one place a rule lives           | A copy of another file's rule              | nowhere: link instead                |
 
-`xtask rule-history` refuses dates, issue and pull request references,
+`xtask check rule-history` refuses dates, issue and pull request references,
 records of decisions and quotations in these files. It runs in the pre-commit
 hook and in `just check-fast`.
 

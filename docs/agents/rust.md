@@ -18,6 +18,8 @@ Every other crate is fully safe.
 | `wmonad-test-support` | the compositor tests' shared support, a dev-dependency only | forbidden        |
 | `test-assert`       | the tests' assertions, which depend on no wmonad crate        | forbidden        |
 | `xtask`             | the schema code generator and repository checks               | forbidden        |
+| `check-engine`      | runs xtask's registry of checks: lists their files, reports, writes the hooks file; depends on no wmonad crate | forbidden |
+| `check-engine-test-support` | the checks' shared test support, a dev-dependency only | forbidden |
 
 Prefer a crate the workspace already uses, and the defaults in
 `docs/adr/0029-default-libraries-with-json-for-tools.md`. A new dependency's pull
@@ -29,7 +31,7 @@ A shipped crate depends directly only on third-party crates that contain
 no `unsafe`, or on a crate in this table. A listed crate brings its own
 dependencies with it. Dev-dependencies do not ship, so they need no row.
 To add a crate, add its row in the pull request that adds the dependency.
-`xtask unsafe-crates` checks it with cargo-geiger when a manifest, the
+`xtask check unsafe-crates` checks it with cargo-geiger when a manifest, the
 lock file or this list changes.
 
 | Crate                           | Used for                                                                  |
@@ -60,6 +62,14 @@ lock file or this list changes.
 - Never depend at runtime on another compositor's executable.
 - Document every public item.
 - Each operation that can fail has its own error type.
+- A repository check is an entry of xtask's registry
+  (`crates/xtask/src/checks/mod.rs`, ADR 0037), never a task of its own.
+  It runs as `xtask check NAME`, and `xtask check --write-hooks` writes
+  its hook into `nix/checks.json`.
+- An outside tool joins the registry when its files would otherwise be
+  named twice, in a hook's pattern and in a recipe's arguments. A tool
+  that picks its files from its own config stays out, and so does one
+  that runs over the whole project.
 - Reuse before you write. Search for a function of the same shape before
   you add one. A shape that appears a second time moves to one shared
   module, and both callers use it (`commits-and-prs.md`).
