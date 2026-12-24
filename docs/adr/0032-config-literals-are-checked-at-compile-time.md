@@ -57,7 +57,8 @@ says what is wrong.
   keymap format, `xkb_v1`, is "libxkbcommon compatible":
   <https://gitlab.freedesktop.org/wayland/wayland/-/raw/main/protocol/wayland.xml>,
   read 2026-12-22. Smithay already depends on the `xkbcommon` crate
-  (`Cargo.lock`), and the compositor links `libxkbcommon` (`flake.nix`).
+  (`Cargo.lock`), and the compositor links `libxkbcommon`
+  (`nix/rust.nix`).
 - libxkbcommon's notices are MIT, among them the MIT Open Group variant
   that covers the keysym names, which come from X11:
   <https://raw.githubusercontent.com/xkbcommon/libxkbcommon/master/LICENSE>,
@@ -95,3 +96,8 @@ report the line.
   and picks its name. `tagName` is taken: it is the field of `TagId`.
 - `docs/architecture.md` section 5.5 names `key` in place of the
   quasiquoter.
+
+## Amendments
+
+- 2026-12-24: the compositor links `libxkbcommon` in `nix/rust.nix`,
+  since #492 split the flake's Nix code into `nix/` (#511).
