@@ -67,15 +67,14 @@ emptyQueue :: LogQueue a
 emptyQueue = LogQueue Seq.empty 0
 
 {- | Add records, oldest first, keeping the newest 'queueLimit'. Each record
-pushed out is counted as dropped. The records are not evaluated.
+pushed out is counted as dropped, those that 'pushFront' put past the
+limit too. The records are not evaluated.
 -}
-enqueue :: forall a. [a] -> LogQueue a -> LogQueue a
-enqueue new queue = foldl push queue new
-  where
-    push :: LogQueue a -> a -> LogQueue a
-    push (LogQueue items dropped) item
-        | Seq.length items < queueLimit = LogQueue (items |> item) dropped
-        | otherwise = LogQueue (Seq.drop 1 items |> item) (dropped + 1)
+enqueue :: [a] -> LogQueue a -> LogQueue a
+enqueue new (LogQueue items dropped) =
+    let added = foldl (|>) items new
+        excess = max 0 (Seq.length added - queueLimit)
+     in LogQueue (Seq.drop excess added) (dropped + fromIntegral excess)
 
 -- | The oldest record and the queue without it, if there is one.
 pop :: LogQueue a -> Maybe (a, LogQueue a)
