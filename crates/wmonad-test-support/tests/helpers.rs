@@ -2,8 +2,8 @@
 //! notice a fault: a deadline that never fires, a clock clone that does not
 //! share its time, a key code off by one.
 
-use std::io::{BufRead as _, BufReader, Write as _};
-use std::os::unix::net::UnixListener;
+use std::io::{BufRead as _, BufReader, ErrorKind, Read as _, Write as _};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::panic;
 use std::path::PathBuf;
 use std::thread::JoinHandle;
@@ -12,13 +12,21 @@ use std::time::Duration;
 use jiff::Timestamp;
 use serde_json::json;
 use tempfile::TempDir;
-use test_assert::{assert_contains, assert_err, assert_ok, assert_some};
+use test_assert::{assert_contains, assert_err, assert_ok, assert_one, assert_some, hint};
 use wmonad_comp::log::Clock as _;
+use wmonad_proto::frame;
+use wmonad_proto::generated::log::{LogFilterSet, Threshold};
+use wmonad_proto::generated::outputs::{Connected, Rect};
+use wmonad_proto::generated::session::{Command, Event, FRAME_CAP, ManageFinish, ManageStart};
+use wmonad_proto::generated::windows::{Closed, Opened, Props, SetGeometry};
+use wmonad_proto::wire::Framed;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::Control;
 use wmonad_test_support::fs::{make_dir, mode};
 use wmonad_test_support::keys::{A, ENTER, Key, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
 use wmonad_test_support::turns::{until_filled, until_filled_within};
+use wmonad_test_support::wm::FakeWm;
+use wmonad_test_support::wm::modes::{ModalWm, Mode, UNKNOWN_WINDOW};
 
 /// A control socket in a scratch folder that nothing has connected to yet.
 struct Listening {
@@ -162,4 +170,254 @@ fn until_filled_gives_up_naming_what_it_waited_for_and_its_turns() {
         failed.downcast_ref::<String>()
     );
     assert_contains!("the failure's message", "no start after 0 turns", message);
+}
+
+/// A fake WM in modes, and the compositor's end of its socket, which never
+/// waits to read.
+#[track_caller]
+fn modal() -> (UnixStream, ModalWm) {
+    let (compositor, wm) = FakeWm::pair();
+    assert_ok!(
+        "the compositor's end made non-blocking",
+        compositor.set_nonblocking(true)
+    );
+    (compositor, ModalWm::new(wm))
+}
+
+/// Send `message` from the compositor's end.
+#[track_caller]
+fn send(compositor: &mut UnixStream, message: &impl Framed) {
+    let bytes = assert_ok!("the frame", frame::encode_frame(message));
+    assert_ok!("the frame written", compositor.write_all(&bytes));
+}
+
+/// Start cycle `seq` with `events`, from the compositor's end.
+#[track_caller]
+fn start(compositor: &mut UnixStream, seq: u64, events: Vec<Event>) {
+    send(
+        compositor,
+        &ManageStart {
+            seq,
+            now: 0,
+            events,
+        },
+    );
+}
+
+/// Every answer the fake has sent so far and the compositor has not read.
+#[track_caller]
+fn answers(compositor: &mut UnixStream) -> Vec<ManageFinish> {
+    let mut bytes = Vec::new();
+    let mut buf = [0; 4096];
+    loop {
+        match compositor.read(&mut buf) {
+            Ok(0) => break,
+            Ok(read) => bytes.extend_from_slice(&buf[..read]),
+            Err(err) if err.kind() == ErrorKind::WouldBlock => break,
+            Err(err) => panic!("the compositor's read failed: {err}"),
+        }
+    }
+    let mut finishes = Vec::new();
+    let mut rest = bytes.as_slice();
+    while let Some((frame, after)) = assert_ok!("a frame", frame::take_frame(FRAME_CAP, rest)) {
+        finishes.push(assert_ok!("an answer", frame.message()));
+        rest = after;
+    }
+    assert!(rest.is_empty(), "a part of a frame: {rest:?}");
+    finishes
+}
+
+fn connected(output: &str, x: i32, width: u32) -> Event {
+    Event::OutputConnected(Connected {
+        output: output.to_owned(),
+        rect: Rect {
+            x,
+            y: 50,
+            width,
+            height: 600,
+        },
+    })
+}
+
+const fn opened(window: u64) -> Event {
+    Event::WindowOpened(Opened {
+        window,
+        props: Props {
+            title: String::new(),
+            app_id: String::new(),
+            x11: None,
+        },
+    })
+}
+
+/// A command that places `window` in the column from `x`, `width` wide,
+/// of the output of [`connected`].
+const fn column(window: u64, x: i32, width: u32) -> Command {
+    Command::SetGeometry(SetGeometry {
+        window,
+        rect: Rect {
+            x,
+            y: 50,
+            width,
+            height: 600,
+        },
+    })
+}
+
+/// The answer to cycle `seq` that lays out windows 1 and 2 on an output at
+/// x 100, 1000 wide.
+fn two_columns(seq: u64) -> ManageFinish {
+    ManageFinish {
+        seq,
+        commands: vec![column(1, 100, 500), column(2, 600, 500)],
+    }
+}
+
+/// A fake that served one cycle on time, of an output at x 100, 1000 wide,
+/// and windows 1 and 2, with that cycle's answer read.
+#[track_caller]
+fn served_two() -> (UnixStream, ModalWm) {
+    let (mut compositor, mut wm) = modal();
+    start(
+        &mut compositor,
+        1,
+        vec![connected("one", 100, 1000), opened(1), opened(2)],
+    );
+    wm.serve(Mode::OnTime);
+    assert_eq!(answers(&mut compositor), [two_columns(1)]);
+    (compositor, wm)
+}
+
+#[test]
+fn waits_a_modal_wm_on_time_lays_out_the_windows_it_knows_in_columns() {
+    let (mut compositor, mut wm) = modal();
+    start(
+        &mut compositor,
+        1,
+        vec![
+            connected("one", 100, 1000),
+            connected("two", 1100, 800),
+            opened(1),
+            opened(2),
+            opened(3),
+        ],
+    );
+    let served = wm.serve(Mode::OnTime);
+    assert_eq!(served.seq, 1);
+    // The columns share out the width to the last pixel.
+    assert_eq!(
+        answers(&mut compositor),
+        [ManageFinish {
+            seq: 1,
+            commands: vec![
+                column(1, 100, 333),
+                column(2, 433, 333),
+                column(3, 766, 334)
+            ],
+        }]
+    );
+
+    // A closed window leaves its column, and a change to the first output
+    // moves the columns.
+    start(
+        &mut compositor,
+        2,
+        vec![
+            Event::WindowClosed(Closed { window: 2 }),
+            connected("one", 0, 600),
+        ],
+    );
+    wm.serve(Mode::OnTime);
+    assert_eq!(
+        answers(&mut compositor),
+        [ManageFinish {
+            seq: 2,
+            commands: vec![column(1, 0, 300), column(3, 300, 300)],
+        }]
+    );
+}
+
+#[test]
+fn waits_a_modal_wm_lays_out_nothing_before_it_hears_of_an_output() {
+    let (mut compositor, mut wm) = modal();
+    start(&mut compositor, 1, vec![opened(1)]);
+    wm.serve(Mode::OnTime);
+    assert_eq!(
+        answers(&mut compositor),
+        [ManageFinish {
+            seq: 1,
+            commands: Vec::new(),
+        }]
+    );
+}
+
+#[test]
+fn waits_a_modal_wm_late_answers_only_at_its_release() {
+    let (mut compositor, mut wm) = served_two();
+    start(&mut compositor, 2, Vec::new());
+    wm.serve(Mode::Late);
+    assert_eq!(answers(&mut compositor), []);
+    wm.release();
+    assert_eq!(answers(&mut compositor), [two_columns(2)]);
+}
+
+#[test]
+fn waits_a_modal_wm_out_of_order_answers_before_the_answers_it_held() {
+    let (mut compositor, mut wm) = served_two();
+    start(&mut compositor, 2, Vec::new());
+    wm.serve(Mode::Late);
+    start(&mut compositor, 3, Vec::new());
+    wm.serve(Mode::Late);
+    start(&mut compositor, 4, Vec::new());
+    wm.serve(Mode::OutOfOrder);
+    assert_eq!(
+        answers(&mut compositor),
+        [two_columns(4), two_columns(2), two_columns(3)]
+    );
+    // Nothing is held any more.
+    wm.release();
+    assert_eq!(answers(&mut compositor), []);
+}
+
+#[test]
+fn waits_a_modal_wm_wrong_also_places_a_window_the_compositor_never_opened() {
+    let (mut compositor, mut wm) = served_two();
+    start(&mut compositor, 2, Vec::new());
+    wm.serve(Mode::Wrong);
+    let mut wrong = two_columns(2);
+    wrong.commands.push(Command::SetGeometry(SetGeometry {
+        window: UNKNOWN_WINDOW,
+        rect: Rect {
+            x: 0,
+            y: 0,
+            width: 100,
+            height: 100,
+        },
+    }));
+    assert_eq!(answers(&mut compositor), [wrong]);
+}
+
+#[test]
+fn waits_a_modal_wm_silent_never_answers() {
+    let (mut compositor, mut wm) = served_two();
+    start(&mut compositor, 2, Vec::new());
+    wm.serve(Mode::Silent);
+    wm.release();
+    assert_eq!(answers(&mut compositor), []);
+}
+
+#[test]
+fn waits_a_modal_wm_reads_past_a_log_filter_to_the_cycle() {
+    let (mut compositor, mut wm) = modal();
+    send(
+        &mut compositor,
+        &LogFilterSet {
+            filter_generation: 1,
+            default: Threshold::Info,
+            directives: Vec::new(),
+        },
+    );
+    start(&mut compositor, 7, vec![opened(1)]);
+    assert_eq!(wm.serve(Mode::OnTime).events, [opened(1)]);
+    assert_one(&hint!("the answers"), &answers(&mut compositor));
 }
