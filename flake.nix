@@ -186,8 +186,9 @@
             }
           );
 
-          # Mutation run over the xtask checks: a mutant no test catches is a
-          # check whose tests cannot fail. CI builds it on master; a pull
+          # Mutation run over the xtask checks, their engine and the test
+          # assertions (ADR 0037): a mutant no test catches is code whose
+          # tests cannot fail. CI builds it on master; a pull
           # request mutates only its own lines (.github/workflows/ci.yml). It
           # mutates in place, so each build reuses the target directory and
           # its dependencies.
@@ -204,7 +205,7 @@
                 pkgs.git
               ];
               buildPhaseCargoCommand = ''
-                cargo mutants -p xtask --test-tool nextest --in-place
+                cargo mutants -p xtask -p check-engine -p check-engine-test-support -p test-assert --test-package xtask --test-package check-engine --test-package check-engine-test-support --test-package test-assert --test-tool nextest --in-place
               '';
             }
           );

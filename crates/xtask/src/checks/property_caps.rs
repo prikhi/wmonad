@@ -12,9 +12,14 @@ use std::sync::LazyLock;
 use regex::Regex;
 use thiserror::Error;
 
-use crate::files::{self, FilesError, TomlError};
-use crate::refusal::Refusal;
+use check_engine::files::{self, ReadError};
+use check_engine::{Input, Place, Refusal};
+
+use crate::files::{TomlError, read_toml, splitlines};
 use crate::regexes::pattern;
+
+/// The file that holds the limit, from the root.
+const BUDGETS: &str = "checks/test-budgets.toml";
 
 /// proptest: `with_cases(N)` or `cases: N`; hedgehog: `withTests N`.
 static PATTERNS: LazyLock<[Regex; 3]> = LazyLock::new(|| {
@@ -72,32 +77,25 @@ pub(crate) struct TooManyCases {
     pub(crate) limit: Count,
 }
 
-impl Refusal for TooManyCases {
-    const CHECK: &'static str = "property-caps";
-    const TRAILER: &'static str = "\nRules: docs/agents/testing.md\n";
-
-    fn place(&self) -> String {
-        format!("{}:{}", self.path.display(), self.line)
-    }
-
-    fn what(&self) -> String {
-        format!(
-            "a property sets {} cases; the limit is {}.",
-            self.cases.0, self.limit.0
+impl From<TooManyCases> for Refusal {
+    fn from(found: TooManyCases) -> Self {
+        Self::new(
+            Place::Line(found.path, found.line),
+            format!(
+                "a property sets {} cases, and the limit is {}.",
+                found.cases.0, found.limit.0
+            ),
+            "Lower the count. Raise it for long runs from outside, with PROPTEST_CASES or --hedgehog-tests.",
         )
-    }
-
-    fn fix(&self) -> String {
-        "Lower the count. Raise it for long runs from outside, with PROPTEST_CASES or --hedgehog-tests.".to_owned()
     }
 }
 
 /// Why `property-caps` could not run.
 #[derive(Debug, Error)]
 pub(crate) enum PropertyCapsError {
-    /// The source files could not be listed, or one could not be read.
+    /// A source file could not be read.
     #[error(transparent)]
-    Files(#[from] FilesError),
+    Read(#[from] ReadError),
     /// The budgets file could not be read, or is not TOML.
     #[error(transparent)]
     Toml(#[from] TomlError),
@@ -107,30 +105,25 @@ pub(crate) enum PropertyCapsError {
     NoLimit(PathBuf),
 }
 
-/// Check `paths`, or every Rust and Haskell file git knows about when
-/// there are none, against the limit in `budgets`.
+/// The case counts over the limit in `paths`, from the root. The limit is
+/// `[properties] max-cases` in `checks/test-budgets.toml` under the root.
 ///
 /// # Errors
 ///
-/// Fails when the budgets file has no limit, or the files cannot be listed
-/// or read.
+/// Fails when the budgets file has no limit, or a file cannot be read.
 pub(crate) fn run(
-    budgets: &Path,
+    input: &Input<'_>,
     paths: &[PathBuf],
 ) -> Result<Vec<TooManyCases>, PropertyCapsError> {
-    let limit = limit(budgets)?;
-    let found = files::in_each(
-        paths,
-        &["*.rs", "*.hs"],
-        |_| true,
-        |path, text| check(path, text, &limit),
-    )?;
-    Ok(found)
+    let limit = limit(&input.root.join(BUDGETS))?;
+    Ok(files::each(input.root, paths, |path, text| {
+        check(path, text, &limit)
+    })?)
 }
 
 /// `[properties] max-cases` in the budgets file.
 fn limit(budgets: &Path) -> Result<Count, PropertyCapsError> {
-    let table = files::read_toml(budgets)?;
+    let table = read_toml(budgets)?;
     table
         .get("properties")
         .and_then(|p| p.get("max-cases"))
@@ -143,7 +136,7 @@ fn limit(budgets: &Path) -> Result<Count, PropertyCapsError> {
 /// Every case count over `limit` in one file's text.
 fn check(path: &Path, text: &str, limit: &Count) -> Vec<TooManyCases> {
     let mut found = Vec::new();
-    for (index, line) in files::splitlines(text).into_iter().enumerate() {
+    for (index, line) in splitlines(text).into_iter().enumerate() {
         for pattern in PATTERNS.iter() {
             for captures in pattern.captures_iter(line) {
                 let Some(written) = captures.get(1) else {
@@ -166,15 +159,16 @@ fn check(path: &Path, text: &str, limit: &Count) -> Vec<TooManyCases> {
 
 #[cfg(test)]
 mod tests {
-    use test_assert::{assert_ends_with, assert_matches, assert_that};
+    use check_engine::System;
+    use check_engine_test_support::at_line;
+    use test_assert::{assert_matches, assert_that};
 
     use super::*;
-    use crate::refusal::report;
 
-    /// A folder with the budgets file and one source file.
+    /// A root with the budgets file and one source file.
     #[track_caller]
     fn tree(budgets: &str, name: &str, text: &str) -> tempfile::TempDir {
-        crate::support::tree(&[("test-budgets.toml", budgets), (name, text)])
+        crate::support::tree(&[(BUDGETS, budgets), (name, text)])
     }
 
     /// The check run on `tree`'s files.
@@ -185,10 +179,11 @@ mod tests {
         text: &str,
     ) -> Result<Vec<TooManyCases>, PropertyCapsError> {
         let dir = tree(budgets, name, text);
-        run(
-            &dir.path().join("test-budgets.toml"),
-            &[dir.path().join(name)],
-        )
+        let input = Input {
+            root: dir.path(),
+            runner: &System,
+        };
+        run(&input, &[PathBuf::from(name)])
     }
 
     /// Fixture text with each `{with_cases}`, `{cases}` and `{with_tests}`
@@ -255,11 +250,14 @@ mod tests {
         .unwrap();
         assert_eq!(counts(&found), ["1001"]);
         assert_eq!(found[0].line, 2);
-        let text = format!("{}\n{}", report(&found), TooManyCases::TRAILER);
-        assert_ends_with!(
-            "the report and its trailer",
-            ":2: a property sets 1001 cases; the limit is 1000.\n    Lower the count. Raise it for long runs from outside, with PROPTEST_CASES or --hedgehog-tests.\n\nRules: docs/agents/testing.md\n",
-            &text
+        assert_eq!(
+            Refusal::from(found.into_iter().next().unwrap()),
+            at_line(
+                "props.rs",
+                2,
+                "a property sets 1001 cases, and the limit is 1000.",
+                "Lower the count. Raise it for long runs from outside, with PROPTEST_CASES or --hedgehog-tests."
+            )
         );
     }
 

@@ -11,8 +11,9 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::files::{self, FilesError};
-use crate::refusal::Refusal;
+use check_engine::files::{self, ReadError};
+use check_engine::{Input, Place, Refusal};
+
 use crate::regexes::pattern;
 
 /// Each sleep and the name the refusal gives it.
@@ -23,10 +24,10 @@ static SLEEPS: LazyLock<[(Regex, &str); 3]> = LazyLock::new(|| {
         (pattern(r"\b(tokio::time::)?sleep\s*\("), "sleep"),
     ]
 });
-static RUST_TESTS: LazyLock<Regex> = LazyLock::new(|| pattern(r"(^|/)crates/[^/]+/tests/.*\.rs$"));
-static RUST_SRC: LazyLock<Regex> = LazyLock::new(|| pattern(r"(^|/)crates/[^/]+/src/.*\.rs$"));
-static HASKELL_TESTS: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"(^|/)haskell/[^/]+/test/.*\.hs$"));
+/// The files whose whole text is test code. The rest of the scope is Rust
+/// source, where only the code after a `#[cfg(test)]` is.
+static WHOLE: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"^crates/[^/]+/tests/.*\.rs$|^haskell/[^/]+/test/.*\.hs$"));
 
 /// A test that sleeps.
 #[derive(Debug, PartialEq, Eq)]
@@ -39,39 +40,25 @@ pub(crate) struct Sleep {
     pub(crate) name: &'static str,
 }
 
-impl Refusal for Sleep {
-    const CHECK: &'static str = "no-sleep";
-
-    fn place(&self) -> String {
-        format!("{}:{}", self.path.display(), self.line)
-    }
-
-    fn what(&self) -> String {
-        format!("a test calls {}.", self.name)
-    }
-
-    fn fix(&self) -> String {
-        "Wait on the event itself, or use the fake clock; never sleep in a test. Rules: docs/agents/testing.md.".to_owned()
+impl From<Sleep> for Refusal {
+    fn from(sleep: Sleep) -> Self {
+        Self::new(
+            Place::Line(sleep.path, sleep.line),
+            format!("a test calls {}.", sleep.name),
+            "Wait on the event itself, or use the fake clock. Never sleep in a test.",
+        )
     }
 }
 
-/// Check `paths`, or every file under `crates/` and `haskell/` that git
-/// knows about when there are none. Only test code is read.
+/// The sleeps in the test code of `paths`, from the root.
 ///
 /// # Errors
 ///
-/// Fails when the files cannot be listed, or a test file cannot be read.
-pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<Sleep>, FilesError> {
-    let has_tests = |path: &Path| whole(path) || RUST_SRC.is_match(&path.to_string_lossy());
-    files::in_each(paths, &["crates", "haskell"], has_tests, |path, text| {
-        check(path, text, whole(path))
+/// Fails when a file cannot be read.
+pub(crate) fn run(input: &Input<'_>, paths: &[PathBuf]) -> Result<Vec<Sleep>, ReadError> {
+    files::each(input.root, paths, |path, text| {
+        check(path, text, WHOLE.is_match(&path.to_string_lossy()))
     })
-}
-
-/// Whether all of the file at `path` is test code.
-fn whole(path: &Path) -> bool {
-    let name = path.to_string_lossy();
-    RUST_TESTS.is_match(&name) || HASKELL_TESTS.is_match(&name)
 }
 
 /// Whether the item that the `#[cfg(test)]` on `from`'s first line applies
@@ -98,7 +85,7 @@ fn declares_only(from: &[&str]) -> bool {
 /// Anything else after it counts as test code, so a case this misreads is
 /// checked, never skipped.
 fn check(path: &Path, text: &str, whole: bool) -> Vec<Sleep> {
-    let lines = files::splitlines(text);
+    let lines = crate::files::splitlines(text);
     let first = if whole {
         Some(0)
     } else {
@@ -128,10 +115,11 @@ fn check(path: &Path, text: &str, whole: bool) -> Vec<Sleep> {
 
 #[cfg(test)]
 mod tests {
-    use test_assert::{assert_ends_with, assert_len, hint};
+    use check_engine::System;
+    use check_engine_test_support::at_line;
+    use test_assert::{assert_len, hint};
 
     use super::*;
-    use crate::refusal::report;
     use crate::support::{hide, tree};
 
     /// Fixture text with each `{sleep}`, `{delay}` and `{with_cases}` filled
@@ -148,7 +136,11 @@ mod tests {
     #[track_caller]
     fn refusals(path: &str, text: &str) -> Vec<Sleep> {
         let dir = tree(&[(path, text)]);
-        run(&[dir.path().join(path)]).unwrap()
+        let input = Input {
+            root: dir.path(),
+            runner: &System,
+        };
+        run(&input, &[PathBuf::from(path)]).unwrap()
     }
 
     fn names(found: &[Sleep]) -> Vec<&str> {
@@ -212,12 +204,14 @@ mod tests {
         );
         assert_eq!(names(&found), [fixture("std::thread::{sleep}").as_str()]);
         assert_eq!(found[0].line, 2);
-        assert_ends_with!(
-            "the report of the refusal",
-            &fixture(
-                ":2: a test calls std::thread::{sleep}.\n    Wait on the event itself, or use the fake clock; never sleep in a test. Rules: docs/agents/testing.md."
-            ),
-            &report(&found)
+        assert_eq!(
+            Refusal::from(found.into_iter().next().unwrap()),
+            at_line(
+                "crates/x/tests/a.rs",
+                2,
+                fixture("a test calls std::thread::{sleep}."),
+                "Wait on the event itself, or use the fake clock. Never sleep in a test."
+            )
         );
     }
 
@@ -257,14 +251,6 @@ mod tests {
             &fixture("tokio::time::{sleep} (d);\n"),
         );
         assert_eq!(names(&found), ["sleep"]);
-    }
-
-    #[test]
-    fn haskell_source_outside_the_tests_passes() {
-        assert_eq!(
-            refusals("haskell/x/src/A.hs", &fixture("t = {delay} 1000\n")),
-            []
-        );
     }
 
     #[test]

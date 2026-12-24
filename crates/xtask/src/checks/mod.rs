@@ -1,4 +1,7 @@
-//! The repository checks, one module each.
+//! The repository checks, one module each, and the registry that
+//! `xtask check` runs them from (ADR 0037).
+
+use check_engine::{Entry, Kind, Rules, Scope, refusals};
 
 pub(crate) mod adr;
 pub(crate) mod agent_files;
@@ -8,6 +11,7 @@ pub(crate) mod commit_msg;
 pub(crate) mod console_places;
 pub(crate) mod core_reexports;
 pub(crate) mod doc_snippets;
+pub(crate) mod hlint;
 pub(crate) mod internal_fences;
 pub(crate) mod log_targets;
 pub(crate) mod mutate_configs;
@@ -19,3 +23,210 @@ pub(crate) mod rule_history;
 pub(crate) mod unsafe_crates;
 pub(crate) mod unsafe_placement;
 pub(crate) mod versions_lock;
+
+/// Where `xtask check --write-hooks` writes the hooks file, from the root.
+pub(crate) const HOOKS_FILE: &str = "nix/checks.json";
+
+/// Rules in a whole file.
+const fn whole(file: &'static str) -> Rules {
+    Rules {
+        file,
+        section: None,
+    }
+}
+
+/// Rules in one section of a file.
+const fn section(file: &'static str, section: &'static str) -> Rules {
+    Rules {
+        file,
+        section: Some(section),
+    }
+}
+
+/// A scope that takes the files `takes` matches.
+const fn takes(takes: &'static str) -> Scope {
+    Scope {
+        takes,
+        leaves_out: None,
+    }
+}
+
+/// Every check, in the order `xtask check` runs them.
+pub(crate) const REGISTRY: &[Entry] = &[
+    Entry {
+        name: "rule-history",
+        description: "no history in rule files",
+        rules: whole("docs/agents/maintaining-rules.md"),
+        kind: Kind::Files {
+            scope: takes(r"^(AGENTS\.md|docs/agents/.*\.md)$"),
+            check: |input, files| refusals(rule_history::run(input, files)),
+        },
+    },
+    Entry {
+        name: "prose",
+        description: "plain-language prose",
+        rules: section("docs/agents/docs-style.md", "Which standard applies"),
+        kind: Kind::Files {
+            scope: Scope {
+                takes: r"(^|/)(AGENTS|README)\.md$|^docs/.*\.md$",
+                leaves_out: Some("(^|/)snippets/|(^|/)[^/]*CLAUDE[^/]*$"),
+            },
+            check: |input, files| refusals(prose::run(input, files)),
+        },
+    },
+    Entry {
+        name: "adr",
+        description: "ADR shape",
+        rules: whole("docs/adr/README.md"),
+        kind: Kind::Files {
+            scope: takes(r"^docs/adr/[0-9].*\.md$"),
+            check: |input, files| refusals(adr::run(input, files)),
+        },
+    },
+    Entry {
+        name: "property-caps",
+        description: "property case caps",
+        rules: section("docs/agents/testing.md", "Time budgets"),
+        kind: Kind::Files {
+            scope: takes(r"\.(rs|hs)$"),
+            check: |input, files| refusals(property_caps::run(input, files)),
+        },
+    },
+    Entry {
+        name: "no-em-dash",
+        description: "no em-dashes in Markdown",
+        rules: whole("docs/agents/docs-style.md"),
+        kind: Kind::Files {
+            scope: takes(r"\.md$"),
+            check: |input, files| refusals(no_em_dash::run(input, files)),
+        },
+    },
+    Entry {
+        name: "no-sleep",
+        description: "no sleeps in tests",
+        rules: section("docs/agents/testing.md", "Rules"),
+        kind: Kind::Files {
+            scope: takes(r"^crates/[^/]+/(src|tests)/.*\.rs$|^haskell/[^/]+/test/.*\.hs$"),
+            check: |input, files| refusals(no_sleep::run(input, files)),
+        },
+    },
+    Entry {
+        name: "console-places",
+        description: "stdout and stderr only from console modules",
+        rules: section("docs/agents/logging.md", "Printing"),
+        kind: Kind::Files {
+            scope: Scope {
+                takes: r"^crates/.*\.rs$",
+                leaves_out: Some(r"(^|/)console\.rs$|^crates/wmonad-comp/src/log/stderr\.rs$"),
+            },
+            check: |input, files| refusals(console_places::run(input, files)),
+        },
+    },
+    Entry {
+        name: "log-targets",
+        description: "no log targets written by hand",
+        rules: section("docs/agents/logging.md", "Rust"),
+        kind: Kind::Files {
+            scope: takes(r"^crates/.*\.rs$"),
+            check: |input, files| refusals(log_targets::run(input, files)),
+        },
+    },
+    Entry {
+        name: "hlint-core",
+        description: "hlint: no clock or random source in the core",
+        rules: section("docs/agents/haskell.md", "Design"),
+        kind: Kind::Files {
+            scope: takes(r"^haskell/wmonad/core/.*\.hs$"),
+            check: |input, files| refusals(hlint::core(input, files)),
+        },
+    },
+    Entry {
+        name: "hlint-runtime",
+        description: "hlint: runtime threads through effectful",
+        rules: section("docs/agents/haskell.md", "Design"),
+        kind: Kind::Files {
+            scope: takes(r"^haskell/wmonad/runtime/.*\.hs$"),
+            check: |input, files| refusals(hlint::runtime(input, files)),
+        },
+    },
+];
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use check_engine::registry::Registry;
+    use test_assert::assert_ok;
+
+    use super::*;
+
+    #[test]
+    fn the_registry_can_run() {
+        assert_ok!("the registry", Registry::new(REGISTRY));
+    }
+
+    #[test]
+    fn each_check_takes_its_files_and_no_others() {
+        let registry = Registry::new(REGISTRY).unwrap();
+        let cases: &[(&str, &str, bool)] = &[
+            ("rule-history", "AGENTS.md", true),
+            ("rule-history", "docs/agents/rust.md", true),
+            ("rule-history", "x/AGENTS.md", false),
+            ("rule-history", "docs/adr/0001-x.md", false),
+            ("prose", "AGENTS.md", true),
+            ("prose", "crates/test-assert/README.md", true),
+            ("prose", "docs/architecture.md", true),
+            ("prose", "docs/agents/rust.md", true),
+            ("prose", "docs/snippets/x.md", false),
+            ("prose", "docs/CLAUDE.md", false),
+            ("prose", "CLAUDE.local.md", false),
+            ("prose", "CHANGELOG.md", false),
+            ("prose", "notes.md", false),
+            ("prose", "docs/page.txt", false),
+            ("adr", "docs/adr/0037-x.md", true),
+            ("adr", "docs/adr/README.md", false),
+            ("property-caps", "crates/a/src/lib.rs", true),
+            ("property-caps", "haskell/wmonad/test/A.hs", true),
+            ("property-caps", "docs/a.md", false),
+            ("no-em-dash", "x/y.md", true),
+            ("no-em-dash", "x/y.rs", false),
+            ("no-sleep", "crates/x/tests/a.rs", true),
+            ("no-sleep", "crates/x/src/lib.rs", true),
+            ("no-sleep", "haskell/x/test/ATest.hs", true),
+            ("no-sleep", "haskell/x/src/A.hs", false),
+            ("no-sleep", "crates/x/benches/a.rs", false),
+            ("console-places", "crates/a/src/main.rs", true),
+            ("console-places", "crates/a/tests/t.rs", true),
+            ("console-places", "crates/a/src/console.rs", false),
+            (
+                "console-places",
+                "crates/wmonad-comp/src/log/stderr.rs",
+                false,
+            ),
+            ("console-places", "crates/b/src/log/stderr.rs", true),
+            ("console-places", "crates/a/README.md", false),
+            ("log-targets", "crates/a/src/lib.rs", true),
+            ("log-targets", "crates/a/tests/b.rs", true),
+            ("log-targets", "docs/a.rs.md", false),
+            ("log-targets", "haskell/a/A.rs", false),
+            ("hlint-core", "haskell/wmonad/core/WMonad/Core.hs", true),
+            (
+                "hlint-core",
+                "haskell/wmonad/runtime/WMonad/Runtime.hs",
+                false,
+            ),
+            (
+                "hlint-runtime",
+                "haskell/wmonad/runtime/WMonad/Runtime.hs",
+                true,
+            ),
+            ("hlint-runtime", "haskell/wmonad/core/WMonad/Core.hs", false),
+        ];
+        // Every case that the registry answers the other way, all at once.
+        let wrong: Vec<&(&str, &str, bool)> = cases
+            .iter()
+            .filter(|&&(check, path, picked)| registry.picks(check, Path::new(path)) != picked)
+            .collect();
+        assert_eq!(wrong, Vec::<&(&str, &str, bool)>::new());
+    }
+}

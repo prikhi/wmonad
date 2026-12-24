@@ -6,6 +6,16 @@
 check-fast = 120
 test-rust = 60
 test-hs = 60
+# check-fast's steps that run only when a branch changes what they read:
+# the geiger scan (a manifest, the lock file or the allow list), and the
+# lint tables with their mutants (a lint setting, checks/ or xtask). Each
+# took about 25 s.
+unsafe-crates = 30
+lint-settings = 30
+# check-fast's mutation run over a branch's diff grows with its mutants:
+# about 0.6 s each at a quarter of the cores (152 in 82 s, 156 in 76 s,
+# 105 in 65 s), after a start of about 10 s.
+mutants = { base = 15, per-unit = 0.6 }
 
 # The most cases a property may set in its source. Longer runs raise the
 # count from outside, with PROPTEST_CASES or tasty-hedgehog's

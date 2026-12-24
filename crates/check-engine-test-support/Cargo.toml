@@ -1,0 +1,18 @@
+[package]
+name = "check-engine-test-support"
+description = "Test support for the checks that check-engine runs: a scripted runner, a scratch root and a captured report"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+check-engine = { path = "../check-engine" }
+tempfile = "3.27.0"
+
+[dev-dependencies]
+test-assert = { path = "../test-assert" }
+
+[lints]
+workspace = true

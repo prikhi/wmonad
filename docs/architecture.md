@@ -322,6 +322,11 @@ wmonad/
     test-assert/            test assertions that depend on nothing of
                             wmonad's (dev only)
     xtask/                  schema code generator, repo checks
+    check-engine/           runs xtask's registry of checks: lists their
+                            files, reports, writes the hooks file; depends
+                            on nothing of wmonad's (dev only, ADR 0037)
+    check-engine-test-support/
+                            the checks' shared test support (dev only)
   cabal.project stack.yaml .hlint.yaml fourmolu.yaml
   haskell/
     wmonad/                 Hackage package: library WMonad.*, private
