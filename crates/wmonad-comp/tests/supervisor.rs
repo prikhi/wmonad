@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use smithay::reexports::calloop::EventLoop;
+use wmonad_comp::wm::WmOutput;
 use wmonad_comp::wm::hello::ours;
 use wmonad_comp::wm::start::StartTimes;
 use wmonad_comp::wm::supervisor::{
@@ -66,6 +67,7 @@ fn supervised(chain: Vec<WmCommand>, on_join: impl Fn(&FakeClock) + 'static) -> 
                 xwayland: false,
             },
             tap: Rc::new(NoTap),
+            output: WmOutput::Inherited,
         },
         clock,
         move || seeds.next().expect("seeds"),

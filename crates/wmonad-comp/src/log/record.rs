@@ -254,12 +254,18 @@ impl Draft {
             let end = self.message.floor_char_boundary(MESSAGE_MAX);
             self.message.truncate(end);
             self.message.shrink_to_fit();
-            self.fields.push((
-                "message_bytes".to_owned(),
-                Value::Uint(u64::try_from(bytes).unwrap_or(u64::MAX)),
-            ));
+            self.mark_cut(bytes);
         }
         self
+    }
+
+    /// Add the `message_bytes` field: the message had `bytes` before it
+    /// was cut.
+    pub(crate) fn mark_cut(&mut self, bytes: usize) {
+        self.fields.push((
+            "message_bytes".to_owned(),
+            Value::Uint(u64::try_from(bytes).unwrap_or(u64::MAX)),
+        ));
     }
 
     /// A draft with only a level, target and message.

@@ -5,8 +5,8 @@
 //! Only integration tests (`tests/`) may use it: a unit test inside
 //! `wmonad-comp` would see a second copy of that crate's types.
 //!
-//! It holds wmonad's own support: the headless control fixture and its
-//! client, a fake clock, the log capture, key codes, private folders, a
+//! It holds wmonad's own support: a scripted source of bytes, the headless
+//! control fixture and its client, a fake clock, the log capture, key codes, private folders, a
 //! child-process guard, a fake WM with the session start it gets and modes that answer
 //! each cycle on time, late, out of order, wrongly or never, and a
 //! driver that turns an event loop until a result arrives. A helper about
@@ -18,6 +18,7 @@
     reason = "test support fails loudly: a setup that fails is a failed test"
 )]
 
+pub mod bytes;
 pub mod clock;
 pub mod control;
 pub mod fs;
