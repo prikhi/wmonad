@@ -5,9 +5,15 @@
 //! encoded whole, and decoded from its bytes into the typed message. Each
 //! decode is checked once against the message before it is measured; the
 //! Haskell decode, unlike this one, times a comparison too.
+//!
+//! A benchmark that cannot run fails loudly, never measures nothing: its
+//! setup and each measured call go through `test-assert`. A hint that a
+//! measured call uses is made once, before the measuring, so that no
+//! measured call allocates one.
 
 use divan::counter::BytesCount;
 use divan::{Bencher, black_box};
+use test_assert::{assert_ok, hint};
 use wmonad_proto::frame::{encode_frame, take_frame};
 use wmonad_proto::generated::outputs::Rect;
 use wmonad_proto::generated::session::{Command, Event, FRAME_CAP, ManageFinish, ManageStart};
@@ -16,12 +22,6 @@ use wmonad_proto::wire::Framed;
 
 fn main() {
     divan::main();
-}
-
-/// The value of `result`, or a panic that names `what` failed: a
-/// benchmark that cannot run fails loudly, never measures nothing.
-fn sure<T, E: std::fmt::Display>(what: &str, result: Result<T, E>) -> T {
-    result.unwrap_or_else(|err| panic!("{what}: {err}"))
 }
 
 /// Windows in a cycle: one, and as many as a busy session opens at once.
@@ -48,6 +48,7 @@ fn start(windows: u64) -> ManageStart {
 }
 
 /// The answer that places and borders each of `windows` windows.
+#[track_caller]
 fn finish(windows: u64) -> ManageFinish {
     ManageFinish {
         seq: 9,
@@ -55,7 +56,7 @@ fn finish(windows: u64) -> ManageFinish {
             .flat_map(|window| {
                 let rect = Rect {
                     x: 0,
-                    y: sure("a row that fits an i32", i32::try_from(window * 20)),
+                    y: assert_ok!("a row that fits an i32", i32::try_from(window * 20)),
                     width: 2560,
                     height: 20,
                 };
@@ -72,28 +73,36 @@ fn finish(windows: u64) -> ManageFinish {
 }
 
 /// Encode `message` into a frame, counting the frame's bytes.
+#[track_caller]
 fn encode<M: Framed + Sync>(bencher: Bencher<'_, '_>, message: &M) {
-    let bytes = sure("encode the frame", encode_frame(message)).len();
+    let encoded = hint!("the encoded frame");
+    let bytes = assert_ok(&encoded, encode_frame(message)).len();
     bencher
         .counter(BytesCount::new(bytes))
-        .bench(|| sure("encode the frame", encode_frame(black_box(message))));
+        .bench(|| assert_ok(&encoded, encode_frame(black_box(message))));
 }
 
-/// The message in the first frame of `bytes`.
-fn decoded<M: Framed>(bytes: &[u8]) -> M {
-    let taken = sure("take the frame", take_frame(FRAME_CAP, bytes));
-    let (frame, _) = sure("a whole frame", taken.ok_or("only part of a frame"));
-    sure("decode the message", frame.message::<M>())
+/// The message in the first frame of `bytes`, or why there is none.
+fn decoded<M: Framed>(bytes: &[u8]) -> Result<M, String> {
+    let taken = take_frame(FRAME_CAP, bytes).map_err(|err| err.to_string())?;
+    let (frame, _) = taken.ok_or_else(|| "only part of a frame".to_owned())?;
+    frame.message::<M>().map_err(|err| err.to_string())
 }
 
 /// Decode a frame of `message` back into an `M`, counting its bytes. The
 /// decode must give `message` back before it is measured.
+#[track_caller]
 fn decode<M: Framed + Sync + PartialEq + std::fmt::Debug>(bencher: Bencher<'_, '_>, message: &M) {
-    let bytes = sure("encode the frame", encode_frame(message));
-    assert_eq!(&decoded::<M>(&bytes), message, "the frame's round trip");
+    let bytes = assert_ok!("the encoded frame", encode_frame(message));
+    let message_back = hint!("the message decoded from the frame");
+    assert_eq!(
+        &assert_ok(&message_back, decoded::<M>(&bytes)),
+        message,
+        "the frame's round trip"
+    );
     bencher
         .counter(BytesCount::of_slice(&bytes))
-        .bench(|| decoded::<M>(black_box(&bytes)));
+        .bench(|| assert_ok(&message_back, decoded::<M>(black_box(&bytes))));
 }
 
 #[divan::bench(args = WINDOWS)]

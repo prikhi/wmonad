@@ -1,6 +1,11 @@
 //! Benchmarks of the log path (`docs/agents/testing.md`, "Measuring"): a
 //! record entering the hub, a tracing event that passes or fails the
 //! filter, both line forms, and a WM's full batch through the compositor.
+//!
+//! A benchmark that cannot run fails loudly, never measures nothing: its
+//! setup and each measured call go through `test-assert`. A hint that a
+//! measured call uses is made once, before the measuring, so that no
+//! measured call allocates one.
 
 use std::io;
 use std::sync::Arc;
@@ -9,6 +14,7 @@ use divan::counter::ItemsCount;
 use divan::{Bencher, black_box};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use test_assert::{assert_ok, hint};
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::Layer as _;
 use tracing_subscriber::layer::SubscriberExt;
@@ -53,7 +59,10 @@ fn draft() -> Draft {
 
 fn hub() -> Arc<Hub> {
     let hub = Hub::new(SystemClock::new());
-    hub.attach(vec![Box::new(Discard)]).unwrap_or_default();
+    assert_ok!(
+        "the discarding sink's attach",
+        hub.attach(vec![Box::new(Discard)])
+    );
     hub
 }
 
@@ -119,14 +128,16 @@ const BATCH_CAP: usize = 16 * 1024;
 
 /// The frame of the largest batch of one debug record, repeated, that stays
 /// under [`BATCH_CAP`], as a flooding WM sends, and its record count.
-fn full_batch_frame() -> Option<(Vec<u8>, usize)> {
+#[track_caller]
+fn full_batch_frame() -> (Vec<u8>, usize) {
     let mut batch = wm_batch();
-    let mut frame = frame::encode_frame(&batch).ok()?;
+    let encoded = hint!("the encoded batch");
+    let mut frame = assert_ok(&encoded, frame::encode_frame(&batch));
     loop {
         batch.records.push(batch.records[0].clone());
-        let next = frame::encode_frame(&batch).ok()?;
+        let next = assert_ok(&encoded, frame::encode_frame(&batch));
         if next.len() > BATCH_CAP {
-            return Some((frame, batch.records.len() - 1));
+            return (frame, batch.records.len() - 1);
         }
         frame = next;
     }
@@ -159,13 +170,12 @@ fn wm_batch() -> LogBatch {
 /// so each batch takes its counting path.
 #[divan::bench]
 fn wm_batch_through_the_compositor(bencher: Bencher<'_, '_>) {
-    let Ok(mut headless) = Headless::new(1) else {
-        return;
-    };
+    let mut headless = assert_ok!("the headless compositor", Headless::new(1));
     let targets: Vec<String> = (0..64).map(|n| format!("comp.t{n}=debug")).collect();
-    let Ok(directives) = format!("info,wm=debug,{}", targets.join(",")).parse() else {
-        return;
-    };
+    let directives = assert_ok!(
+        "the live filter's directives",
+        format!("info,wm=debug,{}", targets.join(",")).parse::<Directives>()
+    );
     headless.set_log_filter(LiveFilter::new(directives));
     headless.set_log_hub(hub());
     headless.set_flood_policy(FloodPolicy {
@@ -174,11 +184,10 @@ fn wm_batch_through_the_compositor(bencher: Bencher<'_, '_>) {
     });
     let (agreed, mut wm) = FakeWm::agreed(Vec::new());
     headless.join_wm(agreed, SystemClock::new());
-    let Some((frame, records)) = full_batch_frame() else {
-        return;
-    };
+    let (frame, records) = full_batch_frame();
+    let dispatched = hint!("the compositor's turn that reads the batch");
     bencher.counter(ItemsCount::new(records)).bench_local(|| {
         wm.send(black_box(&frame));
-        headless.dispatch().unwrap_or_default();
+        assert_ok(&dispatched, headless.dispatch());
     });
 }
