@@ -346,4 +346,4 @@ it.
 
 - 2026-12-24: the run-time tripwire is 5 s on a branch that changes no
   manifest or lock file, not 2 s, and its action is to run the entries
-  at once (#495).
+  at once (#507).
