@@ -270,6 +270,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "check-engine"
+version = "0.0.0"
+dependencies = [
+ "clap",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "test-assert",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "check-engine-test-support"
+version = "0.0.0"
+dependencies = [
+ "check-engine",
+ "tempfile",
+ "test-assert",
+]
+
+[[package]]
 name = "clap"
 version = "4.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
