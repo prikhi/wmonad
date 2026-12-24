@@ -259,6 +259,13 @@ mod tests {
         run(&budgets, tier, &command(args)).unwrap()
     }
 
+    /// A budgets file with `text`, and the scratch folder that holds it.
+    fn budgets_file(text: &str) -> (tempfile::TempDir, PathBuf) {
+        let dir = crate::support::tree(&[("b.toml", text)]);
+        let path = dir.path().join("b.toml");
+        (dir, path)
+    }
+
     #[test]
     fn waits_a_run_inside_its_budget_passes() {
         assert_eq!(budgeted("quick", &["true"]), Outcome::Ran(Vec::new()));
@@ -302,8 +309,7 @@ mod tests {
 
     #[test]
     fn a_command_that_cannot_start_is_an_error() {
-        let dir = crate::support::tree(&[("b.toml", BUDGETS)]);
-        let budgets = dir.path().join("b.toml");
+        let (_dir, budgets) = budgets_file(BUDGETS);
         assert_matches!(
             "the run of a program that is not there",
             run(&budgets, "quick", &command(&["/no/such/program"])),
@@ -313,8 +319,7 @@ mod tests {
 
     #[test]
     fn waits_a_decimal_budget_counts() {
-        let dir = crate::support::tree(&[("b.toml", "[tiers]\nquick = 60.5\n")]);
-        let budgets = dir.path().join("b.toml");
+        let (_dir, budgets) = budgets_file("[tiers]\nquick = 60.5\n");
         assert_eq!(
             run(&budgets, "quick", &command(&["true"])).unwrap(),
             Outcome::Ran(Vec::new())
@@ -331,8 +336,7 @@ mod tests {
 
     #[test]
     fn no_command_is_an_error() {
-        let dir = crate::support::tree(&[("b.toml", BUDGETS)]);
-        let budgets = dir.path().join("b.toml");
+        let (_dir, budgets) = budgets_file(BUDGETS);
         assert_matches!(
             "the run of no command",
             run(&budgets, "quick", &[]),
@@ -369,8 +373,7 @@ mod tests {
 
     #[test]
     fn a_budgets_file_without_tiers_is_an_error() {
-        let dir = crate::support::tree(&[("b.toml", "[properties]\nmax-cases = 1\n")]);
-        let budgets = dir.path().join("b.toml");
+        let (_dir, budgets) = budgets_file("[properties]\nmax-cases = 1\n");
         assert_matches!(
             "the run with a budgets file that has no tiers",
             run(&budgets, "quick", &command(&["true"])),
@@ -380,8 +383,7 @@ mod tests {
 
     #[test]
     fn waits_only_the_tier_asked_for_must_be_seconds() {
-        let dir = crate::support::tree(&[("b.toml", "[tiers]\nquick = 60\nodd = \"soon\"\n")]);
-        let budgets = dir.path().join("b.toml");
+        let (_dir, budgets) = budgets_file("[tiers]\nquick = 60\nodd = \"soon\"\n");
         assert_eq!(
             run(&budgets, "quick", &command(&["true"])).unwrap(),
             Outcome::Ran(Vec::new())
