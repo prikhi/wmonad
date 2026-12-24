@@ -24,6 +24,7 @@ import System.Posix.Files (readSymbolicLink)
 import System.Posix.IO (FdOption (CloseOnExec), queryFdOption)
 import System.Posix.Types (Fd (Fd))
 import System.Process.Typed (getExitCode, waitExitCode, withProcessTerm)
+import Test.Assert (assertNothing)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import WMonad.Runtime.Socket (AdoptError (StdinNotASocket), WmSocket, adoptSocket, forkReader, receive, runScriptedSocket, runWmSocket, sendBytes)
@@ -92,7 +93,7 @@ exitsOnClose = withStandIn childRole $ \socket wm -> do
     -- Positive control: the WM is alive and answering before the close.
     sendAll socket (BC.pack "ping")
     recvExactly 4 socket >>= (@?= BC.pack "ping")
-    getExitCode wm >>= (@?= Nothing)
+    getExitCode wm >>= assertNothing "the exit code of a WM that is still running"
     close socket
     waitExitCode wm >>= (@?= ExitSuccess)
 

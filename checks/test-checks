@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Table tests for the lint settings: .hlint.yaml, checks/hlint-core.yaml,
-# checks/hlint-runtime.yaml, the workspace lints, clippy.toml and deny.toml,
+# checks/hlint-runtime.yaml, the workspace lints, clippy.toml, deny.toml
+# and .jscpd.json,
 # each run through its tool.
 # Each case either passes or names the reason it must be refused, so a case
 # only counts as caught when the rule it targets catches it. The checks
@@ -33,33 +34,74 @@ expect() {
 
 root=$(cd "$checks/.." && pwd)
 
+# Whether the cases of tool $1 run: all do, unless TEST_CHECKS_ONLY names
+# one tool. `xtask mutate-configs` names the tool of the settings file it
+# changed, since no other tool reads that file.
+runs() {
+    [[ -z ${TEST_CHECKS_ONLY:-} || $TEST_CHECKS_ONLY == "$1" ]]
+}
+
+# The hlint cases are judged together, so that hlint starts once for each
+# config, not once for each case: a case writes its module now, and
+# hlintjudge reads hlint's report on it at the end.
+hlintcount=0
+hlkind=() hlname=() hlfile=() hlconfig=() hlbanned=()
+
+# $1 config, $2 module name, $3 module text: write the module of a new
+# case where hlintjudge looks for that config's cases, and keep its path.
+hlintmodule() {
+    hlintcount=$((hlintcount + 1))
+    local file=$scratch/hlint/config-$(basename "$1" .yaml)/case-$hlintcount/$2.hs
+    mkdir -p "$(dirname "$file")" && printf '%s' "$3" >"$file"
+    hlfile+=("$file")
+}
+
 # $1 case name, $2 hlint config, $3 module text, then every name the
 # config must report. A name counts only when hlint's "Found:" shows it.
 hlintbans() {
-    local name=$1 config=$2 text=$3 dir=$scratch/hlint missing=""
+    runs hlint || return 0
+    local name=$1 config=$2 text=$3 IFS=$'\x1f'
     shift 3
-    rm -rf "$dir" && mkdir -p "$dir"
-    printf '%s' "$text" >"$dir/Fixture.hs"
-    out=$(hlint --hint="$config" "$dir/Fixture.hs" 2>&1)
-    for banned in "$@"; do
-        [[ $out == *"Found:"$'\n'"  $banned"$'\n'* ]] || missing="$missing $banned"
-    done
-    if [[ -z $missing ]]; then
-        printf 'OK   hlint: %s\n' "$name"
-    else
-        printf 'FAIL hlint: %s: not reported:%s\n%s\n' "$name" "$missing" "$out"
-        failures=$((failures + 1))
-    fi
+    hlkind+=(bans) hlname+=("$name") hlconfig+=("$config") hlbanned+=("$*")
+    hlintmodule "$config" Fixture "$text"
 }
 
 # $1 case name, $2 hlint config, $3 module name, $4 module text: hlint
 # must report nothing.
 hlintclean() {
-    local dir=$scratch/hlint
-    rm -rf "$dir" && mkdir -p "$dir"
-    printf '%s' "$4" >"$dir/$3.hs"
-    out=$(hlint --hint="$2" "$dir/$3.hs" 2>&1)
-    expect pass "hlint: $1" $? "$out"
+    runs hlint || return 0
+    hlkind+=(clean) hlname+=("$1") hlconfig+=("$2") hlbanned+=("")
+    hlintmodule "$2" "$3" "$4"
+}
+
+# Run hlint once for each config over its cases' modules, then judge each
+# case by the part of the report that names its module.
+hlintjudge() {
+    local -A report
+    local config i part missing banned
+    for config in $(printf '%s\n' "${hlconfig[@]}" | sort -u); do
+        report[$config]=$(hlint --hint="$config" "$scratch/hlint/config-$(basename "$config" .yaml)" 2>&1)
+    done
+    for i in "${!hlname[@]}"; do
+        part=$(printf '%s\n' "${report[${hlconfig[$i]}]}" |
+            awk -v file="${hlfile[$i]}:" 'BEGIN { RS = "" } index($0, file) == 1 { print $0 "\n" }')
+        if [[ ${hlkind[$i]} == clean ]]; then
+            [[ -z $part ]]
+            expect pass "hlint: ${hlname[$i]}" $? "$part"
+            continue
+        fi
+        missing=""
+        IFS=$'\x1f' read -r -a banned <<<"${hlbanned[$i]}"
+        for name in "${banned[@]}"; do
+            [[ $part == *"Found:"$'\n'"  $name"$'\n'* ]] || missing="$missing $name"
+        done
+        if [[ -z $missing ]]; then
+            printf 'OK   hlint: %s\n' "${hlname[$i]}"
+        else
+            printf 'FAIL hlint: %s: not reported:%s\n%s\n' "${hlname[$i]}" "$missing" "$part"
+            failures=$((failures + 1))
+        fi
+    done
 }
 
 # A crate that uses the workspace's real lint table and clippy.toml.
@@ -67,6 +109,7 @@ hlintclean() {
 # report as an error. A lint written `warn:NAME` must only be reported, as
 # a warning, and a case of warnings alone passes with exit 0.
 clippycase() {
+    runs clippy || return 0
     local name=$1 text=$2 dir=$scratch/clippy missing=""
     shift 2
     rm -rf "$dir" && mkdir -p "$dir/src"
@@ -103,6 +146,7 @@ clippycase() {
 # crates.io dependencies do. deps is a comma list of path dependencies; a
 # leading "dev=" makes one a dev-dependency.
 denycase() {
+    runs deny || return 0
     local expected=$1 name=$2 tree=$scratch/deny-tree spec first=1
     shift 2
     rm -rf "$tree" && mkdir -p "$tree/ws" "$tree/ext"
@@ -163,6 +207,69 @@ hlintclean "the total NonEmpty functions" "$root/.hlint.yaml" Fixture \
 hlintbans "the partial functions of other modules" "$root/.hlint.yaml" \
     $'module Fixture where\n\nimport qualified Data.Text as Text\n\na = Text.head t\nb = Text.last t\n' \
     Text.head Text.last
+helpers=$'module FixtureTest where\n\na = f x @?= Nothing\nb = Nothing @=? f x\nc = g >>= (@?= Nothing)\nd = assertBool "m" (isNothing y)\ne = maybe (assertFailure "m") pure y\nf1 = assertBool "m" (isJust y)\ng1 = either (assertFailure . show) pure y\nh = assertBool "m" (isRight y)\ni = assertBool "m" (isLeft y)\nj = length xs @?= 3\nk = elem 3 xs @?= True\nl = 3 `elem` xs @?= True\nm1 = elem 3 xs @?= False\nn = 3 `elem` xs @?= False\no = void (assertMatch "x" p y)\np1 = void (assertRight "x" y)\nq = void (assertLeft "x" y)\nr = void (assertJust "x" y)\ns = void (assertOne "x" y)\nt = void (assertNonEmpty "x" y)\nu = void (assertDoesNotThrow "x" y)\n'
+hlintbans "hand-written checks that a Test.Assert helper says better" "$root/.hlint.yaml" "$helpers" \
+    'f x @?= Nothing' 'Nothing @=? f x' '(@?= Nothing)' 'assertBool "m" (isNothing y)' \
+    'maybe (assertFailure "m") pure y' 'assertBool "m" (isJust y)' \
+    'either (assertFailure . show) pure y' 'assertBool "m" (isRight y)' 'assertBool "m" (isLeft y)' \
+    'length xs @?= 3' 'elem 3 xs @?= True' '3 `elem` xs @?= True' 'elem 3 xs @?= False' \
+    '3 `elem` xs @?= False' 'void (assertMatch "x" p y)' 'void (assertRight "x" y)' \
+    'void (assertLeft "x" y)' 'void (assertJust "x" y)' 'void (assertOne "x" y)' \
+    'void (assertNonEmpty "x" y)' 'void (assertDoesNotThrow "x" y)'
+hlintclean "a comparison no helper says better" "$root/.hlint.yaml" FixtureTest \
+    $'module FixtureTest where\n\na = xs @?= [1]\nb = f x @?= Just 2\n'
+hlintclean "the assertion library's own tests call both forms" "$root/.hlint.yaml" Main \
+    $'module Main where\n\no = void (assertMatch "x" p y)\np1 = void (assertRight "x" y)\nq = void (assertLeft "x" y)\nr = void (assertJust "x" y)\ns = void (assertOne "x" y)\nt = void (assertNonEmpty "x" y)\n'
+# The copy detector's settings (.jscpd.json): it finds one real copy in
+# each language, and no copy under an ignored folder or made only of the
+# lines a skipped pattern covers. Each setting changes what it finds.
+rustcopy() { # $1 name stem
+    printf 'fn %s(x: u64, y: u64) -> u64 {\n    let a = x.wrapping_mul(31).wrapping_add(y);\n    let b = a.rotate_left(7) ^ x;\n    let c = b.wrapping_sub(y).wrapping_mul(17);\n    let d = c ^ (c >> 13) ^ (a << 3);\n    d.wrapping_add(a).wrapping_add(%s)\n}\n' "$1" "$1_k"
+}
+hscopy() {
+    printf '%s :: Int -> Int -> Int\n%s x y =\n    let a = x * 31 + y\n        b = a `div` 7 + x\n        c = (b - y) * 17\n        d = c + (c `mod` 13) + (a * 3)\n     in d + a + b + %s\n' "$1" "$1" "$1K"
+}
+copyput() { mkdir -p "$(dirname "$1")" && cat >"$1"; }
+copypair() { # $1 $2 paths, $3 body (stdin of a generator name and arg)
+    local body; body=$($3 "$4")
+    printf '%s\n' "$body" | copyput "$1"; printf '%s\n' "$body" | copyput "$2"
+}
+copyfixture() {
+    local d=$1
+    rm -rf "$d" && mkdir -p "$d"
+    copypair "$d/crates/a.rs" "$d/crates/b.rs" rustcopy shared
+    copypair "$d/haskell/A.hs" "$d/haskell/B.hs" hscopy shared
+    copypair "$d/crates/wmonad-proto/src/generated/x.rs" "$d/crates/wmonad-proto/src/generated/y.rs" rustcopy gen
+    copypair "$d/crates/wmonad-proto/src/fixture/x.rs" "$d/crates/wmonad-proto/src/fixture/y.rs" rustcopy fix
+    copypair "$d/haskell/wmonad/runtime/WMonad/Protocol/Generated/X.hs" "$d/haskell/wmonad/runtime/WMonad/Protocol/Generated/Y.hs" hscopy gen
+    copypair "$d/haskell/wmonad/test/WMonad/Protocol/Fixture/X.hs" "$d/haskell/wmonad/test/WMonad/Protocol/Fixture/Y.hs" hscopy fix
+    copypair "$d/haskell/wmonad/test/WMonad/Protocol/Gen/X.hs" "$d/haskell/wmonad/test/WMonad/Protocol/Gen/Y.hs" hscopy gn
+    local i lines
+    lines=""; for i in 1 2 3 4 5 6 7 8; do lines+="use alpha::beta::{gamma, delta, epsilon, zeta};"$'\n'; done
+    printf '%sfn u1() {}\n' "$lines" | copyput "$d/crates/u1.rs"; printf '%sfn u2() {}\n' "$lines" | copyput "$d/crates/u2.rs"
+    lines=""; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do lines+="pub(crate) mod alpha_$i;"$'\n'; done
+    printf '%sfn m1() {}\n' "$lines" | copyput "$d/crates/m1.rs"; printf '%sfn m2() {}\n' "$lines" | copyput "$d/crates/m2.rs"
+    lines=""; for i in 1 2 3 4 5 6 7 8; do lines+="#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]"$'\n'; done
+    printf '%sstruct S1;\n' "$lines" | copyput "$d/crates/s1.rs"; printf '%sstruct S2;\n' "$lines" | copyput "$d/crates/s2.rs"
+    lines=""; for i in 1 2 3 4 5 6 7 8; do lines+="import Data.Map.Strict$i (Map, empty, insert, lookup, member)"$'\n'; done
+    printf 'module I1 where\n\n%s\ni1 :: Int\ni1 = 1\n' "$lines" | copyput "$d/haskell/I1.hs"; printf 'module I2 where\n\n%s\ni2 :: Int\ni2 = 2\n' "$lines" | copyput "$d/haskell/I2.hs"
+    lines=""; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do lines+="    exportA$i, exportB$i, exportC$i,"$'\n'; done
+    printf 'module H1 (\n%s) where\n\nh1 :: Int\nh1 = 1\n' "$lines" | copyput "$d/haskell/H1.hs"; printf 'module H2 (\n%s) where\n\nh2 :: Int\nh2 = 2\n' "$lines" | copyput "$d/haskell/H2.hs"
+    lines=""; for i in 1 2 3 4 5 6 7 8; do lines+="    deriving stock (Eq, Ord, Show, Read, Bounded, Enum)"$'\n'; done
+    printf 'module D1 where\n\ndata T1 = T1\n%s' "$lines" | copyput "$d/haskell/D1.hs"; printf 'module D2 where\n\ndata T2 = T2\n%s' "$lines" | copyput "$d/haskell/D2.hs"
+    lines=""; for i in 1 2 3 4 5 6 7 8; do lines+="{-# LANGUAGE DerivingStrategies, OverloadedStrings, LambdaCase #-}"$'\n'; done
+    printf '%smodule P1 where\n\np1 :: Int\np1 = 1\n' "$lines" | copyput "$d/haskell/P1.hs"; printf '%smodule P2 where\n\np2 :: Int\np2 = 2\n' "$lines" | copyput "$d/haskell/P2.hs"
+}
+# copypairs DIR: each copy jscpd reports in DIR, as "first~second", sorted.
+copypairs() {
+    (cd "$1" && jscpd 2>&1) | awk '/^ - /{a=$2} /^   [^ ]/{if(a!=""){print a"~"$1; a=""}}' | sort
+}
+if runs jscpd; then
+    copyfixture "$scratch/copies" && cp "$root/.jscpd.json" "$scratch/copies/.jscpd.json"
+    found=$(copypairs "$scratch/copies")
+    [[ $found == $'crates/a.rs~crates/b.rs\nhaskell/A.hs~haskell/B.hs' ]]
+    expect pass "jscpd: the copies the settings find" $? "$found"
+fi
 clocks=$'module Fixture where\n\na = getCurrentTime\nb = getPOSIXTime\nc = getZonedTime\nd = getCurrentTimeZone\ne = getMonotonicTime\nf = getMonotonicTimeNSec\ng = getCPUTime\nh = randomIO\ni = randomRIO r\nj = newStdGen\nk = getStdGen\nl = initStdGen\nm = newSMGen\nn = initSMGen\n'
 hlintbans "clocks and random sources in the core" "$checks/hlint-core.yaml" "$clocks" \
     getCurrentTime getPOSIXTime getZonedTime getCurrentTimeZone getMonotonicTime \
@@ -204,6 +311,7 @@ denycase "banned" "smithay used directly" app:MIT:smithay smithay:MIT:
 # hlint itself on a fenced tree: $1 pass or refusal fragment, $2 case name,
 # $3 the importing module's name.
 fencehlint() {
+    runs hlint || return 0
     local tree=$scratch/fence-hlint
     rm -rf "$tree" && mkdir -p "$tree/X/Internal" "$tree/$(dirname "${3//.//}")"
     printf -- '- modules:\n    - {name: [X.Internal, X.Internal.**], within: [X, X.**]}\n' >"$tree/.hlint.yaml"
@@ -228,6 +336,8 @@ for fenced in $fences; do
     hlintbans "the $fenced fence" "$root/.hlint.yaml" \
         $'module Fixture where\n\nimport '"$fenced"$' (x)\n' "import $fenced ( x )"
 done
+
+hlintjudge
 
 if ((failures)); then
     printf '\n%s case(s) failed.\n' "$failures"

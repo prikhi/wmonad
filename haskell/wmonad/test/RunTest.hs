@@ -17,7 +17,7 @@ import Network.Socket (Socket, close)
 import Network.Socket.ByteString (sendAll)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.Process.Typed (getExitCode, waitExitCode)
-import Test.Assert (assertJust, assertThrows_)
+import Test.Assert (assertJust, assertNothing, assertThrows_)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad qualified
@@ -108,7 +108,7 @@ exitsWhileStuck = withStandIn "run-wm-stuck" $ \socket wm -> do
     joinAs socket
     sendAll socket placing
     -- Positive control: the WM is still running, stuck in its layout.
-    getExitCode wm >>= (@?= Nothing)
+    getExitCode wm >>= assertNothing "the exit code of a WM stuck in its layout"
     close socket
     waitExitCode wm >>= (@?= ExitSuccess)
 

@@ -6,6 +6,7 @@
 use std::fmt::Write as _;
 use std::fs;
 use std::io;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Stdio};
 use std::sync::LazyLock;
@@ -13,6 +14,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use regex::Regex;
+use saphyr_parser::{Event, Marker, Parser, ScanError};
+use serde_json::Value;
 use thiserror::Error;
 
 use crate::files::{self, ReadError};
@@ -20,7 +23,13 @@ use crate::refusal::Refusal;
 use crate::regexes::pattern;
 
 /// Settings outside `checks/` that the table tests read from the root.
-const ROOT_FILES: [&str; 4] = ["Cargo.toml", "clippy.toml", ".hlint.yaml", "deny.toml"];
+const ROOT_FILES: [&str; 5] = [
+    "Cargo.toml",
+    "clippy.toml",
+    ".hlint.yaml",
+    "deny.toml",
+    ".jscpd.json",
+];
 /// What else a change must touch, besides [`ROOT_FILES`], for the table
 /// tests and the mutants to run: `checks/`, the code that makes the
 /// mutants and the toolchain. A path that ends in `/` is a folder.
@@ -94,6 +103,31 @@ pub(crate) enum MutateError {
     /// killed.
     #[error("checks/test-checks fails before any mutation; fix it first")]
     Baseline,
+    /// An hlint settings file is not YAML.
+    #[error("{file} is not YAML: {source}")]
+    Yaml {
+        /// The file, from the root.
+        file: String,
+        /// What the parser refused.
+        source: ScanError,
+    },
+    /// A JSON settings file is not JSON.
+    #[error("{file} is not JSON: {source}")]
+    Json {
+        /// The file, from the root.
+        file: String,
+        /// What the parser refused.
+        source: serde_json::Error,
+    },
+    /// Two entries of an hlint settings file share a line, so neither can
+    /// be dropped alone.
+    #[error("{file}:{line}: an hlint entry shares its line with another; put each on its own line")]
+    SharedLine {
+        /// The file, from the root.
+        file: String,
+        /// The line, from 1, where the second entry starts.
+        line: usize,
+    },
     /// A worker running mutants panicked, so some mutants have no result.
     #[error("a worker running mutants panicked, so the run is incomplete")]
     Panicked,
@@ -140,6 +174,180 @@ fn hlint_files(root: &Path) -> Result<Vec<String>, ReadError> {
     Ok(found)
 }
 
+/// The lines, counted from 0, of each entry of an hlint settings file: a
+/// ban, a module fence, a hint or anything else hlint reads. An entry is
+/// a mapping that is an item of a list and holds no such item itself, so
+/// a hint (`- warn: {..}`) is one entry and `- functions:` is the list of
+/// its bans. Each entry must sit on lines of its own.
+fn entries(file: &str, text: &str) -> Result<Vec<Range<usize>>, MutateError> {
+    /// An open list, or an open mapping with where it starts, where the
+    /// last thing in it ends, whether it is a list's item, and whether it
+    /// holds an entry.
+    enum Open {
+        List,
+        Map {
+            start: Marker,
+            last: Marker,
+            item: bool,
+            holds: bool,
+        },
+    }
+    let yaml = |source| MutateError::Yaml {
+        file: file.to_owned(),
+        source,
+    };
+    let mut open: Vec<Open> = Vec::new();
+    let mut found: Vec<Range<usize>> = Vec::new();
+    for event in Parser::new_from_str(text) {
+        let (event, span) = event.map_err(yaml)?;
+        // A block list or mapping ends with an empty span at the next
+        // token, which may sit on a later entry's line: only text that is
+        // there moves an entry's end.
+        if !span.is_empty() {
+            for node in &mut open {
+                if let Open::Map { last, .. } = node {
+                    *last = span.end;
+                }
+            }
+        }
+        match event {
+            Event::SequenceStart(..) => open.push(Open::List),
+            Event::MappingStart(..) => {
+                let item = matches!(open.last(), Some(Open::List));
+                open.push(Open::Map {
+                    start: span.start,
+                    last: span.end,
+                    item,
+                    holds: false,
+                });
+            }
+            Event::SequenceEnd => {
+                open.pop();
+            }
+            Event::MappingEnd => {
+                let Some(Open::Map {
+                    start,
+                    last,
+                    item,
+                    holds,
+                }) = open.pop()
+                else {
+                    continue;
+                };
+                if item && !holds {
+                    // Markers count lines from 1, and an end at a line's
+                    // first column belongs to the line before.
+                    let end = if last.col() == 0 {
+                        last.line() - 1
+                    } else {
+                        last.line()
+                    };
+                    let lines = start.line() - 1..end;
+                    if found.last().is_some_and(|before| before.end > lines.start) {
+                        return Err(MutateError::SharedLine {
+                            file: file.to_owned(),
+                            line: start.line(),
+                        });
+                    }
+                    found.push(lines);
+                }
+                if item || holds {
+                    let parent = open.iter_mut().rev().find_map(|node| match node {
+                        Open::Map { holds: above, .. } => Some(above),
+                        Open::List => None,
+                    });
+                    if let Some(parent) = parent {
+                        *parent = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(found)
+}
+
+/// The mutants of a JSON settings file, each with what it changes: one
+/// for each item of a list, which drops it, and one for each number,
+/// which is ten times as large.
+fn json_mutants(file: &str, text: &str) -> Result<Vec<(String, String)>, MutateError> {
+    /// Every place in `value` that a mutant changes, as the path to it.
+    fn places(value: &Value, path: &mut Vec<Step>, found: &mut Vec<Vec<Step>>) {
+        match value {
+            Value::Array(items) => {
+                for (index, item) in items.iter().enumerate() {
+                    path.push(Step::Index(index));
+                    found.push(path.clone());
+                    places(item, path, found);
+                    path.pop();
+                }
+            }
+            Value::Object(fields) => {
+                for (key, field) in fields {
+                    path.push(Step::Key(key.clone()));
+                    if field.is_number() {
+                        found.push(path.clone());
+                    }
+                    places(field, path, found);
+                    path.pop();
+                }
+            }
+            _ => {}
+        }
+    }
+    let parsed: Value = serde_json::from_str(text).map_err(|source| MutateError::Json {
+        file: file.to_owned(),
+        source,
+    })?;
+    let mut found = Vec::new();
+    places(&parsed, &mut Vec::new(), &mut found);
+    let mut mutants = Vec::new();
+    for place in found {
+        let mut changed = parsed.clone();
+        let Some((last, parents)) = place.split_last() else {
+            continue;
+        };
+        let mut at = &mut changed;
+        for step in parents {
+            at = match step {
+                Step::Index(index) => &mut at[*index],
+                Step::Key(key) => &mut at[key.as_str()],
+            };
+        }
+        let name = match last {
+            Step::Index(index) => {
+                let Value::Array(items) = at else { continue };
+                let dropped = items.remove(*index);
+                format!("drop {dropped}")
+            }
+            Step::Key(key) => {
+                let number = &mut at[key.as_str()];
+                let (old, new) = if let Some(whole) = number.as_i64() {
+                    (whole.to_string(), Value::from(whole.saturating_mul(10)))
+                } else if let Some(real) = number.as_f64() {
+                    (real.to_string(), Value::from(real * 10.0))
+                } else {
+                    continue;
+                };
+                let name = format!("{key} {old} -> {new}");
+                *number = new;
+                name
+            }
+        };
+        mutants.push((name, format!("{changed:#}\n")));
+    }
+    Ok(mutants)
+}
+
+/// One step on the way into a JSON value.
+#[derive(Debug, Clone)]
+enum Step {
+    /// An item of a list.
+    Index(usize),
+    /// A field of an object.
+    Key(String),
+}
+
 /// Every mutant of the lint settings under `root`.
 ///
 /// # Errors
@@ -158,15 +366,16 @@ pub(crate) fn mutants(root: &Path) -> Result<Vec<Mutant>, MutateError> {
     for file in hlint_files(root)? {
         let file = file.as_str();
         let text = files::read(&root.join(file))?;
-        for line in text.split_inclusive('\n') {
-            if line.trim_start().starts_with("- {name:") {
-                let label: String = line.trim().chars().take(40).collect();
-                push(
-                    file,
-                    format!("{file}: drop {label}"),
-                    text.replacen(line, "", 1),
-                );
-            }
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        for entry in entries(file, &text)? {
+            let label: String = lines[entry.start].trim().chars().take(40).collect();
+            let kept: String = lines
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| !entry.contains(index))
+                .map(|(_, line)| *line)
+                .collect();
+            push(file, format!("{file}: drop {label}"), kept);
         }
     }
     let cargo = files::read(&root.join("Cargo.toml"))?;
@@ -209,6 +418,10 @@ pub(crate) fn mutants(root: &Path) -> Result<Vec<Mutant>, MutateError> {
             format!("deny.toml: {from} -> {to}"),
             deny.replacen(old, new, 1),
         );
+    }
+    let jscpd = files::read(&root.join(".jscpd.json"))?;
+    for (name, text) in json_mutants(".jscpd.json", &jscpd)? {
+        push(".jscpd.json", format!(".jscpd.json: {name}"), text);
     }
     let clippy = files::read(&root.join("clippy.toml"))?;
     for line in clippy.split_inclusive('\n') {
@@ -315,15 +528,29 @@ fn passes(root: &Path, mutant: Option<&Mutant>) -> Result<bool, MutateError> {
         if let Some(mutant) = mutant {
             fs::write(scratch.join(&mutant.file), &mutant.text)?;
         }
-        Command::new("bash")
-            .arg("test-checks")
-            .current_dir(scratch.join("checks"))
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
+        let mut table = Command::new("bash");
+        table.arg("test-checks").current_dir(scratch.join("checks"));
+        if let Some(mutant) = mutant {
+            table.env("TEST_CHECKS_ONLY", tool_of(&mutant.file));
+        }
+        table.stdout(Stdio::null()).stderr(Stdio::null()).status()
     })();
     fs::remove_dir_all(&scratch).unwrap_or_default();
     Ok(result.map_err(MutateError::Run)?.success())
+}
+
+/// The tool that reads a settings file, as `checks/test-checks` names its
+/// cases: a mutant of the file needs only that tool's cases. Empty, so
+/// that every case runs, for a file no tool here is named for.
+fn tool_of(file: &Path) -> &'static str {
+    match file.to_str() {
+        Some("Cargo.toml" | "clippy.toml") => "clippy",
+        Some("deny.toml") => "deny",
+        Some(".jscpd.json") => "jscpd",
+        Some(".hlint.yaml") => "hlint",
+        Some(name) if name.starts_with("checks/hlint-") => "hlint",
+        _ => "",
+    }
 }
 
 /// Copy a file's contents only, so the copy is writable even when the
@@ -362,7 +589,7 @@ mod tests {
         let write = |path: &str, text: &str| write_file(&dir.path().join(path), text);
         write(
             ".hlint.yaml",
-            "- modules:\n  - {name: [A.Internal], within: [A]}\n- ignore: {}\n",
+            "- modules:\n  - {name: [A.Internal], within: [A]}\n- functions:\n  - name: f\n    within: []\n  - name: g\n    within:\n      - B\n    message: |\n      a long reason\n- warn: {name: Use b, lhs: \"a\", rhs: \"b\"}\n",
         );
         write(
             "checks/hlint-core.yaml",
@@ -383,6 +610,10 @@ mod tests {
         write(
             "deny.toml",
             "exclude-dev = true\ndeny = [{ crate = \"smithay\", wrappers = [\"wmonad-comp\"] }]\nallow = [\n  \"MIT\",               # Expat\n]\n",
+        );
+        write(
+            ".jscpd.json",
+            "{\"path\": [\"crates\"], \"minTokens\": 50, \"mode\": \"weak\", \"threshold\": 1.5}\n",
         );
         write(
             "clippy.toml",
@@ -406,6 +637,9 @@ mod tests {
             names,
             [
                 ".hlint.yaml: drop - {name: [A.Internal], within: [A]}",
+                ".hlint.yaml: drop - name: f",
+                ".hlint.yaml: drop - name: g",
+                ".hlint.yaml: drop - warn: {name: Use b, lhs: \"a\", rhs: \"b\"",
                 "checks/hlint-core.yaml: drop - {name: getCurrentTime, within: []}",
                 "checks/hlint-runtime.yaml: drop - {name: Control.Concurrent.forkIO, with",
                 "Cargo.toml: unwrap_used allowed",
@@ -415,6 +649,9 @@ mod tests {
                 "deny.toml: exclude-dev = true -> exclude-dev = false",
                 "deny.toml: , wrappers = [\"wmonad-comp\"] -> ",
                 "deny.toml: \"MIT\",               # Expat -> ",
+                ".jscpd.json: minTokens 50 -> 500",
+                ".jscpd.json: drop \"crates\"",
+                ".jscpd.json: threshold 1.5 -> 15.0",
                 "clippy.toml: std::io::stdout allowed",
                 "clippy.toml: allow-unwrap-in-tests off",
             ]
@@ -433,7 +670,116 @@ mod tests {
             "[lints]\npedantic = { level = \"warn\", priority = -1 }\nnursery = { level = \"warn\", priority = -1 }\nunwrap_used = \"deny\"\ntodo = \"allow\"\nother = \"warn\"\n"
         );
         let dropped = assert_some!("the first mutant", found.first());
-        assert_eq!(dropped.text, "- modules:\n- ignore: {}\n");
+        assert_eq!(
+            dropped.text,
+            "- modules:\n- functions:\n  - name: f\n    within: []\n  - name: g\n    within:\n      - B\n    message: |\n      a long reason\n- warn: {name: Use b, lhs: \"a\", rhs: \"b\"}\n"
+        );
+        let block = assert_some!(
+            "the mutant that drops the ban written as a block",
+            found
+                .iter()
+                .find(|m| m.name == ".hlint.yaml: drop - name: f")
+        );
+        assert_eq!(
+            block.text,
+            "- modules:\n  - {name: [A.Internal], within: [A]}\n- functions:\n  - name: g\n    within:\n      - B\n    message: |\n      a long reason\n- warn: {name: Use b, lhs: \"a\", rhs: \"b\"}\n"
+        );
+        let last_block = assert_some!(
+            "the mutant that drops the block ban that ends in a list",
+            found
+                .iter()
+                .find(|m| m.name == ".hlint.yaml: drop - name: g")
+        );
+        assert_eq!(
+            last_block.text,
+            "- modules:\n  - {name: [A.Internal], within: [A]}\n- functions:\n  - name: f\n    within: []\n- warn: {name: Use b, lhs: \"a\", rhs: \"b\"}\n"
+        );
+    }
+
+    #[test]
+    fn two_entries_on_one_line_are_an_error() {
+        let dir = root();
+        write_file(
+            &dir.path().join(".hlint.yaml"),
+            "- functions: [{name: a, within: []}, {name: b, within: []}]\n",
+        );
+        assert_matches!(
+            "the mutants of a settings file with two bans on one line",
+            mutants(dir.path()),
+            Err(MutateError::SharedLine { file, line: 1 }) if file == ".hlint.yaml"
+        );
+    }
+
+    #[test]
+    fn a_settings_file_that_is_not_yaml_is_an_error() {
+        let dir = root();
+        write_file(&dir.path().join(".hlint.yaml"), "- {name: [a\n");
+        assert_matches!(
+            "the mutants of a settings file that is not YAML",
+            mutants(dir.path()),
+            Err(MutateError::Yaml { file, .. }) if file == ".hlint.yaml"
+        );
+    }
+
+    #[test]
+    fn a_json_mutant_drops_one_item_or_raises_one_number() {
+        let found = mutants(root().path()).unwrap();
+        let text = |name: &str| {
+            let mutant = assert_some!(
+                "the mutant of the copy detector's settings",
+                found.iter().find(|m| m.name == name)
+            );
+            serde_json::from_str::<Value>(&mutant.text).ok()
+        };
+        assert_eq!(
+            text(".jscpd.json: drop \"crates\""),
+            Some(
+                serde_json::json!({"path": [], "minTokens": 50, "mode": "weak", "threshold": 1.5})
+            )
+        );
+        assert_eq!(
+            text(".jscpd.json: minTokens 50 -> 500"),
+            Some(
+                serde_json::json!({"path": ["crates"], "minTokens": 500, "mode": "weak", "threshold": 1.5})
+            )
+        );
+        assert_eq!(
+            text(".jscpd.json: threshold 1.5 -> 15.0"),
+            Some(
+                serde_json::json!({"path": ["crates"], "minTokens": 50, "mode": "weak", "threshold": 15.0})
+            )
+        );
+    }
+
+    #[test]
+    fn a_settings_file_that_is_not_json_is_an_error() {
+        let dir = root();
+        write_file(&dir.path().join(".jscpd.json"), "{\"path\": [\n");
+        assert_matches!(
+            "the mutants of a JSON settings file that is not JSON",
+            mutants(dir.path()),
+            Err(MutateError::Json { file, .. }) if file == ".jscpd.json"
+        );
+    }
+
+    #[test]
+    fn a_mutant_runs_the_cases_of_the_tool_that_reads_its_file() {
+        let tools: Vec<&str> = [
+            "Cargo.toml",
+            "clippy.toml",
+            "deny.toml",
+            ".jscpd.json",
+            ".hlint.yaml",
+            "checks/hlint-core.yaml",
+            "checks/other.yaml",
+        ]
+        .iter()
+        .map(|file| tool_of(Path::new(file)))
+        .collect();
+        assert_eq!(
+            tools,
+            ["clippy", "clippy", "deny", "jscpd", "hlint", "hlint", ""]
+        );
     }
 
     #[test]
@@ -476,7 +822,7 @@ mod tests {
     fn waits_only_the_setting_the_tests_depend_on_is_killed() {
         let survivors = run(root().path()).unwrap();
         let names: Vec<&str> = survivors.iter().map(|s| s.0.as_str()).collect();
-        assert_len!("the names of the mutants that survived", 11, &names);
+        assert_len!("the names of the mutants that survived", 17, &names);
         assert_not_elem!(
             "the names of the mutants that survived",
             &"Cargo.toml: unwrap_used allowed",
@@ -492,7 +838,7 @@ mod tests {
         fs::set_permissions(&cargo, fs::Permissions::from_mode(0o444)).unwrap();
         assert_len!(
             "the mutants that survived with a read-only manifest",
-            11,
+            17,
             &run(dir.path()).unwrap()
         );
     }
@@ -536,11 +882,12 @@ mod tests {
     }
 
     /// The trigger list, written out here so a change to it shows.
-    const EXPECTED_TRIGGERS: [&str; 9] = [
+    const EXPECTED_TRIGGERS: [&str; 10] = [
         "Cargo.toml",
         "clippy.toml",
         ".hlint.yaml",
         "deny.toml",
+        ".jscpd.json",
         "checks/",
         "crates/xtask/src/checks/mutate_configs.rs",
         "flake.nix",
