@@ -230,6 +230,20 @@ impl Directives {
         &self.targets
     }
 
+    /// The same directives with no level more verbose than `most`: each
+    /// level above it becomes `most`, and a quieter one stays.
+    #[must_use]
+    pub fn at_most(&self, most: LevelFilter) -> Self {
+        Self {
+            default: self.default.min(most),
+            targets: self
+                .targets
+                .iter()
+                .map(|(target, lvl)| (target.clone(), (*lvl).min(most)))
+                .collect(),
+        }
+    }
+
     /// The most verbose level any directive allows.
     #[must_use]
     pub fn most_verbose(&self) -> LevelFilter {
@@ -270,9 +284,6 @@ struct Live {
     base: Directives,
     /// What it filters by now.
     now: Directives,
-    /// How many times it was set: 1 at the start, and one more for each
-    /// change or reset.
-    generation: u64,
 }
 
 impl LiveFilter {
@@ -283,7 +294,6 @@ impl LiveFilter {
             inner: Arc::new(RwLock::new(Live {
                 now: base.clone(),
                 base,
-                generation: 1,
             })),
         }
     }
@@ -298,15 +308,8 @@ impl LiveFilter {
             .clone()
     }
 
-    /// What the filter keeps now, with its generation, read together.
-    #[must_use]
-    pub fn current_with_generation(&self) -> (u64, Directives) {
-        let live = self.inner.read().unwrap_or_else(PoisonError::into_inner);
-        (live.generation, live.now.clone())
-    }
-
     /// Apply `change` on top of what the filter keeps now, and return the
-    /// result. The generation rises.
+    /// result.
     ///
     /// # Errors
     ///
@@ -327,20 +330,17 @@ impl LiveFilter {
                 return Err(DirectiveError::TooMany);
             }
             live.now = next;
-            live.generation += 1;
             live.now.clone()
         };
         applied(&now);
         Ok(now)
     }
 
-    /// Go back to what the compositor started with, and return it. The
-    /// generation rises.
+    /// Go back to what the compositor started with, and return it.
     pub fn reset(&self) -> Directives {
         let now = {
             let mut live = self.inner.write().unwrap_or_else(PoisonError::into_inner);
             live.now = live.base.clone();
-            live.generation += 1;
             live.now.clone()
         };
         applied(&now);
@@ -651,19 +651,17 @@ mod tests {
     }
 
     #[test]
-    fn each_change_and_reset_raises_the_generation() {
-        let live = LiveFilter::new(parsed("info"));
-        assert_eq!(live.current_with_generation(), (1, parsed("info")));
-        live.change(&change("wm=debug")).unwrap();
-        assert_eq!(live.current_with_generation(), (2, parsed("info,wm=debug")));
-        live.reset();
-        assert_eq!(live.current_with_generation(), (3, parsed("info")));
-        // A refused change keeps the generation.
-        let many: String = (0..=LIVE_TARGETS)
-            .map(|n| format!("comp.t{n}=debug"))
-            .collect::<Vec<_>>()
-            .join(",");
-        assert_eq!(live.change(&change(&many)), Err(DirectiveError::TooMany));
-        assert_eq!(live.current_with_generation().0, 3);
+    fn at_most_lowers_only_the_levels_above_it() {
+        assert_eq!(
+            parsed("trace,wm=debug,wm.layout=warn,user=off,comp=info")
+                .at_most(LevelFilter::INFO)
+                .to_string(),
+            "info,wm=info,wm.layout=warn,user=off,comp=info"
+        );
+        // Positive control: a filter at or under the most is kept whole.
+        assert_eq!(
+            parsed("warn,wm=error").at_most(LevelFilter::INFO),
+            parsed("warn,wm=error")
+        );
     }
 }

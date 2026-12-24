@@ -21,7 +21,7 @@ use tracing::{info, warn};
 use crate::chords::ReservedAction;
 use crate::control::{self, ControlError, ControlSocket};
 use crate::error::{BackendError, HeadlessError};
-use crate::log::Clock;
+use crate::log::{Clock, FloodPolicy};
 use crate::state::{ClientState, Comp, Session};
 use crate::wm::exchange::Agreed;
 use crate::wm::link::supervise_wm;
@@ -89,9 +89,15 @@ impl Headless {
     /// every output and window, then each change, and its commands apply.
     /// `clock` gives each cycle its `now`, on the clock the WM's session
     /// start came from.
-    pub fn join_wm(&mut self, agreed: Agreed, clock: impl Clock) {
+    pub fn join_wm(&mut self, agreed: Agreed, clock: impl Clock + Clone) {
         let handle = self.event_loop.handle();
         self.session.comp.join_wm(&handle, agreed, clock, None);
+    }
+
+    /// Give the flood guard of each WM that joins from now on `policy`, in
+    /// place of the default.
+    pub const fn set_flood_policy(&mut self, policy: FloodPolicy) {
+        self.session.comp.wm.flood_policy = policy;
     }
 
     /// Let `tap` hear every byte between the compositor and its WMs from

@@ -8,6 +8,7 @@
 //! session file for nested runs.
 
 mod filter;
+mod flood;
 mod format;
 #[cfg(test)]
 mod golden;
@@ -20,6 +21,7 @@ mod start;
 mod stderr;
 
 pub use filter::{Change, DirectiveError, Directives, LiveFilter};
+pub use flood::{Due, FloodGuard, FloodPolicy, ResetCause};
 pub use format::{TextStyle, json_line, text_line};
 pub use hub::{
     AttachError, Caps, Clock, FlushTicket, FlushTimedOut, Hub, PANIC_WAIT, QUEUE_BYTES,
