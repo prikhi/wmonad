@@ -45,6 +45,10 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
   where the check must pass.
 - Flaky is failing: a test that passes only on retry counts as failing.
   Do not add retries, sleeps or skips. File a `friction` issue with the seed.
+- To catch a flake, rerun the one test in a loop until it fails. Before
+  the loop, run it once and see that exactly one test ran. libtest's
+  `--exact` takes the whole path of a test, its modules included
+  (`hub::waits_x`): a name that matches no test runs nothing and exits 0.
 - No sleeps and no wall clock in tests: use the fake clock and the seeded
   generator.
 - Some tests wait on something that can hang: a child process, a socket, the
