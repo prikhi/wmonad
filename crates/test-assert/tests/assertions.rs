@@ -387,7 +387,16 @@ fn a_hint_that_says_nothing_is_refused() {
         (80, 81)
     );
     // Characters near the spaces are no spaces.
-    for near in ["a_", "_a", "a\u{2003}", "\u{2003}a", "a\u{1f}", "a\u{85}"] {
+    // The copyright sign shares its first byte with the no-break space.
+    for near in [
+        "a_",
+        "_a",
+        "a\u{2003}",
+        "\u{2003}a",
+        "a\u{1f}",
+        "a\u{85}",
+        "\u{a9}",
+    ] {
         assert_eq!(checked(near), near);
     }
     let refused: &[(&'static str, &str)] = &[
