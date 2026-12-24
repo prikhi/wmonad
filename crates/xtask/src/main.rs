@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use check_engine::cli::{self, Config};
+use check_engine::registry::{Given, Options, Selection};
 use check_engine::report::USAGE;
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 
@@ -296,7 +297,16 @@ fn run(task: Task) -> ExitCode {
 /// Run the check `name` of the registry at `root` over `files`, as `xtask
 /// check NAME FILES` does.
 fn registered(name: &str, root: &Path, files: &[PathBuf]) -> ExitCode {
-    ExitCode::from(cli::run_checks(REGISTRY, root, Some(name), files))
+    let given = Given {
+        files,
+        ..Given::default()
+    };
+    ExitCode::from(cli::run_checks(
+        REGISTRY,
+        root,
+        Selection::One { name, given },
+        &Options::new(),
+    ))
 }
 
 /// Report that `task` could not run, and exit 2.

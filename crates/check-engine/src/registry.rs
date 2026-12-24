@@ -1,10 +1,17 @@
 //! The registry: one entry per check, and running them.
 //!
 //! An entry's kind decides what the check gets and where it runs, so no
-//! entry can ask for an input that is missing where it runs. A Files check
-//! gets the files in its scope: in a commit hook the staged ones, else all
-//! the files git lists.
+//! entry can ask for an input that is missing where it runs:
+//!
+//! - A Files check gets the files in its scope: in a commit hook the staged
+//!   ones, else all the files git lists.
+//! - A Tree check gets the root, and the base when the run has one. It may
+//!   use the base only to skip slow work when nothing it reads changed.
+//! - A Branch check gets the root and the base, and runs only with a base.
+//! - A Message check gets a commit message file, and runs only when named.
 
+use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
@@ -26,8 +33,21 @@ pub struct Entry {
     pub description: &'static str,
     /// The rule it enforces, named after its refusals.
     pub rules: Rules,
+    /// The options its mode takes, which only a caller has.
+    pub options: &'static [Opt],
     /// What it gets and where it runs.
     pub kind: Kind,
+}
+
+/// An option of one check's mode, which takes a value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Opt {
+    /// The long name, without the dashes.
+    pub name: &'static str,
+    /// The name of its value in the help, such as `DIR`.
+    pub value: &'static str,
+    /// What it gives the check, for the help.
+    pub help: &'static str,
 }
 
 /// Where a check's rule is written: a file, and a section of it if the
@@ -52,14 +72,39 @@ impl fmt::Display for Rules {
 /// What a check gets and where it runs.
 #[derive(Debug, Clone, Copy)]
 pub enum Kind {
-    /// A check over the files in its scope, one file at a time or all
-    /// together.
+    /// A check over the files in its scope.
     Files {
         /// Its files.
         scope: Scope,
         /// The check itself.
         check: FilesCheck,
     },
+    /// A check over the whole root.
+    Tree {
+        /// Whether, and on which staged files, its commit hook runs.
+        hook: Hook,
+        /// The check itself.
+        check: TreeCheck,
+    },
+    /// A check of what a branch changes since its base.
+    Branch {
+        /// The check itself.
+        check: BranchCheck,
+    },
+    /// A check of a commit message, in the commit-msg hook.
+    Message {
+        /// The check itself.
+        check: MessageCheck,
+    },
+}
+
+/// Whether a Tree check runs in the commit hook.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hook {
+    /// It runs when a staged file is in this scope.
+    On(Scope),
+    /// It stays out of the hook, for this reason, and runs in CI on its own.
+    Out(&'static str),
 }
 
 /// The files a check takes, as two regular expressions over paths from
@@ -81,14 +126,134 @@ pub struct Scope {
 /// all in its scope.
 pub type FilesCheck = fn(&Input<'_>, &[PathBuf]) -> Result<Vec<Refusal>, CouldNotRun>;
 
-/// What every check gets: the root it reads its files from, and the
-/// runner it starts outside programs with.
+/// A Tree check: what it refuses under the root. `base` is the run's base,
+/// if it has one.
+pub type TreeCheck = fn(&Input<'_>, Option<&str>) -> Result<Vec<Refusal>, CouldNotRun>;
+
+/// A Branch check: what it refuses in what the branch changes since `base`.
+pub type BranchCheck = fn(&Input<'_>, &str) -> Result<Vec<Refusal>, CouldNotRun>;
+
+/// A Message check: what it refuses in the commit message file `message`.
+pub type MessageCheck = fn(&Input<'_>, &Path) -> Result<Vec<Refusal>, CouldNotRun>;
+
+/// The values a caller gave a mode's options, by name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Options(BTreeMap<&'static str, OsString>);
+
+impl Options {
+    /// No options.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self(BTreeMap::new())
+    }
+
+    /// These options with `name` set to `value`.
+    #[must_use]
+    pub fn with(mut self, name: &'static str, value: impl Into<OsString>) -> Self {
+        self.0.insert(name, value.into());
+        self
+    }
+
+    /// The value given for `name`, if any.
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<&OsStr> {
+        self.0.get(name).map(OsString::as_os_str)
+    }
+}
+
+/// What every check gets: the root it reads its files from, the runner it
+/// starts outside programs with, and its mode's options.
 #[derive(Debug, Clone, Copy)]
 pub struct Input<'a> {
     /// The repository root.
     pub root: &'a Path,
     /// The runner for outside programs.
     pub runner: &'a dyn Runner,
+    /// The values of the mode's options, empty in a run of every check.
+    pub options: &'a Options,
+}
+
+/// The names `check` itself takes, which no mode's option may repeat.
+pub const RESERVED: [&str; 3] = ["base", "write-hooks", "help"];
+
+/// Stop the build when a mode's option repeats an option of `check` itself
+/// or another option of the same mode. Call it in a `const` item over the
+/// registry.
+///
+/// ```compile_fail
+/// use check_engine::registry::{assert_options, Entry, Hook, Kind, Opt, Rules, Scope};
+///
+/// const BASE: Opt = Opt { name: "base", value: "REF", help: "a base" };
+/// const ENTRIES: &[Entry] = &[Entry {
+///     name: "tree",
+///     description: "a check",
+///     rules: Rules { file: "r.md", section: None },
+///     options: &[BASE],
+///     kind: Kind::Tree {
+///         hook: Hook::Out("slow"),
+///         check: |_, _| Ok(Vec::new()),
+///     },
+/// }];
+/// const _: () = assert_options(ENTRIES);
+/// ```
+///
+/// # Panics
+///
+/// While the build runs, with a message that names the check, the option
+/// and the fix.
+pub const fn assert_options(entries: &[Entry]) {
+    let mut e = 0;
+    while e < entries.len() {
+        let entry = &entries[e];
+        let mut o = 0;
+        while o < entry.options.len() {
+            let name = entry.options[o].name;
+            let mut r = 0;
+            while r < RESERVED.len() {
+                if same(name, RESERVED[r]) {
+                    const_panic::concat_panic!(
+                        "check `",
+                        entry.name,
+                        "`: its option --",
+                        name,
+                        " is already an option of `check` itself. Rename the option."
+                    );
+                }
+                r += 1;
+            }
+            let mut before = 0;
+            while before < o {
+                if same(name, entry.options[before].name) {
+                    const_panic::concat_panic!(
+                        "check `",
+                        entry.name,
+                        "`: it declares the option --",
+                        name,
+                        " twice. Remove one."
+                    );
+                }
+                before += 1;
+            }
+            o += 1;
+        }
+        e += 1;
+    }
+}
+
+/// Whether two texts are the same, at compile time.
+const fn same(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 /// A registry that cannot run.
@@ -115,12 +280,18 @@ pub enum NotRun {
     /// The selection names no check of the registry.
     #[error("no check is named {0}")]
     NoSuchCheck(String),
+    /// A Branch check was named with no base.
+    #[error("{0} checks a branch against its base: give it with --base")]
+    NoBase(&'static str),
+    /// A Message check was named with no message file.
+    #[error("{0} checks a commit message: give the file it is in")]
+    NoMessage(&'static str),
     /// Git could not list the files.
     #[error(transparent)]
     List(#[from] ListError),
 }
 
-/// A Files check's scope, compiled.
+/// A scope, compiled.
 #[derive(Debug)]
 struct Matcher {
     takes: Regex,
@@ -148,27 +319,58 @@ impl Matcher {
     }
 }
 
+/// The scope an entry's files or hook have, if any.
+const fn scope(kind: &Kind) -> Option<Scope> {
+    match kind {
+        Kind::Files { scope, .. }
+        | Kind::Tree {
+            hook: Hook::On(scope),
+            ..
+        } => Some(*scope),
+        Kind::Tree {
+            hook: Hook::Out(_), ..
+        }
+        | Kind::Branch { .. }
+        | Kind::Message { .. } => None,
+    }
+}
+
 /// Which checks a run runs.
 #[derive(Debug, Clone, Copy)]
 pub enum Selection<'a> {
-    /// Every check, in registry order, over the files git lists.
-    All,
-    /// The check named `name` alone, over the files given, or, with none,
-    /// over the files git lists. Either way only the files in its scope. A
-    /// given path may start with `./`.
+    /// Every Files and Tree check, in registry order, and every Branch
+    /// check too when the run has a base.
+    All {
+        /// The branch's base, such as `origin/master`.
+        base: Option<&'a str>,
+    },
+    /// The check named `name` alone.
     One {
         /// The check's name.
         name: &'a str,
-        /// The files, as paths from the root.
-        files: &'a [PathBuf],
+        /// What the check gets besides the root.
+        given: Given<'a>,
     },
+}
+
+/// What a run of one check gives it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Given<'a> {
+    /// A Files check's files, as paths from the root, which may start with
+    /// `./`. With none, git lists them. Either way only the files in its
+    /// scope reach it.
+    pub files: &'a [PathBuf],
+    /// The base, which a Branch check needs and a Tree check may use.
+    pub base: Option<&'a str>,
+    /// The commit message file, which a Message check needs.
+    pub message: Option<&'a Path>,
 }
 
 /// The checks of one repository, ready to run.
 #[derive(Debug)]
 pub struct Registry<'a> {
     entries: &'a [Entry],
-    matchers: Vec<Matcher>,
+    matchers: Vec<Option<Matcher>>,
 }
 
 impl<'a> Registry<'a> {
@@ -183,8 +385,11 @@ impl<'a> Registry<'a> {
             if entries[..index].iter().any(|e| e.name == entry.name) {
                 return Err(RegistryError::Duplicate(entry.name));
             }
-            let Kind::Files { scope, .. } = entry.kind;
-            matchers.push(Matcher::new(entry.name, scope)?);
+            matchers.push(
+                scope(&entry.kind)
+                    .map(|scope| Matcher::new(entry.name, scope))
+                    .transpose()?,
+            );
         }
         Ok(Self { entries, matchers })
     }
@@ -195,12 +400,14 @@ impl<'a> Registry<'a> {
         self.entries
     }
 
-    /// Whether `path` is in the scope of the check named `name`. A name
-    /// that is no check's takes nothing.
+    /// Whether `path` is in the scope of the check named `name`: its files,
+    /// or the files whose staging runs its hook. A name that is no check's,
+    /// or a check with no scope, takes nothing.
     #[must_use]
     pub fn picks(&self, name: &str, path: &Path) -> bool {
         self.position(name)
-            .is_some_and(|index| self.matchers[index].picks(path))
+            .and_then(|index| self.matchers[index].as_ref())
+            .is_some_and(|matcher| matcher.picks(path))
     }
 
     fn position(&self, name: &str) -> Option<usize> {
@@ -212,37 +419,80 @@ impl<'a> Registry<'a> {
     ///
     /// # Errors
     ///
-    /// Fails, running nothing, when the selection names no check, or git
-    /// cannot list the files.
+    /// Fails, running nothing, when the selection names no check, names a
+    /// check without what it needs, or git cannot list the files.
     pub fn run(&self, input: &Input<'_>, selection: Selection<'_>) -> Result<Report, NotRun> {
-        let (picked, all) = match selection {
-            Selection::All => ((0..self.entries.len()).collect(), files::list(input.root)?),
-            Selection::One { name, files } => {
+        let (picked, given) = match selection {
+            Selection::All { base } => {
+                let picked = (0..self.entries.len())
+                    .filter(|&index| match self.entries[index].kind {
+                        Kind::Files { .. } | Kind::Tree { .. } => true,
+                        Kind::Branch { .. } => base.is_some(),
+                        Kind::Message { .. } => false,
+                    })
+                    .collect();
+                (
+                    picked,
+                    Given {
+                        base,
+                        ..Given::default()
+                    },
+                )
+            }
+            Selection::One { name, given } => {
                 let index = self
                     .position(name)
                     .ok_or_else(|| NotRun::NoSuchCheck(name.to_owned()))?;
-                let all = if files.is_empty() {
-                    files::list(input.root)?
-                } else {
-                    files.iter().map(PathBuf::as_path).map(from_root).collect()
-                };
-                (vec![index], all)
+                let entry = &self.entries[index];
+                match entry.kind {
+                    Kind::Branch { .. } if given.base.is_none() => {
+                        return Err(NotRun::NoBase(entry.name));
+                    }
+                    Kind::Message { .. } if given.message.is_none() => {
+                        return Err(NotRun::NoMessage(entry.name));
+                    }
+                    _ => {}
+                }
+                (vec![index], given)
             }
+        };
+        let wants_list = given.files.is_empty()
+            && picked
+                .iter()
+                .any(|&index| matches!(self.entries[index].kind, Kind::Files { .. }));
+        let files: Vec<PathBuf> = if wants_list {
+            files::list(input.root)?
+        } else {
+            given
+                .files
+                .iter()
+                .map(PathBuf::as_path)
+                .map(from_root)
+                .collect()
         };
         let checked = picked
             .into_iter()
             .map(|index: usize| {
                 let entry = &self.entries[index];
-                let Kind::Files { check, .. } = entry.kind;
-                let mine: Vec<PathBuf> = all
-                    .iter()
-                    .filter(|path| self.matchers[index].picks(path))
-                    .cloned()
-                    .collect();
+                let result = match entry.kind {
+                    Kind::Files { check, .. } => {
+                        let mine: Vec<PathBuf> = files
+                            .iter()
+                            .filter(|path| self.picks(entry.name, path))
+                            .cloned()
+                            .collect();
+                        check(input, &mine)
+                    }
+                    Kind::Tree { check, .. } => check(input, given.base),
+                    Kind::Branch { check } => check(input, given.base.unwrap_or_default()),
+                    Kind::Message { check } => {
+                        check(input, given.message.unwrap_or_else(|| Path::new("")))
+                    }
+                };
                 Checked {
                     name: entry.name,
                     rules: entry.rules,
-                    outcome: Outcome::of(check(input, &mine)),
+                    outcome: Outcome::of(result),
                 }
             })
             .collect();
@@ -288,7 +538,10 @@ mod tests {
                 &input(root),
                 Selection::One {
                     name,
-                    files: &given
+                    given: Given {
+                        files: &given,
+                        ..Given::default()
+                    }
                 }
             )
         )
@@ -311,10 +564,13 @@ mod tests {
             .collect()
     }
 
+    static NO_OPTIONS: Options = Options::new();
+
     fn input(root: &Path) -> Input<'_> {
         Input {
             root,
             runner: &System,
+            options: &NO_OPTIONS,
         }
     }
 
@@ -377,7 +633,10 @@ mod tests {
             files("rs", r"\.rs$", each_file),
         ];
         let registry = assert_ok!("the registry", Registry::new(&entries));
-        let report = assert_ok!("the run", registry.run(&input(dir.path()), Selection::All));
+        let report = assert_ok!(
+            "the run",
+            registry.run(&input(dir.path()), Selection::All { base: None })
+        );
         assert_eq!(
             refused(&report),
             [
@@ -402,10 +661,10 @@ mod tests {
         ];
         let registry = assert_ok!("the registry", Registry::new(&entries));
         for selection in [
-            Selection::All,
+            Selection::All { base: None },
             Selection::One {
                 name: "md",
-                files: &[],
+                given: Given::default(),
             },
         ] {
             assert_matches!(
@@ -427,7 +686,10 @@ mod tests {
                 &input(Path::new("/nonexistent")),
                 Selection::One {
                     name: "rs",
-                    files: &given
+                    given: Given {
+                        files: &given,
+                        ..Given::default()
+                    },
                 }
             )
         );
@@ -508,5 +770,182 @@ mod tests {
             section: Some("Rust"),
         };
         assert_eq!(section.to_string(), "a.md, \"Rust\"");
+    }
+
+    thread_local! {
+        static BASES: RefCell<Vec<(&'static str, Option<String>)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "it has the signature of a Tree check"
+    )]
+    fn tree_seen(input: &Input<'_>, base: Option<&str>) -> Result<Vec<Refusal>, CouldNotRun> {
+        let reports = input
+            .options
+            .get("reports")
+            .map(|v| v.to_string_lossy().into_owned());
+        BASES.with_borrow_mut(|seen| seen.push(("tree", base.map(str::to_owned).or(reports))));
+        Ok(Vec::new())
+    }
+
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "it has the signature of a Branch check"
+    )]
+    fn branch_seen(_: &Input<'_>, base: &str) -> Result<Vec<Refusal>, CouldNotRun> {
+        BASES.with_borrow_mut(|seen| seen.push(("branch", Some(base.to_owned()))));
+        Ok(Vec::new())
+    }
+
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "it has the signature of a Message check"
+    )]
+    fn message_seen(_: &Input<'_>, message: &Path) -> Result<Vec<Refusal>, CouldNotRun> {
+        let file = message.to_string_lossy().into_owned();
+        BASES.with_borrow_mut(|seen| seen.push(("message", Some(file))));
+        Ok(Vec::new())
+    }
+
+    const KINDS: [Entry; 3] = [
+        crate::testing::with_kind(
+            "tree",
+            "a tree check",
+            Kind::Tree {
+                hook: Hook::Out("slow"),
+                check: tree_seen,
+            },
+        ),
+        crate::testing::with_kind(
+            "branch",
+            "a branch check",
+            Kind::Branch { check: branch_seen },
+        ),
+        crate::testing::with_kind(
+            "msg",
+            "a message check",
+            Kind::Message {
+                check: message_seen,
+            },
+        ),
+    ];
+
+    /// What each check of `KINDS` got in a run of `selection`.
+    #[track_caller]
+    fn seen(selection: Selection<'_>, options: &Options) -> Vec<(&'static str, Option<String>)> {
+        BASES.take();
+        let registry = assert_ok!("the registry", Registry::new(&KINDS));
+        let input = Input {
+            root: Path::new("/nonexistent"),
+            runner: &System,
+            options,
+        };
+        assert_ok!("the run", registry.run(&input, selection));
+        BASES.take()
+    }
+
+    #[test]
+    fn a_run_of_all_runs_tree_checks_and_branch_checks_only_with_a_base() {
+        // No Files check, so no listing: the root needs no git.
+        assert_eq!(
+            seen(Selection::All { base: None }, &NO_OPTIONS),
+            [("tree", None)]
+        );
+        assert_eq!(
+            seen(
+                Selection::All {
+                    base: Some("origin/master")
+                },
+                &NO_OPTIONS
+            ),
+            [
+                ("tree", Some("origin/master".to_owned())),
+                ("branch", Some("origin/master".to_owned()))
+            ]
+        );
+    }
+
+    #[test]
+    fn one_check_gets_its_base_message_and_options() {
+        let one = |name, given| Selection::One { name, given };
+        let base = Given {
+            base: Some("HEAD^1"),
+            ..Given::default()
+        };
+        assert_eq!(
+            seen(one("branch", base), &NO_OPTIONS),
+            [("branch", Some("HEAD^1".to_owned()))]
+        );
+        let message = Given {
+            message: Some(Path::new(".git/COMMIT_EDITMSG")),
+            ..Given::default()
+        };
+        assert_eq!(
+            seen(one("msg", message), &NO_OPTIONS),
+            [("message", Some(".git/COMMIT_EDITMSG".to_owned()))]
+        );
+        let reports = Options::new().with("reports", "/nix/store/r");
+        assert_eq!(
+            seen(one("tree", Given::default()), &reports),
+            [("tree", Some("/nix/store/r".to_owned()))]
+        );
+    }
+
+    #[test]
+    fn a_branch_or_message_check_without_its_input_runs_nothing() {
+        let registry = assert_ok!("the registry", Registry::new(&KINDS));
+        let input = input(Path::new("/nonexistent"));
+        let one = |name| Selection::One {
+            name,
+            given: Given::default(),
+        };
+        assert_matches!(
+            "a branch check with no base",
+            registry.run(&input, one("branch")),
+            Err(NotRun::NoBase("branch"))
+        );
+        assert_matches!(
+            "a message check with no file",
+            registry.run(&input, one("msg")),
+            Err(NotRun::NoMessage("msg"))
+        );
+    }
+
+    #[test]
+    fn a_tree_check_s_hook_scope_is_its_scope() {
+        let entries = [crate::testing::with_kind(
+            "fences",
+            "a tree check",
+            Kind::Tree {
+                hook: Hook::On(takes("^haskell/")),
+                check: tree_seen,
+            },
+        )];
+        let registry = assert_ok!("the registry", Registry::new(&entries));
+        let asked = ["haskell/A.hs", "crates/a.rs"];
+        assert_eq!(
+            asked.map(|path| registry.picks("fences", Path::new(path))),
+            [true, false]
+        );
+        let out = assert_ok!("the registry", Registry::new(&KINDS));
+        assert_eq!(
+            [out.picks("tree", Path::new("haskell/A.hs"))],
+            [false],
+            "a tree check out of the hook takes no file"
+        );
+    }
+
+    #[test]
+    fn same_compares_whole_texts() {
+        assert_eq!(
+            [
+                same("base", "base"),
+                same("base", "bases"),
+                same("base", "bise"),
+                same("", "")
+            ],
+            [true, false, false, true]
+        );
     }
 }

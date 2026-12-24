@@ -75,6 +75,7 @@ const MARKDOWN: Entry = Entry {
         file: "r.md",
         section: None,
     },
+    options: &[],
     kind: Kind::Files {
         scope: Scope {
             takes: r"\.md$",

@@ -1,8 +1,10 @@
 //! The `check` command, built from the registry.
 //!
-//! `check` runs every check. `check NAME [FILES]` runs one: each check is a
-//! mode of `check`, with its description as its help. `check
-//! --write-hooks` writes the hooks file.
+//! `check` runs every Files and Tree check, and the Branch checks too with
+//! `--base`. `check NAME` runs one: each check is a mode of `check`, with
+//! its description as its help and its own options. A Files mode takes
+//! files, and a Message mode takes the message file. `check --write-hooks`
+//! writes the hooks file.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -12,7 +14,7 @@ use clap::{Arg, ArgAction, ArgMatches, Command, value_parser};
 
 use crate::console;
 use crate::hooks;
-use crate::registry::{Entry, Input, Registry, Selection};
+use crate::registry::{Entry, Given, Input, Kind, Options, Registry, Selection};
 use crate::report::USAGE;
 use crate::runner::System;
 
@@ -29,21 +31,44 @@ pub struct Config<'a> {
 pub const NAME: &str = "check";
 
 const WRITE_HOOKS: &str = "write-hooks";
+const BASE: &str = "base";
 const FILES: &str = "files";
+const MESSAGE: &str = "message";
 
-/// The `check` command, with one mode for each of `entries`.
-#[must_use]
-pub fn command(entries: &[Entry]) -> Command {
-    let modes = entries.iter().map(|entry| {
-        Command::new(entry.name).about(entry.description).arg(
+/// The mode of `check` that runs `entry`.
+fn mode(entry: &Entry) -> Command {
+    let mode = Command::new(entry.name).about(entry.description);
+    let mode = match entry.kind {
+        Kind::Files { .. } => mode.arg(
             Arg::new(FILES)
                 .num_args(0..)
                 .value_parser(value_parser!(PathBuf))
                 .help(
                     "The files to check, as paths from the root; with none, every file git lists. Either way only the files in the check's scope.",
                 ),
+        ),
+        Kind::Message { .. } => mode.arg(
+            Arg::new(MESSAGE)
+                .required(true)
+                .value_parser(value_parser!(PathBuf))
+                .help("The file git wrote the commit message to"),
+        ),
+        Kind::Tree { .. } | Kind::Branch { .. } => mode,
+    };
+    entry.options.iter().fold(mode, |mode, option| {
+        mode.arg(
+            Arg::new(option.name)
+                .long(option.name)
+                .value_name(option.value)
+                .value_parser(value_parser!(OsString))
+                .help(option.help),
         )
-    });
+    })
+}
+
+/// The `check` command, with one mode for each of `entries`.
+#[must_use]
+pub fn command(entries: &[Entry]) -> Command {
     Command::new(NAME)
         .about("Run the repository's checks: all of them, or the one named")
         .arg(
@@ -52,9 +77,16 @@ pub fn command(entries: &[Entry]) -> Command {
                 .action(ArgAction::SetTrue)
                 .help("Write the hooks file from the registry, and check nothing"),
         )
+        .arg(
+            Arg::new(BASE)
+                .long(BASE)
+                .global(true)
+                .value_name("REF")
+                .help("The branch this one merges into, such as origin/master: it runs the Branch checks, and lets a Tree check skip work when nothing it reads changed"),
+        )
         .args_conflicts_with_subcommands(true)
         .disable_help_subcommand(true)
-        .subcommands(modes)
+        .subcommands(entries.iter().map(mode))
 }
 
 /// The matches of `args` for `command`. Help and the version are shown and
@@ -91,22 +123,59 @@ pub fn run(config: &Config<'_>, root: &Path, matches: &ArgMatches) -> u8 {
             }
         };
     }
-    let (name, files) = match matches.subcommand() {
-        Some((name, mode)) => (
-            Some(name),
-            mode.get_many::<PathBuf>(FILES)
-                .map_or_else(Vec::new, |files| files.cloned().collect()),
-        ),
-        None => (None, Vec::new()),
+    let Some((name, mode)) = matches.subcommand() else {
+        let base = matches.get_one::<String>(BASE).map(String::as_str);
+        return run_checks(
+            config.entries,
+            root,
+            Selection::All { base },
+            &Options::default(),
+        );
     };
-    run_checks(config.entries, root, name, &files)
+    // Each kind of mode defines only its own arguments.
+    let files: Vec<PathBuf> = mode
+        .try_get_many::<PathBuf>(FILES)
+        .ok()
+        .flatten()
+        .map_or_else(Vec::new, |files| files.cloned().collect());
+    let declared = config
+        .entries
+        .iter()
+        .find(|entry| entry.name == name)
+        .map_or(&[][..], |entry| entry.options);
+    let options = declared.iter().fold(Options::default(), |options, option| {
+        match mode.get_one::<OsString>(option.name) {
+            Some(value) => options.with(option.name, value.clone()),
+            None => options,
+        }
+    });
+    let given = Given {
+        files: &files,
+        base: mode.get_one::<String>(BASE).map(String::as_str),
+        message: mode
+            .try_get_one::<PathBuf>(MESSAGE)
+            .ok()
+            .flatten()
+            .map(PathBuf::as_path),
+    };
+    run_checks(
+        config.entries,
+        root,
+        Selection::One { name, given },
+        &options,
+    )
 }
 
-/// Run the check named `name` over `files` (paths from `root`), or every
-/// check when `name` is `None`, show the report and return the exit code.
-/// A name that is no check's runs nothing and returns 2.
+/// Run the checks `selection` picks, with `options`, at `root`, show the
+/// report and return the exit code. A name that is no check's, or a check
+/// without what it needs, runs nothing and returns 2.
 #[must_use]
-pub fn run_checks(entries: &[Entry], root: &Path, name: Option<&str>, files: &[PathBuf]) -> u8 {
+pub fn run_checks(
+    entries: &[Entry],
+    root: &Path,
+    selection: Selection<'_>,
+    options: &Options,
+) -> u8 {
     let registry = match Registry::new(entries) {
         Ok(registry) => registry,
         Err(err) => {
@@ -114,10 +183,10 @@ pub fn run_checks(entries: &[Entry], root: &Path, name: Option<&str>, files: &[P
             return 2;
         }
     };
-    let selection = name.map_or(Selection::All, |name| Selection::One { name, files });
     let input = Input {
         root,
         runner: &System,
+        options,
     };
     match registry.run(&input, selection) {
         Ok(report) => {
@@ -164,6 +233,86 @@ mod tests {
         assert_eq!(name, "two");
         let files: Vec<&PathBuf> = mode.get_many(FILES).unwrap().collect();
         assert_eq!(files, [&PathBuf::from("a.md"), &PathBuf::from("b/c.md")]);
+    }
+
+    #[test]
+    fn the_base_comes_before_or_after_a_mode() {
+        let before = assert_ok!("the matches", matches(&["--base", "HEAD^1"]));
+        assert_eq!(
+            before.get_one::<String>(BASE).map(String::as_str),
+            Some("HEAD^1")
+        );
+        let after = assert_ok!("the matches", matches(&["one", "--base", "HEAD^1"]));
+        let (_, mode) = after.subcommand().unwrap();
+        assert_eq!(
+            mode.get_one::<String>(BASE).map(String::as_str),
+            Some("HEAD^1")
+        );
+    }
+
+    #[test]
+    fn a_mode_takes_its_own_options_and_no_others() {
+        const REPORTS: crate::registry::Opt = crate::registry::Opt {
+            name: "reports",
+            value: "DIR",
+            help: "the reports",
+        };
+        let mut tree = crate::testing::with_kind(
+            "tree",
+            "a tree check",
+            Kind::Tree {
+                hook: crate::registry::Hook::Out("slow"),
+                check: crate::testing::no_tree,
+            },
+        );
+        tree.options = &[REPORTS];
+        let entries = [ENTRIES[0], tree];
+        let parse_args = |args: &[&str]| {
+            parse(
+                command(&entries),
+                std::iter::once("check").chain(args.iter().copied()),
+            )
+        };
+        let found = assert_ok!("the matches", parse_args(&["tree", "--reports", "/r"]));
+        let (_, mode) = found.subcommand().unwrap();
+        assert_eq!(
+            mode.get_one::<OsString>("reports"),
+            Some(&OsString::from("/r"))
+        );
+        assert_eq!(
+            assert_err!(
+                "another mode with the option",
+                parse_args(&["one", "--reports", "/r"])
+            ),
+            USAGE
+        );
+    }
+
+    #[test]
+    fn a_message_mode_needs_its_file() {
+        let entries = [crate::testing::with_kind(
+            "msg",
+            "a message check",
+            Kind::Message {
+                check: crate::testing::no_message,
+            },
+        )];
+        let parse_args = |args: &[&str]| {
+            parse(
+                command(&entries),
+                std::iter::once("check").chain(args.iter().copied()),
+            )
+        };
+        assert_eq!(
+            assert_err!("a message mode with no file", parse_args(&["msg"])),
+            USAGE
+        );
+        let found = assert_ok!("the matches", parse_args(&["msg", "m.txt"]));
+        let (_, mode) = found.subcommand().unwrap();
+        assert_eq!(
+            mode.get_one::<PathBuf>(MESSAGE),
+            Some(&PathBuf::from("m.txt"))
+        );
     }
 
     #[test]
@@ -236,16 +385,35 @@ mod tests {
 
     #[test]
     fn a_name_that_is_no_check_s_ends_with_2() {
-        assert_eq!(run_checks(&ENTRIES, Path::new("."), Some("three"), &[]), 2);
+        let one = |name, files| {
+            let given = Given {
+                files,
+                ..Given::default()
+            };
+            run_checks(
+                &ENTRIES,
+                Path::new("."),
+                Selection::One { name, given },
+                &Options::new(),
+            )
+        };
+        assert_eq!(one("three", &[]), 2);
         // Positive control: a check's own name runs it.
-        let given = [PathBuf::from("a.md")];
-        assert_eq!(run_checks(&ENTRIES, Path::new("."), Some("one"), &given), 0);
+        assert_eq!(one("one", &[PathBuf::from("a.md")]), 0);
     }
 
     #[test]
     fn a_registry_that_cannot_run_ends_with_2() {
         let twice = [ENTRIES[0], ENTRIES[0]];
-        assert_eq!(run_checks(&twice, Path::new("."), None, &[]), 2);
+        assert_eq!(
+            run_checks(
+                &twice,
+                Path::new("."),
+                Selection::All { base: None },
+                &Options::new()
+            ),
+            2
+        );
     }
 
     #[test]

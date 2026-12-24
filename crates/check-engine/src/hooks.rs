@@ -1,9 +1,11 @@
 //! The hooks file: the registry's entries as the git hook runner needs
 //! them, in JSON, for the build of the hooks to read.
 //!
-//! Each entry gives its name, its description as the hook's label, its
-//! kind, and its two expressions as the hook's file filter (`files`) and
-//! the files it leaves out (`exclude`, or `null`).
+//! Each entry that has a hook gives its name, its description as the
+//! hook's label, its kind (`files`, `tree` or `message`), and its two
+//! expressions as the hook's file filter (`files`) and the files it leaves
+//! out (`exclude`), each `null` when it has none. A Branch entry, and a
+//! Tree entry that stays out of the hook, have no hook.
 
 use std::fs;
 use std::io;
@@ -12,7 +14,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use thiserror::Error;
 
-use crate::registry::{Entry, Kind};
+use crate::registry::{Entry, Hook as EntryHook, Kind, Scope};
 
 /// One hook, as the file holds it.
 #[derive(Debug, Serialize)]
@@ -20,7 +22,7 @@ struct Hook<'a> {
     name: &'a str,
     description: &'a str,
     kind: &'a str,
-    files: &'a str,
+    files: Option<&'a str>,
     exclude: Option<&'a str>,
 }
 
@@ -40,15 +42,27 @@ pub struct WriteError {
 pub fn render(entries: &[Entry]) -> String {
     let hooks: Vec<Hook<'_>> = entries
         .iter()
-        .map(|entry| {
-            let Kind::Files { scope, .. } = entry.kind;
-            Hook {
+        .filter_map(|entry| {
+            let (kind, scope): (_, Option<Scope>) = match entry.kind {
+                Kind::Files { scope, .. } => ("files", Some(scope)),
+                Kind::Tree {
+                    hook: EntryHook::On(scope),
+                    ..
+                } => ("tree", Some(scope)),
+                Kind::Message { .. } => ("message", None),
+                Kind::Tree {
+                    hook: EntryHook::Out(_),
+                    ..
+                }
+                | Kind::Branch { .. } => return None,
+            };
+            Some(Hook {
                 name: entry.name,
                 description: entry.description,
-                kind: "files",
-                files: scope.takes,
-                exclude: scope.leaves_out,
-            }
+                kind,
+                files: scope.map(|scope| scope.takes),
+                exclude: scope.and_then(|scope| scope.leaves_out),
+            })
         })
         .collect();
     let mut text = serde_json::to_string_pretty(&hooks)
@@ -81,7 +95,7 @@ mod tests {
 
     use super::*;
     use crate::registry::Scope;
-    use crate::testing::{entry, nothing, takes};
+    use crate::testing::{entry, no_branch, no_message, no_tree, nothing, takes, with_kind};
 
     const ENTRIES: [Entry; 2] = [
         entry(
@@ -113,6 +127,50 @@ mod tests {
     "description": "the \"second\"",
     "kind": "files",
     "files": "^crates/",
+    "exclude": null
+  }
+]
+"#
+        );
+    }
+
+    #[test]
+    fn only_the_entries_with_a_hook_are_listed_with_their_kind() {
+        let entries = [
+            with_kind(
+                "tree",
+                "in the hook",
+                Kind::Tree {
+                    hook: EntryHook::On(takes("^haskell/")),
+                    check: no_tree,
+                },
+            ),
+            with_kind(
+                "slow",
+                "out of the hook",
+                Kind::Tree {
+                    hook: EntryHook::Out("too slow"),
+                    check: no_tree,
+                },
+            ),
+            with_kind("branch", "a branch", Kind::Branch { check: no_branch }),
+            with_kind("msg", "a message", Kind::Message { check: no_message }),
+        ];
+        assert_eq!(
+            render(&entries),
+            r#"[
+  {
+    "name": "tree",
+    "description": "in the hook",
+    "kind": "tree",
+    "files": "^haskell/",
+    "exclude": null
+  },
+  {
+    "name": "msg",
+    "description": "a message",
+    "kind": "message",
+    "files": null,
     "exclude": null
   }
 ]

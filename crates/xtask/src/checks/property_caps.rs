@@ -179,10 +179,7 @@ mod tests {
         text: &str,
     ) -> Result<Vec<TooManyCases>, PropertyCapsError> {
         let dir = tree(budgets, name, text);
-        let input = Input {
-            root: dir.path(),
-            runner: &System,
-        };
+        let input = check_engine_test_support::input(dir.path(), &System);
         run(&input, &[PathBuf::from(name)])
     }
 

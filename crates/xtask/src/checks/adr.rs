@@ -374,10 +374,7 @@ mod tests {
     #[test]
     fn run_reads_the_files_it_is_given_from_the_root() {
         let dir = crate::support::tree(&[("docs/adr/0001-a-decision.md", &record("Maybe"))]);
-        let input = Input {
-            root: dir.path(),
-            runner: &check_engine::System,
-        };
+        let input = check_engine_test_support::input(dir.path(), &check_engine::System);
         let path = PathBuf::from("docs/adr/0001-a-decision.md");
         let found = run(&input, std::slice::from_ref(&path)).unwrap();
         assert_eq!(

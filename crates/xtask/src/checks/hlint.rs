@@ -114,10 +114,7 @@ mod tests {
     const FOUND: &str = "haskell/wmonad/core/A.hs:3:5: Warning: Avoid restricted function\nFound:\n  getCurrentTime\n\n1 hint\n";
 
     fn input(runner: &Scripted) -> Input<'_> {
-        Input {
-            root: Path::new("/the/root"),
-            runner,
-        }
+        check_engine_test_support::input(Path::new("/the/root"), runner)
     }
 
     fn sources() -> Vec<PathBuf> {

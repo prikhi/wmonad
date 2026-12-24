@@ -6,6 +6,7 @@
 //! - [`run_one`] runs one entry through the engine, as `check NAME FILES`
 //!   does, and gives back the typed report.
 //! - [`at_line`] is the refusal a test expects at a line of a file.
+//! - [`input`] is a check's input with no options.
 //!
 //! These helpers use only the engine's public interface. A helper about one
 //! check stays in that check's tests.
@@ -18,9 +19,22 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use check_engine::registry::{Registry, Selection};
+use check_engine::registry::{Given, Options, Registry, Selection};
 use check_engine::{Entry, Input, Place, Program, Ran, Refusal, Report, RunError, Runner};
 use tempfile::TempDir;
+
+/// No options, for an input that needs none.
+static NO_OPTIONS: Options = Options::new();
+
+/// The input of a check at `root` with `runner` and no options.
+#[must_use]
+pub fn input<'a>(root: &'a Path, runner: &'a dyn Runner) -> Input<'a> {
+    Input {
+        root,
+        runner,
+        options: &NO_OPTIONS,
+    }
+}
 
 /// A runner that answers from a script, in order, and records each program
 /// it was asked to run. A call with no answer left fails the test.
@@ -138,10 +152,13 @@ pub fn run_one(entry: &Entry, root: &Path, runner: &dyn Runner, files: &[&str]) 
     let files: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
     registry
         .run(
-            &Input { root, runner },
+            &input(root, runner),
             Selection::One {
                 name: entry.name,
-                files: &files,
+                given: Given {
+                    files: &files,
+                    ..Given::default()
+                },
             },
         )
         .unwrap_or_else(|err| panic!("the entry did not run: {err}"))

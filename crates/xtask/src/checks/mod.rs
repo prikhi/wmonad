@@ -57,6 +57,7 @@ pub(crate) const REGISTRY: &[Entry] = &[
         name: "rule-history",
         description: "no history in rule files",
         rules: whole("docs/agents/maintaining-rules.md"),
+        options: &[],
         kind: Kind::Files {
             scope: takes(r"^(AGENTS\.md|docs/agents/.*\.md)$"),
             check: |input, files| refusals(rule_history::run(input, files)),
@@ -66,6 +67,7 @@ pub(crate) const REGISTRY: &[Entry] = &[
         name: "prose",
         description: "plain-language prose",
         rules: section("docs/agents/docs-style.md", "Which standard applies"),
+        options: &[],
         kind: Kind::Files {
             scope: Scope {
                 takes: r"(^|/)(AGENTS|README)\.md$|^docs/.*\.md$",
@@ -78,6 +80,7 @@ pub(crate) const REGISTRY: &[Entry] = &[
         name: "adr",
         description: "ADR shape",
         rules: whole("docs/adr/README.md"),
+        options: &[],
         kind: Kind::Files {
             scope: takes(r"^docs/adr/[0-9].*\.md$"),
             check: |input, files| refusals(adr::run(input, files)),
@@ -87,6 +90,7 @@ pub(crate) const REGISTRY: &[Entry] = &[
         name: "property-caps",
         description: "property case caps",
         rules: section("docs/agents/testing.md", "Time budgets"),
+        options: &[],
         kind: Kind::Files {
             scope: takes(r"\.(rs|hs)$"),
             check: |input, files| refusals(property_caps::run(input, files)),
@@ -96,6 +100,7 @@ pub(crate) const REGISTRY: &[Entry] = &[
         name: "no-em-dash",
         description: "no em-dashes in Markdown",
         rules: whole("docs/agents/docs-style.md"),
+        options: &[],
         kind: Kind::Files {
             scope: takes(r"\.md$"),
             check: |input, files| refusals(no_em_dash::run(input, files)),
@@ -105,6 +110,7 @@ pub(crate) const REGISTRY: &[Entry] = &[
         name: "no-sleep",
         description: "no sleeps in tests",
         rules: section("docs/agents/testing.md", "Rules"),
+        options: &[],
         kind: Kind::Files {
             scope: takes(r"^crates/[^/]+/(src|tests)/.*\.rs$|^haskell/[^/]+/test/.*\.hs$"),
             check: |input, files| refusals(no_sleep::run(input, files)),
@@ -114,6 +120,7 @@ pub(crate) const REGISTRY: &[Entry] = &[
         name: "console-places",
         description: "stdout and stderr only from console modules",
         rules: section("docs/agents/logging.md", "Printing"),
+        options: &[],
         kind: Kind::Files {
             scope: Scope {
                 takes: r"^crates/.*\.rs$",
@@ -126,6 +133,7 @@ pub(crate) const REGISTRY: &[Entry] = &[
         name: "log-targets",
         description: "no log targets written by hand",
         rules: section("docs/agents/logging.md", "Rust"),
+        options: &[],
         kind: Kind::Files {
             scope: takes(r"^crates/.*\.rs$"),
             check: |input, files| refusals(log_targets::run(input, files)),
@@ -135,6 +143,7 @@ pub(crate) const REGISTRY: &[Entry] = &[
         name: "hlint-core",
         description: "hlint: no clock or random source in the core",
         rules: section("docs/agents/haskell.md", "Design"),
+        options: &[],
         kind: Kind::Files {
             scope: takes(r"^haskell/wmonad/core/.*\.hs$"),
             check: |input, files| refusals(hlint::core(input, files)),
@@ -144,6 +153,7 @@ pub(crate) const REGISTRY: &[Entry] = &[
         name: "hlint-runtime",
         description: "hlint: runtime threads through effectful",
         rules: section("docs/agents/haskell.md", "Design"),
+        options: &[],
         kind: Kind::Files {
             scope: takes(r"^haskell/wmonad/runtime/.*\.hs$"),
             check: |input, files| refusals(hlint::runtime(input, files)),
