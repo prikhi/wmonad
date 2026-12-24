@@ -94,27 +94,26 @@ fn supervised(chain: Vec<WmCommand>, on_join: impl Fn(&FakeClock) + 'static) -> 
     seen.take()
 }
 
+/// What a chain of `first` and then a WM that agrees on version 1.0 does.
+fn before_a_good_wm(first: WmCommand) -> Vec<Seen> {
+    let good = link(&FakeWmProgram::hello(vec![v(1, 0)]));
+    supervised(vec![first, good], |_| {})
+}
+
+/// A WM of the command at `link` that joined as start `spawn` with `seed`.
+const fn joined(link: usize, spawn: u32, seed: u64) -> Seen {
+    Seen::Joined { link, spawn, seed }
+}
+
 #[test]
 fn waits_a_wm_that_exits_starts_again_until_three_failures_step_down() {
     let seen = supervised(vec![link(&FakeWmProgram::hello(vec![v(1, 0)]))], |_| {});
     assert_eq!(
         seen,
         [
-            Seen::Joined {
-                link: 0,
-                spawn: 0,
-                seed: 100
-            },
-            Seen::Joined {
-                link: 0,
-                spawn: 1,
-                seed: 101
-            },
-            Seen::Joined {
-                link: 0,
-                spawn: 2,
-                seed: 102
-            },
+            joined(0, 0, 100),
+            joined(0, 1, 101),
+            joined(0, 2, 102),
             Seen::GaveUp,
         ]
     );
@@ -146,43 +145,17 @@ fn waits_failures_further_apart_than_the_window_start_the_wm_again() {
 
 #[test]
 fn waits_a_refused_hello_steps_down_at_once() {
-    let seen = supervised(
-        vec![
-            link(&FakeWmProgram::hello(vec![v(2, 0)])),
-            link(&FakeWmProgram::hello(vec![v(1, 0)])),
-        ],
-        |_| {},
-    );
+    let seen = before_a_good_wm(link(&FakeWmProgram::hello(vec![v(2, 0)])));
     // The refused WM was spawn 0 and seed 100; the next WM starts at once.
-    assert_eq!(
-        seen.first(),
-        Some(&Seen::Joined {
-            link: 1,
-            spawn: 1,
-            seed: 101
-        })
-    );
+    assert_eq!(seen.first(), Some(&joined(1, 1, 101)));
     assert_eq!(seen.len(), 4);
 }
 
 #[test]
 fn waits_a_wm_whose_hello_fails_counts_each_failure() {
-    let seen = supervised(
-        vec![
-            link(&FakeWmProgram::exits(1)),
-            link(&FakeWmProgram::hello(vec![v(1, 0)])),
-        ],
-        |_| {},
-    );
+    let seen = before_a_good_wm(link(&FakeWmProgram::exits(1)));
     // Three WMs spawned and failed their hello, with seeds 100 to 102.
-    assert_eq!(
-        seen.first(),
-        Some(&Seen::Joined {
-            link: 1,
-            spawn: 3,
-            seed: 103
-        })
-    );
+    assert_eq!(seen.first(), Some(&joined(1, 3, 103)));
 }
 
 #[test]
@@ -191,20 +164,10 @@ fn waits_a_wm_that_cannot_spawn_counts_each_failure() {
         program: OsString::from("/nonexistent/wmonad-test-wm"),
         args: Vec::new(),
     };
-    let seen = supervised(
-        vec![missing, link(&FakeWmProgram::hello(vec![v(1, 0)]))],
-        |_| {},
-    );
+    let seen = before_a_good_wm(missing);
     // Three seeds went to starts that never spawned, so no WM started
     // before the one that joins.
-    assert_eq!(
-        seen.first(),
-        Some(&Seen::Joined {
-            link: 1,
-            spawn: 0,
-            seed: 103
-        })
-    );
+    assert_eq!(seen.first(), Some(&joined(1, 0, 103)));
 }
 
 #[test]

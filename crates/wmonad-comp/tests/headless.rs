@@ -13,7 +13,8 @@ use std::os::unix::net::UnixStream;
 
 use serde_json::Value as Json;
 use test_assert::{
-    assert_contains, assert_elem, assert_not_elem, assert_one, assert_some, assert_that, hint,
+    assert_contains, assert_elem, assert_not_elem, assert_ok, assert_one, assert_some, assert_that,
+    hint,
 };
 use wayland_client::protocol::{wl_compositor, wl_keyboard, wl_registry, wl_seat, wl_surface};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum};
@@ -301,13 +302,21 @@ fn a_toplevel_maps_and_gets_its_first_configure() {
     assert!(client.seen.configured);
 }
 
-#[test]
-fn reserved_chords_never_reach_the_focused_client() {
-    let mut headless = Headless::new(1).expect("headless");
+/// A compositor with one output, and a client that bound the seat and
+/// opened a window, which has the keyboard focus.
+#[track_caller]
+fn focused_window() -> (Headless, Client) {
+    let mut headless = assert_ok!("the headless compositor", Headless::new(1));
     let mut client = Client::connect(&mut headless);
     let _seat: wl_seat::WlSeat = client.bind("wl_seat");
     client.exchange(&mut headless);
     client.open_window(&mut headless);
+    (headless, client)
+}
+
+#[test]
+fn reserved_chords_never_reach_the_focused_client() {
+    let (mut headless, mut client) = focused_window();
 
     // Positive control: a plain key reaches the window.
     assert_eq!(headless.key(A.xkb(), true), None);
@@ -356,11 +365,7 @@ fn reserved_chords_never_reach_the_focused_client() {
 
 #[test]
 fn keys_held_when_focus_is_lost_are_released() {
-    let mut headless = Headless::new(1).expect("headless");
-    let mut client = Client::connect(&mut headless);
-    let _seat: wl_seat::WlSeat = client.bind("wl_seat");
-    client.exchange(&mut headless);
-    client.open_window(&mut headless);
+    let (mut headless, mut client) = focused_window();
 
     // Positive control: Enter pressed with Ctrl held carries Ctrl.
     headless.key(LEFT_CTRL.xkb(), true);
@@ -403,11 +408,7 @@ fn keys_held_when_focus_is_lost_are_released() {
 
 #[test]
 fn a_chord_held_when_focus_is_lost_still_reaches_no_client() {
-    let mut headless = Headless::new(1).expect("headless");
-    let mut client = Client::connect(&mut headless);
-    let _seat: wl_seat::WlSeat = client.bind("wl_seat");
-    client.exchange(&mut headless);
-    client.open_window(&mut headless);
+    let (mut headless, mut client) = focused_window();
 
     headless.key(LEFT_META.xkb(), true);
     assert_eq!(headless.key(Q.xkb(), true), Some(ReservedAction::RestartWm));
@@ -434,17 +435,11 @@ fn waits_control_dump_state_lists_a_mapped_window() {
     toplevel.set_title("stand-in title".to_owned());
     client.exchange(&mut fixture.headless);
 
-    let mut control = fixture.connect();
-    let reply = control.ask(&mut fixture.headless, r#"{"request":"dump-state"}"#);
-    let windows = assert_some(
-        &hint!("the windows, as an array, of the reply").with(&reply),
-        reply.get("windows").and_then(Json::as_array),
-    );
-    let window = assert_one(&hint!("the windows of the reply").with(&reply), windows);
+    let window = dumped_window(&mut fixture);
     assert_eq!(window["app_id"], "stand-in");
     assert_eq!(window["title"], "stand-in title");
     assert_that(
-        &hint!("the width of the window in the reply").with(&reply),
+        &hint!("the width of the window in the reply").with(&window),
         &hint!("a number"),
         &window["geometry"]["width"],
         Json::is_number,
@@ -466,6 +461,15 @@ fn join_fake_wm(headless: &mut Headless) -> FakeWm {
         FakeClock::at(jiff::Timestamp::UNIX_EPOCH),
     );
     wm
+}
+
+/// A fake WM that joined `headless`, and the first `ManageStart` it read.
+#[track_caller]
+fn joined(headless: &mut Headless) -> (FakeWm, ManageStart) {
+    let mut wm = join_fake_wm(headless);
+    assert_ok!("the dispatch after the WM joined", headless.dispatch());
+    let first = wm.read_message();
+    (wm, first)
 }
 
 /// The first output of a headless compositor, as the WM hears it.
@@ -490,9 +494,7 @@ fn opened_id(event: &Event) -> u64 {
 #[test]
 fn waits_a_joined_wm_hears_the_outputs_then_a_window_and_its_commands_apply() {
     let mut fixture = Fixture::new();
-    let mut wm = join_fake_wm(&mut fixture.headless);
-    fixture.headless.dispatch().expect("dispatch");
-    let first: ManageStart = wm.read_message();
+    let (mut wm, first) = joined(&mut fixture.headless);
     assert_eq!(first.events, vec![first_output()]);
     wm.send_message(&ManageFinish {
         seq: first.seq,
@@ -524,13 +526,7 @@ fn waits_a_joined_wm_hears_the_outputs_then_a_window_and_its_commands_apply() {
     client.exchange(&mut fixture.headless);
     assert_eq!(client.seen.sizes.last(), Some(&(300, 200)));
 
-    let mut control = fixture.connect();
-    let reply = control.ask(&mut fixture.headless, r#"{"request":"dump-state"}"#);
-    let windows = assert_some(
-        &hint!("the windows, as an array, of the reply").with(&reply),
-        reply.get("windows").and_then(Json::as_array),
-    );
-    let placed = assert_one(&hint!("the windows of the reply").with(&reply), windows);
+    let placed = dumped_window(&mut fixture);
     assert_eq!(
         (&placed["geometry"]["x"], &placed["geometry"]["y"]),
         (&Json::from(10), &Json::from(20))
@@ -542,9 +538,7 @@ fn waits_a_wm_that_joins_late_hears_every_open_window_first() {
     let mut fixture = Fixture::new();
     let mut client = Client::connect(&mut fixture.headless);
     client.open_window(&mut fixture.headless);
-    let mut wm = join_fake_wm(&mut fixture.headless);
-    fixture.headless.dispatch().expect("dispatch");
-    let first: ManageStart = wm.read_message();
+    let (_wm, first) = joined(&mut fixture.headless);
     assert_eq!(first.events.len(), 2, "the events: {:?}", first.events);
     assert_eq!(first.events[0], first_output());
     assert_eq!(opened_id(&first.events[1]), 1);
@@ -553,9 +547,7 @@ fn waits_a_wm_that_joins_late_hears_every_open_window_first() {
 #[test]
 fn waits_a_closed_window_is_reported_and_its_id_never_comes_back() {
     let mut fixture = Fixture::new();
-    let mut wm = join_fake_wm(&mut fixture.headless);
-    fixture.headless.dispatch().expect("dispatch");
-    let first: ManageStart = wm.read_message();
+    let (mut wm, first) = joined(&mut fixture.headless);
     wm.send_message(&ManageFinish {
         seq: first.seq,
         commands: Vec::new(),
@@ -586,6 +578,14 @@ fn waits_a_closed_window_is_reported_and_its_id_never_comes_back() {
         &reopened.events,
     ));
     assert_eq!(next, id + 1);
+}
+
+/// The one window of the compositor's state.
+#[track_caller]
+fn dumped_window(fixture: &mut Fixture) -> Json {
+    let windows = Json::from(dumped_windows(fixture));
+    let all = windows.as_array().map_or(&[][..], Vec::as_slice);
+    assert_one(&hint!("the windows of the reply").with(&windows), all).clone()
 }
 
 /// The windows of the compositor's state, back to front.
@@ -668,10 +668,8 @@ fn waits_a_destroyed_toplevel_leaves_the_space() {
 #[test]
 fn waits_a_wm_that_joins_ends_the_session_of_the_one_before() {
     let mut fixture = Fixture::new();
-    let mut old = join_fake_wm(&mut fixture.headless);
-    fixture.headless.dispatch().expect("dispatch");
     // The old WM reads its cycle and is replaced before it answers.
-    let unanswered: ManageStart = old.read_message();
+    let (mut old, unanswered) = joined(&mut fixture.headless);
     assert_eq!(unanswered.events, vec![first_output()]);
     let mut new = join_fake_wm(&mut fixture.headless);
     fixture.headless.dispatch().expect("dispatch");
