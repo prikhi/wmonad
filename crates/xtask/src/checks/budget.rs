@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use thiserror::Error;
 
 use crate::files::{self, ReadError, TomlError};
-use crate::refusal::Refusal;
+use check_engine::{Place, Refusal};
 
 /// A run fails past this many times its budget.
 pub(crate) const LIMIT: f64 = 1.5;
@@ -115,10 +115,15 @@ pub(crate) enum Budget {
     },
 }
 
-impl Refusal for Budget {
-    const CHECK: &'static str = "budget";
+impl From<Budget> for Refusal {
+    fn from(found: Budget) -> Self {
+        Self::new(Place::Nowhere, found.what(), found.fix())
+    }
+}
 
-    fn what(&self) -> String {
+impl Budget {
+    /// What is wrong, as a sentence.
+    pub(crate) fn what(&self) -> String {
         match self {
             Self::NoTier { tier, .. } => format!("the tier '{tier}' has no budget."),
             Self::Over { tier, took, budget } => format!(
@@ -130,12 +135,13 @@ impl Refusal for Budget {
         }
     }
 
-    fn fix(&self) -> String {
+    /// How to fix it, as a sentence.
+    pub(crate) fn fix(&self) -> String {
         match self {
             Self::NoTier { known, file, .. } => {
                 format!("Add it to {file}, or use one of: {}.", known.join(", "))
             }
-            Self::Over { .. } => "Find the slow tests (nextest prints SLOW) and speed them up, or move them to a later tier. Rules: docs/agents/testing.md.".to_owned(),
+            Self::Over { .. } => "Find the slow tests (nextest prints SLOW) and speed them up, or move them to a later tier.".to_owned(),
         }
     }
 }
@@ -362,8 +368,12 @@ mod tests {
             Outcome::Ran(found) => found
         );
         assert_eq!(
-            Budget::stderr(&found),
-            "\nbudget: the tier 'nosuch' has no budget.\n    Add it to test-budgets.toml, or use one of: none, quick.\n"
+            found.into_iter().map(Refusal::from).collect::<Vec<_>>(),
+            [Refusal::new(
+                Place::Nowhere,
+                "the tier 'nosuch' has no budget.",
+                "Add it to test-budgets.toml, or use one of: none, quick."
+            )]
         );
     }
 

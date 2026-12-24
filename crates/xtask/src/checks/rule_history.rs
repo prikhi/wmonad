@@ -184,10 +184,7 @@ mod tests {
             ("a.md", "- Log less.\n"),
             ("b.md", "- Changed on 2026-12-20.\n"),
         ]);
-        let input = Input {
-            root: dir.path(),
-            runner: &System,
-        };
+        let input = check_engine_test_support::input(dir.path(), &System);
         let (plain, dated) = (PathBuf::from("a.md"), PathBuf::from("b.md"));
         let found = run(&input, &[plain, dated.clone()]).unwrap();
         let only = assert_one!("the history found in the two files", &found);

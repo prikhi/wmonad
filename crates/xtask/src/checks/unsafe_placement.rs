@@ -9,16 +9,15 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+use check_engine::{Place, Refusal};
 use regex::Regex;
 use thiserror::Error;
 
 use crate::files::{self, ReadError, TomlError};
-use crate::refusal::Refusal;
 use crate::regexes::pattern;
 
 const UNSAFE_CRATES: [&str; 1] = ["wmonad-backend"];
 const FORBID: &str = "#![forbid(unsafe_code)]";
-const RULES: &str = "docs/agents/rust.md, Crates";
 const DEPENDENCY_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
 
 static WORD: LazyLock<Regex> = LazyLock::new(|| pattern(r"\bunsafe\b"));
@@ -48,17 +47,23 @@ pub(crate) enum UnsafePlacement {
     },
 }
 
-impl Refusal for UnsafePlacement {
-    const CHECK: &'static str = "unsafe-placement";
+impl From<UnsafePlacement> for Refusal {
+    fn from(found: UnsafePlacement) -> Self {
+        Self::new(found.place(), found.what(), found.fix())
+    }
+}
 
-    fn place(&self) -> String {
+impl UnsafePlacement {
+    /// Where it is.
+    fn place(&self) -> Place {
         match self {
-            Self::Unsafe { path, line, .. } => format!("{}:{line}", path.display()),
-            Self::NoForbid { path } => path.display().to_string(),
-            Self::CompDepends { .. } => "crates/wmonad-comp/Cargo.toml".to_owned(),
+            Self::Unsafe { path, line, .. } => Place::Line(path.clone(), *line),
+            Self::NoForbid { path } => Place::File(path.clone()),
+            Self::CompDepends { .. } => Place::File(PathBuf::from("crates/wmonad-comp/Cargo.toml")),
         }
     }
 
+    /// What is wrong, as a sentence.
     fn what(&self) -> String {
         match self {
             Self::Unsafe { krate, .. } => format!("`unsafe` in {krate}, which forbids it."),
@@ -67,8 +72,9 @@ impl Refusal for UnsafePlacement {
         }
     }
 
-    fn fix(&self) -> String {
-        let fix = match self {
+    /// How to fix it, as a sentence.
+    const fn fix(&self) -> &'static str {
+        match self {
             Self::Unsafe { .. } => {
                 "Move the code behind a safe API in wmonad-backend, and ask the owner first."
             }
@@ -76,8 +82,7 @@ impl Refusal for UnsafePlacement {
             Self::CompDepends { .. } => {
                 "Only the wmonad-compositor binary links the unsafe crate; pass what wmonad-comp needs in from there."
             }
-        };
-        format!("{fix} ({RULES})")
+        }
     }
 }
 
@@ -181,10 +186,9 @@ fn dependencies(manifest: &toml::Table) -> BTreeSet<String> {
 
 #[cfg(test)]
 mod tests {
-    use test_assert::{assert_contains, assert_len, assert_matches, assert_one};
+    use test_assert::{assert_len, assert_matches, assert_one};
 
     use super::*;
-    use crate::refusal::report;
     use crate::support::write_file;
 
     /// A small crate tree, `wmonad-comp` (safe) and `wmonad-backend`
@@ -246,8 +250,12 @@ mod tests {
             }]
         );
         assert_eq!(
-            report(&found),
-            "\nunsafe-placement: crates/wmonad-comp/src/lib.rs:5: `unsafe` in wmonad-comp, which forbids it.\n    Move the code behind a safe API in wmonad-backend, and ask the owner first. (docs/agents/rust.md, Crates)"
+            Refusal::from(found.into_iter().next().unwrap()),
+            Refusal::new(
+                Place::Line(PathBuf::from("crates/wmonad-comp/src/lib.rs"), 5),
+                "`unsafe` in wmonad-comp, which forbids it.",
+                "Move the code behind a safe API in wmonad-backend, and ask the owner first."
+            )
         );
     }
 
@@ -258,7 +266,10 @@ mod tests {
             "fn f() { unsafe { g() } }\n",
         )]);
         let only = assert_one!("the refusals of the word in a nested module", &found);
-        assert_eq!(only.place(), "crates/wmonad-comp/src/a/b.rs:1");
+        assert_eq!(
+            only.place(),
+            Place::Line(PathBuf::from("crates/wmonad-comp/src/a/b.rs"), 1)
+        );
     }
 
     #[test]
@@ -270,10 +281,13 @@ mod tests {
                 path: PathBuf::from("crates/wmonad-comp/src/lib.rs")
             }]
         );
-        assert_contains!(
-            "the report of a crate root without the attribute",
-            "crates/wmonad-comp/src/lib.rs: the crate root lacks #![forbid(unsafe_code)].\n    Add it at the top of the crate root. (docs/agents/rust.md, Crates)",
-            &report(&found)
+        assert_eq!(
+            Refusal::from(found.into_iter().next().unwrap()),
+            Refusal::new(
+                Place::File(PathBuf::from("crates/wmonad-comp/src/lib.rs")),
+                "the crate root lacks #![forbid(unsafe_code)].",
+                "Add it at the top of the crate root."
+            )
         );
     }
 
@@ -305,8 +319,12 @@ mod tests {
             }]
         );
         assert_eq!(
-            report(&found),
-            "\nunsafe-placement: crates/wmonad-comp/Cargo.toml: wmonad-comp depends on wmonad-backend.\n    Only the wmonad-compositor binary links the unsafe crate; pass what wmonad-comp needs in from there. (docs/agents/rust.md, Crates)"
+            Refusal::from(found.into_iter().next().unwrap()),
+            Refusal::new(
+                Place::File(PathBuf::from("crates/wmonad-comp/Cargo.toml")),
+                "wmonad-comp depends on wmonad-backend.",
+                "Only the wmonad-compositor binary links the unsafe crate; pass what wmonad-comp needs in from there."
+            )
         );
     }
 
@@ -342,10 +360,10 @@ mod tests {
                 "//! Spawn.\n\nfn f() { unsafe { g() } }\n",
             ),
         ]);
-        assert_contains!(
-            "the report of the word in the retired spawn crate",
-            "`unsafe` in wmonad-spawn",
-            &report(&found)
+        assert_matches!(
+            "the first refusal in the retired spawn crate",
+            &found[..],
+            [UnsafePlacement::Unsafe { krate, .. }, ..] if krate == "wmonad-spawn"
         );
     }
 

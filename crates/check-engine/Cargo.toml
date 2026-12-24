@@ -9,6 +9,8 @@ publish = false
 
 [dependencies]
 clap = "4.6.10"
+# Formats the build error of a mode option that clashes (ADR 0037).
+const_panic = "0.2.17"
 regex = "1.13.2"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"

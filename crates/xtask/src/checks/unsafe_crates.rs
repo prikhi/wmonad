@@ -8,17 +8,18 @@
 //! direct dependencies count.
 
 use std::collections::BTreeSet;
-use std::path::Path;
-use std::process::Command;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
+use std::thread;
 
+use check_engine::registry::Opt;
+use check_engine::{Input, Place, Program, Refusal};
 use regex::Regex;
 use serde::Deserialize;
 use thiserror::Error;
 
-use crate::command;
 use crate::files::{self, ReadError};
-use crate::refusal::Refusal;
 use crate::regexes::pattern;
 
 /// The rule file that holds the allow list.
@@ -35,7 +36,13 @@ const TOOLS: [&str; 5] = [
     "wmonad-test-support",
     "test-assert",
 ];
-const RULES: &str = "docs/agents/rust.md, Third-party crates with `unsafe`";
+
+/// The mode option that names the folder of saved reports.
+pub(crate) const REPORTS: Opt = Opt {
+    name: "reports",
+    value: "DIR",
+    help: "Read <crate>.json reports from this folder, made beforehand, instead of running cargo-geiger",
+};
 
 static NAME: LazyLock<Regex> = LazyLock::new(|| pattern("`([^`]+)`"));
 
@@ -60,17 +67,26 @@ pub(crate) enum UnsafeCrates {
     },
 }
 
-impl Refusal for UnsafeCrates {
-    const CHECK: &'static str = "unsafe-crates";
+/// How to fix an unsafe dependency.
+const FIX: &str = "Use a crate without `unsafe`, or add a row for this one to the allow list in the pull request that adds it.";
 
-    fn place(&self) -> String {
+impl From<UnsafeCrates> for Refusal {
+    fn from(found: UnsafeCrates) -> Self {
+        Self::new(found.place(), found.what(), FIX)
+    }
+}
+
+impl UnsafeCrates {
+    /// The manifest of the shipped crate.
+    fn place(&self) -> Place {
         match self {
             Self::NotListed { krate, .. } | Self::NotCounted { krate, .. } => {
-                format!("crates/{krate}/Cargo.toml")
+                Place::File(PathBuf::from(format!("crates/{krate}/Cargo.toml")))
             }
         }
     }
 
+    /// What is wrong, as a sentence.
     fn what(&self) -> String {
         match self {
             Self::NotListed {
@@ -84,12 +100,6 @@ impl Refusal for UnsafeCrates {
                 "cargo-geiger could not count the `unsafe` in {dependency}, which {krate} depends on."
             ),
         }
-    }
-
-    fn fix(&self) -> String {
-        format!(
-            "Use a crate without `unsafe`, or add a row for this one to the allow list in the pull request that adds it ({RULES})."
-        )
     }
 }
 
@@ -227,18 +237,13 @@ fn touches(path: &str) -> bool {
         || path == "flake.lock"
 }
 
-/// Where cargo-geiger's reports come from.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum Reports<'a> {
-    /// Run `cargo geiger` with this cargo, once per crate.
-    Run(&'a Path),
-    /// Read `<crate>.json` from this folder, made beforehand.
-    Saved(&'a Path),
-}
-
-/// Check every shipped crate under `root` against its cargo-geiger report
-/// from `reports`. Given `since`, a base such as `origin/master`, it checks
-/// nothing unless the branch changes what it reads since it left that base.
+/// Check every shipped crate under the root against its cargo-geiger
+/// report: read from the folder the `reports` option names, or made by
+/// running `cargo geiger` through the runner, once per crate. The scans run
+/// at once, each in a scratch target folder of its own, since cargo-geiger
+/// rebuilds every crate it scans and cargo locks a target folder. Given
+/// `since`, a base such as `origin/master`, it checks nothing unless the
+/// branch changes what it reads since it left that base.
 ///
 /// # Errors
 ///
@@ -246,10 +251,10 @@ pub(crate) enum Reports<'a> {
 /// the crates or a saved report cannot be read, or cargo-geiger fails or
 /// reports something this check cannot read.
 pub(crate) fn run(
-    root: &Path,
-    reports: Reports<'_>,
+    input: &Input<'_>,
     since: Option<&str>,
 ) -> Result<Vec<UnsafeCrates>, UnsafeCratesError> {
+    let root = input.root;
     if let Some(base) = since
         && !files::changed_since(root, base)?
             .iter()
@@ -258,19 +263,54 @@ pub(crate) fn run(
         return Ok(Vec::new());
     }
     let allowed = allow_list(&files::read(&root.join(RULES_FILE))?)?;
+    let crates = shipped(root)?;
+    let reports = input.options.get(REPORTS.name).map_or_else(
+        || scan_all(input, &crates),
+        |dir| saved(Path::new(dir), &crates),
+    );
     let mut refusals = Vec::new();
-    for krate in shipped(root)? {
-        let report = match reports {
-            Reports::Run(cargo) => geiger_report(
-                cargo,
-                &krate,
-                &root.join("crates").join(&krate).join("Cargo.toml"),
-            )?,
-            Reports::Saved(dir) => files::read(&dir.join(format!("{krate}.json")))?,
-        };
-        refusals.extend(check(&krate, &report, &allowed)?);
+    for (krate, report) in crates.iter().zip(reports) {
+        refusals.extend(check(krate, &report?, &allowed)?);
     }
     Ok(refusals)
+}
+
+/// Each crate's report saved in `dir` as `<crate>.json`.
+fn saved(dir: &Path, crates: &[String]) -> Vec<Result<String, UnsafeCratesError>> {
+    crates
+        .iter()
+        .map(|krate| Ok(files::read(&dir.join(format!("{krate}.json")))?))
+        .collect()
+}
+
+/// Each crate's report from cargo-geiger, every scan running at once, in
+/// the order of `crates`.
+fn scan_all(input: &Input<'_>, crates: &[String]) -> Vec<Result<String, UnsafeCratesError>> {
+    thread::scope(|scope| {
+        #[expect(
+            clippy::needless_collect,
+            reason = "every scan starts before the first one is joined"
+        )]
+        let scans: Vec<_> = crates
+            .iter()
+            .map(|krate| {
+                let manifest = input.root.join("crates").join(krate).join("Cargo.toml");
+                scope.spawn(move || geiger_report(input, krate, &manifest))
+            })
+            .collect();
+        scans
+            .into_iter()
+            .zip(crates)
+            .map(|(scan, krate)| {
+                scan.join().unwrap_or_else(|_panic| {
+                    Err(UnsafeCratesError::Geiger {
+                        krate: krate.clone(),
+                        reason: "its scan panicked".to_owned(),
+                    })
+                })
+            })
+            .collect()
+    })
 }
 
 /// The crate names in the allow list's table: every name in backticks in
@@ -303,21 +343,31 @@ fn shipped(root: &Path) -> Result<Vec<String>, UnsafeCratesError> {
 }
 
 /// cargo-geiger's JSON report for the crate whose manifest is `manifest`,
-/// run through `cargo`.
-fn geiger_report(cargo: &Path, krate: &str, manifest: &Path) -> Result<String, UnsafeCratesError> {
+/// run through the runner.
+fn geiger_report(
+    input: &Input<'_>,
+    krate: &str,
+    manifest: &Path,
+) -> Result<String, UnsafeCratesError> {
     let failed = |reason: String| UnsafeCratesError::Geiger {
         krate: krate.to_owned(),
         reason,
     };
     let manifest = std::path::absolute(manifest).map_err(|e| failed(e.to_string()))?;
-    command::stdout(
-        Command::new(cargo)
-            .arg("geiger")
-            .arg("--manifest-path")
-            .arg(&manifest)
-            .args(["--offline", "--output-format", "Json"]),
-    )
-    .map_err(|e| failed(e.to_string()))
+    let target = files::scratch_dir("unsafe-crates").map_err(|e| failed(e.to_string()))?;
+    let program = Program::new("cargo", input.root)
+        .args(["geiger", "--manifest-path"])
+        .args([manifest])
+        .args(["--offline", "--output-format", "Json"])
+        .env("CARGO_TARGET_DIR", &target);
+    let ran = input.runner.run(&program);
+    fs::remove_dir_all(&target).unwrap_or_default();
+    let ran = ran.map_err(|e| failed(e.to_string()))?;
+    if ran.code == Some(0) {
+        Ok(ran.stdout)
+    } else {
+        Err(failed(ran.stderr.trim().to_owned()))
+    }
 }
 
 /// The refusals for `krate` from its cargo-geiger `report`.
@@ -375,12 +425,15 @@ fn check(
 #[cfg(test)]
 mod tests {
     use test_assert::{
-        assert_contains, assert_ends_with, assert_err, assert_len, assert_matches,
-        assert_starts_with, assert_that,
+        assert_contains, assert_err, assert_len, assert_matches, assert_ok, assert_starts_with,
     };
 
+    use check_engine::Ran;
+    use check_engine::registry::Options;
+    use check_engine_test_support::{Scripted, input};
+
     use super::*;
-    use crate::support::{Repo, executable, write_file};
+    use crate::support::{Repo, write_file};
 
     const RULES_TEXT: &str = "# Rust\n\n## Third-party crates with `unsafe`\n\nText.\n\n| Crate | Used for |\n| --- | --- |\n| `rustix` | system calls |\n| `tracing`, `tracing-log` | logging |\n\n## Rules\n\n| `later` | not the list |\n";
 
@@ -571,22 +624,25 @@ mod tests {
             dependency: "memchr".to_owned(),
             count: 2,
         };
-        assert_eq!(refusal.place(), "crates/wmonad-text/Cargo.toml");
+        assert_eq!(
+            refusal.place(),
+            Place::File(PathBuf::from("crates/wmonad-text/Cargo.toml"))
+        );
         assert_contains!(
             "what the refusal of an unlisted crate says",
             "depends on memchr, which has 2 `unsafe` items",
             &refusal.what()
         );
-        assert_ends_with!(
-            "the fix the refusal of an unlisted crate gives",
-            "(docs/agents/rust.md, Third-party crates with `unsafe`).",
-            &refusal.fix()
+        let place = refusal.place();
+        assert_eq!(
+            Refusal::from(refusal).fix(),
+            "Use a crate without `unsafe`, or add a row for this one to the allow list in the pull request that adds it."
         );
         let uncounted = UnsafeCrates::NotCounted {
             krate: "wmonad-text".to_owned(),
             dependency: "memchr".to_owned(),
         };
-        assert_eq!(uncounted.place(), "crates/wmonad-text/Cargo.toml");
+        assert_eq!(uncounted.place(), place);
         assert_starts_with!(
             "what the refusal of an uncounted crate says",
             "cargo-geiger could not count the `unsafe` in memchr",
@@ -608,17 +664,25 @@ mod tests {
     }
 
     /// A repository root with the rule file, two shipped crates, the xtask
-    /// tool and a folder that is no crate, and a fake `cargo` that prints
-    /// the report for the crate whose manifest it is given.
+    /// tool and a folder that is no crate, and each shipped crate's saved
+    /// report. Its wmonad-text depends on memchr with `memchr` unsafe items.
     #[track_caller]
-    fn root_with_fake_cargo(memchr: u64) -> tempfile::TempDir {
+    fn root_with_reports(memchr: u64) -> tempfile::TempDir {
         let dir = crate::support::tree(&[]);
         fake_root(dir.path(), memchr);
         dir
     }
 
-    /// Write [`root_with_fake_cargo`]'s files into `root`. Its wmonad-text
-    /// depends on memchr with `memchr` unsafe items.
+    /// The report of each shipped crate of [`fake_root`], in the order the
+    /// check scans them.
+    fn reports(memchr: u64) -> [String; 2] {
+        [
+            report(&[scanned(&id("wmonad-proto", "0.0.0", true), &[], 0, 0)]),
+            text_with(&[("memchr", memchr, 0)]),
+        ]
+    }
+
+    /// Write [`root_with_reports`]'s files into `root`.
     #[track_caller]
     fn fake_root(root: &Path, memchr: u64) {
         for (path, text) in [
@@ -630,42 +694,81 @@ mod tests {
         ] {
             write_file(&root.join(path), text);
         }
-        for krate in ["wmonad-text", "wmonad-proto"] {
-            let text = if krate == "wmonad-text" {
-                text_with(&[("memchr", memchr, 0)])
+        let [proto, text] = reports(memchr);
+        write_file(&root.join("wmonad-proto.json"), &proto);
+        write_file(&root.join("wmonad-text.json"), &text);
+    }
+
+    /// The crate whose manifest a cargo-geiger call names.
+    fn scanned_crate(program: &Program) -> String {
+        let manifest = PathBuf::from(&program.args[2]);
+        let folder = manifest.parent().and_then(Path::file_name);
+        folder.map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+    }
+
+    /// A runner whose cargo-geiger prints the report of the crate it scans.
+    fn geiger(memchr: u64) -> Scripted {
+        Scripted::new().answering(move |program| {
+            let [proto, text] = reports(memchr);
+            let report = if scanned_crate(program) == "wmonad-proto" {
+                proto
             } else {
-                report(&[scanned(&id(krate, "0.0.0", true), &[], 0, 0)])
+                text
             };
-            write_file(&root.join(format!("{krate}.json")), &text);
-        }
-        let reports = root.display();
-        executable(
-            &root.join("cargo"),
-            &format!(
-                "#!/bin/sh\n[ \"$1 $2\" = \"geiger --manifest-path\" ] || exit 9\ncase \"$3\" in /*) ;; *) exit 8 ;; esac\necho \"$3\" >> {reports}/asked\nkrate=$(basename \"$(dirname \"$3\")\")\ncat {reports}/$krate.json\n"
-            ),
-        );
+            Ran {
+                code: Some(0),
+                stdout: report,
+                stderr: String::new(),
+            }
+        })
     }
 
     #[test]
-    fn waits_each_shipped_crate_is_scanned_and_tools_are_not() {
-        let dir = root_with_fake_cargo(0);
+    fn each_shipped_crate_is_scanned_and_tools_are_not() {
+        let dir = root_with_reports(0);
+        let runner = geiger(0);
         assert_eq!(
-            run(dir.path(), Reports::Run(&dir.path().join("cargo")), None).unwrap(),
+            assert_ok!("the run", run(&input(dir.path(), &runner), None)),
             []
         );
-        let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
-        let crates: Vec<&str> = asked
-            .lines()
-            .map(|line| line.rsplit('/').nth(1).unwrap_or_default())
+        let calls = runner.calls();
+        let mut manifests: Vec<PathBuf> = calls
+            .iter()
+            .map(|call| {
+                assert_eq!(call.name, "cargo");
+                assert_eq!(call.args[..2], ["geiger", "--manifest-path"]);
+                PathBuf::from(&call.args[2])
+            })
             .collect();
-        assert_eq!(crates, ["wmonad-proto", "wmonad-text"]);
+        manifests.sort();
+        // Each scan builds in a scratch folder of its own, gone after it.
+        let targets: Vec<PathBuf> = calls
+            .iter()
+            .filter_map(|call| call.env.iter().find(|(name, _)| name == "CARGO_TARGET_DIR"))
+            .map(|(_, target)| PathBuf::from(target))
+            .collect();
+        assert_len!("the scans' target folders", 2, &targets);
+        assert_ne!(targets[0], targets[1]);
+        assert_eq!(
+            targets
+                .iter()
+                .map(|target| target.exists())
+                .collect::<Vec<_>>(),
+            [false, false]
+        );
+        assert_eq!(
+            manifests,
+            [
+                std::path::absolute(dir.path().join("crates/wmonad-proto/Cargo.toml")).unwrap(),
+                std::path::absolute(dir.path().join("crates/wmonad-text/Cargo.toml")).unwrap(),
+            ]
+        );
     }
 
     #[test]
-    fn waits_a_refusal_from_any_crate_is_reported() {
-        let dir = root_with_fake_cargo(5);
-        let found = run(dir.path(), Reports::Run(&dir.path().join("cargo")), None).unwrap();
+    fn a_refusal_from_any_crate_is_reported() {
+        let dir = root_with_reports(5);
+        let found = assert_ok!("the run", run(&input(dir.path(), &geiger(5)), None));
         assert_matches!(
             "the refusals of a root whose text crate has an unlisted crate",
             found.as_slice(),
@@ -674,21 +777,28 @@ mod tests {
     }
 
     #[test]
-    fn waits_a_failing_geiger_is_an_error() {
-        let dir = root_with_fake_cargo(0);
-        executable(
-            &dir.path().join("cargo"),
-            "#!/bin/sh\necho broken >&2\nexit 1\n",
-        );
+    fn a_failing_geiger_is_an_error() {
+        let dir = root_with_reports(0);
+        let failing = Scripted::new().answering(|program| {
+            let proto = scanned_crate(program) == "wmonad-proto";
+            Ran {
+                code: Some(i32::from(proto)),
+                stdout: reports(0)[1].clone(),
+                stderr: if proto { "broken\n" } else { "" }.to_owned(),
+            }
+        });
         assert_matches!(
             "the run with a cargo that fails",
-            run(dir.path(), Reports::Run(&dir.path().join("cargo")), None),
+            run(&input(dir.path(), &failing), None),
             Err(UnsafeCratesError::Geiger { krate, reason })
                 if krate == "wmonad-proto" && reason == "broken"
         );
         assert_matches!(
             "the run with a cargo that is not there",
-            run(dir.path(), Reports::Run(&dir.path().join("missing")), None),
+            run(
+                &input(dir.path(), &Scripted::new().cannot_start().cannot_start()),
+                None
+            ),
             Err(UnsafeCratesError::Geiger { .. })
         );
     }
@@ -722,15 +832,12 @@ mod tests {
         repo.commit(&[], "base");
         repo.git(&["checkout", "-q", "-b", "topic"]);
         repo.commit(&[("crates/wmonad-text/src/lib.rs", "//\n")], "code");
-        let cargo = dir.join("cargo");
-        let cargo = Reports::Run(&cargo);
-        assert_eq!(run(dir, cargo, Some("master")).unwrap(), []);
-        assert_that!(
-            "the file that records what cargo was asked",
-            "a path that is not there",
-            &dir.join("asked"),
-            |asked| !asked.exists()
+        let skipped = Scripted::new();
+        assert_eq!(
+            assert_ok!("the run", run(&input(dir, &skipped), Some("master"))),
+            []
         );
+        assert_eq!(skipped.calls(), []);
         repo.commit(
             &[("crates/wmonad-text/Cargo.toml", "[package]\n")],
             "manifest",
@@ -738,30 +845,38 @@ mod tests {
         assert_len!(
             "the refusals since a base once a manifest changed",
             1,
-            &run(dir, cargo, Some("master")).unwrap()
+            &run(&input(dir, &geiger(5)), Some("master")).unwrap()
         );
         assert_err!(
             "the run since a base that is not there",
-            run(dir, cargo, Some("no-such-base"))
+            run(&input(dir, &Scripted::new()), Some("no-such-base"))
         );
     }
 
     #[test]
     fn saved_reports_are_read_by_crate_name() {
-        let dir = root_with_fake_cargo(4);
-        let found = run(dir.path(), Reports::Saved(dir.path()), None).unwrap();
+        let dir = root_with_reports(4);
+        let options = Options::new().with(REPORTS.name, dir.path());
+        let no_geiger = Scripted::new();
+        let saved = Input {
+            root: dir.path(),
+            runner: &no_geiger,
+            options: &options,
+        };
+        let found = assert_ok!("the run", run(&saved, None));
         assert_matches!(
             "the refusals read from the saved reports",
             found.as_slice(),
             [UnsafeCrates::NotListed { count: 4, .. }]
         );
         // A missing report is an error, not a pass.
-        std::fs::remove_file(dir.path().join("wmonad-proto.json")).unwrap();
+        fs::remove_file(dir.path().join("wmonad-proto.json")).unwrap();
         assert_matches!(
             "the run with a saved report missing",
-            run(dir.path(), Reports::Saved(dir.path()), None),
+            run(&saved, None),
             Err(UnsafeCratesError::Read(_))
         );
+        assert_eq!(no_geiger.calls(), []);
     }
 
     #[test]

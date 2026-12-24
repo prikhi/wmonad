@@ -9,10 +9,10 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+use check_engine::{Place, Refusal};
 use regex::Regex;
 
 use crate::files::{self, ReadError};
-use crate::refusal::Refusal;
 use crate::regexes::pattern;
 
 const PACKAGE: &str = "haskell/wmonad";
@@ -41,16 +41,20 @@ pub(crate) enum CoreReexports {
     NotPrivate,
 }
 
-impl Refusal for CoreReexports {
-    const CHECK: &'static str = "core-reexports";
-
-    fn place(&self) -> String {
-        match self {
-            Self::Reexport { path, .. } => path.display().to_string(),
-            Self::NotPrivate => format!("{PACKAGE}/wmonad.cabal"),
-        }
+impl From<CoreReexports> for Refusal {
+    fn from(found: CoreReexports) -> Self {
+        let place = match &found {
+            CoreReexports::Reexport { path, .. } => Place::File(path.clone()),
+            CoreReexports::NotPrivate => {
+                Place::File(PathBuf::from(format!("{PACKAGE}/wmonad.cabal")))
+            }
+        };
+        Self::new(place, found.what(), found.fix())
     }
+}
 
+impl CoreReexports {
+    /// What is wrong, as a sentence.
     fn what(&self) -> String {
         match self {
             Self::Reexport { module, .. } => format!("the public library re-exports {module}."),
@@ -58,12 +62,15 @@ impl Refusal for CoreReexports {
         }
     }
 
+    /// How to fix it, as a sentence.
     fn fix(&self) -> String {
         match self {
             Self::Reexport { module, .. } => format!(
                 "Export the stable names from a WMonad module instead, or name {module} in {LIST} if users must see it."
             ),
-            Self::NotPrivate => "Keep `visibility: private` in the `library core` stanza (docs/agents/haskell.md, Layout).".to_owned(),
+            Self::NotPrivate => {
+                "Keep `visibility: private` in the `library core` stanza.".to_owned()
+            }
         }
     }
 }
@@ -140,7 +147,6 @@ fn stanza(text: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::refusal::report;
 
     const PRIVATE: &str = "  visibility: private\n";
 
@@ -183,8 +189,12 @@ mod tests {
         let module = "module WMonad (\n    module WMonad.Core.Layout,\n) where\n\nimport WMonad.Core.Layout\n";
         let found = refusals(module, "# none\n", PRIVATE);
         assert_eq!(
-            report(&found),
-            "\ncore-reexports: haskell/wmonad/src/WMonad.hs: the public library re-exports WMonad.Core.Layout.\n    Export the stable names from a WMonad module instead, or name WMonad.Core.Layout in haskell/wmonad/core-reexports.txt if users must see it."
+            Refusal::from(found.into_iter().next().unwrap()),
+            Refusal::new(
+                Place::File(PathBuf::from("haskell/wmonad/src/WMonad.hs")),
+                "the public library re-exports WMonad.Core.Layout.",
+                "Export the stable names from a WMonad module instead, or name WMonad.Core.Layout in haskell/wmonad/core-reexports.txt if users must see it."
+            )
         );
     }
 
@@ -212,8 +222,12 @@ mod tests {
         let found = refusals("module WMonad (run) where\n", "# none\n", "");
         assert_eq!(found, [CoreReexports::NotPrivate]);
         assert_eq!(
-            report(&found),
-            "\ncore-reexports: haskell/wmonad/wmonad.cabal: the core library is not private.\n    Keep `visibility: private` in the `library core` stanza (docs/agents/haskell.md, Layout)."
+            Refusal::from(found.into_iter().next().unwrap()),
+            Refusal::new(
+                Place::File(PathBuf::from("haskell/wmonad/wmonad.cabal")),
+                "the core library is not private.",
+                "Keep `visibility: private` in the `library core` stanza."
+            )
         );
     }
 

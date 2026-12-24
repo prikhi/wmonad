@@ -19,6 +19,8 @@ pub struct Program {
     pub args: Vec<OsString>,
     /// The folder it runs in.
     pub dir: PathBuf,
+    /// Variables set in its environment, on top of the ones it inherits.
+    pub env: Vec<(OsString, OsString)>,
 }
 
 impl Program {
@@ -29,7 +31,15 @@ impl Program {
             name: name.into(),
             args: Vec::new(),
             dir: dir.into(),
+            env: Vec::new(),
         }
+    }
+
+    /// This program with `name` set to `value` in its environment.
+    #[must_use]
+    pub fn env(mut self, name: impl Into<OsString>, value: impl Into<OsString>) -> Self {
+        self.env.push((name.into(), value.into()));
+        self
     }
 
     /// This program with `args` added after the arguments it has.
@@ -66,8 +76,9 @@ pub struct RunError {
     pub source: io::Error,
 }
 
-/// Runs programs for the checks.
-pub trait Runner: std::fmt::Debug {
+/// Runs programs for the checks. A check may run several programs at once,
+/// from several threads.
+pub trait Runner: std::fmt::Debug + Sync {
     /// Run `program` to its end and return what it did.
     ///
     /// # Errors
@@ -84,6 +95,7 @@ impl Runner for System {
     fn run(&self, program: &Program) -> Result<Ran, RunError> {
         let out = Command::new(&program.name)
             .args(&program.args)
+            .envs(program.env.iter().map(|(name, value)| (name, value)))
             .current_dir(&program.dir)
             .output()
             .map_err(|source| RunError {
@@ -107,7 +119,9 @@ mod tests {
     #[test]
     fn the_system_runner_gives_the_code_and_both_outputs() {
         let dir = tempfile::tempdir().unwrap();
-        let program = Program::new("sh", dir.path()).args(["-c", "pwd; echo err >&2; exit 3"]);
+        let program = Program::new("sh", dir.path())
+            .args(["-c", "pwd; echo \"$CHECK_ENV\" >&2; exit 3"])
+            .env("CHECK_ENV", "err");
         let ran = assert_ok!("the run of a script", System.run(&program));
         assert_eq!(ran.code, Some(3));
         assert_eq!(ran.stderr, "err\n");

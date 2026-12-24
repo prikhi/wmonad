@@ -77,10 +77,7 @@ mod tests {
     #[track_caller]
     fn refusals(files: &[(&str, &str)]) -> Vec<ConsolePlace> {
         let dir = tree(files);
-        let input = Input {
-            root: dir.path(),
-            runner: &System,
-        };
+        let input = check_engine_test_support::input(dir.path(), &System);
         let paths: Vec<PathBuf> = files.iter().map(|(path, _)| PathBuf::from(path)).collect();
         run(&input, &paths).unwrap()
     }

@@ -7,10 +7,10 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::files::{self, ReadError};
-use crate::refusal::Refusal;
+use check_engine::{Place, Refusal};
 
-const RULES: &str = "docs/agents/maintaining-rules.md, When a file grows";
+use crate::files::{self, ReadError};
+
 /// `AGENTS.md` has fewer lines than this.
 pub(crate) const AGENTS_LIMIT: usize = 150;
 /// Each rule and reference file has fewer lines than this.
@@ -34,35 +34,37 @@ pub(crate) enum AgentFiles {
     ClaudeNotImport,
 }
 
-impl Refusal for AgentFiles {
-    const CHECK: &'static str = "agent-files";
-
-    fn place(&self) -> String {
-        match self {
-            Self::TooLong { path, .. } => path.display().to_string(),
-            Self::ClaudeNotImport => "CLAUDE.md".to_owned(),
-        }
+impl From<AgentFiles> for Refusal {
+    fn from(found: AgentFiles) -> Self {
+        let place = match &found {
+            AgentFiles::TooLong { path, .. } => Place::File(path.clone()),
+            AgentFiles::ClaudeNotImport => Place::File(PathBuf::from("CLAUDE.md")),
+        };
+        Self::new(place, found.what(), found.fix())
     }
+}
 
+impl AgentFiles {
+    /// What is wrong, as a sentence.
     fn what(&self) -> String {
         match self {
             Self::TooLong { lines, limit, .. } => {
-                format!("it has {lines} lines; the limit is under {limit}.")
+                format!("it has {lines} lines, and the limit is under {limit}.")
             }
             Self::ClaudeNotImport => "it is not the one line @AGENTS.md.".to_owned(),
         }
     }
 
-    fn fix(&self) -> String {
-        let fix = match self {
+    /// How to fix it, as a sentence.
+    const fn fix(&self) -> &'static str {
+        match self {
             Self::TooLong { .. } => {
                 "Delete prose a check now enforces, merge rules, or move long examples to docs/agents/ref/."
             }
             Self::ClaudeNotImport => {
                 "Put rules in AGENTS.md or docs/agents/, and make CLAUDE.md import AGENTS.md only."
             }
-        };
-        format!("{fix} ({RULES})")
+        }
     }
 }
 
@@ -125,10 +127,9 @@ mod tests {
 
     use std::fmt::Write as _;
 
-    use test_assert::{assert_contains, assert_err, assert_len, assert_that};
+    use test_assert::{assert_err, assert_len, assert_that};
 
     use super::*;
-    use crate::refusal::report;
 
     /// A tree with every file at its limit's last good length, then the
     /// given files: `(path, lines)`, or `CLAUDE.md` with text.
@@ -175,18 +176,25 @@ mod tests {
             }]
         );
         assert_eq!(
-            report(&found),
-            "\nagent-files: AGENTS.md: it has 150 lines; the limit is under 150.\n    Delete prose a check now enforces, merge rules, or move long examples to docs/agents/ref/. (docs/agents/maintaining-rules.md, When a file grows)"
+            Refusal::from(found.into_iter().next().unwrap()),
+            Refusal::new(
+                Place::File(PathBuf::from("AGENTS.md")),
+                "it has 150 lines, and the limit is under 150.",
+                "Delete prose a check now enforces, merge rules, or move long examples to docs/agents/ref/."
+            )
         );
     }
 
     #[test]
     fn a_rule_file_at_200_lines_is_refused() {
         let found = refusals(&[("docs/agents/rust.md", 200)], None);
-        assert_contains!(
-            "the report of a rule file of 200 lines",
-            "the limit is under 200",
-            &report(&found)
+        assert_eq!(
+            found,
+            [AgentFiles::TooLong {
+                path: PathBuf::from("docs/agents/rust.md"),
+                lines: 200,
+                limit: 200
+            }]
         );
     }
 
@@ -213,8 +221,12 @@ mod tests {
         let found = refusals(&[], Some("@AGENTS.md\nAlso log less.\n"));
         assert_eq!(found, [AgentFiles::ClaudeNotImport]);
         assert_eq!(
-            report(&found),
-            "\nagent-files: CLAUDE.md: it is not the one line @AGENTS.md.\n    Put rules in AGENTS.md or docs/agents/, and make CLAUDE.md import AGENTS.md only. (docs/agents/maintaining-rules.md, When a file grows)"
+            Refusal::from(found.into_iter().next().unwrap()),
+            Refusal::new(
+                Place::File(PathBuf::from("CLAUDE.md")),
+                "it is not the one line @AGENTS.md.",
+                "Put rules in AGENTS.md or docs/agents/, and make CLAUDE.md import AGENTS.md only."
+            )
         );
     }
 

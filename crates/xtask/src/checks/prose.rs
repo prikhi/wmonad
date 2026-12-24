@@ -428,10 +428,7 @@ mod tests {
     fn run_reads_the_files_it_is_given_from_the_root() {
         let dir =
             crate::support::tree(&[("AGENTS.md", "A; b.\n"), ("docs/agents/r.md", "Fine.\n")]);
-        let input = Input {
-            root: dir.path(),
-            runner: &System,
-        };
+        let input = check_engine_test_support::input(dir.path(), &System);
         let paths = [
             PathBuf::from("AGENTS.md"),
             PathBuf::from("docs/agents/r.md"),

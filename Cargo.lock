@@ -274,6 +274,7 @@ name = "check-engine"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "const_panic",
  "regex",
  "serde",
  "serde_json",
@@ -362,6 +363,15 @@ dependencies = [
  "encode_unicode",
  "libc",
  "windows-link 0.101.0",
+]
+
+[[package]]
+name = "const_panic"
+version = "0.2.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9603f79528ece8163c496f8932121cb36cfe46259e9c907bb3d8205139d7caa3"
+dependencies = [
+ "typewit",
 ]
 
 [[package]]
@@ -1870,6 +1880,12 @@ dependencies = [
  "tracing-core",
  "tracing-log",
 ]
+
+[[package]]
+name = "typewit"
+version = "1.15.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "214ca0b2191785cbc06209b9ca1861e048e39b5ba33574b3cedd58363d5bb5f6"
 
 [[package]]
 name = "unarray"

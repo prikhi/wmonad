@@ -1,6 +1,7 @@
 //! The repository checks, one module each, and the registry that
 //! `xtask check` runs them from (ADR 0037).
 
+use check_engine::registry::Hook;
 use check_engine::{Entry, Kind, Rules, Scope, refusals};
 
 pub(crate) mod adr;
@@ -12,6 +13,7 @@ pub(crate) mod console_places;
 pub(crate) mod core_reexports;
 pub(crate) mod doc_snippets;
 pub(crate) mod hlint;
+pub(crate) mod hooks_file;
 pub(crate) mod internal_fences;
 pub(crate) mod log_targets;
 pub(crate) mod mutate_configs;
@@ -25,7 +27,7 @@ pub(crate) mod unsafe_placement;
 pub(crate) mod versions_lock;
 
 /// Where `xtask check --write-hooks` writes the hooks file, from the root.
-pub(crate) const HOOKS_FILE: &str = "nix/checks.json";
+pub(crate) use hooks_file::HOOKS_FILE;
 
 /// Rules in a whole file.
 const fn whole(file: &'static str) -> Rules {
@@ -57,6 +59,7 @@ pub(crate) const REGISTRY: &[Entry] = &[
         name: "rule-history",
         description: "no history in rule files",
         rules: whole("docs/agents/maintaining-rules.md"),
+        options: &[],
         kind: Kind::Files {
             scope: takes(r"^(AGENTS\.md|docs/agents/.*\.md)$"),
             check: |input, files| refusals(rule_history::run(input, files)),
@@ -66,6 +69,7 @@ pub(crate) const REGISTRY: &[Entry] = &[
         name: "prose",
         description: "plain-language prose",
         rules: section("docs/agents/docs-style.md", "Which standard applies"),
+        options: &[],
         kind: Kind::Files {
             scope: Scope {
                 takes: r"(^|/)(AGENTS|README)\.md$|^docs/.*\.md$",
@@ -78,6 +82,7 @@ pub(crate) const REGISTRY: &[Entry] = &[
         name: "adr",
         description: "ADR shape",
         rules: whole("docs/adr/README.md"),
+        options: &[],
         kind: Kind::Files {
             scope: takes(r"^docs/adr/[0-9].*\.md$"),
             check: |input, files| refusals(adr::run(input, files)),
@@ -87,6 +92,7 @@ pub(crate) const REGISTRY: &[Entry] = &[
         name: "property-caps",
         description: "property case caps",
         rules: section("docs/agents/testing.md", "Time budgets"),
+        options: &[],
         kind: Kind::Files {
             scope: takes(r"\.(rs|hs)$"),
             check: |input, files| refusals(property_caps::run(input, files)),
@@ -96,6 +102,7 @@ pub(crate) const REGISTRY: &[Entry] = &[
         name: "no-em-dash",
         description: "no em-dashes in Markdown",
         rules: whole("docs/agents/docs-style.md"),
+        options: &[],
         kind: Kind::Files {
             scope: takes(r"\.md$"),
             check: |input, files| refusals(no_em_dash::run(input, files)),
@@ -105,6 +112,7 @@ pub(crate) const REGISTRY: &[Entry] = &[
         name: "no-sleep",
         description: "no sleeps in tests",
         rules: section("docs/agents/testing.md", "Rules"),
+        options: &[],
         kind: Kind::Files {
             scope: takes(r"^crates/[^/]+/(src|tests)/.*\.rs$|^haskell/[^/]+/test/.*\.hs$"),
             check: |input, files| refusals(no_sleep::run(input, files)),
@@ -114,6 +122,7 @@ pub(crate) const REGISTRY: &[Entry] = &[
         name: "console-places",
         description: "stdout and stderr only from console modules",
         rules: section("docs/agents/logging.md", "Printing"),
+        options: &[],
         kind: Kind::Files {
             scope: Scope {
                 takes: r"^crates/.*\.rs$",
@@ -126,15 +135,119 @@ pub(crate) const REGISTRY: &[Entry] = &[
         name: "log-targets",
         description: "no log targets written by hand",
         rules: section("docs/agents/logging.md", "Rust"),
+        options: &[],
         kind: Kind::Files {
             scope: takes(r"^crates/.*\.rs$"),
             check: |input, files| refusals(log_targets::run(input, files)),
         },
     },
     Entry {
+        name: "agent-files",
+        description: "agent rule file lengths",
+        rules: section("docs/agents/maintaining-rules.md", "When a file grows"),
+        options: &[],
+        kind: Kind::Tree {
+            hook: Hook::On(takes(r"^(AGENTS\.md|CLAUDE\.md|docs/agents/)")),
+            check: |input, _| refusals(agent_files::run(input.root)),
+        },
+    },
+    Entry {
+        name: "core-reexports",
+        description: "the core stays private",
+        rules: section("docs/agents/haskell.md", "Layout"),
+        options: &[],
+        kind: Kind::Tree {
+            hook: Hook::On(takes("^haskell/wmonad/")),
+            check: |input, _| refusals(core_reexports::run(input.root)),
+        },
+    },
+    Entry {
+        name: "internal-fences",
+        description: "every Internal tree has its hlint fence",
+        rules: section("docs/agents/haskell.md", "Code"),
+        options: &[],
+        kind: Kind::Tree {
+            hook: Hook::On(takes(r"^(haskell/|\.hlint\.yaml$)")),
+            check: |input, _| refusals(internal_fences::run(input.root)),
+        },
+    },
+    Entry {
+        name: "unsafe-placement",
+        description: "unsafe only in wmonad-backend",
+        rules: section("docs/agents/rust.md", "Crates"),
+        options: &[],
+        kind: Kind::Tree {
+            hook: Hook::On(takes("^crates/")),
+            check: |input, _| refusals(unsafe_placement::run(input.root)),
+        },
+    },
+    Entry {
+        name: "doc-snippets",
+        description: "the Haskell in the docs for people typechecks",
+        rules: section("docs/agents/docs-style.md", "Markdown"),
+        options: &[],
+        kind: Kind::Tree {
+            hook: Hook::On(takes(r"^(README\.md|docs/)")),
+            check: |input, _| refusals(doc_snippets::run(input)),
+        },
+    },
+    Entry {
+        name: "unsafe-crates",
+        description: "shipped crates depend only on listed crates with unsafe",
+        rules: section("docs/agents/rust.md", "Third-party crates with `unsafe`"),
+        options: &[unsafe_crates::REPORTS],
+        kind: Kind::Tree {
+            hook: Hook::Out(
+                "a full run takes 26 s of cargo-geiger, and CI reads reports that Nix builds once",
+            ),
+            check: |input, base| refusals(unsafe_crates::run(input, base)),
+        },
+    },
+    Entry {
+        name: "changelog",
+        description: "a branch users can see adds a changelog fragment",
+        rules: section("docs/agents/commits-and-prs.md", "Changelog fragments"),
+        options: &[],
+        kind: Kind::Branch {
+            check: |input, base| refusals(changelog::run(input.root, base)),
+        },
+    },
+    Entry {
+        name: "versions-lock",
+        description: "no line of the protocol's versions lock changes or goes",
+        rules: whole("docs/adr/0012-versions-and-one-protocol-version.md"),
+        options: &[],
+        kind: Kind::Branch {
+            check: |input, base| refusals(versions_lock::run(input.root, base)),
+        },
+    },
+    Entry {
+        name: "commit-msg",
+        description: "commit message",
+        rules: section("docs/agents/commits-and-prs.md", "The commit message"),
+        options: &[],
+        kind: Kind::Message {
+            check: |input, message| refusals(commit_msg::run(input.root, message)),
+        },
+    },
+    Entry {
+        name: "hooks-file",
+        description: "the hooks file is what the registry writes",
+        rules: section(
+            "docs/adr/0037-the-checks-run-from-one-registry.md",
+            "Generated hooks",
+        ),
+        options: &[],
+        kind: Kind::Tree {
+            hook: Hook::On(takes(r"^(nix/checks\.json$|crates/(xtask|check-engine)/)")),
+            check: |input, _| refusals(hooks_file::run(input.root, REGISTRY)),
+        },
+    },
+    Entry {
         name: "hlint-core",
         description: "hlint: no clock or random source in the core",
         rules: section("docs/agents/haskell.md", "Design"),
+        options: &[],
         kind: Kind::Files {
             scope: takes(r"^haskell/wmonad/core/.*\.hs$"),
             check: |input, files| refusals(hlint::core(input, files)),
@@ -144,12 +257,16 @@ pub(crate) const REGISTRY: &[Entry] = &[
         name: "hlint-runtime",
         description: "hlint: runtime threads through effectful",
         rules: section("docs/agents/haskell.md", "Design"),
+        options: &[],
         kind: Kind::Files {
             scope: takes(r"^haskell/wmonad/runtime/.*\.hs$"),
             check: |input, files| refusals(hlint::runtime(input, files)),
         },
     },
 ];
+
+// A mode's option that clashes stops the build here (ADR 0037).
+const _: () = check_engine::registry::assert_options(REGISTRY);
 
 #[cfg(test)]
 mod tests {
@@ -221,6 +338,29 @@ mod tests {
                 true,
             ),
             ("hlint-runtime", "haskell/wmonad/core/WMonad/Core.hs", false),
+            ("agent-files", "AGENTS.md", true),
+            ("agent-files", "CLAUDE.md", true),
+            ("agent-files", "docs/agents/ref/a.md", true),
+            ("agent-files", "docs/adr/0001-x.md", false),
+            ("core-reexports", "haskell/wmonad/wmonad.cabal", true),
+            ("core-reexports", "haskell/wmonad-status/A.hs", false),
+            ("internal-fences", "haskell/wmonad/core/A.hs", true),
+            ("internal-fences", ".hlint.yaml", true),
+            ("internal-fences", "checks/hlint-core.yaml", false),
+            ("unsafe-placement", "crates/wmonad-comp/src/lib.rs", true),
+            ("unsafe-placement", "docs/agents/rust.md", false),
+            ("doc-snippets", "docs/snippets/A.hs", true),
+            ("doc-snippets", "README.md", true),
+            ("doc-snippets", "crates/a/README.md", false),
+            ("hooks-file", "nix/checks.json", true),
+            ("hooks-file", "crates/xtask/src/checks/mod.rs", true),
+            ("hooks-file", "crates/check-engine/src/hooks.rs", true),
+            (
+                "hooks-file",
+                "crates/check-engine-test-support/src/lib.rs",
+                false,
+            ),
+            ("hooks-file", "nix/checks.json.orig", false),
         ];
         // Every case that the registry answers the other way, all at once.
         let wrong: Vec<&(&str, &str, bool)> = cases

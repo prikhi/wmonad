@@ -8,7 +8,7 @@ use std::fs;
 use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::process::{self, Command, Stdio};
+use std::process;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
@@ -19,8 +19,8 @@ use serde_json::Value;
 use thiserror::Error;
 
 use crate::files::{self, ReadError};
-use crate::refusal::Refusal;
 use crate::regexes::pattern;
+use check_engine::{Place, Program, Refusal, Runner};
 
 /// Settings outside `checks/` that the table tests read from the root.
 const ROOT_FILES: [&str; 5] = [
@@ -67,20 +67,13 @@ pub(crate) struct Mutant {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Survived(pub(crate) String);
 
-impl Refusal for Survived {
-    const CHECK: &'static str = "mutate-configs";
-
-    fn place(&self) -> String {
-        self.0.clone()
-    }
-
-    fn what(&self) -> String {
-        "the table tests pass with this setting changed.".to_owned()
-    }
-
-    fn fix(&self) -> String {
-        "Add a case to checks/test-checks that this setting decides (docs/agents/testing.md)."
-            .to_owned()
+impl From<Survived> for Refusal {
+    fn from(Survived(setting): Survived) -> Self {
+        Self::new(
+            Place::Nowhere,
+            format!("the table tests pass with this setting changed: {setting}."),
+            "Add a case to checks/test-checks that this setting decides.",
+        )
     }
 }
 
@@ -452,9 +445,9 @@ pub(crate) fn mutants(root: &Path) -> Result<Vec<Mutant>, MutateError> {
 ///
 /// Fails when the mutants cannot be made, the tests cannot run, or they
 /// fail with no mutant.
-pub(crate) fn run(root: &Path) -> Result<Vec<Survived>, MutateError> {
+pub(crate) fn run(root: &Path, runner: &dyn Runner) -> Result<Vec<Survived>, MutateError> {
     let mutants = mutants(root)?;
-    if !passes(root, None)? {
+    if !passes(root, runner, None)? {
         return Err(MutateError::Baseline);
     }
     let next = AtomicUsize::new(0);
@@ -469,7 +462,7 @@ pub(crate) fn run(root: &Path) -> Result<Vec<Survived>, MutateError> {
                         let Some(mutant) = mutants.get(index) else {
                             break;
                         };
-                        done.push((index, passes(root, Some(mutant))));
+                        done.push((index, passes(root, runner, Some(mutant))));
                     }
                     done
                 })
@@ -512,8 +505,8 @@ pub(crate) fn run(root: &Path) -> Result<Vec<Survived>, MutateError> {
 }
 
 /// Whether the table tests pass on a scratch copy of `checks/` and the
-/// root settings, with `mutant` written into it.
-fn passes(root: &Path, mutant: Option<&Mutant>) -> Result<bool, MutateError> {
+/// root settings, with `mutant` written into it. `runner` runs them.
+fn passes(root: &Path, runner: &dyn Runner, mutant: Option<&Mutant>) -> Result<bool, MutateError> {
     static COUNT: AtomicUsize = AtomicUsize::new(0);
     let scratch = std::env::temp_dir().join(format!(
         "xtask-mutate-{}-{}",
@@ -528,15 +521,15 @@ fn passes(root: &Path, mutant: Option<&Mutant>) -> Result<bool, MutateError> {
         if let Some(mutant) = mutant {
             fs::write(scratch.join(&mutant.file), &mutant.text)?;
         }
-        let mut table = Command::new("bash");
-        table.arg("test-checks").current_dir(scratch.join("checks"));
-        if let Some(mutant) = mutant {
-            table.env("TEST_CHECKS_ONLY", tool_of(&mutant.file));
-        }
-        table.stdout(Stdio::null()).stderr(Stdio::null()).status()
+        let table = Program::new("bash", scratch.join("checks")).args(["test-checks"]);
+        let table = match mutant {
+            Some(mutant) => table.env("TEST_CHECKS_ONLY", tool_of(&mutant.file)),
+            None => table,
+        };
+        runner.run(&table).map_err(|err| err.source)
     })();
     fs::remove_dir_all(&scratch).unwrap_or_default();
-    Ok(result.map_err(MutateError::Run)?.success())
+    Ok(result.map_err(MutateError::Run)?.code == Some(0))
 }
 
 /// The tool that reads a settings file, as `checks/test-checks` names its
@@ -811,16 +804,20 @@ mod tests {
     #[test]
     fn a_survivor_names_its_setting_and_the_fix() {
         assert_eq!(
-            crate::refusal::report(&[Survived(
+            Refusal::from(Survived(
                 "clippy.toml: allow-unwrap-in-tests off".to_owned()
-            )]),
-            "\nmutate-configs: clippy.toml: allow-unwrap-in-tests off: the table tests pass with this setting changed.\n    Add a case to checks/test-checks that this setting decides (docs/agents/testing.md)."
+            )),
+            Refusal::new(
+                Place::Nowhere,
+                "the table tests pass with this setting changed: clippy.toml: allow-unwrap-in-tests off.",
+                "Add a case to checks/test-checks that this setting decides."
+            )
         );
     }
 
     #[test]
     fn waits_only_the_setting_the_tests_depend_on_is_killed() {
-        let survivors = run(root().path()).unwrap();
+        let survivors = run(root().path(), &check_engine::System).unwrap();
         let names: Vec<&str> = survivors.iter().map(|s| s.0.as_str()).collect();
         assert_len!("the names of the mutants that survived", 17, &names);
         assert_not_elem!(
@@ -839,7 +836,7 @@ mod tests {
         assert_len!(
             "the mutants that survived with a read-only manifest",
             17,
-            &run(dir.path()).unwrap()
+            &run(dir.path(), &check_engine::System).unwrap()
         );
     }
 
@@ -849,7 +846,7 @@ mod tests {
         fs::write(dir.path().join("checks/test-checks"), "exit 1\n").unwrap();
         assert_matches!(
             "the run with table tests that fail unmutated",
-            run(dir.path()),
+            run(dir.path(), &check_engine::System),
             Err(MutateError::Baseline)
         );
     }

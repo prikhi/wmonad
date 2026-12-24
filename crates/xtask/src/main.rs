@@ -13,21 +13,22 @@ mod codegen;
 mod command;
 mod console;
 mod files;
-mod refusal;
 mod regexes;
 #[cfg(test)]
 #[path = "../tests/support/mod.rs"]
 mod support;
 
+use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use check_engine::cli::{self, Config};
+use check_engine::registry::{Given, Options, Selection};
 use check_engine::report::USAGE;
+use check_engine::{CouldNotRun, Refusal, Rules, System, refusals};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 
 use crate::checks::{HOOKS_FILE, REGISTRY};
-use crate::refusal::Refusal;
 
 /// wmonad's repository tasks.
 #[derive(Debug, Parser)]
@@ -77,9 +78,6 @@ enum Task {
     },
     /// Run a test tier's command and fail it when it takes too long.
     Budget {
-        /// The file that holds the `[tiers]` budgets.
-        #[arg(long, default_value = "checks/test-budgets.toml")]
-        budgets: PathBuf,
         /// The tier, such as check-fast.
         tier: String,
         /// The size of the run, for a tier that grows with it, such as
@@ -105,9 +103,6 @@ enum Task {
     },
     /// Keep the Haskell in the docs for people in files that typecheck.
     DocSnippets {
-        /// The GHC to typecheck the snippet files with.
-        #[arg(long, default_value = "ghc")]
-        ghc: PathBuf,
         /// The repository root.
         #[arg(default_value = ".")]
         root: PathBuf,
@@ -163,12 +158,9 @@ enum Task {
     /// Refuse a shipped crate's direct dependency that contains `unsafe`
     /// and is not on the allow list in docs/agents/rust.md.
     UnsafeCrates {
-        /// The cargo that runs `cargo geiger`.
-        #[arg(long, default_value = "cargo")]
-        cargo: PathBuf,
         /// Read `<crate>.json` reports from this folder instead of running
         /// cargo-geiger.
-        #[arg(long, conflicts_with = "cargo")]
+        #[arg(long)]
         reports: Option<PathBuf>,
         /// Check nothing unless the branch changes a manifest, the lock
         /// file or the allow list since it left this base.
@@ -180,12 +172,6 @@ enum Task {
     },
     /// Generate the protocol codecs from the schema under protocol/.
     Gen {
-        /// The rustfmt that lays out the Rust.
-        #[arg(long, default_value = "rustfmt")]
-        rustfmt: PathBuf,
-        /// The fourmolu that lays out the Haskell.
-        #[arg(long, default_value = "fourmolu")]
-        fourmolu: PathBuf,
         /// The repository root.
         #[arg(default_value = ".")]
         root: PathBuf,
@@ -224,95 +210,140 @@ fn main() -> ExitCode {
 fn run(task: Task) -> ExitCode {
     match task {
         Task::NoEmDash { files } => registered("no-em-dash", Path::new("."), &files),
-        Task::AgentFiles { root } => finish(checks::agent_files::run(&root)),
+        Task::AgentFiles { root } => registered("agent-files", &root, &[]),
         Task::LogTargets { files } => registered("log-targets", Path::new("."), &files),
         Task::NoSleep { files } => registered("no-sleep", Path::new("."), &files),
         Task::ConsolePlaces { files } => registered("console-places", Path::new("."), &files),
         Task::PropertyCaps { files } => registered("property-caps", Path::new("."), &files),
         Task::Budget {
-            budgets,
             tier,
             units,
             command,
-        } => match checks::budget::run(&budgets, &tier, units, &command) {
+        } => match checks::budget::run(Path::new(BUDGETS), &tier, units, &command) {
             Ok(checks::budget::Outcome::Failed(code)) => ExitCode::from(code),
-            Ok(checks::budget::Outcome::Ran(refusals)) => {
-                finish::<_, checks::budget::BudgetError>(Ok(refusals))
-            }
-            Err(err) => finish::<checks::budget::Budget, _>(Err(err)),
+            Ok(checks::budget::Outcome::Ran(found)) => finish(
+                "budget",
+                BUDGET_RULES,
+                Ok(found.into_iter().map(Refusal::from).collect()),
+            ),
+            Err(err) => fail("budget", BUDGET_RULES, err),
         },
         Task::RuleHistory { files } => registered("rule-history", Path::new("."), &files),
         Task::Prose { root, files } => registered("prose", &root, &files),
-        Task::DocSnippets { ghc, root } => finish(checks::doc_snippets::run(&root, &ghc)),
-        Task::CommitMsg { file } => finish(checks::commit_msg::run(&file)),
-        Task::Changelog { base } => finish(checks::changelog::run(Path::new("."), &base)),
-        Task::VersionsLock { base } => finish(checks::versions_lock::run(Path::new("."), &base)),
-        Task::MutateConfigs { root } => finish(checks::mutate_configs::run(&root)),
+        Task::DocSnippets { root } => registered("doc-snippets", &root, &[]),
+        Task::CommitMsg { file } => one(
+            "commit-msg",
+            Path::new("."),
+            Given {
+                message: Some(&file),
+                ..Given::default()
+            },
+        ),
+        Task::Changelog { base } => one("changelog", Path::new("."), with_base(&base)),
+        Task::VersionsLock { base } => one("versions-lock", Path::new("."), with_base(&base)),
+        Task::MutateConfigs { root } => finish(
+            "mutate-configs",
+            LINT_RULES,
+            refusals(checks::mutate_configs::run(&root, &System)),
+        ),
         Task::LintSettingsChanged { base } => {
             match checks::mutate_configs::settings_changed(Path::new("."), &base) {
                 Ok(changed) => {
                     let text = if changed { "yes\n" } else { "no\n" };
                     match console::answer(text) {
                         Ok(()) => ExitCode::SUCCESS,
-                        Err(err) => fail("lint-settings-changed", &err),
+                        Err(err) => fail("lint-settings-changed", LINT_RULES, err),
                     }
                 }
-                Err(err) => fail("lint-settings-changed", &err),
+                Err(err) => fail("lint-settings-changed", LINT_RULES, err),
             }
         }
         Task::Adr { files } => registered("adr", Path::new("."), &files),
-        Task::CoreReexports { root } => finish(checks::core_reexports::run(&root)),
-        Task::InternalFences { root } => finish(checks::internal_fences::run(&root)),
+        Task::CoreReexports { root } => registered("core-reexports", &root, &[]),
+        Task::InternalFences { root } => registered("internal-fences", &root, &[]),
         Task::UnsafeCrates {
-            cargo,
             reports,
             since,
             root,
         } => {
-            let reports = reports.as_deref().map_or(
-                checks::unsafe_crates::Reports::Run(&cargo),
-                checks::unsafe_crates::Reports::Saved,
-            );
-            finish(checks::unsafe_crates::run(&root, reports, since.as_deref()))
+            let options = reports.map_or_else(Options::new, |dir| {
+                Options::new().with(checks::unsafe_crates::REPORTS.name, dir)
+            });
+            let given = Given {
+                base: since.as_deref(),
+                ..Given::default()
+            };
+            ExitCode::from(cli::run_checks(
+                REGISTRY,
+                &root,
+                Selection::One {
+                    name: "unsafe-crates",
+                    given,
+                },
+                &options,
+            ))
         }
-        Task::Gen {
-            rustfmt,
-            fourmolu,
-            root,
-        } => match codegen::run(
-            &root,
-            &codegen::Formatters {
-                rustfmt: &rustfmt,
-                fourmolu: &fourmolu,
-            },
-        ) {
+        Task::Gen { root } => match codegen::run(&root, &System) {
             Ok(()) => ExitCode::SUCCESS,
-            Err(err) => fail("gen", &err),
+            Err(err) => fail("gen", GEN_RULES, err),
         },
-        Task::UnsafePlacement { root } => finish(checks::unsafe_placement::run(&root)),
+        Task::UnsafePlacement { root } => registered("unsafe-placement", &root, &[]),
     }
 }
 
 /// Run the check `name` of the registry at `root` over `files`, as `xtask
 /// check NAME FILES` does.
 fn registered(name: &str, root: &Path, files: &[PathBuf]) -> ExitCode {
-    ExitCode::from(cli::run_checks(REGISTRY, root, Some(name), files))
+    let given = Given {
+        files,
+        ..Given::default()
+    };
+    one(name, root, given)
 }
 
-/// Report that `task` could not run, and exit 2.
-fn fail(task: &str, err: &dyn std::error::Error) -> ExitCode {
-    console::report(&format!("{task}: {err}\n"));
-    ExitCode::from(2)
-}
-
-/// Print a check's refusals or its error, and pick the exit code.
-fn finish<R: Refusal, E: std::error::Error>(result: Result<Vec<R>, E>) -> ExitCode {
-    match result {
-        Ok(refusals) if refusals.is_empty() => ExitCode::SUCCESS,
-        Ok(refusals) => {
-            console::report(&R::stderr(&refusals));
-            ExitCode::from(1)
-        }
-        Err(err) => fail(R::CHECK, &err),
+/// What a Branch check gets: the base alone.
+fn with_base(base: &str) -> Given<'_> {
+    Given {
+        base: Some(base),
+        ..Given::default()
     }
+}
+
+/// Run the check `name` of the registry at `root` with `given`.
+fn one(name: &str, root: &Path, given: Given<'_>) -> ExitCode {
+    ExitCode::from(cli::run_checks(
+        REGISTRY,
+        root,
+        Selection::One { name, given },
+        &Options::new(),
+    ))
+}
+
+/// The file that holds the `[tiers]` budgets, from the root.
+const BUDGETS: &str = "checks/test-budgets.toml";
+/// The rules of `budget`.
+const BUDGET_RULES: Rules = Rules {
+    file: "docs/agents/testing.md",
+    section: Some("Time budgets"),
+};
+/// The rules of `mutate-configs` and `lint-settings-changed`.
+const LINT_RULES: Rules = Rules {
+    file: "docs/agents/testing.md",
+    section: Some("Rules"),
+};
+/// The rules of `gen`.
+const GEN_RULES: Rules = Rules {
+    file: "docs/agents/protocol.md",
+    section: None,
+};
+
+/// Show the outcome of the task `name`, which is no check of the
+/// registry, through the engine's report, and pick the exit code.
+fn finish(name: &'static str, rules: Rules, result: Result<Vec<Refusal>, CouldNotRun>) -> ExitCode {
+    ExitCode::from(cli::finish(name, rules, result))
+}
+
+/// Report that the task `name` could not run, and exit 2.
+fn fail(name: &'static str, rules: Rules, err: impl Error + Send + Sync + 'static) -> ExitCode {
+    finish(name, rules, Err(CouldNotRun::from(err)))
 }

@@ -136,10 +136,7 @@ mod tests {
     #[track_caller]
     fn refusals(path: &str, text: &str) -> Vec<Sleep> {
         let dir = tree(&[(path, text)]);
-        let input = Input {
-            root: dir.path(),
-            runner: &System,
-        };
+        let input = check_engine_test_support::input(dir.path(), &System);
         run(&input, &[PathBuf::from(path)]).unwrap()
     }
 

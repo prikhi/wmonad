@@ -1,7 +1,7 @@
 //! Small helpers for the engine's own unit tests: stand-in checks and
 //! entries. The checks' tests use `check-engine-test-support` instead.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::refusal::{CouldNotRun, Place, Refusal};
 use crate::registry::{Entry, Input, Kind, Rules, Scope};
@@ -40,11 +40,17 @@ pub(crate) const fn entry(
     scope: Scope,
     check: crate::registry::FilesCheck,
 ) -> Entry {
+    with_kind(name, description, Kind::Files { scope, check })
+}
+
+/// An entry named `name`, with `description`, of `kind`, with no options.
+pub(crate) const fn with_kind(name: &'static str, description: &'static str, kind: Kind) -> Entry {
     Entry {
         name,
         description,
         rules: RULES,
-        kind: Kind::Files { scope, check },
+        options: &[],
+        kind,
     }
 }
 
@@ -54,4 +60,31 @@ pub(crate) const fn takes(takes: &'static str) -> Scope {
         takes,
         leaves_out: None,
     }
+}
+
+/// A Tree check that refuses nothing.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "it has the signature of a Tree check"
+)]
+pub(crate) fn no_tree(_: &Input<'_>, _: Option<&str>) -> Result<Vec<Refusal>, CouldNotRun> {
+    Ok(Vec::new())
+}
+
+/// A Branch check that refuses nothing.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "it has the signature of a Branch check"
+)]
+pub(crate) fn no_branch(_: &Input<'_>, _: &str) -> Result<Vec<Refusal>, CouldNotRun> {
+    Ok(Vec::new())
+}
+
+/// A Message check that refuses nothing.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "it has the signature of a Message check"
+)]
+pub(crate) fn no_message(_: &Input<'_>, _: &Path) -> Result<Vec<Refusal>, CouldNotRun> {
+    Ok(Vec::new())
 }

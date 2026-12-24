@@ -3,6 +3,8 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use thiserror::Error;
 
@@ -171,6 +173,49 @@ fn walk(
     Ok(())
 }
 
+/// A new, empty scratch folder in the system's temp folder for `task`,
+/// named after the task, the process and a counter. A folder already there
+/// is never reused. The caller removes it.
+///
+/// # Errors
+///
+/// Fails when no folder can be made.
+pub(crate) fn scratch_dir(task: &str) -> io::Result<PathBuf> {
+    scratch_in(&std::env::temp_dir(), task)
+}
+
+/// How many taken names `scratch_in` skips before it gives up.
+const SCRATCH_TRIES: usize = 1000;
+
+/// A new, empty folder in `base`, as `scratch_dir` makes them.
+fn scratch_in(base: &Path, task: &str) -> io::Result<PathBuf> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    for _ in 0..SCRATCH_TRIES {
+        let dir = base.join(format!(
+            "xtask-{task}-{}-{}",
+            process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        match make_new_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Err(io::Error::other(
+        "every scratch folder name tried was taken",
+    ))
+}
+
+/// Make a folder that must not exist yet.
+#[expect(
+    clippy::create_dir,
+    reason = "create_dir fails on a folder that exists, which is the point: none is reused"
+)]
+fn make_new_dir(dir: &Path) -> io::Result<()> {
+    fs::create_dir(dir)
+}
+
 /// The lines of `text` as a Python text-mode file reads them: split at
 /// `\n`, `\r\n` and a lone `\r`.
 pub(crate) fn universal_lines(text: &str) -> Vec<&str> {
@@ -333,5 +378,38 @@ mod tests {
             "the crate names of a root without a crates folder",
             crate_names(&dir.path().join("crates/a"))
         );
+    }
+
+    #[test]
+    fn a_scratch_folder_left_behind_is_skipped() {
+        // nextest runs each test in its own process, so the counter is 0.
+        let stale = std::env::temp_dir().join(format!("xtask-t-{}-0", process::id()));
+        fs::create_dir_all(&stale).unwrap();
+        let fresh = scratch_dir("t").unwrap();
+        assert_eq!(
+            fresh.file_name().unwrap().to_string_lossy(),
+            format!("xtask-t-{}-1", process::id())
+        );
+        fs::remove_dir(stale).unwrap();
+        fs::remove_dir(fresh).unwrap();
+    }
+
+    #[test]
+    fn a_scratch_folder_that_cannot_be_made_is_an_error() {
+        let parent = crate::support::tree(&[("plain", "")]);
+        let file = parent.path().join("plain");
+        let err = assert_err!(
+            "the scratch folder made under a file",
+            scratch_in(&file, "t")
+        );
+        assert_eq!(err.kind(), io::ErrorKind::NotADirectory, "{err}");
+    }
+
+    #[test]
+    fn scratch_folders_are_new_each_time() {
+        let (a, b) = (scratch_dir("t").unwrap(), scratch_dir("t").unwrap());
+        assert_ne!(a, b);
+        fs::remove_dir(a).unwrap();
+        fs::remove_dir(b).unwrap();
     }
 }

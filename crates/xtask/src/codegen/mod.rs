@@ -22,11 +22,11 @@ pub(crate) mod vectors;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use thiserror::Error;
 
-use crate::command;
+use check_engine::{Program, Runner};
+
 use crate::files;
 
 /// One generated file: its path under the output folder, and its text.
@@ -94,14 +94,6 @@ const TARGETS: [Target; 2] = [
     },
 ];
 
-/// The programs that lay out the generated code.
-pub(crate) struct Formatters<'a> {
-    /// rustfmt, for the Rust.
-    pub(crate) rustfmt: &'a Path,
-    /// fourmolu, for the Haskell.
-    pub(crate) fourmolu: &'a Path,
-}
-
 /// Why `gen` could not finish.
 #[derive(Debug, Error)]
 pub(crate) enum GenError {
@@ -159,11 +151,12 @@ pub(crate) enum GenError {
 ///
 /// Fails when a schema does not load, a file cannot be written, or a
 /// formatter fails.
-pub(crate) fn run(root: &Path, formatters: &Formatters<'_>) -> Result<(), GenError> {
+pub(crate) fn run(root: &Path, runner: &dyn Runner) -> Result<(), GenError> {
     let protocol = root.join(SCHEMA);
     let fourmolu = Formatter {
         tool: "fourmolu",
-        program: formatters.fourmolu,
+        runner,
+        root,
         // The language edition of `wmonad.cabal`, which fourmolu cannot
         // find for a module the cabal file does not list yet.
         args: &["--mode", "inplace", "--ghc-opt", "-XGHC2024"],
@@ -195,7 +188,8 @@ pub(crate) fn run(root: &Path, formatters: &Formatters<'_>) -> Result<(), GenErr
             let (valid, invalid) = vectors::update(root, &loaded)?;
             let rustfmt = Formatter {
                 tool: "rustfmt",
-                program: formatters.rustfmt,
+                runner,
+                root,
                 args: &["--edition", "2024"],
             };
             write_folder(
@@ -212,7 +206,8 @@ pub(crate) fn run(root: &Path, formatters: &Formatters<'_>) -> Result<(), GenErr
         let rust_files = rust::emit(&loaded, target.module, target.vis, target.schema);
         let rustfmt = Formatter {
             tool: "rustfmt",
-            program: formatters.rustfmt,
+            runner,
+            root,
             args: &["--edition", "2024"],
         };
         write_folder(&root.join(target.out), &rust_files, &rustfmt)?;
@@ -230,10 +225,12 @@ pub(crate) fn run(root: &Path, formatters: &Formatters<'_>) -> Result<(), GenErr
     Ok(())
 }
 
-/// A formatter and the arguments it takes before the file.
+/// A formatter, the runner that starts it and the arguments it takes
+/// before the file.
 struct Formatter<'a> {
     tool: &'static str,
-    program: &'a Path,
+    runner: &'a dyn Runner,
+    root: &'a Path,
     args: &'a [&'a str],
 }
 
@@ -264,29 +261,40 @@ fn write_folder(out: &Path, files: &[File], formatter: &Formatter<'_>) -> Result
 
 /// Lay out one file with the formatter.
 fn format(path: &Path, formatter: &Formatter<'_>) -> Result<(), GenError> {
-    command::stdout(
-        Command::new(formatter.program)
-            .args(formatter.args)
-            .arg(path),
-    )
-    .map(drop)
-    .map_err(|e| GenError::Format {
+    let failed = |reason: String| GenError::Format {
         tool: formatter.tool,
         path: path.to_path_buf(),
-        reason: e.to_string(),
-    })
+        reason,
+    };
+    // The formatter runs in the root, so it gets a path that does not
+    // depend on the folder it runs in.
+    let absolute = std::path::absolute(path).map_err(|e| failed(e.to_string()))?;
+    let program = Program::new(formatter.tool, formatter.root)
+        .args(formatter.args)
+        .args([absolute]);
+    let ran = formatter
+        .runner
+        .run(&program)
+        .map_err(|e| failed(e.to_string()))?;
+    if ran.code == Some(0) {
+        Ok(())
+    } else {
+        Err(failed(ran.stderr.trim().to_owned()))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use test_assert::{assert_all, assert_len, assert_matches, assert_that, hint};
 
-    use super::*;
-    use crate::support::{executable, write_file};
+    use check_engine::Ran;
+    use check_engine_test_support::Scripted;
 
-    /// A repository with the real options file and fixture schema, a stale
-    /// generated file on each side, and a fake rustfmt and fourmolu that
-    /// log each file they are given.
+    use super::*;
+    use crate::support::write_file;
+
+    /// A repository with the real options file and fixture schema, and a
+    /// stale generated file on each side.
     #[track_caller]
     fn repo() -> tempfile::TempDir {
         let dir = crate::support::tree(&[]);
@@ -311,35 +319,45 @@ mod tests {
                 .join("haskell/wmonad/runtime/WMonad/Protocol/Generated/Stale.hs"),
             "",
         );
-        for tool in ["rustfmt", "fourmolu"] {
-            let log = dir.path().join(format!("{tool}.log"));
-            executable(
-                &dir.path().join(tool),
-                &format!("#!/bin/sh\necho \"$*\" >> {}\n", log.display()),
-            );
-        }
         dir
     }
 
-    fn formatters(dir: &Path) -> (PathBuf, PathBuf) {
-        (dir.join("rustfmt"), dir.join("fourmolu"))
+    /// Formatters that accept every file.
+    fn formatters() -> Scripted {
+        Scripted::new().answering(|_| Ran {
+            code: Some(0),
+            stdout: String::new(),
+            stderr: String::new(),
+        })
     }
 
     fn gen_in(dir: &Path) -> Result<(), GenError> {
-        let (rustfmt, fourmolu) = formatters(dir);
-        run(
-            dir,
-            &Formatters {
-                rustfmt: &rustfmt,
-                fourmolu: &fourmolu,
-            },
-        )
+        run(dir, &formatters())
+    }
+
+    /// The arguments of each call of `tool`, joined by spaces as a shell
+    /// would print them.
+    fn calls_of(runner: &Scripted, tool: &str) -> Vec<String> {
+        runner
+            .calls()
+            .iter()
+            .filter(|call| call.name == tool)
+            .map(|call| {
+                let args: Vec<String> = call
+                    .args
+                    .iter()
+                    .map(|a| a.to_string_lossy().into_owned())
+                    .collect();
+                args.join(" ")
+            })
+            .collect()
     }
 
     #[test]
     fn waits_gen_writes_each_target_and_removes_stale_files() {
         let dir = repo();
-        gen_in(dir.path()).unwrap();
+        let runner = formatters();
+        run(dir.path(), &runner).unwrap();
         let generated = dir.path().join("crates/wmonad-proto/src/generated");
         assert_that!(
             "the generated root module",
@@ -386,8 +404,8 @@ mod tests {
                 |path| path.is_file()
             );
         }
-        let rust_log = fs::read_to_string(dir.path().join("rustfmt.log")).unwrap();
-        let rust_lines: Vec<&str> = rust_log.lines().collect();
+        let rust_calls = calls_of(&runner, "rustfmt");
+        let rust_lines: Vec<&str> = rust_calls.iter().map(String::as_str).collect();
         // The vectors' table is the ninth file.
         assert_len!("the lines of the rustfmt log", 9, &rust_lines);
         assert_that!(
@@ -402,9 +420,9 @@ mod tests {
             &rust_lines,
             |line| line.starts_with("--edition 2024 ")
         );
-        let haskell_log = fs::read_to_string(dir.path().join("fourmolu.log")).unwrap();
-        let formatted: Vec<&str> = haskell_log
-            .lines()
+        let haskell_calls = calls_of(&runner, "fourmolu");
+        let formatted: Vec<&str> = haskell_calls
+            .iter()
             .map(|l| {
                 l.strip_prefix("--mode inplace --ghc-opt -XGHC2024 ")
                     .unwrap_or(l)
@@ -430,18 +448,32 @@ mod tests {
                 .iter()
                 .map(|p| p.to_string_lossy())
                 .collect::<Vec<_>>(),
-            "{haskell_log}"
+            "{haskell_calls:?}"
         );
+    }
+
+    #[test]
+    fn waits_each_formatter_runs_from_the_root() {
+        let dir = repo();
+        let runner = formatters();
+        run(dir.path(), &runner).unwrap();
+        let dirs: Vec<PathBuf> = runner.calls().into_iter().map(|call| call.dir).collect();
+        assert_len!("the formatter calls", 16, &dirs);
+        assert_eq!(dirs, vec![dir.path().to_path_buf(); 16]);
     }
 
     #[test]
     fn waits_a_formatter_failure_is_reported_with_its_name() {
         for tool in ["rustfmt", "fourmolu"] {
             let dir = repo();
-            executable(&dir.path().join(tool), "#!/bin/sh\necho bad >&2\nexit 1\n");
+            let failing = Scripted::new().answering(move |program| Ran {
+                code: Some(i32::from(program.name == tool)),
+                stdout: String::new(),
+                stderr: "bad\n".to_owned(),
+            });
             assert_matches!(
                 hint: hint!("the run with a failing").with(tool),
-                gen_in(dir.path()),
+                run(dir.path(), &failing),
                 Err(GenError::Format { tool: t, reason, .. }) if t == tool && reason == "bad"
             );
         }
@@ -520,6 +552,25 @@ mod tests {
                 schema: FIXTURE,
                 ..
             })
+        );
+    }
+
+    #[test]
+    fn a_formatter_gets_a_path_that_does_not_depend_on_its_folder() {
+        let runner = formatters();
+        let formatter = Formatter {
+            tool: "rustfmt",
+            runner: &runner,
+            root: Path::new("sub"),
+            args: &[],
+        };
+        format(Path::new("sub/out/a.rs"), &formatter).unwrap();
+        let call = runner.calls().remove(0);
+        assert_eq!(
+            call.args,
+            [std::path::absolute("sub/out/a.rs")
+                .unwrap()
+                .into_os_string()]
         );
     }
 }

@@ -6,28 +6,63 @@
 //! - [`run_one`] runs one entry through the engine, as `check NAME FILES`
 //!   does, and gives back the typed report.
 //! - [`at_line`] is the refusal a test expects at a line of a file.
+//! - [`input`] is a check's input with no options.
 //!
 //! These helpers use only the engine's public interface. A helper about one
 //! check stays in that check's tests.
 
 #![forbid(unsafe_code)]
 
-use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use check_engine::registry::{Registry, Selection};
+use check_engine::registry::{Given, Options, Registry, Selection};
 use check_engine::{Entry, Input, Place, Program, Ran, Refusal, Report, RunError, Runner};
 use tempfile::TempDir;
 
+/// No options, for an input that needs none.
+static NO_OPTIONS: Options = Options::new();
+
+/// The input of a check at `root` with `runner` and no options.
+#[must_use]
+pub fn input<'a>(root: &'a Path, runner: &'a dyn Runner) -> Input<'a> {
+    Input {
+        root,
+        runner,
+        options: &NO_OPTIONS,
+    }
+}
+
+/// The value behind `mutex`. A test that panicked while it held the lock
+/// already failed, so the value is taken as it is.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What a [`Scripted`] runner answers past its script.
+type Rule = dyn Fn(&Program) -> Ran + Send + Sync;
+
 /// A runner that answers from a script, in order, and records each program
-/// it was asked to run. A call with no answer left fails the test.
-#[derive(Debug, Default)]
+/// it was asked to run. Once the script is used up, its rule answers, if
+/// it has one. A call with no answer fails the test.
+#[derive(Default)]
 pub struct Scripted {
-    answers: RefCell<VecDeque<Answer>>,
-    calls: RefCell<Vec<Program>>,
+    answers: Mutex<VecDeque<Answer>>,
+    rule: Option<Box<Rule>>,
+    calls: Mutex<Vec<Program>>,
+}
+
+impl std::fmt::Debug for Scripted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Scripted")
+            .field("answers", &self.answers)
+            .field("rule", &self.rule.as_ref().map(|_| "a rule"))
+            .field("calls", &self.calls)
+            .finish()
+    }
 }
 
 /// One scripted answer.
@@ -48,7 +83,7 @@ impl Scripted {
     /// it prints `stdout` and nothing on stderr.
     #[must_use]
     pub fn exits(self, code: i32, stdout: &str) -> Self {
-        self.answers.borrow_mut().push_back(Answer::Ran(Ran {
+        lock(&self.answers).push_back(Answer::Ran(Ran {
             code: Some(code),
             stdout: stdout.to_owned(),
             stderr: String::new(),
@@ -59,7 +94,7 @@ impl Scripted {
     /// This runner, with the next program it runs doing what `ran` says.
     #[must_use]
     pub fn ran(self, ran: Ran) -> Self {
-        self.answers.borrow_mut().push_back(Answer::Ran(ran));
+        lock(&self.answers).push_back(Answer::Ran(ran));
         self
     }
 
@@ -67,27 +102,39 @@ impl Scripted {
     /// program that is not installed does.
     #[must_use]
     pub fn cannot_start(self) -> Self {
-        self.answers.borrow_mut().push_back(Answer::CannotStart);
+        lock(&self.answers).push_back(Answer::CannotStart);
+        self
+    }
+
+    /// This runner, answering every call past the script with what `rule`
+    /// makes of the program.
+    #[must_use]
+    pub fn answering(mut self, rule: impl Fn(&Program) -> Ran + Send + Sync + 'static) -> Self {
+        self.rule = Some(Box::new(rule));
         self
     }
 
     /// The programs it was asked to run, in order.
     #[must_use]
     pub fn calls(&self) -> Vec<Program> {
-        self.calls.borrow().clone()
+        lock(&self.calls).clone()
     }
 }
 
 impl Runner for Scripted {
     fn run(&self, program: &Program) -> Result<Ran, RunError> {
-        self.calls.borrow_mut().push(program.clone());
-        match self.answers.borrow_mut().pop_front() {
+        lock(&self.calls).push(program.clone());
+        let next = lock(&self.answers).pop_front();
+        match next {
             Some(Answer::Ran(ran)) => Ok(ran),
             Some(Answer::CannotStart) => Err(RunError {
                 name: program.name.clone(),
                 source: io::Error::from(io::ErrorKind::NotFound),
             }),
-            None => panic!("the script has no answer left for {program:?}"),
+            None => self.rule.as_ref().map_or_else(
+                || panic!("the script has no answer left for {program:?}"),
+                |rule| Ok(rule(program)),
+            ),
         }
     }
 }
@@ -138,10 +185,13 @@ pub fn run_one(entry: &Entry, root: &Path, runner: &dyn Runner, files: &[&str]) 
     let files: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
     registry
         .run(
-            &Input { root, runner },
+            &input(root, runner),
             Selection::One {
                 name: entry.name,
-                files: &files,
+                given: Given {
+                    files: &files,
+                    ..Given::default()
+                },
             },
         )
         .unwrap_or_else(|err| panic!("the entry did not run: {err}"))

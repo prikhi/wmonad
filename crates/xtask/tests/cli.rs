@@ -11,10 +11,20 @@ use std::process::{Command, Output};
 
 use std::path::Path;
 
-use support::{Repo, executable, hide, tree, without_git_env, write_file};
+use support::{Repo, hide, tree, without_git_env, write_file};
 use test_assert::{
     assert_contains, assert_ends_with, assert_exit, assert_not_contains, assert_starts_with,
 };
+
+/// Write a shell script with `body` to `path` and make it executable,
+/// to stand in for a tool a check runs.
+#[track_caller]
+fn executable(path: &Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    write_file(path, body);
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+        .expect("make the script executable");
+}
 
 #[track_caller]
 fn xtask(args: &[&str]) -> Output {
@@ -60,7 +70,7 @@ fn a_check_that_cannot_run_exits_2_and_says_why() {
     assert_exit!("the run on a folder without the agent files", 2, &out);
     assert_starts_with!(
         "what the run printed as errors",
-        "agent-files: could not read ",
+        "agent-files: could not run: could not read ",
         &String::from_utf8_lossy(&out.stderr)
     );
 }
@@ -131,7 +141,7 @@ fn log_targets_runs_on_the_files_it_is_given() {
 }
 
 #[test]
-fn waits_unsafe_crates_runs_the_cargo_it_is_given() {
+fn waits_unsafe_crates_reads_the_reports_its_option_names() {
     let dir = tree(&[
         (
             "docs/agents/rust.md",
@@ -151,25 +161,38 @@ fn waits_unsafe_crates_runs_the_cargo_it_is_given() {
         c0 = counts(0),
         c3 = counts(3)
     );
-    write_file(&dir.path().join("report.json"), &report);
-    let cargo = dir.path().join("cargo");
-    executable(
-        &cargo,
-        &format!("#!/bin/sh\ncat {}/report.json\n", dir.path().display()),
+    write_file(&dir.path().join("reports/wmonad-text.json"), &report);
+    let out = xtask_in(
+        Some(dir.path()),
+        &["check", "unsafe-crates", "--reports", "reports"],
     );
-    let root = dir.path().to_str().expect("utf-8");
-    let out = xtask(&[
-        "unsafe-crates",
-        "--cargo",
-        cargo.to_str().expect("utf-8"),
-        root,
-    ]);
-    assert_exit!("the run with the cargo it was given", 1, &out);
+    assert_exit!("the run with the reports it was given", 1, &out);
     assert_contains!(
         "what the run printed as errors",
         "wmonad-text depends on memchr, which has 3 `unsafe` items",
         &String::from_utf8_lossy(&out.stderr)
     );
+    // With a base and no change to what it reads, the subcommand checks
+    // nothing. Positive control: the same run without it refuses, above.
+    let repo = Repo::init();
+    for entry in std::fs::read_dir(dir.path()).expect("the root") {
+        let entry = entry.expect("an entry");
+        let to = repo.path().join(entry.file_name());
+        Command::new("cp")
+            .args([
+                "-r",
+                &entry.path().display().to_string(),
+                &to.display().to_string(),
+            ])
+            .status()
+            .expect("cp runs");
+    }
+    repo.commit(&[], "base");
+    let since = xtask_in(
+        Some(repo.path()),
+        &["unsafe-crates", "--since", "master", "--reports", "reports"],
+    );
+    assert_exit!("the run since a base with no change", 0, &since);
 }
 
 #[test]
@@ -243,27 +266,25 @@ fn internal_fences_runs_on_the_root_it_is_given() {
 
 #[test]
 fn waits_budget_passes_a_failing_commands_exit_code_on() {
-    let dir = tree(&[("b.toml", "[tiers]\nquick = 60\n")]);
-    let budgets = dir.path().join("b.toml");
-    let budgets = budgets.to_str().expect("utf-8");
-    let failed = xtask(&[
-        "budget",
-        "--budgets",
-        budgets,
-        "quick",
-        "--",
-        "sh",
-        "-c",
-        "exit 7",
-    ]);
+    let dir = tree(&[("checks/test-budgets.toml", "[tiers]\nquick = 60\n")]);
+    let budget = |args: &[&str]| {
+        let args: Vec<&str> = std::iter::once("budget")
+            .chain(args.iter().copied())
+            .collect();
+        xtask_in(Some(dir.path()), &args)
+    };
+    let failed = budget(&["quick", "--", "sh", "-c", "exit 7"]);
     assert_exit!("the run of a command that exits with 7", 7, &failed);
-    let passed = xtask(&["budget", "--budgets", budgets, "quick", "--", "true"]);
-    assert_exit!("the run of a command that passes", 0, &passed);
-    let unknown = xtask(&["budget", "--budgets", budgets, "slow", "--", "true"]);
+    assert_exit!(
+        "the run of a command that passes",
+        0,
+        &budget(&["quick", "--", "true"])
+    );
+    let unknown = budget(&["slow", "--", "true"]);
     assert_exit!("the run for a tier without a budget", 1, &unknown);
     assert_eq!(
         String::from_utf8_lossy(&unknown.stderr),
-        "\nbudget: the tier 'slow' has no budget.\n    Add it to b.toml, or use one of: quick.\n"
+        "budget: the tier 'slow' has no budget.\n    Add it to test-budgets.toml, or use one of: quick.\n\n1 refused. Rules: docs/agents/testing.md, \"Time budgets\"\n\nRefused: budget.\n"
     );
 }
 
@@ -306,7 +327,7 @@ fn prose_takes_the_root_then_the_files() {
 }
 
 #[test]
-fn waits_doc_snippets_runs_the_ghc_it_is_given() {
+fn waits_doc_snippets_runs_the_ghc_on_the_path() {
     let dir = tree(&[
         ("README.md", "```haskell\nx :: Int\n```\n"),
         (
@@ -314,18 +335,27 @@ fn waits_doc_snippets_runs_the_ghc_it_is_given() {
             "-- snippet: x\nx :: Int\n-- end snippet\n",
         ),
     ]);
-    let ghc = dir.path().join("fake-ghc");
-    executable(&ghc, "#!/bin/sh\necho type error\nexit 1\n");
-    let root = dir.path().to_str().expect("utf-8");
-    let out = xtask(&["doc-snippets", "--ghc", ghc.to_str().expect("utf-8"), root]);
+    executable(
+        &dir.path().join("bin/ghc"),
+        "#!/bin/sh\necho type error\nexit 1\n",
+    );
+    let path = format!(
+        "{}:{}",
+        dir.path().join("bin").display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let out = without_git_env(&mut Command::new(env!("CARGO_BIN_EXE_xtask")))
+        .env("PATH", path)
+        .current_dir(dir.path())
+        .args(["check", "doc-snippets"])
+        .output()
+        .expect("xtask runs");
     assert_exit!("the run with a compiler that refuses the file", 1, &out);
     assert_contains!(
         "what the run printed as errors",
-        "docs/snippets/A.hs: this snippet file does not typecheck.\n\ntype error",
+        "doc-snippets: docs/snippets/A.hs: this snippet file does not typecheck.\n    | type error\n",
         &String::from_utf8_lossy(&out.stderr)
     );
-    let missing = xtask(&["doc-snippets", "--ghc", "/no/such/ghc", root]);
-    assert_exit!("the run with a compiler that is not there", 2, &missing);
 }
 
 /// `xtask commit-msg` on `message`, run in the repository `dir`.
@@ -401,7 +431,7 @@ fn waits_lint_settings_changed_answers_on_stdout() {
     assert_eq!(String::from_utf8_lossy(&broken.stdout), "");
     assert_starts_with!(
         "what the run printed as errors",
-        "lint-settings-changed: could not list the changes since nope: ",
+        "lint-settings-changed: could not run: could not list the changes since nope: ",
         &String::from_utf8_lossy(&broken.stderr)
     );
 }
@@ -465,38 +495,23 @@ fn waits_console_places_checks_the_rust_files_git_knows() {
 }
 
 #[test]
-fn waits_check_runs_every_check_and_names_those_that_refused() {
+fn waits_check_runs_every_check_and_goes_on_after_one_cannot_run() {
+    // A page with two problems, and no budgets file or rule files, so
+    // property-caps and the Tree checks cannot run.
     let repo = Repo::init();
     write_file(&repo.path().join("docs/a.md"), "A \u{2014} b; c.\n");
-    write_file(
-        &repo.path().join("checks/test-budgets.toml"),
-        "[properties]\nmax-cases = 10\n",
-    );
     let out = xtask_in(Some(repo.path()), &["check"]);
-    assert_exit!("the run over a page with two problems", 1, &out);
+    assert_exit!("the run with refusals and checks that cannot run", 3, &out);
     let text = String::from_utf8_lossy(&out.stderr);
-    assert_ends_with!(
+    assert_contains!(
         "what the run printed as errors",
-        "\nRefused: prose, no-em-dash.\n",
+        "\nRefused: prose, no-em-dash, hooks-file. Could not run: ",
         &text
     );
-}
-
-#[test]
-fn waits_check_exits_3_when_one_check_refuses_and_another_cannot_run() {
-    let repo = Repo::init();
-    // No budgets file, so property-caps cannot run.
-    write_file(&repo.path().join("docs/a.md"), "A \u{2014} b.\n");
-    let out = xtask_in(Some(repo.path()), &["check"]);
-    assert_exit!(
-        "the run with a refusal and a check that cannot run",
-        3,
-        &out
-    );
-    assert_ends_with!(
-        "what the run printed as errors",
-        "\nRefused: no-em-dash. Could not run: property-caps.\n",
-        &String::from_utf8_lossy(&out.stderr)
+    assert_contains!(
+        "the checks that could not run",
+        "property-caps, agent-files",
+        &text
     );
 }
 
@@ -551,4 +566,40 @@ fn a_command_line_xtask_cannot_parse_exits_64() {
         "error: unrecognized subcommand 'no-such-check'",
         &String::from_utf8_lossy(&xtask(&["check", "no-such-check"]).stderr)
     );
+}
+
+#[test]
+fn waits_check_gives_a_branch_check_its_base() {
+    let repo = Repo::init();
+    repo.commit(
+        &[("protocol/versions.lock", "1.0 fnv1a64:0000000000000001\n")],
+        "base",
+    );
+    repo.git(&["checkout", "-q", "-b", "topic"]);
+    repo.commit(
+        &[("protocol/versions.lock", "1.0 fnv1a64:0000000000000009\n")],
+        "edit",
+    );
+    let out = xtask_in(
+        Some(repo.path()),
+        &["check", "versions-lock", "--base", "master"],
+    );
+    assert_exit!("the run against the base before the edit", 1, &out);
+    // Positive control: against itself the branch changes nothing.
+    let same = xtask_in(
+        Some(repo.path()),
+        &["check", "--base", "topic", "versions-lock"],
+    );
+    assert_exit!("the run against the branch itself", 0, &same);
+}
+
+#[test]
+fn waits_check_gives_a_message_check_its_file() {
+    let repo = Repo::init();
+    write_file(&repo.path().join("good.txt"), "Fix The Crash\n\nWhy.\n");
+    write_file(&repo.path().join("bad.txt"), "fix the crash.\n\nWhy.\n");
+    let bad = xtask_in(Some(repo.path()), &["check", "commit-msg", "bad.txt"]);
+    assert_exit!("the run on a message with a full stop", 1, &bad);
+    let good = xtask_in(Some(repo.path()), &["check", "commit-msg", "good.txt"]);
+    assert_exit!("the run on a good message", 0, &good);
 }

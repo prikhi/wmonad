@@ -90,10 +90,7 @@ mod tests {
     #[test]
     fn run_reads_the_files_it_is_given() {
         let dir = crate::support::tree(&[("ok.md", "Fine.\n"), ("a/dash.md", "A \u{2014} b.\n")]);
-        let input = Input {
-            root: dir.path(),
-            runner: &System,
-        };
+        let input = check_engine_test_support::input(dir.path(), &System);
         let (clean, dashed) = (PathBuf::from("ok.md"), PathBuf::from("a/dash.md"));
         let found = run(&input, &[clean.clone(), dashed.clone()]).unwrap();
         assert_eq!(
