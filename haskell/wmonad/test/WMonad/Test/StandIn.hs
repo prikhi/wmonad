@@ -9,11 +9,13 @@ what the stand-in runs.
 module WMonad.Test.StandIn (
     roleVariable,
     withStandIn,
+    withStandInToItsEnd,
     standInConfig,
     roleProcess,
     runRole,
 ) where
 
+import Control.Concurrent.STM (atomically)
 import Control.Exception (finally)
 import Data.ByteString.Lazy.Char8 qualified as BLC
 import Network.Socket (
@@ -33,14 +35,19 @@ import System.IO (Handle, IOMode (ReadWriteMode))
 import System.Process.Typed (
     Process,
     ProcessConfig,
+    byteStringOutput,
+    getStderr,
     proc,
     readProcess,
     setCloseFds,
     setEnv,
+    setStderr,
     setStdin,
     useHandleClose,
+    waitExitCode,
     withProcessTerm,
  )
+import WMonad.Test.Deadline (withinDeadline)
 
 -- | The environment variable that names a stand-in's role.
 roleVariable :: String
@@ -52,11 +59,32 @@ stopped and reaped, and our end is closed.
 -}
 withStandIn :: String -> (Socket -> Process () () () -> IO a) -> IO a
 withStandIn role test = do
+    (ours, config) <- standInPair role
+    withProcessTerm config (test ours) `finally` close ours
+
+{- | Start the stand-in of @role@ as 'withStandIn' does, run the test with
+our end of the socket, then wait for the stand-in to end, and give the
+test's result, the stand-in's exit code and what it wrote on stderr.
+-}
+withStandInToItsEnd :: String -> (Socket -> IO a) -> IO (a, ExitCode, String)
+withStandInToItsEnd role test = do
+    (ours, config) <- standInPair role
+    flip finally (close ours) . withProcessTerm (setStderr byteStringOutput config) $ \standIn -> do
+        result <- test ours
+        code <- withinDeadline (pure "waiting for the stand-in to exit") (waitExitCode standIn)
+        err <- atomically (getStderr standIn)
+        pure (result, code, BLC.unpack err)
+
+{- | Our end of a fresh socket pair, and the stand-in of @role@ with the
+other end as its stdin.
+-}
+standInPair :: String -> IO (Socket, ProcessConfig () () ())
+standInPair role = do
     (ours, theirs) <- socketPair AF_UNIX Stream defaultProtocol
     withFdSocket ours setCloseOnExecIfNeeded
     theirHandle <- socketToHandle theirs ReadWriteMode
     config <- standInConfig role theirHandle
-    withProcessTerm config (test ours) `finally` close ours
+    pure (ours, config)
 
 {- | This test program as the stand-in of @role@, with the handle as its
 stdin. Starting it closes our copy of the handle.

@@ -10,12 +10,14 @@ module WMonad.Runtime.Start (
     cannotJoin,
 ) where
 
+import Control.Exception (IOException, try)
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
 import Effectful (runEff)
 import Network.Socket (Socket)
 import System.Exit (ExitCode (ExitFailure), exitWith)
-import WMonad.Runtime.Hello (Agreed, exchangeHello)
+import WMonad.Runtime.Console (sayWhyItExits)
+import WMonad.Runtime.Hello (Agreed, HelloFailure (AnswerEnded), exchangeHello, failureMessage)
 import WMonad.Runtime.Socket (adoptSocket, runWmSocket)
 
 -- | A session the WM has joined.
@@ -37,14 +39,20 @@ startSession :: IO Session
 startSession = adoptSocket >>= either (const (exitWith cannotJoin)) joinSession
 
 {- | Join the session on the socket: send the hello and read the answer.
-It exits with 'cannotJoin' when the hello fails.
+When the hello fails it says why on stderr, since no log record can reach
+the compositor yet, and exits with 'cannotJoin'.
 -}
 joinSession :: Socket -> IO Session
 joinSession socket = do
-    answer <- runEff (runWmSocket socket exchangeHello)
+    answer <- try (runEff (runWmSocket socket exchangeHello))
     case answer of
-        Left _ -> exitWith cannotJoin
-        Right (agreed, rest) -> pure (Session socket agreed rest)
+        -- A socket that fails during the hello has lost its compositor.
+        Left (_ :: IOException) -> giveUp AnswerEnded
+        Right (Left failure) -> giveUp failure
+        Right (Right (agreed, rest)) -> pure (Session socket agreed rest)
+  where
+    giveUp :: HelloFailure -> IO Session
+    giveUp failure = sayWhyItExits (failureMessage failure) *> exitWith cannotJoin
 
 -- | The WM's exit code when it cannot join its session.
 cannotJoin :: ExitCode
