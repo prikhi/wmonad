@@ -513,7 +513,7 @@ mod tests {
 
     use super::*;
     use crate::runner::System;
-    use crate::testing::{RULES, each_file, entry, takes};
+    use crate::testing::{RULES, each_file, entry, run_git, takes, tree};
 
     /// A Files check that cannot run.
     fn broken(_: &Input<'_>, _: &[PathBuf]) -> Result<Vec<Refusal>, CouldNotRun> {
@@ -616,15 +616,8 @@ mod tests {
 
     #[test]
     fn a_run_of_all_goes_on_after_a_check_cannot_run() {
-        let dir = tempfile::tempdir().unwrap();
-        for name in ["a.md", "b.rs"] {
-            std::fs::write(dir.path().join(name), "").unwrap();
-        }
-        let out = files::git(dir.path())
-            .args(["init", "-q"])
-            .output()
-            .unwrap();
-        test_assert::assert_exit(&test_assert::hint!("git init"), 0, &out);
+        let dir = tree(&[("a.md", ""), ("b.rs", "")]);
+        run_git(dir.path(), &["init", "-q"]);
         let entries = [
             files("broken", ".", broken),
             files("md", r"\.md$", each_file),

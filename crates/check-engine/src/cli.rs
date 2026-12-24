@@ -239,7 +239,7 @@ mod tests {
     use test_assert::{assert_err, assert_ok};
 
     use super::*;
-    use crate::testing::{entry, nothing, takes};
+    use crate::testing::{entry, nothing, takes, tree};
 
     const ENTRIES: [Entry; 2] = [
         entry("one", "the first check", takes("."), nothing),
@@ -459,8 +459,7 @@ mod tests {
 
     #[test]
     fn a_hooks_file_that_cannot_be_written_ends_with_2() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("nix"), "a file").unwrap();
+        let dir = tree(&[("nix", "a file")]);
         let found = assert_ok!("the matches", matches(&["--write-hooks"]));
         assert_eq!(run(&config(), dir.path(), &found), 2);
     }
