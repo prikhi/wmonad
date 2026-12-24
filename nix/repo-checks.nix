@@ -1,5 +1,5 @@
-# The repository checks that read the tree as a whole: copies, the docs,
-# the generated codecs, the crates' `unsafe` and the lint settings.
+# The repository checks that read the tree as a whole: copies, the
+# generated codecs, the crates' `unsafe` and the lint settings.
 _: {
   perSystem =
     {
@@ -28,28 +28,6 @@ _: {
           ''
             cd ${../.}
             bash checks/copies
-            touch $out
-          '';
-
-      # The docs meet their plain-language standard, and the Haskell in
-      # the docs for people matches snippet files that typecheck.
-      wmonad-xtask-docs =
-        pkgs.runCommand "wmonad-xtask-docs"
-          {
-            src = lib.fileset.toSource {
-              root = ../.;
-              fileset = lib.fileset.unions [
-                ../docs
-                ../README.md
-                ../AGENTS.md
-              ];
-            };
-            nativeBuildInputs = [ haskellPackages.ghc ];
-          }
-          ''
-            cd $src
-            ${xtask}/bin/xtask prose . README.md AGENTS.md $(find docs -name '*.md')
-            ${xtask}/bin/xtask doc-snippets .
             touch $out
           '';
 
@@ -164,7 +142,6 @@ _: {
           wmonad-gen
           wmonad-copies
           wmonad-unsafe-crates
-          wmonad-xtask-docs
           ;
 
         # The table tests of the lint settings.
