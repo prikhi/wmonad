@@ -69,7 +69,7 @@ lock file or this list changes.
 - An outside tool joins the registry when its files would otherwise be
   named twice, in a hook's pattern and in a recipe's arguments. A tool
   that picks its files from its own config stays out, and so does one
-  that runs over the whole project.
+  that runs over the whole project with no hook.
 - Reuse before you write. Search for a function of the same shape before
   you add one. A shape that appears a second time moves to one shared
   module, and both callers use it (`commits-and-prs.md`).
