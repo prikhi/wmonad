@@ -456,7 +456,8 @@ A manage cycle is one round of these messages:
   requests such as fullscreen, bound keys, outputs and timers.
 - `ManageFinish{seq, commands}` (WM to compositor) carries every
   decision: configure sizes, focus, close, the bind table, state blobs and
-  the status record. The cycle's log records are sent just before it.
+  the status record. The cycle's log records, when there are any,
+  follow it in one `LogBatch`, so the answer never waits behind them.
 - `RenderStart{seq, dimensions}` and `RenderFinish{seq, placements}` let
   the WM place windows after clients acknowledge their sizes. For
   example, the WM can center a urxvt that chose a size in whole character
