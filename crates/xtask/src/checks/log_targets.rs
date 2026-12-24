@@ -5,15 +5,16 @@
 //! module path, but the filter matches the target tracing gives it. A
 //! `target:` in a tracing macro, or a `target =` in `#[instrument]`, makes
 //! the two disagree, so an event is filtered under one name and shown
-//! under another. Checks every Rust file under `crates/`.
+//! under another. Its scope is every Rust file under `crates/`.
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::files::{self, FilesError};
-use crate::refusal::Refusal;
+use check_engine::files::{self, ReadError};
+use check_engine::{Input, Place, Refusal};
+
 use crate::regexes::pattern;
 
 /// A tracing macro with `target:` first, or after a `name:` (tracing takes
@@ -25,8 +26,7 @@ static HAND_TARGET: LazyLock<Regex> = LazyLock::new(|| {
         r#"(?P<log>\blog::)?\b(?:(?:trace|debug|info|warn|error)(?:_span)?|(?:event_|span_)?enabled|event|span)!\s*\(\s*(?:name\s*:\s*(?:"(?:[^"\\]|\\.)*"|[^,]*),\s*)?(?P<target>target)\s*:(?:[^:]|$)|#\[\s*(?:tracing::)?instrument\s*\((?:[^()]|\([^()]*\))*?\b(?P<attr>target)\s*="#,
     )
 });
-static RUST_FILE: LazyLock<Regex> = LazyLock::new(|| pattern(r"(^|/)crates/.*\.rs$"));
-static RUST_TESTS: LazyLock<Regex> = LazyLock::new(|| pattern("(^|/)crates/[^/]+/tests/"));
+static RUST_TESTS: LazyLock<Regex> = LazyLock::new(|| pattern("^crates/[^/]+/tests/"));
 
 /// A log target written by hand.
 #[derive(Debug, PartialEq, Eq)]
@@ -37,31 +37,23 @@ pub(crate) struct HandTarget {
     pub(crate) line: usize,
 }
 
-impl Refusal for HandTarget {
-    const CHECK: &'static str = "log-targets";
-
-    fn place(&self) -> String {
-        format!("{}:{}", self.path.display(), self.line)
-    }
-
-    fn what(&self) -> String {
-        "a log target is written by hand.".to_owned()
-    }
-
-    fn fix(&self) -> String {
-        "Drop the target; the log hub maps the module path to it. Rules: docs/agents/logging.md, \"Rust\".".to_owned()
+impl From<HandTarget> for Refusal {
+    fn from(target: HandTarget) -> Self {
+        Self::new(
+            Place::Line(target.path, target.line),
+            "a log target is written by hand.",
+            "Drop the target. The log hub maps the module path to it.",
+        )
     }
 }
 
-/// Check `paths`, or every Rust file under `crates/` that git knows about
-/// when there are none.
+/// The hand-written targets in `paths`, from the root.
 ///
 /// # Errors
 ///
-/// Fails when the files cannot be listed, or a Rust file cannot be read.
-pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<HandTarget>, FilesError> {
-    let rust = |path: &Path| RUST_FILE.is_match(&path.to_string_lossy());
-    files::in_each(paths, &["crates"], rust, check)
+/// Fails when a file cannot be read.
+pub(crate) fn run(input: &Input<'_>, paths: &[PathBuf]) -> Result<Vec<HandTarget>, ReadError> {
+    files::each(input.root, paths, check)
 }
 
 /// The hand-written targets in one file.
@@ -83,10 +75,10 @@ fn check(path: &Path, text: &str) -> Vec<HandTarget> {
 
 #[cfg(test)]
 mod tests {
-    use test_assert::assert_ends_with;
+    use check_engine::System;
+    use check_engine_test_support::at_line;
 
     use super::*;
-    use crate::refusal::report;
     use crate::support::{hide, tree};
 
     /// Fixture text with each `{t}` filled in at run time, so this file
@@ -99,7 +91,11 @@ mod tests {
     #[track_caller]
     fn refusals(path: &str, text: &str) -> Vec<HandTarget> {
         let dir = tree(&[(path, &fixture(text))]);
-        run(&[dir.path().join(path)]).unwrap()
+        let input = Input {
+            root: dir.path(),
+            runner: &System,
+        };
+        run(&input, &[PathBuf::from(path)]).unwrap()
     }
 
     fn lines(found: &[HandTarget]) -> Vec<usize> {
@@ -146,10 +142,14 @@ mod tests {
         let text = "fn f() {\n    info!(\n        {t}: \"a\",\n        \"x\"\n    );\n}\n";
         let found = refusals("crates/a/src/lib.rs", text);
         assert_eq!(lines(&found), [3]);
-        assert_ends_with!(
-            "the report of a hand-written name on the third line",
-            ":3: a log target is written by hand.\n    Drop the target; the log hub maps the module path to it. Rules: docs/agents/logging.md, \"Rust\".",
-            &report(&found)
+        assert_eq!(
+            Refusal::from(found.into_iter().next().unwrap()),
+            at_line(
+                "crates/a/src/lib.rs",
+                3,
+                "a log target is written by hand.",
+                "Drop the target. The log hub maps the module path to it."
+            )
         );
     }
 
@@ -186,10 +186,8 @@ mod tests {
     }
 
     #[test]
-    fn tests_and_other_files_are_read_too() {
+    fn tests_are_read_too() {
         let text = "fn t() { info!({t}: \"a\", \"x\"); }\n";
         assert_eq!(lines(&refusals("crates/a/tests/b.rs", text)), [1]);
-        assert_eq!(refusals("docs/a.rs.md", text), []);
-        assert_eq!(refusals("haskell/a/A.rs", text), []);
     }
 }

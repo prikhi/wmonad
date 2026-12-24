@@ -34,16 +34,7 @@ pub(crate) fn hide(text: &str, words: &[(&str, &str)]) -> String {
     })
 }
 
-/// `command` with every inherited `GIT_*` variable removed, so a git hook
-/// that runs the tests cannot point git at the real repository.
-pub(crate) fn without_git_env(command: &mut Command) -> &mut Command {
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("GIT_") {
-            command.env_remove(name);
-        }
-    }
-    command
-}
+pub(crate) use check_engine::files::without_git_env;
 
 /// A scratch git repository on branch `master`, which git reaches with no
 /// inherited `GIT_*` variables and no global or system config, so a hook,

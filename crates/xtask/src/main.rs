@@ -1,8 +1,10 @@
 //! Repository tasks: the schema code generator and repository checks.
 //!
-//! Each check is a subcommand. It prints each thing it refuses to stderr,
-//! with where it is, what is wrong and how to fix it, and exits 1. It
-//! exits 2 when it cannot run at all.
+//! `xtask check` runs the checks of the registry (ADR 0037), and `xtask
+//! check NAME` runs one. Some checks are also subcommands of their own.
+//! A check prints each thing it refuses to stderr, with where it is, what
+//! is wrong and how to fix it, and exits 1. It exits 2 when it cannot run
+//! at all, and xtask exits 64 on a command line it cannot parse.
 
 #![forbid(unsafe_code)]
 
@@ -20,8 +22,11 @@ mod support;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use check_engine::cli::{self, Config};
+use check_engine::report::USAGE;
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 
+use crate::checks::{HOOKS_FILE, REGISTRY};
 use crate::refusal::Refusal;
 
 /// wmonad's repository tasks.
@@ -66,9 +71,6 @@ enum Task {
     },
     /// Refuse a property that sets more cases than the limit.
     PropertyCaps {
-        /// The file that holds `[properties] max-cases`.
-        #[arg(long, default_value = "checks/test-budgets.toml")]
-        budgets: PathBuf,
         /// The files to check; with none, every Rust and Haskell file git
         /// knows.
         files: Vec<PathBuf>,
@@ -93,8 +95,8 @@ enum Task {
     Prose {
         /// The repository root.
         root: PathBuf,
-        /// The files to check, from the root; with none, every Markdown
-        /// file under it.
+        /// The files to check, from the root; with none, every file in its
+        /// scope that git lists.
         files: Vec<PathBuf>,
     },
     /// Keep the Haskell in the docs for people in files that typecheck.
@@ -193,15 +195,36 @@ enum Task {
 }
 
 fn main() -> ExitCode {
-    match Cli::parse().task {
-        Task::NoEmDash { files } => finish(checks::no_em_dash::run(&files)),
-        Task::AgentFiles { root } => finish(checks::agent_files::run(&root)),
-        Task::LogTargets { files } => finish(checks::log_targets::run(&files)),
-        Task::NoSleep { files } => finish(checks::no_sleep::run(&files)),
-        Task::ConsolePlaces { files } => finish(checks::console_places::run(&files)),
-        Task::PropertyCaps { budgets, files } => {
-            finish(checks::property_caps::run(&budgets, &files))
+    let command = Cli::command().subcommand(cli::command(REGISTRY));
+    let matches = match cli::parse(command, std::env::args_os()) {
+        Ok(matches) => matches,
+        Err(code) => return ExitCode::from(code),
+    };
+    if let Some((cli::NAME, check)) = matches.subcommand() {
+        let config = Config {
+            entries: REGISTRY,
+            hooks_file: Path::new(HOOKS_FILE),
+        };
+        return ExitCode::from(cli::run(&config, Path::new("."), check));
+    }
+    match Cli::from_arg_matches(&matches) {
+        Ok(cli) => run(cli.task),
+        Err(err) => {
+            console::report(&format!("{err}\n"));
+            ExitCode::from(USAGE)
         }
+    }
+}
+
+/// Run one of the tasks that is not `check`.
+fn run(task: Task) -> ExitCode {
+    match task {
+        Task::NoEmDash { files } => registered("no-em-dash", Path::new("."), &files),
+        Task::AgentFiles { root } => finish(checks::agent_files::run(&root)),
+        Task::LogTargets { files } => registered("log-targets", Path::new("."), &files),
+        Task::NoSleep { files } => registered("no-sleep", Path::new("."), &files),
+        Task::ConsolePlaces { files } => registered("console-places", Path::new("."), &files),
+        Task::PropertyCaps { files } => registered("property-caps", Path::new("."), &files),
         Task::Budget {
             budgets,
             tier,
@@ -213,8 +236,8 @@ fn main() -> ExitCode {
             }
             Err(err) => finish::<checks::budget::Budget, _>(Err(err)),
         },
-        Task::RuleHistory { files } => finish(checks::rule_history::run(&files)),
-        Task::Prose { root, files } => finish(checks::prose::run(&root, &files)),
+        Task::RuleHistory { files } => registered("rule-history", Path::new("."), &files),
+        Task::Prose { root, files } => registered("prose", &root, &files),
         Task::DocSnippets { ghc, root } => finish(checks::doc_snippets::run(&root, &ghc)),
         Task::CommitMsg { file } => finish(checks::commit_msg::run(&file)),
         Task::Changelog { base } => finish(checks::changelog::run(Path::new("."), &base)),
@@ -232,7 +255,7 @@ fn main() -> ExitCode {
                 Err(err) => fail("lint-settings-changed", &err),
             }
         }
-        Task::Adr { files } => finish(checks::adr::run(&files)),
+        Task::Adr { files } => registered("adr", Path::new("."), &files),
         Task::CoreReexports { root } => finish(checks::core_reexports::run(&root)),
         Task::InternalFences { root } => finish(checks::internal_fences::run(&root)),
         Task::UnsafeCrates {
@@ -263,6 +286,12 @@ fn main() -> ExitCode {
         },
         Task::UnsafePlacement { root } => finish(checks::unsafe_placement::run(&root)),
     }
+}
+
+/// Run the check `name` of the registry at `root` over `files`, as `xtask
+/// check NAME FILES` does.
+fn registered(name: &str, root: &Path, files: &[PathBuf]) -> ExitCode {
+    ExitCode::from(cli::run_checks(REGISTRY, root, Some(name), files))
 }
 
 /// Report that `task` could not run, and exit 2.

@@ -22,25 +22,35 @@ pub struct ReadError {
     pub source: io::Error,
 }
 
+/// `command` with every inherited `GIT_*` variable removed, such as a git
+/// hook's `GIT_DIR`, so that git finds the repository from its folder
+/// alone.
+pub fn without_git_env(command: &mut Command) -> &mut Command {
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("GIT_") {
+            command.env_remove(name);
+        }
+    }
+    command
+}
+
+/// Git, run in `dir`, with no inherited `GIT_*` variable.
+#[must_use]
+pub fn git(dir: &Path) -> Command {
+    let mut git = Command::new("git");
+    without_git_env(&mut git).current_dir(dir);
+    git
+}
+
 /// The files that git tracks under `root`, or would track, as paths from
 /// `root`: `git ls-files -co --exclude-standard`.
-///
-/// Git finds the repository from `root` alone, because no inherited
-/// `GIT_*` variable, such as a git hook's `GIT_DIR`, is passed on.
 ///
 /// # Errors
 ///
 /// Fails when git cannot start or refuses.
 pub fn list(root: &Path) -> Result<Vec<PathBuf>, ListError> {
-    let mut git = Command::new("git");
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("GIT_") {
-            git.env_remove(name);
-        }
-    }
-    let out = git
+    let out = git(root)
         .args(["ls-files", "-z", "-co", "--exclude-standard"])
-        .current_dir(root)
         .output()
         .map_err(|err| ListError(err.to_string()))?;
     if !out.status.success() {
@@ -107,18 +117,11 @@ mod tests {
 
     /// Run git in `dir` with no inherited settings, and fail on a refusal.
     #[track_caller]
-    fn git(dir: &Path, args: &[&str]) {
-        let mut git = Command::new("git");
-        for (name, _) in std::env::vars_os() {
-            if name.to_string_lossy().starts_with("GIT_") {
-                git.env_remove(name);
-            }
-        }
-        let out = git
+    fn run_git(dir: &Path, args: &[&str]) {
+        let out = git(dir)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .args(args)
-            .current_dir(dir)
             .output()
             .unwrap();
         assert_exit(
@@ -136,8 +139,8 @@ mod tests {
             ("ignored.md", ""),
             (".gitignore", "ignored.md\n"),
         ]);
-        git(dir.path(), &["init", "-q"]);
-        git(dir.path(), &["add", "tracked.md", ".gitignore"]);
+        run_git(dir.path(), &["init", "-q"]);
+        run_git(dir.path(), &["add", "tracked.md", ".gitignore"]);
         let found = assert_ok!("the files git lists", list(dir.path()));
         assert_same_elements!(
             "the files git lists",

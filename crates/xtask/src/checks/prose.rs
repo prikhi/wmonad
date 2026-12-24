@@ -6,18 +6,19 @@
 //! semicolons. Docs for people (`README.md`, the rest of `docs/`) follow
 //! ISO 24495-1, which sets no word count: here a sentence over 30 words is
 //! a run-on to split, and semicolons are refused as well. Code, tables and
-//! headings are skipped.
+//! headings are skipped. The scope picks the files: `AGENTS.md` and
+//! `README.md` in any folder and the Markdown under `docs/`, less
+//! `snippets/` folders and `CLAUDE` files.
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 
+use check_engine::files::{self, ReadError};
+use check_engine::{Detail, Input, Place, Refusal};
 use regex::Regex;
 
-use crate::files::{self, ReadError};
-use crate::refusal::{Refusal, report};
+use crate::files::splitlines;
 use crate::regexes::pattern;
-
-const RULES: &str = "docs/agents/docs-style.md, \"Which standard applies\"";
 
 /// The limits a file's prose follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,114 +80,56 @@ pub(crate) struct Prose {
     pub(crate) text: String,
 }
 
-impl Refusal for Prose {
-    const CHECK: &'static str = "prose";
-
-    fn place(&self) -> String {
-        format!("{}:{}", self.path.display(), self.line)
-    }
-
-    fn what(&self) -> String {
-        match self.broken {
+impl From<Prose> for Refusal {
+    fn from(prose: Prose) -> Self {
+        let what = match prose.broken {
             Broken::Semicolon => "a semicolon joins two sentences.".to_owned(),
             Broken::LongSentence { words } => format!(
-                "a sentence has {words} words; the limit is {}.",
-                self.standard.words
+                "a sentence has {words} words, and the limit is {}.",
+                prose.standard.words
             ),
             Broken::LongParagraph { sentences } => format!(
-                "a paragraph has {sentences} sentences; the limit is {}.",
-                self.standard.sentences.unwrap_or_default()
+                "a paragraph has {sentences} sentences, and the limit is {}.",
+                prose.standard.sentences.unwrap_or_default()
             ),
-        }
-    }
-
-    fn fix(&self) -> String {
-        let name = self.standard.name;
-        match self.broken {
+        };
+        let name = prose.standard.name;
+        let fix = match prose.broken {
             Broken::Semicolon => format!("Write two sentences instead ({name})."),
             Broken::LongSentence { .. } => format!("Split it into shorter sentences ({name})."),
             Broken::LongParagraph { .. } => {
                 format!("Split it into paragraphs, one topic each ({name}).")
             }
-        }
-    }
-
-    fn show(&self) -> String {
-        let quoted: String = self.text.trim().chars().take(200).collect();
-        format!(
-            "\n{}: {}: {}\n\n    {quoted}\n\n{}\n",
-            Self::CHECK,
-            self.place(),
-            self.what(),
-            self.fix()
-        )
-    }
-
-    fn stderr(refusals: &[Self]) -> String {
-        format!(
-            "{}\n{} problem(s). Rules: {RULES}\n\n",
-            report(refusals),
-            refusals.len()
-        )
+        };
+        let quoted: String = prose.text.trim().chars().take(200).collect();
+        Self::new(Place::Line(prose.path, prose.line), what, fix).with(Detail::Quote(quoted))
     }
 }
 
-/// Check `paths` (from `root`), or every Markdown file under `root` when
-/// there are none, except under `.git` and `.direnv` and `CLAUDE` files.
+/// Every broken rule in `paths`, from the root.
 ///
 /// # Errors
 ///
-/// Fails when a file or folder cannot be read.
-pub(crate) fn run(root: &Path, paths: &[PathBuf]) -> Result<Vec<Prose>, ReadError> {
-    let listed;
-    let paths = if paths.is_empty() {
-        listed = files::under(root, Path::new(""), "md")?
-            .into_iter()
-            .filter(|p| {
-                let hidden = p
-                    .components()
-                    .any(|c| matches!(c, Component::Normal(n) if n == ".git" || n == ".direnv"));
-                let claude = p
-                    .file_name()
-                    .is_some_and(|n| n.to_string_lossy().contains("CLAUDE"));
-                !hidden && !claude
-            })
-            .collect::<Vec<_>>();
-        &listed
-    } else {
-        paths
-    };
-    let mut refusals = Vec::new();
-    for relative in paths {
-        let Some(standard) = standard_for(relative) else {
-            continue;
-        };
-        let text = files::read(&root.join(relative))?;
-        refusals.extend(check(relative, &text, standard));
-    }
-    Ok(refusals)
+/// Fails when a file cannot be read.
+pub(crate) fn run(input: &Input<'_>, paths: &[PathBuf]) -> Result<Vec<Prose>, ReadError> {
+    files::each(input.root, paths, |path, text| {
+        check(path, text, standard_for(path))
+    })
 }
 
-/// The standard a file follows, or `None` for files no standard covers.
-fn standard_for(relative: &Path) -> Option<Standard> {
-    let parts: Vec<String> = relative
+/// The standard a file follows: ASD-STE100 for agent files, ISO 24495-1
+/// for the rest of the scope.
+fn standard_for(relative: &Path) -> Standard {
+    let parts: Vec<_> = relative
         .components()
         .filter_map(|c| match c {
-            Component::Normal(n) => Some(n.to_string_lossy().into_owned()),
+            Component::Normal(n) => Some(n.to_string_lossy()),
             _ => None,
         })
         .collect();
-    let name = parts.last()?;
-    if relative.extension().is_none_or(|e| e != "md") || parts.iter().any(|p| p == "snippets") {
-        return None;
-    }
-    if name == "AGENTS.md" || parts.get(..2).is_some_and(|p| p == ["docs", "agents"]) {
-        return Some(STE);
-    }
-    if name == "README.md" || parts.first().is_some_and(|p| p == "docs") {
-        return Some(ISO);
-    }
-    None
+    let agents = parts.last().is_some_and(|name| name == "AGENTS.md")
+        || parts.get(..2).is_some_and(|p| p == ["docs", "agents"]);
+    if agents { STE } else { ISO }
 }
 
 /// A line's prose: code spans, links and emphasis reduced to words.
@@ -219,7 +162,7 @@ impl Blocks {
 fn blocks(text: &str) -> Vec<(usize, String)> {
     let mut blocks = Blocks::default();
     let mut fence = false;
-    for (index, line) in files::splitlines(text).into_iter().enumerate() {
+    for (index, line) in splitlines(text).into_iter().enumerate() {
         let stripped = line.trim();
         if stripped.starts_with("```") {
             fence = !fence;
@@ -312,6 +255,8 @@ fn check(relative: &Path, text: &str, standard: Standard) -> Vec<Prose> {
 
 #[cfg(test)]
 mod tests {
+    use check_engine::System;
+    use check_engine_test_support::at_line;
     use test_assert::assert_one;
 
     use super::*;
@@ -323,8 +268,7 @@ mod tests {
     /// The rules one file breaks.
     fn broken(path: &str, text: &str) -> Vec<Broken> {
         let path = Path::new(path);
-        standard_for(path)
-            .map_or_else(Vec::new, |standard| check(path, text, standard))
+        check(path, text, standard_for(path))
             .into_iter()
             .map(|p| p.broken)
             .collect()
@@ -423,18 +367,18 @@ mod tests {
     }
 
     #[test]
-    fn files_outside_the_standards_are_left_alone() {
-        for path in [
-            "notes.md",
-            "docs/snippets/x.md",
-            "docs/page.txt",
-            "CHANGELOG.md",
-        ] {
-            assert_eq!(standard_for(Path::new(path)), None, "{path}");
+    fn agent_files_follow_ste_and_the_rest_iso() {
+        for path in ["AGENTS.md", "x/AGENTS.md", "docs/agents/r.md"] {
+            assert_eq!(standard_for(Path::new(path)), STE, "{path}");
         }
-        assert_eq!(standard_for(Path::new("x/AGENTS.md")), Some(STE));
-        assert_eq!(standard_for(Path::new("x/README.md")), Some(ISO));
-        assert_eq!(standard_for(Path::new("docs/adr/0001-x.md")), Some(ISO));
+        for path in [
+            "README.md",
+            "x/README.md",
+            "docs/adr/0001-x.md",
+            "docs/page.md",
+        ] {
+            assert_eq!(standard_for(Path::new(path)), ISO, "{path}");
+        }
     }
 
     #[test]
@@ -457,28 +401,43 @@ mod tests {
     }
 
     #[test]
-    fn the_report_quotes_and_counts() {
+    fn the_refusal_quotes_the_text_and_names_the_standard() {
         let found = check(Path::new("AGENTS.md"), "Do this; do that.\n", STE);
+        let only = assert_one!("the problems of one semicolon", found);
         assert_eq!(
-            Prose::stderr(&found),
-            "\nprose: AGENTS.md:1: a semicolon joins two sentences.\n\n    Do this; do that.\n\nWrite two sentences instead (ASD-STE100).\n\n1 problem(s). Rules: docs/agents/docs-style.md, \"Which standard applies\"\n\n"
+            Refusal::from(only),
+            at_line(
+                "AGENTS.md",
+                1,
+                "a semicolon joins two sentences.",
+                "Write two sentences instead (ASD-STE100)."
+            )
+            .with(Detail::Quote("Do this; do that.".to_owned()))
         );
     }
 
     #[test]
-    fn run_walks_the_root_but_skips_claude_and_git() {
-        let dir = crate::support::tree(&[
-            ("AGENTS.md", "A; b.\n"),
-            ("CLAUDE.md", "A; b.\n"),
-            (".git/x/AGENTS.md", "A; b.\n"),
-            ("docs/agents/r.md", "Fine.\n"),
-        ]);
-        let found = run(dir.path(), &[]).unwrap();
+    fn a_long_quote_is_cut_at_200_characters() {
+        let text = format!("{}end; more.\n", "x".repeat(300));
+        let found = check(Path::new("README.md"), &text, ISO);
+        let only = Refusal::from(assert_one!("the problems of one long block", found));
+        assert_eq!(only.details(), [Detail::Quote("x".repeat(200))]);
+    }
+
+    #[test]
+    fn run_reads_the_files_it_is_given_from_the_root() {
+        let dir =
+            crate::support::tree(&[("AGENTS.md", "A; b.\n"), ("docs/agents/r.md", "Fine.\n")]);
+        let input = Input {
+            root: dir.path(),
+            runner: &System,
+        };
+        let paths = [
+            PathBuf::from("AGENTS.md"),
+            PathBuf::from("docs/agents/r.md"),
+        ];
+        let found = run(&input, &paths).unwrap();
         let only = assert_one!("the problems found under the root", &found);
         assert_eq!(only.path, PathBuf::from("AGENTS.md"));
-        assert_eq!(
-            run(dir.path(), &[PathBuf::from("docs/agents/r.md")]).unwrap(),
-            []
-        );
     }
 }

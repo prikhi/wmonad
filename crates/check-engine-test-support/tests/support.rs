@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use check_engine::{
     CouldNotRun, Entry, Input, Kind, Outcome, Place, Program, Ran, Refusal, Rules, Runner, Scope,
 };
-use check_engine_test_support::{Scripted, run_one, tree};
+use check_engine_test_support::{Scripted, at_line, run_one, tree};
 use test_assert::{assert_err, assert_matches, assert_ok, assert_one};
 
 #[test]
@@ -107,4 +107,12 @@ fn run_one_gives_the_check_only_its_scope_from_the_root() {
     let only = assert_one!("the refusals", refusals);
     assert_eq!(only.place(), &Place::File("a.md".into()));
     assert_eq!(only.what(), "in scope");
+}
+
+#[test]
+fn at_line_is_a_refusal_at_that_line_with_no_details() {
+    let refusal = at_line("a/b.md", 3, "it is wrong.", "Fix it.");
+    assert_eq!(refusal.place(), &Place::Line("a/b.md".into(), 3));
+    assert_eq!((refusal.what(), refusal.fix()), ("it is wrong.", "Fix it."));
+    assert_eq!(refusal.details(), []);
 }

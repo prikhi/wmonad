@@ -61,21 +61,22 @@ _lint-settings:
         echo "No lint setting changed since origin/master: skipped their tests and mutants."
     fi
 
-# Mutation run over the xtask lines changed against master: each mutant
-# must make a test fail. CI runs these on a pull request, and every
-# mutant on master.
+# Mutation run over the lines changed against master in xtask, its check
+# engine and the test assertions (ADR 0037): each mutant must make a test
+# fail. Each mutant runs the tests of all four, since xtask's tests are the
+# ones that see the engine's output. CI runs these on a pull request, and every mutant on master.
 [private]
 _mutants-xtask:
     #!/usr/bin/env bash
     set -euo pipefail
     diff=$(mktemp)
     trap 'rm -f "$diff"' EXIT
-    git diff origin/master -- crates/xtask >"$diff"
+    git diff origin/master -- crates/xtask crates/check-engine crates/check-engine-test-support crates/test-assert >"$diff"
     if [[ -s $diff ]]; then
         # A quarter of the cores: 8 jobs ran 105 mutants in 65 s on 32
         # cores, against about 120 s for one, and 16 jobs in 85 s.
         jobs=$(( $(nproc) / 4 ))
-        cargo mutants -p xtask --test-tool nextest --in-diff "$diff" --jobs "$(( jobs > 0 ? jobs : 1 ))"
+        cargo mutants -p xtask -p check-engine -p check-engine-test-support -p test-assert --test-package xtask --test-package check-engine --test-package check-engine-test-support --test-package test-assert --test-tool nextest --in-diff "$diff" --jobs "$(( jobs > 0 ? jobs : 1 ))"
     fi
 
 # Everything CI runs on master: the flake checks and every mutant.

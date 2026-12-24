@@ -72,9 +72,7 @@ where
     command.try_get_matches_from(args).map_err(|err| {
         console::command_line(&err);
         match err.kind() {
-            ErrorKind::DisplayHelp
-            | ErrorKind::DisplayVersion
-            | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => 0,
+            ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => 0,
             _ => USAGE,
         }
     })
@@ -106,7 +104,7 @@ pub fn run(config: &Config<'_>, root: &Path, matches: &ArgMatches) -> u8 {
 
 /// Run the check named `name` over `files` (paths from `root`), or every
 /// check when `name` is `None`, show the report and return the exit code.
-/// A name that is no check's runs nothing.
+/// A name that is no check's runs nothing and returns 2.
 #[must_use]
 pub fn run_checks(entries: &[Entry], root: &Path, name: Option<&str>, files: &[PathBuf]) -> u8 {
     let registry = match Registry::new(entries) {
@@ -121,9 +119,16 @@ pub fn run_checks(entries: &[Entry], root: &Path, name: Option<&str>, files: &[P
         root,
         runner: &System,
     };
-    let report = registry.run(&input, selection);
-    console::report(&report.render());
-    report.exit_code()
+    match registry.run(&input, selection) {
+        Ok(report) => {
+            console::report(&report.render());
+            report.exit_code()
+        }
+        Err(err) => {
+            console::report(&format!("{NAME}: {err}\n"));
+            2
+        }
+    }
 }
 
 #[cfg(test)]
@@ -131,49 +136,19 @@ mod tests {
     use test_assert::{assert_err, assert_ok};
 
     use super::*;
-    use crate::refusal::{CouldNotRun, Refusal};
-    use crate::registry::{Kind, Rules, Scope};
-
-    #[expect(
-        clippy::unnecessary_wraps,
-        reason = "it has the signature of a Files check"
-    )]
-    fn nothing(_: &Input<'_>, _: &[PathBuf]) -> Result<Vec<Refusal>, CouldNotRun> {
-        Ok(Vec::new())
-    }
+    use crate::testing::{entry, nothing, takes};
 
     const ENTRIES: [Entry; 2] = [
-        Entry {
-            name: "one",
-            description: "the first check",
-            rules: Rules {
-                file: "r.md",
-                section: None,
-            },
-            kind: Kind::Files {
-                scope: Scope {
-                    takes: ".",
-                    leaves_out: None,
-                },
-                check: nothing,
-            },
-        },
-        Entry {
-            name: "two",
-            description: "the second check",
-            rules: Rules {
-                file: "r.md",
-                section: None,
-            },
-            kind: Kind::Files {
-                scope: Scope {
-                    takes: ".",
-                    leaves_out: None,
-                },
-                check: nothing,
-            },
-        },
+        entry("one", "the first check", takes("."), nothing),
+        entry("two", "the second check", takes("."), nothing),
     ];
+
+    fn config() -> Config<'static> {
+        Config {
+            entries: &ENTRIES,
+            hooks_file: Path::new("nix/checks.json"),
+        }
+    }
 
     fn matches(args: &[&str]) -> Result<ArgMatches, u8> {
         parse(
@@ -194,8 +169,10 @@ mod tests {
     #[test]
     fn no_mode_runs_them_all() {
         let found = assert_ok!("the matches of no mode", matches(&[]));
-        assert_eq!(found.subcommand_name(), None);
-        assert!(!found.get_flag(WRITE_HOOKS));
+        assert_eq!(
+            (found.subcommand_name(), found.get_flag(WRITE_HOOKS)),
+            (None, false)
+        );
     }
 
     #[test]
@@ -216,6 +193,18 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_subcommand_is_a_command_line_that_cannot_be_parsed() {
+        let tasks = Command::new("tool")
+            .subcommand_required(true)
+            .arg_required_else_help(true)
+            .subcommand(command(&ENTRIES));
+        assert_eq!(
+            assert_err!("the matches of no task", parse(tasks, ["tool"])),
+            USAGE
+        );
+    }
+
+    #[test]
     fn help_ends_with_0() {
         assert_eq!(assert_err!("the help", matches(&["--help"])), 0);
         assert_eq!(assert_err!("a mode's help", matches(&["one", "--help"])), 0);
@@ -231,12 +220,8 @@ mod tests {
     #[test]
     fn write_hooks_writes_the_file_and_runs_no_check() {
         let dir = tempfile::tempdir().unwrap();
-        let config = Config {
-            entries: &ENTRIES,
-            hooks_file: Path::new("nix/checks.json"),
-        };
         let found = assert_ok!("the matches", matches(&["--write-hooks"]));
-        assert_eq!(run(&config, dir.path(), &found), 0);
+        assert_eq!(run(&config(), dir.path(), &found), 0);
         let written = std::fs::read_to_string(dir.path().join("nix/checks.json")).unwrap();
         assert_eq!(written, hooks::render(&ENTRIES));
     }
@@ -245,12 +230,16 @@ mod tests {
     fn a_hooks_file_that_cannot_be_written_ends_with_2() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("nix"), "a file").unwrap();
-        let config = Config {
-            entries: &ENTRIES,
-            hooks_file: Path::new("nix/checks.json"),
-        };
         let found = assert_ok!("the matches", matches(&["--write-hooks"]));
-        assert_eq!(run(&config, dir.path(), &found), 2);
+        assert_eq!(run(&config(), dir.path(), &found), 2);
+    }
+
+    #[test]
+    fn a_name_that_is_no_check_s_ends_with_2() {
+        assert_eq!(run_checks(&ENTRIES, Path::new("."), Some("three"), &[]), 2);
+        // Positive control: a check's own name runs it.
+        let given = [PathBuf::from("a.md")];
+        assert_eq!(run_checks(&ENTRIES, Path::new("."), Some("one"), &given), 0);
     }
 
     #[test]
@@ -261,15 +250,11 @@ mod tests {
 
     #[test]
     fn a_mode_given_files_runs_on_them() {
-        let config = Config {
-            entries: &ENTRIES,
-            hooks_file: Path::new("nix/checks.json"),
-        };
         // No git under this root: given files need none.
         let found = assert_ok!("the matches", matches(&["one", "a.md"]));
-        assert_eq!(run(&config, Path::new("/nonexistent"), &found), 0);
+        assert_eq!(run(&config(), Path::new("/nonexistent"), &found), 0);
         // With no files the mode lists them, and fails there.
         let listed = assert_ok!("the matches", matches(&["one"]));
-        assert_eq!(run(&config, Path::new("/nonexistent"), &listed), 2);
+        assert_eq!(run(&config(), Path::new("/nonexistent"), &listed), 2);
     }
 }

@@ -77,53 +77,23 @@ pub fn write(root: &Path, path: &Path, entries: &[Entry]) -> Result<(), WriteErr
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use test_assert::{assert_err, assert_ok};
 
     use super::*;
-    use crate::refusal::{CouldNotRun, Refusal};
-    use crate::registry::{Input, Rules, Scope};
-
-    #[expect(
-        clippy::unnecessary_wraps,
-        reason = "it has the signature of a Files check"
-    )]
-    fn nothing(_: &Input<'_>, _: &[PathBuf]) -> Result<Vec<Refusal>, CouldNotRun> {
-        Ok(Vec::new())
-    }
+    use crate::registry::Scope;
+    use crate::testing::{entry, nothing, takes};
 
     const ENTRIES: [Entry; 2] = [
-        Entry {
-            name: "one",
-            description: "the first",
-            rules: Rules {
-                file: "r.md",
-                section: None,
+        entry(
+            "one",
+            "the first",
+            Scope {
+                takes: r"\.md$",
+                leaves_out: Some("^x/"),
             },
-            kind: Kind::Files {
-                scope: Scope {
-                    takes: r"\.md$",
-                    leaves_out: Some("^x/"),
-                },
-                check: nothing,
-            },
-        },
-        Entry {
-            name: "two",
-            description: "the \"second\"",
-            rules: Rules {
-                file: "r.md",
-                section: None,
-            },
-            kind: Kind::Files {
-                scope: Scope {
-                    takes: "^crates/",
-                    leaves_out: None,
-                },
-                check: nothing,
-            },
-        },
+            nothing,
+        ),
+        entry("two", "the \"second\"", takes("^crates/"), nothing),
     ];
 
     #[test]

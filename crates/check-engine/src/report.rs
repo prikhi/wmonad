@@ -68,8 +68,14 @@ impl Report {
     #[must_use]
     pub fn exit_code(&self) -> u8 {
         let any = |pick: fn(&Outcome) -> bool| self.checked.iter().any(|c| pick(&c.outcome));
-        u8::from(any(|o| matches!(o, Outcome::Refused(_))))
-            | u8::from(any(|o| matches!(o, Outcome::CouldNotRun(_)))) << 1
+        let refused = any(|o| matches!(o, Outcome::Refused(_)));
+        let broken = any(|o| matches!(o, Outcome::CouldNotRun(_)));
+        match (refused, broken) {
+            (false, false) => 0,
+            (true, false) => 1,
+            (false, true) => 2,
+            (true, true) => 3,
+        }
     }
 
     /// The text a person reads: each refusal, each check's count and its

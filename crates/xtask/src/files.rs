@@ -1,19 +1,12 @@
 //! Reading the files a check looks at.
 
-use std::borrow::Cow;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use thiserror::Error;
 
 use crate::command;
-
-/// `git ls-files` could not run or failed.
-#[derive(Debug, Error)]
-#[error("could not list the files git knows about: {0}")]
-pub(crate) struct ListError(String);
 
 /// Git could not list what changed since a base.
 #[derive(Debug, Error)]
@@ -25,49 +18,9 @@ pub(crate) struct ChangedError {
     reason: String,
 }
 
-/// A file or folder could not be read, or a file is not UTF-8 text.
-#[derive(Debug, Error)]
-#[error("could not read {path}: {source}")]
-pub(crate) struct ReadError {
-    /// The file or folder.
-    pub(crate) path: PathBuf,
-    /// What failed.
-    pub(crate) source: io::Error,
-}
+pub(crate) use check_engine::files::ReadError;
 
-/// Git, run in `dir`, finding the repository from `dir` alone: a git
-/// hook's `GIT_DIR` and its kin are not passed on.
-pub(crate) fn git(dir: &Path) -> Command {
-    let mut git = Command::new("git");
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("GIT_") {
-            git.env_remove(name);
-        }
-    }
-    git.current_dir(dir);
-    git
-}
-
-/// The files git tracks or would track under `dir` that match `pathspec`,
-/// as paths from `dir`. Git finds the repository from `dir` alone: a git
-/// hook's `GIT_DIR` and its kin are not passed on.
-///
-/// # Errors
-///
-/// Fails when git cannot run or refuses.
-pub(crate) fn git_files(dir: &Path, pathspecs: &[&str]) -> Result<Vec<PathBuf>, ListError> {
-    let listed = command::stdout(
-        git(dir)
-            .args(["ls-files", "-z", "-co", "--exclude-standard", "--"])
-            .args(pathspecs),
-    )
-    .map_err(|e| ListError(e.to_string()))?;
-    Ok(listed
-        .split('\0')
-        .filter(|name| !name.is_empty())
-        .map(PathBuf::from)
-        .collect())
-}
+pub(crate) use check_engine::files::git;
 
 /// The files that differ in `dir` from where its branch left `base`:
 /// committed, staged, unstaged and untracked, as paths from the repository
@@ -100,59 +53,6 @@ pub(crate) fn changed_since(dir: &Path, base: &str) -> Result<Vec<String>, Chang
         .filter(|path| !path.is_empty())
         .map(str::to_owned)
         .collect())
-}
-
-/// `paths` as given, or, when there are none, every file under `dir` that
-/// git knows about and `pathspecs` match. A check run by a hook gets the
-/// staged files; run alone, it checks them all.
-///
-/// # Errors
-///
-/// Fails when `paths` is empty and git cannot list the files.
-pub(crate) fn given_or_listed<'a>(
-    dir: &Path,
-    paths: &'a [PathBuf],
-    pathspecs: &[&str],
-) -> Result<Cow<'a, [PathBuf]>, ListError> {
-    if paths.is_empty() {
-        Ok(Cow::Owned(git_files(dir, pathspecs)?))
-    } else {
-        Ok(Cow::Borrowed(paths))
-    }
-}
-
-/// Why a check could not get its files: git could not list them, or one
-/// could not be read.
-#[derive(Debug, Error)]
-pub(crate) enum FilesError {
-    /// The files could not be listed.
-    #[error(transparent)]
-    List(#[from] ListError),
-    /// A file could not be read.
-    #[error(transparent)]
-    Read(#[from] ReadError),
-}
-
-/// What `check` refuses in each file, from its path and its text. The
-/// files are `paths` as given, or, when there are none, every file git
-/// knows about that `pathspecs` match. Only a file that `checked` accepts
-/// is read.
-///
-/// # Errors
-///
-/// Fails when the files cannot be listed, or one cannot be read.
-pub(crate) fn in_each<R>(
-    paths: &[PathBuf],
-    pathspecs: &[&str],
-    checked: impl Fn(&Path) -> bool,
-    mut check: impl FnMut(&Path, &str) -> Vec<R>,
-) -> Result<Vec<R>, FilesError> {
-    let paths = given_or_listed(Path::new("."), paths, pathspecs)?;
-    let mut refusals = Vec::new();
-    for path in paths.iter().filter(|path| checked(path)) {
-        refusals.extend(check(path, &read(path)?));
-    }
-    Ok(refusals)
 }
 
 /// A TOML file that could not be read or parsed.
@@ -189,10 +89,7 @@ pub(crate) fn read_toml(path: &Path) -> Result<toml::Table, TomlError> {
 ///
 /// Fails when the file cannot be read as UTF-8.
 pub(crate) fn read(path: &Path) -> Result<String, ReadError> {
-    fs::read_to_string(path).map_err(|source| ReadError {
-        path: path.to_path_buf(),
-        source,
-    })
+    check_engine::files::read(Path::new(""), path)
 }
 
 /// Every file with `extension` under `dir` (given from `root`), at any
@@ -315,64 +212,9 @@ fn split_lines<'a>(text: &'a str, breaks: &[char]) -> Vec<&'a str> {
 
 #[cfg(test)]
 mod tests {
-    use test_assert::{
-        assert_err, assert_len, assert_matches, assert_same_elements, assert_that, hint,
-    };
+    use test_assert::{assert_err, assert_len, assert_that, hint};
 
     use super::*;
-    use crate::support::{Repo, write_file};
-
-    #[test]
-    fn in_each_reads_only_the_files_its_filter_accepts() {
-        let dir = crate::support::tree(&[("a.md", "one\n"), ("b.md", "two\n")]);
-        // A file that is not there: reading it would fail the run.
-        let given = [
-            dir.path().join("a.md"),
-            dir.path().join("gone.txt"),
-            dir.path().join("b.md"),
-        ];
-        let markdown = |path: &Path| path.extension().is_some_and(|ext| ext == "md");
-        let texts = in_each(&given, &[], markdown, |path, text| {
-            vec![(path.to_path_buf(), text.to_owned())]
-        });
-        assert_eq!(
-            texts.ok(),
-            Some(vec![
-                (dir.path().join("a.md"), "one\n".to_owned()),
-                (dir.path().join("b.md"), "two\n".to_owned()),
-            ])
-        );
-    }
-
-    #[test]
-    fn in_each_fails_on_an_accepted_file_it_cannot_read() {
-        let dir = crate::support::tree(&[("a.md", "one\n")]);
-        let given = [dir.path().join("a.md"), dir.path().join("gone.md")];
-        let found = in_each(&given, &[], |_| true, |_, _| vec![()]);
-        assert_matches!(
-            "the run over a file that is gone",
-            found,
-            Err(FilesError::Read(ReadError { path, .. })) if path == dir.path().join("gone.md")
-        );
-    }
-
-    /// A git repository with a tracked, an untracked and an ignored
-    /// Markdown file, and a tracked text file.
-    #[track_caller]
-    fn repo() -> Repo {
-        let repo = Repo::init();
-        for (name, text) in [
-            ("tracked.md", "t\n"),
-            ("notes.txt", "n\n"),
-            ("new.md", "n\n"),
-            ("ignored.md", "i\n"),
-            (".gitignore", "ignored.md\n"),
-        ] {
-            write_file(&repo.path().join(name), text);
-        }
-        repo.git(&["add", "tracked.md", "notes.txt", ".gitignore"]);
-        repo
-    }
 
     #[test]
     fn under_finds_files_at_any_depth_by_extension() {
@@ -447,17 +289,6 @@ mod tests {
     }
 
     #[test]
-    fn git_files_lists_tracked_and_untracked_but_not_ignored() {
-        let dir = repo();
-        let found = git_files(dir.path(), &["*.md"]).unwrap();
-        assert_same_elements!(
-            "the Markdown files git lists",
-            &[PathBuf::from("new.md"), PathBuf::from("tracked.md")],
-            &found
-        );
-    }
-
-    #[test]
     fn a_missing_folder_is_an_error_or_empty() {
         let dir = crate::support::tree(&[("here/a.md", "")]);
         assert_len!(
@@ -501,40 +332,6 @@ mod tests {
         assert_err!(
             "the crate names of a root without a crates folder",
             crate_names(&dir.path().join("crates/a"))
-        );
-    }
-
-    #[test]
-    fn given_paths_are_checked_as_given() {
-        let given = [PathBuf::from("a.md"), PathBuf::from("missing.md")];
-        let paths = given_or_listed(repo().path(), &given, &["*.md"]).unwrap();
-        assert_eq!(paths.as_ref(), given);
-    }
-
-    #[test]
-    fn no_paths_lists_what_git_knows() {
-        let dir = repo();
-        let paths = given_or_listed(dir.path(), &[], &["*.md"]).unwrap();
-        assert_same_elements!(
-            "the paths listed when none is given",
-            &[PathBuf::from("new.md"), PathBuf::from("tracked.md")],
-            &paths
-        );
-    }
-
-    #[test]
-    fn git_files_outside_a_repository_is_an_error() {
-        let dir = crate::support::tree(&[]);
-        // Positive control: the same call works in a repository.
-        assert_matches!(
-            "the files git lists in a repository",
-            git_files(repo().path(), &["*.md"]),
-            Ok(files) if !files.is_empty()
-        );
-        assert_matches!(
-            "the files git lists outside a repository",
-            git_files(dir.path(), &["*.md"]),
-            Err(ListError(_))
         );
     }
 }

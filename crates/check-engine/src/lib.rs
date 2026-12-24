@@ -20,6 +20,8 @@ pub mod refusal;
 pub mod registry;
 pub mod report;
 pub mod runner;
+#[cfg(test)]
+mod testing;
 
 pub use refusal::{CouldNotRun, Detail, Place, Refusal, refusals};
 pub use registry::{Entry, FilesCheck, Input, Kind, Rules, Scope};

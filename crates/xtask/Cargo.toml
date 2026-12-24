@@ -8,6 +8,8 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+# The registry and the report the checks share (ADR 0037).
+check-engine = { path = "../check-engine" }
 clap = { version = "4.6.10", features = ["derive"] }
 # Reads the protocol schema for the codec generator (ADR 0007).
 protox = "0.10.0"

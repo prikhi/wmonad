@@ -44,16 +44,12 @@ fn a_clean_file_passes_silently() {
 
 #[test]
 fn a_refusal_exits_1_and_prints_where_what_and_how() {
-    let dir = tree(&[("dash.md", "A \u{2014} b.\n")]);
-    let page = dir.path().join("dash.md");
-    let path = page.to_str().expect("utf-8");
-    let out = xtask(&["no-em-dash", path]);
+    let dir = tree(&[("docs/dash.md", "A \u{2014} b.\n")]);
+    let out = xtask_in(Some(dir.path()), &["no-em-dash", "docs/dash.md"]);
     assert_exit!("the run on a file with the refused dash", 1, &out);
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
-        format!(
-            "\nno-em-dash: {path}:1: the line has an em-dash.\n    Write two sentences, or use a colon or a list (docs/agents/docs-style.md).\n"
-        )
+        "no-em-dash: docs/dash.md:1: the line has an em-dash.\n    Write two sentences, or use a colon or a list.\n\n1 refused. Rules: docs/agents/docs-style.md\n\nRefused: no-em-dash.\n"
     );
 }
 
@@ -70,24 +66,23 @@ fn a_check_that_cannot_run_exits_2_and_says_why() {
 }
 
 #[test]
-fn property_caps_prints_its_rules_line_after_the_refusals() {
+fn property_caps_refuses_a_count_over_the_limit_in_its_budgets() {
     let dir = tree(&[
-        ("budgets.toml", "[properties]\nmax-cases = 10\n"),
+        ("checks/test-budgets.toml", "[properties]\nmax-cases = 10\n"),
         ("props.rs", &hide("{w}(11)\n", &[("w", "with_c\u{61}ses")])),
     ]);
-    let budgets = dir.path().join("budgets.toml");
-    let props = dir.path().join("props.rs");
-    let out = xtask(&[
-        "property-caps",
-        "--budgets",
-        budgets.to_str().expect("utf-8"),
-        props.to_str().expect("utf-8"),
-    ]);
+    let out = xtask_in(Some(dir.path()), &["property-caps", "props.rs"]);
     assert_exit!("the run on a property over the limit", 1, &out);
-    assert_ends_with!(
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert_starts_with!(
         "what the run printed as errors",
-        ":1: a property sets 11 cases; the limit is 10.\n    Lower the count. Raise it for long runs from outside, with PROPTEST_CASES or --hedgehog-tests.\n\nRules: docs/agents/testing.md\n",
-        &String::from_utf8_lossy(&out.stderr)
+        "property-caps: props.rs:1: a property sets 11 cases, and the limit is 10.\n",
+        &text
+    );
+    assert_contains!(
+        "what the run printed as errors",
+        "1 refused. Rules: docs/agents/testing.md, \"Time budgets\"\n",
+        &text
     );
 }
 
@@ -107,12 +102,11 @@ fn property_caps_reads_its_budgets_from_the_working_directory() {
 fn no_sleep_runs_on_the_files_it_is_given() {
     let source = hide("fn t() { {s}(d); }\n", &[("s", "sle\u{65}p")]);
     let dir = tree(&[("crates/x/tests/a.rs", &source)]);
-    let test = dir.path().join("crates/x/tests/a.rs");
-    let out = xtask(&["no-sleep", test.to_str().expect("utf-8")]);
+    let out = xtask_in(Some(dir.path()), &["no-sleep", "crates/x/tests/a.rs"]);
     assert_exit!("the run on the test file it was given", 1, &out);
-    assert_contains!(
+    assert_starts_with!(
         "what the run printed as errors",
-        ":1: a test calls sleep.",
+        "no-sleep: crates/x/tests/a.rs:1: a test calls sleep.",
         &String::from_utf8_lossy(&out.stderr)
     );
 }
@@ -121,17 +115,19 @@ fn no_sleep_runs_on_the_files_it_is_given() {
 fn log_targets_runs_on_the_files_it_is_given() {
     let source = format!("fn f() {{ info!({}: \"a\", \"x\"); }}\n", "t\u{61}rget");
     let dir = tree(&[("crates/x/src/lib.rs", &source)]);
-    let file = dir.path().join("crates/x/src/lib.rs");
-    let out = xtask(&["log-targets", file.to_str().expect("utf-8")]);
+    let run = || xtask_in(Some(dir.path()), &["log-targets", "crates/x/src/lib.rs"]);
+    let out = run();
     assert_exit!("the run on the source file it was given", 1, &out);
-    assert_contains!(
+    assert_starts_with!(
         "what the run printed as errors",
-        ":1: a log target is written by hand.",
+        "log-targets: crates/x/src/lib.rs:1: a log target is written by hand.",
         &String::from_utf8_lossy(&out.stderr)
     );
-    write_file(&file, "fn f() { info!(\"x\"); }\n");
-    let clean = xtask(&["log-targets", file.to_str().expect("utf-8")]);
-    assert_exit!("the run on the same file made clean", 0, &clean);
+    write_file(
+        &dir.path().join("crates/x/src/lib.rs"),
+        "fn f() { info!(\"x\"); }\n",
+    );
+    assert_exit!("the run on the same file made clean", 0, &run());
 }
 
 #[test]
@@ -195,23 +191,22 @@ fn unsafe_placement_runs_on_the_root_it_is_given() {
 }
 
 #[test]
-fn adr_prints_its_advice_after_the_refusals() {
+fn adr_names_each_problem_and_its_rules() {
     let dir = tree(&[(
-        "0001-a-decision.md",
+        "docs/adr/0001-a-decision.md",
         "# 1. A decision\n\n## Status\n\nMaybe\n",
     )]);
-    let record = dir.path().join("0001-a-decision.md");
-    let out = xtask(&["adr", record.to_str().expect("utf-8")]);
+    let out = xtask_in(Some(dir.path()), &["adr", "docs/adr/0001-a-decision.md"]);
     assert_exit!("the run on a record with a bad status", 1, &out);
     let text = String::from_utf8_lossy(&out.stderr);
     assert_contains!(
         "what the run printed as errors",
-        "it lacks the heading '## Context'.",
+        "adr: docs/adr/0001-a-decision.md: it lacks the heading '## Context'.\n",
         &text
     );
-    assert_ends_with!(
+    assert_contains!(
         "what the run printed as errors",
-        "first line.\n\nAn ADR holds one decision with its evidence and the simplest alternative,\nargued at its strongest. The template and the rules for proposing,\naccepting and superseding an ADR are in docs/adr/README.md.\n\n",
+        " refused. Rules: docs/adr/README.md\n",
         &text
     );
 }
@@ -283,7 +278,7 @@ fn waits_rule_history_reads_the_rule_files_git_knows() {
     let text = String::from_utf8_lossy(&out.stderr);
     assert_starts_with!(
         "what the run printed as errors",
-        "\nrule-history: docs/agents/a.md:1 holds an issue or pull request number.",
+        "rule-history: docs/agents/a.md:1: holds an issue or pull request number.\n    > - Fixed in #42.\n",
         &text
     );
     assert_not_contains!("what the run printed as errors", "notes.md", &text);
@@ -298,16 +293,10 @@ fn prose_takes_the_root_then_the_files() {
     let root = dir.path().to_str().expect("utf-8");
     let refused = xtask(&["prose", root, "docs/agents/r.md"]);
     assert_exit!("the run on a rule file with a semicolon", 1, &refused);
-    let text = String::from_utf8_lossy(&refused.stderr);
     assert_starts_with!(
         "what the run printed as errors",
-        "\nprose: docs/agents/r.md:1: a semicolon joins two sentences.",
-        &text
-    );
-    assert_ends_with!(
-        "what the run printed as errors",
-        "1 problem(s). Rules: docs/agents/docs-style.md, \"Which standard applies\"\n\n",
-        &text
+        "prose: docs/agents/r.md:1: a semicolon joins two sentences.\n    > Do this; do that.\n",
+        &String::from_utf8_lossy(&refused.stderr)
     );
     assert_exit!(
         "the run on a clean file",
@@ -470,7 +459,96 @@ fn waits_console_places_checks_the_rust_files_git_knows() {
     assert_exit!("the run with the exception in another module", 1, &refused);
     assert_starts_with!(
         "what the run printed as errors",
-        "\nconsole-places: crates/a/src/main.rs:1: stdout or stderr",
+        "console-places: crates/a/src/main.rs:1: stdout or stderr",
         &String::from_utf8_lossy(&refused.stderr)
+    );
+}
+
+#[test]
+fn waits_check_runs_every_check_and_names_those_that_refused() {
+    let repo = Repo::init();
+    write_file(&repo.path().join("docs/a.md"), "A \u{2014} b; c.\n");
+    write_file(
+        &repo.path().join("checks/test-budgets.toml"),
+        "[properties]\nmax-cases = 10\n",
+    );
+    let out = xtask_in(Some(repo.path()), &["check"]);
+    assert_exit!("the run over a page with two problems", 1, &out);
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert_ends_with!(
+        "what the run printed as errors",
+        "\nRefused: prose, no-em-dash.\n",
+        &text
+    );
+}
+
+#[test]
+fn waits_check_exits_3_when_one_check_refuses_and_another_cannot_run() {
+    let repo = Repo::init();
+    // No budgets file, so property-caps cannot run.
+    write_file(&repo.path().join("docs/a.md"), "A \u{2014} b.\n");
+    let out = xtask_in(Some(repo.path()), &["check"]);
+    assert_exit!(
+        "the run with a refusal and a check that cannot run",
+        3,
+        &out
+    );
+    assert_ends_with!(
+        "what the run printed as errors",
+        "\nRefused: no-em-dash. Could not run: property-caps.\n",
+        &String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn check_runs_one_check_as_a_mode_on_the_files_given() {
+    let dir = tree(&[("a.md", "A \u{2014} b; c.\n")]);
+    let out = xtask_in(Some(dir.path()), &["check", "no-em-dash", "a.md"]);
+    assert_exit!("the run of one check", 1, &out);
+    assert_ends_with!(
+        "what the run printed as errors",
+        "\nRefused: no-em-dash.\n",
+        &String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn check_write_hooks_writes_the_hooks_file() {
+    let dir = tree(&[]);
+    let out = xtask_in(Some(dir.path()), &["check", "--write-hooks"]);
+    assert_exit!("the hooks file's write", 0, &out);
+    let written = std::fs::read_to_string(dir.path().join("nix/checks.json")).expect("the file");
+    assert_contains!(
+        "the hooks file",
+        "\"name\": \"no-em-dash\",\n    \"description\": \"no em-dashes in Markdown\",",
+        &written
+    );
+}
+
+#[test]
+fn waits_check_outside_a_repository_says_so_once() {
+    let dir = tree(&[("a.md", "Fine.\n")]);
+    let out = xtask_in(Some(dir.path()), &["check"]);
+    assert_exit!("the run outside a repository", 2, &out);
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(text.matches("could not list").count(), 1, "{text}");
+}
+
+#[test]
+fn a_command_line_xtask_cannot_parse_exits_64() {
+    assert_exit!("an unknown task", 64, &xtask(&["no-such-task"]));
+    assert_exit!("no task", 64, &xtask(&[]));
+    assert_exit!("an unknown check", 64, &xtask(&["check", "no-such-check"]));
+    let help = xtask(&["check", "--help"]);
+    assert_exit!("a task's help", 0, &help);
+    assert_starts_with!(
+        "the help on stdout",
+        "Run the repository's checks",
+        &String::from_utf8_lossy(&help.stdout)
+    );
+    assert_starts_with!(
+        "the refusal of an unknown check on stderr",
+        "error: unrecognized subcommand 'no-such-check'",
+        &String::from_utf8_lossy(&xtask(&["check", "no-such-check"]).stderr)
     );
 }

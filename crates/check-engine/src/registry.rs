@@ -6,12 +6,12 @@
 //! the files git lists.
 
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use regex::Regex;
 use thiserror::Error;
 
-use crate::files;
+use crate::files::{self, ListError};
 use crate::refusal::{CouldNotRun, Refusal};
 use crate::report::{Checked, Outcome, Report};
 use crate::runner::Runner;
@@ -109,6 +109,17 @@ pub enum RegistryError {
     },
 }
 
+/// A run that could not start any check.
+#[derive(Debug, Error)]
+pub enum NotRun {
+    /// The selection names no check of the registry.
+    #[error("no check is named {0}")]
+    NoSuchCheck(String),
+    /// Git could not list the files.
+    #[error(transparent)]
+    List(#[from] ListError),
+}
+
 /// A Files check's scope, compiled.
 #[derive(Debug)]
 struct Matcher {
@@ -143,7 +154,8 @@ pub enum Selection<'a> {
     /// Every check, in registry order, over the files git lists.
     All,
     /// The check named `name` alone, over the files given, or, with none,
-    /// over the files git lists. Either way only the files in its scope.
+    /// over the files git lists. Either way only the files in its scope. A
+    /// given path may start with `./`.
     One {
         /// The check's name.
         name: &'a str,
@@ -195,91 +207,91 @@ impl<'a> Registry<'a> {
         self.entries.iter().position(|e| e.name == name)
     }
 
-    /// Run the checks that `selection` picks. A check that refuses does not
-    /// stop the others. A name that is no check's runs nothing.
-    #[must_use]
-    pub fn run(&self, input: &Input<'_>, selection: Selection<'_>) -> Report {
-        let picked: Vec<usize> = match selection {
-            Selection::All => (0..self.entries.len()).collect(),
-            Selection::One { name, .. } => self.position(name).into_iter().collect(),
+    /// Run the checks that `selection` picks. A check that refuses, or
+    /// cannot run, does not stop the others.
+    ///
+    /// # Errors
+    ///
+    /// Fails, running nothing, when the selection names no check, or git
+    /// cannot list the files.
+    pub fn run(&self, input: &Input<'_>, selection: Selection<'_>) -> Result<Report, NotRun> {
+        let (picked, all) = match selection {
+            Selection::All => ((0..self.entries.len()).collect(), files::list(input.root)?),
+            Selection::One { name, files } => {
+                let index = self
+                    .position(name)
+                    .ok_or_else(|| NotRun::NoSuchCheck(name.to_owned()))?;
+                let all = if files.is_empty() {
+                    files::list(input.root)?
+                } else {
+                    files.iter().map(PathBuf::as_path).map(from_root).collect()
+                };
+                (vec![index], all)
+            }
         };
-        let given = match selection {
-            Selection::One { files, .. } if !files.is_empty() => Some(Ok(files.to_vec())),
-            _ => None,
-        };
-        let listed = given.unwrap_or_else(|| files::list(input.root));
         let checked = picked
             .into_iter()
-            .map(|index| {
+            .map(|index: usize| {
                 let entry = &self.entries[index];
                 let Kind::Files { check, .. } = entry.kind;
-                let outcome = match &listed {
-                    Ok(all) => {
-                        let mine: Vec<PathBuf> = all
-                            .iter()
-                            .filter(|path| self.matchers[index].picks(path))
-                            .cloned()
-                            .collect();
-                        Outcome::of(check(input, &mine))
-                    }
-                    Err(err) => Outcome::CouldNotRun(CouldNotRun::from(err.clone())),
-                };
+                let mine: Vec<PathBuf> = all
+                    .iter()
+                    .filter(|path| self.matchers[index].picks(path))
+                    .cloned()
+                    .collect();
                 Checked {
                     name: entry.name,
                     rules: entry.rules,
-                    outcome,
+                    outcome: Outcome::of(check(input, &mine)),
                 }
             })
             .collect();
-        Report::new(checked)
+        Ok(Report::new(checked))
     }
+}
+
+/// `path` with any `./` taken out, so that it reads as the scopes do.
+fn from_root(path: &Path) -> PathBuf {
+    path.components()
+        .filter(|part| !matches!(part, Component::CurDir))
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
 
-    use test_assert::{assert_err, assert_matches, assert_ok, assert_one};
+    use test_assert::{assert_err, assert_matches, assert_ok};
 
     use super::*;
-    use crate::refusal::Place;
     use crate::runner::System;
-
-    const RULES: Rules = Rules {
-        file: "rules.md",
-        section: None,
-    };
-
-    /// A Files check that refuses each file it gets.
-    #[expect(
-        clippy::unnecessary_wraps,
-        reason = "it has the signature of a Files check"
-    )]
-    fn each_file(_: &Input<'_>, files: &[PathBuf]) -> Result<Vec<Refusal>, CouldNotRun> {
-        Ok(files
-            .iter()
-            .map(|path| Refusal::new(Place::File(path.clone()), "got", "fix"))
-            .collect())
-    }
+    use crate::testing::{RULES, each_file, entry, takes};
 
     /// A Files check that cannot run.
     fn broken(_: &Input<'_>, _: &[PathBuf]) -> Result<Vec<Refusal>, CouldNotRun> {
         Err(CouldNotRun::from(std::io::Error::other("broken")))
     }
 
-    const fn files(name: &'static str, takes: &'static str, check: FilesCheck) -> Entry {
-        Entry {
-            name,
-            description: "a check",
-            rules: RULES,
-            kind: Kind::Files {
-                scope: Scope {
-                    takes,
-                    leaves_out: None,
-                },
-                check,
-            },
-        }
+    const fn files(name: &'static str, scope: &'static str, check: FilesCheck) -> Entry {
+        entry(name, "a check", takes(scope), check)
+    }
+
+    /// The report of the check `name` of `entries` run alone at `root` over
+    /// `given`.
+    #[track_caller]
+    fn run_given(entries: &[Entry], root: &Path, name: &str, given: &[&str]) -> Report {
+        let registry = assert_ok!("the registry", Registry::new(entries));
+        let given: Vec<PathBuf> = given.iter().map(PathBuf::from).collect();
+        assert_ok!(
+            "the run",
+            registry.run(
+                &input(root),
+                Selection::One {
+                    name,
+                    files: &given
+                }
+            )
+        )
     }
 
     /// The files each check of `report` refused, by check.
@@ -313,9 +325,11 @@ mod tests {
             leaves_out: Some("(^|/)snippets/"),
         };
         let matcher = assert_ok!("the compiled scope", Matcher::new("c", scope));
-        assert!(matcher.picks(Path::new("docs/a.md")));
-        assert!(!matcher.picks(Path::new("docs/snippets/a.md")));
-        assert!(!matcher.picks(Path::new("docs/a.rs")));
+        let paths = ["docs/a.md", "docs/snippets/a.md", "docs/a.rs"];
+        assert_eq!(
+            paths.map(|path| matcher.picks(Path::new(path))),
+            [true, false, false]
+        );
         let open = assert_ok!(
             "a scope that leaves nothing out",
             Matcher::new(
@@ -326,22 +340,24 @@ mod tests {
                 }
             )
         );
-        assert!(open.picks(Path::new("docs/snippets/a.md")));
+        assert_eq!(
+            paths.map(|path| open.picks(Path::new(path))),
+            [true, true, false]
+        );
     }
 
     #[test]
     fn given_files_are_narrowed_to_the_scope() {
         let entries = [files("md", r"\.md$", each_file)];
-        let registry = assert_ok!("the registry", Registry::new(&entries));
-        let given = [PathBuf::from("a.md"), PathBuf::from("b.rs")];
-        let report = registry.run(
-            &input(Path::new("/nonexistent")),
-            Selection::One {
-                name: "md",
-                files: &given,
-            },
-        );
+        let report = run_given(&entries, Path::new("/nonexistent"), "md", &["a.md", "b.rs"]);
         assert_eq!(refused(&report), [("md", vec!["a.md".to_owned()])]);
+    }
+
+    #[test]
+    fn a_given_path_may_start_from_the_current_folder() {
+        let entries = [files("md", r"^docs/.*\.md$", each_file)];
+        let report = run_given(&entries, Path::new("/nonexistent"), "md", &["./docs/a.md"]);
+        assert_eq!(refused(&report), [("md", vec!["docs/a.md".to_owned()])]);
     }
 
     #[test]
@@ -350,9 +366,8 @@ mod tests {
         for name in ["a.md", "b.rs"] {
             std::fs::write(dir.path().join(name), "").unwrap();
         }
-        let out = std::process::Command::new("git")
+        let out = files::git(dir.path())
             .args(["init", "-q"])
-            .current_dir(dir.path())
             .output()
             .unwrap();
         test_assert::assert_exit(&test_assert::hint!("git init"), 0, &out);
@@ -362,7 +377,7 @@ mod tests {
             files("rs", r"\.rs$", each_file),
         ];
         let registry = assert_ok!("the registry", Registry::new(&entries));
-        let report = registry.run(&input(dir.path()), Selection::All);
+        let report = assert_ok!("the run", registry.run(&input(dir.path()), Selection::All));
         assert_eq!(
             refused(&report),
             [
@@ -379,17 +394,44 @@ mod tests {
     }
 
     #[test]
-    fn a_listing_that_fails_stops_every_check_from_running() {
+    fn a_listing_that_fails_runs_no_check() {
         let dir = tempfile::tempdir().unwrap();
+        let entries = [
+            files("md", r"\.md$", each_file),
+            files("rs", r"\.rs$", each_file),
+        ];
+        let registry = assert_ok!("the registry", Registry::new(&entries));
+        for selection in [
+            Selection::All,
+            Selection::One {
+                name: "md",
+                files: &[],
+            },
+        ] {
+            assert_matches!(
+                "the run outside a repository",
+                registry.run(&input(dir.path()), selection),
+                Err(NotRun::List(_))
+            );
+        }
+    }
+
+    #[test]
+    fn a_name_that_is_no_check_s_runs_nothing() {
         let entries = [files("md", r"\.md$", each_file)];
         let registry = assert_ok!("the registry", Registry::new(&entries));
-        let report = registry.run(&input(dir.path()), Selection::All);
-        let only = assert_one!("the checks run outside a repository", report.checked());
-        assert_matches!(
-            "the outcome outside a repository",
-            &only.outcome,
-            Outcome::CouldNotRun(why) if why.to_string().contains("could not list")
+        let given = [PathBuf::from("a.md")];
+        let err = assert_err!(
+            "the run of a check that is not there",
+            registry.run(
+                &input(Path::new("/nonexistent")),
+                Selection::One {
+                    name: "rs",
+                    files: &given
+                }
+            )
         );
+        assert_eq!(err.to_string(), "no check is named rs");
     }
 
     #[test]
@@ -398,15 +440,7 @@ mod tests {
             files("broken", ".", broken),
             files("md", r"\.md$", each_file),
         ];
-        let registry = assert_ok!("the registry", Registry::new(&entries));
-        let given = [PathBuf::from("a.md")];
-        let report = registry.run(
-            &input(Path::new("/nonexistent")),
-            Selection::One {
-                name: "md",
-                files: &given,
-            },
-        );
+        let report = run_given(&entries, Path::new("/nonexistent"), "md", &["a.md"]);
         assert_eq!(refused(&report), [("md", vec!["a.md".to_owned()])]);
     }
 
@@ -424,15 +458,7 @@ mod tests {
             Ok(Vec::new())
         }
         let entries = [files("rec", ".", record)];
-        let registry = assert_ok!("the registry", Registry::new(&entries));
-        let given = [PathBuf::from("x")];
-        let report = registry.run(
-            &input(Path::new("/the/root")),
-            Selection::One {
-                name: "rec",
-                files: &given,
-            },
-        );
+        let report = run_given(&entries, Path::new("/the/root"), "rec", &["x"]);
         assert_matches!(
             "the outcome of a check that refuses nothing",
             &report.checked()[0].outcome,
@@ -467,9 +493,11 @@ mod tests {
     fn picks_answers_for_a_named_check() {
         let entries = [files("md", r"\.md$", each_file)];
         let registry = assert_ok!("the registry", Registry::new(&entries));
-        assert!(registry.picks("md", Path::new("a.md")));
-        assert!(!registry.picks("md", Path::new("a.rs")));
-        assert!(!registry.picks("other", Path::new("a.md")));
+        let asked = [("md", "a.md"), ("md", "a.rs"), ("other", "a.md")];
+        assert_eq!(
+            asked.map(|(name, path)| registry.picks(name, Path::new(path))),
+            [true, false, false]
+        );
     }
 
     #[test]

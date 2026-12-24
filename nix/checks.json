@@ -1,0 +1,72 @@
+[
+  {
+    "name": "rule-history",
+    "description": "no history in rule files",
+    "kind": "files",
+    "files": "^(AGENTS\\.md|docs/agents/.*\\.md)$",
+    "exclude": null
+  },
+  {
+    "name": "prose",
+    "description": "plain-language prose",
+    "kind": "files",
+    "files": "(^|/)(AGENTS|README)\\.md$|^docs/.*\\.md$",
+    "exclude": "(^|/)snippets/|(^|/)[^/]*CLAUDE[^/]*$"
+  },
+  {
+    "name": "adr",
+    "description": "ADR shape",
+    "kind": "files",
+    "files": "^docs/adr/[0-9].*\\.md$",
+    "exclude": null
+  },
+  {
+    "name": "property-caps",
+    "description": "property case caps",
+    "kind": "files",
+    "files": "\\.(rs|hs)$",
+    "exclude": null
+  },
+  {
+    "name": "no-em-dash",
+    "description": "no em-dashes in Markdown",
+    "kind": "files",
+    "files": "\\.md$",
+    "exclude": null
+  },
+  {
+    "name": "no-sleep",
+    "description": "no sleeps in tests",
+    "kind": "files",
+    "files": "^crates/[^/]+/(src|tests)/.*\\.rs$|^haskell/[^/]+/test/.*\\.hs$",
+    "exclude": null
+  },
+  {
+    "name": "console-places",
+    "description": "stdout and stderr only from console modules",
+    "kind": "files",
+    "files": "^crates/.*\\.rs$",
+    "exclude": "(^|/)console\\.rs$|^crates/wmonad-comp/src/log/stderr\\.rs$"
+  },
+  {
+    "name": "log-targets",
+    "description": "no log targets written by hand",
+    "kind": "files",
+    "files": "^crates/.*\\.rs$",
+    "exclude": null
+  },
+  {
+    "name": "hlint-core",
+    "description": "hlint: no clock or random source in the core",
+    "kind": "files",
+    "files": "^haskell/wmonad/core/.*\\.hs$",
+    "exclude": null
+  },
+  {
+    "name": "hlint-runtime",
+    "description": "hlint: runtime threads through effectful",
+    "kind": "files",
+    "files": "^haskell/wmonad/runtime/.*\\.hs$",
+    "exclude": null
+  }
+]

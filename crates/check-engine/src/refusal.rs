@@ -92,7 +92,11 @@ impl Refusal {
 }
 
 /// Why a check could not run, such as a file it cannot read or a program
-/// that does not start. It holds the error that stopped the check.
+/// that does not start.
+///
+/// Each check keeps its own error type, and the
+/// registry boxes it here, because one report holds the errors of every
+/// check.
 #[derive(Debug)]
 pub struct CouldNotRun(Box<dyn Error + Send + Sync>);
 

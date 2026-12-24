@@ -5,6 +5,7 @@
 //! - [`tree`] makes a scratch root that holds the files a test names.
 //! - [`run_one`] runs one entry through the engine, as `check NAME FILES`
 //!   does, and gives back the typed report.
+//! - [`at_line`] is the refusal a test expects at a line of a file.
 //!
 //! These helpers use only the engine's public interface. A helper about one
 //! check stays in that check's tests.
@@ -18,7 +19,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use check_engine::registry::{Registry, Selection};
-use check_engine::{Entry, Input, Program, Ran, Report, RunError, Runner};
+use check_engine::{Entry, Input, Place, Program, Ran, Refusal, Report, RunError, Runner};
 use tempfile::TempDir;
 
 /// A runner that answers from a script, in order, and records each program
@@ -121,23 +122,39 @@ pub fn tree(files: &[(&str, &str)]) -> TempDir {
 }
 
 /// The report of `entry` run alone at `root` over `files` (paths from the
-/// root), with `runner`, as `check NAME FILES` runs it: only the files in
-/// the entry's scope reach the check.
+/// root), with `runner`, as `check NAME FILES` runs it.
+///
+/// Only the files in the entry's scope reach the check. With no files, git lists them under
+/// the root, as for `check NAME`.
 ///
 /// # Panics
 ///
-/// When the entry's scope does not compile.
+/// When the entry's scope does not compile, or git cannot list the files.
 #[track_caller]
 pub fn run_one(entry: &Entry, root: &Path, runner: &dyn Runner, files: &[&str]) -> Report {
     let entries = std::slice::from_ref(entry);
     let registry =
         Registry::new(entries).unwrap_or_else(|err| panic!("the entry cannot run: {err}"));
     let files: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
-    registry.run(
-        &Input { root, runner },
-        Selection::One {
-            name: entry.name,
-            files: &files,
-        },
-    )
+    registry
+        .run(
+            &Input { root, runner },
+            Selection::One {
+                name: entry.name,
+                files: &files,
+            },
+        )
+        .unwrap_or_else(|err| panic!("the entry did not run: {err}"))
+}
+
+/// The refusal at line `line` of `path` (from the root) that says `what`
+/// is wrong and how to `fix` it, with no details.
+#[must_use]
+pub fn at_line(
+    path: &str,
+    line: usize,
+    what: impl Into<String>,
+    fix: impl Into<String>,
+) -> Refusal {
+    Refusal::new(Place::Line(PathBuf::from(path), line), what, fix)
 }
