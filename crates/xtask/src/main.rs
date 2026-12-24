@@ -225,7 +225,7 @@ fn main() -> ExitCode {
 fn run(task: Task) -> ExitCode {
     match task {
         Task::NoEmDash { files } => registered("no-em-dash", Path::new("."), &files),
-        Task::AgentFiles { root } => finish(checks::agent_files::run(&root)),
+        Task::AgentFiles { root } => registered("agent-files", &root, &[]),
         Task::LogTargets { files } => registered("log-targets", Path::new("."), &files),
         Task::NoSleep { files } => registered("no-sleep", Path::new("."), &files),
         Task::ConsolePlaces { files } => registered("console-places", Path::new("."), &files),
@@ -262,8 +262,8 @@ fn run(task: Task) -> ExitCode {
             }
         }
         Task::Adr { files } => registered("adr", Path::new("."), &files),
-        Task::CoreReexports { root } => finish(checks::core_reexports::run(&root)),
-        Task::InternalFences { root } => finish(checks::internal_fences::run(&root)),
+        Task::CoreReexports { root } => registered("core-reexports", &root, &[]),
+        Task::InternalFences { root } => registered("internal-fences", &root, &[]),
         Task::UnsafeCrates {
             cargo,
             reports,
@@ -290,7 +290,7 @@ fn run(task: Task) -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => fail("gen", &err),
         },
-        Task::UnsafePlacement { root } => finish(checks::unsafe_placement::run(&root)),
+        Task::UnsafePlacement { root } => registered("unsafe-placement", &root, &[]),
     }
 }
 

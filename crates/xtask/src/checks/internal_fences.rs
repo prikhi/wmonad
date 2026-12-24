@@ -11,10 +11,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+use check_engine::{Place, Refusal};
 use regex::Regex;
 
 use crate::files::{self, ReadError};
-use crate::refusal::Refusal;
 use crate::regexes::pattern;
 
 const HLINT: &str = ".hlint.yaml";
@@ -57,17 +57,23 @@ pub(crate) enum InternalFences {
     },
 }
 
-impl Refusal for InternalFences {
-    const CHECK: &'static str = "internal-fences";
+impl From<InternalFences> for Refusal {
+    fn from(found: InternalFences) -> Self {
+        Self::new(found.place(), found.what(), found.fix())
+    }
+}
 
-    fn place(&self) -> String {
+impl InternalFences {
+    /// Where it is.
+    fn place(&self) -> Place {
         match self {
-            Self::NotAFence { line, .. } => format!("{HLINT}:{line}"),
-            Self::NoFence { path, .. } => path.display().to_string(),
-            Self::NoModule { .. } => HLINT.to_owned(),
+            Self::NotAFence { line, .. } => Place::Line(PathBuf::from(HLINT), *line),
+            Self::NoFence { path, .. } => Place::File(path.clone()),
+            Self::NoModule { .. } => Place::File(PathBuf::from(HLINT)),
         }
     }
 
+    /// What is wrong, as a sentence.
     fn what(&self) -> String {
         match self {
             Self::NotAFence { text, .. } => {
@@ -78,6 +84,7 @@ impl Refusal for InternalFences {
         }
     }
 
+    /// How to fix it, with the line to write.
     fn fix(&self) -> String {
         match self {
             Self::NotAFence { .. } => format!(
@@ -183,12 +190,9 @@ fn fences(root: &Path) -> Result<Fences, ReadError> {
 
 #[cfg(test)]
 mod tests {
-    use test_assert::{
-        assert_contains, assert_len, assert_some, assert_starts_with, assert_that, hint,
-    };
+    use test_assert::{assert_len, assert_some, assert_starts_with, assert_that, hint};
 
     use super::*;
-    use crate::refusal::report;
 
     const NO_FENCES: &str = "- modules: []\n";
     const FENCED: &str = "- modules:\n    - {name: [WMonad.Core.Internal, WMonad.Core.Internal.**], within: [WMonad.Core, WMonad.Core.**]}\n";
@@ -242,8 +246,12 @@ mod tests {
             }]
         );
         assert_eq!(
-            report(&found),
-            "\ninternal-fences: haskell/WMonad/Core/Internal/Tile.hs: WMonad.Core.Internal has no fence in .hlint.yaml.\n    Add this line under `- modules:` in .hlint.yaml, and drop the `[]` there if the list was empty:\n    - {name: [WMonad.Core.Internal, WMonad.Core.Internal.**], within: [WMonad.Core, WMonad.Core.**]}"
+            Refusal::from(found.into_iter().next().unwrap()),
+            Refusal::new(
+                Place::File(PathBuf::from("haskell/WMonad/Core/Internal/Tile.hs")),
+                "WMonad.Core.Internal has no fence in .hlint.yaml.",
+                "Add this line under `- modules:` in .hlint.yaml, and drop the `[]` there if the list was empty:\n    - {name: [WMonad.Core.Internal, WMonad.Core.Internal.**], within: [WMonad.Core, WMonad.Core.**]}"
+            )
         );
     }
 
@@ -251,10 +259,9 @@ mod tests {
     fn the_internal_root_module_without_a_fence_is_refused() {
         let found = refusals(NO_FENCES, &["WMonad.Core.Internal"]);
         assert_len!("the refusals of an internal root with no fence", 1, &found);
-        assert_contains!(
-            "the report of an internal root with no fence",
-            "WMonad.Core.Internal has no fence",
-            &report(&found)
+        assert_eq!(
+            found[0].what(),
+            "WMonad.Core.Internal has no fence in .hlint.yaml."
         );
     }
 
@@ -273,8 +280,12 @@ mod tests {
             }]
         );
         assert_eq!(
-            report(&found),
-            "\ninternal-fences: .hlint.yaml: the fence for WMonad.Core.Internal fences no module.\n    Remove the fence, since no module of that tree exists."
+            Refusal::from(found.into_iter().next().unwrap()),
+            Refusal::new(
+                Place::File(PathBuf::from(".hlint.yaml")),
+                "the fence for WMonad.Core.Internal fences no module.",
+                "Remove the fence, since no module of that tree exists."
+            )
         );
     }
 
@@ -283,10 +294,14 @@ mod tests {
         let loose = "- modules:\n    - {name: [WMonad.Core.Internal, WMonad.Core.Internal.**], within: [WMonad.**]}\n";
         let found = refusals(loose, &["WMonad.Core.Internal.Tile"]);
         assert_len!("the refusals of a fence that admits more", 2, &found);
+        assert_eq!(
+            found[0].place(),
+            Place::Line(PathBuf::from(".hlint.yaml"), 2)
+        );
         assert_starts_with!(
-            "the report of a fence that admits more",
-            "\ninternal-fences: .hlint.yaml:2: this line names an Internal tree but is not a fence: - {name:",
-            &report(&found)
+            "what the first refusal says",
+            "this line names an Internal tree but is not a fence: - {name:",
+            &found[0].what()
         );
     }
 
@@ -318,7 +333,10 @@ mod tests {
             "the first refusal of a tree of two files with no fence",
             found.first()
         );
-        assert_eq!(first.place(), "haskell/A/Internal/B.hs");
+        assert_eq!(
+            first.place(),
+            Place::File(PathBuf::from("haskell/A/Internal/B.hs"))
+        );
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! The repository checks, one module each, and the registry that
 //! `xtask check` runs them from (ADR 0037).
 
+use check_engine::registry::Hook;
 use check_engine::{Entry, Kind, Rules, Scope, refusals};
 
 pub(crate) mod adr;
@@ -140,6 +141,46 @@ pub(crate) const REGISTRY: &[Entry] = &[
         },
     },
     Entry {
+        name: "agent-files",
+        description: "agent rule file lengths",
+        rules: section("docs/agents/maintaining-rules.md", "When a file grows"),
+        options: &[],
+        kind: Kind::Tree {
+            hook: Hook::On(takes(r"^(AGENTS\.md|CLAUDE\.md|docs/agents/)")),
+            check: |input, _| refusals(agent_files::run(input.root)),
+        },
+    },
+    Entry {
+        name: "core-reexports",
+        description: "the core stays private",
+        rules: section("docs/agents/haskell.md", "Layout"),
+        options: &[],
+        kind: Kind::Tree {
+            hook: Hook::On(takes("^haskell/wmonad/")),
+            check: |input, _| refusals(core_reexports::run(input.root)),
+        },
+    },
+    Entry {
+        name: "internal-fences",
+        description: "every Internal tree has its hlint fence",
+        rules: section("docs/agents/haskell.md", "Code"),
+        options: &[],
+        kind: Kind::Tree {
+            hook: Hook::On(takes(r"^(haskell/|\.hlint\.yaml$)")),
+            check: |input, _| refusals(internal_fences::run(input.root)),
+        },
+    },
+    Entry {
+        name: "unsafe-placement",
+        description: "unsafe only in wmonad-backend",
+        rules: section("docs/agents/rust.md", "Crates"),
+        options: &[],
+        kind: Kind::Tree {
+            hook: Hook::On(takes("^crates/")),
+            check: |input, _| refusals(unsafe_placement::run(input.root)),
+        },
+    },
+    Entry {
         name: "hlint-core",
         description: "hlint: no clock or random source in the core",
         rules: section("docs/agents/haskell.md", "Design"),
@@ -231,6 +272,17 @@ mod tests {
                 true,
             ),
             ("hlint-runtime", "haskell/wmonad/core/WMonad/Core.hs", false),
+            ("agent-files", "AGENTS.md", true),
+            ("agent-files", "CLAUDE.md", true),
+            ("agent-files", "docs/agents/ref/a.md", true),
+            ("agent-files", "docs/adr/0001-x.md", false),
+            ("core-reexports", "haskell/wmonad/wmonad.cabal", true),
+            ("core-reexports", "haskell/wmonad-status/A.hs", false),
+            ("internal-fences", "haskell/wmonad/core/A.hs", true),
+            ("internal-fences", ".hlint.yaml", true),
+            ("internal-fences", "checks/hlint-core.yaml", false),
+            ("unsafe-placement", "crates/wmonad-comp/src/lib.rs", true),
+            ("unsafe-placement", "docs/agents/rust.md", false),
         ];
         // Every case that the registry answers the other way, all at once.
         let wrong: Vec<&(&str, &str, bool)> = cases

@@ -60,7 +60,7 @@ fn a_check_that_cannot_run_exits_2_and_says_why() {
     assert_exit!("the run on a folder without the agent files", 2, &out);
     assert_starts_with!(
         "what the run printed as errors",
-        "agent-files: could not read ",
+        "agent-files: could not run: could not read ",
         &String::from_utf8_lossy(&out.stderr)
     );
 }
@@ -465,38 +465,23 @@ fn waits_console_places_checks_the_rust_files_git_knows() {
 }
 
 #[test]
-fn waits_check_runs_every_check_and_names_those_that_refused() {
+fn waits_check_runs_every_check_and_goes_on_after_one_cannot_run() {
+    // A page with two problems, and no budgets file or rule files, so
+    // property-caps and the Tree checks cannot run.
     let repo = Repo::init();
     write_file(&repo.path().join("docs/a.md"), "A \u{2014} b; c.\n");
-    write_file(
-        &repo.path().join("checks/test-budgets.toml"),
-        "[properties]\nmax-cases = 10\n",
-    );
     let out = xtask_in(Some(repo.path()), &["check"]);
-    assert_exit!("the run over a page with two problems", 1, &out);
+    assert_exit!("the run with refusals and checks that cannot run", 3, &out);
     let text = String::from_utf8_lossy(&out.stderr);
-    assert_ends_with!(
+    assert_contains!(
         "what the run printed as errors",
-        "\nRefused: prose, no-em-dash.\n",
+        "\nRefused: prose, no-em-dash. Could not run: ",
         &text
     );
-}
-
-#[test]
-fn waits_check_exits_3_when_one_check_refuses_and_another_cannot_run() {
-    let repo = Repo::init();
-    // No budgets file, so property-caps cannot run.
-    write_file(&repo.path().join("docs/a.md"), "A \u{2014} b.\n");
-    let out = xtask_in(Some(repo.path()), &["check"]);
-    assert_exit!(
-        "the run with a refusal and a check that cannot run",
-        3,
-        &out
-    );
-    assert_ends_with!(
-        "what the run printed as errors",
-        "\nRefused: no-em-dash. Could not run: property-caps.\n",
-        &String::from_utf8_lossy(&out.stderr)
+    assert_contains!(
+        "the checks that could not run",
+        "property-caps, agent-files",
+        &text
     );
 }
 
