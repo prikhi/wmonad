@@ -103,6 +103,10 @@ The levels:
 - Runtime code in `IO` logs through a `Logger` (`logIO`).
 - Never write to the WM's `stdout` or `stderr` handles. The compositor
   owns them. A blocked or closed pipe must never stall or kill the WM.
+  The one exception is a socket that cannot carry a log record: before
+  the hello succeeds, or after the socket fails. Only then may the runtime
+  write one line to `stderr` that says why the WM exits, through
+  `WMonad.Runtime.Console`.
 
 ## Privacy
 
