@@ -50,12 +50,13 @@ jobs:
           purge-primary-key: never
       - name: nix flake check
         run: nix flake check --print-build-logs
-      # Every mutant, of the xtask checks and of the lint settings, on master.
+      # Every mutant, of the xtask checks, their engine, the test assertions
+      # and the lint settings, on master.
       - name: Mutation runs
         if: github.event_name == 'push'
         run: nix build --print-build-logs --no-link .#wmonad-xtask-mutants .#lint-mutants
-      # A pull request mutates only what it changes: the xtask lines in its
-      # diff, and the lint settings when it changes them, checks/, the code
+      # A pull request mutates only what it changes: the lines in its diff of
+      # xtask, the check engine and the test assertions, and the lint settings when it changes them, checks/, the code
       # that makes those mutants or the toolchain (`xtask
       # lint-settings-changed`, which `just check-fast` asks too). A mutant this skips (in unchanged code
       # whose test a pull request weakened, or that calls a changed helper)
@@ -68,9 +69,9 @@ jobs:
         run: |
           git fetch --no-tags --deepen=1
           diff=$(mktemp)
-          git diff HEAD^1 -- crates/xtask >"$diff"
+          git diff HEAD^1 -- crates/xtask crates/check-engine crates/check-engine-test-support crates/test-assert >"$diff"
           if [ -s "$diff" ]; then
-            nix develop .#mutants -c cargo mutants -p xtask --test-tool nextest --cargo-arg=--locked --in-diff "$diff"
+            nix develop .#mutants -c cargo mutants -p xtask -p check-engine -p check-engine-test-support -p test-assert --test-package xtask --test-package check-engine --test-package check-engine-test-support --test-package test-assert --test-tool nextest --cargo-arg=--locked --in-diff "$diff"
           fi
           changed=$(nix run .#xtask -- lint-settings-changed HEAD^1)
           if [ "$changed" = yes ]; then

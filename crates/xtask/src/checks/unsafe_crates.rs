@@ -25,9 +25,16 @@ use crate::regexes::pattern;
 const RULES_FILE: &str = "docs/agents/rust.md";
 /// The heading of the allow list's section.
 const SECTION: &str = "## Third-party crates with `unsafe`";
-/// Workspace crates that never ship: the repository's tool, and the test
-/// support and the assertions that only tests depend on.
-const TOOLS: [&str; 3] = ["xtask", "wmonad-test-support", "test-assert"];
+/// Workspace crates that never ship: the repository's tool and its check
+/// engine, and the test support and the assertions that only tests depend
+/// on.
+const TOOLS: [&str; 5] = [
+    "xtask",
+    "check-engine",
+    "check-engine-test-support",
+    "wmonad-test-support",
+    "test-assert",
+];
 const RULES: &str = "docs/agents/rust.md, Third-party crates with `unsafe`";
 
 static NAME: LazyLock<Regex> = LazyLock::new(|| pattern("`([^`]+)`"));
@@ -590,6 +597,8 @@ mod tests {
     #[test]
     fn the_tool_and_the_test_support_never_ship() {
         let dir = crate::support::tree(&[
+            ("crates/check-engine/Cargo.toml", ""),
+            ("crates/check-engine-test-support/Cargo.toml", ""),
             ("crates/test-assert/Cargo.toml", ""),
             ("crates/wmonad-comp/Cargo.toml", ""),
             ("crates/wmonad-test-support/Cargo.toml", ""),

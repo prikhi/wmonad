@@ -1,0 +1,194 @@
+//! Listing the files of a root and reading them.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use thiserror::Error;
+
+/// Git could not list the files.
+#[derive(Debug, Clone, Error)]
+#[error("could not list the files git knows about: {0}")]
+pub struct ListError(String);
+
+/// A file could not be read, or is not UTF-8 text.
+#[derive(Debug, Error)]
+#[error("could not read {path}: {source}", path = .path.display())]
+pub struct ReadError {
+    /// The file, as a path from the root.
+    pub path: PathBuf,
+    /// What failed.
+    pub source: io::Error,
+}
+
+/// `command` with every inherited `GIT_*` variable removed, such as a git
+/// hook's `GIT_DIR`, so that git finds the repository from its folder
+/// alone.
+pub fn without_git_env(command: &mut Command) -> &mut Command {
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("GIT_") {
+            command.env_remove(name);
+        }
+    }
+    command
+}
+
+/// Git, run in `dir`, with no inherited `GIT_*` variable.
+#[must_use]
+pub fn git(dir: &Path) -> Command {
+    let mut git = Command::new("git");
+    without_git_env(&mut git).current_dir(dir);
+    git
+}
+
+/// The files that git tracks under `root`, or would track, as paths from
+/// `root`: `git ls-files -co --exclude-standard`.
+///
+/// # Errors
+///
+/// Fails when git cannot start or refuses.
+pub fn list(root: &Path) -> Result<Vec<PathBuf>, ListError> {
+    let out = git(root)
+        .args(["ls-files", "-z", "-co", "--exclude-standard"])
+        .output()
+        .map_err(|err| ListError(err.to_string()))?;
+    if !out.status.success() {
+        return Err(ListError(
+            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .split('\0')
+        .filter(|name| !name.is_empty())
+        .map(PathBuf::from)
+        .collect())
+}
+
+/// The text of the file at `path` from `root`.
+///
+/// # Errors
+///
+/// Fails when the file cannot be read as UTF-8.
+pub fn read(root: &Path, path: &Path) -> Result<String, ReadError> {
+    fs::read_to_string(root.join(path)).map_err(|source| ReadError {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+/// What `check` finds in each of `paths`, from its path and its text, in
+/// order. The paths are from `root`.
+///
+/// # Errors
+///
+/// Fails when a file cannot be read.
+pub fn each<R>(
+    root: &Path,
+    paths: &[PathBuf],
+    mut check: impl FnMut(&Path, &str) -> Vec<R>,
+) -> Result<Vec<R>, ReadError> {
+    let mut found = Vec::new();
+    for path in paths {
+        found.extend(check(path, &read(root, path)?));
+    }
+    Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use test_assert::{
+        assert_contains, assert_err, assert_exit, assert_ok, assert_same_elements, hint,
+    };
+
+    use super::*;
+
+    /// A scratch folder holding `files`, each a path and its text.
+    #[track_caller]
+    fn tree(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, text) in files {
+            let path = dir.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        dir
+    }
+
+    /// Run git in `dir` with no inherited settings, and fail on a refusal.
+    #[track_caller]
+    fn run_git(dir: &Path, args: &[&str]) {
+        let out = git(dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_exit(
+            &hint!("the git run with").with(format!("{args:?}")),
+            0,
+            &out,
+        );
+    }
+
+    #[test]
+    fn list_gives_tracked_and_untracked_files_but_not_ignored_ones() {
+        let dir = tree(&[
+            ("tracked.md", ""),
+            ("sub/new.rs", ""),
+            ("ignored.md", ""),
+            (".gitignore", "ignored.md\n"),
+        ]);
+        run_git(dir.path(), &["init", "-q"]);
+        run_git(dir.path(), &["add", "tracked.md", ".gitignore"]);
+        let found = assert_ok!("the files git lists", list(dir.path()));
+        assert_same_elements!(
+            "the files git lists",
+            &[
+                PathBuf::from(".gitignore"),
+                PathBuf::from("sub/new.rs"),
+                PathBuf::from("tracked.md"),
+            ],
+            &found
+        );
+    }
+
+    #[test]
+    fn list_outside_a_repository_says_what_git_said() {
+        let dir = tree(&[("a.md", "")]);
+        let err = assert_err!("the files listed outside a repository", list(dir.path()));
+        assert_contains!(
+            "the reason the listing failed",
+            "not a git repository",
+            &err.to_string()
+        );
+    }
+
+    #[test]
+    fn each_reads_the_files_from_the_root_in_order() {
+        let dir = tree(&[("a.md", "one\n"), ("b/c.md", "two\n")]);
+        let paths = [PathBuf::from("b/c.md"), PathBuf::from("a.md")];
+        let found = each(dir.path(), &paths, |path, text| {
+            vec![(path.to_path_buf(), text.to_owned())]
+        });
+        assert_eq!(
+            assert_ok!("the texts read", found),
+            [
+                (PathBuf::from("b/c.md"), "two\n".to_owned()),
+                (PathBuf::from("a.md"), "one\n".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn each_fails_on_a_file_it_cannot_read_and_names_it_from_the_root() {
+        let dir = tree(&[("a.md", "one\n")]);
+        let paths = [PathBuf::from("a.md"), PathBuf::from("gone.md")];
+        let err = assert_err!(
+            "the run over a file that is gone",
+            each(dir.path(), &paths, |_, _| vec![()])
+        );
+        assert_eq!(err.path, PathBuf::from("gone.md"));
+        assert_eq!(err.source.kind(), io::ErrorKind::NotFound);
+    }
+}

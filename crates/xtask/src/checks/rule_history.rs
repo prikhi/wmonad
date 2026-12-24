@@ -11,8 +11,9 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::files::{self, FilesError};
-use crate::refusal::{Refusal, report};
+use check_engine::files::{self, ReadError};
+use check_engine::{Detail, Input, Place, Refusal};
+
 use crate::regexes::pattern;
 
 const MONTHS: &str =
@@ -65,51 +66,31 @@ pub(crate) struct History {
     pub(crate) kind: &'static str,
 }
 
-impl Refusal for History {
-    const CHECK: &'static str = "rule-history";
-    const TRAILER: &'static str = "\nRule files hold only what an agent must do today. State the rule itself;\nput why, when and who in the commit message, the pull request or the\nissue, where history belongs.\n\nRules: docs/agents/maintaining-rules.md\n\n";
-
-    fn place(&self) -> String {
-        format!("{}:{}", self.path.display(), self.line)
-    }
-
-    fn what(&self) -> String {
-        format!("holds {}.", self.kind)
-    }
-
-    fn fix(&self) -> String {
-        self.text.trim().to_owned()
-    }
-
-    fn show(&self) -> String {
-        format!(
-            "\n{}: {} {}\n\n    {}\n",
-            Self::CHECK,
-            self.place(),
-            self.what(),
-            self.fix()
+impl From<History> for Refusal {
+    fn from(history: History) -> Self {
+        Self::new(
+            Place::Line(history.path, history.line),
+            format!("holds {}.", history.kind),
+            "State the rule itself. Put why, when and who in the commit message, the pull request or the issue.",
         )
-    }
-
-    fn stderr(refusals: &[Self]) -> String {
-        format!("{}{}", report(refusals), Self::TRAILER)
+        .with(Detail::Quote(history.text.trim().to_owned()))
     }
 }
 
-/// Check `paths`, or every rule file git knows about when there are none.
+/// The history in the rule files `paths`, from the root.
 ///
 /// # Errors
 ///
-/// Fails when the rule files cannot be listed or read.
-pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<History>, FilesError> {
-    files::in_each(paths, &["AGENTS.md", "docs/agents/*.md"], |_| true, check)
+/// Fails when a file cannot be read.
+pub(crate) fn run(input: &Input<'_>, paths: &[PathBuf]) -> Result<Vec<History>, ReadError> {
+    files::each(input.root, paths, check)
 }
 
 /// Every kind of history on every line of one file, outside code fences.
 fn check(path: &Path, text: &str) -> Vec<History> {
     let mut found = Vec::new();
     let mut fence = false;
-    for (index, line) in files::universal_lines(text).into_iter().enumerate() {
+    for (index, line) in crate::files::universal_lines(text).into_iter().enumerate() {
         if line.trim_start().starts_with("```") {
             fence = !fence;
             continue;
@@ -133,6 +114,8 @@ fn check(path: &Path, text: &str) -> Vec<History> {
 
 #[cfg(test)]
 mod tests {
+    use check_engine::System;
+    use check_engine_test_support::at_line;
     use test_assert::{assert_len, assert_one};
 
     use super::*;
@@ -201,8 +184,12 @@ mod tests {
             ("a.md", "- Log less.\n"),
             ("b.md", "- Changed on 2026-12-20.\n"),
         ]);
-        let (plain, dated) = (dir.path().join("a.md"), dir.path().join("b.md"));
-        let found = run(&[plain, dated.clone()]).unwrap();
+        let input = Input {
+            root: dir.path(),
+            runner: &System,
+        };
+        let (plain, dated) = (PathBuf::from("a.md"), PathBuf::from("b.md"));
+        let found = run(&input, &[plain, dated.clone()]).unwrap();
         let only = assert_one!("the history found in the two files", &found);
         assert_eq!(only.path, dated);
     }
@@ -225,11 +212,16 @@ mod tests {
     }
 
     #[test]
-    fn the_report_quotes_the_line_and_ends_with_the_advice() {
+    fn the_refusal_quotes_the_line_and_gives_the_advice() {
         let found = check(Path::new("docs/agents/x.md"), "ok\n  - Fixed in #42.  \r\n");
+        let only = assert_one!("the history in the file", found);
         assert_eq!(
-            History::stderr(&found),
-            "\nrule-history: docs/agents/x.md:2 holds an issue or pull request number.\n\n    - Fixed in #42.\n\nRule files hold only what an agent must do today. State the rule itself;\nput why, when and who in the commit message, the pull request or the\nissue, where history belongs.\n\nRules: docs/agents/maintaining-rules.md\n\n"
+            Refusal::from(only),
+            at_line("docs/agents/x.md", 2,
+                "holds an issue or pull request number.",
+                "State the rule itself. Put why, when and who in the commit message, the pull request or the issue."
+            )
+            .with(Detail::Quote("- Fixed in #42.".to_owned()))
         );
     }
 }

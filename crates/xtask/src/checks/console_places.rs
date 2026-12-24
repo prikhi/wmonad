@@ -5,20 +5,16 @@
 //! `clippy.toml` disallows `std::io::stdout` and `std::io::stderr`, and
 //! lists nothing else, so every exception to that rule names clippy's
 //! disallowed-methods lint. This check refuses that name in any Rust file
-//! but a `console.rs` and the sink.
+//! but a `console.rs` and the sink, which its scope leaves out.
 
 use std::path::{Path, PathBuf};
 
-use crate::files::{self, FilesError};
-use crate::refusal::Refusal;
+use check_engine::files::{self, ReadError};
+use check_engine::{Input, Place, Refusal};
 
 /// The lint every exception to the output rule names, spelled in pieces
 /// so this file does not hold it.
 const LINT: &str = concat!("clippy", "::", "disallowed_methods");
-/// The file name a program's console module has.
-const CONSOLE_FILE: &str = "console.rs";
-/// The log hub's stderr sink, which owns the compositor's stderr.
-const LOG_SINK: &str = "crates/wmonad-comp/src/log/stderr.rs";
 
 /// Code outside a console module that writes to stdout or stderr.
 #[derive(Debug, PartialEq, Eq)]
@@ -29,41 +25,28 @@ pub(crate) struct ConsolePlace {
     pub(crate) line: usize,
 }
 
-impl Refusal for ConsolePlace {
-    const CHECK: &'static str = "console-places";
-
-    fn place(&self) -> String {
-        format!("{}:{}", self.path.display(), self.line)
-    }
-
-    fn what(&self) -> String {
-        "stdout or stderr is written outside a console module.".to_owned()
-    }
-
-    fn fix(&self) -> String {
-        "Log it, or show it from the program's console.rs if its job is to show it to a person. Rules: docs/agents/logging.md.".to_owned()
+impl From<ConsolePlace> for Refusal {
+    fn from(place: ConsolePlace) -> Self {
+        Self::new(
+            Place::Line(place.path, place.line),
+            "stdout or stderr is written outside a console module.",
+            "Log it, or show it from the program's console.rs if its job is to show it to a person.",
+        )
     }
 }
 
-/// Check `paths`, or every Rust file under `crates/` that git knows about
-/// when there are none.
+/// Each line of `paths`, from the root, that names the lint.
 ///
 /// # Errors
 ///
-/// Fails when the files cannot be listed or one cannot be read.
-pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<ConsolePlace>, FilesError> {
-    let checked = |path: &Path| path.extension().is_some_and(|ext| ext == "rs") && !allowed(path);
-    files::in_each(paths, &["crates"], checked, check)
-}
-
-/// Whether `path` may write to stdout or stderr.
-fn allowed(path: &Path) -> bool {
-    path.file_name().is_some_and(|name| name == CONSOLE_FILE) || path.ends_with(LOG_SINK)
+/// Fails when a file cannot be read.
+pub(crate) fn run(input: &Input<'_>, paths: &[PathBuf]) -> Result<Vec<ConsolePlace>, ReadError> {
+    files::each(input.root, paths, check)
 }
 
 /// Each line of `text` that names the lint.
 fn check(path: &Path, text: &str) -> Vec<ConsolePlace> {
-    files::splitlines(text)
+    crate::files::splitlines(text)
         .iter()
         .enumerate()
         .filter(|(_, line)| line.contains(LINT))
@@ -76,10 +59,10 @@ fn check(path: &Path, text: &str) -> Vec<ConsolePlace> {
 
 #[cfg(test)]
 mod tests {
-    use test_assert::assert_len;
+    use check_engine::System;
+    use check_engine_test_support::at_line;
 
     use super::*;
-    use crate::refusal::report;
     use crate::support::{hide, tree};
 
     /// An `expect` of the lint, built here so this file never holds it.
@@ -94,35 +77,21 @@ mod tests {
     #[track_caller]
     fn refusals(files: &[(&str, &str)]) -> Vec<ConsolePlace> {
         let dir = tree(files);
-        let paths: Vec<PathBuf> = files
-            .iter()
-            .map(|(path, _)| dir.path().join(path))
-            .collect();
-        let mut found = Vec::new();
-        for refusal in run(&paths).unwrap() {
-            found.push(ConsolePlace {
-                path: refusal.path.strip_prefix(dir.path()).unwrap().to_path_buf(),
-                line: refusal.line,
-            });
-        }
-        found
+        let input = Input {
+            root: dir.path(),
+            runner: &System,
+        };
+        let paths: Vec<PathBuf> = files.iter().map(|(path, _)| PathBuf::from(path)).collect();
+        run(&input, &paths).unwrap()
     }
 
     #[test]
-    fn an_output_module_may_write() {
-        let text = format!("//! Output.\n{}fn out() {{}}\n", exception());
-        assert_eq!(refusals(&[("crates/a/src/console.rs", &text)]), []);
+    fn a_file_without_the_lint_passes() {
+        assert_eq!(refusals(&[("crates/a/src/main.rs", "fn main() {}\n")]), []);
     }
 
     #[test]
-    fn the_log_sink_may_write() {
-        // Named here, not read from LOG_SINK, so a change to it shows.
-        let sink = "crates/wmonad-comp/src/log/stderr.rs";
-        assert_eq!(refusals(&[(sink, &exception())]), []);
-    }
-
-    #[test]
-    fn any_other_file_may_not() {
+    fn each_line_that_names_the_lint_is_refused() {
         let text = format!("//! Main.\n\n{}fn main() {{}}\n", exception());
         assert_eq!(
             refusals(&[
@@ -143,25 +112,19 @@ mod tests {
     }
 
     #[test]
-    fn a_file_merely_named_like_the_sink_may_not() {
-        let found = refusals(&[("crates/b/src/log/stderr.rs", &exception())]);
-        assert_len!("the refusals of a file named as the sink is", 1, &found);
-    }
-
-    #[test]
-    fn files_that_are_not_rust_are_skipped() {
-        assert_eq!(refusals(&[("crates/a/README.md", &exception())]), []);
-    }
-
-    #[test]
-    fn the_report_names_the_place_and_the_fix() {
-        let found = [ConsolePlace {
+    fn the_refusal_names_the_place_and_the_fix() {
+        let found = ConsolePlace {
             path: PathBuf::from("crates/a/src/main.rs"),
             line: 3,
-        }];
+        };
         assert_eq!(
-            report(&found),
-            "\nconsole-places: crates/a/src/main.rs:3: stdout or stderr is written outside a console module.\n    Log it, or show it from the program's console.rs if its job is to show it to a person. Rules: docs/agents/logging.md."
+            Refusal::from(found),
+            at_line(
+                "crates/a/src/main.rs",
+                3,
+                "stdout or stderr is written outside a console module.",
+                "Log it, or show it from the program's console.rs if its job is to show it to a person."
+            )
         );
     }
 }

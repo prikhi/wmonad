@@ -270,6 +270,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "check-engine"
+version = "0.0.0"
+dependencies = [
+ "clap",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "test-assert",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "check-engine-test-support"
+version = "0.0.0"
+dependencies = [
+ "check-engine",
+ "tempfile",
+ "test-assert",
+]
+
+[[package]]
 name = "clap"
 version = "4.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2555,6 +2577,8 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 name = "xtask"
 version = "0.0.0"
 dependencies = [
+ "check-engine",
+ "check-engine-test-support",
  "clap",
  "insta",
  "prost-reflect",

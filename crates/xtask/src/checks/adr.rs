@@ -8,13 +8,15 @@
 //! dated list items.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::files::{self, FilesError};
-use crate::refusal::Refusal;
+use check_engine::files::{self, ReadError};
+use check_engine::{Input, Place, Refusal};
+
+use crate::files::splitlines;
 use crate::regexes::pattern;
 
 const HEADINGS: [&str; 6] = [
@@ -57,57 +59,58 @@ pub(crate) enum AdrProblem {
     Amendment,
 }
 
-impl Refusal for Adr {
-    const CHECK: &'static str = "adr";
-    const TRAILER: &'static str = "\nAn ADR holds one decision with its evidence and the simplest alternative,\nargued at its strongest. The template and the rules for proposing,\naccepting and superseding an ADR are in docs/adr/README.md.\n\n";
-
-    fn place(&self) -> String {
-        self.path.display().to_string()
+impl AdrProblem {
+    /// What is wrong, as a sentence.
+    fn what(&self) -> String {
+        match self {
+            Self::Name => "the file name is not NNNN-kebab-title.md.".to_owned(),
+            Self::Missing(heading) => format!("it lacks the heading '## {heading}'."),
+            Self::Empty(heading) => format!("the {heading} section is empty."),
+            Self::Status => "the Status is not one the process knows.".to_owned(),
+            Self::Amendment => "the Amendments section is not a list of dated items.".to_owned(),
+        }
     }
 
-    fn what(&self) -> String {
-        match self.problem {
-            AdrProblem::Name => "the file name is not NNNN-kebab-title.md.".to_owned(),
-            AdrProblem::Missing(heading) => format!("it lacks the heading '## {heading}'."),
-            AdrProblem::Empty(heading) => format!("the {heading} section is empty."),
-            AdrProblem::Status => "the Status is not one the process knows.".to_owned(),
-            AdrProblem::Amendment => {
-                "the Amendments section is not a list of dated items.".to_owned()
+    /// How to fix it, as a sentence.
+    const fn fix(&self) -> &'static str {
+        match self {
+            Self::Name => {
+                "Rename it to the next free number and a short title in lower case, joined by dashes."
+            }
+            Self::Missing(_) => "Add the section; the template lists all six.",
+            Self::Empty(_) => {
+                "Give the sources with the date you read them, or the measurements, and argue the simplest alternative."
+            }
+            Self::Status => {
+                "Write Proposed, Accepted, Rejected or 'Superseded by NNNN' as the section's first line."
+            }
+            Self::Amendment => {
+                "Write one list item for each amendment: '- YYYY-MM-DD: what changed (#N).' Indent a second line by two spaces."
             }
         }
     }
+}
 
-    fn fix(&self) -> String {
-        match self.problem {
-            AdrProblem::Name => "Rename it to the next free number and a short title in lower case, joined by dashes.",
-            AdrProblem::Missing(_) => "Add the section; the template lists all six.",
-            AdrProblem::Empty(_) => "Give the sources with the date you read them, or the measurements, and argue the simplest alternative.",
-            AdrProblem::Status => "Write Proposed, Accepted, Rejected or 'Superseded by NNNN' as the section's first line.",
-            AdrProblem::Amendment => "Write one list item for each amendment: '- YYYY-MM-DD: what changed (#N).' Indent a second line by two spaces.",
-        }
-        .to_owned()
+impl From<Adr> for Refusal {
+    fn from(adr: Adr) -> Self {
+        Self::new(Place::File(adr.path), adr.problem.what(), adr.problem.fix())
     }
 }
 
-/// Check `paths`, or every ADR git knows about when there are none.
+/// The problems of the ADRs `paths`, from the root.
 ///
 /// # Errors
 ///
-/// Fails when the ADRs cannot be listed or read.
-pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<Adr>, FilesError> {
-    files::in_each(
-        paths,
-        &["docs/adr/[0-9]*.md"],
-        |_| true,
-        |path, text| {
-            let problems = check(&path.to_string_lossy(), text);
-            let refused = problems.into_iter().map(|problem| Adr {
-                path: path.to_path_buf(),
-                problem,
-            });
-            refused.collect()
-        },
-    )
+/// Fails when a file cannot be read.
+pub(crate) fn run(input: &Input<'_>, paths: &[PathBuf]) -> Result<Vec<Adr>, ReadError> {
+    files::each(input.root, paths, |path: &Path, text| {
+        let problems = check(&path.to_string_lossy(), text);
+        let refused = problems.into_iter().map(|problem| Adr {
+            path: path.to_path_buf(),
+            problem,
+        });
+        refused.collect()
+    })
 }
 
 /// Every problem in one ADR, named `name`, with `text`.
@@ -163,7 +166,7 @@ fn sections(text: &str) -> BTreeMap<String, Vec<&str>> {
     let mut found: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     let mut current: Option<String> = None;
     let mut fence = false;
-    for line in files::splitlines(text) {
+    for line in splitlines(text) {
         if line.trim_start().starts_with("```") {
             fence = !fence;
         }
@@ -189,7 +192,6 @@ fn has_text(lines: &[&str]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::refusal::report;
 
     /// An ADR with every section, with `status` as its Status line.
     fn record(status: &str) -> String {
@@ -323,40 +325,61 @@ mod tests {
     }
 
     #[test]
-    fn the_report_names_each_problem_and_its_fix() {
-        let refusals = vec![
-            Adr {
-                path: PathBuf::from("x.md"),
-                problem: AdrProblem::Name,
-            },
-            Adr {
-                path: PathBuf::from("x.md"),
-                problem: AdrProblem::Missing("Status"),
-            },
-            Adr {
-                path: PathBuf::from("x.md"),
-                problem: AdrProblem::Empty("Evidence"),
-            },
-            Adr {
-                path: PathBuf::from("x.md"),
-                problem: AdrProblem::Status,
-            },
-            Adr {
-                path: PathBuf::from("x.md"),
-                problem: AdrProblem::Amendment,
-            },
+    fn each_refusal_names_the_file_the_problem_and_its_fix() {
+        let problems = [
+            AdrProblem::Name,
+            AdrProblem::Missing("Status"),
+            AdrProblem::Empty("Evidence"),
+            AdrProblem::Status,
+            AdrProblem::Amendment,
         ];
+        let refusals: Vec<Refusal> = problems
+            .into_iter()
+            .map(|problem| {
+                Refusal::from(Adr {
+                    path: PathBuf::from("x.md"),
+                    problem,
+                })
+            })
+            .collect();
+        let fix =
+            |what: &str, fix: &str| Refusal::new(Place::File(PathBuf::from("x.md")), what, fix);
         assert_eq!(
-            report(&refusals),
-            "\nadr: x.md: the file name is not NNNN-kebab-title.md.\n    Rename it to the next free number and a short title in lower case, joined by dashes.\nadr: x.md: it lacks the heading '## Status'.\n    Add the section; the template lists all six.\nadr: x.md: the Evidence section is empty.\n    Give the sources with the date you read them, or the measurements, and argue the simplest alternative.\nadr: x.md: the Status is not one the process knows.\n    Write Proposed, Accepted, Rejected or 'Superseded by NNNN' as the section's first line.\nadr: x.md: the Amendments section is not a list of dated items.\n    Write one list item for each amendment: '- YYYY-MM-DD: what changed (#N).' Indent a second line by two spaces."
+            refusals,
+            [
+                fix(
+                    "the file name is not NNNN-kebab-title.md.",
+                    "Rename it to the next free number and a short title in lower case, joined by dashes."
+                ),
+                fix(
+                    "it lacks the heading '## Status'.",
+                    "Add the section; the template lists all six."
+                ),
+                fix(
+                    "the Evidence section is empty.",
+                    "Give the sources with the date you read them, or the measurements, and argue the simplest alternative."
+                ),
+                fix(
+                    "the Status is not one the process knows.",
+                    "Write Proposed, Accepted, Rejected or 'Superseded by NNNN' as the section's first line."
+                ),
+                fix(
+                    "the Amendments section is not a list of dated items.",
+                    "Write one list item for each amendment: '- YYYY-MM-DD: what changed (#N).' Indent a second line by two spaces."
+                ),
+            ]
         );
     }
 
     #[test]
-    fn run_reads_the_files_it_is_given() {
-        let dir = crate::support::tree(&[("0001-a-decision.md", &record("Maybe"))]);
-        let path = dir.path().join("0001-a-decision.md");
-        let found = run(std::slice::from_ref(&path)).unwrap();
+    fn run_reads_the_files_it_is_given_from_the_root() {
+        let dir = crate::support::tree(&[("docs/adr/0001-a-decision.md", &record("Maybe"))]);
+        let input = Input {
+            root: dir.path(),
+            runner: &check_engine::System,
+        };
+        let path = PathBuf::from("docs/adr/0001-a-decision.md");
+        let found = run(&input, std::slice::from_ref(&path)).unwrap();
         assert_eq!(
             found,
             [Adr {

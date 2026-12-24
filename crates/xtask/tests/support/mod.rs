@@ -13,25 +13,7 @@ use std::process::{Command, Output};
 use tempfile::TempDir;
 use test_assert::{assert_exit, hint};
 
-/// Write `text` to `path`, making its folders first.
-#[track_caller]
-pub(crate) fn write_file(path: &Path, text: &str) {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).expect("make the file's folders");
-    }
-    fs::write(path, text).expect("write the file");
-}
-
-/// A fresh scratch folder holding `files`, each a path under the folder
-/// and its text.
-#[track_caller]
-pub(crate) fn tree(files: &[(&str, &str)]) -> TempDir {
-    let dir = tempfile::tempdir().expect("make a scratch folder");
-    for (path, text) in files {
-        write_file(&dir.path().join(path), text);
-    }
-    dir
-}
+pub(crate) use check_engine_test_support::{tree, write_file};
 
 /// Write a shell script with `body` to `path` and make it executable,
 /// to stand in for a tool a check runs.
@@ -52,16 +34,7 @@ pub(crate) fn hide(text: &str, words: &[(&str, &str)]) -> String {
     })
 }
 
-/// `command` with every inherited `GIT_*` variable removed, so a git hook
-/// that runs the tests cannot point git at the real repository.
-pub(crate) fn without_git_env(command: &mut Command) -> &mut Command {
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("GIT_") {
-            command.env_remove(name);
-        }
-    }
-    command
-}
+pub(crate) use check_engine::files::without_git_env;
 
 /// A scratch git repository on branch `master`, which git reaches with no
 /// inherited `GIT_*` variables and no global or system config, so a hook,

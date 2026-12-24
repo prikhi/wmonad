@@ -4,8 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::files::{self, FilesError};
-use crate::refusal::Refusal;
+use check_engine::files::{self, ReadError};
+use check_engine::{Input, Place, Refusal};
 
 const EM_DASH: char = '\u{2014}';
 
@@ -18,35 +18,28 @@ pub(crate) struct EmDash {
     pub(crate) line: usize,
 }
 
-impl Refusal for EmDash {
-    const CHECK: &'static str = "no-em-dash";
-
-    fn place(&self) -> String {
-        format!("{}:{}", self.path.display(), self.line)
-    }
-
-    fn what(&self) -> String {
-        "the line has an em-dash.".to_owned()
-    }
-
-    fn fix(&self) -> String {
-        "Write two sentences, or use a colon or a list (docs/agents/docs-style.md).".to_owned()
+impl From<EmDash> for Refusal {
+    fn from(dash: EmDash) -> Self {
+        Self::new(
+            Place::Line(dash.path, dash.line),
+            "the line has an em-dash.",
+            "Write two sentences, or use a colon or a list.",
+        )
     }
 }
 
-/// Check `paths`, or every Markdown file git knows about when there are
-/// none.
+/// The em-dashes in `paths`, from the root.
 ///
 /// # Errors
 ///
-/// Fails when the files cannot be listed or read.
-pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<EmDash>, FilesError> {
-    files::in_each(paths, &["*.md"], |_| true, check)
+/// Fails when a file cannot be read.
+pub(crate) fn run(input: &Input<'_>, paths: &[PathBuf]) -> Result<Vec<EmDash>, ReadError> {
+    files::each(input.root, paths, check)
 }
 
 /// The em-dashes in one file's text.
 fn check(path: &Path, text: &str) -> Vec<EmDash> {
-    files::universal_lines(text)
+    crate::files::universal_lines(text)
         .into_iter()
         .enumerate()
         .filter(|(_, line)| line.contains(EM_DASH))
@@ -59,8 +52,10 @@ fn check(path: &Path, text: &str) -> Vec<EmDash> {
 
 #[cfg(test)]
 mod tests {
+    use check_engine::System;
+    use check_engine_test_support::at_line;
+
     use super::*;
-    use crate::refusal::report;
 
     fn refusals(text: &str) -> Vec<EmDash> {
         check(Path::new("page.md"), text)
@@ -82,16 +77,25 @@ mod tests {
             }]
         );
         assert_eq!(
-            report(&found),
-            "\nno-em-dash: page.md:2: the line has an em-dash.\n    Write two sentences, or use a colon or a list (docs/agents/docs-style.md)."
+            Refusal::from(found.into_iter().next().unwrap()),
+            at_line(
+                "page.md",
+                2,
+                "the line has an em-dash.",
+                "Write two sentences, or use a colon or a list."
+            )
         );
     }
 
     #[test]
     fn run_reads_the_files_it_is_given() {
-        let dir = crate::support::tree(&[("ok.md", "Fine.\n"), ("dash.md", "A \u{2014} b.\n")]);
-        let (clean, dashed) = (dir.path().join("ok.md"), dir.path().join("dash.md"));
-        let found = run(&[clean.clone(), dashed.clone()]).unwrap();
+        let dir = crate::support::tree(&[("ok.md", "Fine.\n"), ("a/dash.md", "A \u{2014} b.\n")]);
+        let input = Input {
+            root: dir.path(),
+            runner: &System,
+        };
+        let (clean, dashed) = (PathBuf::from("ok.md"), PathBuf::from("a/dash.md"));
+        let found = run(&input, &[clean.clone(), dashed.clone()]).unwrap();
         assert_eq!(
             found,
             [EmDash {
@@ -99,7 +103,7 @@ mod tests {
                 line: 1
             }]
         );
-        assert_eq!(run(&[clean]).unwrap(), []);
+        assert_eq!(run(&input, &[clean]).unwrap(), []);
     }
 
     #[test]

@@ -8,9 +8,14 @@ default:
 
 # Format check, Markdown lint, spelling, rule files, prose, doc snippets,
 # and the checks' own tests and mutation runs for what the branch changes
-# (pre-push), within its time budget (checks/test-budgets.toml).
+# (pre-push). The steps that always run share one time budget, and each
+# step that runs only for some branches has its own, the mutation run's
+# growing with the mutants in the diff (checks/test-budgets.toml).
 check-fast:
     cargo run -q --locked -p xtask -- budget check-fast -- just _check-fast
+    cargo run -q --locked -p xtask -- budget unsafe-crates -- cargo run -q --locked -p xtask -- unsafe-crates --since origin/master
+    cargo run -q --locked -p xtask -- budget lint-settings -- just _lint-settings
+    just _mutants-xtask
 
 [private]
 _check-fast:
@@ -43,9 +48,6 @@ _check-fast:
     # The examples in doc comments, which nextest does not run.
     cargo test --workspace --doc --locked
     cargo deny --offline check licenses bans sources
-    cargo run -q --locked -p xtask -- unsafe-crates --since origin/master
-    just _lint-settings
-    just _mutants-xtask
 
 # The lint settings' table tests and their mutants, when the branch
 # changes a setting, checks/ or what they depend on (CI asks the same).
@@ -61,21 +63,31 @@ _lint-settings:
         echo "No lint setting changed since origin/master: skipped their tests and mutants."
     fi
 
-# Mutation run over the xtask lines changed against master: each mutant
-# must make a test fail. CI runs these on a pull request, and every
-# mutant on master.
+# Mutation run over the lines changed against master in xtask, its check
+# engine and the test assertions (ADR 0037): each mutant must make a test
+# fail. Each mutant runs the tests of all four, since xtask's tests are the
+# ones that see the engine's output. CI runs these on a pull request, and every mutant on master.
 [private]
 _mutants-xtask:
     #!/usr/bin/env bash
     set -euo pipefail
     diff=$(mktemp)
     trap 'rm -f "$diff"' EXIT
-    git diff origin/master -- crates/xtask >"$diff"
+    git diff origin/master -- crates/xtask crates/check-engine crates/check-engine-test-support crates/test-assert >"$diff"
     if [[ -s $diff ]]; then
         # A quarter of the cores: 8 jobs ran 105 mutants in 65 s on 32
         # cores, against about 120 s for one, and 16 jobs in 85 s.
         jobs=$(( $(nproc) / 4 ))
-        cargo mutants -p xtask --test-tool nextest --in-diff "$diff" --jobs "$(( jobs > 0 ? jobs : 1 ))"
+        crates=(xtask check-engine check-engine-test-support test-assert)
+        packages=() tests=()
+        for crate in "${crates[@]}"; do
+            packages+=(-p "$crate")
+            tests+=(--test-package "$crate")
+        done
+        # The budget grows with the mutants in the diff (checks/test-budgets.toml).
+        count=$(cargo mutants "${packages[@]}" --in-diff "$diff" --list | wc -l)
+        cargo run -q --locked -p xtask -- budget mutants --units "$count" -- \
+            cargo mutants "${packages[@]}" "${tests[@]}" --test-tool nextest --in-diff "$diff" --jobs "$(( jobs > 0 ? jobs : 1 ))"
     fi
 
 # Everything CI runs on master: the flake checks and every mutant.
