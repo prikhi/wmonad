@@ -22,7 +22,6 @@ use wmonad_comp::chords::ReservedAction;
 use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{Level, Value};
 use wmonad_comp::wm::exchange::Agreed;
-use wmonad_comp::wm::supervisor::WmCommand;
 use wmonad_comp::wm::tap::Direction;
 use wmonad_proto::generated::outputs::{Connected, Rect};
 use wmonad_proto::generated::session::{
@@ -686,10 +685,7 @@ fn waits_a_supervised_wm_joins_and_gets_its_first_cycle() {
     let folder = tempfile::tempdir().expect("a scratch folder");
     let record = folder.path().join("sent");
     let program = FakeWmProgram::hello_recording(vec![version(1, 0)], &record);
-    headless.supervise_wm(WmCommand {
-        program: FakeWmProgram::PROGRAM.into(),
-        args: program.args().iter().map(Into::into).collect(),
-    });
+    headless.supervise_wm(program.command());
     // The answer to the hello, the session start, then the first cycle.
     let wanted = [
         HelloAck::FRAME_TYPE,
@@ -714,10 +710,7 @@ fn waits_a_wm_that_breaks_the_protocol_is_ended_and_started_again() {
     let folder = tempfile::tempdir().expect("a scratch folder");
     let log = folder.path().join("log");
     let program = FakeWmProgram::hello_then_garbage(vec![version(1, 0)], &log);
-    headless.supervise_wm(WmCommand {
-        program: FakeWmProgram::PROGRAM.into(),
-        args: program.args().iter().map(Into::into).collect(),
-    });
+    headless.supervise_wm(program.command());
     let ended = ["started", "ended"].repeat(3);
     until_filled(
         "third end of the WM that breaks the protocol",
@@ -744,10 +737,7 @@ fn waits_the_tap_hears_every_byte_between_the_compositor_and_its_wm() {
     let record = folder.path().join("sent");
     let versions = vec![version(1, 0)];
     let program = FakeWmProgram::hello_recording(versions.clone(), &record);
-    headless.supervise_wm(WmCommand {
-        program: FakeWmProgram::PROGRAM.into(),
-        args: program.args().iter().map(Into::into).collect(),
-    });
+    headless.supervise_wm(program.command());
     // Set after the supervisor started: the hello and the session must
     // still reach the same tap.
     headless.set_wm_tap(std::rc::Rc::<RecordingTap>::clone(&tap));
