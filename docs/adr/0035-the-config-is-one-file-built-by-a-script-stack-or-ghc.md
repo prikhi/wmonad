@@ -152,4 +152,4 @@ untracked-files trap needs care (#454).
 ## Amendments
 
 - 2026-12-24: a missing config starts the stock WM built into `wmonad`, in
-  place of building an example config, on the owner's ruling on #26 (#26).
+  place of building an example config, on the owner's ruling on #26 (#497).
