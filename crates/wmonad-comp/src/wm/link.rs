@@ -12,8 +12,10 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use smithay::desktop::Window;
-use smithay::reexports::calloop::LoopHandle;
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+use smithay::reexports::calloop::{LoopHandle, RegistrationToken};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use tracing::level_filters::LevelFilter;
 use tracing::{debug, info, info_span, warn};
 use wmonad_proto::generated::log::LogBatch;
 use wmonad_proto::generated::outputs::{Connected, Rect};
@@ -30,7 +32,7 @@ use super::supervisor::{
 };
 use super::tap::{Tap, TapSlot};
 use crate::control::toplevel_names;
-use crate::log::{Clock, Process, SystemClock};
+use crate::log::{Clock, Due, FloodGuard, FloodPolicy, Process, ResetCause, SystemClock};
 use crate::state::{Comp, Session};
 
 /// The WM's session, if one is joined, and the windows it knows by id.
@@ -44,6 +46,13 @@ pub(crate) struct WmLink {
     windows: BTreeMap<u64, Window>,
     /// The id the next window gets.
     next: u64,
+    /// The joined WM's flood guard, and what runs it.
+    flood: Option<Flood>,
+    /// What the flood guard of each WM that joins keeps to.
+    pub(crate) flood_policy: FloodPolicy,
+    /// The generation of the last log filter sent to a WM. Each filter
+    /// sent gets the next, so a batch names the filter it was made under.
+    sent_generation: u64,
 }
 
 impl Default for WmLink {
@@ -54,7 +63,34 @@ impl Default for WmLink {
             tap: TapSlot::new(),
             windows: BTreeMap::new(),
             next: 1,
+            flood: None,
+            flood_policy: FloodPolicy::default(),
+            sent_generation: 0,
         }
+    }
+}
+
+/// A joined WM's flood guard, the clock its session runs on, and the timer
+/// that ends a lowering. Dropping it stops the timer.
+struct Flood {
+    guard: FloodGuard,
+    clock: Box<dyn Clock>,
+    handle: LoopHandle<'static, Session>,
+    timer: Option<RegistrationToken>,
+}
+
+impl Flood {
+    /// Stop the timer that would end a lowering, if one runs.
+    fn stop_timer(&mut self) {
+        if let Some(timer) = self.timer.take() {
+            self.handle.remove(timer);
+        }
+    }
+}
+
+impl Drop for Flood {
+    fn drop(&mut self) {
+        self.stop_timer();
     }
 }
 
@@ -126,18 +162,19 @@ impl Comp {
     /// output and window, then each change as it comes. A WM that was
     /// joined before is closed, and nothing of its session applies from
     /// then on. `clock` gives each cycle its `now`, on
-    /// the clock the WM's session start came from.
+    /// the clock the WM's session start came from, and times the WM's flood
+    /// guard.
     pub(crate) fn join_wm(
         &mut self,
         handle: &LoopHandle<'static, Session>,
         agreed: Agreed,
-        clock: impl Clock,
+        clock: impl Clock + Clone,
         stop: Option<WmStop>,
     ) {
         let open = WmSession::open(
             handle,
             agreed,
-            clock,
+            clock.clone(),
             Rc::<TapSlot>::clone(&self.wm.tap),
             |report, session: &mut Session| match report {
                 SessionReport::Commands { seq, commands } => session.comp.apply(seq, commands),
@@ -147,6 +184,7 @@ impl Comp {
                 // supervisor starts it again.
                 SessionReport::Ended(_) => {
                     session.comp.wm.session = None;
+                    session.comp.wm.flood = None;
                     if let Some(ended) = session.comp.wm.stop.take() {
                         ended.stop();
                     }
@@ -167,6 +205,13 @@ impl Comp {
             info!("a new WM joined; the session of the one before ends");
             old.close();
         }
+        // A WM that joins starts on the live filter, with a guard of its own.
+        self.wm.flood = Some(Flood {
+            guard: FloodGuard::new(self.wm.flood_policy),
+            clock: Box::new(clock),
+            handle: handle.clone(),
+            timer: None,
+        });
         // Ahead of the first cycle, so the WM logs under it from the start.
         self.send_wm_log_filter();
         if let Some(old) = std::mem::replace(&mut self.wm.stop, stop) {
@@ -181,18 +226,107 @@ impl Comp {
         }
     }
 
-    /// Send the joined WM the live log filter, if there are both.
-    pub(crate) fn send_wm_log_filter(&self) {
-        if let (Some(session), Some(filter)) = (&self.wm.session, &self.log_filter) {
-            let (generation, directives) = filter.current_with_generation();
-            session.send_log_filter(&log::filter_set(generation, &directives));
+    /// Send the joined WM the live log filter, if there are both, lowered
+    /// to `info` while its flood guard says so, as the next generation.
+    pub(crate) fn send_wm_log_filter(&mut self) {
+        let (Some(_), Some(filter)) = (&self.wm.session, &self.log_filter) else {
+            return;
+        };
+        let live = filter.current();
+        let lowered = self.wm.flood.as_ref().is_some_and(|f| f.guard.lowered());
+        let directives = if lowered {
+            live.at_most(LevelFilter::INFO)
+        } else {
+            live
+        };
+        self.wm.sent_generation += 1;
+        if let Some(session) = &self.wm.session {
+            session.send_log_filter(&log::filter_set(self.wm.sent_generation, &directives));
+        }
+    }
+
+    /// Start the joined WM's flood guard over, as after a change to the live
+    /// filter. The caller sends the WM the filter.
+    pub(crate) fn reset_flood(&mut self) {
+        if let Some(flood) = &mut self.wm.flood {
+            flood.stop_timer();
+            flood.guard.reset(ResetCause::LogLevel);
+        }
+    }
+
+    /// Count a batch's `records` against the WM's flood guard, and send it
+    /// the lowered filter when they flood, with a timer to end the lowering.
+    fn watch_flood(&mut self, records: u64) {
+        if !self.wm_filter_lowers() {
+            return;
+        }
+        let Some(flood) = &mut self.wm.flood else {
+            return;
+        };
+        let Some(window) = flood.guard.records(flood.clock.mono(), records) else {
+            return;
+        };
+        let timer = flood.handle.insert_source(
+            Timer::from_duration(window),
+            |_, (), session: &mut Session| session.comp.flood_due(),
+        );
+        match timer {
+            Ok(timer) => flood.timer = Some(timer),
+            Err(err) => {
+                // Without its timer the lowering would never end.
+                warn!(%err, "the flood guard's timer could not start; the WM keeps the live filter");
+                flood.guard.reset(ResetCause::NoTimer);
+                return;
+            }
+        }
+        self.send_wm_log_filter();
+    }
+
+    /// Whether lowering would change the filter the WM is sent: whether the
+    /// live filter lets a target of the WM log above `info`. When it does
+    /// not, a flood is of records the lowering could not stop, and the
+    /// guard leaves it to the WM's queue and its drop warning.
+    fn wm_filter_lowers(&self) -> bool {
+        self.log_filter
+            .as_ref()
+            .is_some_and(|filter| log::wm_above(&filter.current(), LevelFilter::INFO))
+    }
+
+    /// The flood guard's timer fired: end the lowering if its window has
+    /// passed, or wait for the rest of it.
+    fn flood_due(&mut self) -> TimeoutAction {
+        let Some(flood) = &mut self.wm.flood else {
+            return TimeoutAction::Drop;
+        };
+        match flood.guard.due(flood.clock.mono()) {
+            Due::Wait(rest) => TimeoutAction::ToDuration(rest),
+            Due::Live => {
+                flood.timer = None;
+                TimeoutAction::Drop
+            }
+            Due::Restored => {
+                flood.timer = None;
+                self.send_wm_log_filter();
+                TimeoutAction::Drop
+            }
         }
     }
 
     /// Merge the WM's log records into the hub, followed by a warning for
-    /// the records it dropped and one for targets it may not use. Without a
-    /// hub, as in tests, the records are dropped and the warnings logged.
-    fn merge_wm_log(&self, batch: LogBatch) {
+    /// the records it dropped and one for targets it may not use, and count
+    /// them all, dropped ones too, against the WM's flood guard.
+    fn merge_wm_log(&mut self, batch: LogBatch) {
+        let made = u64::try_from(batch.records.len())
+            .unwrap_or(u64::MAX)
+            .saturating_add(batch.dropped);
+        self.merge_wm_records(batch);
+        self.watch_flood(made);
+    }
+
+    /// Merge the WM's log records into the hub, then the compositor's
+    /// warnings about them. Without a hub, as in tests, the records are
+    /// dropped and the warnings logged.
+    fn merge_wm_records(&self, batch: LogBatch) {
         let dropped = batch.dropped;
         let (drafts, bad) = log::drafts(batch);
         let warnings = log::warnings(dropped, bad);

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use tracing_subscriber::Layer as _;
 use tracing_subscriber::layer::SubscriberExt;
-use wmonad_comp::log::{Directives, Hub, HubLayer, LiveFilter, LogRecord};
+use wmonad_comp::log::{Directives, Draft, Hub, HubLayer, LiveFilter, LogRecord, Value};
 
 use crate::clock::FakeClock;
 
@@ -34,4 +34,25 @@ pub fn capture(filter: &str, body: impl FnOnce()) -> Vec<Arc<LogRecord>> {
         .with(HubLayer::new(Arc::clone(&hub)).with_filter(LiveFilter::new(directives)));
     tracing::subscriber::with_default(subscriber, body);
     hub.ring()
+}
+
+/// The drafts of the records among `records` whose target is `target`,
+/// oldest first.
+#[must_use]
+pub fn of_target<'a>(records: &'a [Arc<LogRecord>], target: &str) -> Vec<&'a Draft> {
+    records
+        .iter()
+        .map(|record| record.draft())
+        .filter(|draft| draft.target.as_str() == target)
+        .collect()
+}
+
+/// The value of `draft`'s field `name`, if it has one.
+#[must_use]
+pub fn field<'a>(draft: &'a Draft, name: &str) -> Option<&'a Value> {
+    draft
+        .fields
+        .iter()
+        .find(|(known, _)| known == name)
+        .map(|(_, value)| value)
 }

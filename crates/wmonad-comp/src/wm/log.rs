@@ -3,10 +3,10 @@
 //! filter the WM is sent, and the WM's records, merged into the hub.
 //!
 //! The WM gets the live filter's default and its directives for `wm` and
-//! `user` targets, the only roots its records have, with the filter's
-//! generation. Each record of a batch becomes a record of the WM in the
-//! hub, whatever filter generation it was made under: the WM filtered it
-//! already. A target outside `wm` and `user`, one that is no target, or
+//! `user` targets, the only roots its records have, under the generation
+//! the caller gives it. Each record of a batch becomes a record of the WM
+//! in the hub, whatever filter generation it was made under: the WM
+//! filtered it already. A target outside `wm` and `user`, one that is no target, or
 //! `wm.stderr`, which only the WM's captured stderr has, comes in as `wm`,
 //! with the target it had as a field, so no record is lost to a WM's
 //! mistake and none poses as another source.
@@ -48,6 +48,22 @@ pub fn filter_set(generation: u64, directives: &Directives) -> LogFilterSet {
             })
             .collect(),
     }
+}
+
+/// Whether `directives` let a record of the WM through above `most`.
+///
+/// That is a `wm` or `user` target whose level is above it, by its own
+/// directive, one above it, or the default. A directive for another root
+/// never matters.
+#[must_use]
+pub fn wm_above(directives: &Directives, most: LevelFilter) -> bool {
+    WM_ROOTS
+        .iter()
+        .any(|root| directives.level_for(root) > most)
+        || directives
+            .targets()
+            .iter()
+            .any(|(target, level)| under_wm_roots(target.as_str()) && *level > most)
 }
 
 /// The WM's records of `batch`, as drafts for the hub, oldest first, and
@@ -256,6 +272,22 @@ mod tests {
                 ],
             }
         );
+    }
+
+    #[test]
+    fn only_the_wms_own_levels_decide_whether_it_logs_above_a_level() {
+        for (text, above) in [
+            ("debug", true),
+            ("info,wm.layout=debug", true),
+            ("info,user.mine=trace", true),
+            ("warn,wm=debug", true),
+            // Positive controls: the WM's roots at info or quieter.
+            ("info", false),
+            ("debug,wm=info,user=info", false),
+            ("trace,wm=warn,user=off,comp=trace,smithay=trace", false),
+        ] {
+            assert_eq!(wm_above(&parsed(text), LevelFilter::INFO), above, "{text}");
+        }
     }
 
     #[test]

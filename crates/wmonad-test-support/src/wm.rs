@@ -9,6 +9,8 @@ use std::io::{ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
+use crate::process::readable;
+
 use wmonad_comp::wm::exchange::Agreed;
 use wmonad_comp::wm::supervisor::WmCommand;
 use wmonad_proto::frame::{self, HELLO_CAP, MAGIC};
@@ -195,6 +197,16 @@ impl FakeWm {
             }
             self.read_more();
         }
+    }
+
+    /// Whether the compositor sent something the fake has not read yet, or
+    /// closed its end, without waiting. A test that drives the compositor
+    /// on its own thread checks this before it reads, since a read would
+    /// wait on a compositor that cannot run.
+    #[must_use]
+    #[track_caller]
+    pub fn has_input(&self) -> bool {
+        !self.input.is_empty() || readable(&self.stream, Duration::ZERO)
     }
 
     /// Send `message` as one frame.
