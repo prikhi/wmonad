@@ -40,6 +40,19 @@ fn write(sink: &mut JsonlSink, message: &str) -> std::io::Result<()> {
     sink.write(&record, wall0())
 }
 
+/// Open the first session file in `dir` and write a line: the file and
+/// the link to it must then be all that `dir` shows.
+#[track_caller]
+fn first_line_written(dir: &Path) -> JsonlSink {
+    let mut sink = assert_ok!(
+        "the sink opened in the folder",
+        JsonlSink::open(dir, JsonlCaps::default())
+    );
+    assert_ok!("the first line's write", write(&mut sink, "first"));
+    assert_eq!(names(dir), ["latest.jsonl", "wmonad-1.jsonl"]);
+    sink
+}
+
 #[test]
 fn the_defaults_are_twenty_mebibytes_and_five_files() {
     assert_eq!(ROTATE_BYTES, 20 * 1024 * 1024);
@@ -201,9 +214,7 @@ fn a_failed_link_leaves_no_staged_link() {
     let tmp = tempfile::tempdir().unwrap();
     // A non-empty directory where the link goes: the rename over it fails.
     fs::create_dir_all(tmp.path().join(LATEST).join("x")).unwrap();
-    let mut sink = JsonlSink::open(tmp.path(), JsonlCaps::default()).unwrap();
-    write(&mut sink, "first").unwrap();
-    assert_eq!(names(tmp.path()), ["latest.jsonl", "wmonad-1.jsonl"]);
+    let mut sink = first_line_written(tmp.path());
     let notes = sink.take_notes();
     assert_that!(
         "the sink's notes after a failed link",
@@ -227,9 +238,7 @@ fn a_stale_staged_link_is_replaced() {
     let tmp = tempfile::tempdir().unwrap();
     let staged = tmp.path().join(format!(".{LATEST}.{}", std::process::id()));
     symlink("nowhere", &staged).unwrap();
-    let mut sink = JsonlSink::open(tmp.path(), JsonlCaps::default()).unwrap();
-    write(&mut sink, "first").unwrap();
-    assert_eq!(names(tmp.path()), ["latest.jsonl", "wmonad-1.jsonl"]);
+    first_line_written(tmp.path());
 }
 
 #[test]

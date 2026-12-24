@@ -292,6 +292,7 @@ packaged.
 | `<wm binary> --probe` | each built WM binary: prints the version list its `Hello` sends, and exits. The front door calls it | M2 |
 | `<wm binary> --check` | each built WM binary: loads the config values (keymap, rules) and prints diagnostics without connecting. The rebuild runs it before switching | M1 |
 | `wmonad-compositor --nested`, `--headless N`, each with `--wm PROGRAM [ARG...]` | compositor flags that the front door and tests pass; `--wm` names the WM the supervisor starts. Users run `wmonad --nested` | M0 |
+| `wmonad-compositor --version` | the compositor: its version and the protocol version it speaks, as one line. `wmonad version` shows it | M0 |
 | `wmonad-replay [--shrink]` | developer tool in the repository, not packaged | M1 |
 
 The compositor learns the WM binary path from the front door as its
@@ -455,7 +456,8 @@ A manage cycle is one round of these messages:
   requests such as fullscreen, bound keys, outputs and timers.
 - `ManageFinish{seq, commands}` (WM to compositor) carries every
   decision: configure sizes, focus, close, the bind table, state blobs and
-  the status record. The cycle's log records are sent just before it.
+  the status record. The cycle's log records, when there are any,
+  follow it in one `LogBatch`, so the answer never waits behind them.
 - `RenderStart{seq, dimensions}` and `RenderFinish{seq, placements}` let
   the WM place windows after clients acknowledge their sizes. For
   example, the WM can center a urxvt that chose a size in whole character

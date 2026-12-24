@@ -6,7 +6,9 @@
 //! they go out in one `ManageStart`, unless a cycle is in flight, when
 //! they wait for its answer. The WM's `ManageFinish` for the cycle in
 //! flight is reported as the commands to apply together; one for another
-//! cycle is late and dropped.
+//! cycle is late and dropped. [`WmSession::send_log_filter`] sends the WM
+//! its log filter ahead of any cycle not yet sent, and each `LogBatch` the
+//! WM sends is reported as it comes.
 //!
 //! The socket is read and written without blocking, through one calloop
 //! source. What waits to be written is bounded at 32 MiB, two frames at
@@ -28,7 +30,7 @@ use thiserror::Error;
 use tracing::{debug, warn};
 use wmonad_proto::EncodeError;
 use wmonad_proto::frame::{self, FrameError};
-use wmonad_proto::generated::log::LogBatch;
+use wmonad_proto::generated::log::{LogBatch, LogFilterSet};
 use wmonad_proto::generated::session::{Command, Event, FRAME_CAP, ManageFinish};
 use wmonad_proto::wire::Framed;
 
@@ -50,6 +52,8 @@ pub enum SessionReport {
         /// Its commands.
         commands: Vec<Command>,
     },
+    /// A batch of the WM's log records, for the hub.
+    Log(LogBatch),
     /// The session ended, and its socket is shut down.
     Ended(SessionEnd),
 }
@@ -81,6 +85,9 @@ pub enum SessionEnd {
     /// A `ManageStart` did not encode.
     #[error("a ManageStart did not encode: {0}")]
     Encode(#[source] EncodeError),
+    /// A `LogFilterSet` did not encode.
+    #[error("a LogFilterSet did not encode: {0}")]
+    EncodeFilter(#[source] EncodeError),
 }
 
 /// Why a session could not open.
@@ -199,6 +206,32 @@ impl<D: 'static> WmSession<D> {
         schedule_flush(&self.shared);
     }
 
+    /// Send the WM its log filter: it is queued now, so it goes out ahead
+    /// of any cycle not yet started, and written on the loop's next idle
+    /// turn. After the end it goes nowhere.
+    pub fn send_log_filter(&self, set: &LogFilterSet) {
+        if self.ended() {
+            return;
+        }
+        let queued = {
+            frame::encode_frame(set)
+                .map_err(SessionEnd::EncodeFilter)
+                .and_then(|bytes| {
+                    if queue(&self.shared, bytes) {
+                        Ok(())
+                    } else {
+                        Err(SessionEnd::Hung)
+                    }
+                })
+        };
+        let handle = self.shared.state.borrow().handle.clone();
+        let shared = Rc::clone(&self.shared);
+        handle.insert_idle(move |data| match queued {
+            Ok(()) => write_out(&shared, data),
+            Err(why) => end(&shared, why, data),
+        });
+    }
+
     /// Whether the session ended.
     #[must_use]
     pub fn ended(&self) -> bool {
@@ -251,18 +284,21 @@ fn flush<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
     if length > FRAME_CAP as usize {
         return end(shared, SessionEnd::StartOverCap { length }, data);
     }
-    let over = {
-        let mut state = shared.state.borrow_mut();
-        let over = state.output.len() - state.written + bytes.len() > OUTPUT_CAP;
-        if !over {
-            state.output.extend(bytes);
-        }
-        over
-    };
-    if over {
+    if !queue(shared, bytes) {
         return end(shared, SessionEnd::Hung, data);
     }
     write_out(shared, data);
+}
+
+/// Add `bytes` to what waits to be written, unless that would take it past
+/// [`OUTPUT_CAP`]; whether they were added.
+fn queue<D: 'static>(shared: &Rc<Shared<D>>, bytes: Vec<u8>) -> bool {
+    let mut state = shared.state.borrow_mut();
+    let over = state.output.len() - state.written + bytes.len() > OUTPUT_CAP;
+    if !over {
+        state.output.extend(bytes);
+    }
+    !over
 }
 
 /// Write what waits until the socket would block. The socket's source
@@ -394,8 +430,10 @@ fn take_frames<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
                     }
                 }
             }
-            // The hub takes the WM's records with #443.
-            Ok(Taken::Batch(records)) => debug!(records, "dropped the WM's log batch"),
+            Ok(Taken::Batch(batch)) => {
+                let mut report = shared.report.borrow_mut();
+                report(SessionReport::Log(batch), data);
+            }
             Err(why) => return end(shared, why, data),
         }
     }
@@ -405,8 +443,8 @@ fn take_frames<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
 enum Taken {
     /// An answer to a cycle.
     Finish(ManageFinish),
-    /// A batch of log records, with how many it held.
-    Batch(usize),
+    /// A batch of log records.
+    Batch(LogBatch),
 }
 
 /// Read a frame as one the WM may send.
@@ -419,7 +457,7 @@ fn decode(frame: frame::Frame<'_>) -> Result<Taken, SessionEnd> {
     } else if frame.number == LogBatch::FRAME_TYPE {
         frame
             .message::<LogBatch>()
-            .map(|batch| Taken::Batch(batch.records.len()))
+            .map(Taken::Batch)
             .map_err(SessionEnd::Frame)
     } else {
         Err(SessionEnd::Unexpected(frame.number))
