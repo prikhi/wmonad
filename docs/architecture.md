@@ -695,6 +695,9 @@ version.
 ### 4.7 Backpressure
 
 Every queue is bounded, and nothing blocks the compositor's event loop.
+No log source gets a share of the ring or of a sink's queue: a source
+that obeys a filter is bounded where it listens, and any other only by
+the caps below (ADR 0038).
 
 | Where | Bound | On overflow |
 | --- | --- | --- |
@@ -703,6 +706,7 @@ Every queue is bounded, and nothing blocks the compositor's event loop.
 | Compositor to WM buffer | 32 MiB, two frames at the 16 MiB cap | WM treated as hung |
 | WM log output | 16 KiB per batch, 64 KiB per cycle, 4096-record queue | drop oldest, count in `dropped` |
 | Log hub ring | 10000 records or 4 MiB | drop oldest |
+| Each log record's message | 16 KiB | cut at a character boundary, `message_bytes` gives its length |
 | Each log sink's queue, one thread per sink | 8192 records or 4 MiB | drop oldest, then a `comp.log` warning with the count |
 | Control socket and log followers | per-client buffer | drop the client, or drop oldest with a notice |
 

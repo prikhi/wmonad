@@ -1,6 +1,7 @@
 //! Benchmarks of the log path (`docs/agents/testing.md`, "Measuring"): a
 //! record entering the hub, a tracing event that passes or fails the
-//! filter, both line forms, and a WM's full batch through the compositor.
+//! filter, both line forms, a WM's full batch through the compositor, and
+//! a record entering the hub while another thread floods it.
 //!
 //! A benchmark that cannot run fails loudly, never measures nothing: its
 //! setup and each measured call go through `test-assert`. A hint that a
@@ -9,6 +10,9 @@
 
 use std::io;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use divan::counter::ItemsCount;
 use divan::{Bencher, black_box};
@@ -70,6 +74,62 @@ fn hub() -> Arc<Hub> {
 fn hub_record(bencher: Bencher<'_, '_>) {
     let hub = hub();
     bencher.bench_local(|| hub.record(Process::Wm, black_box(draft())));
+}
+
+/// The gap between two lines of a [`Flood`], which with the record's own
+/// cost of about half a microsecond gives its rate.
+const LINE_GAP: Duration = Duration::from_micros(1);
+
+/// A thread that records into the hub at about 650,000 lines a second,
+/// the most a GHC program's stderr reached through a pipe (ADR 0038),
+/// until it ends.
+struct Flood {
+    stop: Arc<AtomicBool>,
+    thread: JoinHandle<()>,
+}
+
+impl Flood {
+    fn start(hub: &Arc<Hub>) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let target = assert_ok!("the stderr target", Target::new("wm.stderr"));
+        let thread = thread::spawn({
+            let hub = Arc::clone(hub);
+            let stop = Arc::clone(&stop);
+            move || {
+                while !stop.load(Ordering::Relaxed) {
+                    // A spin, not a sleep: a sleep wakes far too late.
+                    let next = Instant::now() + LINE_GAP;
+                    while Instant::now() < next {}
+                    let line = Draft::new(Level::Info, target.clone(), "a line".to_owned());
+                    hub.record(Process::Wm, line);
+                }
+            }
+        });
+        Self { stop, thread }
+    }
+
+    fn end(self) {
+        self.stop.store(true, Ordering::Relaxed);
+        assert_ok!("the flooding thread's join", self.thread.join());
+    }
+}
+
+/// One record per sample, so the slowest sample is the longest one call
+/// waited for the hub's lock.
+#[divan::bench(sample_size = 1, sample_count = 100_000)]
+fn hub_record_beside_a_flood(bencher: Bencher<'_, '_>) {
+    let hub = hub();
+    let flood = Flood::start(&hub);
+    bencher.bench_local(|| hub.record(Process::Comp, black_box(draft())));
+    flood.end();
+}
+
+/// The same samples as [`hub_record_beside_a_flood`], with no flood: the
+/// baseline it is read against.
+#[divan::bench(sample_size = 1, sample_count = 100_000)]
+fn hub_record_one_at_a_time(bencher: Bencher<'_, '_>) {
+    let hub = hub();
+    bencher.bench_local(|| hub.record(Process::Comp, black_box(draft())));
 }
 
 fn with_subscriber(bencher: Bencher<'_, '_>, run: fn()) {
