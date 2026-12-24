@@ -35,8 +35,8 @@ showcontent = true
 
 # A change users cannot see, such as a refactor of the CLI's code. It
 # stays in the changelog, so a release shows its internal changes too, and
-# its text must say why users see nothing (`xtask changelog` refuses one
-# without a reason).
+# its text must say why users see nothing (`xtask check changelog` refuses
+# one without a reason).
 [[tool.towncrier.type]]
 directory = "internal"
 name = "Internal changes"

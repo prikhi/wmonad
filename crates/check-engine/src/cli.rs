@@ -193,12 +193,7 @@ pub fn finish(name: &'static str, rules: Rules, result: Result<Vec<Refusal>, Cou
 /// report and return the exit code. A name that is no check's, or a check
 /// without what it needs, runs nothing and returns 2.
 #[must_use]
-pub fn run_checks(
-    entries: &[Entry],
-    root: &Path,
-    selection: Selection<'_>,
-    options: &Options,
-) -> u8 {
+fn run_checks(entries: &[Entry], root: &Path, selection: Selection<'_>, options: &Options) -> u8 {
     let registry = match Registry::new(entries) {
         Ok(registry) => registry,
         Err(err) => {

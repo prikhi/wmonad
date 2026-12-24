@@ -46,8 +46,7 @@ fn xtask_in(dir: Option<&Path>, args: &[&str]) -> Output {
 #[test]
 fn a_clean_file_passes_silently() {
     let dir = tree(&[("ok.md", "Fine: yes.\n")]);
-    let page = dir.path().join("ok.md");
-    let out = xtask(&["no-em-dash", page.to_str().expect("utf-8")]);
+    let out = xtask_in(Some(dir.path()), &["check", "no-em-dash", "ok.md"]);
     assert_exit!("the run on a clean file", 0, &out);
     assert_eq!(String::from_utf8_lossy(&out.stderr), "");
 }
@@ -55,7 +54,7 @@ fn a_clean_file_passes_silently() {
 #[test]
 fn a_refusal_exits_1_and_prints_where_what_and_how() {
     let dir = tree(&[("docs/dash.md", "A \u{2014} b.\n")]);
-    let out = xtask_in(Some(dir.path()), &["no-em-dash", "docs/dash.md"]);
+    let out = xtask_in(Some(dir.path()), &["check", "no-em-dash", "docs/dash.md"]);
     assert_exit!("the run on a file with the refused dash", 1, &out);
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
@@ -66,7 +65,7 @@ fn a_refusal_exits_1_and_prints_where_what_and_how() {
 #[test]
 fn a_check_that_cannot_run_exits_2_and_says_why() {
     let dir = tempfile::tempdir().expect("temp dir");
-    let out = xtask(&["agent-files", dir.path().to_str().expect("utf-8")]);
+    let out = xtask_in(Some(dir.path()), &["check", "agent-files"]);
     assert_exit!("the run on a folder without the agent files", 2, &out);
     assert_starts_with!(
         "what the run printed as errors",
@@ -81,7 +80,7 @@ fn property_caps_refuses_a_count_over_the_limit_in_its_budgets() {
         ("checks/test-budgets.toml", "[properties]\nmax-cases = 10\n"),
         ("props.rs", &hide("{w}(11)\n", &[("w", "with_c\u{61}ses")])),
     ]);
-    let out = xtask_in(Some(dir.path()), &["property-caps", "props.rs"]);
+    let out = xtask_in(Some(dir.path()), &["check", "property-caps", "props.rs"]);
     assert_exit!("the run on a property over the limit", 1, &out);
     let text = String::from_utf8_lossy(&out.stderr);
     assert_starts_with!(
@@ -99,7 +98,7 @@ fn property_caps_refuses_a_count_over_the_limit_in_its_budgets() {
 #[test]
 fn property_caps_reads_its_budgets_from_the_working_directory() {
     let dir = tree(&[("props.rs", "fn f() {}\n")]);
-    let run = || xtask_in(Some(dir.path()), &["property-caps", "props.rs"]);
+    let run = || xtask_in(Some(dir.path()), &["check", "property-caps", "props.rs"]);
     assert_exit!("the run in a folder without the budgets", 2, &run());
     write_file(
         &dir.path().join("checks/test-budgets.toml"),
@@ -112,7 +111,10 @@ fn property_caps_reads_its_budgets_from_the_working_directory() {
 fn no_sleep_runs_on_the_files_it_is_given() {
     let source = hide("fn t() { {s}(d); }\n", &[("s", "sle\u{65}p")]);
     let dir = tree(&[("crates/x/tests/a.rs", &source)]);
-    let out = xtask_in(Some(dir.path()), &["no-sleep", "crates/x/tests/a.rs"]);
+    let out = xtask_in(
+        Some(dir.path()),
+        &["check", "no-sleep", "crates/x/tests/a.rs"],
+    );
     assert_exit!("the run on the test file it was given", 1, &out);
     assert_starts_with!(
         "what the run printed as errors",
@@ -125,7 +127,12 @@ fn no_sleep_runs_on_the_files_it_is_given() {
 fn log_targets_runs_on_the_files_it_is_given() {
     let source = format!("fn f() {{ info!({}: \"a\", \"x\"); }}\n", "t\u{61}rget");
     let dir = tree(&[("crates/x/src/lib.rs", &source)]);
-    let run = || xtask_in(Some(dir.path()), &["log-targets", "crates/x/src/lib.rs"]);
+    let run = || {
+        xtask_in(
+            Some(dir.path()),
+            &["check", "log-targets", "crates/x/src/lib.rs"],
+        )
+    };
     let out = run();
     assert_exit!("the run on the source file it was given", 1, &out);
     assert_starts_with!(
@@ -172,7 +179,7 @@ fn waits_unsafe_crates_reads_the_reports_its_option_names() {
         "wmonad-text depends on memchr, which has 3 `unsafe` items",
         &String::from_utf8_lossy(&out.stderr)
     );
-    // With a base and no change to what it reads, the subcommand checks
+    // With a base and no change to what it reads, the check reads
     // nothing. Positive control: the same run without it refuses, above.
     let repo = Repo::init();
     for entry in std::fs::read_dir(dir.path()).expect("the root") {
@@ -190,13 +197,20 @@ fn waits_unsafe_crates_reads_the_reports_its_option_names() {
     repo.commit(&[], "base");
     let since = xtask_in(
         Some(repo.path()),
-        &["unsafe-crates", "--since", "master", "--reports", "reports"],
+        &[
+            "check",
+            "unsafe-crates",
+            "--base",
+            "master",
+            "--reports",
+            "reports",
+        ],
     );
     assert_exit!("the run since a base with no change", 0, &since);
 }
 
 #[test]
-fn unsafe_placement_runs_on_the_root_it_is_given() {
+fn unsafe_placement_runs_in_the_working_directory() {
     let dir = tree(&[
         (
             "crates/wmonad-comp/Cargo.toml",
@@ -204,8 +218,8 @@ fn unsafe_placement_runs_on_the_root_it_is_given() {
         ),
         ("crates/wmonad-comp/src/lib.rs", "//! P.\n"),
     ]);
-    let out = xtask(&["unsafe-placement", dir.path().to_str().expect("utf-8")]);
-    assert_exit!("the run on the root it was given", 1, &out);
+    let out = xtask_in(Some(dir.path()), &["check", "unsafe-placement"]);
+    assert_exit!("the run in the root", 1, &out);
     assert_contains!(
         "what the run printed as errors",
         "the crate root lacks",
@@ -219,7 +233,10 @@ fn adr_names_each_problem_and_its_rules() {
         "docs/adr/0001-a-decision.md",
         "# 1. A decision\n\n## Status\n\nMaybe\n",
     )]);
-    let out = xtask_in(Some(dir.path()), &["adr", "docs/adr/0001-a-decision.md"]);
+    let out = xtask_in(
+        Some(dir.path()),
+        &["check", "adr", "docs/adr/0001-a-decision.md"],
+    );
     assert_exit!("the run on a record with a bad status", 1, &out);
     let text = String::from_utf8_lossy(&out.stderr);
     assert_contains!(
@@ -235,7 +252,7 @@ fn adr_names_each_problem_and_its_rules() {
 }
 
 #[test]
-fn core_reexports_runs_on_the_root_it_is_given() {
+fn core_reexports_runs_in_the_working_directory() {
     let dir = tree(&[
         (
             "haskell/wmonad/wmonad.cabal",
@@ -243,8 +260,8 @@ fn core_reexports_runs_on_the_root_it_is_given() {
         ),
         ("haskell/wmonad/src/.keep", ""),
     ]);
-    let out = xtask(&["core-reexports", dir.path().to_str().expect("utf-8")]);
-    assert_exit!("the run on the root it was given", 1, &out);
+    let out = xtask_in(Some(dir.path()), &["check", "core-reexports"]);
+    assert_exit!("the run in the root", 1, &out);
     assert_contains!(
         "what the run printed as errors",
         "the core library is not private.",
@@ -253,10 +270,10 @@ fn core_reexports_runs_on_the_root_it_is_given() {
 }
 
 #[test]
-fn internal_fences_runs_on_the_root_it_is_given() {
+fn internal_fences_runs_in_the_working_directory() {
     let dir = tree(&[("haskell/A/Internal/B.hs", "module A.Internal.B () where\n")]);
-    let out = xtask(&["internal-fences", dir.path().to_str().expect("utf-8")]);
-    assert_exit!("the run on the root it was given", 1, &out);
+    let out = xtask_in(Some(dir.path()), &["check", "internal-fences"]);
+    assert_exit!("the run in the root", 1, &out);
     assert_contains!(
         "what the run printed as errors",
         "A.Internal has no fence in .hlint.yaml.",
@@ -294,7 +311,7 @@ fn waits_rule_history_reads_the_rule_files_git_knows() {
     write_file(&repo.path().join("AGENTS.md"), "- Log less.\n");
     write_file(&repo.path().join("docs/agents/a.md"), "- Fixed in #42.\n");
     write_file(&repo.path().join("notes.md"), "- Fixed in #43.\n");
-    let out = xtask_in(Some(repo.path()), &["rule-history"]);
+    let out = xtask_in(Some(repo.path()), &["check", "rule-history"]);
     assert_exit!("the run in a repository with a numbered rule file", 1, &out);
     let text = String::from_utf8_lossy(&out.stderr);
     assert_starts_with!(
@@ -306,13 +323,12 @@ fn waits_rule_history_reads_the_rule_files_git_knows() {
 }
 
 #[test]
-fn prose_takes_the_root_then_the_files() {
+fn prose_checks_the_files_it_is_given() {
     let dir = tree(&[
         ("docs/agents/r.md", "Do this; do that.\n"),
         ("README.md", "Fine.\n"),
     ]);
-    let root = dir.path().to_str().expect("utf-8");
-    let refused = xtask(&["prose", root, "docs/agents/r.md"]);
+    let refused = xtask_in(Some(dir.path()), &["check", "prose", "docs/agents/r.md"]);
     assert_exit!("the run on a rule file with a semicolon", 1, &refused);
     assert_starts_with!(
         "what the run printed as errors",
@@ -322,7 +338,7 @@ fn prose_takes_the_root_then_the_files() {
     assert_exit!(
         "the run on a clean file",
         0,
-        &xtask(&["prose", root, "README.md"])
+        &xtask_in(Some(dir.path()), &["check", "prose", "README.md"])
     );
 }
 
@@ -358,11 +374,11 @@ fn waits_doc_snippets_runs_the_ghc_on_the_path() {
     );
 }
 
-/// `xtask commit-msg` on `message`, run in the repository `dir`.
+/// `xtask check commit-msg` on `message`, run in the repository `dir`.
 #[track_caller]
 fn commit_msg(dir: &Path, message: &str) -> Output {
     write_file(&dir.join("MSG"), message);
-    xtask_in(Some(dir), &["commit-msg", "MSG"])
+    xtask_in(Some(dir), &["check", "commit-msg", "MSG"])
 }
 
 #[test]
@@ -401,7 +417,12 @@ fn waits_changelog_checks_the_branch_in_the_current_folder() {
     repo.commit(&[("README.md", "base\n")], "base");
     repo.git(&["checkout", "-q", "-b", "topic"]);
     repo.commit(&[("examples/a", "x\n")], "change");
-    let run = || xtask_in(Some(repo.path()), &["changelog", "master"]);
+    let run = || {
+        xtask_in(
+            Some(repo.path()),
+            &["check", "changelog", "--base", "master"],
+        )
+    };
     let refused = run();
     assert_exit!("the run on a branch without a fragment", 1, &refused);
     assert_contains!(
@@ -482,7 +503,7 @@ fn waits_console_places_checks_the_rust_files_git_knows() {
         &[("lint", "clippy::disallowed_m\u{65}thods")],
     );
     write_file(&dir.join("crates/a/src/console.rs"), &exception);
-    let run = || xtask_in(Some(dir), &["console-places"]);
+    let run = || xtask_in(Some(dir), &["check", "console-places"]);
     assert_exit!("the run with the exception in a console module", 0, &run());
     write_file(&dir.join("crates/a/src/main.rs"), &exception);
     let refused = run();
@@ -553,6 +574,8 @@ fn waits_check_outside_a_repository_says_so_once() {
 fn a_command_line_xtask_cannot_parse_exits_64() {
     assert_exit!("an unknown task", 64, &xtask(&["no-such-task"]));
     assert_exit!("no task", 64, &xtask(&[]));
+    // A check runs only under `check`: its name alone is no task.
+    assert_exit!("a check named as a task", 64, &xtask(&["no-em-dash"]));
     assert_exit!("an unknown check", 64, &xtask(&["check", "no-such-check"]));
     let help = xtask(&["check", "--help"]);
     assert_exit!("a task's help", 0, &help);

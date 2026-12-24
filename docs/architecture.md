@@ -553,8 +553,8 @@ The version follows every schema change, before the first release too:
 an addition takes the next minor in its `since`, a break the next major.
 `just gen` keeps `protocol/versions.lock`, one line per version with a
 fingerprint of its schema. It refuses a schema that changed while its
-version did not, and `xtask versions-lock` refuses a branch that edits or
-removes a line (ADR 0012).
+version did not, and `xtask check versions-lock` refuses a branch that
+edits or removes a line (ADR 0012).
 
 The hello records the agreed version, and so does a trace file's header,
 so streams and replay files describe themselves.
@@ -1562,8 +1562,8 @@ that shows the banner and, from M3, the native prompt.
   `Console`, such as the CLI's `WMonad.Cli.Console`.
 - clippy denies `println!`, `eprintln!` and `dbg!`, and disallows
   `std::io::stdout` and `std::io::stderr`. Only a program's `console.rs`
-  and the log hub's stderr sink may make an exception, which
-  `xtask console-places` checks.
+  and the log hub's stderr sink may make an exception, which `xtask
+  check console-places` checks.
 
 Diagnostics are a separate, stronger channel. They are typed values with
 stable codes, kept in a compositor ring that survives WM restarts. They
