@@ -53,6 +53,12 @@ pub(crate) struct WmLink {
     /// The generation of the last log filter sent to a WM. Each filter
     /// sent gets the next, so a batch names the filter it was made under.
     sent_generation: u64,
+    /// Whether the live filter, as last sent, lets a target of the WM log
+    /// above `info`, so that lowering it would change what the WM is
+    /// sent. Kept with each send, since each change to the live filter
+    /// (the control socket's `log-level`) and each join sends one, and
+    /// read for each batch.
+    lowerable: bool,
 }
 
 impl Default for WmLink {
@@ -66,6 +72,7 @@ impl Default for WmLink {
             flood: None,
             flood_policy: FloodPolicy::default(),
             sent_generation: 0,
+            lowerable: false,
         }
     }
 }
@@ -233,6 +240,7 @@ impl Comp {
             return;
         };
         let live = filter.current();
+        self.wm.lowerable = log::wm_above(&live, LevelFilter::INFO);
         let lowered = self.wm.flood.as_ref().is_some_and(|f| f.guard.lowered());
         let directives = if lowered {
             live.at_most(LevelFilter::INFO)
@@ -257,7 +265,9 @@ impl Comp {
     /// Count a batch's `records` against the WM's flood guard, and send it
     /// the lowered filter when they flood, with a timer to end the lowering.
     fn watch_flood(&mut self, records: u64) {
-        if !self.wm_filter_lowers() {
+        // A flood at `info` or quieter is of records the lowering could
+        // not stop: the WM's queue and its drop warning handle it.
+        if !self.wm.lowerable {
             return;
         }
         let Some(flood) = &mut self.wm.flood else {
@@ -280,16 +290,6 @@ impl Comp {
             }
         }
         self.send_wm_log_filter();
-    }
-
-    /// Whether lowering would change the filter the WM is sent: whether the
-    /// live filter lets a target of the WM log above `info`. When it does
-    /// not, a flood is of records the lowering could not stop, and the
-    /// guard leaves it to the WM's queue and its drop warning.
-    fn wm_filter_lowers(&self) -> bool {
-        self.log_filter
-            .as_ref()
-            .is_some_and(|filter| log::wm_above(&filter.current(), LevelFilter::INFO))
     }
 
     /// The flood guard's timer fired: end the lowering if its window has

@@ -74,7 +74,9 @@ impl Headless {
     }
 
     /// Let the control socket's `log-level` request show and change this
-    /// filter: the process's live log filter, which the binary starts.
+    /// filter: the process's live log filter, which the binary starts. Set
+    /// it before a WM joins: a WM is sent the filter at its join and at each
+    /// change through the control socket, not when it is set here.
     pub fn set_log_filter(&mut self, filter: LiveFilter) {
         self.session.comp.log_filter = Some(filter);
     }

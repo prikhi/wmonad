@@ -1,20 +1,27 @@
 //! Benchmarks of the log path (`docs/agents/testing.md`, "Measuring"): a
 //! record entering the hub, a tracing event that passes or fails the
-//! filter, and both line forms.
+//! filter, both line forms, and a WM's full batch through the compositor.
 
 use std::io;
 use std::sync::Arc;
 
+use divan::counter::ItemsCount;
 use divan::{Bencher, black_box};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::Layer as _;
 use tracing_subscriber::layer::SubscriberExt;
+use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{
-    Directives, Draft, Hub, HubLayer, Level, LiveFilter, LogRecord, Process, Sink, SystemClock,
-    Target, TextStyle, Value, json_line, text_line,
+    Directives, Draft, FloodPolicy, Hub, HubLayer, Level, LiveFilter, LogRecord, Process, Sink,
+    SystemClock, Target, TextStyle, Value, json_line, text_line,
 };
+use wmonad_proto::frame;
+use wmonad_proto::generated::log::{
+    Level as WireLevel, LogBatch, LogField, LogRecord as WireRecord, LogValue,
+};
+use wmonad_test_support::wm::FakeWm;
 
 fn main() {
     divan::main();
@@ -104,5 +111,74 @@ fn json_form(bencher: Bencher<'_, '_>) {
     bencher.bench_local(|| {
         line.clear();
         json_line(&mut line, black_box(&record), Some(Timestamp::UNIX_EPOCH));
+    });
+}
+
+/// The WM's cap on one batch's frame (`docs/agents/logging.md`).
+const BATCH_CAP: usize = 16 * 1024;
+
+/// The frame of the largest batch of one debug record, repeated, that stays
+/// under [`BATCH_CAP`], as a flooding WM sends, and its record count.
+fn full_batch_frame() -> Option<(Vec<u8>, usize)> {
+    let mut batch = wm_batch();
+    let mut frame = frame::encode_frame(&batch).ok()?;
+    loop {
+        batch.records.push(batch.records[0].clone());
+        let next = frame::encode_frame(&batch).ok()?;
+        if next.len() > BATCH_CAP {
+            return Some((frame, batch.records.len() - 1));
+        }
+        frame = next;
+    }
+}
+
+/// A batch of one debug record.
+fn wm_batch() -> LogBatch {
+    let record = WireRecord {
+        level: WireLevel::Debug,
+        target: "wm.layout".to_owned(),
+        message: "laid out".to_owned(),
+        fields: vec![LogField {
+            name: "windows".to_owned(),
+            value: LogValue::Uint(3),
+        }],
+        event: Some(7),
+        windows: vec![1, 2],
+        location: None,
+    };
+    LogBatch {
+        records: vec![record],
+        dropped: 0,
+        filter_generation: 1,
+    }
+}
+
+/// One full WM batch, encoded once beforehand: written to the compositor's
+/// socket, read, decoded, merged into the hub and counted by the flood
+/// guard, under a live filter of 64 targets. The guard never floods here,
+/// so each batch takes its counting path.
+#[divan::bench]
+fn wm_batch_through_the_compositor(bencher: Bencher<'_, '_>) {
+    let Ok(mut headless) = Headless::new(1) else {
+        return;
+    };
+    let targets: Vec<String> = (0..64).map(|n| format!("comp.t{n}=debug")).collect();
+    let Ok(directives) = format!("info,wm=debug,{}", targets.join(",")).parse() else {
+        return;
+    };
+    headless.set_log_filter(LiveFilter::new(directives));
+    headless.set_log_hub(hub());
+    headless.set_flood_policy(FloodPolicy {
+        per_second: u64::MAX,
+        ..FloodPolicy::default()
+    });
+    let (agreed, mut wm) = FakeWm::agreed(Vec::new());
+    headless.join_wm(agreed, SystemClock::new());
+    let Some((frame, records)) = full_batch_frame() else {
+        return;
+    };
+    bencher.counter(ItemsCount::new(records)).bench_local(|| {
+        wm.send(black_box(&frame));
+        headless.dispatch().unwrap_or_default();
     });
 }
