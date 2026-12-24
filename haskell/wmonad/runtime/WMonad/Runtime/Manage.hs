@@ -9,8 +9,9 @@ cycle's events. The WM runs each event through the core's 'update', in
 order, and answers with one @ManageFinish@: the commands after the last
 step that ran, which are absolute, so the last set says it all; a cycle in
 which no step ran answers with the commands of the model as it stands.
-The cycle's log records follow in one @LogBatch@, after the answer, so
-logging never delays a command. A step that throws is dropped with an
+The cycle's log records follow in @LogBatch@ frames, after the answer, so
+logging never delays a command, and only the answer may wait for room on
+the way to the compositor. A step that throws is dropped with an
 error record, and the cycle goes on from the model before it.
 @LogFilterSet@ replaces the filter the records are made under.
 -}
@@ -66,7 +67,7 @@ import WMonad.Runtime.Frame (Frame (frameNumber), FrameError, encodeFrame, frame
 import WMonad.Runtime.Hello (Agreed (agreedStart))
 import WMonad.Runtime.Log (guardRecord)
 import WMonad.Runtime.LogQueue (LogQueue, Packing, Placement (InBatch, InNextBatch, NextCycle, TooBig), closeBatch, countDropped, emptyQueue, enqueue, place, pop, pushFront, startPacking, takeDropped)
-import WMonad.Runtime.Socket (WmSocket, receive, sendBytes)
+import WMonad.Runtime.Socket (WmSocket, offerBytes, receive, sendBytes)
 
 -- | Why serving the session ended.
 type ServeEnd :: Type
@@ -133,40 +134,50 @@ record is forced and encoded only when its turn comes. A batch names the
 filter generation its records were made under, so a record of another
 generation starts a new batch. The first batch carries the count of
 records dropped since the last one; a count with no record left to send
-goes in a batch of its own, under the @current@ generation.
+goes in a batch of its own, under the @current@ generation. Each batch is
+offered, never sent: one that finds no room goes back to the front of the
+queue with its count, none of it dropped, and the cycle sends no more.
 -}
 sendRecords :: forall es. (IOE :> es, WmSocket :> es) => Word64 -> LogQueue (Word64, LogRecord) -> Eff es (LogQueue (Word64, LogRecord))
 sendRecords current = go startPacking Nothing []
   where
-    go :: Packing -> Maybe Word64 -> [L.LogRecord] -> LogQueue (Word64, LogRecord) -> Eff es (LogQueue (Word64, LogRecord))
+    -- A batch is newest first, each record with its wire form.
+    go :: Packing -> Maybe Word64 -> [(LogRecord, L.LogRecord)] -> LogQueue (Word64, LogRecord) -> Eff es (LogQueue (Word64, LogRecord))
     go packing generation batch queue = case pop queue of
         Nothing -> finish generation batch queue
         Just ((made, record), rest) -> do
             (guarded, warning) <- liftIO (guardRecord record)
             fit packing generation batch rest made (guarded : maybe [] pure warning)
-    fit :: Packing -> Maybe Word64 -> [L.LogRecord] -> LogQueue (Word64, LogRecord) -> Word64 -> [LogRecord] -> Eff es (LogQueue (Word64, LogRecord))
+    fit :: Packing -> Maybe Word64 -> [(LogRecord, L.LogRecord)] -> LogQueue (Word64, LogRecord) -> Word64 -> [LogRecord] -> Eff es (LogQueue (Word64, LogRecord))
     fit packing generation batch queue made = \case
         [] -> go packing generation batch queue
         records@(record : more)
             | generation /= Just made && not (null batch) -> case closeBatch packing of
-                Just packed -> flush generation batch queue >>= \left -> fit packed (Just made) [] left made records
+                Just packed -> flush generation batch (map (made,) records) queue >>= either pure (\left -> fit packed (Just made) [] left made records)
                 Nothing -> finish generation batch (pushFront (map (made,) records) queue)
             | otherwise ->
                 let wire = wireRecord record
                  in case place (ByteString.length (toBytes wire)) packing of
-                        InBatch packed -> fit packed (Just made) (wire : batch) queue made more
-                        InNextBatch packed -> flush generation batch queue >>= \left -> fit packed (Just made) [wire] left made more
+                        InBatch packed -> fit packed (Just made) ((record, wire) : batch) queue made more
+                        InNextBatch packed -> flush generation batch (map (made,) records) queue >>= either pure (\left -> fit packed (Just made) [(record, wire)] left made more)
                         NextCycle -> finish generation batch (pushFront (map (made,) records) queue)
                         TooBig -> fit packing generation batch (countDropped 1 queue) made more
-    finish :: Maybe Word64 -> [L.LogRecord] -> LogQueue (Word64, LogRecord) -> Eff es (LogQueue (Word64, LogRecord))
+    finish :: Maybe Word64 -> [(LogRecord, L.LogRecord)] -> LogQueue (Word64, LogRecord) -> Eff es (LogQueue (Word64, LogRecord))
     finish generation batch queue
         | null batch, fst (takeDropped queue) == 0 = pure queue
-        | otherwise = flush generation batch queue
-    flush :: Maybe Word64 -> [L.LogRecord] -> LogQueue (Word64, LogRecord) -> Eff es (LogQueue (Word64, LogRecord))
-    flush generation batch queue = do
+        | otherwise = either id id <$> flush generation batch [] queue
+    -- The queue after the batch went, or, when it found no room, the queue
+    -- with the batch back in front, followed by @after@, the records
+    -- taken out of the queue behind it.
+    flush :: Maybe Word64 -> [(LogRecord, L.LogRecord)] -> [(Word64, LogRecord)] -> LogQueue (Word64, LogRecord) -> Eff es (Either (LogQueue (Word64, LogRecord)) (LogQueue (Word64, LogRecord)))
+    flush generation batch after queue = do
         let (dropped, left) = takeDropped queue
-        sendBytes (encodeFrame (L.LogBatch (reverse batch) dropped (fromMaybe current generation)))
-        pure left
+            made = fromMaybe current generation
+        went <- offerBytes (encodeFrame (L.LogBatch (reverse (map snd batch)) dropped made))
+        pure $
+            if went
+                then Right left
+                else Left (pushFront ([(made, record) | (record, _) <- reverse batch] <> after) queue)
 
 {- | Run each event through 'update', in order, under the filter. A step
 that throws is dropped, with its records and an error record, and the

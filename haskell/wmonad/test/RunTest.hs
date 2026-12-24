@@ -7,7 +7,6 @@ and plays the compositor on the other end.
 -}
 module RunTest (tests, standIns) where
 
-import Control.Concurrent.STM (newTBQueueIO)
 import Control.Exception (IOException, evaluate, throw)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
@@ -31,7 +30,7 @@ import WMonad.Protocol.Generated.Windows qualified as W
 import WMonad.Runtime.Frame (encodeFrame, frameMessage, magic, takeFrame)
 import WMonad.Runtime.Hello (helloBytes)
 import WMonad.Runtime.Run (runWm)
-import WMonad.Runtime.Socket (newChunks, offerChunk, receive, runQueuedSocket)
+import WMonad.Runtime.Socket (newChunks, newReplies, offerChunk, receive, runQueuedSocket)
 import WMonad.Test (outputNamed, plainProps, runUnlogged, window)
 import WMonad.Test.Session (sessionStart)
 import WMonad.Test.Socket (recvExactly)
@@ -124,7 +123,7 @@ budget = do
     first <- offerChunk chunks "123456"
     second <- offerChunk chunks "123456"
     (first, second) @?= (True, False)
-    replies <- newTBQueueIO 1
+    replies <- newReplies 1
     taken <- runEff (runQueuedSocket chunks replies receive)
     taken @?= Just "123456"
     again <- offerChunk chunks "123456"

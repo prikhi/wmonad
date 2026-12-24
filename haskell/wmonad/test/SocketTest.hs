@@ -27,7 +27,7 @@ import System.Process.Typed (getExitCode, waitExitCode, withProcessTerm)
 import Test.Assert (assertNothing)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
-import WMonad.Runtime.Socket (AdoptError (StdinNotASocket), WmSocket, adoptSocket, forkReader, receive, runScriptedSocket, runWmSocket, sendBytes)
+import WMonad.Runtime.Socket (AdoptError (StdinNotASocket), WmSocket, adoptSocket, forkReader, offerBytes, receive, runScriptedSocket, runScriptedSocketWithRoom, runWmSocket, sendBytes)
 import WMonad.Test.Socket (recvExactly, recvLine)
 import WMonad.Test.StandIn (standInConfig, withStandIn)
 
@@ -42,6 +42,7 @@ tests =
             , testCase "the WM exits when its handler throws" exitsOnThrow
             , testCase "a WM whose stdin is not a socket refuses to start" notASocket
             , testCase "the scripted socket hands out its chunks, then end of file" scripted
+            , testCase "the scripted socket refuses offers as its room says, then finds room" scriptedRoom
             ]
 
 -- | The role of this module's stand-in WM ("WMonad.Test.StandIn").
@@ -122,3 +123,8 @@ scripted =
             Just chunk -> do
                 sendBytes (BC.map toUpper chunk)
                 (chunk :) <$> echoAll
+
+scriptedRoom :: IO ()
+scriptedRoom =
+    runPureEff (runScriptedSocketWithRoom [True, False] [] (traverse (offerBytes . BC.pack) ["a", "b", "c"]))
+        @?= ([True, False, True], BC.pack <$> ["a", "c"])
