@@ -237,8 +237,13 @@ mod tests {
     }
 
     fn matches(args: &[&str]) -> Result<ArgMatches, u8> {
+        matches_of(&ENTRIES, args)
+    }
+
+    /// The matches of `check` with `args`, for a command of `entries`.
+    fn matches_of(entries: &[Entry], args: &[&str]) -> Result<ArgMatches, u8> {
         parse(
-            command(&ENTRIES),
+            command(entries),
             std::iter::once("check").chain(args.iter().copied()),
         )
     }
@@ -284,12 +289,7 @@ mod tests {
         );
         tree.options = &[REPORTS];
         let entries = [ENTRIES[0], tree];
-        let parse_args = |args: &[&str]| {
-            parse(
-                command(&entries),
-                std::iter::once("check").chain(args.iter().copied()),
-            )
-        };
+        let parse_args = |args: &[&str]| matches_of(&entries, args);
         let found = assert_ok!("the matches", parse_args(&["tree", "--reports", "/r"]));
         let (_, mode) = found.subcommand().unwrap();
         assert_eq!(
@@ -314,12 +314,7 @@ mod tests {
                 check: crate::testing::no_message,
             },
         )];
-        let parse_args = |args: &[&str]| {
-            parse(
-                command(&entries),
-                std::iter::once("check").chain(args.iter().copied()),
-            )
-        };
+        let parse_args = |args: &[&str]| matches_of(&entries, args);
         assert_eq!(
             assert_err!("a message mode with no file", parse_args(&["msg"])),
             USAGE
