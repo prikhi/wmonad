@@ -149,13 +149,9 @@ pub fn answer_bytes(answer: &Answer, start: &SessionStart) -> Result<Vec<u8>, En
 mod tests {
     use test_assert::bytes::{hex, unhex};
     use test_assert::{assert_contains, assert_matches, assert_ok, assert_some, hint};
-    use wmonad_proto::generated::session::{Clock, SessionStartFacts};
+    use wmonad_test_support::wm::{FakeWm, session_start, version};
 
     use super::*;
-
-    fn v(major: u32, max_minor: u32) -> HelloVersion {
-        HelloVersion { major, max_minor }
-    }
 
     fn hello(versions: Vec<HelloVersion>) -> Hello {
         Hello {
@@ -166,19 +162,25 @@ mod tests {
 
     #[test]
     fn the_highest_shared_major_at_the_lower_minor_is_agreed() {
-        let ours = [v(1, 4), v(2, 1)];
+        let ours = [version(1, 4), version(2, 1)];
         let ack = |major, minor| Answer::Ack(HelloAck { major, minor });
-        assert_eq!(agree(&hello(vec![v(1, 2)]), &ours), ack(1, 2));
-        assert_eq!(agree(&hello(vec![v(1, 9)]), &ours), ack(1, 4));
-        assert_eq!(agree(&hello(vec![v(2, 0), v(1, 9)]), &ours), ack(2, 0));
-        assert_eq!(agree(&hello(vec![v(1, 9), v(3, 0)]), &ours), ack(1, 4));
+        assert_eq!(agree(&hello(vec![version(1, 2)]), &ours), ack(1, 2));
+        assert_eq!(agree(&hello(vec![version(1, 9)]), &ours), ack(1, 4));
+        assert_eq!(
+            agree(&hello(vec![version(2, 0), version(1, 9)]), &ours),
+            ack(2, 0)
+        );
+        assert_eq!(
+            agree(&hello(vec![version(1, 9), version(3, 0)]), &ours),
+            ack(1, 4)
+        );
     }
 
     #[test]
     fn no_shared_major_is_refused_naming_both_sides() {
         let refused = assert_matches!(
             "the answer to a hello that shares no major",
-            agree(&hello(vec![v(2, 0), v(3, 1)]), &[v(1, 0)]),
+            agree(&hello(vec![version(2, 0), version(3, 1)]), &[version(1, 0)]),
             Answer::Refused(refused) => refused
         );
         assert_contains!(
@@ -191,10 +193,10 @@ mod tests {
 
     #[test]
     fn a_refusal_names_at_most_eight_majors_of_a_side() {
-        let many: Vec<HelloVersion> = (2..=20).map(|major| v(major, 0)).collect();
+        let many: Vec<HelloVersion> = (2..=20).map(|major| version(major, 0)).collect();
         let refused = assert_matches!(
             "the answer to a hello of nineteen majors that shares none",
-            agree(&hello(many), &[v(1, 0)]),
+            agree(&hello(many), &[version(1, 0)]),
             Answer::Refused(refused) => refused
         );
         assert_contains!(
@@ -204,21 +206,10 @@ mod tests {
         );
     }
 
-    /// The magic and `hello` as its frame, as the WM sends them.
-    #[track_caller]
-    fn bytes_of(hello: &Hello) -> Vec<u8> {
-        let mut out = MAGIC.to_vec();
-        out.extend(assert_ok!(
-            "the frame of the hello",
-            frame::encode_frame(hello)
-        ));
-        out
-    }
-
     #[test]
     fn a_whole_hello_is_read_and_a_part_waits() {
-        let sent = hello(vec![v(1, 0)]);
-        let mut bytes = bytes_of(&sent);
+        let sent = hello(vec![version(1, 0)]);
+        let mut bytes = FakeWm::hello_bytes(vec![version(1, 0)]);
         bytes.extend(b"after");
         let whole = assert_ok!("the hello read from all its bytes", read_hello(&bytes));
         let (read, rest) = assert_some!("the hello read from all its bytes", whole);
@@ -235,11 +226,11 @@ mod tests {
     #[test]
     fn a_hello_that_is_not_one_is_a_failed_start() {
         assert_eq!(
-            read_hello(&bytes_of(&hello(Vec::new()))),
+            read_hello(&FakeWm::hello_bytes(Vec::new())),
             Err(HelloError::NoVersion)
         );
         assert_eq!(
-            read_hello(&bytes_of(&hello(vec![v(1, 0), v(1, 2)]))),
+            read_hello(&FakeWm::hello_bytes(vec![version(1, 0), version(1, 2)])),
             Err(HelloError::MajorTwice(1))
         );
         assert_matches!(
@@ -266,24 +257,6 @@ mod tests {
         );
     }
 
-    /// The session start of the shared bytes test: the values of
-    /// `wmonad_test_support::wm::session_start`, which a unit test cannot
-    /// use (`docs/agents/testing.md`).
-    fn start() -> SessionStart {
-        SessionStart {
-            rng_seed: 7,
-            spawn: 1,
-            facts: SessionStartFacts {
-                nested: true,
-                xwayland: false,
-            },
-            clock: Clock {
-                monotonic: 2000,
-                unix: 1_766_000_000_000,
-            },
-        }
-    }
-
     /// The WM's hello and the compositor's answers, as the Haskell
     /// runtime's tests (`HelloTest`) hold them, so both sides write and
     /// read the same bytes. Each was worked out by hand from RFC 8949.
@@ -291,8 +264,8 @@ mod tests {
     fn the_hello_and_its_answers_are_these_bytes() {
         // The magic, then a frame of 10 bytes: [1, {1: [{1: 1, 2: 0}]}].
         let hello_hex = "776d6e640000000a8201a10181a201010200";
-        let sent = hello(vec![v(1, 0)]);
-        assert_eq!(hex(&bytes_of(&sent)), hello_hex);
+        let sent = hello(vec![version(1, 0)]);
+        assert_eq!(hex(&FakeWm::hello_bytes(vec![version(1, 0)])), hello_hex);
         let frozen = unhex(hello_hex);
         let read = assert_ok!("the hello read from its frozen bytes", read_hello(&frozen));
         assert_eq!(read.map(|(h, _)| h), Some(sent));
@@ -300,7 +273,10 @@ mod tests {
         // 2: false}, 4: {1: 2000, 2: 1766000000000}}].
         let ack = assert_ok!(
             "the bytes of an ack and its session start",
-            answer_bytes(&Answer::Ack(HelloAck { major: 1, minor: 0 }), &start())
+            answer_bytes(
+                &Answer::Ack(HelloAck { major: 1, minor: 0 }),
+                &session_start()
+            )
         );
         assert_eq!(
             hex(&ack),
@@ -316,7 +292,10 @@ mod tests {
         let refused = Answer::Refused(HelloRefused {
             reason: "no".to_owned(),
         });
-        let refusal = assert_ok!("the bytes of a refusal", answer_bytes(&refused, &start()));
+        let refusal = assert_ok!(
+            "the bytes of a refusal",
+            answer_bytes(&refused, &session_start())
+        );
         assert_eq!(hex(&refusal), "776d6e64000000078203a101626e6f");
     }
 }
