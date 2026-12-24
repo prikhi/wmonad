@@ -29,6 +29,7 @@ module WMonad.Runtime.LogQueue (
     startPacking,
     Placement (..),
     place,
+    closeBatch,
 ) where
 
 import Data.Foldable (toList)
@@ -135,3 +136,13 @@ place size (Packing batch closed)
     | batch + size <= recordBudget && closed + batchCap <= cycleCap = InBatch (Packing (batch + size) closed)
     | batch > 0 && closed + 2 * batchCap <= cycleCap = InNextBatch (Packing size (closed + batchCap))
     | otherwise = NextCycle
+
+{- | Close the batch being filled, as when the next record was made under
+another filter generation: the packing of an empty new batch, or
+'Nothing' when the cycle has no room for one.
+-}
+closeBatch :: Packing -> Maybe Packing
+closeBatch (Packing batch closed)
+    | batch == 0 = Just (Packing 0 closed)
+    | closed + 2 * batchCap <= cycleCap = Just (Packing 0 (closed + batchCap))
+    | otherwise = Nothing

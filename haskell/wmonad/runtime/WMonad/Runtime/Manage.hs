@@ -30,7 +30,7 @@ import Control.Exception (AsyncException (StackOverflow), SomeAsyncException, So
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Kind (Type)
-import Data.Maybe (catMaybes)
+import Data.Maybe (catMaybes, fromMaybe)
 import Data.Proxy (Proxy (Proxy))
 import Data.Text qualified as Text
 import Data.Word (Word64)
@@ -65,7 +65,7 @@ import WMonad.Protocol.Wire (Framed (frameType), toBytes)
 import WMonad.Runtime.Frame (Frame (frameNumber), FrameError, encodeFrame, frameMessage, takeFrame)
 import WMonad.Runtime.Hello (Agreed (agreedStart))
 import WMonad.Runtime.Log (guardRecord)
-import WMonad.Runtime.LogQueue (LogQueue, Placement (InBatch, InNextBatch, NextCycle, TooBig), countDropped, emptyQueue, enqueue, place, pop, pushFront, startPacking, takeDropped)
+import WMonad.Runtime.LogQueue (LogQueue, Packing, Placement (InBatch, InNextBatch, NextCycle, TooBig), closeBatch, countDropped, emptyQueue, enqueue, place, pop, pushFront, startPacking, takeDropped)
 import WMonad.Runtime.Socket (WmSocket, receive, sendBytes)
 
 -- | Why serving the session ended.
@@ -85,7 +85,7 @@ data Serving = Serving
     { servingModel :: !Model
     , servingFilter :: !Filter
     , servingGeneration :: !Word64
-    , servingLog :: !(LogQueue LogRecord)
+    , servingLog :: !(LogQueue (Word64, LogRecord))
     }
 
 {- | Serve the session the hello agreed on, from the bytes that came after
@@ -123,38 +123,49 @@ manage config serving cycleStart = do
         (events, translated) = runLogW (servingFilter serving) (catMaybes <$> traverse (coreEvent now) (S.manageStartEvents cycleStart))
     (model, effects, stepped) <- steps config (servingFilter serving) events (servingModel serving)
     sendBytes (encodeFrame (S.ManageFinish (S.manageStartSeq cycleStart) (map wireCommand effects)))
-    rest <- sendRecords (servingGeneration serving) (enqueue (translated <> stepped) (servingLog serving))
+    let generation = servingGeneration serving
+    rest <- sendRecords generation (enqueue (map (generation,) (translated <> stepped)) (servingLog serving))
     pure serving{servingModel = model, servingLog = rest}
 
 {- | Send what the queue holds, oldest first, in batches under the caps of
 "WMonad.Runtime.LogQueue", and give what is left for the next cycle. Each
-record is forced and encoded only when its turn comes. The first batch
-carries the count of records dropped since the last one; a count with no
-record left to send goes in a batch of its own.
+record is forced and encoded only when its turn comes. A batch names the
+filter generation its records were made under, so a record of another
+generation starts a new batch. The first batch carries the count of
+records dropped since the last one; a count with no record left to send
+goes in a batch of its own, under the @current@ generation.
 -}
-sendRecords :: (IOE :> es, WmSocket :> es) => Word64 -> LogQueue LogRecord -> Eff es (LogQueue LogRecord)
-sendRecords generation = go startPacking []
+sendRecords :: forall es. (IOE :> es, WmSocket :> es) => Word64 -> LogQueue (Word64, LogRecord) -> Eff es (LogQueue (Word64, LogRecord))
+sendRecords current = go startPacking Nothing []
   where
-    go packing batch queue = case pop queue of
-        Nothing -> finish batch queue
-        Just (record, rest) -> do
+    go :: Packing -> Maybe Word64 -> [L.LogRecord] -> LogQueue (Word64, LogRecord) -> Eff es (LogQueue (Word64, LogRecord))
+    go packing generation batch queue = case pop queue of
+        Nothing -> finish generation batch queue
+        Just ((made, record), rest) -> do
             (guarded, warning) <- liftIO (guardRecord record)
-            fit packing batch rest (guarded : maybe [] pure warning)
-    fit packing batch queue = \case
-        [] -> go packing batch queue
-        record : more ->
-            let wire = wireRecord record
-             in case place (ByteString.length (toBytes wire)) packing of
-                    InBatch packed -> fit packed (wire : batch) queue more
-                    InNextBatch packed -> flush batch queue >>= \left -> fit packed [wire] left more
-                    NextCycle -> finish batch (pushFront (record : more) queue)
-                    TooBig -> fit packing batch (countDropped 1 queue) more
-    finish batch queue
+            fit packing generation batch rest made (guarded : maybe [] pure warning)
+    fit :: Packing -> Maybe Word64 -> [L.LogRecord] -> LogQueue (Word64, LogRecord) -> Word64 -> [LogRecord] -> Eff es (LogQueue (Word64, LogRecord))
+    fit packing generation batch queue made = \case
+        [] -> go packing generation batch queue
+        records@(record : more)
+            | generation /= Just made && not (null batch) -> case closeBatch packing of
+                Just packed -> flush generation batch queue >>= \left -> fit packed (Just made) [] left made records
+                Nothing -> finish generation batch (pushFront (map (made,) records) queue)
+            | otherwise ->
+                let wire = wireRecord record
+                 in case place (ByteString.length (toBytes wire)) packing of
+                        InBatch packed -> fit packed (Just made) (wire : batch) queue made more
+                        InNextBatch packed -> flush generation batch queue >>= \left -> fit packed (Just made) [wire] left made more
+                        NextCycle -> finish generation batch (pushFront (map (made,) records) queue)
+                        TooBig -> fit packing generation batch (countDropped 1 queue) made more
+    finish :: Maybe Word64 -> [L.LogRecord] -> LogQueue (Word64, LogRecord) -> Eff es (LogQueue (Word64, LogRecord))
+    finish generation batch queue
         | null batch, fst (takeDropped queue) == 0 = pure queue
-        | otherwise = flush batch queue
-    flush batch queue = do
+        | otherwise = flush generation batch queue
+    flush :: Maybe Word64 -> [L.LogRecord] -> LogQueue (Word64, LogRecord) -> Eff es (LogQueue (Word64, LogRecord))
+    flush generation batch queue = do
         let (dropped, left) = takeDropped queue
-        sendBytes (encodeFrame (L.LogBatch (reverse batch) dropped generation))
+        sendBytes (encodeFrame (L.LogBatch (reverse batch) dropped (fromMaybe current generation)))
         pure left
 
 {- | Run each event through 'update', in order, under the filter. A step

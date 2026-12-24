@@ -12,7 +12,7 @@ import Data.Kind (Type)
 import Data.Proxy (Proxy (Proxy))
 import Data.Text qualified as Text
 import Effectful (runEff)
-import Test.Assert (assertAll, assertLength, assertMatch, assertMatch_, matching, satisfying, throwsWhenForced)
+import Test.Assert (assertAll, assertLength, assertMatch, assertMatch_, assertPredicate, matching, satisfying, throwsWhenForced)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Core (Config (configBorders), Effect, Event (Event), EventKind (OutputConnected, Started, WindowOpened), defaultConfig)
@@ -27,6 +27,7 @@ import WMonad.Protocol.Generated.Windows qualified as W
 import WMonad.Protocol.Wire (Framed (frameType), toBytes)
 import WMonad.Runtime.Frame (Frame (frameNumber), FrameError (ZeroLength), encodeFrame, frameMessage, takeFrame)
 import WMonad.Runtime.Hello (Agreed (Agreed))
+import WMonad.Runtime.LogQueue (Placement (InBatch), batchCap, place, recordBudget, startPacking)
 import WMonad.Runtime.Manage (ServeEnd (BadFrame, Closed, UnexpectedFrame), serve, wireCommand)
 import WMonad.Runtime.Socket (runScriptedSocket)
 import WMonad.Test (outputNamed, plainProps, runUnlogged, window)
@@ -50,6 +51,8 @@ tests =
         , testCase "a flood of records is capped per batch and per cycle, and its drops are counted" flood
         , testCase "records a cycle could not send go out in the next" leftovers
         , testCase "a record no batch can hold is dropped, and its count still goes out" tooBig
+        , testCase "records keep the filter generation they were made under" generations
+        , testCase "a full batch with the widest count and generation stays under its cap" widest
         ]
 
 agreed :: Agreed
@@ -237,3 +240,31 @@ tooBig = do
     let huge = S.EventOutputConnected (O.Connected ("\t" <> Text.replicate 20000 "x") screen)
     (_, sent) <- served defaultConfig [warnings 1, cycleOf 1 5 [huge]]
     sent @?= [Finish (S.ManageFinish 1 []), Batch (L.LogBatch [] 1 1)]
+
+generations :: Assertion
+generations = do
+    -- The flood's leftovers were made under generation 1; a new filter
+    -- arrives before the next cycle, whose own record is of generation 2.
+    (_, sent) <- served defaultConfig [warnings 1, floodCycle 1 10000, warnings 2, cycleOf 2 6 [opened 1]]
+    let laterGenerations = [L.logBatchFilterGeneration b | Batch b <- dropWhile (not . isFinish 2) sent]
+    -- The second cycle sends leftovers, still under generation 1; its own
+    -- record, of generation 2, waits behind them.
+    take 1 laterGenerations @?= [1]
+    assertAll "the generations of the second cycle's batches" (satisfying "1 or 2" (`elem` [1, 2])) laterGenerations
+  where
+    isFinish n = \case
+        Finish f -> S.manageFinishSeq f == n
+        _ -> False
+
+widest :: Assertion
+widest = do
+    -- Records of one size, as many as one batch takes, under the widest
+    -- drop count and generation a batch can carry.
+    let record = L.LogRecord L.LevelInfo "wm.flood" (Text.replicate 50 "x") [] Nothing [] Nothing
+        size = ByteString.length (toBytes record)
+        count = recordBudget `div` size
+        batch = L.LogBatch (replicate count record) maxBound maxBound
+    assertMatch_ "the records of one batch" (matching "a batch that takes them all" (\case InBatch _ -> Just (); _ -> Nothing)) (place (count * size) startPacking)
+    assertPredicate "the size of the widest full batch" (satisfying "at most 16 KiB" (<= batchCap)) (ByteString.length (toBytes batch))
+    -- The frame around it adds its four bytes of length and its head.
+    assertPredicate "the size of its frame" (satisfying "at most 16 KiB and the frame's own bytes" (<= batchCap + 8)) (ByteString.length (encodeFrame batch))
