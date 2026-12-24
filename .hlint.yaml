@@ -40,3 +40,36 @@
     - {name: Debug.Trace, within: [], message: "Debug.Trace prints to stderr: log it (docs/agents/logging.md)"}
     - {name: [WMonad.Core.Log.Internal, WMonad.Core.Log.Internal.**], within: [WMonad.Core.Log, WMonad.Core.Log.**]}
     - {name: [WMonad.Runtime.Control.Internal, WMonad.Runtime.Control.Internal.**], within: [WMonad.Runtime.Control, WMonad.Runtime.Control.**]}
+
+# Hand-written checks that a Test.Assert helper says better: the helper
+# names the value and what was expected (docs/agents/testing.md). Each
+# rhs is the helper to use; write its hint for the value at hand.
+- warn: {name: Use assertNothing, lhs: "x @?= Nothing", rhs: "assertNothing \"what it is\" x"}
+- warn: {name: Use assertNothing, lhs: "Nothing @=? x", rhs: "assertNothing \"what it is\" x"}
+- warn: {name: Use assertNothing, lhs: "(@?= Nothing)", rhs: "assertNothing \"what it is\""}
+- warn: {name: Use assertNothing, lhs: "assertBool m (isNothing x)", rhs: "assertNothing \"what it is\" x"}
+- warn: {name: Use assertJust, lhs: "maybe (assertFailure m) pure x", rhs: "assertJust \"what it is\" x"}
+- warn: {name: Use assertJust_, lhs: "assertBool m (isJust x)", rhs: "assertJust_ \"what it is\" x"}
+- warn: {name: Use assertRight, lhs: "either (assertFailure . show) pure x", rhs: "assertRight \"what it is\" x"}
+- warn: {name: Use assertRight_, lhs: "assertBool m (isRight x)", rhs: "assertRight_ \"what it is\" x"}
+- warn: {name: Use assertLeft_, lhs: "assertBool m (isLeft x)", rhs: "assertLeft_ \"what it is\" x"}
+- warn: {name: Use assertLength, lhs: "length x @?= n", rhs: "assertLength \"what it is\" n x"}
+- warn: {name: Use assertElem, lhs: "elem a x @?= True", rhs: "assertElem \"what it is\" a x"}
+- warn: {name: Use assertElem, lhs: "a `elem` x @?= True", rhs: "assertElem \"what it is\" a x"}
+- warn: {name: Use assertNotElem, lhs: "elem a x @?= False", rhs: "assertNotElem \"what it is\" a x"}
+- warn: {name: Use assertNotElem, lhs: "a `elem` x @?= False", rhs: "assertNotElem \"what it is\" a x"}
+- warn: {name: Use assertMatch_, lhs: "void (assertMatch h m x)", rhs: "assertMatch_ h m x"}
+- warn: {name: Use assertRight_, lhs: "void (assertRight h x)", rhs: "assertRight_ h x"}
+- warn: {name: Use assertLeft_, lhs: "void (assertLeft h x)", rhs: "assertLeft_ h x"}
+- warn: {name: Use assertJust_, lhs: "void (assertJust h x)", rhs: "assertJust_ h x"}
+- warn: {name: Use assertOne_, lhs: "void (assertOne h x)", rhs: "assertOne_ h x"}
+- warn: {name: Use assertNonEmpty_, lhs: "void (assertNonEmpty h x)", rhs: "assertNonEmpty_ h x"}
+- warn: {name: Use assertDoesNotThrow_, lhs: "void (assertDoesNotThrow h x)", rhs: "assertDoesNotThrow_ h x"}
+# The library's own tests call both forms of each helper on purpose, to
+# check that each reports the caller's line.
+- ignore: {name: Use assertMatch_, within: [Main]}
+- ignore: {name: Use assertRight_, within: [Main]}
+- ignore: {name: Use assertLeft_, within: [Main]}
+- ignore: {name: Use assertJust_, within: [Main]}
+- ignore: {name: Use assertOne_, within: [Main]}
+- ignore: {name: Use assertNonEmpty_, within: [Main]}

@@ -163,6 +163,19 @@ hlintclean "the total NonEmpty functions" "$root/.hlint.yaml" Fixture \
 hlintbans "the partial functions of other modules" "$root/.hlint.yaml" \
     $'module Fixture where\n\nimport qualified Data.Text as Text\n\na = Text.head t\nb = Text.last t\n' \
     Text.head Text.last
+helpers=$'module FixtureTest where\n\na = f x @?= Nothing\nb = Nothing @=? f x\nc = g >>= (@?= Nothing)\nd = assertBool "m" (isNothing y)\ne = maybe (assertFailure "m") pure y\nf1 = assertBool "m" (isJust y)\ng1 = either (assertFailure . show) pure y\nh = assertBool "m" (isRight y)\ni = assertBool "m" (isLeft y)\nj = length xs @?= 3\nk = elem 3 xs @?= True\nl = 3 `elem` xs @?= True\nm1 = elem 3 xs @?= False\nn = 3 `elem` xs @?= False\no = void (assertMatch "x" p y)\np1 = void (assertRight "x" y)\nq = void (assertLeft "x" y)\nr = void (assertJust "x" y)\ns = void (assertOne "x" y)\nt = void (assertNonEmpty "x" y)\nu = void (assertDoesNotThrow "x" y)\n'
+hlintbans "hand-written checks that a Test.Assert helper says better" "$root/.hlint.yaml" "$helpers" \
+    'f x @?= Nothing' 'Nothing @=? f x' '(@?= Nothing)' 'assertBool "m" (isNothing y)' \
+    'maybe (assertFailure "m") pure y' 'assertBool "m" (isJust y)' \
+    'either (assertFailure . show) pure y' 'assertBool "m" (isRight y)' 'assertBool "m" (isLeft y)' \
+    'length xs @?= 3' 'elem 3 xs @?= True' '3 `elem` xs @?= True' 'elem 3 xs @?= False' \
+    '3 `elem` xs @?= False' 'void (assertMatch "x" p y)' 'void (assertRight "x" y)' \
+    'void (assertLeft "x" y)' 'void (assertJust "x" y)' 'void (assertOne "x" y)' \
+    'void (assertNonEmpty "x" y)' 'void (assertDoesNotThrow "x" y)'
+hlintclean "a comparison no helper says better" "$root/.hlint.yaml" FixtureTest \
+    $'module FixtureTest where\n\na = xs @?= [1]\nb = f x @?= Just 2\n'
+hlintclean "the assertion library's own tests call both forms" "$root/.hlint.yaml" Main \
+    $'module Main where\n\no = void (assertMatch "x" p y)\np1 = void (assertRight "x" y)\nq = void (assertLeft "x" y)\nr = void (assertJust "x" y)\ns = void (assertOne "x" y)\nt = void (assertNonEmpty "x" y)\n'
 clocks=$'module Fixture where\n\na = getCurrentTime\nb = getPOSIXTime\nc = getZonedTime\nd = getCurrentTimeZone\ne = getMonotonicTime\nf = getMonotonicTimeNSec\ng = getCPUTime\nh = randomIO\ni = randomRIO r\nj = newStdGen\nk = getStdGen\nl = initStdGen\nm = newSMGen\nn = initSMGen\n'
 hlintbans "clocks and random sources in the core" "$checks/hlint-core.yaml" "$clocks" \
     getCurrentTime getPOSIXTime getZonedTime getCurrentTimeZone getMonotonicTime \
