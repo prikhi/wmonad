@@ -36,6 +36,9 @@ wmonad-test-support = { path = "../wmonad-test-support" }
 
 [[bench]]
 name = "log_path"
+# Each benchmark also runs once with the tests, so one that cannot run
+# fails them.
+test = true
 harness = false
 
 [lints]

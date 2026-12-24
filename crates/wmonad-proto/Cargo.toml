@@ -18,6 +18,9 @@ test-assert = { path = "../test-assert" }
 
 [[bench]]
 name = "codec"
+# Each benchmark also runs once with the tests, so one that cannot run
+# fails them.
+test = true
 harness = false
 
 [lints]
