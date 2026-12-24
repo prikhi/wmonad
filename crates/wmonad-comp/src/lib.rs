@@ -14,6 +14,7 @@ pub mod headless;
 mod input;
 pub mod log;
 pub mod nested;
+mod nonblocking;
 mod outputs;
 mod private_dir;
 mod state;
