@@ -287,6 +287,17 @@ impl FakeWm {
     }
 }
 
+/// A WM command whose program does not exist, so its spawn fails and no
+/// process starts: for a test of a WM that cannot start, which
+/// [`FakeWmProgram::command`] cannot give.
+#[must_use]
+pub fn missing_wm() -> WmCommand {
+    WmCommand {
+        program: OsString::from("/nonexistent/wmonad-test-wm"),
+        args: Vec::new(),
+    }
+}
+
 /// A fake WM program for the compositor to spawn: a `/bin/sh` script with
 /// the WM's socket as its stdin.
 ///

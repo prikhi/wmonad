@@ -274,6 +274,16 @@ pub(crate) const REGISTRY: &[Entry] = &[
             check: |input, files| refusals(ast_grep::call_stack(input, files)),
         },
     },
+    Entry {
+        name: "ast-grep-fake-wm",
+        description: "ast-grep: a compositor test starts a fake WM only from FakeWmProgram",
+        rules: section("docs/agents/testing.md", "Rules"),
+        options: &[],
+        kind: Kind::Files {
+            scope: takes(r"^crates/wmonad-(comp|compositor)/tests/.*\.rs$"),
+            check: |input, files| refusals(ast_grep::fake_wm(input, files)),
+        },
+    },
 ];
 
 // A mode's option that clashes stops the build here (ADR 0037).
@@ -372,6 +382,32 @@ mod tests {
             "haskell/wmonad/test/Main.cabal",
             false,
         ),
+        (
+            "ast-grep-fake-wm",
+            "crates/wmonad-comp/tests/supervisor.rs",
+            true,
+        ),
+        (
+            "ast-grep-fake-wm",
+            "crates/wmonad-comp/tests/log_hub/jsonl.rs",
+            true,
+        ),
+        (
+            "ast-grep-fake-wm",
+            "crates/wmonad-compositor/tests/control.rs",
+            true,
+        ),
+        (
+            "ast-grep-fake-wm",
+            "crates/wmonad-compositor/src/main.rs",
+            false,
+        ),
+        (
+            "ast-grep-fake-wm",
+            "crates/wmonad-test-support/src/wm.rs",
+            false,
+        ),
+        ("ast-grep-fake-wm", "crates/wmonad-proto/tests/a.rs", false),
         ("agent-files", "AGENTS.md", true),
         ("agent-files", "CLAUDE.md", true),
         ("agent-files", "docs/agents/ref/a.md", true),

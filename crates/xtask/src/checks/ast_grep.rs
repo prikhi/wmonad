@@ -1,8 +1,11 @@
-//! `ast-grep-call-stack`: ast-grep with `checks/ast-grep-call-stack.yaml`,
-//! which finds a Haskell function of the tests that can fail an
-//! assertion but has no `HasCallStack` (`docs/agents/testing.md`,
-//! "Rules"). The check runs ast-grep on the files in its scope, through
-//! the runner the engine hands it.
+//! `ast-grep-call-stack` and `ast-grep-fake-wm`: ast-grep with a rule
+//! that holds a line of `docs/agents/testing.md`, "Rules".
+//!
+//! `checks/ast-grep-call-stack.yaml` finds a Haskell function of the
+//! tests that can fail an assertion but has no `HasCallStack`, and
+//! `checks/ast-grep-fake-wm.yaml` a compositor test that writes the WM it
+//! starts by hand. Each check runs ast-grep with its rule on the files in
+//! its scope, through the runner the engine hands it.
 
 use std::path::PathBuf;
 
@@ -11,6 +14,8 @@ use thiserror::Error;
 
 /// The rule of `ast-grep-call-stack`, from the root.
 const CALL_STACK: &str = "checks/ast-grep-call-stack.yaml";
+/// The rule of `ast-grep-fake-wm`, from the root.
+const FAKE_WM: &str = "checks/ast-grep-fake-wm.yaml";
 
 /// What ast-grep found with one rule, as it printed it.
 #[derive(Debug, PartialEq, Eq)]
@@ -50,18 +55,40 @@ pub(crate) enum AstGrepError {
     },
 }
 
-/// `ast-grep-call-stack` over `paths`, from the root. ast-grep exits 1
-/// when a rule of severity error matches, 6 when it cannot read the rule
-/// and 8 when it cannot parse it. A file it cannot read it reports on
-/// stderr, and still exits 0.
+/// `ast-grep-call-stack` over `paths`, from the root.
+///
+/// # Errors
+///
+/// As [`run`].
+pub(crate) fn call_stack(
+    input: &Input<'_>,
+    paths: &[PathBuf],
+) -> Result<Vec<Matches>, AstGrepError> {
+    run(input, paths, CALL_STACK)
+}
+
+/// `ast-grep-fake-wm` over `paths`, from the root.
+///
+/// # Errors
+///
+/// As [`run`].
+pub(crate) fn fake_wm(input: &Input<'_>, paths: &[PathBuf]) -> Result<Vec<Matches>, AstGrepError> {
+    run(input, paths, FAKE_WM)
+}
+
+/// ast-grep with `rule` over `paths`. ast-grep exits 1 when a rule of
+/// severity error matches, 6 when it cannot read the rule and 8 when it
+/// cannot parse it. A file it cannot read it reports on stderr, and still
+/// exits 0.
 ///
 /// # Errors
 ///
 /// Fails when ast-grep cannot start, fails without a match, or reports a
 /// file it could not read.
-pub(crate) fn call_stack(
+fn run(
     input: &Input<'_>,
     paths: &[PathBuf],
+    rule: &'static str,
 ) -> Result<Vec<Matches>, AstGrepError> {
     // With no file, ast-grep would scan the whole folder it runs in.
     if paths.is_empty() {
@@ -71,7 +98,7 @@ pub(crate) fn call_stack(
         .args([
             "scan",
             "--rule",
-            CALL_STACK,
+            rule,
             "--report-style",
             "medium",
             "--color",
@@ -82,7 +109,7 @@ pub(crate) fn call_stack(
     match ran.code {
         Some(0) if ran.stderr.trim().is_empty() => Ok(Vec::new()),
         Some(1) if !ran.stdout.trim().is_empty() => Ok(vec![Matches {
-            rule: CALL_STACK,
+            rule,
             output: ran.stdout,
         }]),
         code => Err(AstGrepError::Failed {
@@ -116,26 +143,30 @@ mod tests {
     }
 
     #[test]
-    fn runs_ast_grep_with_the_rule_on_its_files_at_the_root() {
-        let runner = Scripted::new().exits(0, "");
-        assert_eq!(
-            assert_ok!("a clean run", call_stack(&input(&runner), &sources())),
-            []
-        );
-        assert_eq!(
-            runner.calls(),
-            [Program::new("ast-grep", "/the/root")
-                .args([
-                    "scan",
-                    "--rule",
-                    CALL_STACK,
-                    "--report-style",
-                    "medium",
-                    "--color",
-                    "never",
-                ])
-                .args(sources())]
-        );
+    fn each_check_runs_ast_grep_with_its_rule_on_its_files_at_the_root() {
+        type Check = fn(&Input<'_>, &[PathBuf]) -> Result<Vec<Matches>, AstGrepError>;
+        let checks: [(Check, &str); 2] = [(call_stack, CALL_STACK), (fake_wm, FAKE_WM)];
+        for (check, rule) in checks {
+            let runner = Scripted::new().exits(0, "");
+            assert_eq!(
+                assert_ok!("a clean run", check(&input(&runner), &sources())),
+                []
+            );
+            assert_eq!(
+                runner.calls(),
+                [Program::new("ast-grep", "/the/root")
+                    .args([
+                        "scan",
+                        "--rule",
+                        rule,
+                        "--report-style",
+                        "medium",
+                        "--color",
+                        "never",
+                    ])
+                    .args(sources())]
+            );
+        }
     }
 
     #[test]
