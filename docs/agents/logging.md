@@ -119,7 +119,7 @@ The levels:
   `wmonad msg log-level`.
 - No logging call can block or throw into the WM or the event loop. Never
   add an unbounded or blocking sink. Ask first before you change a cap.
-- The WM's queue is a bounded `TBQueue` of 4096 records. It drops the
+- The WM's queue holds at most 4096 records. It drops the
   oldest records and counts the drops.
 - A batch is at most 16 KiB, and a manage cycle sends at most 64 KiB.
   Each follower has its own bounded queue.
