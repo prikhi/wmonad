@@ -45,6 +45,7 @@ helpFlags = do
     parseCommand [] @?= Right (ShowHelp TopHelp)
     parseCommand ["--help"] @?= Right (ShowHelp TopHelp)
     parseCommand ["msg", "--help"] @?= Right (ShowHelp MsgHelp)
+    parseCommand ["version", "--help"] @?= Right (ShowHelp VersionHelp)
 
 refusals :: IO ()
 refusals = do
@@ -64,6 +65,9 @@ refusals = do
 helpTexts :: IO ()
 helpTexts = do
     assertContains "the top help" "msg" (helpFor TopHelp)
+    assertContains "the top help" "version" (helpFor TopHelp)
+    assertContains "the top help" "--nested" (helpFor TopHelp)
+    assertContains "the help of version" "the compositor on PATH" (helpFor VersionHelp)
     assertContains "the help of msg" "version, quit, dump-state, log-level" (helpFor MsgHelp)
     assertContains "the help of msg" "--reset" (helpFor MsgHelp)
 

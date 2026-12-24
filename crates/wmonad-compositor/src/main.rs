@@ -4,6 +4,8 @@
 
 #![forbid(unsafe_code)]
 
+mod console;
+
 use std::ffi::OsString;
 use std::process::ExitCode;
 
@@ -29,11 +31,26 @@ struct Run {
     wm: Option<WmCommand>,
 }
 
+/// What the command line asks for.
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+enum Command {
+    /// Run a session.
+    Run(Run),
+    /// Print the versions and exit.
+    Version,
+}
+
 /// The usage line.
-const USAGE: &str = "usage: wmonad-compositor (--nested | --headless N) [--wm PROGRAM [ARG...]]";
+const USAGE: &str =
+    "usage: wmonad-compositor (--nested | --headless N) [--wm PROGRAM [ARG...]] | --version";
 
 /// Read the command line after the program name.
-fn parse(args: &[String]) -> Result<Run, String> {
+fn parse(args: &[String]) -> Result<Command, String> {
+    if let [flag] = args
+        && flag == "--version"
+    {
+        return Ok(Command::Version);
+    }
     let (backend, rest) = match args {
         [flag, rest @ ..] if flag == "--nested" => (Backend::Nested, rest),
         [flag, count, rest @ ..] if flag == "--headless" => (
@@ -55,12 +72,21 @@ fn parse(args: &[String]) -> Result<Run, String> {
         }),
         _ => return Err(USAGE.to_owned()),
     };
-    Ok(Run { backend, wm })
+    Ok(Command::Run(Run { backend, wm }))
 }
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let run = parse(&args);
+    let run = match parse(&args) {
+        Ok(Command::Version) => {
+            return match console::show_line(&wmonad_comp::version::line()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(_) => ExitCode::FAILURE,
+            };
+        }
+        Ok(Command::Run(run)) => Ok(run),
+        Err(usage) => Err(usage),
+    };
     let logging = start_logging(match run {
         Ok(Run {
             backend: Backend::Nested,
@@ -114,8 +140,21 @@ mod tests {
         list.iter().map(|s| (*s).to_owned()).collect()
     }
 
-    const fn alone(backend: Backend) -> Run {
-        Run { backend, wm: None }
+    const fn alone(backend: Backend) -> Command {
+        Command::Run(Run { backend, wm: None })
+    }
+
+    #[test]
+    fn version_flag() {
+        assert_eq!(parse(&args(&["--version"])), Ok(Command::Version));
+    }
+
+    #[test]
+    fn version_flag_with_more() {
+        assert_err!(
+            "the command read from a version flag with a backend",
+            parse(&args(&["--version", "--nested"]))
+        );
     }
 
     #[test]
@@ -135,13 +174,13 @@ mod tests {
     fn a_wm_and_its_arguments_follow_the_backend() {
         assert_eq!(
             parse(&args(&["--nested", "--wm", "/bin/wm", "-v", "--wm"])),
-            Ok(Run {
+            Ok(Command::Run(Run {
                 backend: Backend::Nested,
                 wm: Some(WmCommand {
                     program: OsString::from("/bin/wm"),
                     args: vec![OsString::from("-v"), OsString::from("--wm")],
                 }),
-            })
+            }))
         );
     }
 

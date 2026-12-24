@@ -43,6 +43,8 @@ data Command
       Send Request
     | -- | Build the config and start the compositor on the backend.
       Start Backend
+    | -- | Print the versions of wmonad's parts.
+      ShowVersion
     deriving stock (Eq, Show)
 
 -- | Where the compositor draws.
@@ -59,6 +61,8 @@ data HelpFor
       TopHelp
     | -- | The help of @wmonad msg@.
       MsgHelp
+    | -- | The help of @wmonad version@.
+      VersionHelp
     deriving stock (Eq, Show)
 
 {- | Read the arguments after the program name. A wrong command line gives
@@ -71,6 +75,7 @@ parseCommand args = process commandLine args >>= finish
         Parsed (ShowHelp for) -> Right (ShowHelp for)
         Parsed (Send request) -> Right (Send request)
         Parsed (Start backend) -> Right (Start backend)
+        Parsed ShowVersion -> Right ShowVersion
         Msg MsgArgs{msgName = Nothing} -> Left "wmonad msg needs a REQUEST"
         Msg MsgArgs{msgName = Just name, msgDirectives, msgReset} ->
             Send <$> (readRequest name >>= withArguments name (reverse msgDirectives) msgReset)
@@ -80,6 +85,7 @@ helpFor :: HelpFor -> String
 helpFor = \case
     TopHelp -> render commandLine
     MsgHelp -> render msgMode
+    VersionHelp -> render versionMode
   where
     render :: Mode Parse -> String
     render = showText (Wrap 80) . helpText [] HelpFormatDefault
@@ -130,16 +136,30 @@ data MsgArgs = MsgArgs
 -- | @wmonad@ and its subcommands.
 commandLine :: Mode Parse
 commandLine =
-    (modes "wmonad" (Parsed (ShowHelp TopHelp)) "wmonad - a tiling window manager for Wayland" [msgMode])
+    (modes "wmonad" (Parsed (ShowHelp TopHelp)) "wmonad - a tiling window manager for Wayland" [msgMode, versionMode])
         { modeGroupFlags =
             toGroup
                 [ flagNone
                     ["nested"]
                     (const (Parsed (Start Nested)))
                     "Build the config in ~/.config/wmonad, then start the compositor in a window with it"
+                , flagNone ["version"] (const (Parsed ShowVersion)) "Print the versions of wmonad's parts, as wmonad version does"
                 , flagHelpSimple (const (Parsed (ShowHelp TopHelp)))
                 ]
         }
+
+-- | @wmonad version@.
+versionMode :: Mode Parse
+versionMode =
+    mode
+        "version"
+        (Parsed ShowVersion)
+        ( "Print the versions of the front door, the library, the GHC that built"
+            <> " them, the protocol, and the compositor on PATH. Exits 1 when the"
+            <> " compositor cannot say its version."
+        )
+        (flagArg (\word _ -> Left ("wmonad version takes no arguments, not " <> show word)) "")
+        [flagHelpSimple (const (Parsed (ShowHelp VersionHelp)))]
 
 -- | @wmonad msg REQUEST@.
 msgMode :: Mode Parse

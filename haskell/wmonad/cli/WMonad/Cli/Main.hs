@@ -8,9 +8,10 @@ import Data.Aeson qualified as Aeson
 import Data.Text qualified as T
 import System.Environment (getArgs, lookupEnv)
 import System.Exit (ExitCode (ExitFailure), exitSuccess, exitWith)
-import WMonad.Cli (Command (Send, ShowHelp, Start), helpFor, parseCommand, refusalTeaching)
+import WMonad.Cli (Command (Send, ShowHelp, ShowVersion, Start), helpFor, parseCommand, refusalTeaching)
 import WMonad.Cli.Console (showError, showHelp, showReply)
 import WMonad.Cli.Start (start)
+import WMonad.Cli.Version (versions)
 import WMonad.Runtime.Control (
     Refusal (Refusal),
     Reply (Answered, Refused),
@@ -30,6 +31,7 @@ main = do
         Right (ShowHelp for) -> showHelp (helpFor for) *> exitSuccess
         Right (Send request) -> send request
         Right (Start backend) -> start backend
+        Right ShowVersion -> versions
 
 -- | Send the request to the session's compositor and print its reply.
 send :: Request -> IO ()

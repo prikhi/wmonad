@@ -8,12 +8,13 @@ module WMonad.Cli.Console (
     showError,
     showMessage,
     showOutput,
+    showLines,
 ) where
 
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy (ByteString)
 import Data.ByteString.Lazy.Char8 qualified as BLC
-import System.IO (hPutStr, hPutStrLn, stderr)
+import System.IO (hFlush, hPutStr, hPutStrLn, stderr, stdout)
 import WMonad.Cli.Build (Message (Message), Severity (Failure, Notice, Success, Warning))
 
 -- | Print help text on stdout.
@@ -43,3 +44,7 @@ showMessage (Message severity text) = hPutStrLn stderr ("wmonad: " <> label <> t
 -- | Print another tool's output on stderr, byte for byte.
 showOutput :: BS.ByteString -> IO ()
 showOutput = BS.hPut stderr
+
+-- | Print lines on stdout, at once, so they come before a later error.
+showLines :: [String] -> IO ()
+showLines text = putStr (unlines text) *> hFlush stdout

@@ -17,6 +17,7 @@ pub mod nested;
 mod outputs;
 mod private_dir;
 mod state;
+pub mod version;
 pub mod wm;
 
 pub use control::ControlError;
