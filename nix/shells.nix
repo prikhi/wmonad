@@ -13,6 +13,15 @@ _: {
       ...
     }:
     let
+      # The toolchain of rust-toolchain.toml with LLVM's coverage tools,
+      # which `cargo llvm-cov` runs. The override replaces the components,
+      # so it lists the file's own again. The builds and checks keep the
+      # toolchain without them.
+      devRustToolchain = rustToolchain.override {
+        extensions = (lib.importTOML ../rust-toolchain.toml).toolchain.components ++ [
+          "llvm-tools-preview"
+        ];
+      };
       # Libraries the nested backend loads at run time: winit's X11 and
       # Wayland clients, and EGL. EGL runs on Mesa from nixpkgs, because a
       # Nix binary cannot load the host's driver libraries; on a host
@@ -51,8 +60,9 @@ _: {
             # in.
             ghcWithDeps
 
-            rustToolchain
+            devRustToolchain
             pkgs.cargo-nextest
+            pkgs.cargo-llvm-cov
             # setpriv, which the compositor tests' fake WMs run under.
             pkgs.util-linux
             pkgs.cargo-deny
