@@ -6,6 +6,7 @@ use check_engine::{Entry, Kind, Rules, Scope, refusals};
 
 pub(crate) mod adr;
 pub(crate) mod agent_files;
+pub(crate) mod ast_grep;
 pub(crate) mod budget;
 pub(crate) mod changelog;
 pub(crate) mod commit_msg;
@@ -263,6 +264,16 @@ pub(crate) const REGISTRY: &[Entry] = &[
             check: |input, files| refusals(hlint::runtime(input, files)),
         },
     },
+    Entry {
+        name: "ast-grep-call-stack",
+        description: "ast-grep: a Haskell test helper that asserts has HasCallStack",
+        rules: section("docs/agents/testing.md", "Rules"),
+        options: &[],
+        kind: Kind::Files {
+            scope: takes(r"^haskell/[^/]+/test(-[^/]+)?/.*\.hs$"),
+            check: |input, files| refusals(ast_grep::call_stack(input, files)),
+        },
+    },
 ];
 
 // A mode's option that clashes stops the build here (ADR 0037).
@@ -282,88 +293,115 @@ mod tests {
         assert_ok!("the registry", Registry::new(REGISTRY));
     }
 
+    /// Each check with a file, and whether its scope takes it.
+    const SCOPE_CASES: &[(&str, &str, bool)] = &[
+        ("rule-history", "AGENTS.md", true),
+        ("rule-history", "docs/agents/rust.md", true),
+        ("rule-history", "x/AGENTS.md", false),
+        ("rule-history", "docs/adr/0001-x.md", false),
+        ("prose", "AGENTS.md", true),
+        ("prose", "crates/test-assert/README.md", true),
+        ("prose", "docs/architecture.md", true),
+        ("prose", "docs/agents/rust.md", true),
+        ("prose", "docs/snippets/x.md", false),
+        ("prose", "docs/CLAUDE.md", false),
+        ("prose", "CLAUDE.local.md", false),
+        ("prose", "CHANGELOG.md", false),
+        ("prose", "notes.md", false),
+        ("prose", "docs/page.txt", false),
+        ("adr", "docs/adr/0037-x.md", true),
+        ("adr", "docs/adr/README.md", false),
+        ("property-caps", "crates/a/src/lib.rs", true),
+        ("property-caps", "haskell/wmonad/test/A.hs", true),
+        ("property-caps", "docs/a.md", false),
+        ("no-em-dash", "x/y.md", true),
+        ("no-em-dash", "x/y.rs", false),
+        ("no-sleep", "crates/x/tests/a.rs", true),
+        ("no-sleep", "crates/x/src/lib.rs", true),
+        ("no-sleep", "haskell/x/test/ATest.hs", true),
+        ("no-sleep", "haskell/x/src/A.hs", false),
+        ("no-sleep", "crates/x/benches/a.rs", false),
+        ("console-places", "crates/a/src/main.rs", true),
+        ("console-places", "crates/a/tests/t.rs", true),
+        ("console-places", "crates/a/src/console.rs", false),
+        (
+            "console-places",
+            "crates/wmonad-comp/src/log/stderr.rs",
+            false,
+        ),
+        ("console-places", "crates/b/src/log/stderr.rs", true),
+        ("console-places", "crates/a/README.md", false),
+        ("log-targets", "crates/a/src/lib.rs", true),
+        ("log-targets", "crates/a/tests/b.rs", true),
+        ("log-targets", "docs/a.rs.md", false),
+        ("log-targets", "haskell/a/A.rs", false),
+        ("hlint-core", "haskell/wmonad/core/WMonad/Core.hs", true),
+        (
+            "hlint-core",
+            "haskell/wmonad/runtime/WMonad/Runtime.hs",
+            false,
+        ),
+        (
+            "hlint-runtime",
+            "haskell/wmonad/runtime/WMonad/Runtime.hs",
+            true,
+        ),
+        ("hlint-runtime", "haskell/wmonad/core/WMonad/Core.hs", false),
+        (
+            "ast-grep-call-stack",
+            "haskell/wmonad/test/RunTest.hs",
+            true,
+        ),
+        (
+            "ast-grep-call-stack",
+            "haskell/wmonad/test/WMonad/Test/Socket.hs",
+            true,
+        ),
+        (
+            "ast-grep-call-stack",
+            "haskell/wmonad/test-assert/src/Test/Assert.hs",
+            true,
+        ),
+        (
+            "ast-grep-call-stack",
+            "haskell/wmonad/core/WMonad/Core.hs",
+            false,
+        ),
+        (
+            "ast-grep-call-stack",
+            "haskell/wmonad/test/Main.cabal",
+            false,
+        ),
+        ("agent-files", "AGENTS.md", true),
+        ("agent-files", "CLAUDE.md", true),
+        ("agent-files", "docs/agents/ref/a.md", true),
+        ("agent-files", "docs/adr/0001-x.md", false),
+        ("core-reexports", "haskell/wmonad/wmonad.cabal", true),
+        ("core-reexports", "haskell/wmonad-status/A.hs", false),
+        ("internal-fences", "haskell/wmonad/core/A.hs", true),
+        ("internal-fences", ".hlint.yaml", true),
+        ("internal-fences", "checks/hlint-core.yaml", false),
+        ("unsafe-placement", "crates/wmonad-comp/src/lib.rs", true),
+        ("unsafe-placement", "docs/agents/rust.md", false),
+        ("doc-snippets", "docs/snippets/A.hs", true),
+        ("doc-snippets", "README.md", true),
+        ("doc-snippets", "crates/a/README.md", false),
+        ("hooks-file", "nix/checks.json", true),
+        ("hooks-file", "crates/xtask/src/checks/mod.rs", true),
+        ("hooks-file", "crates/check-engine/src/hooks.rs", true),
+        (
+            "hooks-file",
+            "crates/check-engine-test-support/src/lib.rs",
+            false,
+        ),
+        ("hooks-file", "nix/checks.json.orig", false),
+    ];
+
     #[test]
     fn each_check_takes_its_files_and_no_others() {
         let registry = Registry::new(REGISTRY).unwrap();
-        let cases: &[(&str, &str, bool)] = &[
-            ("rule-history", "AGENTS.md", true),
-            ("rule-history", "docs/agents/rust.md", true),
-            ("rule-history", "x/AGENTS.md", false),
-            ("rule-history", "docs/adr/0001-x.md", false),
-            ("prose", "AGENTS.md", true),
-            ("prose", "crates/test-assert/README.md", true),
-            ("prose", "docs/architecture.md", true),
-            ("prose", "docs/agents/rust.md", true),
-            ("prose", "docs/snippets/x.md", false),
-            ("prose", "docs/CLAUDE.md", false),
-            ("prose", "CLAUDE.local.md", false),
-            ("prose", "CHANGELOG.md", false),
-            ("prose", "notes.md", false),
-            ("prose", "docs/page.txt", false),
-            ("adr", "docs/adr/0037-x.md", true),
-            ("adr", "docs/adr/README.md", false),
-            ("property-caps", "crates/a/src/lib.rs", true),
-            ("property-caps", "haskell/wmonad/test/A.hs", true),
-            ("property-caps", "docs/a.md", false),
-            ("no-em-dash", "x/y.md", true),
-            ("no-em-dash", "x/y.rs", false),
-            ("no-sleep", "crates/x/tests/a.rs", true),
-            ("no-sleep", "crates/x/src/lib.rs", true),
-            ("no-sleep", "haskell/x/test/ATest.hs", true),
-            ("no-sleep", "haskell/x/src/A.hs", false),
-            ("no-sleep", "crates/x/benches/a.rs", false),
-            ("console-places", "crates/a/src/main.rs", true),
-            ("console-places", "crates/a/tests/t.rs", true),
-            ("console-places", "crates/a/src/console.rs", false),
-            (
-                "console-places",
-                "crates/wmonad-comp/src/log/stderr.rs",
-                false,
-            ),
-            ("console-places", "crates/b/src/log/stderr.rs", true),
-            ("console-places", "crates/a/README.md", false),
-            ("log-targets", "crates/a/src/lib.rs", true),
-            ("log-targets", "crates/a/tests/b.rs", true),
-            ("log-targets", "docs/a.rs.md", false),
-            ("log-targets", "haskell/a/A.rs", false),
-            ("hlint-core", "haskell/wmonad/core/WMonad/Core.hs", true),
-            (
-                "hlint-core",
-                "haskell/wmonad/runtime/WMonad/Runtime.hs",
-                false,
-            ),
-            (
-                "hlint-runtime",
-                "haskell/wmonad/runtime/WMonad/Runtime.hs",
-                true,
-            ),
-            ("hlint-runtime", "haskell/wmonad/core/WMonad/Core.hs", false),
-            ("agent-files", "AGENTS.md", true),
-            ("agent-files", "CLAUDE.md", true),
-            ("agent-files", "docs/agents/ref/a.md", true),
-            ("agent-files", "docs/adr/0001-x.md", false),
-            ("core-reexports", "haskell/wmonad/wmonad.cabal", true),
-            ("core-reexports", "haskell/wmonad-status/A.hs", false),
-            ("internal-fences", "haskell/wmonad/core/A.hs", true),
-            ("internal-fences", ".hlint.yaml", true),
-            ("internal-fences", "checks/hlint-core.yaml", false),
-            ("unsafe-placement", "crates/wmonad-comp/src/lib.rs", true),
-            ("unsafe-placement", "docs/agents/rust.md", false),
-            ("doc-snippets", "docs/snippets/A.hs", true),
-            ("doc-snippets", "README.md", true),
-            ("doc-snippets", "crates/a/README.md", false),
-            ("hooks-file", "nix/checks.json", true),
-            ("hooks-file", "crates/xtask/src/checks/mod.rs", true),
-            ("hooks-file", "crates/check-engine/src/hooks.rs", true),
-            (
-                "hooks-file",
-                "crates/check-engine-test-support/src/lib.rs",
-                false,
-            ),
-            ("hooks-file", "nix/checks.json.orig", false),
-        ];
         // Every case that the registry answers the other way, all at once.
-        let wrong: Vec<&(&str, &str, bool)> = cases
+        let wrong: Vec<&(&str, &str, bool)> = SCOPE_CASES
             .iter()
             .filter(|&&(check, path, picked)| registry.picks(check, Path::new(path)) != picked)
             .collect();

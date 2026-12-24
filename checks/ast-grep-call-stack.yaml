@@ -1,0 +1,55 @@
+# The ast-grep rule of `ast-grep-call-stack`: a Haskell function of the
+# tests that can fail an assertion carries HasCallStack, so a failure
+# names the line of the test (docs/agents/testing.md, "Rules"). It finds
+# a signature with no HasCallStack whose function, defined next, calls an
+# assertion. `checks/test-checks` holds its cases.
+#
+# It cannot see a helper that asserts only through another helper or by
+# throwing HUnitFailure itself, a definition with no signature of its
+# own, a helper that takes no argument, or the second of two names in one
+# signature.
+id: call-stack
+language: haskell
+severity: error
+message: $NAME can fail an assertion, but its signature has no HasCallStack, so a failure names this line, not the test's.
+note: Add HasCallStack to its signature (docs/agents/testing.md, "Rules").
+rule:
+  kind: signature
+  all:
+    - has:
+        field: name
+        pattern: $NAME
+    - not:
+        has:
+          stopBy: end
+          kind: name
+          regex: '^HasCallStack$'
+    # A function, also under a context such as `Show a =>`.
+    - has:
+        field: type
+        any:
+          - kind: function
+          - has:
+              stopBy: end
+              kind: function
+    # A function that makes tests, not one that runs as a test.
+    - not:
+        has:
+          field: type
+          regex: '(TestTree|Property|Spec|Gen (\S+|\(.*\)))\]?$'
+    - precedes:
+        stopBy: end
+        any:
+          - kind: function
+          - kind: bind
+        all:
+          - has:
+              field: name
+              pattern: $NAME
+          - has:
+              stopBy: end
+              any:
+                - kind: variable
+                  regex: '^(assert[A-Z]\w*|failure|expectationFailure)$'
+                - kind: operator
+                  regex: '^(@\?=|@=\?|@\?|===|/==)$'

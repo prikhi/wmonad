@@ -93,7 +93,7 @@ readFinish socket = do
         _ -> Nothing
 
 -- | The stand-in of the role answers a cycle, then exits 0 at the close.
-answersThenExits :: String -> Assertion
+answersThenExits :: (HasCallStack) => String -> Assertion
 answersThenExits role = withStandIn role $ \socket wm -> do
     joinAs socket
     sendAll socket placing

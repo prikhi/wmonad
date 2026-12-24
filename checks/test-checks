@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Table tests for the lint settings: .hlint.yaml, checks/hlint-core.yaml,
-# checks/hlint-runtime.yaml, the workspace lints, clippy.toml, deny.toml
-# and .jscpd.json,
+# checks/hlint-runtime.yaml, the workspace lints, clippy.toml, deny.toml,
+# .jscpd.json and checks/ast-grep-call-stack.yaml,
 # each run through its tool.
 # Each case either passes or names the reason it must be refused, so a case
 # only counts as caught when the rule it targets catches it. The checks
@@ -336,6 +336,53 @@ for fenced in $fences; do
     hlintbans "the $fenced fence" "$root/.hlint.yaml" \
         $'module Fixture where\n\nimport '"$fenced"$' (x)\n' "import $fenced ( x )"
 done
+
+# The rule of `ast-grep-call-stack` on one Haskell module: $1 pass, or the
+# name it must report; $2 case name; $3 module text.
+callstack() {
+    runs ast-grep || return 0
+    local file=$scratch/ast-grep/case-$((++sgcount)).hs out
+    mkdir -p "$(dirname "$file")" && printf '%s\n' "$3" >"$file"
+    out=$(ast-grep scan --rule "$checks/ast-grep-call-stack.yaml" --color never "$file" 2>&1)
+    local code=$?
+    [[ $1 == pass ]] || set -- "$1 can fail an assertion" "${@:2}"
+    expect "$1" "ast-grep: $2" "$code" "$out"
+}
+sgcount=0
+
+callstack pass "a helper with HasCallStack" \
+    $'good :: (HasCallStack) => Int -> IO ()\ngood x = x @?= 3'
+callstack pass "HasCallStack among other constraints" \
+    $'good :: (HasCallStack, Show a) => a -> Assertion\ngood x = assertBool (show x) True'
+callstack pass "a test, which takes no argument" $'unit :: Assertion\nunit = 1 @?= 1'
+callstack pass "a function that makes tests" \
+    $'tests :: Int -> TestTree\ntests n = testCase "a" (n @?= 1)'
+callstack pass "a function that makes a generator of a compound type" \
+    $'q :: Int -> Gen (Maybe Int)\nq n = do\n    x /== y'
+callstack pass "a function that asserts nothing, before a helper that has HasCallStack" \
+    $'pureFn :: Int -> Int\npureFn x = x + 1\n\ngood :: (HasCallStack) => Int -> IO ()\ngood x = x @?= 3'
+for made in "[TestTree]" Property Spec "Gen Int"; do
+    callstack pass "a function that makes a $made" \
+        $'tests :: Int -> '"$made"$'\ntests n = n @?= 1'
+done
+for asserts in "@?= 3" "@=? 3" "@? \"m\"" "=== 3" "/== 3"; do
+    callstack bad "a helper that asserts with ${asserts%% *}" \
+        $'bad :: Int -> IO ()\nbad x = x '"$asserts"
+done
+for fails in failure expectationFailure; do
+    callstack bad "a helper that calls $fails" \
+        $'bad :: Int -> IO ()\nbad x = '"$fails"$' (show x)'
+done
+callstack bad "a helper that calls an assert function" \
+    $'bad :: Int -> IO ()\nbad x = do\n    assertBool "m" (x > 1)'
+callstack bad "a helper under another constraint" \
+    $'bad :: (Show a) => a -> Assertion\nbad x = assertBool (show x) False'
+callstack bad "a helper written as a lambda" \
+    $'bad :: Either a b -> IO b\nbad = \\case\n    Right b -> pure b\n    _ -> assertFailure "no"'
+callstack bad "a helper whose second clause asserts" \
+    $'bad :: Int -> IO ()\nbad 0 = pure ()\nbad x = x @?= 3'
+callstack chk "a helper bound in a let, with a signature" \
+    $'t :: Assertion\nt = do\n    let chk :: Int -> Assertion\n        chk x = x @?= 1\n    chk 1'
 
 hlintjudge
 
