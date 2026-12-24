@@ -9,8 +9,8 @@ Accepted
 ADR 0024 lists the default library for each common need, and says that a
 new need adds a row through an ADR that supersedes it. The check that a
 shipped crate's direct dependencies bring no unlisted `unsafe` (#226)
-meets one: `xtask unsafe-crates` reads cargo-geiger's report, which is
-JSON. The owner ruled on that check in session on 2026-12-21: use
+meets one: `xtask check unsafe-crates` reads cargo-geiger's report,
+which is JSON. The owner ruled on that check in session on 2026-12-21: use
 cargo-geiger, and "parse JSON, not the exit code". `xtask` is a tool: it
 is unpublished and never ships.
 
@@ -99,8 +99,8 @@ reads.
 
 ## Consequences
 
-- `xtask unsafe-crates` reads cargo-geiger's JSON with serde_json into
-  types derived with serde.
+- `xtask check unsafe-crates` reads cargo-geiger's JSON with serde_json
+  into types derived with serde.
 - The report's shape is no more promised than the text table's. A
   nixpkgs bump that changes it fails the check with the parser's message,
   not a silent pass. The check runs again whenever `flake.lock` changes.
@@ -110,3 +110,8 @@ reads.
 - ADR 0024's status becomes "Superseded by 0029" in a pull request of its
   own.
 - A new need still adds a row through an ADR that supersedes this one.
+
+## Amendments
+
+- 2026-12-24: the check is `xtask check unsafe-crates`, a mode of the
+  check registry since ADR 0037 (#511).

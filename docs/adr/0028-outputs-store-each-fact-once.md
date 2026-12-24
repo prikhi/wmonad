@@ -124,9 +124,9 @@ is a published, tested type with the full `containers` API. Its weight
 is no argument: the runtime and the CLI already depend on `aeson`. It
 loses for now because its strict map came in 0.4, and the nixpkgs pin
 and Stackage LTS both have 0.3.6.0, whose map is lazy in its values. A
-bound of 0.4 would stop Stack LTS users from building. `flake.nix` fails
-the build once the pin has 0.4, with a message to swap the module for
-the library.
+bound of 0.4 would stop Stack LTS users from building.
+`nix/haskell.nix` fails the build once the pin has 0.4, with a message
+to swap the module for the library.
 
 **Order an output's views by when each was viewed.** It loses because
 the first view is where a new window opens, and an operation must be
@@ -161,3 +161,5 @@ from the numbers in use.
   shows first, are the config's choice, as ADR 0015 decided (#354).
 - 2026-12-22: the config's primary output takes the focus when it
   connects (#359).
+- 2026-12-24: the build failure lives in `nix/haskell.nix`, since #492
+  split the flake's Nix code into `nix/` (#511).

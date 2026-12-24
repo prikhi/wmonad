@@ -112,7 +112,7 @@ that 2 always means a check did not run.
 **Generated hooks.** `xtask check --write-hooks` writes `nix/checks.json`
 from the registry: each hooked entry's name, description, kind and two
 expressions.
-From the kind, `flake.nix` builds one hook per entry, its stage and
+From the kind, `nix/hooks.nix` builds one hook per entry, its stage and
 whether it takes file names. So each check keeps prek's own file filter
 and its "Skipped" line, under the check's name. An entry of the
 registry, `hooks-file`, refuses a `nix/checks.json` that differs from
@@ -202,8 +202,8 @@ and opens once that one has merged:
 2. The Tree, Branch and Message checks, with `hooks-file` and
    `unsafe-crates --reports`. The other xtask commands move onto the
    engine's outcome layer.
-3. `flake.nix` builds the hooks from `nix/checks.json`, after #492 has
-   split its Nix code into `nix/`. `_check-fast`, the CI step and
+3. `nix/hooks.nix` builds the hooks from `nix/checks.json`, after #492
+   has split the flake's Nix code into `nix/`. `_check-fast`, the CI step and
    `wmonad-unsafe-crates` call `xtask check`, and `wmonad-xtask-docs`
    goes once CI shows the hook run typechecks the snippets.
 4. The subcommands of the checks go, and `docs/architecture.md` and the
@@ -347,3 +347,5 @@ it.
 - 2026-12-24: the run-time tripwire is 5 s on a branch that changes no
   manifest or lock file, not 2 s, and its action is to run the entries
   at once (#507).
+- 2026-12-24: `nix/hooks.nix` builds the hooks, since #492 split the
+  flake's Nix code into `nix/` (#511).
