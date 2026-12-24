@@ -9,6 +9,10 @@
 use std::fmt::Debug;
 
 use test_assert::bytes::unhex;
+use test_assert::{
+    assert_all, assert_err, assert_len, assert_matches, assert_not_elem, assert_ok, assert_one,
+    assert_that, hint,
+};
 
 use crate::frame::{self, FrameError};
 use crate::generated::session::FRAME_CAP;
@@ -68,16 +72,22 @@ fn read_frame(bytes: &[u8]) -> Result<Option<u32>, FrameError> {
 
 #[test]
 fn vectors_every_one_decodes_to_its_expected_value() {
-    assert!(!VALID.is_empty(), "no vector at all");
-    let failed: Vec<String> = VALID
+    let verdicts: Vec<(&str, Result<(), String>)> = VALID
         .iter()
-        .filter_map(|vector| {
-            (vector.check)(&unhex(vector.given), &unhex(vector.expected))
-                .err()
-                .map(|why| format!("{}: {why}", vector.path))
+        .map(|vector| {
+            let verdict = (vector.check)(&unhex(vector.given), &unhex(vector.expected));
+            (vector.path, verdict)
         })
         .collect();
-    assert!(failed.is_empty(), "{failed:#?}");
+    assert_that!("the vectors' verdicts", "at least one", &verdicts, |all| {
+        !all.is_empty()
+    });
+    assert_all!(
+        "the vectors' verdicts",
+        "an Ok verdict for each",
+        verdicts.as_slice(),
+        |(_, verdict)| verdict.is_ok()
+    );
 }
 
 #[test]
@@ -87,40 +97,58 @@ fn vectors_every_framed_message_has_one_of_this_version() {
         crate::generated::version::MAJOR,
         crate::generated::version::MINOR
     );
-    let here = VALID
+    let here: Vec<&str> = VALID
         .iter()
-        .filter(|v| v.path.starts_with(&format!("{version}/")))
-        .count();
-    assert_eq!(here, FRAME_TYPES.len());
+        .map(|v| v.path)
+        .filter(|path| path.starts_with(&format!("{version}/")))
+        .collect();
+    assert_len!("the vectors of this version", FRAME_TYPES.len(), &here);
 }
 
 #[test]
 fn vectors_a_check_of_bytes_that_differ_from_their_value_fails() {
     // Positive control: the first vector passes.
     let first = &VALID[0];
-    (first.check)(&unhex(first.given), &unhex(first.expected)).unwrap();
+    assert_ok!(
+        "the check of the first vector",
+        (first.check)(&unhex(first.given), &unhex(first.expected))
+    );
     // The expected bytes of another message do not decode to it.
     let other = VALID.iter().find(|v| v.expected != first.expected).unwrap();
-    assert!((first.check)(&unhex(first.given), &unhex(other.expected)).is_err());
+    assert_err!(
+        "the check against another message's bytes",
+        (first.check)(&unhex(first.given), &unhex(other.expected))
+    );
+}
+
+/// How the frame reader takes the one invalid frame named `name`.
+#[track_caller]
+fn read_invalid(name: &str) -> Result<Option<u32>, FrameError> {
+    let bytes = assert_one(
+        &hint!("the invalid frames named").with(name),
+        INVALID.iter().filter(|i| i.name == name).map(|i| i.bytes),
+    );
+    read_frame(&unhex(bytes))
 }
 
 #[test]
 fn vectors_the_frame_reader_takes_each_invalid_frame_as_its_name_says() {
     let names: Vec<&str> = INVALID.iter().map(|i| i.name).collect();
     assert_eq!(names, ["over-cap", "truncated", "unknown-type"]);
-    for invalid in INVALID {
-        let read = read_frame(&unhex(invalid.bytes));
-        match invalid.name {
-            "truncated" => assert_eq!(read, Ok(None), "truncated"),
-            "unknown-type" => {
-                assert_eq!(read, Ok(Some(UNKNOWN_TYPE)), "unknown-type");
-                assert!(!FRAME_TYPES.contains(&UNKNOWN_TYPE));
-            }
-            "over-cap" => assert!(
-                matches!(read, Err(FrameError::OverCap { cap: FRAME_CAP, .. })),
-                "over-cap: {read:?}"
-            ),
-            other => panic!("an invalid frame of no known kind: {other}"),
-        }
-    }
+    assert_eq!(read_invalid("truncated"), Ok(None), "truncated");
+    assert_eq!(
+        read_invalid("unknown-type"),
+        Ok(Some(UNKNOWN_TYPE)),
+        "unknown-type"
+    );
+    assert_not_elem!(
+        "the frame types the schema names",
+        &UNKNOWN_TYPE,
+        FRAME_TYPES
+    );
+    assert_matches!(
+        "the frame over the cap",
+        read_invalid("over-cap"),
+        Err(FrameError::OverCap { cap: FRAME_CAP, .. })
+    );
 }

@@ -6,11 +6,23 @@ refuses one over the cap.
 -}
 module VectorsTest (tests) where
 
-import Data.Either (lefts)
+import Data.ByteString (ByteString)
+import Data.Either (isRight)
 import Data.Proxy (Proxy (Proxy))
-import Test.Assert (assertLeft_, assertLength, assertMatch, assertNotElem, matching)
+import GHC.Stack (HasCallStack)
+import Test.Assert (
+    assertAll,
+    assertLeft_,
+    assertLength,
+    assertMatch,
+    assertNonEmpty_,
+    assertNotElem,
+    assertOne,
+    matching,
+    satisfying,
+ )
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
+import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Protocol.Generated.Session (frameCap)
 import WMonad.Protocol.Generated.Session qualified as Session
 import WMonad.Protocol.Generated.Version (major, minor)
@@ -31,10 +43,8 @@ tests =
 
 decodes :: Assertion
 decodes = do
-    length valid > 0 @?= True
-    case lefts [either (Left . ((validPath v <> ": ") <>)) Right (validCheck v) | v <- valid] of
-        [] -> pure ()
-        failures -> assertFailure (unlines failures)
+    assertNonEmpty_ "the valid vectors" valid
+    assertAll "the vectors' verdicts" (satisfying "a Right for each" (isRight . snd)) [(validPath v, validCheck v) | v <- valid]
 
 fails :: Assertion
 fails = do
@@ -53,21 +63,22 @@ everyMessage =
 refused :: Assertion
 refused = do
     map invalidName invalid @?= ["over-cap", "truncated", "unknown-type"]
-    mapM_ one invalid
-  where
-    one frame = case invalidName frame of
-        "truncated" -> (fmap fst <$> takeFrame frameCap (unhex (invalidBytes frame))) @?= Right Nothing
-        "unknown-type" -> do
-            assertMatch
-                "the frame of an unknown type"
-                (matching "a frame" (\case Right (Just (taken, _)) -> Just (frameNumber taken); _ -> Nothing))
-                (takeFrame frameCap (unhex (invalidBytes frame)))
-                >>= (@?= unknownType)
-            assertNotElem "the frame types the schema names" unknownType frameTypes
-        "over-cap" ->
-            assertMatch
-                "the frame over the cap"
-                (matching "an over-cap refusal" (\case Left (OverCap _ cap) -> Just cap; _ -> Nothing))
-                (takeFrame frameCap (unhex (invalidBytes frame)))
-                >>= (@?= frameCap)
-        other -> assertFailure ("an invalid frame of no known kind: " <> other)
+    truncated <- readInvalid "truncated"
+    (fmap fst <$> truncated) @?= Right Nothing
+    readInvalid "unknown-type"
+        >>= assertMatch
+            "the frame of an unknown type"
+            (matching "a frame" (\case Right (Just (taken, _)) -> Just (frameNumber taken); _ -> Nothing))
+        >>= (@?= unknownType)
+    assertNotElem "the frame types the schema names" unknownType frameTypes
+    readInvalid "over-cap"
+        >>= assertMatch
+            "the frame over the cap"
+            (matching "an over-cap refusal" (\case Left (OverCap _ cap) -> Just cap; _ -> Nothing))
+        >>= (@?= frameCap)
+
+-- | How the frame reader takes the one invalid frame named @name@.
+readInvalid :: (HasCallStack) => String -> IO (Either FrameError (Maybe (Frame, ByteString)))
+readInvalid name = do
+    bytes <- assertOne "the invalid frames of that name" [invalidBytes frame | frame <- invalid, invalidName frame == name]
+    pure (takeFrame frameCap (unhex bytes))
