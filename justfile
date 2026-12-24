@@ -117,6 +117,35 @@ bench:
     cargo bench --locked --workspace --benches
     cabal bench all --offline
 
+# Compare the benchmarks with those of BASE (ADR 0039), through each
+# tool's own comparison: tango's `compare` pairs each Rust bench binary
+# with BASE's, and the Haskell benchmark reads BASE's run as its
+# `--baseline`. BASE is built in a worktree under the git folder, whose
+# build folders stay between runs. Fails only when a side cannot build or
+# run, never on a slower benchmark.
+bench-compare BASE:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    base=$(git rev-parse --verify '{{ BASE }}^{commit}')
+    out=$(git rev-parse --path-format=absolute --git-common-dir)/bench-base
+    tree=$out/tree
+    mkdir -p "$out"
+    git worktree remove --force "$tree" 2>/dev/null || true
+    git worktree add --quiet --detach "$tree" "$base"
+    trap 'git worktree remove --force "$tree"' EXIT
+    # BASE's Rust bench binaries, as "NAME PATH" lines: cargo names each
+    # one it builds on a line "Executable benches/NAME.rs (PATH)".
+    (cd "$tree" && CARGO_TARGET_DIR=$out/target cargo bench --locked --workspace --benches --no-run 2>&1) |
+        sed -n 's|^ *Executable benches/\(.*\)\.rs (\(.*\))$|\1 \2|p' >"$out/rust-binaries"
+    while read -r name binary; do
+        echo "== Rust: $name against $base"
+        cargo bench --locked --workspace --bench "$name" -- compare "$binary" </dev/null
+    done <"$out/rust-binaries"
+    echo "== Haskell: wmonad-bench against $base"
+    (cd "$tree" && cabal bench --offline --builddir "$out/dist-newstyle" wmonad:bench:wmonad-bench \
+        --benchmark-options="--csv $out/haskell.csv")
+    cabal bench --offline wmonad:bench:wmonad-bench --benchmark-options="--baseline $out/haskell.csv"
+
 # Measure what the tests cover (docs/agents/testing.md, "Measuring"):
 # llvm-cov's summary of the Rust in coverage/rust.txt, and hpc's of the
 # Haskell libraries in coverage/haskell.txt. Test code is left out.

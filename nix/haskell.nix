@@ -15,13 +15,23 @@ _: {
           wmonad =
             assert lib.assertMsg (lib.versionOlder hsuper.nonempty-containers.version "0.4")
               "nixpkgs now has nonempty-containers ${hsuper.nonempty-containers.version}: replace WMonad.Core.NonEmptyMap with Data.Map.NonEmpty.Strict, then delete this assertion from nix/haskell.nix";
-            # doBenchmark builds the benchmarks, so they keep compiling;
-            # nothing runs them here.
-            pkgs.haskell.lib.compose.doBenchmark (
-              pkgs.haskell.lib.compose.appendConfigureFlag "--ghc-option=-Werror" (
-                hself.callCabal2nix "wmonad" ../haskell/wmonad { }
-              )
-            );
+            # doBenchmark builds the benchmarks, so they keep compiling.
+            # After the tests, each benchmark runs once, with no target
+            # spread (`--stdev Infinity`), so one that cannot run fails the
+            # build; its times mean nothing here.
+            pkgs.haskell.lib.compose.overrideCabal
+              (drv: {
+                postCheck = (drv.postCheck or "") + ''
+                  ./Setup bench wmonad-bench --benchmark-options='--stdev Infinity'
+                '';
+              })
+              (
+                pkgs.haskell.lib.compose.doBenchmark (
+                  pkgs.haskell.lib.compose.appendConfigureFlag "--ghc-option=-Werror" (
+                    hself.callCabal2nix "wmonad" ../haskell/wmonad { }
+                  )
+                )
+              );
         }
       );
 

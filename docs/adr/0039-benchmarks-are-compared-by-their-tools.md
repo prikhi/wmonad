@@ -1,0 +1,128 @@
+# 0039. Benchmarks are compared by their tools' own comparisons
+
+## Status
+
+Proposed
+
+## Context
+
+`docs/agents/testing.md`, "Measuring", wants each pull request to show
+how it changes the hot-path benchmarks against `master`. One run of
+each side does not show it. On the owner's machine, two runs of the
+codec benchmark on master differed by 30% to 100%. Two runs of one
+binary, back to back, differed by up to 50% on every benchmark at once
+(Evidence). A comparison has to cancel what the machine does between
+runs.
+
+The owner first asked for runs in alternating rounds ("shouldn't the
+benchmark be like A->B->A->B or something"). He then ruled that the
+tools as they are come first: "just use the tooling available to us for
+now, optimize it or extend or custom solutions when we don't have a
+deluge of milestones that need work". This record decides which tools
+compare, and what a recipe adds around them.
+
+## Decision
+
+**Rust: tango-bench.** The Rust benchmarks move from divan to
+tango-bench. Its `compare` command runs the branch's benchmark binary
+against the base's binary, and pairs each sample of one with a sample
+of the other. A shift of the machine then hits both sides of a pair.
+
+**Haskell: tasty-bench's baseline.** The Haskell benchmarks stay on
+tasty-bench. The base's run writes `--csv FILE`, and the branch's run
+reads it with `--baseline FILE` and marks each row faster, slower or
+the same. The two sides run one after the other, so this comparison
+is weaker than tango's (Consequences).
+
+**`just bench-compare BASE`** checks `BASE` out in a scratch worktree
+and builds its benchmarks there, with a build folder of its own that
+stays between runs. Then it runs each tool's comparison: tango's
+`compare` for each Rust bench target, and the Haskell benchmark with
+`--csv` on the base and `--baseline` on the branch. It adds no
+statistics and no rounds of its own, and it prints the tools' tables
+as they are. It fails only when a side cannot build or run, never on a
+slower benchmark.
+
+**A benchmark that cannot run fails the build.** The Haskell benchmark
+runs once after the package's tests in its Nix build, with
+`--stdev Infinity`, so each case runs once. tango benchmarks cannot run
+under nextest (Evidence), so each Rust bench target sets `test =
+false`, and the Rust flake check runs each bench binary once with
+`solo -s 1` after the tests.
+
+## Evidence
+
+- Two runs of the codec benchmark on master, one A/B pair apart, on a
+  loaded machine: medians 30% to 100% apart (`cargo bench -p
+  wmonad-proto --bench codec`, twice, 2026-12-24).
+- Six runs of one codec binary, back to back, `--sample-count 20`, took
+  10 ms each. Runs 3 and 6 were 30% to 55% slower on all eight
+  benchmarks at once, and the other four within 3% (2026-12-24).
+- divan 0.1.21 writes only its table: no JSON, CSV or serde code in its
+  sources, `--format` takes only `terse`, for `--list`
+  (`divan-0.1.21/src/cli.rs:39`), and its results type is private to
+  the crate (`src/stats/mod.rs:14`). Comparing divan runs means parsing
+  a table meant for people.
+- tango-bench 0.9.0: `compare BASE-BINARY` pairs the two binaries'
+  samples. `--noise-threshold` sets the change it calls noise (default
+  0.5%), and `-d DIR` dumps the raw samples as CSV
+  (<https://github.com/bazhenov/tango>, README, "Runner arguments",
+  read 2026-12-24).
+- tango-bench spike, a scratch crate with two benchmarks (2026-12-24):
+  - Under `cargo test`, the bench binary only lists its benchmarks: a
+    benchmark whose setup panics still passes.
+  - nextest refuses it: "error: unexpected argument '--list' found",
+    exit 104.
+  - `solo -s 1` runs each benchmark once, in 38 ms for both, and exits
+    101 when a setup panics.
+  - Five release-build compares of a binary against a copy of itself:
+    the 223 ns benchmark within 1% four times, and once +24.9% not
+    marked as a change. The 0.7 ns one was marked a change at 1.0% and
+    1.6%.
+- tasty-bench: `--csv FILE`, then `--baseline FILE` on a later run
+  (<https://github.com/Bodigrim/tasty-bench>, "Comparison against
+  baseline", read 2026-12-24). On `wmonad-bench`, the two runs took
+  1.5 s and marked all eight rows "same as baseline" (2026-12-24).
+  It depends only on tasty ("How lightweight is it?").
+- `wmonad-bench --stdev Infinity` runs its nine cases in 0.8 s
+  (2026-12-24).
+
+## Alternatives
+
+**Rounds of our own** (the first plan): an xtask command runs both
+sides' binaries in rounds of A B B A, takes each round's ratios, and
+measures an A-against-A noise floor. It loses to the owner's ruling:
+tango already pairs, more finely than rounds do. It may come back if
+the tools' comparisons prove too noisy on CI.
+
+**Stay on divan and parse its table.** Nothing to port, but the parser
+breaks on any divan release that changes the table, and divan has no
+comparison of its own.
+
+**criterion** for Rust, with `--save-baseline` and critcmp, or for
+Haskell. Both sides run one after the other, which the evidence shows
+fails on this machine. Haskell's criterion has no comparison mode
+(its README has no baseline), and tasty-bench is a drop-in for its API.
+
+**Count instructions** (gungraun, valgrind) instead of timing. It needs
+no pairing, but measures Rust only, needs each benchmark rewritten,
+and valgrind in the Nix sandbox is not known to work.
+
+**Hosted services** (bencher.dev, CodSpeed) compare against a history
+kept elsewhere.
+
+## Consequences
+
+- The Rust benchmarks are written with tango's `benchmark_fn`,
+  `tango_benchmarks!` and `tango_main!` macros.
+- The Haskell comparison runs one side after the other. A machine shift
+  between the two runs shows as a change on every row at once. tasty-bench
+  marks a row slower only outside twice its spread, which hides small
+  changes. If the Haskell rows prove too noisy to read, rounds of our
+  own come back for Haskell first.
+- Box 3 of #16 runs the recipe on each pull request and posts the
+  tables. The noise threshold it names is tango's `--noise-threshold`
+  and tasty-bench's spread, measured on GitHub's runners before the
+  report trusts them.
+- A new benchmark needs no edit to the recipe: tango and tasty-bench
+  read every benchmark in their binaries.
