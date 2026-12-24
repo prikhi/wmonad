@@ -161,12 +161,9 @@ enum Task {
     /// Refuse a shipped crate's direct dependency that contains `unsafe`
     /// and is not on the allow list in docs/agents/rust.md.
     UnsafeCrates {
-        /// The cargo that runs `cargo geiger`.
-        #[arg(long, default_value = "cargo")]
-        cargo: PathBuf,
         /// Read `<crate>.json` reports from this folder instead of running
         /// cargo-geiger.
-        #[arg(long, conflicts_with = "cargo")]
+        #[arg(long)]
         reports: Option<PathBuf>,
         /// Check nothing unless the branch changes a manifest, the lock
         /// file or the allow list since it left this base.
@@ -262,16 +259,26 @@ fn run(task: Task) -> ExitCode {
         Task::CoreReexports { root } => registered("core-reexports", &root, &[]),
         Task::InternalFences { root } => registered("internal-fences", &root, &[]),
         Task::UnsafeCrates {
-            cargo,
             reports,
             since,
             root,
         } => {
-            let reports = reports.as_deref().map_or(
-                checks::unsafe_crates::Reports::Run(&cargo),
-                checks::unsafe_crates::Reports::Saved,
-            );
-            finish(checks::unsafe_crates::run(&root, reports, since.as_deref()))
+            let options = reports.map_or_else(Options::new, |dir| {
+                Options::new().with(checks::unsafe_crates::REPORTS.name, dir)
+            });
+            let given = Given {
+                base: since.as_deref(),
+                ..Given::default()
+            };
+            ExitCode::from(cli::run_checks(
+                REGISTRY,
+                &root,
+                Selection::One {
+                    name: "unsafe-crates",
+                    given,
+                },
+                &options,
+            ))
         }
         Task::Gen {
             rustfmt,

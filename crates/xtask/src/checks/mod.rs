@@ -191,6 +191,18 @@ pub(crate) const REGISTRY: &[Entry] = &[
         },
     },
     Entry {
+        name: "unsafe-crates",
+        description: "shipped crates depend only on listed crates with unsafe",
+        rules: section("docs/agents/rust.md", "Third-party crates with `unsafe`"),
+        options: &[unsafe_crates::REPORTS],
+        kind: Kind::Tree {
+            hook: Hook::Out(
+                "a full run takes 26 s of cargo-geiger, and CI reads reports that Nix builds once",
+            ),
+            check: |input, base| refusals(unsafe_crates::run(input, base)),
+        },
+    },
+    Entry {
         name: "hlint-core",
         description: "hlint: no clock or random source in the core",
         rules: section("docs/agents/haskell.md", "Design"),

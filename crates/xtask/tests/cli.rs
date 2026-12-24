@@ -131,7 +131,7 @@ fn log_targets_runs_on_the_files_it_is_given() {
 }
 
 #[test]
-fn waits_unsafe_crates_runs_the_cargo_it_is_given() {
+fn unsafe_crates_reads_the_reports_its_option_names() {
     let dir = tree(&[
         (
             "docs/agents/rust.md",
@@ -151,20 +151,12 @@ fn waits_unsafe_crates_runs_the_cargo_it_is_given() {
         c0 = counts(0),
         c3 = counts(3)
     );
-    write_file(&dir.path().join("report.json"), &report);
-    let cargo = dir.path().join("cargo");
-    executable(
-        &cargo,
-        &format!("#!/bin/sh\ncat {}/report.json\n", dir.path().display()),
+    write_file(&dir.path().join("reports/wmonad-text.json"), &report);
+    let out = xtask_in(
+        Some(dir.path()),
+        &["check", "unsafe-crates", "--reports", "reports"],
     );
-    let root = dir.path().to_str().expect("utf-8");
-    let out = xtask(&[
-        "unsafe-crates",
-        "--cargo",
-        cargo.to_str().expect("utf-8"),
-        root,
-    ]);
-    assert_exit!("the run with the cargo it was given", 1, &out);
+    assert_exit!("the run with the reports it was given", 1, &out);
     assert_contains!(
         "what the run printed as errors",
         "wmonad-text depends on memchr, which has 3 `unsafe` items",
