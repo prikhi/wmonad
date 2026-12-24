@@ -10,9 +10,8 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use regex::Regex;
-use thiserror::Error;
 
-use crate::files::{self, ListError, ReadError};
+use crate::files::{self, FilesError};
 use crate::refusal::Refusal;
 use crate::regexes::pattern;
 
@@ -56,34 +55,23 @@ impl Refusal for Sleep {
     }
 }
 
-/// Why `no-sleep` could not run.
-#[derive(Debug, Error)]
-pub(crate) enum NoSleepError {
-    /// The source files could not be listed.
-    #[error(transparent)]
-    List(#[from] ListError),
-    /// A test file could not be read.
-    #[error(transparent)]
-    Read(#[from] ReadError),
-}
-
 /// Check `paths`, or every file under `crates/` and `haskell/` that git
 /// knows about when there are none. Only test code is read.
 ///
 /// # Errors
 ///
 /// Fails when the files cannot be listed, or a test file cannot be read.
-pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<Sleep>, NoSleepError> {
-    let paths = files::given_or_listed(Path::new("."), paths, &["crates", "haskell"])?;
-    let mut refusals = Vec::new();
-    for path in paths.iter() {
-        let name = path.to_string_lossy();
-        let whole = RUST_TESTS.is_match(&name) || HASKELL_TESTS.is_match(&name);
-        if whole || RUST_SRC.is_match(&name) {
-            refusals.extend(check(path, &files::read(path)?, whole));
-        }
-    }
-    Ok(refusals)
+pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<Sleep>, FilesError> {
+    let has_tests = |path: &Path| whole(path) || RUST_SRC.is_match(&path.to_string_lossy());
+    files::in_each(paths, &["crates", "haskell"], has_tests, |path, text| {
+        check(path, text, whole(path))
+    })
+}
+
+/// Whether all of the file at `path` is test code.
+fn whole(path: &Path) -> bool {
+    let name = path.to_string_lossy();
+    RUST_TESTS.is_match(&name) || HASKELL_TESTS.is_match(&name)
 }
 
 /// Whether the item that the `#[cfg(test)]` on `from`'s first line applies

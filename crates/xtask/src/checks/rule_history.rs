@@ -10,9 +10,8 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use regex::Regex;
-use thiserror::Error;
 
-use crate::files::{self, ListError, ReadError};
+use crate::files::{self, FilesError};
 use crate::refusal::{Refusal, report};
 use crate::regexes::pattern;
 
@@ -97,29 +96,13 @@ impl Refusal for History {
     }
 }
 
-/// Why `rule-history` could not run.
-#[derive(Debug, Error)]
-pub(crate) enum RuleHistoryError {
-    /// The rule files could not be listed.
-    #[error(transparent)]
-    List(#[from] ListError),
-    /// A rule file could not be read.
-    #[error(transparent)]
-    Read(#[from] ReadError),
-}
-
 /// Check `paths`, or every rule file git knows about when there are none.
 ///
 /// # Errors
 ///
 /// Fails when the rule files cannot be listed or read.
-pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<History>, RuleHistoryError> {
-    let paths = files::given_or_listed(Path::new("."), paths, &["AGENTS.md", "docs/agents/*.md"])?;
-    let mut refusals = Vec::new();
-    for path in paths.iter() {
-        refusals.extend(check(path, &files::read(path)?));
-    }
-    Ok(refusals)
+pub(crate) fn run(paths: &[PathBuf]) -> Result<Vec<History>, FilesError> {
+    files::in_each(paths, &["AGENTS.md", "docs/agents/*.md"], |_| true, check)
 }
 
 /// Every kind of history on every line of one file, outside code fences.
