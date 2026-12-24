@@ -84,14 +84,25 @@ fn examine(dir: &Path, existing: Existing) -> Result<Metadata, PrivateDirError> 
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::symlink;
+    use std::path::PathBuf;
 
-    use test_assert::{assert_matches, assert_that};
+    use test_assert::{assert_matches, assert_ok, assert_that};
     use wmonad_test_support::fs::{make_dir, mode};
 
     use super::*;
 
     fn uid() -> u32 {
         rustix::process::getuid().as_raw()
+    }
+
+    /// An open folder under `root`, and a symlink to it named `name`.
+    #[track_caller]
+    fn linked(root: &Path, name: &str) -> (PathBuf, PathBuf) {
+        let target = root.join("elsewhere");
+        make_dir(&target, 0o755);
+        let link = root.join(name);
+        assert_ok!("the link to the folder", symlink(&target, &link));
+        (target, link)
     }
 
     #[test]
@@ -136,10 +147,7 @@ mod tests {
     #[test]
     fn a_followed_symlink_is_accepted_and_its_folder_tightened() {
         let root = tempfile::tempdir().unwrap();
-        let target = root.path().join("elsewhere");
-        make_dir(&target, 0o755);
-        let link = root.path().join("logs");
-        symlink(&target, &link).unwrap();
+        let (target, link) = linked(root.path(), "logs");
         private_dir(&link, Parents::Make, Existing::Followed).unwrap();
         assert_eq!(mode(&target), 0o700);
     }
@@ -147,10 +155,7 @@ mod tests {
     #[test]
     fn an_owned_folder_refuses_a_symlink_and_leaves_its_target() {
         let root = tempfile::tempdir().unwrap();
-        let target = root.path().join("elsewhere");
-        make_dir(&target, 0o755);
-        let link = root.path().join("wmonad");
-        symlink(&target, &link).unwrap();
+        let (target, link) = linked(root.path(), "wmonad");
         let result = private_dir(&link, Parents::Exist, Existing::OwnedBy(uid()));
         assert_matches!(
             "the owned folder made over a link",
