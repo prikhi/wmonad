@@ -431,6 +431,7 @@ fn waits_mutate_configs_runs_on_the_root_it_is_given() {
             "exclude-dev = true\ndeny = [{ crate = \"smithay\", wrappers = [\"wmonad-comp\"] }]\nallow = [\n  \"MIT\",               # Expat\n]\n",
         ),
         ("clippy.toml", "\n"),
+        (".jscpd.json", "{}\n"),
         // Passes only while the workspace denies unwrap_used, so that mutant
         // dies; the two clippy groups and three deny.toml mutants survive.
         (

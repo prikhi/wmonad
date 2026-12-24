@@ -17,6 +17,7 @@ _check-fast:
     treefmt --ci
     markdownlint-cli2
     typos
+    just copies
     cargo run -q --locked -p xtask -- rule-history
     cargo run -q --locked -p xtask -- prose .
     cargo run -q --locked -p xtask -- doc-snippets
@@ -83,9 +84,10 @@ check:
     nix build --no-link .#wmonad-xtask-mutants .#lint-mutants
 
 # List the copied code that jscpd finds in the Rust and the Haskell (ADR
-# 0036, .jscpd.json). It fails when it finds a copy.
+# 0036, .jscpd.json). It fails on a copy, or on jscpd's switch-off comment
+# in a tracked file (checks/copies).
 copies:
-    jscpd --exit-code
+    bash checks/copies
 
 # Rust tests: cargo nextest, one crate or filter. A run that finds no test
 # fails, so a mistyped filter never reads as a pass.
