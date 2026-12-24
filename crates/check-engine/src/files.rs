@@ -124,39 +124,10 @@ pub fn each<R>(
 
 #[cfg(test)]
 mod tests {
-    use test_assert::{
-        assert_contains, assert_err, assert_exit, assert_ok, assert_same_elements, hint,
-    };
+    use test_assert::{assert_contains, assert_err, assert_ok, assert_same_elements};
 
     use super::*;
-
-    /// A scratch folder holding `files`, each a path and its text.
-    #[track_caller]
-    fn tree(files: &[(&str, &str)]) -> tempfile::TempDir {
-        let dir = tempfile::tempdir().unwrap();
-        for (path, text) in files {
-            let path = dir.path().join(path);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, text).unwrap();
-        }
-        dir
-    }
-
-    /// Run git in `dir` with no inherited settings, and fail on a refusal.
-    #[track_caller]
-    fn run_git(dir: &Path, args: &[&str]) {
-        let out = git(dir)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .args(args)
-            .output()
-            .unwrap();
-        assert_exit(
-            &hint!("the git run with").with(format!("{args:?}")),
-            0,
-            &out,
-        );
-    }
+    use crate::testing::{run_git, tree};
 
     #[test]
     fn list_gives_tracked_and_untracked_files_but_not_ignored_ones() {

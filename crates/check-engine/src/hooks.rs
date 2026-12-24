@@ -95,7 +95,7 @@ mod tests {
 
     use super::*;
     use crate::registry::Scope;
-    use crate::testing::{entry, no_branch, no_message, no_tree, nothing, takes, with_kind};
+    use crate::testing::{entry, no_branch, no_message, no_tree, nothing, takes, tree, with_kind};
 
     const ENTRIES: [Entry; 2] = [
         entry(
@@ -189,8 +189,7 @@ mod tests {
 
     #[test]
     fn a_write_that_fails_names_the_file() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("nix"), "a file, not a folder").unwrap();
+        let dir = tree(&[("nix", "a file, not a folder")]);
         let path = Path::new("nix/checks.json");
         let err = assert_err!("the write under a file", write(dir.path(), path, &ENTRIES));
         assert_eq!(err.path, path);

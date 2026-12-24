@@ -1,7 +1,13 @@
 //! Small helpers for the engine's own unit tests: stand-in checks and
-//! entries. The checks' tests use `check-engine-test-support` instead.
+//! entries, scratch folders and git runs. The checks' tests use
+//! `check-engine-test-support` instead.
 
+use std::fs;
 use std::path::{Path, PathBuf};
+
+use test_assert::{assert_exit, hint};
+
+use crate::files::git;
 
 use crate::refusal::{CouldNotRun, Place, Refusal};
 use crate::registry::{Entry, Input, Kind, Rules, Scope};
@@ -87,4 +93,32 @@ pub(crate) fn no_branch(_: &Input<'_>, _: &str) -> Result<Vec<Refusal>, CouldNot
 )]
 pub(crate) fn no_message(_: &Input<'_>, _: &Path) -> Result<Vec<Refusal>, CouldNotRun> {
     Ok(Vec::new())
+}
+
+/// A scratch folder holding `files`, each a path and its text.
+#[track_caller]
+pub(crate) fn tree(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for (path, text) in files {
+        let path = dir.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    dir
+}
+
+/// Run git in `dir` with no inherited settings, and fail on a refusal.
+#[track_caller]
+pub(crate) fn run_git(dir: &Path, args: &[&str]) {
+    let out = git(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(args)
+        .output()
+        .unwrap();
+    assert_exit(
+        &hint!("the git run with").with(format!("{args:?}")),
+        0,
+        &out,
+    );
 }
