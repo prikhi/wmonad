@@ -106,9 +106,6 @@ enum Task {
     },
     /// Keep the Haskell in the docs for people in files that typecheck.
     DocSnippets {
-        /// The GHC to typecheck the snippet files with.
-        #[arg(long, default_value = "ghc")]
-        ghc: PathBuf,
         /// The repository root.
         #[arg(default_value = ".")]
         root: PathBuf,
@@ -244,7 +241,7 @@ fn run(task: Task) -> ExitCode {
         },
         Task::RuleHistory { files } => registered("rule-history", Path::new("."), &files),
         Task::Prose { root, files } => registered("prose", &root, &files),
-        Task::DocSnippets { ghc, root } => finish(checks::doc_snippets::run(&root, &ghc)),
+        Task::DocSnippets { root } => registered("doc-snippets", &root, &[]),
         Task::CommitMsg { file } => finish(checks::commit_msg::run(&file)),
         Task::Changelog { base } => finish(checks::changelog::run(Path::new("."), &base)),
         Task::VersionsLock { base } => finish(checks::versions_lock::run(Path::new("."), &base)),

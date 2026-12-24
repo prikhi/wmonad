@@ -306,7 +306,7 @@ fn prose_takes_the_root_then_the_files() {
 }
 
 #[test]
-fn waits_doc_snippets_runs_the_ghc_it_is_given() {
+fn waits_doc_snippets_runs_the_ghc_on_the_path() {
     let dir = tree(&[
         ("README.md", "```haskell\nx :: Int\n```\n"),
         (
@@ -314,18 +314,27 @@ fn waits_doc_snippets_runs_the_ghc_it_is_given() {
             "-- snippet: x\nx :: Int\n-- end snippet\n",
         ),
     ]);
-    let ghc = dir.path().join("fake-ghc");
-    executable(&ghc, "#!/bin/sh\necho type error\nexit 1\n");
-    let root = dir.path().to_str().expect("utf-8");
-    let out = xtask(&["doc-snippets", "--ghc", ghc.to_str().expect("utf-8"), root]);
+    executable(
+        &dir.path().join("bin/ghc"),
+        "#!/bin/sh\necho type error\nexit 1\n",
+    );
+    let path = format!(
+        "{}:{}",
+        dir.path().join("bin").display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let out = without_git_env(&mut Command::new(env!("CARGO_BIN_EXE_xtask")))
+        .env("PATH", path)
+        .current_dir(dir.path())
+        .args(["check", "doc-snippets"])
+        .output()
+        .expect("xtask runs");
     assert_exit!("the run with a compiler that refuses the file", 1, &out);
     assert_contains!(
         "what the run printed as errors",
-        "docs/snippets/A.hs: this snippet file does not typecheck.\n\ntype error",
+        "doc-snippets: docs/snippets/A.hs: this snippet file does not typecheck.\n    | type error\n",
         &String::from_utf8_lossy(&out.stderr)
     );
-    let missing = xtask(&["doc-snippets", "--ghc", "/no/such/ghc", root]);
-    assert_exit!("the run with a compiler that is not there", 2, &missing);
 }
 
 /// `xtask commit-msg` on `message`, run in the repository `dir`.

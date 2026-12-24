@@ -181,6 +181,16 @@ pub(crate) const REGISTRY: &[Entry] = &[
         },
     },
     Entry {
+        name: "doc-snippets",
+        description: "the Haskell in the docs for people typechecks",
+        rules: section("docs/agents/docs-style.md", "Markdown"),
+        options: &[],
+        kind: Kind::Tree {
+            hook: Hook::On(takes(r"^(README\.md|docs/)")),
+            check: |input, _| refusals(doc_snippets::run(input)),
+        },
+    },
+    Entry {
         name: "hlint-core",
         description: "hlint: no clock or random source in the core",
         rules: section("docs/agents/haskell.md", "Design"),
@@ -283,6 +293,9 @@ mod tests {
             ("internal-fences", "checks/hlint-core.yaml", false),
             ("unsafe-placement", "crates/wmonad-comp/src/lib.rs", true),
             ("unsafe-placement", "docs/agents/rust.md", false),
+            ("doc-snippets", "docs/snippets/A.hs", true),
+            ("doc-snippets", "README.md", true),
+            ("doc-snippets", "crates/a/README.md", false),
         ];
         // Every case that the registry answers the other way, all at once.
         let wrong: Vec<&(&str, &str, bool)> = cases

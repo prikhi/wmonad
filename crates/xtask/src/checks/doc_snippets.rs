@@ -11,18 +11,17 @@ use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::process::{self, Command};
+use std::process;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use check_engine::{Detail, Input, Place as At, Program, Refusal, RunError};
 use regex::Regex;
 use thiserror::Error;
 
 use crate::files::{self, ReadError};
-use crate::refusal::{Refusal, report};
 use crate::regexes::pattern;
 
-const RULES: &str = "docs/agents/docs-style.md, \"Markdown\"";
 static SNIPPET: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"(?ms)^-- snippet: (\S+)\n(.*?)^-- end snippet$"));
 
@@ -52,46 +51,26 @@ pub(crate) enum DocSnippets {
     },
 }
 
-impl Refusal for DocSnippets {
-    const CHECK: &'static str = "doc-snippets";
-
-    fn place(&self) -> String {
-        match self {
-            Self::Unmarked { path, line } => format!("{}:{line}", path.display()),
-            Self::Unshown { path, name } => format!("{}, snippet {name}", path.display()),
-            Self::Broken { path, .. } => path.display().to_string(),
+impl From<DocSnippets> for Refusal {
+    fn from(found: DocSnippets) -> Self {
+        match found {
+            DocSnippets::Unmarked { path, line } => Self::new(
+                At::Line(path, line),
+                "this Haskell block is not in any snippet file.",
+                "Put it between `-- snippet: NAME` and `-- end snippet` in a file under docs/snippets/, with stand-in types so it typechecks, and copy it back here exactly.",
+            ),
+            DocSnippets::Unshown { path, name } => Self::new(
+                At::File(path),
+                format!("no doc shows the snippet {name}."),
+                "Show it in a doc, or delete it.",
+            ),
+            DocSnippets::Broken { path, output } => Self::new(
+                At::File(path),
+                "this snippet file does not typecheck.",
+                "Fix the snippet file so that GHC accepts it.",
+            )
+            .with(Detail::ToolOutput(output)),
         }
-    }
-
-    fn what(&self) -> String {
-        match self {
-            Self::Unmarked { .. } => "this Haskell block is not in any snippet file.",
-            Self::Unshown { .. } => "no doc shows this snippet.",
-            Self::Broken { .. } => "this snippet file does not typecheck.",
-        }
-        .to_owned()
-    }
-
-    fn fix(&self) -> String {
-        match self {
-            Self::Unmarked { .. } => "Put it between `-- snippet: NAME` and `-- end snippet` in a file under docs/snippets/, with stand-in types so it typechecks, and copy it back here exactly.".to_owned(),
-            Self::Unshown { .. } => "Show it in a doc, or delete it.".to_owned(),
-            Self::Broken { output, .. } => output.trim().to_owned(),
-        }
-    }
-
-    fn show(&self) -> String {
-        format!(
-            "\n{}: {}: {}\n\n{}\n",
-            Self::CHECK,
-            self.place(),
-            self.what(),
-            self.fix()
-        )
-    }
-
-    fn stderr(refusals: &[Self]) -> String {
-        format!("{}\nRules: {RULES}\n\n", report(refusals))
     }
 }
 
@@ -101,9 +80,9 @@ pub(crate) enum DocSnippetsError {
     /// A doc or snippet file could not be read.
     #[error(transparent)]
     Read(#[from] ReadError),
-    /// GHC could not run.
-    #[error("could not run ghc: {0}")]
-    Ghc(io::Error),
+    /// GHC could not start.
+    #[error(transparent)]
+    Ghc(#[from] RunError),
     /// GHC's scratch folder could not be made.
     #[error("could not make a scratch folder for ghc: {0}")]
     Scratch(io::Error),
@@ -112,12 +91,14 @@ pub(crate) enum DocSnippetsError {
 /// A snippet's place: its file and name.
 type Place = (PathBuf, String);
 
-/// Check the docs and snippets under `root`, typechecking with `ghc`.
+/// Check the docs and snippets under the root, typechecking each snippet
+/// file with GHC through the runner.
 ///
 /// # Errors
 ///
-/// Fails when a file cannot be read or GHC cannot run.
-pub(crate) fn run(root: &Path, ghc: &Path) -> Result<Vec<DocSnippets>, DocSnippetsError> {
+/// Fails when a file cannot be read or GHC cannot start.
+pub(crate) fn run(input: &Input<'_>) -> Result<Vec<DocSnippets>, DocSnippetsError> {
+    let root = input.root;
     let regions = snippets(root)?;
     let mut shown = vec![false; regions.len()];
     let by_body: HashMap<&str, usize> = regions
@@ -147,7 +128,7 @@ pub(crate) fn run(root: &Path, ghc: &Path) -> Result<Vec<DocSnippets>, DocSnippe
     let typechecked = snippet_files(root).and_then(|files| {
         let mut broken = Vec::new();
         for path in files {
-            if let Some(output) = typecheck(ghc, &root.join(&path), &scratch)? {
+            if let Some(output) = typecheck(input, &path, &scratch)? {
                 broken.push(DocSnippets::Broken { path, output });
             }
         }
@@ -271,25 +252,24 @@ fn snippets(root: &Path) -> Result<Vec<(String, Place)>, DocSnippetsError> {
     Ok(found)
 }
 
-/// Typecheck one snippet file. Its output when GHC refuses it.
-fn typecheck(ghc: &Path, path: &Path, scratch: &Path) -> Result<Option<String>, DocSnippetsError> {
-    let out = Command::new(ghc)
+/// Typecheck one snippet file, `path` from the root. Its output when GHC
+/// refuses it.
+fn typecheck(
+    input: &Input<'_>,
+    path: &Path,
+    scratch: &Path,
+) -> Result<Option<String>, DocSnippetsError> {
+    let program = Program::new("ghc", input.root)
         .args(["-fno-code", "-Wall", "-Werror", "-outputdir"])
-        .arg(scratch)
-        .arg(path)
-        .output()
-        .map_err(DocSnippetsError::Ghc)?;
-    Ok((!out.status.success()).then(|| {
-        format!(
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        )
-    }))
+        .args([scratch, path]);
+    let ran = input.runner.run(&program)?;
+    Ok((ran.code != Some(0)).then(|| format!("{}{}", ran.stdout, ran.stderr)))
 }
 
 #[cfg(test)]
 mod tests {
+    use check_engine::Ran;
+    use check_engine_test_support::{Scripted, input};
     use test_assert::{assert_ends_with, assert_err, assert_matches};
 
     use super::*;
@@ -298,42 +278,36 @@ mod tests {
     const FENCE: &str = "```haskell\nanswer :: Int\n```\n";
     const GOOD: &str = "module Sketch (answer) where\n\n-- snippet: answer\nanswer :: Int\n-- end snippet\nanswer = 42\n";
 
-    /// A tree with a doc and, if given, a snippet file, and a stand-in
-    /// GHC that passes every file, or fails each one whose text holds
-    /// "BROKEN".
+    /// A tree with a doc and, if given, a snippet file.
     #[track_caller]
     fn tree(doc: &str, doc_path: &str, snippet: Option<&str>) -> tempfile::TempDir {
         let dir = crate::support::tree(&[(doc_path, doc)]);
         if let Some(text) = snippet {
             write_file(&dir.path().join("docs/snippets/Sketch.hs"), text);
         }
-        let ghc = dir.path().join("fake-ghc");
-        crate::support::executable(
-            &ghc,
-            "#!/bin/sh\nfor f; do :; done\nif grep -q BROKEN \"$f\"; then echo \"$f: type error\"; exit 1; fi\n",
-        );
         dir
     }
 
-    /// What the check refuses in that tree.
+    /// What the check refuses in that tree, with a GHC that accepts every
+    /// file.
     #[track_caller]
     fn refusals(doc: &str, doc_path: &str, snippet: Option<&str>) -> Vec<DocSnippets> {
         let dir = tree(doc, doc_path, snippet);
-        run(dir.path(), &dir.path().join("fake-ghc")).unwrap()
+        run(&input(dir.path(), &Scripted::new().exits(0, ""))).unwrap()
     }
 
     #[test]
-    fn waits_a_block_that_matches_a_snippet_that_typechecks_passes() {
+    fn a_block_that_matches_a_snippet_that_typechecks_passes() {
         assert_eq!(refusals(FENCE, "README.md", Some(GOOD)), []);
     }
 
     #[test]
-    fn waits_agent_files_are_left_alone() {
+    fn agent_files_are_left_alone() {
         assert_eq!(refusals(FENCE, "docs/agents/rules.md", None), []);
     }
 
     #[test]
-    fn waits_a_block_with_no_snippet_is_refused() {
+    fn a_block_with_no_snippet_is_refused() {
         let found = refusals(&format!("# Page\n\n{FENCE}"), "docs/page.md", None);
         assert_eq!(
             found,
@@ -343,13 +317,17 @@ mod tests {
             }]
         );
         assert_eq!(
-            DocSnippets::stderr(&found),
-            "\ndoc-snippets: docs/page.md:3: this Haskell block is not in any snippet file.\n\nPut it between `-- snippet: NAME` and `-- end snippet` in a file under docs/snippets/, with stand-in types so it typechecks, and copy it back here exactly.\n\nRules: docs/agents/docs-style.md, \"Markdown\"\n\n"
+            Refusal::from(found.into_iter().next().unwrap()),
+            Refusal::new(
+                At::Line(PathBuf::from("docs/page.md"), 3),
+                "this Haskell block is not in any snippet file.",
+                "Put it between `-- snippet: NAME` and `-- end snippet` in a file under docs/snippets/, with stand-in types so it typechecks, and copy it back here exactly."
+            )
         );
     }
 
     #[test]
-    fn waits_a_snippet_no_doc_shows_is_refused() {
+    fn a_snippet_no_doc_shows_is_refused() {
         let found = refusals("# Page\n", "README.md", Some(GOOD));
         assert_eq!(
             found,
@@ -358,13 +336,30 @@ mod tests {
                 name: "answer".to_owned()
             }]
         );
-        assert_eq!(found[0].place(), "docs/snippets/Sketch.hs, snippet answer");
+        assert_eq!(
+            Refusal::from(found.into_iter().next().unwrap()).what(),
+            "no doc shows the snippet answer."
+        );
     }
 
     #[test]
-    fn waits_a_snippet_that_does_not_typecheck_is_refused() {
-        let broken = GOOD.replace("answer = 42", "answer = BROKEN");
-        let found = refusals(FENCE, "README.md", Some(&broken));
+    fn a_snippet_that_does_not_typecheck_is_refused() {
+        let dir = tree(FENCE, "README.md", Some(GOOD));
+        let ghc = Scripted::new().ran(Ran {
+            code: Some(1),
+            stdout: "docs/snippets/Sketch.hs: type error\n".to_owned(),
+            stderr: String::new(),
+        });
+        let found = run(&input(dir.path(), &ghc)).unwrap();
+        let call = &ghc.calls()[0];
+        assert_eq!(
+            (call.name.as_os_str(), call.dir.as_path()),
+            ("ghc".as_ref(), dir.path())
+        );
+        assert_eq!(
+            call.args.last().map(PathBuf::from),
+            Some(PathBuf::from("docs/snippets/Sketch.hs"))
+        );
         let (path, output) = assert_matches!(
             "the refusals of a snippet that does not typecheck",
             found.as_slice(),
@@ -379,18 +374,18 @@ mod tests {
     }
 
     #[test]
-    fn waits_carriage_returns_read_as_python_reads_them() {
+    fn carriage_returns_read_as_python_reads_them() {
         let doc = "```haskell\r\nanswer :: Int\r\n```\r\n";
         let snippet = GOOD.replace('\n', "\r\n");
         assert_eq!(refusals(doc, "README.md", Some(&snippet)), []);
     }
 
     #[test]
-    fn waits_a_missing_ghc_is_an_error() {
+    fn a_missing_ghc_is_an_error() {
         let dir = tree(FENCE, "README.md", Some(GOOD));
         assert_matches!(
             "the run with a compiler that is not there",
-            run(dir.path(), Path::new("/no/such/ghc")),
+            run(&input(dir.path(), &Scripted::new().cannot_start())),
             Err(DocSnippetsError::Ghc(_))
         );
     }
