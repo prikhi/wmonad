@@ -48,7 +48,10 @@ Where records go:
   - `smithay.*`: Smithay and the crates beneath it
   - `wm.*`: the Haskell library and runtime
   - `user.*`: config code, with `user` as the default
-  - `wm.stderr`: whatever the WM process writes to stderr
+  - `wm.stderr`: whatever the WM process writes to stdout or stderr, one
+    record per line at `info`. A flood of it can push older records out
+    of the ring and the session files (ADR 0038). Debug a config through
+    `WMonad.Log`, never through stderr.
 - Matching is on whole segments: `comp.in` does not match `comp.input`.
 
 ## Printing
@@ -118,6 +121,11 @@ The levels:
 - The compositor applies the levels in this order, lowest first: the
   built-in default, the config's default option, `WMONAD_LOG`, and live
   `wmonad msg log-level`.
+- Give no log source a share of the ring or of a sink's queue, and no
+  size cap of its own: the caps of `docs/architecture.md` section 4.7
+  bound every source (ADR 0038). Bound a new source that obeys a filter
+  where it listens, as the flood guard does for the WM's records. Read one
+  that obeys none, as the WM's stderr, whole.
 - No logging call can block or throw into the WM or the event loop. Never
   add an unbounded or blocking sink. Ask first before you change a cap.
 - The WM's queue holds at most 4096 records. It drops the
