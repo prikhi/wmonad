@@ -8,22 +8,24 @@
 
 use std::path::PathBuf;
 
-use check_engine::{Input, Ran};
+use check_engine::Input;
 
-use super::outside::{self, Found, Reading, Tool, ToolError};
+use super::outside::{self, Found, Tool, ToolError};
 
 /// The settings of `hlint-core`, from the root.
 const CORE: &str = "checks/hlint-core.yaml";
 /// The settings of `hlint-runtime`, from the root.
 const RUNTIME: &str = "checks/hlint-runtime.yaml";
 
-/// hlint, given one settings file with `--hint`.
+/// hlint, given one settings file with `--hint`. hlint exits 1 both when
+/// it finds something and when it cannot run. A finding goes to stdout,
+/// and a failure to run goes to stderr with nothing on stdout.
 const HLINT: Tool = Tool {
     name: "hlint",
     finds: "hints",
     fix: "Follow each hint. Its note says where the rule is written.",
     args: |settings| vec![format!("--hint={settings}")],
-    read,
+    clean: |ran| ran.code == Some(0),
 };
 
 /// `hlint-core` over `paths`, from the root.
@@ -44,32 +46,16 @@ pub(crate) fn runtime(input: &Input<'_>, paths: &[PathBuf]) -> Result<Vec<Found>
     outside::run(input, paths, &HLINT, RUNTIME)
 }
 
-/// What a run of hlint says. hlint exits 1 both when it finds something
-/// and when it cannot run. A finding goes to stdout, and a failure to run
-/// goes to stderr with nothing on stdout.
-fn read(ran: &Ran) -> Reading {
-    match ran.code {
-        Some(0) => Reading::Clean,
-        Some(1) if !ran.stdout.trim().is_empty() => Reading::Found,
-        _ => Reading::Failed,
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
-    use check_engine::{Detail, Place, Program, Refusal};
+    use check_engine::{Detail, Place, Program, Ran, Refusal};
     use check_engine_test_support::Scripted;
     use test_assert::{assert_err, assert_matches, assert_ok};
 
     use super::*;
+    use crate::checks::outside::test_input;
 
     const FOUND: &str = "haskell/wmonad/core/A.hs:3:5: Warning: Avoid restricted function\nFound:\n  getCurrentTime\n\n1 hint\n";
-
-    fn input(runner: &Scripted) -> Input<'_> {
-        check_engine_test_support::input(Path::new("/the/root"), runner)
-    }
 
     fn sources() -> Vec<PathBuf> {
         vec![
@@ -85,7 +71,7 @@ mod tests {
         for (check, settings) in checks {
             let runner = Scripted::new().exits(0, "No hints\n");
             assert_eq!(
-                assert_ok!("a clean run", check(&input(&runner), &sources())),
+                assert_ok!("a clean run", check(&test_input(&runner), &sources())),
                 []
             );
             assert_eq!(
@@ -100,7 +86,7 @@ mod tests {
     #[test]
     fn hints_are_refused_with_what_hlint_printed() {
         let runner = Scripted::new().exits(1, FOUND);
-        let found = assert_ok!("a run with a hint", core(&input(&runner), &sources()));
+        let found = assert_ok!("a run with a hint", core(&test_input(&runner), &sources()));
         assert_eq!(
             Refusal::from(found.into_iter().next().unwrap()),
             Refusal::new(
@@ -121,7 +107,7 @@ mod tests {
         });
         let err = assert_err!(
             "a run with no settings file",
-            core(&input(&runner), &sources())
+            core(&test_input(&runner), &sources())
         );
         assert_matches!(
             "the error of a run with no settings file",
@@ -140,7 +126,7 @@ mod tests {
             });
             assert_matches!(
                 "the error of a run that ended oddly",
-                core(&input(&runner), &sources()),
+                core(&test_input(&runner), &sources()),
                 Err(ToolError::Failed { code: c, .. }) if c == code
             );
         }

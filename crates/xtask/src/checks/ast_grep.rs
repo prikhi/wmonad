@@ -9,16 +9,19 @@
 
 use std::path::PathBuf;
 
-use check_engine::{Input, Ran};
+use check_engine::Input;
 
-use super::outside::{self, Found, Reading, Tool, ToolError};
+use super::outside::{self, Found, Tool, ToolError};
 
 /// The rule of `ast-grep-call-stack`, from the root.
 const CALL_STACK: &str = "checks/ast-grep-call-stack.yaml";
 /// The rule of `ast-grep-fake-wm`, from the root.
 const FAKE_WM: &str = "checks/ast-grep-fake-wm.yaml";
 
-/// ast-grep's `scan`, given one rule file with `--rule`.
+/// ast-grep's `scan`, given one rule file with `--rule`. ast-grep exits 1
+/// when a rule of severity error matches, 6 when it cannot read the rule
+/// and 8 when it cannot parse it. A file it cannot read it reports on
+/// stderr, and still exits 0, so that run is not clean.
 const AST_GREP: Tool = Tool {
     name: "ast-grep",
     finds: "matches",
@@ -36,7 +39,7 @@ const AST_GREP: Tool = Tool {
         .map(str::to_owned)
         .to_vec()
     },
-    read,
+    clean: |ran| ran.code == Some(0) && ran.stderr.trim().is_empty(),
 };
 
 /// `ast-grep-call-stack` over `paths`, from the root.
@@ -57,33 +60,16 @@ pub(crate) fn fake_wm(input: &Input<'_>, paths: &[PathBuf]) -> Result<Vec<Found>
     outside::run(input, paths, &AST_GREP, FAKE_WM)
 }
 
-/// What a run of ast-grep says. ast-grep exits 1 when a rule of severity
-/// error matches, 6 when it cannot read the rule and 8 when it cannot
-/// parse it. A file it cannot read it reports on stderr, and still exits
-/// 0, so that run is a failure too.
-fn read(ran: &Ran) -> Reading {
-    match ran.code {
-        Some(0) if ran.stderr.trim().is_empty() => Reading::Clean,
-        Some(1) if !ran.stdout.trim().is_empty() => Reading::Found,
-        _ => Reading::Failed,
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
-    use check_engine::{Detail, Place, Program, Refusal};
+    use check_engine::{Detail, Place, Program, Ran, Refusal};
     use check_engine_test_support::Scripted;
     use test_assert::{assert_err, assert_matches, assert_ok};
 
     use super::*;
+    use crate::checks::outside::test_input;
 
     const FOUND: &str = "haskell/wmonad/test/ATest.hs:3:1: error[call-stack]: helper can fail an assertion, but its signature has no HasCallStack, so a failure names this line, not the test's.\n = Add HasCallStack to its signature (docs/agents/testing.md, \"Rules\").\n";
-
-    fn input(runner: &Scripted) -> Input<'_> {
-        check_engine_test_support::input(Path::new("/the/root"), runner)
-    }
 
     fn sources() -> Vec<PathBuf> {
         vec![
@@ -99,7 +85,7 @@ mod tests {
         for (check, rule) in checks {
             let runner = Scripted::new().exits(0, "");
             assert_eq!(
-                assert_ok!("a clean run", check(&input(&runner), &sources())),
+                assert_ok!("a clean run", check(&test_input(&runner), &sources())),
                 []
             );
             assert_eq!(
@@ -128,7 +114,7 @@ mod tests {
         });
         let found = assert_ok!(
             "a run with a match",
-            call_stack(&input(&runner), &sources())
+            call_stack(&test_input(&runner), &sources())
         );
         assert_eq!(
             Refusal::from(found.into_iter().next().unwrap()),
@@ -151,7 +137,7 @@ mod tests {
         });
         let err = assert_err!(
             "a run on a missing file",
-            call_stack(&input(&runner), &sources())
+            call_stack(&test_input(&runner), &sources())
         );
         assert_matches!(
             "the error of a run on a missing file",
@@ -169,7 +155,7 @@ mod tests {
         });
         assert_matches!(
             "the error of a run with a rule it cannot parse",
-            call_stack(&input(&runner), &sources()),
+            call_stack(&test_input(&runner), &sources()),
             Err(ToolError::Failed { code: Some(1), .. })
         );
     }
@@ -184,7 +170,7 @@ mod tests {
             });
             assert_matches!(
                 "the error of a run that ended oddly",
-                call_stack(&input(&runner), &sources()),
+                call_stack(&test_input(&runner), &sources()),
                 Err(ToolError::Failed { code: c, .. }) if c == code
             );
         }

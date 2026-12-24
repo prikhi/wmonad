@@ -22,13 +22,15 @@ pub(crate) struct Tool {
     pub(crate) fix: &'static str,
     /// The arguments before the files, given the settings file.
     pub(crate) args: fn(&'static str) -> Vec<String>,
-    /// What the run says.
-    pub(crate) read: fn(&Ran) -> Reading,
+    /// Whether a run found nothing. A run that is not clean found
+    /// something when it exits 1 with something on stdout, and else could
+    /// not check the files.
+    pub(crate) clean: fn(&Ran) -> bool,
 }
 
 /// What a run of a tool says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Reading {
+enum Reading {
     /// It found nothing.
     Clean,
     /// It found something and printed it on stdout.
@@ -104,7 +106,7 @@ pub(crate) fn run(
         .args((tool.args)(settings))
         .args(paths);
     let ran = input.runner.run(&program)?;
-    match (tool.read)(&ran) {
+    match read(tool, &ran) {
         Reading::Clean => Ok(Vec::new()),
         Reading::Found => Ok(vec![Found {
             tool: tool.name,
@@ -121,32 +123,39 @@ pub(crate) fn run(
     }
 }
 
+/// What a run of `tool` says.
+fn read(tool: &Tool, ran: &Ran) -> Reading {
+    if (tool.clean)(ran) {
+        Reading::Clean
+    } else if ran.code == Some(1) && !ran.stdout.trim().is_empty() {
+        Reading::Found
+    } else {
+        Reading::Failed
+    }
+}
+
+/// The input of an outside tool's test: the root `/the/root`, where the
+/// tool is asked to run, and `runner`.
+#[cfg(test)]
+pub(crate) fn test_input(runner: &check_engine_test_support::Scripted) -> Input<'_> {
+    check_engine_test_support::input(std::path::Path::new("/the/root"), runner)
+}
+
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use check_engine_test_support::Scripted;
     use test_assert::{assert_err, assert_matches, assert_ok};
 
     use super::*;
 
-    /// A tool that reads exit 0 as clean, 1 as found and the rest as a
-    /// failure.
+    /// A tool whose clean run exits 0.
     const TOOL: Tool = Tool {
         name: "lint",
         finds: "lints",
         fix: "Fix each lint.",
         args: |settings| vec![format!("--settings={settings}")],
-        read: |ran| match ran.code {
-            Some(0) => Reading::Clean,
-            Some(1) => Reading::Found,
-            _ => Reading::Failed,
-        },
+        clean: |ran| ran.code == Some(0),
     };
-
-    fn input(runner: &Scripted) -> Input<'_> {
-        check_engine_test_support::input(Path::new("/the/root"), runner)
-    }
 
     fn sources() -> Vec<PathBuf> {
         vec![PathBuf::from("a.hs"), PathBuf::from("b.hs")]
@@ -158,7 +167,7 @@ mod tests {
         assert_eq!(
             assert_ok!(
                 "a clean run",
-                run(&input(&runner), &sources(), &TOOL, "lint.yaml")
+                run(&test_input(&runner), &sources(), &TOOL, "lint.yaml")
             ),
             []
         );
@@ -175,7 +184,7 @@ mod tests {
         let runner = Scripted::new().exits(1, "a.hs:1: a lint\n");
         let found = assert_ok!(
             "a run with a finding",
-            run(&input(&runner), &sources(), &TOOL, "lint.yaml")
+            run(&test_input(&runner), &sources(), &TOOL, "lint.yaml")
         );
         assert_eq!(
             found,
@@ -204,7 +213,7 @@ mod tests {
         assert_eq!(
             assert_ok!(
                 "a run on no files",
-                run(&input(&runner), &[], &TOOL, "lint.yaml")
+                run(&test_input(&runner), &[], &TOOL, "lint.yaml")
             ),
             []
         );
@@ -220,7 +229,7 @@ mod tests {
         });
         let err = assert_err!(
             "a run that failed",
-            run(&input(&runner), &sources(), &TOOL, "lint.yaml")
+            run(&test_input(&runner), &sources(), &TOOL, "lint.yaml")
         );
         assert_eq!(
             err.to_string(),
@@ -233,7 +242,7 @@ mod tests {
         let runner = Scripted::new().cannot_start();
         assert_matches!(
             "the error of a missing tool",
-            run(&input(&runner), &sources(), &TOOL, "lint.yaml"),
+            run(&test_input(&runner), &sources(), &TOOL, "lint.yaml"),
             Err(ToolError::Start(_))
         );
     }
