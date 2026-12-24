@@ -34,33 +34,74 @@ expect() {
 
 root=$(cd "$checks/.." && pwd)
 
+# Whether the cases of tool $1 run: all do, unless TEST_CHECKS_ONLY names
+# one tool. `xtask mutate-configs` names the tool of the settings file it
+# changed, since no other tool reads that file.
+runs() {
+    [[ -z ${TEST_CHECKS_ONLY:-} || $TEST_CHECKS_ONLY == "$1" ]]
+}
+
+# The hlint cases are judged together, so that hlint starts once for each
+# config, not once for each case: a case writes its module now, and
+# hlintjudge reads hlint's report on it at the end.
+hlintcount=0
+hlkind=() hlname=() hlfile=() hlconfig=() hlbanned=()
+
+# $1 config, $2 module name, $3 module text: write the module of a new
+# case where hlintjudge looks for that config's cases, and keep its path.
+hlintmodule() {
+    hlintcount=$((hlintcount + 1))
+    local file=$scratch/hlint/config-$(basename "$1" .yaml)/case-$hlintcount/$2.hs
+    mkdir -p "$(dirname "$file")" && printf '%s' "$3" >"$file"
+    hlfile+=("$file")
+}
+
 # $1 case name, $2 hlint config, $3 module text, then every name the
 # config must report. A name counts only when hlint's "Found:" shows it.
 hlintbans() {
-    local name=$1 config=$2 text=$3 dir=$scratch/hlint missing=""
+    runs hlint || return 0
+    local name=$1 config=$2 text=$3 IFS=$'\x1f'
     shift 3
-    rm -rf "$dir" && mkdir -p "$dir"
-    printf '%s' "$text" >"$dir/Fixture.hs"
-    out=$(hlint --hint="$config" "$dir/Fixture.hs" 2>&1)
-    for banned in "$@"; do
-        [[ $out == *"Found:"$'\n'"  $banned"$'\n'* ]] || missing="$missing $banned"
-    done
-    if [[ -z $missing ]]; then
-        printf 'OK   hlint: %s\n' "$name"
-    else
-        printf 'FAIL hlint: %s: not reported:%s\n%s\n' "$name" "$missing" "$out"
-        failures=$((failures + 1))
-    fi
+    hlkind+=(bans) hlname+=("$name") hlconfig+=("$config") hlbanned+=("$*")
+    hlintmodule "$config" Fixture "$text"
 }
 
 # $1 case name, $2 hlint config, $3 module name, $4 module text: hlint
 # must report nothing.
 hlintclean() {
-    local dir=$scratch/hlint
-    rm -rf "$dir" && mkdir -p "$dir"
-    printf '%s' "$4" >"$dir/$3.hs"
-    out=$(hlint --hint="$2" "$dir/$3.hs" 2>&1)
-    expect pass "hlint: $1" $? "$out"
+    runs hlint || return 0
+    hlkind+=(clean) hlname+=("$1") hlconfig+=("$2") hlbanned+=("")
+    hlintmodule "$2" "$3" "$4"
+}
+
+# Run hlint once for each config over its cases' modules, then judge each
+# case by the part of the report that names its module.
+hlintjudge() {
+    local -A report
+    local config i part missing banned
+    for config in $(printf '%s\n' "${hlconfig[@]}" | sort -u); do
+        report[$config]=$(hlint --hint="$config" "$scratch/hlint/config-$(basename "$config" .yaml)" 2>&1)
+    done
+    for i in "${!hlname[@]}"; do
+        part=$(printf '%s\n' "${report[${hlconfig[$i]}]}" |
+            awk -v file="${hlfile[$i]}:" 'BEGIN { RS = "" } index($0, file) == 1 { print $0 "\n" }')
+        if [[ ${hlkind[$i]} == clean ]]; then
+            [[ -z $part ]]
+            expect pass "hlint: ${hlname[$i]}" $? "$part"
+            continue
+        fi
+        missing=""
+        IFS=$'\x1f' read -r -a banned <<<"${hlbanned[$i]}"
+        for name in "${banned[@]}"; do
+            [[ $part == *"Found:"$'\n'"  $name"$'\n'* ]] || missing="$missing $name"
+        done
+        if [[ -z $missing ]]; then
+            printf 'OK   hlint: %s\n' "${hlname[$i]}"
+        else
+            printf 'FAIL hlint: %s: not reported:%s\n%s\n' "${hlname[$i]}" "$missing" "$part"
+            failures=$((failures + 1))
+        fi
+    done
 }
 
 # A crate that uses the workspace's real lint table and clippy.toml.
@@ -68,6 +109,7 @@ hlintclean() {
 # report as an error. A lint written `warn:NAME` must only be reported, as
 # a warning, and a case of warnings alone passes with exit 0.
 clippycase() {
+    runs clippy || return 0
     local name=$1 text=$2 dir=$scratch/clippy missing=""
     shift 2
     rm -rf "$dir" && mkdir -p "$dir/src"
@@ -104,6 +146,7 @@ clippycase() {
 # crates.io dependencies do. deps is a comma list of path dependencies; a
 # leading "dev=" makes one a dev-dependency.
 denycase() {
+    runs deny || return 0
     local expected=$1 name=$2 tree=$scratch/deny-tree spec first=1
     shift 2
     rm -rf "$tree" && mkdir -p "$tree/ws" "$tree/ext"
@@ -221,10 +264,12 @@ copyfixture() {
 copypairs() {
     (cd "$1" && jscpd 2>&1) | awk '/^ - /{a=$2} /^   [^ ]/{if(a!=""){print a"~"$1; a=""}}' | sort
 }
-copyfixture "$scratch/copies" && cp "$root/.jscpd.json" "$scratch/copies/.jscpd.json"
-found=$(copypairs "$scratch/copies")
-[[ $found == $'crates/a.rs~crates/b.rs\nhaskell/A.hs~haskell/B.hs' ]]
-expect pass "jscpd: the copies the settings find" $? "$found"
+if runs jscpd; then
+    copyfixture "$scratch/copies" && cp "$root/.jscpd.json" "$scratch/copies/.jscpd.json"
+    found=$(copypairs "$scratch/copies")
+    [[ $found == $'crates/a.rs~crates/b.rs\nhaskell/A.hs~haskell/B.hs' ]]
+    expect pass "jscpd: the copies the settings find" $? "$found"
+fi
 clocks=$'module Fixture where\n\na = getCurrentTime\nb = getPOSIXTime\nc = getZonedTime\nd = getCurrentTimeZone\ne = getMonotonicTime\nf = getMonotonicTimeNSec\ng = getCPUTime\nh = randomIO\ni = randomRIO r\nj = newStdGen\nk = getStdGen\nl = initStdGen\nm = newSMGen\nn = initSMGen\n'
 hlintbans "clocks and random sources in the core" "$checks/hlint-core.yaml" "$clocks" \
     getCurrentTime getPOSIXTime getZonedTime getCurrentTimeZone getMonotonicTime \
@@ -266,6 +311,7 @@ denycase "banned" "smithay used directly" app:MIT:smithay smithay:MIT:
 # hlint itself on a fenced tree: $1 pass or refusal fragment, $2 case name,
 # $3 the importing module's name.
 fencehlint() {
+    runs hlint || return 0
     local tree=$scratch/fence-hlint
     rm -rf "$tree" && mkdir -p "$tree/X/Internal" "$tree/$(dirname "${3//.//}")"
     printf -- '- modules:\n    - {name: [X.Internal, X.Internal.**], within: [X, X.**]}\n' >"$tree/.hlint.yaml"
@@ -290,6 +336,8 @@ for fenced in $fences; do
     hlintbans "the $fenced fence" "$root/.hlint.yaml" \
         $'module Fixture where\n\nimport '"$fenced"$' (x)\n' "import $fenced ( x )"
 done
+
+hlintjudge
 
 if ((failures)); then
     printf '\n%s case(s) failed.\n' "$failures"

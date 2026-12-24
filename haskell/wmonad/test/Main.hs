@@ -11,6 +11,7 @@ import GuardTest qualified
 import HelloTest qualified
 import IndexedMapTest qualified
 import LayoutTest qualified
+import LogQueueTest qualified
 import LogTest qualified
 import ManageTest qualified
 import ModelTest qualified
@@ -21,6 +22,7 @@ import SocketTest qualified
 import StartTest qualified
 import System.Environment (lookupEnv)
 import Test.Tasty (defaultMain, testGroup)
+import VectorsTest qualified
 import VersionTest qualified
 import WMonad.Core.Log.InternalTest qualified as LogInternalTest
 import WMonad.Runtime.Control.InternalTest qualified as ControlInternalTest
@@ -43,6 +45,7 @@ main = do
                     , CoreTest.tests
                     , LayoutTest.tests
                     , LogTest.tests
+                    , LogQueueTest.tests
                     , ManageTest.tests
                     , LogInternalTest.tests
                     , PublicLayoutTest.tests
@@ -59,6 +62,7 @@ main = do
                     , RunTest.tests
                     , SocketTest.tests
                     , StartTest.tests
+                    , VectorsTest.tests
                     , SupportTest.tests
                     , VersionTest.tests
                     ]

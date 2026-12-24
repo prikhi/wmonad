@@ -528,15 +528,29 @@ fn passes(root: &Path, mutant: Option<&Mutant>) -> Result<bool, MutateError> {
         if let Some(mutant) = mutant {
             fs::write(scratch.join(&mutant.file), &mutant.text)?;
         }
-        Command::new("bash")
-            .arg("test-checks")
-            .current_dir(scratch.join("checks"))
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
+        let mut table = Command::new("bash");
+        table.arg("test-checks").current_dir(scratch.join("checks"));
+        if let Some(mutant) = mutant {
+            table.env("TEST_CHECKS_ONLY", tool_of(&mutant.file));
+        }
+        table.stdout(Stdio::null()).stderr(Stdio::null()).status()
     })();
     fs::remove_dir_all(&scratch).unwrap_or_default();
     Ok(result.map_err(MutateError::Run)?.success())
+}
+
+/// The tool that reads a settings file, as `checks/test-checks` names its
+/// cases: a mutant of the file needs only that tool's cases. Empty, so
+/// that every case runs, for a file no tool here is named for.
+fn tool_of(file: &Path) -> &'static str {
+    match file.to_str() {
+        Some("Cargo.toml" | "clippy.toml") => "clippy",
+        Some("deny.toml") => "deny",
+        Some(".jscpd.json") => "jscpd",
+        Some(".hlint.yaml") => "hlint",
+        Some(name) if name.starts_with("checks/hlint-") => "hlint",
+        _ => "",
+    }
 }
 
 /// Copy a file's contents only, so the copy is writable even when the
@@ -745,6 +759,26 @@ mod tests {
             "the mutants of a JSON settings file that is not JSON",
             mutants(dir.path()),
             Err(MutateError::Json { file, .. }) if file == ".jscpd.json"
+        );
+    }
+
+    #[test]
+    fn a_mutant_runs_the_cases_of_the_tool_that_reads_its_file() {
+        let tools: Vec<&str> = [
+            "Cargo.toml",
+            "clippy.toml",
+            "deny.toml",
+            ".jscpd.json",
+            ".hlint.yaml",
+            "checks/hlint-core.yaml",
+            "checks/other.yaml",
+        ]
+        .iter()
+        .map(|file| tool_of(Path::new(file)))
+        .collect();
+        assert_eq!(
+            tools,
+            ["clippy", "clippy", "deny", "jscpd", "hlint", "hlint", ""]
         );
     }
 
