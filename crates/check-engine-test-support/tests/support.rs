@@ -133,3 +133,15 @@ fn a_rule_answers_every_call_past_the_script() {
         ["first", "b", "c"]
     );
 }
+
+#[test]
+fn a_scripted_runner_shows_its_script_and_calls() {
+    let runner = Scripted::new().exits(0, "out").answering(|_| Ran {
+        code: Some(0),
+        stdout: String::new(),
+        stderr: String::new(),
+    });
+    let shown = format!("{runner:?}");
+    test_assert::assert_starts_with!("the runner as shown", "Scripted { answers: RefCell", &shown);
+    test_assert::assert_contains!("the runner as shown", "rule: Some(\"a rule\")", &shown);
+}

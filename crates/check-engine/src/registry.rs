@@ -203,58 +203,55 @@ pub const RESERVED: [&str; 5] = ["base", "write-hooks", "help", "files", "messag
 /// While the build runs, with a message that names the check, the option
 /// and the fix.
 pub const fn assert_options(entries: &[Entry]) {
-    let mut e = 0;
-    while e < entries.len() {
-        let entry = &entries[e];
-        let mut o = 0;
-        while o < entry.options.len() {
-            let name = entry.options[o].name;
-            let mut r = 0;
-            while r < RESERVED.len() {
-                if same(name, RESERVED[r]) {
+    let mut entries = entries;
+    while let [entry, later_entries @ ..] = entries {
+        let mut options = entry.options;
+        while let [option, later @ ..] = options {
+            let mut reserved: &[&str] = &RESERVED;
+            while let [name, rest @ ..] = reserved {
+                if same(option.name, name) {
                     const_panic::concat_panic!(
                         "check `",
                         display: entry.name,
                         "`: its option --",
-                        display: name,
+                        display: option.name,
                         " is already an option of `check` itself. Rename the option."
                     );
                 }
-                r += 1;
+                reserved = rest;
             }
-            let mut before = 0;
-            while before < o {
-                if same(name, entry.options[before].name) {
+            let mut others = later;
+            while let [other, rest @ ..] = others {
+                if same(option.name, other.name) {
                     const_panic::concat_panic!(
                         "check `",
                         display: entry.name,
                         "`: it declares the option --",
-                        display: name,
+                        display: option.name,
                         " twice. Remove one."
                     );
                 }
-                before += 1;
+                others = rest;
             }
-            o += 1;
+            options = later;
         }
-        e += 1;
+        entries = later_entries;
     }
 }
 
 /// Whether two texts are the same, at compile time.
 const fn same(a: &str, b: &str) -> bool {
-    let (a, b) = (a.as_bytes(), b.as_bytes());
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut i = 0;
-    while i < a.len() {
-        if a[i] != b[i] {
-            return false;
+    let (mut a, mut b) = (a.as_bytes(), b.as_bytes());
+    loop {
+        match (a, b) {
+            ([], []) => return true,
+            ([x, rest_a @ ..], [y, rest_b @ ..]) if *x == *y => {
+                a = rest_a;
+                b = rest_b;
+            }
+            _ => return false,
         }
-        i += 1;
     }
-    true
 }
 
 /// A registry that cannot run.

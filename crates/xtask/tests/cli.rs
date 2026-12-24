@@ -172,6 +172,27 @@ fn waits_unsafe_crates_reads_the_reports_its_option_names() {
         "wmonad-text depends on memchr, which has 3 `unsafe` items",
         &String::from_utf8_lossy(&out.stderr)
     );
+    // With a base and no change to what it reads, the subcommand checks
+    // nothing. Positive control: the same run without it refuses, above.
+    let repo = Repo::init();
+    for entry in std::fs::read_dir(dir.path()).expect("the root") {
+        let entry = entry.expect("an entry");
+        let to = repo.path().join(entry.file_name());
+        Command::new("cp")
+            .args([
+                "-r",
+                &entry.path().display().to_string(),
+                &to.display().to_string(),
+            ])
+            .status()
+            .expect("cp runs");
+    }
+    repo.commit(&[], "base");
+    let since = xtask_in(
+        Some(repo.path()),
+        &["unsafe-crates", "--since", "master", "--reports", "reports"],
+    );
+    assert_exit!("the run since a base with no change", 0, &since);
 }
 
 #[test]
