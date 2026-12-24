@@ -6,6 +6,7 @@
 use std::fmt::Write as _;
 use std::fs;
 use std::io;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Stdio};
 use std::sync::LazyLock;
@@ -13,6 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use regex::Regex;
+use saphyr_parser::{Event, Marker, Parser, ScanError};
 use thiserror::Error;
 
 use crate::files::{self, ReadError};
@@ -94,6 +96,23 @@ pub(crate) enum MutateError {
     /// killed.
     #[error("checks/test-checks fails before any mutation; fix it first")]
     Baseline,
+    /// An hlint settings file is not YAML.
+    #[error("{file} is not YAML: {source}")]
+    Yaml {
+        /// The file, from the root.
+        file: String,
+        /// What the parser refused.
+        source: ScanError,
+    },
+    /// Two entries of an hlint settings file share a line, so neither can
+    /// be dropped alone.
+    #[error("{file}:{line}: an hlint entry shares its line with another; put each on its own line")]
+    SharedLine {
+        /// The file, from the root.
+        file: String,
+        /// The line, from 1, where the second entry starts.
+        line: usize,
+    },
     /// A worker running mutants panicked, so some mutants have no result.
     #[error("a worker running mutants panicked, so the run is incomplete")]
     Panicked,
@@ -140,6 +159,99 @@ fn hlint_files(root: &Path) -> Result<Vec<String>, ReadError> {
     Ok(found)
 }
 
+/// The lines, counted from 0, of each entry of an hlint settings file: a
+/// ban, a module fence, a hint or anything else hlint reads. An entry is
+/// a mapping that is an item of a list and holds no such item itself, so
+/// a hint (`- warn: {..}`) is one entry and `- functions:` is the list of
+/// its bans. Each entry must sit on lines of its own.
+fn entries(file: &str, text: &str) -> Result<Vec<Range<usize>>, MutateError> {
+    /// An open list, or an open mapping with where it starts, where the
+    /// last thing in it ends, whether it is a list's item, and whether it
+    /// holds an entry.
+    enum Open {
+        List,
+        Map {
+            start: Marker,
+            last: Marker,
+            item: bool,
+            holds: bool,
+        },
+    }
+    let yaml = |source| MutateError::Yaml {
+        file: file.to_owned(),
+        source,
+    };
+    let mut open: Vec<Open> = Vec::new();
+    let mut found: Vec<Range<usize>> = Vec::new();
+    for event in Parser::new_from_str(text) {
+        let (event, span) = event.map_err(yaml)?;
+        // A block list or mapping ends with an empty span at the next
+        // token, which may sit on a later entry's line: only text that is
+        // there moves an entry's end.
+        if !span.is_empty() {
+            for node in &mut open {
+                if let Open::Map { last, .. } = node {
+                    *last = span.end;
+                }
+            }
+        }
+        match event {
+            Event::SequenceStart(..) => open.push(Open::List),
+            Event::MappingStart(..) => {
+                let item = matches!(open.last(), Some(Open::List));
+                open.push(Open::Map {
+                    start: span.start,
+                    last: span.end,
+                    item,
+                    holds: false,
+                });
+            }
+            Event::SequenceEnd => {
+                open.pop();
+            }
+            Event::MappingEnd => {
+                let Some(Open::Map {
+                    start,
+                    last,
+                    item,
+                    holds,
+                }) = open.pop()
+                else {
+                    continue;
+                };
+                if item && !holds {
+                    // Markers count lines from 1, and an end at a line's
+                    // first column belongs to the line before.
+                    let end = if last.col() == 0 {
+                        last.line() - 1
+                    } else {
+                        last.line()
+                    };
+                    let lines = start.line() - 1..end;
+                    if found.last().is_some_and(|before| before.end > lines.start) {
+                        return Err(MutateError::SharedLine {
+                            file: file.to_owned(),
+                            line: start.line(),
+                        });
+                    }
+                    found.push(lines);
+                }
+                if item || holds {
+                    let parent = open.iter_mut().rev().find_map(|node| match node {
+                        Open::Map { holds: above, .. } => Some(above),
+                        Open::List => None,
+                    });
+                    if let Some(parent) = parent {
+                        *parent = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(found)
+}
+
 /// Every mutant of the lint settings under `root`.
 ///
 /// # Errors
@@ -158,15 +270,16 @@ pub(crate) fn mutants(root: &Path) -> Result<Vec<Mutant>, MutateError> {
     for file in hlint_files(root)? {
         let file = file.as_str();
         let text = files::read(&root.join(file))?;
-        for line in text.split_inclusive('\n') {
-            if line.trim_start().starts_with("- {name:") {
-                let label: String = line.trim().chars().take(40).collect();
-                push(
-                    file,
-                    format!("{file}: drop {label}"),
-                    text.replacen(line, "", 1),
-                );
-            }
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        for entry in entries(file, &text)? {
+            let label: String = lines[entry.start].trim().chars().take(40).collect();
+            let kept: String = lines
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| !entry.contains(index))
+                .map(|(_, line)| *line)
+                .collect();
+            push(file, format!("{file}: drop {label}"), kept);
         }
     }
     let cargo = files::read(&root.join("Cargo.toml"))?;
@@ -315,15 +428,29 @@ fn passes(root: &Path, mutant: Option<&Mutant>) -> Result<bool, MutateError> {
         if let Some(mutant) = mutant {
             fs::write(scratch.join(&mutant.file), &mutant.text)?;
         }
-        Command::new("bash")
-            .arg("test-checks")
-            .current_dir(scratch.join("checks"))
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
+        let mut table = Command::new("bash");
+        table.arg("test-checks").current_dir(scratch.join("checks"));
+        if let Some(mutant) = mutant {
+            table.env("TEST_CHECKS_ONLY", tool_of(&mutant.file));
+        }
+        table.stdout(Stdio::null()).stderr(Stdio::null()).status()
     })();
     fs::remove_dir_all(&scratch).unwrap_or_default();
     Ok(result.map_err(MutateError::Run)?.success())
+}
+
+/// The tool that reads a settings file, as `checks/test-checks` names its
+/// cases: a mutant of the file needs only that tool's cases. Empty, so
+/// that every case runs, for a file no tool here is named for.
+fn tool_of(file: &Path) -> &'static str {
+    match file.to_str() {
+        Some("Cargo.toml" | "clippy.toml") => "clippy",
+        Some("deny.toml") => "deny",
+        Some(".jscpd.json") => "jscpd",
+        Some(".hlint.yaml") => "hlint",
+        Some(name) if name.starts_with("checks/hlint-") => "hlint",
+        _ => "",
+    }
 }
 
 /// Copy a file's contents only, so the copy is writable even when the
@@ -362,7 +489,7 @@ mod tests {
         let write = |path: &str, text: &str| write_file(&dir.path().join(path), text);
         write(
             ".hlint.yaml",
-            "- modules:\n  - {name: [A.Internal], within: [A]}\n- ignore: {}\n",
+            "- modules:\n  - {name: [A.Internal], within: [A]}\n- functions:\n  - name: f\n    within: []\n  - name: g\n    within:\n      - B\n    message: |\n      a long reason\n- warn: {name: Use b, lhs: \"a\", rhs: \"b\"}\n",
         );
         write(
             "checks/hlint-core.yaml",
@@ -406,6 +533,9 @@ mod tests {
             names,
             [
                 ".hlint.yaml: drop - {name: [A.Internal], within: [A]}",
+                ".hlint.yaml: drop - name: f",
+                ".hlint.yaml: drop - name: g",
+                ".hlint.yaml: drop - warn: {name: Use b, lhs: \"a\", rhs: \"b\"",
                 "checks/hlint-core.yaml: drop - {name: getCurrentTime, within: []}",
                 "checks/hlint-runtime.yaml: drop - {name: Control.Concurrent.forkIO, with",
                 "Cargo.toml: unwrap_used allowed",
@@ -433,7 +563,75 @@ mod tests {
             "[lints]\npedantic = { level = \"warn\", priority = -1 }\nnursery = { level = \"warn\", priority = -1 }\nunwrap_used = \"deny\"\ntodo = \"allow\"\nother = \"warn\"\n"
         );
         let dropped = assert_some!("the first mutant", found.first());
-        assert_eq!(dropped.text, "- modules:\n- ignore: {}\n");
+        assert_eq!(
+            dropped.text,
+            "- modules:\n- functions:\n  - name: f\n    within: []\n  - name: g\n    within:\n      - B\n    message: |\n      a long reason\n- warn: {name: Use b, lhs: \"a\", rhs: \"b\"}\n"
+        );
+        let block = assert_some!(
+            "the mutant that drops the ban written as a block",
+            found
+                .iter()
+                .find(|m| m.name == ".hlint.yaml: drop - name: f")
+        );
+        assert_eq!(
+            block.text,
+            "- modules:\n  - {name: [A.Internal], within: [A]}\n- functions:\n  - name: g\n    within:\n      - B\n    message: |\n      a long reason\n- warn: {name: Use b, lhs: \"a\", rhs: \"b\"}\n"
+        );
+        let last_block = assert_some!(
+            "the mutant that drops the block ban that ends in a list",
+            found
+                .iter()
+                .find(|m| m.name == ".hlint.yaml: drop - name: g")
+        );
+        assert_eq!(
+            last_block.text,
+            "- modules:\n  - {name: [A.Internal], within: [A]}\n- functions:\n  - name: f\n    within: []\n- warn: {name: Use b, lhs: \"a\", rhs: \"b\"}\n"
+        );
+    }
+
+    #[test]
+    fn two_entries_on_one_line_are_an_error() {
+        let dir = root();
+        write_file(
+            &dir.path().join(".hlint.yaml"),
+            "- functions: [{name: a, within: []}, {name: b, within: []}]\n",
+        );
+        assert_matches!(
+            "the mutants of a settings file with two bans on one line",
+            mutants(dir.path()),
+            Err(MutateError::SharedLine { file, line: 1 }) if file == ".hlint.yaml"
+        );
+    }
+
+    #[test]
+    fn a_settings_file_that_is_not_yaml_is_an_error() {
+        let dir = root();
+        write_file(&dir.path().join(".hlint.yaml"), "- {name: [a\n");
+        assert_matches!(
+            "the mutants of a settings file that is not YAML",
+            mutants(dir.path()),
+            Err(MutateError::Yaml { file, .. }) if file == ".hlint.yaml"
+        );
+    }
+
+    #[test]
+    fn a_mutant_runs_the_cases_of_the_tool_that_reads_its_file() {
+        let tools: Vec<&str> = [
+            "Cargo.toml",
+            "clippy.toml",
+            "deny.toml",
+            ".jscpd.json",
+            ".hlint.yaml",
+            "checks/hlint-core.yaml",
+            "checks/other.yaml",
+        ]
+        .iter()
+        .map(|file| tool_of(Path::new(file)))
+        .collect();
+        assert_eq!(
+            tools,
+            ["clippy", "clippy", "deny", "jscpd", "hlint", "hlint", ""]
+        );
     }
 
     #[test]
@@ -476,7 +674,7 @@ mod tests {
     fn waits_only_the_setting_the_tests_depend_on_is_killed() {
         let survivors = run(root().path()).unwrap();
         let names: Vec<&str> = survivors.iter().map(|s| s.0.as_str()).collect();
-        assert_len!("the names of the mutants that survived", 11, &names);
+        assert_len!("the names of the mutants that survived", 14, &names);
         assert_not_elem!(
             "the names of the mutants that survived",
             &"Cargo.toml: unwrap_used allowed",
@@ -492,7 +690,7 @@ mod tests {
         fs::set_permissions(&cargo, fs::Permissions::from_mode(0o444)).unwrap();
         assert_len!(
             "the mutants that survived with a read-only manifest",
-            11,
+            14,
             &run(dir.path()).unwrap()
         );
     }

@@ -8,7 +8,7 @@ module VectorsTest (tests) where
 
 import Data.Either (lefts)
 import Data.Proxy (Proxy (Proxy))
-import Test.Assert (assertLeft_, assertMatch, matching)
+import Test.Assert (assertLeft_, assertLength, assertMatch, assertNotElem, matching)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
 import WMonad.Protocol.Generated.Session (frameCap)
@@ -45,8 +45,10 @@ fails = do
 
 everyMessage :: Assertion
 everyMessage =
-    length [v | v <- valid, takeWhile (/= '/') (validPath v) == show major <> "." <> show minor]
-        @?= length frameTypes
+    assertLength
+        "the valid vectors of this version, one per frame type"
+        (length frameTypes)
+        [validPath v | v <- valid, takeWhile (/= '/') (validPath v) == show major <> "." <> show minor]
 
 refused :: Assertion
 refused = do
@@ -61,7 +63,7 @@ refused = do
                 (matching "a frame" (\case Right (Just (taken, _)) -> Just (frameNumber taken); _ -> Nothing))
                 (takeFrame frameCap (unhex (invalidBytes frame)))
                 >>= (@?= unknownType)
-            unknownType `elem` frameTypes @?= False
+            assertNotElem "the frame types the schema names" unknownType frameTypes
         "over-cap" ->
             assertMatch
                 "the frame over the cap"

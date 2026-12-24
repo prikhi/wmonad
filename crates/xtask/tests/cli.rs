@@ -420,7 +420,7 @@ fn waits_lint_settings_changed_answers_on_stdout() {
 #[test]
 fn waits_mutate_configs_runs_on_the_root_it_is_given() {
     let dir = tree(&[
-        (".hlint.yaml", "- ignore: {}\n"),
+        (".hlint.yaml", "# No entries.\n"),
         ("checks/hlint-core.yaml", "\n"),
         (
             "Cargo.toml",

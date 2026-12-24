@@ -5,7 +5,7 @@ import Control.Exception (ErrorCall, evaluate)
 import Data.ByteString.Char8 qualified as BC
 import Network.Socket (Family (AF_UNIX), SocketType (Stream), close, defaultProtocol, socketPair)
 import Network.Socket.ByteString (sendAll)
-import Test.Assert (assertContains, assertJust, assertStartsWith, assertThrows)
+import Test.Assert (assertContains, assertJust, assertNothing, assertStartsWith, assertThrows)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Test (unhex)
@@ -46,7 +46,7 @@ hexRefuses = do
 
 goldenDiffers :: Assertion
 goldenDiffers = do
-    differs "file" (Just 'a') (Just 'a') @?= Nothing
+    assertNothing "the difference between two equal values" (differs "file" (Just 'a') (Just 'a'))
     assertJust "the difference from another value" (differs "file" (Just 'a') (Just 'b')) >>= assertContains "the difference from another value" "differs"
     assertJust "the difference from a file that does not parse" (differs "file" Nothing (Just 'b')) >>= assertContains "the difference from a file that does not parse" "does not parse"
 

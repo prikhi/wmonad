@@ -18,7 +18,7 @@ import Hedgehog (Property, annotateShow, classify, cover, forAll, property, (===
 import Hedgehog qualified as H
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import Test.Assert (assertDistinct, assertJust, assertLeft, assertLength, assertMatch, assertMatch_, assertRight, assertRight_, assertSameElements, matching, withDetail)
+import Test.Assert (assertDistinct, assertJust, assertLeft, assertLength, assertMatch, assertMatch_, assertNothing, assertRight, assertRight_, assertSameElements, matching, withDetail)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
@@ -271,12 +271,12 @@ viewShowsAlone = do
     backOnTerm <- assertRight "the model after the view of term alone" (viewTag termTag both)
     viewedOn left backOnTerm @?= [termTag]
     -- A tag that nothing named before exists while the output shows it.
-    windowsOn ghostTag base @?= Nothing
+    assertNothing "the windows on ghost before anything names it" (windowsOn ghostTag base)
     onGhost <- assertRight "the model after the view of ghost" (viewTag ghostTag base)
     viewedOn left onGhost @?= [ghostTag]
     windowsOn ghostTag onGhost @?= Just []
     offGhost <- assertRight "the model after the view leaves ghost for term" (viewTag termTag onGhost)
-    windowsOn ghostTag offGhost @?= Nothing
+    assertNothing "the windows on ghost once the view leaves it" (windowsOn ghostTag offGhost)
     assertLeft "the view of a tag on an output that is not connected" (viewTag (TagId right term) base) >>= (@?= ViewNotConnected right)
 
 viewToggles :: IO ()
@@ -347,8 +347,8 @@ stepping = do
     wwwAndGfx <- assertRight "the model that shows gfx beside www" (viewToggle gfx onWww)
     tagBeside stepWrapping Forward names left wwwAndGfx @?= Just gfx
     -- With one tag there is nowhere to step to.
-    tagBeside stepWrapping Forward (term :| []) left (connectOutput defaultConnection (term :| []) left screen emptyModel) @?= Nothing
-    tagBeside stepWrapping Forward names right base @?= Nothing
+    assertNothing "the tag beside the only tag" (tagBeside stepWrapping Forward (term :| []) left (connectOutput defaultConnection (term :| []) left screen emptyModel))
+    assertNothing "the tag beside, on an output that is not connected" (tagBeside stepWrapping Forward names right base)
 
 {- | The output's tags are @term@, @www@ and @gfx@, and window 1 is on
 @term@. 'stepStopping' does not step past either end; 'stepNonEmpty'
@@ -363,10 +363,10 @@ steppingChoices = do
     onGfx <- assertRight "the model after the view of gfx" (viewTag gfx base)
     withTwo <- assertRight "the model after window 2 opens on gfx" (insertWindow defaultArrival (window 2) (plainProps "two") gfx base)
     beside stepStopping Forward base @?= Just wwwTag
-    beside stepStopping Backward base @?= Nothing
-    beside stepStopping Forward onGfx @?= Nothing
+    assertNothing "the tag before the first, by a step that stops at the ends" (beside stepStopping Backward base)
+    assertNothing "the tag after the last, by a step that stops at the ends" (beside stepStopping Forward onGfx)
     beside stepStopping Backward onGfx @?= Just wwwTag
-    beside stepNonEmpty Forward base @?= Nothing
+    assertNothing "the next tag with a window, when no other tag has one" (beside stepNonEmpty Forward base)
     beside stepNonEmpty Forward withTwo @?= Just gfx
     beside stepNonEmpty Backward withTwo @?= Just gfx
     -- On an output that shows two tags, the step is from the first, and the second is a tag to step to.
@@ -400,10 +400,10 @@ outputOrders = do
     outputBeside stepWrapping byPosition Backward center model @?= Just leftmost
     outputBeside stepWrapping byPosition Backward above model @?= Just rightmost
     -- The stepping is the same as between tags: this one stops at the ends.
-    outputBeside stepStopping byPosition Forward rightmost model @?= Nothing
-    outputBeside stepStopping byPosition Backward above model @?= Nothing
+    assertNothing "the output after the last, by a step that stops at the ends" (outputBeside stepStopping byPosition Forward rightmost model)
+    assertNothing "the output before the first, by a step that stops at the ends" (outputBeside stepStopping byPosition Backward above model)
     -- No output shows a window, so a step that passes over empty outputs does not move.
-    outputBeside stepNonEmpty byPosition Forward center model @?= Nothing
+    assertNothing "the next output that shows a window, when none does" (outputBeside stepNonEmpty byPosition Forward center model)
     withWindow <- assertRight "the model after window 1 opens on the leftmost output" (insertWindow defaultArrival (window 1) (plainProps "one") (TagId leftmost term) model)
     outputBeside stepNonEmpty byPosition Forward center withWindow @?= Just leftmost
     -- A left output whose top edge is lower comes after the center one by
@@ -421,15 +421,15 @@ outputOrders = do
     let byId = OutputOrder{outputOrderName = valid (mkChoiceName "id"), outputOrderCompare = comparing placeOutput, outputOrderPrimary = Nothing}
     outputsInOrder byId model @?= outputIds model
     -- One output alone, or one that is not connected, has no output beside it.
-    outputBeside stepWrapping byPosition Forward center (connect (center, screen) emptyModel) @?= Nothing
-    outputBeside stepWrapping byPosition Forward (outputNamed "gone") model @?= Nothing
+    assertNothing "the output beside the only output" (outputBeside stepWrapping byPosition Forward center (connect (center, screen) emptyModel))
+    assertNothing "the output beside one that is not connected" (outputBeside stepWrapping byPosition Forward (outputNamed "gone") model)
 
 previous :: IO ()
 previous = do
     twoOutputs <- buildTwoOutputs
     onWww <- assertRight "the model after the view of www" (viewTag wwwTag base)
     onGhost <- assertRight "the model after the view moves from www to ghost" (viewTag ghostTag onWww)
-    previousTag left base @?= Nothing
+    assertNothing "the previous tag of an output whose view never changed" (previousTag left base)
     -- The tag a new output shows counts as viewed.
     previousTag left onWww @?= Just termTag
     backOnTerm <- assertRight "the model after the view returns from www to term" (viewTag termTag onWww)
@@ -442,11 +442,11 @@ previous = do
     both <- assertRight "the model that shows www beside term" (viewToggle wwwTag base)
     onlyTerm <- assertRight "the model after www leaves the views again" (viewToggle wwwTag both)
     previousTag left onlyTerm @?= Just wwwTag
-    previousTag left both @?= Nothing
+    assertNothing "the previous tag while both tags are shown" (previousTag left both)
     -- Each output has its own previous tag.
     leftOnWww <- assertRight "the two-output model after the left output views www" (viewTag wwwTag twoOutputs)
-    previousTag right leftOnWww @?= Nothing
-    previousTag right base @?= Nothing
+    assertNothing "the previous tag of the right output, whose view never changed" (previousTag right leftOnWww)
+    assertNothing "the previous tag of the right output in the base model" (previousTag right base)
 
 -- A window's tags --------------------------------------------------------
 
