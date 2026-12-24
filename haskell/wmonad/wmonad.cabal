@@ -224,6 +224,7 @@ test-suite wmonad-test
     RunTest
     SocketTest
     StartTest
+    VectorsTest
     VersionTest
     WMonad.Core.Log.InternalTest
     WMonad.Protocol.Fixture.Other
@@ -231,6 +232,8 @@ test-suite wmonad-test
     WMonad.Protocol.Fixture.Version
     WMonad.Protocol.Gen.Fixture
     WMonad.Protocol.Gen.Generated
+    WMonad.Protocol.Vector
+    WMonad.Protocol.Vector.Generated
     WMonad.Runtime.Control.InternalTest
     WMonad.Test
     WMonad.Test.Bytes

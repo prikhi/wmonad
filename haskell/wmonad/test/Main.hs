@@ -21,6 +21,7 @@ import SocketTest qualified
 import StartTest qualified
 import System.Environment (lookupEnv)
 import Test.Tasty (defaultMain, testGroup)
+import VectorsTest qualified
 import VersionTest qualified
 import WMonad.Core.Log.InternalTest qualified as LogInternalTest
 import WMonad.Runtime.Control.InternalTest qualified as ControlInternalTest
@@ -59,6 +60,7 @@ main = do
                     , RunTest.tests
                     , SocketTest.tests
                     , StartTest.tests
+                    , VectorsTest.tests
                     , SupportTest.tests
                     , VersionTest.tests
                     ]

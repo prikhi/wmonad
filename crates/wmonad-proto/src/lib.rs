@@ -13,5 +13,9 @@ mod bytes;
 mod fixture;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod vector;
+#[cfg(test)]
+mod vectors;
 
 pub use wire::{DecodeError, EncodeError, Framed, Message};

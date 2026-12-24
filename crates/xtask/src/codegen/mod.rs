@@ -17,6 +17,7 @@ pub(crate) mod rust;
 pub(crate) mod sample;
 pub(crate) mod schema;
 pub(crate) mod strategies;
+pub(crate) mod vectors;
 
 use std::fs;
 use std::io;
@@ -65,6 +66,11 @@ struct Target {
 /// The test suite's folder of generated hedgehog generators, one module per
 /// target, and its module prefix.
 const HASKELL_GEN_OUT: &str = "haskell/wmonad/test/WMonad/Protocol/Gen";
+
+/// The folders of the vectors' tables: a Rust module of `wmonad-proto`'s
+/// tests, and a module of the Haskell test suite.
+const RUST_VECTORS_OUT: &str = "crates/wmonad-proto/src/vectors";
+const HASKELL_VECTORS_OUT: &str = "haskell/wmonad/test/WMonad/Protocol/Vector";
 const HASKELL_GEN_PREFIX: &str = "WMonad.Protocol.Gen";
 
 const TARGETS: [Target; 2] = [
@@ -119,6 +125,9 @@ pub(crate) enum GenError {
     /// The versions lock refused the schema or could not be updated.
     #[error(transparent)]
     Lock(#[from] lock::LockError),
+    /// The shared test vectors could not be written or read.
+    #[error(transparent)]
+    Vectors(#[from] vectors::VectorError),
     /// An output folder could not be read or written.
     #[error("could not write {path}: {source}")]
     Write {
@@ -183,6 +192,22 @@ pub(crate) fn run(root: &Path, formatters: &Formatters<'_>) -> Result<(), GenErr
         }
         if target.schema == SCHEMA {
             lock::update(root, &loaded)?;
+            let (valid, invalid) = vectors::update(root, &loaded)?;
+            let rustfmt = Formatter {
+                tool: "rustfmt",
+                program: formatters.rustfmt,
+                args: &["--edition", "2024"],
+            };
+            write_folder(
+                &root.join(RUST_VECTORS_OUT),
+                &[vectors::emit_rust(&valid, &invalid, &loaded)],
+                &rustfmt,
+            )?;
+            write_folder(
+                &root.join(HASKELL_VECTORS_OUT),
+                &[vectors::emit_haskell(&valid, &invalid, &loaded)],
+                &fourmolu,
+            )?;
         }
         let rust_files = rust::emit(&loaded, target.module, target.vis, target.schema);
         let rustfmt = Formatter {
@@ -363,7 +388,14 @@ mod tests {
         }
         let rust_log = fs::read_to_string(dir.path().join("rustfmt.log")).unwrap();
         let rust_lines: Vec<&str> = rust_log.lines().collect();
-        assert_len!("the lines of the rustfmt log", 8, &rust_lines);
+        // The vectors' table is the ninth file.
+        assert_len!("the lines of the rustfmt log", 9, &rust_lines);
+        assert_that!(
+            "the vectors' Rust table",
+            "a file that is there",
+            &dir.path().join("crates/wmonad-proto/src/vectors/mod.rs"),
+            |path| path.is_file()
+        );
         assert_all!(
             "the lines of the rustfmt log",
             "a line that starts with the 2024 edition",
@@ -380,6 +412,8 @@ mod tests {
             .collect();
         // The real schema here has no family, so it gets only its version.
         let expected = [
+            dir.path()
+                .join("haskell/wmonad/test/WMonad/Protocol/Vector/Generated.hs"),
             dir.path()
                 .join("haskell/wmonad/runtime/WMonad/Protocol/Generated/Version.hs"),
             haskell.join("Other.hs"),
