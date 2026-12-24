@@ -15,6 +15,7 @@ pub mod cycle;
 pub mod exchange;
 pub mod hello;
 pub(crate) mod link;
+pub mod log;
 pub mod session;
 pub mod start;
 pub mod supervisor;
