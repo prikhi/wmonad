@@ -123,11 +123,11 @@ fn message(out: &mut String, family: &Family, m: &Message) {
     let (body, used) = match &m.body {
         Body::Record(fields) => (
             record(&ty, fields),
-            fields.iter().any(|f| uses_depth(&f.shape)),
+            fields.iter().any(|f| f.shape.holds_named()),
         ),
         Body::Union(oneof) => (
             union(&family.name, &m.name, oneof),
-            oneof.variants.iter().any(|v| is_named(&v.ty)),
+            oneof.variants.iter().any(|v| v.ty.is_named()),
         ),
     };
     let depth = if used { "d" } else { "_" };
@@ -252,20 +252,6 @@ const fn length(ty: &Type) -> u32 {
     }
 }
 
-/// Whether `ty` is a message or an enum, whose generator takes the depth.
-const fn is_named(ty: &Type) -> bool {
-    matches!(ty, Type::Message(_) | Type::Enum(_))
-}
-
-/// Whether a field's generator reads the depth.
-const fn uses_depth(shape: &Shape) -> bool {
-    match shape {
-        Shape::Required(ty) | Shape::Optional(ty) | Shape::Repeated(ty) => is_named(ty),
-        // A map key is a scalar: protobuf allows no other.
-        Shape::Map(_, v) => is_named(v),
-    }
-}
-
 fn round_trips(out: &mut String, schema: &Schema) {
     let entries: Vec<String> = schema
         .families
@@ -301,13 +287,10 @@ fn round_trips(out: &mut String, schema: &Schema) {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use test_assert::{assert_contains, assert_not_contains};
 
     use super::*;
-    use crate::codegen::sample::{enumeration, family, record, schema};
-    use crate::codegen::schema::load;
+    use crate::codegen::sample::{self, enumeration, family, record, schema};
 
     fn module(families: Vec<Family>) -> String {
         emit(
@@ -404,14 +387,8 @@ mod tests {
 
     #[test]
     fn the_fixture_schema_emits_these_generators() {
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let schema = load(
-            &repo.join("crates/wmonad-proto/fixture"),
-            &[&repo.join("protocol")],
-        )
-        .unwrap();
         let file = emit(
-            &schema,
+            &sample::fixture(),
             "WMonad.Protocol.Gen",
             "Fixture",
             "WMonad.Protocol.Fixture",

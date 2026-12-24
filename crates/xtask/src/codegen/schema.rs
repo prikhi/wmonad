@@ -128,6 +128,32 @@ pub(crate) enum Shape {
     Map(Type, Type),
 }
 
+impl Type {
+    /// Whether this is a message or an enum, which has a name.
+    pub(crate) const fn is_named(&self) -> bool {
+        matches!(self, Self::Message(_) | Self::Enum(_))
+    }
+}
+
+impl Shape {
+    /// Whether the field holds a message or an enum. A map counts by its
+    /// values: a map key is a scalar, since protobuf allows no other.
+    pub(crate) const fn holds_named(&self) -> bool {
+        match self {
+            Self::Required(ty) | Self::Optional(ty) | Self::Repeated(ty) => ty.is_named(),
+            Self::Map(_, v) => v.is_named(),
+        }
+    }
+}
+
+/// How many of `fields` are always present.
+pub(crate) fn required(fields: &[Field]) -> usize {
+    fields
+        .iter()
+        .filter(|f| matches!(f.shape, Shape::Required(_)))
+        .count()
+}
+
 /// A oneof: the message holds exactly one of these variants.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Oneof {
@@ -1851,6 +1877,17 @@ mod tests {
         })
     }
 
+    /// `WindowKind.name` and `Window.kind_name` both becoming the Haskell
+    /// name `windowKindName`.
+    fn kind_name_clash() -> Wrong {
+        bad(
+            Element::Field("WindowKind".to_owned(), "name".to_owned()),
+            Language::Haskell,
+            "windowKindName",
+            Fault::Clash(Element::Field("Window".to_owned(), "kind_name".to_owned())),
+        )
+    }
+
     #[test]
     fn a_nested_message_that_becomes_another_ones_name_is_refused_with_its_line() {
         let body = "message Everything {\n  option (wmonad.message_since) = 0;\n  message Inner {\n    option (wmonad.message_since) = 0;\n    uint32 n = 1 [(wmonad.since) = 0];\n  }\n}\nmessage EverythingInner {\n  option (wmonad.message_since) = 0;\n  uint32 m = 1 [(wmonad.since) = 0];\n}\n";
@@ -1907,12 +1944,7 @@ mod tests {
                 plain("Window", "kind_name"),
                 plain("WindowKind", "name")
             )),
-            [bad(
-                Element::Field("WindowKind".to_owned(), "name".to_owned()),
-                Language::Haskell,
-                "windowKindName",
-                Fault::Clash(Element::Field("Window".to_owned(), "kind_name".to_owned()))
-            )]
+            [kind_name_clash()]
         );
     }
 
@@ -2239,12 +2271,7 @@ mod tests {
             .to_string()
         };
         assert_eq!(
-            at(bad(
-                Element::Field("WindowKind".to_owned(), "name".to_owned()),
-                Language::Haskell,
-                "windowKindName",
-                Fault::Clash(Element::Field("Window".to_owned(), "kind_name".to_owned()))
-            )),
+            at(kind_name_clash()),
             "wmonad/windows/v1/windows.proto:9: WindowKind.name becomes the Haskell name windowKindName, as Window.kind_name does; rename one"
         );
         assert_eq!(
