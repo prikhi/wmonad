@@ -46,6 +46,9 @@ static LIST_ITEM: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*([-*+]|\d+[.)
 static CODE_SPAN: LazyLock<Regex> = LazyLock::new(|| pattern("`[^`]*`"));
 static INLINE_LINK: LazyLock<Regex> = LazyLock::new(|| pattern(r"\[([^\]]*)\]\([^)]*\)"));
 static REFERENCE_LINK: LazyLock<Regex> = LazyLock::new(|| pattern(r"\[([^\]]*)\]\[[^\]]*\]"));
+/// A link reference definition, `[label]: destination`, which is no prose.
+/// A line that only starts with a link, `[text](url) and more`, is prose.
+static REFERENCE_DEFINITION: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\[[^\]]+\]:"));
 static LETTER: LazyLock<Regex> = LazyLock::new(|| pattern("[A-Za-z]"));
 
 /// What a block of prose breaks.
@@ -173,8 +176,9 @@ fn blocks(text: &str) -> Vec<(usize, String)> {
         }
         let skip = fence
             || stripped.is_empty()
-            || (stripped.starts_with(['#', '|', '[']) || stripped.starts_with("<!--"))
-                && !stripped.starts_with("[!");
+            || stripped.starts_with(['#', '|'])
+            || stripped.starts_with("<!--")
+            || REFERENCE_DEFINITION.is_match(stripped);
         if skip {
             blocks.flush();
             continue;
@@ -361,6 +365,27 @@ mod tests {
                     CHECK` with `date` around it, on 2026-12-24. A `cargo run` start costs\n  \
                     about 0.045 s, so one call saves about 0.7 s.\n";
         assert_eq!(broken("docs/a.md", text), []);
+    }
+
+    #[test]
+    fn a_line_that_starts_with_a_link_stays_in_its_paragraph() {
+        let text = format!(
+            "{}\n[the guide](https://example.org) {}.\n",
+            words(20),
+            words(20)
+        );
+        assert_eq!(
+            broken("AGENTS.md", &text),
+            [Broken::LongSentence { words: 43 }]
+        );
+    }
+
+    #[test]
+    fn a_link_reference_definition_is_not_prose() {
+        assert_eq!(
+            broken("AGENTS.md", "[guide]: https://example.org/a;b\n"),
+            []
+        );
     }
 
     #[test]
