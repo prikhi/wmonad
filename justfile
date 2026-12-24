@@ -28,7 +28,7 @@ _check-fast:
     hlint haskell/
     # The Haskell with -Werror, as the flake's build in CI has it, in a build
     # dir of its own so that `just test-hs` keeps its build.
-    cabal build all --offline --enable-tests --ghc-options=-Werror --builddir=dist-newstyle/werror
+    cabal build all --offline --enable-tests --enable-benchmarks --ghc-options=-Werror --builddir=dist-newstyle/werror
     cargo clippy --workspace --all-targets --locked -- -D warnings
     # The examples in doc comments, which nextest does not run.
     cargo test --workspace --doc --locked
@@ -110,6 +110,12 @@ gen:
 # connect through the socket it logs.
 nested:
     cargo run --locked -p wmonad-compositor -- --nested
+
+# Run every benchmark (docs/agents/testing.md, "Measuring"): each crate's
+# benches/ and the Haskell package's wmonad-bench.
+bench:
+    cargo bench --locked --workspace --benches
+    cabal bench all --offline
 
 # Build the docs site.
 docs:

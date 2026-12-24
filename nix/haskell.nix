@@ -15,8 +15,12 @@ _: {
           wmonad =
             assert lib.assertMsg (lib.versionOlder hsuper.nonempty-containers.version "0.4")
               "nixpkgs now has nonempty-containers ${hsuper.nonempty-containers.version}: replace WMonad.Core.NonEmptyMap with Data.Map.NonEmpty.Strict, then delete this assertion from nix/haskell.nix";
-            pkgs.haskell.lib.compose.appendConfigureFlag "--ghc-option=-Werror" (
-              hself.callCabal2nix "wmonad" ../haskell/wmonad { }
+            # doBenchmark builds the benchmarks, so they keep compiling;
+            # nothing runs them here.
+            pkgs.haskell.lib.compose.doBenchmark (
+              pkgs.haskell.lib.compose.appendConfigureFlag "--ghc-option=-Werror" (
+                hself.callCabal2nix "wmonad" ../haskell/wmonad { }
+              )
             );
         }
       );
@@ -26,7 +30,7 @@ _: {
       ghcWithDeps = haskellPackages.ghcWithPackages (
         _:
         with haskellPackages.wmonad.getCabalDeps;
-        libraryHaskellDepends ++ executableHaskellDepends ++ testHaskellDepends
+        libraryHaskellDepends ++ executableHaskellDepends ++ testHaskellDepends ++ benchmarkHaskellDepends
       );
 
       # The example config builds against the library, as a user's copy
