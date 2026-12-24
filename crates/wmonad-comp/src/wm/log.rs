@@ -26,7 +26,7 @@ const WM_ROOTS: [&str; 2] = ["wm", "user"];
 
 /// The target of the WM's captured stderr, which no record of the WM may
 /// have.
-const STDERR_TARGET: &str = "wm.stderr";
+pub(crate) const STDERR_TARGET: &str = "wm.stderr";
 
 /// The field that keeps a target the WM may not use.
 pub const BAD_TARGET_FIELD: &str = "wm_target";

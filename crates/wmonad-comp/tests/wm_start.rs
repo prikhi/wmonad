@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use smithay::reexports::calloop::EventLoop;
 use test_assert::{assert_matches, assert_none, assert_that};
+use wmonad_comp::wm::WmOutput;
 use wmonad_comp::wm::exchange::HelloFailure;
 use wmonad_comp::wm::hello::ours;
 use wmonad_comp::wm::start::{
@@ -41,6 +42,7 @@ fn run(program: &FakeWmProgram, times: StartTimes) -> WmStart {
         &event_loop.handle(),
         &command.program,
         &command.args,
+        &WmOutput::Inherited,
         times,
         HelloSide {
             ours: ours(),

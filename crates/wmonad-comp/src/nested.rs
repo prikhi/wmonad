@@ -21,6 +21,7 @@ use tracing::{info, warn};
 use crate::control;
 use crate::error::{BackendError, NestedError};
 use crate::state::{ClientState, Comp, Session};
+use crate::wm::WmOutput;
 use crate::wm::link::supervise_wm;
 use crate::wm::supervisor::WmCommand;
 
@@ -67,7 +68,11 @@ pub fn run(
     if let Some(command) = wm {
         let tap: std::rc::Rc<dyn crate::wm::tap::Tap> =
             std::rc::Rc::<crate::wm::tap::TapSlot>::clone(&session.comp.wm.tap);
-        supervise_wm(&handle, command, true, tap);
+        let output = WmOutput::of(
+            session.comp.log_hub.as_ref(),
+            session.comp.log_filter.as_ref(),
+        );
+        supervise_wm(&handle, command, true, tap, output);
     }
     let poll = session
         .display
