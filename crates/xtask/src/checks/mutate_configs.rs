@@ -98,7 +98,7 @@ pub(crate) enum MutateError {
     /// killed.
     #[error("checks/test-checks fails before any mutation; fix it first")]
     Baseline,
-    /// An hlint settings file is not YAML.
+    /// A YAML settings file is not YAML.
     #[error("{file} is not YAML: {source}")]
     Yaml {
         /// The file, from the root.
@@ -114,9 +114,9 @@ pub(crate) enum MutateError {
         /// What the parser refused.
         source: serde_json::Error,
     },
-    /// Two entries of an hlint settings file share a line, so neither can
+    /// Two entries of a YAML settings file share a line, so neither can
     /// be dropped alone.
-    #[error("{file}:{line}: an hlint entry shares its line with another; put each on its own line")]
+    #[error("{file}:{line}: an entry shares its line with another; put each on its own line")]
     SharedLine {
         /// The file, from the root.
         file: String,
@@ -151,15 +151,17 @@ pub(crate) fn settings_changed(dir: &Path, base: &str) -> Result<bool, files::Ch
     }))
 }
 
-/// The hlint settings under `root`: `.hlint.yaml`, then every
-/// `checks/hlint-*.yaml`, sorted, as paths from `root`.
-fn hlint_files(root: &Path) -> Result<Vec<String>, ReadError> {
+/// The settings written as YAML lists under `root`: `.hlint.yaml`, then
+/// every `checks/ast-grep-*.yaml` and `checks/hlint-*.yaml`, sorted, as
+/// paths from `root`.
+fn yaml_files(root: &Path) -> Result<Vec<String>, ReadError> {
     let mut scoped: Vec<String> = files::entries(&root.join("checks"))?
         .into_iter()
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .filter(|name| {
             let path = Path::new(name);
-            name.starts_with("hlint-") && path.extension().is_some_and(|ext| ext == "yaml")
+            (name.starts_with("hlint-") || name.starts_with("ast-grep-"))
+                && path.extension().is_some_and(|ext| ext == "yaml")
         })
         .map(|name| format!("checks/{name}"))
         .collect();
@@ -169,11 +171,12 @@ fn hlint_files(root: &Path) -> Result<Vec<String>, ReadError> {
     Ok(found)
 }
 
-/// The lines, counted from 0, of each entry of an hlint settings file: a
-/// ban, a module fence, a hint or anything else hlint reads. An entry is
-/// a mapping that is an item of a list and holds no such item itself, so
-/// a hint (`- warn: {..}`) is one entry and `- functions:` is the list of
-/// its bans. Each entry must sit on lines of its own.
+/// The lines, counted from 0, of each entry of a YAML settings file: a
+/// ban, a module fence or a hint of hlint's, or a condition of an
+/// ast-grep rule. An entry is a mapping that is an item of a list and
+/// holds no such item itself, so a hint (`- warn: {..}`) is one entry and
+/// `- functions:` is the list of its bans. Each entry must sit on lines of
+/// its own.
 fn entries(file: &str, text: &str) -> Result<Vec<Range<usize>>, MutateError> {
     /// An open list, or an open mapping with where it starts, where the
     /// last thing in it ends, whether it is a list's item, and whether it
@@ -358,7 +361,7 @@ pub(crate) fn mutants(root: &Path) -> Result<Vec<Mutant>, MutateError> {
             text,
         });
     };
-    for file in hlint_files(root)? {
+    for file in yaml_files(root)? {
         let file = file.as_str();
         let text = files::read(&root.join(file))?;
         let lines: Vec<&str> = text.split_inclusive('\n').collect();
@@ -544,6 +547,7 @@ fn tool_of(file: &Path) -> &'static str {
         Some(".jscpd.json") => "jscpd",
         Some(".hlint.yaml") => "hlint",
         Some(name) if name.starts_with("checks/hlint-") => "hlint",
+        Some(name) if name.starts_with("checks/ast-grep-") => "ast-grep",
         _ => "",
     }
 }
@@ -595,6 +599,10 @@ mod tests {
             "- functions:\n  - {name: Control.Concurrent.forkIO, within: []}\n",
         );
         write(
+            "checks/ast-grep-x.yaml",
+            "rule:\n  any:\n    - kind: a\n    - has:\n        kind: b\n",
+        );
+        write(
             "checks/not-hlint.yaml",
             "- functions:\n  - {name: ignored, within: []}\n",
         );
@@ -635,6 +643,8 @@ mod tests {
                 ".hlint.yaml: drop - name: f",
                 ".hlint.yaml: drop - name: g",
                 ".hlint.yaml: drop - warn: {name: Use b, lhs: \"a\", rhs: \"b\"",
+                "checks/ast-grep-x.yaml: drop - kind: a",
+                "checks/ast-grep-x.yaml: drop - has:",
                 "checks/hlint-core.yaml: drop - {name: getCurrentTime, within: []}",
                 "checks/hlint-runtime.yaml: drop - {name: Control.Concurrent.forkIO, with",
                 "Cargo.toml: unwrap_used allowed",
@@ -766,6 +776,7 @@ mod tests {
             ".jscpd.json",
             ".hlint.yaml",
             "checks/hlint-core.yaml",
+            "checks/ast-grep-call-stack.yaml",
             "checks/other.yaml",
         ]
         .iter()
@@ -773,7 +784,9 @@ mod tests {
         .collect();
         assert_eq!(
             tools,
-            ["clippy", "clippy", "deny", "jscpd", "hlint", "hlint", ""]
+            [
+                "clippy", "clippy", "deny", "jscpd", "hlint", "hlint", "ast-grep", ""
+            ]
         );
     }
 
@@ -821,7 +834,7 @@ mod tests {
     fn waits_only_the_setting_the_tests_depend_on_is_killed() {
         let survivors = run(root().path(), &check_engine::System).unwrap();
         let names: Vec<&str> = survivors.iter().map(|s| s.0.as_str()).collect();
-        assert_len!("the names of the mutants that survived", 17, &names);
+        assert_len!("the names of the mutants that survived", 19, &names);
         assert_not_elem!(
             "the names of the mutants that survived",
             &"Cargo.toml: unwrap_used allowed",
@@ -837,7 +850,7 @@ mod tests {
         fs::set_permissions(&cargo, fs::Permissions::from_mode(0o444)).unwrap();
         assert_len!(
             "the mutants that survived with a read-only manifest",
-            17,
+            19,
             &run(dir.path(), &check_engine::System).unwrap()
         );
     }

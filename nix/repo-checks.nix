@@ -111,6 +111,7 @@ _: {
               pkgs.git
               haskellPackages.ghc
               haskellPackages.hlint
+              pkgs.ast-grep
               rustToolchain
               pkgs.cargo-deny
               inputs'.jscpd.packages.jscpd

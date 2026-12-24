@@ -117,5 +117,12 @@
     "kind": "files",
     "files": "^haskell/wmonad/runtime/.*\\.hs$",
     "exclude": null
+  },
+  {
+    "name": "ast-grep-call-stack",
+    "description": "ast-grep: a Haskell test helper that asserts has HasCallStack",
+    "kind": "files",
+    "files": "^haskell/[^/]+/test(-[^/]+)?/.*\\.hs$",
+    "exclude": null
   }
 ]

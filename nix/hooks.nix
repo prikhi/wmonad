@@ -40,6 +40,7 @@ _: {
         ghcWithDeps
         pkgs.cabal-install
         haskellPackages.hlint
+        pkgs.ast-grep
         rustToolchain
         pkgs.cargo-deny
         pkgs.cargo-geiger
