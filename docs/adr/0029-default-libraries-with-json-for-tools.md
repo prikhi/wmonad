@@ -54,7 +54,7 @@ type.
 | Wall time and time zones | no need yet | jiff, with default features off and `std`, `tz-system`, `tzdb-zoneinfo` on |
 | Tests | tasty, tasty-hunit, tasty-hedgehog | nextest, proptest, insta |
 | Temporary files in tests | temporary | tempfile |
-| Benchmarks | tasty-bench | criterion or divan |
+| Benchmarks | tasty-bench | tango-bench (ADR 0039) |
 
 ## Evidence
 
@@ -115,3 +115,5 @@ reads.
 
 - 2026-12-24: the check is `xtask check unsafe-crates`, a mode of the
   check registry since ADR 0037 (#511).
+- 2026-12-24: the Rust benchmarks use tango-bench, whose comparison ADR
+  0039 chose, not criterion or divan (#530).

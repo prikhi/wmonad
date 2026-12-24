@@ -112,10 +112,60 @@ nested:
     cargo run --locked -p wmonad-compositor -- --nested
 
 # Run every benchmark (docs/agents/testing.md, "Measuring"): each crate's
-# benches/ and the Haskell package's wmonad-bench.
+# benches/ and the Haskell package's wmonad-bench. A tango binary run with
+# no command only lists its benchmarks, so the Rust ones run `solo`.
 bench:
-    cargo bench --locked --workspace --benches
+    cargo bench --locked --workspace --benches -- solo
     cabal bench all --offline
+
+# Compare the benchmarks with those of BASE (ADR 0039), through each
+# tool's own comparison: tango's `compare` pairs each Rust bench binary
+# with BASE's, and the Haskell benchmark reads BASE's run as its
+# `--baseline`. BASE is built in a worktree under the git folder, whose
+# build folders stay between runs. Fails only when a side cannot build or
+# run, never on a slower benchmark.
+bench-compare BASE:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    base=$(git rev-parse --verify '{{ BASE }}^{commit}')
+    out=$(git rev-parse --path-format=absolute --git-common-dir)/bench-base
+    tree=$out/tree
+    mkdir -p "$out"
+    git worktree remove --force "$tree" 2>/dev/null || true
+    git worktree add --quiet --detach "$tree" "$base"
+    trap 'git worktree remove --force "$tree"' EXIT
+    # Each tree's Rust bench binaries, as "NAME PATH" lines: cargo names
+    # each one it builds on a line "Executable benches/NAME.rs (PATH)".
+    binaries() {
+        cargo bench --locked --workspace --benches --no-run 2>&1 |
+            sed -n 's|^ *Executable benches/\(.*\)\.rs (\(.*\))$|\1 \2|p'
+    }
+    (cd "$tree" && CARGO_TARGET_DIR=$out/target binaries) >"$out/rust-base"
+    binaries >"$out/rust-branch"
+    # tango exits 1 when a benchmark is slower, marked `*`, and also when
+    # it fails, such as when a benchmark panics or BASE has no tango
+    # benchmarks. A failure prints an `Error:` line on stderr, as a Rust
+    # `main` that returns an error does, and ends the run.
+    while read -r name binary; do
+        echo "== Rust: $name against $base"
+        candidate=$(sed -n "s|^$name ||p" "$out/rust-branch")
+        if [[ -z $candidate ]]; then
+            echo "The branch has no bench target $name."
+            continue
+        fi
+        code=0
+        "$candidate" compare "$binary" </dev/null 2>"$out/stderr" || code=$?
+        cat "$out/stderr" >&2
+        if ((code == 1)) && ! grep -q '^Error: ' "$out/stderr"; then
+            echo "A benchmark above is slower than on $base."
+        elif ((code != 0)); then
+            exit "$code"
+        fi
+    done <"$out/rust-base"
+    echo "== Haskell: wmonad-bench against $base"
+    (cd "$tree" && cabal bench --offline --builddir "$out/dist-newstyle" wmonad:bench:wmonad-bench \
+        --benchmark-options="--csv $out/haskell.csv")
+    cabal bench --offline wmonad:bench:wmonad-bench --benchmark-options="--baseline $out/haskell.csv"
 
 # Measure what the tests cover (docs/agents/testing.md, "Measuring"):
 # llvm-cov's summary of the Rust in coverage/rust.txt, and hpc's of the

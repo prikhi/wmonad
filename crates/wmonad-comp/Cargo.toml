@@ -25,9 +25,9 @@ default-features = false
 features = ["wayland_frontend", "desktop", "backend_winit", "renderer_gl"]
 
 [dev-dependencies]
-divan = "0.1.21"
 insta = "1.49.0"
 log = "0.4.35"
+tango-bench = "0.9.0"
 tempfile = "3.27.0"
 test-assert = { path = "../test-assert" }
 wayland-client = "0.31.14"
@@ -36,9 +36,10 @@ wmonad-test-support = { path = "../wmonad-test-support" }
 
 [[bench]]
 name = "log_path"
-# Each benchmark also runs once with the tests, so one that cannot run
-# fails them.
-test = true
+# tango's benchmarks cannot run under the test runner. The Rust flake
+# check runs each one once instead (`solo -s 1`), so one that cannot run
+# fails it.
+test = false
 harness = false
 
 [lints]

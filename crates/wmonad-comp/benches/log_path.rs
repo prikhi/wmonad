@@ -1,23 +1,26 @@
 //! Benchmarks of the log path (`docs/agents/testing.md`, "Measuring"): a
-//! record entering the hub, a tracing event that passes or fails the
-//! filter, both line forms, a WM's full batch through the compositor, and
-//! a record entering the hub while another thread floods it.
+//! record entering the hub, alone and while another thread floods it, a
+//! tracing event that passes or fails the filter, both line forms, and a
+//! WM's full batch through the compositor.
+//!
+//! tango may build a benchmark more than once, so each build makes its own
+//! state, and drops it when the benchmark is done.
 //!
 //! A benchmark that cannot run fails loudly, never measures nothing: its
 //! setup and each measured call go through `test-assert`. A hint that a
 //! measured call uses is made once, before the measuring, so that no
 //! measured call allocates one.
 
+use std::hint::black_box;
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use divan::counter::ItemsCount;
-use divan::{Bencher, black_box};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use tango_bench::{IntoBenchmarks, benchmark_fn, tango_benchmarks};
 use test_assert::{assert_ok, hint};
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::Layer as _;
@@ -33,9 +36,7 @@ use wmonad_proto::generated::log::{
 };
 use wmonad_test_support::wm::FakeWm;
 
-fn main() {
-    divan::main();
-}
+tango_benchmarks!(benchmarks());
 
 /// A sink that writes nowhere, so the benchmarks measure the hub.
 struct Discard;
@@ -70,22 +71,16 @@ fn hub() -> Arc<Hub> {
     hub
 }
 
-#[divan::bench]
-fn hub_record(bencher: Bencher<'_, '_>) {
-    let hub = hub();
-    bencher.bench_local(|| hub.record(Process::Wm, black_box(draft())));
-}
-
 /// The gap between two lines of a [`Flood`], which with the record's own
 /// cost of about half a microsecond gives its rate.
 const LINE_GAP: Duration = Duration::from_micros(1);
 
 /// A thread that records into the hub at about 650,000 lines a second,
 /// the most a GHC program's stderr reached through a pipe (ADR 0038),
-/// until it ends.
+/// until it is dropped.
 struct Flood {
     stop: Arc<AtomicBool>,
-    thread: JoinHandle<()>,
+    thread: Option<JoinHandle<()>>,
 }
 
 impl Flood {
@@ -105,82 +100,42 @@ impl Flood {
                 }
             }
         });
-        Self { stop, thread }
+        Self {
+            stop,
+            thread: Some(thread),
+        }
     }
+}
 
-    fn end(self) {
+impl Drop for Flood {
+    fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        assert_ok!("the flooding thread's join", self.thread.join());
+        if let Some(thread) = self.thread.take() {
+            assert_ok!("the flooding thread's join", thread.join());
+        }
     }
 }
 
-/// One record per sample, so the slowest sample is the longest one call
-/// waited for the hub's lock.
-#[divan::bench(sample_size = 1, sample_count = 100_000)]
-fn hub_record_beside_a_flood(bencher: Bencher<'_, '_>) {
-    let hub = hub();
-    let flood = Flood::start(&hub);
-    bencher.bench_local(|| hub.record(Process::Comp, black_box(draft())));
-    flood.end();
-}
-
-/// The same samples as [`hub_record_beside_a_flood`], with no flood: the
-/// baseline it is read against.
-#[divan::bench(sample_size = 1, sample_count = 100_000)]
-fn hub_record_one_at_a_time(bencher: Bencher<'_, '_>) {
-    let hub = hub();
-    bencher.bench_local(|| hub.record(Process::Comp, black_box(draft())));
-}
-
-fn with_subscriber(bencher: Bencher<'_, '_>, run: fn()) {
-    let hub = hub();
-    let info = LiveFilter::new(Directives::new(LevelFilter::INFO));
-    let subscriber = tracing_subscriber::registry().with(HubLayer::new(hub).with_filter(info));
-    tracing::subscriber::with_default(subscriber, || bencher.bench_local(run));
-}
-
-#[divan::bench]
-fn tracing_event_on(bencher: Bencher<'_, '_>) {
-    with_subscriber(bencher, || {
-        tracing::info!(win = black_box(42_u64), "mapped");
-    });
-}
-
-#[divan::bench]
-fn tracing_event_filtered_out(bencher: Bencher<'_, '_>) {
-    with_subscriber(bencher, || {
-        tracing::trace!(win = black_box(42_u64), "mapped");
-    });
+/// A tracing event recorded through the hub's layer under an info filter,
+/// with the layer as the thread's default for as long as the benchmark
+/// lives.
+fn with_subscriber(name: &str, run: fn()) -> tango_bench::Benchmark {
+    benchmark_fn(name, move |bencher| {
+        let info = LiveFilter::new(Directives::new(LevelFilter::INFO));
+        let subscriber =
+            tracing_subscriber::registry().with(HubLayer::new(hub()).with_filter(info));
+        let default = tracing::subscriber::set_default(subscriber);
+        bencher.iter(move || {
+            let _default = &default;
+            run();
+        })
+    })
 }
 
 fn one_record() -> Arc<LogRecord> {
     let hub = Hub::new(SystemClock::new());
     hub.record(Process::Comp, draft());
     hub.ring().remove(0)
-}
-
-#[divan::bench]
-fn text_form(bencher: Bencher<'_, '_>) {
-    let record = one_record();
-    let style = TextStyle {
-        color: true,
-        zone: TimeZone::UTC,
-    };
-    let mut line = String::new();
-    bencher.bench_local(|| {
-        line.clear();
-        text_line(&mut line, black_box(&record), Timestamp::UNIX_EPOCH, &style);
-    });
-}
-
-#[divan::bench]
-fn json_form(bencher: Bencher<'_, '_>) {
-    let record = one_record();
-    let mut line = String::new();
-    bencher.bench_local(|| {
-        line.clear();
-        json_line(&mut line, black_box(&record), Some(Timestamp::UNIX_EPOCH));
-    });
 }
 
 /// The WM's cap on one batch's frame (`docs/agents/logging.md`).
@@ -228,26 +183,76 @@ fn wm_batch() -> LogBatch {
 /// socket, read, decoded, merged into the hub and counted by the flood
 /// guard, under a live filter of 64 targets. The guard never floods here,
 /// so each batch takes its counting path.
-#[divan::bench]
-fn wm_batch_through_the_compositor(bencher: Bencher<'_, '_>) {
-    let mut headless = assert_ok!("the headless compositor", Headless::new(1));
-    let targets: Vec<String> = (0..64).map(|n| format!("comp.t{n}=debug")).collect();
-    let directives = assert_ok!(
-        "the live filter's directives",
-        format!("info,wm=debug,{}", targets.join(",")).parse::<Directives>()
-    );
-    headless.set_log_filter(LiveFilter::new(directives));
-    headless.set_log_hub(hub());
-    headless.set_flood_policy(FloodPolicy {
-        per_second: u64::MAX,
-        ..FloodPolicy::default()
-    });
-    let (agreed, mut wm) = FakeWm::agreed(Vec::new());
-    headless.join_wm(agreed, SystemClock::new());
-    let (frame, records) = full_batch_frame();
-    let dispatched = hint!("the compositor's turn that reads the batch");
-    bencher.counter(ItemsCount::new(records)).bench_local(|| {
-        wm.send(black_box(&frame));
-        assert_ok(&dispatched, headless.dispatch());
-    });
+fn wm_batch_through_the_compositor() -> tango_bench::Benchmark {
+    benchmark_fn("wm_batch_through_the_compositor", |bencher| {
+        let mut headless = assert_ok!("the headless compositor", Headless::new(1));
+        let targets: Vec<String> = (0..64).map(|n| format!("comp.t{n}=debug")).collect();
+        let directives = assert_ok!(
+            "the live filter's directives",
+            format!("info,wm=debug,{}", targets.join(",")).parse::<Directives>()
+        );
+        headless.set_log_filter(LiveFilter::new(directives));
+        headless.set_log_hub(hub());
+        headless.set_flood_policy(FloodPolicy {
+            per_second: u64::MAX,
+            ..FloodPolicy::default()
+        });
+        let (agreed, mut wm) = FakeWm::agreed(Vec::new());
+        headless.join_wm(agreed, SystemClock::new());
+        let (frame, _) = full_batch_frame();
+        let dispatched = hint!("the compositor's turn that reads the batch");
+        bencher.iter(move || {
+            wm.send(black_box(&frame));
+            assert_ok(&dispatched, headless.dispatch());
+        })
+    })
+}
+
+/// Every benchmark of the log path.
+fn benchmarks() -> impl IntoBenchmarks {
+    [
+        benchmark_fn("hub_record", |bencher| {
+            let hub = hub();
+            bencher.iter(move || hub.record(Process::Wm, black_box(draft())))
+        }),
+        benchmark_fn("hub_record_beside_a_flood", |bencher| {
+            let hub = hub();
+            let flood = Flood::start(&hub);
+            bencher.iter(move || {
+                let _flood = &flood;
+                hub.record(Process::Comp, black_box(draft()))
+            })
+        }),
+        benchmark_fn("hub_record_one_at_a_time", |bencher| {
+            let hub = hub();
+            bencher.iter(move || hub.record(Process::Comp, black_box(draft())))
+        }),
+        with_subscriber("tracing_event_on", || {
+            tracing::info!(win = black_box(42_u64), "mapped");
+        }),
+        with_subscriber("tracing_event_filtered_out", || {
+            tracing::trace!(win = black_box(42_u64), "mapped");
+        }),
+        benchmark_fn("text_form", |bencher| {
+            let record = one_record();
+            let style = TextStyle {
+                color: true,
+                zone: TimeZone::UTC,
+            };
+            let mut line = String::new();
+            bencher.iter(move || {
+                line.clear();
+                text_line(&mut line, black_box(&record), Timestamp::UNIX_EPOCH, &style);
+            })
+        }),
+        benchmark_fn("json_form", |bencher| {
+            let record = one_record();
+            let mut line = String::new();
+            bencher.iter(move || {
+                line.clear();
+                json_line(&mut line, black_box(&record), Some(Timestamp::UNIX_EPOCH));
+            })
+        }),
+        wm_batch_through_the_compositor(),
+    ]
 }
