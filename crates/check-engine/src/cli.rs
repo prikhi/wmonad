@@ -76,6 +76,7 @@ pub fn command(entries: &[Entry]) -> Command {
             Arg::new(WRITE_HOOKS)
                 .long(WRITE_HOOKS)
                 .action(ArgAction::SetTrue)
+                .exclusive(true)
                 .help("Write the hooks file from the registry, and check nothing"),
         )
         .arg(
@@ -85,7 +86,6 @@ pub fn command(entries: &[Entry]) -> Command {
                 .value_name("REF")
                 .help("The branch this one merges into, such as origin/master: it runs the Branch checks, and lets a Tree check skip work when nothing it reads changed"),
         )
-        .args_conflicts_with_subcommands(true)
         .disable_help_subcommand(true)
         .subcommands(entries.iter().map(mode))
 }
@@ -116,6 +116,12 @@ where
 #[must_use]
 pub fn run(config: &Config<'_>, root: &Path, matches: &ArgMatches) -> u8 {
     if matches.get_flag(WRITE_HOOKS) {
+        if matches.subcommand().is_some() {
+            console::report(&format!(
+                "{NAME}: --write-hooks writes the hooks file and runs no check. Leave out the check's name.\n"
+            ));
+            return USAGE;
+        }
         return match hooks::write(root, config.hooks_file, config.entries) {
             Ok(()) => 0,
             Err(err) => {
@@ -259,17 +265,21 @@ mod tests {
 
     #[test]
     fn the_base_comes_before_or_after_a_mode() {
-        let before = assert_ok!("the matches", matches(&["--base", "HEAD^1"]));
+        let alone = assert_ok!("the matches", matches(&["--base", "HEAD^1"]));
         assert_eq!(
-            before.get_one::<String>(BASE).map(String::as_str),
+            alone.get_one::<String>(BASE).map(String::as_str),
             Some("HEAD^1")
         );
-        let after = assert_ok!("the matches", matches(&["one", "--base", "HEAD^1"]));
-        let (_, mode) = after.subcommand().unwrap();
-        assert_eq!(
-            mode.get_one::<String>(BASE).map(String::as_str),
-            Some("HEAD^1")
-        );
+        // The mode sees the base wherever it was given.
+        for args in [["--base", "HEAD^1", "one"], ["one", "--base", "HEAD^1"]] {
+            let found = assert_ok!("the matches", matches(&args));
+            let (_, mode) = found.subcommand().unwrap();
+            assert_eq!(
+                mode.get_one::<String>(BASE).map(String::as_str),
+                Some("HEAD^1"),
+                "{args:?}"
+            );
+        }
     }
 
     #[test]
@@ -343,14 +353,6 @@ mod tests {
             assert_err!("an unknown option", matches(&["--nope"])),
             USAGE
         );
-        // The hooks are written alone, never with a check.
-        assert_eq!(
-            assert_err!(
-                "write-hooks with a mode",
-                matches(&["--write-hooks", "one"])
-            ),
-            USAGE
-        );
     }
 
     #[test]
@@ -385,6 +387,21 @@ mod tests {
         assert_eq!(run(&config(), dir.path(), &found), 0);
         let written = std::fs::read_to_string(dir.path().join("nix/checks.json")).unwrap();
         assert_eq!(written, hooks::render(&ENTRIES));
+    }
+
+    #[test]
+    fn write_hooks_with_a_check_ends_with_64_and_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let found = assert_ok!("the matches", matches(&["--write-hooks", "one"]));
+        assert_eq!(run(&config(), dir.path(), &found), USAGE);
+        assert_eq!([dir.path().join("nix").exists()], [false], "no hooks file");
+        assert_eq!(
+            assert_err!(
+                "write-hooks with a base",
+                matches(&["--write-hooks", "--base", "x"])
+            ),
+            USAGE
+        );
     }
 
     #[test]

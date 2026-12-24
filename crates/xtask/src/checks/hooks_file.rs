@@ -50,7 +50,7 @@ pub(crate) fn run(root: &Path, entries: &[Entry]) -> Result<Vec<Stale>, ReadErro
 
 #[cfg(test)]
 mod tests {
-    use test_assert::assert_err;
+    use test_assert::{assert_err, assert_ok};
 
     use super::*;
     use crate::checks::REGISTRY;
@@ -59,20 +59,20 @@ mod tests {
     #[test]
     fn the_file_the_registry_writes_passes() {
         let dir = tree(&[(HOOKS_FILE, &hooks::render(REGISTRY))]);
-        assert_eq!(run(dir.path(), REGISTRY).unwrap(), []);
+        assert_eq!(assert_ok!("the check", run(dir.path(), REGISTRY)), []);
     }
 
     #[test]
     fn a_file_that_differs_is_refused() {
         let stale = hooks::render(REGISTRY).replace("no-em-dash", "no-dash");
         let dir = tree(&[(HOOKS_FILE, &stale)]);
-        assert_eq!(run(dir.path(), REGISTRY).unwrap(), [Stale]);
+        assert_eq!(assert_ok!("the check", run(dir.path(), REGISTRY)), [Stale]);
     }
 
     #[test]
     fn a_missing_file_is_refused() {
         let dir = tree(&[]);
-        assert_eq!(run(dir.path(), REGISTRY).unwrap(), [Stale]);
+        assert_eq!(assert_ok!("the check", run(dir.path(), REGISTRY)), [Stale]);
     }
 
     #[test]

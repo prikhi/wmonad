@@ -385,7 +385,7 @@ fn check(
 #[cfg(test)]
 mod tests {
     use test_assert::{
-        assert_contains, assert_err, assert_len, assert_matches, assert_starts_with,
+        assert_contains, assert_err, assert_len, assert_matches, assert_ok, assert_starts_with,
     };
 
     use check_engine::Ran;
@@ -669,7 +669,10 @@ mod tests {
     fn each_shipped_crate_is_scanned_and_tools_are_not() {
         let dir = root_with_reports(0);
         let runner = geiger(0);
-        assert_eq!(run(&input(dir.path(), &runner), None).unwrap(), []);
+        assert_eq!(
+            assert_ok!("the run", run(&input(dir.path(), &runner), None)),
+            []
+        );
         let manifests: Vec<PathBuf> = runner
             .calls()
             .iter()
@@ -691,7 +694,7 @@ mod tests {
     #[test]
     fn a_refusal_from_any_crate_is_reported() {
         let dir = root_with_reports(5);
-        let found = run(&input(dir.path(), &geiger(5)), None).unwrap();
+        let found = assert_ok!("the run", run(&input(dir.path(), &geiger(5)), None));
         assert_matches!(
             "the refusals of a root whose text crate has an unlisted crate",
             found.as_slice(),
@@ -750,7 +753,10 @@ mod tests {
         repo.git(&["checkout", "-q", "-b", "topic"]);
         repo.commit(&[("crates/wmonad-text/src/lib.rs", "//\n")], "code");
         let skipped = Scripted::new();
-        assert_eq!(run(&input(dir, &skipped), Some("master")).unwrap(), []);
+        assert_eq!(
+            assert_ok!("the run", run(&input(dir, &skipped), Some("master"))),
+            []
+        );
         assert_eq!(skipped.calls(), []);
         repo.commit(
             &[("crates/wmonad-text/Cargo.toml", "[package]\n")],
@@ -777,7 +783,7 @@ mod tests {
             runner: &no_geiger,
             options: &options,
         };
-        let found = run(&saved, None).unwrap();
+        let found = assert_ok!("the run", run(&saved, None));
         assert_matches!(
             "the refusals read from the saved reports",
             found.as_slice(),

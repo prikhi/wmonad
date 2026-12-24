@@ -266,9 +266,12 @@ fn format(path: &Path, formatter: &Formatter<'_>) -> Result<(), GenError> {
         path: path.to_path_buf(),
         reason,
     };
+    // The formatter runs in the root, so it gets a path that does not
+    // depend on the folder it runs in.
+    let absolute = std::path::absolute(path).map_err(|e| failed(e.to_string()))?;
     let program = Program::new(formatter.tool, formatter.root)
         .args(formatter.args)
-        .args([path]);
+        .args([absolute]);
     let ran = formatter
         .runner
         .run(&program)
@@ -549,6 +552,25 @@ mod tests {
                 schema: FIXTURE,
                 ..
             })
+        );
+    }
+
+    #[test]
+    fn a_formatter_gets_a_path_that_does_not_depend_on_its_folder() {
+        let runner = formatters();
+        let formatter = Formatter {
+            tool: "rustfmt",
+            runner: &runner,
+            root: Path::new("sub"),
+            args: &[],
+        };
+        format(Path::new("sub/out/a.rs"), &formatter).unwrap();
+        let call = runner.calls().remove(0);
+        assert_eq!(
+            call.args,
+            [std::path::absolute("sub/out/a.rs")
+                .unwrap()
+                .into_os_string()]
         );
     }
 }

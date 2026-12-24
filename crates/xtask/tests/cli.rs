@@ -141,7 +141,7 @@ fn log_targets_runs_on_the_files_it_is_given() {
 }
 
 #[test]
-fn unsafe_crates_reads_the_reports_its_option_names() {
+fn waits_unsafe_crates_reads_the_reports_its_option_names() {
     let dir = tree(&[
         (
             "docs/agents/rust.md",
@@ -545,4 +545,40 @@ fn a_command_line_xtask_cannot_parse_exits_64() {
         "error: unrecognized subcommand 'no-such-check'",
         &String::from_utf8_lossy(&xtask(&["check", "no-such-check"]).stderr)
     );
+}
+
+#[test]
+fn waits_check_gives_a_branch_check_its_base() {
+    let repo = Repo::init();
+    repo.commit(
+        &[("protocol/versions.lock", "1.0 fnv1a64:0000000000000001\n")],
+        "base",
+    );
+    repo.git(&["checkout", "-q", "-b", "topic"]);
+    repo.commit(
+        &[("protocol/versions.lock", "1.0 fnv1a64:0000000000000009\n")],
+        "edit",
+    );
+    let out = xtask_in(
+        Some(repo.path()),
+        &["check", "versions-lock", "--base", "master"],
+    );
+    assert_exit!("the run against the base before the edit", 1, &out);
+    // Positive control: against itself the branch changes nothing.
+    let same = xtask_in(
+        Some(repo.path()),
+        &["check", "--base", "topic", "versions-lock"],
+    );
+    assert_exit!("the run against the branch itself", 0, &same);
+}
+
+#[test]
+fn waits_check_gives_a_message_check_its_file() {
+    let repo = Repo::init();
+    write_file(&repo.path().join("good.txt"), "Fix The Crash\n\nWhy.\n");
+    write_file(&repo.path().join("bad.txt"), "fix the crash.\n\nWhy.\n");
+    let bad = xtask_in(Some(repo.path()), &["check", "commit-msg", "bad.txt"]);
+    assert_exit!("the run on a message with a full stop", 1, &bad);
+    let good = xtask_in(Some(repo.path()), &["check", "commit-msg", "good.txt"]);
+    assert_exit!("the run on a good message", 0, &good);
 }

@@ -173,8 +173,9 @@ pub struct Input<'a> {
     pub options: &'a Options,
 }
 
-/// The names `check` itself takes, which no mode's option may repeat.
-pub const RESERVED: [&str; 3] = ["base", "write-hooks", "help"];
+/// The names `check` itself takes, and the names of a mode's own files and
+/// message file, which no mode's option may repeat.
+pub const RESERVED: [&str; 5] = ["base", "write-hooks", "help", "files", "message"];
 
 /// Stop the build when a mode's option repeats an option of `check` itself
 /// or another option of the same mode. Call it in a `const` item over the
@@ -213,9 +214,9 @@ pub const fn assert_options(entries: &[Entry]) {
                 if same(name, RESERVED[r]) {
                     const_panic::concat_panic!(
                         "check `",
-                        entry.name,
+                        display: entry.name,
                         "`: its option --",
-                        name,
+                        display: name,
                         " is already an option of `check` itself. Rename the option."
                     );
                 }
@@ -226,9 +227,9 @@ pub const fn assert_options(entries: &[Entry]) {
                 if same(name, entry.options[before].name) {
                     const_panic::concat_panic!(
                         "check `",
-                        entry.name,
+                        display: entry.name,
                         "`: it declares the option --",
-                        name,
+                        display: name,
                         " twice. Remove one."
                     );
                 }
@@ -947,5 +948,48 @@ mod tests {
             ],
             [true, false, false, true]
         );
+    }
+
+    const fn with_options(options: &'static [Opt]) -> Entry {
+        let mut entry = crate::testing::with_kind(
+            "tree",
+            "a tree check",
+            Kind::Tree {
+                hook: Hook::Out("slow"),
+                check: tree_seen,
+            },
+        );
+        entry.options = options;
+        entry
+    }
+
+    const fn opt(name: &'static str) -> Opt {
+        Opt {
+            name,
+            value: "V",
+            help: "an option",
+        }
+    }
+
+    #[test]
+    fn options_that_clash_with_nothing_pass() {
+        const CLEAN: &[Opt] = &[opt("reports"), opt("since")];
+        assert_options(&[with_options(CLEAN)]);
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "check `tree`: its option --base is already an option of `check` itself. Rename the option."
+    )]
+    fn an_option_of_check_itself_stops_the_build() {
+        const CLASH: &[Opt] = &[opt("reports"), opt("base")];
+        assert_options(&[with_options(CLASH)]);
+    }
+
+    #[test]
+    #[should_panic(expected = "check `tree`: it declares the option --reports twice. Remove one.")]
+    fn an_option_declared_twice_stops_the_build() {
+        const TWICE: &[Opt] = &[opt("reports"), opt("reports")];
+        assert_options(&[with_options(TWICE)]);
     }
 }
