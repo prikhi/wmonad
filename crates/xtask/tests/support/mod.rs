@@ -6,7 +6,6 @@
 //! The helpers fail loudly with `expect`, which clippy allows in the unit
 //! tests and `tests/cli.rs` allows for its whole crate.
 
-use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -14,16 +13,6 @@ use tempfile::TempDir;
 use test_assert::{assert_exit, hint};
 
 pub(crate) use check_engine_test_support::{tree, write_file};
-
-/// Write a shell script with `body` to `path` and make it executable,
-/// to stand in for a tool a check runs.
-#[track_caller]
-pub(crate) fn executable(path: &Path, body: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    write_file(path, body);
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755))
-        .expect("make the script executable");
-}
 
 /// `text` with each `{key}` replaced by its word. A check's tests write
 /// the words the check refuses this way, spelled with an escape such as

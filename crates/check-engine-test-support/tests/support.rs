@@ -117,3 +117,19 @@ fn at_line_is_a_refusal_at_that_line_with_no_details() {
     assert_eq!((refusal.what(), refusal.fix()), ("it is wrong.", "Fix it."));
     assert_eq!(refusal.details(), []);
 }
+
+#[test]
+fn a_rule_answers_every_call_past_the_script() {
+    let runner = Scripted::new().exits(3, "first").answering(|program| Ran {
+        code: Some(0),
+        stdout: program.name.to_string_lossy().into_owned(),
+        stderr: String::new(),
+    });
+    let first = assert_ok!("the scripted answer", runner.run(&Program::new("a", ".")));
+    let second = assert_ok!("the rule's answer", runner.run(&Program::new("b", ".")));
+    let third = assert_ok!("the rule's answer", runner.run(&Program::new("c", ".")));
+    assert_eq!(
+        [first.stdout, second.stdout, third.stdout],
+        ["first", "b", "c"]
+    );
+}

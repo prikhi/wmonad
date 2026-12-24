@@ -36,12 +36,27 @@ pub fn input<'a>(root: &'a Path, runner: &'a dyn Runner) -> Input<'a> {
     }
 }
 
+/// What a [`Scripted`] runner answers past its script.
+type Rule = dyn Fn(&Program) -> Ran;
+
 /// A runner that answers from a script, in order, and records each program
-/// it was asked to run. A call with no answer left fails the test.
-#[derive(Debug, Default)]
+/// it was asked to run. Once the script is used up, its rule answers, if
+/// it has one. A call with no answer fails the test.
+#[derive(Default)]
 pub struct Scripted {
     answers: RefCell<VecDeque<Answer>>,
+    rule: Option<Box<Rule>>,
     calls: RefCell<Vec<Program>>,
+}
+
+impl std::fmt::Debug for Scripted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Scripted")
+            .field("answers", &self.answers)
+            .field("rule", &self.rule.as_ref().map(|_| "a rule"))
+            .field("calls", &self.calls)
+            .finish()
+    }
 }
 
 /// One scripted answer.
@@ -85,6 +100,14 @@ impl Scripted {
         self
     }
 
+    /// This runner, answering every call past the script with what `rule`
+    /// makes of the program.
+    #[must_use]
+    pub fn answering(mut self, rule: impl Fn(&Program) -> Ran + 'static) -> Self {
+        self.rule = Some(Box::new(rule));
+        self
+    }
+
     /// The programs it was asked to run, in order.
     #[must_use]
     pub fn calls(&self) -> Vec<Program> {
@@ -101,7 +124,10 @@ impl Runner for Scripted {
                 name: program.name.clone(),
                 source: io::Error::from(io::ErrorKind::NotFound),
             }),
-            None => panic!("the script has no answer left for {program:?}"),
+            None => self.rule.as_ref().map_or_else(
+                || panic!("the script has no answer left for {program:?}"),
+                |rule| Ok(rule(program)),
+            ),
         }
     }
 }

@@ -11,10 +11,20 @@ use std::process::{Command, Output};
 
 use std::path::Path;
 
-use support::{Repo, executable, hide, tree, without_git_env, write_file};
+use support::{Repo, hide, tree, without_git_env, write_file};
 use test_assert::{
     assert_contains, assert_ends_with, assert_exit, assert_not_contains, assert_starts_with,
 };
+
+/// Write a shell script with `body` to `path` and make it executable,
+/// to stand in for a tool a check runs.
+#[track_caller]
+fn executable(path: &Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    write_file(path, body);
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+        .expect("make the script executable");
+}
 
 #[track_caller]
 fn xtask(args: &[&str]) -> Output {

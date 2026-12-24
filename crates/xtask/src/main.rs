@@ -25,7 +25,7 @@ use std::process::ExitCode;
 use check_engine::cli::{self, Config};
 use check_engine::registry::{Given, Options, Selection};
 use check_engine::report::USAGE;
-use check_engine::{CouldNotRun, Refusal, Rules, refusals};
+use check_engine::{CouldNotRun, Refusal, Rules, System, refusals};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 
 use crate::checks::{HOOKS_FILE, REGISTRY};
@@ -172,12 +172,6 @@ enum Task {
     },
     /// Generate the protocol codecs from the schema under protocol/.
     Gen {
-        /// The rustfmt that lays out the Rust.
-        #[arg(long, default_value = "rustfmt")]
-        rustfmt: PathBuf,
-        /// The fourmolu that lays out the Haskell.
-        #[arg(long, default_value = "fourmolu")]
-        fourmolu: PathBuf,
         /// The repository root.
         #[arg(default_value = ".")]
         root: PathBuf,
@@ -250,7 +244,7 @@ fn run(task: Task) -> ExitCode {
         Task::MutateConfigs { root } => finish(
             "mutate-configs",
             LINT_RULES,
-            refusals(checks::mutate_configs::run(&root)),
+            refusals(checks::mutate_configs::run(&root, &System)),
         ),
         Task::LintSettingsChanged { base } => {
             match checks::mutate_configs::settings_changed(Path::new("."), &base) {
@@ -289,17 +283,7 @@ fn run(task: Task) -> ExitCode {
                 &options,
             ))
         }
-        Task::Gen {
-            rustfmt,
-            fourmolu,
-            root,
-        } => match codegen::run(
-            &root,
-            &codegen::Formatters {
-                rustfmt: &rustfmt,
-                fourmolu: &fourmolu,
-            },
-        ) {
+        Task::Gen { root } => match codegen::run(&root, &System) {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => fail("gen", GEN_RULES, err),
         },
