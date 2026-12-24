@@ -16,74 +16,16 @@ mod panics;
 mod record;
 mod start;
 
-use std::io;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, Sender};
 
 use jiff::Timestamp;
-use wmonad_comp::log::{Draft, Level, LogRecord, Sink, Target};
+use wmonad_comp::log::{Draft, Level, LogRecord, Target};
+use wmonad_test_support::log::{Probe, Seen};
 
 /// A fixed wall time: 2026-12-21 08:00:00 UTC.
 #[track_caller]
 fn wall0() -> Timestamp {
     "2026-12-21T08:00:00Z".parse().unwrap()
-}
-
-/// What a probe saw: the record and the wall time it was given.
-#[derive(Clone, Debug)]
-struct Seen {
-    record: Arc<LogRecord>,
-    wall: Timestamp,
-}
-
-/// A sink that reports each record on a channel. With a gate, each write
-/// first waits for one token.
-struct Probe {
-    name: &'static str,
-    seen: Sender<Seen>,
-    gate: Option<Receiver<()>>,
-}
-
-impl Probe {
-    /// A probe and the receiver of what it sees.
-    fn new(name: &'static str) -> (Self, Receiver<Seen>) {
-        let (seen, rx) = mpsc::channel();
-        (
-            Self {
-                name,
-                seen,
-                gate: None,
-            },
-            rx,
-        )
-    }
-
-    /// A probe that waits for a token before each write, the sender of
-    /// the tokens, and the receiver of what it sees.
-    fn gated(name: &'static str) -> (Self, Sender<()>, Receiver<Seen>) {
-        let (mut probe, rx) = Self::new(name);
-        let (open, gate) = mpsc::channel();
-        probe.gate = Some(gate);
-        (probe, open, rx)
-    }
-}
-
-impl Sink for Probe {
-    fn name(&self) -> &str {
-        self.name
-    }
-
-    fn write(&mut self, record: &LogRecord, wall: Timestamp) -> io::Result<()> {
-        if let Some(gate) = &self.gate {
-            gate.recv().map_err(io::Error::other)?;
-        }
-        self.seen
-            .send(Seen {
-                record: Arc::new(record.clone()),
-                wall,
-            })
-            .map_err(io::Error::other)
-    }
 }
 
 /// A draft with a fixed target and the given message.

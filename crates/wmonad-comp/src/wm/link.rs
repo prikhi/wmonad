@@ -22,6 +22,7 @@ use wmonad_proto::generated::outputs::{Connected, Rect};
 use wmonad_proto::generated::session::{Command, Event, SessionStartFacts};
 use wmonad_proto::generated::windows::{Closed, Opened, Props};
 
+use super::WmOutput;
 use super::exchange::Agreed;
 use super::hello::ours;
 use super::log;
@@ -413,13 +414,14 @@ fn opened(id: u64, window: &Window) -> Event {
 /// Keep the WM `command` runs supervised on the event loop, and run the
 /// manage cycle with each WM of it that joins (`docs/architecture.md`,
 /// section 2.4). `nested` says whether the session runs in a window on
-/// another one, and `tap` hears every byte. One clock times the session
-/// starts and the cycles.
+/// another one, `tap` hears every byte, and `output` says where each WM's
+/// stdout and stderr go. One clock times the session starts and the cycles.
 pub(crate) fn supervise_wm(
     handle: &LoopHandle<'static, Session>,
     command: WmCommand,
     nested: bool,
     tap: Rc<dyn Tap>,
+    output: WmOutput,
 ) {
     let clock = SystemClock::new();
     let joining = handle.clone();
@@ -435,6 +437,7 @@ pub(crate) fn supervise_wm(
                 xwayland: false,
             },
             tap,
+            output,
         },
         clock,
         random_seed,

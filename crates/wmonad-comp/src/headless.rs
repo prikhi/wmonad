@@ -23,6 +23,7 @@ use crate::control::{self, ControlError, ControlSocket};
 use crate::error::{BackendError, HeadlessError};
 use crate::log::{Clock, FloodPolicy};
 use crate::state::{ClientState, Comp, Session};
+use crate::wm::WmOutput;
 use crate::wm::exchange::Agreed;
 use crate::wm::link::supervise_wm;
 use crate::wm::supervisor::WmCommand;
@@ -110,10 +111,14 @@ impl Headless {
     }
 
     /// Start the WM `command` runs, keep it supervised, and run the manage
-    /// cycle with it once it joins, as [`Headless::join_wm`] does.
+    /// cycle with it once it joins, as [`Headless::join_wm`] does. With a
+    /// log hub and a log filter set, the WM's stdout and stderr join the
+    /// hub as `wm.stderr` lines; else they are this process's.
     pub fn supervise_wm(&mut self, command: WmCommand) {
         let tap: Rc<dyn Tap> = Rc::<crate::wm::tap::TapSlot>::clone(&self.session.comp.wm.tap);
-        supervise_wm(&self.event_loop.handle(), command, false, tap);
+        let comp = &self.session.comp;
+        let output = WmOutput::of(comp.log_hub.as_ref(), comp.log_filter.as_ref());
+        supervise_wm(&self.event_loop.handle(), command, false, tap, output);
     }
 
     /// Plug in one more virtual output, and return its name.

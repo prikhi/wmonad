@@ -154,7 +154,9 @@ What each part holds:
    start of `main`, the WM moves the socket to a new close-on-exec fd and
    puts `/dev/null` on standard input. There is no death signal: the WM
    exits when its socket reports end of file, which happens when the
-   compositor exits (ADR 0019).
+   compositor exits (ADR 0019). The WM's stdout and stderr are one pipe,
+   which a thread of the compositor reads into the log hub, one
+   `wm.stderr` record per line (ADR 0038).
 4. The WM sends its `Hello`, and the compositor answers with `HelloAck`
    and `SessionStart` (section 4.1). Then the first manage cycle runs,
    and it is a full snapshot (section 4.4).
