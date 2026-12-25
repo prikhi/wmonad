@@ -121,6 +121,17 @@ bench:
     cargo bench --locked --workspace --benches -- solo
     cabal bench all --offline
 
+# Time 10000 manage cycles in MODE, core or wire, and print their
+# percentiles (ADR 0040, haskell/wmonad/test/CycleTimes.hs). RTS takes the
+# WM runtime's options, such as `+RTS -s -RTS` for the collector's summary.
+cycle-times MODE="core" *RTS:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cabal build --offline -v0 wmonad:test:wmonad-test
+    exe=$(cabal list-bin --offline wmonad:test:wmonad-test)
+    cd haskell/wmonad
+    WMONAD_TEST_ROLE=cycle-times CYCLE_MODE='{{ MODE }}' "$exe" {{ RTS }}
+
 # Compare the benchmarks with those of BASE (ADR 0039), through each
 # tool's own comparison: tango's `compare` pairs each Rust bench binary
 # with BASE's, and the Haskell benchmark reads BASE's run as its

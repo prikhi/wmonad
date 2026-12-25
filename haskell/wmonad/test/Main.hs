@@ -5,6 +5,7 @@ import ActTest qualified
 import CliTest qualified
 import ControlTest qualified
 import CoreTest qualified
+import CycleTimes qualified
 import FakeCompositorTest qualified
 import FrameTest qualified
 import FrontDoorTest qualified
@@ -32,6 +33,8 @@ import WMonad.Test.SupportTest qualified as SupportTest
 
 {- | Run every test of the package. Some tests start this program again
 as a stand-in WM ("WMonad.Test.StandIn"), which the role variable selects.
+The same variable selects the cycle measurement ("CycleTimes"), run by
+hand.
 -}
 main :: IO ()
 main = do
@@ -67,9 +70,10 @@ main = do
                     , VectorsTest.tests
                     , SupportTest.tests
                     , VersionTest.tests
+                    , CycleTimes.tests
                     ]
                 )
 
--- | Each stand-in WM's role, and what it runs.
+-- | Each role of this program, and what it runs: the stand-in WMs and the cycle measurement.
 standIns :: [(String, IO ())]
-standIns = (SocketTest.childRole, SocketTest.childMain) : RunTest.standIns <> FrontDoorTest.standIns <> VersionTest.standIns <> StartTest.standIns <> SupportTest.standIns
+standIns = (SocketTest.childRole, SocketTest.childMain) : RunTest.standIns <> FrontDoorTest.standIns <> VersionTest.standIns <> StartTest.standIns <> SupportTest.standIns <> CycleTimes.standIns

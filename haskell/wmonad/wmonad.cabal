@@ -207,6 +207,8 @@ test-suite wmonad-test
   -- The threaded runtime lets a test's timeout interrupt a test that
   -- waits on a child process.
   ghc-options: -threaded
+  -- The manage-cycle measurement (CycleTimes) runs with +RTS -S.
+  ghc-options: -rtsopts
   type: exitcode-stdio-1.0
   hs-source-dirs: test
   main-is: Main.hs
@@ -216,6 +218,7 @@ test-suite wmonad-test
     CliTest
     ControlTest
     CoreTest
+    CycleTimes
     FakeCompositorTest
     FrameTest
     FrontDoorTest
