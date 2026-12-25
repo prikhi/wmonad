@@ -65,6 +65,10 @@ import WMonad.Test.Deadline (within, withinDeadline)
 roleVariable :: String
 roleVariable = "WMONAD_TEST_ROLE"
 
+-- | The variable that names the file a coverage build writes its counts to.
+tixFileVariable :: String
+tixFileVariable = "HPCTIXFILE"
+
 {- | Lower this program's soft limit on open files to 'openFilesCap' when it
 is higher, before any test runs. A stand-in starts with every inherited
 file above stderr closed ('setCloseFds'), one at a time up to that
@@ -180,17 +184,22 @@ standInConfig role stdinHandle = setStdin (useHandleClose stdinHandle) <$> roleP
 
 {- | This test program in @role@, with the variables set over this
 program's environment.
+
+A stand-in writes its coverage to @\/dev\/null@ ('tixFileVariable'): in a
+coverage run the test program owns its tix file, which cabal reads after
+the suite, and a stand-in that wrote there too could leave it half written
+or mixed with another's. A variable that @role@ is given overrides that.
 -}
 roleProcess :: String -> [(String, String)] -> IO (ProcessConfig () () ())
 roleProcess role variables = do
     exe <- getExecutablePath
     environment <- getEnvironment
-    let overridden = map fst variables
+    let given = (roleVariable, role) : variables <> [(tixFileVariable, "/dev/null") | tixFileVariable `notElem` map fst variables]
+        overridden = map fst given
     pure
         ( setEnv
-            ( (roleVariable, role)
-                : variables
-                    <> filter ((`notElem` (roleVariable : overridden)) . fst) environment
+            ( given
+                <> filter ((`notElem` overridden) . fst) environment
             )
             . setCloseFds True
             $ proc exe []
