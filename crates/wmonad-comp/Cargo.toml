@@ -9,7 +9,7 @@ repository.workspace = true
 [dependencies]
 # Local and UTC time for the log sinks; no bundled time zone database.
 jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
-rustix = { version = "1.1.6", default-features = false, features = ["fs", "net", "process", "rand", "std"] }
+rustix = { version = "1.1.6", default-features = false, features = ["event", "fs", "net", "process", "rand", "std"] }
 # The session file read back into records (ADR 0029).
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"

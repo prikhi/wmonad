@@ -9,7 +9,7 @@ import Test.Tasty.HUnit (testCase, (@?=))
 import WMonad.Cli
 import WMonad.Runtime.Control (
     LevelChange (ResetLevels, SetLevels, ShowLevels),
-    Request (DumpState, LogLevel, Quit, Version),
+    Request (DumpState, LogLevel, Quit, Settled, Version),
  )
 
 tests :: TestTree
@@ -30,6 +30,7 @@ requestsParse = do
     parseCommand ["msg", "version"] @?= Right (Send Version)
     parseCommand ["msg", "quit"] @?= Right (Send Quit)
     parseCommand ["msg", "dump-state"] @?= Right (Send DumpState)
+    parseCommand ["msg", "settled"] @?= Right (Send Settled)
     parseCommand ["msg", "log-level"] @?= Right (Send (LogLevel ShowLevels))
     parseCommand ["msg", "log-level", "comp.input=debug"] @?= sets "comp.input=debug"
     -- Directives given as several words join into one list.

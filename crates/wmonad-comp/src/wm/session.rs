@@ -233,6 +233,13 @@ impl<D: 'static> WmSession<D> {
         });
     }
 
+    /// Whether the WM answered every cycle and no event waits for the next,
+    /// so nothing the WM decides is pending.
+    #[must_use]
+    pub fn settled(&self) -> bool {
+        self.shared.state.borrow().cycles.idle()
+    }
+
     /// Whether the session ended.
     #[must_use]
     pub fn ended(&self) -> bool {

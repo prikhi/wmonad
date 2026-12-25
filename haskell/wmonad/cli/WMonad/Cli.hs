@@ -223,6 +223,8 @@ msgMode =
             <> ". log-level alone prints the live log filter; with DIRECTIVES,"
             <> " such as comp.input=debug wm=trace, it changes the filter, and"
             <> " with --reset it restores the filter the session started with."
+            <> " settled replies once the WM has answered every event so far."
+            <> " Every request gives up after five seconds."
             <> " Exits 1 when the compositor refuses it, 2 on a wrong command"
             <> " line, and 3 when no reply comes."
         )
