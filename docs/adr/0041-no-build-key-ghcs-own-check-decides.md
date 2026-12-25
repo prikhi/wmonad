@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -10,7 +10,9 @@ Proposed
 hash of the config sources, the resolved dependencies, the GHC version
 and the library version, matches an earlier build's. Spike #153 asked
 whether the key is cheaper and safer than letting the incremental build
-decide, and #146 waits on its answer.
+decide, and #146 waits on its answer. The owner accepted this record in
+session on 2026-12-25, after a digest of the old plan, the timings and
+the choice: "that seems fine".
 
 On the ghc route no build is incremental today. The front door empties
 `generations/new` before each build, and GHC's `-outputdir` is a folder
