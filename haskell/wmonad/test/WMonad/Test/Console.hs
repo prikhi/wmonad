@@ -1,5 +1,5 @@
 {- | What a stand-in writes on its own stdout, as a config's own code
-might: the only printing in the tests.
+might, and the cycle measurement's result: the only printing in the tests.
 -}
 module WMonad.Test.Console (
     sayLine,
