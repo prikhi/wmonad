@@ -9,6 +9,7 @@ import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString qualified as BS
+import Data.ByteString.Lazy.Char8 qualified as BLC
 import Data.Foldable (for_)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
@@ -24,18 +25,18 @@ import System.IO (hGetLine)
 import System.IO.Temp (withSystemTempDirectory)
 import System.Posix.Files (createNamedPipe)
 import System.Posix.IO (OpenMode (WriteOnly), closeFd, defaultFileFlags, fdWrite, openFd)
-import System.Process.Typed (createPipe, getStdout, setStdout, waitExitCode, withProcessTerm)
+import System.Process.Typed (createPipe, getStdout, readProcessStdout, setStdout, setWorkingDir, waitExitCode, withProcessTerm)
 import Test.Assert (assertContains, assertLeft, assertLeft_, assertMatch, assertNotContains, assertRight, assertRight_, matching)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Cli (Backend (Nested), Command (Start), parseCommand, stockWmRole)
 import WMonad.Cli.Build
-import WMonad.Cli.Build.Run (Environment (..), build, layoutOf)
+import WMonad.Cli.Build.Run (Environment (..), build, configDirVariable, layoutOf)
 import WMonad.Cli.Main qualified as Cli
 import WMonad.Cli.Start (compositorName, start)
 import WMonad.Runtime.Hello (helloBytes)
 import WMonad.Test.Deadline (withinDeadline)
-import WMonad.Test.FakeTool (Call (Call, callArgs), fakeToolCalls, writeFakeTool, writesAfterFlag, writesFirstArgument)
+import WMonad.Test.FakeTool (Call (Call, callArgs, callFolder), fakeToolCalls, writeFakeTool, writesAfterFlag, writesFirstArgument)
 import WMonad.Test.Socket (recvExactly)
 import WMonad.Test.StandIn (roleProcess, runRole, withStandIn)
 
@@ -82,6 +83,9 @@ tests =
                 , testCase "wmonad build --json reports a failed build with its log, and exits 1" buildJsonFailed
                 , testCase "wmonad build --json with no config says so, names the stock WM, and exits 1" buildJsonNoConfig
                 , testCase "wmonad build --json writes each step as it happens" buildJsonStreams
+                , testCase "WMONAD_CONFIG_DIR names the config folder in place of XDG's" configDirNamesFolder
+                , testCase "a relative WMONAD_CONFIG_DIR is taken from the starting folder" relativeConfigDir
+                , testCase "an empty WMONAD_CONFIG_DIR leaves the XDG config folder" emptyConfigDir
                 , testCase "wmonad log becomes the compositor's log with its flags" showsLog
                 , testCase "wmonad log without a compositor exits 1" logWithoutCompositor
                 ]
@@ -397,6 +401,7 @@ runFrontDoorAs role extra (env, bin) = do
             ( [ ("HOME", envHome env)
               , ("XDG_CONFIG_HOME", envHome env)
               , ("XDG_STATE_HOME", envHome env </> "xdg-state")
+              , (configDirVariable, "")
               , ("PATH", bin)
               ]
                 <> extra
@@ -407,19 +412,69 @@ runFrontDoorAs role extra (env, bin) = do
 exit code and each line it printed, as JSON.
 -}
 runBuildJson :: (HasCallStack) => Scratch -> IO (ExitCode, [Aeson.Value])
-runBuildJson scratch = do
-    (code, out, _) <- runRole "front-door-build-json" (buildVariables scratch)
+runBuildJson = runBuildJsonWith []
+
+-- | 'runBuildJson', with these variables in place of the scratch ones.
+runBuildJsonWith :: (HasCallStack) => [(String, String)] -> Scratch -> IO (ExitCode, [Aeson.Value])
+runBuildJsonWith extra scratch = do
+    (code, out, _) <- runRole "front-door-build-json" (buildVariablesWith extra scratch)
     decoded <- traverse jsonLine (filter (not . null) (lines out))
     pure (code, decoded)
 
--- | The variables the @wmonad build --json@ stand-in runs with.
+{- | The variables the @wmonad build --json@ stand-in runs with. The
+config folder is the XDG one, whatever the test's own environment says.
+-}
 buildVariables :: Scratch -> [(String, String)]
 buildVariables (env, bin) =
     [ ("HOME", envHome env)
     , ("XDG_CONFIG_HOME", envHome env)
     , ("XDG_STATE_HOME", envHome env </> "xdg-state")
+    , (configDirVariable, "")
     , ("PATH", bin)
     ]
+
+-- | 'buildVariables', with these variables in place of the scratch ones.
+buildVariablesWith :: [(String, String)] -> Scratch -> [(String, String)]
+buildVariablesWith extra scratch = extra <> filter ((`notElem` map fst extra) . fst) (buildVariables scratch)
+
+{- | With @WMONAD_CONFIG_DIR@ set, the build runs in the folder it names,
+and the XDG config folder, which has no config, plays no part.
+-}
+configDirNamesFolder :: Assertion
+configDirNamesFolder = withScratch $ \scratch@(env, bin) -> do
+    let elsewhere = envHome env </> "elsewhere"
+    createDirectoryIfMissing True elsewhere
+    writeFile (elsewhere </> "wmonad.hs") "main = pure ()"
+    ghc <- fakeGhc bin
+    (code, json) <- runBuildJsonWith [(configDirVariable, elsewhere)] scratch
+    code @?= ExitSuccess
+    field "result" (last json) @?= textField "built"
+    fakeToolCalls ghc >>= (@?= [elsewhere]) . map callFolder
+
+{- | A relative @WMONAD_CONFIG_DIR@ is taken from the folder the front
+door starts in, and its messages name the whole path.
+-}
+relativeConfigDir :: Assertion
+relativeConfigDir = withScratch $ \scratch@(env, bin) -> do
+    let elsewhere = envHome env </> "elsewhere"
+    createDirectoryIfMissing True elsewhere
+    writeFile (elsewhere </> "wmonad.hs") "main = pure ()"
+    ghc <- fakeGhc bin
+    config <- roleProcess "front-door-build-json" (buildVariablesWith [(configDirVariable, "elsewhere")] scratch)
+    (code, out) <- withinDeadline (pure "waiting for wmonad build --json") (readProcessStdout (setWorkingDir (envHome env) config))
+    code @?= ExitSuccess
+    fakeToolCalls ghc >>= (@?= [elsewhere]) . map callFolder
+    first <- jsonLine (takeWhile (/= '\n') (BLC.unpack out))
+    field "message" first @?= textField "building ~/elsewhere with ghc, because it has no build script and no stack.yaml"
+
+-- | An empty @WMONAD_CONFIG_DIR@ counts as unset: the XDG folder builds.
+emptyConfigDir :: Assertion
+emptyConfigDir = withScratch $ \scratch@(env, bin) -> do
+    standInConfigFile env
+    ghc <- fakeGhc bin
+    (code, _) <- runBuildJsonWith [(configDirVariable, "")] scratch
+    code @?= ExitSuccess
+    fakeToolCalls ghc >>= (@?= [envConfig (standInEnv env)]) . map callFolder
 
 -- | One line of @wmonad build --json@, as JSON.
 jsonLine :: (HasCallStack) => String -> IO Aeson.Value
