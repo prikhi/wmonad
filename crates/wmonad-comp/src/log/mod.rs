@@ -9,12 +9,14 @@
 
 mod filter;
 mod flood;
+mod follow;
 mod format;
 #[cfg(test)]
 mod golden;
 mod hub;
 mod jsonl;
 mod layer;
+mod live;
 mod read;
 mod record;
 mod show;
@@ -24,6 +26,7 @@ mod stderr;
 
 pub use filter::{Change, DirectiveError, Directives, LiveFilter};
 pub use flood::{Due, FloodGuard, FloodPolicy, ResetCause};
+pub use follow::{Follow, Follower};
 pub use format::{TextStyle, json_line, text_line};
 pub use hub::{
     AttachError, Caps, Clock, FlushTicket, FlushTimedOut, Hub, PANIC_WAIT, QUEUE_BYTES,
@@ -31,6 +34,9 @@ pub use hub::{
 };
 pub use jsonl::{JsonlCaps, JsonlError, JsonlSink, KEEP_FILES, LATEST, ROTATE_BYTES, log_dir};
 pub use layer::HubLayer;
+pub use live::{
+    Ended, Found, LogError, Note, SessionWatch, find_session, follow_sessions, show_live, show_log,
+};
 pub use read::{ReadError, Stored, read_line};
 pub use record::{
     Draft, Level, Location, LogRecord, MESSAGE_MAX, Process, TARGET_MAX, Target, TargetError, Value,

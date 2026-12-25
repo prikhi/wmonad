@@ -22,11 +22,12 @@ use test_assert::{
 use tracing::level_filters::LevelFilter;
 use wmonad_comp::ControlError;
 use wmonad_comp::headless::Headless;
-use wmonad_comp::log::LiveFilter;
+use wmonad_comp::log::{Draft, Hub, Level, LiveFilter, Process, Target};
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::{Control, Fixture, ROUNDS, WatchedRuntime};
 use wmonad_test_support::fs::{make_dir, mode};
 use wmonad_test_support::keys::{LEFT_META, Q};
+use wmonad_test_support::process::readable;
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::modes::{ModalWm, Mode};
 use wmonad_test_support::wm::{FakeWm, FakeWmProgram, version};
@@ -743,4 +744,114 @@ fn control_settled_holds_a_last_line_without_a_newline_until_it_settles() {
         &control,
         Control::closed
     );
+}
+
+/// A fixture whose compositor keeps a log ring, with the records `messages`.
+fn with_log(messages: &[&str]) -> (Fixture, std::sync::Arc<Hub>) {
+    let mut fixture = Fixture::new();
+    let hub = Hub::new(FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
+    for message in messages {
+        log(&hub, message);
+    }
+    fixture.headless.set_log_hub(std::sync::Arc::clone(&hub));
+    (fixture, hub)
+}
+
+/// Add a record with the message `message` to `hub`.
+#[track_caller]
+fn log(hub: &Hub, message: &str) {
+    let target = assert_some!("the test's target", Target::new("comp.test").ok());
+    hub.record(
+        Process::Comp,
+        Draft::new(Level::Info, target, message.to_owned()),
+    );
+}
+
+/// What each line the client got says: a record's message, `log:<what>`
+/// for a follower's own line, or the reply's `reply` or `error`.
+fn said(lines: &[Value]) -> Vec<String> {
+    lines
+        .iter()
+        .map(|line| {
+            [
+                ("msg", ""),
+                ("log", "log:"),
+                ("reply", "reply:"),
+                ("error", "error:"),
+            ]
+            .iter()
+            .find_map(|(key, prefix)| line[key].as_str().map(|text| format!("{prefix}{text}")))
+            .unwrap_or_else(|| line.to_string())
+        })
+        .collect()
+}
+
+/// Let the compositor run and read what a log follower writes, until
+/// `done` holds for what each line said so far. A follower writes from its
+/// own thread, so this waits on the socket between turns.
+#[track_caller]
+fn follower_lines(
+    control: &mut Control,
+    headless: &mut Headless,
+    done: impl Fn(&[String], bool) -> bool,
+) -> Vec<String> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut lines = Vec::new();
+    loop {
+        control.exchange(headless);
+        lines.extend(control.take_replies());
+        let said = said(&lines);
+        if done(&said, control.closed()) {
+            return said;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the follower's lines after 10 s: {said:?} (closed: {})",
+            control.closed()
+        );
+        readable(control.stream(), std::time::Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn waits_control_log_sends_the_ring_and_closes() {
+    let (mut fixture, _hub) = with_log(&["a", "b"]);
+    let mut control = fixture.connect_sending("{\"request\":\"log\"}\n");
+    let said = follower_lines(&mut control, &mut fixture.headless, |_, closed| closed);
+    assert_eq!(said, ["a", "b"]);
+}
+
+#[test]
+fn waits_control_log_follow_sends_the_ring_then_each_new_record() {
+    let (mut fixture, hub) = with_log(&["a"]);
+    let mut control = fixture.connect_sending("{\"request\":\"log\",\"follow\":true}\n");
+    let ring = follower_lines(&mut control, &mut fixture.headless, |said, _| {
+        said.last().is_some_and(|last| last == "log:caught-up")
+    });
+    assert_eq!(ring, ["a", "log:caught-up"]);
+    log(&hub, "b");
+    let live = follower_lines(&mut control, &mut fixture.headless, |said, _| {
+        !said.is_empty()
+    });
+    assert_eq!(live, ["b"]);
+}
+
+#[test]
+fn waits_control_log_writes_the_replies_queued_before_it_first() {
+    let (mut fixture, _hub) = with_log(&["a"]);
+    let mut control = fixture.connect_sending(
+        "{\"request\":\"version\"}\n{\"request\":\"log\"}\n{\"request\":\"quit\"}\n",
+    );
+    let said = follower_lines(&mut control, &mut fixture.headless, |_, closed| closed);
+    // The line after the log request gets no reply: the connection is the
+    // follower's now.
+    assert_eq!(said, ["reply:version", "a"]);
+}
+
+#[test]
+fn control_log_without_a_log_ring_is_refused() {
+    let mut fixture = Fixture::new();
+    let mut control = fixture.connect();
+    let reply = control.ask(&mut fixture.headless, r#"{"request":"log"}"#);
+    assert_eq!(reply["error"], "no-log");
 }

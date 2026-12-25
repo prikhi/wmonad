@@ -43,6 +43,11 @@ pub struct LogEnv {
     pub xdg_state_home: Option<OsString>,
     /// `HOME`.
     pub home: Option<OsString>,
+    /// `XDG_RUNTIME_DIR`, where a running session's control socket is.
+    pub xdg_runtime_dir: Option<OsString>,
+    /// `WAYLAND_DISPLAY`, the running session's display, which names its
+    /// control socket.
+    pub wayland_display: Option<OsString>,
     /// Whether stderr is a terminal.
     pub stderr_is_terminal: bool,
     /// The time zone stderr shows, read once at startup.
@@ -59,6 +64,8 @@ impl Default for LogEnv {
             no_color: None,
             xdg_state_home: None,
             home: None,
+            xdg_runtime_dir: None,
+            wayland_display: None,
             stderr_is_terminal: false,
             zone: TimeZone::UTC,
             zone_note: None,
@@ -76,6 +83,8 @@ impl LogEnv {
             no_color: std::env::var_os("NO_COLOR"),
             xdg_state_home: std::env::var_os("XDG_STATE_HOME"),
             home: std::env::var_os("HOME"),
+            xdg_runtime_dir: std::env::var_os("XDG_RUNTIME_DIR"),
+            wayland_display: std::env::var_os("WAYLAND_DISPLAY"),
             stderr_is_terminal: super::stderr::stderr_is_terminal(),
             zone,
             zone_note,

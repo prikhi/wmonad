@@ -3,6 +3,7 @@
 
 use std::cell::Cell;
 use std::collections::VecDeque;
+use std::io;
 use std::ops::{Deref, DerefMut};
 use std::panic::{self, PanicHookInfo};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
@@ -12,6 +13,7 @@ use std::time::{Duration, Instant};
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
+use super::follow::{self, Follow, Follower};
 use super::record::{Draft, Level, Location, LogRecord, Process, Target, Value};
 use super::sink::{Item, Mailbox, QueueCaps, Shared, Sink, SinkThread, lock};
 
@@ -168,6 +170,8 @@ struct State {
     next_seq: u64,
     ring: Ring,
     sinks: Sinks,
+    /// The queues of the followers that stay for new records.
+    followers: Vec<Arc<Shared>>,
 }
 
 /// The compositor's one record hub (`docs/architecture.md`, section 9).
@@ -233,6 +237,7 @@ impl Hub {
                     bytes: 0,
                 },
                 sinks: Sinks::Waiting,
+                followers: Vec::new(),
             }),
             flushable: Mutex::new(Vec::new()),
             mailbox: Arc::new(Mailbox::default()),
@@ -281,16 +286,11 @@ impl Hub {
                 Err(err) => failed.push(format!("could not start the {name} sink: {err}")),
             }
         }
-        let mono_now = self.clock.mono();
-        let wall_now = self.clock.wall();
-        for record in &state.ring.records {
-            let age = SignedDuration::try_from(mono_now.saturating_sub(record.mono()))
-                .unwrap_or(SignedDuration::MAX);
-            let wall = wall_now.checked_sub(age).unwrap_or(Timestamp::MIN);
+        for item in self.ring_items(&state) {
             for thread in &threads {
                 thread.shared.push(Item {
-                    record: Arc::clone(record),
-                    wall,
+                    record: Arc::clone(&item.record),
+                    wall: item.wall,
                 });
             }
         }
@@ -301,6 +301,58 @@ impl Hub {
             self.add(&mut state, Process::Comp, draft);
         }
         Ok(())
+    }
+
+    /// Start a follower: it gets the records the ring holds, then, when it
+    /// follows [`Follow::Live`], each new one until it goes or the hub
+    /// closes. It runs on its own thread, with a queue that holds the whole
+    /// ring.
+    ///
+    /// # Errors
+    ///
+    /// Fails when its thread cannot start.
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the lock is held until the follower is in place, so no record is missed"
+    )]
+    pub fn follow(&self, follower: Box<dyn Follower>, how: Follow) -> io::Result<()> {
+        let mut state = self.hold();
+        let caps = follow::caps(
+            self.caps.ring_records,
+            self.caps.ring_bytes,
+            self.caps.queue,
+        );
+        let shared = Arc::new(Shared::new("follower", caps));
+        let ring = self.ring_items(&state);
+        let count = ring.len() as u64;
+        for item in ring {
+            shared.push(item);
+        }
+        follow::spawn(follower, &shared, count, how)?;
+        if how == Follow::Live {
+            state.followers.push(shared);
+        }
+        Ok(())
+    }
+
+    /// The ring's records, oldest first, each with the wall time it was
+    /// made at: now, less its age on the monotonic clock.
+    fn ring_items(&self, state: &State) -> Vec<Item> {
+        let mono_now = self.clock.mono();
+        let wall_now = self.clock.wall();
+        state
+            .ring
+            .records
+            .iter()
+            .map(|record| {
+                let age = SignedDuration::try_from(mono_now.saturating_sub(record.mono()))
+                    .unwrap_or(SignedDuration::MAX);
+                Item {
+                    record: Arc::clone(record),
+                    wall: wall_now.checked_sub(age).unwrap_or(Timestamp::MIN),
+                }
+            })
+            .collect()
     }
 
     /// A ticket for the records every sink was given so far.
@@ -322,26 +374,33 @@ impl Hub {
         self.flush_ticket().wait(timeout)
     }
 
-    /// Stop taking records into sinks, let each sink write what it holds,
-    /// and stop its thread. All sinks share one `timeout`; a sink still
-    /// busy after it is left to finish on its own. The ring keeps taking
+    /// Stop taking records into sinks and followers, let each write what it
+    /// holds, and stop its thread. All share one `timeout`; one still busy
+    /// after it is left to finish on its own. The ring keeps taking
     /// records.
     pub fn close(&self, timeout: Duration) {
-        let threads = {
+        let (threads, followers) = {
             let mut state = self.hold();
             self.drain_notes(&mut state);
             lock(&self.flushable).clear();
-            match std::mem::replace(&mut state.sinks, Sinks::Closed) {
+            let threads = match std::mem::replace(&mut state.sinks, Sinks::Closed) {
                 Sinks::Attached(threads) => threads,
                 Sinks::Waiting | Sinks::Closed => Vec::new(),
-            }
+            };
+            (threads, std::mem::take(&mut state.followers))
         };
         let deadline = Instant::now() + timeout;
         for thread in &threads {
             thread.shared.close();
         }
+        for follower in &followers {
+            follower.close();
+        }
         for thread in threads {
             thread.join_by(deadline);
+        }
+        for follower in followers {
+            follower.wait_finished(deadline);
         }
     }
 
@@ -414,6 +473,16 @@ impl Hub {
         let seq = state.next_seq;
         state.next_seq += 1;
         let record = Arc::new(LogRecord::new(seq, mono, process, draft.cut()));
+        state.followers.retain(|follower| !follower.finished());
+        if !state.followers.is_empty() {
+            let wall = self.clock.wall();
+            for follower in &state.followers {
+                follower.push(Item {
+                    record: Arc::clone(&record),
+                    wall,
+                });
+            }
+        }
         if let Sinks::Attached(threads) = &state.sinks {
             let wall = self.clock.wall();
             for thread in threads {

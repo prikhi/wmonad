@@ -10,9 +10,10 @@
 //! in order. `docs/architecture.md`, section 13, lists the requests, the
 //! replies and the limits.
 
+mod follower;
 mod protocol;
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, Permissions};
 use std::io::{self, Read, Write};
@@ -21,6 +22,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::net::sockopt::socket_peercred;
@@ -32,7 +35,9 @@ use smithay::reexports::calloop::{
 use thiserror::Error;
 use tracing::{debug, info, warn};
 
+use self::follower::SocketFollower;
 use self::protocol::{LogLevel, MAX_LINE, Refusal, Request};
+use crate::log::Follow;
 use crate::nonblocking::{self, Got, Sent};
 use crate::private_dir::{Existing, Parents, PrivateDirError, private_dir};
 use crate::state::{Comp, Session};
@@ -155,7 +160,7 @@ pub(crate) fn listen(
         return Err(socket_error(err));
     }
     listener.set_nonblocking(true).map_err(socket_error)?;
-    let clients = Rc::new(Cell::new(0));
+    let clients = Arc::new(AtomicUsize::new(0));
     let accept_handle = handle.clone();
     let token = handle
         .insert_source(
@@ -179,7 +184,7 @@ fn accept_all(
     listener: &UnixListener,
     handle: &LoopHandle<'static, Session>,
     uid: u32,
-    clients: &Rc<Cell<usize>>,
+    clients: &Arc<AtomicUsize>,
 ) {
     loop {
         match listener.accept() {
@@ -201,7 +206,7 @@ fn admit(
     handle: &LoopHandle<'static, Session>,
     stream: UnixStream,
     uid: u32,
-    clients: &Rc<Cell<usize>>,
+    clients: &Arc<AtomicUsize>,
 ) {
     match socket_peercred(&stream) {
         Ok(cred) if cred.uid.as_raw() == uid => {}
@@ -221,7 +226,7 @@ fn admit(
         warn!(%err, "could not serve a control client");
         return;
     }
-    if clients.get() >= MAX_CLIENTS {
+    if clients.load(Ordering::Relaxed) >= MAX_CLIENTS {
         warn!(
             limit = MAX_CLIENTS,
             "refused a control client: too many are connected"
@@ -236,7 +241,7 @@ fn admit(
         output: Vec::new(),
         closing: false,
         waiting: false,
-        _slot: Slot::take(clients),
+        slot: Some(Slot::take(clients)),
     }));
     let served = Rc::clone(&client);
     let added = handle.insert_source(
@@ -264,20 +269,21 @@ fn refuse_busy(mut stream: &UnixStream) {
     discard_input(stream);
 }
 
-/// One place in the count of connected clients, given back on drop.
-struct Slot(Rc<Cell<usize>>);
+/// One place in the count of connected clients, given back on drop. A
+/// log follower's thread holds its client's place, so the count is shared
+/// across threads, and dropping a place logs nothing.
+struct Slot(Arc<AtomicUsize>);
 
 impl Slot {
-    fn take(clients: &Rc<Cell<usize>>) -> Self {
-        clients.set(clients.get() + 1);
-        Self(Rc::clone(clients))
+    fn take(clients: &Arc<AtomicUsize>) -> Self {
+        clients.fetch_add(1, Ordering::Relaxed);
+        Self(Arc::clone(clients))
     }
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        self.0.set(self.0.get().saturating_sub(1));
-        debug!("control client disconnected");
+        self.0.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -293,7 +299,24 @@ struct Client {
     /// A `settled` request waits for its reply. The lines after it wait
     /// too, so the replies keep the order of the requests.
     waiting: bool,
-    _slot: Slot,
+    /// The client's place among the connected ones, until a log follower
+    /// takes the connection over.
+    slot: Option<Slot>,
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        if self.slot.is_some() {
+            debug!("control client disconnected");
+        }
+    }
+}
+
+/// What a request comes to: a reply, or a log follower that takes the
+/// connection over.
+enum Outcome {
+    Reply(Value),
+    Follow(Follow),
 }
 
 /// The control clients whose `settled` request waits for the compositor to
@@ -442,7 +465,16 @@ impl Client {
             }
             Ok(request) => {
                 debug!(?request, "control request");
-                reply(request, &mut session.comp)
+                match reply(request, &mut session.comp) {
+                    Outcome::Reply(reply) => reply,
+                    Outcome::Follow(how) => match self.follow(how, session) {
+                        Ok(()) => return,
+                        Err(refusal) => {
+                            debug!(?refusal, "refused a log follower");
+                            refusal.reply()
+                        }
+                    },
+                }
             }
             Err(refusal) => {
                 debug!(?refusal, "refused a control request");
@@ -454,6 +486,25 @@ impl Client {
             }
         };
         self.queue(&reply);
+    }
+
+    /// Hand the connection to a log follower, which writes the replies
+    /// still queued, then the log. The lines the client sent after the
+    /// request get no reply.
+    fn follow(&mut self, how: Follow, session: &Session) -> Result<(), Refusal> {
+        let hub = session.comp.log_hub.as_ref().ok_or(Refusal::NoLog)?;
+        let stream = self
+            .stream
+            .try_clone()
+            .map_err(|err| Refusal::Follower(err.to_string()))?;
+        let pending = std::mem::take(&mut self.output);
+        let follower = SocketFollower::new(stream, pending, self.slot.take());
+        hub.follow(Box::new(follower), how)
+            .map_err(|err| Refusal::Follower(err.to_string()))?;
+        debug!(?how, "control client follows the log");
+        self.closing = true;
+        self.input.clear();
+        Ok(())
     }
 
     /// Queue `reply` as one line.
@@ -507,9 +558,9 @@ fn discard_input(mut stream: &UnixStream) {
     }
 }
 
-/// Carry out `request` and return its reply.
-fn reply(request: Request, comp: &mut Comp) -> Value {
-    match request {
+/// Carry out `request` and return what it comes to.
+fn reply(request: Request, comp: &mut Comp) -> Outcome {
+    Outcome::Reply(match request {
         Request::Version => comp.version(),
         Request::Quit => {
             info!("quit requested on the control socket, ending the session");
@@ -521,7 +572,8 @@ fn reply(request: Request, comp: &mut Comp) -> Value {
         // holds the request until it has.
         Request::Settled => json!({"reply": "settled"}),
         Request::LogLevel(change) => comp.log_level(&change),
-    }
+        Request::Log(how) => return Outcome::Follow(how),
+    })
 }
 
 impl Comp {
@@ -611,11 +663,11 @@ mod tests {
     /// A connected client end, with the server end admitted for `uid`.
     /// Returns the client end and the client count.
     #[track_caller]
-    fn admitted(uid: u32) -> (UnixStream, Rc<Cell<usize>>, EventLoop<'static, Session>) {
+    fn admitted(uid: u32) -> (UnixStream, Arc<AtomicUsize>, EventLoop<'static, Session>) {
         let event_loop: EventLoop<'static, Session> =
             assert_ok!("the new event loop", EventLoop::try_new());
         let (client, server) = assert_ok!("the socket pair", UnixStream::pair());
-        let clients = Rc::new(Cell::new(0));
+        let clients = Arc::new(AtomicUsize::new(0));
         admit(&event_loop.handle(), server, uid, &clients);
         (client, clients, event_loop)
     }
@@ -627,7 +679,7 @@ mod tests {
     #[test]
     fn a_client_of_this_user_is_admitted() {
         let (client, clients, _loop) = admitted(own_uid());
-        assert_eq!(clients.get(), 1);
+        assert_eq!(clients.load(Ordering::Relaxed), 1);
         client
             .set_nonblocking(true)
             .unwrap_or_else(|err| panic!("{err}"));
@@ -643,7 +695,7 @@ mod tests {
     #[test]
     fn a_client_of_another_user_is_closed() {
         let (client, clients, _loop) = admitted(own_uid().wrapping_add(1));
-        assert_eq!(clients.get(), 0);
+        assert_eq!(clients.load(Ordering::Relaxed), 0);
         let mut buf = [0; 1];
         let read = (&client).read(&mut buf);
         assert_matches!("the read on a connection that is closed", read, Ok(0));
