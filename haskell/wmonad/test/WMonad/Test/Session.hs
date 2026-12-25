@@ -6,6 +6,7 @@ module WMonad.Test.Session (
     screen,
     connected,
     opened,
+    closed,
 ) where
 
 import Data.Text qualified as Text
@@ -42,3 +43,7 @@ connected = S.EventOutputConnected (O.Connected "DP-1" screen)
 -- | The event that opens window @n@, titled @w@ and its number, of app @app@.
 opened :: Word64 -> S.Event
 opened n = S.EventWindowOpened (W.Opened n (W.Props ("w" <> Text.pack (show n)) "app" Nothing))
+
+-- | The event that closes window @n@.
+closed :: Word64 -> S.Event
+closed n = S.EventWindowClosed (W.Closed n)

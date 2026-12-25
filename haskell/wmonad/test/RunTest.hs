@@ -22,7 +22,6 @@ import WMonad.Core (Config (configBorders), Event (Event), EventKind (OutputConn
 import WMonad.Core.Layout (Borders (Borders, bordersName, bordersPick), Rect (Rect))
 import WMonad.Core.Model (emptyModel)
 import WMonad.Core.Time (Time (Time))
-import WMonad.Protocol.Generated.Outputs qualified as O
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Protocol.Generated.Windows qualified as W
 import WMonad.Runtime.Frame (encodeFrame)
@@ -30,6 +29,7 @@ import WMonad.Runtime.Run (runWm)
 import WMonad.Runtime.Socket (newChunks, newReplies, offerChunk, receive, runQueuedSocket)
 import WMonad.Test (outputNamed, plainProps, runUnlogged, window)
 import WMonad.Test.FakeCompositor (joinFake, manageCycle)
+import WMonad.Test.Session (connected)
 import WMonad.Test.StandIn (withStandIn)
 
 tests :: TestTree
@@ -61,7 +61,7 @@ stuck = defaultConfig{configBorders = Borders{bordersName = bordersName (configB
 -- | The events of one cycle that connects an output and opens a window.
 placing :: [S.Event]
 placing =
-    [ S.EventOutputConnected (O.Connected "DP-1" (O.Rect 0 0 1000 800))
+    [ connected
     , S.EventWindowOpened (W.Opened 1 (W.Props "one" "app" Nothing))
     ]
 
