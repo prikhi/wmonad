@@ -4,6 +4,7 @@
 //! code under test. The fake sends what a WM would and reads the
 //! compositor's answer with a bound on each wait.
 
+pub mod log;
 pub mod modes;
 
 use std::ffi::OsString;
@@ -13,6 +14,8 @@ use std::time::Duration;
 
 use crate::process::readable;
 
+use wmonad_comp::headless::Headless;
+use wmonad_comp::log::Clock as LogClock;
 use wmonad_comp::wm::exchange::Agreed;
 use wmonad_comp::wm::supervisor::WmCommand;
 use wmonad_proto::frame::{self, HELLO_CAP, MAGIC};
@@ -106,6 +109,21 @@ impl FakeWm {
             rest,
         };
         (agreed, wm)
+    }
+
+    /// A fake joined to `headless` with nothing read past its hello: the
+    /// compositor runs the manage cycle with it, with `clock` giving each
+    /// cycle its `now`.
+    ///
+    /// # Panics
+    ///
+    /// When the pair cannot be made.
+    #[must_use]
+    #[track_caller]
+    pub fn join(headless: &mut Headless, clock: impl LogClock + Clone) -> Self {
+        let (agreed, wm) = Self::agreed(Vec::new());
+        headless.join_wm(agreed, clock);
+        wm
     }
 
     /// The bytes a WM that speaks `versions` starts its stream with: the

@@ -25,21 +25,22 @@ use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{Hub, Level, LiveFilter, Location, Process, Value};
 use wmonad_comp::wm::tap::Direction;
 use wmonad_proto::generated::log::{
-    Level as WireLevel, LogBatch, LogDirective, LogField, LogFilterSet, LogLocation,
-    LogRecord as WireRecord, LogValue, Threshold,
+    Level as WireLevel, LogBatch, LogField, LogFilterSet, LogLocation, LogRecord as WireRecord,
+    LogValue, Threshold,
 };
 use wmonad_proto::generated::outputs::{Connected, Rect};
 use wmonad_proto::generated::session::{
     Command, Event, HelloAck, ManageFinish, ManageStart, SessionStart,
 };
 use wmonad_proto::generated::windows::{Closed, Raise, SetGeometry};
-use wmonad_proto::wire::Framed as _;
+use wmonad_proto::wire::Framed;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::Fixture;
 use wmonad_test_support::keys::{A, ENTER, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
 use wmonad_test_support::log::capture;
 use wmonad_test_support::tap::RecordingTap;
 use wmonad_test_support::turns::until_filled;
+use wmonad_test_support::wm::log::{filter_set, record};
 use wmonad_test_support::wm::modes::{ModalWm, Mode};
 use wmonad_test_support::wm::{FakeWm, FakeWmProgram, frame_types, version};
 
@@ -464,23 +465,13 @@ fn waits_control_dump_state_lists_a_mapped_window() {
 /// runs the manage cycle, and the fake plays the WM.
 #[track_caller]
 fn join_fake_wm(headless: &mut Headless) -> FakeWm {
-    let (agreed, wm) = FakeWm::agreed(Vec::new());
-    headless.join_wm(agreed, FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
-    wm
+    FakeWm::join(headless, FakeClock::at(jiff::Timestamp::UNIX_EPOCH))
 }
 
-/// A fake WM that joined `headless`, and the first log filter it read.
+/// A fake WM that joined `headless`, and the first message it read: the
+/// log filter when a live filter is set, else the first `ManageStart`.
 #[track_caller]
-fn join_reading_filter(headless: &mut Headless) -> (FakeWm, LogFilterSet) {
-    let mut wm = join_fake_wm(headless);
-    assert_ok!("the dispatch after the WM joined", headless.dispatch());
-    let first = wm.read_message();
-    (wm, first)
-}
-
-/// A fake WM that joined `headless`, and the first `ManageStart` it read.
-#[track_caller]
-fn joined(headless: &mut Headless) -> (FakeWm, ManageStart) {
+fn joined<M: Framed>(headless: &mut Headless) -> (FakeWm, M) {
     let mut wm = join_fake_wm(headless);
     assert_ok!("the dispatch after the WM joined", headless.dispatch());
     let first = wm.read_message();
@@ -509,7 +500,7 @@ fn opened_id(event: &Event) -> u64 {
 #[test]
 fn waits_a_joined_wm_hears_the_outputs_then_a_window_and_its_commands_apply() {
     let mut fixture = Fixture::new();
-    let (mut wm, first) = joined(&mut fixture.headless);
+    let (mut wm, first) = joined::<ManageStart>(&mut fixture.headless);
     assert_eq!(first.events, vec![first_output()]);
     wm.send_message(&ManageFinish {
         seq: first.seq,
@@ -553,7 +544,7 @@ fn waits_a_wm_that_joins_late_hears_every_open_window_first() {
     let mut fixture = Fixture::new();
     let mut client = Client::connect(&mut fixture.headless);
     client.open_window(&mut fixture.headless);
-    let (_wm, first) = joined(&mut fixture.headless);
+    let (_wm, first) = joined::<ManageStart>(&mut fixture.headless);
     assert_eq!(first.events.len(), 2, "the events: {:?}", first.events);
     assert_eq!(first.events[0], first_output());
     assert_eq!(opened_id(&first.events[1]), 1);
@@ -562,7 +553,7 @@ fn waits_a_wm_that_joins_late_hears_every_open_window_first() {
 #[test]
 fn waits_a_closed_window_is_reported_and_its_id_never_comes_back() {
     let mut fixture = Fixture::new();
-    let (mut wm, first) = joined(&mut fixture.headless);
+    let (mut wm, first) = joined::<ManageStart>(&mut fixture.headless);
     wm.send_message(&ManageFinish {
         seq: first.seq,
         commands: Vec::new(),
@@ -716,7 +707,7 @@ fn waits_a_destroyed_toplevel_leaves_the_space() {
 fn waits_a_wm_that_joins_ends_the_session_of_the_one_before() {
     let mut fixture = Fixture::new();
     // The old WM reads its cycle and is replaced before it answers.
-    let (mut old, unanswered) = joined(&mut fixture.headless);
+    let (mut old, unanswered) = joined::<ManageStart>(&mut fixture.headless);
     assert_eq!(unanswered.events, vec![first_output()]);
     let mut new = join_fake_wm(&mut fixture.headless);
     fixture.headless.dispatch().expect("dispatch");
@@ -819,29 +810,10 @@ fn logging_fixture(directives: &str) -> (Fixture, Arc<Hub>) {
     (fixture, hub)
 }
 
-/// A filter of generation `generation` with `default` and `directives`.
-fn filter_set(
-    generation: u64,
-    default: Threshold,
-    directives: &[(&str, Threshold)],
-) -> LogFilterSet {
-    LogFilterSet {
-        filter_generation: generation,
-        default,
-        directives: directives
-            .iter()
-            .map(|(target, threshold)| LogDirective {
-                target: (*target).to_owned(),
-                threshold: *threshold,
-            })
-            .collect(),
-    }
-}
-
 #[test]
 fn waits_wm_log_a_joined_wm_gets_the_filter_before_its_first_cycle_and_on_each_change() {
     let (mut fixture, _hub) = logging_fixture("info,wm.layout=debug,comp.input=trace");
-    let (mut wm, first) = join_reading_filter(&mut fixture.headless);
+    let (mut wm, first) = joined::<LogFilterSet>(&mut fixture.headless);
     assert_eq!(
         first,
         filter_set(1, Threshold::Info, &[("wm.layout", Threshold::Debug)])
@@ -877,12 +849,9 @@ fn waits_wm_log_a_joined_wm_gets_the_filter_before_its_first_cycle_and_on_each_c
 #[test]
 fn waits_wm_log_a_batch_reaches_the_hub_with_a_warning_for_its_dropped_records() {
     let (mut fixture, hub) = logging_fixture("info");
-    let (mut wm, _filter) = join_reading_filter(&mut fixture.headless);
+    let (mut wm, _filter) = joined::<LogFilterSet>(&mut fixture.headless);
     let start: ManageStart = wm.read_message();
-    let record = |target: &str, message: &str| WireRecord {
-        level: WireLevel::Info,
-        target: target.to_owned(),
-        message: message.to_owned(),
+    let info = |target: &str, message: &str| WireRecord {
         fields: vec![LogField {
             name: "windows".to_owned(),
             value: LogValue::Uint(1),
@@ -893,14 +862,15 @@ fn waits_wm_log_a_batch_reaches_the_hub_with_a_warning_for_its_dropped_records()
             file: "src/Config.hs".to_owned(),
             line: 12,
         }),
+        ..record(WireLevel::Info, target, message)
     };
     // Made under an older filter than the one the WM was sent: still
     // merged.
     wm.send_message(&LogBatch {
         records: vec![
-            record("wm.layout", "laid out"),
-            record("user", "hello"),
-            record("comp.input", "posing"),
+            info("wm.layout", "laid out"),
+            info("user", "hello"),
+            info("comp.input", "posing"),
         ],
         dropped: 3,
         filter_generation: 0,
@@ -978,7 +948,7 @@ fn waits_wm_log_a_wm_that_joins_after_a_change_gets_the_filter_as_it_is_now() {
         &mut fixture.headless,
         r#"{"request":"log-level","set":"wm=trace"}"#,
     );
-    let (_wm, first) = join_reading_filter(&mut fixture.headless);
+    let (_wm, first) = joined::<LogFilterSet>(&mut fixture.headless);
     // Generation 1: the first filter sent to any WM, whatever the live
     // filter's changes before it.
     assert_eq!(

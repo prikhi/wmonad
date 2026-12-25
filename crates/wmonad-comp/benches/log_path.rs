@@ -35,6 +35,7 @@ use wmonad_proto::generated::log::{
     Level as WireLevel, LogBatch, LogField, LogRecord as WireRecord, LogValue,
 };
 use wmonad_test_support::wm::FakeWm;
+use wmonad_test_support::wm::log::record;
 
 tango_benchmarks!(benchmarks());
 
@@ -160,20 +161,16 @@ fn full_batch_frame() -> (Vec<u8>, usize) {
 
 /// A batch of one debug record.
 fn wm_batch() -> LogBatch {
-    let record = WireRecord {
-        level: WireLevel::Debug,
-        target: "wm.layout".to_owned(),
-        message: "laid out".to_owned(),
-        fields: vec![LogField {
-            name: "windows".to_owned(),
-            value: LogValue::Uint(3),
-        }],
-        event: Some(7),
-        windows: vec![1, 2],
-        location: None,
-    };
     LogBatch {
-        records: vec![record],
+        records: vec![WireRecord {
+            fields: vec![LogField {
+                name: "windows".to_owned(),
+                value: LogValue::Uint(3),
+            }],
+            event: Some(7),
+            windows: vec![1, 2],
+            ..record(WireLevel::Debug, "wm.layout", "laid out")
+        }],
         dropped: 0,
         filter_generation: 1,
     }
@@ -197,8 +194,7 @@ fn wm_batch_through_the_compositor() -> tango_bench::Benchmark {
             per_second: u64::MAX,
             ..FloodPolicy::default()
         });
-        let (agreed, mut wm) = FakeWm::agreed(Vec::new());
-        headless.join_wm(agreed, SystemClock::new());
+        let mut wm = FakeWm::join(&mut headless, SystemClock::new());
         let (frame, _) = full_batch_frame();
         let dispatched = hint!("the compositor's turn that reads the batch");
         bencher.iter(move || {

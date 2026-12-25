@@ -28,6 +28,7 @@ use wmonad_proto::wire::Framed as _;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::tap::RecordingTap;
 use wmonad_test_support::turns::until_filled;
+use wmonad_test_support::wm::log::{filter_set, record};
 use wmonad_test_support::wm::{FakeWm, session_start};
 
 /// What the session reported, in order.
@@ -225,13 +226,8 @@ fn waits_a_log_batch_is_reported_and_the_session_goes_on() {
     let (mut run, start) = Run::started();
     let batch = LogBatch {
         records: vec![LogRecord {
-            level: Level::Info,
-            target: "wm.layout".to_owned(),
-            message: "laid out".to_owned(),
-            fields: Vec::new(),
             event: Some(start.seq),
-            windows: Vec::new(),
-            location: None,
+            ..record(Level::Info, "wm.layout", "laid out")
         }],
         dropped: 2,
         filter_generation: 1,
@@ -251,11 +247,7 @@ fn waits_a_log_batch_is_reported_and_the_session_goes_on() {
 #[test]
 fn waits_the_log_filter_goes_out_ahead_of_a_cycle_not_yet_started() {
     let mut run = Run::new();
-    let set = LogFilterSet {
-        filter_generation: 4,
-        default: Threshold::Debug,
-        directives: Vec::new(),
-    };
+    let set = filter_set(4, Threshold::Debug, &[]);
     run.session.send_log_filter(&set);
     run.session.push(closed(1));
     run.turn();

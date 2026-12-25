@@ -10,7 +10,7 @@ use std::time::Duration;
 use test_assert::{assert_ok, hint};
 use wmonad_comp::log::{FloodPolicy, Level, LiveFilter, LogRecord, Value};
 use wmonad_proto::generated::log::{
-    Level as WireLevel, LogBatch, LogDirective, LogFilterSet, LogRecord as WireRecord, Threshold,
+    Level as WireLevel, LogBatch, LogDirective, LogFilterSet, Threshold,
 };
 use wmonad_proto::generated::session::ManageStart;
 use wmonad_test_support::clock::FakeClock;
@@ -18,6 +18,7 @@ use wmonad_test_support::control::Fixture;
 use wmonad_test_support::log::{capture, field, of_target};
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::FakeWm;
+use wmonad_test_support::wm::log::{filter_set, record};
 
 /// 10 records a second over 1 s flood; the first window is 20 ms, short
 /// enough for the event loop's real timer to end it soon. The guard counts
@@ -57,8 +58,7 @@ fn flooding_fixture(live: &str) -> (Fixture, FakeWm, FakeClock) {
 /// Join a fake WM on `clock`, and read its first filter and cycle.
 #[track_caller]
 fn join(fixture: &mut Fixture, clock: &FakeClock) -> FakeWm {
-    let (agreed, mut wm) = FakeWm::agreed(Vec::new());
-    fixture.headless.join_wm(agreed, clock.clone());
+    let mut wm = FakeWm::join(&mut fixture.headless, clock.clone());
     dispatch(fixture);
     let _filter: LogFilterSet = wm.read_message();
     let _first: ManageStart = wm.read_message();
@@ -72,46 +72,28 @@ fn dispatch(fixture: &mut Fixture) {
 
 /// [`LIVE`] as the WM is sent it, as generation `generation`.
 fn live(generation: u64) -> LogFilterSet {
-    filter_set(generation, Threshold::Debug, Threshold::Trace)
+    filter_set(
+        generation,
+        Threshold::Info,
+        &[("wm", Threshold::Debug), ("wm.layout", Threshold::Trace)],
+    )
 }
 
 /// [`LIVE`] lowered to `info`, as generation `generation`.
 fn lowered(generation: u64) -> LogFilterSet {
-    filter_set(generation, Threshold::Info, Threshold::Info)
-}
-
-fn filter_set(generation: u64, wm: Threshold, layout: Threshold) -> LogFilterSet {
-    LogFilterSet {
-        filter_generation: generation,
-        default: Threshold::Info,
-        directives: vec![
-            LogDirective {
-                target: "wm".to_owned(),
-                threshold: wm,
-            },
-            LogDirective {
-                target: "wm.layout".to_owned(),
-                threshold: layout,
-            },
-        ],
-    }
+    filter_set(
+        generation,
+        Threshold::Info,
+        &[("wm", Threshold::Info), ("wm.layout", Threshold::Info)],
+    )
 }
 
 /// Send a batch of `records` debug records whose queue dropped `dropped`
 /// more, and let the compositor read it.
 #[track_caller]
 fn send_batch(fixture: &mut Fixture, wm: &mut FakeWm, records: usize, dropped: u64) {
-    let record = WireRecord {
-        level: WireLevel::Debug,
-        target: "wm.layout".to_owned(),
-        message: "laid out".to_owned(),
-        fields: Vec::new(),
-        event: None,
-        windows: Vec::new(),
-        location: None,
-    };
     wm.send_message(&LogBatch {
-        records: vec![record; records],
+        records: vec![record(WireLevel::Debug, "wm.layout", "laid out"); records],
         dropped,
         filter_generation: 1,
     });
@@ -266,8 +248,7 @@ fn waits_log_flood_a_wm_that_joins_after_a_lowering_gets_the_live_filter() {
     let (mut fixture, mut wm, clock) = flooding_fixture(LIVE);
     send_batch(&mut fixture, &mut wm, FLOOD, 0);
     assert_eq!(wm.read_message::<LogFilterSet>(), lowered(2));
-    let (agreed, mut next) = FakeWm::agreed(Vec::new());
-    fixture.headless.join_wm(agreed, clock);
+    let mut next = FakeWm::join(&mut fixture.headless, clock);
     dispatch(&mut fixture);
     assert_eq!(next.read_message::<LogFilterSet>(), live(3));
     // Its guard is its own: a span one short of a flood sends nothing.
