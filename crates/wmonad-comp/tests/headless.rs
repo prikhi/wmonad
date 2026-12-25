@@ -9,7 +9,6 @@
     reason = "the test client's helpers are test code and should fail loudly"
 )]
 
-use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 
 use serde_json::Value as Json;
@@ -17,9 +16,8 @@ use test_assert::{
     assert_contains, assert_elem, assert_not_elem, assert_ok, assert_one, assert_some, assert_that,
     hint,
 };
-use wayland_client::protocol::{wl_compositor, wl_keyboard, wl_registry, wl_seat, wl_surface};
-use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum};
-use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+use wayland_client::protocol::wl_seat;
+use wayland_protocols::xdg::shell::client::xdg_toplevel;
 use wmonad_comp::chords::{BusyPolicy, ReservedAction};
 use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{Hub, Level, LiveFilter, Location, Process, Value};
@@ -34,6 +32,7 @@ use wmonad_proto::generated::session::{
 };
 use wmonad_proto::generated::windows::SetGeometry;
 use wmonad_proto::wire::Framed;
+use wmonad_test_support::client::Client;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::Fixture;
 use wmonad_test_support::keys::{A, ENTER, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q, chord};
@@ -45,253 +44,11 @@ use wmonad_test_support::wm::modes::{ModalWm, Mode};
 use wmonad_test_support::wm::session::{closed, raise};
 use wmonad_test_support::wm::{FakeWm, FakeWmProgram, frame_types, version};
 
-/// What the test client has seen.
-#[derive(Default)]
-struct Seen {
-    /// Every global: its name, interface and version.
-    globals: Vec<(u32, String, u32)>,
-    configured: bool,
-    keys: Vec<u32>,
-    released: Vec<u32>,
-    /// The modifiers held now, as the last `modifiers` event gave them.
-    mods_depressed: u32,
-    /// Each pressed key with the modifiers held when it arrived.
-    keys_with_mods: Vec<(u32, u32)>,
-    /// The size of each toplevel configure, in order.
-    sizes: Vec<(i32, i32)>,
-}
-
-impl Seen {
-    fn outputs(&self) -> usize {
-        self.globals.iter().filter(|g| g.1 == "wl_output").count()
-    }
-
-    /// The name and version of the global of `interface`.
-    #[track_caller]
-    fn global(&self, interface: &str) -> (u32, u32) {
-        let (name, _, version) = assert_some(
-            &hint!("the global of").with(format_args!("{interface} among {:?}", self.globals)),
-            self.globals.iter().find(|g| g.1 == interface),
-        );
-        (*name, *version)
-    }
-}
-
-impl Dispatch<wl_registry::WlRegistry, ()> for Seen {
-    fn event(
-        state: &mut Self,
-        _: &wl_registry::WlRegistry,
-        event: wl_registry::Event,
-        (): &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        match event {
-            wl_registry::Event::Global {
-                name,
-                interface,
-                version,
-            } => state.globals.push((name, interface, version)),
-            wl_registry::Event::GlobalRemove { name } => state.globals.retain(|g| g.0 != name),
-            _ => {}
-        }
-    }
-}
-
-impl Dispatch<xdg_wm_base::XdgWmBase, ()> for Seen {
-    fn event(
-        _: &mut Self,
-        proxy: &xdg_wm_base::XdgWmBase,
-        event: xdg_wm_base::Event,
-        (): &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let xdg_wm_base::Event::Ping { serial } = event {
-            proxy.pong(serial);
-        }
-    }
-}
-
-impl Dispatch<xdg_surface::XdgSurface, ()> for Seen {
-    fn event(
-        state: &mut Self,
-        proxy: &xdg_surface::XdgSurface,
-        event: xdg_surface::Event,
-        (): &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let xdg_surface::Event::Configure { serial } = event {
-            proxy.ack_configure(serial);
-            state.configured = true;
-        }
-    }
-}
-
-impl Dispatch<wl_seat::WlSeat, ()> for Seen {
-    fn event(
-        _: &mut Self,
-        proxy: &wl_seat::WlSeat,
-        event: wl_seat::Event,
-        (): &(),
-        _: &Connection,
-        qhandle: &QueueHandle<Self>,
-    ) {
-        if let wl_seat::Event::Capabilities {
-            capabilities: WEnum::Value(caps),
-        } = event
-            && caps.contains(wl_seat::Capability::Keyboard)
-        {
-            proxy.get_keyboard(qhandle, ());
-        }
-    }
-}
-
-impl Dispatch<wl_keyboard::WlKeyboard, ()> for Seen {
-    fn event(
-        state: &mut Self,
-        _: &wl_keyboard::WlKeyboard,
-        event: wl_keyboard::Event,
-        (): &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        match event {
-            wl_keyboard::Event::Key {
-                key,
-                state: WEnum::Value(pressed),
-                ..
-            } => match pressed {
-                wl_keyboard::KeyState::Pressed => {
-                    state.keys.push(key);
-                    state.keys_with_mods.push((key, state.mods_depressed));
-                }
-                _ => state.released.push(key),
-            },
-            wl_keyboard::Event::Modifiers { mods_depressed, .. } => {
-                state.mods_depressed = mods_depressed;
-            }
-            _ => {}
-        }
-    }
-}
-
-wayland_client::delegate_noop!(Seen: ignore wl_compositor::WlCompositor);
-wayland_client::delegate_noop!(Seen: ignore wl_surface::WlSurface);
-impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Seen {
-    fn event(
-        state: &mut Self,
-        _: &xdg_toplevel::XdgToplevel,
-        event: xdg_toplevel::Event,
-        (): &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let xdg_toplevel::Event::Configure { width, height, .. } = event {
-            state.sizes.push((width, height));
-        }
-    }
-}
-
-/// A client connected to a headless compositor.
-struct Client {
-    conn: Connection,
-    queue: EventQueue<Seen>,
-    registry: wl_registry::WlRegistry,
-    seen: Seen,
-}
-
-impl Client {
-    /// A client the compositor has taken in, after its first exchange.
-    #[track_caller]
-    fn connect(headless: &mut Headless) -> Self {
-        let (server_end, client_end) = UnixStream::pair().expect("socket pair");
-        headless.insert_client(server_end).expect("client inserted");
-        let conn = Connection::from_socket(client_end).expect("connection");
-        let queue = conn.new_event_queue::<Seen>();
-        let registry = conn.display().get_registry(&queue.handle(), ());
-        let mut client = Self {
-            conn,
-            queue,
-            registry,
-            seen: Seen::default(),
-        };
-        client.exchange(headless);
-        client
-    }
-
-    /// Let the server and then the client handle what the other sent.
-    #[track_caller]
-    fn exchange(&mut self, headless: &mut Headless) {
-        for _ in 0..4 {
-            self.conn.flush().expect("flush");
-            headless.dispatch().expect("server dispatch");
-            if let Some(guard) = self.queue.prepare_read() {
-                // Nothing to read is fine; the next round tries again.
-                guard.read().ok();
-            }
-            self.queue
-                .dispatch_pending(&mut self.seen)
-                .expect("client dispatch");
-        }
-    }
-
-    /// Bind the global of `interface`.
-    #[track_caller]
-    fn bind<I: Proxy + 'static>(&self, interface: &str) -> I
-    where
-        Seen: Dispatch<I, ()>,
-    {
-        let (name, version) = self.seen.global(interface);
-        self.registry.bind::<I, (), Seen>(
-            name,
-            version.min(I::interface().version),
-            &self.queue.handle(),
-            (),
-        )
-    }
-
-    /// Open one xdg toplevel and commit it, as a terminal does.
-    #[track_caller]
-    fn open_window(&mut self, headless: &mut Headless) -> xdg_toplevel::XdgToplevel {
-        self.open_toplevel(headless, None)
-    }
-
-    /// Open one xdg toplevel of the app `app_id` and commit it.
-    #[track_caller]
-    fn open_app(&mut self, headless: &mut Headless, app_id: &str) -> xdg_toplevel::XdgToplevel {
-        self.open_toplevel(headless, Some(app_id))
-    }
-
-    /// Open one xdg toplevel, of the app `app_id` when there is one, and
-    /// commit it.
-    #[track_caller]
-    fn open_toplevel(
-        &mut self,
-        headless: &mut Headless,
-        app_id: Option<&str>,
-    ) -> xdg_toplevel::XdgToplevel {
-        let compositor: wl_compositor::WlCompositor = self.bind("wl_compositor");
-        let base: xdg_wm_base::XdgWmBase = self.bind("xdg_wm_base");
-        let queue = self.queue.handle();
-        let surface = compositor.create_surface(&queue, ());
-        let xdg = base.get_xdg_surface(&surface, &queue, ());
-        let toplevel = xdg.get_toplevel(&queue, ());
-        if let Some(app_id) = app_id {
-            toplevel.set_app_id(app_id.to_owned());
-        }
-        surface.commit();
-        self.exchange(headless);
-        toplevel
-    }
-}
-
 #[test]
 fn starts_with_the_requested_outputs() {
     let mut headless = Headless::new(2).expect("headless");
     let client = Client::connect(&mut headless);
-    assert_eq!(client.seen.outputs(), 2);
+    assert_eq!(client.seen().outputs(), 2);
     assert_eq!(headless.outputs(), ["headless-1", "headless-2"]);
 }
 
@@ -299,16 +56,16 @@ fn starts_with_the_requested_outputs() {
 fn outputs_can_be_plugged_and_unplugged() {
     let mut headless = Headless::new(1).expect("headless");
     let mut client = Client::connect(&mut headless);
-    assert_eq!(client.seen.outputs(), 1);
+    assert_eq!(client.seen().outputs(), 1);
 
     let added = headless.add_output();
     client.exchange(&mut headless);
     assert_eq!(added, "headless-2");
-    assert_eq!(client.seen.outputs(), 2);
+    assert_eq!(client.seen().outputs(), 2);
 
     assert!(headless.remove_output("headless-1"));
     client.exchange(&mut headless);
-    assert_eq!(client.seen.outputs(), 1);
+    assert_eq!(client.seen().outputs(), 1);
     assert_eq!(headless.outputs(), ["headless-2"]);
 }
 
@@ -326,7 +83,7 @@ fn a_toplevel_maps_and_gets_its_first_configure() {
     assert_eq!(headless.windows(), 0);
     client.open_window(&mut headless);
     assert_eq!(headless.windows(), 1);
-    assert!(client.seen.configured);
+    assert!(client.seen().configured);
 }
 
 /// A compositor with one output, and a client that bound the seat and
@@ -372,23 +129,23 @@ fn reserved_chords_never_reach_the_focused_client() {
     assert_elem!(
         "the keys the client saw pressed",
         &A.evdev(),
-        &client.seen.keys
+        &client.seen().keys
     );
     assert_elem!(
         "the keys the client saw released",
         &A.evdev(),
-        &client.seen.released
+        &client.seen().released
     );
     // A reserved chord's key and its release reach no client.
     assert_not_elem!(
         "the keys the client saw released",
         &Q.evdev(),
-        &client.seen.released
+        &client.seen().released
     );
     assert_not_elem!(
         "the keys the client saw pressed",
         &Q.evdev(),
-        &client.seen.keys
+        &client.seen().keys
     );
 }
 
@@ -403,7 +160,7 @@ fn keys_held_when_focus_is_lost_are_released() {
     client.exchange(&mut headless);
     let (_, with_ctrl) = *assert_some!(
         "the last key the client saw, Enter with its modifiers",
-        client.seen.keys_with_mods.last()
+        client.seen().keys_with_mods.last()
     );
     assert_ne!(with_ctrl, 0, "Enter with Ctrl held carries a modifier");
 
@@ -426,10 +183,10 @@ fn keys_held_when_focus_is_lost_are_released() {
     assert_elem!(
         "the keys the client saw released",
         &LEFT_CTRL.evdev(),
-        &client.seen.released
+        &client.seen().released
     );
     assert_eq!(
-        client.seen.keys_with_mods.last(),
+        client.seen().keys_with_mods.last(),
         Some(&(ENTER.evdev(), 0)),
         "Enter after the focus loss carries no modifier"
     );
@@ -454,13 +211,13 @@ fn a_chord_held_when_focus_is_lost_still_reaches_no_client() {
     assert_elem!(
         "the keys the client saw released",
         &A.evdev(),
-        &client.seen.released
+        &client.seen().released
     );
     // A reserved chord's release reaches no client, even at a focus loss.
     assert_not_elem!(
         "the keys the client saw released",
         &Q.evdev(),
-        &client.seen.released
+        &client.seen().released
     );
     // The chord key is forgotten: pressed again, it is a chord again.
     headless.key(LEFT_META.xkb(), true);
@@ -559,7 +316,7 @@ fn waits_a_joined_wm_hears_the_outputs_then_a_window_and_its_commands_apply() {
         ],
     });
     client.exchange(&mut fixture.headless);
-    assert_eq!(client.seen.sizes.last(), Some(&(300, 200)));
+    assert_eq!(client.seen().sizes.last(), Some(&(300, 200)));
 
     let placed = dumped_window(&mut fixture);
     assert_eq!(
@@ -807,7 +564,7 @@ fn waits_a_modal_wm_on_time_lays_out_real_windows_in_columns() {
     assert_eq!(left_edges(&mut fixture), [0, 960]);
     // The windows' own sizes stay their buffers' until they draw again,
     // so the configure carries the column's width.
-    assert_eq!(client.seen.sizes.last(), Some(&(960, 1080)));
+    assert_eq!(client.seen().sizes.last(), Some(&(960, 1080)));
     insta::assert_snapshot!(fixture.headless.snapshot());
 }
 

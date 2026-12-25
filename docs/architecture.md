@@ -1933,7 +1933,9 @@ allowed in the object yet:
 Nothing the WM decides is pending when the joined WM has answered every
 manage cycle and no event waits for the next one. It is not pending
 either when no WM is joined and none is due. A WM is due while its
-supervisor starts it, and not once the supervisor gives up. Until then
+supervisor starts it, and not once the supervisor gives up. A restart is
+pending while its build runs, and from the end of the old WM until the
+new one joins or the supervisor gives up. Until then
 the `settled` reply waits, and the requests after it on the same
 connection wait behind it, so the replies keep the order of the
 requests. Tests wait on it instead of sleeping.

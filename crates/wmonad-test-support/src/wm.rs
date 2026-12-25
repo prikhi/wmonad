@@ -25,6 +25,10 @@ use wmonad_proto::generated::session::{
 };
 use wmonad_proto::wire::Framed;
 
+/// The variable a test binary started by [`FakeWmProgram::this_test`]
+/// finds set: it plays the WM.
+pub const WM_ROLE: &str = "WMONAD_TEST_WM_ROLE";
+
 /// How long one read by the fake may wait for the compositor.
 const READ_WAIT: Duration = Duration::from_secs(5);
 
@@ -88,6 +92,30 @@ impl FakeWm {
                 input: Vec::new(),
             },
         )
+    }
+
+    /// The fake on this process's stdin, the socket a WM gets from the
+    /// compositor that starts it, with nothing said yet.
+    ///
+    /// # Panics
+    ///
+    /// When stdin cannot be taken.
+    #[must_use]
+    #[track_caller]
+    pub fn on_stdin() -> Self {
+        use std::os::fd::AsFd as _;
+        let stdin = std::io::stdin()
+            .as_fd()
+            .try_clone_to_owned()
+            .expect("take stdin as the WM's socket");
+        let stream = UnixStream::from(stdin);
+        stream
+            .set_read_timeout(Some(READ_WAIT))
+            .expect("bound the fake WM's reads");
+        Self {
+            stream,
+            input: Vec::new(),
+        }
     }
 
     /// A fake WM whose hello is done at version 1.0, naming no build, and
@@ -262,6 +290,50 @@ impl FakeWm {
     pub fn send_message<M: Framed>(&mut self, message: &M) {
         let bytes = frame::encode_frame(message).expect("encode the message");
         self.send(&bytes);
+    }
+
+    /// Wait with no bound until the compositor sends more, or closes its
+    /// end, as a WM that runs its whole session waits. Whether more came.
+    ///
+    /// # Panics
+    ///
+    /// When a read fails.
+    #[track_caller]
+    pub fn wait_for_more(&mut self) -> bool {
+        if !self.input.is_empty() {
+            return true;
+        }
+        let mut buf = [0; 4096];
+        self.stream
+            .set_read_timeout(None)
+            .expect("let the fake WM's read wait");
+        let more = loop {
+            match self.stream.read(&mut buf) {
+                Ok(0) => break false,
+                Ok(read) => {
+                    self.input.extend_from_slice(&buf[..read]);
+                    break true;
+                }
+                Err(err) if err.kind() == ErrorKind::Interrupted => {}
+                Err(err) => panic!("the fake WM's wait failed: {err}"),
+            }
+        };
+        self.stream
+            .set_read_timeout(Some(READ_WAIT))
+            .expect("bound the fake WM's reads");
+        more
+    }
+
+    /// The type number of the next frame the compositor sends, once all of
+    /// it has come, without taking it.
+    ///
+    /// # Panics
+    ///
+    /// When it does not come whole within the read bound.
+    #[must_use]
+    #[track_caller]
+    pub fn next_frame_type(&mut self) -> u32 {
+        self.whole_frame().0
     }
 
     /// Whether the compositor closed its end, once what it sent is read.
@@ -475,6 +547,28 @@ impl FakeWmProgram {
 }
 
 impl FakeWmProgram {
+    /// This test binary, started again to run only its test `test`, with
+    /// [`WM_ROLE`] set: a test that calls [`modes::serve_as_wm`] plays a WM
+    /// that answers every cycle. Each start adds the WM's pid to the file
+    /// at `pids`. Name `test` with its whole path, as libtest's `--exact`
+    /// takes it, and mark it `#[ignore]`, so that only this start runs it.
+    ///
+    /// # Panics
+    ///
+    /// When this binary's path or `pids` is not UTF-8.
+    #[must_use]
+    #[track_caller]
+    pub fn this_test(test: &str, pids: &std::path::Path) -> Self {
+        let exe = std::env::current_exe().expect("this test binary's path");
+        let exe = exe.to_str().expect("a UTF-8 path");
+        let pids = pids.to_str().expect("a UTF-8 path");
+        Self {
+            script: format!(
+                "echo $$ >>'{pids}'; {WM_ROLE}=1 exec '{exe}' --exact '{test}' --include-ignored --quiet --test-threads 1"
+            ),
+        }
+    }
+
     /// Says hello as a WM that speaks `versions`, then writes everything
     /// the compositor sends into a file in `folder` named for its pid,
     /// until the compositor closes the socket: one file for each start.
