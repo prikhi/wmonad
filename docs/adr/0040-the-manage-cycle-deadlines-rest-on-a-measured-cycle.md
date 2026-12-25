@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -18,6 +18,10 @@ A bound key holds input until the WM answers. So the soft deadline is
 also the longest a slow WM can hold a key. #56 builds the deadlines in
 code. This record gives it the numbers.
 
+The owner accepted it in session on 2026-12-25, after the nested
+measurement below: "yeah sure, can also analyze numbers you see and
+determine if there is a problem instead of anchoring on 20ms number".
+
 ## Decision
 
 The deadlines stay as `docs/architecture.md` sets them: a soft 100 ms, a
@@ -30,7 +34,9 @@ nine times that worst case.
 Tripwires reopen this record. The first is a soft miss in a day of
 nested use, which shows once #56 logs each miss. The second is a cycle
 above 5 ms at the 99th percentile in `just cycle-times wire` on an idle
-machine, the line of ADR 0002.
+machine, the line of ADR 0002. The third is the nested measurement run
+again before #56 closes, once #570 is fixed: its numbers are read for a
+problem against these deadlines, with no fixed threshold.
 
 ## Evidence
 
@@ -96,6 +102,23 @@ idle cycle through the wire, about 0.11 ms, bounds it from above, plus
 the wait for the clients' acknowledgements, which the flag does not
 remove. Both phases of a cycle count against one soft deadline.
 
+In a nested session the cycle took far longer than in the harness, and
+the WM was not the slow side. Measured on the same machine on 2026-12-25,
+master 4049374: the release compositor nested on X11, the stock WM, 40
+foot terminals opened one every 0.3 s and closed, then 40 at once, the
+compositor's `comp.wm.cycle` record at `debug`.
+
+- With the NVIDIA driver, 79 of 83 round trips took 66.3 to 66.8 ms,
+  four frames of the 60 Hz monitor. The other four took 33.2 to 65.3 ms.
+- With Mesa's software renderer (#571), a round trip took 5 ms with no
+  window and grew with the window count: median 50 ms, 99th percentile
+  215 ms, slowest 296 ms (82 cycles).
+- The WM ran under `strace` on the software renderer with 20
+  terminals. It read each `ManageStart` within 0.2 ms of the cycle's
+  start and wrote its answer 0.2 to 2.5 ms later. The compositor read
+  that answer 11 to 87 ms after it was written: its own frames held the
+  loop (#570).
+
 ## Alternatives
 
 **Lower the soft deadline now, to 20 ms.** A stuck WM would then hold a
@@ -111,15 +134,16 @@ with a real config's numbers.
 would then hold bound keys and every new window until its hard limit,
 and the fallback layout exists for that case.
 
-**Measure through the Rust compositor and a real WM process.** It would
-time the cycle as a user sees it. No harness starts the Haskell WM from
-the Rust side yet, and `wire` already bounds the cost from above, with
-both ends in one process.
+**Measure through the Rust compositor and a real WM process.** It times
+the cycle as a user sees it, and the nested measurement above did it by
+hand. `wire` already bounds the WM's cost from above, with both ends in
+one process.
 
 ## Consequences
 
 - #56 builds the deadlines with these values and logs each soft miss,
-  which the first tripwire reads.
+  which the first tripwire reads. It builds on #570's fix, so that the
+  soft deadline times the WM and not the compositor's own frames.
 - A user's config is the open question. One that sets `-N`, or does
   heavy work for each event, can be slower than these numbers.
 - The render phase stays a design without code. Whoever builds it weighs
