@@ -13,7 +13,9 @@ mod hub;
 mod jsonl;
 mod layer;
 mod panics;
+mod read;
 mod record;
+mod show;
 mod start;
 
 use std::sync::Arc;

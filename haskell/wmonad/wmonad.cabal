@@ -150,6 +150,7 @@ library cli
     WMonad.Cli.Build
     WMonad.Cli.Build.Run
     WMonad.Cli.Console
+    WMonad.Cli.Log
     WMonad.Cli.Main
     WMonad.Cli.Start
     WMonad.Cli.Version

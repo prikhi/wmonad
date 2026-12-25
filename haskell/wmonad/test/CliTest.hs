@@ -9,7 +9,7 @@ import Test.Tasty.HUnit (testCase, (@?=))
 import WMonad.Cli
 import WMonad.Runtime.Control (
     LevelChange (ResetLevels, SetLevels, ShowLevels),
-    Request (DumpState, LogLevel, Quit, Version),
+    Request (DumpState, LogLevel, Quit, Settled, Version),
  )
 
 tests :: TestTree
@@ -22,6 +22,7 @@ tests =
         , testCase "each help names what it covers" helpTexts
         , testCase "a refusal teaches the command it stopped in" teaching
         , testCase "stock-wm runs the stock WM and stays out of the help" stockWm
+        , testCase "log hands every word after it to the compositor" logWords
         ]
 
 requestsParse :: IO ()
@@ -29,6 +30,7 @@ requestsParse = do
     parseCommand ["msg", "version"] @?= Right (Send Version)
     parseCommand ["msg", "quit"] @?= Right (Send Quit)
     parseCommand ["msg", "dump-state"] @?= Right (Send DumpState)
+    parseCommand ["msg", "settled"] @?= Right (Send Settled)
     parseCommand ["msg", "log-level"] @?= Right (Send (LogLevel ShowLevels))
     parseCommand ["msg", "log-level", "comp.input=debug"] @?= sets "comp.input=debug"
     -- Directives given as several words join into one list.
@@ -87,3 +89,16 @@ stockWm = do
     -- Positive control: the help names the commands it shows.
     assertContains "the help of wmonad" "msg" (helpFor TopHelp)
     assertNotContains "the help of wmonad" stockWmRole (helpFor TopHelp)
+
+logWords :: IO ()
+logWords = do
+    parseCommand ["log"] @?= Right (ShowLog [])
+    parseCommand ["log", "--json", "--last", "3", "--since", "5m"]
+        @?= Right (ShowLog ["--json", "--last", "3", "--since", "5m"])
+    -- The compositor prints the help of its log command, and refuses its own wrong flags.
+    parseCommand ["log", "--help"] @?= Right (ShowLog ["--help"])
+    parseCommand ["log", "--bogus"] @?= Right (ShowLog ["--bogus"])
+    assertContains "the top help" "Show the last session's log" (helpFor TopHelp)
+    -- A prefix of the subcommand reaches its mode: its words still pass on.
+    parseCommand ["lo"] @?= Right (ShowLog [])
+    parseCommand ["lo", "extra"] @?= Right (ShowLog ["extra"])

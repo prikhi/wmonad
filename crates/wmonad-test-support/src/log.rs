@@ -2,13 +2,16 @@
 //! hands a test each record the hub writes.
 
 use std::io;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use jiff::Timestamp;
 use tracing_subscriber::Layer as _;
 use tracing_subscriber::layer::SubscriberExt;
-use wmonad_comp::log::{Directives, Draft, Hub, HubLayer, LiveFilter, LogRecord, Sink, Value};
+use wmonad_comp::log::{
+    Directives, Draft, Hub, HubLayer, LATEST, LiveFilter, LogRecord, Sink, Value, log_dir,
+};
 
 use crate::clock::FakeClock;
 
@@ -120,4 +123,22 @@ impl Sink for Probe {
             })
             .map_err(io::Error::other)
     }
+}
+
+/// Write `contents` as the session log, `latest.jsonl`, of a state folder
+/// `state` such as a test's own temporary folder, as `XDG_STATE_HOME`
+/// names it.
+///
+/// # Panics
+///
+/// When `state` is relative or the file cannot be written, which a test's
+/// own folder never is.
+#[track_caller]
+pub fn write_session_log(state: &Path, contents: &[u8]) {
+    #[expect(clippy::expect_used, reason = "test support should fail loudly")]
+    let dir = log_dir(Some(state.as_os_str()), None).expect("an absolute state folder");
+    #[expect(clippy::expect_used, reason = "test support should fail loudly")]
+    std::fs::create_dir_all(&dir).expect("make the log folder");
+    #[expect(clippy::expect_used, reason = "test support should fail loudly")]
+    std::fs::write(dir.join(LATEST), contents).expect("write the session log");
 }

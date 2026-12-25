@@ -46,6 +46,10 @@ data Command
       Start Backend
     | -- | Print the versions of wmonad's parts.
       ShowVersion
+    | {- | Show the last session's log: the compositor's @log@ command, with
+      these arguments, renders it.
+      -}
+      ShowLog [String]
     | {- | Run the stock WM, the defaults built into @wmonad@, as the
       compositor starts a WM. The front door starts it for a missing config.
       -}
@@ -83,6 +87,7 @@ the message to show, without the help.
 parseCommand :: [String] -> Either String Command
 parseCommand = \case
     [word] | word == stockWmRole -> Right RunStockWm
+    word : args | word == logWord -> Right (ShowLog args)
     args -> process commandLine args >>= finish
   where
     finish = \case
@@ -91,6 +96,7 @@ parseCommand = \case
         Parsed (Start backend) -> Right (Start backend)
         Parsed ShowVersion -> Right ShowVersion
         Parsed RunStockWm -> Right RunStockWm
+        Parsed (ShowLog args) -> Right (ShowLog args)
         Msg MsgArgs{msgName = Nothing} -> Left "wmonad msg needs a REQUEST"
         Msg MsgArgs{msgName = Just name, msgDirectives, msgReset} ->
             Send <$> (readRequest name >>= withArguments name (reverse msgDirectives) msgReset)
@@ -151,7 +157,7 @@ data MsgArgs = MsgArgs
 -- | @wmonad@ and its subcommands.
 commandLine :: Mode Parse
 commandLine =
-    (modes "wmonad" (Parsed (ShowHelp TopHelp)) "wmonad - a tiling window manager for Wayland" [msgMode, versionMode])
+    (modes "wmonad" (Parsed (ShowHelp TopHelp)) "wmonad - a tiling window manager for Wayland" [logMode, msgMode, versionMode])
         { modeGroupFlags =
             toGroup
                 [ flagNone
@@ -162,6 +168,35 @@ commandLine =
                 , flagHelpSimple (const (Parsed (ShowHelp TopHelp)))
                 ]
         }
+
+{- | The subcommand that shows the last session's log. The parser hands
+its words to the compositor unread, which reads its flags and prints its
+help.
+-}
+logWord :: String
+logWord = "log"
+
+{- | @wmonad log@, for the help that lists the subcommands. 'parseCommand'
+takes @log@'s words first, so only a prefix such as @wmonad lo@ reaches
+this mode, which passes its words on in order. A flag after such a prefix
+is refused here, since this mode knows no flags.
+-}
+logMode :: Mode Parse
+logMode =
+    mode
+        logWord
+        (Parsed (ShowLog []))
+        ( "Show the last session's log, as the compositor's stderr shows it."
+            <> " Run wmonad log --help for its flags: --json, --last N and --since SPAN."
+        )
+        (flagArg addLogWord "[FLAGS...]")
+        []
+
+-- | Add a word to the ones @wmonad log@ passes on.
+addLogWord :: String -> Parse -> Either String Parse
+addLogWord word = \case
+    Parsed (ShowLog args) -> Right (Parsed (ShowLog (args <> [word])))
+    other -> Right other
 
 -- | @wmonad version@.
 versionMode :: Mode Parse
@@ -188,6 +223,8 @@ msgMode =
             <> ". log-level alone prints the live log filter; with DIRECTIVES,"
             <> " such as comp.input=debug wm=trace, it changes the filter, and"
             <> " with --reset it restores the filter the session started with."
+            <> " settled replies once the WM has answered every event so far."
+            <> " Every request gives up after five seconds."
             <> " Exits 1 when the compositor refuses it, 2 on a wrong command"
             <> " line, and 3 when no reply comes."
         )

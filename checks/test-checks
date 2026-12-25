@@ -385,6 +385,36 @@ for asserts in "@?= 3" "@=? 3" "@? \"m\"" "=== 3" "/== 3"; do
     callstack bad "a helper that asserts with ${asserts%% *}" \
         $'bad :: Int -> IO ()\nbad x = x '"$asserts"
 done
+callstack pass "a helper whose parameter is named failure" \
+    $'whyLine :: HelloFailure -> String\nwhyLine failure = "wmonad: error: " <> failureMessage failure'
+callstack pass "a helper whose second parameter is named failure" \
+    $'two :: Int -> String -> String\ntwo n failure = show n <> failure'
+callstack pass "a helper that binds failure inside a parameter's pattern" \
+    $'wrapped :: Maybe String -> String\nwrapped (Just failure) = failure\nwrapped Nothing = ""'
+callstack pass "a helper that binds failure by a record pun in a parameter" \
+    $'pun :: R -> String\npun R{failure} = failure'
+callstack pass "a helper that binds failure deep inside a do bind's pattern" \
+    $'dt :: IO (Int, Maybe String) -> IO String\ndt act = do\n    (n, Just failure) <- act\n    pure (show n <> failure)'
+callstack pass "a helper that binds failure in a lambda" \
+    $'lam :: Int -> String\nlam x = (\\failure -> failure) (show x)'
+callstack pass "a helper that binds failure in a case alternative" \
+    $'cas :: Maybe String -> String\ncas m = case m of\n    Just failure -> failure\n    Nothing -> ""'
+callstack pass "a helper that binds failure in a do bind" \
+    $'dob :: IO String -> IO String\ndob act = do\n    failure <- act\n    pure failure'
+callstack pass "a helper that binds failure in a pattern guard" \
+    $'gd :: Maybe String -> String\ngd m\n    | Just failure <- m = failure\n    | otherwise = ""'
+callstack pass "a helper that binds failure in a let" \
+    $'lt :: Int -> String\nlt x = let failure = show x in failure'
+callstack pass "a helper that binds failure in a where" \
+    $'wh :: Int -> String\nwh x = failure\n  where\n    failure = show x'
+callstack pass "a helper that defines a function failure in a where" \
+    $'whf :: Int -> String\nwhf x = failure x\n  where\n    failure n = show n'
+callstack bad "a helper with a parameter named failure that asserts" \
+    $'bad :: String -> IO ()\nbad failure = assertBool failure False'
+callstack bad "a helper with a parameter named failures that calls failure" \
+    $'bad :: [String] -> IO ()\nbad failures = failure (unwords failures)'
+callstack bad "a helper that calls failure and binds another name in a where" \
+    $'bad :: Int -> IO ()\nbad x = failure y\n  where\n    y = show x'
 for fails in failure expectationFailure; do
     callstack bad "a helper that calls $fails" \
         $'bad :: Int -> IO ()\nbad x = '"$fails"$' (show x)'

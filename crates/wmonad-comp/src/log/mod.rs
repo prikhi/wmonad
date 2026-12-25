@@ -15,7 +15,9 @@ mod golden;
 mod hub;
 mod jsonl;
 mod layer;
+mod read;
 mod record;
+mod show;
 mod sink;
 mod start;
 mod stderr;
@@ -29,8 +31,12 @@ pub use hub::{
 };
 pub use jsonl::{JsonlCaps, JsonlError, JsonlSink, KEEP_FILES, LATEST, ROTATE_BYTES, log_dir};
 pub use layer::HubLayer;
+pub use read::{ReadError, Stored, read_line};
 pub use record::{
     Draft, Level, Location, LogRecord, MESSAGE_MAX, Process, TARGET_MAX, Target, TargetError, Value,
+};
+pub use show::{
+    LatestError, Query, ShowError, Shown, SinceError, latest_log, parse_since, show, show_latest,
 };
 pub use sink::{QueueCaps, Sink};
 pub use start::{

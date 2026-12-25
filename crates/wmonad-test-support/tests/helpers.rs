@@ -24,6 +24,7 @@ use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::Control;
 use wmonad_test_support::fs::{make_dir, mode};
 use wmonad_test_support::keys::{A, ENTER, Key, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
+use wmonad_test_support::process::{TEST_TZ, cleared_command};
 use wmonad_test_support::turns::{until_filled, until_filled_within};
 use wmonad_test_support::wm::FakeWm;
 use wmonad_test_support::wm::log::{filter_set, record};
@@ -184,6 +185,26 @@ fn waits_ask_waiting_names_what_arrived_before_a_close() {
     );
     assert_contains!("the failure's message", "closed: true", message);
     assert_contains!("the failure's message", r#"{\"rep"#, message);
+}
+
+#[test]
+fn a_cleared_command_keeps_only_the_test_time_zone_and_the_kept_variables() {
+    // Positive control: the test's own process has a HOME to drop.
+    assert_some!("the test's own HOME", std::env::var_os("HOME"));
+    let output = assert_ok!(
+        "a shell run by a cleared command",
+        cleared_command("/bin/sh")
+            .args([
+                "-c",
+                r#"printf '%s|%s|%s' "$TZ" "${HOME-unset}" "${LLVM_PROFILE_FILE-unset}""#,
+            ])
+            .output()
+    );
+    let profile = std::env::var("LLVM_PROFILE_FILE").unwrap_or_else(|_| "unset".to_owned());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!("{TEST_TZ}|unset|{profile}")
+    );
 }
 
 #[test]
