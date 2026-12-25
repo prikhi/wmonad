@@ -20,6 +20,7 @@ use wmonad_proto::generated::outputs::{Connected, Rect};
 use wmonad_proto::generated::session::{Command, Event, FRAME_CAP, ManageFinish, ManageStart};
 use wmonad_proto::generated::windows::SetGeometry;
 use wmonad_proto::wire::Framed;
+use wmonad_test_support::binary::Binary;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::Control;
 use wmonad_test_support::fs::{make_dir, mode};
@@ -205,6 +206,25 @@ fn a_cleared_command_keeps_only_the_test_time_zone_and_the_kept_variables() {
         String::from_utf8_lossy(&output.stdout),
         format!("{TEST_TZ}|unset|{profile}")
     );
+}
+
+#[test]
+fn waits_a_binary_that_exits_before_it_listens_fails_with_its_status_and_stderr() {
+    let mut command = std::process::Command::new("/bin/sh");
+    command.args(["-c", "echo no-display >&2; exit 3"]);
+    let mut binary = Binary::spawn(command);
+    let failed = assert_err!(
+        "the outcome of waiting for the socket of a binary that exits",
+        panic::catch_unwind(panic::AssertUnwindSafe(|| {
+            binary.socket(Duration::from_secs(10))
+        }))
+    );
+    let message = assert_some!(
+        "the failure's message, as a text",
+        failed.downcast_ref::<String>()
+    );
+    assert_contains!("the failure's message", "exit status: 3", message);
+    assert_contains!("the failure's message", "no-display", message);
 }
 
 #[test]
