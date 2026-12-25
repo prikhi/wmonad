@@ -7,7 +7,8 @@
 # It cannot see a helper that asserts only through another helper or by
 # throwing HUnitFailure itself, a definition with no signature of its
 # own, a helper that takes no argument, or the second of two names in one
-# signature.
+# signature. A parameter named `failure` hides the assertion of that
+# name, but a `let` or `where` binding of that name does not.
 id: call-stack
 language: haskell
 severity: error
@@ -46,10 +47,24 @@ rule:
           - has:
               field: name
               pattern: $NAME
-          - has:
-              stopBy: end
-              any:
-                - kind: variable
-                  regex: '^(assert[A-Z]\w*|failure|expectationFailure)$'
-                - kind: operator
-                  regex: '^(@\?=|@=\?|@\?|===|/==)$'
+          - any:
+              - has:
+                  stopBy: end
+                  any:
+                    - kind: variable
+                      regex: '^(assert[A-Z]\w*|expectationFailure)$'
+                    - kind: operator
+                      regex: '^(@\?=|@=\?|@\?|===|/==)$'
+              # `failure`, unless a parameter of the same name hides it.
+              - all:
+                  - has:
+                      stopBy: end
+                      kind: variable
+                      regex: '^failure$'
+                  - not:
+                      has:
+                        field: patterns
+                        has:
+                          stopBy: end
+                          kind: variable
+                          regex: '^failure$'

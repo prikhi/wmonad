@@ -385,6 +385,10 @@ for asserts in "@?= 3" "@=? 3" "@? \"m\"" "=== 3" "/== 3"; do
     callstack bad "a helper that asserts with ${asserts%% *}" \
         $'bad :: Int -> IO ()\nbad x = x '"$asserts"
 done
+callstack pass "a helper whose parameter is named failure" \
+    $'whyLine :: HelloFailure -> String\nwhyLine failure = "wmonad: error: " <> failureMessage failure'
+callstack bad "a helper with a parameter named failure that asserts" \
+    $'bad :: String -> IO ()\nbad failure = assertBool failure False'
 for fails in failure expectationFailure; do
     callstack bad "a helper that calls $fails" \
         $'bad :: Int -> IO ()\nbad x = '"$fails"$' (show x)'
