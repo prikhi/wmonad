@@ -14,7 +14,10 @@
 //! A restart asked for while a build runs follows the action's
 //! [`BusyPolicy`]: it queues one more build after the running one, aborts
 //! the running one and builds again, or is ignored. An aborted build's
-//! process group gets SIGTERM, and its result counts for nothing.
+//! process group gets SIGTERM, then SIGKILL once the grace period passes,
+//! and its result counts for nothing. When the session ends, a build that
+//! still runs is killed with its group and reaped, so that no build of an
+//! ended session writes a WM where the next session builds.
 //!
 //! The rebuild is part of the supervisor, the one part of the compositor
 //! that starts processes (`docs/agents/rust.md`).
@@ -26,21 +29,25 @@ use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::rc::Rc;
 use std::thread;
+use std::time::Duration;
 
-use rustix::process::{Pid, Signal, kill_process_group};
+use rustix::process::{Pid, Signal, WaitOptions, kill_process_group, waitpid};
 use serde::Deserialize;
 use smithay::reexports::calloop::channel::{self, Event as Line};
-use smithay::reexports::calloop::generic::Generic;
-use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction};
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+use smithay::reexports::calloop::{Error as LoopError, LoopHandle};
+use thiserror::Error;
 use tracing::{debug, error, info, warn};
 
-use super::start::{kill_and_reap, pidfd_of};
+use super::start::{kill_and_reap, pidfd_of, when_exited};
 use super::supervisor::WmCommand;
 use crate::chords::BusyPolicy;
+use crate::log::MESSAGE_MAX;
 
-/// The longest line of the build's output that is kept; the rest of a
-/// longer one is dropped.
-const LINE_MAX: usize = 64 * 1024;
+/// The longest line of the build's output that is kept, the log hub's cap
+/// on a message (`docs/architecture.md`, section 4.7); the rest of a longer
+/// one is dropped.
+const LINE_MAX: usize = MESSAGE_MAX;
 
 /// How many lines may wait for the event loop before the reader waits.
 const LINES_IN_FLIGHT: usize = 64;
@@ -93,6 +100,26 @@ fn read_said(line: &str) -> Option<Said> {
     serde_json::from_str(line).ok()
 }
 
+/// Why a build could not start. The WM keeps running.
+#[derive(Debug, Error)]
+enum StartError {
+    /// The pipe for the build's output could not be made.
+    #[error("the pipe for its output could not be made: {0}")]
+    Pipe(#[source] io::Error),
+    /// The thread that reads the build's output could not start.
+    #[error("the thread that reads its output could not start: {0}")]
+    Reader(#[source] io::Error),
+    /// The front door could not start.
+    #[error("the front door could not start: {0}")]
+    Spawn(#[source] io::Error),
+    /// The build has no pid or pidfd to watch it by. It was killed.
+    #[error("it has no pid to watch it by: {0}")]
+    Pid(#[source] io::Error),
+    /// The event loop cannot watch the build. It was killed.
+    #[error("the event loop cannot watch it: {0}")]
+    Watch(#[source] LoopError),
+}
+
 /// A WM command from its words, the program first.
 fn command_of(words: Vec<String>) -> Option<WmCommand> {
     let mut words = words.into_iter();
@@ -127,6 +154,9 @@ struct State<D: 'static> {
     handle: LoopHandle<'static, D>,
     /// The front door, whose `build --json` builds the config.
     program: PathBuf,
+    /// How long an aborted build gets to exit after SIGTERM, before
+    /// SIGKILL.
+    grace: Duration,
     /// The build that runs, if one does.
     running: Option<Running>,
     /// Whether one more build follows the running one.
@@ -164,16 +194,19 @@ struct Running {
 
 impl<D: 'static> Rebuild<D> {
     /// A rebuild that runs `program build --json` on the event loop, and
-    /// calls `restart` with the WM to start after a build.
+    /// calls `restart` with the WM to start after a build. An aborted
+    /// build gets `grace` to exit after SIGTERM.
     pub fn new(
         handle: &LoopHandle<'static, D>,
         program: PathBuf,
+        grace: Duration,
         restart: impl FnMut(WmCommand, &mut D) + 'static,
     ) -> Self {
         Self(Rc::new(Shared {
             state: RefCell::new(State {
                 handle: handle.clone(),
                 program,
+                grace,
                 running: None,
                 again: false,
                 builds: 0,
@@ -201,18 +234,70 @@ impl<D: 'static> Rebuild<D> {
             BusyPolicy::Abort => {
                 *again = true;
                 running.aborted = true;
+                let id = running.id;
+                drop(state);
                 info!("aborting the running build of the config to build it again");
-                // Until it is reaped, its pid is its group's, and no other.
-                if matches!(running.reap, Reap::Waiting)
-                    && let Err(err) = kill_process_group(running.pid, Signal::TERM)
-                {
-                    debug!(%err, "could not signal the build");
-                }
+                signal_build(&self.0, id, Signal::TERM);
+                self.kill_later(id);
             }
             BusyPolicy::Ignore => {
                 info!("a build of the config runs; this restart is ignored");
             }
         }
+    }
+
+    /// Kill the aborted build `id` with its group once the grace period
+    /// passes, if it still runs then.
+    fn kill_later(&self, id: u64) {
+        let (handle, grace) = {
+            let state = self.0.state.borrow();
+            (state.handle.clone(), state.grace)
+        };
+        let shared = Rc::clone(&self.0);
+        let timer = handle.insert_source(Timer::from_duration(grace), move |_, (), _| {
+            signal_build(&shared, id, Signal::KILL);
+            TimeoutAction::Drop
+        });
+        if let Err(err) = timer {
+            warn!(err = %err.error, "could not time the aborted build's grace period; killing it");
+            signal_build(&self.0, id, Signal::KILL);
+        }
+    }
+
+    /// End a build that still runs, with every process of its group, and
+    /// reap it, as the session ends. Nothing of it applies from then on.
+    pub fn end(&self) {
+        let Some(running) = self.0.state.borrow_mut().running.take() else {
+            return;
+        };
+        if !matches!(running.reap, Reap::Waiting) {
+            return;
+        }
+        info!("the session ends during a build of the config; killing the build");
+        if let Err(err) = kill_process_group(running.pid, Signal::KILL) {
+            debug!(%err, "could not kill the build");
+        }
+        if let Err(err) = waitpid(Some(running.pid), WaitOptions::empty()) {
+            debug!(%err, "could not reap the build");
+        }
+    }
+}
+
+/// Send `signal` to the build `id` and every process of its group, while
+/// it runs and nothing reaped it: until then its pid is its group's, and
+/// no other process's.
+fn signal_build<D: 'static>(shared: &Rc<Shared<D>>, id: u64, signal: Signal) {
+    let pid = shared
+        .state
+        .borrow()
+        .running
+        .as_ref()
+        .filter(|running| running.id == id && matches!(running.reap, Reap::Waiting))
+        .map(|running| running.pid);
+    if let Some(pid) = pid
+        && let Err(err) = kill_process_group(pid, signal)
+    {
+        debug!(%err, ?signal, "could not signal the build");
     }
 }
 
@@ -225,7 +310,7 @@ fn start<D: 'static>(shared: &Rc<Shared<D>>) {
 }
 
 /// Start a build, and watch its output and its exit.
-fn try_start<D: 'static>(shared: &Rc<Shared<D>>) -> io::Result<()> {
+fn try_start<D: 'static>(shared: &Rc<Shared<D>>) -> Result<(), StartError> {
     let (handle, program, id) = {
         let mut state = shared.state.borrow_mut();
         state.builds += 1;
@@ -234,12 +319,13 @@ fn try_start<D: 'static>(shared: &Rc<Shared<D>>) -> io::Result<()> {
     // Std makes the pipe close-on-exec. The reader starts first: when the
     // build then cannot start, the `Command` drops the write end and the
     // reader ends at end of file.
-    let (pipe, writes) = io::pipe()?;
-    let stderr = writes.try_clone()?;
+    let (pipe, writes) = io::pipe().map_err(StartError::Pipe)?;
+    let stderr = writes.try_clone().map_err(StartError::Pipe)?;
     let (sender, lines) = channel::sync_channel(LINES_IN_FLIGHT);
     thread::Builder::new()
         .name("wm-build-output".to_owned())
-        .spawn(move || read_lines(pipe, |line| sender.send(line).is_ok()))?;
+        .spawn(move || read_lines(pipe, |line| sender.send(line).is_ok()))
+        .map_err(StartError::Reader)?;
     let mut command = Command::new(&program);
     command
         .args(["build", "--json"])
@@ -247,7 +333,7 @@ fn try_start<D: 'static>(shared: &Rc<Shared<D>>) -> io::Result<()> {
         .stdout(writes)
         .stderr(stderr)
         .process_group(0);
-    let mut child = command.spawn()?;
+    let mut child = command.spawn().map_err(StartError::Spawn)?;
     // The write ends go with the `Command`, so only the build holds them
     // and the reader sees end of file when it exits.
     drop(command);
@@ -255,7 +341,7 @@ fn try_start<D: 'static>(shared: &Rc<Shared<D>>) -> io::Result<()> {
         Ok(pid) => pid,
         Err(err) => {
             kill_and_reap(&mut child);
-            return Err(err);
+            return Err(StartError::Pid(err));
         }
     };
     info!(pid = child.id(), program = %program.display(), "started the config's build");
@@ -278,7 +364,7 @@ fn try_start<D: 'static>(shared: &Rc<Shared<D>>) -> io::Result<()> {
     if let Err(err) = inserted {
         kill_and_reap(&mut child);
         shared.state.borrow_mut().running = None;
-        return Err(io::Error::other(err.error));
+        return Err(StartError::Watch(err.error));
     }
     watch(shared, id, child)
 }
@@ -290,7 +376,7 @@ fn pid_of(child: &Child) -> io::Result<Pid> {
 }
 
 /// Reap the build once its pidfd says it exited.
-fn watch<D: 'static>(shared: &Rc<Shared<D>>, id: u64, mut child: Child) -> io::Result<()> {
+fn watch<D: 'static>(shared: &Rc<Shared<D>>, id: u64, mut child: Child) -> Result<(), StartError> {
     let handle = shared.state.borrow().handle.clone();
     let pidfd = match pidfd_of(&child) {
         Ok(pidfd) => pidfd,
@@ -298,42 +384,25 @@ fn watch<D: 'static>(shared: &Rc<Shared<D>>, id: u64, mut child: Child) -> io::R
             // Without a pidfd nothing can tell when it exits: end it here.
             let status = kill_and_reap(&mut child);
             exited(shared, id, killed(status));
-            return Err(err);
+            return Err(StartError::Pid(err));
         }
     };
-    let slot = Rc::new(RefCell::new(Some(child)));
-    let watched = Rc::clone(&slot);
     let reaped = Rc::clone(shared);
-    let inserted = handle.insert_source(
-        Generic::new(pidfd, Interest::READ, Mode::Level),
-        move |_, _, data| {
-            let mut held = watched.borrow_mut();
-            let Some(running) = held.as_mut() else {
-                return Ok(PostAction::Remove);
-            };
-            let status = match running.try_wait() {
-                Ok(Some(status)) => Reap::Exited(status),
-                Ok(None) => return Ok(PostAction::Continue),
-                Err(err) => {
-                    // Only a child that is not ours fails here, so watching
-                    // on would spin; stop, and say so.
-                    error!(%err, "could not reap the config's build");
-                    Reap::Lost
-                }
-            };
-            *held = None;
-            drop(held);
-            exited(&reaped, id, status);
-            finish_if_done(&reaped, id, data);
-            Ok(PostAction::Remove)
-        },
-    );
-    if let Err(err) = inserted {
-        if let Some(mut running) = slot.borrow_mut().take() {
-            let status = kill_and_reap(&mut running);
-            exited(shared, id, killed(status));
-        }
-        return Err(io::Error::other(err.error));
+    let watched = when_exited(&handle, child, pidfd, move |exit, data| {
+        let reap = match exit {
+            Ok(status) => Reap::Exited(status),
+            Err(err) => {
+                error!(%err, "could not reap the config's build");
+                Reap::Lost
+            }
+        };
+        exited(&reaped, id, reap);
+        finish_if_done(&reaped, id, data);
+    });
+    if let Err((mut running, err)) = watched {
+        let status = kill_and_reap(&mut running);
+        exited(shared, id, killed(status));
+        return Err(StartError::Watch(err));
     }
     Ok(())
 }

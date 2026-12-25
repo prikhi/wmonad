@@ -21,9 +21,12 @@ import WMonad.Cli.Build (Message (Message), Severity (Failure, Notice, Success, 
 showHelp :: String -> IO ()
 showHelp = putStr
 
--- | Print a reply on stdout, as one line.
+{- | Print a reply on stdout, as one line, at once: a reader on a pipe,
+such as the compositor reading @wmonad build --json@, gets each line as it
+comes.
+-}
 showReply :: ByteString -> IO ()
-showReply = BLC.putStrLn
+showReply reply = BLC.putStrLn reply *> hFlush stdout
 
 -- | Print an error on stderr, as written.
 showError :: String -> IO ()

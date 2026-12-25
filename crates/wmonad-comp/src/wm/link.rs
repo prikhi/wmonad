@@ -117,6 +117,15 @@ impl Drop for Flood {
     }
 }
 
+impl Drop for WmLink {
+    /// The session ends: a build of the config that still runs ends too.
+    fn drop(&mut self) {
+        if let Some(rebuild) = &self.rebuild {
+            rebuild.end();
+        }
+    }
+}
+
 impl WmLink {
     /// Tell the WM, if one is joined.
     fn push(&self, event: Event) {
@@ -481,11 +490,12 @@ impl Comp {
         self.wm.supervising = true;
         let clock = SystemClock::new();
         let joining = handle.clone();
+        let times = StartTimes::default();
         let restarter = supervise(
             handle,
             vec![command],
             SupervisorSettings {
-                times: StartTimes::default(),
+                times,
                 restarts: RestartPolicy::default(),
                 ours: ours(),
                 facts: SessionStartFacts {
@@ -510,10 +520,15 @@ impl Comp {
         );
         self.wm.rebuild = build.map(|program| {
             let restarts = restarter.clone();
-            Rebuild::new(handle, program, move |wm, session: &mut Session| {
-                session.comp.wm.supervising = true;
-                restarts.restart(Some(wm));
-            })
+            Rebuild::new(
+                handle,
+                program,
+                times.kill_grace,
+                move |wm, session: &mut Session| {
+                    session.comp.wm.supervising = true;
+                    restarts.restart(Some(wm));
+                },
+            )
         });
         self.wm.restarter = Some(restarter);
     }

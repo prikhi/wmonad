@@ -24,6 +24,18 @@ pub struct FakeBuild {
     folder: TempDir,
 }
 
+/// What a fake front door waits for before it answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gate {
+    /// Nothing: it answers at once.
+    Open,
+    /// The test opening its gate ([`FakeBuild::open_gate`]) for each run.
+    Shut,
+    /// As [`Gate::Shut`], with SIGTERM ignored, so only SIGKILL ends it
+    /// before the gate opens.
+    ShutIgnoringTerm,
+}
+
 impl FakeBuild {
     /// Says a step went well, then that the WM `wm` built.
     #[must_use]
@@ -34,16 +46,15 @@ impl FakeBuild {
                 json!({"event": "notice", "message": "building the config"}),
                 json!({"result": "built", "wm": words(wm)}),
             ],
-            false,
+            Gate::Open,
         )
     }
 
-    /// [`FakeBuild::built`], once the test opens its gate for each run:
-    /// a build that runs until the test lets it end.
+    /// Says that the WM `wm` built, once `gate` lets it.
     #[must_use]
     #[track_caller]
-    pub fn built_at_the_gate(wm: &WmCommand) -> Self {
-        Self::answering(&[json!({"result": "built", "wm": words(wm)})], true)
+    pub fn built_behind(wm: &WmCommand, gate: Gate) -> Self {
+        Self::answering(&[json!({"result": "built", "wm": words(wm)})], gate)
     }
 
     /// Says a step failed, then that the build failed, with its log.
@@ -55,7 +66,7 @@ impl FakeBuild {
                 json!({"event": "failure", "message": "wmonad.hs: parse error"}),
                 json!({"result": "failed", "message": "the build failed", "log": "/build.log"}),
             ],
-            false,
+            Gate::Open,
         )
     }
 
@@ -65,7 +76,7 @@ impl FakeBuild {
     pub fn no_config(stock: &WmCommand) -> Self {
         Self::answering(
             &[json!({"result": "no-config", "message": "no config to build", "wm": words(stock)})],
-            false,
+            Gate::Open,
         )
     }
 
@@ -73,13 +84,17 @@ impl FakeBuild {
     #[must_use]
     #[track_caller]
     pub fn no_result() -> Self {
-        Self::answering(&[json!("not an object")], false)
+        Self::answering(&[json!("not an object")], Gate::Open)
     }
 
-    /// The script that prints `lines`, one JSON value each, after waiting
-    /// at its gate when `gated`.
+    /// Prints `lines`, one JSON value each, once `gate` lets it.
+    ///
+    /// # Panics
+    ///
+    /// When its folder, its files or its gate cannot be made.
+    #[must_use]
     #[track_caller]
-    fn answering(lines: &[Value], gated: bool) -> Self {
+    pub fn answering(lines: &[Value], gate: Gate) -> Self {
         let folder = tempfile::tempdir().expect("a folder for the fake front door");
         let fake = Self { folder };
         let mut answer = String::new();
@@ -88,17 +103,21 @@ impl FakeBuild {
             answer.push('\n');
         }
         fs::write(fake.path("answer"), answer).expect("write the fake's answer");
-        if gated {
+        if gate != Gate::Open {
             let made = Command::new("mkfifo")
                 .arg(fake.path("gate"))
                 .status()
                 .expect("run mkfifo");
             assert!(made.success(), "mkfifo failed: {made}");
         }
-        let gate = if gated { "read _ <gate; " } else { "" };
+        let wait = match gate {
+            Gate::Open => "",
+            Gate::Shut => "read _ <gate; ",
+            Gate::ShutIgnoringTerm => "trap '' TERM; read _ <gate; ",
+        };
         let body = format!(
             "[ \"$PPID\" = {pid} ] || exit 0; cd '{folder}' || exit 1; \
-             echo \"$*\" >>runs; {gate}cat answer",
+             echo $$ >>pids; echo \"$*\" >>runs; {wait}cat answer",
             pid = std::process::id(),
             folder = utf8(fake.folder.path()),
         );
@@ -127,6 +146,21 @@ impl FakeBuild {
             .unwrap_or_default()
             .lines()
             .map(str::to_owned)
+            .collect()
+    }
+
+    /// The pid of each run so far, the oldest first.
+    ///
+    /// # Panics
+    ///
+    /// When a line of the fake's record is no pid.
+    #[must_use]
+    #[track_caller]
+    pub fn pids(&self) -> Vec<i32> {
+        fs::read_to_string(self.path("pids"))
+            .unwrap_or_default()
+            .lines()
+            .map(|pid| pid.parse().expect("a pid"))
             .collect()
     }
 

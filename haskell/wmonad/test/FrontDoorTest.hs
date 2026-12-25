@@ -20,7 +20,11 @@ import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileE
 import System.Environment (getExecutablePath, lookupEnv, setEnv, unsetEnv, withArgs)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
+import System.IO (hGetLine)
 import System.IO.Temp (withSystemTempDirectory)
+import System.Posix.Files (createNamedPipe)
+import System.Posix.IO (OpenMode (WriteOnly), closeFd, defaultFileFlags, fdWrite, openFd)
+import System.Process.Typed (createPipe, getStdout, setStdout, waitExitCode, withProcessTerm)
 import Test.Assert (assertContains, assertLeft, assertLeft_, assertMatch, assertNotContains, assertRight, assertRight_, matching)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
@@ -33,7 +37,7 @@ import WMonad.Runtime.Hello (helloBytes)
 import WMonad.Test.Deadline (withinDeadline)
 import WMonad.Test.FakeTool (Call (Call, callArgs), fakeToolCalls, writeFakeTool, writesAfterFlag, writesFirstArgument)
 import WMonad.Test.Socket (recvExactly)
-import WMonad.Test.StandIn (runRole, withStandIn)
+import WMonad.Test.StandIn (roleProcess, runRole, withStandIn)
 
 tests :: TestTree
 tests =
@@ -77,6 +81,7 @@ tests =
                 , testCase "wmonad build --json reports each step, then the WM that built" buildJsonBuilt
                 , testCase "wmonad build --json reports a failed build with its log, and exits 1" buildJsonFailed
                 , testCase "wmonad build --json with no config says so, names the stock WM, and exits 1" buildJsonNoConfig
+                , testCase "wmonad build --json writes each step as it happens" buildJsonStreams
                 , testCase "wmonad log becomes the compositor's log with its flags" showsLog
                 , testCase "wmonad log without a compositor exits 1" logWithoutCompositor
                 ]
@@ -402,17 +407,44 @@ runFrontDoorAs role extra (env, bin) = do
 exit code and each line it printed, as JSON.
 -}
 runBuildJson :: (HasCallStack) => Scratch -> IO (ExitCode, [Aeson.Value])
-runBuildJson (env, bin) = do
-    (code, out, _) <-
-        runRole
-            "front-door-build-json"
-            [ ("HOME", envHome env)
-            , ("XDG_CONFIG_HOME", envHome env)
-            , ("XDG_STATE_HOME", envHome env </> "xdg-state")
-            , ("PATH", bin)
-            ]
-    decoded <- traverse (assertRight "a line of wmonad build --json" . Aeson.eitherDecodeStrict . TE.encodeUtf8 . T.pack) (filter (not . null) (lines out))
+runBuildJson scratch = do
+    (code, out, _) <- runRole "front-door-build-json" (buildVariables scratch)
+    decoded <- traverse jsonLine (filter (not . null) (lines out))
     pure (code, decoded)
+
+-- | The variables the @wmonad build --json@ stand-in runs with.
+buildVariables :: Scratch -> [(String, String)]
+buildVariables (env, bin) =
+    [ ("HOME", envHome env)
+    , ("XDG_CONFIG_HOME", envHome env)
+    , ("XDG_STATE_HOME", envHome env </> "xdg-state")
+    , ("PATH", bin)
+    ]
+
+-- | One line of @wmonad build --json@, as JSON.
+jsonLine :: (HasCallStack) => String -> IO Aeson.Value
+jsonLine = assertRight "a line of wmonad build --json" . Aeson.eitherDecodeStrict . TE.encodeUtf8 . T.pack
+
+{- | Each step of @wmonad build --json@ reaches its reader as it happens:
+the first comes while the build's tool still runs, held at a gate.
+-}
+buildJsonStreams :: Assertion
+buildJsonStreams = withScratch $ \scratch@(env, bin) -> do
+    standInConfigFile env
+    let gate = bin </> "gate"
+    createNamedPipe gate 0o600
+    _ <- writeFakeTool bin "ghc" ("read _ <'" <> gate <> "'\nexit 1")
+    config <- setStdout createPipe <$> roleProcess "front-door-build-json" (buildVariables scratch)
+    withProcessTerm config $ \running -> do
+        first <- withinDeadline (pure "waiting for the first step of wmonad build --json") (hGetLine (getStdout running)) >>= jsonLine
+        field "event" first @?= textField "notice"
+        -- A blocking open waits for the fake tool to open its end.
+        withinDeadline (pure "opening the fake tool's gate") $ do
+            end <- openFd gate WriteOnly defaultFileFlags
+            _ <- fdWrite end "\n"
+            closeFd end
+        code <- withinDeadline (pure "waiting for wmonad build --json to end") (waitExitCode running)
+        code @?= ExitFailure 1
 
 buildJsonBuilt :: Assertion
 buildJsonBuilt = withScratch $ \scratch@(env, bin) -> do

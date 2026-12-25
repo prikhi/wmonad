@@ -17,6 +17,7 @@
 
 use std::path::{Path, PathBuf};
 
+use serde_json::json;
 use smithay::input::keyboard::Keysym;
 use wmonad_comp::chords::{BusyPolicy, Chord, Mods, ReservedAction, ReservedChords};
 use wmonad_comp::headless::Headless;
@@ -24,7 +25,7 @@ use wmonad_comp::log::{Draft, Hub, Level, Value};
 use wmonad_comp::wm::supervisor::WmCommand;
 use wmonad_proto::generated::session::{HelloAck, ManageStart, SessionStart};
 use wmonad_proto::wire::Framed;
-use wmonad_test_support::build::FakeBuild;
+use wmonad_test_support::build::{FakeBuild, Gate};
 use wmonad_test_support::keys::{LEFT_ALT, LEFT_META, Q, R, chord};
 use wmonad_test_support::log::{capturing, field};
 use wmonad_test_support::turns::until_filled;
@@ -293,7 +294,7 @@ fn waits_with_no_front_door_mod_q_starts_the_same_wm_again() {
 fn waits_mod_q_during_a_build_queues_one_more_build_after_it() {
     capturing("info", |hub| {
         let mut rig = Rig::new(hub);
-        let started = rig.start(FakeBuild::built_at_the_gate);
+        let started = rig.start(|wm: &WmCommand| FakeBuild::built_behind(wm, Gate::Shut));
         let build = &started.build;
 
         rig.mod_q();
@@ -316,11 +317,11 @@ fn waits_mod_q_during_a_build_queues_one_more_build_after_it() {
     });
 }
 
-/// A restart with `busy` while a gated build runs, through a chord that
-/// a config binds, alt+r. The rig and what it started, for the test to
-/// read.
+/// A restart with `busy` while a build runs at `gate`, through a chord
+/// that a config binds, alt+r. The rig and what it started, for the test
+/// to read.
 #[track_caller]
-fn while_building(hub: &Hub, busy: BusyPolicy) -> (Rig<'_>, Started) {
+fn while_building(hub: &Hub, busy: BusyPolicy, gate: Gate) -> (Rig<'_>, Started) {
     let mut rig = Rig::new(hub);
     rig.headless.set_reserved_chords(ReservedChords::new(vec![
         (
@@ -344,7 +345,7 @@ fn while_building(hub: &Hub, busy: BusyPolicy) -> (Rig<'_>, Started) {
             ReservedAction::RestartWm(busy),
         ),
     ]));
-    let started = rig.start(FakeBuild::built_at_the_gate);
+    let started = rig.start(|wm: &WmCommand| FakeBuild::built_behind(wm, gate));
     rig.mod_q();
     rig.ran(&started.build, 1);
     assert_eq!(
@@ -357,7 +358,7 @@ fn while_building(hub: &Hub, busy: BusyPolicy) -> (Rig<'_>, Started) {
 #[test]
 fn waits_abort_ends_the_running_build_and_builds_again() {
     capturing("info", |hub| {
-        let (mut rig, started) = while_building(hub, BusyPolicy::Abort);
+        let (mut rig, started) = while_building(hub, BusyPolicy::Abort, Gate::Shut);
         // The first build ends at its gate, unanswered, and counts for
         // nothing; the second waits there.
         rig.until_logged("the aborted build of the config ended", 1);
@@ -373,7 +374,7 @@ fn waits_abort_ends_the_running_build_and_builds_again() {
 #[test]
 fn waits_ignore_lets_the_running_build_go_on_alone() {
     capturing("info", |hub| {
-        let (mut rig, started) = while_building(hub, BusyPolicy::Ignore);
+        let (mut rig, started) = while_building(hub, BusyPolicy::Ignore, Gate::Shut);
         assert_eq!(
             rig.logged("a build of the config runs; this restart is ignored")
                 .len(),
@@ -388,5 +389,73 @@ fn waits_ignore_lets_the_running_build_go_on_alone() {
                 .len(),
             0
         );
+    });
+}
+
+#[test]
+fn waits_abort_kills_a_build_that_ignores_sigterm_once_its_grace_passes() {
+    capturing("info", |hub| {
+        let (mut rig, started) = while_building(hub, BusyPolicy::Abort, Gate::ShutIgnoringTerm);
+        // SIGTERM leaves it at its gate; SIGKILL ends it.
+        rig.until_logged("the aborted build of the config ended", 1);
+        rig.ran(&started.build, 2);
+        started.build.open_gate();
+        rig.until_logged(BUILT, 1);
+        rig.joined(&started.new);
+    });
+}
+
+#[test]
+fn waits_a_front_door_that_cannot_start_keeps_the_old_wm() {
+    capturing("info", |hub| {
+        let mut rig = Rig::new(hub);
+        let (old, old_record) = rig.wm("old");
+        let missing = rig.folder.path().join("no-such-front-door");
+        rig.headless.supervise_wm_rebuilt_by(old, missing);
+        rig.joined(&old_record);
+
+        rig.mod_q();
+        let refused = rig.until_logged(
+            "the config's build could not start; the WM keeps running",
+            1,
+        );
+        assert_eq!(refused.level, Level::Warn);
+        assert_eq!(rig.logged("ending the WM for its restart").len(), 0);
+        assert_eq!(starts(&old_record), 1);
+    });
+}
+
+#[test]
+fn waits_a_build_that_names_no_wm_keeps_the_old_wm() {
+    capturing("info", |hub| {
+        let mut rig = Rig::new(hub);
+        let started = rig
+            .start(|_| FakeBuild::answering(&[json!({"result": "built", "wm": []})], Gate::Open));
+
+        rig.mod_q();
+        let refused = rig.until_logged("the config's build named no WM; the WM keeps running", 1);
+        assert_eq!(refused.level, Level::Warn);
+        assert_eq!(rig.logged("ending the WM for its restart").len(), 0);
+        assert_eq!(starts(&started.old), 1);
+    });
+}
+
+#[test]
+fn waits_a_build_that_runs_when_the_session_ends_is_killed_and_reaped() {
+    capturing("info", |hub| {
+        let mut rig = Rig::new(hub);
+        let started =
+            rig.start(|wm: &WmCommand| FakeBuild::built_behind(wm, Gate::ShutIgnoringTerm));
+        rig.mod_q();
+        rig.ran(&started.build, 1);
+        let [pid] = started.build.pids()[..] else {
+            panic!("one run of the build, with its pid");
+        };
+        let alive = Path::new("/proc").join(pid.to_string());
+        assert!(alive.exists(), "the build runs before the session ends");
+
+        drop(rig);
+        // Reaped, so gone from /proc, not a zombie.
+        assert!(!alive.exists(), "the build is gone once the session ended");
     });
 }
