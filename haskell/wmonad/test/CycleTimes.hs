@@ -39,11 +39,10 @@ import Text.Read (readMaybe)
 import WMonad.Core (defaultConfig)
 import WMonad.Core.Model (Model)
 import WMonad.Protocol.Generated.Session qualified as S
-import WMonad.Protocol.Generated.Windows qualified as W
 import WMonad.Test.Console (sayLine)
 import WMonad.Test.Cycle (cycleModel, cycleStep, heldWindows, placedWindows)
 import WMonad.Test.FakeCompositor (Served (servedResult), manageCycle, withFakeCompositor)
-import WMonad.Test.Session (connected, opened)
+import WMonad.Test.Session (closed, connected, opened)
 import WMonad.Test.StandIn (runRole)
 
 -- | The role and what it runs.
@@ -109,7 +108,7 @@ wire count = do
         let firstPlaced = length [() | S.CommandSetGeometry _ <- first]
         when (firstPlaced < 100) (fail ("the first cycle placed " <> show firstPlaced <> " of 100 windows"))
         forM [1 .. count] $ \i -> do
-            let event = if odd i then opened churned else S.EventWindowClosed (W.Closed churned)
+            let event = if odd i then opened churned else closed churned
             timed (either (fail . show) (const (pure ())) =<< manageCycle fake [event])
     pure (servedResult served)
 
