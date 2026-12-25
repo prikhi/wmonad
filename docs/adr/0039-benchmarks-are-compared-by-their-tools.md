@@ -40,7 +40,9 @@ is weaker than tango's (Consequences).
 and builds its benchmarks there, with a build folder of its own that
 stays between runs. Then it runs each tool's comparison: tango's
 `compare` for each Rust bench target, and the Haskell benchmark with
-`--csv` on the base and `--baseline` on the branch. It adds no
+`--csv` on the base and `--baseline` on the branch. Before those, it
+runs the same comparisons of the base against itself, which show the
+noise of the machine they run on. It adds no
 statistics and no rounds of its own, and it prints the tools' tables
 as they are. It fails only when a side cannot build or run, never on a
 slower benchmark.
@@ -66,8 +68,8 @@ false`, and the Rust flake check runs each bench binary once with
   the crate (`src/stats/mod.rs:14`). Comparing divan runs means parsing
   a table meant for people.
 - tango-bench 0.9.0: `compare BASE-BINARY` pairs the two binaries'
-  samples. `--noise-threshold` sets the change it calls noise (default
-  0.5%), and `-d DIR` dumps the raw samples as CSV
+  samples. `--noise-threshold` sets the change it calls noise, and `-d
+  DIR` dumps the raw samples as CSV
   (<https://github.com/bazhenov/tango>, README, "Runner arguments",
   read 2026-12-24).
 - tango-bench spike, a scratch crate with two benchmarks (2026-12-24):
@@ -85,8 +87,12 @@ false`, and the Rust flake check runs each bench binary once with
   whose benchmark code is the same, while another build ran on the
   machine (2026-12-24): tango marked 8 of the 16 Rust rows as changed,
   from -13.9% to +4.8%, and tasty-bench marked all 8 Haskell rows the
-  same. tango's own threshold (`--noise-threshold`, 1% in its code) is
-  below this machine's noise.
+  same. tango's own threshold is below this machine's noise: its
+  `--noise-threshold` defaults to 1% (`src/cli.rs:81-83`), and each
+  benchmark runs for 100 ms (`src/cli.rs:216`). Its README says 0.5%.
+- A tango binary compared against itself (`codec compare codec`,
+  2026-12-24) marked 3 of its 8 rows, from -4.3% to +3.9%, and exited 1
+  with no `Error:` line, as a slower benchmark does.
 - tango-bench 0.9.0 exits 1 when a benchmark is slower and marked
   (`src/cli.rs:570-571`), and a failed run of its `main` exits 1 too,
   with an `Error:` line on stderr. Two spikes (2026-12-24): a base that
@@ -139,10 +145,16 @@ kept elsewhere.
   marks a row slower only outside twice its spread, which hides small
   changes. If the Haskell rows prove too noisy to read, rounds of our
   own come back for Haskell first.
-- Box 3 of #16 runs the recipe on each pull request and posts the
-  tables. The noise threshold it names is tango's `--noise-threshold`
-  and tasty-bench's spread, measured on GitHub's runners before the
-  report trusts them. Until then a marked tango row is a lead, not a
+- Box 3 of #16 runs `just pr-report` on each pull request, in a CI job
+  beside `check`. No branch rule requires the job, and it never fails
+  the run. It posts its tables as one comment, which each push updates
+  (the owner: "sure"). The owner's agents read that comment before they arm
+  auto-merge, so the report is acted on, not only kept ("do you want it
+  as something to act on? if so, do what you need to do to make that
+  so").
+- The noise threshold the report names is that of each run:
+  `bench-compare` first compares BASE with itself, through the same two
+  tools, on the same machine. A change no larger than that noise is no
   change.
 - tango exits 1 for a slower benchmark and for a failure alike. The
   recipe tells them apart by the `Error:` line a failure prints, says
@@ -159,3 +171,10 @@ kept elsewhere.
   "sure").
 - A tango binary run with no command only lists its benchmarks, so `just
   bench` runs each one's `solo`.
+
+## Amendments
+
+- 2026-12-24: added the pull-request report: the noise pass of the base
+  against itself, the never-required CI job, and the report read before
+  auto-merge. Corrected tango's default threshold to 1%, from its code
+  (#16).

@@ -109,3 +109,84 @@ jobs:
           for path in $inputs; do
             nix-store --add-root "$roots/input-${path##*/}" -r "$path" >/dev/null
           done
+
+  # The pull request's benchmarks and coverage against its base
+  # (`just pr-report`, docs/agents/testing.md "Measuring"), as one comment
+  # that each push updates. No branch rule requires this job, and each step
+  # goes on when it fails, so the job ends green: the owner's agents read
+  # the comment before they arm auto-merge (docs/agents/commits-and-prs.md).
+  # On a fork's pull request the token cannot write, so only the job
+  # summary shows the report.
+  report:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    # Both sides build outside Nix's cache, twice each: for the benchmarks
+    # and for coverage. If a report outgrows this, build the sides through
+    # the flake so the base comes from master's cache.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      MARKER: "<!-- wmonad-report -->"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The checkout is the merge commit; its first parent is the base
+      # branch. A change outside the code, its build and its tests' inputs
+      # gets no report.
+      - name: Code changed
+        id: changed
+        continue-on-error: true
+        run: |
+          git fetch --no-tags --deepen=1
+          if git diff --quiet HEAD^1 -- crates haskell protocol nix checks examples .config .github/workflows Cargo.toml Cargo.lock rust-toolchain.toml cabal.project flake.nix flake.lock justfile; then
+            echo code=no >>"$GITHUB_OUTPUT"
+            printf '%s\n' "$MARKER" '## Benchmarks and coverage' '' 'No report: this pull request changes no code, no build and no test input.' >"$RUNNER_TEMP/report.md"
+          else
+            echo code=yes >>"$GITHUB_OUTPUT"
+          fi
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        if: steps.changed.outputs.code == 'yes'
+        continue-on-error: true
+      # Restores master's newest Nix store, as the check job does, and never
+      # saves one.
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        if: steps.changed.outputs.code == 'yes'
+        continue-on-error: true
+        with:
+          primary-key: nix-${{ runner.os }}-${{ github.sha }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-
+          save: false
+      - name: Report
+        if: steps.changed.outputs.code == 'yes'
+        continue-on-error: true
+        run: nix develop -c just pr-report HEAD^1 "$RUNNER_TEMP/report.md" "${{ github.event.pull_request.head.sha }}"
+      # A run that a newer push cancelled posts nothing, so it never
+      # replaces the newer run's report. GitHub refuses a comment over
+      # 65,536 characters.
+      - name: Post the report
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ ! -s "$RUNNER_TEMP/report.md" ]; then
+            printf '%s\n' "$MARKER" '## Benchmarks and coverage' '' 'No report: the job failed before it wrote one; see its log.' >"$RUNNER_TEMP/report.md"
+          fi
+          if [ "$(wc -c <"$RUNNER_TEMP/report.md")" -gt 60000 ]; then
+            head -c 60000 "$RUNNER_TEMP/report.md" >"$RUNNER_TEMP/report.cut.md"
+            printf '\n```\n\nThe report is cut at 60,000 bytes; the job summary has all of it.\n' >>"$RUNNER_TEMP/report.cut.md"
+          else
+            cp "$RUNNER_TEMP/report.md" "$RUNNER_TEMP/report.cut.md"
+          fi
+          cat "$RUNNER_TEMP/report.md" >>"$GITHUB_STEP_SUMMARY"
+          ids=$(gh api --paginate "repos/$REPO/issues/$PR/comments?per_page=100" --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith(env.MARKER))) | .id')
+          id=${ids%%$'\n'*}
+          if [ -n "$id" ]; then
+            gh api --method PATCH "repos/$REPO/issues/comments/$id" -F body=@"$RUNNER_TEMP/report.cut.md" >/dev/null
+          else
+            gh pr comment "$PR" --repo "$REPO" --body-file "$RUNNER_TEMP/report.cut.md"
+          fi

@@ -124,31 +124,49 @@ bench:
 # Compare the benchmarks with those of BASE (ADR 0039), through each
 # tool's own comparison: tango's `compare` pairs each Rust bench binary
 # with BASE's, and the Haskell benchmark reads BASE's run as its
-# `--baseline`. BASE is built in a worktree under the git folder, whose
-# build folders stay between runs. Fails only when a side cannot build or
-# run, never on a slower benchmark.
+# `--baseline`. Before those, the same comparisons of BASE against
+# itself show this machine's noise. BASE is built in a worktree under
+# the git folder, whose build folders stay between runs. Fails only when
+# a side cannot build or run, never on a slower benchmark.
 bench-compare BASE:
     #!/usr/bin/env bash
     set -euo pipefail
-    base=$(git rev-parse --verify '{{ BASE }}^{commit}')
-    out=$(git rev-parse --path-format=absolute --git-common-dir)/bench-base
-    tree=$out/tree
-    mkdir -p "$out"
-    git worktree remove --force "$tree" 2>/dev/null || true
-    git worktree add --quiet --detach "$tree" "$base"
+    tree=$({{ just_executable() }} _base-tree '{{ BASE }}')
     trap 'git worktree remove --force "$tree"' EXIT
-    # Each tree's Rust bench binaries, as "NAME PATH" lines: cargo names
-    # each one it builds on a line "Executable benches/NAME.rs (PATH)".
+    out=${tree%/tree}
+    base=$(git -C "$tree" rev-parse HEAD)
+    # Each tree's Rust bench binaries, as "NAME PATH" lines in
+    # $out/rust-SIDE: cargo names each one it builds on a line
+    # "Executable benches/NAME.rs (PATH)". A failed build shows the end of
+    # its log.
     binaries() {
-        cargo bench --locked --workspace --benches --no-run 2>&1 |
-            sed -n 's|^ *Executable benches/\(.*\)\.rs (\(.*\))$|\1 \2|p'
+        if ! cargo bench --locked --workspace --benches --no-run >"$out/build-$1.log" 2>&1; then
+            echo "The $1's benchmarks did not build; the end of $out/build-$1.log:"
+            tail -n 40 "$out/build-$1.log"
+            return 1
+        fi
+        sed -n 's|^ *Executable benches/\(.*\)\.rs (\(.*\))$|\1 \2|p' "$out/build-$1.log" >"$out/rust-$1"
     }
-    (cd "$tree" && CARGO_TARGET_DIR=$out/target binaries) >"$out/rust-base"
-    binaries >"$out/rust-branch"
+    (cd "$tree" && CARGO_TARGET_DIR=$out/target binaries base)
+    binaries branch
     # tango exits 1 when a benchmark is slower, marked `*`, and also when
     # it fails, such as when a benchmark panics or BASE has no tango
     # benchmarks. A failure prints an `Error:` line on stderr, as a Rust
     # `main` that returns an error does, and ends the run.
+    compare() {
+        local code=0
+        "$1" compare "$2" </dev/null 2>"$out/stderr" || code=$?
+        cat "$out/stderr" >&2
+        if ((code == 1)) && ! grep -q '^Error: ' "$out/stderr"; then
+            echo "A benchmark above is slower than $3."
+        elif ((code != 0)); then
+            exit "$code"
+        fi
+    }
+    while read -r name binary; do
+        echo "== Rust noise: $name of $base against itself"
+        compare "$binary" "$binary" "in the other run of itself"
+    done <"$out/rust-base"
     while read -r name binary; do
         echo "== Rust: $name against $base"
         candidate=$(sed -n "s|^$name ||p" "$out/rust-branch")
@@ -156,19 +174,111 @@ bench-compare BASE:
             echo "The branch has no bench target $name."
             continue
         fi
-        code=0
-        "$candidate" compare "$binary" </dev/null 2>"$out/stderr" || code=$?
-        cat "$out/stderr" >&2
-        if ((code == 1)) && ! grep -q '^Error: ' "$out/stderr"; then
-            echo "A benchmark above is slower than on $base."
-        elif ((code != 0)); then
-            exit "$code"
-        fi
+        compare "$candidate" "$binary" "on $base"
     done <"$out/rust-base"
+    hs_bench() {
+        cabal bench --offline -v0 wmonad:bench:wmonad-bench "$@"
+    }
+    (cd "$tree" && hs_bench --builddir "$out/dist-newstyle" --benchmark-options="--csv $out/haskell.csv" >/dev/null)
+    echo "== Haskell noise: wmonad-bench of $base against itself"
+    (cd "$tree" && hs_bench --builddir "$out/dist-newstyle" --benchmark-options="--baseline $out/haskell.csv")
     echo "== Haskell: wmonad-bench against $base"
-    (cd "$tree" && cabal bench --offline --builddir "$out/dist-newstyle" wmonad:bench:wmonad-bench \
-        --benchmark-options="--csv $out/haskell.csv")
-    cabal bench --offline wmonad:bench:wmonad-bench --benchmark-options="--baseline $out/haskell.csv"
+    hs_bench --benchmark-options="--baseline $out/haskell.csv"
+
+# Compare what the tests cover with what they cover on BASE: `just
+# coverage` runs in a worktree of BASE, as BASE's own recipe, and then
+# here, and each side's totals are shown. The worktree's build folders
+# are those of `bench-compare`, and stay between runs.
+coverage-compare BASE:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tree=$({{ just_executable() }} _base-tree '{{ BASE }}')
+    trap 'git worktree remove --force "$tree"' EXIT
+    out=${tree%/tree}
+    base=$(git -C "$tree" rev-parse HEAD)
+    mkdir -p "$out/dist-newstyle"
+    ln -s "$out/dist-newstyle" "$tree/dist-newstyle"
+    # Each side's run goes to a log; a failed one shows the log's end.
+    measure() {
+        if ! {{ just_executable() }} coverage >"$out/coverage-$1.log" 2>&1; then
+            echo "The $1's coverage did not run; the end of $out/coverage-$1.log:"
+            tail -n 40 "$out/coverage-$1.log"
+            return 1
+        fi
+    }
+    # A side that cannot run, such as a BASE older than the recipe, leaves
+    # the other side's totals to show, and the recipe fails at its end.
+    base_ran=1 branch_ran=1
+    (cd "$tree" && CARGO_TARGET_DIR=$out/target measure base) || base_ran=0
+    measure branch || branch_ran=0
+    # llvm-cov's summary ends in its TOTAL row: per regions, functions and
+    # lines, the count, the missed and the cover. hpc's report is a few
+    # lines of totals.
+    totals() {
+        awk '/^TOTAL/ { print "Rust: " $4 " of regions, " $7 " of functions, " $10 " of lines (" $9 " of " $8 " lines missed)" }' "$1/coverage/rust.txt"
+        echo "Haskell:"
+        cat "$1/coverage/haskell.txt"
+    }
+    if ((base_ran)); then
+        echo "== Coverage on $base"
+        totals "$tree"
+    fi
+    if ((branch_ran)); then
+        echo "== Coverage on this branch"
+        totals .
+    fi
+    ((base_ran && branch_ran))
+
+# The report a pull request gets against BASE, as Markdown in FILE
+# (docs/agents/testing.md, "Measuring"): `bench-compare` and
+# `coverage-compare`, each as it printed. Its header names BASE and HEAD,
+# the commit it reports on (CI passes the pull request's head, since it
+# measures the merge commit). A part that cannot run says so and the
+# report goes on, so this recipe fails only when FILE cannot be written.
+pr-report BASE FILE HEAD="HEAD":
+    #!/usr/bin/env bash
+    set -uo pipefail
+    base=$(git rev-parse --short --verify --quiet '{{ BASE }}^{commit}') || base='{{ BASE }}'
+    head=$(git rev-parse --short --verify --quiet '{{ HEAD }}^{commit}') || head='{{ HEAD }}'
+    # tango redraws its progress with carriage returns and clears each line
+    # it rewrites with ESC [2K, even into a file.
+    part() {
+        local code=0
+        echo '```text'
+        {{ just_executable() }} "$1" '{{ BASE }}' 2>&1 | sed 's/\x1b\[[0-9;]*[A-Za-z]//g; s/\r//g' || code=$?
+        echo '```'
+        if ((code != 0)); then
+            echo "\`just $1\` could not run (exit $code); its output is above."
+        fi
+    }
+    {
+        echo '<!-- wmonad-report -->'
+        echo "## Benchmarks and coverage of $head against $base"
+        echo
+        echo "A signal for the reviewer, never a target. tango marks a row \`*\` past its noise threshold of 1% (its default); tasty-bench marks a row outside twice its spread. Each tool's noise section compares $base with itself on the same machine: a change no larger than the noise there is no change."
+        echo
+        echo '### Benchmarks'
+        echo
+        part bench-compare
+        echo
+        echo '### Coverage'
+        echo
+        part coverage-compare
+    } >'{{ FILE }}'
+
+# Check BASE out, detached, in the worktree compare-base/tree under the
+# git folder, and print its path. The caller removes it when done; the
+# build folders beside it, in compare-base/, stay.
+[private]
+_base-tree BASE:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    base=$(git rev-parse --verify '{{ BASE }}^{commit}')
+    tree=$(git rev-parse --path-format=absolute --git-common-dir)/compare-base/tree
+    mkdir -p "${tree%/tree}"
+    git worktree remove --force "$tree" 2>/dev/null || true
+    git worktree add --quiet --detach "$tree" "$base"
+    echo "$tree"
 
 # Measure what the tests cover (docs/agents/testing.md, "Measuring"):
 # llvm-cov's summary of the Rust in coverage/rust.txt, and hpc's of the
@@ -181,7 +291,9 @@ coverage:
     # A program that a test starts, such as `wmonad version`, reads no
     # earlier tix file: reading one writes a warning to its stderr, which
     # the tests check.
-    options=(--offline --enable-tests --enable-coverage --builddir=dist-newstyle/coverage --ghc-options=-with-rtsopts=--read-tix-file=no)
+    # The test programs link statically, whatever the cabal config says, so
+    # hpc writes under one way's folder, hpc/vanilla, on every machine.
+    options=(--offline --enable-tests --enable-coverage --disable-executable-dynamic --builddir=dist-newstyle/coverage --ghc-options=-with-rtsopts=--read-tix-file=no)
     # A test suite's coverage report reads every library of the package,
     # so all of them are built before the first suite runs.
     cabal build all "${options[@]}"
@@ -193,7 +305,7 @@ coverage:
     fi
     build=${builds[0]}
     # Each run counts afresh: no tix file of an earlier run is summed.
-    rm -rf "$build"/t/*/hpc/dyn/tix
+    rm -rf "$build"/t/*/hpc/vanilla/tix
     cabal test all "${options[@]}"
     hpcdirs=() excludes=()
     mapfile -d '' dirs < <(find "$build" -type d -name mix -print0)
@@ -201,12 +313,12 @@ coverage:
         hpcdirs+=(--hpcdir="$dir")
     done
     # The test suites are measured too: leave their own modules out.
-    for unit in "$build"/t/*/build/*/*-tmp/extra-compilation-artifacts/hpc/dyn/mix/*/; do
+    for unit in "$build"/t/*/build/*/*-tmp/extra-compilation-artifacts/hpc/vanilla/mix/*/; do
         excludes+=(--exclude="$(basename "$unit"):")
     done
     tix=$(mktemp --suffix=.tix)
     trap 'rm -f "$tix"' EXIT
-    hpc sum --union "${excludes[@]}" "$build"/t/*/hpc/dyn/tix/*.tix --output="$tix"
+    hpc sum --union "${excludes[@]}" "$build"/t/*/hpc/vanilla/tix/*.tix --output="$tix"
     hpc report "$tix" "${hpcdirs[@]}" >coverage/haskell.txt
     cat coverage/rust.txt coverage/haskell.txt
 
