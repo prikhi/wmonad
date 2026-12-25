@@ -32,9 +32,8 @@ use std::process::Child;
 use std::rc::Rc;
 use std::time::Duration;
 
-use smithay::reexports::calloop::generic::Generic;
+use smithay::reexports::calloop::LoopHandle;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
-use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction};
 use tracing::{error, info, warn};
 use wmonad_proto::generated::session::{
     Clock as StartClock, HelloVersion, SessionStart, SessionStartFacts,
@@ -43,7 +42,7 @@ use wmonad_proto::generated::session::{
 use super::exchange::Agreed;
 use super::output::WmOutput;
 use super::start::{
-    HelloSide, StartFailure, StartTimes, WmStart, kill_and_reap, start_wm, terminate,
+    HelloSide, StartFailure, StartTimes, WmStart, kill_and_reap, start_wm, terminate, when_exited,
 };
 use super::tap::Tap;
 use crate::log::Clock;
@@ -494,56 +493,34 @@ fn stopper<D: 'static>(supervisor: &Rc<Supervisor<D>>, pidfd: &OwnedFd) -> WmSto
 }
 
 /// Reap the joined WM once its pidfd says it exited, and count that as a
-/// failure. Whether the WM is watched: one that cannot be is killed,
-/// reaped and counted as a failure here.
+/// failure, unless it ended for a restart. Whether the WM is watched: one
+/// that cannot be is killed, reaped and counted as a failure here.
 fn watch<D: 'static>(supervisor: &Rc<Supervisor<D>>, child: Child, pidfd: OwnedFd) -> bool {
     let handle = supervisor.state.borrow().handle.clone();
     let pid = child.id();
-    let slot = Rc::new(RefCell::new(Some(child)));
-    let watched = Rc::clone(&slot);
     let exited = Rc::clone(supervisor);
-    let inserted = handle.insert_source(
-        Generic::new(pidfd, Interest::READ, Mode::Level),
-        move |_, _, _| {
-            let mut held = watched.borrow_mut();
-            let Some(running) = held.as_mut() else {
-                return Ok(PostAction::Remove);
-            };
-            match running.try_wait() {
-                Ok(Some(status)) => {
-                    *held = None;
-                    drop(held);
-                    if take_planned(&exited) {
-                        info!(pid, %status, "the WM exited for its restart");
-                        schedule(&exited);
-                    } else {
-                        warn!(pid, %status, "the WM exited");
-                        failed(&exited);
-                    }
-                    Ok(PostAction::Remove)
-                }
-                Ok(None) => Ok(PostAction::Continue),
-                Err(err) => {
-                    // Only a child that is not ours fails here, so watching
-                    // on would spin; stop, and say so.
-                    error!(pid, %err, "could not reap the WM; it is no longer watched");
-                    *held = None;
-                    Ok(PostAction::Remove)
-                }
-            }
-        },
-    );
-    if let Err(err) = inserted {
-        // Nothing can watch the WM, so end it here: a WM no one watches
-        // could not be restarted.
-        warn!(pid, err = %err.error, "could not watch the WM; killing it");
-        if let Some(mut running) = slot.borrow_mut().take() {
-            let _ = kill_and_reap(&mut running);
+    let watched = when_exited(&handle, child, pidfd, move |reaped, _| match reaped {
+        Ok(status) if take_planned(&exited) => {
+            info!(pid, %status, "the WM exited for its restart");
+            schedule(&exited);
         }
-        failed(supervisor);
-        return false;
+        Ok(status) => {
+            warn!(pid, %status, "the WM exited");
+            failed(&exited);
+        }
+        Err(err) => error!(pid, %err, "could not reap the WM; it is no longer watched"),
+    });
+    match watched {
+        Ok(()) => true,
+        Err((mut running, err)) => {
+            // Nothing can watch the WM, so end it here: a WM no one watches
+            // could not be restarted.
+            warn!(pid, %err, "could not watch the WM; killing it");
+            let _ = kill_and_reap(&mut running);
+            failed(supervisor);
+            false
+        }
     }
-    true
 }
 
 /// Count a failure of the current WM, and start it again or step down.
