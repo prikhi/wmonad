@@ -510,7 +510,7 @@ fn discard_input(mut stream: &UnixStream) {
 /// Carry out `request` and return its reply.
 fn reply(request: Request, comp: &mut Comp) -> Value {
     match request {
-        Request::Version => json!({"reply": "version", "compositor": env!("CARGO_PKG_VERSION")}),
+        Request::Version => comp.version(),
         Request::Quit => {
             info!("quit requested on the control socket, ending the session");
             comp.loop_signal.stop();
@@ -525,6 +525,20 @@ fn reply(request: Request, comp: &mut Comp) -> Value {
 }
 
 impl Comp {
+    /// The `version` reply: the compositor's version, and the joined WM's
+    /// protocol version, as its hello agreed, and its build, as its hello
+    /// named it; the WM's part is `null` while no WM is joined.
+    fn version(&self) -> Value {
+        let wm = self.joined_wm().map(|session| {
+            let ack = session.ack();
+            json!({
+                "protocol": format!("{}.{}", ack.major, ack.minor),
+                "build": session.build(),
+            })
+        });
+        json!({"reply": "version", "compositor": env!("CARGO_PKG_VERSION"), "wm": wm})
+    }
+
     /// The `log-level` reply: the live filter after the change.
     fn log_level(&mut self, change: &LogLevel) -> Value {
         let Some(filter) = &self.log_filter else {

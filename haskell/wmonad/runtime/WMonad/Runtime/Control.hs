@@ -66,7 +66,7 @@ import WMonad.Runtime.Control.Internal (
 -- | A request the compositor answers.
 type Request :: Type
 data Request
-    = -- | The running compositor's version.
+    = -- | The running compositor's version, and its WM's, as their hello agreed.
       Version
     | -- | End the session.
       Quit

@@ -90,9 +90,10 @@ impl FakeWm {
         )
     }
 
-    /// A fake WM whose hello is done at version 1.0, and the agreement the
-    /// compositor holds for it: the compositor's end of the socket, made
-    /// non-blocking, and `rest`, what the compositor read past the hello.
+    /// A fake WM whose hello is done at version 1.0, naming no build, and
+    /// the agreement the compositor holds for it: the compositor's end of
+    /// the socket, made non-blocking, and `rest`, what the compositor read
+    /// past the hello.
     ///
     /// # Panics
     ///
@@ -106,6 +107,7 @@ impl FakeWm {
             .expect("make the compositor's end non-blocking");
         let agreed = Agreed {
             ack: HelloAck { major: 1, minor: 0 },
+            build: None,
             socket,
             rest,
         };
@@ -136,12 +138,23 @@ impl FakeWm {
     #[must_use]
     #[track_caller]
     pub fn hello_bytes(versions: Vec<HelloVersion>) -> Vec<u8> {
-        let hello = Hello {
+        Self::hello_bytes_of(&Hello {
             versions,
             build: None,
-        };
+        })
+    }
+
+    /// The bytes a WM that sends `hello` starts its stream with: the
+    /// magic, then the hello.
+    ///
+    /// # Panics
+    ///
+    /// When the hello does not encode.
+    #[must_use]
+    #[track_caller]
+    pub fn hello_bytes_of(hello: &Hello) -> Vec<u8> {
         let mut bytes = MAGIC.to_vec();
-        bytes.extend(frame::encode_frame(&hello).expect("encode the hello"));
+        bytes.extend(frame::encode_frame(hello).expect("encode the hello"));
         bytes
     }
 

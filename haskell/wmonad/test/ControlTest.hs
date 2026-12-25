@@ -1,5 +1,5 @@
 -- | Tests of the control socket client: paths, codecs and one exchange.
-module ControlTest (tests) where
+module ControlTest (tests, standIns) where
 
 import Control.Concurrent (forkIO, killThread)
 import Control.Concurrent.STM (atomically, newEmptyTMVarIO, putTMVar, readTMVar)
@@ -9,18 +9,24 @@ import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString (ByteString)
 import Data.ByteString.Char8 qualified as BC
+import Data.ByteString.Lazy.Char8 qualified as BLC
 import Data.Text qualified as T
 import GHC.Stack (HasCallStack)
 import Network.Socket
 import Network.Socket.ByteString (sendAll)
-import System.FilePath ((</>))
+import System.Directory (createDirectory)
+import System.Environment (withArgs)
+import System.Exit (ExitCode (ExitSuccess))
+import System.FilePath (takeDirectory, (</>))
 import System.IO.Error (doesNotExistErrorType, isDoesNotExistError, mkIOError)
 import System.IO.Temp (withSystemTempDirectory)
-import Test.Assert (assertContains, assertLeft_, assertMatch, assertNotContains, assertNothing, assertPredicate, matching, satisfying, withDetail)
+import Test.Assert (assertContains, assertLeft_, assertLength, assertMatch, assertNotContains, assertNothing, assertPredicate, matching, satisfying, withDetail)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
+import WMonad.Cli.Main qualified as Cli
 import WMonad.Runtime.Control
 import WMonad.Test.Socket (recvLine)
+import WMonad.Test.StandIn (runRole)
 
 tests :: TestTree
 tests =
@@ -51,7 +57,16 @@ tests =
                 , testCase "a close before the reply is an error" exchangeClosedEarly
                 , testCase "a missing socket cannot be reached" exchangeNoSocket
                 ]
+        , -- It runs @wmonad msg@ as a stand-in.
+          localOption (mkTimeout 10_000_000) $
+            testGroup
+                "wmonad msg"
+                [testCase "wmonad msg version prints the compositor's reply" msgVersionPrints]
         ]
+
+-- | Each stand-in role of these tests, and what it runs.
+standIns :: [(String, IO ())]
+standIns = [("msg-version", withArgs ["msg", "version"] Cli.main)]
 
 -- socketPath ---------------------------------------------------------------
 
@@ -101,8 +116,10 @@ requestLine = do
 
 replies :: IO ()
 replies = do
-    fields <- answered (decodeReply (BC.pack "{\"reply\":\"version\",\"compositor\":\"0.0.0\"}"))
+    fields <- answered (decodeReply (BC.pack "{\"reply\":\"version\",\"compositor\":\"0.0.0\",\"wm\":{\"protocol\":\"1.0\",\"build\":null}}"))
     KeyMap.lookup (Key.fromString "compositor") fields @?= Just (Aeson.String (T.pack "0.0.0"))
+    KeyMap.lookup (Key.fromString "wm") fields
+        @?= Just (Aeson.object [Key.fromString "protocol" Aeson..= T.pack "1.0", Key.fromString "build" Aeson..= Aeson.Null])
     decodeReply (BC.pack "{\"error\":\"busy\",\"message\":\"close one\"}")
         @?= Right (Refused (Refusal (T.pack "busy") (T.pack "close one")))
 
@@ -130,7 +147,10 @@ a way to get the request the server read.
 withServer :: Maybe [ByteString] -> (FilePath -> IO ByteString -> IO a) -> IO a
 withServer answer body =
     withSystemTempDirectory "wmonad-control" $ \dir -> do
-        let path = dir </> "wayland-test.sock"
+        -- Where 'socketPath' looks for the display wayland-test, with dir as
+        -- the runtime folder.
+        createDirectory (dir </> "wmonad")
+        let path = dir </> "wmonad" </> "wayland-test.sock"
         received <- newEmptyTMVarIO
         bracket (socket AF_UNIX Stream defaultProtocol) close $ \listener -> do
             bind listener (SockAddrUnix path)
@@ -181,3 +201,23 @@ exchangeNoSocket =
         reply <- sendRequest (dir </> "missing.sock") Version
         err <- assertMatch "the reply from a missing socket" (matching "a CannotConnect error" (\case Left (CannotConnect err) -> Just err; _ -> Nothing)) reply
         assertPredicate "the connect error" (satisfying "an error that says the socket does not exist" isDoesNotExistError) err
+
+-- wmonad msg ---------------------------------------------------------------
+
+{- | @wmonad msg version@ sends the request to the display's socket and
+prints the reply's fields as one JSON line, the WM's part included.
+-}
+msgVersionPrints :: IO ()
+msgVersionPrints = do
+    let reply = "{\"reply\":\"version\",\"compositor\":\"0.0.0\",\"wm\":{\"protocol\":\"1.0\",\"build\":\"wmonad 0.1.0\"}}"
+    withServer (Just [BC.pack (reply <> "\n")]) $ \path request -> do
+        (code, out, err) <-
+            runRole
+                "msg-version"
+                [ ("XDG_RUNTIME_DIR", takeDirectory (takeDirectory path))
+                , ("WAYLAND_DISPLAY", "wayland-test")
+                ]
+        request >>= (@?= encodeRequest Version)
+        (code, err) @?= (ExitSuccess, "")
+        assertLength "the lines wmonad msg printed" 1 (lines out)
+        Aeson.decode @Aeson.Value (BLC.pack out) @?= Aeson.decode (BLC.pack reply)
