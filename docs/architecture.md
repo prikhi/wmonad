@@ -221,7 +221,9 @@ starts the WM again at once.
 The WM's `Hello` must arrive within the **hello deadline**, a setting of
 its own, 2 s after the spawn by default. A late or undecodable hello is a
 failed start: the compositor ends the WM as it ends a hung one, and
-starts it again at once.
+starts it again at once. A refused WM first gets 500 ms to exit on its
+own, so that the reason it writes to its stderr is not cut off. Then
+come SIGTERM and SIGKILL (ADR 0034).
 
 The key that triggered a killed cycle is not replayed into the new WM.
 So a hang that the same key always triggers cannot become a crash loop.
