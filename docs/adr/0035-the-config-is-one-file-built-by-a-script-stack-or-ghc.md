@@ -33,7 +33,8 @@ published to hackage yet".
 
 ## Decision
 
-A config is one file, `~/.config/wmonad/wmonad.hs`, whose `main` is
+A config is one file, `~/.config/wmonad/wmonad.hs` (or `wmonad.hs` in
+the folder that `WMONAD_CONFIG_DIR` names), whose `main` is
 `wmonad` with its settings, such as `main = wmonad defaultConfig`.
 Modules beside it in the folder may be imported. The front door builds
 it into `$XDG_STATE_HOME/wmonad/generations/1/wmonad`, the one-slot form
@@ -58,9 +59,10 @@ config folder, so `wmonad.hs` imports the modules beside it.
    `-outputdir` and `-o` in a build folder that outlives each build,
    then the binary copied into the slot (ADR 0041). It needs the wmonad
    library in GHC's package environment, which Hackage gives from M8.
-   Before that, this route serves a library installed from a checkout,
-   and the repository's own example, which `just nested` builds in the
-   dev shell's package database.
+   Before that, this route serves a library installed from a checkout.
+   It also serves `just nested`, which puts a GHC from the flake that
+   holds the library on `PATH`. A config then builds with nothing
+   installed.
 
 A build goes to a fresh folder that replaces slot 1 only when it
 succeeds. A failed build keeps the WM that runs (section 6.2 of
@@ -157,3 +159,8 @@ untracked-files trap needs care (#454).
 - 2026-12-25: route 3 keeps its build folder and binary between builds,
   and a generation carries no build key, on the owner's acceptance of
   ADR 0041.
+- 2026-12-25: `just nested` builds the config with a GHC from the flake
+  that holds the library, on the owner's ruling on #594. The dev shell's
+  package database, which route 3 named before, has no wmonad library.
+  `WMONAD_CONFIG_DIR` names a config folder in place of
+  `~/.config/wmonad`, as xmonad's `XMONAD_CONFIG_DIR` does.

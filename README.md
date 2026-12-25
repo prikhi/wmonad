@@ -85,9 +85,16 @@ Not yet. Early builds run nested: inside a window on your existing X11
 session, so you can try wmonad without logging out. Later builds run
 from a display manager or a TTY. With no config, wmonad runs its stock
 WM. [examples/minimal/wmonad.hs](examples/minimal/wmonad.hs) holds the
-same defaults as a config to copy to `~/.config/wmonad/wmonad.hs`.
-Until wmonad is on Hackage, the copy also needs a `stack.yaml` beside it
-that names the library from git (#76).
+same defaults as a config to copy to `~/.config/wmonad/wmonad.hs`, or
+into the folder that `WMONAD_CONFIG_DIR` names.
+
+To try wmonad from a clone, run `nix develop`, then `just nested`, with
+nothing to install. It opens a nested session with your config, or with
+the stock WM when you have none. Copy the example into the config folder,
+change it, and press mod+q: `just nested` builds it with the flake's
+GHC, which holds the wmonad library. Outside `just nested`, until wmonad
+is on Hackage, the copy also needs a `stack.yaml` beside it that names
+the library from git (#76).
 
 ## Inspiration
 

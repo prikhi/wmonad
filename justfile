@@ -109,10 +109,23 @@ test-hs *pattern:
 gen:
     cargo run -q --locked -p xtask -- gen
 
-# Run the compositor nested in a window on your X11 session. Clients
-# connect through the socket it logs.
+# Run wmonad nested in a window on your X11 session, with nothing to
+# install: the front door builds the config in ~/.config/wmonad, or in
+# WMONAD_CONFIG_DIR, with the flake's GHC, which holds the wmonad library,
+# and starts the compositor with it. With no config it starts the stock
+# WM; write one there, such as a copy of examples/minimal, and mod+q
+# builds it. Clients connect through the socket the compositor logs.
 nested:
-    cargo run --locked -p wmonad-compositor -- --nested
+    #!/usr/bin/env bash
+    set -euo pipefail
+    trial=$(nix build --no-link --print-out-paths .#wmonad-trial)
+    cargo build --locked -p wmonad-compositor
+    target=$(cargo metadata --locked --no-deps --format-version 1 | jq -r .target_directory)
+    export PATH="$trial/bin:$target/debug:$PATH"
+    # A GHC environment file of the user's, such as `cabal install --lib`
+    # leaves, would hide the library from this GHC.
+    export GHC_ENVIRONMENT=-
+    exec wmonad --nested
 
 # Run every benchmark (docs/agents/testing.md, "Measuring"): each crate's
 # benches/ and the Haskell package's wmonad-bench. A tango binary run with

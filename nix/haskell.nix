@@ -43,15 +43,23 @@ _: {
         libraryHaskellDepends ++ executableHaskellDepends ++ testHaskellDepends ++ benchmarkHaskellDepends
       );
 
-      # The example config builds against the library, as a user's copy
-      # of it would, so the file to copy never falls behind the API.
+      # GHC with the wmonad library, and the wmonad front door beside it:
+      # what `just nested` runs, so the front door's plain ghc route finds
+      # the library with nothing installed (#594).
+      wmonad-trial = haskellPackages.ghcWithPackages (p: [ p.wmonad ]);
+
+      # The example config builds through the front door against the
+      # library, as `just nested` builds a config, so the file to copy
+      # never falls behind the API.
       wmonad-example-minimal =
         pkgs.runCommand "wmonad-example-minimal"
           {
-            nativeBuildInputs = [ (haskellPackages.ghcWithPackages (p: [ p.wmonad ])) ];
+            nativeBuildInputs = [ wmonad-trial ];
           }
           ''
-            ghc -threaded -outputdir build -o wmonad ${../examples/minimal/wmonad.hs}
+            export HOME=$TMPDIR/home XDG_STATE_HOME=$TMPDIR/state
+            WMONAD_CONFIG_DIR=${../examples/minimal} wmonad build
+            test -x "$XDG_STATE_HOME/wmonad/generations/1/wmonad"
             touch $out
           '';
     in
@@ -62,6 +70,7 @@ _: {
 
       packages = {
         inherit (haskellPackages) wmonad;
+        inherit wmonad-trial;
       };
 
       checks = {
