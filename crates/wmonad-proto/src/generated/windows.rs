@@ -110,6 +110,54 @@ impl wire::Message for Opened {
     }
 }
 
+/// A window's title or app id changed after it opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Changed {
+    /// The window's id.
+    pub window: u64,
+    /// What its program says about it now.
+    pub props: Props,
+}
+
+impl Wire for Changed {
+    fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        wire::map_header(2, w)?;
+        wire::key(1, w)?;
+        self.window.write(w)?;
+        wire::key(2, w)?;
+        self.props.write(w)?;
+        Ok(())
+    }
+
+    fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        #[derive(Default)]
+        struct Slots {
+            window: Option<u64>,
+            props: Option<Props>,
+        }
+        let mut slots = Slots::default();
+        wire::entries(r, "Changed", |r, key| match key {
+            1 => wire::set(&mut slots.window, <u64>::read(r)?, "Changed", 1),
+            2 => wire::set(&mut slots.props, <Props>::read(r)?, "Changed", 2),
+            _ => wire::skip(r),
+        })?;
+        Ok(Self {
+            window: wire::required(slots.window, "Changed", "window", 1)?,
+            props: wire::required(slots.props, "Changed", "props", 2)?,
+        })
+    }
+}
+
+impl wire::Message for Changed {
+    fn to_bytes(&self) -> Result<Vec<u8>, EncodeError> {
+        wire::to_bytes(self)
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, DecodeError> {
+        wire::from_bytes(bytes)
+    }
+}
+
 /// A window closed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Closed {

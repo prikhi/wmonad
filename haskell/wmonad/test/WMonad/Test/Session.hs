@@ -7,6 +7,7 @@ module WMonad.Test.Session (
     connected,
     opened,
     closed,
+    changed,
 ) where
 
 import Data.Text qualified as Text
@@ -47,3 +48,7 @@ opened n = S.EventWindowOpened (W.Opened n (W.Props ("w" <> Text.pack (show n)) 
 -- | The event that closes window @n@.
 closed :: Word64 -> S.Event
 closed n = S.EventWindowClosed (W.Closed n)
+
+-- | The event that gives window @n@ the title @title@, of app @app@.
+changed :: Word64 -> Text.Text -> S.Event
+changed n title = S.EventWindowChanged (W.Changed n (W.Props title "app" Nothing))

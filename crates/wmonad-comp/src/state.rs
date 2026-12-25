@@ -61,10 +61,11 @@ pub(crate) struct Comp {
 
 impl Comp {
     /// The state for a new session on `display`, with one seat that has a
-    /// keyboard and a pointer.
+    /// keyboard and a pointer, matching the reserved chords of `chords`.
     pub(crate) fn new(
         display: &Display<Self>,
         loop_signal: LoopSignal,
+        chords: ReservedChords,
     ) -> Result<Self, smithay::input::keyboard::Error> {
         let dh = display.handle();
         let mut seat_state = SeatState::new();
@@ -84,7 +85,7 @@ impl Comp {
             popups: PopupManager::default(),
             seat_state,
             seat,
-            chords: ReservedChords::default(),
+            chords,
             suppressed: Vec::new(),
             outputs: Vec::new(),
             log_filter: None,

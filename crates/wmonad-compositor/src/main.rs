@@ -53,6 +53,7 @@ const USAGE: &str = "usage: wmonad-compositor (--nested | --headless N) [--build
 /// The usage of `wmonad log`, which runs `wmonad-compositor log`.
 const LOG_USAGE: &str =
     "usage: wmonad log [--follow] [--filter DIRECTIVES] [--json] [--last N] [--since SPAN]
+                  [--event N] [--since-event N] [--window N]
 
 Show the running session's log, as the compositor's stderr shows it. With
 no session running, show the last session's,
@@ -67,7 +68,13 @@ $XDG_STATE_HOME/wmonad/logs/latest.jsonl.
                 they did
   --json        print each record as the JSON line the file holds
   --last N      only the newest N records so far
-  --since SPAN  only records written in the last SPAN, such as 5m, 1h30m or 2d";
+  --since SPAN  only records written in the last SPAN, such as 5m, 1h30m or 2d
+  --event N     only the records of manage cycle N, the ev= of a line, from
+                both the compositor and the WM
+  --since-event N
+                every record from cycle N's first one on, whatever
+                its cycle
+  --window N    only the records about window N, the win= of a line";
 
 /// The exit code of a wrong `wmonad log` command line, as the front door's.
 const LOG_USAGE_EXIT: u8 = 2;
@@ -141,10 +148,23 @@ fn parse_log(args: &[String]) -> Result<Command, String> {
                 let span = rest.next().ok_or("--since takes a span, such as 5m")?;
                 query.since = Some(parse_since(span).map_err(|err| format!("--since: {err}"))?);
             }
+            "--event" => query.event = Some(id_after(flag, rest.next(), "an event id")?),
+            "--since-event" => {
+                query.since_event = Some(id_after(flag, rest.next(), "an event id")?);
+            }
+            "--window" => query.window = Some(id_after(flag, rest.next(), "a window id")?),
             _ => return Err(format!("wmonad log has no flag '{flag}'")),
         }
     }
     Ok(Command::Log(query))
+}
+
+/// The id that `word`, the word after `flag`, is: what the log shows as
+/// `ev=` or `win=`. `what` names it in the refusal.
+fn id_after(flag: &str, word: Option<&String>, what: &str) -> Result<u64, String> {
+    let word = word.ok_or_else(|| format!("{flag} takes {what}, such as 1234"))?;
+    word.parse()
+        .map_err(|err| format!("{flag} takes {what}, such as 1234, not '{word}': {err}"))
 }
 
 /// Show the log on stdout, as `query` asks, and its notes on stderr as
@@ -201,13 +221,20 @@ fn main() -> ExitCode {
             backend: Backend::Nested,
             build,
             wm,
-        }) => wmonad_comp::nested::run(
-            logging.filter().clone(),
-            std::sync::Arc::clone(logging.hub()),
-            wm,
-            build,
+        }) => wmonad_comp::nested::chords_from(
+            std::env::var_os(wmonad_comp::nested::MOD_VARIABLE).as_deref(),
         )
-        .map_err(|e| e.to_string()),
+        .map_err(|e| e.to_string())
+        .and_then(|chords| {
+            wmonad_comp::nested::run(
+                logging.filter().clone(),
+                std::sync::Arc::clone(logging.hub()),
+                wm,
+                build,
+                chords,
+            )
+            .map_err(|e| e.to_string())
+        }),
         Ok(Run {
             backend: Backend::Headless(outputs),
             build,
@@ -398,6 +425,25 @@ mod tests {
     }
 
     #[test]
+    fn log_reads_its_id_flags() {
+        let Ok(Command::Log(query)) = parse(&args(&[
+            "log",
+            "--event",
+            "12",
+            "--since-event",
+            "10",
+            "--window",
+            "42",
+        ])) else {
+            panic!("log with its id flags did not read as a log command");
+        };
+        assert_eq!(
+            (query.event, query.since_event, query.window),
+            (Some(12), Some(10), Some(42))
+        );
+    }
+
+    #[test]
     fn log_takes_a_filter_with_or_without_follow() {
         for (line, follows) in [
             (&["log", "--filter", "wm.layout=trace"][..], false),
@@ -437,6 +483,10 @@ mod tests {
             &["log", "extra"],
             &["log", "--follow", "--filter"],
             &["log", "--follow", "--filter", "wm.*=trace"],
+            &["log", "--event"],
+            &["log", "--event", "ev=12"],
+            &["log", "--since-event", "-1"],
+            &["log", "--window", "forty"],
         ] {
             assert_err!("a wrong log command line", parse(&args(wrong)));
         }

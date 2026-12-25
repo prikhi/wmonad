@@ -192,8 +192,14 @@ the reserved chords before it looks at the WM's bind table:
 
 - VT switching (moving between the Linux virtual terminals)
 - restart WM: the config chooses the chord, mod+q by default
-- quit: the config chooses the chord
+- quit: the config chooses the chord, mod+shift+q by default
 - revert generation: always `C-M-Escape`
+
+Their mod is Super on a session that owns the keyboard. In a nested
+window it is Super+Alt by default: the host's window manager may take
+Super's chords before the window sees them, and plain Alt stays for the
+clients inside (#599). `WMONAD_NESTED_MOD` names another, as modifier
+names joined by `+`, such as `alt`. `just nested MOD` sets it.
 
 Once the config has chosen them, the WM cannot bind or inhibit these
 chords. A keymap that tries fails validation.
@@ -286,7 +292,7 @@ packaged.
 | `wmonad msg dump-state` | compositor: its outputs and windows, with their places and sizes, as JSON | M0 |
 | `wmonad msg log-level [DIRECTIVES...] [--reset]` | compositor: prints, changes or resets the live log filter | M0 |
 | `wmonad msg settled` | compositor: replies once nothing the WM decides is pending | M0 |
-| `wmonad log [--follow] [--filter DIRECTIVES] [--json] [--last N] [--since SPAN]` | front door: `execve`s `wmonad-compositor log`, which shows the running session's log through the control socket, or the last session's file. `--event N` comes with #63, the journal with M4b | M0 |
+| `wmonad log [--follow] [--filter DIRECTIVES] [--json] [--last N] [--since SPAN] [--event N] [--since-event N] [--window N]` | front door: `execve`s `wmonad-compositor log`, which shows the running session's log through the control socket, or the last session's file. The journal comes with M4b | M0 |
 | `wmonad build [--json]` | front door. The compositor runs it on mod+q | M0 (store M2) |
 | `wmonad generations ...` | front door | M2 |
 | `wmonad check` | front door | M2 |
@@ -1522,8 +1528,9 @@ of its own. The numbers are a config value, the compositor's
 
 **CLI.** `wmonad log [--follow] [--json] [--event N] [--filter …]` reads
 the live session, or the last session's file or journal. Today it has
-`--follow`, `--filter`, `--json`, `--last N` and
-`--since SPAN`. The front door
+`--follow`, `--filter`, `--json`, `--last N`, `--since SPAN`, and the
+id filters: `--event N` for one cycle, `--since-event N` for every
+record from that cycle on, and `--window N` for one window. The front door
 `execve`s `wmonad-compositor log`, which renders each record with the
 stderr sink's renderer, so both escape a record the same way. A line that
 is not a record, such as the half-written last line of a crash, is left

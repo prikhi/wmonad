@@ -19,8 +19,9 @@ import Numeric.Natural (Natural)
 import Test.Assert (assertAll, assertLength, assertMatch, assertMatch_, assertPredicate, matching, satisfying, throwsWhenForced, withDetail)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
-import WMonad.Core (Config (configBorders), Effect, Event (Event), EventKind (OutputConnected, Started, WindowOpened), defaultConfig)
+import WMonad.Core (Config (configBorders), Effect, Event (Event), EventKind (OutputConnected, Started, WindowChanged, WindowOpened), defaultConfig)
 import WMonad.Core.Layout (Borders (Borders, bordersName, bordersPick), Framing (framingAlone), Rect (Rect))
+import WMonad.Core.Log (Filter (Filter), Threshold (Off), runLogW)
 import WMonad.Core.Model (emptyModel)
 import WMonad.Core.Random (Seed (Seed))
 import WMonad.Core.Time (Time (Time))
@@ -31,13 +32,13 @@ import WMonad.Protocol.Wire (toBytes)
 import WMonad.Runtime.Frame (FrameError (ZeroLength), encodeFrame, takeFrame)
 import WMonad.Runtime.Hello (Agreed (Agreed))
 import WMonad.Runtime.LogQueue (Placement (InBatch), batchCap, place, recordBudget, startPacking)
-import WMonad.Runtime.Manage (ServeEnd (BadFrame, Closed, UnexpectedFrame), serve, wireCommand)
+import WMonad.Runtime.Manage (ServeEnd (BadFrame, Closed, UnexpectedFrame), coreEvent, serve, wireCommand)
 import WMonad.Runtime.Run (chunkBudget, replySlots)
 import WMonad.Runtime.Socket (Chunks, newChunks, newReplies, offerChunk, repliesQueue, runQueuedSocket, runScriptedSocket, runScriptedSocketWithRoom)
 import WMonad.Test (outputNamed, plainProps, runUnlogged, window)
 import WMonad.Test.Deadline (withinDeadline)
 import WMonad.Test.FakeCompositor (WmFrame (WmBatch, WmFinish), wmFrame)
-import WMonad.Test.Session (closed, connected, opened, screen, sessionStart)
+import WMonad.Test.Session (changed, closed, connected, opened, screen, sessionStart)
 
 tests :: TestTree
 tests =
@@ -45,8 +46,10 @@ tests =
         "Manage"
         [ testCase "a cycle is answered with the commands the core gives for its events" oneCycle
         , testCase "the model carries over from one cycle to the next" twoCycles
+        , testCase "a window's change on the wire reaches the core as its new props" windowChanged
         , testCase "a cycle in which no step runs answers with the model as it stands" emptyCycle
         , testCase "records follow the answer, under the filter the compositor set" records
+        , testCase "each record names the cycle it was made in" recordEvents
         , testCase "a step's own records go in the cycle's batch" coreRecords
         , testCase "a step that throws is dropped with an error record, and the cycle is answered" throwing
         , testCase "a step that overflows the stack is dropped like any other" overflowing
@@ -118,6 +121,11 @@ twoCycles = do
     commands <- assertMatch "the frames sent for two cycles" (matching "two answers, the second to cycle 2" (\case [_, Finish (S.ManageFinish 2 commands)] -> Just commands; _ -> Nothing)) sent
     commands @?= coreCommands defaultConfig (placedOne <> [WindowOpened (window 2) (plainProps "w2")])
 
+windowChanged :: Assertion
+windowChanged =
+    fst (runLogW (Filter Off []) (coreEvent (Time 5) (changed 1 "renamed")))
+        @?= Just (Event (Time 5) (WindowChanged (window 1) (plainProps "renamed")))
+
 emptyCycle :: Assertion
 emptyCycle = do
     (_, sent) <- served defaultConfig [cycleOf 4 5 []]
@@ -138,6 +146,12 @@ records = do
     (_, sent) <- served defaultConfig [warnings 3, cycleOf 1 5 [S.EventOutputConnected (O.Connected "" screen)]]
     record <- assertMatch "the frames sent under a filter of warnings" (matching "the answer, then a batch of one record" (\case [Finish (S.ManageFinish 1 []), Batch (L.LogBatch [record] 0 3)] -> Just record; _ -> Nothing)) sent
     (L.logRecordLevel record, L.logRecordTarget record) @?= (L.LevelWarn, "wm.runtime")
+
+recordEvents :: Assertion
+recordEvents = do
+    (_, sent) <- served defaultConfig [warnings 1, cycleOf 3 5 [connected, opened 1, opened 1], cycleOf 4 5 [opened 2, opened 2]]
+    -- One warning per window id that opens twice, from the core, in each cycle.
+    [(L.logRecordTarget r, L.logRecordEvent r) | Batch b <- sent, r <- L.logBatchRecords b] @?= [("wm.core", Just 3), ("wm.core", Just 4)]
 
 -- | Borders that throw once a second window shares the screen.
 crowdThrows :: Config
@@ -235,6 +249,8 @@ leftovers = do
     assertMatch_ "the last frame" (matching "the last cycle's answer, with no batch after it" (\case Finish f | S.manageFinishSeq f == 11 -> Just (); _ -> Nothing)) (last sent)
     -- The first frame is the first cycle's answer.
     assertMatch_ "the first frame" (matching "an answer" (\case Finish _ : _ -> Just (); _ -> Nothing)) sent
+    -- Each record names the cycle that made it, not the one it went out in.
+    [L.logRecordEvent r | Batch b <- sent, r <- L.logBatchRecords b] @?= replicate 4096 (Just 1)
 
 tooBig :: Assertion
 tooBig = do

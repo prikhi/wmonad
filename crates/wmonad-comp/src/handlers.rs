@@ -134,6 +134,14 @@ impl XdgShellHandler for Comp {
         self.toplevel_gone(surface.wl_surface());
     }
 
+    fn title_changed(&mut self, surface: ToplevelSurface) {
+        self.toplevel_renamed(surface.wl_surface());
+    }
+
+    fn app_id_changed(&mut self, surface: ToplevelSurface) {
+        self.toplevel_renamed(surface.wl_surface());
+    }
+
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
         if let Err(err) = self.popups.track_popup(PopupKind::Xdg(surface)) {
             warn!(%err, "could not track a popup");

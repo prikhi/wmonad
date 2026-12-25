@@ -2,6 +2,7 @@
 
 use thiserror::Error;
 
+use crate::chords::ModError;
 use crate::control::ControlError;
 
 /// Why a part that every backend has could not start or stopped with an
@@ -17,6 +18,24 @@ pub enum BackendError {
     /// The control socket could not start.
     #[error(transparent)]
     Control(ControlError),
+}
+
+/// Why `WMONAD_NESTED_MOD` names no mod for the nested window.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum NestedModError {
+    /// Its value is no list of modifier names.
+    #[error("WMONAD_NESTED_MOD is '{value}': {reason}")]
+    Invalid {
+        /// The variable's value.
+        value: String,
+        /// What is wrong with it.
+        reason: ModError,
+    },
+    /// Its value is not UTF-8 text.
+    #[error(
+        "WMONAD_NESTED_MOD is not UTF-8 text: use super, alt or ctrl, joined by +, such as super+alt"
+    )]
+    NotText,
 }
 
 /// Why the nested backend could not start or stopped with an error.

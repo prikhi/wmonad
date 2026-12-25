@@ -22,7 +22,7 @@ import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Trace, Warn), Log
 import WMonad.Core.Model
 import WMonad.Core.Model.Stored (Model (modelGen, modelNow))
 import WMonad.Core.Model.Tag
-import WMonad.Core.Model.Window (WindowId)
+import WMonad.Core.Model.Window (WindowId, WindowProps (WindowProps, propsAppId, propsTitle, propsX11))
 import WMonad.Core.Random (Seed (..), Stream (..), streamGen, take64)
 import WMonad.Test
 import WMonad.Test.Golden (typedGolden)
@@ -55,6 +55,8 @@ tests =
             , testCase "each output gets the config's tags" tagsFromConfig
             , testCase "a closed window is no longer placed" closedWindowGone
             , testCase "a window id that opens again keeps its window, with a warning record" openedTwice
+            , testCase "a window's new props replace its old ones, and it keeps its place" propsChanged
+            , testCase "a change to a window the model does not hold changes nothing, with a warning record" unknownChanged
             , testCase "a window that opens with no output waits, and lands when one connects" noOutput
             , testCase "a waiting window lands by the config's landing and arrival, and only once" waitingByConfig
             , testProperty "once an output is connected, no window waits" nothingWaitsWithAnOutput
@@ -411,6 +413,25 @@ openedTwice = do
     (show again, effects) @?= (show (stampTime (Time 99) first), commands defaultConfig first)
     [(recordLevel record, targetText (recordTarget record), recordFields record) | record <- records]
         @?= [(Warn, "wm.core", [Field "window" (UIntValue 1)])]
+
+propsChanged :: IO ()
+propsChanged = do
+    let opened = fst (runUnlogged defaultConfig emptyModel (at [OutputConnected left (Rect 0 0 1000 800), WindowOpened (window 1) (plainProps "one"), WindowOpened (window 2) (plainProps "two")]))
+        renamed = WindowProps{propsTitle = "renamed", propsAppId = "org.example", propsX11 = Nothing}
+        (changed, effects) = updateUnlogged defaultConfig (Event (Time 99) (WindowChanged (window 1) renamed)) opened
+    (propsOf (window 1) changed, propsOf (window 2) changed) @?= (Just renamed, Just (plainProps "two"))
+    -- Positive control: the props differ before the change.
+    propsOf (window 1) opened @?= Just (plainProps "one")
+    -- Its tags and its place stay, so the commands are those before.
+    (tagsOf (window 1) changed, effects) @?= (tagsOf (window 1) opened, commands defaultConfig opened)
+
+unknownChanged :: IO ()
+unknownChanged = do
+    let opened = fst (runUnlogged defaultConfig emptyModel (at [OutputConnected left (Rect 0 0 1000 800), WindowOpened (window 1) (plainProps "one")]))
+        ((after, _), records) = runLogW (Filter (Through Trace) []) (update defaultConfig (Event (Time 99) (WindowChanged (window 7) (plainProps "seven"))) opened)
+    show after @?= show (stampTime (Time 99) opened)
+    [(recordLevel record, targetText (recordTarget record), recordFields record) | record <- records]
+        @?= [(Warn, "wm.core", [Field "window" (UIntValue 7)])]
 
 closedWindowGone :: IO ()
 closedWindowGone = do

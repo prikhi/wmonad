@@ -11,11 +11,36 @@
 //! `ManageStart` is encoded and written, to the turn of the event loop that
 //! reads the answer. A clock that went back gives 0.
 
+use std::cell::Cell;
 use std::mem;
+use std::rc::Rc;
 use std::time::Duration;
 
-use tracing::{debug, debug_span};
+use tracing::{debug, info_span};
 use wmonad_proto::generated::session::{Command, Event, ManageFinish, ManageStart};
+
+/// The number of the last cycle started in the compositor's session.
+///
+/// It is 0 before the first. Each WM's [`Cycles`] count on one counter, so
+/// a cycle's number, which is the event id of its records, stays unique
+/// across WM restarts. Its clones share it.
+#[derive(Debug, Clone, Default)]
+pub struct CycleCounter(Rc<Cell<u64>>);
+
+impl CycleCounter {
+    /// The number of the last cycle started, 0 before the first.
+    #[must_use]
+    pub fn last(&self) -> u64 {
+        self.0.get()
+    }
+
+    /// Count one more cycle and give its number.
+    fn next(&self) -> u64 {
+        let next = self.0.get() + 1;
+        self.0.set(next);
+        next
+    }
+}
 
 /// The cycles of one WM session.
 #[derive(Debug, Default)]
@@ -24,8 +49,8 @@ pub struct Cycles {
     pending: Vec<Event>,
     /// The cycle in flight.
     in_flight: Option<InFlight>,
-    /// The number of the last cycle started, 0 before the first.
-    last: u64,
+    /// Numbers the cycles.
+    counter: CycleCounter,
 }
 
 /// A cycle that waits for its answer.
@@ -50,14 +75,36 @@ pub enum Answer {
 }
 
 impl Cycles {
-    /// No events and no cycle yet.
+    /// No events and no cycle yet, numbered from 1 on a counter of their
+    /// own.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Keep an event for the next cycle.
+    /// No events and no cycle yet, numbered after the last cycle of
+    /// `counter`.
+    #[must_use]
+    pub fn counting(counter: CycleCounter) -> Self {
+        Self {
+            counter,
+            ..Self::default()
+        }
+    }
+
+    /// Keep an event for the next cycle. A window's change replaces one
+    /// for the same window that waits already, since a change carries the
+    /// window's whole props: the waiting events stay bounded however often
+    /// a client renames its window while a cycle is in flight.
     pub fn push(&mut self, event: Event) {
+        if let Event::WindowChanged(changed) = &event
+            && let Some(waiting) = self.pending.iter_mut().find(
+                |waiting| matches!(waiting, Event::WindowChanged(w) if w.window == changed.window),
+            )
+        {
+            *waiting = event;
+            return;
+        }
         self.pending.push(event);
     }
 
@@ -76,19 +123,16 @@ impl Cycles {
 
     /// Start a cycle at `now`, the compositor's monotonic clock, with
     /// every pending event; `None` when a cycle is in flight or no event
-    /// waits. Cycles are numbered from 1, and the `ManageStart` carries
-    /// `now` in whole milliseconds.
+    /// waits. Cycles are numbered from 1 up on their counter, and the
+    /// `ManageStart` carries `now` in whole milliseconds.
     pub fn start(&mut self, now: Duration) -> Option<ManageStart> {
         if !self.ready() {
             return None;
         }
-        self.last += 1;
-        self.in_flight = Some(InFlight {
-            seq: self.last,
-            started: now,
-        });
+        let seq = self.counter.next();
+        self.in_flight = Some(InFlight { seq, started: now });
         Some(ManageStart {
-            seq: self.last,
+            seq,
             now: u64::try_from(now.as_millis()).unwrap_or(u64::MAX),
             events: mem::take(&mut self.pending),
         })
@@ -101,9 +145,8 @@ impl Cycles {
             Some(cycle) if cycle.seq == finish.seq => {
                 self.in_flight = None;
                 let took = now.saturating_sub(cycle.started);
-                // At the record's own level, so the span is on whenever the
-                // record is, and the hub can give the record its cycle.
-                let _cycle = debug_span!("manage", event = cycle.seq).entered();
+                // The hub gives the record its cycle from the span.
+                let _cycle = info_span!("manage", event = cycle.seq).entered();
                 debug!(
                     took_us = u64::try_from(took.as_micros()).unwrap_or(u64::MAX),
                     commands = finish.commands.len(),
@@ -225,5 +268,42 @@ mod tests {
             ms(7),
         );
         assert!(cycles.idle(), "the cycle was answered");
+    }
+
+    #[test]
+    fn cycles_on_one_counter_number_on_from_the_last() {
+        let counter = CycleCounter::default();
+        let mut first_wm = Cycles::counting(counter.clone());
+        first_wm.push(closed(1));
+        let first = assert_some!("the first WM's cycle", first_wm.start(ms(5)));
+        let mut second_wm = Cycles::counting(counter.clone());
+        second_wm.push(closed(2));
+        let second = assert_some!("the next WM's cycle", second_wm.start(ms(6)));
+        assert_eq!((first.seq, second.seq, counter.last()), (1, 2, 2));
+    }
+
+    fn renamed(window: u64, title: &str) -> Event {
+        Event::WindowChanged(wmonad_proto::generated::windows::Changed {
+            window,
+            props: wmonad_proto::generated::windows::Props {
+                title: title.to_owned(),
+                app_id: String::new(),
+                x11: None,
+            },
+        })
+    }
+
+    #[test]
+    fn a_window_change_replaces_the_one_that_waits_for_the_same_window() {
+        let mut cycles = Cycles::new();
+        cycles.push(renamed(1, "a"));
+        cycles.push(closed(9));
+        cycles.push(renamed(2, "b"));
+        cycles.push(renamed(1, "c"));
+        let start = assert_some!("the cycle", cycles.start(ms(5)));
+        assert_eq!(
+            start.events,
+            vec![renamed(1, "c"), closed(9), renamed(2, "b")]
+        );
     }
 }

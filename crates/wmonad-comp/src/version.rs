@@ -7,7 +7,7 @@ use wmonad_proto::generated::version;
 pub const COMPOSITOR: &str = env!("CARGO_PKG_VERSION");
 
 /// The compositor's version and the protocol version it speaks, as one
-/// line: `wmonad-compositor 0.0.0, protocol 1.0`.
+/// line, such as `wmonad-compositor 0.0.0, protocol 1.1`.
 #[must_use]
 pub fn line() -> String {
     format!(

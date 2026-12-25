@@ -109,15 +109,22 @@ test-hs *pattern:
 gen:
     cargo run -q --locked -p xtask -- gen
 
-# Run wmonad nested in a window on your X11 session, with nothing to
-# install: the front door builds the config in ~/.config/wmonad, or in
+# The front door builds the config in ~/.config/wmonad, or in
 # WMONAD_CONFIG_DIR, with the flake's GHC, which holds the wmonad library,
-# and starts the compositor with it. With no config it starts the stock
-# WM; write one there, such as a copy of examples/minimal, and mod+q
-# builds it. Clients connect through the socket the compositor logs.
-nested:
+# so nothing needs installing. With no config it starts the stock WM;
+# write one there, such as a copy of examples/minimal, and mod+q builds
+# it. In the window, mod is Super+Alt, or MOD, such as alt or ctrl+alt,
+# or else WMONAD_NESTED_MOD. Clients connect through the socket the
+# compositor logs.
+#
+# Run wmonad nested in a window on your X11 session, with mod Super+Alt.
+nested MOD="":
     #!/usr/bin/env bash
     set -euo pipefail
+    mod={{ quote(MOD) }}
+    if [[ -n $mod ]]; then
+        export WMONAD_NESTED_MOD=$mod
+    fi
     trial=$(nix build --no-link --print-out-paths .#wmonad-trial)
     cargo build --locked -p wmonad-compositor
     target=$(cargo metadata --locked --no-deps --format-version 1 | jq -r .target_directory)

@@ -453,6 +453,18 @@ pub enum LogValue {
     Flag(bool),
 }
 
+impl LogValue {
+    /// The minor version this variant arrived in. Send it only to a peer
+    /// whose agreed version has it, since a reader refuses a variant its
+    /// schema lacks.
+    #[must_use]
+    pub const fn since(&self) -> u32 {
+        match self {
+            Self::Text(_) | Self::Int(_) | Self::Uint(_) | Self::Flag(_) => 0,
+        }
+    }
+}
+
 impl Wire for LogValue {
     fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {
         match self {

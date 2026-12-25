@@ -23,6 +23,7 @@ use wmonad_proto::frame::{self, HELLO_CAP, MAGIC};
 use wmonad_proto::generated::session::{
     Clock, FRAME_CAP, Hello, HelloAck, HelloRefused, HelloVersion, SessionStart, SessionStartFacts,
 };
+use wmonad_proto::generated::version::{MAJOR, MINOR};
 use wmonad_proto::wire::Framed;
 
 /// The variable a test binary started by [`FakeWmProgram::this_test`]
@@ -118,7 +119,8 @@ impl FakeWm {
         }
     }
 
-    /// A fake WM whose hello is done at version 1.0, naming no build, and
+    /// A fake WM whose hello is done at the current version, naming no
+    /// build, and
     /// the agreement the compositor holds for it: the compositor's end of
     /// the socket, made non-blocking, and `rest`, what the compositor read
     /// past the hello.
@@ -129,12 +131,27 @@ impl FakeWm {
     #[must_use]
     #[track_caller]
     pub fn agreed(rest: Vec<u8>) -> (Agreed, Self) {
+        Self::agreed_at(MINOR, rest)
+    }
+
+    /// [`FakeWm::agreed`], on the minor version `minor` of the current
+    /// major, as an older WM's hello agrees.
+    ///
+    /// # Panics
+    ///
+    /// When the pair cannot be made.
+    #[must_use]
+    #[track_caller]
+    pub fn agreed_at(minor: u32, rest: Vec<u8>) -> (Agreed, Self) {
         let (socket, wm) = Self::pair();
         socket
             .set_nonblocking(true)
             .expect("make the compositor's end non-blocking");
         let agreed = Agreed {
-            ack: HelloAck { major: 1, minor: 0 },
+            ack: HelloAck {
+                major: MAJOR,
+                minor,
+            },
             build: None,
             socket,
             rest,
@@ -152,7 +169,18 @@ impl FakeWm {
     #[must_use]
     #[track_caller]
     pub fn join(headless: &mut Headless, clock: impl LogClock + Clone) -> Self {
-        let (agreed, wm) = Self::agreed(Vec::new());
+        Self::join_at(headless, clock, MINOR)
+    }
+
+    /// [`FakeWm::join`], agreed on the minor version `minor`.
+    ///
+    /// # Panics
+    ///
+    /// When the pair cannot be made.
+    #[must_use]
+    #[track_caller]
+    pub fn join_at(headless: &mut Headless, clock: impl LogClock + Clone, minor: u32) -> Self {
+        let (agreed, wm) = Self::agreed_at(minor, Vec::new());
         headless.join_wm(agreed, clock);
         wm
     }
