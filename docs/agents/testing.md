@@ -56,6 +56,11 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
   (`hub::waits_x`): a name that matches no test runs nothing and exits 0.
 - No sleeps and no wall clock in tests: use the fake clock and the seeded
   generator.
+- A test with Wayland clients of its own waits for the compositor in two
+  steps. First a Wayland round trip, so the compositor has read the
+  client's requests. Then the control socket's `settled`, so the WM has
+  answered the events they caused. A test that cannot wait this way goes
+  to the owner, since a Wayland global of its own would be its fix.
 - Some tests wait on something that can hang: a child process, a socket, the
   compositor fixture. Such a test has a timeout. The CI job's
   own limit covers the rest. Never raise a timeout to make a test pass.
