@@ -8,6 +8,7 @@ what the stand-in runs.
 -}
 module WMonad.Test.StandIn (
     roleVariable,
+    capOpenFiles,
     withStandIn,
     withStandInWithin,
     withStandInToItsEnd,
@@ -37,6 +38,7 @@ import Network.Socket (
 import System.Environment (getEnvironment, getExecutablePath)
 import System.Exit (ExitCode)
 import System.IO (Handle, IOMode (ReadWriteMode))
+import System.Posix.Resource (Resource (ResourceOpenFiles), ResourceLimit (ResourceLimit, ResourceLimitInfinity), ResourceLimits (softLimit), getResourceLimit, setResourceLimit)
 import System.Posix.Signals (Signal, sigKILL, sigTERM, signalProcess)
 import System.Process.Typed (
     Process,
@@ -62,6 +64,26 @@ import WMonad.Test.Deadline (within, withinDeadline)
 -- | The environment variable that names a stand-in's role.
 roleVariable :: String
 roleVariable = "WMONAD_TEST_ROLE"
+
+{- | Lower this program's soft limit on open files to 'openFilesCap' when it
+is higher, before any test runs. A stand-in starts with every inherited
+file above stderr closed ('setCloseFds'), one at a time up to that
+limit, so a start takes time in proportion to it: about 0.05 s at 1024
+and 0.15 s at 524288 on an idle machine, and on a loaded CI runner a
+start was seen to take over 1 s. Stand-ins inherit the lower limit.
+-}
+capOpenFiles :: IO ()
+capOpenFiles = do
+    limits <- getResourceLimit ResourceOpenFiles
+    let capped = setResourceLimit ResourceOpenFiles limits{softLimit = ResourceLimit openFilesCap}
+    case softLimit limits of
+        ResourceLimit soft | soft > openFilesCap -> capped
+        ResourceLimitInfinity -> capped
+        _ -> pure ()
+
+-- | The most files the tests may hold open at once.
+openFilesCap :: Integer
+openFilesCap = 4096
 
 {- | How long a stand-in may take from its start to its stop, in
 microseconds: under the 10 s tasty timeout of each test that starts one,

@@ -34,10 +34,9 @@ tests =
             , testCase "hex and unhex undo each other" hexBytes
             , testCase "unhex refuses a pair that is not hex and an odd count of digits" hexRefuses
             , testCase "a wait past its deadline fails with its progress" deadlinePassed
-            , -- Its deadline waits for the stand-in's first byte too, so it gets room
-              -- for a start under load.
+            , -- These two give a stand-in's start room under load ('answerDeadline').
               localOption (mkTimeout 15_000_000) (testCase "a stand-in that will not stop fails at its deadline, naming the step" standInPastDeadline)
-            , testCase "a test past its deadline stops a stand-in that ignores SIGTERM" standInDeadlineInTest
+            , localOption (mkTimeout 15_000_000) (testCase "a test past its deadline stops a stand-in that ignores SIGTERM" standInDeadlineInTest)
             , testCase "a role past its deadline stops a stand-in that ignores SIGTERM" roleDeadline
             ]
 
@@ -152,7 +151,7 @@ standInDeadlineInTest = do
     -- The deadline passes while the test waits on a stand-in that ignores
     -- SIGTERM: stopping it must not wait for it forever.
     held <- newTVarIO Nothing
-    failure <- unhung 1_000_000 (assertThrows @HUnitFailure "a test that waits past its deadline" (withStandInWithin 1_000_000 muteRole (holding held)))
+    failure <- unhung answerDeadline (assertThrows @HUnitFailure "a test that waits past its deadline" (withStandInWithin answerDeadline muteRole (holding held)))
     assertContains "the failure of a test past its deadline" "running the test against the stand-in" (show failure)
     assertKilled held
 
@@ -168,9 +167,8 @@ timeout could not end it.
 unhung :: (HasCallStack) => Int -> IO a -> IO a
 unhung micros = abandonAfter (micros + 3_000_000) "the stand-in helper, which should have failed at its own deadline"
 
-{- | The deadline of a test that waits for a stand-in's first byte, which
-comes only once the stand-in has started: about 0.1 s alone, more under
-load.
+{- | The deadline of a test that must get past a stand-in's start: about
+0.1 s alone, but over 2 s seen on a loaded CI runner.
 -}
 answerDeadline :: Int
 answerDeadline = 5_000_000
