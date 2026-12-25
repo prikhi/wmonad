@@ -118,7 +118,9 @@ spawn by default. A refusal, a late hello or one that does not decode
 counts as a failed WM start. A late or undecodable hello is retried with
 backoff, as a crash is, and steps down after a run of failures. The
 compositor ends a WM that missed its deadline as it ends a hung one:
-SIGTERM, then SIGKILL after 500 ms. The fallback chain follows
+SIGTERM, then SIGKILL after 500 ms. A refused WM first gets those 500 ms
+to exit on its own, so that the reason it writes to its stderr is not cut
+off. Only then come SIGTERM and SIGKILL. The fallback chain follows
 (`docs/architecture.md` section 2.4, and ADR 0008 during probation). A
 refusal steps down at once, since a retry would be refused again. It
 does not mark the generation `bad`, since a matching compositor can run
@@ -268,3 +270,5 @@ the version say the same thing.
   per major, in the schema. Every hello key is frozen, and new ones are
   numbered up to 23. The hello gets a deadline of its own. A refusal
   walks the fallback chain, and mod+q checks the probed range first.
+- 2026-12-24: a refused WM gets the 500 ms grace period to exit on its
+  own before SIGTERM, from the owner's ruling in session (#542).

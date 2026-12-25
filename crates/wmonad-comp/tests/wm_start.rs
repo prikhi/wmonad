@@ -1,5 +1,6 @@
 //! One start of the WM: a WM that says hello joins, and one that cannot
-//! is ended and reaped, with SIGKILL for one that ignores SIGTERM. Fake WM
+//! is ended and reaped, with SIGKILL for one that ignores SIGTERM. A
+//! refused WM gets its grace period to exit before any signal. Fake WM
 //! programs play the WM.
 
 #![expect(
@@ -10,7 +11,7 @@
 use std::os::unix::process::ExitStatusExt as _;
 use std::process::ExitStatus;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use smithay::reexports::calloop::EventLoop;
 use test_assert::{assert_matches, assert_none, assert_that};
@@ -104,16 +105,54 @@ fn waits_a_wm_that_exits_first_is_reaped() {
 }
 
 #[test]
-fn waits_a_refused_wm_is_ended() {
+fn waits_a_refused_wm_exits_on_its_own_unsignaled() {
     let failed = failed(run(&FakeWmProgram::hello(vec![v(2, 0)]), PATIENT));
     assert_matches!(
         "the failed start of a WM that shares no major",
-        failed,
+        &failed,
         FailedStart {
             why: StartFailure::Refused(_),
             ..
         }
     );
+    // The fake exits once its socket closes; a signal would have cut off
+    // the reason a real WM writes to its stderr first.
+    assert_that!(
+        "the exit status of a refused WM that exits on end of file",
+        "a success",
+        &failed.status,
+        ExitStatus::success
+    );
+}
+
+#[test]
+fn waits_a_refused_wm_that_stays_gets_sigterm_after_its_grace_period() {
+    let grace = Duration::from_millis(500);
+    let times = StartTimes {
+        kill_grace: grace,
+        ..PATIENT
+    };
+    let begun = Instant::now();
+    let failed = failed(run(&FakeWmProgram::stays(vec![v(2, 0)]), times));
+    let took = begun.elapsed();
+    assert_eq!(failed.status.signal(), Some(15), "{failed:?}");
+    assert!(took >= grace, "the refused WM got SIGTERM after {took:?}");
+}
+
+#[test]
+fn waits_a_refused_wm_that_ignores_sigterm_gets_sigkill_a_grace_period_later() {
+    let grace = Duration::from_millis(200);
+    let times = StartTimes {
+        kill_grace: grace,
+        ..PATIENT
+    };
+    let begun = Instant::now();
+    let failed = failed(run(&FakeWmProgram::deaf(vec![v(2, 0)]), times));
+    let took = begun.elapsed();
+    assert_eq!(failed.status.signal(), Some(9), "{failed:?}");
+    // One grace period to exit on its own, then SIGTERM, then one more
+    // before SIGKILL.
+    assert!(took >= grace * 2, "the refused WM was ended after {took:?}");
 }
 
 #[test]
