@@ -44,6 +44,8 @@ fn the_answer_to_the_cycle_in_flight_logs_its_round_trip() {
     let cycle = of_target(&records, TARGET);
     assert_len!("the round-trip records, the late answer's none", 1, &cycle);
     let draft = cycle[0];
+    // The manage span is on under any filter, so the record names its cycle.
+    assert_eq!(draft.event, Some(1), "the record's cycle");
     let took = assert_some!("the record's took_us", field(draft, "took_us"));
     let commands = assert_some!("the record's commands", field(draft, "commands"));
     assert_eq!(
@@ -53,6 +55,17 @@ fn the_answer_to_the_cycle_in_flight_logs_its_round_trip() {
             &Value::Uint(2),
             "the WM answered the cycle"
         )
+    );
+}
+
+#[test]
+fn a_late_answer_is_dropped_with_a_warning_that_names_its_cycle() {
+    let records = one_cycle("warn");
+    let late = of_target(&records, "comp.wm.session");
+    assert_len!("the late answer's warnings", 1, &late);
+    assert_eq!(
+        (late[0].message.as_str(), late[0].event),
+        ("dropped a late answer from the WM", Some(2))
     );
 }
 

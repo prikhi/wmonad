@@ -86,7 +86,18 @@ data Serving = Serving
     { servingModel :: !Model
     , servingFilter :: !Filter
     , servingGeneration :: !Word64
-    , servingLog :: !(LogQueue (Word64, LogRecord))
+    , servingLog :: !(LogQueue Queued)
+    }
+
+{- | A record that waits to go out: the filter generation it was made
+under, the manage cycle it was made in, which goes out as its event id,
+and the record.
+-}
+type Queued :: Type
+data Queued = Queued
+    { queuedGeneration :: !Word64
+    , queuedEvent :: !Word64
+    , queuedRecord :: LogRecord
     }
 
 {- | Serve the session the hello agreed on, from the bytes that came after
@@ -125,7 +136,10 @@ manage config serving cycleStart = do
     (model, effects, stepped) <- steps config (servingFilter serving) events (servingModel serving)
     sendBytes (encodeFrame (S.ManageFinish (S.manageStartSeq cycleStart) (map wireCommand effects)))
     let generation = servingGeneration serving
-    rest <- sendRecords generation (enqueue (map (generation,) (translated <> stepped)) (servingLog serving))
+    -- Every record of the cycle names it, so the compositor's log can show
+    -- both sides of one cycle together.
+    let cycleSeq = S.manageStartSeq cycleStart
+    rest <- sendRecords generation (enqueue (map (Queued generation cycleSeq) (translated <> stepped)) (servingLog serving))
     pure serving{servingModel = model, servingLog = rest}
 
 {- | Send what the queue holds, oldest first, in batches under the caps of
@@ -137,39 +151,44 @@ records dropped since the last one; a count with no record left to send
 goes in a batch of its own, under the @current@ generation. Each batch is
 offered, never sent: one that finds no room goes back to the front of the
 queue with its count, none of it dropped, and the cycle sends no more.
+Each record names the cycle it was made in as its event id, even when it
+goes out in a later one.
 -}
-sendRecords :: forall es. (IOE :> es, WmSocket :> es) => Word64 -> LogQueue (Word64, LogRecord) -> Eff es (LogQueue (Word64, LogRecord))
+sendRecords :: forall es. (IOE :> es, WmSocket :> es) => Word64 -> LogQueue Queued -> Eff es (LogQueue Queued)
 sendRecords current = go startPacking Nothing []
   where
     -- A batch is newest first, each record with its wire form.
-    go :: Packing -> Maybe Word64 -> [(LogRecord, L.LogRecord)] -> LogQueue (Word64, LogRecord) -> Eff es (LogQueue (Word64, LogRecord))
+    go :: Packing -> Maybe Word64 -> [(Queued, L.LogRecord)] -> LogQueue Queued -> Eff es (LogQueue Queued)
     go packing generation batch queue = case pop queue of
         Nothing -> finish generation batch queue
-        Just ((made, record), rest) -> do
-            (guarded, warning) <- liftIO (guardRecord record)
-            fit packing generation batch rest made (guarded : maybe [] pure warning)
-    fit :: Packing -> Maybe Word64 -> [(LogRecord, L.LogRecord)] -> LogQueue (Word64, LogRecord) -> Word64 -> [LogRecord] -> Eff es (LogQueue (Word64, LogRecord))
-    fit packing generation batch queue made = \case
+        Just (queued, rest) -> do
+            (guarded, warning) <- liftIO (guardRecord (queuedRecord queued))
+            fit packing generation batch rest (\record -> queued{queuedRecord = record}) (guarded : maybe [] pure warning)
+    -- The records of one queued record, each to be queued as `queued` says.
+    fit :: Packing -> Maybe Word64 -> [(Queued, L.LogRecord)] -> LogQueue Queued -> (LogRecord -> Queued) -> [LogRecord] -> Eff es (LogQueue Queued)
+    fit packing generation batch queue queued = \case
         [] -> go packing generation batch queue
         records@(record : more)
             | generation /= Just made && not (null batch) -> case closeBatch packing of
-                Just packed -> flush generation batch (map (made,) records) queue >>= either pure (\left -> fit packed (Just made) [] left made records)
-                Nothing -> finish generation batch (pushFront (map (made,) records) queue)
+                Just packed -> flush generation batch (map queued records) queue >>= either pure (\left -> fit packed (Just made) [] left queued records)
+                Nothing -> finish generation batch (pushFront (map queued records) queue)
             | otherwise ->
-                let wire = wireRecord record
+                let wire = wireRecord (queuedEvent (queued record)) record
                  in case place (ByteString.length (toBytes wire)) packing of
-                        InBatch packed -> fit packed (Just made) ((record, wire) : batch) queue made more
-                        InNextBatch packed -> flush generation batch (map (made,) records) queue >>= either pure (\left -> fit packed (Just made) [(record, wire)] left made more)
-                        NextCycle -> finish generation batch (pushFront (map (made,) records) queue)
-                        TooBig -> fit packing generation batch (countDropped 1 queue) made more
-    finish :: Maybe Word64 -> [(LogRecord, L.LogRecord)] -> LogQueue (Word64, LogRecord) -> Eff es (LogQueue (Word64, LogRecord))
+                        InBatch packed -> fit packed (Just made) ((queued record, wire) : batch) queue queued more
+                        InNextBatch packed -> flush generation batch (map queued records) queue >>= either pure (\left -> fit packed (Just made) [(queued record, wire)] left queued more)
+                        NextCycle -> finish generation batch (pushFront (map queued records) queue)
+                        TooBig -> fit packing generation batch (countDropped 1 queue) queued more
+          where
+            made = queuedGeneration (queued record)
+    finish :: Maybe Word64 -> [(Queued, L.LogRecord)] -> LogQueue Queued -> Eff es (LogQueue Queued)
     finish generation batch queue
         | null batch, fst (takeDropped queue) == 0 = pure queue
         | otherwise = either id id <$> flush generation batch [] queue
     -- The queue after the batch went, or, when it found no room, the queue
     -- with the batch back in front, followed by @after@, the records
     -- taken out of the queue behind it.
-    flush :: Maybe Word64 -> [(LogRecord, L.LogRecord)] -> [(Word64, LogRecord)] -> LogQueue (Word64, LogRecord) -> Eff es (Either (LogQueue (Word64, LogRecord)) (LogQueue (Word64, LogRecord)))
+    flush :: Maybe Word64 -> [(Queued, L.LogRecord)] -> [Queued] -> LogQueue Queued -> Eff es (Either (LogQueue Queued) (LogQueue Queued))
     flush generation batch after queue = do
         let (dropped, left) = takeDropped queue
             made = fromMaybe current generation
@@ -177,7 +196,7 @@ sendRecords current = go startPacking Nothing []
         pure $
             if went
                 then Right left
-                else Left (pushFront ([(made, record) | (record, _) <- reverse batch] <> after) queue)
+                else Left (pushFront (map fst (reverse batch) <> after) queue)
 
 {- | Run each event through 'update', in order, under the filter. A step
 that throws is dropped, with its records and an error record, and the
@@ -252,15 +271,15 @@ wireCommand effect = case effect of
     wireRect Rect{rectX, rectY, rectWidth, rectHeight} =
         O.Rect (fromIntegral rectX) (fromIntegral rectY) (fromIntegral (max 0 rectWidth)) (fromIntegral (max 0 rectHeight))
 
--- | A guarded record on the wire.
-wireRecord :: LogRecord -> L.LogRecord
-wireRecord record =
+-- | A guarded record on the wire, made in the manage cycle `event`.
+wireRecord :: Word64 -> LogRecord -> L.LogRecord
+wireRecord event record =
     L.LogRecord
         { L.logRecordLevel = wireLevel (recordLevel record)
         , L.logRecordTarget = targetText (recordTarget record)
         , L.logRecordMessage = recordMessage record
         , L.logRecordFields = [L.LogField name (wireValue value) | Field name value <- recordFields record]
-        , L.logRecordEvent = Nothing
+        , L.logRecordEvent = Just event
         , L.logRecordWindows = []
         , L.logRecordLocation = fmap (\Location{locationFile, locationLine} -> L.LogLocation locationFile locationLine) (recordLocation record)
         }

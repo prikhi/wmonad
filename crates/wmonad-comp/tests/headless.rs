@@ -36,7 +36,7 @@ use wmonad_test_support::client::Client;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::Fixture;
 use wmonad_test_support::keys::{A, ENTER, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q, chord};
-use wmonad_test_support::log::{capture, field, of_target};
+use wmonad_test_support::log::{capture, of_target};
 use wmonad_test_support::tap::RecordingTap;
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::log::{filter_set, record};
@@ -511,28 +511,49 @@ fn waits_commands_for_a_window_that_closed_during_the_cycle_log_at_debug() {
         });
         client.exchange(&mut fixture.headless);
     });
-    let levels: Vec<(Level, Option<&Value>)> = of_target(&records, "comp.wm.link")
+    // Each record names its cycle and its window, from the manage and the
+    // window spans.
+    let levels: Vec<(Level, Option<u64>, &[u64])> = of_target(&records, "comp.wm.link")
         .into_iter()
         .filter(|draft| draft.message.contains("the WM"))
-        .map(|draft| (draft.level, field(draft, "win")))
+        .map(|draft| (draft.level, draft.event, draft.windows.as_slice()))
         .collect();
-    let (closed, never, zero, next) = (
-        Value::Uint(id),
-        Value::Uint(NEVER_GIVEN),
-        Value::Uint(0),
-        Value::Uint(id + 1),
-    );
+    let cycle = Some(opened.seq);
     assert_eq!(
         levels,
         vec![
-            (Level::Debug, Some(&closed)),
-            (Level::Debug, Some(&closed)),
-            (Level::Warn, Some(&never)),
-            (Level::Warn, Some(&never)),
-            (Level::Warn, Some(&zero)),
-            (Level::Warn, Some(&next)),
+            (Level::Debug, cycle, [id].as_slice()),
+            (Level::Debug, cycle, [id].as_slice()),
+            (Level::Warn, cycle, [NEVER_GIVEN].as_slice()),
+            (Level::Warn, cycle, [NEVER_GIVEN].as_slice()),
+            (Level::Warn, cycle, [0].as_slice()),
+            (Level::Warn, cycle, [id + 1].as_slice()),
         ]
     );
+}
+
+#[test]
+fn a_record_names_its_cycle_and_window_under_a_filter_that_holds_back_their_spans() {
+    let OneWindow {
+        mut fixture,
+        mut wm,
+        mut client,
+        opened,
+        ..
+    } = one_window_opened();
+    // `warn` holds back the info level of the manage and window spans.
+    let records = capture("warn", || {
+        wm.send_message(&ManageFinish {
+            seq: opened.seq,
+            commands: vec![place(NEVER_GIVEN, 0)],
+        });
+        client.exchange(&mut fixture.headless);
+    });
+    let never: Vec<(Option<u64>, &[u64])> = of_target(&records, "comp.wm.link")
+        .into_iter()
+        .map(|draft| (draft.event, draft.windows.as_slice()))
+        .collect();
+    assert_eq!(never, vec![(Some(opened.seq), [NEVER_GIVEN].as_slice())]);
 }
 
 /// Each window's left edge, as the compositor's state has it.
@@ -588,6 +609,21 @@ fn waits_a_wm_that_joins_ends_the_session_of_the_one_before() {
     fixture.headless.dispatch().expect("dispatch");
     old.read_end();
     assert_eq!(answer(&mut new, Vec::new()), vec![first_output()]);
+}
+
+#[test]
+fn waits_the_cycles_of_a_wm_that_joins_number_on_from_the_one_before() {
+    let mut fixture = Fixture::new();
+    let (mut old, first) = joined::<ManageStart>(&mut fixture.headless);
+    old.send_message(&ManageFinish {
+        seq: first.seq,
+        commands: Vec::new(),
+    });
+    fixture.headless.dispatch().expect("dispatch");
+    let (_new, next) = joined::<ManageStart>(&mut fixture.headless);
+    // A cycle's number is the event id of its records, so a restart never
+    // gives one out again.
+    assert_eq!((first.seq, next.seq), (1, 2));
 }
 
 #[test]

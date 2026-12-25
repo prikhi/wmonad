@@ -33,6 +33,13 @@ pub struct Query {
     /// the running session also makes the new records they let through,
     /// which it keeps nowhere else.
     pub filter: Option<Directives>,
+    /// Only the records of this manage cycle: those whose event id it is.
+    pub event: Option<u64>,
+    /// Only the records of this manage cycle and every later one: those
+    /// whose event id is this or above.
+    pub since_event: Option<u64>,
+    /// Only the records about this window.
+    pub window: Option<u64>,
 }
 
 impl Query {
@@ -43,6 +50,13 @@ impl Query {
         self.filter
             .as_ref()
             .is_none_or(|filter| filter.lets(draft.level.into(), draft.target.as_str()))
+            && self.event.is_none_or(|event| draft.event == Some(event))
+            && self
+                .since_event
+                .is_none_or(|since| draft.event.is_some_and(|event| event >= since))
+            && self
+                .window
+                .is_none_or(|window| draft.windows.contains(&window))
     }
 }
 
