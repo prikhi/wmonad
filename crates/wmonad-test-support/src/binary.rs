@@ -1,7 +1,7 @@
 //! The compositor's binary, run headless in a runtime folder of its own,
 //! and the wait for its control socket.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
 use std::mem::MaybeUninit;
@@ -20,6 +20,12 @@ const CHECK_EVERY: Duration = Duration::from_millis(200);
 
 /// A compositor binary that runs with a fresh runtime folder, its log at
 /// `info` and its stderr in a file.
+///
+/// It runs under `setpriv --pdeathsig KILL`, as a fake WM does, so the
+/// kernel kills it when the thread that started it ends, even when the
+/// test is killed, and with it any fake WM it started
+/// ([`FakeWmProgram::command_under_child`](crate::wm::FakeWmProgram::command_under_child)).
+/// Start it from the test's own thread.
 #[derive(Debug)]
 pub struct Binary {
     /// The compositor, killed if the test ends before it exits.
@@ -32,7 +38,8 @@ pub struct Binary {
 }
 
 impl Binary {
-    /// Run `command`, the compositor binary with its arguments, with no
+    /// Run `program`, the compositor binary, with the arguments and the
+    /// environment that `set_up` adds to its command, with no
     /// `WAYLAND_DISPLAY` and no stdin or stdout.
     ///
     /// # Panics
@@ -40,9 +47,12 @@ impl Binary {
     /// If the runtime folder, the watch or the compositor cannot start.
     #[must_use]
     #[track_caller]
-    pub fn spawn(mut command: Command) -> Self {
+    pub fn spawn(program: impl AsRef<OsStr>, set_up: impl FnOnce(&mut Command)) -> Self {
         let folders = WatchedRuntime::new();
         let stderr_file = folders.runtime.path().join("compositor.stderr");
+        let mut command = Command::new("setpriv");
+        command.args(["--pdeathsig", "KILL", "--"]).arg(program);
+        set_up(&mut command);
         let child = command
             .env("XDG_RUNTIME_DIR", folders.runtime.path())
             .env("WMONAD_LOG", "info")

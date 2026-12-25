@@ -4,7 +4,7 @@
 //! directory it owns. The in-process tests of `wmonad-comp` read the log
 //! records.
 
-use std::process::{Command, ExitStatus};
+use std::process::ExitStatus;
 use std::time::Duration;
 
 use serde_json::json;
@@ -19,9 +19,9 @@ const LISTEN_DEADLINE: Duration = Duration::from_secs(10);
 
 #[test]
 fn waits_control_quit_ends_the_session_and_removes_the_socket() {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_wmonad-compositor"));
-    command.args(["--headless", "1"]);
-    let mut compositor = Binary::spawn(command);
+    let mut compositor = Binary::spawn(env!("CARGO_BIN_EXE_wmonad-compositor"), |command| {
+        command.args(["--headless", "1"]);
+    });
 
     let path = compositor.socket(LISTEN_DEADLINE);
     let mut control = Control::connect(&path);

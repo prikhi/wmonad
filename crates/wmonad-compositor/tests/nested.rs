@@ -11,7 +11,6 @@
 //! it answers every cycle with the column layout.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 use serde_json::json;
@@ -80,16 +79,16 @@ fn waits_the_nested_compositor_reads_the_wm_answer_between_frames() {
     let scratch = assert_ok!("a scratch folder", tempfile::tempdir());
     let state = scratch.path().join("state");
     let wm = FakeWmProgram::this_test(ROLE, &scratch.path().join("pids")).command_under_child();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_wmonad-compositor"));
-    command
-        .arg("--nested")
-        .arg("--wm")
-        .arg(&wm.program)
-        .args(&wm.args)
-        .env("DISPLAY", xvfb.display())
-        .env("XDG_STATE_HOME", &state)
-        .env("LIBGL_ALWAYS_SOFTWARE", "1");
-    let mut compositor = Binary::spawn(command);
+    let mut compositor = Binary::spawn(env!("CARGO_BIN_EXE_wmonad-compositor"), |command| {
+        command
+            .arg("--nested")
+            .arg("--wm")
+            .arg(&wm.program)
+            .args(&wm.args)
+            .env("DISPLAY", xvfb.display())
+            .env("XDG_STATE_HOME", &state)
+            .env("LIBGL_ALWAYS_SOFTWARE", "1");
+    });
     let socket = compositor.socket(WAIT);
     let mut control = Control::connect(&socket);
     // The control socket listens before the window opens: a compositor
