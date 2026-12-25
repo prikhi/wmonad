@@ -5,6 +5,7 @@ import ActTest qualified
 import CliTest qualified
 import ControlTest qualified
 import CoreTest qualified
+import FakeCompositorTest qualified
 import FrameTest qualified
 import FrontDoorTest qualified
 import GuardTest qualified
@@ -50,6 +51,7 @@ main = do
                     , LogInternalTest.tests
                     , PublicLayoutTest.tests
                     , ProtocolTest.tests
+                    , FakeCompositorTest.tests
                     , FrameTest.tests
                     , FrontDoorTest.tests
                     , GuardTest.tests

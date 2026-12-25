@@ -216,6 +216,7 @@ test-suite wmonad-test
     CliTest
     ControlTest
     CoreTest
+    FakeCompositorTest
     FrameTest
     FrontDoorTest
     GuardTest
@@ -247,6 +248,7 @@ test-suite wmonad-test
     WMonad.Test.Bytes
     WMonad.Test.Console
     WMonad.Test.Deadline
+    WMonad.Test.FakeCompositor
     WMonad.Test.FakeTool
     WMonad.Test.Golden
     WMonad.Test.Model
