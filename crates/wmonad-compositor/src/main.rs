@@ -12,7 +12,7 @@ use std::process::ExitCode;
 use tracing::error;
 use wmonad_backend as _;
 use wmonad_comp::headless::Headless;
-use wmonad_comp::log::{LogTo, start_logging};
+use wmonad_comp::log::{LogEnv, LogTo, Query, parse_since, show_latest, start_logging};
 use wmonad_comp::wm::supervisor::WmCommand;
 
 /// How the compositor runs, from its command line.
@@ -38,11 +38,27 @@ enum Command {
     Run(Run),
     /// Print the versions and exit.
     Version,
+    /// Show the last session's log, for `wmonad log`.
+    Log(Query),
+    /// Print the usage of `wmonad log`.
+    LogHelp,
 }
 
 /// The usage line.
-const USAGE: &str =
-    "usage: wmonad-compositor (--nested | --headless N) [--wm PROGRAM [ARG...]] | --version";
+const USAGE: &str = "usage: wmonad-compositor (--nested | --headless N) [--wm PROGRAM [ARG...]] | --version | log [FLAGS]";
+
+/// The usage of `wmonad log`, which runs `wmonad-compositor log`.
+const LOG_USAGE: &str = "usage: wmonad log [--json] [--last N] [--since SPAN]
+
+Show the last session's log, $XDG_STATE_HOME/wmonad/logs/latest.jsonl, as
+the compositor's stderr shows it.
+
+  --json        print each record as the JSON line the file holds
+  --last N      only the newest N records
+  --since SPAN  only records written in the last SPAN, such as 5m, 1h30m or 2d";
+
+/// The exit code of a wrong `wmonad log` command line, as the front door's.
+const LOG_USAGE_EXIT: u8 = 2;
 
 /// Read the command line after the program name.
 fn parse(args: &[String]) -> Result<Command, String> {
@@ -50,6 +66,11 @@ fn parse(args: &[String]) -> Result<Command, String> {
         && flag == "--version"
     {
         return Ok(Command::Version);
+    }
+    if let [word, rest @ ..] = args
+        && word == "log"
+    {
+        return parse_log(rest);
     }
     let (backend, rest) = match args {
         [flag, rest @ ..] if flag == "--nested" => (Backend::Nested, rest),
@@ -75,6 +96,48 @@ fn parse(args: &[String]) -> Result<Command, String> {
     Ok(Command::Run(Run { backend, wm }))
 }
 
+/// Read `wmonad log`'s flags. A flag given twice keeps its last value.
+fn parse_log(args: &[String]) -> Result<Command, String> {
+    let mut query = Query::default();
+    let mut rest = args.iter();
+    while let Some(flag) = rest.next() {
+        match flag.as_str() {
+            "--help" | "-h" => return Ok(Command::LogHelp),
+            "--json" => query.json = true,
+            "--last" => {
+                let count = rest.next().ok_or("--last takes a number of records")?;
+                query.last = Some(count.parse().map_err(|err| {
+                    format!("--last takes a number of records, not '{count}': {err}")
+                })?);
+            }
+            "--since" => {
+                let span = rest.next().ok_or("--since takes a span, such as 5m")?;
+                query.since = Some(parse_since(span).map_err(|err| format!("--since: {err}"))?);
+            }
+            _ => return Err(format!("wmonad log has no flag '{flag}'")),
+        }
+    }
+    Ok(Command::Log(query))
+}
+
+/// Show the last session's log on stdout, as `query` asks, then its notes
+/// on stderr.
+fn show_log(query: &Query) -> ExitCode {
+    let env = LogEnv::from_process();
+    match console::with_stdout(|out, is_terminal| show_latest(query, &env, is_terminal, out)) {
+        Ok(notes) => {
+            for note in notes {
+                console::show_error(&format!("wmonad log: warning: {note}."));
+            }
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            console::show_error(&format!("wmonad log: error: {err}."));
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let run = match parse(&args) {
@@ -83,6 +146,17 @@ fn main() -> ExitCode {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(_) => ExitCode::FAILURE,
             };
+        }
+        Ok(Command::Log(query)) => return show_log(&query),
+        Ok(Command::LogHelp) => {
+            return match console::show_line(LOG_USAGE) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(_) => ExitCode::FAILURE,
+            };
+        }
+        Err(usage) if args.first().is_some_and(|word| word == "log") => {
+            console::show_error(&format!("wmonad log: error: {usage}.\n{LOG_USAGE}"));
+            return ExitCode::from(LOG_USAGE_EXIT);
         }
         Ok(Command::Run(run)) => Ok(run),
         Err(usage) => Err(usage),
@@ -214,6 +288,45 @@ mod tests {
             "the backend read from a count that is no number",
             parse(&args(&["--headless", "two"]))
         );
+    }
+
+    #[test]
+    fn log_alone_shows_everything_as_text() {
+        assert_eq!(parse(&args(&["log"])), Ok(Command::Log(Query::default())));
+    }
+
+    #[test]
+    fn log_reads_its_flags() {
+        let Ok(Command::Log(query)) =
+            parse(&args(&["log", "--json", "--last", "3", "--since", "5m"]))
+        else {
+            panic!("log with every flag did not read as a log command");
+        };
+        assert!(query.json);
+        assert_eq!(query.last, Some(3));
+        assert_eq!(query.since, Some(parse_since("5m").unwrap()));
+    }
+
+    #[test]
+    fn log_help() {
+        assert_eq!(
+            parse(&args(&["log", "--json", "--help"])),
+            Ok(Command::LogHelp)
+        );
+    }
+
+    #[test]
+    fn log_flags_that_are_wrong() {
+        for wrong in [
+            &["log", "--last"][..],
+            &["log", "--last", "many"],
+            &["log", "--since", "5"],
+            &["log", "--since"],
+            &["log", "--follow"],
+            &["log", "extra"],
+        ] {
+            assert_err!("a wrong log command line", parse(&args(wrong)));
+        }
     }
 
     #[test]

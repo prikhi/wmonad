@@ -64,6 +64,8 @@ tests =
                 , testCase "a failed build with no WM before exits 1" exitsWithoutWm
                 , testCase "a log that is not ASCII shows under the C locale" showsUtf8Log
                 , testCase "a missing compositor exits 1 before any build" exitsWithoutCompositor
+                , testCase "wmonad log becomes the compositor's log with its flags" showsLog
+                , testCase "wmonad log without a compositor exits 1" logWithoutCompositor
                 ]
         ]
 
@@ -315,7 +317,36 @@ missingStack = withScratch $ \(env, bin) -> do
 
 -- | Each stand-in role of these tests, and what it runs.
 standIns :: [(String, IO ())]
-standIns = [("front-door-nested", start Nested), ("front-door-stock-wm", withArgs [stockWmRole] Cli.main)]
+standIns =
+    [ ("front-door-nested", start Nested)
+    , ("front-door-stock-wm", withArgs [stockWmRole] Cli.main)
+    , ("front-door-log", withArgs ("log" : logFlags) Cli.main)
+    ]
+
+-- | The flags the @wmonad log@ stand-in is given.
+logFlags :: [String]
+logFlags = ["--json", "--last", "2"]
+
+{- | Run @wmonad log@ with 'logFlags' as a stand-in with the search path,
+and give its exit code, stdout and stderr.
+-}
+runLog :: FilePath -> IO (ExitCode, String, String)
+runLog bin = runRole "front-door-log" [("PATH", bin)]
+
+showsLog :: Assertion
+showsLog = withScratch $ \(_, bin) -> do
+    compositor <- writeFakeTool bin compositorName "echo 'the log'"
+    (code, out, err) <- runLog bin
+    code @?= ExitSuccess
+    fakeToolCalls compositor >>= (@?= [["log", "--json", "--last", "2"]]) . map callArgs
+    out @?= "the log\n"
+    err @?= ""
+
+logWithoutCompositor :: Assertion
+logWithoutCompositor = withScratch $ \(_, bin) -> do
+    (code, _, err) <- runLog bin
+    code @?= ExitFailure 1
+    assertContains "the stderr" "wmonad: error: wmonad-compositor is not on PATH" err
 
 {- | Run @wmonad --nested@ as a stand-in in the scratch home, and give its
 exit code and stderr.
