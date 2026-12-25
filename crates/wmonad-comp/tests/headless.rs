@@ -255,12 +255,32 @@ impl Client {
     /// Open one xdg toplevel and commit it, as a terminal does.
     #[track_caller]
     fn open_window(&mut self, headless: &mut Headless) -> xdg_toplevel::XdgToplevel {
+        self.open_toplevel(headless, None)
+    }
+
+    /// Open one xdg toplevel of the app `app_id` and commit it.
+    #[track_caller]
+    fn open_app(&mut self, headless: &mut Headless, app_id: &str) -> xdg_toplevel::XdgToplevel {
+        self.open_toplevel(headless, Some(app_id))
+    }
+
+    /// Open one xdg toplevel, of the app `app_id` when there is one, and
+    /// commit it.
+    #[track_caller]
+    fn open_toplevel(
+        &mut self,
+        headless: &mut Headless,
+        app_id: Option<&str>,
+    ) -> xdg_toplevel::XdgToplevel {
         let compositor: wl_compositor::WlCompositor = self.bind("wl_compositor");
         let base: xdg_wm_base::XdgWmBase = self.bind("xdg_wm_base");
         let queue = self.queue.handle();
         let surface = compositor.create_surface(&queue, ());
         let xdg = base.get_xdg_surface(&surface, &queue, ());
         let toplevel = xdg.get_toplevel(&queue, ());
+        if let Some(app_id) = app_id {
+            toplevel.set_app_id(app_id.to_owned());
+        }
         surface.commit();
         self.exchange(headless);
         toplevel
@@ -618,11 +638,16 @@ fn answer(wm: &mut FakeWm, commands: Vec<Command>) -> Vec<Event> {
 
 /// A command to place `window` at `x`, 0.
 const fn place(window: u64, x: i32) -> Command {
+    place_at(window, x, 0)
+}
+
+/// A command to place `window` at `x`, `y`.
+const fn place_at(window: u64, x: i32, y: i32) -> Command {
     Command::SetGeometry(SetGeometry {
         window,
         rect: Rect {
             x,
-            y: 0,
+            y,
             width: 100,
             height: 100,
         },
@@ -676,15 +701,16 @@ fn waits_a_modal_wm_on_time_lays_out_real_windows_in_columns() {
     fixture.headless.dispatch().expect("dispatch");
     wm.serve(Mode::OnTime);
     let mut client = Client::connect(&mut fixture.headless);
-    client.open_window(&mut fixture.headless);
+    client.open_app(&mut fixture.headless, "term");
     wm.serve(Mode::OnTime);
-    client.open_window(&mut fixture.headless);
+    client.open_app(&mut fixture.headless, "term");
     wm.serve(Mode::OnTime);
     client.exchange(&mut fixture.headless);
     assert_eq!(left_edges(&mut fixture), [0, 960]);
     // The windows' own sizes stay their buffers' until they draw again,
     // so the configure carries the column's width.
     assert_eq!(client.seen.sizes.last(), Some(&(960, 1080)));
+    insta::assert_snapshot!(fixture.headless.snapshot());
 }
 
 #[test]
@@ -965,4 +991,77 @@ fn waits_wm_stderr_of_a_supervised_wm_reaches_the_hub() {
             *got = Some(());
         }
     });
+}
+
+#[test]
+fn snapshot_shows_each_output_before_any_window() {
+    let headless = Headless::new(2).expect("headless");
+    insta::assert_snapshot!(headless.snapshot());
+}
+
+/// A compositor with `outputs` outputs and a fake WM that joined, where a
+/// client opened a window of each of `apps` in order (`None` sets no app
+/// id), and the WM answered the second window's cycle with what `commands`
+/// makes of the two windows' ids. The client keeps the windows open.
+#[track_caller]
+fn two_placed(
+    outputs: u32,
+    apps: [Option<&str>; 2],
+    commands: impl FnOnce(u64, u64) -> Vec<Command>,
+) -> (Headless, Client) {
+    let mut headless = Headless::new(outputs).expect("headless");
+    let mut wm = join_fake_wm(&mut headless);
+    headless.dispatch().expect("dispatch");
+    answer(&mut wm, Vec::new());
+    let mut client = Client::connect(&mut headless);
+    client.open_toplevel(&mut headless, apps[0]);
+    let first = opened_id(assert_one(
+        &hint!("the events of the first window's cycle"),
+        &answer(&mut wm, Vec::new()),
+    ));
+    client.open_toplevel(&mut headless, apps[1]);
+    let start: ManageStart = wm.read_message();
+    let second = opened_id(assert_one(
+        &hint!("the events of the second window's cycle"),
+        &start.events,
+    ));
+    wm.send_message(&ManageFinish {
+        seq: start.seq,
+        commands: commands(first, second),
+    });
+    client.exchange(&mut headless);
+    (headless, client)
+}
+
+#[test]
+fn waits_snapshot_places_a_window_inside_its_output_and_shows_one_on_none_apart() {
+    // The first on the second output, the second beyond every output.
+    let (headless, _client) = two_placed(2, [Some("second"), None], |first, unnamed| {
+        vec![place(first, 1920 + 40), place(unnamed, 5000)]
+    });
+    insta::assert_snapshot!(headless.snapshot());
+}
+
+#[test]
+fn waits_snapshot_lists_windows_in_reading_order_not_in_opening_order() {
+    let (headless, _client) = two_placed(1, [Some("right"), Some("left")], |right, left| {
+        vec![place(right, 500), place(left, 0)]
+    });
+    insta::assert_snapshot!(headless.snapshot());
+}
+
+#[test]
+fn waits_snapshot_lists_windows_top_to_bottom_before_left_to_right() {
+    let (headless, _client) = two_placed(1, [Some("low"), Some("high")], |low, high| {
+        vec![place_at(low, 0, 300), place_at(high, 500, 0)]
+    });
+    insta::assert_snapshot!(headless.snapshot());
+}
+
+#[test]
+fn waits_snapshot_lists_windows_at_one_place_from_the_bottom_of_the_stack() {
+    let (headless, _client) = two_placed(1, [Some("raised"), Some("under")], |raised, under| {
+        vec![place(raised, 0), place(under, 0), raise(raised)]
+    });
+    insta::assert_snapshot!(headless.snapshot());
 }

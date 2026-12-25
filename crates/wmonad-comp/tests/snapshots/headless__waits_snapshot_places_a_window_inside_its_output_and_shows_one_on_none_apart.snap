@@ -1,0 +1,9 @@
+---
+source: crates/wmonad-comp/tests/headless.rs
+expression: headless.snapshot()
+---
+output headless-1 1920x1080
+output headless-2 1920x1080
+  win second#1 [40,0 100x100]
+no output
+  win ?#2 [5000,0 100x100] focused
