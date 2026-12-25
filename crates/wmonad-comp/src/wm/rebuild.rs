@@ -215,6 +215,12 @@ impl<D: 'static> Rebuild<D> {
         }))
     }
 
+    /// Whether a build runs.
+    #[must_use]
+    pub fn building(&self) -> bool {
+        self.0.state.borrow().running.is_some()
+    }
+
     /// Build the config, then restart the WM with what built. While a
     /// build runs, `busy` says what this request does.
     pub fn request(&self, busy: BusyPolicy) {

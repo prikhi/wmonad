@@ -12,7 +12,35 @@ use wmonad_proto::generated::session::{Command, Event, ManageFinish, ManageStart
 use wmonad_proto::generated::windows::SetGeometry;
 use wmonad_proto::wire::Framed as _;
 
-use super::FakeWm;
+use super::{FakeAnswer, FakeWm, WM_ROLE, version};
+
+/// Play a WM on this process's stdin, when this test binary was started
+/// as one. Whether it played one.
+///
+/// [`super::FakeWmProgram::this_test`] starts it so, with [`WM_ROLE`] set.
+/// It says hello at version 1.0, then answers every cycle on time with
+/// the column layout until the compositor closes the socket.
+///
+/// # Panics
+///
+/// When the compositor refuses the hello, or a frame does not come whole
+/// within the read bound.
+#[must_use]
+#[track_caller]
+pub fn serve_as_wm() -> bool {
+    if std::env::var_os(WM_ROLE).is_none() {
+        return false;
+    }
+    let mut wm = FakeWm::on_stdin();
+    wm.send(&FakeWm::hello_bytes(vec![version(1, 0)]));
+    let answer = wm.read_answer();
+    assert!(
+        matches!(answer, FakeAnswer::Ack(..)),
+        "the compositor refused the fake WM: {answer:?}"
+    );
+    ModalWm::new(wm).serve_until_closed();
+    true
+}
 
 /// A window id the compositor never gives: it counts its ids up from 1.
 pub const UNKNOWN_WINDOW: u64 = u64::MAX;
@@ -106,6 +134,25 @@ impl ModalWm {
             Mode::Silent => {}
         }
         start
+    }
+
+    /// Answer every cycle on time until the compositor closes the socket,
+    /// as a WM that runs its whole session does, and drop each log filter
+    /// it is sent.
+    ///
+    /// # Panics
+    ///
+    /// When a frame does not come whole within the read bound, or a write
+    /// fails.
+    #[track_caller]
+    pub fn serve_until_closed(&mut self) {
+        while self.wm.wait_for_more() {
+            if self.wm.next_frame_type() == ManageStart::FRAME_TYPE {
+                self.serve(Mode::OnTime);
+            } else {
+                drop(self.wm.read_message::<LogFilterSet>());
+            }
+        }
     }
 
     /// Send every answer held back, oldest first.

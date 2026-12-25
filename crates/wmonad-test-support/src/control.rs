@@ -18,6 +18,7 @@ use wmonad_comp::headless::Headless;
 
 use crate::fs::make_dir;
 use crate::process::readable;
+use crate::turns::until_filled;
 
 /// How many compositor dispatches a reply in this process may take to
 /// arrive.
@@ -269,6 +270,26 @@ impl Control {
                 break;
             }
         }
+        self.one_reply(line)
+    }
+
+    /// Send `line` to the compositor in this process and return the one
+    /// reply to it, letting the compositor run until it comes, as for a
+    /// `settled` that waits on a child process, within [`crate::turns::GIVE_UP`].
+    ///
+    /// # Panics
+    ///
+    /// If no reply comes within [`crate::turns::GIVE_UP`], or anything but one reply
+    /// arrives.
+    #[track_caller]
+    pub fn ask_waiting_here(&mut self, headless: &mut Headless, line: &str) -> Value {
+        self.send_line(line);
+        until_filled(line, &mut None, |got| {
+            self.exchange(headless);
+            if self.input.contains(&b'\n') {
+                *got = Some(());
+            }
+        });
         self.one_reply(line)
     }
 

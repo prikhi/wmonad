@@ -12,7 +12,8 @@
 //! follower that report what the log hub gives them, key codes, private
 //! folders, a child-process guard, a command with a cleared environment, a
 //! fake WM with the session start it gets, the log records it sends and the
-//! filters it is sent, a compositor session on a fake WM with the window
+//! filters it is sent, a test binary started again as a WM that answers
+//! every cycle, a compositor session on a fake WM with the window
 //! events and commands the tests build for it, a fake front door that
 //! answers the rebuild's `build --json`, and modes that answer each
 //! cycle on time, late, out of order, wrongly or never, and a driver that

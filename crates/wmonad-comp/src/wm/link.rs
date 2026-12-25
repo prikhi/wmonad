@@ -50,6 +50,8 @@ pub(crate) struct WmLink {
     supervising: bool,
     /// Restarts the supervised WM, once a supervisor runs.
     restarter: Option<Restarter<Session>>,
+    /// Whether a restart ends the WM or waits for the next one to join.
+    restarting: bool,
     /// Rebuilds the config before a restart, when the compositor was
     /// given the program that builds it.
     rebuild: Option<Rebuild<Session>>,
@@ -81,6 +83,7 @@ impl Default for WmLink {
             stop: None,
             supervising: false,
             restarter: None,
+            restarting: false,
             rebuild: None,
             tap: TapSlot::new(),
             windows: BTreeMap::new(),
@@ -175,14 +178,18 @@ impl Comp {
         }
     }
 
-    /// Whether nothing the WM decides is pending: the joined WM answered
-    /// every cycle and no event waits for the next, or no WM is joined and
-    /// none is due.
+    /// Whether nothing the WM decides is pending: no rebuild runs, no
+    /// restart waits for its WM, and the joined WM answered every cycle
+    /// and no event waits for the next, or no WM is joined and none is
+    /// due.
     pub(crate) fn settled(&self) -> bool {
-        self.wm
-            .session
-            .as_ref()
-            .map_or(!self.wm.supervising, WmSession::settled)
+        !self.wm.restarting
+            && !self.wm.rebuild.as_ref().is_some_and(Rebuild::building)
+            && self
+                .wm
+                .session
+                .as_ref()
+                .map_or(!self.wm.supervising, WmSession::settled)
     }
 
     /// The session of the joined WM, if one is joined.
@@ -255,6 +262,7 @@ impl Comp {
                 return;
             }
         };
+        self.wm.restarting = false;
         if let Some(old) = self.wm.session.replace(session) {
             info!("a new WM joined; the session of the one before ends");
             old.close();
@@ -515,7 +523,10 @@ impl Comp {
                 }
                 // The supervisor logs the end of the chain. No WM is due
                 // after it.
-                Supervised::GaveUp => session.comp.wm.supervising = false,
+                Supervised::GaveUp => {
+                    session.comp.wm.supervising = false;
+                    session.comp.wm.restarting = false;
+                }
             },
         );
         self.wm.rebuild = build.map(|program| {
@@ -526,6 +537,7 @@ impl Comp {
                 times.kill_grace,
                 move |wm, session: &mut Session| {
                     session.comp.wm.supervising = true;
+                    session.comp.wm.restarting = true;
                     restarts.restart(Some(wm));
                 },
             )
@@ -542,6 +554,7 @@ impl Comp {
         } else if let Some(restarter) = &self.wm.restarter {
             info!("restarting the WM; the compositor has no program that rebuilds the config");
             self.wm.supervising = true;
+            self.wm.restarting = true;
             restarter.restart(None);
         } else {
             info!("restart chord pressed; no WM is supervised");
