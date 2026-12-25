@@ -32,7 +32,7 @@ use wmonad_proto::generated::outputs::{Connected, Rect};
 use wmonad_proto::generated::session::{
     Command, Event, HelloAck, ManageFinish, ManageStart, SessionStart,
 };
-use wmonad_proto::generated::windows::{Closed, Raise, SetGeometry};
+use wmonad_proto::generated::windows::SetGeometry;
 use wmonad_proto::wire::Framed;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::Fixture;
@@ -42,6 +42,7 @@ use wmonad_test_support::tap::RecordingTap;
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::log::{filter_set, record};
 use wmonad_test_support::wm::modes::{ModalWm, Mode};
+use wmonad_test_support::wm::session::{closed, raise};
 use wmonad_test_support::wm::{FakeWm, FakeWmProgram, frame_types, version};
 
 /// What the test client has seen.
@@ -526,7 +527,7 @@ fn waits_a_joined_wm_hears_the_outputs_then_a_window_and_its_commands_apply() {
                     height: 200,
                 },
             }),
-            Command::Raise(Raise { window }),
+            raise(window),
         ],
     });
     client.exchange(&mut fixture.headless);
@@ -568,13 +569,10 @@ fn waits_a_closed_window_is_reported_and_its_id_never_comes_back() {
     });
     toplevel.destroy();
     client.exchange(&mut fixture.headless);
-    let closed: ManageStart = wm.read_message();
-    assert_eq!(
-        closed.events,
-        vec![Event::WindowClosed(Closed { window: id })]
-    );
+    let close: ManageStart = wm.read_message();
+    assert_eq!(close.events, vec![closed(id)]);
     wm.send_message(&ManageFinish {
-        seq: closed.seq,
+        seq: close.seq,
         commands: Vec::new(),
     });
     client.open_window(&mut fixture.headless);
@@ -649,11 +647,7 @@ fn waits_a_window_the_wm_places_keeps_its_place_in_the_stack() {
     // The first window goes on top, then the second is only moved.
     wm.send_message(&ManageFinish {
         seq: second.seq,
-        commands: vec![
-            place(first, 500),
-            Command::Raise(Raise { window: first }),
-            place(other, 0),
-        ],
+        commands: vec![place(first, 500), raise(first), place(other, 0)],
     });
     client.exchange(&mut fixture.headless);
     let windows = dumped_windows(&mut fixture);

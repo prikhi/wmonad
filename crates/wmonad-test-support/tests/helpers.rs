@@ -18,8 +18,9 @@ use wmonad_proto::frame;
 use wmonad_proto::generated::log::{Level, LogDirective, LogFilterSet, LogRecord, Threshold};
 use wmonad_proto::generated::outputs::{Connected, Rect};
 use wmonad_proto::generated::session::{Command, Event, FRAME_CAP, ManageFinish, ManageStart};
-use wmonad_proto::generated::windows::{Closed, Opened, Props, SetGeometry};
+use wmonad_proto::generated::windows::SetGeometry;
 use wmonad_proto::wire::Framed;
+use wmonad_test_support::binary::Binary;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::Control;
 use wmonad_test_support::fs::{make_dir, mode};
@@ -29,6 +30,7 @@ use wmonad_test_support::turns::{until_filled, until_filled_within};
 use wmonad_test_support::wm::FakeWm;
 use wmonad_test_support::wm::log::{filter_set, record};
 use wmonad_test_support::wm::modes::{ModalWm, Mode, UNKNOWN_WINDOW};
+use wmonad_test_support::wm::session::{closed, opened};
 
 /// A control socket in a scratch folder that nothing has connected to yet.
 struct Listening {
@@ -207,6 +209,25 @@ fn a_cleared_command_keeps_only_the_test_time_zone_and_the_kept_variables() {
 }
 
 #[test]
+fn waits_a_binary_that_exits_before_it_listens_fails_with_its_status_and_stderr() {
+    let mut command = std::process::Command::new("/bin/sh");
+    command.args(["-c", "echo no-display >&2; exit 3"]);
+    let mut binary = Binary::spawn(command);
+    let failed = assert_err!(
+        "the outcome of waiting for the socket of a binary that exits",
+        panic::catch_unwind(panic::AssertUnwindSafe(|| {
+            binary.socket(Duration::from_secs(10))
+        }))
+    );
+    let message = assert_some!(
+        "the failure's message, as a text",
+        failed.downcast_ref::<String>()
+    );
+    assert_contains!("the failure's message", "exit status: 3", message);
+    assert_contains!("the failure's message", "no-display", message);
+}
+
+#[test]
 fn until_filled_takes_what_the_turn_that_filled_the_slot_put() {
     let mut turns = 0;
     let taken = until_filled("third turn", &mut None, |slot| {
@@ -300,17 +321,6 @@ fn connected(output: &str, x: i32, width: u32) -> Event {
     })
 }
 
-const fn opened(window: u64) -> Event {
-    Event::WindowOpened(Opened {
-        window,
-        props: Props {
-            title: String::new(),
-            app_id: String::new(),
-            x11: None,
-        },
-    })
-}
-
 /// A command that places `window` in the column from `x`, `width` wide,
 /// of the output of [`connected`].
 const fn column(window: u64, x: i32, width: u32) -> Command {
@@ -383,10 +393,7 @@ fn waits_a_modal_wm_on_time_lays_out_the_windows_it_knows_in_columns() {
     start(
         &mut compositor,
         2,
-        vec![
-            Event::WindowClosed(Closed { window: 2 }),
-            connected("one", 0, 600),
-        ],
+        vec![closed(2), connected("one", 0, 600)],
     );
     wm.serve(Mode::OnTime);
     assert_eq!(

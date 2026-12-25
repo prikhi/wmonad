@@ -21,9 +21,9 @@ use tango_bench::{IntoBenchmarks, benchmark_fn, tango_benchmarks};
 use test_assert::{Hint, assert_len, assert_ok, assert_some, hint};
 use wmonad_comp::wm::session::SessionReport;
 use wmonad_proto::generated::outputs::Rect;
-use wmonad_proto::generated::session::{Command, Event, ManageFinish, ManageStart};
-use wmonad_proto::generated::windows::{Closed, Opened, Props, SetGeometry};
-use wmonad_test_support::wm::session::SessionRun;
+use wmonad_proto::generated::session::{Command, ManageFinish, ManageStart};
+use wmonad_proto::generated::windows::SetGeometry;
+use wmonad_test_support::wm::session::{SessionRun, closed, opened};
 
 tango_benchmarks!(benchmarks());
 
@@ -71,7 +71,7 @@ impl Cycle {
         self.pair.session.push(if self.opens {
             opened(CHURNED)
         } else {
-            Event::WindowClosed(Closed { window: CHURNED })
+            closed(CHURNED)
         });
         self.opens = !self.opens;
         self.turn();
@@ -102,18 +102,6 @@ impl Cycle {
                 .dispatch(Some(Duration::ZERO), &mut self.pair.reports),
         );
     }
-}
-
-/// The event that opens `window`.
-fn opened(window: u64) -> Event {
-    Event::WindowOpened(Opened {
-        window,
-        props: Props {
-            title: format!("w{window}"),
-            app_id: "app".to_owned(),
-            x11: None,
-        },
-    })
 }
 
 /// A command that places `window` in a column of its own.

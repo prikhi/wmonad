@@ -23,13 +23,13 @@ import System.IO (IOMode (ReadMode), openFile)
 import System.Posix.Files (readSymbolicLink)
 import System.Posix.IO (FdOption (CloseOnExec), queryFdOption)
 import System.Posix.Types (Fd (Fd))
-import System.Process.Typed (getExitCode, waitExitCode, withProcessTerm)
+import System.Process.Typed (getExitCode, waitExitCode)
 import Test.Assert (assertNothing)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import WMonad.Runtime.Socket (AdoptError (StdinNotASocket), WmSocket, adoptSocket, forkReader, offerBytes, receive, runScriptedSocket, runScriptedSocketWithRoom, runWmSocket, sendBytes)
 import WMonad.Test.Socket (recvExactly, recvLine)
-import WMonad.Test.StandIn (standInConfig, withStandIn)
+import WMonad.Test.StandIn (withStandIn, withStandInOn)
 
 tests :: TestTree
 tests =
@@ -107,8 +107,7 @@ exitsOnThrow = withStandIn childRole $ \socket wm -> do
 notASocket :: IO ()
 notASocket = do
     devNull <- openFile "/dev/null" ReadMode
-    config <- standInConfig childRole devNull
-    withProcessTerm config (waitExitCode >=> (@?= ExitFailure notASocketCode))
+    withStandInOn devNull childRole (waitExitCode >=> (@?= ExitFailure notASocketCode))
 
 scripted :: IO ()
 scripted =

@@ -27,6 +27,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use smithay::reexports::calloop::generic::Generic;
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction};
 use tracing::{error, info, warn};
 use wmonad_proto::generated::session::{
@@ -251,12 +252,26 @@ pub fn random_seed() -> u64 {
     }
 }
 
-/// Start the current WM on the loop's next idle turn, or give up when the
-/// chain is spent.
+/// Start the current WM on the loop's next turn, or give up when the chain
+/// is spent. A timer that is due at once, not an idle callback: the loop
+/// polls without waiting while a timer is due, but idle callbacks run only
+/// after its poll returns. So an idle start queued before the loop runs,
+/// or by the idle of a failed start, would wait for some event that has
+/// nothing to do with the WM.
 fn schedule<D: 'static>(supervisor: &Rc<Supervisor<D>>) {
     let handle = supervisor.state.borrow().handle.clone();
     let next = Rc::clone(supervisor);
-    handle.insert_idle(move |data| start(&next, data));
+    let timer = handle.insert_source(Timer::immediate(), move |_, (), data| {
+        start(&next, data);
+        TimeoutAction::Drop
+    });
+    if let Err(err) = timer {
+        // calloop 0.14.5 never refuses a timer; were it to, the start
+        // waits for some other event to wake the loop.
+        warn!(err = %err.error, "the WM's start could not get its timer; it waits for the next event of the loop");
+        let retry = Rc::clone(supervisor);
+        handle.insert_idle(move |data| start(&retry, data));
+    }
 }
 
 /// Start the current WM.

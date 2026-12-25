@@ -24,7 +24,7 @@ use wmonad_comp::ControlError;
 use wmonad_comp::headless::Headless;
 use wmonad_comp::log::LiveFilter;
 use wmonad_test_support::clock::FakeClock;
-use wmonad_test_support::control::{Control, Fixture, ROUNDS};
+use wmonad_test_support::control::{Control, Fixture, ROUNDS, WatchedRuntime};
 use wmonad_test_support::fs::{make_dir, mode};
 use wmonad_test_support::keys::{LEFT_META, Q};
 use wmonad_test_support::turns::until_filled;
@@ -45,19 +45,15 @@ fn control_socket_is_private_and_named_for_its_display() {
 /// `bind` made before `listen`.
 #[test]
 fn control_socket_appears_only_once_it_listens() {
-    use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
+    use rustix::fs::inotify::{self, ReadFlags};
 
-    let runtime = tempfile::tempdir().expect("runtime dir");
-    let dir = runtime.path().join("wmonad");
-    make_dir(&dir, 0o700);
-    let watch = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).expect("inotify");
-    inotify::add_watch(&watch, &dir, WatchFlags::CREATE | WatchFlags::MOVED_TO).expect("watch");
+    let watched = WatchedRuntime::new();
     let mut headless = Headless::new(1).expect("headless");
     let path = headless
-        .listen_control(runtime.path(), OsStr::new("wayland-test"))
+        .listen_control(watched.runtime.path(), OsStr::new("wayland-test"))
         .expect("control socket");
     let mut buf = [std::mem::MaybeUninit::uninit(); 4096];
-    let mut events = inotify::Reader::new(&watch, &mut buf);
+    let mut events = inotify::Reader::new(&watched.watch, &mut buf);
     let mut seen = Vec::new();
     while let Ok(event) = events.next() {
         let name = event

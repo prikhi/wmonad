@@ -173,7 +173,7 @@ standInDeadlineInTest = do
 roleDeadline :: Assertion
 roleDeadline = do
     failure <- unhung 1_000_000 (assertThrows @HUnitFailure "a stand-in that never ends" (runRoleWithin 1_000_000 hangsRole []))
-    assertContains "the failure of a stand-in that never ends" ("running the stand-in of " <> hangsRole <> " to its end") (show failure)
+    assertContains "the failure of a stand-in that never ends" ("running the test against the stand-in of " <> hangsRole) (show failure)
 
 {- | A stand-in helper with a deadline of @micros@, which must have failed 3 s
 after it: a helper whose stop hangs again fails here, where the test's
