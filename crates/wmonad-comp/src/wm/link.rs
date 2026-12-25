@@ -118,6 +118,13 @@ impl WmLink {
     fn has(&self, window: &Window) -> bool {
         self.windows.values().any(|known| known == window)
     }
+
+    /// Whether the compositor gave out the window id `id`: ids go out in
+    /// order from 1 and never come back, so one from 1 up to the next is a
+    /// window that opened, whether or not it is open now.
+    const fn gave_out(&self, id: u64) -> bool {
+        id >= 1 && id < self.next
+    }
 }
 
 impl Comp {
@@ -375,10 +382,17 @@ impl Comp {
             match command {
                 Command::SetGeometry(set) => {
                     let Some(window) = self.wm.windows.get(&set.window).cloned() else {
-                        warn!(
-                            win = set.window,
-                            "the WM placed a window the compositor does not know"
-                        );
+                        if self.wm.gave_out(set.window) {
+                            debug!(
+                                win = set.window,
+                                "the WM placed a window that closed before its answer"
+                            );
+                        } else {
+                            warn!(
+                                win = set.window,
+                                "the WM placed a window the compositor never had"
+                            );
+                        }
                         continue;
                     };
                     if let Some(toplevel) = window.toplevel() {
@@ -397,10 +411,15 @@ impl Comp {
                     if let Some(window) = self.wm.windows.get(&raise.window).cloned() {
                         // Raising does not activate: the keyboard focus does.
                         self.space.raise_element(&window, false);
+                    } else if self.wm.gave_out(raise.window) {
+                        debug!(
+                            win = raise.window,
+                            "the WM raised a window that closed before its answer"
+                        );
                     } else {
                         warn!(
                             win = raise.window,
-                            "the WM raised a window the compositor does not know"
+                            "the WM raised a window the compositor never had"
                         );
                     }
                 }
