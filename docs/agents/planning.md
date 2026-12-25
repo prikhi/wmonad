@@ -39,11 +39,14 @@ Outside contributors claim an issue with a draft pull request that has
 
 ## While you work
 
-- **Check the premises first.** Before you write code, check the facts
-  your issue rests on: read the ADR or the source it cites. Run a small
-  test when a claim has no evidence. If the evidence contradicts the
-  issue, ask the owner in your session and stop. File an issue for each
-  later issue that the answer changes.
+- **Check the premises first.** Before you write code or run a spike,
+  check that the reason for your issue still holds, and the facts it
+  rests on. Read the ADR or the source it cites, and the code and rule
+  files as they are now: later work may have done what the issue asks
+  another way. Run a small test when a claim has no evidence.
+- **When the reason or a fact fails that check,** ask the owner in your
+  session and stop. File an issue for each later issue that the answer
+  changes.
 - **Give each behavior a source.** A behavior is something a user sees,
   such as what a key does, where a window lands, a default or a policy.
   Its source is an ADR, an issue that states the behavior outright, or
