@@ -1171,8 +1171,9 @@ later, as state the compositor holds.
 
 ### 6.1 Build and store
 
-The front door owns builds. A build key hashes the config sources, the
-resolved dependencies, the GHC version and the library version.
+The front door owns builds. It keeps GHC's build folder and binary
+between builds, so GHC's own recompilation check decides what to
+rebuild (ADR 0041).
 
 A successful build becomes an immutable numbered **generation** in
 `$XDG_STATE_HOME/wmonad/generations/N/`. A generation holds:
@@ -1183,8 +1184,9 @@ A successful build becomes an immutable numbered **generation** in
 - the build log
 - a source snapshot
 
-`current` and `last-good` are symlinks, flipped atomically. An identical
-build key reuses its generation. The last good binary is never deleted.
+`current` and `last-good` are symlinks, flipped atomically. A binary
+whose hash equals the current generation's reuses that generation. The
+last good binary is never deleted.
 
 Each new binary is probed with `--probe`, which prints the version list
 its `Hello` sends, without starting it.
