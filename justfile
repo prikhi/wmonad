@@ -32,7 +32,10 @@ _check-fast:
     cargo clippy --workspace --all-targets --locked -- -D warnings
     # The examples in doc comments, which nextest does not run.
     cargo test --workspace --doc --locked
-    cargo deny --offline check licenses bans sources
+    # The licenses, bans and sources of the shipped crates. `--locked`
+    # keeps `Cargo.lock` as it is; a locked crate missing from the cache,
+    # such as one for another platform, is downloaded.
+    cargo deny --locked check licenses bans sources
 
 # The lint settings' table tests and their mutants, when the branch
 # changes a setting, checks/ or what they depend on (CI asks the same).
