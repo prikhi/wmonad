@@ -126,10 +126,15 @@ The reader of #229 takes stderr into the hub with no budget. The follower
 queues of #36 take the same rule. A flood of stderr can empty the ring of
 older records and rotate the older session files out, and the docs say
 so: `WMonad.Log` is the durable path, and stderr is best effort. A new
-source that floods gets a filter at its source, or nothing.
+source that floods gets a filter at its source, or nothing. The cap covers
+a record's message only. A WM record's fields are bounded by the WM's
+batch cap, which the compositor does not enforce (#34), and the ring
+counts their bytes against its own cap.
 
 ## Amendments
 
 - 2026-12-24: the lock-wait measurement names the commit it ran at, since
   the benchmarks moved to tango-bench, which cannot time one call per
   sample (ADR 0039, #530).
+- 2026-12-24: Consequences says the cap covers the message only, and what
+  bounds a WM record's fields (#538).
