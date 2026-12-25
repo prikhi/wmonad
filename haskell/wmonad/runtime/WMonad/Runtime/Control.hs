@@ -74,6 +74,8 @@ data Request
       DumpState
     | -- | Show the live log filter, or change it.
       LogLevel !LevelChange
+    | -- | Wait until nothing the WM decides is pending.
+      Settled
     deriving stock (Eq, Show)
 
 -- | What a @log-level@ request does to the live log filter.
@@ -91,7 +93,7 @@ data LevelChange
 request, so a new request cannot be left out of 'requestNames'.
 -}
 type RequestKind :: Type
-data RequestKind = VersionKind | QuitKind | DumpStateKind | LogLevelKind
+data RequestKind = VersionKind | QuitKind | DumpStateKind | LogLevelKind | SettledKind
     deriving stock (Eq, Show, Enum, Bounded)
 
 -- | The kind of a request.
@@ -101,6 +103,7 @@ kindOf = \case
     Quit -> QuitKind
     DumpState -> DumpStateKind
     LogLevel _ -> LogLevelKind
+    Settled -> SettledKind
 
 -- | The name of a kind of request on the wire and on the command line.
 kindName :: RequestKind -> String
@@ -109,6 +112,7 @@ kindName = \case
     QuitKind -> "quit"
     DumpStateKind -> "dump-state"
     LogLevelKind -> "log-level"
+    SettledKind -> "settled"
 
 -- | The request a name alone asks for: a @log-level@ shows the filter.
 bare :: RequestKind -> Request
@@ -117,6 +121,7 @@ bare = \case
     QuitKind -> Quit
     DumpStateKind -> DumpState
     LogLevelKind -> LogLevel ShowLevels
+    SettledKind -> Settled
 
 -- | The name of a request on the wire and on the command line.
 requestName :: Request -> String

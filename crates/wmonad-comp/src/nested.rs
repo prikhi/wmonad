@@ -21,8 +21,6 @@ use tracing::{info, warn};
 use crate::control;
 use crate::error::{BackendError, NestedError};
 use crate::state::{ClientState, Comp, Session};
-use crate::wm::WmOutput;
-use crate::wm::link::supervise_wm;
 use crate::wm::supervisor::WmCommand;
 
 /// The background drawn where no window is.
@@ -66,13 +64,7 @@ pub fn run(
         .map_err(|e| BackendError::EventLoop(e.error))?;
     let _control = control::listen_in_session(&handle, &name).map_err(BackendError::Control)?;
     if let Some(command) = wm {
-        let tap: std::rc::Rc<dyn crate::wm::tap::Tap> =
-            std::rc::Rc::<crate::wm::tap::TapSlot>::clone(&session.comp.wm.tap);
-        let output = WmOutput::of(
-            session.comp.log_hub.as_ref(),
-            session.comp.log_filter.as_ref(),
-        );
-        supervise_wm(&handle, command, true, tap, output);
+        session.comp.supervise_wm(&handle, command, true);
     }
     let poll = session
         .display
@@ -109,11 +101,7 @@ pub fn run(
 
     info!(socket = ?name, "nested compositor listening; run clients with WAYLAND_DISPLAY set to it");
     event_loop
-        .run(None, &mut session, |session| {
-            if let Err(err) = session.display.flush_clients() {
-                warn!(%err, "could not flush clients");
-            }
-        })
+        .run(None, &mut session, Session::turn_ended)
         .map_err(BackendError::EventLoop)?;
     Ok(())
 }
