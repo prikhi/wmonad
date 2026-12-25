@@ -1529,8 +1529,8 @@ of its own. The numbers are a config value, the compositor's
 **CLI.** `wmonad log [--follow] [--json] [--event N] [--filter …]` reads
 the live session, or the last session's file or journal. Today it has
 `--follow`, `--filter`, `--json`, `--last N`, `--since SPAN`, and the
-id filters: `--event N` for one cycle, `--since-event N` for that cycle
-and every later one, and `--window N` for one window. The front door
+id filters: `--event N` for one cycle, `--since-event N` for every
+record from that cycle on, and `--window N` for one window. The front door
 `execve`s `wmonad-compositor log`, which renders each record with the
 stderr sink's renderer, so both escape a record the same way. A line that
 is not a record, such as the half-written last line of a crash, is left

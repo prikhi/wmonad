@@ -72,7 +72,8 @@ $XDG_STATE_HOME/wmonad/logs/latest.jsonl.
   --event N     only the records of manage cycle N, the ev= of a line, from
                 both the compositor and the WM
   --since-event N
-                only the records of cycle N and every cycle after it
+                every record from cycle N's first one on, whatever
+                its cycle
   --window N    only the records about window N, the win= of a line";
 
 /// The exit code of a wrong `wmonad log` command line, as the front door's.

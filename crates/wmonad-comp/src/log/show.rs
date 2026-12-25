@@ -35,8 +35,9 @@ pub struct Query {
     pub filter: Option<Directives>,
     /// Only the records of this manage cycle: those whose event id it is.
     pub event: Option<u64>,
-    /// Only the records of this manage cycle and every later one: those
-    /// whose event id is this or above.
+    /// Only the records from the first of this manage cycle, or of a later
+    /// one, on: every record after it, whatever its cycle, as `since`
+    /// keeps every record after a time.
     pub since_event: Option<u64>,
     /// Only the records about this window.
     pub window: Option<u64>,
@@ -52,11 +53,38 @@ impl Query {
             .is_none_or(|filter| filter.lets(draft.level.into(), draft.target.as_str()))
             && self.event.is_none_or(|event| draft.event == Some(event))
             && self
-                .since_event
-                .is_none_or(|since| draft.event.is_some_and(|event| event >= since))
-            && self
                 .window
                 .is_none_or(|window| draft.windows.contains(&window))
+    }
+}
+
+/// Where a query's `since_event` starts, as its records are read in
+/// order: at the first record of that cycle or a later one.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct EventStart {
+    since: Option<u64>,
+    reached: bool,
+}
+
+impl EventStart {
+    /// The start of `query`, not reached yet unless it names no cycle.
+    pub(super) const fn of(query: &Query) -> Self {
+        Self {
+            since: query.since_event,
+            reached: query.since_event.is_none(),
+        }
+    }
+
+    /// Whether `stored`, the next record in order, is at or past the
+    /// start.
+    pub(super) fn reached(&mut self, stored: &Stored) -> bool {
+        if !self.reached {
+            let event = stored.record.draft().event;
+            self.reached = event
+                .zip(self.since)
+                .is_some_and(|(event, since)| event >= since);
+        }
+        self.reached
     }
 }
 
@@ -84,6 +112,19 @@ pub fn show(
     style: &TextStyle,
     out: &mut impl Write,
 ) -> Result<Shown, ShowError> {
+    show_from(input, query, &mut EventStart::of(query), now, style, out)
+}
+
+/// [`show`], with `event_start` kept across this input and the records
+/// that follow it, as a live session's ring and then its new records.
+pub(super) fn show_from(
+    input: impl BufRead,
+    query: &Query,
+    event_start: &mut EventStart,
+    now: Timestamp,
+    style: &TextStyle,
+    out: &mut impl Write,
+) -> Result<Shown, ShowError> {
     let start = query
         .since
         .map(|since| now.checked_sub(since).unwrap_or(Timestamp::MIN));
@@ -100,12 +141,14 @@ pub fn show(
             shown.first_unreadable.get_or_insert(index + 1);
             continue;
         };
+        // The start counts every record, whatever the other filters say.
+        let reached = event_start.reached(&stored);
         if let Some(start) = start
             && stored.wall.is_none_or(|wall| wall < start)
         {
             continue;
         }
-        if !query.shows(&stored) {
+        if !reached || !query.shows(&stored) {
             continue;
         }
         match query.last {

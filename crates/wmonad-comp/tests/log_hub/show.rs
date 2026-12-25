@@ -405,7 +405,11 @@ fn a_span_back_in_time_is_refused_with_how_to_write_it() {
 
 /// A WM record `message` of the cycle `event` about `windows`.
 #[track_caller]
-fn about(message: &str, event: Option<u64>, windows: &[u64]) -> std::sync::Arc<LogRecord> {
+pub(crate) fn about(
+    message: &str,
+    event: Option<u64>,
+    windows: &[u64],
+) -> std::sync::Arc<LogRecord> {
     let hub = Hub::new(FakeClock::at(wall0()));
     let mut draft = Draft::new(
         Level::Info,
@@ -418,15 +422,16 @@ fn about(message: &str, event: Option<u64>, windows: &[u64]) -> std::sync::Arc<L
     assert_one!("the ring after one record", hub.ring())
 }
 
-/// The messages `show` gives for `query` of four records: one with no
-/// cycle, one of cycle 1 about window 7, and two of cycle 2, about window
-/// 8 and about windows 7 and 8.
+/// The messages `show` gives for `query` of five records: one with no
+/// cycle, one of cycle 1 about window 7, one of cycle 2 about window 8,
+/// one with no cycle, and one of cycle 2 about windows 7 and 8.
 #[track_caller]
 fn ids_shown(query: Query) -> Vec<String> {
     let file: String = [
         about("between", None, &[]),
         about("one", Some(1), &[7]),
         about("two", Some(2), &[8]),
+        about("between cycles", None, &[]),
         about("two again", Some(2), &[7, 8]),
     ]
     .iter()
@@ -463,20 +468,44 @@ fn event_shows_the_records_of_one_cycle() {
 }
 
 #[test]
-fn since_event_shows_the_records_of_that_cycle_and_after() {
+fn since_event_shows_every_record_from_that_cycle_on() {
+    // A record outside any cycle shows once the start is past, as with
+    // `--since`, and none before the start does.
     assert_eq!(
         ids_shown(Query {
             since_event: Some(1),
             ..Query::default()
         }),
-        ["one", "two", "two again"]
+        ["one", "two", "between cycles", "two again"]
     );
     assert_eq!(
         ids_shown(Query {
             since_event: Some(2),
             ..Query::default()
         }),
-        ["two", "two again"]
+        ["two", "between cycles", "two again"]
+    );
+    // A cycle no record has yet shows nothing.
+    assert_eq!(
+        ids_shown(Query {
+            since_event: Some(3),
+            ..Query::default()
+        }),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn since_event_starts_at_its_cycle_whatever_the_other_filters_drop() {
+    // The window filter drops cycle 2's first record, yet the start is
+    // there, so the later record about window 7 still shows.
+    assert_eq!(
+        ids_shown(Query {
+            since_event: Some(2),
+            window: Some(7),
+            ..Query::default()
+        }),
+        ["two again"]
     );
 }
 
