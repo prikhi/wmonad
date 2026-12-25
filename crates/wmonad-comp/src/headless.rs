@@ -149,6 +149,14 @@ impl Headless {
             .collect()
     }
 
+    /// The text snapshot of what the compositor holds: each output, then
+    /// the windows on it, with their places and the keyboard focus. The
+    /// format is `snapshot`'s, in this crate.
+    #[must_use]
+    pub fn snapshot(&self) -> String {
+        crate::snapshot::snapshot(&self.session.comp)
+    }
+
     /// How many client windows are mapped.
     #[must_use]
     pub fn windows(&self) -> usize {

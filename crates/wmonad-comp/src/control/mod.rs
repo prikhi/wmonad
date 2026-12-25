@@ -25,13 +25,10 @@ use std::rc::{Rc, Weak};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::net::sockopt::socket_peercred;
 use serde_json::{Value, json};
-use smithay::desktop::Window;
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{
     Interest, LoopHandle, Mode, PostAction, Readiness, RegistrationToken,
 };
-use smithay::wayland::compositor::with_states;
-use smithay::wayland::shell::xdg::XdgToplevelSurfaceData;
 use thiserror::Error;
 use tracing::{debug, info, warn};
 
@@ -576,21 +573,19 @@ impl Comp {
     /// and size in the global space.
     fn dump_state(&self) -> Value {
         let outputs: Vec<Value> = self
-            .outputs
-            .iter()
-            .map(|virtual_output| {
-                let output = &virtual_output.output;
-                let place = self.space.output_geometry(output).map(rectangle);
-                json!({"name": output.name(), "geometry": place})
-            })
+            .held_outputs()
+            .into_iter()
+            .map(|output| json!({"name": output.name, "geometry": output.place.map(rectangle)}))
             .collect();
         let windows: Vec<Value> = self
-            .space
-            .elements()
+            .held_windows()
+            .into_iter()
             .map(|window| {
-                let (app_id, title) = toplevel_names(window);
-                let place = self.space.element_geometry(window).map(rectangle);
-                json!({"app_id": app_id, "title": title, "geometry": place})
+                json!({
+                    "app_id": window.app_id,
+                    "title": window.title,
+                    "geometry": window.place.map(rectangle),
+                })
             })
             .collect();
         json!({"reply": "dump-state", "outputs": outputs, "windows": windows})
@@ -605,22 +600,6 @@ fn rectangle<K>(rect: smithay::utils::Rectangle<i32, K>) -> Value {
         "width": rect.size.w,
         "height": rect.size.h,
     })
-}
-
-/// A window's app id and title, each absent until the client sets it.
-pub(crate) fn toplevel_names(window: &Window) -> (Option<String>, Option<String>) {
-    window
-        .toplevel()
-        .and_then(|toplevel| {
-            with_states(toplevel.wl_surface(), |states| {
-                states
-                    .data_map
-                    .get::<XdgToplevelSurfaceData>()
-                    .and_then(|data| data.lock().ok())
-                    .map(|data| (data.app_id.clone(), data.title.clone()))
-            })
-        })
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

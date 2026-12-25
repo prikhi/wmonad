@@ -32,7 +32,7 @@ use super::supervisor::{
     RestartPolicy, Supervised, SupervisorSettings, WmCommand, WmStop, random_seed, supervise,
 };
 use super::tap::{Tap, TapSlot};
-use crate::control::toplevel_names;
+use crate::held::toplevel_names;
 use crate::log::{Clock, Due, FloodGuard, FloodPolicy, Process, ResetCause, SystemClock};
 use crate::state::{Comp, Session};
 
