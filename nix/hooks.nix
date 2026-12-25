@@ -1,5 +1,4 @@
-# The git hooks, and the tools the pre-push hook's `just check-fast`
-# runs.
+# The git hooks, and the tools `just check-fast` runs.
 _: {
   perSystem =
     {
@@ -29,8 +28,9 @@ _: {
           ''
         );
 
-      # The tools `just check-fast` runs, so the pre-push hook works
-      # outside the dev shell too.
+      # The tools `just check-fast` runs: the dev shell holds them, and
+      # the commit hooks that run xtask put them on their PATH, so those
+      # work outside the dev shell too.
       checkFastTools = [
         pkgs.just
         config.treefmt.build.wrapper
@@ -99,10 +99,12 @@ _: {
         check-fast = {
           enable = true;
           name = "just check-fast";
+          # The branch's dev shell as it is at the push, not as it was when
+          # this hook was installed, so a merge that changes the tools takes
+          # effect at once.
           entry = toString (
             pkgs.writeShellScript "pre-push-check-fast" ''
-              export PATH=${lib.makeBinPath checkFastTools}:$PATH
-              exec just check-fast
+              exec nix develop --command just check-fast
             ''
           );
           pass_filenames = false;
