@@ -8,21 +8,12 @@ use std::time::Duration;
 
 use test_assert::{assert_len, assert_some};
 use wmonad_comp::log::{LogRecord, Value};
-use wmonad_proto::generated::session::{Command, Event, ManageFinish, ManageStart};
-use wmonad_proto::generated::windows::{Closed, Raise};
+use wmonad_proto::generated::session::{ManageFinish, ManageStart};
 use wmonad_test_support::log::{capture, field, of_target};
-use wmonad_test_support::wm::session::SessionRun;
+use wmonad_test_support::wm::session::{SessionRun, closed, raise};
 
 /// The target of the round-trip records.
 const TARGET: &str = "comp.wm.cycle";
-
-const fn closed(window: u64) -> Event {
-    Event::WindowClosed(Closed { window })
-}
-
-const fn raise(window: u64) -> Command {
-    Command::Raise(Raise { window })
-}
 
 /// Run one cycle under `filter`: it starts 2 ms after the session opens,
 /// a late answer comes first, and its own answer, with two commands, 1.5

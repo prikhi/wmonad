@@ -18,7 +18,7 @@ use wmonad_proto::frame;
 use wmonad_proto::generated::log::{Level, LogDirective, LogFilterSet, LogRecord, Threshold};
 use wmonad_proto::generated::outputs::{Connected, Rect};
 use wmonad_proto::generated::session::{Command, Event, FRAME_CAP, ManageFinish, ManageStart};
-use wmonad_proto::generated::windows::{Closed, Opened, Props, SetGeometry};
+use wmonad_proto::generated::windows::SetGeometry;
 use wmonad_proto::wire::Framed;
 use wmonad_test_support::binary::Binary;
 use wmonad_test_support::clock::FakeClock;
@@ -30,6 +30,7 @@ use wmonad_test_support::turns::{until_filled, until_filled_within};
 use wmonad_test_support::wm::FakeWm;
 use wmonad_test_support::wm::log::{filter_set, record};
 use wmonad_test_support::wm::modes::{ModalWm, Mode, UNKNOWN_WINDOW};
+use wmonad_test_support::wm::session::{closed, opened};
 
 /// A control socket in a scratch folder that nothing has connected to yet.
 struct Listening {
@@ -320,17 +321,6 @@ fn connected(output: &str, x: i32, width: u32) -> Event {
     })
 }
 
-const fn opened(window: u64) -> Event {
-    Event::WindowOpened(Opened {
-        window,
-        props: Props {
-            title: String::new(),
-            app_id: String::new(),
-            x11: None,
-        },
-    })
-}
-
 /// A command that places `window` in the column from `x`, `width` wide,
 /// of the output of [`connected`].
 const fn column(window: u64, x: i32, width: u32) -> Command {
@@ -403,10 +393,7 @@ fn waits_a_modal_wm_on_time_lays_out_the_windows_it_knows_in_columns() {
     start(
         &mut compositor,
         2,
-        vec![
-            Event::WindowClosed(Closed { window: 2 }),
-            connected("one", 0, 600),
-        ],
+        vec![closed(2), connected("one", 0, 600)],
     );
     wm.serve(Mode::OnTime);
     assert_eq!(

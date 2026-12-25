@@ -16,12 +16,11 @@ use wmonad_proto::generated::log::{Level, LogBatch, LogFilterSet, LogRecord, Thr
 use wmonad_proto::generated::session::{
     Command, Event, FRAME_CAP, ManageFinish, ManageStart, SessionStart,
 };
-use wmonad_proto::generated::windows::{Closed, Opened, Props, Raise};
 use wmonad_proto::wire::Framed as _;
 use wmonad_test_support::tap::RecordingTap;
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::log::{filter_set, record};
-use wmonad_test_support::wm::session::{Reports, SessionRun};
+use wmonad_test_support::wm::session::{Reports, SessionRun, closed, opened_titled, raise};
 use wmonad_test_support::wm::session_start;
 
 /// A session that told its WM of one closed window, and that
@@ -37,22 +36,7 @@ fn started() -> (SessionRun, ManageStart) {
 
 /// A window whose title is `size` bytes long.
 fn opened_with_title(window: u64, size: usize) -> Event {
-    Event::WindowOpened(Opened {
-        window,
-        props: Props {
-            title: "x".repeat(size),
-            app_id: String::new(),
-            x11: None,
-        },
-    })
-}
-
-const fn closed(window: u64) -> Event {
-    Event::WindowClosed(Closed { window })
-}
-
-const fn raise(window: u64) -> Command {
-    Command::Raise(Raise { window })
+    opened_titled(window, "x".repeat(size))
 }
 
 /// The commands of each report that carries commands.

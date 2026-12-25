@@ -1,5 +1,8 @@
 //! A compositor's WM session on one end of a socket pair, and a fake WM on
 //! the other, with the event loop that runs the session.
+//!
+//! Also the window events a session tells its WM and the commands a WM
+//! answers with.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -9,6 +12,8 @@ use jiff::Timestamp;
 use test_assert::assert_matches;
 use wmonad_comp::wm::session::{SessionEnd, SessionReport, WmSession};
 use wmonad_comp::wm::tap::{NoTap, Tap};
+use wmonad_proto::generated::session::{Command, Event};
+use wmonad_proto::generated::windows::{Closed, Opened, Props, Raise};
 
 use super::FakeWm;
 use crate::clock::FakeClock;
@@ -148,4 +153,35 @@ impl Default for SessionRun {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// The event that opens `window`, with no title and no app id.
+#[must_use]
+pub const fn opened(window: u64) -> Event {
+    opened_titled(window, String::new())
+}
+
+/// The event that opens `window` with the title `title` and no app id.
+#[must_use]
+pub const fn opened_titled(window: u64, title: String) -> Event {
+    Event::WindowOpened(Opened {
+        window,
+        props: Props {
+            title,
+            app_id: String::new(),
+            x11: None,
+        },
+    })
+}
+
+/// The event that closes `window`.
+#[must_use]
+pub const fn closed(window: u64) -> Event {
+    Event::WindowClosed(Closed { window })
+}
+
+/// The command that raises `window`.
+#[must_use]
+pub const fn raise(window: u64) -> Command {
+    Command::Raise(Raise { window })
 }

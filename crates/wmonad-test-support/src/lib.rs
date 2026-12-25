@@ -11,7 +11,8 @@
 //! private folders, a child-process guard, a command with a cleared
 //! environment, a fake WM with the
 //! session start it gets, the log records it sends and the filters it is
-//! sent, a compositor session on a fake WM, and modes that answer each
+//! sent, a compositor session on a fake WM with the window events and
+//! commands the tests build for it, and modes that answer each
 //! cycle on time, late, out of order, wrongly or never, and a driver that
 //! turns an event loop until a result arrives. A helper about one module's
 //! own logic stays in that module's tests (`docs/agents/testing.md`).

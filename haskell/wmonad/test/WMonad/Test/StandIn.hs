@@ -13,7 +13,7 @@ module WMonad.Test.StandIn (
     withStandInWithin,
     withStandInToItsEnd,
     withStandInStdout,
-    standInConfig,
+    withStandInOn,
     roleProcess,
     runRole,
     runRoleWithin,
@@ -132,6 +132,15 @@ withStandInStdout role test = do
     (ours, config) <- standInPair role
     runStandIn standInDeadline role (setStdout createPipe config) (test ours . getStdout) `finally` close ours
 
+{- | Start the stand-in of @role@ as 'withStandIn' does, with the handle as
+its stdin in place of a socket, and run the test, which gets only the
+stand-in, while it runs.
+-}
+withStandInOn :: (HasCallStack) => Handle -> String -> (Process () () () -> IO a) -> IO a
+withStandInOn stdinHandle role test = do
+    config <- standInConfig role stdinHandle
+    runStandIn standInDeadline role config test
+
 {- | Start the stand-in of @role@ from @config@, run the test while it runs,
 then stop it with SIGTERM and reap it, all within @micros@. A miss names
 the step it reached: starting the stand-in, the test, or stopping it. A
@@ -215,9 +224,8 @@ runRole = runRoleWithin standInDeadline
 runRoleWithin :: (HasCallStack) => Int -> String -> [(String, String)] -> IO (ExitCode, String, String)
 runRoleWithin micros role variables = do
     config <- setStdout byteStringOutput . setStderr byteStringOutput <$> roleProcess role variables
-    within micros (pure ("running the stand-in of " <> role <> " to its end")) . bracketOnError (startProcess config) kill $ \standIn -> do
+    runStandIn micros role config $ \standIn -> do
         code <- waitExitCode standIn
         out <- atomically (getStdout standIn)
         err <- atomically (getStderr standIn)
-        stopProcess standIn
         pure (code, BLC.unpack out, BLC.unpack err)
