@@ -2,6 +2,7 @@
 
 use crate::log::{Hub, LiveFilter};
 use std::cell::{Cell, RefCell};
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -18,6 +19,8 @@ use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{EventLoop, Interest, LoopHandle, Mode, PostAction};
 use smithay::reexports::wayland_server::Display;
+use smithay::reexports::winit::dpi::LogicalSize;
+use smithay::reexports::winit::window::WindowAttributes;
 use smithay::utils::Transform;
 use smithay::wayland::socket::ListeningSocketSource;
 use tracing::{info, warn};
@@ -90,15 +93,21 @@ pub fn run(
         )
         .map_err(|e| BackendError::EventLoop(e.error))?;
 
-    let (backend, window_events) = winit::init::<GlesRenderer>().map_err(NestedError::Window)?;
+    let (backend, window_events) = winit::init_from_attributes::<GlesRenderer>(
+        WindowAttributes::default()
+            .with_surface_size(LogicalSize::new(1280.0, 800.0))
+            .with_title("wmonad")
+            .with_visible(true),
+    )
+    .map_err(NestedError::Window)?;
     let output = session
         .comp
         .add_output("winit", backend.window_size(), Transform::Flipped180);
     let mut damage = OutputDamageTracker::from_output(&output);
-    // The output's own rate, not the host monitor's: winit can name another
-    // monitor's rate, and a pace faster than the host's makes a drawn frame
-    // wait for its blank inside the loop. A slower pace only caps the frames.
-    let period = frame_period(output.current_mode().map_or(0, |mode| mode.refresh));
+    // The fastest monitor's rate, read once: the window may sit on any of
+    // them, and on a slower one the extra frames with nothing new are not
+    // shown.
+    let period = frame_period(fastest_refresh(desktop_refreshes(&backend)));
     let frames = Frames {
         backend: Rc::new(RefCell::new(backend)),
         handle: handle.clone(),
@@ -167,6 +176,26 @@ impl Frames {
     }
 }
 
+/// The refresh rate of each of the host's monitors that names one, in
+/// millihertz.
+fn desktop_refreshes(backend: &WinitGraphicsBackend<GlesRenderer>) -> Vec<u32> {
+    backend
+        .window()
+        .available_monitors()
+        .filter_map(|monitor| monitor.current_video_mode())
+        .filter_map(|mode| mode.refresh_rate_millihertz())
+        .map(NonZeroU32::get)
+        .collect()
+}
+
+/// The fastest of `rates`, in millihertz, or 0 when there are none.
+fn fastest_refresh(rates: Vec<u32>) -> i32 {
+    rates
+        .into_iter()
+        .max()
+        .map_or(0, |mhz| i32::try_from(mhz).unwrap_or(i32::MAX))
+}
+
 /// One refresh period of an output that refreshes `refresh_mhz` times in
 /// 1000 seconds, or of 60 Hz when it names no rate.
 fn frame_period(refresh_mhz: i32) -> Duration {
@@ -229,12 +258,24 @@ fn redraw(
 mod tests {
     use std::time::Duration;
 
-    use super::frame_period;
+    use super::{fastest_refresh, frame_period};
 
     #[test]
     fn a_frame_lasts_one_refresh_of_the_output() {
         assert_eq!(frame_period(60_000), Duration::from_nanos(16_666_666));
         assert_eq!(frame_period(120_000), Duration::from_nanos(8_333_333));
+    }
+
+    #[test]
+    fn the_pace_is_the_fastest_monitors() {
+        assert_eq!(fastest_refresh(vec![59_960, 120_000, 60_000]), 120_000);
+        // Positive control: one monitor alone sets it.
+        assert_eq!(fastest_refresh(vec![59_960]), 59_960);
+        assert_eq!(fastest_refresh(Vec::new()), 0);
+        assert_eq!(
+            frame_period(fastest_refresh(Vec::new())),
+            frame_period(60_000)
+        );
     }
 
     #[test]
