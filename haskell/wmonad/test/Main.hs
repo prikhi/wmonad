@@ -72,4 +72,4 @@ main = do
 
 -- | Each stand-in WM's role, and what it runs.
 standIns :: [(String, IO ())]
-standIns = (SocketTest.childRole, SocketTest.childMain) : RunTest.standIns <> FrontDoorTest.standIns <> VersionTest.standIns <> StartTest.standIns
+standIns = (SocketTest.childRole, SocketTest.childMain) : RunTest.standIns <> FrontDoorTest.standIns <> VersionTest.standIns <> StartTest.standIns <> SupportTest.standIns
