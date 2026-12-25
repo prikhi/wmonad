@@ -126,17 +126,17 @@ fn waits_a_panicking_sink_does_not_stop_the_others() {
     let hub = Hub::new(FakeClock::at(wall0()));
     let (free, rx_free) = Probe::new("free");
     hub.attach(vec![Box::new(Panicky), Box::new(free)]).unwrap();
-    for m in ["one", "boom", "three"] {
+    for m in ["one", "boom"] {
         hub.record(Process::Comp, draft(m));
     }
-    assert_eq!(texts(&take(&rx_free, 3)), ["one", "boom", "three"]);
-    // The flush returns once the dead sink retired what it held.
+    // The flush returns once the dead sink retired what it held. Its note
+    // waits for the next record, which takes it in first: a record after
+    // the panic may follow the note, so the test waits for the panic.
     assert_eq!(hub.flush(Duration::from_secs(20)), Ok(()));
     hub.record(Process::Comp, draft("after"));
-    let [panicked, after] = assert_exactly!(
-        "the texts the free sink saw after the flush",
-        texts(&take(&rx_free, 2))
-    );
+    let [one, boom, panicked, after] =
+        assert_exactly!("the texts the free sink saw", texts(&take(&rx_free, 4)));
+    assert_eq!([one, boom], ["one", "boom"]);
     assert_eq!(after, "after");
     assert_contains!(
         "the text of the note of a panicked sink",
