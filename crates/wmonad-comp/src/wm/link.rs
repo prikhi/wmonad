@@ -40,6 +40,14 @@ use crate::held::toplevel_names;
 use crate::log::{Clock, Due, FloodGuard, FloodPolicy, Process, ResetCause, SystemClock};
 use crate::state::{Comp, Session};
 
+/// The notice a log follower with a filter gets when the WM's filter is
+/// lowered for a flood.
+pub(crate) const LOWERED_NOTE: &str = "the WM's log flooded, so the WM makes no records above info for a while; those this filter asks for come back once the flood guard's window ends";
+
+/// The notice a log follower with a filter gets when the lowering ends.
+pub(crate) const RESTORED_NOTE: &str =
+    "the flood guard's window ended: the WM makes the records this filter asks for again";
+
 /// The WM's session, if one is joined, and the windows it knows by id.
 pub(crate) struct WmLink {
     session: Option<WmSession<Session>>,
@@ -68,6 +76,9 @@ pub(crate) struct WmLink {
     /// The generation of the last log filter sent to a WM. Each filter
     /// sent gets the next, so a batch names the filter it was made under.
     sent_generation: u64,
+    /// Whether the last filter sent to a WM was lowered for a flood, as the
+    /// log followers with filters were last told.
+    sent_lowered: bool,
     /// The last generation sent while a log follower's filter raised the
     /// effective filter above the session's, or 0. A batch of a later
     /// generation holds only records the session's filter let through.
@@ -96,6 +107,7 @@ impl Default for WmLink {
             flood_policy: FloodPolicy::default(),
             sent_generation: 0,
             raised_generation: 0,
+            sent_lowered: false,
             lowerable: false,
         }
     }
@@ -313,9 +325,22 @@ impl Comp {
         if raised {
             self.wm.raised_generation = self.wm.sent_generation;
         }
+        if lowered != self.wm.sent_lowered {
+            self.wm.sent_lowered = lowered;
+            // A follower's filter may keep the flood guard's own records
+            // from it, so it hears of the lowering this way.
+            if let Some(hub) = &self.log_hub {
+                hub.notify_filtered(if lowered { LOWERED_NOTE } else { RESTORED_NOTE });
+            }
+        }
         if let Some(session) = &self.wm.session {
             session.send_log_filter(&log::filter_set(self.wm.sent_generation, &directives));
         }
+    }
+
+    /// Whether the joined WM was last sent a filter lowered for a flood.
+    pub(crate) const fn wm_log_lowered(&self) -> bool {
+        self.wm.sent_lowered
     }
 
     /// Start the joined WM's flood guard over, as after a change to the live

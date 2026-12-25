@@ -1553,10 +1553,13 @@ the follower is connected. The compositor then makes what the session's
 filter or any follower's lets through. The WM gets that union as a new
 filter generation each time a follower with a filter connects or hangs
 up. A WM whose filter is lowered for a flood stays lowered through such
-a change. The ring, the file and stderr keep only what the session's
-filter lets through, and no other follower gets the raised records. The
-256 targets a filter keeps count the session's and the followers'
-together, and a follower whose filter would pass them is refused.
+a change. A follower with a filter may not see the flood guard's own
+records. So stderr says when a lowering starts and ends, and that one
+lasts as the follower connects. The ring, the file and stderr keep only
+what the session's filter lets through, and no other follower gets the
+raised records. The 256 targets a filter keeps count the session's and
+the followers' together, and a follower whose filter would pass them is
+refused.
 
 `wmonad msg log-level <target>=<level>...` changes filters live. Alone, it
 prints the live filter, and with `--reset` it restores the filter the
@@ -1962,14 +1965,16 @@ queue of its own, which holds the whole ring, so a reader that stops
 reading holds back only itself. It writes the replies still queued
 first, and the lines after the request get no reply. Past its queue it
 drops the oldest records, and the line `{"log":"dropped","count":N}`
-comes before the next one. A follower that follows ends when its client
-hangs up, which the event loop watches for, even if it has nothing to
-write. A client that only shuts down its writing still follows. One that
-only reads the ring ends at its first write after its client goes.
-Either ends when the session ends, and holds the client's place among
-the 128 until then. A `filter` narrows what the request gets to what it
-lets through, the ring's records included. Directives that do not
-parse, or that would pass the 256 targets, get `directive`. A
+comes before the next one. A notice about the log, such as that the WM's
+filter is lowered for a flood, comes as
+`{"log":"notice","message":...}`. A follower that follows ends when its
+client hangs up, which the event loop watches for, even if it has
+nothing to write. A client that only shuts down its writing still
+follows. One that only reads the ring ends at its first write after its
+client goes. Either ends when the session ends, and holds the client's
+place among the 128 until then. A `filter` narrows what the request gets
+to what it lets through, the ring's records included. Directives that do
+not parse, or that would pass the 256 targets, get `directive`. A
 compositor with no log ring refuses the request with `no-log`.
 
 Each output has a `name` and a `geometry` (`x`, `y`, `width`, `height`).

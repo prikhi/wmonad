@@ -176,6 +176,10 @@ impl Follower for Holding {
     fn caught_up(&mut self) -> io::Result<()> {
         Ok(())
     }
+
+    fn notice(&mut self, _: &str) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// A tracing event recorded through the hub's layer under an info filter,

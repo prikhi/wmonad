@@ -117,9 +117,27 @@ struct Queue {
     retired: u64,
     /// Records dropped since the thread last noted it.
     dropped: u64,
+    /// Notices for a log follower that its thread has not taken, oldest
+    /// first, at most [`NOTICES`].
+    notices: VecDeque<String>,
     closing: bool,
     dead: bool,
     finished: bool,
+}
+
+/// The most notices a follower's queue keeps; past them the oldest goes.
+const NOTICES: usize = 16;
+
+/// What a log follower's thread takes from its queue at once.
+#[derive(Debug)]
+pub(super) struct Taken {
+    /// The next record, or `None`, which ends the thread when no notice
+    /// came either.
+    pub(super) item: Option<Item>,
+    /// How many records were dropped before it.
+    pub(super) dropped: u64,
+    /// The notices that came since the last take, oldest first.
+    pub(super) notices: Vec<String>,
 }
 
 /// What the hub and a sink thread share.
@@ -223,15 +241,47 @@ impl Shared {
     /// The next item, and how many were dropped before it. `None` once the
     /// queue is closing and empty.
     pub(super) fn next(&self) -> (Option<Item>, u64) {
+        let taken = self.take(false);
+        (taken.item, taken.dropped)
+    }
+
+    /// For a log follower's thread: the next item, how many were dropped
+    /// before it and the notices that came since the last take, as soon as
+    /// any of them is there. The item is `None` once the queue is closing
+    /// and empty, or when only notices came.
+    pub(super) fn next_or_notices(&self) -> Taken {
+        self.take(true)
+    }
+
+    /// Give a log follower's thread `text`, at once if it waits.
+    pub(super) fn notify(&self, text: String) {
+        let mut q = lock(&self.queue);
+        if q.dead || q.closing {
+            return;
+        }
+        if q.notices.len() == NOTICES {
+            q.notices.pop_front();
+        }
+        q.notices.push_back(text);
+        drop(q);
+        self.changed.notify_all();
+    }
+
+    fn take(&self, notices: bool) -> Taken {
         let mut q = lock(&self.queue);
         loop {
-            if let Some(item) = q.items.pop_front() {
-                let dropped = mem::take(&mut q.dropped);
-                return (Some(item), dropped);
-            }
-            if q.closing {
-                let dropped = mem::take(&mut q.dropped);
-                return (None, dropped);
+            let ready = !q.items.is_empty() || q.closing || (notices && !q.notices.is_empty());
+            if ready {
+                let item = q.items.pop_front();
+                return Taken {
+                    item,
+                    dropped: mem::take(&mut q.dropped),
+                    notices: if notices {
+                        q.notices.drain(..).collect()
+                    } else {
+                        Vec::new()
+                    },
+                };
             }
             q = self.changed.wait(q).unwrap_or_else(PoisonError::into_inner);
         }

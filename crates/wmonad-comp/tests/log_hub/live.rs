@@ -91,23 +91,33 @@ fn waits_the_ring_shows_as_text_cut_to_the_newest() {
     assert_eq!(request, "{\"request\":\"log\"}\n");
 }
 
-#[test]
-fn waits_following_shows_the_ring_then_each_new_record_and_notes_drops() {
+/// Follow a session that plays `script` until it ends, as a plain
+/// `--follow` does: what it showed, its notes and the request it sent.
+#[track_caller]
+fn followed(script: &[String]) -> (String, Vec<Note>, String) {
     let runtime = assert_ok!("the runtime folder", tempfile::tempdir());
-    let script = [
-        line("a"),
-        CAUGHT_UP.to_owned(),
-        "{\"log\":\"dropped\",\"count\":2}\n".to_owned(),
-        line("b"),
-    ]
-    .concat();
-    let session = FakeSession::start(&runtime.path().join("wmonad"), "wayland-1", script.into());
+    let session = FakeSession::start(
+        &runtime.path().join("wmonad"),
+        "wayland-1",
+        script.concat().into(),
+    );
     let query = Query {
         follow: true,
         ..Query::default()
     };
     let (out, notes, request, result) = live(session, &query);
     assert_eq!(assert_ok!("the followed log", result), Ended::Session);
+    (out, notes, request)
+}
+
+#[test]
+fn waits_following_shows_the_ring_then_each_new_record_and_notes_drops() {
+    let (out, notes, request) = followed(&[
+        line("a"),
+        CAUGHT_UP.to_owned(),
+        "{\"log\":\"dropped\",\"count\":2}\n".to_owned(),
+        line("b"),
+    ]);
     assert_eq!(out, [shown("a"), shown("b")].concat());
     assert_eq!(
         notes,
@@ -165,6 +175,26 @@ fn waits_following_with_a_filter_shows_only_what_it_lets_through() {
         text
     };
     assert_eq!(out, [shown_warn("w1"), shown_warn("w2")].concat());
+}
+
+#[test]
+fn waits_a_notice_from_the_session_is_noted() {
+    let notice = |text: &str| format!("{{\"log\":\"notice\",\"message\":\"{text}\"}}\n");
+    let (out, notes, _) = followed(&[
+        notice("in the ring"),
+        line("a"),
+        CAUGHT_UP.to_owned(),
+        notice("while following"),
+        line("b"),
+    ]);
+    assert_eq!(out, [shown("a"), shown("b")].concat());
+    assert_eq!(
+        notes,
+        [
+            Note::Notice("in the ring".to_owned()),
+            Note::Notice("while following".to_owned())
+        ]
+    );
 }
 
 #[test]

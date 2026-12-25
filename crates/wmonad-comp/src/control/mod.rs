@@ -41,6 +41,7 @@ use crate::log::{Directives, Follow, FollowError, FollowerId};
 use crate::nonblocking::{self, Got, Sent};
 use crate::private_dir::{Existing, Parents, PrivateDirError, private_dir};
 use crate::state::{Comp, Session};
+use crate::wm::link::LOWERED_NOTE;
 
 /// The most replies, in bytes, that wait for a client to read them. A
 /// client with more than this waiting has stopped reading and is dropped,
@@ -530,6 +531,12 @@ impl Client {
         debug!(filtered, "control client follows the log");
         if let Some(watched) = watched {
             watch_follower(&self.handle, watched, id, filtered, session);
+        }
+        if filtered
+            && session.comp.wm_log_lowered()
+            && let Some(log_hub) = &session.comp.log_hub
+        {
+            log_hub.notify_follower(id, LOWERED_NOTE);
         }
         self.closing = true;
         self.input.clear();

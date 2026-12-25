@@ -19,13 +19,14 @@ use crate::{draft, wall0};
 const WAIT: Duration = Duration::from_secs(10);
 
 /// What the follower heard next, as text: `record <message>`,
-/// `dropped <count>`, `caught-up`, `at-gate` or `ended`.
+/// `dropped <count>`, `caught-up`, `notice <text>`, `at-gate` or `ended`.
 #[track_caller]
 fn next(heard: &Receiver<Heard>) -> String {
     match assert_ok!("what the follower heard next", heard.recv_timeout(WAIT)) {
         Heard::Record(seen) => format!("record {}", seen.record.draft().message),
         Heard::Dropped(count) => format!("dropped {count}"),
         Heard::CaughtUp => "caught-up".to_owned(),
+        Heard::Notice(text) => format!("notice {text}"),
         Heard::AtGate => "at-gate".to_owned(),
         Heard::Ended => "ended".to_owned(),
     }
@@ -476,4 +477,22 @@ fn the_hubs_own_records_are_kept_whatever_the_filter() {
         .map(|record| record.draft().message.clone())
         .collect();
     assert_eq!(ring, ["kept"]);
+}
+
+#[test]
+fn waits_a_notice_reaches_the_followers_it_is_for() {
+    let (hub, _live) = filtered_hub("info");
+    let (probe, raised_heard) = FollowerProbe::new();
+    let id = raised(&hub, probe, &raised_heard);
+    let plain = follower(&hub, Follow::Live, None);
+    assert_eq!(next(&plain), "caught-up");
+    hub.notify_filtered("to the filtered");
+    hub.notify_follower(id, "to one");
+    // A marker after the notices: the plain follower heard none of them.
+    hub.record(Process::Wm, at(Level::Info, "wm.layout", "marker"));
+    assert_eq!(
+        next_few(&raised_heard, 3),
+        ["notice to the filtered", "notice to one", "record marker"]
+    );
+    assert_eq!(next(&plain), "record marker");
 }

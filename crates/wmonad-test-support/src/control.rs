@@ -416,12 +416,17 @@ impl FakeSession {
 }
 
 /// What each line the client got says: a record's message, `log:<what>`
-/// for a follower's own line, or the reply's `reply` or `error`.
+/// for a follower's own line, `log:notice <message>` for a notice, or the
+/// reply's `reply` or `error`.
 #[must_use]
 pub fn said(lines: &[Value]) -> Vec<String> {
     lines
         .iter()
         .map(|line| {
+            if line["log"] == "notice" {
+                let message = line["message"].as_str().unwrap_or_default();
+                return format!("log:notice {message}");
+            }
             [
                 ("msg", ""),
                 ("log", "log:"),
@@ -436,7 +441,9 @@ pub fn said(lines: &[Value]) -> Vec<String> {
 }
 
 /// Let the compositor run and read what a log follower writes, until
-/// `done` holds for what each line said so far, as [`said`] words it, and
+/// `done` holds.
+///
+/// `done` gets what each line said so far, as [`said`] words it, and
 /// whether the connection closed. A follower writes from its own thread,
 /// so this waits on the socket between turns.
 ///

@@ -15,6 +15,7 @@ use std::os::unix::net::UnixStream;
 
 use jiff::Timestamp;
 use rustix::event::{PollFd, PollFlags, poll};
+use serde_json::json;
 
 use super::Slot;
 use crate::log::{Follower, LogRecord, json_line};
@@ -114,6 +115,12 @@ impl Follower for SocketFollower {
     fn caught_up(&mut self) -> io::Result<()> {
         self.send(CAUGHT_UP)
     }
+
+    fn notice(&mut self, text: &str) -> io::Result<()> {
+        let mut line = json!({"log": "notice", "message": text}).to_string();
+        line.push('\n');
+        self.send(line.as_bytes())
+    }
 }
 
 #[cfg(test)]
@@ -141,10 +148,11 @@ mod tests {
             assert_ok!("the start", follower.start());
             assert_ok!("the drop note", follower.dropped(3));
             assert_ok!("the end of the ring", follower.caught_up());
+            assert_ok!("the notice", follower.notice("held \"back\""));
         });
         assert_eq!(
             text,
-            "{\"reply\":\"version\"}\n{\"log\":\"dropped\",\"count\":3}\n{\"log\":\"caught-up\"}\n"
+            "{\"reply\":\"version\"}\n{\"log\":\"dropped\",\"count\":3}\n{\"log\":\"caught-up\"}\n{\"log\":\"notice\",\"message\":\"held \\\"back\\\"\"}\n"
         );
     }
 }

@@ -443,6 +443,25 @@ impl Hub {
         Ok(id)
     }
 
+    /// Give follower `id`, if it still follows, the notice `text`, after
+    /// what it was given so far.
+    pub fn notify_follower(&self, id: FollowerId, text: &str) {
+        let state = self.hold();
+        if let Some(watcher) = state.followers.iter().find(|w| w.id == id) {
+            watcher.shared.notify(text.to_owned());
+        }
+    }
+
+    /// Give each follower with a filter of its own the notice `text`: news
+    /// about the records that filter asks for, which the filter itself may
+    /// keep it from seeing.
+    pub fn notify_filtered(&self, text: &str) {
+        let state = self.hold();
+        for watcher in state.followers.iter().filter(|w| w.filter.is_some()) {
+            watcher.shared.notify(text.to_owned());
+        }
+    }
+
     /// Whether a follower with its own `filter` would start, as far as its
     /// filter goes: with the session's and the other followers', it holds
     /// no more targets than the live filter keeps. A caller that must keep

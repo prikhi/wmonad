@@ -15,7 +15,7 @@ use std::thread;
 use jiff::Timestamp;
 
 use super::record::LogRecord;
-use super::sink::{QueueCaps, Shared};
+use super::sink::{QueueCaps, Shared, Taken};
 
 /// Where a follower's records go.
 pub trait Follower: Send + 'static {
@@ -49,6 +49,14 @@ pub trait Follower: Send + 'static {
     ///
     /// Fails when the follower has gone, which ends it.
     fn caught_up(&mut self) -> io::Result<()>;
+
+    /// Tell the follower `text` about the log it gets, such as that what
+    /// its filter asks for is held back for a while. It is no record.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the follower has gone, which ends it.
+    fn notice(&mut self, text: &str) -> io::Result<()>;
 }
 
 /// How long a follower stays.
@@ -96,7 +104,16 @@ fn run(mut follower: Box<dyn Follower>, shared: &Shared, ring: u64, stays: bool)
         return;
     }
     loop {
-        let (item, dropped) = shared.next();
+        let Taken {
+            item,
+            dropped,
+            notices,
+        } = shared.next_or_notices();
+        for text in &notices {
+            if follower.notice(text).is_err() {
+                return;
+            }
+        }
         if dropped > 0 {
             if follower.dropped(dropped).is_err() {
                 return;
@@ -108,7 +125,12 @@ fn run(mut follower: Box<dyn Follower>, shared: &Shared, ring: u64, stays: bool)
                 }
             }
         }
-        let Some(item) = item else { return };
+        let Some(item) = item else {
+            if notices.is_empty() {
+                return;
+            }
+            continue;
+        };
         let written = follower.record(&item.record, item.wall);
         shared.retire(&item);
         if written.is_err() {

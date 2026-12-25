@@ -441,6 +441,7 @@ pub fn show_live(
                 break;
             }
             Some(Control::Dropped(count)) => note(Note::Warning(dropped(count))),
+            Some(Control::Notice(text)) => note(Note::Notice(text)),
             Some(Control::Refused(_)) | None => ring.extend_from_slice(&line),
         }
         first = false;
@@ -501,9 +502,16 @@ fn follow(
         if read == 0 {
             return Ok(());
         }
-        if let Some(Control::Dropped(count)) = control(&line) {
-            note(Note::Warning(dropped(count)));
-            continue;
+        match control(&line) {
+            Some(Control::Dropped(count)) => {
+                note(Note::Warning(dropped(count)));
+                continue;
+            }
+            Some(Control::Notice(text)) => {
+                note(Note::Notice(text));
+                continue;
+            }
+            Some(Control::CaughtUp | Control::Refused(_)) | None => {}
         }
         let stored = std::str::from_utf8(&line)
             .ok()
@@ -535,6 +543,8 @@ enum Control {
     CaughtUp,
     /// This many records were dropped before the next one.
     Dropped(u64),
+    /// A notice about the log, in the session's words.
+    Notice(String),
     /// An error reply, with its message.
     Refused(String),
 }
@@ -554,6 +564,11 @@ fn control(line: &[u8]) -> Option<Control> {
         && value.get("log").and_then(Value::as_str) == Some("dropped")
     {
         return Some(Control::Dropped(count));
+    }
+    if value.get("log").and_then(Value::as_str) == Some("notice")
+        && let Some(text) = value.get("message").and_then(Value::as_str)
+    {
+        return Some(Control::Notice(text.to_owned()));
     }
     value.get("error").map(|_| {
         Control::Refused(
