@@ -283,7 +283,9 @@ coverage:
     # A program that a test starts, such as `wmonad version`, reads no
     # earlier tix file: reading one writes a warning to its stderr, which
     # the tests check.
-    options=(--offline --enable-tests --enable-coverage --builddir=dist-newstyle/coverage --ghc-options=-with-rtsopts=--read-tix-file=no)
+    # The test programs link statically, whatever the cabal config says, so
+    # hpc writes under one way's folder, hpc/vanilla, on every machine.
+    options=(--offline --enable-tests --enable-coverage --disable-executable-dynamic --builddir=dist-newstyle/coverage --ghc-options=-with-rtsopts=--read-tix-file=no)
     # A test suite's coverage report reads every library of the package,
     # so all of them are built before the first suite runs.
     cabal build all "${options[@]}"
@@ -295,7 +297,7 @@ coverage:
     fi
     build=${builds[0]}
     # Each run counts afresh: no tix file of an earlier run is summed.
-    rm -rf "$build"/t/*/hpc/dyn/tix
+    rm -rf "$build"/t/*/hpc/vanilla/tix
     cabal test all "${options[@]}"
     hpcdirs=() excludes=()
     mapfile -d '' dirs < <(find "$build" -type d -name mix -print0)
@@ -303,12 +305,12 @@ coverage:
         hpcdirs+=(--hpcdir="$dir")
     done
     # The test suites are measured too: leave their own modules out.
-    for unit in "$build"/t/*/build/*/*-tmp/extra-compilation-artifacts/hpc/dyn/mix/*/; do
+    for unit in "$build"/t/*/build/*/*-tmp/extra-compilation-artifacts/hpc/vanilla/mix/*/; do
         excludes+=(--exclude="$(basename "$unit"):")
     done
     tix=$(mktemp --suffix=.tix)
     trap 'rm -f "$tix"' EXIT
-    hpc sum --union "${excludes[@]}" "$build"/t/*/hpc/dyn/tix/*.tix --output="$tix"
+    hpc sum --union "${excludes[@]}" "$build"/t/*/hpc/vanilla/tix/*.tix --output="$tix"
     hpc report "$tix" "${hpcdirs[@]}" >coverage/haskell.txt
     cat coverage/rust.txt coverage/haskell.txt
 
