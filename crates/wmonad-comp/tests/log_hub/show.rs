@@ -11,10 +11,11 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use test_assert::{assert_contains, assert_matches, assert_ok, assert_one};
 use wmonad_comp::log::{
-    Change, LatestError, Level, LogEnv, Query, Shown, SinceError, TextStyle, parse_since, show,
-    show_latest, text_line,
+    Change, Draft, Hub, LatestError, Level, LogEnv, LogRecord, Process, Query, Shown, SinceError,
+    Target, TextStyle, parse_since, show, show_latest, text_line,
 };
 
+use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::log::write_session_log;
 
 use crate::format::{bare, json};
@@ -400,4 +401,133 @@ fn a_span_back_in_time_is_refused_with_how_to_write_it() {
         Err(err @ SinceError::Negative(_)) => err
     );
     assert_contains!("the error", "without \"ago\" or a minus", &err.to_string());
+}
+
+/// A WM record `message` of the cycle `event` about `windows`.
+#[track_caller]
+pub(crate) fn about(
+    message: &str,
+    event: Option<u64>,
+    windows: &[u64],
+) -> std::sync::Arc<LogRecord> {
+    let hub = Hub::new(FakeClock::at(wall0()));
+    let mut draft = Draft::new(
+        Level::Info,
+        Target::new("wm.layout").unwrap(),
+        message.to_owned(),
+    );
+    draft.event = event;
+    draft.windows = windows.to_vec();
+    hub.record(Process::Wm, draft);
+    assert_one!("the ring after one record", hub.ring())
+}
+
+/// The messages `show` gives for `query` of five records: one with no
+/// cycle, one of cycle 1 about window 7, one of cycle 2 about window 8,
+/// one with no cycle, and one of cycle 2 about windows 7 and 8.
+#[track_caller]
+fn ids_shown(query: Query) -> Vec<String> {
+    let file: String = [
+        about("between", None, &[]),
+        about("one", Some(1), &[7]),
+        about("two", Some(2), &[8]),
+        about("between cycles", None, &[]),
+        about("two again", Some(2), &[7, 8]),
+    ]
+    .iter()
+    .map(|record| json(record, Some(at(0))))
+    .collect();
+    let mut out = Vec::new();
+    let query = Query {
+        json: true,
+        ..query
+    };
+    assert_ok!(
+        "the records shown",
+        show(file.as_bytes(), &query, at(12), &style(), &mut out)
+    );
+    String::from_utf8(out)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            let value: serde_json::Value = serde_json::from_str(line).unwrap();
+            value["msg"].as_str().unwrap().to_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn event_shows_the_records_of_one_cycle() {
+    assert_eq!(
+        ids_shown(Query {
+            event: Some(2),
+            ..Query::default()
+        }),
+        ["two", "two again"]
+    );
+}
+
+#[test]
+fn since_event_shows_every_record_from_that_cycle_on() {
+    // A record outside any cycle shows once the start is past, as with
+    // `--since`, and none before the start does.
+    assert_eq!(
+        ids_shown(Query {
+            since_event: Some(1),
+            ..Query::default()
+        }),
+        ["one", "two", "between cycles", "two again"]
+    );
+    assert_eq!(
+        ids_shown(Query {
+            since_event: Some(2),
+            ..Query::default()
+        }),
+        ["two", "between cycles", "two again"]
+    );
+    // A cycle no record has yet shows nothing.
+    assert_eq!(
+        ids_shown(Query {
+            since_event: Some(3),
+            ..Query::default()
+        }),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn since_event_starts_at_its_cycle_whatever_the_other_filters_drop() {
+    // The window filter drops cycle 2's first record, yet the start is
+    // there, so the later record about window 7 still shows.
+    assert_eq!(
+        ids_shown(Query {
+            since_event: Some(2),
+            window: Some(7),
+            ..Query::default()
+        }),
+        ["two again"]
+    );
+}
+
+#[test]
+fn window_shows_the_records_about_it() {
+    assert_eq!(
+        ids_shown(Query {
+            window: Some(7),
+            ..Query::default()
+        }),
+        ["one", "two again"]
+    );
+}
+
+#[test]
+fn the_id_filters_and_together() {
+    assert_eq!(
+        ids_shown(Query {
+            event: Some(2),
+            window: Some(7),
+            ..Query::default()
+        }),
+        ["two again"]
+    );
 }

@@ -70,3 +70,70 @@ fn a_log_crate_event_keeps_its_origin() {
         &location.file
     );
 }
+
+/// The event id and the windows of the one record `body` makes.
+#[track_caller]
+fn ids_of(body: impl FnOnce()) -> (Option<u64>, Vec<u64>) {
+    let ring = capture("debug", body);
+    let d = assert_one!("the records of one event", &ring).draft();
+    (d.event, d.windows.clone())
+}
+
+#[test]
+fn a_record_gets_its_cycle_and_windows_from_its_spans() {
+    let ids = ids_of(|| {
+        let _cycle = tracing::info_span!("manage", event = 7_u64).entered();
+        let _outer = tracing::info_span!("window", win = 3_u64).entered();
+        let _inner = tracing::info_span!("window", win = 4_u64).entered();
+        tracing::debug!("laid out");
+    });
+    assert_eq!(ids, (Some(7), vec![3, 4]));
+}
+
+#[test]
+fn the_innermost_cycle_wins_and_a_window_counts_once() {
+    let ids = ids_of(|| {
+        let _outer = tracing::info_span!("manage", event = 7_u64).entered();
+        let _window = tracing::info_span!("window", win = 3_u64).entered();
+        let _inner = tracing::info_span!("manage", event = 8_u64).entered();
+        let _again = tracing::info_span!("window", win = 3_u64).entered();
+        tracing::debug!("laid out");
+    });
+    assert_eq!(ids, (Some(8), vec![3]));
+}
+
+#[test]
+fn a_record_outside_any_span_has_no_cycle_or_window() {
+    let ids = ids_of(|| {
+        {
+            let _cycle = tracing::info_span!("manage", event = 7_u64).entered();
+        }
+        tracing::debug!("after the cycle");
+    });
+    assert_eq!(ids, (None, vec![]));
+}
+
+#[test]
+fn an_id_recorded_after_the_span_opened_counts() {
+    let ids = ids_of(|| {
+        let cycle = tracing::info_span!("manage", event = tracing::field::Empty);
+        cycle.record("event", 9_u64);
+        let _cycle = cycle.entered();
+        tracing::debug!("decided");
+    });
+    assert_eq!(ids, (Some(9), vec![]));
+}
+
+#[test]
+fn a_span_id_is_no_field_of_the_record() {
+    let ring = capture("debug", || {
+        let _cycle = tracing::info_span!("manage", event = 7_u64).entered();
+        tracing::debug!("laid out");
+    });
+    assert_eq!(
+        assert_one!("the records of one event", &ring)
+            .draft()
+            .fields,
+        []
+    );
+}

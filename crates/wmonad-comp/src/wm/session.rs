@@ -27,14 +27,14 @@ use std::rc::Rc;
 use smithay::reexports::calloop::generic::{Generic, NoIoDrop};
 use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
 use thiserror::Error;
-use tracing::{debug, warn};
+use tracing::{debug, info_span, warn};
 use wmonad_proto::EncodeError;
 use wmonad_proto::frame::{self, FrameError};
 use wmonad_proto::generated::log::{LogBatch, LogFilterSet};
 use wmonad_proto::generated::session::{Command, Event, FRAME_CAP, HelloAck, ManageFinish};
 use wmonad_proto::wire::Framed;
 
-use super::cycle::{Answer, Cycles};
+use super::cycle::{Answer, CycleCounter, Cycles};
 use super::exchange::Agreed;
 use super::tap::{Direction, Tap};
 use crate::log::Clock;
@@ -154,8 +154,9 @@ impl<D: 'static> WmSession<D> {
     /// Run the session of `agreed` on the event loop, reading the bytes
     /// that came after the hello first. `clock` gives each cycle its
     /// `now`, on the clock the session start was sent from, `tap` hears
-    /// every byte the session moves, and `report` hears each answer and
-    /// the end.
+    /// every byte the session moves, `cycles` numbers its cycles after
+    /// those of the WMs before it, and `report` hears each answer and the
+    /// end.
     ///
     /// # Errors
     ///
@@ -166,6 +167,7 @@ impl<D: 'static> WmSession<D> {
         agreed: Agreed,
         clock: impl Clock,
         tap: Rc<dyn Tap>,
+        cycles: CycleCounter,
         report: impl FnMut(SessionReport, &mut D) + 'static,
     ) -> Result<Self, SessionError> {
         let reading = agreed.socket.try_clone().map_err(SessionError::Socket)?;
@@ -181,7 +183,7 @@ impl<D: 'static> WmSession<D> {
                 socket: stream,
                 clock: Box::new(clock),
                 tap,
-                cycles: Cycles::new(),
+                cycles: Cycles::counting(cycles),
                 input: rest,
                 output: Vec::new(),
                 written: 0,
@@ -456,7 +458,8 @@ fn take_frames<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
                         schedule_flush(shared);
                     }
                     Answer::Late { seq: late } => {
-                        warn!(seq = late, "dropped a late answer from the WM");
+                        let _cycle = info_span!("manage", event = late).entered();
+                        warn!("dropped a late answer from the WM");
                     }
                 }
             }
