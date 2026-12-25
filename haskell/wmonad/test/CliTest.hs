@@ -17,7 +17,8 @@ tests =
     testGroup
         "Cli"
         [ testCase "each request parses by its name" requestsParse
-        , testCase "help comes from bare wmonad and from --help" helpFlags
+        , testCase "help comes from --help, and bare wmonad starts a session" helpFlags
+        , testCase "bare wmonad starts nested under X11 or Wayland, and refuses a bare terminal" bareBackend
         , testCase "a wrong command line is refused with its reason" refusals
         , testCase "each help names what it covers" helpTexts
         , testCase "a refusal teaches the command it stopped in" teaching
@@ -45,7 +46,7 @@ sets = Right . Send . LogLevel . SetLevels . T.pack
 
 helpFlags :: IO ()
 helpFlags = do
-    parseCommand [] @?= Right (ShowHelp TopHelp)
+    parseCommand [] @?= Right StartFromEnvironment
     parseCommand ["--help"] @?= Right (ShowHelp TopHelp)
     parseCommand ["msg", "--help"] @?= Right (ShowHelp MsgHelp)
     parseCommand ["version", "--help"] @?= Right (ShowHelp VersionHelp)
@@ -70,9 +71,21 @@ helpTexts = do
     assertContains "the top help" "msg" (helpFor TopHelp)
     assertContains "the top help" "version" (helpFor TopHelp)
     assertContains "the top help" "--nested" (helpFor TopHelp)
+    assertContains "the top help" "With no command, wmonad builds the config" (helpFor TopHelp)
+    assertContains "the top help" "when DISPLAY or WAYLAND_DISPLAY is set" (helpFor TopHelp)
     assertContains "the help of version" "the compositor on PATH" (helpFor VersionHelp)
     assertContains "the help of msg" "version, quit, dump-state, log-level" (helpFor MsgHelp)
     assertContains "the help of msg" "--reset" (helpFor MsgHelp)
+
+bareBackend :: IO ()
+bareBackend = do
+    backendFromEnvironment (Just ":0") Nothing @?= Right Nested
+    backendFromEnvironment Nothing (Just "wayland-1") @?= Right Nested
+    backendFromEnvironment (Just ":0") (Just "wayland-1") @?= Right Nested
+    reason <- assertLeft "the backend of a bare terminal" (backendFromEnvironment Nothing Nothing)
+    assertContains "the reason" "neither DISPLAY nor WAYLAND_DISPLAY is set" reason
+    assertContains "the reason" "milestone M4a" reason
+    assertContains "the reason" "`wmonad --nested`" reason
 
 teaching :: IO ()
 teaching = do

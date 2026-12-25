@@ -162,6 +162,7 @@ What each part holds:
    and it is a full snapshot (section 4.4).
 
 `wmonad --nested` runs the same compositor in a window on an X11 session.
+Bare `wmonad` does the same when `DISPLAY` or `WAYLAND_DISPLAY` is set.
 Milestones M0-M3 happen there. M4a moves to DRM.
 
 ### 2.3 What survives a mod+q
@@ -276,7 +277,7 @@ packaged.
 
 | Command | Answered by | Milestone |
 | --- | --- | --- |
-| `wmonad`, `wmonad --nested` | front door: builds the config, then `execve`s the compositor; with no config, the compositor runs the stock WM, `wmonad stock-wm` | M0 |
+| `wmonad`, `wmonad --nested` | front door: builds the config, then `execve`s the compositor; with no config, the compositor runs the stock WM, `wmonad stock-wm`. Bare `wmonad` picks the backend from the environment: nested when `DISPLAY` or `WAYLAND_DISPLAY` is set; from a bare terminal it exits 1, saying the DRM start arrives in M4a | M0 |
 | `wmonad --drm` | front door: a developer DRM start from a TTY, for the early 4090 smoke checklist. M4a makes DRM the normal start (Proposal) | M1 |
 | `wmonad version` (alias `wmonad --version`) | front door: its own, library, GHC, compositor and protocol versions, without a running session | M0 |
 | `wmonad msg <request>` | the running compositor, over the control socket. WM-level requests are forwarded with request ids | M0 |
