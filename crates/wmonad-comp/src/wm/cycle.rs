@@ -5,9 +5,16 @@
 //! into the next `ManageStart`, in the order they happened. An answer is
 //! taken only for the cycle in flight; one with another number is late,
 //! and is dropped by its number.
+//!
+//! The answer to the cycle in flight logs its round trip at `debug`, on
+//! the session's clock: from the cycle's start, just before its
+//! `ManageStart` is encoded and written, to the turn of the event loop that
+//! reads the answer. A clock that went back gives 0.
 
 use std::mem;
+use std::time::Duration;
 
+use tracing::{debug, debug_span};
 use wmonad_proto::generated::session::{Command, Event, ManageFinish, ManageStart};
 
 /// The cycles of one WM session.
@@ -15,10 +22,19 @@ use wmonad_proto::generated::session::{Command, Event, ManageFinish, ManageStart
 pub struct Cycles {
     /// The events no cycle has carried yet, oldest first.
     pending: Vec<Event>,
-    /// The number of the cycle in flight.
-    in_flight: Option<u64>,
+    /// The cycle in flight.
+    in_flight: Option<InFlight>,
     /// The number of the last cycle started, 0 before the first.
     last: u64,
+}
+
+/// A cycle that waits for its answer.
+#[derive(Debug, Clone, Copy)]
+struct InFlight {
+    /// Its number.
+    seq: u64,
+    /// When it started, on the session's clock.
+    started: Duration,
 }
 
 /// What an answer from the WM means.
@@ -51,29 +67,44 @@ impl Cycles {
         self.in_flight.is_none() && !self.pending.is_empty()
     }
 
-    /// Start a cycle at `now`, the compositor's monotonic clock in
-    /// milliseconds, with every pending event; `None` when a cycle is in
-    /// flight or no event waits. Cycles are numbered from 1.
-    pub fn start(&mut self, now: u64) -> Option<ManageStart> {
+    /// Start a cycle at `now`, the compositor's monotonic clock, with
+    /// every pending event; `None` when a cycle is in flight or no event
+    /// waits. Cycles are numbered from 1, and the `ManageStart` carries
+    /// `now` in whole milliseconds.
+    pub fn start(&mut self, now: Duration) -> Option<ManageStart> {
         if !self.ready() {
             return None;
         }
         self.last += 1;
-        self.in_flight = Some(self.last);
+        self.in_flight = Some(InFlight {
+            seq: self.last,
+            started: now,
+        });
         Some(ManageStart {
             seq: self.last,
-            now,
+            now: u64::try_from(now.as_millis()).unwrap_or(u64::MAX),
             events: mem::take(&mut self.pending),
         })
     }
 
-    /// Take the WM's answer.
-    pub fn finish(&mut self, finish: ManageFinish) -> Answer {
-        if self.in_flight == Some(finish.seq) {
-            self.in_flight = None;
-            Answer::Apply(finish.commands)
-        } else {
-            Answer::Late { seq: finish.seq }
+    /// Take the WM's answer, which came at `now` on the clock the cycle
+    /// started by. An answer to the cycle in flight logs its round trip.
+    pub fn finish(&mut self, finish: ManageFinish, now: Duration) -> Answer {
+        match self.in_flight {
+            Some(cycle) if cycle.seq == finish.seq => {
+                self.in_flight = None;
+                let took = now.saturating_sub(cycle.started);
+                // At the record's own level, so the span is on whenever the
+                // record is, and the hub can give the record its cycle.
+                let _cycle = debug_span!("manage", event = cycle.seq).entered();
+                debug!(
+                    took_us = u64::try_from(took.as_micros()).unwrap_or(u64::MAX),
+                    commands = finish.commands.len(),
+                    "the WM answered the cycle"
+                );
+                Answer::Apply(finish.commands)
+            }
+            _ => Answer::Late { seq: finish.seq },
         }
     }
 }
@@ -94,12 +125,16 @@ mod tests {
         Command::Raise(Raise { window })
     }
 
+    const fn ms(millis: u64) -> Duration {
+        Duration::from_millis(millis)
+    }
+
     #[test]
     fn a_cycle_carries_every_pending_event_in_order() {
         let mut cycles = Cycles::new();
         cycles.push(closed(1));
         cycles.push(closed(2));
-        let start = assert_some!("the first cycle", cycles.start(5));
+        let start = assert_some!("the first cycle", cycles.start(ms(5)));
         assert_eq!(
             (start.seq, start.now, start.events),
             (1, 5, vec![closed(1), closed(2)])
@@ -108,14 +143,14 @@ mod tests {
 
     #[test]
     fn no_cycle_starts_without_events() {
-        assert_none!("a cycle with nothing to carry", Cycles::new().start(5));
+        assert_none!("a cycle with nothing to carry", Cycles::new().start(ms(5)));
     }
 
     #[test]
     fn events_during_a_cycle_wait_for_the_next() {
         let mut cycles = Cycles::new();
         cycles.push(closed(1));
-        let first = assert_some!("the first cycle", cycles.start(5));
+        let first = assert_some!("the first cycle", cycles.start(ms(5)));
         cycles.push(closed(2));
         cycles.push(Event::ClockChanged(ClockChanged {
             clock: Clock {
@@ -125,14 +160,17 @@ mod tests {
         }));
         assert_none!(
             "a second cycle while the first is in flight",
-            cycles.start(6)
+            cycles.start(ms(6))
         );
-        let answer = cycles.finish(ManageFinish {
-            seq: first.seq,
-            commands: vec![raise(1)],
-        });
+        let answer = cycles.finish(
+            ManageFinish {
+                seq: first.seq,
+                commands: vec![raise(1)],
+            },
+            ms(6),
+        );
         assert_eq!(answer, Answer::Apply(vec![raise(1)]));
-        let second = assert_some!("the cycle after the answer", cycles.start(7));
+        let second = assert_some!("the cycle after the answer", cycles.start(ms(7)));
         assert_eq!((second.seq, second.events.len()), (2, 2));
     }
 
@@ -140,18 +178,21 @@ mod tests {
     fn an_answer_to_no_cycle_in_flight_is_late() {
         let mut cycles = Cycles::new();
         cycles.push(closed(1));
-        let first = assert_some!("the first cycle", cycles.start(5));
+        let first = assert_some!("the first cycle", cycles.start(ms(5)));
         let late = ManageFinish {
             seq: first.seq + 1,
             commands: vec![raise(1)],
         };
-        assert_eq!(cycles.finish(late), Answer::Late { seq: first.seq + 1 });
+        assert_eq!(
+            cycles.finish(late, ms(6)),
+            Answer::Late { seq: first.seq + 1 }
+        );
         // The cycle is still in flight, so its own answer is taken.
         let own = ManageFinish {
             seq: first.seq,
             commands: Vec::new(),
         };
-        assert_eq!(cycles.finish(own.clone()), Answer::Apply(Vec::new()));
-        assert_eq!(cycles.finish(own), Answer::Late { seq: first.seq });
+        assert_eq!(cycles.finish(own.clone(), ms(6)), Answer::Apply(Vec::new()));
+        assert_eq!(cycles.finish(own, ms(7)), Answer::Late { seq: first.seq });
     }
 }
