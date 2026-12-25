@@ -28,15 +28,22 @@ pub struct Query {
     /// Only those written at most this long ago.
     pub since: Option<SignedDuration>,
     /// Then each new record of the running session, until it ends.
-    pub follow: Option<Following>,
+    pub follow: bool,
+    /// Only the records these directives let through. While it follows,
+    /// the running session also makes the new records they let through,
+    /// which it keeps nowhere else.
+    pub filter: Option<Directives>,
 }
 
-/// How `wmonad log --follow` follows.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Following {
-    /// A filter of its own, which adds to what the session keeps the new
-    /// records it lets through, while it follows.
-    pub filter: Option<Directives>,
+impl Query {
+    /// Whether `stored` is among the records this query shows, as its
+    /// filter goes.
+    pub(super) fn shows(&self, stored: &Stored) -> bool {
+        let draft = stored.record.draft();
+        self.filter
+            .as_ref()
+            .is_none_or(|filter| filter.lets(draft.level.into(), draft.target.as_str()))
+    }
 }
 
 /// What a [`show`] left out because it could not read it.
@@ -82,6 +89,9 @@ pub fn show(
         if let Some(start) = start
             && stored.wall.is_none_or(|wall| wall < start)
         {
+            continue;
+        }
+        if !query.shows(&stored) {
             continue;
         }
         match query.last {

@@ -14,7 +14,6 @@ use std::thread;
 
 use jiff::Timestamp;
 
-use super::filter::Directives;
 use super::record::LogRecord;
 use super::sink::{QueueCaps, Shared};
 
@@ -52,15 +51,14 @@ pub trait Follower: Send + 'static {
     fn caught_up(&mut self) -> io::Result<()>;
 }
 
-/// How long a follower stays, and what it gets.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// How long a follower stays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Follow {
     /// It gets the ring's records and ends.
     Ring,
     /// It gets the ring's records, then each new one, until it goes or the
-    /// hub closes. With a filter of its own, it also gets the new records
-    /// that filter lets through, which the session does not keep.
-    Live(Option<Directives>),
+    /// hub closes.
+    Live,
 }
 
 /// Start the thread that writes `shared`'s records to `follower`. The first

@@ -80,17 +80,20 @@ fn gated_follower(hub: &Hub) -> (std::sync::mpsc::Sender<()>, Receiver<Heard>) {
     let (probe, open, heard) = FollowerProbe::gated();
     assert_ok!(
         "the follower's start",
-        hub.follow(Box::new(probe), Follow::Live(None))
+        hub.follow(Box::new(probe), Follow::Live, None)
     );
     (open, heard)
 }
 
-/// Start a follower of `hub` that follows as `how` says, and return what
-/// it hears.
+/// Start a follower of `hub` that follows as `how` says, with `filter` of
+/// its own, and return what it hears.
 #[track_caller]
-fn follower(hub: &Hub, how: Follow) -> Receiver<Heard> {
+fn follower(hub: &Hub, how: Follow, filter: Option<Directives>) -> Receiver<Heard> {
     let (probe, heard) = FollowerProbe::new();
-    assert_ok!("the follower's start", hub.follow(Box::new(probe), how));
+    assert_ok!(
+        "the follower's start",
+        hub.follow(Box::new(probe), how, filter)
+    );
     heard
 }
 
@@ -99,7 +102,7 @@ fn waits_a_live_follower_gets_the_ring_then_each_new_record() {
     let hub = hub();
     hub.record(Process::Comp, draft("a"));
     hub.record(Process::Wm, draft("b"));
-    let heard = follower(&hub, Follow::Live(None));
+    let heard = follower(&hub, Follow::Live, None);
     hub.record(Process::Comp, draft("c"));
     assert_eq!(
         next_few(&heard, 4),
@@ -111,7 +114,7 @@ fn waits_a_live_follower_gets_the_ring_then_each_new_record() {
 fn waits_a_ring_follower_gets_the_ring_and_ends() {
     let hub = hub();
     hub.record(Process::Comp, draft("a"));
-    let heard = follower(&hub, Follow::Ring);
+    let heard = follower(&hub, Follow::Ring, None);
     hub.record(Process::Comp, draft("b"));
     assert_eq!(next_few(&heard, 2), ["record a", "ended"]);
     assert_silent(&heard);
@@ -123,13 +126,13 @@ fn waits_an_empty_ring_is_caught_up_at_once_or_ends_at_once() {
     let (live, heard_live) = FollowerProbe::new();
     assert_ok!(
         "the live follower's start",
-        hub.follow(Box::new(live), Follow::Live(None))
+        hub.follow(Box::new(live), Follow::Live, None)
     );
     assert_eq!(next(&heard_live), "caught-up");
     let (ring, heard_ring) = FollowerProbe::new();
     assert_ok!(
         "the ring follower's start",
-        hub.follow(Box::new(ring), Follow::Ring)
+        hub.follow(Box::new(ring), Follow::Ring, None)
     );
     assert_eq!(next(&heard_ring), "ended");
 }
@@ -194,7 +197,7 @@ fn waits_a_follower_keeps_a_full_ring_and_what_comes_while_it_starts() {
 #[test]
 fn waits_closing_the_hub_ends_a_live_follower_once_it_wrote_what_it_holds() {
     let hub = hub();
-    let heard = follower(&hub, Follow::Live(None));
+    let heard = follower(&hub, Follow::Live, None);
     hub.record(Process::Comp, draft("a"));
     hub.close(WAIT);
     assert_eq!(next_few(&heard, 3), ["caught-up", "record a", "ended"]);
@@ -208,7 +211,7 @@ fn waits_a_follower_whose_write_fails_ends_and_hears_no_more() {
     let (probe, heard) = FollowerProbe::failing_after(1);
     assert_ok!(
         "the follower's start",
-        hub.follow(Box::new(probe), Follow::Live(None))
+        hub.follow(Box::new(probe), Follow::Live, None)
     );
     assert_eq!(next_few(&heard, 2), ["record a", "ended"]);
     hub.record(Process::Comp, draft("c"));
@@ -223,7 +226,7 @@ fn waits_the_ring_records_carry_the_wall_time_they_were_made_at() {
     clock.advance(Duration::from_secs(5));
     hub.record(Process::Comp, draft("b"));
     clock.advance(Duration::from_secs(5));
-    let heard = follower(&hub, Follow::Ring);
+    let heard = follower(&hub, Follow::Ring, None);
     let mut walls = Vec::new();
     for _ in 0..2 {
         match assert_ok!("a ring record", heard.recv_timeout(WAIT)) {
@@ -266,7 +269,8 @@ fn raised(hub: &Hub, probe: FollowerProbe, heard: &Receiver<Heard>) -> FollowerI
         "the follower's start",
         hub.follow(
             Box::new(probe),
-            Follow::Live(Some(interest("wm.layout=trace")))
+            Follow::Live,
+            Some(interest("wm.layout=trace"))
         )
     );
     assert_eq!(next(heard), "caught-up");
@@ -289,21 +293,27 @@ fn messages_seen(seen: &Receiver<Seen>) -> Vec<String> {
 }
 
 #[test]
-fn waits_a_followers_filter_adds_records_for_it_alone() {
+fn waits_a_followers_filter_narrows_what_it_gets_and_raises_it_for_it_alone() {
     let (hub, _live) = filtered_hub("info");
     let (sink, written) = Probe::new("probe");
     assert_ok!("the sink's attach", hub.attach(vec![Box::new(sink)]));
-    let raised = follower(&hub, Follow::Live(Some(interest("wm.layout=trace"))));
-    let plain = follower(&hub, Follow::Live(None));
-    assert_eq!(next(&raised), "caught-up");
-    assert_eq!(next(&plain), "caught-up");
+    hub.record(Process::Comp, at(Level::Info, "comp.test", "ring"));
+    hub.record(Process::Wm, at(Level::Info, "wm.layout", "ring layout"));
+    let raised = follower(&hub, Follow::Live, Some(interest("wm.layout=trace")));
+    let plain = follower(&hub, Follow::Live, None);
+    // The ring's records are narrowed too.
+    assert_eq!(next_few(&raised, 2), ["record ring layout", "caught-up"]);
+    assert_eq!(
+        next_few(&plain, 3),
+        ["record ring", "record ring layout", "caught-up"]
+    );
     assert_eq!(
         hub.record(Process::Comp, at(Level::Info, "comp.test", "kept")),
-        Some(1)
+        Some(3)
     );
     assert_eq!(
         hub.record(Process::Wm, at(Level::Trace, "wm.layout.tall", "raised")),
-        Some(2)
+        Some(4)
     );
     // What neither the session nor a follower takes gets no number.
     assert_eq!(
@@ -311,22 +321,22 @@ fn waits_a_followers_filter_adds_records_for_it_alone() {
         None
     );
     assert_eq!(
-        hub.record(Process::Comp, at(Level::Info, "comp.test", "last")),
-        Some(3)
+        hub.record(Process::Wm, at(Level::Info, "wm.layout", "last")),
+        Some(5)
     );
-    assert_eq!(
-        next_few(&raised, 3),
-        ["record kept", "record raised", "record last"]
-    );
+    assert_eq!(next_few(&raised, 2), ["record raised", "record last"]);
     assert_eq!(next_few(&plain, 2), ["record kept", "record last"]);
     assert_ok!("the hub's flush", hub.flush(WAIT));
-    assert_eq!(messages_seen(&written), ["kept", "last"]);
+    assert_eq!(
+        messages_seen(&written),
+        ["ring", "ring layout", "kept", "last"]
+    );
     let ring: Vec<String> = hub
         .ring()
         .iter()
         .map(|record| record.draft().message.clone())
         .collect();
-    assert_eq!(ring, ["kept", "last"]);
+    assert_eq!(ring, ["ring", "ring layout", "kept", "last"]);
 }
 
 #[test]
@@ -354,14 +364,15 @@ fn waits_the_other_followers_filters_stay_when_one_is_unfollowed() {
     let (one, heard_one) = FollowerProbe::new();
     let first = assert_ok!(
         "the first follower's start",
-        hub.follow(Box::new(one), Follow::Live(Some(interest("wm=debug"))))
+        hub.follow(Box::new(one), Follow::Live, Some(interest("wm=debug")))
     );
     let (two, heard_two) = FollowerProbe::new();
     assert_ok!(
         "the second follower's start",
         hub.follow(
             Box::new(two),
-            Follow::Live(Some(interest("wm.layout=trace")))
+            Follow::Live,
+            Some(interest("wm.layout=trace"))
         )
     );
     assert_eq!(next(&heard_one), "caught-up");
@@ -386,7 +397,7 @@ fn a_followers_filter_past_the_most_targets_is_refused() {
         )
     };
     let (probe, _heard) = FollowerProbe::new();
-    let refused = hub.follow(Box::new(probe), Follow::Live(Some(many(LIVE_TARGETS + 1))));
+    let refused = hub.follow(Box::new(probe), Follow::Live, Some(many(LIVE_TARGETS + 1)));
     assert_matches!(
         "the start of a follower with too many targets",
         refused,
@@ -397,7 +408,7 @@ fn a_followers_filter_past_the_most_targets_is_refused() {
     let (fitting, heard) = FollowerProbe::new();
     assert_ok!(
         "the start of a follower with the most targets",
-        hub.follow(Box::new(fitting), Follow::Live(Some(many(LIVE_TARGETS))))
+        hub.follow(Box::new(fitting), Follow::Live, Some(many(LIVE_TARGETS)))
     );
     assert_eq!(next(&heard), "caught-up");
 }
@@ -411,11 +422,11 @@ fn waits_a_followers_filter_does_not_change_the_session_file() {
         JsonlSink::open(dir.path(), JsonlCaps::default())
     );
     assert_ok!("the sink's attach", hub.attach(vec![Box::new(sink)]));
-    let heard = follower(&hub, Follow::Live(Some(interest("wm=trace"))));
+    let heard = follower(&hub, Follow::Live, Some(interest("wm=trace")));
     assert_eq!(next(&heard), "caught-up");
     hub.record(Process::Comp, at(Level::Info, "comp.test", "kept"));
     hub.record(Process::Wm, at(Level::Trace, "wm.layout", "raised"));
-    assert_eq!(next_few(&heard, 2), ["record kept", "record raised"]);
+    assert_eq!(next(&heard), "record raised");
     hub.close(WAIT);
     let text = assert_ok!(
         "the session file's text",
@@ -440,7 +451,7 @@ fn waits_a_followers_filter_goes_when_it_ended_before_it_is_unfollowed() {
     let (probe, heard) = FollowerProbe::failing_after(0);
     let id = raised(&hub, probe, &heard);
     // Its first write fails, which ends it; the next record forgets it.
-    hub.record(Process::Comp, at(Level::Info, "comp.test", "first"));
+    hub.record(Process::Wm, at(Level::Info, "wm.layout", "first"));
     assert_eq!(next(&heard), "ended");
     hub.record(Process::Comp, at(Level::Info, "comp.test", "second"));
     hub.unfollow(id);

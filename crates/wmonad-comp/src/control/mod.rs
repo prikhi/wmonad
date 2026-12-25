@@ -37,7 +37,7 @@ use tracing::{debug, info, warn};
 
 use self::follower::SocketFollower;
 use self::protocol::{LogLevel, MAX_LINE, Refusal, Request};
-use crate::log::{Follow, FollowError, FollowerId};
+use crate::log::{Directives, Follow, FollowError, FollowerId};
 use crate::nonblocking::{self, Got, Sent};
 use crate::private_dir::{Existing, Parents, PrivateDirError, private_dir};
 use crate::state::{Comp, Session};
@@ -319,7 +319,7 @@ impl Drop for Client {
 /// connection over.
 enum Outcome {
     Reply(Value),
-    Follow(Follow),
+    Follow(Follow, Option<Directives>),
 }
 
 /// The control clients whose `settled` request waits for the compositor to
@@ -470,7 +470,7 @@ impl Client {
                 debug!(?request, "control request");
                 match reply(request, &mut session.comp) {
                     Outcome::Reply(reply) => reply,
-                    Outcome::Follow(how) => match self.follow(how, session) {
+                    Outcome::Follow(how, filter) => match self.follow(how, filter, session) {
                         Ok(()) => return,
                         Err(refusal) => {
                             debug!(?refusal, "refused a log follower");
@@ -493,10 +493,16 @@ impl Client {
 
     /// Hand the connection to a log follower, which writes the replies
     /// still queued, then the log. The lines the client sent after the
-    /// request get no reply. A follower that stays is watched for its
-    /// client's hang-up, which ends it; one with a filter of its own sends
-    /// the WM a new filter as it starts and as it ends.
-    fn follow(&mut self, how: Follow, session: &mut Session) -> Result<(), Refusal> {
+    /// request get no reply. With a `filter`, it gets only what that
+    /// filter lets through. A follower that stays is watched for its
+    /// client's hang-up, which ends it; one with a filter sends the WM a new
+    /// filter as it starts and as it ends.
+    fn follow(
+        &mut self,
+        how: Follow,
+        filter: Option<Directives>,
+        session: &mut Session,
+    ) -> Result<(), Refusal> {
         let hub = session.comp.log_hub.as_ref().ok_or(Refusal::NoLog)?;
         let clone = || {
             self.stream
@@ -506,17 +512,17 @@ impl Client {
         let stream = clone()?;
         let watched = match how {
             Follow::Ring => None,
-            Follow::Live(_) => Some(clone()?),
+            Follow::Live => Some(clone()?),
         };
-        let filtered = matches!(how, Follow::Live(Some(_)));
+        let filtered = how == Follow::Live && filter.is_some();
         // A refusal is a reply: the queued replies stay before it.
-        if let Follow::Live(Some(filter)) = &how {
+        if filtered && let Some(filter) = &filter {
             hub.admits(filter).map_err(Refusal::Directive)?;
         }
         let pending = std::mem::take(&mut self.output);
         let follower = SocketFollower::new(stream, pending, self.slot.take());
         let id = hub
-            .follow(Box::new(follower), how)
+            .follow(Box::new(follower), how, filter)
             .map_err(|err| match err {
                 FollowError::Filter(err) => Refusal::Directive(err),
                 FollowError::Thread(err) => Refusal::Follower(err.to_string()),
@@ -638,7 +644,7 @@ fn reply(request: Request, comp: &mut Comp) -> Outcome {
         // holds the request until it has.
         Request::Settled => json!({"reply": "settled"}),
         Request::LogLevel(change) => comp.log_level(&change),
-        Request::Log(how) => return Outcome::Follow(how),
+        Request::Log(how, filter) => return Outcome::Follow(how, filter),
     })
 }
 

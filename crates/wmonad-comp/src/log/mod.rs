@@ -42,8 +42,7 @@ pub use record::{
     Draft, Level, Location, LogRecord, MESSAGE_MAX, Process, TARGET_MAX, Target, TargetError, Value,
 };
 pub use show::{
-    Following, LatestError, Query, ShowError, Shown, SinceError, latest_log, parse_since, show,
-    show_latest,
+    LatestError, Query, ShowError, Shown, SinceError, latest_log, parse_since, show, show_latest,
 };
 pub use sink::{QueueCaps, Sink};
 pub use start::{

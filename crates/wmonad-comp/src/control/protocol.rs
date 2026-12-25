@@ -4,7 +4,7 @@
 
 use serde_json::{Map, Value, json};
 
-use crate::log::{Change, DirectiveError, Follow};
+use crate::log::{Change, DirectiveError, Directives, Follow};
 
 /// The longest request line the socket reads, in bytes, without its
 /// newline.
@@ -24,10 +24,10 @@ pub(crate) enum Request {
     /// Answer once nothing the WM decides is pending.
     Settled,
     /// The records the log ring holds, and with `Follow::Live` each new
-    /// one: `{"request":"log"}`, `{"request":"log","follow":true}`, and
-    /// with a filter of the follower's own,
-    /// `{"request":"log","follow":true,"filter":"wm.layout=trace"}`.
-    Log(Follow),
+    /// one: `{"request":"log"}`, `{"request":"log","follow":true}`. A
+    /// `filter`, such as `{"request":"log","follow":true,"filter":"wm.layout=trace"}`,
+    /// narrows them to what it lets through.
+    Log(Follow, Option<Directives>),
 }
 
 /// What a `log-level` request does to the live log filter. Each answers
@@ -108,15 +108,18 @@ impl Request {
             "quit" => Self::Quit,
             "dump-state" => Self::DumpState,
             "settled" => Self::Settled,
-            "log" => Self::Log(follow(&fields)?),
+            "log" => {
+                let (how, filter) = follow(&fields)?;
+                Self::Log(how, filter)
+            }
             _ => Self::LogLevel(log_level(&fields)?),
         })
     }
 }
 
-/// The `log` request's follow, from its `follow` and `filter` fields. A
-/// filter needs `follow`: it adds only records made while it follows.
-fn follow(fields: &Map<String, Value>) -> Result<Follow, Refusal> {
+/// The `log` request's follow and filter, from its `follow` and `filter`
+/// fields. A target the filter does not name is not shown.
+fn follow(fields: &Map<String, Value>) -> Result<(Follow, Option<Directives>), Refusal> {
     let malformed = |why: &str| Refusal::Malformed(why.to_owned());
     let stays = match fields.get("follow") {
         None | Some(Value::Bool(false)) => false,
@@ -136,13 +139,8 @@ fn follow(fields: &Map<String, Value>) -> Result<Follow, Refusal> {
             ));
         }
     };
-    match (stays, filter) {
-        (false, None) => Ok(Follow::Ring),
-        (false, Some(_)) => Err(malformed(
-            "filter needs follow: a follower's filter adds only the records made while it follows",
-        )),
-        (true, filter) => Ok(Follow::Live(filter)),
-    }
+    let how = if stays { Follow::Live } else { Follow::Ring };
+    Ok((how, filter))
 }
 
 /// The `log-level` request's change, from its `set` or `reset` field.
@@ -230,7 +228,7 @@ mod tests {
         assert_eq!(decode(r#"{"request":"settled"}"#), Ok(Request::Settled));
         assert_eq!(
             decode(r#"{"request":"log"}"#),
-            Ok(Request::Log(Follow::Ring))
+            Ok(Request::Log(Follow::Ring, None))
         );
     }
 
@@ -238,11 +236,11 @@ mod tests {
     fn log_takes_follow_as_true_or_false() {
         assert_eq!(
             decode(r#"{"request":"log","follow":true}"#),
-            Ok(Request::Log(Follow::Live(None)))
+            Ok(Request::Log(Follow::Live, None))
         );
         assert_eq!(
             decode(r#"{"request":"log","follow":false}"#),
-            Ok(Request::Log(Follow::Ring))
+            Ok(Request::Log(Follow::Ring, None))
         );
         assert_malformed(&decode(r#"{"request":"log","follow":"yes"}"#));
         assert_malformed(&decode(r#"{"request":"log","last":3}"#));
@@ -253,7 +251,7 @@ mod tests {
         let named = assert_matches!(
             "the request decoded from a follow with a filter",
             decode(r#"{"request":"log","follow":true,"filter":"wm.layout=trace"}"#),
-            Ok(Request::Log(Follow::Live(Some(directives)))) => directives
+            Ok(Request::Log(Follow::Live, Some(directives))) => directives
         );
         assert_eq!(named.level_for("wm.layout.tall"), LevelFilter::TRACE);
         // A target it does not name adds nothing.
@@ -262,17 +260,18 @@ mod tests {
         let with_default = assert_matches!(
             "the request decoded from a follow with a default",
             decode(r#"{"request":"log","follow":true,"filter":"debug"}"#),
-            Ok(Request::Log(Follow::Live(Some(directives)))) => directives
+            Ok(Request::Log(Follow::Live, Some(directives))) => directives
         );
         assert_eq!(with_default.level_for("comp"), LevelFilter::DEBUG);
     }
 
     #[test]
-    fn a_filter_needs_follow_and_good_directives() {
-        assert_malformed(&decode(r#"{"request":"log","filter":"wm=trace"}"#));
-        assert_malformed(&decode(
-            r#"{"request":"log","follow":false,"filter":"wm=trace"}"#,
-        ));
+    fn a_filter_narrows_the_ring_too_and_needs_good_directives() {
+        assert_matches!(
+            "the request decoded from a ring with a filter",
+            decode(r#"{"request":"log","filter":"wm=trace"}"#),
+            Ok(Request::Log(Follow::Ring, Some(_)))
+        );
         assert_malformed(&decode(r#"{"request":"log","follow":true,"filter":3}"#));
         assert_matches!(
             "the request decoded from a follower's regex filter",

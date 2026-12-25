@@ -140,7 +140,8 @@ impl Stuck {
             "the stuck follower's start",
             hub.follow(
                 Box::new(Holding(held)),
-                Follow::Live(Some(change.interest()))
+                Follow::Live,
+                Some(change.interest())
             )
         );
         Self {

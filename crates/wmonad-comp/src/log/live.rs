@@ -19,7 +19,7 @@ use thiserror::Error;
 
 use super::format::TextStyle;
 use super::read::read_line;
-use super::show::{Following, LatestError, Query, ShowError, show, show_latest, write_one};
+use super::show::{LatestError, Query, ShowError, show, show_latest, write_one};
 use super::start::LogEnv;
 use super::stderr::use_color;
 
@@ -200,7 +200,7 @@ pub fn show_log(
         zone: env.zone.clone(),
     };
     let found = find_session(env)?;
-    match (found, query.follow.is_some(), control_dir(env)) {
+    match (found, query.follow, control_dir(env)) {
         (Found::One(stream), false, _) => {
             note_zone(env, note);
             return show_live(&stream, query, Timestamp::now(), &style, out, note).map(drop);
@@ -431,7 +431,7 @@ pub fn show_live(
             Ok(_) => {}
             // A session that ends mid-ring, such as one that crashed, ends
             // it for a follower, which waits for the next one.
-            Err(_) if query.follow.is_some() => break,
+            Err(_) if query.follow => break,
             Err(err) => return Err(LogError::Lost(err)),
         }
         match control(&line) {
@@ -454,7 +454,7 @@ pub fn show_live(
         Err(ShowError::Write(err)) => return written(err),
         Err(ShowError::Read(err)) => return Err(LogError::Lost(err)),
     }
-    if query.follow.is_some()
+    if query.follow
         && caught_up
         && let Err(err) = follow(&mut reader, query, style, out, note)
     {
@@ -465,16 +465,11 @@ pub fn show_live(
 
 /// The `log` request line for `query`.
 fn request(query: &Query) -> String {
-    match &query.follow {
-        None => "{\"request\":\"log\"}\n".to_owned(),
-        Some(Following { filter: None }) => "{\"request\":\"log\",\"follow\":true}\n".to_owned(),
-        Some(Following {
-            filter: Some(filter),
-        }) => format!(
-            "{{\"request\":\"log\",\"follow\":true,\"filter\":{}}}\n",
-            Value::String(filter.to_string())
-        ),
-    }
+    let follow = if query.follow { ",\"follow\":true" } else { "" };
+    let filter = query.filter.as_ref().map_or_else(String::new, |filter| {
+        format!(",\"filter\":{}", Value::String(filter.to_string()))
+    });
+    format!("{{\"request\":\"log\"{follow}{filter}}}\n")
 }
 
 /// How a session's log ended for `wmonad log`.
@@ -514,6 +509,7 @@ fn follow(
             .ok()
             .and_then(|text| read_line(text).ok());
         match stored {
+            Some(stored) if !query.shows(&stored) => {}
             Some(stored) => match write_one(&mut shown, &stored, query, style, out) {
                 Ok(()) => out.flush()?,
                 Err(ShowError::Write(err) | ShowError::Read(err)) => return Err(err),

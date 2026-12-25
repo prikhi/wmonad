@@ -11,7 +11,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use test_assert::{assert_contains, assert_matches, assert_ok, assert_one};
 use wmonad_comp::log::{
-    LatestError, Level, LogEnv, Query, Shown, SinceError, TextStyle, parse_since, show,
+    Change, LatestError, Level, LogEnv, Query, Shown, SinceError, TextStyle, parse_since, show,
     show_latest, text_line,
 };
 
@@ -88,6 +88,16 @@ fn every_record_shows_as_text_and_the_rest_is_counted() {
             first_unreadable: Some(3),
         }
     );
+}
+
+#[test]
+fn a_filter_shows_only_what_it_lets_through() {
+    let filter: Change = "warn".parse().unwrap();
+    let (out, _) = run(&Query {
+        filter: Some(filter.interest()),
+        ..Query::default()
+    });
+    assert_eq!(out, text(Level::Warn, "c", 10));
 }
 
 #[test]

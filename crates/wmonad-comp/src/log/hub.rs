@@ -1,11 +1,12 @@
 //! The record hub: it numbers every record, keeps the newest in a ring and
 //! hands each one to the sinks and the log followers.
 //!
-//! A hub that keeps to a live filter judges each record by it: the ring
-//! and the sinks get only what the session's filter lets through, and a
-//! follower gets that and what its own filter lets through. A record that
-//! none of them takes is dropped before it gets a number, so the producers
-//! may make more than the session keeps, as a follower's filter asks
+//! A hub that keeps to a live filter judges each record by it: the ring,
+//! the sinks and a follower with no filter get only what the session's
+//! filter lets through, and a follower with a filter of its own gets only
+//! what that filter lets through. A record that none of them takes is
+//! dropped before it gets a number, so the producers may make more than
+//! the session keeps, as a follower's filter asks
 //! (`docs/agents/logging.md`).
 
 use std::cell::Cell;
@@ -200,7 +201,8 @@ struct State {
     next_follower: u64,
 }
 
-/// A follower that stays for new records: its queue, and its own filter.
+/// A follower that stays for new records: its queue, and its own filter,
+/// which narrows what it gets.
 #[derive(Debug)]
 struct Watcher {
     id: FollowerId,
@@ -209,13 +211,12 @@ struct Watcher {
 }
 
 impl Watcher {
-    /// Whether this follower takes a record at `level` for `target`: the
-    /// session keeps it, or the follower's own filter lets it through.
+    /// Whether this follower takes a record at `level` for `target`: its
+    /// own filter lets it through, or, with none, the session `kept` it.
     fn takes(&self, kept: bool, level: tracing::Level, target: &str) -> bool {
-        kept || self
-            .filter
+        self.filter
             .as_ref()
-            .is_some_and(|filter| filter.lets(level, target))
+            .map_or(kept, |filter| filter.lets(level, target))
     }
 }
 
@@ -382,10 +383,10 @@ impl Hub {
     /// Start a follower: it gets the records the ring holds, then, when it
     /// follows [`Follow::Live`], each new one until it goes, the hub closes
     /// or [`Hub::unfollow`] ends it. It runs on its own thread, with a
-    /// queue that holds the whole ring. A follower that stays may have a
-    /// filter of its own: it also gets the new records that filter lets
-    /// through, and the effective filter takes it in until it is
-    /// unfollowed.
+    /// queue that holds the whole ring. With a `filter` of its own, it gets
+    /// only the records that filter lets through. The effective filter
+    /// takes in the filter of one that stays until it is unfollowed, so the
+    /// producers make those records while it follows.
     ///
     /// # Errors
     ///
@@ -399,13 +400,11 @@ impl Hub {
         &self,
         follower: Box<dyn Follower>,
         how: Follow,
+        filter: Option<Directives>,
     ) -> Result<FollowerId, FollowError> {
         let _changing = lock(&self.changing);
-        let (stays, filter) = match how {
-            Follow::Ring => (false, None),
-            Follow::Live(filter) => (true, filter),
-        };
-        if let (Some(live), Some(own)) = (&self.filter, &filter) {
+        let stays = how == Follow::Live;
+        if stays && let (Some(live), Some(own)) = (&self.filter, &filter) {
             // The callsites learn the new filter outside the hub's lock, so
             // no producer waits on them.
             live.try_set_followers(self.followers_with(Some(own)))?;
@@ -419,7 +418,16 @@ impl Hub {
             self.caps.queue,
         );
         let shared = Arc::new(Shared::new("follower", caps));
-        let ring = self.ring_items(&state);
+        let ring: Vec<Item> = self
+            .ring_items(&state)
+            .into_iter()
+            .filter(|item| {
+                let draft = item.record.draft();
+                filter
+                    .as_ref()
+                    .is_none_or(|own| own.lets(draft.level.into(), draft.target.as_str()))
+            })
+            .collect();
         let count = ring.len() as u64;
         for item in ring {
             shared.push(item);

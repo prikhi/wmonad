@@ -829,6 +829,23 @@ fn waits_control_log_sends_the_ring_and_closes() {
 }
 
 #[test]
+fn waits_control_log_with_a_filter_sends_only_what_it_lets_through() {
+    let (mut fixture, hub) = with_log(&["a"]);
+    hub.record(
+        Process::Wm,
+        Draft::new(
+            Level::Info,
+            assert_ok!("the layout's target", Target::new("wm.layout")),
+            "laid out".to_owned(),
+        ),
+    );
+    let mut control =
+        fixture.connect_sending("{\"request\":\"log\",\"filter\":\"wm.layout=info\"}\n");
+    let said = follower_lines(&mut control, &mut fixture.headless, |_, closed| closed);
+    assert_eq!(said, ["laid out"]);
+}
+
+#[test]
 fn waits_control_log_follow_sends_the_ring_then_each_new_record() {
     let (mut fixture, hub) = with_log(&["a"]);
     let mut control = fixture.connect_sending("{\"request\":\"log\",\"follow\":true}\n");
@@ -921,15 +938,17 @@ fn waits_a_followers_filter_reaches_the_wm_as_it_comes_and_goes() {
             record(WireLevel::Debug, "wm", "kept"),
             // Neither the session nor the follower takes it.
             record(WireLevel::Trace, "wm", "made under an old filter"),
-            record(WireLevel::Info, "wm", "last"),
+            record(WireLevel::Info, "wm.layout", "last"),
         ],
         dropped: 0,
         filter_generation: 2,
     });
+    // The follower's filter narrows what it gets: the session's `kept`
+    // is no `wm.layout` record.
     let live_lines = follower_lines(&mut control, &mut fixture.headless, |said, _| {
         said.last().is_some_and(|last| last == "last")
     });
-    assert_eq!(live_lines, ["raised", "kept", "last"]);
+    assert_eq!(live_lines, ["raised", "last"]);
     assert_not_elem!(
         "the ring's messages",
         &"raised".to_owned(),
@@ -981,7 +1000,14 @@ fn waits_a_follower_whose_client_only_stops_writing_stays() {
         !wm.has_input(),
         "the WM got a new filter after the client only stopped writing"
     );
-    log(&hub, "after the shutdown");
+    hub.record(
+        Process::Wm,
+        Draft::new(
+            Level::Info,
+            assert_ok!("the layout's target", Target::new("wm.layout")),
+            "after the shutdown".to_owned(),
+        ),
+    );
     let said = follower_lines(&mut control, &mut fixture.headless, |said, _| {
         !said.is_empty()
     });
@@ -1081,7 +1107,11 @@ fn waits_a_stuck_follower_slows_neither_the_compositor_nor_the_wm() {
     let long = "x".repeat(1000);
     for batch in 0..BATCHES {
         let mut records = vec![record(WireLevel::Trace, "wm.layout", &long); 12];
-        records.push(record(WireLevel::Info, "wm", &format!("kept {batch}")));
+        records.push(record(
+            WireLevel::Info,
+            "wm.layout",
+            &format!("kept {batch}"),
+        ));
         wm.send_message(&LogBatch {
             records,
             dropped: 0,
