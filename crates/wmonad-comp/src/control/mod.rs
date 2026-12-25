@@ -12,7 +12,7 @@
 
 mod protocol;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, Permissions};
 use std::io::{self, Read, Write};
@@ -20,8 +20,9 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::net::sockopt::socket_peercred;
 use serde_json::{Value, json};
 use smithay::desktop::Window;
@@ -40,7 +41,8 @@ use crate::private_dir::{Existing, Parents, PrivateDirError, private_dir};
 use crate::state::{Comp, Session};
 
 /// The most replies, in bytes, that wait for a client to read them. A
-/// client with more than this waiting has stopped reading and is dropped.
+/// client with more than this waiting has stopped reading and is dropped,
+/// and so is one that sends more than this behind a waiting reply.
 const MAX_BACKLOG: usize = 1024 * 1024;
 
 /// The most control clients connected at once.
@@ -230,15 +232,22 @@ fn admit(
         refuse_busy(&stream);
         return;
     }
-    let mut client = Client {
+    let stream = Rc::new(stream);
+    let client = Rc::new(RefCell::new(Client {
+        stream: Rc::clone(&stream),
         input: Vec::new(),
         output: Vec::new(),
         closing: false,
+        waiting: false,
         _slot: Slot::take(clients),
-    };
+    }));
+    let served = Rc::clone(&client);
     let added = handle.insert_source(
         Generic::new(stream, Interest::BOTH, Mode::Edge),
-        move |readiness, stream, session| Ok(client.ready(readiness, stream, session)),
+        move |readiness, _, session| {
+            let me = Rc::downgrade(&served);
+            Ok(served.borrow_mut().ready(&me, readiness, session))
+        },
     );
     match added {
         Ok(_) => debug!("control client connected"),
@@ -278,25 +287,55 @@ impl Drop for Slot {
 /// A connected client: what it sent that has no newline yet, and the
 /// replies it has not read.
 struct Client {
+    /// The client's socket, which its event source watches too.
+    stream: Rc<UnixStream>,
     input: Vec<u8>,
     output: Vec<u8>,
     /// The client hung up or was refused. Close once the replies are out.
     closing: bool,
+    /// A `settled` request waits for its reply. The lines after it wait
+    /// too, so the replies keep the order of the requests.
+    waiting: bool,
     _slot: Slot,
+}
+
+/// The control clients whose `settled` request waits for the compositor to
+/// settle.
+#[derive(Default)]
+pub(crate) struct Settling(Vec<Weak<RefCell<Client>>>);
+
+/// Answer each control client whose `settled` request waits, once the
+/// compositor has settled. The event loop calls this after each turn.
+pub(crate) fn wake_settled(session: &mut Session) {
+    if session.comp.settling.0.is_empty() || !session.comp.settled() {
+        return;
+    }
+    for waiter in std::mem::take(&mut session.comp.settling.0) {
+        if let Some(client) = waiter.upgrade() {
+            client.borrow_mut().settle(&waiter, session);
+        }
+    }
 }
 
 impl Client {
     /// Read and answer what the client sent, and write what it can take.
     fn ready(
         &mut self,
+        me: &Weak<RefCell<Self>>,
         readiness: Readiness,
-        stream: &UnixStream,
         session: &mut Session,
     ) -> PostAction {
-        if readiness.readable && !self.closing && self.read(stream, session).is_err() {
+        let stream = Rc::clone(&self.stream);
+        if readiness.readable && !self.closing && self.read(&stream, me, session).is_err() {
             return PostAction::Remove;
         }
-        if self.flush(stream).is_err() {
+        // A reply that waits for a client gone for good would hold its
+        // place among the clients for as long as the WM takes.
+        if self.waiting && self.closing && hung_up(&stream) {
+            debug!("dropped a control client that hung up while its reply waited");
+            return PostAction::Remove;
+        }
+        if self.flush(&stream).is_err() {
             return PostAction::Remove;
         }
         if self.output.len() > MAX_BACKLOG {
@@ -306,29 +345,60 @@ impl Client {
             );
             return PostAction::Remove;
         }
-        if self.closing && self.output.is_empty() {
-            discard_input(stream);
+        if self.done() {
+            discard_input(&stream);
             PostAction::Remove
         } else {
             PostAction::Continue
         }
     }
 
+    /// Whether the client hung up or was refused, and every reply is out.
+    const fn done(&self) -> bool {
+        self.closing && !self.waiting && self.output.is_empty()
+    }
+
+    /// Answer the `settled` request that waits, now that the compositor
+    /// has settled, and the lines that waited behind it, then write what
+    /// the client can take. A client that is done closes on its next event,
+    /// which its read of the reply brings, as that frees room to write.
+    fn settle(&mut self, me: &Weak<RefCell<Self>>, session: &mut Session) {
+        if !self.waiting {
+            return;
+        }
+        self.waiting = false;
+        self.queue(&json!({"reply": "settled"}));
+        self.answer_input(me, session);
+        let stream = Rc::clone(&self.stream);
+        // A failed write shows again on the client's next event, which
+        // ends it.
+        self.flush(&stream).ok();
+    }
+
     /// Read until the socket is empty, answering each whole line.
-    fn read(&mut self, stream: &UnixStream, session: &mut Session) -> io::Result<()> {
+    fn read(
+        &mut self,
+        stream: &UnixStream,
+        me: &Weak<RefCell<Self>>,
+        session: &mut Session,
+    ) -> io::Result<()> {
         let mut buf = [0; 4096];
         while !self.closing {
             match nonblocking::read(stream, &mut buf) {
                 Ok(Got::End) => {
                     self.closing = true;
-                    if !self.input.is_empty() {
-                        let line = std::mem::take(&mut self.input);
-                        self.answer(&line, session);
-                    }
+                    self.answer_input(me, session);
                 }
                 Ok(Got::Bytes(read)) => {
                     self.input.extend_from_slice(&buf[..read]);
-                    self.answer_lines(session);
+                    self.answer_input(me, session);
+                    if self.input.len() > MAX_BACKLOG {
+                        warn!(
+                            backlog = self.input.len(),
+                            "dropped a control client that sent too much behind a waiting reply"
+                        );
+                        return Err(io::Error::other("too much input behind a waiting reply"));
+                    }
                 }
                 Ok(Got::Nothing) => return Ok(()),
                 Err(err) => {
@@ -340,28 +410,39 @@ impl Client {
         Ok(())
     }
 
-    /// Answer every whole line in the input. Refuse and close once the
-    /// unfinished line is too long.
-    fn answer_lines(&mut self, session: &mut Session) {
-        while let Some(end) = self.input.iter().position(|byte| *byte == b'\n') {
+    /// Answer every whole line in the input, then, once the client hung
+    /// up, its last line, which has no newline. Refuse and close once the
+    /// unfinished line is too long. A reply that waits holds the lines
+    /// after it.
+    fn answer_input(&mut self, me: &Weak<RefCell<Self>>, session: &mut Session) {
+        while !self.waiting
+            && let Some(end) = self.input.iter().position(|byte| *byte == b'\n')
+        {
             let line: Vec<u8> = self.input.drain(..=end).collect();
-            self.answer(&line[..end], session);
-            if self.closing {
-                return;
-            }
+            self.answer(&line[..end], me, session);
         }
-        if self.input.len() > MAX_LINE {
-            self.answer(&self.input.clone(), session);
+        if self.waiting {
+            return;
+        }
+        if self.input.len() > MAX_LINE || (self.closing && !self.input.is_empty()) {
+            let line = std::mem::take(&mut self.input);
+            self.answer(&line, me, session);
         }
     }
 
     /// Queue the reply to one line. Blank lines get none, unless they are
     /// too long.
-    fn answer(&mut self, line: &[u8], session: &mut Session) {
+    fn answer(&mut self, line: &[u8], me: &Weak<RefCell<Self>>, session: &mut Session) {
         if line.len() <= MAX_LINE && line.iter().all(u8::is_ascii_whitespace) {
             return;
         }
         let reply = match Request::decode(line) {
+            Ok(Request::Settled) if !session.comp.settled() => {
+                debug!("control request: settled, which waits for the WM");
+                self.waiting = true;
+                session.comp.settling.0.push(Weak::clone(me));
+                return;
+            }
             Ok(request) => {
                 debug!(?request, "control request");
                 reply(request, &mut session.comp)
@@ -375,6 +456,11 @@ impl Client {
                 refusal.reply()
             }
         };
+        self.queue(&reply);
+    }
+
+    /// Queue `reply` as one line.
+    fn queue(&mut self, reply: &Value) {
         self.output.extend_from_slice(reply.to_string().as_bytes());
         self.output.push(b'\n');
     }
@@ -395,6 +481,17 @@ impl Client {
         }
         Ok(())
     }
+}
+
+/// Whether the client closed its socket for good, so no reply can reach
+/// it. One that only shut down its writing still reads.
+fn hung_up(stream: &UnixStream) -> bool {
+    let mut fds = [PollFd::new(stream, PollFlags::empty())];
+    let now = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    poll(&mut fds, Some(&now)).is_ok() && fds[0].revents().contains(PollFlags::HUP)
 }
 
 /// Read and drop what the client sent that is still unread. Linux resets
@@ -423,6 +520,9 @@ fn reply(request: Request, comp: &mut Comp) -> Value {
             json!({"reply": "quit"})
         }
         Request::DumpState => comp.dump_state(),
+        // Only a compositor that has settled gets here: one that has not
+        // holds the request until it has.
+        Request::Settled => json!({"reply": "settled"}),
         Request::LogLevel(change) => comp.log_level(&change),
     }
 }

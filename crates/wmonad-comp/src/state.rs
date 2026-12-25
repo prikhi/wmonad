@@ -18,6 +18,7 @@ use smithay::wayland::shell::xdg::XdgShellState;
 use smithay::wayland::shm::ShmState;
 
 use crate::chords::ReservedChords;
+use crate::control::Settling;
 use crate::outputs::VirtualOutput;
 use crate::wm::link::WmLink;
 
@@ -52,6 +53,8 @@ pub(crate) struct Comp {
     pub(crate) log_hub: Option<Arc<Hub>>,
     /// The WM's session and the ids of the windows it knows.
     pub(crate) wm: WmLink,
+    /// The control clients waiting for the compositor to settle.
+    pub(crate) settling: Settling,
     /// Kept alive for the `wl_output` and `xdg_output` globals.
     _output_manager_state: OutputManagerState,
 }
@@ -87,6 +90,7 @@ impl Comp {
             log_filter: None,
             log_hub: None,
             wm: WmLink::default(),
+            settling: Settling::default(),
         })
     }
 }
@@ -99,6 +103,16 @@ pub(crate) struct Session {
 }
 
 impl Session {
+    /// End a turn of the event loop: answer the control clients that wait
+    /// for the compositor to settle, then send the Wayland clients what is
+    /// queued for them.
+    pub(crate) fn turn_ended(&mut self) {
+        crate::control::wake_settled(self);
+        if let Err(err) = self.display.flush_clients() {
+            tracing::warn!(%err, "could not flush clients");
+        }
+    }
+
     /// Run every pending client request, then send what is queued.
     pub(crate) fn dispatch_clients(&mut self) -> std::io::Result<()> {
         self.display.dispatch_clients(&mut self.comp)?;

@@ -41,6 +41,9 @@ pub(crate) struct WmLink {
     session: Option<WmSession<Session>>,
     /// Ends the joined WM, when the supervisor started it.
     stop: Option<WmStop>,
+    /// A supervisor keeps a WM running, so one is due whenever none is
+    /// joined. False before a supervisor starts and once it gives up.
+    supervising: bool,
     /// Hears every byte between the compositor and its WMs.
     pub(crate) tap: Rc<TapSlot>,
     /// Every open window that has an id, by its id.
@@ -67,6 +70,7 @@ impl Default for WmLink {
         Self {
             session: None,
             stop: None,
+            supervising: false,
             tap: TapSlot::new(),
             windows: BTreeMap::new(),
             next: 1,
@@ -142,6 +146,16 @@ impl Comp {
             debug!(win = id, "a window closed");
             self.wm.push(Event::WindowClosed(Closed { window: id }));
         }
+    }
+
+    /// Whether nothing the WM decides is pending: the joined WM answered
+    /// every cycle and no event waits for the next, or no WM is joined and
+    /// none is due.
+    pub(crate) fn settled(&self) -> bool {
+        self.wm
+            .session
+            .as_ref()
+            .map_or(!self.wm.supervising, WmSession::settled)
     }
 
     /// Tell the WM an output connected or changed its rectangle.
@@ -411,44 +425,50 @@ fn opened(id: u64, window: &Window) -> Event {
     })
 }
 
-/// Keep the WM `command` runs supervised on the event loop, and run the
-/// manage cycle with each WM of it that joins (`docs/architecture.md`,
-/// section 2.4). `nested` says whether the session runs in a window on
-/// another one, `tap` hears every byte, and `output` says where each WM's
-/// stdout and stderr go. One clock times the session starts and the cycles.
-pub(crate) fn supervise_wm(
-    handle: &LoopHandle<'static, Session>,
-    command: WmCommand,
-    nested: bool,
-    tap: Rc<dyn Tap>,
-    output: WmOutput,
-) {
-    let clock = SystemClock::new();
-    let joining = handle.clone();
-    supervise(
-        handle,
-        vec![command],
-        SupervisorSettings {
-            times: StartTimes::default(),
-            restarts: RestartPolicy::default(),
-            ours: ours(),
-            facts: SessionStartFacts {
-                nested,
-                xwayland: false,
+impl Comp {
+    /// Keep the WM `command` runs supervised on the event loop, and run the
+    /// manage cycle with each WM of it that joins (`docs/architecture.md`,
+    /// section 2.4). `nested` says whether the session runs in a window on
+    /// another one. The tap hears every byte, and each WM's stdout and
+    /// stderr join the log hub when the compositor has one and a live
+    /// filter. One clock times the session starts and the cycles.
+    pub(crate) fn supervise_wm(
+        &mut self,
+        handle: &LoopHandle<'static, Session>,
+        command: WmCommand,
+        nested: bool,
+    ) {
+        let tap: Rc<dyn Tap> = Rc::<TapSlot>::clone(&self.wm.tap);
+        let output = WmOutput::of(self.log_hub.as_ref(), self.log_filter.as_ref());
+        self.wm.supervising = true;
+        let clock = SystemClock::new();
+        let joining = handle.clone();
+        supervise(
+            handle,
+            vec![command],
+            SupervisorSettings {
+                times: StartTimes::default(),
+                restarts: RestartPolicy::default(),
+                ours: ours(),
+                facts: SessionStartFacts {
+                    nested,
+                    xwayland: false,
+                },
+                tap,
+                output,
             },
-            tap,
-            output,
-        },
-        clock,
-        random_seed,
-        move |report, session: &mut Session| match report {
-            Supervised::Joined(joined) => {
-                session
-                    .comp
-                    .join_wm(&joining, joined.agreed, clock, Some(joined.stop));
-            }
-            // The supervisor logs the end of the chain.
-            Supervised::GaveUp => {}
-        },
-    );
+            clock,
+            random_seed,
+            move |report, session: &mut Session| match report {
+                Supervised::Joined(joined) => {
+                    session
+                        .comp
+                        .join_wm(&joining, joined.agreed, clock, Some(joined.stop));
+                }
+                // The supervisor logs the end of the chain. No WM is due
+                // after it.
+                Supervised::GaveUp => session.comp.wm.supervising = false,
+            },
+        );
+    }
 }

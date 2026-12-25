@@ -67,6 +67,13 @@ impl Cycles {
         self.in_flight.is_none() && !self.pending.is_empty()
     }
 
+    /// Whether no cycle is in flight and no event waits for one, so the WM
+    /// has nothing left to decide.
+    #[must_use]
+    pub const fn idle(&self) -> bool {
+        self.in_flight.is_none() && self.pending.is_empty()
+    }
+
     /// Start a cycle at `now`, the compositor's monotonic clock, with
     /// every pending event; `None` when a cycle is in flight or no event
     /// waits. Cycles are numbered from 1, and the `ManageStart` carries
@@ -194,5 +201,29 @@ mod tests {
         };
         assert_eq!(cycles.finish(own.clone(), ms(6)), Answer::Apply(Vec::new()));
         assert_eq!(cycles.finish(own, ms(7)), Answer::Late { seq: first.seq });
+    }
+
+    #[test]
+    fn cycles_are_idle_only_with_no_event_and_no_cycle_in_flight() {
+        let mut cycles = Cycles::new();
+        assert!(cycles.idle(), "no event and no cycle yet");
+        cycles.push(closed(1));
+        assert!(!cycles.idle(), "an event waits");
+        let first = assert_some!("the first cycle", cycles.start(ms(5)));
+        assert!(!cycles.idle(), "a cycle is in flight");
+        let late = ManageFinish {
+            seq: first.seq + 1,
+            commands: Vec::new(),
+        };
+        cycles.finish(late, ms(6));
+        assert!(!cycles.idle(), "a late answer leaves the cycle in flight");
+        cycles.finish(
+            ManageFinish {
+                seq: first.seq,
+                commands: Vec::new(),
+            },
+            ms(7),
+        );
+        assert!(cycles.idle(), "the cycle was answered");
     }
 }

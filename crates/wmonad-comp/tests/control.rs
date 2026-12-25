@@ -23,9 +23,13 @@ use tracing::level_filters::LevelFilter;
 use wmonad_comp::ControlError;
 use wmonad_comp::headless::Headless;
 use wmonad_comp::log::LiveFilter;
+use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::{Control, Fixture, ROUNDS};
 use wmonad_test_support::fs::{make_dir, mode};
 use wmonad_test_support::keys::{LEFT_META, Q};
+use wmonad_test_support::turns::until_filled;
+use wmonad_test_support::wm::modes::{ModalWm, Mode};
+use wmonad_test_support::wm::{FakeWm, FakeWmProgram};
 
 #[test]
 fn control_socket_is_private_and_named_for_its_display() {
@@ -366,18 +370,10 @@ fn flood(reading: bool, count: usize) -> (usize, bool) {
     for _ in 0..count / 256 {
         let mut rest = batch.as_bytes();
         while !rest.is_empty() {
-            match Write::write(&mut control.stream(), rest) {
-                Ok(written) => rest = &rest[written..],
-                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
-                Err(err)
-                    if matches!(
-                        err.kind(),
-                        io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
-                    ) =>
-                {
-                    return (replies, true);
-                }
-                Err(err) => panic!("write: {err}"),
+            match write_some(control.stream(), rest) {
+                Written::Bytes(written) => rest = &rest[written..],
+                Written::Full => {}
+                Written::Closed => return (replies, true),
             }
             fixture.headless.dispatch().expect("dispatch");
             if reading {
@@ -434,4 +430,227 @@ fn control_serves_128_clients_and_tells_the_next_one_it_is_busy() {
     let mut next = fixture.connect();
     let next_reply = next.ask(&mut fixture.headless, r#"{"request":"version"}"#);
     assert_eq!(next_reply["reply"], "version");
+}
+
+/// A compositor on its control socket, with a fake WM joined that serves
+/// its cycles in modes.
+#[track_caller]
+fn with_modal_wm() -> (Fixture, ModalWm) {
+    let mut fixture = Fixture::new();
+    let wm = FakeWm::join(
+        &mut fixture.headless,
+        FakeClock::at(jiff::Timestamp::UNIX_EPOCH),
+    );
+    (fixture, ModalWm::new(wm))
+}
+
+/// What a write to the compositor came to.
+enum Written {
+    /// It took this many bytes.
+    Bytes(usize),
+    /// Its buffer is full for now.
+    Full,
+    /// It closed the connection.
+    Closed,
+}
+
+/// Write what of `bytes` the socket takes now.
+#[track_caller]
+fn write_some(mut stream: &UnixStream, bytes: &[u8]) -> Written {
+    match Write::write(&mut stream, bytes) {
+        Ok(written) => Written::Bytes(written),
+        Err(err) if err.kind() == io::ErrorKind::WouldBlock => Written::Full,
+        Err(err)
+            if matches!(
+                err.kind(),
+                io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
+            ) =>
+        {
+            Written::Closed
+        }
+        Err(err) => panic!("write: {err}"),
+    }
+}
+
+/// No reply arrives while the compositor runs [`ROUNDS`] times, as before
+/// the WM answers.
+#[track_caller]
+fn assert_no_reply(control: &mut Control, headless: &mut Headless) {
+    let replies = replies_after_rounds(control, headless);
+    assert_eq!(
+        replies,
+        Vec::<Value>::new(),
+        "replies before the WM answered"
+    );
+}
+
+/// Let the compositor run [`ROUNDS`] times, reading what arrives, and
+/// return the replies.
+#[track_caller]
+fn replies_after_rounds(control: &mut Control, headless: &mut Headless) -> Vec<Value> {
+    for _ in 0..ROUNDS {
+        control.exchange(headless);
+    }
+    control.take_replies()
+}
+
+#[test]
+fn control_settled_answers_at_once_without_a_wm() {
+    let mut fixture = Fixture::new();
+    let mut control = fixture.connect();
+    let reply = control.ask(&mut fixture.headless, r#"{"request":"settled"}"#);
+    assert_eq!(reply["reply"], "settled");
+}
+
+#[test]
+fn control_settled_waits_for_the_wm_to_answer_its_cycle() {
+    let (mut fixture, mut wm) = with_modal_wm();
+    let mut control = fixture.connect();
+    // The request after `settled` waits behind it, so the replies keep
+    // the order of the requests.
+    control.send("{\"request\":\"settled\"}\n{\"request\":\"version\"}\n");
+    assert_no_reply(&mut control, &mut fixture.headless);
+    wm.serve(Mode::OnTime);
+    let [settled, version] = assert_exactly!(
+        "the replies once the WM answered its cycle",
+        replies_after_rounds(&mut control, &mut fixture.headless)
+    );
+    assert_eq!(settled["reply"], "settled");
+    assert_eq!(version["reply"], "version");
+}
+
+#[test]
+fn control_settled_waits_while_a_supervised_wm_starts() {
+    let mut fixture = Fixture::new();
+    fixture
+        .headless
+        .supervise_wm(FakeWmProgram::silent().command());
+    let mut control = fixture.connect();
+    control.send("{\"request\":\"settled\"}\n");
+    let replies = replies_after_rounds(&mut control, &mut fixture.headless);
+    assert_eq!(replies, Vec::<Value>::new(), "replies while the WM starts");
+}
+
+#[test]
+fn control_settled_answers_once_the_supervisor_gives_up() {
+    let mut fixture = Fixture::new();
+    // A WM that exits at once fails each start, and the chain of one ends.
+    fixture
+        .headless
+        .supervise_wm(FakeWmProgram::exits(1).command());
+    let mut control = fixture.connect();
+    control.send("{\"request\":\"settled\"}\n");
+    let reply = until_filled(
+        "the settled reply after the supervisor gave up",
+        &mut None,
+        |got| {
+            control.exchange(&mut fixture.headless);
+            *got = control.take_replies().into_iter().next();
+        },
+    );
+    assert_eq!(reply["reply"], "settled");
+}
+
+#[test]
+fn control_settled_answers_a_client_that_hung_up_then_closes() {
+    let (mut fixture, mut wm) = with_modal_wm();
+    let mut control = fixture.connect();
+    control.send("{\"request\":\"settled\"}\n");
+    control
+        .stream()
+        .shutdown(Shutdown::Write)
+        .expect("shutdown");
+    assert_no_reply(&mut control, &mut fixture.headless);
+    assert_that!(
+        "the client whose reply waits",
+        "a connection still open",
+        &control,
+        |control| !control.closed()
+    );
+    wm.serve(Mode::OnTime);
+    let reply = assert_one!(
+        "the replies once the WM answered",
+        replies_after_rounds(&mut control, &mut fixture.headless)
+    );
+    assert_eq!(reply["reply"], "settled");
+    assert_that!(
+        "the client that hung up, once answered",
+        "a connection the compositor closed",
+        &control,
+        Control::closed
+    );
+}
+
+#[test]
+fn control_settled_frees_the_slot_of_a_client_that_closed_while_it_waited() {
+    let (mut fixture, _wm) = with_modal_wm();
+    // More waiting clients than the socket serves at once (128), each
+    // gone for good before the WM answers.
+    for _ in 0..130 {
+        let control = fixture.connect_sending("{\"request\":\"settled\"}\n");
+        drop(control);
+        fixture
+            .headless
+            .dispatch()
+            .expect("dispatch the compositor");
+    }
+    let mut control = fixture.connect();
+    let reply = control.ask(&mut fixture.headless, r#"{"request":"version"}"#);
+    assert_eq!(reply["reply"], "version");
+}
+
+#[test]
+fn control_settled_drops_a_client_that_sends_too_much_behind_it() {
+    let (mut fixture, _wm) = with_modal_wm();
+    let control = fixture.connect();
+    let stream = control.stream();
+    Write::write_all(&mut &*stream, b"{\"request\":\"settled\"}\n").expect("write");
+    let chunk = "{\"request\":\"version\"}\n".repeat(1024);
+    // Twice the 1 MiB a waiting client may send, unless the compositor
+    // closes first. A close with input unread resets the connection.
+    let mut sent = 0;
+    let mut dropped = false;
+    while sent < 2 * 1024 * 1024 && !dropped {
+        match write_some(stream, chunk.as_bytes()) {
+            Written::Bytes(written) => sent += written,
+            Written::Full => {}
+            Written::Closed => dropped = true,
+        }
+        fixture
+            .headless
+            .dispatch()
+            .expect("dispatch the compositor");
+    }
+    let mut buf = [0; 4096];
+    let read = io::Read::read(&mut &*stream, &mut buf).map_err(|err| err.kind());
+    assert_matches!(
+        "the read on the client that sent too much behind a waiting reply",
+        read,
+        Ok(0) | Err(io::ErrorKind::ConnectionReset)
+    );
+}
+
+#[test]
+fn control_settled_holds_a_last_line_without_a_newline_until_it_settles() {
+    let (mut fixture, mut wm) = with_modal_wm();
+    let mut control = fixture.connect();
+    control.send("{\"request\":\"settled\"}\n{\"request\":\"version\"}");
+    control
+        .stream()
+        .shutdown(Shutdown::Write)
+        .expect("shutdown");
+    assert_no_reply(&mut control, &mut fixture.headless);
+    wm.serve(Mode::OnTime);
+    let [settled, version] = assert_exactly!(
+        "the replies once the WM answered",
+        replies_after_rounds(&mut control, &mut fixture.headless)
+    );
+    assert_eq!(settled["reply"], "settled");
+    assert_eq!(version["reply"], "version");
+    assert_that!(
+        "the client that hung up, once answered",
+        "a connection the compositor closed",
+        &control,
+        Control::closed
+    );
 }
