@@ -6,6 +6,7 @@ the decisions.
 module WMonad.Cli.Build.Run (
     Environment (..),
     readEnvironment,
+    configDirVariable,
     layoutOf,
     searchPath,
     inspect,
@@ -30,6 +31,7 @@ import System.Directory (
     getHomeDirectory,
     getPermissions,
     getXdgDirectory,
+    makeAbsolute,
     removePathForcibly,
     renameDirectory,
  )
@@ -73,7 +75,9 @@ data Environment = Environment
     { envHome :: FilePath
     -- ^ The home folder, which messages show as @~@.
     , envConfig :: FilePath
-    -- ^ The config folder, @$XDG_CONFIG_HOME/wmonad@.
+    {- ^ The config folder: @$WMONAD_CONFIG_DIR@ when it is set, else
+    @$XDG_CONFIG_HOME/wmonad@.
+    -}
     , envState :: FilePath
     -- ^ wmonad's state folder, @$XDG_STATE_HOME/wmonad@.
     , envVariables :: [(String, String)]
@@ -85,12 +89,23 @@ data Environment = Environment
 
 -- | The environment of this process.
 readEnvironment :: IO Environment
-readEnvironment =
+readEnvironment = do
+    variables <- getEnvironment
+    config <- case lookup configDirVariable variables of
+        Just folder | not (null folder) -> makeAbsolute folder
+        _ -> getXdgDirectory XdgConfig "wmonad"
     Environment
         <$> getHomeDirectory
-        <*> getXdgDirectory XdgConfig "wmonad"
+        <*> pure config
         <*> getXdgDirectory XdgState "wmonad"
-        <*> getEnvironment
+        <*> pure variables
+
+{- | The variable that names the config folder in place of
+@$XDG_CONFIG_HOME/wmonad@, as xmonad's @XMONAD_CONFIG_DIR@ does. A
+relative folder is taken from the working folder.
+-}
+configDirVariable :: String
+configDirVariable = "WMONAD_CONFIG_DIR"
 
 -- | The folders the environment's build uses.
 layoutOf :: Environment -> Layout

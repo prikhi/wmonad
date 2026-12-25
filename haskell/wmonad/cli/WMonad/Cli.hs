@@ -199,13 +199,14 @@ commandLine =
     (modes "wmonad" (Parsed StartFromEnvironment) "wmonad - a tiling window manager for Wayland" [buildMode, logMode, msgMode, versionMode])
         { modeHelpSuffix =
             [ "With no command, wmonad builds the config in ~/.config/wmonad and starts a session: nested in a window when DISPLAY or WAYLAND_DISPLAY is set, as --nested does. Starting from a bare terminal arrives in milestone M4a."
+            , "The config folder is ~/.config/wmonad, or the folder WMONAD_CONFIG_DIR names when it is set."
             ]
         , modeGroupFlags =
             toGroup
                 [ flagNone
                     ["nested"]
                     (const (Parsed (Start Nested)))
-                    "Build the config in ~/.config/wmonad, then start the compositor in a window with it"
+                    "Build the config in ~/.config/wmonad, or in WMONAD_CONFIG_DIR, then start the compositor in a window with it"
                 , flagNone ["version"] (const (Parsed ShowVersion)) "Print the versions of wmonad's parts, as wmonad version does"
                 , flagHelpSimple (const (Parsed (ShowHelp TopHelp)))
                 ]
@@ -246,7 +247,7 @@ buildMode =
     mode
         "build"
         (Parsed (BuildConfig BuildText))
-        ( "Build the config in ~/.config/wmonad into the WM that the next start"
+        ( "Build the config in ~/.config/wmonad, or in WMONAD_CONFIG_DIR, into the WM that the next start"
             <> " runs, as mod+q does, and say how it went. Exits 1 when the build"
             <> " fails or there is no config to build."
         )

@@ -76,6 +76,9 @@ _: {
             haskellPackages.hlint
             haskellPackages.cabal-gild
 
+            # Reads cargo's metadata in `just nested`.
+            pkgs.jq
+
             # Merges the fragments in changelog.d/ into CHANGELOG.md.
             pkgs.python3Packages.towncrier
 
