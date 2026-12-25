@@ -241,6 +241,21 @@ pub(crate) enum Choice {
     Inner(EverythingInner),
     /// A point from another family.
     Point(crate::fixture::other::Point),
+    /// A word, from the newer minor.
+    Word(String),
+}
+
+impl Choice {
+    /// The minor version this variant arrived in. Send it only to a peer
+    /// whose agreed version has it, since a reader refuses a variant its
+    /// schema lacks.
+    #[must_use]
+    pub(crate) const fn since(&self) -> u32 {
+        match self {
+            Self::Number(_) | Self::Inner(_) | Self::Point(_) => 0,
+            Self::Word(_) => 1,
+        }
+    }
 }
 
 impl Wire for Choice {
@@ -261,6 +276,11 @@ impl Wire for Choice {
                 wire::key(3, w)?;
                 value.write(w)
             }
+            Self::Word(value) => {
+                wire::map_header(1, w)?;
+                wire::key(4, w)?;
+                value.write(w)
+            }
         }
     }
 
@@ -270,6 +290,7 @@ impl Wire for Choice {
             1 => Self::Number(<u32>::read(r)?),
             2 => Self::Inner(<EverythingInner>::read(r)?),
             3 => Self::Point(<crate::fixture::other::Point>::read(r)?),
+            4 => Self::Word(<String>::read(r)?),
             key => {
                 return Err(DecodeError::UnknownVariant {
                     message: "Choice",

@@ -411,6 +411,24 @@ pub enum Event {
     WindowClosed(crate::generated::windows::Closed),
     /// The clock record went stale.
     ClockChanged(ClockChanged),
+    /// A window's title or app id changed.
+    WindowChanged(crate::generated::windows::Changed),
+}
+
+impl Event {
+    /// The minor version this variant arrived in. Send it only to a peer
+    /// whose agreed version has it, since a reader refuses a variant its
+    /// schema lacks.
+    #[must_use]
+    pub const fn since(&self) -> u32 {
+        match self {
+            Self::OutputConnected(_)
+            | Self::WindowOpened(_)
+            | Self::WindowClosed(_)
+            | Self::ClockChanged(_) => 0,
+            Self::WindowChanged(_) => 1,
+        }
+    }
 }
 
 impl Wire for Event {
@@ -436,6 +454,11 @@ impl Wire for Event {
                 wire::key(4, w)?;
                 value.write(w)
             }
+            Self::WindowChanged(value) => {
+                wire::map_header(1, w)?;
+                wire::key(5, w)?;
+                value.write(w)
+            }
         }
     }
 
@@ -446,6 +469,7 @@ impl Wire for Event {
             2 => Self::WindowOpened(<crate::generated::windows::Opened>::read(r)?),
             3 => Self::WindowClosed(<crate::generated::windows::Closed>::read(r)?),
             4 => Self::ClockChanged(<ClockChanged>::read(r)?),
+            5 => Self::WindowChanged(<crate::generated::windows::Changed>::read(r)?),
             key => {
                 return Err(DecodeError::UnknownVariant {
                     message: "Event",
@@ -531,6 +555,18 @@ pub enum Command {
     SetBorder(crate::generated::windows::SetBorder),
     /// Put a window above the other windows of its output.
     Raise(crate::generated::windows::Raise),
+}
+
+impl Command {
+    /// The minor version this variant arrived in. Send it only to a peer
+    /// whose agreed version has it, since a reader refuses a variant its
+    /// schema lacks.
+    #[must_use]
+    pub const fn since(&self) -> u32 {
+        match self {
+            Self::SetGeometry(_) | Self::SetBorder(_) | Self::Raise(_) => 0,
+        }
+    }
 }
 
 impl Wire for Command {

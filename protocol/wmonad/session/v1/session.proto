@@ -140,6 +140,8 @@ message Event {
     wmonad.windows.v1.Closed window_closed = 3 [(wmonad.since) = 0];
     // The clock record went stale.
     ClockChanged clock_changed = 4 [(wmonad.since) = 0];
+    // A window's title or app id changed.
+    wmonad.windows.v1.Changed window_changed = 5 [(wmonad.since) = 1];
   }
 }
 

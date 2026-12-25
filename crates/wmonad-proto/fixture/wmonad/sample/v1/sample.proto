@@ -87,6 +87,8 @@ message Choice {
     Everything.Inner inner = 2 [(wmonad.since) = 0];
     // A point from another family.
     wmonad.other.v1.Point point = 3 [(wmonad.since) = 0];
+    // A word, from the newer minor.
+    string word = 4 [(wmonad.since) = 1];
   }
 }
 

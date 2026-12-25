@@ -9,6 +9,7 @@ Written by just gen. Do not edit: change the schema and run it again.
 module WMonad.Protocol.Generated.Windows (
     Props (..),
     Opened (..),
+    Changed (..),
     Closed (..),
     SetGeometry (..),
     SetBorder (..),
@@ -88,6 +89,37 @@ instance Wire.Wire Opened where
 type OpenedSlots :: Type
 data OpenedSlots
     = OpenedSlots
+        !(Maybe Word64)
+        !(Maybe Props)
+
+-- | A window\'s title or app id changed after it opened.
+type Changed :: Type
+data Changed = Changed
+    { changedWindow :: !Word64
+    -- ^ The window\'s id.
+    , changedProps :: !Props
+    -- ^ What its program says about it now.
+    }
+    deriving stock (Eq, Show)
+
+instance Wire.Wire Changed where
+    encodeWire value =
+        Wire.mapHeader 2
+            <> Wire.field 1 (changedWindow value)
+            <> Wire.field 2 (changedProps value)
+    decodeWire = do
+        ChangedSlots s1 s2 <- Wire.entries (ChangedSlots Nothing Nothing) $ \slots@(ChangedSlots a1 a2) key -> case key of
+            1 -> (\value -> ChangedSlots value a2) <$> Wire.set "Changed" 1 a1 Wire.decodeWire
+            2 -> ChangedSlots a1 <$> Wire.set "Changed" 2 a2 Wire.decodeWire
+            _ -> slots <$ Wire.skip
+        v1 <- Wire.required "Changed" "window" 1 s1
+        v2 <- Wire.required "Changed" "props" 2 s2
+        pure Changed{changedWindow = v1, changedProps = v2}
+
+-- | The fields of 'Changed' read so far, while its map is read.
+type ChangedSlots :: Type
+data ChangedSlots
+    = ChangedSlots
         !(Maybe Word64)
         !(Maybe Props)
 

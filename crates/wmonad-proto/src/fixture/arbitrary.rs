@@ -184,6 +184,7 @@ pub(crate) mod sample {
                 super::other::any_point(depth),
                 crate::fixture::sample::Choice::Point
             ),
+            Strategy::prop_map("(?s).{0,32}", crate::fixture::sample::Choice::Word),
         ]
         .boxed()
     }

@@ -44,6 +44,16 @@ message Opened {
   Props props = 2 [(wmonad.since) = 0];
 }
 
+// A window's title or app id changed after it opened.
+message Changed {
+  option (wmonad.message_since) = 1;
+
+  // The window's id.
+  uint64 window = 1 [(wmonad.since) = 1];
+  // What its program says about it now.
+  Props props = 2 [(wmonad.since) = 1];
+}
+
 // A window closed.
 message Closed {
   option (wmonad.message_since) = 0;

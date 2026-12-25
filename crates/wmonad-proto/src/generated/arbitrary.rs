@@ -356,6 +356,10 @@ pub(crate) mod session {
                 any_clock_changed(depth),
                 crate::generated::session::Event::ClockChanged
             ),
+            Strategy::prop_map(
+                super::windows::any_changed(depth),
+                crate::generated::session::Event::WindowChanged
+            ),
         ]
         .boxed()
     }
@@ -522,6 +526,13 @@ pub(crate) mod windows {
             .boxed()
     }
 
+    /// Any `Changed`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_changed(depth: u32) -> BoxedStrategy<crate::generated::windows::Changed> {
+        (any::<u64>(), any_props(depth))
+            .prop_map(|(window, props)| crate::generated::windows::Changed { window, props })
+            .boxed()
+    }
+
     /// Any `Closed`, with lists and maps of messages `depth` deep.
     pub(crate) fn any_closed(_depth: u32) -> BoxedStrategy<crate::generated::windows::Closed> {
         (any::<u64>(),)
@@ -578,6 +589,12 @@ pub(crate) mod windows {
         fn opened_round_trips(value in any_opened(super::DEPTH)) {
             let bytes = crate::wire::to_bytes(&value).unwrap();
             prop_assert_eq!(crate::wire::from_bytes::<crate::generated::windows::Opened>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn changed_round_trips(value in any_changed(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::windows::Changed>(&bytes).unwrap(), value);
         }
 
         #[test]

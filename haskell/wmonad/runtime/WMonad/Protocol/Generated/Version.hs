@@ -15,4 +15,4 @@ major = 1
 
 -- | The minor version: the highest since of any element.
 minor :: Word32
-minor = 0
+minor = 1

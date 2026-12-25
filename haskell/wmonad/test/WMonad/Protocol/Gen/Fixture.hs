@@ -94,6 +94,7 @@ genSampleChoice d =
         [ Sample.ChoiceNumber <$> Gen.word32 Range.linearBounded
         , Sample.ChoiceInner <$> genSampleEverythingInner d
         , Sample.ChoicePoint <$> genOtherPoint d
+        , Sample.ChoiceWord <$> Gen.text (Range.linear 0 32) Gen.unicode
         ]
 
 -- | Any @Exact@, with lists and maps of messages @d@ deep.

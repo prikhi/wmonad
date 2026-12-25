@@ -47,6 +47,7 @@ import WMonad.Core.Layout (
 import WMonad.Core.Log (Field (Field), Level (Warn), LogW, Value (UIntValue), logWith, target)
 import WMonad.Core.Model (
     Arrival,
+    ChangePropsError (ChangePropsUnknownWindow),
     Connection (connectionFocus),
     Departure,
     Landing,
@@ -56,6 +57,7 @@ import WMonad.Core.Model (
     ViewOrder,
     byListed,
     byShownOrder,
+    changeProps,
     connectOutput,
     defaultArrival,
     defaultConnection,
@@ -146,6 +148,8 @@ data EventKind
       WindowOpened !WindowId !WindowProps
     | -- | A window closed.
       WindowClosed !WindowId
+    | -- | A window's program reports new props for it: its title or app id changed.
+      WindowChanged !WindowId !WindowProps
     deriving stock (Eq, Show)
 
 -- | A command for the compositor.
@@ -164,6 +168,8 @@ tags that the config's 'Landing' picks, and lands on each as its
 'Arrival' says. A window that opens while no output shows a tag waits,
 and lands the same way once an output connects (ADR 0033). A window that
 opens with the id of one the model holds changes nothing, and makes a
+warning record under @wm.core@. A window's new props replace its old ones,
+and a change to a window the model does not hold changes nothing, with a
 warning record under @wm.core@. The records are made under the session's
 log filter, and the filter never changes the model or the commands.
 -}
@@ -182,6 +188,11 @@ apply config kind model = case kind of
             logWith Warn (target "wm.core") [Field "window" (UIntValue (windowIdToWire known))] "a window opened with an id the model already holds; the model keeps its window"
             pure model
     WindowClosed window -> pure (removeWindow (configDeparture config) window model)
+    WindowChanged window props -> case changeProps window props model of
+        Right changed -> pure changed
+        Left (ChangePropsUnknownWindow unknown) -> do
+            logWith Warn (target "wm.core") [Field "window" (UIntValue (windowIdToWire unknown))] "a window the model does not hold changed its props; the model is unchanged"
+            pure model
   where
     -- The primary output takes the focus when it connects, whatever the connection says.
     primaryTakes output connection
