@@ -37,7 +37,7 @@ use wmonad_proto::wire::Framed;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::Fixture;
 use wmonad_test_support::keys::{A, ENTER, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
-use wmonad_test_support::log::capture;
+use wmonad_test_support::log::{capture, field, of_target};
 use wmonad_test_support::tap::RecordingTap;
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::log::{filter_set, record};
@@ -678,6 +678,62 @@ fn waits_a_window_the_wm_places_keeps_its_place_in_the_stack() {
     let windows = dumped_windows(&mut fixture);
     let top = assert_some(&hint!("the top window"), windows.last());
     assert_eq!(top["geometry"]["x"], 500, "the windows: {windows:?}");
+}
+
+/// A window id the compositor of a test never gives out: ids go out from
+/// 1, so 0 and one far past them are never given.
+const NEVER_GIVEN: u64 = 999;
+
+#[test]
+fn waits_commands_for_a_window_that_closed_during_the_cycle_log_at_debug() {
+    let mut fixture = Fixture::new();
+    let mut wm = join_fake_wm(&mut fixture.headless);
+    fixture.headless.dispatch().expect("dispatch");
+    answer(&mut wm, Vec::new());
+    let mut client = Client::connect(&mut fixture.headless);
+    let toplevel = client.open_window(&mut fixture.headless);
+    let opened: ManageStart = wm.read_message();
+    let id = opened_id(assert_one(&hint!("the events of the open"), &opened.events));
+    // The window closes while the WM decides on its opening.
+    toplevel.destroy();
+    client.exchange(&mut fixture.headless);
+    let records = capture("debug", || {
+        wm.send_message(&ManageFinish {
+            seq: opened.seq,
+            commands: vec![
+                place(id, 0),
+                raise(id),
+                place(NEVER_GIVEN, 0),
+                raise(NEVER_GIVEN),
+                place(0, 0),
+                // The id the next window would get.
+                place(id + 1, 0),
+            ],
+        });
+        client.exchange(&mut fixture.headless);
+    });
+    let levels: Vec<(Level, Option<&Value>)> = of_target(&records, "comp.wm.link")
+        .into_iter()
+        .filter(|draft| draft.message.contains("the WM"))
+        .map(|draft| (draft.level, field(draft, "win")))
+        .collect();
+    let (closed, never, zero, next) = (
+        Value::Uint(id),
+        Value::Uint(NEVER_GIVEN),
+        Value::Uint(0),
+        Value::Uint(id + 1),
+    );
+    assert_eq!(
+        levels,
+        vec![
+            (Level::Debug, Some(&closed)),
+            (Level::Debug, Some(&closed)),
+            (Level::Warn, Some(&never)),
+            (Level::Warn, Some(&never)),
+            (Level::Warn, Some(&zero)),
+            (Level::Warn, Some(&next)),
+        ]
+    );
 }
 
 /// Each window's left edge, as the compositor's state has it.
