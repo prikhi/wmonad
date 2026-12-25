@@ -2781,7 +2781,9 @@ dependencies = [
  "insta",
  "jiff",
  "log",
+ "proptest",
  "rustix",
+ "serde",
  "serde_json",
  "smithay",
  "tango-bench",
@@ -2801,6 +2803,7 @@ dependencies = [
 name = "wmonad-compositor"
 version = "0.0.0"
 dependencies = [
+ "jiff",
  "rustix",
  "serde_json",
  "tempfile",

@@ -18,7 +18,7 @@ use crate::wall0;
 
 /// A record with every part filled in.
 #[track_caller]
-fn full() -> Arc<LogRecord> {
+pub(crate) fn full() -> Arc<LogRecord> {
     let clock = FakeClock::at(wall0());
     let hub = Hub::new(clock.clone());
     clock.advance(Duration::from_millis(1500));
@@ -47,7 +47,7 @@ fn full() -> Arc<LogRecord> {
 
 /// A record with only a level, target and message.
 #[track_caller]
-fn bare(level: Level, message: &str) -> Arc<LogRecord> {
+pub(crate) fn bare(level: Level, message: &str) -> Arc<LogRecord> {
     let hub = Hub::new(FakeClock::at(wall0()));
     let draft = Draft::new(level, Target::new("wm.layout").unwrap(), message.to_owned());
     hub.record(Process::Wm, draft);
@@ -60,7 +60,8 @@ fn text(record: &LogRecord, wall: Timestamp, color: bool, zone: TimeZone) -> Str
     out
 }
 
-fn json(record: &LogRecord, wall: Option<Timestamp>) -> String {
+/// The JSON form of `record`.
+pub(crate) fn json(record: &LogRecord, wall: Option<Timestamp>) -> String {
     let mut out = String::new();
     json_line(&mut out, record, wall);
     out
@@ -68,7 +69,7 @@ fn json(record: &LogRecord, wall: Option<Timestamp>) -> String {
 
 /// 08:00:01.500 UTC, the full record's wall time.
 #[track_caller]
-fn wall1() -> Timestamp {
+pub(crate) fn wall1() -> Timestamp {
     wall0().checked_add(Duration::from_millis(1500)).unwrap()
 }
 
@@ -127,7 +128,7 @@ fn json_lines_parse_and_keep_the_message() {
 }
 
 /// Every character a client could use to forge or reorder a line.
-const UNSAFE: [char; 22] = [
+pub(crate) const UNSAFE: [char; 22] = [
     '\u{0}', '\u{1b}', '\u{7f}', '\u{85}', '\u{9b}', '\u{061c}', '\u{200e}', '\u{200f}',
     '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}', '\u{2066}', '\u{2067}', '\u{2068}',
     '\u{2069}', '\u{2028}', '\u{2029}', '\n', '\r', '\t',

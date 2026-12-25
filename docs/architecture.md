@@ -282,7 +282,7 @@ packaged.
 | `wmonad msg quit` | compositor: ends the session | M0 |
 | `wmonad msg dump-state` | compositor: its outputs and windows, with their places and sizes, as JSON | M0 |
 | `wmonad msg log-level [DIRECTIVES...] [--reset]` | compositor: prints, changes or resets the live log filter | M0 |
-| `wmonad log [--follow] [--json] [--event N]` | front door: the live session through the control socket, or the last session's file or journal | M0 |
+| `wmonad log [--json] [--last N] [--since SPAN]` | front door: `execve`s `wmonad-compositor log`, which shows the last session's file. `--follow` and the live session through the control socket come with #35, `--event N` with #63, the journal with M4b | M0 |
 | `wmonad build [--json]` | front door. The compositor runs it on mod+q | M0 (store M2) |
 | `wmonad generations ...` | front door | M2 |
 | `wmonad check` | front door | M2 |
@@ -295,6 +295,7 @@ packaged.
 | `<wm binary> --check` | each built WM binary: loads the config values (keymap, rules) and prints diagnostics without connecting. The rebuild runs it before switching | M1 |
 | `wmonad-compositor --nested`, `--headless N`, each with `--wm PROGRAM [ARG...]` | compositor flags that the front door and tests pass; `--wm` names the WM the supervisor starts. Users run `wmonad --nested` | M0 |
 | `wmonad-compositor --version` | the compositor: its version and the protocol version it speaks, as one line. `wmonad version` shows it | M0 |
+| `wmonad-compositor log [FLAGS]` | the compositor: renders the session file for `wmonad log`, with the renderer its stderr uses | M0 |
 | `wmonad-replay [--shrink]` | developer tool in the repository, not packaged | M1 |
 
 The compositor learns the WM binary path from the front door as its
@@ -1485,7 +1486,13 @@ of its own. The numbers are a config value, the compositor's
 `FloodPolicy`.
 
 **CLI.** `wmonad log [--follow] [--json] [--event N] [--filter …]` reads
-the live session, or the last session's file or journal.
+the live session, or the last session's file or journal. Today it reads
+the last session's file, `latest.jsonl`, with `--json`, `--last N` and
+`--since SPAN`. The front door `execve`s `wmonad-compositor log`, which
+renders each record with the stderr sink's renderer, so both escape a
+record the same way. A line that is not a record, such as the
+half-written last line of a crash, is left out, and stderr says how many
+were.
 
 `wmonad msg log-level <target>=<level>...` changes filters live. Alone, it
 prints the live filter, and with `--reset` it restores the filter the

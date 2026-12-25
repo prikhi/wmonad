@@ -1,6 +1,7 @@
 {- | The @wmonad@ command. @wmonad --nested@ builds the config and starts
-the compositor with it, and @wmonad msg@ sends a request to the running
-compositor and prints its reply. The hidden @wmonad stock-wm@ is the stock
+the compositor with it, @wmonad msg@ sends a request to the running
+compositor and prints its reply, and @wmonad log@ shows the last session's
+log. The hidden @wmonad stock-wm@ is the stock
 WM, which the front door starts when there is no config.
 -}
 module WMonad.Cli.Main (main) where
@@ -10,8 +11,9 @@ import Data.Text qualified as T
 import System.Environment (getArgs, lookupEnv)
 import System.Exit (ExitCode (ExitFailure), exitSuccess, exitWith)
 import WMonad (defaultConfig, wmonad)
-import WMonad.Cli (Command (RunStockWm, Send, ShowHelp, ShowVersion, Start), helpFor, parseCommand, refusalTeaching)
+import WMonad.Cli (Command (RunStockWm, Send, ShowHelp, ShowLog, ShowVersion, Start), helpFor, parseCommand, refusalTeaching)
 import WMonad.Cli.Console (showError, showHelp, showReply)
+import WMonad.Cli.Log (showLog)
 import WMonad.Cli.Start (start)
 import WMonad.Cli.Version (versions)
 import WMonad.Runtime.Control (
@@ -35,6 +37,7 @@ main = do
         Right (Start backend) -> start backend
         Right ShowVersion -> versions
         Right RunStockWm -> wmonad defaultConfig
+        Right (ShowLog flags) -> showLog flags
 
 -- | Send the request to the session's compositor and print its reply.
 send :: Request -> IO ()
