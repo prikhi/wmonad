@@ -310,9 +310,12 @@ coverage:
     # A program that a test starts, such as `wmonad version`, reads no
     # earlier tix file: reading one writes a warning to its stderr, which
     # the tests check.
-    # The test programs link statically, whatever the cabal config says, so
-    # hpc writes under one way's folder, hpc/vanilla, on every machine.
-    options=(--offline --enable-tests --enable-coverage --disable-executable-dynamic --builddir=dist-newstyle/coverage --ghc-options=-with-rtsopts=--read-tix-file=no)
+    # The test programs link statically, and the libraries build the static
+    # way too, whatever the cabal config says, so hpc writes and reads under
+    # one way's folder, hpc/vanilla, on every machine. A cabal config whose
+    # ghc-options hold -dynamic still breaks it: GHC then builds no static
+    # objects for the libraries to link.
+    options=(--offline --enable-tests --enable-coverage --disable-executable-dynamic --enable-library-vanilla --builddir=dist-newstyle/coverage --ghc-options=-with-rtsopts=--read-tix-file=no)
     # A test suite's coverage report reads every library of the package,
     # so all of them are built before the first suite runs.
     cabal build all "${options[@]}"
