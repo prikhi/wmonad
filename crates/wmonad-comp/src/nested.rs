@@ -1,7 +1,9 @@
 //! The nested backend: wmonad runs in a window on the host session.
 
 use crate::log::{Hub, LiveFilter};
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,9 +15,10 @@ use smithay::backend::winit::{self, WinitEvent, WinitGraphicsBackend};
 use smithay::desktop::space::render_output;
 use smithay::output::Output;
 use smithay::reexports::calloop::generic::Generic;
-use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+use smithay::reexports::calloop::{EventLoop, Interest, LoopHandle, Mode, PostAction};
 use smithay::reexports::wayland_server::Display;
-use smithay::utils::{Rectangle, Transform};
+use smithay::utils::Transform;
 use smithay::wayland::socket::ListeningSocketSource;
 use tracing::{info, warn};
 
@@ -87,17 +90,34 @@ pub fn run(
         )
         .map_err(|e| BackendError::EventLoop(e.error))?;
 
-    let (mut backend, window_events) =
-        winit::init::<GlesRenderer>().map_err(NestedError::Window)?;
+    let (backend, window_events) = winit::init::<GlesRenderer>().map_err(NestedError::Window)?;
     let output = session
         .comp
         .add_output("winit", backend.window_size(), Transform::Flipped180);
     let mut damage = OutputDamageTracker::from_output(&output);
+    // The output's own rate, not the host monitor's: winit can name another
+    // monitor's rate, and a pace faster than the host's makes a drawn frame
+    // wait for its blank inside the loop. A slower pace only caps the frames.
+    let period = frame_period(output.current_mode().map_or(0, |mode| mode.refresh));
+    let frames = Frames {
+        backend: Rc::new(RefCell::new(backend)),
+        handle: handle.clone(),
+        period,
+        due: Rc::new(Cell::new(false)),
+    };
     handle
         .insert_source(window_events, move |event, (), state| match event {
             WinitEvent::Resized { size, .. } => state.comp.resize_output(&output, size),
             WinitEvent::Input(event) => state.comp.process_input(event),
-            WinitEvent::Redraw => redraw(&mut backend, &output, &mut damage, &mut state.comp),
+            WinitEvent::Redraw => {
+                redraw(
+                    &mut frames.backend.borrow_mut(),
+                    &output,
+                    &mut damage,
+                    &mut state.comp,
+                );
+                frames.next();
+            }
             WinitEvent::CloseRequested => state.comp.loop_signal.stop(),
             WinitEvent::Focus(false) => state.comp.release_held_keys(InputTime::now()),
             WinitEvent::Focus(true) => {}
@@ -111,14 +131,64 @@ pub fn run(
     Ok(())
 }
 
-/// Draw the windows on the nested output and tell clients a frame passed.
+/// What paces the nested window's frames: the next one is drawn one
+/// refresh period after the last, not at once, so the loop serves its
+/// sockets between frames instead of waiting on frame after frame.
+struct Frames {
+    backend: Rc<RefCell<WinitGraphicsBackend<GlesRenderer>>>,
+    handle: LoopHandle<'static, Session>,
+    /// One refresh of the nested output.
+    period: Duration,
+    /// Whether a timer for the next frame is set already.
+    due: Rc<Cell<bool>>,
+}
+
+impl Frames {
+    /// Ask for the next frame one period from now, unless it is asked for
+    /// already.
+    fn next(&self) {
+        if self.due.replace(true) {
+            return;
+        }
+        let backend = Rc::clone(&self.backend);
+        let due = Rc::clone(&self.due);
+        let set = self
+            .handle
+            .insert_source(Timer::from_duration(self.period), move |_, (), _| {
+                due.set(false);
+                backend.borrow().window().request_redraw();
+                TimeoutAction::Drop
+            });
+        if let Err(err) = set {
+            warn!(error = %err.error, "could not time the next frame; drawing it at once");
+            self.due.set(false);
+            self.backend.borrow().window().request_redraw();
+        }
+    }
+}
+
+/// One refresh period of an output that refreshes `refresh_mhz` times in
+/// 1000 seconds, or of 60 Hz when it names no rate.
+fn frame_period(refresh_mhz: i32) -> Duration {
+    const NANOS_MHZ: u64 = 1_000_000_000_000;
+    match u64::try_from(refresh_mhz) {
+        Ok(mhz) if mhz > 0 => Duration::from_nanos(NANOS_MHZ / mhz),
+        _ => Duration::from_nanos(NANOS_MHZ / 60_000),
+    }
+}
+
+/// Draw what changed on the nested output and tell clients a frame passed.
+/// A frame with no damage is not shown, so it does not wait for the host's
+/// vertical blank.
 fn redraw(
     backend: &mut WinitGraphicsBackend<GlesRenderer>,
     output: &Output,
     damage: &mut OutputDamageTracker,
     comp: &mut Comp,
 ) {
-    let size = backend.window_size();
+    // The back buffer's age lets the tracker draw only what changed since
+    // that buffer was shown; 0, as when it is unknown, draws everything.
+    let age = backend.buffer_age().unwrap_or(0);
     let drawn = match backend.bind() {
         Ok((renderer, mut framebuffer)) => {
             render_output::<_, WaylandSurfaceRenderElement<GlesRenderer>, _, _>(
@@ -126,13 +196,13 @@ fn redraw(
                 renderer,
                 &mut framebuffer,
                 1.0,
-                0,
+                age,
                 [&comp.space],
                 &[],
                 damage,
                 BACKGROUND,
             )
-            .map(|_| ())
+            .map(|result| result.damage.cloned())
             .map_err(|err| warn!(?err, "could not draw the nested output"))
         }
         Err(err) => {
@@ -140,8 +210,8 @@ fn redraw(
             Err(())
         }
     };
-    if drawn.is_ok()
-        && let Err(err) = backend.submit(Some(&[Rectangle::from_size(size)]))
+    if let Ok(Some(changed)) = drawn
+        && let Err(err) = backend.submit(Some(&changed))
     {
         warn!(%err, "could not show the frame");
     }
@@ -153,5 +223,23 @@ fn redraw(
     }
     comp.space.refresh();
     comp.popups.cleanup();
-    backend.window().request_redraw();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::frame_period;
+
+    #[test]
+    fn a_frame_lasts_one_refresh_of_the_output() {
+        assert_eq!(frame_period(60_000), Duration::from_nanos(16_666_666));
+        assert_eq!(frame_period(120_000), Duration::from_nanos(8_333_333));
+    }
+
+    #[test]
+    fn an_output_with_no_rate_gets_60_hz_frames() {
+        assert_eq!(frame_period(0), frame_period(60_000));
+        assert_eq!(frame_period(-1), frame_period(60_000));
+    }
 }
