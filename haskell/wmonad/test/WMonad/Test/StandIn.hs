@@ -110,8 +110,8 @@ withStandInStdout role test = do
 then stop it with SIGTERM and reap it, all within @micros@. A miss names
 the step it reached: starting the stand-in, the test, or stopping it. A
 stand-in that a miss or a failure leaves running is killed with SIGKILL
-and reaped, so one that ignores SIGTERM never holds the test past its
-deadline.
+and reaped, so a stand-in that ignores SIGTERM is killed at the deadline,
+not waited for.
 -}
 runStandIn :: (HasCallStack) => Int -> String -> ProcessConfig i o e -> (Process i o e -> IO a) -> IO a
 runStandIn micros role config test = do

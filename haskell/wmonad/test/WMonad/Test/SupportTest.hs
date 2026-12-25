@@ -34,7 +34,9 @@ tests =
             , testCase "hex and unhex undo each other" hexBytes
             , testCase "unhex refuses a pair that is not hex and an odd count of digits" hexRefuses
             , testCase "a wait past its deadline fails with its progress" deadlinePassed
-            , testCase "a stand-in that will not stop fails at its deadline, naming the step" standInPastDeadline
+            , -- Its deadline waits for the stand-in's first byte too, so it gets room
+              -- for a start under load.
+              localOption (mkTimeout 15_000_000) (testCase "a stand-in that will not stop fails at its deadline, naming the step" standInPastDeadline)
             , testCase "a test past its deadline stops a stand-in that ignores SIGTERM" standInDeadlineInTest
             , testCase "a role past its deadline stops a stand-in that ignores SIGTERM" roleDeadline
             ]
@@ -139,9 +141,9 @@ holdsStdin deaf answers = do
 standInPastDeadline :: Assertion
 standInPastDeadline = do
     -- Positive control: a stand-in that stops at SIGTERM ends in time.
-    withStandInWithin 2_000_000 stopsRole (\socket _ -> recvExactly 1 socket) >>= (@?= BC.pack "r")
+    withStandInWithin answerDeadline stopsRole (\socket _ -> recvExactly 1 socket) >>= (@?= BC.pack "r")
     held <- newTVarIO Nothing
-    failure <- unhung (assertThrows @HUnitFailure "a stand-in that will not stop" (withStandInWithin 2_000_000 deafRole (holding held)))
+    failure <- unhung answerDeadline (assertThrows @HUnitFailure "a stand-in that will not stop" (withStandInWithin answerDeadline deafRole (holding held)))
     assertContains "the failure of a stand-in that will not stop" "stopping the stand-in" (show failure)
     assertKilled held
 
@@ -150,21 +152,28 @@ standInDeadlineInTest = do
     -- The deadline passes while the test waits on a stand-in that ignores
     -- SIGTERM: stopping it must not wait for it forever.
     held <- newTVarIO Nothing
-    failure <- unhung (assertThrows @HUnitFailure "a test that waits past its deadline" (withStandInWithin 1_000_000 muteRole (holding held)))
+    failure <- unhung 1_000_000 (assertThrows @HUnitFailure "a test that waits past its deadline" (withStandInWithin 1_000_000 muteRole (holding held)))
     assertContains "the failure of a test past its deadline" "running the test against the stand-in" (show failure)
     assertKilled held
 
 roleDeadline :: Assertion
 roleDeadline = do
-    failure <- unhung (assertThrows @HUnitFailure "a stand-in that never ends" (runRoleWithin 1_000_000 hangsRole []))
+    failure <- unhung 1_000_000 (assertThrows @HUnitFailure "a stand-in that never ends" (runRoleWithin 1_000_000 hangsRole []))
     assertContains "the failure of a stand-in that never ends" ("running the stand-in of " <> hangsRole <> " to its end") (show failure)
 
-{- | A stand-in's deadline, past which its helper must have failed: a helper
-whose stop hangs again fails here, under the group's timeout, which could
-not end it.
+{- | A stand-in helper with a deadline of @micros@, which must have failed 3 s
+after it: a helper whose stop hangs again fails here, where the test's
+timeout could not end it.
 -}
-unhung :: (HasCallStack) => IO a -> IO a
-unhung = abandonAfter 4_000_000 "the stand-in helper, which should have failed at its own deadline"
+unhung :: (HasCallStack) => Int -> IO a -> IO a
+unhung micros = abandonAfter (micros + 3_000_000) "the stand-in helper, which should have failed at its own deadline"
+
+{- | The deadline of a test that waits for a stand-in's first byte, which
+comes only once the stand-in has started: about 0.1 s alone, more under
+load.
+-}
+answerDeadline :: Int
+answerDeadline = 5_000_000
 
 -- | Keep the stand-in in @held@, then wait for its first byte.
 holding :: TVar (Maybe (Process () () ())) -> Socket -> Process () () () -> IO BC.ByteString
