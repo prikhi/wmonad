@@ -1500,7 +1500,9 @@ event.
 
 **Priority writer and caps.** Log batches share the socketpair but go
 after `ManageFinish`. A batch holds at most 16 KiB, and a cycle at most
-64 KiB. The queue drops the oldest records and counts the drops. A
+64 KiB. The queue drops the oldest records and counts the drops. No
+measurement backs these caps yet. Tripwire (#146): a WM batch whose
+`dropped` count is above zero in normal nested use reopens them. A
 flooding WM gets its filter lowered to `info`. Its records count, those
 its queue dropped included. When its records within 5 s of the first
 reach 2000 a second, the compositor sends it the live filter with every
