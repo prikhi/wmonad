@@ -54,6 +54,37 @@ impl Mods {
     }
 }
 
+/// Why a list of modifier names is no mod.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ModError {
+    /// A name that is no modifier, or an empty one between two `+`.
+    #[error("'{0}' is no modifier: use super, alt or ctrl, joined by +, such as super+alt")]
+    Unknown(String),
+    /// Shift, which the quit chord adds to mod.
+    #[error(
+        "shift cannot be in mod, since the quit chord is mod+shift+q: use super, alt or ctrl, joined by +"
+    )]
+    Shift,
+}
+
+/// The mod that `text` names: modifier names joined by `+`, such as
+/// `super+alt`, in any case. A name given twice counts once.
+///
+/// # Errors
+///
+/// Fails on a name that is no modifier, or on shift.
+pub fn parse_mod(text: &str) -> Result<Mods, ModError> {
+    text.split('+').try_fold(Mods::default(), |mods, name| {
+        match name.to_ascii_lowercase().as_str() {
+            "super" => Ok(Mods { logo: true, ..mods }),
+            "alt" => Ok(Mods { alt: true, ..mods }),
+            "ctrl" => Ok(Mods { ctrl: true, ..mods }),
+            "shift" => Err(ModError::Shift),
+            _ => Err(ModError::Unknown(name.to_owned())),
+        }
+    })
+}
+
 /// A key combination: modifiers plus the key's keysym without modifiers
 /// applied, so mod+shift+q is `q` with shift held.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,34 +120,54 @@ impl ReservedChords {
     }
 }
 
-impl Default for ReservedChords {
+impl ReservedChords {
     /// mod+q restarts the WM, queuing a build behind a running one, and
-    /// mod+shift+q quits, with the logo key as mod.
-    fn default() -> Self {
-        let logo = Mods {
-            logo: true,
-            ..Mods::default()
-        };
-        let logo_shift = Mods {
+    /// mod+shift+q quits, with `modifier` as mod.
+    #[must_use]
+    pub fn with_mod(modifier: Mods) -> Self {
+        let with_shift = Mods {
             shift: true,
-            ..logo
+            ..modifier
         };
         Self::new(vec![
             (
                 Chord {
-                    mods: logo,
+                    mods: modifier,
                     key: Keysym::q,
                 },
                 ReservedAction::RestartWm(BusyPolicy::Queue),
             ),
             (
                 Chord {
-                    mods: logo_shift,
+                    mods: with_shift,
                     key: Keysym::q,
                 },
                 ReservedAction::Quit,
             ),
         ])
+    }
+
+    /// The chords of a session in a window on another desktop: Super+Alt
+    /// as mod, because the host's window manager may take Super's chords
+    /// before the window sees them, and plain Alt stays for the clients
+    /// inside (#599).
+    #[must_use]
+    pub fn nested() -> Self {
+        Self::with_mod(Mods {
+            logo: true,
+            alt: true,
+            ..Mods::default()
+        })
+    }
+}
+
+impl Default for ReservedChords {
+    /// The chords of a session that owns the keyboard: Super as mod.
+    fn default() -> Self {
+        Self::with_mod(Mods {
+            logo: true,
+            ..Mods::default()
+        })
     }
 }
 
@@ -165,6 +216,95 @@ mod tests {
             ..ModifiersState::default()
         };
         assert_eq!(table.lookup(&state, Keysym::q), None);
+    }
+
+    fn held_with_alt(shift: bool) -> ModifiersState {
+        ModifiersState {
+            alt: true,
+            ..held(true, shift)
+        }
+    }
+
+    #[test]
+    fn nested_super_alt_q_restarts_the_wm() {
+        let table = ReservedChords::nested();
+        assert_eq!(
+            table.lookup(&held_with_alt(false), Keysym::q),
+            Some(ReservedAction::RestartWm(BusyPolicy::Queue))
+        );
+    }
+
+    #[test]
+    fn nested_super_alt_shift_q_quits() {
+        let table = ReservedChords::nested();
+        assert_eq!(
+            table.lookup(&held_with_alt(true), Keysym::q),
+            Some(ReservedAction::Quit)
+        );
+    }
+
+    #[test]
+    fn nested_super_q_and_alt_q_reach_the_clients() {
+        let table = ReservedChords::nested();
+        let alt = ModifiersState {
+            alt: true,
+            ..ModifiersState::default()
+        };
+        assert_eq!(table.lookup(&held(true, false), Keysym::q), None);
+        assert_eq!(table.lookup(&held(true, true), Keysym::q), None);
+        assert_eq!(table.lookup(&alt, Keysym::q), None);
+    }
+
+    #[test]
+    fn a_mod_is_names_joined_by_plus_in_any_case() {
+        assert_eq!(
+            parse_mod("Super+alt"),
+            Ok(Mods {
+                logo: true,
+                alt: true,
+                ..Mods::default()
+            })
+        );
+        assert_eq!(
+            parse_mod("ctrl"),
+            Ok(Mods {
+                ctrl: true,
+                ..Mods::default()
+            })
+        );
+        assert_eq!(
+            parse_mod("alt+alt"),
+            Ok(Mods {
+                alt: true,
+                ..Mods::default()
+            })
+        );
+    }
+
+    #[test]
+    fn a_mod_refuses_unknown_names_empty_names_and_shift() {
+        assert_eq!(parse_mod("meta"), Err(ModError::Unknown("meta".to_owned())));
+        assert_eq!(
+            parse_mod("super++alt"),
+            Err(ModError::Unknown(String::new()))
+        );
+        assert_eq!(parse_mod("alt+shift"), Err(ModError::Shift));
+    }
+
+    #[test]
+    fn a_table_with_alt_as_mod_restarts_on_alt_q() {
+        let table = ReservedChords::with_mod(Mods {
+            alt: true,
+            ..Mods::default()
+        });
+        let alt = ModifiersState {
+            alt: true,
+            ..ModifiersState::default()
+        };
+        assert_eq!(
+            table.lookup(&alt, Keysym::q),
+            Some(ReservedAction::RestartWm(BusyPolicy::Queue))
+        );
     }
 
     #[test]

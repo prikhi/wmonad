@@ -2,6 +2,7 @@
 
 use crate::log::{Hub, LiveFilter};
 use std::cell::{Cell, RefCell};
+use std::ffi::OsStr;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -25,10 +26,35 @@ use smithay::utils::Transform;
 use smithay::wayland::socket::ListeningSocketSource;
 use tracing::{info, warn};
 
+use crate::chords::{ReservedChords, parse_mod};
 use crate::control;
-use crate::error::{BackendError, NestedError};
+use crate::error::{BackendError, NestedError, NestedModError};
 use crate::state::{ClientState, Comp, Session};
 use crate::wm::supervisor::WmCommand;
+
+/// The variable that names the nested window's mod, such as `alt` or
+/// `super+alt`.
+pub const MOD_VARIABLE: &str = "WMONAD_NESTED_MOD";
+
+/// The nested window's reserved chords, with the mod that `value`, the
+/// value of [`MOD_VARIABLE`], names. Unset or empty, the mod is Super+Alt
+/// ([`ReservedChords::nested`]).
+///
+/// # Errors
+///
+/// Fails when the value names no mod, or is not UTF-8 text.
+pub fn chords_from(value: Option<&OsStr>) -> Result<ReservedChords, NestedModError> {
+    let Some(value) = value.filter(|value| !value.is_empty()) else {
+        return Ok(ReservedChords::nested());
+    };
+    let text = value.to_str().ok_or(NestedModError::NotText)?;
+    parse_mod(text)
+        .map(ReservedChords::with_mod)
+        .map_err(|reason| NestedModError::Invalid {
+            value: text.to_owned(),
+            reason,
+        })
+}
 
 /// The background drawn where no window is.
 const BACKGROUND: [f32; 4] = [0.106, 0.114, 0.118, 1.0];
@@ -36,6 +62,8 @@ const BACKGROUND: [f32; 4] = [0.106, 0.114, 0.118, 1.0];
 /// Open a window on the host session, listen on a new Wayland socket and
 /// run until the window closes or the quit chord is pressed, with the WM
 /// `wm` runs supervised, if one is given.
+///
+/// `chords` are its reserved chords ([`chords_from`]).
 ///
 /// A restart rebuilds the config first with the front door `build`, if
 /// one is given.
@@ -52,11 +80,13 @@ pub fn run(
     log_hub: Arc<Hub>,
     wm: Option<WmCommand>,
     build: Option<PathBuf>,
+    chords: ReservedChords,
 ) -> Result<(), NestedError> {
     let mut event_loop: EventLoop<'static, Session> =
         EventLoop::try_new().map_err(BackendError::EventLoop)?;
     let display = Display::new().map_err(|e| NestedError::Wayland(std::io::Error::other(e)))?;
-    let comp = Comp::new(&display, event_loop.get_signal()).map_err(BackendError::Keyboard)?;
+    let comp =
+        Comp::new(&display, event_loop.get_signal(), chords).map_err(BackendError::Keyboard)?;
     let mut session = Session { display, comp };
     session.comp.log_filter = Some(log_filter);
     session.comp.log_hub = Some(log_hub);
@@ -256,9 +286,13 @@ fn redraw(
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt as _;
     use std::time::Duration;
 
-    use super::{fastest_refresh, frame_period};
+    use super::{chords_from, fastest_refresh, frame_period};
+    use crate::chords::{ModError, Mods, ReservedChords};
+    use crate::error::NestedModError;
 
     #[test]
     fn a_frame_lasts_one_refresh_of_the_output() {
@@ -282,5 +316,58 @@ mod tests {
     fn an_output_with_no_rate_gets_60_hz_frames() {
         assert_eq!(frame_period(0), frame_period(60_000));
         assert_eq!(frame_period(-1), frame_period(60_000));
+    }
+
+    #[test]
+    fn an_unset_or_empty_mod_is_super_alt() {
+        assert_eq!(chords_from(None), Ok(ReservedChords::nested()));
+        assert_eq!(
+            chords_from(Some(OsStr::new(""))),
+            Ok(ReservedChords::nested())
+        );
+    }
+
+    #[test]
+    fn a_named_mod_replaces_super_alt() {
+        assert_eq!(
+            chords_from(Some(OsStr::new("alt"))),
+            Ok(ReservedChords::with_mod(Mods {
+                alt: true,
+                ..Mods::default()
+            }))
+        );
+    }
+
+    #[test]
+    fn a_mod_that_names_no_modifier_is_refused_with_its_value() {
+        assert_eq!(
+            chords_from(Some(OsStr::new("hyper"))),
+            Err(NestedModError::Invalid {
+                value: "hyper".to_owned(),
+                reason: ModError::Unknown("hyper".to_owned()),
+            })
+        );
+    }
+
+    #[test]
+    fn a_mod_that_is_not_text_is_refused() {
+        assert_eq!(
+            chords_from(Some(OsStr::from_bytes(b"\xff"))),
+            Err(NestedModError::NotText)
+        );
+    }
+
+    #[test]
+    fn each_refusal_says_what_the_variable_takes() {
+        let shift = chords_from(Some(OsStr::new("alt+shift"))).map(|_| ());
+        assert_eq!(
+            shift.map_err(|err| err.to_string()),
+            Err("WMONAD_NESTED_MOD is 'alt+shift': shift cannot be in mod, since the quit chord is mod+shift+q: use super, alt or ctrl, joined by +".to_owned())
+        );
+        let not_text = chords_from(Some(OsStr::from_bytes(b"\xff"))).map(|_| ());
+        assert_eq!(
+            not_text.map_err(|err| err.to_string()),
+            Err("WMONAD_NESTED_MOD is not UTF-8 text: use super, alt or ctrl, joined by +, such as super+alt".to_owned())
+        );
     }
 }

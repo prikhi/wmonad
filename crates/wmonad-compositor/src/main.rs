@@ -201,13 +201,20 @@ fn main() -> ExitCode {
             backend: Backend::Nested,
             build,
             wm,
-        }) => wmonad_comp::nested::run(
-            logging.filter().clone(),
-            std::sync::Arc::clone(logging.hub()),
-            wm,
-            build,
+        }) => wmonad_comp::nested::chords_from(
+            std::env::var_os(wmonad_comp::nested::MOD_VARIABLE).as_deref(),
         )
-        .map_err(|e| e.to_string()),
+        .map_err(|e| e.to_string())
+        .and_then(|chords| {
+            wmonad_comp::nested::run(
+                logging.filter().clone(),
+                std::sync::Arc::clone(logging.hub()),
+                wm,
+                build,
+                chords,
+            )
+            .map_err(|e| e.to_string())
+        }),
         Ok(Run {
             backend: Backend::Headless(outputs),
             build,
