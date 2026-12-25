@@ -2829,6 +2829,7 @@ dependencies = [
 name = "wmonad-test-support"
 version = "0.0.0"
 dependencies = [
+ "calloop",
  "jiff",
  "rustix",
  "serde_json",

@@ -11,24 +11,19 @@
 //! session, and drops it when the benchmark is done.
 //!
 //! A benchmark that cannot run fails loudly, never measures nothing: its
-//! setup and each measured step go through `test-assert`, and each cycle
-//! checks that its answer came back. The hints are made once, before the
-//! measuring.
+//! setup panics when it fails, each measured step goes through
+//! `test-assert`, and each cycle checks that its answer came back. The
+//! hints are made once, before the measuring.
 
-use std::rc::Rc;
 use std::time::Duration;
 
-use jiff::Timestamp;
-use smithay::reexports::calloop::EventLoop;
 use tango_bench::{IntoBenchmarks, benchmark_fn, tango_benchmarks};
 use test_assert::{Hint, assert_len, assert_ok, assert_some, hint};
-use wmonad_comp::wm::session::{SessionReport, WmSession};
-use wmonad_comp::wm::tap::NoTap;
+use wmonad_comp::wm::session::SessionReport;
 use wmonad_proto::generated::outputs::Rect;
 use wmonad_proto::generated::session::{Command, Event, ManageFinish, ManageStart};
 use wmonad_proto::generated::windows::{Closed, Opened, Props, SetGeometry};
-use wmonad_test_support::clock::FakeClock;
-use wmonad_test_support::wm::FakeWm;
+use wmonad_test_support::wm::session::SessionRun;
 
 tango_benchmarks!(benchmarks());
 
@@ -44,10 +39,7 @@ const TURNS: usize = 100;
 /// A session on one end of a socket pair, the fake WM on the other, and
 /// the answer the fake gives to every cycle.
 struct Cycle {
-    event_loop: EventLoop<'static, Vec<SessionReport>>,
-    session: WmSession<Vec<SessionReport>>,
-    wm: FakeWm,
-    reports: Vec<SessionReport>,
+    pair: SessionRun,
     answer: Vec<Command>,
     opens: bool,
     dispatched: Hint,
@@ -59,24 +51,9 @@ impl Cycle {
     /// A session open on a fake WM, with nothing sent yet.
     #[track_caller]
     fn new() -> Self {
-        let event_loop = assert_ok!("the event loop", EventLoop::try_new());
-        let (agreed, wm) = FakeWm::agreed(Vec::new());
-        let session = assert_ok!(
-            "the session",
-            WmSession::open(
-                &event_loop.handle(),
-                agreed,
-                FakeClock::at(Timestamp::UNIX_EPOCH),
-                Rc::new(NoTap),
-                |report, reports: &mut Vec<SessionReport>| reports.push(report),
-            )
-        );
         let answer = (1..=WINDOWS).map(placed).collect();
         Self {
-            event_loop,
-            session,
-            wm,
-            reports: Vec::new(),
+            pair: SessionRun::new(),
             answer,
             opens: true,
             dispatched: hint!("the event loop's turn"),
@@ -91,22 +68,22 @@ impl Cycle {
     /// reports the answer.
     #[track_caller]
     fn run(&mut self) {
-        self.session.push(if self.opens {
+        self.pair.session.push(if self.opens {
             opened(CHURNED)
         } else {
             Event::WindowClosed(Closed { window: CHURNED })
         });
         self.opens = !self.opens;
         self.turn();
-        let start: ManageStart = self.wm.read_message();
-        self.wm.send_message(&ManageFinish {
+        let start: ManageStart = self.pair.wm.read_message();
+        self.pair.wm.send_message(&ManageFinish {
             seq: start.seq,
             commands: self.answer.clone(),
         });
         let mut reported = None;
         for _ in 0..TURNS {
             self.turn();
-            if let Some(SessionReport::Commands { commands, .. }) = self.reports.pop() {
+            if let Some(SessionReport::Commands { commands, .. }) = self.pair.reports.pop() {
                 reported = Some(commands);
                 break;
             }
@@ -120,8 +97,9 @@ impl Cycle {
     fn turn(&mut self) {
         assert_ok(
             &self.dispatched,
-            self.event_loop
-                .dispatch(Some(Duration::ZERO), &mut self.reports),
+            self.pair
+                .event_loop
+                .dispatch(Some(Duration::ZERO), &mut self.pair.reports),
         );
     }
 }

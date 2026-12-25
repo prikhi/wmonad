@@ -51,7 +51,7 @@ Where records go:
   - `wm.stderr`: whatever the WM process writes to stdout or stderr, one
     record per line at `info`. A flood of it can push older records out
     of the ring and the session files (ADR 0038). Debug a config through
-    `WMonad.Log`, never through stderr.
+    `WMonad.Log`, never through stdout or stderr.
 - Matching is on whole segments: `comp.in` does not match `comp.input`.
 
 ## Printing
@@ -129,7 +129,7 @@ The levels:
   size cap of its own: the caps of `docs/architecture.md` section 4.7
   bound every source (ADR 0038). Bound a new source that obeys a filter
   where it listens, as the flood guard does for the WM's records. Read one
-  that obeys none, as the WM's stderr, whole.
+  that obeys none, as the WM's stdout and stderr, whole.
 - No logging call can block or throw into the WM or the event loop. Never
   add an unbounded or blocking sink. Ask first before you change a cap.
 - The WM's queue holds at most 4096 records. It drops the

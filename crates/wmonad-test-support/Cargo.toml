@@ -1,6 +1,6 @@
 [package]
 name = "wmonad-test-support"
-description = "Test support shared by the compositor's tests: fixtures, a control client, fake clocks, a fake WM, an event-loop driver and the log capture"
+description = "Test support shared by the compositor's tests: fixtures, a control client, fake clocks, a fake WM and the session it joins, an event-loop driver and the log capture"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,6 +8,8 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+# The event loop the compositor's WM session runs on: the version Smithay uses.
+calloop = { version = "0.14.5", default-features = false }
 jiff = { version = "1.1.1", default-features = false, features = ["std"] }
 rustix = { version = "1.1.6", default-features = false, features = ["event", "fs", "std"] }
 serde_json = "1.0.157"
