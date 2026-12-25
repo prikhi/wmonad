@@ -73,21 +73,29 @@ pub(crate) struct WmLink {
     flood: Option<Flood>,
     /// What the flood guard of each WM that joins keeps to.
     pub(crate) flood_policy: FloodPolicy,
-    /// The generation of the last log filter sent to a WM. Each filter
-    /// sent gets the next, so a batch names the filter it was made under.
-    sent_generation: u64,
-    /// Whether the last filter sent to a WM was lowered for a flood, as the
-    /// log followers with filters were last told.
-    sent_lowered: bool,
+    /// What the last log filter sent to a WM was.
+    sent: SentFilter,
+}
+
+/// The last log filter sent to a WM, as the WM's batches and the flood
+/// guard read it.
+#[derive(Debug, Default)]
+struct SentFilter {
+    /// Its generation. Each filter sent gets the next, so a batch names
+    /// the filter it was made under.
+    generation: u64,
     /// The last generation sent while a log follower's filter raised the
     /// effective filter above the session's, or 0. A batch of a later
     /// generation holds only records the session's filter let through.
-    raised_generation: u64,
-    /// Whether the live filter, as last sent, lets a target of the WM log
-    /// above `info`, so that lowering it would change what the WM is
+    raised: u64,
+    /// Whether it was lowered for a flood, as the log followers with
+    /// filters were last told.
+    lowered: bool,
+    /// Whether the effective filter, as last sent, lets a target of the WM
+    /// log above `info`, so that lowering it would change what the WM is
     /// sent. Kept with each send, since each change to the live filter
-    /// (the control socket's `log-level`) and each join sends one, and
-    /// read for each batch.
+    /// (the control socket's `log-level`), each follower's filter and each
+    /// join sends one, and read for each batch.
     lowerable: bool,
 }
 
@@ -105,10 +113,7 @@ impl Default for WmLink {
             next: 1,
             flood: None,
             flood_policy: FloodPolicy::default(),
-            sent_generation: 0,
-            raised_generation: 0,
-            sent_lowered: false,
-            lowerable: false,
+            sent: SentFilter::default(),
         }
     }
 }
@@ -314,19 +319,19 @@ impl Comp {
         };
         let live = filter.effective();
         let raised = live != filter.current();
-        self.wm.lowerable = log::wm_above(&live, LevelFilter::INFO);
+        self.wm.sent.lowerable = log::wm_above(&live, LevelFilter::INFO);
         let lowered = self.wm.flood.as_ref().is_some_and(|f| f.guard.lowered());
         let directives = if lowered {
             live.at_most(LevelFilter::INFO)
         } else {
             live
         };
-        self.wm.sent_generation += 1;
+        self.wm.sent.generation += 1;
         if raised {
-            self.wm.raised_generation = self.wm.sent_generation;
+            self.wm.sent.raised = self.wm.sent.generation;
         }
-        if lowered != self.wm.sent_lowered {
-            self.wm.sent_lowered = lowered;
+        if lowered != self.wm.sent.lowered {
+            self.wm.sent.lowered = lowered;
             // A follower's filter may keep the flood guard's own records
             // from it, so it hears of the lowering this way.
             if let Some(hub) = &self.log_hub {
@@ -334,13 +339,13 @@ impl Comp {
             }
         }
         if let Some(session) = &self.wm.session {
-            session.send_log_filter(&log::filter_set(self.wm.sent_generation, &directives));
+            session.send_log_filter(&log::filter_set(self.wm.sent.generation, &directives));
         }
     }
 
     /// Whether the joined WM was last sent a filter lowered for a flood.
     pub(crate) const fn wm_log_lowered(&self) -> bool {
-        self.wm.sent_lowered
+        self.wm.sent.lowered
     }
 
     /// Start the joined WM's flood guard over, as after a change to the live
@@ -357,7 +362,7 @@ impl Comp {
     fn watch_flood(&mut self, records: u64) {
         // A flood at `info` or quieter is of records the lowering could
         // not stop: the WM's queue and its drop warning handle it.
-        if !self.wm.lowerable {
+        if !self.wm.sent.lowerable {
             return;
         }
         let Some(flood) = &mut self.wm.flood else {
@@ -419,7 +424,7 @@ impl Comp {
     /// that a log follower raised is judged by the session's filter: the
     /// WM made any other under the session's own.
     fn merge_wm_records(&self, batch: LogBatch) {
-        let judged = batch.filter_generation <= self.wm.raised_generation;
+        let judged = batch.filter_generation <= self.wm.sent.raised;
         let dropped = batch.dropped;
         let (drafts, bad) = log::drafts(batch);
         let warnings = log::warnings(dropped, bad);
