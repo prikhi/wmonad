@@ -269,7 +269,7 @@ fn flush<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
         if state.ended {
             return;
         }
-        let now = u64::try_from(state.clock.mono().as_millis()).unwrap_or(u64::MAX);
+        let now = state.clock.mono();
         state.cycles.start(now)
     };
     let Some(start) = started else {
@@ -411,7 +411,11 @@ fn take_frames<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
         match taken {
             Ok(Taken::Finish(finish)) => {
                 let seq = finish.seq;
-                let answer = shared.state.borrow_mut().cycles.finish(finish);
+                let answer = {
+                    let mut state = shared.state.borrow_mut();
+                    let now = state.clock.mono();
+                    state.cycles.finish(finish, now)
+                };
                 match answer {
                     Answer::Apply(commands) => {
                         {

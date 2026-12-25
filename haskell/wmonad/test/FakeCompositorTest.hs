@@ -34,7 +34,7 @@ import WMonad.Test.FakeCompositor (
     setLogFilter,
     withFakeCompositor,
  )
-import WMonad.Test.Session (connected, opened)
+import WMonad.Test.Session (closed, connected, opened)
 import WMonad.Test.Socket (recvExactly)
 
 tests :: TestTree
@@ -51,9 +51,6 @@ tests =
             , testCase "an answer between cycles is refused" betweenCycles
             , testCase "a frame of another type, a bad frame and an end in a cycle are refused" badFrames
             ]
-
-closed :: Integer -> S.Event
-closed n = S.EventWindowClosed (W.Closed (fromInteger n))
 
 -- | The windows the commands name.
 named :: [S.Command] -> [Integer]
