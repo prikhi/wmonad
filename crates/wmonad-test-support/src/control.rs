@@ -7,16 +7,64 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use rustix::fd::OwnedFd;
+use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
 use serde_json::Value;
 use tempfile::TempDir;
 use test_assert::{assert_ok, assert_one, hint};
 use wmonad_comp::headless::Headless;
 
+use crate::fs::make_dir;
 use crate::process::readable;
 
 /// How many compositor dispatches a reply in this process may take to
 /// arrive.
 pub const ROUNDS: usize = 8;
+
+/// A fresh runtime folder with its control folder, watched.
+///
+/// The control folder, `wmonad`, exists already with its private mode, and
+/// an inotify watch sees each file created or renamed in it. The compositor
+/// accepts a private control folder that exists, so a test can watch it
+/// before the compositor starts, and see its socket appear.
+#[derive(Debug)]
+pub struct WatchedRuntime {
+    /// The runtime folder, `XDG_RUNTIME_DIR`, removed with this.
+    pub runtime: TempDir,
+    /// The control folder, `$XDG_RUNTIME_DIR/wmonad`.
+    pub dir: PathBuf,
+    /// The watch on the control folder, which never blocks a read.
+    pub watch: OwnedFd,
+}
+
+impl WatchedRuntime {
+    /// A runtime folder and its watched control folder.
+    ///
+    /// # Panics
+    ///
+    /// If the folders or the watch cannot be made.
+    #[must_use]
+    #[track_caller]
+    pub fn new() -> Self {
+        let runtime = tempfile::tempdir().expect("make the runtime folder");
+        let dir = runtime.path().join("wmonad");
+        make_dir(&dir, 0o700);
+        let watch = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).expect("inotify");
+        inotify::add_watch(&watch, &dir, WatchFlags::CREATE | WatchFlags::MOVED_TO)
+            .expect("watch the control folder");
+        Self {
+            runtime,
+            dir,
+            watch,
+        }
+    }
+}
+
+impl Default for WatchedRuntime {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// A headless compositor with one output and its control socket in a fresh
 /// runtime folder, named for the display `wayland-test`.

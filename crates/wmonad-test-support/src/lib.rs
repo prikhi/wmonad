@@ -6,8 +6,9 @@
 //! `wmonad-comp` would see a second copy of that crate's types.
 //!
 //! It holds wmonad's own support: a scripted source of bytes, the headless
-//! control fixture and its client, a fake clock, the log capture, key
-//! codes, private folders, a child-process guard, a command with a cleared
+//! control fixture and its client, the compositor binary run headless and
+//! the wait for its socket, a fake clock, the log capture, key codes,
+//! private folders, a child-process guard, a command with a cleared
 //! environment, a fake WM with the
 //! session start it gets, the log records it sends and the filters it is
 //! sent, a compositor session on a fake WM, and modes that answer each
@@ -21,6 +22,7 @@
     reason = "test support fails loudly: a setup that fails is a failed test"
 )]
 
+pub mod binary;
 pub mod bytes;
 pub mod clock;
 pub mod control;
