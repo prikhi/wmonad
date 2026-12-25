@@ -31,7 +31,7 @@ use tracing::{debug, warn};
 use wmonad_proto::EncodeError;
 use wmonad_proto::frame::{self, FrameError};
 use wmonad_proto::generated::log::{LogBatch, LogFilterSet};
-use wmonad_proto::generated::session::{Command, Event, FRAME_CAP, ManageFinish};
+use wmonad_proto::generated::session::{Command, Event, FRAME_CAP, HelloAck, ManageFinish};
 use wmonad_proto::wire::Framed;
 
 use super::cycle::{Answer, Cycles};
@@ -105,6 +105,10 @@ pub enum SessionError {
 /// A joined WM's session, for the compositor to push events to.
 pub struct WmSession<D: 'static> {
     shared: Rc<Shared<D>>,
+    /// The version the hello agreed on.
+    ack: HelloAck,
+    /// The WM's build, as its hello named it.
+    build: Option<String>,
 }
 
 impl<D: 'static> std::fmt::Debug for WmSession<D> {
@@ -165,14 +169,20 @@ impl<D: 'static> WmSession<D> {
         report: impl FnMut(SessionReport, &mut D) + 'static,
     ) -> Result<Self, SessionError> {
         let reading = agreed.socket.try_clone().map_err(SessionError::Socket)?;
+        let Agreed {
+            ack,
+            build,
+            socket: stream,
+            rest,
+        } = agreed;
         let shared = Rc::new(Shared {
             state: RefCell::new(State {
                 handle: handle.clone(),
-                socket: agreed.socket,
+                socket: stream,
                 clock: Box::new(clock),
                 tap,
                 cycles: Cycles::new(),
-                input: agreed.rest,
+                input: rest,
                 output: Vec::new(),
                 written: 0,
                 reader: None,
@@ -192,7 +202,19 @@ impl<D: 'static> WmSession<D> {
         let first = Rc::clone(&shared);
         // The bytes after the hello may hold whole frames already.
         handle.insert_idle(move |data| take_frames(&first, data));
-        Ok(Self { shared })
+        Ok(Self { shared, ack, build })
+    }
+
+    /// The version the WM's hello agreed on.
+    #[must_use]
+    pub const fn ack(&self) -> HelloAck {
+        self.ack
+    }
+
+    /// The WM's build, if its hello named one.
+    #[must_use]
+    pub fn build(&self) -> Option<&str> {
+        self.build.as_deref()
     }
 
     /// Keep an event for the next cycle, which starts on the loop's next
