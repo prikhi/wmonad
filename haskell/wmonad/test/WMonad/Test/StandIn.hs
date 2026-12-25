@@ -8,6 +8,7 @@ what the stand-in runs.
 -}
 module WMonad.Test.StandIn (
     roleVariable,
+    capOpenFiles,
     withStandIn,
     withStandInWithin,
     withStandInToItsEnd,
@@ -15,12 +16,13 @@ module WMonad.Test.StandIn (
     standInConfig,
     roleProcess,
     runRole,
+    runRoleWithin,
 ) where
 
-import Control.Concurrent.STM (atomically)
-import Control.Exception (finally)
+import Control.Concurrent.STM (atomically, newTVarIO, readTVarIO, writeTVar)
+import Control.Exception (bracketOnError, finally)
 import Data.ByteString.Lazy.Char8 qualified as BLC
-import Data.IORef (newIORef, readIORef, writeIORef)
+import Data.Foldable (traverse_)
 import GHC.Stack (HasCallStack)
 import Network.Socket (
     Family (AF_UNIX),
@@ -36,29 +38,52 @@ import Network.Socket (
 import System.Environment (getEnvironment, getExecutablePath)
 import System.Exit (ExitCode)
 import System.IO (Handle, IOMode (ReadWriteMode))
+import System.Posix.Resource (Resource (ResourceOpenFiles), ResourceLimit (ResourceLimit, ResourceLimitInfinity), ResourceLimits (softLimit), getResourceLimit, setResourceLimit)
+import System.Posix.Signals (Signal, sigKILL, sigTERM, signalProcess)
 import System.Process.Typed (
     Process,
     ProcessConfig,
     byteStringOutput,
     createPipe,
+    getPid,
     getStderr,
     getStdout,
     proc,
-    readProcess,
     setCloseFds,
     setEnv,
     setStderr,
     setStdin,
     setStdout,
+    startProcess,
+    stopProcess,
     useHandleClose,
     waitExitCode,
-    withProcessTerm,
  )
 import WMonad.Test.Deadline (within, withinDeadline)
 
 -- | The environment variable that names a stand-in's role.
 roleVariable :: String
 roleVariable = "WMONAD_TEST_ROLE"
+
+{- | Lower this program's soft limit on open files to 'openFilesCap' when it
+is higher, before any test runs. A stand-in starts with every inherited
+file above stderr closed ('setCloseFds'), one at a time up to that
+limit, so a start takes time in proportion to it: about 0.05 s at 1024
+and 0.15 s at 524288 on an idle machine, and on a loaded CI runner a
+start was seen to take over 1 s. Stand-ins inherit the lower limit.
+-}
+capOpenFiles :: IO ()
+capOpenFiles = do
+    limits <- getResourceLimit ResourceOpenFiles
+    let capped = setResourceLimit ResourceOpenFiles limits{softLimit = ResourceLimit openFilesCap}
+    case softLimit limits of
+        ResourceLimit soft | soft > openFilesCap -> capped
+        ResourceLimitInfinity -> capped
+        _ -> pure ()
+
+-- | The most files the tests may hold open at once.
+openFilesCap :: Integer
+openFilesCap = 4096
 
 {- | How long a stand-in may take from its start to its stop, in
 microseconds: under the 10 s tasty timeout of each test that starts one,
@@ -104,18 +129,37 @@ withStandInStdout role test = do
     runStandIn standInDeadline role (setStdout createPipe config) (test ours . getStdout) `finally` close ours
 
 {- | Start the stand-in of @role@ from @config@, run the test while it runs,
-then stop and reap it, all within @micros@. A miss names the step it
-reached: starting the stand-in, the test, or stopping it.
+then stop it with SIGTERM and reap it, all within @micros@. A miss names
+the step it reached: starting the stand-in, the test, or stopping it. A
+stand-in that a miss or a failure leaves running is killed with SIGKILL
+and reaped, so a stand-in that ignores SIGTERM is killed at the deadline,
+not waited for.
 -}
 runStandIn :: (HasCallStack) => Int -> String -> ProcessConfig i o e -> (Process i o e -> IO a) -> IO a
 runStandIn micros role config test = do
-    step <- newIORef "starting"
-    let progress = (<> (" the stand-in of " <> role)) <$> readIORef step
-    within micros progress . withProcessTerm config $ \standIn -> do
-        writeIORef step "running the test against"
+    step <- newTVarIO "starting"
+    let progress = (<> (" the stand-in of " <> role)) <$> readTVarIO step
+    within micros progress . bracketOnError (startProcess config) kill $ \standIn -> do
+        atomically (writeTVar step "running the test against")
         result <- test standIn
-        writeIORef step "stopping"
+        atomically (writeTVar step "stopping")
+        endWith sigTERM standIn
         pure result
+
+-- | Kill the stand-in with SIGKILL, which it cannot ignore, and reap it.
+kill :: Process i o e -> IO ()
+kill = endWith sigKILL
+
+{- | Send the stand-in @signal@, wait until typed-process's own thread has
+reaped it, then release what it holds. 'stopProcess' comes only after the
+reap: on a live stand-in it cancels that thread and waits itself, and a
+stand-in that dies during the cancel is then waited for twice.
+-}
+endWith :: Signal -> Process i o e -> IO ()
+endWith signal standIn = do
+    getPid standIn >>= traverse_ (signalProcess signal)
+    _ <- waitExitCode standIn
+    stopProcess standIn
 
 {- | Our end of a fresh socket pair, and the stand-in of @role@ with the
 other end as its stdin.
@@ -156,7 +200,15 @@ roleProcess role variables = do
 'roleProcess' sets them, and give its exit code, stdout and stderr.
 -}
 runRole :: (HasCallStack) => String -> [(String, String)] -> IO (ExitCode, String, String)
-runRole role variables = do
-    config <- roleProcess role variables
-    (code, out, err) <- within standInDeadline (pure ("running the stand-in of " <> role <> " to its end")) (readProcess config)
-    pure (code, BLC.unpack out, BLC.unpack err)
+runRole = runRoleWithin standInDeadline
+
+-- | 'runRole', with a deadline of this many microseconds.
+runRoleWithin :: (HasCallStack) => Int -> String -> [(String, String)] -> IO (ExitCode, String, String)
+runRoleWithin micros role variables = do
+    config <- setStdout byteStringOutput . setStderr byteStringOutput <$> roleProcess role variables
+    within micros (pure ("running the stand-in of " <> role <> " to its end")) . bracketOnError (startProcess config) kill $ \standIn -> do
+        code <- waitExitCode standIn
+        out <- atomically (getStdout standIn)
+        err <- atomically (getStderr standIn)
+        stopProcess standIn
+        pure (code, BLC.unpack out, BLC.unpack err)
