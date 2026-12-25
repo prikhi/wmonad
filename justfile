@@ -206,8 +206,11 @@ coverage-compare BASE:
             return 1
         fi
     }
-    (cd "$tree" && CARGO_TARGET_DIR=$out/target measure base)
-    measure branch
+    # A side that cannot run, such as a BASE older than the recipe, leaves
+    # the other side's totals to show, and the recipe fails at its end.
+    base_ran=1 branch_ran=1
+    (cd "$tree" && CARGO_TARGET_DIR=$out/target measure base) || base_ran=0
+    measure branch || branch_ran=0
     # llvm-cov's summary ends in its TOTAL row: per regions, functions and
     # lines, the count, the missed and the cover. hpc's report is a few
     # lines of totals.
@@ -216,10 +219,15 @@ coverage-compare BASE:
         echo "Haskell:"
         cat "$1/coverage/haskell.txt"
     }
-    echo "== Coverage on $base"
-    totals "$tree"
-    echo "== Coverage on this branch"
-    totals .
+    if ((base_ran)); then
+        echo "== Coverage on $base"
+        totals "$tree"
+    fi
+    if ((branch_ran)); then
+        echo "== Coverage on this branch"
+        totals .
+    fi
+    ((base_ran && branch_ran))
 
 # The report a pull request gets against BASE, as Markdown in FILE
 # (docs/agents/testing.md, "Measuring"): `bench-compare` and
