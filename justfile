@@ -157,8 +157,10 @@ cycle-times MODE="core" *RTS:
 # with BASE's, and the Haskell benchmark reads BASE's run as its
 # `--baseline`. Before those, the same comparisons of BASE against
 # itself show this machine's noise. BASE is built in a worktree under
-# the git folder, whose build folders stay between runs. Fails only when
-# a side cannot build or run, never on a slower benchmark.
+# the git folder, whose build folders stay between runs. Both sides'
+# Rust is built with its code aligned, so its absolute times can differ
+# a little from those of `just bench`. Fails only when a side cannot
+# build or run, never on a slower benchmark.
 bench-compare BASE:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -166,6 +168,15 @@ bench-compare BASE:
     trap 'git worktree remove --force "$tree"' EXIT
     out=${tree%/tree}
     base=$(git -C "$tree" rev-parse HEAD)
+    # Both sides start every function they compile, and every block that
+    # is not reached by falling through, on a 64-byte boundary, so where
+    # code lands in a bench binary moves a row far less: a 1 ns row moved
+    # 23-27% with code elsewhere in its binary, and under 1% built this
+    # way (#587). The standard library comes precompiled, so its code is
+    # not aligned. Release builds keep their normal layout. The branch
+    # builds into its own folder beside BASE's, so `just bench` keeps its
+    # normal build.
+    export RUSTFLAGS='-C llvm-args=-align-all-functions=6 -C llvm-args=-align-all-nofallthru-blocks=6'
     # Each tree's Rust bench binaries, as "NAME PATH" lines in
     # $out/rust-SIDE: cargo names each one it builds on a line
     # "Executable benches/NAME.rs (PATH)". A failed build shows the end of
@@ -179,7 +190,7 @@ bench-compare BASE:
         sed -n 's|^ *Executable benches/\(.*\)\.rs (\(.*\))$|\1 \2|p' "$out/build-$1.log" >"$out/rust-$1"
     }
     (cd "$tree" && CARGO_TARGET_DIR=$out/target binaries base)
-    binaries branch
+    CARGO_TARGET_DIR=$out/target-branch binaries branch
     # tango exits 1 when a benchmark is slower, marked `*`, and also when
     # it fails, such as when a benchmark panics or BASE has no tango
     # benchmarks. A failure prints an `Error:` line on stderr, as a Rust
