@@ -137,4 +137,4 @@ counts their bytes against its own cap.
   the benchmarks moved to tango-bench, which cannot time one call per
   sample (ADR 0039, #530).
 - 2026-12-24: Consequences says the cap covers the message only, and what
-  bounds a WM record's fields.
+  bounds a WM record's fields (#538).
