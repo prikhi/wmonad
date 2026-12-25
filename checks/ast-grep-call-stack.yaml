@@ -10,7 +10,8 @@
 # signature. A `failure` that the definition binds itself (a parameter, a
 # lambda, a case, a do bind, a pattern guard, a let or a where) hides the
 # assertion of that name, so it misses a helper that binds one `failure`
-# and calls the assertion elsewhere in the same definition.
+# and calls the assertion elsewhere in the same definition. A `failure`
+# field that a record wildcard (`R{..}`) brings in still counts.
 id: call-stack
 language: haskell
 severity: error

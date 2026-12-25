@@ -391,6 +391,10 @@ callstack pass "a helper whose second parameter is named failure" \
     $'two :: Int -> String -> String\ntwo n failure = show n <> failure'
 callstack pass "a helper that binds failure inside a parameter's pattern" \
     $'wrapped :: Maybe String -> String\nwrapped (Just failure) = failure\nwrapped Nothing = ""'
+callstack pass "a helper that binds failure by a record pun in a parameter" \
+    $'pun :: R -> String\npun R{failure} = failure'
+callstack pass "a helper that binds failure deep inside a do bind's pattern" \
+    $'dt :: IO (Int, Maybe String) -> IO String\ndt act = do\n    (n, Just failure) <- act\n    pure (show n <> failure)'
 callstack pass "a helper that binds failure in a lambda" \
     $'lam :: Int -> String\nlam x = (\\failure -> failure) (show x)'
 callstack pass "a helper that binds failure in a case alternative" \
