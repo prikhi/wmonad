@@ -128,8 +128,11 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+    # Every comment's header names the head it reports on, as `just
+    # pr-report`'s does, so a reader can tell it from an older run's.
     env:
       MARKER: "<!-- wmonad-report -->"
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The checkout is the merge commit; its first parent is the base
@@ -142,7 +145,7 @@ jobs:
           git fetch --no-tags --deepen=1
           if git diff --quiet HEAD^1 -- crates haskell protocol nix checks examples .config .github/workflows Cargo.toml Cargo.lock rust-toolchain.toml cabal.project flake.nix flake.lock justfile; then
             echo code=no >>"$GITHUB_OUTPUT"
-            printf '%s\n' "$MARKER" '## Benchmarks and coverage' '' 'No report: this pull request changes no code, no build and no test input.' >"$RUNNER_TEMP/report.md"
+            printf '%s\n' "$MARKER" "## Benchmarks and coverage of ${HEAD_SHA:0:7} against $(git rev-parse --short HEAD^1)" '' 'No report: this pull request changes no code, no build and no test input.' >"$RUNNER_TEMP/report.md"
           else
             echo code=yes >>"$GITHUB_OUTPUT"
           fi
@@ -161,7 +164,7 @@ jobs:
       - name: Report
         if: steps.changed.outputs.code == 'yes'
         continue-on-error: true
-        run: nix develop -c just pr-report HEAD^1 "$RUNNER_TEMP/report.md" "${{ github.event.pull_request.head.sha }}"
+        run: nix develop -c just pr-report HEAD^1 "$RUNNER_TEMP/report.md" "$HEAD_SHA"
       # A run that a newer push cancelled posts nothing, so it never
       # replaces the newer run's report. GitHub refuses a comment over
       # 65,536 characters.
@@ -174,7 +177,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           if [ ! -s "$RUNNER_TEMP/report.md" ]; then
-            printf '%s\n' "$MARKER" '## Benchmarks and coverage' '' 'No report: the job failed before it wrote one; see its log.' >"$RUNNER_TEMP/report.md"
+            printf '%s\n' "$MARKER" "## Benchmarks and coverage of ${HEAD_SHA:0:7}" '' 'No report: the job failed before it wrote one; see its log.' >"$RUNNER_TEMP/report.md"
           fi
           if [ "$(wc -c <"$RUNNER_TEMP/report.md")" -gt 60000 ]; then
             head -c 60000 "$RUNNER_TEMP/report.md" >"$RUNNER_TEMP/report.cut.md"
