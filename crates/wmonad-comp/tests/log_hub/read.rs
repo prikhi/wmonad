@@ -2,7 +2,7 @@
 //! from, and anything else is refused.
 
 use proptest::prelude::*;
-use test_assert::{assert_err, assert_matches, assert_ok};
+use test_assert::{assert_contains, assert_err, assert_matches, assert_ok};
 use wmonad_comp::log::{Draft, Hub, Level, Location, Process, ReadError, Target, Value, read_line};
 use wmonad_test_support::clock::FakeClock;
 
@@ -25,6 +25,46 @@ fn a_line_with_no_wall_time_reads_back_without_one() {
     let stored = assert_ok!("the bare line read back", read_line(&json(&record, None)));
     assert_eq!(stored.record, *record);
     assert_eq!(stored.wall, None);
+}
+
+#[test]
+fn every_level_reads_back() {
+    for level in [
+        Level::Error,
+        Level::Warn,
+        Level::Info,
+        Level::Debug,
+        Level::Trace,
+    ] {
+        let record = bare(level, "m");
+        let stored = assert_ok!(
+            "a line of each level, read back",
+            read_line(&json(&record, None))
+        );
+        assert_eq!(stored.record, *record, "{level:?}");
+    }
+}
+
+#[test]
+fn a_line_with_fields_of_a_wrong_shape_is_refused_saying_what_they_must_be() {
+    let line = json(&bare(Level::Info, "m"), Some(wall0()));
+    let not_an_object = line.replace("}\n", ",\"fields\":[1]}\n");
+    let refused = assert_err!(
+        "a line whose fields are a list, read",
+        read_line(&not_an_object)
+    );
+    assert_contains!(
+        "why a line whose fields are a list is refused",
+        "an object of text, integer and boolean fields",
+        &refused.to_string()
+    );
+    let nested = line.replace("}\n", ",\"fields\":{\"a\":[1]}}\n");
+    let refused = assert_err!("a line with a list as a field, read", read_line(&nested));
+    assert_contains!(
+        "why a line with a list as a field is refused",
+        "a string, an integer or a boolean",
+        &refused.to_string()
+    );
 }
 
 #[test]

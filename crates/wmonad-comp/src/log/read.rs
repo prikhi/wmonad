@@ -120,10 +120,6 @@ impl Visitor<'_> for FieldValueVisitor {
         Ok(FieldValue(Value::Text(v.to_owned())))
     }
 
-    fn visit_string<E: serde::de::Error>(self, v: String) -> Result<FieldValue, E> {
-        Ok(FieldValue(Value::Text(v)))
-    }
-
     fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<FieldValue, E> {
         Ok(FieldValue(Value::Uint(v)))
     }
