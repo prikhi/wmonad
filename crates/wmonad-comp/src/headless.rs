@@ -23,9 +23,7 @@ use crate::control::{self, ControlError, ControlSocket};
 use crate::error::{BackendError, HeadlessError};
 use crate::log::{Clock, FloodPolicy};
 use crate::state::{ClientState, Comp, Session};
-use crate::wm::WmOutput;
 use crate::wm::exchange::Agreed;
-use crate::wm::link::supervise_wm;
 use crate::wm::supervisor::WmCommand;
 use crate::wm::tap::Tap;
 
@@ -115,10 +113,8 @@ impl Headless {
     /// log hub and a log filter set, the WM's stdout and stderr join the
     /// hub as `wm.stderr` lines; else they are this process's.
     pub fn supervise_wm(&mut self, command: WmCommand) {
-        let tap: Rc<dyn Tap> = Rc::<crate::wm::tap::TapSlot>::clone(&self.session.comp.wm.tap);
-        let comp = &self.session.comp;
-        let output = WmOutput::of(comp.log_hub.as_ref(), comp.log_filter.as_ref());
-        supervise_wm(&self.event_loop.handle(), command, false, tap, output);
+        let handle = self.event_loop.handle();
+        self.session.comp.supervise_wm(&handle, command, false);
     }
 
     /// Plug in one more virtual output, and return its name.
@@ -205,7 +201,9 @@ impl Headless {
             .map_err(BackendError::EventLoop)?;
         self.session
             .dispatch_clients()
-            .map_err(HeadlessError::Wayland)
+            .map_err(HeadlessError::Wayland)?;
+        self.session.turn_ended();
+        Ok(())
     }
 
     /// Press or release the key with this xkb keycode (the evdev code
@@ -270,11 +268,7 @@ impl Headless {
             .map_err(|e| BackendError::EventLoop(e.error))?;
         info!(socket = ?name, "headless compositor listening");
         self.event_loop
-            .run(None, &mut self.session, |session| {
-                if let Err(err) = session.display.flush_clients() {
-                    warn!(%err, "could not flush clients");
-                }
-            })
+            .run(None, &mut self.session, Session::turn_ended)
             .map_err(BackendError::EventLoop)?;
         Ok(())
     }

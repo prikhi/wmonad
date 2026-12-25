@@ -21,6 +21,8 @@ pub(crate) enum Request {
     DumpState,
     /// Show, change or reset the live log filter.
     LogLevel(LogLevel),
+    /// Answer once nothing the WM decides is pending.
+    Settled,
 }
 
 /// What a `log-level` request does to the live log filter. Each answers
@@ -37,7 +39,7 @@ pub(crate) enum LogLevel {
 }
 
 /// Every request, by the name a client sends in its `request` field.
-const REQUESTS: [&str; 4] = ["version", "quit", "dump-state", "log-level"];
+const REQUESTS: [&str; 5] = ["version", "quit", "dump-state", "log-level", "settled"];
 
 /// Why the compositor refused a request line or a connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,6 +90,7 @@ impl Request {
             "version" => Self::Version,
             "quit" => Self::Quit,
             "dump-state" => Self::DumpState,
+            "settled" => Self::Settled,
             _ => Self::LogLevel(log_level(&fields)?),
         })
     }
@@ -166,6 +169,7 @@ mod tests {
             decode(r#"{"request":"dump-state"}"#),
             Ok(Request::DumpState)
         );
+        assert_eq!(decode(r#"{"request":"settled"}"#), Ok(Request::Settled));
     }
 
     #[test]
