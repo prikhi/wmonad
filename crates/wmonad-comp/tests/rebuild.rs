@@ -425,18 +425,28 @@ fn waits_a_front_door_that_cannot_start_keeps_the_old_wm() {
     });
 }
 
+/// A build whose one line is `result`, which the compositor must refuse:
+/// mod+q logs `refusal` as a warning, and the old WM goes on.
+#[track_caller]
+fn refused_keeps_the_old_wm(hub: &Hub, result: &serde_json::Value, refusal: &str) {
+    let mut rig = Rig::new(hub);
+    let started = rig.start(|_| FakeBuild::answering(std::slice::from_ref(result), Gate::Open));
+
+    rig.mod_q();
+    let refused = rig.until_logged(refusal, 1);
+    assert_eq!(refused.level, Level::Warn);
+    assert_eq!(rig.logged("ending the WM for its restart").len(), 0);
+    assert_eq!(starts(&started.old), 1);
+}
+
 #[test]
 fn waits_a_build_that_names_no_wm_keeps_the_old_wm() {
     capturing("info", |hub| {
-        let mut rig = Rig::new(hub);
-        let started = rig
-            .start(|_| FakeBuild::answering(&[json!({"result": "built", "wm": []})], Gate::Open));
-
-        rig.mod_q();
-        let refused = rig.until_logged("the config's build named no WM; the WM keeps running", 1);
-        assert_eq!(refused.level, Level::Warn);
-        assert_eq!(rig.logged("ending the WM for its restart").len(), 0);
-        assert_eq!(starts(&started.old), 1);
+        refused_keeps_the_old_wm(
+            hub,
+            &json!({"result": "built", "wm": []}),
+            "the config's build named no WM; the WM keeps running",
+        );
     });
 }
 
@@ -457,5 +467,25 @@ fn waits_a_build_that_runs_when_the_session_ends_is_killed_and_reaped() {
         drop(rig);
         // Reaped, so gone from /proc, not a zombie.
         assert!(!alive.exists(), "the build is gone once the session ended");
+        let killed = hub
+            .ring()
+            .iter()
+            .filter(|record| {
+                record.draft().message
+                    == "the session ends during a build of the config; killing the build"
+            })
+            .count();
+        assert_eq!(killed, 1, "the session's end killed the build");
+    });
+}
+
+#[test]
+fn waits_a_no_config_result_that_names_no_stock_wm_keeps_the_old_wm() {
+    capturing("info", |hub| {
+        refused_keeps_the_old_wm(
+            hub,
+            &json!({"result": "no-config", "message": "no config to build", "wm": []}),
+            "there is no config to build, and the build named no stock WM; the WM keeps running",
+        );
     });
 }

@@ -256,37 +256,23 @@ fn restarted_at_join(nth: usize, restart: impl Fn(&Restarter<usize>) + 'static) 
     )
 }
 
-#[test]
-fn waits_a_restart_ends_the_joined_wm_and_starts_the_new_first_one_with_no_failure() {
-    let folder = tempfile::tempdir().expect("a scratch folder");
-    let new = folder.path().join("new");
-    let replacement = recording(&new);
-    let seen = restarted_at_join(1, move |restarter| {
-        restarter.restart(Some(replacement.clone()));
-    });
-    // The restart counted no failure: the new WM fails three times before
-    // the chain is spent, one start more than if it had.
-    assert_eq!(
-        seen,
-        [
-            joined(0, 0, 100),
-            joined(0, 1, 101),
-            joined(0, 2, 102),
-            joined(0, 3, 103),
-            Seen::GaveUp,
-        ]
-    );
-    assert!(was_started(&new), "the new WM joined");
-}
+/// What one restart at the first join shows: the WM it starts fails three
+/// times before the chain is spent, one start more than if the restart
+/// had counted as a failure.
+const ONE_RESTART: [Seen; 5] = [
+    joined(0, 0, 100),
+    joined(0, 1, 101),
+    joined(0, 2, 102),
+    joined(0, 3, 103),
+    Seen::GaveUp,
+];
 
-#[test]
-fn waits_a_restart_after_the_supervisor_gave_up_starts_the_first_wm_again() {
-    let folder = tempfile::tempdir().expect("a scratch folder");
-    let record = folder.path().join("wm");
-    let wm = recording(&record);
+/// What the supervisor saw of `chain` when, the first time it gave up, a
+/// restart named `wm`; it runs until it gives up again.
+fn restarted_after_giving_up(chain: Vec<WmCommand>, wm: WmCommand) -> Vec<Seen> {
     let mut restarted_once = false;
-    let seen = restarted(
-        vec![missing_wm()],
+    restarted(
+        chain,
         FakeClock::at(Timestamp::UNIX_EPOCH),
         2,
         |_, _| {},
@@ -297,7 +283,26 @@ fn waits_a_restart_after_the_supervisor_gave_up_starts_the_first_wm_again() {
             }
             false
         },
-    );
+    )
+}
+
+#[test]
+fn waits_a_restart_ends_the_joined_wm_and_starts_the_new_first_one_with_no_failure() {
+    let folder = tempfile::tempdir().expect("a scratch folder");
+    let new = folder.path().join("new");
+    let replacement = recording(&new);
+    let seen = restarted_at_join(1, move |restarter| {
+        restarter.restart(Some(replacement.clone()));
+    });
+    assert_eq!(seen, ONE_RESTART);
+    assert!(was_started(&new), "the new WM joined");
+}
+
+#[test]
+fn waits_a_restart_after_the_supervisor_gave_up_starts_the_first_wm_again() {
+    let folder = tempfile::tempdir().expect("a scratch folder");
+    let record = folder.path().join("wm");
+    let seen = restarted_after_giving_up(vec![missing_wm()], recording(&record));
     // Three seeds went to the WM that never spawned.
     assert_eq!(
         seen,
@@ -389,5 +394,23 @@ fn waits_a_restart_clears_the_failures_counted_before_it() {
     // Had the two failures stayed, the first after the restart would step
     // down; three more come before the chain is spent.
     assert_eq!(seen.len(), 7);
+    assert_eq!(seen.last(), Some(&Seen::GaveUp));
+}
+
+#[test]
+fn waits_a_second_restart_while_the_old_wm_ends_starts_one_new_wm() {
+    let seen = restarted_at_join(1, |restarter| {
+        restarter.restart(None);
+        restarter.restart(None);
+    });
+    // As one restart: the old WM ends once, and one WM starts.
+    assert_eq!(seen, ONE_RESTART);
+}
+
+#[test]
+fn waits_a_restart_of_an_empty_chain_starts_the_wm_it_names() {
+    let seen = restarted_after_giving_up(Vec::new(), link(&FakeWmProgram::hello(vec![v(1, 0)])));
+    assert_eq!(seen.first(), Some(&Seen::GaveUp));
+    assert_eq!(seen.get(1), Some(&joined(0, 0, 100)));
     assert_eq!(seen.last(), Some(&Seen::GaveUp));
 }
