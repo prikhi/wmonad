@@ -5,19 +5,12 @@
 //! cap, the WM closing, or a WM that reads too slowly ends the session. A
 //! fake WM plays the other end.
 
-#![expect(
-    clippy::expect_used,
-    reason = "the test's helpers are test code and should fail loudly"
-)]
-
 use std::rc::Rc;
 use std::time::Duration;
 
-use jiff::Timestamp;
-use smithay::reexports::calloop::EventLoop;
 use test_assert::assert_matches;
-use wmonad_comp::wm::session::{SessionEnd, SessionReport, WmSession};
-use wmonad_comp::wm::tap::{Direction, NoTap, Tap};
+use wmonad_comp::wm::session::{SessionEnd, SessionReport};
+use wmonad_comp::wm::tap::Direction;
 use wmonad_proto::frame::{self, FrameError};
 use wmonad_proto::generated::log::{Level, LogBatch, LogFilterSet, LogRecord, Threshold};
 use wmonad_proto::generated::session::{
@@ -25,115 +18,21 @@ use wmonad_proto::generated::session::{
 };
 use wmonad_proto::generated::windows::{Closed, Opened, Props, Raise};
 use wmonad_proto::wire::Framed as _;
-use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::tap::RecordingTap;
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::log::{filter_set, record};
-use wmonad_test_support::wm::{FakeWm, session_start};
+use wmonad_test_support::wm::session::{Reports, SessionRun};
+use wmonad_test_support::wm::session_start;
 
-/// What the session reported, in order.
-type Reports = Vec<SessionReport>;
-
-/// A session on one end of a socket pair, and the fake WM on the other.
-struct Run {
-    event_loop: EventLoop<'static, Reports>,
-    session: WmSession<Reports>,
-    wm: FakeWm,
-    reports: Reports,
-    clock: FakeClock,
-}
-
-impl Run {
-    /// A session whose hello left `rest` unread.
-    #[track_caller]
-    fn with_rest(rest: Vec<u8>) -> Self {
-        Self::tapped(rest, Rc::new(NoTap))
-    }
-
-    /// A session whose hello left `rest` unread, telling `tap` its bytes.
-    #[track_caller]
-    fn tapped(rest: Vec<u8>, tap: Rc<dyn Tap>) -> Self {
-        let event_loop = EventLoop::try_new().expect("make an event loop");
-        let (agreed, wm) = FakeWm::agreed(rest);
-        let clock = FakeClock::at(Timestamp::UNIX_EPOCH);
-        let session = WmSession::open(
-            &event_loop.handle(),
-            agreed,
-            clock.clone(),
-            tap,
-            |report, reports: &mut Reports| reports.push(report),
-        )
-        .expect("open the session");
-        Self {
-            event_loop,
-            session,
-            wm,
-            reports: Vec::new(),
-            clock,
-        }
-    }
-
-    #[track_caller]
-    fn new() -> Self {
-        Self::with_rest(Vec::new())
-    }
-
-    /// A session that told its WM of one closed window, and that
-    /// `ManageStart` as the WM read it.
-    #[track_caller]
-    fn started() -> (Self, ManageStart) {
-        let mut run = Self::new();
-        run.session.push(closed(1));
-        run.turn();
-        let start = run.wm.read_message();
-        (run, start)
-    }
-
-    /// Dispatch once, without waiting.
-    #[track_caller]
-    fn turn(&mut self) {
-        self.event_loop
-            .dispatch(Some(Duration::ZERO), &mut self.reports)
-            .expect("dispatch");
-    }
-
-    /// Dispatch until the session reported `count` times in all.
-    #[track_caller]
-    fn until_reports(&mut self, count: usize) {
-        let Self {
-            event_loop,
-            reports,
-            ..
-        } = self;
-        until_filled("report", &mut None, |done| {
-            event_loop
-                .dispatch(Some(Duration::from_millis(50)), reports)
-                .expect("dispatch");
-            if reports.len() >= count {
-                *done = Some(());
-            }
-        });
-    }
-
-    /// The session's end, once it came, as the last report.
-    #[track_caller]
-    fn ended(&mut self) -> &SessionEnd {
-        let Self {
-            event_loop,
-            reports,
-            ..
-        } = self;
-        until_filled("end of the session", &mut None, |done| {
-            if matches!(reports.last(), Some(SessionReport::Ended(_))) {
-                *done = Some(());
-                return;
-            }
-            event_loop
-                .dispatch(Some(Duration::from_millis(50)), reports)
-                .expect("dispatch");
-        });
-        assert_matches!("the last report", self.reports.last(), Some(SessionReport::Ended(why)) => why)
-    }
+/// A session that told its WM of one closed window, and that
+/// `ManageStart` as the WM read it.
+#[track_caller]
+fn started() -> (SessionRun, ManageStart) {
+    let mut run = SessionRun::new();
+    run.session.push(closed(1));
+    run.turn();
+    let start = run.wm.read_message();
+    (run, start)
 }
 
 /// A window whose title is `size` bytes long.
@@ -169,7 +68,7 @@ fn commands(reports: &Reports) -> Vec<Vec<Command>> {
 
 #[test]
 fn waits_events_go_out_in_one_manage_start_and_the_answer_comes_back() {
-    let mut run = Run::new();
+    let mut run = SessionRun::new();
     run.clock.advance(Duration::from_millis(1500));
     run.session.push(closed(1));
     run.session.push(closed(2));
@@ -190,7 +89,7 @@ fn waits_events_go_out_in_one_manage_start_and_the_answer_comes_back() {
 
 #[test]
 fn waits_events_during_a_cycle_go_out_together_after_its_answer() {
-    let (mut run, first) = Run::started();
+    let (mut run, first) = started();
     run.session.push(closed(2));
     run.turn();
     run.session.push(closed(3));
@@ -207,7 +106,7 @@ fn waits_events_during_a_cycle_go_out_together_after_its_answer() {
 
 #[test]
 fn waits_a_late_answer_is_dropped() {
-    let (mut run, start) = Run::started();
+    let (mut run, start) = started();
     run.wm.send_message(&ManageFinish {
         seq: start.seq + 6,
         commands: vec![raise(7)],
@@ -223,7 +122,7 @@ fn waits_a_late_answer_is_dropped() {
 
 #[test]
 fn waits_a_log_batch_is_reported_and_the_session_goes_on() {
-    let (mut run, start) = Run::started();
+    let (mut run, start) = started();
     let batch = LogBatch {
         records: vec![LogRecord {
             event: Some(start.seq),
@@ -246,7 +145,7 @@ fn waits_a_log_batch_is_reported_and_the_session_goes_on() {
 
 #[test]
 fn waits_the_log_filter_goes_out_ahead_of_a_cycle_not_yet_started() {
-    let mut run = Run::new();
+    let mut run = SessionRun::new();
     let set = filter_set(4, Threshold::Debug, &[]);
     run.session.send_log_filter(&set);
     run.session.push(closed(1));
@@ -262,7 +161,7 @@ fn waits_the_bytes_after_the_hello_are_read_first() {
     // A second session start, which the WM may never send, came with the
     // hello's last read.
     let rest = frame::encode_frame(&session_start()).expect("encode a frame");
-    let mut run = Run::with_rest(rest);
+    let mut run = SessionRun::with_rest(rest);
     assert_matches!(
         "the end",
         run.ended(),
@@ -273,7 +172,7 @@ fn waits_the_bytes_after_the_hello_are_read_first() {
 
 #[test]
 fn waits_a_frame_the_wm_may_not_send_ends_the_session_and_closes_it() {
-    let mut run = Run::new();
+    let mut run = SessionRun::new();
     run.wm.send_message(&session_start());
     assert_matches!(
         "the end",
@@ -285,7 +184,7 @@ fn waits_a_frame_the_wm_may_not_send_ends_the_session_and_closes_it() {
 
 #[test]
 fn waits_a_frame_over_the_cap_ends_the_session() {
-    let mut run = Run::new();
+    let mut run = SessionRun::new();
     run.wm.send(&(FRAME_CAP + 1).to_be_bytes());
     assert_matches!(
         "the end",
@@ -296,7 +195,7 @@ fn waits_a_frame_over_the_cap_ends_the_session() {
 
 #[test]
 fn waits_the_wm_closing_its_end_ends_the_session() {
-    let mut run = Run::new();
+    let mut run = SessionRun::new();
     run.wm.close();
     assert_matches!("the end", run.ended(), SessionEnd::Closed);
 }
@@ -305,10 +204,10 @@ fn waits_the_wm_closing_its_end_ends_the_session() {
 fn waits_a_start_larger_than_the_socket_takes_is_written_whole() {
     // 8 MiB is more than a socket's buffer holds, so the write waits for
     // the socket to be writable again, which the fake's reads make it.
-    let mut run = Run::new();
+    let mut run = SessionRun::new();
     run.session.push(opened_with_title(1, 8 * 1024 * 1024));
     run.turn();
-    let Run {
+    let SessionRun {
         event_loop,
         reports,
         wm,
@@ -331,7 +230,7 @@ fn waits_a_start_larger_than_the_socket_takes_is_written_whole() {
 
 #[test]
 fn waits_a_start_over_the_frame_cap_ends_the_session() {
-    let mut run = Run::new();
+    let mut run = SessionRun::new();
     run.session.push(opened_with_title(
         1,
         usize::try_from(FRAME_CAP).expect("16 MiB"),
@@ -346,7 +245,7 @@ fn waits_a_wm_that_reads_too_slowly_is_hung() {
     // reads nothing, so the cycles pile up past 32 MiB unwritten. A real
     // WM that stops reading also stops answering, so the bound is the
     // last guard; a cycle's deadline (#56) catches a stall first.
-    let mut run = Run::new();
+    let mut run = SessionRun::new();
     for seq in 1..=5 {
         run.session.push(opened_with_title(seq, 9 * 1024 * 1024));
         run.turn();
@@ -375,7 +274,7 @@ fn waits_the_tap_hears_the_session_both_ways_and_not_the_bytes_of_the_hello() {
         seq: 9,
         commands: Vec::new(),
     };
-    let mut run = Run::tapped(
+    let mut run = SessionRun::tapped(
         frame::encode_frame(&late).expect("encode a frame"),
         Rc::<RecordingTap>::clone(&tap),
     );
