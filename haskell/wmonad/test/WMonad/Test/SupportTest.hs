@@ -8,7 +8,8 @@ import Data.ByteString.Char8 qualified as BC
 import GHC.Stack (HasCallStack)
 import Network.Socket (Family (AF_UNIX), Socket, SocketType (Stream), close, defaultProtocol, mkSocket, socketPair)
 import Network.Socket.ByteString (sendAll)
-import System.Exit (ExitCode (ExitFailure))
+import System.Environment (lookupEnv)
+import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.Posix.Signals (Handler (Ignore), installHandler, sigTERM)
 import System.Process.Typed (Process, getExitCode)
 import Test.Assert (assertContains, assertJust, assertNothing, assertStartsWith, assertThrows)
@@ -16,6 +17,7 @@ import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, HUnitFailure, testCase, (@?=))
 import WMonad.Test (unhex)
 import WMonad.Test.Bytes (BadHex (NotHexPair, OddDigits), hex, parseHex)
+import WMonad.Test.Console (sayLine)
 import WMonad.Test.Deadline (abandonAfter, within)
 import WMonad.Test.Golden (differs)
 import WMonad.Test.Socket (recvExactly, recvLine, recvUntil)
@@ -38,6 +40,7 @@ tests =
               localOption (mkTimeout 15_000_000) (testCase "a stand-in that will not stop fails at its deadline, naming the step" standInPastDeadline)
             , localOption (mkTimeout 15_000_000) (testCase "a test past its deadline stops a stand-in that ignores SIGTERM" standInDeadlineInTest)
             , testCase "a role past its deadline stops a stand-in that ignores SIGTERM" roleDeadline
+            , testCase "a stand-in writes its coverage nowhere" standInCoverage
             ]
 
 deadlinePassed :: Assertion
@@ -101,7 +104,19 @@ exactlyNoMore = do
 
 -- | Each stand-in role of these tests, and what it runs.
 standIns :: [(String, IO ())]
-standIns = [(stopsRole, holdsStdin False True), (deafRole, holdsStdin True True), (muteRole, holdsStdin True False), (hangsRole, hangs)]
+standIns = [(stopsRole, holdsStdin False True), (deafRole, holdsStdin True True), (muteRole, holdsStdin True False), (hangsRole, hangs), (tixFileRole, printTixFile)]
+
+-- | A stand-in that prints where its coverage goes.
+tixFileRole :: String
+tixFileRole = "support-prints-tix-file"
+
+-- | Print the tix file the runtime writes this program's coverage to, or nothing.
+printTixFile :: IO ()
+printTixFile = lookupEnv "HPCTIXFILE" >>= sayLine . concat
+
+-- | A stand-in writes no coverage over the test program's ('roleProcess').
+standInCoverage :: Assertion
+standInCoverage = runRoleWithin answerDeadline tixFileRole [] >>= (@?= (ExitSuccess, "/dev/null\n", ""))
 
 -- | A stand-in that stops at SIGTERM.
 stopsRole :: String
