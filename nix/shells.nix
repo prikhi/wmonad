@@ -7,6 +7,8 @@ _: {
       lib,
       rustToolchain,
       compositorLibs,
+      nestedRuntimeLibs,
+      mesaEglVendor,
       haskellPackages,
       ghcWithDeps,
       checkFastTools,
@@ -22,20 +24,6 @@ _: {
           "llvm-tools-preview"
         ];
       };
-      # Libraries the nested backend loads at run time: winit's X11 and
-      # Wayland clients, and EGL. EGL runs on Mesa from nixpkgs, because a
-      # Nix binary cannot load the host's driver libraries; on a host
-      # whose GPU Mesa does not drive, that is software rendering.
-      nestedRuntimeLibs = [
-        pkgs.libGL
-        pkgs.libxkbcommon
-        pkgs.wayland
-        pkgs.libx11
-        pkgs.libxcursor
-        pkgs.libxrandr
-        pkgs.libxi
-        pkgs.libxcb
-      ];
     in
     {
       # Just enough to mutate xtask, the check engine, its test support
@@ -55,7 +43,7 @@ _: {
           inputsFrom = [ config.pre-commit.devShell ];
           buildInputs = compositorLibs;
           LD_LIBRARY_PATH = lib.makeLibraryPath nestedRuntimeLibs;
-          __EGL_VENDOR_LIBRARY_FILENAMES = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
+          __EGL_VENDOR_LIBRARY_FILENAMES = mesaEglVendor;
           packages = [
             # First, so it comes before the GHC that the Haskell tools pull
             # in.
@@ -66,6 +54,8 @@ _: {
             pkgs.cargo-llvm-cov
             # setpriv, which the compositor tests' fake WMs run under.
             pkgs.util-linux
+            # The virtual X server the nested compositor's test draws on.
+            pkgs.xvfb
             pkgs.cargo-deny
             pkgs.cargo-insta
             pkgs.cargo-mutants

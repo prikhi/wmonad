@@ -410,7 +410,9 @@ pub fn missing_wm() -> WmCommand {
 /// and it ignores SIGTERM. A parent that ended before setpriv set the
 /// signal sends none, so the script first checks that its parent is still
 /// this test process, and exits 0 if not. Only [`Self::command`] hands it
-/// out, so every fake has that bound. Start it from the thread that
+/// out, so every fake has that bound, or [`Self::command_under_child`] for
+/// a compositor that the test runs as a child process, whose fakes check
+/// that their parent's parent is this test. Start it from the thread that
 /// outlives it: the event loop's, as the supervisor does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FakeWmProgram {
@@ -423,11 +425,26 @@ impl FakeWmProgram {
     pub fn command(&self) -> WmCommand {
         // The shell reads its parent after setpriv set the signal: a
         // parent gone by then is no longer this process.
-        let script = format!(
-            "[ \"$PPID\" = {} ] || exit 0; {}",
-            std::process::id(),
-            self.script
-        );
+        self.bound(&format!("[ \"$PPID\" = {} ]", std::process::id()))
+    }
+
+    /// The command that starts the fake from a compositor that this test
+    /// runs as a child process, such as the compositor binary: the fake's
+    /// parent is that compositor, and its parent this test. The kernel
+    /// kills the fake when the compositor's thread that started it ends.
+    #[must_use]
+    pub fn command_under_child(&self) -> WmCommand {
+        // The fourth field of /proc/PID/stat is that process's parent.
+        self.bound(&format!(
+            "[ \"$(cut -d' ' -f4 /proc/$PPID/stat)\" = {} ]",
+            std::process::id()
+        ))
+    }
+
+    /// The command that starts the fake under setpriv, once `guard`, a
+    /// shell test of its parentage, holds.
+    fn bound(&self, guard: &str) -> WmCommand {
+        let script = format!("{guard} || exit 0; {}", self.script);
         WmCommand {
             program: OsString::from("setpriv"),
             args: ["--pdeathsig", "KILL", "--", "/bin/sh", "-c", &script]

@@ -15,6 +15,23 @@
       # Libraries the compositor links against.
       compositorLibs = [ pkgs.libxkbcommon ];
 
+      # Libraries the nested backend loads at run time: winit's X11 and
+      # Wayland clients, and EGL. EGL runs on Mesa from nixpkgs, because a
+      # Nix binary cannot load the host's driver libraries; on a host
+      # whose GPU Mesa does not drive, that is software rendering.
+      nestedRuntimeLibs = [
+        pkgs.libGL
+        pkgs.libxkbcommon
+        pkgs.wayland
+        pkgs.libx11
+        pkgs.libxcursor
+        pkgs.libxrandr
+        pkgs.libxi
+        pkgs.libxcb
+      ];
+      # Mesa's EGL, which the nested backend draws with.
+      mesaEglVendor = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
+
       # The Cargo workspace's sources, for every Rust build below.
       rustSrc = lib.fileset.unions [
         ../Cargo.toml
@@ -55,16 +72,20 @@
       wmonad-crates = craneLib.cargoNextest (
         craneCheckArgs
         // {
-          # The xtask checks' tests make git repositories, and the fake
-          # WMs run under util-linux's setpriv.
+          # The xtask checks' tests make git repositories, the fake WMs
+          # run under util-linux's setpriv, and the nested compositor's
+          # test draws on Xvfb.
           nativeCheckInputs = [
             pkgs.git
             pkgs.util-linux
+            pkgs.xvfb
           ];
           # winit turns on wayland-client's run-time loading of
-          # libwayland-client, which the headless tests' client uses.
+          # libwayland-client, which the headless tests' client uses, and
+          # the nested test's compositor loads X11 and Mesa's EGL.
           preCheck = ''
-            export LD_LIBRARY_PATH=${lib.makeLibraryPath [ pkgs.wayland ]}
+            export LD_LIBRARY_PATH=${lib.makeLibraryPath nestedRuntimeLibs}
+            export __EGL_VENDOR_LIBRARY_FILENAMES=${mesaEglVendor}
           '';
           # tango's benchmarks cannot run under nextest (ADR 0039), so
           # each bench binary runs once here (`solo -s 1`), and one that
@@ -153,6 +174,8 @@
           rustToolchain
           workspaceLock
           compositorLibs
+          nestedRuntimeLibs
+          mesaEglVendor
           craneLib
           craneArgs
           xtask

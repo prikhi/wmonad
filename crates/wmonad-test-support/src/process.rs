@@ -58,6 +58,11 @@ impl Running {
             .and_then(|child| child.try_wait().ok().flatten())
     }
 
+    /// The child's stdout, if it was piped and not taken already.
+    pub fn take_stdout(&mut self) -> Option<std::process::ChildStdout> {
+        self.0.as_mut().and_then(|child| child.stdout.take())
+    }
+
     /// Wait for the child to exit.
     ///
     /// # Errors
