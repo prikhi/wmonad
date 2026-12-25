@@ -2837,6 +2837,8 @@ dependencies = [
  "test-assert",
  "tracing",
  "tracing-subscriber",
+ "wayland-client",
+ "wayland-protocols",
  "wmonad-comp",
  "wmonad-proto",
 ]

@@ -17,6 +17,8 @@ tempfile = "3.27.0"
 test-assert = { path = "../test-assert" }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["registry", "std"] }
+wayland-client = "0.31.14"
+wayland-protocols = { version = "0.32.13", features = ["client"] }
 wmonad-comp = { path = "../wmonad-comp" }
 wmonad-proto = { path = "../wmonad-proto" }
 
