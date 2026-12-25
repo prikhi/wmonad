@@ -6,11 +6,13 @@ module FrontDoorTest (tests, standIns) where
 
 import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, readTVarIO)
 import Data.ByteString qualified as BS
+import Data.Foldable (for_)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
+import GHC.Stack (HasCallStack)
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist)
-import System.Environment (getExecutablePath, withArgs)
+import System.Environment (getExecutablePath, lookupEnv, setEnv, unsetEnv, withArgs)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
@@ -58,6 +60,9 @@ tests =
             testGroup
                 "start"
                 [ testCase "wmonad --nested becomes the compositor with the built WM" startsBuilt
+                , testCase "bare wmonad under X11 starts nested" (bareStartsNested "BARE_DISPLAY" ":7")
+                , testCase "bare wmonad under Wayland starts nested" (bareStartsNested "BARE_WAYLAND_DISPLAY" "wayland-7")
+                , testCase "bare wmonad on a bare terminal exits 1 before any build" bareRefusesTerminal
                 , testCase "a failed build starts the last WM that built" startsLastGood
                 , testCase "a missing config starts the stock WM, with no build" startsStock
                 , testCase "wmonad stock-wm runs the stock WM, which says its hello" runsStock
@@ -321,7 +326,18 @@ standIns =
     [ ("front-door-nested", start Nested)
     , ("front-door-stock-wm", withArgs [stockWmRole] Cli.main)
     , ("front-door-log", withArgs ("log" : logFlags) Cli.main)
+    , ("front-door-bare", bareFrontDoor)
     ]
+
+{- | Bare @wmonad@, with @DISPLAY@ and @WAYLAND_DISPLAY@ set from
+@BARE_DISPLAY@ and @BARE_WAYLAND_DISPLAY@, and unset when those are: a
+test cannot unset a variable of the stand-in's environment otherwise.
+-}
+bareFrontDoor :: IO ()
+bareFrontDoor = do
+    for_ [("DISPLAY", "BARE_DISPLAY"), ("WAYLAND_DISPLAY", "BARE_WAYLAND_DISPLAY")] $ \(name, given) ->
+        lookupEnv given >>= maybe (unsetEnv name) (setEnv name)
+    withArgs [] Cli.main
 
 -- | The flags the @wmonad log@ stand-in is given.
 logFlags :: [String]
@@ -356,10 +372,14 @@ runFrontDoor = runFrontDoorWith []
 
 -- | 'runFrontDoor', with more variables set.
 runFrontDoorWith :: [(String, String)] -> Scratch -> IO (ExitCode, String)
-runFrontDoorWith extra (env, bin) = do
+runFrontDoorWith = runFrontDoorAs "front-door-nested"
+
+-- | 'runFrontDoorWith', as the stand-in of another role.
+runFrontDoorAs :: String -> [(String, String)] -> Scratch -> IO (ExitCode, String)
+runFrontDoorAs role extra (env, bin) = do
     (code, _, err) <-
         runRole
-            "front-door-nested"
+            role
             ( [ ("HOME", envHome env)
               , ("XDG_CONFIG_HOME", envHome env)
               , ("XDG_STATE_HOME", envHome env </> "xdg-state")
@@ -393,6 +413,32 @@ startsBuilt = withScratch $ \scratch@(env, bin) -> do
     let wm = slotBinary (layoutSlot (layoutOf (standInEnv env)))
     fakeToolCalls compositor >>= (@?= [["--nested", "--wm", wm]]) . map callArgs
     readFile wm >>= (@?= "new wm")
+
+{- | Bare @wmonad@ with the variable @given@ set to @value@, and the other
+of the two unset, becomes the compositor with the built WM, as
+@wmonad --nested@ does.
+-}
+bareStartsNested :: (HasCallStack) => String -> String -> Assertion
+bareStartsNested given value = withScratch $ \scratch@(env, bin) -> do
+    standInConfigFile env
+    _ <- fakeGhc bin
+    compositor <- fakeCompositor bin
+    (code, _) <- runFrontDoorAs "front-door-bare" [(given, value)] scratch
+    code @?= ExitSuccess
+    let wm = slotBinary (layoutSlot (layoutOf (standInEnv env)))
+    fakeToolCalls compositor >>= (@?= [["--nested", "--wm", wm]]) . map callArgs
+
+bareRefusesTerminal :: Assertion
+bareRefusesTerminal = withScratch $ \scratch@(env, bin) -> do
+    standInConfigFile env
+    ghc <- fakeGhc bin
+    compositor <- fakeCompositor bin
+    (code, err) <- runFrontDoorAs "front-door-bare" [] scratch
+    code @?= ExitFailure 1
+    assertContains "the stderr" "wmonad: error: neither DISPLAY nor WAYLAND_DISPLAY is set" err
+    assertContains "the stderr" "milestone M4a" err
+    fakeToolCalls compositor >>= (@?= [])
+    fakeToolCalls ghc >>= (@?= [])
 
 startsLastGood :: Assertion
 startsLastGood = withScratch $ \scratch@(env, bin) -> do

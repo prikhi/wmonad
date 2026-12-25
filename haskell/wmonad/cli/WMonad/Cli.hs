@@ -4,6 +4,7 @@ explicit modes, and its help text. Nothing here does IO.
 module WMonad.Cli (
     Command (..),
     Backend (..),
+    backendFromEnvironment,
     stockWmRole,
     HelpFor (..),
     parseCommand,
@@ -13,10 +14,11 @@ module WMonad.Cli (
 
 import Data.Kind (Type)
 import Data.List (intercalate)
+import Data.Maybe (isJust)
 import Data.Text qualified as T
 import System.Console.CmdArgs.Explicit (
     HelpFormat (HelpFormatDefault, HelpFormatOne),
-    Mode (modeGroupFlags, modeNames),
+    Mode (modeGroupFlags, modeHelpSuffix, modeNames),
     flagArg,
     flagHelpSimple,
     flagNone,
@@ -44,6 +46,11 @@ data Command
       Send Request
     | -- | Build the config and start the compositor on the backend.
       Start Backend
+    | {- | Build the config and start the compositor on the backend the
+      environment calls for ('backendFromEnvironment'): what bare @wmonad@
+      does.
+      -}
+      StartFromEnvironment
     | -- | Print the versions of wmonad's parts.
       ShowVersion
     | {- | Show the last session's log: the compositor's @log@ command, with
@@ -70,6 +77,21 @@ data Backend
       Nested
     deriving stock (Eq, Show)
 
+{- | The backend bare @wmonad@ starts, given the @DISPLAY@ and
+@WAYLAND_DISPLAY@ it runs under: nested when either is set, as inside X11
+or Wayland. With neither, it runs on a bare terminal, where the start on
+the graphics card itself does not exist yet, and the error says so.
+-}
+backendFromEnvironment :: Maybe String -> Maybe String -> Either String Backend
+backendFromEnvironment display waylandDisplay
+    | isJust display || isJust waylandDisplay = Right Nested
+    | otherwise =
+        Left
+            ( "neither DISPLAY nor WAYLAND_DISPLAY is set, so wmonad would start on the"
+                <> " graphics card from this terminal, which arrives in milestone M4a."
+                <> " To start a nested session, run `wmonad --nested` inside an X11 session."
+            )
+
 -- | Which help to print.
 type HelpFor :: Type
 data HelpFor
@@ -94,6 +116,7 @@ parseCommand = \case
         Parsed (ShowHelp for) -> Right (ShowHelp for)
         Parsed (Send request) -> Right (Send request)
         Parsed (Start backend) -> Right (Start backend)
+        Parsed StartFromEnvironment -> Right StartFromEnvironment
         Parsed ShowVersion -> Right ShowVersion
         Parsed RunStockWm -> Right RunStockWm
         Parsed (ShowLog args) -> Right (ShowLog args)
@@ -157,8 +180,11 @@ data MsgArgs = MsgArgs
 -- | @wmonad@ and its subcommands.
 commandLine :: Mode Parse
 commandLine =
-    (modes "wmonad" (Parsed (ShowHelp TopHelp)) "wmonad - a tiling window manager for Wayland" [logMode, msgMode, versionMode])
-        { modeGroupFlags =
+    (modes "wmonad" (Parsed StartFromEnvironment) "wmonad - a tiling window manager for Wayland" [logMode, msgMode, versionMode])
+        { modeHelpSuffix =
+            [ "With no command, wmonad builds the config in ~/.config/wmonad and starts a session: nested in a window when DISPLAY or WAYLAND_DISPLAY is set, as --nested does. Starting from a bare terminal arrives in milestone M4a."
+            ]
+        , modeGroupFlags =
             toGroup
                 [ flagNone
                     ["nested"]

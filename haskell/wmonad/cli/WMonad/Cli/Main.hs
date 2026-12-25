@@ -1,5 +1,6 @@
 {- | The @wmonad@ command. @wmonad --nested@ builds the config and starts
-the compositor with it, @wmonad msg@ sends a request to the running
+the compositor with it, bare @wmonad@ does the same where the environment
+calls for a nested session, @wmonad msg@ sends a request to the running
 compositor and prints its reply, and @wmonad log@ shows the last session's
 log. The hidden @wmonad stock-wm@ is the stock
 WM, which the front door starts when there is no config.
@@ -11,8 +12,9 @@ import Data.Text qualified as T
 import System.Environment (getArgs, lookupEnv)
 import System.Exit (ExitCode (ExitFailure), exitSuccess, exitWith)
 import WMonad (defaultConfig, wmonad)
-import WMonad.Cli (Command (RunStockWm, Send, ShowHelp, ShowLog, ShowVersion, Start), helpFor, parseCommand, refusalTeaching)
-import WMonad.Cli.Console (showError, showHelp, showReply)
+import WMonad.Cli (Command (RunStockWm, Send, ShowHelp, ShowLog, ShowVersion, Start, StartFromEnvironment), backendFromEnvironment, helpFor, parseCommand, refusalTeaching)
+import WMonad.Cli.Build (Message (Message), Severity (Failure))
+import WMonad.Cli.Console (showError, showHelp, showMessage, showReply)
 import WMonad.Cli.Log (showLog)
 import WMonad.Cli.Start (start)
 import WMonad.Cli.Version (versions)
@@ -35,9 +37,23 @@ main = do
         Right (ShowHelp for) -> showHelp (helpFor for) *> exitSuccess
         Right (Send request) -> send request
         Right (Start backend) -> start backend
+        Right StartFromEnvironment -> startFromEnvironment
         Right ShowVersion -> versions
         Right RunStockWm -> wmonad defaultConfig
         Right (ShowLog flags) -> showLog flags
+
+{- | Start on the backend the environment calls for, or say why there is
+none yet and exit 1.
+-}
+startFromEnvironment :: IO ()
+startFromEnvironment = do
+    display <- lookupEnv "DISPLAY"
+    waylandDisplay <- lookupEnv "WAYLAND_DISPLAY"
+    case backendFromEnvironment display waylandDisplay of
+        Right backend -> start backend
+        Left reason -> do
+            showMessage (Message Failure reason)
+            exitWith (ExitFailure 1)
 
 -- | Send the request to the session's compositor and print its reply.
 send :: Request -> IO ()
