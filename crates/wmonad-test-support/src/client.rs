@@ -231,18 +231,24 @@ impl Client {
     pub fn connect(headless: &mut Headless) -> Self {
         let (server_end, client_end) = UnixStream::pair().expect("socket pair");
         headless.insert_client(server_end).expect("client inserted");
-        let conn = Connection::from_socket(client_end).expect("connection");
+        let mut client = Self::on(client_end);
+        client.exchange(headless);
+        client
+    }
+
+    /// A client on `socket`, which has asked for the globals.
+    #[track_caller]
+    fn on(socket: UnixStream) -> Self {
+        let conn = assert_ok!("the Wayland connection", Connection::from_socket(socket));
         let queue = conn.new_event_queue::<Seen>();
         let registry = conn.display().get_registry(&queue.handle(), ());
-        let mut client = Self {
+        Self {
             conn,
             queue,
             registry,
             seen: Seen::default(),
             buffers: Vec::new(),
-        };
-        client.exchange(headless);
-        client
+        }
     }
 
     /// A client of the compositor in another process whose Wayland socket
@@ -255,16 +261,7 @@ impl Client {
     #[track_caller]
     pub fn connect_to(path: &Path) -> Self {
         let socket = assert_ok!("the connection to the socket", UnixStream::connect(path));
-        let conn = assert_ok!("the Wayland connection", Connection::from_socket(socket));
-        let queue = conn.new_event_queue::<Seen>();
-        let registry = conn.display().get_registry(&queue.handle(), ());
-        let mut client = Self {
-            conn,
-            queue,
-            registry,
-            seen: Seen::default(),
-            buffers: Vec::new(),
-        };
+        let mut client = Self::on(socket);
         client.roundtrip();
         client
     }
@@ -308,10 +305,10 @@ impl Client {
                 self.seen.frames
             );
             assert_ok!("the flush", self.conn.flush());
-            if let Some(guard) = self.queue.prepare_read() {
-                if readable(&guard.connection_fd(), left) {
-                    assert_ok!("the client's read", guard.read());
-                }
+            if let Some(guard) = self.queue.prepare_read()
+                && readable(&guard.connection_fd(), left)
+            {
+                assert_ok!("the client's read", guard.read());
             }
         }
     }
