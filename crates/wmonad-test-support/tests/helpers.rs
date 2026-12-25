@@ -15,7 +15,7 @@ use tempfile::TempDir;
 use test_assert::{assert_contains, assert_err, assert_ok, assert_one, assert_some, hint};
 use wmonad_comp::log::Clock as _;
 use wmonad_proto::frame;
-use wmonad_proto::generated::log::{LogFilterSet, Threshold};
+use wmonad_proto::generated::log::{Level, LogDirective, LogFilterSet, LogRecord, Threshold};
 use wmonad_proto::generated::outputs::{Connected, Rect};
 use wmonad_proto::generated::session::{Command, Event, FRAME_CAP, ManageFinish, ManageStart};
 use wmonad_proto::generated::windows::{Closed, Opened, Props, SetGeometry};
@@ -26,6 +26,7 @@ use wmonad_test_support::fs::{make_dir, mode};
 use wmonad_test_support::keys::{A, ENTER, Key, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
 use wmonad_test_support::turns::{until_filled, until_filled_within};
 use wmonad_test_support::wm::FakeWm;
+use wmonad_test_support::wm::log::{filter_set, record};
 use wmonad_test_support::wm::modes::{ModalWm, Mode, UNKNOWN_WINDOW};
 
 /// A control socket in a scratch folder that nothing has connected to yet.
@@ -71,6 +72,45 @@ fn a_key_is_its_evdev_code_and_its_xkb_code_eight_above() {
     let evdev = [LEFT_META, LEFT_SHIFT, LEFT_CTRL, Q, A, ENTER].map(Key::evdev);
     assert_eq!(evdev, [125, 42, 29, 16, 30, 28]);
     assert_eq!((LEFT_META.xkb(), Q.xkb()), (133, 24));
+}
+
+#[test]
+fn a_wm_record_has_no_fields_event_windows_or_location() {
+    assert_eq!(
+        record(Level::Warn, "wm.layout", "laid out"),
+        LogRecord {
+            level: Level::Warn,
+            target: "wm.layout".to_owned(),
+            message: "laid out".to_owned(),
+            fields: Vec::new(),
+            event: None,
+            windows: Vec::new(),
+            location: None,
+        }
+    );
+}
+
+#[test]
+fn a_filter_set_keeps_its_directives_in_order() {
+    let directive = |target: &str, threshold| LogDirective {
+        target: target.to_owned(),
+        threshold,
+    };
+    assert_eq!(
+        filter_set(
+            3,
+            Threshold::Warn,
+            &[("wm", Threshold::Trace), ("comp", Threshold::Debug)]
+        ),
+        LogFilterSet {
+            filter_generation: 3,
+            default: Threshold::Warn,
+            directives: vec![
+                directive("wm", Threshold::Trace),
+                directive("comp", Threshold::Debug),
+            ],
+        }
+    );
 }
 
 #[test]
@@ -409,14 +449,7 @@ fn waits_a_modal_wm_silent_never_answers() {
 #[test]
 fn waits_a_modal_wm_reads_past_a_log_filter_to_the_cycle() {
     let (mut compositor, mut wm) = modal();
-    send(
-        &mut compositor,
-        &LogFilterSet {
-            filter_generation: 1,
-            default: Threshold::Info,
-            directives: Vec::new(),
-        },
-    );
+    send(&mut compositor, &filter_set(1, Threshold::Info, &[]));
     start(&mut compositor, 7, vec![opened(1)]);
     assert_eq!(wm.serve(Mode::OnTime).events, [opened(1)]);
     assert_one(&hint!("the answers"), &answers(&mut compositor));
