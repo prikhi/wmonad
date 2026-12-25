@@ -26,6 +26,8 @@ pub struct Query {
     pub last: Option<usize>,
     /// Only those written at most this long ago.
     pub since: Option<SignedDuration>,
+    /// Then each new record of the running session, until it ends.
+    pub follow: bool,
 }
 
 /// What a [`show`] left out because it could not read it.
@@ -92,7 +94,7 @@ pub fn show(
 }
 
 /// Write one record in the form `query` asks for.
-fn write_one(
+pub(super) fn write_one(
     line: &mut String,
     stored: &Stored,
     query: &Query,

@@ -133,6 +133,22 @@ pub(super) struct Shared {
 }
 
 impl Shared {
+    /// An empty queue for the thread named `name`.
+    pub(super) fn new(name: &str, caps: QueueCaps) -> Self {
+        Self {
+            name: name.to_owned(),
+            caps,
+            queue: Mutex::new(Queue::default()),
+            changed: Condvar::new(),
+            thread: OnceLock::new(),
+        }
+    }
+
+    /// Whether the thread stopped, so nothing more it is given is written.
+    pub(super) fn finished(&self) -> bool {
+        lock(&self.queue).finished
+    }
+
     /// Queue `item`, dropping the oldest records past the caps. The newest
     /// record always stays.
     pub(super) fn push(&self, item: Item) {
@@ -206,7 +222,7 @@ impl Shared {
 
     /// The next item, and how many were dropped before it. `None` once the
     /// queue is closing and empty.
-    fn next(&self) -> (Option<Item>, u64) {
+    pub(super) fn next(&self) -> (Option<Item>, u64) {
         let mut q = lock(&self.queue);
         loop {
             if let Some(item) = q.items.pop_front() {
@@ -221,7 +237,7 @@ impl Shared {
         }
     }
 
-    fn retire(&self, item: &Item) {
+    pub(super) fn retire(&self, item: &Item) {
         let mut q = lock(&self.queue);
         q.retired += 1;
         q.bytes -= item.record.size();
@@ -230,7 +246,7 @@ impl Shared {
     }
 
     /// End the sink for good: everything queued counts as retired.
-    fn stop(&self, dead: bool) {
+    pub(super) fn stop(&self, dead: bool) {
         let mut q = lock(&self.queue);
         let left = q.items.len() as u64;
         q.items.clear();
@@ -257,13 +273,7 @@ impl SinkThread {
         caps: QueueCaps,
         mailbox: Arc<Mailbox>,
     ) -> io::Result<Self> {
-        let shared = Arc::new(Shared {
-            name: sink.name().to_owned(),
-            caps,
-            queue: Mutex::new(Queue::default()),
-            changed: Condvar::new(),
-            thread: OnceLock::new(),
-        });
+        let shared = Arc::new(Shared::new(sink.name(), caps));
         let theirs = Arc::clone(&shared);
         let handle = thread::Builder::new()
             .name(format!("wmonad-log-{}", shared.name))

@@ -285,7 +285,7 @@ packaged.
 | `wmonad msg dump-state` | compositor: its outputs and windows, with their places and sizes, as JSON | M0 |
 | `wmonad msg log-level [DIRECTIVES...] [--reset]` | compositor: prints, changes or resets the live log filter | M0 |
 | `wmonad msg settled` | compositor: replies once nothing the WM decides is pending | M0 |
-| `wmonad log [--json] [--last N] [--since SPAN]` | front door: `execve`s `wmonad-compositor log`, which shows the last session's file. `--follow` and the live session through the control socket come with #35, `--event N` with #63, the journal with M4b | M0 |
+| `wmonad log [--follow] [--json] [--last N] [--since SPAN]` | front door: `execve`s `wmonad-compositor log`, which shows the running session's log through the control socket, or the last session's file. `--event N` comes with #63, the journal with M4b | M0 |
 | `wmonad build [--json]` | front door. The compositor runs it on mod+q | M0 (store M2) |
 | `wmonad generations ...` | front door | M2 |
 | `wmonad check` | front door | M2 |
@@ -714,7 +714,8 @@ the caps below (ADR 0038).
 | Log hub ring | 10000 records or 4 MiB | drop oldest |
 | Each log record's message | 16 KiB | cut at a character boundary, `message_bytes` gives its length |
 | Each log sink's queue, one thread per sink | 8192 records or 4 MiB | drop oldest, then a `comp.log` warning with the count |
-| Control socket and log followers | per-client buffer | drop the client, or drop oldest with a notice |
+| Control socket clients | per-client buffer | drop the client |
+| Log followers | per-follower queue that holds the whole ring | drop oldest, then a `{"log":"dropped","count":N}` line |
 
 ## 5. The Haskell model
 
@@ -1489,13 +1490,27 @@ of its own. The numbers are a config value, the compositor's
 `FloodPolicy`.
 
 **CLI.** `wmonad log [--follow] [--json] [--event N] [--filter …]` reads
-the live session, or the last session's file or journal. Today it reads
-the last session's file, `latest.jsonl`, with `--json`, `--last N` and
-`--since SPAN`. The front door `execve`s `wmonad-compositor log`, which
-renders each record with the stderr sink's renderer, so both escape a
-record the same way. A line that is not a record, such as the
-half-written last line of a crash, is left out, and stderr says how many
-were.
+the live session, or the last session's file or journal. Today it has
+`--follow`, `--json`, `--last N` and `--since SPAN`. The front door
+`execve`s `wmonad-compositor log`, which renders each record with the
+stderr sink's renderer, so both escape a record the same way. A line that
+is not a record, such as the half-written last line of a crash, is left
+out, and stderr says how many were.
+
+The running session is the one whose control socket `WAYLAND_DISPLAY`
+names, as for `wmonad msg`. With no such socket, it is the only control
+socket in `$XDG_RUNTIME_DIR/wmonad`, so a terminal outside a nested
+session finds it too. With a running session, `wmonad log` shows the
+records its ring holds. A socket left by a session that crashed is no
+session. With none, it shows the last session's file, `latest.jsonl`, and
+with two or more and no match, the file and how to pick one. `--last`
+and `--since` cut either.
+
+`--follow` then shows each new record. With no session running, it waits
+for one to start. When the session ends, it says so on stderr and waits
+for the next one, as `tail -F` does for a file, until it is stopped.
+mod+q is no end: the compositor and its socket stay. A follower too slow
+to read loses its oldest records, and stderr says how many.
 
 `wmonad msg log-level <target>=<level>...` changes filters live. Alone, it
 prints the live filter, and with `--reset` it restores the filter the
@@ -1884,6 +1899,7 @@ allowed in the object yet:
 | `{"request":"dump-state"}` | `{"reply":"dump-state","outputs":[...],"windows":[...]}` |
 | `{"request":"log-level"}`, with `"set":"comp.input=debug"` or `"reset":true` | `{"reply":"log-level","directives":"info,comp.input=debug"}`, the live filter after the change |
 | `{"request":"settled"}` | `{"reply":"settled"}`, once nothing the WM decides is pending |
+| `{"request":"log"}`, with `"follow":true` | each record the log ring holds, as the line `latest.jsonl` has; then the connection closes, or, with `follow`, `{"log":"caught-up"}` and each new record |
 
 Nothing the WM decides is pending when the joined WM has answered every
 manage cycle and no event waits for the next one. It is not pending
@@ -1892,6 +1908,16 @@ supervisor starts it, and not once the supervisor gives up. Until then
 the `settled` reply waits, and the requests after it on the same
 connection wait behind it, so the replies keep the order of the
 requests. Tests wait on it instead of sleeping.
+
+A `log` request hands the connection to a log follower: a thread and a
+queue of its own, which holds the whole ring, so a reader that stops
+reading holds back only itself. It writes the replies still queued
+first, and the lines after the request get no reply. Past its queue it
+drops the oldest records, and the line `{"log":"dropped","count":N}`
+comes before the next one. A follower ends at its first write after its
+client goes, or when the session ends, and holds the client's place
+among the 128 until then. A compositor with no log ring refuses the
+request with `no-log`.
 
 Each output has a `name` and a `geometry` (`x`, `y`, `width`, `height`).
 Each window has an `app_id`, a `title` and a `geometry`. The app id and
