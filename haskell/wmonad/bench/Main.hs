@@ -1,7 +1,10 @@
-{- | Benchmarks of codec encode and decode (@docs/agents/testing.md@,
-"Measuring"): a manage cycle's two frames, the compositor's @ManageStart@
-and the WM's @ManageFinish@, each with one window and with many, as the
-Rust benchmarks in @crates/wmonad-proto/benches/codec.rs@ measure them.
+{- | Benchmarks of the WM's hot paths (@docs/agents/testing.md@,
+"Measuring"): codec encode and decode of a manage cycle's two frames, the
+compositor's @ManageStart@ and the WM's @ManageFinish@, each with one
+window and with many, as the Rust benchmarks in
+@crates/wmonad-proto/benches/codec.rs@ measure them; the tall layout over
+10, 100 and 1000 windows; and the core's step of one manage cycle with its
+encoded answer, on the 100 windows over nine tags of ADR 0040.
 
 A decode ends with a comparison against the message the frame came from.
 The generated types have no @NFData@, so the comparison is what forces
@@ -11,10 +14,14 @@ each round trip first, so a codec that breaks fails the run.
 module Main (main) where
 
 import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
 import Data.Text qualified as Text
 import Data.Word (Word64)
 import Test.Tasty.Bench (Benchmark, bench, bgroup, defaultMain, nf, whnf)
 import Test.Tasty.HUnit (testCase, (@?=))
+import WMonad.Core.Layout (arrange, defaultTiling, tall)
+import WMonad.Core.Layout qualified as Layout
+import WMonad.Core.Model (Model)
 import WMonad.Protocol.Generated.Outputs (Rect (Rect, rectHeight, rectWidth, rectX, rectY))
 import WMonad.Protocol.Generated.Session (
     Command (CommandSetBorder, CommandSetGeometry),
@@ -31,6 +38,7 @@ import WMonad.Protocol.Generated.Windows (
  )
 import WMonad.Protocol.Wire (Framed)
 import WMonad.Runtime.Frame (encodeFrame, frameMessage, takeFrame)
+import WMonad.Test.Cycle (cycleModel, cycleStep, heldWindows, placedWindows)
 
 main :: IO ()
 main =
@@ -42,12 +50,40 @@ main =
         , bgroup "decode ManageStart" (map (decoding windowCount) starts)
         , bgroup "encode ManageFinish" (map (encoding finishWindows) finishes)
         , bgroup "decode ManageFinish" (map (decoding finishWindows) finishes)
+        , testCase "the tall layout places every window, each with a width" $
+            map (\n -> (length (layOut n), all ((> 0) . Layout.rectWidth . snd) (layOut n))) layoutSizes
+                @?= map (,True) layoutSizes
+        , bgroup "tall layout" [bench (show n <> " windows") (whnf placedWidth n) | n <- layoutSizes]
+        , testCase "a cycle's model holds 100 windows, and its step places the shown tag's 12 once window 101 opens" $
+            fmap (\model -> (heldWindows model, let (_, effects, _) = cycleStep 1 model in placedWindows effects)) cycleModel
+                @?= Right (100, 12)
+        , bench "a manage cycle's step on 100 windows" (whnf (either (const 0) stepOnce) cycleModel)
         ]
   where
     starts = map start windows
     finishes = map finish windows
     windowCount = length . manageStartEvents
     finishWindows message = length (manageFinishCommands message) `div` 2
+
+{- | The length of one cycle's encoded answer, with the stepped model
+evaluated as the runtime evaluates it.
+-}
+stepOnce :: Model -> Int
+stepOnce model = let (stepped, _, frame) = cycleStep 1 model in stepped `seq` ByteString.length frame
+
+-- | The window counts of the layout benchmarks.
+layoutSizes :: [Int]
+layoutSizes = [10, 100, 1000]
+
+-- | Where the tall layout puts @n@ windows on a 2560 by 1440 screen.
+layOut :: Int -> [(Int, Layout.Rect)]
+layOut n = arrange tall defaultTiling (Layout.Rect 0 0 2560 1440) [1 .. n]
+
+{- | The sum of the windows' widths, which evaluates every place: a rectangle's
+fields are strict.
+-}
+placedWidth :: Int -> Int
+placedWidth = sum . map (Layout.rectWidth . snd) . layOut
 
 -- | Windows in a cycle: one, and as many as a busy session opens at once.
 windows :: [Word64]
