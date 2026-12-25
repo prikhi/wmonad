@@ -147,6 +147,8 @@ pub enum Heard {
     Dropped(u64),
     /// The ring's records are out.
     CaughtUp,
+    /// A notice about the log, with its text.
+    Notice(String),
     /// A gated probe waits at its gate before a record.
     AtGate,
     /// The follower ended: its thread let it go.
@@ -226,6 +228,10 @@ impl Follower for FollowerProbe {
 
     fn caught_up(&mut self) -> io::Result<()> {
         self.hear(Heard::CaughtUp)
+    }
+
+    fn notice(&mut self, text: &str) -> io::Result<()> {
+        self.hear(Heard::Notice(text.to_owned()))
     }
 }
 

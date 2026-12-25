@@ -286,7 +286,7 @@ packaged.
 | `wmonad msg dump-state` | compositor: its outputs and windows, with their places and sizes, as JSON | M0 |
 | `wmonad msg log-level [DIRECTIVES...] [--reset]` | compositor: prints, changes or resets the live log filter | M0 |
 | `wmonad msg settled` | compositor: replies once nothing the WM decides is pending | M0 |
-| `wmonad log [--follow] [--json] [--last N] [--since SPAN]` | front door: `execve`s `wmonad-compositor log`, which shows the running session's log through the control socket, or the last session's file. `--event N` comes with #63, the journal with M4b | M0 |
+| `wmonad log [--follow] [--filter DIRECTIVES] [--json] [--last N] [--since SPAN]` | front door: `execve`s `wmonad-compositor log`, which shows the running session's log through the control socket, or the last session's file. `--event N` comes with #63, the journal with M4b | M0 |
 | `wmonad build [--json]` | front door. The compositor runs it on mod+q | M0 (store M2) |
 | `wmonad generations ...` | front door | M2 |
 | `wmonad check` | front door | M2 |
@@ -1522,7 +1522,8 @@ of its own. The numbers are a config value, the compositor's
 
 **CLI.** `wmonad log [--follow] [--json] [--event N] [--filter …]` reads
 the live session, or the last session's file or journal. Today it has
-`--follow`, `--json`, `--last N` and `--since SPAN`. The front door
+`--follow`, `--filter`, `--json`, `--last N` and
+`--since SPAN`. The front door
 `execve`s `wmonad-compositor log`, which renders each record with the
 stderr sink's renderer, so both escape a record the same way. A line that
 is not a record, such as the half-written last line of a crash, is left
@@ -1542,6 +1543,25 @@ for one to start. When the session ends, it says so on stderr and waits
 for the next one, as `tail -F` does for a file, until it is stopped.
 mod+q is no end: the compositor and its socket stay. A follower too slow
 to read loses its oldest records, and stderr says how many.
+
+`--filter DIRECTIVES` shows only the records that the directives let
+through, such as `--filter wm.layout=trace`. The directives read as
+`wmonad msg log-level`'s, and a target they do not name is not shown, so
+`--filter info,wm.layout=trace` shows what the session keeps and the
+layout's trace. Without `--follow`, it narrows the ring or the file,
+which hold only what the session's filter let through. With `--follow`,
+the session also makes the new records the directives let through, while
+the follower is connected. The compositor then makes what the session's
+filter or any follower's lets through. The WM gets that union as a new
+filter generation each time a follower with a filter connects or hangs
+up. A WM whose filter is lowered for a flood stays lowered through such
+a change. A follower with a filter may not see the flood guard's own
+records. So stderr says when a lowering starts and ends, and that one
+lasts as the follower connects. The ring, the file and stderr keep only
+what the session's filter lets through, and no other follower gets the
+raised records. The 256 targets a filter keeps count the session's and
+the followers' together, and a follower whose filter would pass them is
+refused.
 
 `wmonad msg log-level <target>=<level>...` changes filters live. Alone, it
 prints the live filter, and with `--reset` it restores the filter the
@@ -1930,7 +1950,7 @@ allowed in the object yet:
 | `{"request":"dump-state"}` | `{"reply":"dump-state","outputs":[...],"windows":[...]}` |
 | `{"request":"log-level"}`, with `"set":"comp.input=debug"` or `"reset":true` | `{"reply":"log-level","directives":"info,comp.input=debug"}`, the live filter after the change |
 | `{"request":"settled"}` | `{"reply":"settled"}`, once nothing the WM decides is pending |
-| `{"request":"log"}`, with `"follow":true` | each record the log ring holds, as the line `latest.jsonl` has; then the connection closes, or, with `follow`, `{"log":"caught-up"}` and each new record |
+| `{"request":"log"}`, with `"follow":true`, and `"filter":"wm.layout=trace"` | each record the log ring holds, as the line `latest.jsonl` has; then the connection closes, or, with `follow`, `{"log":"caught-up"}` and each new record; with `filter`, only the records it lets through |
 
 Nothing the WM decides is pending when the joined WM has answered every
 manage cycle and no event waits for the next one. It is not pending
@@ -1947,10 +1967,17 @@ queue of its own, which holds the whole ring, so a reader that stops
 reading holds back only itself. It writes the replies still queued
 first, and the lines after the request get no reply. Past its queue it
 drops the oldest records, and the line `{"log":"dropped","count":N}`
-comes before the next one. A follower ends at its first write after its
-client goes, or when the session ends, and holds the client's place
-among the 128 until then. A compositor with no log ring refuses the
-request with `no-log`.
+comes before the next one. A notice about the log, such as that the WM's
+filter is lowered for a flood, comes as
+`{"log":"notice","message":...}`. A follower that follows ends when its
+client hangs up, which the event loop watches for, even if it has
+nothing to write. A client that only shuts down its writing still
+follows. One that only reads the ring ends at its first write after its
+client goes. Either ends when the session ends, and holds the client's
+place among the 128 until then. A `filter` narrows what the request gets
+to what it lets through, the ring's records included. Directives that do
+not parse, or that would pass the 256 targets, get `directive`. A
+compositor with no log ring refuses the request with `no-log`.
 
 Each output has a `name` and a `geometry` (`x`, `y`, `width`, `height`).
 Each window has an `app_id`, a `title` and a `geometry`. The app id and

@@ -7,14 +7,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use test_assert::{assert_ok, hint};
-use wmonad_comp::log::{FloodPolicy, Level, LiveFilter, LogRecord, Value};
+use test_assert::{assert_not_elem, assert_ok, hint};
+use wmonad_comp::log::{Caps, FloodPolicy, Hub, Level, LiveFilter, LogRecord, Value};
 use wmonad_proto::generated::log::{
     Level as WireLevel, LogBatch, LogDirective, LogFilterSet, Threshold,
 };
 use wmonad_proto::generated::session::ManageStart;
 use wmonad_test_support::clock::FakeClock;
-use wmonad_test_support::control::Fixture;
+use wmonad_test_support::control::{Fixture, follower_lines};
 use wmonad_test_support::log::{capture, field, of_target};
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::FakeWm;
@@ -39,21 +39,35 @@ const LIVE: &str = "info,wm=debug,wm.layout=trace";
 const LOWERED: &str = "the WM's log flooded; the filter it is sent is lowered to info";
 const RESTORED: &str = "the WM gets the live log filter back";
 
-/// A compositor with the live filter `live` and the flood policy
-/// [`POLICY`], a fake WM joined to it on a fake clock, and the clock. The
-/// WM has read its first filter and its first cycle.
+/// A compositor with the live filter `live`, a log hub that keeps to it
+/// and the flood policy [`POLICY`], a fake WM joined to it on a fake
+/// clock, and the clock. The WM has read its first filter and its first
+/// cycle.
 #[track_caller]
 fn flooding_fixture(live: &str) -> (Fixture, FakeWm, FakeClock) {
     let mut fixture = Fixture::new();
-    fixture.headless.set_log_filter(LiveFilter::new(assert_ok(
-        &hint!("the live directives"),
-        live.parse(),
-    )));
+    let filter = LiveFilter::new(assert_ok(&hint!("the live directives"), live.parse()));
+    fixture.headless.set_log_hub(Hub::filtered(
+        FakeClock::at(jiff::Timestamp::UNIX_EPOCH),
+        Caps::default(),
+        filter.clone(),
+    ));
+    fixture.headless.set_log_filter(filter);
     fixture.headless.set_flood_policy(POLICY);
     let clock = FakeClock::at(jiff::Timestamp::UNIX_EPOCH);
     let wm = join(&mut fixture, &clock);
     (fixture, wm, clock)
 }
+
+/// A log follower's request with its own filter.
+const FOLLOW_LAYOUT: &str =
+    "{\"request\":\"log\",\"follow\":true,\"filter\":\"wm.layout=trace\"}\n";
+
+/// What a filtered follower reads as the WM's filter is lowered.
+const LOWERED_NOTICE: &str = "log:notice the WM's log flooded, so the WM makes no records above info for a while; those this filter asks for come back once the flood guard's window ends";
+
+/// What a filtered follower reads as the lowering ends.
+const RESTORED_NOTICE: &str = "log:notice the flood guard's window ended: the WM makes the records this filter asks for again";
 
 /// Join a fake WM on `clock`, and read its first filter and cycle.
 #[track_caller]
@@ -255,4 +269,45 @@ fn waits_log_flood_a_wm_that_joins_after_a_lowering_gets_the_live_filter() {
     let _first: ManageStart = next.read_message();
     send_batch(&mut fixture, &mut next, FLOOD - 1, 0);
     assert!(!next.has_input(), "no filter is sent before its own flood");
+}
+
+/// A follower with a filter of its own hears of a lowering, which its
+/// filter keeps the flood guard's own records from: as it starts, as a
+/// follower connects while it lasts, and as it ends.
+#[test]
+fn waits_log_flood_a_filtered_follower_hears_of_a_lowering_and_its_end() {
+    let (mut fixture, mut wm, clock) = flooding_fixture(LIVE);
+    let mut early = fixture.connect_sending(FOLLOW_LAYOUT);
+    follower_lines(&mut early, &mut fixture.headless, |said, _| {
+        said.last().is_some_and(|last| last == "log:caught-up")
+    });
+    until_sent("the filter with the follower's", &mut fixture, &wm);
+    assert_eq!(wm.read_message::<LogFilterSet>(), live(2));
+    send_batch(&mut fixture, &mut wm, FLOOD, 0);
+    assert_eq!(wm.read_message::<LogFilterSet>(), lowered(3));
+    // The flood's own records reach it too; the notice comes among them.
+    follower_lines(&mut early, &mut fixture.headless, |said, _| {
+        said.iter().any(|line| line == LOWERED_NOTICE)
+    });
+    // One that connects while the lowering lasts hears of it at once.
+    let mut late = fixture.connect_sending(FOLLOW_LAYOUT);
+    follower_lines(&mut late, &mut fixture.headless, |said, _| {
+        said.iter().any(|line| line == LOWERED_NOTICE)
+    });
+    until_sent("the filter with the late follower's", &mut fixture, &wm);
+    assert_eq!(wm.read_message::<LogFilterSet>(), lowered(4));
+    clock.advance(POLICY.window);
+    until_sent("the live filter after the window", &mut fixture, &wm);
+    assert_eq!(wm.read_message::<LogFilterSet>(), live(5));
+    for control in [&mut early, &mut late] {
+        let said = follower_lines(control, &mut fixture.headless, |said, _| {
+            said.iter().any(|line| line == RESTORED_NOTICE)
+        });
+        // Positive control: the lowering is told once, as it starts.
+        assert_not_elem!(
+            "the lines after the lowering",
+            &LOWERED_NOTICE.to_owned(),
+            &said
+        );
+    }
 }

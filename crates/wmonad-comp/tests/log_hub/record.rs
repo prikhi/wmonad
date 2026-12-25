@@ -87,8 +87,8 @@ fn well_formed_targets_are_taken() {
 #[test]
 fn records_are_numbered_from_one() {
     let hub = Hub::new(FakeClock::at(wall0()));
-    assert_eq!(hub.record(Process::Comp, draft("a")), 1);
-    assert_eq!(hub.record(Process::Wm, draft("b")), 2);
+    assert_eq!(hub.record(Process::Comp, draft("a")), Some(1));
+    assert_eq!(hub.record(Process::Wm, draft("b")), Some(2));
     let ring = hub.ring();
     assert_eq!(
         ring.iter()

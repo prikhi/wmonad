@@ -10,6 +10,10 @@
 //!
 //! The live filter starts from `WMONAD_LOG`, or the built-in default, and
 //! `wmonad msg log-level` changes or resets it while the compositor runs.
+//! That is the session's filter, which the file and the other sinks keep
+//! to. The log's producers make what the session's filter or a log
+//! follower's lets through: the effective filter, their union. The hub
+//! then gives each record to those it is for.
 
 use std::fmt;
 use std::str::FromStr;
@@ -44,8 +48,11 @@ pub enum DirectiveError {
         /// The directive.
         directive: String,
     },
-    /// The live filter would hold more targets than it keeps.
-    #[error("the filter holds at most {LIVE_TARGETS} targets; reset it, or name fewer")]
+    /// The live filter, with the log followers' filters, would hold more
+    /// targets than it keeps.
+    #[error(
+        "the session's filter and the log followers' hold at most {LIVE_TARGETS} targets together; reset it, or name fewer"
+    )]
     TooMany,
     /// The level is not one of `off`, `error`, `warn`, `info`, `debug` and
     /// `trace`.
@@ -79,9 +86,10 @@ pub enum DirectiveError {
 /// "Targets").
 const ROOTS: [&str; 4] = ["comp", "smithay", "wm", "user"];
 
-/// The most targets a live filter keeps, so a loop of changes cannot make
-/// each callsite check slower without end.
-pub(crate) const LIVE_TARGETS: usize = 256;
+/// The most targets the effective filter keeps, the session's and the log
+/// followers' together, so a loop of changes cannot make each callsite
+/// check slower without end.
+pub const LIVE_TARGETS: usize = 256;
 
 /// The characters of `tracing`'s span, field and regex directives, none of
 /// which a dotted target holds.
@@ -108,6 +116,19 @@ fn level(text: &str) -> Option<LevelFilter> {
 pub struct Change {
     default: Option<LevelFilter>,
     targets: Vec<(Target, LevelFilter)>,
+}
+
+impl Change {
+    /// The directives of a log follower's own filter: what it names, and
+    /// nothing else. With no directive that sets the default, a target it
+    /// does not name adds nothing.
+    #[must_use]
+    pub fn interest(self) -> Directives {
+        Directives {
+            default: self.default.unwrap_or(LevelFilter::OFF),
+            targets: self.targets,
+        }
+    }
 }
 
 impl FromStr for Directives {
@@ -252,6 +273,34 @@ impl Directives {
             .map(|(_, lvl)| *lvl)
             .fold(self.default, LevelFilter::max)
     }
+
+    /// Whether a record at `level` for `target` passes these directives.
+    #[must_use]
+    pub fn lets(&self, level: tracing::Level, target: &str) -> bool {
+        level <= self.level_for(target)
+    }
+
+    /// The directives that let a record through when `self` or `other`
+    /// does: for every target, the more verbose of the two levels. Each
+    /// target either names gets the level both give it; a target neither
+    /// names falls under one of those or under the louder default, as it
+    /// did in both.
+    #[must_use]
+    pub fn union(&self, other: &Self) -> Self {
+        let mut targets: Vec<(Target, LevelFilter)> = Vec::new();
+        for (target, _) in self.targets.iter().chain(&other.targets) {
+            if !targets.iter().any(|(known, _)| known == target) {
+                let lvl = self
+                    .level_for(target.as_str())
+                    .max(other.level_for(target.as_str()));
+                targets.push((target.clone(), lvl));
+            }
+        }
+        Self {
+            default: self.default.max(other.default),
+            targets,
+        }
+    }
 }
 
 /// Make a change seen: callsites ask the filter again, and the `log`
@@ -272,7 +321,8 @@ fn covers(directive: &str, target: &str) -> bool {
 }
 
 /// The compositor's filter, which `wmonad msg log-level` changes while it
-/// runs. Clones share one filter.
+/// runs, and the log followers' filters, which the hub sets. Clones share
+/// one filter.
 #[derive(Clone, Debug)]
 pub struct LiveFilter {
     inner: Arc<RwLock<Live>>,
@@ -282,8 +332,28 @@ pub struct LiveFilter {
 struct Live {
     /// What the compositor started with, which a reset restores.
     base: Directives,
-    /// What it filters by now.
+    /// What the session keeps now.
     now: Directives,
+    /// The union of the log followers' own filters, if one has a filter.
+    followers: Option<Directives>,
+    /// What the producers make: `now`, with `followers` when there are
+    /// some. Made again on each change to either.
+    effective: Directives,
+}
+
+/// `now` with `followers`.
+fn with_followers(now: &Directives, followers: Option<&Directives>) -> Directives {
+    followers.map_or_else(|| now.clone(), |theirs| now.union(theirs))
+}
+
+/// `now` with `followers`, or a refusal when that holds more than
+/// [`LIVE_TARGETS`] targets.
+fn capped(now: &Directives, followers: Option<&Directives>) -> Result<Directives, DirectiveError> {
+    let effective = with_followers(now, followers);
+    if effective.targets.len() > LIVE_TARGETS {
+        return Err(DirectiveError::TooMany);
+    }
+    Ok(effective)
 }
 
 impl LiveFilter {
@@ -293,12 +363,14 @@ impl LiveFilter {
         Self {
             inner: Arc::new(RwLock::new(Live {
                 now: base.clone(),
+                effective: base.clone(),
+                followers: None,
                 base,
             })),
         }
     }
 
-    /// What the filter keeps now.
+    /// What the session keeps now.
     #[must_use]
     pub fn current(&self) -> Directives {
         self.inner
@@ -308,15 +380,27 @@ impl LiveFilter {
             .clone()
     }
 
-    /// Apply `change` on top of what the filter keeps now, and return the
+    /// What the producers make now: the session's filter, with the log
+    /// followers' when they have some.
+    #[must_use]
+    pub fn effective(&self) -> Directives {
+        self.inner
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .effective
+            .clone()
+    }
+
+    /// Apply `change` on top of what the session keeps now, and return the
     /// result.
     ///
     /// # Errors
     ///
     /// Refuses a change that would leave more than [`LIVE_TARGETS`]
-    /// targets, and keeps the filter as it was.
+    /// targets with the followers' filters, and keeps the filter as it
+    /// was.
     pub fn change(&self, change: &Change) -> Result<Directives, DirectiveError> {
-        let now = {
+        let (now, effective) = {
             let mut live = self.inner.write().unwrap_or_else(PoisonError::into_inner);
             let mut next = live.now.clone();
             if let Some(default) = change.default {
@@ -326,25 +410,76 @@ impl LiveFilter {
                 next.targets.retain(|(known, _)| known != target);
                 next.targets.push((target.clone(), *lvl));
             }
-            if next.targets.len() > LIVE_TARGETS {
-                return Err(DirectiveError::TooMany);
-            }
+            live.effective = capped(&next, live.followers.as_ref())?;
             live.now = next;
-            live.now.clone()
+            (live.now.clone(), live.effective.clone())
         };
-        applied(&now);
+        applied(&effective);
         Ok(now)
     }
 
     /// Go back to what the compositor started with, and return it.
     pub fn reset(&self) -> Directives {
-        let now = {
+        let (now, effective) = {
             let mut live = self.inner.write().unwrap_or_else(PoisonError::into_inner);
             live.now = live.base.clone();
-            live.now.clone()
+            // Uncapped: the base and the followers' filters are each
+            // bounded, and a reset is never refused.
+            live.effective = with_followers(&live.now, live.followers.as_ref());
+            (live.now.clone(), live.effective.clone())
         };
-        applied(&now);
+        applied(&effective);
         now
+    }
+
+    /// Set the union of the log followers' own filters, as one joins.
+    /// Only the hub calls this, as followers come and go.
+    ///
+    /// # Errors
+    ///
+    /// Refuses followers' filters that would leave more than
+    /// [`LIVE_TARGETS`] targets with the session's, and keeps the filter
+    /// as it was.
+    pub(crate) fn try_set_followers(
+        &self,
+        followers: Option<Directives>,
+    ) -> Result<(), DirectiveError> {
+        let effective = {
+            let mut live = self.inner.write().unwrap_or_else(PoisonError::into_inner);
+            live.effective = capped(&live.now, followers.as_ref())?;
+            live.followers = followers;
+            live.effective.clone()
+        };
+        applied(&effective);
+        Ok(())
+    }
+
+    /// Whether the live filter would take `followers` as the union of the
+    /// log followers' own filters, without setting it.
+    ///
+    /// # Errors
+    ///
+    /// As [`LiveFilter::try_set_followers`] would refuse them.
+    pub(crate) fn fits(&self, followers: &Directives) -> Result<(), DirectiveError> {
+        let live = self.inner.read().unwrap_or_else(PoisonError::into_inner);
+        capped(&live.now, Some(followers)).map(drop)
+    }
+
+    /// Set the union of the log followers' own filters, `None` when no
+    /// follower has one, as one leaves: never refused, since it holds no
+    /// more than before. Setting the union it has changes nothing.
+    pub(crate) fn set_followers(&self, followers: Option<Directives>) {
+        let effective = {
+            let mut live = self.inner.write().unwrap_or_else(PoisonError::into_inner);
+            // An unchanged union needs no rebuild of the callsites' cache.
+            if live.followers == followers {
+                return;
+            }
+            live.effective = with_followers(&live.now, followers.as_ref());
+            live.followers = followers;
+            live.effective.clone()
+        };
+        applied(&effective);
     }
 
     // This maps the target and takes the lock on every call, which is fine
@@ -357,11 +492,20 @@ impl LiveFilter {
         self.lets(*meta.level(), target.as_str())
     }
 
-    /// Whether a record at `level` for `target` passes the filter now.
+    /// Whether a producer makes a record at `level` for `target` now: the
+    /// effective filter lets it through.
     #[must_use]
     pub fn lets(&self, level: tracing::Level, target: &str) -> bool {
         let live = self.inner.read().unwrap_or_else(PoisonError::into_inner);
-        level <= live.now.level_for(target)
+        live.effective.lets(level, target)
+    }
+
+    /// Whether the session keeps a record at `level` for `target` now: its
+    /// own filter lets it through.
+    #[must_use]
+    pub fn keeps(&self, level: tracing::Level, target: &str) -> bool {
+        let live = self.inner.read().unwrap_or_else(PoisonError::into_inner);
+        live.now.lets(level, target)
     }
 }
 
@@ -384,7 +528,7 @@ impl<S: Subscriber> Filter<S> for LiveFilter {
             self.inner
                 .read()
                 .unwrap_or_else(PoisonError::into_inner)
-                .now
+                .effective
                 .most_verbose(),
         )
     }
@@ -650,10 +794,140 @@ mod tests {
         );
     }
 
+    /// Directives over a few short targets, so that two of them overlap.
+    fn some_directives() -> impl proptest::strategy::Strategy<Value = Directives> {
+        use proptest::prelude::*;
+        let level = prop_oneof![
+            Just(LevelFilter::OFF),
+            Just(LevelFilter::ERROR),
+            Just(LevelFilter::WARN),
+            Just(LevelFilter::INFO),
+            Just(LevelFilter::DEBUG),
+            Just(LevelFilter::TRACE),
+        ];
+        let target = proptest::sample::select(vec![
+            "comp", "comp.a", "comp.a.b", "comp.b", "wm", "wm.a", "wm.a.b",
+        ]);
+        (
+            level.clone(),
+            proptest::collection::vec((target, level), 0..5),
+        )
+            .prop_map(|(default, targets)| Directives {
+                default,
+                targets: targets
+                    .into_iter()
+                    .map(|(t, l)| (Target::new(t).unwrap(), l))
+                    .collect(),
+            })
+    }
+
+    proptest::proptest! {
+        /// For every target, the union lets through the more verbose of
+        /// the two levels, targets that neither names included.
+        #[test]
+        fn a_union_lets_through_what_either_lets_through(
+            a in some_directives(),
+            b in some_directives(),
+        ) {
+            let both = a.union(&b);
+            for target in [
+                "comp", "comp.a", "comp.a.b", "comp.a.b.c", "comp.ab", "comp.b",
+                "comp.c", "wm", "wm.a", "wm.a.b", "wm.b", "smithay", "user.x",
+            ] {
+                proptest::prop_assert_eq!(
+                    both.level_for(target),
+                    a.level_for(target).max(b.level_for(target)),
+                    "{}", target
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_followers_interest_names_only_what_it_names() {
+        assert_eq!(
+            change("wm.layout=trace").interest().to_string(),
+            "off,wm.layout=trace"
+        );
+        assert_eq!(
+            change("debug,wm=trace").interest().to_string(),
+            "debug,wm=trace"
+        );
+    }
+
+    #[test]
+    fn followers_raise_what_producers_make_but_not_what_the_session_keeps() {
+        let live = LiveFilter::new(parsed("warn,comp.input=debug"));
+        live.try_set_followers(Some(change("wm.layout=trace").interest()))
+            .unwrap();
+        assert!(live.lets(tracing::Level::TRACE, "wm.layout.tall"));
+        assert!(!live.keeps(tracing::Level::TRACE, "wm.layout.tall"));
+        // Positive control: what the session keeps, both make and keep.
+        assert!(live.lets(tracing::Level::DEBUG, "comp.input"));
+        assert!(live.keeps(tracing::Level::DEBUG, "comp.input"));
+        assert_eq!(live.current().to_string(), "warn,comp.input=debug");
+        assert_eq!(
+            live.effective().to_string(),
+            "warn,comp.input=debug,wm.layout=trace"
+        );
+        // A change and a reset of the session's filter keep the followers'.
+        live.change(&change("error")).unwrap();
+        assert_eq!(
+            live.effective().to_string(),
+            "error,comp.input=debug,wm.layout=trace"
+        );
+        live.reset();
+        assert!(live.lets(tracing::Level::TRACE, "wm.layout"));
+        live.set_followers(None);
+        assert!(!live.lets(tracing::Level::TRACE, "wm.layout"));
+        assert_eq!(live.effective(), live.current());
+    }
+
+    #[test]
+    fn followers_and_the_session_keep_at_most_so_many_targets_together() {
+        let many = |from: usize, count: usize| -> Change {
+            change(
+                &(from..from + count)
+                    .map(|n| format!("wm.t{n}=trace"))
+                    .collect::<Vec<_>>()
+                    .join(","),
+            )
+        };
+        let live = LiveFilter::new(parsed("info,comp.a=debug"));
+        // Positive control: the followers may fill what the session leaves.
+        live.try_set_followers(Some(many(0, LIVE_TARGETS - 1).interest()))
+            .unwrap();
+        assert_eq!(
+            live.try_set_followers(Some(many(0, LIVE_TARGETS).interest())),
+            Err(DirectiveError::TooMany)
+        );
+        // The refused followers changed nothing.
+        assert!(!live.lets(tracing::Level::TRACE, &format!("wm.t{}", LIVE_TARGETS - 1)));
+        assert!(live.lets(tracing::Level::TRACE, "wm.t0"));
+        // A session change that would go past the most with them is refused.
+        assert_eq!(
+            live.change(&change("comp.b=debug")),
+            Err(DirectiveError::TooMany)
+        );
+        assert_eq!(live.current().to_string(), "info,comp.a=debug");
+    }
+
     #[test]
     fn the_hint_is_the_most_verbose_level() {
         assert_eq!(parsed("warn,comp=trace").most_verbose(), LevelFilter::TRACE);
         assert_eq!(parsed("off").most_verbose(), LevelFilter::OFF);
+    }
+
+    #[test]
+    fn the_hint_counts_the_followers_filters() {
+        let live = LiveFilter::new(parsed("warn"));
+        let hint = |filter: &LiveFilter| {
+            <LiveFilter as Filter<tracing_subscriber::Registry>>::max_level_hint(filter)
+        };
+        assert_eq!(hint(&live), Some(LevelFilter::WARN));
+        live.try_set_followers(Some(change("wm=trace").interest()))
+            .unwrap();
+        assert_eq!(hint(&live), Some(LevelFilter::TRACE));
     }
 
     #[test]

@@ -40,6 +40,14 @@ use crate::held::toplevel_names;
 use crate::log::{Clock, Due, FloodGuard, FloodPolicy, Process, ResetCause, SystemClock};
 use crate::state::{Comp, Session};
 
+/// The notice a log follower with a filter gets when the WM's filter is
+/// lowered for a flood.
+pub(crate) const LOWERED_NOTE: &str = "the WM's log flooded, so the WM makes no records above info for a while; those this filter asks for come back once the flood guard's window ends";
+
+/// The notice a log follower with a filter gets when the lowering ends.
+pub(crate) const RESTORED_NOTE: &str =
+    "the flood guard's window ended: the WM makes the records this filter asks for again";
+
 /// The WM's session, if one is joined, and the windows it knows by id.
 pub(crate) struct WmLink {
     session: Option<WmSession<Session>>,
@@ -65,14 +73,29 @@ pub(crate) struct WmLink {
     flood: Option<Flood>,
     /// What the flood guard of each WM that joins keeps to.
     pub(crate) flood_policy: FloodPolicy,
-    /// The generation of the last log filter sent to a WM. Each filter
-    /// sent gets the next, so a batch names the filter it was made under.
-    sent_generation: u64,
-    /// Whether the live filter, as last sent, lets a target of the WM log
-    /// above `info`, so that lowering it would change what the WM is
+    /// What the last log filter sent to a WM was.
+    sent: SentFilter,
+}
+
+/// The last log filter sent to a WM, as the WM's batches and the flood
+/// guard read it.
+#[derive(Debug, Default)]
+struct SentFilter {
+    /// Its generation. Each filter sent gets the next, so a batch names
+    /// the filter it was made under.
+    generation: u64,
+    /// The last generation sent while a log follower's filter raised the
+    /// effective filter above the session's, or 0. A batch of a later
+    /// generation holds only records the session's filter let through.
+    raised: u64,
+    /// Whether it was lowered for a flood, as the log followers with
+    /// filters were last told.
+    lowered: bool,
+    /// Whether the effective filter, as last sent, lets a target of the WM
+    /// log above `info`, so that lowering it would change what the WM is
     /// sent. Kept with each send, since each change to the live filter
-    /// (the control socket's `log-level`) and each join sends one, and
-    /// read for each batch.
+    /// (the control socket's `log-level`), each follower's filter and each
+    /// join sends one, and read for each batch.
     lowerable: bool,
 }
 
@@ -90,8 +113,7 @@ impl Default for WmLink {
             next: 1,
             flood: None,
             flood_policy: FloodPolicy::default(),
-            sent_generation: 0,
-            lowerable: false,
+            sent: SentFilter::default(),
         }
     }
 }
@@ -288,24 +310,42 @@ impl Comp {
         }
     }
 
-    /// Send the joined WM the live log filter, if there are both, lowered
-    /// to `info` while its flood guard says so, as the next generation.
+    /// Send the joined WM the effective log filter, the session's with the
+    /// log followers', if there are both, lowered to `info` while its flood
+    /// guard says so, as the next generation.
     pub(crate) fn send_wm_log_filter(&mut self) {
         let (Some(_), Some(filter)) = (&self.wm.session, &self.log_filter) else {
             return;
         };
-        let live = filter.current();
-        self.wm.lowerable = log::wm_above(&live, LevelFilter::INFO);
+        let live = filter.effective();
+        let raised = live != filter.current();
+        self.wm.sent.lowerable = log::wm_above(&live, LevelFilter::INFO);
         let lowered = self.wm.flood.as_ref().is_some_and(|f| f.guard.lowered());
         let directives = if lowered {
             live.at_most(LevelFilter::INFO)
         } else {
             live
         };
-        self.wm.sent_generation += 1;
-        if let Some(session) = &self.wm.session {
-            session.send_log_filter(&log::filter_set(self.wm.sent_generation, &directives));
+        self.wm.sent.generation += 1;
+        if raised {
+            self.wm.sent.raised = self.wm.sent.generation;
         }
+        if lowered != self.wm.sent.lowered {
+            self.wm.sent.lowered = lowered;
+            // A follower's filter may keep the flood guard's own records
+            // from it, so it hears of the lowering this way.
+            if let Some(hub) = &self.log_hub {
+                hub.notify_filtered(if lowered { LOWERED_NOTE } else { RESTORED_NOTE });
+            }
+        }
+        if let Some(session) = &self.wm.session {
+            session.send_log_filter(&log::filter_set(self.wm.sent.generation, &directives));
+        }
+    }
+
+    /// Whether the joined WM was last sent a filter lowered for a flood.
+    pub(crate) const fn wm_log_lowered(&self) -> bool {
+        self.wm.sent.lowered
     }
 
     /// Start the joined WM's flood guard over, as after a change to the live
@@ -322,7 +362,7 @@ impl Comp {
     fn watch_flood(&mut self, records: u64) {
         // A flood at `info` or quieter is of records the lowering could
         // not stop: the WM's queue and its drop warning handle it.
-        if !self.wm.lowerable {
+        if !self.wm.sent.lowerable {
             return;
         }
         let Some(flood) = &mut self.wm.flood else {
@@ -380,8 +420,11 @@ impl Comp {
 
     /// Merge the WM's log records into the hub, then the compositor's
     /// warnings about them. Without a hub, as in tests, the records are
-    /// dropped and the warnings logged.
+    /// dropped and the warnings logged. Only a batch made under a filter
+    /// that a log follower raised is judged by the session's filter: the
+    /// WM made any other under the session's own.
     fn merge_wm_records(&self, batch: LogBatch) {
+        let judged = batch.filter_generation <= self.wm.sent.raised;
         let dropped = batch.dropped;
         let (drafts, bad) = log::drafts(batch);
         let warnings = log::warnings(dropped, bad);
@@ -396,10 +439,14 @@ impl Comp {
             return;
         };
         for draft in drafts {
-            hub.record(Process::Wm, draft);
+            if judged {
+                hub.record(Process::Wm, draft);
+            } else {
+                hub.record_kept(Process::Wm, draft);
+            }
         }
         for warning in warnings {
-            hub.record(Process::Comp, warning);
+            hub.record_kept(Process::Comp, warning);
         }
     }
 

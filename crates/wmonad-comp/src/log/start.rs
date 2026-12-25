@@ -11,7 +11,7 @@ use tracing_subscriber::layer::{Layer as _, SubscriberExt};
 use tracing_subscriber::util::SubscriberInitExt;
 
 use super::filter::{Directives, LiveFilter};
-use super::hub::{Hub, SystemClock, flush_on_panic};
+use super::hub::{Caps, Hub, SystemClock, flush_on_panic};
 use super::jsonl::{JsonlCaps, JsonlSink, log_dir};
 use super::layer::HubLayer;
 use super::sink::Sink;
@@ -168,9 +168,9 @@ impl Drop for Logging {
 #[must_use]
 pub fn start_logging(to: LogTo) -> Logging {
     let env = LogEnv::from_process();
-    let hub = Hub::new(SystemClock::new());
     let (directives, bad_filter) = filter(env.wmonad_log.as_ref());
     let live = LiveFilter::new(directives);
+    let hub = Hub::filtered(SystemClock::new(), Caps::default(), live.clone());
     let installed = tracing_subscriber::registry()
         .with(HubLayer::new(Arc::clone(&hub)).with_filter(live.clone()))
         .try_init();

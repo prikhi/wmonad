@@ -15,7 +15,7 @@ use std::thread;
 use jiff::Timestamp;
 
 use super::record::LogRecord;
-use super::sink::{QueueCaps, Shared};
+use super::sink::{QueueCaps, Shared, Taken};
 
 /// Where a follower's records go.
 pub trait Follower: Send + 'static {
@@ -49,6 +49,14 @@ pub trait Follower: Send + 'static {
     ///
     /// Fails when the follower has gone, which ends it.
     fn caught_up(&mut self) -> io::Result<()>;
+
+    /// Tell the follower `text` about the log it gets, such as that what
+    /// its filter asks for is held back for a while. It is no record.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the follower has gone, which ends it.
+    fn notice(&mut self, text: &str) -> io::Result<()>;
 }
 
 /// How long a follower stays.
@@ -62,12 +70,13 @@ pub enum Follow {
 }
 
 /// Start the thread that writes `shared`'s records to `follower`. The first
-/// `ring` records queued are the ring's.
+/// `ring` records queued are the ring's. One that `stays` gets the new
+/// records after them.
 pub(super) fn spawn(
     follower: Box<dyn Follower>,
     shared: &Arc<Shared>,
     ring: u64,
-    follow: Follow,
+    stays: bool,
 ) -> io::Result<()> {
     let theirs = Arc::clone(shared);
     thread::Builder::new()
@@ -75,7 +84,7 @@ pub(super) fn spawn(
         .spawn(move || {
             // A panic ends the follower as its going does.
             panic::catch_unwind(AssertUnwindSafe(|| {
-                run(follower, &theirs, ring, follow);
+                run(follower, &theirs, ring, stays);
             }))
             .unwrap_or_default();
             // The hub stops feeding it.
@@ -86,28 +95,42 @@ pub(super) fn spawn(
 
 /// The follower thread's loop. Returns when the follower has gone, the
 /// ring is out and it does not follow, or the hub closed.
-fn run(mut follower: Box<dyn Follower>, shared: &Shared, ring: u64, follow: Follow) {
+fn run(mut follower: Box<dyn Follower>, shared: &Shared, ring: u64, stays: bool) {
     if follower.start().is_err() {
         return;
     }
     let mut left = ring;
-    if left == 0 && !caught_up(&mut *follower, follow) {
+    if left == 0 && !caught_up(&mut *follower, stays) {
         return;
     }
     loop {
-        let (item, dropped) = shared.next();
+        let Taken {
+            item,
+            dropped,
+            notices,
+        } = shared.next_or_notices();
+        for text in &notices {
+            if follower.notice(text).is_err() {
+                return;
+            }
+        }
         if dropped > 0 {
             if follower.dropped(dropped).is_err() {
                 return;
             }
             if left > 0 {
                 left = left.saturating_sub(dropped);
-                if left == 0 && !caught_up(&mut *follower, follow) {
+                if left == 0 && !caught_up(&mut *follower, stays) {
                     return;
                 }
             }
         }
-        let Some(item) = item else { return };
+        let Some(item) = item else {
+            if notices.is_empty() {
+                return;
+            }
+            continue;
+        };
         let written = follower.record(&item.record, item.wall);
         shared.retire(&item);
         if written.is_err() {
@@ -115,7 +138,7 @@ fn run(mut follower: Box<dyn Follower>, shared: &Shared, ring: u64, follow: Foll
         }
         if left > 0 {
             left -= 1;
-            if left == 0 && !caught_up(&mut *follower, follow) {
+            if left == 0 && !caught_up(&mut *follower, stays) {
                 return;
             }
         }
@@ -123,9 +146,9 @@ fn run(mut follower: Box<dyn Follower>, shared: &Shared, ring: u64, follow: Foll
 }
 
 /// Tell `follower` the ring is out. False when it ends here: it does not
-/// follow, or it has gone.
-fn caught_up(follower: &mut dyn Follower, follow: Follow) -> bool {
-    follow == Follow::Live && follower.caught_up().is_ok()
+/// stay, or it has gone.
+fn caught_up(follower: &mut dyn Follower, stays: bool) -> bool {
+    stays && follower.caught_up().is_ok()
 }
 
 /// A follower's caps: room for the whole ring and a sink queue's worth

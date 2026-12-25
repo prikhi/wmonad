@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use jiff::{SignedDuration, Span, SpanRelativeTo, Timestamp};
 use thiserror::Error;
 
+use super::filter::Directives;
 use super::format::{TextStyle, json_line, text_line};
 use super::jsonl::{LATEST, log_dir};
 use super::read::{Stored, read_line};
@@ -18,7 +19,7 @@ use super::start::LogEnv;
 use super::stderr::use_color;
 
 /// Which records to show, and how.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Query {
     /// JSON lines instead of text.
     pub json: bool,
@@ -28,6 +29,21 @@ pub struct Query {
     pub since: Option<SignedDuration>,
     /// Then each new record of the running session, until it ends.
     pub follow: bool,
+    /// Only the records these directives let through. While it follows,
+    /// the running session also makes the new records they let through,
+    /// which it keeps nowhere else.
+    pub filter: Option<Directives>,
+}
+
+impl Query {
+    /// Whether `stored` is among the records this query shows, as its
+    /// filter goes.
+    pub(super) fn shows(&self, stored: &Stored) -> bool {
+        let draft = stored.record.draft();
+        self.filter
+            .as_ref()
+            .is_none_or(|filter| filter.lets(draft.level.into(), draft.target.as_str()))
+    }
 }
 
 /// What a [`show`] left out because it could not read it.
@@ -73,6 +89,9 @@ pub fn show(
         if let Some(start) = start
             && stored.wall.is_none_or(|wall| wall < start)
         {
+            continue;
+        }
+        if !query.shows(&stored) {
             continue;
         }
         match query.last {

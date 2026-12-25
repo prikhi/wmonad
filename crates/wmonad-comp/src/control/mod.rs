@@ -37,10 +37,11 @@ use tracing::{debug, info, warn};
 
 use self::follower::SocketFollower;
 use self::protocol::{LogLevel, MAX_LINE, Refusal, Request};
-use crate::log::Follow;
+use crate::log::{Directives, Follow, FollowError, FollowerId};
 use crate::nonblocking::{self, Got, Sent};
 use crate::private_dir::{Existing, Parents, PrivateDirError, private_dir};
 use crate::state::{Comp, Session};
+use crate::wm::link::LOWERED_NOTE;
 
 /// The most replies, in bytes, that wait for a client to read them. A
 /// client with more than this waiting has stopped reading and is dropped,
@@ -236,6 +237,7 @@ fn admit(
     }
     let stream = Rc::new(stream);
     let client = Rc::new(RefCell::new(Client {
+        handle: handle.clone(),
         stream: Rc::clone(&stream),
         input: Vec::new(),
         output: Vec::new(),
@@ -290,6 +292,8 @@ impl Drop for Slot {
 /// A connected client: what it sent that has no newline yet, and the
 /// replies it has not read.
 struct Client {
+    /// The event loop, where a log follower's hang-up is watched.
+    handle: LoopHandle<'static, Session>,
     /// The client's socket, which its event source watches too.
     stream: Rc<UnixStream>,
     input: Vec<u8>,
@@ -316,7 +320,7 @@ impl Drop for Client {
 /// connection over.
 enum Outcome {
     Reply(Value),
-    Follow(Follow),
+    Follow(Follow, Option<Directives>),
 }
 
 /// The control clients whose `settled` request waits for the compositor to
@@ -467,7 +471,7 @@ impl Client {
                 debug!(?request, "control request");
                 match reply(request, &mut session.comp) {
                     Outcome::Reply(reply) => reply,
-                    Outcome::Follow(how) => match self.follow(how, session) {
+                    Outcome::Follow(how, filter) => match self.follow(how, filter, session) {
                         Ok(()) => return,
                         Err(refusal) => {
                             debug!(?refusal, "refused a log follower");
@@ -490,18 +494,50 @@ impl Client {
 
     /// Hand the connection to a log follower, which writes the replies
     /// still queued, then the log. The lines the client sent after the
-    /// request get no reply.
-    fn follow(&mut self, how: Follow, session: &Session) -> Result<(), Refusal> {
+    /// request get no reply. With a `filter`, it gets only what that
+    /// filter lets through. A follower that stays is watched for its
+    /// client's hang-up, which ends it; one with a filter sends the WM a new
+    /// filter as it starts and as it ends.
+    fn follow(
+        &mut self,
+        how: Follow,
+        filter: Option<Directives>,
+        session: &mut Session,
+    ) -> Result<(), Refusal> {
         let hub = session.comp.log_hub.as_ref().ok_or(Refusal::NoLog)?;
-        let stream = self
-            .stream
-            .try_clone()
-            .map_err(|err| Refusal::Follower(err.to_string()))?;
+        let clone = || {
+            self.stream
+                .try_clone()
+                .map_err(|err| Refusal::Follower(err.to_string()))
+        };
+        let stream = clone()?;
+        let watched = match how {
+            Follow::Ring => None,
+            Follow::Live => Some(clone()?),
+        };
+        let filtered = how == Follow::Live && filter.is_some();
+        // A refusal is a reply: the queued replies stay before it.
+        if filtered && let Some(filter) = &filter {
+            hub.admits(filter).map_err(Refusal::Directive)?;
+        }
         let pending = std::mem::take(&mut self.output);
         let follower = SocketFollower::new(stream, pending, self.slot.take());
-        hub.follow(Box::new(follower), how)
-            .map_err(|err| Refusal::Follower(err.to_string()))?;
-        debug!(?how, "control client follows the log");
+        let id = hub
+            .follow(Box::new(follower), how, filter)
+            .map_err(|err| match err {
+                FollowError::Filter(err) => Refusal::Directive(err),
+                FollowError::Thread(err) => Refusal::Follower(err.to_string()),
+            })?;
+        debug!(filtered, "control client follows the log");
+        if let Some(watched) = watched {
+            watch_follower(&self.handle, watched, id, filtered, session);
+        }
+        if filtered
+            && session.comp.wm_log_lowered()
+            && let Some(log_hub) = &session.comp.log_hub
+        {
+            log_hub.notify_follower(id, LOWERED_NOTE);
+        }
         self.closing = true;
         self.input.clear();
         Ok(())
@@ -528,6 +564,49 @@ impl Client {
             }
         }
         Ok(())
+    }
+}
+
+/// Watch a log follower's client on `handle` until it hangs up, then end
+/// follower `id`. With a filter of its own, `filtered`, the WM gets the new
+/// effective filter now and once it ends. A follower that cannot be
+/// watched is ended at once, so its filter never outlives its client.
+fn watch_follower(
+    handle: &LoopHandle<'static, Session>,
+    stream: UnixStream,
+    id: FollowerId,
+    filtered: bool,
+    session: &mut Session,
+) {
+    // With no interest, the event loop wakes only when the socket hangs up
+    // or fails. A client that shut down only its writing still reads, and
+    // whatever it sends after the request stays unread.
+    let watched = handle.insert_source(
+        Generic::new(stream, Interest::EMPTY, Mode::Level),
+        move |_, _, state| {
+            debug!(filtered, "a log follower's client hung up");
+            unfollow(state, id, filtered);
+            Ok(PostAction::Remove)
+        },
+    );
+    if let Err(err) = watched {
+        warn!(err = %err.error, "could not watch a log follower's client, so it ends");
+        unfollow(session, id, filtered);
+        return;
+    }
+    if filtered {
+        session.comp.send_wm_log_filter();
+    }
+}
+
+/// End log follower `id`, and send the WM the effective filter without it
+/// when it had a filter of its own.
+fn unfollow(session: &mut Session, id: FollowerId, filtered: bool) {
+    if let Some(hub) = &session.comp.log_hub {
+        hub.unfollow(id);
+    }
+    if filtered {
+        session.comp.send_wm_log_filter();
     }
 }
 
@@ -572,7 +651,7 @@ fn reply(request: Request, comp: &mut Comp) -> Outcome {
         // holds the request until it has.
         Request::Settled => json!({"reply": "settled"}),
         Request::LogLevel(change) => comp.log_level(&change),
-        Request::Log(how) => return Outcome::Follow(how),
+        Request::Log(how, filter) => return Outcome::Follow(how, filter),
     })
 }
 

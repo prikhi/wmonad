@@ -415,14 +415,9 @@ pub fn show_live(
     out: &mut impl Write,
     note: &mut impl FnMut(Note),
 ) -> Result<Ended, LogError> {
-    let request = if query.follow {
-        "{\"request\":\"log\",\"follow\":true}\n"
-    } else {
-        "{\"request\":\"log\"}\n"
-    };
     let mut writer = stream;
     writer
-        .write_all(request.as_bytes())
+        .write_all(request(query).as_bytes())
         .map_err(LogError::Lost)?;
     let mut reader = BufReader::new(stream);
     let mut ring = Vec::new();
@@ -446,6 +441,7 @@ pub fn show_live(
                 break;
             }
             Some(Control::Dropped(count)) => note(Note::Warning(dropped(count))),
+            Some(Control::Notice(text)) => note(Note::Notice(text)),
             Some(Control::Refused(_)) | None => ring.extend_from_slice(&line),
         }
         first = false;
@@ -466,6 +462,15 @@ pub fn show_live(
         return written(err);
     }
     Ok(Ended::Session)
+}
+
+/// The `log` request line for `query`.
+fn request(query: &Query) -> String {
+    let follow = if query.follow { ",\"follow\":true" } else { "" };
+    let filter = query.filter.as_ref().map_or_else(String::new, |filter| {
+        format!(",\"filter\":{}", Value::String(filter.to_string()))
+    });
+    format!("{{\"request\":\"log\"{follow}{filter}}}\n")
 }
 
 /// How a session's log ended for `wmonad log`.
@@ -497,14 +502,22 @@ fn follow(
         if read == 0 {
             return Ok(());
         }
-        if let Some(Control::Dropped(count)) = control(&line) {
-            note(Note::Warning(dropped(count)));
-            continue;
+        match control(&line) {
+            Some(Control::Dropped(count)) => {
+                note(Note::Warning(dropped(count)));
+                continue;
+            }
+            Some(Control::Notice(text)) => {
+                note(Note::Notice(text));
+                continue;
+            }
+            Some(Control::CaughtUp | Control::Refused(_)) | None => {}
         }
         let stored = std::str::from_utf8(&line)
             .ok()
             .and_then(|text| read_line(text).ok());
         match stored {
+            Some(stored) if !query.shows(&stored) => {}
             Some(stored) => match write_one(&mut shown, &stored, query, style, out) {
                 Ok(()) => out.flush()?,
                 Err(ShowError::Write(err) | ShowError::Read(err)) => return Err(err),
@@ -530,6 +543,8 @@ enum Control {
     CaughtUp,
     /// This many records were dropped before the next one.
     Dropped(u64),
+    /// A notice about the log, in the session's words.
+    Notice(String),
     /// An error reply, with its message.
     Refused(String),
 }
@@ -549,6 +564,11 @@ fn control(line: &[u8]) -> Option<Control> {
         && value.get("log").and_then(Value::as_str) == Some("dropped")
     {
         return Some(Control::Dropped(count));
+    }
+    if value.get("log").and_then(Value::as_str) == Some("notice")
+        && let Some(text) = value.get("message").and_then(Value::as_str)
+    {
+        return Some(Control::Notice(text.to_owned()));
     }
     value.get("error").map(|_| {
         Control::Refused(

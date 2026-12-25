@@ -15,20 +15,26 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 
 use serde_json::{Value, json};
+use std::sync::Arc;
 use test_assert::{
-    assert_contains, assert_elem, assert_exactly, assert_matches, assert_not_elem, assert_one,
-    assert_some, assert_that, hint,
+    assert_contains, assert_elem, assert_exactly, assert_matches, assert_not_elem, assert_ok,
+    assert_one, assert_some, assert_that, hint,
 };
 use tracing::level_filters::LevelFilter;
 use wmonad_comp::ControlError;
 use wmonad_comp::headless::Headless;
-use wmonad_comp::log::{Draft, Hub, Level, LiveFilter, Process, Target};
+
+use wmonad_comp::log::{
+    Caps, Draft, Hub, LIVE_TARGETS, Level, LiveFilter, Process, QueueCaps, Target,
+};
+use wmonad_proto::generated::log::{Level as WireLevel, LogBatch, LogFilterSet, Threshold};
+use wmonad_proto::generated::session::ManageStart;
 use wmonad_test_support::clock::FakeClock;
-use wmonad_test_support::control::{Control, Fixture, ROUNDS, WatchedRuntime};
+use wmonad_test_support::control::{Control, Fixture, ROUNDS, WatchedRuntime, follower_lines};
 use wmonad_test_support::fs::{make_dir, mode};
 use wmonad_test_support::keys::{LEFT_META, Q};
-use wmonad_test_support::process::readable;
 use wmonad_test_support::turns::until_filled;
+use wmonad_test_support::wm::log::{filter_set, record};
 use wmonad_test_support::wm::modes::{ModalWm, Mode};
 use wmonad_test_support::wm::{FakeWm, FakeWmProgram, version};
 
@@ -747,13 +753,13 @@ fn control_settled_holds_a_last_line_without_a_newline_until_it_settles() {
 }
 
 /// A fixture whose compositor keeps a log ring, with the records `messages`.
-fn with_log(messages: &[&str]) -> (Fixture, std::sync::Arc<Hub>) {
+fn with_log(messages: &[&str]) -> (Fixture, Arc<Hub>) {
     let mut fixture = Fixture::new();
     let hub = Hub::new(FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
     for message in messages {
         log(&hub, message);
     }
-    fixture.headless.set_log_hub(std::sync::Arc::clone(&hub));
+    fixture.headless.set_log_hub(Arc::clone(&hub));
     (fixture, hub)
 }
 
@@ -767,58 +773,29 @@ fn log(hub: &Hub, message: &str) {
     );
 }
 
-/// What each line the client got says: a record's message, `log:<what>`
-/// for a follower's own line, or the reply's `reply` or `error`.
-fn said(lines: &[Value]) -> Vec<String> {
-    lines
-        .iter()
-        .map(|line| {
-            [
-                ("msg", ""),
-                ("log", "log:"),
-                ("reply", "reply:"),
-                ("error", "error:"),
-            ]
-            .iter()
-            .find_map(|(key, prefix)| line[key].as_str().map(|text| format!("{prefix}{text}")))
-            .unwrap_or_else(|| line.to_string())
-        })
-        .collect()
-}
-
-/// Let the compositor run and read what a log follower writes, until
-/// `done` holds for what each line said so far. A follower writes from its
-/// own thread, so this waits on the socket between turns.
-#[track_caller]
-fn follower_lines(
-    control: &mut Control,
-    headless: &mut Headless,
-    done: impl Fn(&[String], bool) -> bool,
-) -> Vec<String> {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    let mut lines = Vec::new();
-    loop {
-        control.exchange(headless);
-        lines.extend(control.take_replies());
-        let said = said(&lines);
-        if done(&said, control.closed()) {
-            return said;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the follower's lines after 10 s: {said:?} (closed: {})",
-            control.closed()
-        );
-        readable(control.stream(), std::time::Duration::from_millis(50));
-    }
-}
-
 #[test]
 fn waits_control_log_sends_the_ring_and_closes() {
     let (mut fixture, _hub) = with_log(&["a", "b"]);
     let mut control = fixture.connect_sending("{\"request\":\"log\"}\n");
     let said = follower_lines(&mut control, &mut fixture.headless, |_, closed| closed);
     assert_eq!(said, ["a", "b"]);
+}
+
+#[test]
+fn waits_control_log_with_a_filter_sends_only_what_it_lets_through() {
+    let (mut fixture, hub) = with_log(&["a"]);
+    hub.record(
+        Process::Wm,
+        Draft::new(
+            Level::Info,
+            assert_ok!("the layout's target", Target::new("wm.layout")),
+            "laid out".to_owned(),
+        ),
+    );
+    let mut control =
+        fixture.connect_sending("{\"request\":\"log\",\"filter\":\"wm.layout=info\"}\n");
+    let said = follower_lines(&mut control, &mut fixture.headless, |_, closed| closed);
+    assert_eq!(said, ["laid out"]);
 }
 
 #[test]
@@ -834,6 +811,291 @@ fn waits_control_log_follow_sends_the_ring_then_each_new_record() {
         !said.is_empty()
     });
     assert_eq!(live, ["b"]);
+}
+
+/// A compositor whose hub keeps to the live filter `session`, with ring
+/// and sink queues of `caps`, and a fake WM joined to it that has read its
+/// first filter and its first cycle.
+#[track_caller]
+fn following_fixture(session: &str, caps: Caps) -> (Fixture, Arc<Hub>, LiveFilter, FakeWm) {
+    let mut fixture = Fixture::new();
+    let live = LiveFilter::new(assert_ok!("the session's directives", session.parse()));
+    let hub = Hub::filtered(
+        FakeClock::at(jiff::Timestamp::UNIX_EPOCH),
+        caps,
+        live.clone(),
+    );
+    fixture.headless.set_log_filter(live.clone());
+    fixture.headless.set_log_hub(Arc::clone(&hub));
+    let mut wm = FakeWm::join(
+        &mut fixture.headless,
+        FakeClock::at(jiff::Timestamp::UNIX_EPOCH),
+    );
+    assert_ok!("the dispatch", fixture.headless.dispatch());
+    let _filter: LogFilterSet = wm.read_message();
+    let _first: ManageStart = wm.read_message();
+    (fixture, hub, live, wm)
+}
+
+/// Run the compositor until the WM has something to read, and read it.
+#[track_caller]
+fn next_filter(fixture: &mut Fixture, wm: &mut FakeWm) -> LogFilterSet {
+    until_filled("the WM's next filter", &mut None, |sent| {
+        assert_ok!("the dispatch", fixture.headless.dispatch());
+        if wm.has_input() {
+            *sent = Some(());
+        }
+    });
+    wm.read_message()
+}
+
+/// The request of a follower with its own filter, `wm.layout=trace`.
+const RAISED: &str = "{\"request\":\"log\",\"follow\":true,\"filter\":\"wm.layout=trace\"}\n";
+
+/// Connect a follower with the filter of [`RAISED`], and run the
+/// compositor until it has caught up and the WM has read the raised
+/// filter, which it returns.
+#[track_caller]
+fn raised_follower(fixture: &mut Fixture, wm: &mut FakeWm) -> (Control, LogFilterSet) {
+    let mut control = fixture.connect_sending(RAISED);
+    follower_lines(&mut control, &mut fixture.headless, |said, _| {
+        said.last().is_some_and(|last| last == "log:caught-up")
+    });
+    let raised = next_filter(fixture, wm);
+    (control, raised)
+}
+
+/// The messages of the records the hub's ring holds, oldest first.
+fn ring_messages(hub: &Hub) -> Vec<String> {
+    hub.ring()
+        .iter()
+        .map(|record| record.draft().message.clone())
+        .collect()
+}
+
+#[test]
+fn waits_a_followers_filter_reaches_the_wm_as_it_comes_and_goes() {
+    let (mut fixture, hub, live, mut wm) = following_fixture("info,wm=debug", Caps::default());
+    let (mut control, raised) = raised_follower(&mut fixture, &mut wm);
+    assert_eq!(
+        raised,
+        filter_set(
+            2,
+            Threshold::Info,
+            &[("wm", Threshold::Debug), ("wm.layout", Threshold::Trace)]
+        )
+    );
+    wm.send_message(&LogBatch {
+        records: vec![
+            record(WireLevel::Trace, "wm.layout", "raised"),
+            record(WireLevel::Debug, "wm", "kept"),
+            // Neither the session nor the follower takes it.
+            record(WireLevel::Trace, "wm", "made under an old filter"),
+            record(WireLevel::Info, "wm.layout", "last"),
+        ],
+        dropped: 0,
+        filter_generation: 2,
+    });
+    // The follower's filter narrows what it gets: the session's `kept`
+    // is no `wm.layout` record.
+    let live_lines = follower_lines(&mut control, &mut fixture.headless, |said, _| {
+        said.last().is_some_and(|last| last == "last")
+    });
+    assert_eq!(live_lines, ["raised", "last"]);
+    assert_not_elem!(
+        "the ring's messages",
+        &"raised".to_owned(),
+        &ring_messages(&hub)
+    );
+    assert_elem!(
+        "the ring's messages",
+        &"kept".to_owned(),
+        &ring_messages(&hub)
+    );
+    // The client hangs up without the follower writing again.
+    drop(control);
+    assert_eq!(
+        next_filter(&mut fixture, &mut wm),
+        filter_set(3, Threshold::Info, &[("wm", Threshold::Debug)])
+    );
+    assert_eq!(live.effective(), live.current());
+    // A batch the WM made under the raised filter, read only now, is still
+    // judged by the session's.
+    wm.send_message(&LogBatch {
+        records: vec![
+            record(WireLevel::Trace, "wm.layout", "raised late"),
+            record(WireLevel::Debug, "wm", "kept late"),
+        ],
+        dropped: 0,
+        filter_generation: 2,
+    });
+    assert_ok!("the dispatch", fixture.headless.dispatch());
+    let ring = ring_messages(&hub);
+    assert_elem!("the ring's messages", &"kept late".to_owned(), &ring);
+    assert_not_elem!("the ring's messages", &"raised late".to_owned(), &ring);
+}
+
+/// A client that shuts down only its writing, as `socat` does at the end
+/// of its input, still reads: its follower and its filter stay until it
+/// closes.
+#[test]
+fn waits_a_follower_whose_client_only_stops_writing_stays() {
+    let (mut fixture, hub, _live, mut wm) = following_fixture("info", Caps::default());
+    let (mut control, _raised) = raised_follower(&mut fixture, &mut wm);
+    assert_ok!(
+        "the client's shutdown of its writing",
+        control.stream().shutdown(Shutdown::Write)
+    );
+    for _ in 0..ROUNDS {
+        assert_ok!("the dispatch", fixture.headless.dispatch());
+    }
+    assert!(
+        !wm.has_input(),
+        "the WM got a new filter after the client only stopped writing"
+    );
+    hub.record(
+        Process::Wm,
+        Draft::new(
+            Level::Info,
+            assert_ok!("the layout's target", Target::new("wm.layout")),
+            "after the shutdown".to_owned(),
+        ),
+    );
+    let said = follower_lines(&mut control, &mut fixture.headless, |said, _| {
+        !said.is_empty()
+    });
+    assert_eq!(said, ["after the shutdown"]);
+    drop(control);
+    assert_eq!(
+        next_filter(&mut fixture, &mut wm),
+        filter_set(3, Threshold::Info, &[])
+    );
+}
+
+/// A follower that ends on its own, here as the hub closes, closes its
+/// client's connection, and its filter goes with it.
+#[test]
+fn waits_a_follower_that_ends_on_its_own_lets_its_client_and_filter_go() {
+    let (mut fixture, hub, live, mut wm) = following_fixture("info", Caps::default());
+    let (mut control, _raised) = raised_follower(&mut fixture, &mut wm);
+    hub.close(std::time::Duration::from_secs(10));
+    follower_lines(&mut control, &mut fixture.headless, |_, closed| closed);
+    assert_eq!(
+        next_filter(&mut fixture, &mut wm),
+        filter_set(3, Threshold::Info, &[])
+    );
+    assert_eq!(live.effective(), live.current());
+}
+
+/// The compositor's warnings about a WM's batch are kept as they were
+/// before followers had filters: whatever the session's filter.
+#[test]
+fn waits_the_warnings_about_a_wm_batch_are_kept_under_any_filter() {
+    let (mut fixture, hub, _live, mut wm) = following_fixture("off", Caps::default());
+    wm.send_message(&LogBatch {
+        records: Vec::new(),
+        dropped: 3,
+        filter_generation: 1,
+    });
+    assert_ok!("the dispatch", fixture.headless.dispatch());
+    assert_eq!(
+        ring_messages(&hub),
+        ["the WM dropped log records: its queue was full"]
+    );
+}
+
+#[test]
+fn waits_a_follower_with_no_filter_sends_the_wm_no_filter() {
+    let (mut fixture, _hub, _live, wm) = following_fixture("info,wm=debug", Caps::default());
+    let mut control = fixture.connect_sending("{\"request\":\"log\",\"follow\":true}\n");
+    follower_lines(&mut control, &mut fixture.headless, |said, _| {
+        said.last().is_some_and(|last| last == "log:caught-up")
+    });
+    drop(control);
+    for _ in 0..ROUNDS {
+        assert_ok!("the dispatch", fixture.headless.dispatch());
+    }
+    assert!(
+        !wm.has_input(),
+        "a follower with no filter sent the WM a filter"
+    );
+}
+
+#[test]
+fn waits_a_followers_filter_past_the_most_targets_is_refused() {
+    let (mut fixture, _hub, live, _wm) = following_fixture("info", Caps::default());
+    let many: Vec<String> = (0..=LIVE_TARGETS)
+        .map(|n| format!("wm.t{n}=trace"))
+        .collect();
+    let request = json!({"request": "log", "follow": true, "filter": many.join(",")});
+    let mut control = fixture.connect_sending(&format!("{{\"request\":\"version\"}}\n{request}\n"));
+    let said = follower_lines(&mut control, &mut fixture.headless, |said, _| {
+        said.len() >= 2
+    });
+    // The reply queued before the refusal stays before it.
+    assert_eq!(said, ["reply:version", "error:directive"]);
+    assert_eq!(live.effective(), live.current());
+}
+
+/// A follower whose client stops reading holds back only itself: the
+/// compositor goes on taking the WM's records and answering requests while
+/// the follower's socket is full, and the follower hears how many records
+/// it lost once its client reads again.
+#[test]
+fn waits_a_stuck_follower_slows_neither_the_compositor_nor_the_wm() {
+    const BATCHES: usize = 40;
+    // The ring holds 4 records, so the follower's queue holds 8.
+    let caps = Caps {
+        ring_records: 4,
+        ring_bytes: 1 << 20,
+        queue: QueueCaps {
+            records: 4,
+            bytes: 1 << 20,
+        },
+    };
+    let (mut fixture, hub, _live, mut wm) = following_fixture("info", caps);
+    let mut stuck = fixture.connect_sending(RAISED);
+    let _raised = next_filter(&mut fixture, &mut wm);
+    let mut other = fixture.connect();
+    let long = "x".repeat(1000);
+    for batch in 0..BATCHES {
+        let mut records = vec![record(WireLevel::Trace, "wm.layout", &long); 12];
+        records.push(record(
+            WireLevel::Info,
+            "wm.layout",
+            &format!("kept {batch}"),
+        ));
+        wm.send_message(&LogBatch {
+            records,
+            dropped: 0,
+            filter_generation: 2,
+        });
+        assert_ok!("the dispatch", fixture.headless.dispatch());
+        // The compositor took the batch, and answers another client.
+        assert_elem!(
+            "the ring's messages",
+            &format!("kept {batch}"),
+            &ring_messages(&hub)
+        );
+        let reply = other.ask(&mut fixture.headless, r#"{"request":"version"}"#);
+        assert_eq!(reply["reply"], "version", "{batch}");
+    }
+    let said = follower_lines(&mut stuck, &mut fixture.headless, |said, _| {
+        said.last()
+            .is_some_and(|last| *last == format!("kept {}", BATCHES - 1))
+    });
+    // The follower's queue dropped its oldest records while its socket was
+    // full, and it says so before the records it kept.
+    assert_that!(
+        "the stuck follower's lines once it reads",
+        "a drop notice before the last record",
+        &said,
+        |said| {
+            said.iter()
+                .position(|line| line == "log:dropped")
+                .is_some_and(|at| at + 1 < said.len())
+        }
+    );
 }
 
 #[test]

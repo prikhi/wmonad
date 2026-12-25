@@ -1,7 +1,8 @@
 //! Benchmarks of the log path (`docs/agents/testing.md`, "Measuring"): a
-//! record entering the hub, alone and while another thread floods it, a
-//! tracing event that passes or fails the filter, both line forms, and a
-//! WM's full batch through the compositor.
+//! record entering the hub, alone, while another thread floods it and
+//! beside a log follower that has stopped reading, a tracing event that
+//! passes or fails the filter, both line forms, and a WM's full batch
+//! through the compositor.
 //!
 //! tango may build a benchmark more than once, so each build makes its own
 //! state, and drops it when the benchmark is done.
@@ -15,6 +16,7 @@ use std::hint::black_box;
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -27,8 +29,9 @@ use tracing_subscriber::Layer as _;
 use tracing_subscriber::layer::SubscriberExt;
 use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{
-    Directives, Draft, FloodPolicy, Hub, HubLayer, Level, LiveFilter, LogRecord, Process, Sink,
-    SystemClock, Target, TextStyle, Value, json_line, text_line,
+    Caps, Change, Directives, Draft, FloodPolicy, Follow, Follower, FollowerId, Hub, HubLayer,
+    Level, LiveFilter, LogRecord, Process, Sink, SystemClock, Target, TextStyle, Value, json_line,
+    text_line,
 };
 use wmonad_proto::frame;
 use wmonad_proto::generated::log::{
@@ -63,8 +66,11 @@ fn draft() -> Draft {
     draft
 }
 
+/// A hub that keeps to a `debug` filter, as the compositor's keeps to
+/// its live filter, so a record of [`draft`] passes it.
 fn hub() -> Arc<Hub> {
-    let hub = Hub::new(SystemClock::new());
+    let debug = LiveFilter::new(Directives::new(LevelFilter::DEBUG));
+    let hub = Hub::filtered(SystemClock::new(), Caps::default(), debug);
     assert_ok!(
         "the discarding sink's attach",
         hub.attach(vec![Box::new(Discard)])
@@ -114,6 +120,65 @@ impl Drop for Flood {
         if let Some(thread) = self.thread.take() {
             assert_ok!("the flooding thread's join", thread.join());
         }
+    }
+}
+
+/// A log follower with a filter of its own that has stopped reading: it
+/// holds its first record until it is dropped, so its queue stays full and
+/// drops its oldest records.
+struct Stuck {
+    hub: Arc<Hub>,
+    id: FollowerId,
+    release: Option<Sender<()>>,
+}
+
+impl Stuck {
+    fn start(hub: &Arc<Hub>) -> Self {
+        let (release, held) = mpsc::channel();
+        let change: Change = assert_ok!("the follower's directives", "wm.layout=trace".parse());
+        let id = assert_ok!(
+            "the stuck follower's start",
+            hub.follow(
+                Box::new(Holding(held)),
+                Follow::Live,
+                Some(change.interest())
+            )
+        );
+        Self {
+            hub: Arc::clone(hub),
+            id,
+            release: Some(release),
+        }
+    }
+}
+
+impl Drop for Stuck {
+    fn drop(&mut self) {
+        self.hub.unfollow(self.id);
+        // Its thread wakes and ends: its record's write fails.
+        self.release.take();
+    }
+}
+
+/// A follower whose first write waits until its sender goes, then fails.
+struct Holding(Receiver<()>);
+
+impl Follower for Holding {
+    fn record(&mut self, _: &LogRecord, _: Timestamp) -> io::Result<()> {
+        self.0.recv().ok();
+        Err(io::ErrorKind::BrokenPipe.into())
+    }
+
+    fn dropped(&mut self, _: u64) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn caught_up(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn notice(&mut self, _: &str) -> io::Result<()> {
+        Ok(())
     }
 }
 
@@ -216,6 +281,14 @@ fn benchmarks() -> impl IntoBenchmarks {
             let flood = Flood::start(&hub);
             bencher.iter(move || {
                 let _flood = &flood;
+                hub.record(Process::Comp, black_box(draft()))
+            })
+        }),
+        benchmark_fn("hub_record_beside_a_stuck_follower", |bencher| {
+            let hub = hub();
+            let stuck = Stuck::start(&hub);
+            bencher.iter(move || {
+                let _stuck = &stuck;
                 hub.record(Process::Comp, black_box(draft()))
             })
         }),
