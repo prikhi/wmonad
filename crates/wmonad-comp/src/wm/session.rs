@@ -105,10 +105,6 @@ pub enum SessionError {
 /// A joined WM's session, for the compositor to push events to.
 pub struct WmSession<D: 'static> {
     shared: Rc<Shared<D>>,
-    /// The version the hello agreed on.
-    ack: HelloAck,
-    /// The WM's build, as its hello named it.
-    build: Option<String>,
 }
 
 impl<D: 'static> std::fmt::Debug for WmSession<D> {
@@ -127,6 +123,10 @@ type Report<D> = Box<dyn FnMut(SessionReport, &mut D)>;
 struct Shared<D: 'static> {
     state: RefCell<State<D>>,
     report: RefCell<Report<D>>,
+    /// The version the hello agreed on.
+    ack: HelloAck,
+    /// The WM's build, as its hello named it.
+    build: Option<String>,
 }
 
 /// The session's state.
@@ -190,6 +190,8 @@ impl<D: 'static> WmSession<D> {
                 ended: false,
             }),
             report: RefCell::new(Box::new(report)),
+            ack,
+            build,
         });
         let ready = Rc::clone(&shared);
         let reader = handle
@@ -202,19 +204,19 @@ impl<D: 'static> WmSession<D> {
         let first = Rc::clone(&shared);
         // The bytes after the hello may hold whole frames already.
         handle.insert_idle(move |data| take_frames(&first, data));
-        Ok(Self { shared, ack, build })
+        Ok(Self { shared })
     }
 
     /// The version the WM's hello agreed on.
     #[must_use]
-    pub const fn ack(&self) -> HelloAck {
-        self.ack
+    pub fn ack(&self) -> HelloAck {
+        self.shared.ack
     }
 
     /// The WM's build, if its hello named one.
     #[must_use]
     pub fn build(&self) -> Option<&str> {
-        self.build.as_deref()
+        self.shared.build.as_deref()
     }
 
     /// Keep an event for the next cycle, which starts on the loop's next
