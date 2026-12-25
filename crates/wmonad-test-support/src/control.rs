@@ -280,6 +280,19 @@ impl Control {
     #[track_caller]
     pub fn ask_waiting(&mut self, line: &str, wait: Duration) -> Value {
         self.send_line(line);
+        self.reply_waiting(line, wait)
+    }
+
+    /// Wait up to `wait` for the one reply to `line`, which the client
+    /// sent already, such as through [`Self::connect_sending`], from a
+    /// compositor in another process.
+    ///
+    /// # Panics
+    ///
+    /// At the deadline, with what arrived so far, or if anything but one
+    /// reply arrives.
+    #[track_caller]
+    pub fn reply_waiting(&mut self, line: &str, wait: Duration) -> Value {
         let deadline = Instant::now() + wait;
         while !self.input.contains(&b'\n') && !self.closed {
             let left = deadline.saturating_duration_since(Instant::now());
