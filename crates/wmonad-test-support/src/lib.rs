@@ -7,7 +7,8 @@
 //!
 //! It holds wmonad's own support: a scripted source of bytes, the headless
 //! control fixture and its client, a fake clock, the log capture, key
-//! codes, private folders, a child-process guard, a fake WM with the
+//! codes, private folders, a child-process guard, a command with a cleared
+//! environment, a fake WM with the
 //! session start it gets, the log records it sends and the filters it is
 //! sent, a compositor session on a fake WM, and modes that answer each
 //! cycle on time, late, out of order, wrongly or never, and a driver that

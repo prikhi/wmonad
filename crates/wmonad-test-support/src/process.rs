@@ -1,11 +1,41 @@
 //! Child processes and waits on file descriptors.
 
+use std::ffi::OsStr;
 use std::io;
-use std::process::{Child, ExitStatus};
+use std::process::{Child, Command, ExitStatus};
 use std::time::Duration;
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fd::AsFd;
+
+/// The environment variables a command from [`cleared_command`] keeps when
+/// the test's own process has them: where a coverage build writes its
+/// profile, so that the run counts, and where the time zone files are.
+pub const KEPT_VARIABLES: [&str; 2] = ["LLVM_PROFILE_FILE", "TZDIR"];
+
+/// The time zone a command from [`cleared_command`] runs in: UTC, as a
+/// POSIX rule, which needs no time zone files. A name such as `UTC` would
+/// need them, and a build sandbox has none. A test that needs a named
+/// zone sets `TZ` itself, and the Nix check of the tests then needs
+/// `TZDIR` set to nixpkgs' `tzdata` (`nix/rust.nix`), which the command
+/// keeps.
+pub const TEST_TZ: &str = "UTC0";
+
+/// A command that runs `program` with an empty environment, but for
+/// [`KEPT_VARIABLES`] and `TZ` set to [`TEST_TZ`], so that nothing of the
+/// machine's leaks into the run. The test sets what else the program
+/// reads.
+#[must_use]
+pub fn cleared_command(program: impl AsRef<OsStr>) -> Command {
+    let mut command = Command::new(program);
+    command.env_clear().env("TZ", TEST_TZ);
+    for name in KEPT_VARIABLES {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    command
+}
 
 /// A child process, killed and reaped if the test ends before it exits.
 #[derive(Debug)]

@@ -9,7 +9,7 @@
 )]
 
 use std::path::Path;
-use std::process::{Command, ExitStatus, Output};
+use std::process::{ExitStatus, Output};
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -19,6 +19,7 @@ use wmonad_comp::log::{
 };
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::log::write_session_log;
+use wmonad_test_support::process::cleared_command;
 
 /// 2026-12-21 08:00:00 UTC.
 fn wall() -> Timestamp {
@@ -53,16 +54,13 @@ fn text(record: &LogRecord) -> String {
     out
 }
 
-/// Run `wmonad-compositor log` with `args`, its state folder `state`, in UTC.
-/// `UTC0` is a POSIX rule, which needs no time zone database: `UTC` is a
-/// name, which a build sandbox with no zoneinfo cannot look up.
+/// Run `wmonad-compositor log` with `args` and its state folder `state`,
+/// in UTC and an otherwise cleared environment.
 fn log(state: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_wmonad-compositor"))
+    cleared_command(env!("CARGO_BIN_EXE_wmonad-compositor"))
         .arg("log")
         .args(args)
-        .env_clear()
         .env("XDG_STATE_HOME", state)
-        .env("TZ", "UTC0")
         .output()
         .expect("run wmonad-compositor log")
 }
