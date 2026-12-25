@@ -51,6 +51,8 @@ pub struct QueueCaps {
 /// Lock `mutex`, and go on with its data when a panicking thread left it
 /// poisoned: a log record must never turn one panic into two.
 pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // `wmonad_test_support::clock::lock` is the same line. It stays apart:
+    // the compositor's own code may not depend on a test crate.
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
