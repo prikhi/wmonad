@@ -30,10 +30,9 @@ use wmonad_comp::log::{
 use wmonad_proto::generated::log::{Level as WireLevel, LogBatch, LogFilterSet, Threshold};
 use wmonad_proto::generated::session::ManageStart;
 use wmonad_test_support::clock::FakeClock;
-use wmonad_test_support::control::{Control, Fixture, ROUNDS, WatchedRuntime};
+use wmonad_test_support::control::{Control, Fixture, ROUNDS, WatchedRuntime, follower_lines};
 use wmonad_test_support::fs::{make_dir, mode};
 use wmonad_test_support::keys::{LEFT_META, Q};
-use wmonad_test_support::process::readable;
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::log::{filter_set, record};
 use wmonad_test_support::wm::modes::{ModalWm, Mode};
@@ -772,52 +771,6 @@ fn log(hub: &Hub, message: &str) {
         Process::Comp,
         Draft::new(Level::Info, target, message.to_owned()),
     );
-}
-
-/// What each line the client got says: a record's message, `log:<what>`
-/// for a follower's own line, or the reply's `reply` or `error`.
-fn said(lines: &[Value]) -> Vec<String> {
-    lines
-        .iter()
-        .map(|line| {
-            [
-                ("msg", ""),
-                ("log", "log:"),
-                ("reply", "reply:"),
-                ("error", "error:"),
-            ]
-            .iter()
-            .find_map(|(key, prefix)| line[key].as_str().map(|text| format!("{prefix}{text}")))
-            .unwrap_or_else(|| line.to_string())
-        })
-        .collect()
-}
-
-/// Let the compositor run and read what a log follower writes, until
-/// `done` holds for what each line said so far. A follower writes from its
-/// own thread, so this waits on the socket between turns.
-#[track_caller]
-fn follower_lines(
-    control: &mut Control,
-    headless: &mut Headless,
-    done: impl Fn(&[String], bool) -> bool,
-) -> Vec<String> {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    let mut lines = Vec::new();
-    loop {
-        control.exchange(headless);
-        lines.extend(control.take_replies());
-        let said = said(&lines);
-        if done(&said, control.closed()) {
-            return said;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the follower's lines after 10 s: {said:?} (closed: {})",
-            control.closed()
-        );
-        readable(control.stream(), std::time::Duration::from_millis(50));
-    }
 }
 
 #[test]
