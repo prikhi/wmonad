@@ -947,6 +947,20 @@ fn waits_a_followers_filter_reaches_the_wm_as_it_comes_and_goes() {
         filter_set(3, Threshold::Info, &[("wm", Threshold::Debug)])
     );
     assert_eq!(live.effective(), live.current());
+    // A batch the WM made under the raised filter, read only now, is still
+    // judged by the session's.
+    wm.send_message(&LogBatch {
+        records: vec![
+            record(WireLevel::Trace, "wm.layout", "raised late"),
+            record(WireLevel::Debug, "wm", "kept late"),
+        ],
+        dropped: 0,
+        filter_generation: 2,
+    });
+    assert_ok!("the dispatch", fixture.headless.dispatch());
+    let ring = ring_messages(&hub);
+    assert_elem!("the ring's messages", &"kept late".to_owned(), &ring);
+    assert_not_elem!("the ring's messages", &"raised late".to_owned(), &ring);
 }
 
 /// A client that shuts down only its writing, as `socat` does at the end
@@ -1000,7 +1014,7 @@ fn waits_a_follower_that_ends_on_its_own_lets_its_client_and_filter_go() {
 fn waits_the_warnings_about_a_wm_batch_are_kept_under_any_filter() {
     let (mut fixture, hub, _live, mut wm) = following_fixture("off", Caps::default());
     wm.send_message(&LogBatch {
-        records: vec![record(WireLevel::Info, "wm", "judged")],
+        records: Vec::new(),
         dropped: 3,
         filter_generation: 1,
     });

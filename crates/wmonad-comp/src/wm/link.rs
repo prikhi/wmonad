@@ -68,6 +68,10 @@ pub(crate) struct WmLink {
     /// The generation of the last log filter sent to a WM. Each filter
     /// sent gets the next, so a batch names the filter it was made under.
     sent_generation: u64,
+    /// The last generation sent while a log follower's filter raised the
+    /// effective filter above the session's, or 0. A batch of a later
+    /// generation holds only records the session's filter let through.
+    raised_generation: u64,
     /// Whether the live filter, as last sent, lets a target of the WM log
     /// above `info`, so that lowering it would change what the WM is
     /// sent. Kept with each send, since each change to the live filter
@@ -91,6 +95,7 @@ impl Default for WmLink {
             flood: None,
             flood_policy: FloodPolicy::default(),
             sent_generation: 0,
+            raised_generation: 0,
             lowerable: false,
         }
     }
@@ -296,6 +301,7 @@ impl Comp {
             return;
         };
         let live = filter.effective();
+        let raised = live != filter.current();
         self.wm.lowerable = log::wm_above(&live, LevelFilter::INFO);
         let lowered = self.wm.flood.as_ref().is_some_and(|f| f.guard.lowered());
         let directives = if lowered {
@@ -304,6 +310,9 @@ impl Comp {
             live
         };
         self.wm.sent_generation += 1;
+        if raised {
+            self.wm.raised_generation = self.wm.sent_generation;
+        }
         if let Some(session) = &self.wm.session {
             session.send_log_filter(&log::filter_set(self.wm.sent_generation, &directives));
         }
@@ -381,8 +390,11 @@ impl Comp {
 
     /// Merge the WM's log records into the hub, then the compositor's
     /// warnings about them. Without a hub, as in tests, the records are
-    /// dropped and the warnings logged.
+    /// dropped and the warnings logged. Only a batch made under a filter
+    /// that a log follower raised is judged by the session's filter: the
+    /// WM made any other under the session's own.
     fn merge_wm_records(&self, batch: LogBatch) {
+        let judged = batch.filter_generation <= self.wm.raised_generation;
         let dropped = batch.dropped;
         let (drafts, bad) = log::drafts(batch);
         let warnings = log::warnings(dropped, bad);
@@ -397,7 +409,11 @@ impl Comp {
             return;
         };
         for draft in drafts {
-            hub.record(Process::Wm, draft);
+            if judged {
+                hub.record(Process::Wm, draft);
+            } else {
+                hub.record_kept(Process::Wm, draft);
+            }
         }
         for warning in warnings {
             hub.record_kept(Process::Comp, warning);
