@@ -27,7 +27,6 @@ import WMonad.Core.Time (Time (Time))
 import WMonad.Protocol.Generated.Log qualified as L
 import WMonad.Protocol.Generated.Outputs qualified as O
 import WMonad.Protocol.Generated.Session qualified as S
-import WMonad.Protocol.Generated.Windows qualified as W
 import WMonad.Protocol.Wire (toBytes)
 import WMonad.Runtime.Frame (FrameError (ZeroLength), encodeFrame, takeFrame)
 import WMonad.Runtime.Hello (Agreed (Agreed))
@@ -38,7 +37,7 @@ import WMonad.Runtime.Socket (Chunks, newChunks, newReplies, offerChunk, replies
 import WMonad.Test (outputNamed, plainProps, runUnlogged, window)
 import WMonad.Test.Deadline (withinDeadline)
 import WMonad.Test.FakeCompositor (WmFrame (WmBatch, WmFinish), wmFrame)
-import WMonad.Test.Session (connected, opened, screen, sessionStart)
+import WMonad.Test.Session (closed, connected, opened, screen, sessionStart)
 
 tests :: TestTree
 tests =
@@ -171,7 +170,7 @@ afterDropped :: Assertion
 afterDropped = do
     -- The second window's step throws; closing it then finds the model
     -- without it, which places the first alone, as before.
-    (_, sent) <- served crowdThrows [cycleOf 1 5 [connected, opened 1, opened 2, S.EventWindowClosed (W.Closed 2), opened 3]]
+    (_, sent) <- served crowdThrows [cycleOf 1 5 [connected, opened 1, opened 2, closed 2, opened 3]]
     commands <- assertMatch "the frames sent after a dropped step" (matching "one answer" (\case [Finish (S.ManageFinish 1 commands)] -> Just commands; _ -> Nothing)) sent
     commands @?= coreCommands crowdThrows placedOne
 
@@ -192,8 +191,8 @@ framesRead = do
 
 ends :: Assertion
 ends = do
-    (closed, _) <- served defaultConfig []
-    closed @?= Closed
+    (atEnd, _) <- served defaultConfig []
+    atEnd @?= Closed
     (unexpected, _) <- served defaultConfig [encodeFrame (S.HelloAck 1 0)]
     unexpected @?= UnexpectedFrame 2
     (bad, _) <- served defaultConfig ["\0\0\0\0"]
