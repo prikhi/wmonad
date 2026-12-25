@@ -1894,7 +1894,7 @@ allowed in the object yet:
 
 | Request | Reply |
 | --- | --- |
-| `{"request":"version"}` | `{"reply":"version","compositor":"0.0.0"}` |
+| `{"request":"version"}` | `{"reply":"version","compositor":"0.0.0","wm":{"protocol":"1.0","build":null}}`: the joined WM's protocol version, as its hello agreed, and its build, as its hello named it; `wm` is `null` while no WM is joined |
 | `{"request":"quit"}` | `{"reply":"quit"}`, then the session ends |
 | `{"request":"dump-state"}` | `{"reply":"dump-state","outputs":[...],"windows":[...]}` |
 | `{"request":"log-level"}`, with `"set":"comp.input=debug"` or `"reset":true` | `{"reply":"log-level","directives":"info,comp.input=debug"}`, the live filter after the change |

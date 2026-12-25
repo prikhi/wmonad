@@ -158,6 +158,11 @@ impl Comp {
             .map_or(!self.wm.supervising, WmSession::settled)
     }
 
+    /// The session of the joined WM, if one is joined.
+    pub(crate) const fn joined_wm(&self) -> Option<&WmSession<Session>> {
+        self.wm.session.as_ref()
+    }
+
     /// Tell the WM an output connected or changed its rectangle.
     pub(crate) fn output_placed(&self, name: &str) {
         if let Some(event) = self.connected(name) {
