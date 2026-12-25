@@ -1,22 +1,25 @@
 -- | Tests of the shared test helpers, so a helper that stops failing shows.
 module WMonad.Test.SupportTest (tests, standIns) where
 
-import Control.Concurrent.STM (atomically, check, newTVarIO, readTVar, writeTVar)
+import Control.Concurrent.STM (TVar, atomically, check, newTVarIO, readTVar, readTVarIO, writeTVar)
 import Control.Exception (ErrorCall, evaluate)
 import Control.Monad (void, when)
 import Data.ByteString.Char8 qualified as BC
-import Network.Socket (Family (AF_UNIX), SocketType (Stream), close, defaultProtocol, mkSocket, socketPair)
+import GHC.Stack (HasCallStack)
+import Network.Socket (Family (AF_UNIX), Socket, SocketType (Stream), close, defaultProtocol, mkSocket, socketPair)
 import Network.Socket.ByteString (sendAll)
+import System.Exit (ExitCode (ExitFailure))
 import System.Posix.Signals (Handler (Ignore), installHandler, sigTERM)
+import System.Process.Typed (Process, getExitCode)
 import Test.Assert (assertContains, assertJust, assertNothing, assertStartsWith, assertThrows)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, HUnitFailure, testCase, (@?=))
 import WMonad.Test (unhex)
 import WMonad.Test.Bytes (BadHex (NotHexPair, OddDigits), hex, parseHex)
-import WMonad.Test.Deadline (within)
+import WMonad.Test.Deadline (abandonAfter, within)
 import WMonad.Test.Golden (differs)
 import WMonad.Test.Socket (recvExactly, recvLine, recvUntil)
-import WMonad.Test.StandIn (withStandInWithin)
+import WMonad.Test.StandIn (runRoleWithin, withStandInWithin)
 
 tests :: TestTree
 tests =
@@ -32,6 +35,8 @@ tests =
             , testCase "unhex refuses a pair that is not hex and an odd count of digits" hexRefuses
             , testCase "a wait past its deadline fails with its progress" deadlinePassed
             , testCase "a stand-in that will not stop fails at its deadline, naming the step" standInPastDeadline
+            , testCase "a test past its deadline stops a stand-in that ignores SIGTERM" standInDeadlineInTest
+            , testCase "a role past its deadline stops a stand-in that ignores SIGTERM" roleDeadline
             ]
 
 deadlinePassed :: Assertion
@@ -95,7 +100,7 @@ exactlyNoMore = do
 
 -- | Each stand-in role of these tests, and what it runs.
 standIns :: [(String, IO ())]
-standIns = [(stopsRole, holdsStdin False), (deafRole, holdsStdin True)]
+standIns = [(stopsRole, holdsStdin False True), (deafRole, holdsStdin True True), (muteRole, holdsStdin True False), (hangsRole, hangs)]
 
 -- | A stand-in that stops at SIGTERM.
 stopsRole :: String
@@ -105,19 +110,68 @@ stopsRole = "support-stops"
 deafRole :: String
 deafRole = "support-ignores-sigterm"
 
+-- | A stand-in that ignores SIGTERM and never says so on its socket.
+muteRole :: String
+muteRole = "support-ignores-sigterm-silently"
+
+-- | A stand-in that ignores SIGTERM and never ends on its own.
+hangsRole :: String
+hangsRole = "support-hangs"
+
+-- | Ignore SIGTERM, then wait on a socket whose other end it holds open.
+hangs :: IO ()
+hangs = do
+    void (installHandler sigTERM Ignore Nothing)
+    (ours, theirs) <- socketPair AF_UNIX Stream defaultProtocol
+    void (recvUntil (const False) (const 4096) ours)
+    close theirs
+
 {- | Ignore SIGTERM if asked, say so with one byte on the socket that is
-stdin, then read it to its end.
+stdin if asked, then read it to its end.
 -}
-holdsStdin :: Bool -> IO ()
-holdsStdin deaf = do
+holdsStdin :: Bool -> Bool -> IO ()
+holdsStdin deaf answers = do
     when deaf (void (installHandler sigTERM Ignore Nothing))
     socket <- mkSocket 0
-    sendAll socket (BC.pack "r")
+    when answers (sendAll socket (BC.pack "r"))
     void (recvUntil (const False) (const 4096) socket)
 
 standInPastDeadline :: Assertion
 standInPastDeadline = do
     -- Positive control: a stand-in that stops at SIGTERM ends in time.
     withStandInWithin 2_000_000 stopsRole (\socket _ -> recvExactly 1 socket) >>= (@?= BC.pack "r")
-    failure <- assertThrows @HUnitFailure "a stand-in that will not stop" (withStandInWithin 2_000_000 deafRole (\socket _ -> recvExactly 1 socket))
+    held <- newTVarIO Nothing
+    failure <- unhung (assertThrows @HUnitFailure "a stand-in that will not stop" (withStandInWithin 2_000_000 deafRole (holding held)))
     assertContains "the failure of a stand-in that will not stop" "stopping the stand-in" (show failure)
+    assertKilled held
+
+standInDeadlineInTest :: Assertion
+standInDeadlineInTest = do
+    -- The deadline passes while the test waits on a stand-in that ignores
+    -- SIGTERM: stopping it must not wait for it forever.
+    held <- newTVarIO Nothing
+    failure <- unhung (assertThrows @HUnitFailure "a test that waits past its deadline" (withStandInWithin 1_000_000 muteRole (holding held)))
+    assertContains "the failure of a test past its deadline" "running the test against the stand-in" (show failure)
+    assertKilled held
+
+roleDeadline :: Assertion
+roleDeadline = do
+    failure <- unhung (assertThrows @HUnitFailure "a stand-in that never ends" (runRoleWithin 1_000_000 hangsRole []))
+    assertContains "the failure of a stand-in that never ends" ("running the stand-in of " <> hangsRole <> " to its end") (show failure)
+
+{- | A stand-in's deadline, past which its helper must have failed: a helper
+whose stop hangs again fails here, under the group's timeout, which could
+not end it.
+-}
+unhung :: (HasCallStack) => IO a -> IO a
+unhung = abandonAfter 4_000_000 "the stand-in helper, which should have failed at its own deadline"
+
+-- | Keep the stand-in in @held@, then wait for its first byte.
+holding :: TVar (Maybe (Process () () ())) -> Socket -> Process () () () -> IO BC.ByteString
+holding held socket standIn = atomically (writeTVar held (Just standIn)) >> recvExactly 1 socket
+
+-- | The stand-in kept in @held@ was killed with SIGKILL and reaped.
+assertKilled :: (HasCallStack) => TVar (Maybe (Process () () ())) -> Assertion
+assertKilled held = do
+    standIn <- assertJust "the stand-in the test kept" =<< readTVarIO held
+    getExitCode standIn >>= (@?= Just (ExitFailure (-9)))

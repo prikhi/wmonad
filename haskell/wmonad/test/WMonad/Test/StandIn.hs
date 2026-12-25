@@ -15,12 +15,13 @@ module WMonad.Test.StandIn (
     standInConfig,
     roleProcess,
     runRole,
+    runRoleWithin,
 ) where
 
-import Control.Concurrent.STM (atomically)
-import Control.Exception (finally)
+import Control.Concurrent.STM (atomically, newTVarIO, readTVarIO, writeTVar)
+import Control.Exception (bracketOnError, finally)
 import Data.ByteString.Lazy.Char8 qualified as BLC
-import Data.IORef (newIORef, readIORef, writeIORef)
+import Data.Foldable (traverse_)
 import GHC.Stack (HasCallStack)
 import Network.Socket (
     Family (AF_UNIX),
@@ -36,23 +37,25 @@ import Network.Socket (
 import System.Environment (getEnvironment, getExecutablePath)
 import System.Exit (ExitCode)
 import System.IO (Handle, IOMode (ReadWriteMode))
+import System.Posix.Signals (Signal, sigKILL, sigTERM, signalProcess)
 import System.Process.Typed (
     Process,
     ProcessConfig,
     byteStringOutput,
     createPipe,
+    getPid,
     getStderr,
     getStdout,
     proc,
-    readProcess,
     setCloseFds,
     setEnv,
     setStderr,
     setStdin,
     setStdout,
+    startProcess,
+    stopProcess,
     useHandleClose,
     waitExitCode,
-    withProcessTerm,
  )
 import WMonad.Test.Deadline (within, withinDeadline)
 
@@ -104,18 +107,37 @@ withStandInStdout role test = do
     runStandIn standInDeadline role (setStdout createPipe config) (test ours . getStdout) `finally` close ours
 
 {- | Start the stand-in of @role@ from @config@, run the test while it runs,
-then stop and reap it, all within @micros@. A miss names the step it
-reached: starting the stand-in, the test, or stopping it.
+then stop it with SIGTERM and reap it, all within @micros@. A miss names
+the step it reached: starting the stand-in, the test, or stopping it. A
+stand-in that a miss or a failure leaves running is killed with SIGKILL
+and reaped, so one that ignores SIGTERM never holds the test past its
+deadline.
 -}
 runStandIn :: (HasCallStack) => Int -> String -> ProcessConfig i o e -> (Process i o e -> IO a) -> IO a
 runStandIn micros role config test = do
-    step <- newIORef "starting"
-    let progress = (<> (" the stand-in of " <> role)) <$> readIORef step
-    within micros progress . withProcessTerm config $ \standIn -> do
-        writeIORef step "running the test against"
+    step <- newTVarIO "starting"
+    let progress = (<> (" the stand-in of " <> role)) <$> readTVarIO step
+    within micros progress . bracketOnError (startProcess config) kill $ \standIn -> do
+        atomically (writeTVar step "running the test against")
         result <- test standIn
-        writeIORef step "stopping"
+        atomically (writeTVar step "stopping")
+        endWith sigTERM standIn
         pure result
+
+-- | Kill the stand-in with SIGKILL, which it cannot ignore, and reap it.
+kill :: Process i o e -> IO ()
+kill = endWith sigKILL
+
+{- | Send the stand-in @signal@, wait until typed-process's own thread has
+reaped it, then release what it holds. 'stopProcess' comes only after the
+reap: on a live stand-in it cancels that thread and waits itself, and a
+stand-in that dies during the cancel is then waited for twice.
+-}
+endWith :: Signal -> Process i o e -> IO ()
+endWith signal standIn = do
+    getPid standIn >>= traverse_ (signalProcess signal)
+    _ <- waitExitCode standIn
+    stopProcess standIn
 
 {- | Our end of a fresh socket pair, and the stand-in of @role@ with the
 other end as its stdin.
@@ -156,7 +178,15 @@ roleProcess role variables = do
 'roleProcess' sets them, and give its exit code, stdout and stderr.
 -}
 runRole :: (HasCallStack) => String -> [(String, String)] -> IO (ExitCode, String, String)
-runRole role variables = do
-    config <- roleProcess role variables
-    (code, out, err) <- within standInDeadline (pure ("running the stand-in of " <> role <> " to its end")) (readProcess config)
-    pure (code, BLC.unpack out, BLC.unpack err)
+runRole = runRoleWithin standInDeadline
+
+-- | 'runRole', with a deadline of this many microseconds.
+runRoleWithin :: (HasCallStack) => Int -> String -> [(String, String)] -> IO (ExitCode, String, String)
+runRoleWithin micros role variables = do
+    config <- setStdout byteStringOutput . setStderr byteStringOutput <$> roleProcess role variables
+    within micros (pure ("running the stand-in of " <> role <> " to its end")) . bracketOnError (startProcess config) kill $ \standIn -> do
+        code <- waitExitCode standIn
+        out <- atomically (getStdout standIn)
+        err <- atomically (getStderr standIn)
+        stopProcess standIn
+        pure (code, BLC.unpack out, BLC.unpack err)
