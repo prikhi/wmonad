@@ -7,7 +7,11 @@
 # It cannot see a helper that asserts only through another helper or by
 # throwing HUnitFailure itself, a definition with no signature of its
 # own, a helper that takes no argument, or the second of two names in one
-# signature.
+# signature. A `failure` that the definition binds itself (a parameter, a
+# lambda, a case, a do bind, a pattern guard, a let or a where) hides the
+# assertion of that name, so it misses a helper that binds one `failure`
+# and calls the assertion elsewhere in the same definition. A `failure`
+# field that a record wildcard (`R{..}`) brings in still counts.
 id: call-stack
 language: haskell
 severity: error
@@ -46,10 +50,46 @@ rule:
           - has:
               field: name
               pattern: $NAME
-          - has:
-              stopBy: end
-              any:
-                - kind: variable
-                  regex: '^(assert[A-Z]\w*|failure|expectationFailure)$'
-                - kind: operator
-                  regex: '^(@\?=|@=\?|@\?|===|/==)$'
+          - any:
+              - has:
+                  stopBy: end
+                  any:
+                    - kind: variable
+                      regex: '^(assert[A-Z]\w*|expectationFailure)$'
+                    - kind: operator
+                      regex: '^(@\?=|@=\?|@\?|===|/==)$'
+              # `failure`, unless the definition binds a `failure` of its
+              # own, which hides the assertion.
+              - all:
+                  - has:
+                      stopBy: end
+                      kind: variable
+                      regex: '^failure$'
+                  - not:
+                      has:
+                        stopBy: end
+                        any:
+                          # A parameter of the function or of a lambda.
+                          - kind: patterns
+                            has:
+                              stopBy: end
+                              kind: variable
+                              regex: '^failure$'
+                          # A case alternative, a do bind or a pattern guard.
+                          - has:
+                              field: pattern
+                              any:
+                                - kind: variable
+                                  regex: '^failure$'
+                                - has:
+                                    stopBy: end
+                                    kind: variable
+                                    regex: '^failure$'
+                          # A let or where binding.
+                          - any:
+                              - kind: bind
+                              - kind: function
+                            has:
+                              field: name
+                              kind: variable
+                              regex: '^failure$'
