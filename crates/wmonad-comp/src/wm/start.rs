@@ -6,7 +6,9 @@
 //! with a deadline counted from the spawn. A WM that joins is handed on
 //! with its process and a pidfd to watch it by. A WM whose hello fails is
 //! ended as a hung one is: SIGTERM, then SIGKILL once the grace period
-//! passes. It is reaped before the start reports, so while the event loop
+//! passes. A refused WM was told why and exits on end of file, writing its
+//! reason to its stderr first, so it gets one grace period to exit before
+//! SIGTERM. It is reaped before the start reports, so while the event loop
 //! runs, no start leaves a zombie behind.
 
 use std::cell::RefCell;
@@ -34,7 +36,9 @@ use super::{Wm, WmOutput, WmSpawnError};
 pub struct StartTimes {
     /// How long after the spawn the WM's hello must have come.
     pub hello_deadline: Duration,
-    /// How long a WM gets to exit after SIGTERM before SIGKILL.
+    /// How long a WM gets to exit after SIGTERM before SIGKILL. A refused
+    /// WM gets it once more before SIGTERM, so a refused WM that stays is
+    /// ended after twice this.
     pub kill_grace: Duration,
 }
 
@@ -210,10 +214,19 @@ impl<D: 'static> Starting<D> {
         self.end(why, data);
     }
 
-    /// End the WM: SIGTERM now, SIGKILL after the grace period, and report
-    /// once the process has exited and is reaped.
+    /// End the WM, and report once the process has exited and is reaped.
+    /// A refused WM gets SIGTERM once the grace period passes, any other
+    /// gets it now, and SIGKILL follows SIGTERM by one grace period.
     fn end(self, why: StartFailure, data: &mut D) {
-        let kill = terminate(&self.handle, &self.pidfd, self.grace);
+        let kill = match &why {
+            StartFailure::Refused(_) => signal_later(
+                &self.handle,
+                &self.pidfd,
+                self.grace,
+                &[Signal::TERM, Signal::KILL],
+            ),
+            StartFailure::Hello(_) => terminate(&self.handle, &self.pidfd, self.grace),
+        };
         self.watch(why, kill, data);
     }
 
@@ -295,17 +308,34 @@ pub(super) fn terminate<D: 'static>(
     grace: Duration,
 ) -> Option<RegistrationToken> {
     signal(pidfd, Signal::TERM);
-    let Ok(kill_pidfd) = pidfd.try_clone() else {
+    signal_later(handle, pidfd, grace, &[Signal::KILL])
+}
+
+/// Send the process each of `signals` in turn, one each time `grace`
+/// passes, by the timer this returns. Without a timer it gets SIGKILL now.
+/// Whoever watches the process reaps it, and removes the timer then.
+fn signal_later<D: 'static>(
+    handle: &LoopHandle<'static, D>,
+    pidfd: &OwnedFd,
+    grace: Duration,
+    signals: &'static [Signal],
+) -> Option<RegistrationToken> {
+    let Ok(signaled) = pidfd.try_clone() else {
         // Without a second pidfd the grace period cannot be timed.
         signal(pidfd, Signal::KILL);
         return None;
     };
-    let kill = handle.insert_source(Timer::from_duration(grace), move |_, (), _| {
-        debug!("the WM's grace period passed; sending SIGKILL");
-        signal(&kill_pidfd, Signal::KILL);
-        TimeoutAction::Drop
+    let mut rest = signals;
+    let timer = handle.insert_source(Timer::from_duration(grace), move |_, (), _| {
+        let Some((&next, later)) = rest.split_first() else {
+            return TimeoutAction::Drop;
+        };
+        debug!(signal = ?next, "the WM's grace period passed; signaling it");
+        signal(&signaled, next);
+        rest = later;
+        TimeoutAction::ToDuration(grace)
     });
-    match kill {
+    match timer {
         Ok(token) => Some(token),
         Err(err) => {
             warn!(err = %err.error, "could not time the WM's grace period; killing it");

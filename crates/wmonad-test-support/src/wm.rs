@@ -412,6 +412,19 @@ impl FakeWmProgram {
         }
     }
 
+    /// Says hello as a WM that speaks `versions` and never reads its
+    /// socket, so the socket closing does not end it. SIGTERM ends it.
+    #[must_use]
+    #[track_caller]
+    pub fn stays(versions: Vec<HelloVersion>) -> Self {
+        Self {
+            script: format!(
+                "printf '{}' >&0; exec tail -f /dev/null",
+                octal(&FakeWm::hello_bytes(versions))
+            ),
+        }
+    }
+
     /// Says hello as a WM that speaks `versions`, then reads its socket
     /// until the compositor closes it.
     #[must_use]
