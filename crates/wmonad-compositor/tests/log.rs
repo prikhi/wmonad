@@ -54,13 +54,15 @@ fn text(record: &LogRecord) -> String {
 }
 
 /// Run `wmonad-compositor log` with `args`, its state folder `state`, in UTC.
+/// `UTC0` is a POSIX rule, which needs no time zone database: `UTC` is a
+/// name, which a build sandbox with no zoneinfo cannot look up.
 fn log(state: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_wmonad-compositor"))
         .arg("log")
         .args(args)
         .env_clear()
         .env("XDG_STATE_HOME", state)
-        .env("TZ", "UTC")
+        .env("TZ", "UTC0")
         .output()
         .expect("run wmonad-compositor log")
 }
