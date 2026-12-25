@@ -49,21 +49,21 @@ fn every_level_reads_back() {
 fn a_line_with_fields_of_a_wrong_shape_is_refused_saying_what_they_must_be() {
     let line = json(&bare(Level::Info, "m"), Some(wall0()));
     let not_an_object = line.replace("}\n", ",\"fields\":[1]}\n");
-    let refused = assert_err!(
+    let list = assert_err!(
         "a line whose fields are a list, read",
         read_line(&not_an_object)
     );
     assert_contains!(
         "why a line whose fields are a list is refused",
         "an object of text, integer and boolean fields",
-        &refused.to_string()
+        &list.to_string()
     );
     let nested = line.replace("}\n", ",\"fields\":{\"a\":[1]}}\n");
-    let refused = assert_err!("a line with a list as a field, read", read_line(&nested));
+    let field = assert_err!("a line with a list as a field, read", read_line(&nested));
     assert_contains!(
         "why a line with a list as a field is refused",
         "a string, an integer or a boolean",
-        &refused.to_string()
+        &field.to_string()
     );
 }
 

@@ -8,14 +8,17 @@ use std::time::Duration;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fd::AsFd;
 
-/// The environment variables a command from [`cleared_command`] keeps when
-/// the test's own process has them: where a coverage build writes its
-/// profile, so that the run counts, and where the time zone files are.
+/// The environment variables a command from [`cleared_command`] keeps.
+///
+/// It keeps each one the test's own process has: where a coverage build
+/// writes its profile, so that the run counts, and where the time zone
+/// files are.
 pub const KEPT_VARIABLES: [&str; 2] = ["LLVM_PROFILE_FILE", "TZDIR"];
 
-/// The time zone a command from [`cleared_command`] runs in: UTC, as a
-/// POSIX rule, which needs no time zone files. A name such as `UTC` would
-/// need them, and a build sandbox has none. A test that needs a named
+/// The time zone a command from [`cleared_command`] runs in.
+///
+/// It is UTC, as a POSIX rule, which needs no time zone files. A name
+/// such as `UTC` would need them, and a build sandbox has none. A test that needs a named
 /// zone sets `TZ` itself, and the Nix check of the tests then needs
 /// `TZDIR` set to nixpkgs' `tzdata` (`nix/rust.nix`), which the command
 /// keeps.
