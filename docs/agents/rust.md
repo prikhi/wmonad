@@ -41,6 +41,7 @@ lock file or this list changes.
 | `serde_json`                    | the control socket's JSON                                                 |
 | `tracing`, `tracing-subscriber`, `tracing-log` | logging                                                   |
 | `jiff`                          | the log sinks' wall time: local on stderr, UTC in the session file        |
+| `serde`                         | reading the session file back for `wmonad log` (ADR 0029)                 |
 
 ## Rules
 

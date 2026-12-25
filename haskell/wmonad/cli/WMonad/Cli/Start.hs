@@ -8,6 +8,7 @@ module WMonad.Cli.Start (
     start,
     compositorName,
     compositorArgs,
+    findCompositor,
 ) where
 
 import Data.ByteString qualified as BS
@@ -53,19 +54,7 @@ start backend = do
     let layout = layoutOf env
         home = envHome env
         say = showMessage . describeEvent home layout
-    found <- findExecutablesInDirectories (searchPath env) compositorName
-    compositor <- case found of
-        compositor : _ -> pure compositor
-        [] -> do
-            showMessage
-                ( Message
-                    Failure
-                    ( compositorName
-                        <> " is not on PATH, so wmonad cannot start it."
-                        <> " It comes with wmonad: put the folder that holds both programs on PATH."
-                    )
-                )
-            exitWith (ExitFailure 1)
+    compositor <- findCompositor env
     built <- build env say
     wm <- case built of
         Right wm -> pure [wm]
@@ -80,6 +69,25 @@ start backend = do
             hasLastGood <- doesFileExist lastGood
             if hasLastGood then [lastGood] <$ say StartingLastGood else exitWith (ExitFailure 1)
     executeFile compositor False (compositorArgs backend wm) (Just (envVariables env))
+
+{- | The compositor on the search path of the environment. Exit 1 with a
+message that says where to find it when it is not there.
+-}
+findCompositor :: Environment -> IO FilePath
+findCompositor env = do
+    found <- findExecutablesInDirectories (searchPath env) compositorName
+    case found of
+        compositor : _ -> pure compositor
+        [] -> do
+            showMessage
+                ( Message
+                    Failure
+                    ( compositorName
+                        <> " is not on PATH, so wmonad cannot start it."
+                        <> " It comes with wmonad: put the folder that holds both programs on PATH."
+                    )
+                )
+            exitWith (ExitFailure 1)
 
 -- | The build log of a failure that ran a tool, framed.
 showLogOf :: Environment -> BuildFailure -> IO ()
