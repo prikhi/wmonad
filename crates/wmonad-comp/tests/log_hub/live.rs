@@ -19,6 +19,7 @@ use wmonad_test_support::fs::make_dir;
 use wmonad_test_support::log::write_session_log;
 
 use crate::format::{bare, json};
+use crate::show::about;
 use crate::wall0;
 
 /// The line a follower sends once the ring's records are out.
@@ -175,6 +176,30 @@ fn waits_following_with_a_filter_shows_only_what_it_lets_through() {
         text
     };
     assert_eq!(out, [shown_warn("w1"), shown_warn("w2")].concat());
+}
+
+#[test]
+fn waits_following_since_an_event_starts_at_its_cycle_and_keeps_all_after() {
+    let runtime = assert_ok!("the runtime folder", tempfile::tempdir());
+    let one = about("one", Some(1), &[7]);
+    let script = [
+        line("before"),
+        json(&one, Some(wall0())),
+        CAUGHT_UP.to_owned(),
+        line("after"),
+    ]
+    .concat();
+    let session = FakeSession::start(&runtime.path().join("wmonad"), "wayland-1", script.into());
+    let query = Query {
+        follow: true,
+        since_event: Some(1),
+        ..Query::default()
+    };
+    let (out, _, _, result) = live(session, &query);
+    assert_eq!(assert_ok!("the followed log", result), Ended::Session);
+    let mut first = String::new();
+    text_line(&mut first, &one, wall0(), &style());
+    assert_eq!(out, [first, shown("after")].concat());
 }
 
 #[test]

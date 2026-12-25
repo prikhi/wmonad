@@ -24,6 +24,7 @@ use wmonad_proto::generated::session::{Command, Event, SessionStartFacts};
 use wmonad_proto::generated::windows::{Changed, Closed, Opened, Props};
 
 use super::WmOutput;
+use super::cycle::CycleCounter;
 use super::exchange::Agreed;
 use super::hello::ours;
 use super::log;
@@ -65,6 +66,9 @@ pub(crate) struct WmLink {
     rebuild: Option<Rebuild<Session>>,
     /// Hears every byte between the compositor and its WMs.
     pub(crate) tap: Rc<TapSlot>,
+    /// Numbers the cycles of every WM that joins, so a cycle's number is
+    /// unique in the compositor's session.
+    cycles: CycleCounter,
     /// Every open window that has an id, by its id.
     windows: BTreeMap<u64, Window>,
     /// The id the next window gets.
@@ -109,6 +113,7 @@ impl Default for WmLink {
             restarting: false,
             rebuild: None,
             tap: TapSlot::new(),
+            cycles: CycleCounter::default(),
             windows: BTreeMap::new(),
             next: 1,
             flood: None,
@@ -190,7 +195,8 @@ impl Comp {
         let id = self.wm.next;
         self.wm.next += 1;
         self.wm.windows.insert(id, window.clone());
-        debug!(win = id, "a window has its id");
+        let _window = info_span!("window", win = id).entered();
+        debug!("a window has its id");
         self.wm.push(opened(id, window));
     }
 
@@ -204,7 +210,8 @@ impl Comp {
             .find(|(_, window)| window.toplevel().is_some_and(|t| t.wl_surface() == surface))
             .map(|(id, window)| (*id, props_of(window)));
         if let Some((id, props)) = renamed {
-            debug!(win = id, "a window's title or app id changed");
+            let _window = info_span!("window", win = id).entered();
+            debug!("a window's title or app id changed");
             self.wm
                 .push(Event::WindowChanged(Changed { window: id, props }));
         }
@@ -220,7 +227,8 @@ impl Comp {
             .map(|(id, _)| *id);
         if let Some(id) = gone {
             self.wm.windows.remove(&id);
-            debug!(win = id, "a window closed");
+            let _window = info_span!("window", win = id).entered();
+            debug!("a window closed");
             self.wm.push(Event::WindowClosed(Closed { window: id }));
         }
     }
@@ -284,6 +292,7 @@ impl Comp {
             agreed,
             clock.clone(),
             Rc::<TapSlot>::clone(&self.wm.tap),
+            self.wm.cycles.clone(),
             |report, session: &mut Session| match report {
                 SessionReport::Commands { seq, commands } => session.comp.apply(seq, commands),
                 SessionReport::Log(batch) => session.comp.merge_wm_log(batch),
@@ -479,19 +488,14 @@ impl Comp {
     fn apply(&mut self, seq: u64, commands: Vec<Command>) {
         let _cycle = info_span!("manage", event = seq).entered();
         for command in commands {
+            let _window = info_span!("window", win = command_window(&command)).entered();
             match command {
                 Command::SetGeometry(set) => {
                     let Some(window) = self.wm.windows.get(&set.window).cloned() else {
                         if self.wm.gave_out(set.window) {
-                            debug!(
-                                win = set.window,
-                                "the WM placed a window that closed before its answer"
-                            );
+                            debug!("the WM placed a window that closed before its answer");
                         } else {
-                            warn!(
-                                win = set.window,
-                                "the WM placed a window the compositor never had"
-                            );
+                            warn!("the WM placed a window the compositor never had");
                         }
                         continue;
                     };
@@ -512,27 +516,29 @@ impl Comp {
                         // Raising does not activate: the keyboard focus does.
                         self.space.raise_element(&window, false);
                     } else if self.wm.gave_out(raise.window) {
-                        debug!(
-                            win = raise.window,
-                            "the WM raised a window that closed before its answer"
-                        );
+                        debug!("the WM raised a window that closed before its answer");
                     } else {
-                        warn!(
-                            win = raise.window,
-                            "the WM raised a window the compositor never had"
-                        );
+                        warn!("the WM raised a window the compositor never had");
                     }
                 }
                 // The compositor draws no border yet (#58).
                 Command::SetBorder(border) => {
                     debug!(
-                        win = border.window,
                         shown = border.shown,
                         "drew no border: the compositor draws none yet"
                     );
                 }
             }
         }
+    }
+}
+
+/// The window a command is about.
+const fn command_window(command: &Command) -> u64 {
+    match command {
+        Command::SetGeometry(set) => set.window,
+        Command::Raise(raise) => raise.window,
+        Command::SetBorder(border) => border.window,
     }
 }
 

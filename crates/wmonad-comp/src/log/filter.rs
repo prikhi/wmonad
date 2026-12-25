@@ -509,28 +509,45 @@ impl LiveFilter {
     }
 }
 
+/// Whether `meta` is one of wmonad's spans whose ids the hub gives the
+/// records made inside it: `manage` and `window` (`docs/agents/logging.md`).
+/// Such a span is on whatever the filter says, so every record the filter
+/// lets through inside it gets its ids.
+fn carries_ids(meta: &Metadata<'_>) -> bool {
+    meta.is_span()
+        && matches!(meta.name(), "manage" | "window")
+        && meta.target().starts_with("wmonad_")
+}
+
 impl<S: Subscriber> Filter<S> for LiveFilter {
     fn enabled(&self, meta: &Metadata<'_>, _cx: &Context<'_, S>) -> bool {
-        self.allows(meta)
+        carries_ids(meta) || self.allows(meta)
     }
 
     fn callsite_enabled(&self, meta: &'static Metadata<'static>) -> Interest {
         // Each change rebuilds this cache, so a callsite asks again then.
-        if self.allows(meta) {
+        if carries_ids(meta) || self.allows(meta) {
             Interest::always()
         } else {
             Interest::never()
         }
     }
 
+    /// The most verbose level any record can pass at, and at least `info`,
+    /// the level of the spans that carry ids, unless the filter lets
+    /// nothing through.
     fn max_level_hint(&self) -> Option<LevelFilter> {
-        Some(
-            self.inner
-                .read()
-                .unwrap_or_else(PoisonError::into_inner)
-                .effective
-                .most_verbose(),
-        )
+        let most = self
+            .inner
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .effective
+            .most_verbose();
+        Some(if most == LevelFilter::OFF {
+            most
+        } else {
+            most.max(LevelFilter::INFO)
+        })
     }
 }
 
@@ -924,10 +941,20 @@ mod tests {
         let hint = |filter: &LiveFilter| {
             <LiveFilter as Filter<tracing_subscriber::Registry>>::max_level_hint(filter)
         };
-        assert_eq!(hint(&live), Some(LevelFilter::WARN));
+        // At least info, the level of the spans that carry ids.
+        assert_eq!(hint(&live), Some(LevelFilter::INFO));
         live.try_set_followers(Some(change("wm=trace").interest()))
             .unwrap();
         assert_eq!(hint(&live), Some(LevelFilter::TRACE));
+    }
+
+    #[test]
+    fn the_hint_is_off_when_nothing_passes() {
+        let live = LiveFilter::new(parsed("off"));
+        assert_eq!(
+            <LiveFilter as Filter<tracing_subscriber::Registry>>::max_level_hint(&live),
+            Some(LevelFilter::OFF)
+        );
     }
 
     #[test]

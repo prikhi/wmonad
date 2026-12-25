@@ -19,7 +19,7 @@ use thiserror::Error;
 
 use super::format::TextStyle;
 use super::read::read_line;
-use super::show::{LatestError, Query, ShowError, show, show_latest, write_one};
+use super::show::{EventStart, LatestError, Query, ShowError, show_from, show_latest, write_one};
 use super::start::LogEnv;
 use super::stderr::use_color;
 
@@ -446,7 +446,9 @@ pub fn show_live(
         }
         first = false;
     }
-    match show(ring.as_slice(), query, now, style, out) {
+    // The ring and the records after it are one stream to `--since-event`.
+    let mut event_start = EventStart::of(query);
+    match show_from(ring.as_slice(), query, &mut event_start, now, style, out) {
         Ok(shown) => {
             if shown.unreadable > 0 {
                 note(Note::Warning(unreadable(shown.unreadable)));
@@ -457,7 +459,7 @@ pub fn show_live(
     }
     if query.follow
         && caught_up
-        && let Err(err) = follow(&mut reader, query, style, out, note)
+        && let Err(err) = follow(&mut reader, query, &mut event_start, style, out, note)
     {
         return written(err);
     }
@@ -483,10 +485,11 @@ pub enum Ended {
 }
 
 /// Show each new record from `reader` on `out` until the session closes
-/// the connection.
+/// the connection, with `event_start` carried on from the ring before it.
 fn follow(
     reader: &mut impl BufRead,
     query: &Query,
+    event_start: &mut EventStart,
     style: &TextStyle,
     out: &mut impl Write,
     note: &mut impl FnMut(Note),
@@ -517,7 +520,7 @@ fn follow(
             .ok()
             .and_then(|text| read_line(text).ok());
         match stored {
-            Some(stored) if !query.shows(&stored) => {}
+            Some(stored) if !(event_start.reached(&stored) && query.shows(&stored)) => {}
             Some(stored) => match write_one(&mut shown, &stored, query, style, out) {
                 Ok(()) => out.flush()?,
                 Err(ShowError::Write(err) | ShowError::Read(err)) => return Err(err),
