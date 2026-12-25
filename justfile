@@ -160,13 +160,15 @@ bench-compare BASE:
     }
     (cd "$tree" && CARGO_TARGET_DIR=$out/target binaries base)
     binaries branch
-    # tango exits 1 when a benchmark is slower, marked `*`, and also when
-    # it fails, such as when a benchmark panics or BASE has no tango
+    # Each benchmark runs for 1 s, not tango's 100 ms, with its outlier
+    # filter on: one interrupt in a short sample swung a fast row by tens of
+    # percent on CI. tango exits 1 when a benchmark is slower, marked `*`,
+    # and also when it fails, such as when a benchmark panics or BASE has no tango
     # benchmarks. A failure prints an `Error:` line on stderr, as a Rust
     # `main` that returns an error does, and ends the run.
     compare() {
         local code=0
-        "$1" compare "$2" </dev/null 2>"$out/stderr" || code=$?
+        "$1" compare "$2" -t 1 -o </dev/null 2>"$out/stderr" || code=$?
         cat "$out/stderr" >&2
         if ((code == 1)) && ! grep -q '^Error: ' "$out/stderr"; then
             echo "A benchmark above is slower than $3."
@@ -249,8 +251,9 @@ coverage-compare BASE:
     ((base_ran && branch_ran))
 
 # The report a pull request gets against BASE, as Markdown in FILE
-# (docs/agents/testing.md, "Measuring"): `bench-compare` and
-# `coverage-compare`, each as it printed. Its header names BASE and HEAD,
+# (docs/agents/testing.md, "Measuring"): what `bench-compare` and
+# `coverage-compare` found that moved, with their full tables folded
+# below (ADR 0039). Its header names BASE and HEAD,
 # the commit it reports on (CI passes the pull request's head, since it
 # measures the merge commit). A part that cannot run says so and the
 # report goes on, so this recipe fails only when FILE cannot be written.
@@ -259,30 +262,98 @@ pr-report BASE FILE HEAD="HEAD":
     set -uo pipefail
     base=$(git rev-parse --short --verify --quiet '{{ BASE }}^{commit}') || base='{{ BASE }}'
     head=$(git rev-parse --short --verify --quiet '{{ HEAD }}^{commit}') || head='{{ HEAD }}'
-    # tango redraws its progress with carriage returns and clears each line
-    # it rewrites with ESC [2K, even into a file.
-    part() {
+    parts=$(mktemp -d)
+    trap 'rm -rf "$parts"' EXIT
+    # Each part's output, cleaned: tango redraws its progress with carriage
+    # returns and clears each line it rewrites with ESC [2K, even into a
+    # file. A part that cannot run says so at its end.
+    run() {
         local code=0
-        echo '```text'
-        {{ just_executable() }} "$1" '{{ BASE }}' 2>&1 | sed 's/\x1b\[[0-9;]*[A-Za-z]//g; s/\r//g' || code=$?
-        echo '```'
+        {{ just_executable() }} "$1" '{{ BASE }}' 2>&1 | sed 's/\x1b\[[0-9;]*[A-Za-z]//g; s/\r//g' >"$parts/$1" || code=$?
         if ((code != 0)); then
-            echo "\`just $1\` could not run (exit $code); its output is above."
+            echo "\`just $1\` could not run (exit $code); its output is in the tables below." >>"$parts/$1.failed"
         fi
+    }
+    run bench-compare
+    run coverage-compare
+    # The benchmarks that moved: a Rust row whose change is past the
+    # largest change of its binary in the noise pass, either way; a new
+    # bench target; a Haskell row that tasty-bench marks slower or faster
+    # than its baseline. A row that floods the log hub on its own thread
+    # swings with the machine more than any change can show, so it counts
+    # neither as noise nor as a move.
+    moved() {
+        awk '
+            function abs(x) { return x < 0 ? -x : x }
+            /^== Rust noise: / { mode = "noise"; bin = $4; next }
+            /^== Rust: .* is new on the branch/ { mode = "new"; bin = $3; news[bin] = 1; next }
+            /^== Rust: / { mode = "branch"; bin = $3; next }
+            /^== Haskell: / { mode = "haskell"; next }
+            /^== / { mode = ""; next }
+            /^[^ ].*\[.*\][ \t]+[+-][0-9.]+%/ {
+                if ($1 ~ /beside_a_flood/) next
+                change = $NF; gsub(/[%*]/, "", change); change += 0
+                if (mode == "noise" && abs(change) > noise[bin]) noise[bin] = abs(change)
+                if (mode == "branch") { rows++; rbin[rows] = bin; rname[rows] = $1; rchange[rows] = change }
+                next
+            }
+            mode == "haskell" && /: +OK/ { name = $0; sub(/:.*/, "", name); gsub(/^ +/, "", name); next }
+            mode == "haskell" && /(slower|faster) than baseline/ { line = $0; gsub(/^ +/, "", line); hs[++hsn] = name ": " line; next }
+            END {
+                for (r = 1; r <= rows; r++) {
+                    if (abs(rchange[r]) > noise[rbin[r]]) {
+                        printf "- Rust `%s` `%s`: %+.2f%%, past its noise of %.2f%%\n", rbin[r], rname[r], rchange[r], noise[rbin[r]]
+                        shown++
+                    }
+                }
+                for (b in news) { printf "- Rust `%s`: new on the branch, timed alone\n", b; shown++ }
+                for (h = 1; h <= hsn; h++) { printf "- Haskell %s\n", hs[h]; shown++ }
+                if (!shown) print "No benchmark moved past its noise."
+            }
+        ' "$parts/bench-compare"
+    }
+    # The coverage lines that differ between the two sides.
+    covered() {
+        awk '
+            /^== Coverage on this branch/ { side = 2; n = 0; next }
+            /^== Coverage on / { side = 1; n = 0; next }
+            side && NF { lines[side, ++n] = $0; count[side] = n }
+            END {
+                if (!count[1] || !count[2]) { print "Only one side ran; see the tables below."; exit }
+                for (i = 1; i <= count[2]; i++) {
+                    if (lines[1, i] != lines[2, i]) { printf "- base `%s`, branch `%s`\n", lines[1, i], lines[2, i]; shown++ }
+                }
+                if (!shown) print "Coverage is the same on both sides."
+            }
+        ' "$parts/coverage-compare"
+    }
+    tables() {
+        echo "<details><summary>The tables of \`just $1\`</summary>"
+        echo
+        echo '```text'
+        cat "$parts/$1"
+        echo '```'
+        echo
+        echo '</details>'
+        cat "$parts/$1.failed" 2>/dev/null
     }
     {
         echo '<!-- wmonad-report -->'
         echo "## Benchmarks and coverage of $head against $base"
         echo
-        echo "A signal for the reviewer, never a target. tango marks a row \`*\` past its noise threshold of 1% (its default); tasty-bench marks a row outside twice its spread. Each tool's noise section compares $base with itself on the same machine: a change no larger than the noise there is no change."
+        echo "A signal for the reviewer, never a target. Each benchmark tool first compares $base with itself on the same machine; only a change past that noise is listed."
         echo
         echo '### Benchmarks'
         echo
-        part bench-compare
+        moved
+        echo
+        tables bench-compare
         echo
         echo '### Coverage'
         echo
-        part coverage-compare
+        covered
+        echo
+        tables coverage-compare
     } >'{{ FILE }}'
 
 # Check BASE out, detached, in the worktree compare-base/tree under the
