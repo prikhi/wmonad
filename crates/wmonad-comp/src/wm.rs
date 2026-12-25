@@ -19,6 +19,7 @@ pub mod hello;
 pub(crate) mod link;
 pub mod log;
 pub mod output;
+pub mod rebuild;
 pub mod session;
 pub mod start;
 pub mod supervisor;

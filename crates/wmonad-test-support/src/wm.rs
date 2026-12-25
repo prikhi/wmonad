@@ -475,6 +475,27 @@ impl FakeWmProgram {
 }
 
 impl FakeWmProgram {
+    /// Says hello as a WM that speaks `versions`, then writes everything
+    /// the compositor sends into a file in `folder` named for its pid,
+    /// until the compositor closes the socket: one file for each start.
+    ///
+    /// # Panics
+    ///
+    /// When `folder` is not UTF-8, which a test's own folder always is.
+    #[must_use]
+    #[track_caller]
+    pub fn hello_recording_each(versions: Vec<HelloVersion>, folder: &std::path::Path) -> Self {
+        let folder = folder.to_str().expect("a UTF-8 path");
+        Self {
+            script: format!(
+                "printf '{}' >&0; exec cat >'{folder}'/$$",
+                octal(&FakeWm::hello_bytes(versions))
+            ),
+        }
+    }
+}
+
+impl FakeWmProgram {
     /// Adds `started` to the file at `log` each time it starts, says hello
     /// as a WM that speaks `versions`, sends a frame of length zero, which
     /// no frame may have, and then lives on with its socket ignored, so

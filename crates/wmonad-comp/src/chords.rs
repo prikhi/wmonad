@@ -6,10 +6,25 @@ use smithay::input::keyboard::{Keysym, ModifiersState};
 /// What a reserved chord asks the compositor to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReservedAction {
-    /// Restart the window manager.
-    RestartWm,
+    /// Rebuild the config and restart the window manager, with what a
+    /// restart asked for while a build runs does.
+    RestartWm(BusyPolicy),
     /// End the session.
     Quit,
+}
+
+/// What a restart asked for while a build of the config runs does: a
+/// named choice of the restart action (the owner's ruling on #28).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BusyPolicy {
+    /// Build once more after the running build: mod+q's.
+    #[default]
+    Queue,
+    /// End the running build, whose result then counts for nothing, and
+    /// build again.
+    Abort,
+    /// Do nothing: the running build goes on.
+    Ignore,
 }
 
 /// The modifier keys a chord needs held, all others released.
@@ -75,8 +90,8 @@ impl ReservedChords {
 }
 
 impl Default for ReservedChords {
-    /// mod+q restarts the WM and mod+shift+q quits, with the logo key as
-    /// mod.
+    /// mod+q restarts the WM, queuing a build behind a running one, and
+    /// mod+shift+q quits, with the logo key as mod.
     fn default() -> Self {
         let logo = Mods {
             logo: true,
@@ -92,7 +107,7 @@ impl Default for ReservedChords {
                     mods: logo,
                     key: Keysym::q,
                 },
-                ReservedAction::RestartWm,
+                ReservedAction::RestartWm(BusyPolicy::Queue),
             ),
             (
                 Chord {
@@ -118,11 +133,11 @@ mod tests {
     }
 
     #[test]
-    fn mod_q_restarts_the_wm() {
+    fn mod_q_restarts_the_wm_queuing_behind_a_running_build() {
         let table = ReservedChords::default();
         assert_eq!(
             table.lookup(&held(true, false), Keysym::q),
-            Some(ReservedAction::RestartWm)
+            Some(ReservedAction::RestartWm(BusyPolicy::Queue))
         );
     }
 
@@ -162,7 +177,7 @@ mod tests {
                 },
                 key: Keysym::r,
             },
-            ReservedAction::RestartWm,
+            ReservedAction::RestartWm(BusyPolicy::Abort),
         )]);
         let alt = ModifiersState {
             alt: true,
@@ -170,7 +185,7 @@ mod tests {
         };
         assert_eq!(
             table.lookup(&alt, Keysym::r),
-            Some(ReservedAction::RestartWm)
+            Some(ReservedAction::RestartWm(BusyPolicy::Abort))
         );
         assert_eq!(table.lookup(&held(true, false), Keysym::q), None);
     }

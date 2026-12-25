@@ -1,6 +1,7 @@
 //! The nested backend: wmonad runs in a window on the host session.
 
 use crate::log::{Hub, LiveFilter};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -30,6 +31,9 @@ const BACKGROUND: [f32; 4] = [0.106, 0.114, 0.118, 1.0];
 /// run until the window closes or the quit chord is pressed, with the WM
 /// `wm` runs supervised, if one is given.
 ///
+/// A restart rebuilds the config first with the front door `build`, if
+/// one is given.
+///
 /// `log_filter` and `log_hub` are the process's logging, which the control
 /// socket and the WM use.
 ///
@@ -41,6 +45,7 @@ pub fn run(
     log_filter: LiveFilter,
     log_hub: Arc<Hub>,
     wm: Option<WmCommand>,
+    build: Option<PathBuf>,
 ) -> Result<(), NestedError> {
     let mut event_loop: EventLoop<'static, Session> =
         EventLoop::try_new().map_err(BackendError::EventLoop)?;
@@ -64,7 +69,7 @@ pub fn run(
         .map_err(|e| BackendError::EventLoop(e.error))?;
     let _control = control::listen_in_session(&handle, &name).map_err(BackendError::Control)?;
     if let Some(command) = wm {
-        session.comp.supervise_wm(&handle, command, true);
+        session.comp.supervise_wm(&handle, command, true, build);
     }
     let poll = session
         .display

@@ -89,15 +89,13 @@ impl Comp {
     }
 
     /// Carry out a reserved chord's action.
-    pub(crate) fn act(&self, action: ReservedAction) {
+    pub(crate) fn act(&mut self, action: ReservedAction) {
         match action {
             ReservedAction::Quit => {
                 info!("quit chord pressed, ending the session");
                 self.loop_signal.stop();
             }
-            ReservedAction::RestartWm => {
-                info!("restart chord pressed; no WM runs yet");
-            }
+            ReservedAction::RestartWm(busy) => self.restart_wm(busy),
         }
     }
 

@@ -7,6 +7,7 @@
 mod console;
 
 use std::ffi::OsString;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use tracing::error;
@@ -24,10 +25,12 @@ enum Backend {
     Headless(u32),
 }
 
-/// The command line: the backend, and the WM to supervise, if any.
+/// The command line: the backend, the front door that rebuilds the
+/// config on mod+q, if any, and the WM to supervise, if any.
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 struct Run {
     backend: Backend,
+    build: Option<PathBuf>,
     wm: Option<WmCommand>,
 }
 
@@ -45,7 +48,7 @@ enum Command {
 }
 
 /// The usage line.
-const USAGE: &str = "usage: wmonad-compositor (--nested | --headless N) [--wm PROGRAM [ARG...]] | --version | log [FLAGS]";
+const USAGE: &str = "usage: wmonad-compositor (--nested | --headless N) [--build PROGRAM] [--wm PROGRAM [ARG...]] | --version | log [FLAGS]";
 
 /// The usage of `wmonad log`, which runs `wmonad-compositor log`.
 const LOG_USAGE: &str = "usage: wmonad log [--follow] [--json] [--last N] [--since SPAN]
@@ -85,6 +88,13 @@ fn parse(args: &[String]) -> Result<Command, String> {
         ),
         _ => return Err(USAGE.to_owned()),
     };
+    let (build, rest) = match rest {
+        [flag, program, ..] if flag == "--build" && program.is_empty() => {
+            return Err("--build takes a program, not an empty word".to_owned());
+        }
+        [flag, program, rest @ ..] if flag == "--build" => (Some(PathBuf::from(program)), rest),
+        _ => (None, rest),
+    };
     let wm = match rest {
         [] => None,
         [flag, program, ..] if flag == "--wm" && program.is_empty() => {
@@ -96,7 +106,7 @@ fn parse(args: &[String]) -> Result<Command, String> {
         }),
         _ => return Err(USAGE.to_owned()),
     };
-    Ok(Command::Run(Run { backend, wm }))
+    Ok(Command::Run(Run { backend, build, wm }))
 }
 
 /// Read `wmonad log`'s flags. A flag given twice keeps its last value.
@@ -176,22 +186,29 @@ fn main() -> ExitCode {
     let result = match run {
         Ok(Run {
             backend: Backend::Nested,
+            build,
             wm,
         }) => wmonad_comp::nested::run(
             logging.filter().clone(),
             std::sync::Arc::clone(logging.hub()),
             wm,
+            build,
         )
         .map_err(|e| e.to_string()),
         Ok(Run {
             backend: Backend::Headless(outputs),
+            build,
             wm,
         }) => Headless::new(outputs)
             .and_then(|mut headless| {
                 headless.set_log_filter(logging.filter().clone());
                 headless.set_log_hub(std::sync::Arc::clone(logging.hub()));
-                if let Some(command) = wm {
-                    headless.supervise_wm(command);
+                match (wm, build) {
+                    (Some(command), Some(build)) => {
+                        headless.supervise_wm_rebuilt_by(command, build);
+                    }
+                    (Some(command), None) => headless.supervise_wm(command),
+                    (None, _) => {}
                 }
                 headless.run()
             })
@@ -220,7 +237,11 @@ mod tests {
     }
 
     const fn alone(backend: Backend) -> Command {
-        Command::Run(Run { backend, wm: None })
+        Command::Run(Run {
+            backend,
+            build: None,
+            wm: None,
+        })
     }
 
     #[test]
@@ -255,11 +276,60 @@ mod tests {
             parse(&args(&["--nested", "--wm", "/bin/wm", "-v", "--wm"])),
             Ok(Command::Run(Run {
                 backend: Backend::Nested,
+                build: None,
                 wm: Some(WmCommand {
                     program: OsString::from("/bin/wm"),
                     args: vec![OsString::from("-v"), OsString::from("--wm")],
                 }),
             }))
+        );
+    }
+
+    #[test]
+    fn the_front_door_that_rebuilds_comes_before_the_wm() {
+        assert_eq!(
+            parse(&args(&[
+                "--nested",
+                "--build",
+                "/bin/wmonad",
+                "--wm",
+                "/bin/wm"
+            ])),
+            Ok(Command::Run(Run {
+                backend: Backend::Nested,
+                build: Some(PathBuf::from("/bin/wmonad")),
+                wm: Some(WmCommand {
+                    program: OsString::from("/bin/wm"),
+                    args: Vec::new(),
+                }),
+            }))
+        );
+    }
+
+    #[test]
+    fn a_build_flag_after_the_wm_is_the_wm_s_argument() {
+        let Ok(Command::Run(run)) = parse(&args(&[
+            "--headless",
+            "1",
+            "--wm",
+            "/bin/wm",
+            "--build",
+            "x",
+        ])) else {
+            panic!("a WM with arguments did not read as a run");
+        };
+        assert_eq!(run.build, None);
+    }
+
+    #[test]
+    fn a_build_flag_without_a_program() {
+        assert_err!(
+            "the run read from a build flag with an empty program",
+            parse(&args(&["--nested", "--build", ""]))
+        );
+        assert_err!(
+            "the run read from a build flag with no program",
+            parse(&args(&["--nested", "--build"]))
         );
     }
 

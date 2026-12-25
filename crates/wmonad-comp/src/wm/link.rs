@@ -9,6 +9,7 @@
 //! Its commands apply together, in the `manage` span of their cycle.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use smithay::desktop::Window;
@@ -26,12 +27,15 @@ use super::WmOutput;
 use super::exchange::Agreed;
 use super::hello::ours;
 use super::log;
+use super::rebuild::Rebuild;
 use super::session::{SessionReport, WmSession};
 use super::start::StartTimes;
 use super::supervisor::{
-    RestartPolicy, Supervised, SupervisorSettings, WmCommand, WmStop, random_seed, supervise,
+    RestartPolicy, Restarter, Supervised, SupervisorSettings, WmCommand, WmStop, random_seed,
+    supervise,
 };
 use super::tap::{Tap, TapSlot};
+use crate::chords::BusyPolicy;
 use crate::held::toplevel_names;
 use crate::log::{Clock, Due, FloodGuard, FloodPolicy, Process, ResetCause, SystemClock};
 use crate::state::{Comp, Session};
@@ -44,6 +48,11 @@ pub(crate) struct WmLink {
     /// A supervisor keeps a WM running, so one is due whenever none is
     /// joined. False before a supervisor starts and once it gives up.
     supervising: bool,
+    /// Restarts the supervised WM, once a supervisor runs.
+    restarter: Option<Restarter<Session>>,
+    /// Rebuilds the config before a restart, when the compositor was
+    /// given the program that builds it.
+    rebuild: Option<Rebuild<Session>>,
     /// Hears every byte between the compositor and its WMs.
     pub(crate) tap: Rc<TapSlot>,
     /// Every open window that has an id, by its id.
@@ -71,6 +80,8 @@ impl Default for WmLink {
             session: None,
             stop: None,
             supervising: false,
+            restarter: None,
+            rebuild: None,
             tap: TapSlot::new(),
             windows: BTreeMap::new(),
             next: 1,
@@ -455,19 +466,22 @@ impl Comp {
     /// section 2.4). `nested` says whether the session runs in a window on
     /// another one. The tap hears every byte, and each WM's stdout and
     /// stderr join the log hub when the compositor has one and a live
-    /// filter. One clock times the session starts and the cycles.
+    /// filter. One clock times the session starts and the cycles. With
+    /// `build`, the front door, a restart first rebuilds the config with
+    /// its `build --json` and starts the WM that built.
     pub(crate) fn supervise_wm(
         &mut self,
         handle: &LoopHandle<'static, Session>,
         command: WmCommand,
         nested: bool,
+        build: Option<PathBuf>,
     ) {
         let tap: Rc<dyn Tap> = Rc::<TapSlot>::clone(&self.wm.tap);
         let output = WmOutput::of(self.log_hub.as_ref(), self.log_filter.as_ref());
         self.wm.supervising = true;
         let clock = SystemClock::new();
         let joining = handle.clone();
-        supervise(
+        let restarter = supervise(
             handle,
             vec![command],
             SupervisorSettings {
@@ -494,5 +508,28 @@ impl Comp {
                 Supervised::GaveUp => session.comp.wm.supervising = false,
             },
         );
+        self.wm.rebuild = build.map(|program| {
+            let restarts = restarter.clone();
+            Rebuild::new(handle, program, move |wm, session: &mut Session| {
+                session.comp.wm.supervising = true;
+                restarts.restart(Some(wm));
+            })
+        });
+        self.wm.restarter = Some(restarter);
+    }
+
+    /// Restart the WM, as the restart chord asks: rebuild the config first
+    /// when the compositor can, with `busy` saying what to do while a
+    /// build runs, or else start the same WM again.
+    pub(crate) fn restart_wm(&mut self, busy: BusyPolicy) {
+        if let Some(rebuild) = &self.wm.rebuild {
+            rebuild.request(busy);
+        } else if let Some(restarter) = &self.wm.restarter {
+            info!("restarting the WM; the compositor has no program that rebuilds the config");
+            self.wm.supervising = true;
+            restarter.restart(None);
+        } else {
+            info!("restart chord pressed; no WM is supervised");
+        }
     }
 }

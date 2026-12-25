@@ -20,7 +20,7 @@ use test_assert::{
 use wayland_client::protocol::{wl_compositor, wl_keyboard, wl_registry, wl_seat, wl_surface};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
-use wmonad_comp::chords::ReservedAction;
+use wmonad_comp::chords::{BusyPolicy, ReservedAction};
 use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{Hub, Level, LiveFilter, Location, Process, Value};
 use wmonad_comp::wm::tap::Direction;
@@ -36,7 +36,7 @@ use wmonad_proto::generated::windows::SetGeometry;
 use wmonad_proto::wire::Framed;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::Fixture;
-use wmonad_test_support::keys::{A, ENTER, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
+use wmonad_test_support::keys::{A, ENTER, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q, chord};
 use wmonad_test_support::log::{capture, field, of_target};
 use wmonad_test_support::tap::RecordingTap;
 use wmonad_test_support::turns::until_filled;
@@ -350,9 +350,11 @@ fn reserved_chords_never_reach_the_focused_client() {
     assert_eq!(headless.key(A.xkb(), false), None);
 
     // mod+q restarts the WM; mod+shift+q quits.
+    assert_eq!(
+        chord(&mut headless, &[LEFT_META], Q),
+        Some(ReservedAction::RestartWm(BusyPolicy::Queue))
+    );
     assert_eq!(headless.key(LEFT_META.xkb(), true), None);
-    assert_eq!(headless.key(Q.xkb(), true), Some(ReservedAction::RestartWm));
-    assert_eq!(headless.key(Q.xkb(), false), None);
     assert_eq!(headless.key(LEFT_SHIFT.xkb(), true), None);
     let records = capture("info", || {
         assert_eq!(headless.key(Q.xkb(), true), Some(ReservedAction::Quit));
@@ -440,7 +442,10 @@ fn a_chord_held_when_focus_is_lost_still_reaches_no_client() {
     // A plain key held beside the chord, for the positive control below.
     headless.key(A.xkb(), true);
     headless.key(LEFT_META.xkb(), true);
-    assert_eq!(headless.key(Q.xkb(), true), Some(ReservedAction::RestartWm));
+    assert_eq!(
+        headless.key(Q.xkb(), true),
+        Some(ReservedAction::RestartWm(BusyPolicy::Queue))
+    );
     headless.focus_lost();
     client.exchange(&mut headless);
 
@@ -459,7 +464,10 @@ fn a_chord_held_when_focus_is_lost_still_reaches_no_client() {
     );
     // The chord key is forgotten: pressed again, it is a chord again.
     headless.key(LEFT_META.xkb(), true);
-    assert_eq!(headless.key(Q.xkb(), true), Some(ReservedAction::RestartWm));
+    assert_eq!(
+        headless.key(Q.xkb(), true),
+        Some(ReservedAction::RestartWm(BusyPolicy::Queue))
+    );
 }
 
 #[test]

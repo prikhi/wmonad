@@ -24,7 +24,17 @@ tests =
         , testCase "a refusal teaches the command it stopped in" teaching
         , testCase "stock-wm runs the stock WM and stays out of the help" stockWm
         , testCase "log hands every word after it to the compositor" logWords
+        , testCase "build reads --json and nothing else" buildFlags
         ]
+
+buildFlags :: IO ()
+buildFlags = do
+    parseCommand ["build"] @?= Right (BuildConfig BuildText)
+    parseCommand ["build", "--json"] @?= Right (BuildConfig BuildJson)
+    parseCommand ["build", "--help"] @?= Right (ShowHelp BuildHelp)
+    assertLeft_ "build with a word" (parseCommand ["build", "now"])
+    assertContains "the top help" "build" (helpFor TopHelp)
+    assertContains "the help of build" "--json" (helpFor BuildHelp)
 
 requestsParse :: IO ()
 requestsParse = do

@@ -294,7 +294,7 @@ fn report<D>(why: StartFailure, status: ExitStatus, done: Done<D>, data: &mut D)
 }
 
 /// A pidfd of `child`, which nothing has reaped, so its pid is still its.
-fn pidfd_of(child: &Child) -> io::Result<OwnedFd> {
+pub(super) fn pidfd_of(child: &Child) -> io::Result<OwnedFd> {
     let pid = Pid::from_raw(i32::try_from(child.id()).map_err(io::Error::other)?)
         .ok_or_else(|| io::Error::other("the WM has no pid"))?;
     pidfd_open(pid, PidfdFlags::empty()).map_err(io::Error::from)
