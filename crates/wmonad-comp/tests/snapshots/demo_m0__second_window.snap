@@ -1,0 +1,7 @@
+---
+source: crates/wmonad-comp/tests/demo_m0.rs
+expression: fixture.headless.snapshot()
+---
+output headless-1 1920x1080
+  win ?#1 [0,0 960x1080]
+  win ?#2 [960,0 960x1080] focused
