@@ -8,15 +8,13 @@ and plays the compositor on the other end.
 module RunTest (tests, standIns) where
 
 import Control.Exception (IOException, evaluate, throw)
-import Data.ByteString (ByteString)
-import Data.ByteString qualified as ByteString
 import Effectful (runEff)
 import GHC.Stack (HasCallStack)
-import Network.Socket (Socket, close)
+import Network.Socket (close)
 import Network.Socket.ByteString (sendAll)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.Process.Typed (getExitCode, waitExitCode)
-import Test.Assert (assertJust, assertNothing, assertThrows_)
+import Test.Assert (assertLength, assertNothing, assertRight, assertThrows_)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad qualified
@@ -27,13 +25,11 @@ import WMonad.Core.Time (Time (Time))
 import WMonad.Protocol.Generated.Outputs qualified as O
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Protocol.Generated.Windows qualified as W
-import WMonad.Runtime.Frame (encodeFrame, frameMessage, magic, takeFrame)
-import WMonad.Runtime.Hello (helloBytes)
+import WMonad.Runtime.Frame (encodeFrame)
 import WMonad.Runtime.Run (runWm)
 import WMonad.Runtime.Socket (newChunks, newReplies, offerChunk, receive, runQueuedSocket)
 import WMonad.Test (outputNamed, plainProps, runUnlogged, window)
-import WMonad.Test.Session (sessionStart)
-import WMonad.Test.Socket (recvExactly)
+import WMonad.Test.FakeCompositor (joinFake, manageCycle)
 import WMonad.Test.StandIn (withStandIn)
 
 tests :: TestTree
@@ -62,50 +58,27 @@ standIns =
 stuck :: Config
 stuck = defaultConfig{configBorders = Borders{bordersName = bordersName (configBorders defaultConfig), bordersPick = \_ -> sum [0 :: Integer ..] > 0}}
 
-{- | Read the WM's hello and answer it with an Ack of 1.0 and the session
-start.
--}
-joinAs :: (HasCallStack) => Socket -> IO ()
-joinAs socket = do
-    hello <- recvExactly (ByteString.length helloBytes) socket
-    hello @?= helloBytes
-    sendAll socket (magic <> encodeFrame (S.HelloAck 1 0) <> encodeFrame sessionStart)
-
--- | One cycle that connects an output and opens a window.
-placing :: ByteString
+-- | The events of one cycle that connects an output and opens a window.
+placing :: [S.Event]
 placing =
-    encodeFrame
-        ( S.ManageStart
-            9
-            5
-            [ S.EventOutputConnected (O.Connected "DP-1" (O.Rect 0 0 1000 800))
-            , S.EventWindowOpened (W.Opened 1 (W.Props "one" "app" Nothing))
-            ]
-        )
-
--- | The next frame from the WM, as a @ManageFinish@.
-readFinish :: Socket -> IO (Maybe S.ManageFinish)
-readFinish socket = do
-    size <- recvExactly 4 socket
-    body <- recvExactly (fromIntegral (ByteString.foldl' (\n b -> n * 256 + toInteger b) 0 size)) socket
-    pure $ case takeFrame S.frameCap (size <> body) of
-        Right (Just (frame, "")) -> either (const Nothing) Just (frameMessage frame)
-        _ -> Nothing
+    [ S.EventOutputConnected (O.Connected "DP-1" (O.Rect 0 0 1000 800))
+    , S.EventWindowOpened (W.Opened 1 (W.Props "one" "app" Nothing))
+    ]
 
 -- | The stand-in of the role answers a cycle, then exits 0 at the close.
 answersThenExits :: (HasCallStack) => String -> Assertion
 answersThenExits role = withStandIn role $ \socket wm -> do
-    joinAs socket
-    sendAll socket placing
-    answer <- assertJust "the ManageFinish read from the socket" =<< readFinish socket
-    (S.manageFinishSeq answer, length (S.manageFinishCommands answer)) @?= (9, 2)
+    fake <- joinFake socket
+    answer <- assertRight "the answer to the placing cycle" =<< manageCycle fake placing
+    assertLength "the commands of the placing cycle" 2 answer
     close socket
     waitExitCode wm >>= (@?= ExitSuccess)
 
 exitsWhileStuck :: Assertion
 exitsWhileStuck = withStandIn "run-wm-stuck" $ \socket wm -> do
-    joinAs socket
-    sendAll socket placing
+    _ <- joinFake socket
+    -- Sent without waiting for the answer, which never comes.
+    sendAll socket (encodeFrame (S.ManageStart 1 5 placing))
     -- Positive control: the WM is still running, stuck in its layout.
     getExitCode wm >>= assertNothing "the exit code of a WM stuck in its layout"
     close socket
@@ -113,7 +86,7 @@ exitsWhileStuck = withStandIn "run-wm-stuck" $ \socket wm -> do
 
 exitsOnBadFrame :: Assertion
 exitsOnBadFrame = withStandIn "run-wm" $ \socket wm -> do
-    joinAs socket
+    _ <- joinFake socket
     sendAll socket "\0\0\0\0"
     waitExitCode wm >>= (@?= ExitFailure 1)
 

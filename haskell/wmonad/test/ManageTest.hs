@@ -11,7 +11,6 @@ import Control.Exception (AsyncException (StackOverflow), throw)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Kind (Type)
-import Data.Proxy (Proxy (Proxy))
 import Data.Text qualified as Text
 import Data.Word (Word64)
 import Effectful (runEff)
@@ -29,8 +28,8 @@ import WMonad.Protocol.Generated.Log qualified as L
 import WMonad.Protocol.Generated.Outputs qualified as O
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Protocol.Generated.Windows qualified as W
-import WMonad.Protocol.Wire (Framed (frameType), toBytes)
-import WMonad.Runtime.Frame (Frame (frameNumber), FrameError (ZeroLength), encodeFrame, frameMessage, takeFrame)
+import WMonad.Protocol.Wire (toBytes)
+import WMonad.Runtime.Frame (FrameError (ZeroLength), encodeFrame, takeFrame)
 import WMonad.Runtime.Hello (Agreed (Agreed))
 import WMonad.Runtime.LogQueue (Placement (InBatch), batchCap, place, recordBudget, startPacking)
 import WMonad.Runtime.Manage (ServeEnd (BadFrame, Closed, UnexpectedFrame), serve, wireCommand)
@@ -38,7 +37,8 @@ import WMonad.Runtime.Run (chunkBudget, replySlots)
 import WMonad.Runtime.Socket (Chunks, newChunks, newReplies, offerChunk, repliesQueue, runQueuedSocket, runScriptedSocket, runScriptedSocketWithRoom)
 import WMonad.Test (outputNamed, plainProps, runUnlogged, window)
 import WMonad.Test.Deadline (withinDeadline)
-import WMonad.Test.Session (sessionStart)
+import WMonad.Test.FakeCompositor (WmFrame (WmBatch, WmFinish), wmFrame)
+import WMonad.Test.Session (connected, opened, screen, sessionStart)
 
 tests :: TestTree
 tests =
@@ -70,17 +70,8 @@ tests =
 agreed :: Agreed
 agreed = Agreed 1 0 sessionStart
 
-screen :: O.Rect
-screen = O.Rect 0 0 1000 800
-
 cycleOf :: Word -> Word -> [S.Event] -> ByteString
 cycleOf seq_ now events = encodeFrame (S.ManageStart (fromIntegral seq_) (fromIntegral now) events)
-
-connected :: S.Event
-connected = S.EventOutputConnected (O.Connected "DP-1" screen)
-
-opened :: Word -> S.Event
-opened n = S.EventWindowOpened (W.Opened (fromIntegral n) (W.Props ("w" <> Text.pack (show n)) "app" Nothing))
 
 -- | What 'serve' sent, as frames, and how it ended.
 served :: Config -> [ByteString] -> IO (ServeEnd, [Sent])
@@ -95,9 +86,10 @@ data Sent = Finish S.ManageFinish | Batch L.LogBatch | Other String
 
 decodeSent :: ByteString -> Sent
 decodeSent bytes = case takeFrame S.frameCap bytes of
-    Right (Just (frame, ""))
-        | frameNumber frame == frameType (Proxy @S.ManageFinish) -> either (Other . show) Finish (frameMessage frame)
-        | frameNumber frame == frameType (Proxy @L.LogBatch) -> either (Other . show) Batch (frameMessage frame)
+    Right (Just (frame, "")) -> case wmFrame frame of
+        Just (Right (WmFinish finish)) -> Finish finish
+        Just (Right (WmBatch batch)) -> Batch batch
+        other -> Other (show other)
     other -> Other (show other)
 
 -- | The core's commands after these events, from the session's start.
