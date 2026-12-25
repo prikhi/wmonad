@@ -59,7 +59,8 @@ impl Headless {
         let event_loop = EventLoop::try_new().map_err(BackendError::EventLoop)?;
         let display =
             Display::new().map_err(|e| HeadlessError::Wayland(std::io::Error::other(e)))?;
-        let comp = Comp::new(&display, event_loop.get_signal()).map_err(BackendError::Keyboard)?;
+        let comp = Comp::new(&display, event_loop.get_signal(), ReservedChords::default())
+            .map_err(BackendError::Keyboard)?;
         let mut headless = Self {
             event_loop,
             session: Session { display, comp },
