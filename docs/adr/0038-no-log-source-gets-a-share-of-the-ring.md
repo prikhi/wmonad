@@ -41,14 +41,15 @@ process or one target.
 
 **A source that obeys a filter is bounded where it listens.** The WM
 filters before it encodes, so the flood guard lowers the filter the WM is
-sent (architecture section 9, #501). The hub filters nothing, so the WM's
-stderr reader applies the live filter itself, as the tracing layer does
+sent (architecture section 9, #501). The hub filters nothing, so the reader of
+the WM's output applies the live filter itself, as the tracing layer does
 for the compositor's own records: `wmonad msg log-level wm.stderr=off`
-mutes the WM's stderr.
+mutes the WM's stdout and stderr, which share one pipe.
 
-**A source that obeys no filter is read whole.** The WM's stderr goes in
-one record per line, with no rate and no budget of its own. Drop-oldest
-keeps the newest lines, so a crash's last words land even after a flood.
+**A source that obeys no filter is read whole.** The WM's stdout and
+stderr go in one record per line, with no rate and no budget of their
+own. Drop-oldest keeps the newest lines, so a crash's last words land
+even after a flood.
 
 **One size cap for every record's message**, in the hub: 16 KiB, the cap
 that the WM's runtime holds each log batch to. A longer message is cut at
@@ -122,10 +123,11 @@ ring's bytes. 16 KiB adds no new number.
 
 ## Consequences
 
-The reader of #229 takes stderr into the hub with no budget. The follower
-queues of #36 take the same rule. A flood of stderr can empty the ring of
-older records and rotate the older session files out, and the docs say
-so: `WMonad.Log` is the durable path, and stderr is best effort. A new
+The reader of #229 takes the WM's stdout and stderr into the hub with no
+budget. The follower queues of #36 take the same rule. A flood of either
+can empty the ring of older records and rotate the older session files
+out, and the docs say so: `WMonad.Log` is the durable path, and stdout
+and stderr are best effort. A new
 source that floods gets a filter at its source, or nothing. The cap covers
 a record's message only. A WM record's fields are bounded by the WM's
 batch cap, which the compositor does not enforce (#34), and the ring
@@ -138,3 +140,5 @@ counts their bytes against its own cap.
   sample (ADR 0039, #530).
 - 2026-12-24: Consequences says the cap covers the message only, and what
   bounds a WM record's fields (#538).
+- 2026-12-25: the WM's stdout shares its stderr's pipe and records, as
+  #523 built it from the #229 plan the owner approved.
