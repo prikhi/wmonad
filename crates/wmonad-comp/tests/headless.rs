@@ -573,16 +573,14 @@ fn waits_a_wm_that_joins_late_hears_every_open_window_first() {
 
 #[test]
 fn waits_a_closed_window_is_reported_and_its_id_never_comes_back() {
-    let mut fixture = Fixture::new();
-    let (mut wm, first) = joined::<ManageStart>(&mut fixture.headless);
-    wm.send_message(&ManageFinish {
-        seq: first.seq,
-        commands: Vec::new(),
-    });
-    let mut client = Client::connect(&mut fixture.headless);
-    let toplevel = client.open_window(&mut fixture.headless);
-    let opened: ManageStart = wm.read_message();
-    let id = opened_id(assert_one(&hint!("the events of the open"), &opened.events));
+    let OneWindow {
+        mut fixture,
+        mut wm,
+        mut client,
+        toplevel,
+        opened,
+        id,
+    } = one_window_opened();
     wm.send_message(&ManageFinish {
         seq: opened.seq,
         commands: Vec::new(),
@@ -602,6 +600,42 @@ fn waits_a_closed_window_is_reported_and_its_id_never_comes_back() {
         &reopened.events,
     ));
     assert_eq!(next, id + 1);
+}
+
+/// A compositor whose fake WM answered its first cycle, a client, and one
+/// window the client opened, which the WM has not answered yet.
+struct OneWindow {
+    fixture: Fixture,
+    wm: FakeWm,
+    client: Client,
+    toplevel: xdg_toplevel::XdgToplevel,
+    /// The `ManageStart` that told the WM of the window.
+    opened: ManageStart,
+    /// The window's id.
+    id: u64,
+}
+
+/// Open one client window under a fake WM whose first cycle is answered.
+#[track_caller]
+fn one_window_opened() -> OneWindow {
+    let mut fixture = Fixture::new();
+    let (mut wm, first) = joined::<ManageStart>(&mut fixture.headless);
+    wm.send_message(&ManageFinish {
+        seq: first.seq,
+        commands: Vec::new(),
+    });
+    let mut client = Client::connect(&mut fixture.headless);
+    let toplevel = client.open_window(&mut fixture.headless);
+    let opened: ManageStart = wm.read_message();
+    let id = opened_id(assert_one(&hint!("the events of the open"), &opened.events));
+    OneWindow {
+        fixture,
+        wm,
+        client,
+        toplevel,
+        opened,
+        id,
+    }
 }
 
 /// The one window of the compositor's state.
@@ -686,14 +720,14 @@ const NEVER_GIVEN: u64 = 999;
 
 #[test]
 fn waits_commands_for_a_window_that_closed_during_the_cycle_log_at_debug() {
-    let mut fixture = Fixture::new();
-    let mut wm = join_fake_wm(&mut fixture.headless);
-    fixture.headless.dispatch().expect("dispatch");
-    answer(&mut wm, Vec::new());
-    let mut client = Client::connect(&mut fixture.headless);
-    let toplevel = client.open_window(&mut fixture.headless);
-    let opened: ManageStart = wm.read_message();
-    let id = opened_id(assert_one(&hint!("the events of the open"), &opened.events));
+    let OneWindow {
+        mut fixture,
+        mut wm,
+        mut client,
+        toplevel,
+        opened,
+        id,
+    } = one_window_opened();
     // The window closes while the WM decides on its opening.
     toplevel.destroy();
     client.exchange(&mut fixture.headless);
