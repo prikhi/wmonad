@@ -1,6 +1,6 @@
 {- | @wmonad log@: become the compositor's @log@ command, which reads the
-last session's log and renders it with the one renderer the compositor's
-stderr uses (#35).
+running session's log, or the last session's file, and renders it with
+the one renderer the compositor's stderr uses (#35).
 -}
 module WMonad.Cli.Log (showLog) where
 

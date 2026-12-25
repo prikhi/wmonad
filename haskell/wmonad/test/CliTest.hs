@@ -111,7 +111,7 @@ logWords = do
     -- The compositor prints the help of its log command, and refuses its own wrong flags.
     parseCommand ["log", "--help"] @?= Right (ShowLog ["--help"])
     parseCommand ["log", "--bogus"] @?= Right (ShowLog ["--bogus"])
-    assertContains "the top help" "Show the last session's log" (helpFor TopHelp)
+    assertContains "the top help" "Show the running session's log, or the last session's" (helpFor TopHelp)
     -- A prefix of the subcommand reaches its mode: its words still pass on.
     parseCommand ["lo"] @?= Right (ShowLog [])
     parseCommand ["lo", "extra"] @?= Right (ShowLog ["extra"])

@@ -8,10 +8,12 @@
     reason = "the tests' helpers are test code and should fail loudly"
 )]
 
+mod follow;
 mod format;
 mod hub;
 mod jsonl;
 mod layer;
+mod live;
 mod panics;
 mod read;
 mod record;

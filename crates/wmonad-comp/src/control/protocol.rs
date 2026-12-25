@@ -4,7 +4,7 @@
 
 use serde_json::{Map, Value, json};
 
-use crate::log::{Change, DirectiveError};
+use crate::log::{Change, DirectiveError, Follow};
 
 /// The longest request line the socket reads, in bytes, without its
 /// newline.
@@ -23,6 +23,9 @@ pub(crate) enum Request {
     LogLevel(LogLevel),
     /// Answer once nothing the WM decides is pending.
     Settled,
+    /// The records the log ring holds, and with `Follow::Live` each new
+    /// one: `{"request":"log"}`, `{"request":"log","follow":true}`.
+    Log(Follow),
 }
 
 /// What a `log-level` request does to the live log filter. Each answers
@@ -39,7 +42,14 @@ pub(crate) enum LogLevel {
 }
 
 /// Every request, by the name a client sends in its `request` field.
-const REQUESTS: [&str; 5] = ["version", "quit", "dump-state", "log-level", "settled"];
+const REQUESTS: [&str; 6] = [
+    "version",
+    "quit",
+    "dump-state",
+    "log-level",
+    "settled",
+    "log",
+];
 
 /// Why the compositor refused a request line or a connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +64,10 @@ pub(crate) enum Refusal {
     Directive(DirectiveError),
     /// This many clients are connected already, the most the socket serves.
     Busy(usize),
+    /// A `log` request to a compositor that keeps no log ring.
+    NoLog,
+    /// A `log` request whose follower could not start.
+    Follower(String),
 }
 
 impl Request {
@@ -75,6 +89,7 @@ impl Request {
         };
         let takes: &[&str] = match name.as_str() {
             "log-level" => &["set", "reset"],
+            "log" => &["follow"],
             known if REQUESTS.contains(&known) => &[],
             _ => return Err(Refusal::Unknown(name.clone())),
         };
@@ -91,8 +106,18 @@ impl Request {
             "quit" => Self::Quit,
             "dump-state" => Self::DumpState,
             "settled" => Self::Settled,
+            "log" => Self::Log(follow(&fields)?),
             _ => Self::LogLevel(log_level(&fields)?),
         })
+    }
+}
+
+/// The `log` request's follow, from its `follow` field.
+fn follow(fields: &Map<String, Value>) -> Result<Follow, Refusal> {
+    match fields.get("follow") {
+        None | Some(Value::Bool(false)) => Ok(Follow::Ring),
+        Some(Value::Bool(true)) => Ok(Follow::Live),
+        Some(_) => Err(Refusal::Malformed("follow is true or false".to_owned())),
     }
 }
 
@@ -129,6 +154,14 @@ impl Refusal {
             Self::TooLong => json!({
                 "error": "too-long",
                 "message": format!("a request line has at most {MAX_LINE} bytes"),
+            }),
+            Self::NoLog => json!({
+                "error": "no-log",
+                "message": "this compositor keeps no log ring",
+            }),
+            Self::Follower(why) => json!({
+                "error": "follower",
+                "message": format!("could not start a log follower: {why}"),
             }),
             Self::Busy(limit) => json!({
                 "error": "busy",
@@ -170,6 +203,24 @@ mod tests {
             Ok(Request::DumpState)
         );
         assert_eq!(decode(r#"{"request":"settled"}"#), Ok(Request::Settled));
+        assert_eq!(
+            decode(r#"{"request":"log"}"#),
+            Ok(Request::Log(Follow::Ring))
+        );
+    }
+
+    #[test]
+    fn log_takes_follow_as_true_or_false() {
+        assert_eq!(
+            decode(r#"{"request":"log","follow":true}"#),
+            Ok(Request::Log(Follow::Live))
+        );
+        assert_eq!(
+            decode(r#"{"request":"log","follow":false}"#),
+            Ok(Request::Log(Follow::Ring))
+        );
+        assert_malformed(&decode(r#"{"request":"log","follow":"yes"}"#));
+        assert_malformed(&decode(r#"{"request":"log","last":3}"#));
     }
 
     #[test]
@@ -280,5 +331,10 @@ mod tests {
         );
         assert_eq!(Refusal::TooLong.reply()["error"], "too-long");
         assert_eq!(Refusal::Busy(128).reply()["error"], "busy");
+        assert_eq!(Refusal::NoLog.reply()["error"], "no-log");
+        assert_eq!(
+            Refusal::Follower("x".to_owned()).reply()["error"],
+            "follower"
+        );
     }
 }
