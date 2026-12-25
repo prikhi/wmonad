@@ -77,4 +77,4 @@ main = do
 
 -- | Each role of this program, and what it runs: the stand-in WMs and the cycle measurement.
 standIns :: [(String, IO ())]
-standIns = (SocketTest.childRole, SocketTest.childMain) : RunTest.standIns <> FrontDoorTest.standIns <> VersionTest.standIns <> StartTest.standIns <> SupportTest.standIns <> CycleTimes.standIns
+standIns = (SocketTest.childRole, SocketTest.childMain) : ControlTest.standIns <> RunTest.standIns <> FrontDoorTest.standIns <> VersionTest.standIns <> StartTest.standIns <> SupportTest.standIns <> CycleTimes.standIns

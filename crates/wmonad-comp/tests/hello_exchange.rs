@@ -18,7 +18,7 @@ use wmonad_comp::wm::exchange::{HelloEnd, HelloFailure, exchange};
 use wmonad_comp::wm::hello::{HelloError, ours};
 use wmonad_comp::wm::tap::NoTap;
 use wmonad_proto::frame::FrameError;
-use wmonad_proto::generated::session::{HelloAck, HelloVersion};
+use wmonad_proto::generated::session::{Hello, HelloAck, HelloVersion};
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::{FakeAnswer, FakeWm, session_start, version as v};
 
@@ -86,6 +86,7 @@ fn waits_a_hello_is_answered_and_the_socket_handed_on() {
         HelloEnd::Agreed(agreed) => agreed
     );
     assert_eq!(agreed.ack, HelloAck { major: 1, minor: 0 });
+    assert_none!("the build of a hello that names none", agreed.build);
     assert_eq!(agreed.rest, b"after");
     assert_eq!(
         wm.read_answer(),
@@ -95,6 +96,21 @@ fn waits_a_hello_is_answered_and_the_socket_handed_on() {
     let mut handed = &agreed.socket;
     std::io::Write::write_all(&mut handed, b"x").expect("write on the handed socket");
     assert_eq!(wm.read_bytes(1), b"x");
+}
+
+#[test]
+fn waits_the_agreement_keeps_the_build_the_hello_names() {
+    let (socket, mut wm) = FakeWm::pair();
+    wm.send(&FakeWm::hello_bytes_of(&Hello {
+        versions: vec![v(1, 0)],
+        build: Some("wmonad 0.1.0 (abc123)".to_owned()),
+    }));
+    let agreed = assert_matches!(
+        "the end of a hello that names its build",
+        Run::start(socket, far()).until_end(),
+        HelloEnd::Agreed(agreed) => agreed
+    );
+    assert_eq!(agreed.build.as_deref(), Some("wmonad 0.1.0 (abc123)"));
 }
 
 #[test]

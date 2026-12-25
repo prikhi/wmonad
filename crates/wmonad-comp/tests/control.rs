@@ -14,7 +14,7 @@ use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use test_assert::{
     assert_contains, assert_elem, assert_exactly, assert_matches, assert_not_elem, assert_one,
     assert_some, assert_that, hint,
@@ -29,7 +29,7 @@ use wmonad_test_support::fs::{make_dir, mode};
 use wmonad_test_support::keys::{LEFT_META, Q};
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::modes::{ModalWm, Mode};
-use wmonad_test_support::wm::{FakeWm, FakeWmProgram};
+use wmonad_test_support::wm::{FakeWm, FakeWmProgram, version};
 
 #[test]
 fn control_socket_is_private_and_named_for_its_display() {
@@ -234,6 +234,84 @@ fn control_version_names_the_compositor_version() {
     let reply = control.ask(&mut fixture.headless, r#"{"request":"version"}"#);
     assert_eq!(reply["reply"], "version");
     assert_eq!(reply["compositor"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        reply.get("wm"),
+        Some(&Value::Null),
+        "the WM part with no WM joined"
+    );
+}
+
+#[test]
+fn control_version_names_the_joined_wm_s_agreed_version_and_build() {
+    let mut fixture = Fixture::new();
+    let (mut agreed, _wm) = FakeWm::agreed(Vec::new());
+    agreed.build = Some("wmonad 0.1.0 (abc123)".to_owned());
+    fixture
+        .headless
+        .join_wm(agreed, FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
+    let mut control = fixture.connect();
+    assert_eq!(
+        wm_part(&mut control, &mut fixture.headless),
+        Some(json!({"protocol": "1.0", "build": "wmonad 0.1.0 (abc123)"}))
+    );
+}
+
+#[test]
+fn control_version_names_the_wm_that_joined_last() {
+    let mut fixture = Fixture::new();
+    let clock = FakeClock::at(jiff::Timestamp::UNIX_EPOCH);
+    let mut built = |build: &str| {
+        let (mut agreed, wm) = FakeWm::agreed(Vec::new());
+        agreed.build = Some(build.to_owned());
+        fixture.headless.join_wm(agreed, clock.clone());
+        wm
+    };
+    let first = built("first");
+    let _second = built("second");
+    let mut control = fixture.connect();
+    // The first WM's socket closing ends nothing of the second's session.
+    first.close();
+    for _ in 0..ROUNDS {
+        let part = wm_part(&mut control, &mut fixture.headless).unwrap_or_default();
+        assert_eq!(part["build"], "second");
+    }
+}
+
+#[test]
+fn control_version_names_a_supervised_wm_after_its_hello() {
+    let mut fixture = Fixture::new();
+    fixture
+        .headless
+        .supervise_wm(FakeWmProgram::hello(vec![version(1, 0)]).command());
+    let mut control = fixture.connect();
+    let joined = until_filled("a version reply with a WM part", &mut None, |got| {
+        *got = wm_part(&mut control, &mut fixture.headless).filter(Value::is_object);
+    });
+    assert_eq!(joined, json!({"protocol": "1.0", "build": null}));
+}
+
+#[test]
+fn control_version_of_a_wm_whose_hello_named_no_build_has_none() {
+    let (mut fixture, _wm) = with_joined_wm();
+    let mut control = fixture.connect();
+    assert_eq!(
+        wm_part(&mut control, &mut fixture.headless),
+        Some(json!({"protocol": "1.0", "build": null}))
+    );
+}
+
+#[test]
+fn control_version_has_no_wm_part_once_the_wm_s_session_ended() {
+    let (mut fixture, wm) = with_joined_wm();
+    let mut control = fixture.connect();
+    wm.close();
+    let ended = until_filled("a version reply with no WM part", &mut None, |got| {
+        let part = wm_part(&mut control, &mut fixture.headless);
+        if !part.as_ref().is_some_and(Value::is_object) {
+            *got = Some(part);
+        }
+    });
+    assert_eq!(ended, Some(Value::Null));
 }
 
 #[test]
@@ -428,15 +506,31 @@ fn control_serves_128_clients_and_tells_the_next_one_it_is_busy() {
     assert_eq!(next_reply["reply"], "version");
 }
 
-/// A compositor on its control socket, with a fake WM joined that serves
-/// its cycles in modes.
+/// The `wm` part of the reply to a `version` request, if the reply has one.
 #[track_caller]
-fn with_modal_wm() -> (Fixture, ModalWm) {
+fn wm_part(control: &mut Control, headless: &mut Headless) -> Option<Value> {
+    control
+        .ask(headless, r#"{"request":"version"}"#)
+        .get("wm")
+        .cloned()
+}
+
+/// A fixture with a fake WM joined, its hello naming no build.
+#[track_caller]
+fn with_joined_wm() -> (Fixture, FakeWm) {
     let mut fixture = Fixture::new();
     let wm = FakeWm::join(
         &mut fixture.headless,
         FakeClock::at(jiff::Timestamp::UNIX_EPOCH),
     );
+    (fixture, wm)
+}
+
+/// A compositor on its control socket, with a fake WM joined that serves
+/// its cycles in modes.
+#[track_caller]
+fn with_modal_wm() -> (Fixture, ModalWm) {
+    let (fixture, wm) = with_joined_wm();
     (fixture, ModalWm::new(wm))
 }
 

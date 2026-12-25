@@ -44,6 +44,8 @@ pub enum HelloEnd {
 pub struct Agreed {
     /// The version both sides speak.
     pub ack: HelloAck,
+    /// The WM's build, as its hello named it.
+    pub build: Option<String>,
     /// The compositor's end of the WM's socket, non-blocking.
     pub socket: UnixStream,
     /// What the WM sent after its hello, for the session to read first.
@@ -174,8 +176,13 @@ enum Stage {
 
 /// How a hello ends once its answer is written.
 enum Then {
-    /// With the agreed version and what the WM sent after its hello.
-    Agree(HelloAck, Vec<u8>),
+    /// With the agreed version, the WM's build and what the WM sent after
+    /// its hello.
+    Agree {
+        ack: HelloAck,
+        build: Option<String>,
+        rest: Vec<u8>,
+    },
     /// With the refusal.
     Refuse(HelloRefused),
 }
@@ -217,7 +224,11 @@ impl<D: 'static> Exchange<D> {
                         Err(err) => return Step::End(HelloEnd::Failed(HelloFailure::Encode(err))),
                     };
                     let then = match answer {
-                        Answer::Ack(ack) => Then::Agree(ack, rest),
+                        Answer::Ack(ack) => Then::Agree {
+                            ack,
+                            build: hello.build,
+                            rest,
+                        },
                         Answer::Refused(refused) => Then::Refuse(refused),
                     };
                     return Self::answer(socket, self.tap.as_ref(), output, then);
@@ -250,8 +261,13 @@ impl<D: 'static> Exchange<D> {
             }
         }
         Step::End(match then {
-            Then::Agree(ack, rest) => match socket.try_clone() {
-                Ok(socket) => HelloEnd::Agreed(Agreed { ack, socket, rest }),
+            Then::Agree { ack, build, rest } => match socket.try_clone() {
+                Ok(socket) => HelloEnd::Agreed(Agreed {
+                    ack,
+                    build,
+                    socket,
+                    rest,
+                }),
                 Err(err) => HelloEnd::Failed(HelloFailure::Io(err)),
             },
             Then::Refuse(refused) => HelloEnd::Refused(refused),
