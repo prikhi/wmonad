@@ -1,0 +1,6 @@
+---
+source: crates/wmonad-comp/tests/demo_m0.rs
+expression: before
+---
+output headless-1 1920x1080
+  win foot#1 [0,0 1920x1080] focused

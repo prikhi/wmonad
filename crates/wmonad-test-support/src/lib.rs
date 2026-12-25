@@ -6,7 +6,8 @@
 //! `wmonad-comp` would see a second copy of that crate's types.
 //!
 //! It holds wmonad's own support: a scripted source of bytes, a Wayland
-//! client of the headless compositor, the headless control fixture and
+//! client of the headless compositor, a client program started on it, the
+//! headless control fixture and
 //! its client, the compositor binary run headless and
 //! the wait for its socket, a fake clock, the log capture, a sink and a
 //! follower that report what the log hub gives them, key codes, private
@@ -15,7 +16,8 @@
 //! filters it is sent, a test binary started again as a WM that answers
 //! every cycle, a compositor session on a fake WM with the window
 //! events and commands the tests build for it, a fake front door that
-//! answers the rebuild's `build --json`, and modes that answer each
+//! answers the rebuild's `build --json`, the real front door on folders of
+//! the test's own, and modes that answer each
 //! cycle on time, late, out of order, wrongly or never, and a driver that
 //! turns an event loop until a result arrives. A helper about one module's
 //! own logic stays in that module's tests (`docs/agents/testing.md`).

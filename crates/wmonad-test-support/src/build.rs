@@ -1,6 +1,8 @@
-//! A fake front door for the compositor's rebuild on mod+q: a script that
-//! answers `build --json` as `wmonad build --json` does, with lines the
-//! test chose, and records each run.
+//! A fake front door for the compositor's rebuild on mod+q, and the real
+//! one on folders of the test's own.
+//!
+//! The fake is a script that answers `build --json` as `wmonad build
+//! --json` does, with lines the test chose, and records each run.
 //!
 //! As [`FakeWmProgram`](crate::wm::FakeWmProgram) does, the script runs
 //! under `setpriv --pdeathsig KILL`, so the kernel kills it when the
@@ -8,14 +10,17 @@
 //! longer this test process. Start it from the thread that outlives it:
 //! the event loop's, as the compositor's rebuild does.
 
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use test_assert::{assert_matches, assert_ok, assert_some, hint};
 use wmonad_comp::wm::supervisor::WmCommand;
 
 /// A fake front door in a folder of its own, which goes with it.
@@ -177,6 +182,104 @@ impl FakeBuild {
             .open(self.path("gate"))
             .expect("open the fake's gate");
         gate.write_all(b"\n").expect("open the fake's gate");
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.folder.path().join(name)
+    }
+}
+
+/// How long [`FrontDoor::build`] lets a build run: under nextest's 30 s
+/// limit on a `waits_` test, so the test fails at its own deadline, with
+/// what the build said.
+pub const BUILD_WAIT: Duration = Duration::from_secs(20);
+
+/// The real front door, `wmonad` on `PATH`, building the config in a
+/// folder the test names into a home and a state folder of its own, which
+/// go with it.
+///
+/// Its program is a script that becomes `wmonad` under `setpriv
+/// --pdeathsig KILL`, as the fake does, with an environment of only its
+/// folders and `PATH`, so nothing else of the machine's reaches the build.
+/// `PATH` must also hold the GHC that the front door builds with, as the
+/// flake's `wmonad-trial` does.
+#[derive(Debug)]
+pub struct FrontDoor {
+    folder: TempDir,
+}
+
+impl FrontDoor {
+    /// The front door that builds the config in `config`.
+    ///
+    /// # Panics
+    ///
+    /// When its folder or its script cannot be made.
+    #[must_use]
+    #[track_caller]
+    pub fn building(config: &Path) -> Self {
+        let folder = tempfile::tempdir().expect("a folder for the front door");
+        let front_door = Self { folder };
+        // A GHC environment file of the machine's would hide the library
+        // from the front door's GHC, as `just nested` says.
+        let script = format!(
+            "#!/bin/sh\nexec setpriv --pdeathsig KILL -- env -i PATH=\"$PATH\" \
+             HOME='{home}' XDG_STATE_HOME='{state}' WMONAD_CONFIG_DIR='{config}' \
+             GHC_ENVIRONMENT=- TZ={tz} wmonad \"$@\"\n",
+            tz = crate::process::TEST_TZ,
+            home = utf8(&front_door.path("home")),
+            state = utf8(&front_door.path("state")),
+            config = utf8(config),
+        );
+        let program = front_door.program();
+        fs::write(&program, script).expect("write the front door's script");
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755))
+            .expect("make the front door's script executable");
+        front_door
+    }
+
+    /// The front door, as the compositor's `--build` takes it.
+    #[must_use]
+    pub fn program(&self) -> PathBuf {
+        self.path("wmonad")
+    }
+
+    /// Build the config, as `wmonad build --json`, and return the WM that
+    /// built. The build is ended after [`BUILD_WAIT`].
+    ///
+    /// # Panics
+    ///
+    /// When the front door cannot run or ran out of time, with what it
+    /// said so far, or when its last line says no WM built.
+    #[must_use]
+    #[track_caller]
+    pub fn build(&self) -> WmCommand {
+        let output = Command::new("timeout")
+            .arg(BUILD_WAIT.as_secs().to_string())
+            .arg(self.program())
+            .args(["build", "--json"])
+            .output()
+            .expect("run the front door");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let said = hint!("the last line of the front door's build, which").with(format_args!(
+            "ended {} and said {stdout:?} and {:?}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        ));
+        let last = assert_some(&said, stdout.lines().last());
+        let result: Value = assert_ok(&said, serde_json::from_str(last));
+        let words = assert_matches!(
+            hint: said,
+            (result["result"].as_str(), result["wm"].as_array()),
+            (Some("built"), Some(words)) => words
+        );
+        let text = hint!("a word of the WM that built");
+        let mut words = words
+            .iter()
+            .map(|word| OsString::from(assert_some(&text, word.as_str())));
+        WmCommand {
+            program: assert_some(&hint!("the program of the WM that built"), words.next()),
+            args: words.collect(),
+        }
     }
 
     fn path(&self, name: &str) -> PathBuf {

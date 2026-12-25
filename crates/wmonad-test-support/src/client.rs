@@ -1,17 +1,23 @@
 //! A Wayland client of the headless compositor in the same process, for
-//! tests that open windows and press keys.
+//! tests that open windows and press keys, and a client program of it
+//! that runs as a child process.
 //!
 //! The client never blocks on a roundtrip, since the server runs in the
 //! same thread: each exchange lets the server and then the client handle
 //! what the other sent.
 
+use std::os::fd::AsRawFd as _;
 use std::os::unix::net::UnixStream;
+use std::process::Command;
 
+use rustix::io::{FdFlags, fcntl_setfd};
 use test_assert::{assert_some, hint};
 use wayland_client::protocol::{wl_compositor, wl_keyboard, wl_registry, wl_seat, wl_surface};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use wmonad_comp::headless::Headless;
+
+use crate::process::Running;
 
 /// What the test client has seen.
 #[derive(Debug, Default)]
@@ -284,4 +290,30 @@ impl Client {
         self.exchange(headless);
         toplevel
     }
+}
+
+/// Start `command` as a client program of the compositor in this
+/// process, such as a real terminal, and guard it.
+///
+/// The program gets its end of a socket pair as `WAYLAND_SOCKET`, which
+/// libwayland-client takes before `WAYLAND_DISPLAY`, so the compositor
+/// needs no listening socket. That end can be inherited from the moment
+/// it is made until the program has started, so a child that another
+/// thread of this process starts meanwhile inherits it too; nextest runs
+/// each test in a process of its own.
+///
+/// # Panics
+///
+/// When the compositor refuses the connection or the program cannot
+/// start.
+#[must_use]
+#[track_caller]
+pub fn start_program(headless: &mut Headless, mut command: Command) -> Running {
+    let (server_end, client_end) = UnixStream::pair().expect("socket pair");
+    headless.insert_client(server_end).expect("client inserted");
+    fcntl_setfd(&client_end, FdFlags::empty()).expect("let the program inherit its end");
+    command
+        .env("WAYLAND_SOCKET", client_end.as_raw_fd().to_string())
+        .env_remove("WAYLAND_DISPLAY");
+    Running::new(command.spawn().expect("start the client program"))
 }

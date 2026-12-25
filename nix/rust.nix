@@ -3,7 +3,12 @@
 { inputs, ... }:
 {
   perSystem =
-    { pkgs, lib, ... }:
+    {
+      pkgs,
+      lib,
+      wmonad-trial,
+      ...
+    }:
     let
       rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ../rust-toolchain.toml;
       # The workspace's locked crates, for every build from Nix.
@@ -77,6 +82,34 @@
               "$bench" solo -s 1 </dev/null
             done <bench-binaries
           '';
+        }
+      );
+
+      # The M0 demo with the real pieces (#601): the real front door builds
+      # examples/minimal with the flake's GHC, a real foot opens on the
+      # headless compositor, and mod+q rebuilds and restarts the WM. The
+      # test is ignored in the other runs, which have neither foot nor
+      # that GHC; the fake WMs and the front door run under setpriv, and
+      # foot finds DejaVu through its fonts' config.
+      wmonad-demo-m0 = craneLib.cargoNextest (
+        craneCheckArgs
+        // {
+          pname = "wmonad-demo-m0";
+          src = lib.fileset.toSource {
+            root = ../.;
+            fileset = lib.fileset.unions [
+              rustSrc
+              ../examples/minimal
+            ];
+          };
+          cargoExtraArgs = "--locked -p wmonad-comp --test demo_m0";
+          cargoNextestExtraArgs = "--run-ignored only -E 'test(=waits_demo_m0_with_the_real_front_door_the_example_config_and_foot)'";
+          nativeCheckInputs = [
+            pkgs.foot
+            pkgs.util-linux
+            wmonad-trial
+          ];
+          FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
         }
       );
 
@@ -166,6 +199,7 @@
       checks = {
         inherit
           wmonad-crates
+          wmonad-demo-m0
           wmonad-clippy
           wmonad-deny
           wmonad-doc-tests
