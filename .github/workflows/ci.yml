@@ -28,8 +28,13 @@ jobs:
     # shard the mutation runs.
     timeout-minutes: 90
     steps:
-      # Actions are pinned to a commit; the comment names its release.
+      # Actions are pinned to a commit; the comment names its release. A
+      # pull request's checkout is its merge commit with both parents, in
+      # one fetch: a later fetch of the parents can miss them when GitHub
+      # rebuilds the merge commit meanwhile (#572).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           # The garbage collection before the cache is saved keeps what the
@@ -69,7 +74,6 @@ jobs:
       - name: Mutation runs for this pull request
         if: github.event_name == 'pull_request'
         run: |
-          git fetch --no-tags --deepen=1
           diff=$(mktemp)
           git diff HEAD^1 -- crates/xtask crates/check-engine crates/check-engine-test-support crates/test-assert >"$diff"
           if [ -s "$diff" ]; then
@@ -80,7 +84,7 @@ jobs:
             nix build --print-build-logs --no-link .#lint-mutants
           fi
       # A pull request that changes what users see adds a changelog fragment
-      # (`xtask check changelog`), against the base the step above fetched.
+      # (`xtask check changelog`), against the merge commit's first parent.
       - name: Changelog fragment
         if: github.event_name == 'pull_request'
         run: nix run .#xtask -- check changelog --base HEAD^1
@@ -134,7 +138,10 @@ jobs:
       MARKER: "<!-- wmonad-report -->"
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
+      # The merge commit with both parents, in one fetch, as in `check`.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
       # The checkout is the merge commit; its first parent is the base
       # branch. A change outside the code, its build and its tests' inputs
       # gets no report.
@@ -142,7 +149,6 @@ jobs:
         id: changed
         continue-on-error: true
         run: |
-          git fetch --no-tags --deepen=1
           if git diff --quiet HEAD^1 -- crates haskell protocol nix checks examples .config .github/workflows Cargo.toml Cargo.lock rust-toolchain.toml cabal.project flake.nix flake.lock justfile; then
             echo code=no >>"$GITHUB_OUTPUT"
             printf '%s\n' "$MARKER" "## Benchmarks and coverage of ${HEAD_SHA:0:7} against $(git rev-parse --short HEAD^1)" '' 'No report: this pull request changes no code, no build and no test input.' >"$RUNNER_TEMP/report.md"
