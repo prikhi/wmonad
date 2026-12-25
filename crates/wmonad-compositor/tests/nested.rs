@@ -31,8 +31,11 @@ const WINDOWS: usize = 20;
 
 /// The most a cycle may take at the median. Measured here (2026-12-25):
 /// before #570's fix the median was 4 to 6 ms and the shortest cycle
-/// 2.3 ms, a frame of the software renderer; after it, 0.05 ms. A slower
-/// machine draws its frames slower too, so the pre-fix cycles only grow.
+/// 2.3 ms, a frame of the software renderer; after it, 0.05 ms. With the
+/// test and eight busy processes on four cores, 17 to 20 ms before the fix
+/// and 0.3 ms after it. A slower machine draws its frames slower too, so
+/// the pre-fix cycles only grow. The test runs with no other test beside
+/// it (`.config/nextest.toml`).
 const MEDIAN_MOST_US: u64 = 1_000;
 
 /// How long a start or a reply may take: far above what each takes, and
