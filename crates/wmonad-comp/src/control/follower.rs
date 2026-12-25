@@ -96,3 +96,36 @@ impl Follower for SocketFollower {
         self.send(CAUGHT_UP)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::Read;
+
+    use test_assert::assert_ok;
+
+    use super::*;
+
+    /// What the client end of a follower's socket reads after `act`.
+    fn written(act: impl FnOnce(&mut SocketFollower)) -> String {
+        let (ours, theirs) = assert_ok!("the socket pair", UnixStream::pair());
+        let mut follower = SocketFollower::new(ours, b"{\"reply\":\"version\"}\n".to_vec(), None);
+        act(&mut follower);
+        drop(follower);
+        let mut text = String::new();
+        assert_ok!("the client's read", (&theirs).read_to_string(&mut text));
+        text
+    }
+
+    #[test]
+    fn a_follower_writes_the_waiting_replies_then_its_own_lines_as_the_client_reads_them() {
+        let text = written(|follower| {
+            assert_ok!("the start", follower.start());
+            assert_ok!("the drop note", follower.dropped(3));
+            assert_ok!("the end of the ring", follower.caught_up());
+        });
+        assert_eq!(
+            text,
+            "{\"reply\":\"version\"}\n{\"log\":\"dropped\",\"count\":3}\n{\"log\":\"caught-up\"}\n"
+        );
+    }
+}
