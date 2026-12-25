@@ -6,12 +6,13 @@
 //! `wmonad-comp` would see a second copy of that crate's types.
 //!
 //! It holds wmonad's own support: a scripted source of bytes, the headless
-//! control fixture and its client, a fake clock, the log capture, key codes, private folders, a
-//! child-process guard, a fake WM with the session start it gets, the log records it
-//! sends and the filters it is sent, and modes that answer
-//! each cycle on time, late, out of order, wrongly or never, and a
-//! driver that turns an event loop until a result arrives. A helper about
-//! one module's own logic stays in that module's tests (`docs/agents/testing.md`).
+//! control fixture and its client, a fake clock, the log capture, key
+//! codes, private folders, a child-process guard, a fake WM with the
+//! session start it gets, the log records it sends and the filters it is
+//! sent, a compositor session on a fake WM, and modes that answer each
+//! cycle on time, late, out of order, wrongly or never, and a driver that
+//! turns an event loop until a result arrives. A helper about one module's
+//! own logic stays in that module's tests (`docs/agents/testing.md`).
 
 #![forbid(unsafe_code)]
 #![expect(

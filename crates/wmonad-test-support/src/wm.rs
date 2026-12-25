@@ -6,6 +6,7 @@
 
 pub mod log;
 pub mod modes;
+pub mod session;
 
 use std::ffi::OsString;
 use std::io::{ErrorKind, Read, Write};
