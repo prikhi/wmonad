@@ -42,5 +42,11 @@ name = "log_path"
 test = false
 harness = false
 
+[[bench]]
+name = "manage_cycle"
+# As `log_path`: the flake check runs it once.
+test = false
+harness = false
+
 [lints]
 workspace = true

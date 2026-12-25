@@ -187,6 +187,14 @@ bench-compare BASE:
         fi
         compare "$candidate" "$binary" "on $base"
     done <"$out/rust-base"
+    # A bench target new on the branch has nothing to compare against:
+    # show its own timings.
+    while read -r name candidate; do
+        if ! grep -q "^$name " "$out/rust-base"; then
+            echo "== Rust: $name is new on the branch, against nothing"
+            "$candidate" solo </dev/null
+        fi
+    done <"$out/rust-branch"
     hs_bench() {
         cabal bench --offline -v0 wmonad:bench:wmonad-bench "$@"
     }

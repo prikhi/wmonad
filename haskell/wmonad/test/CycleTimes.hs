@@ -24,12 +24,9 @@ module CycleTimes (standIns, tests) where
 import Control.Exception (evaluate)
 import Control.Monad (forM, when)
 import Data.ByteString qualified as ByteString
-import Data.Either (fromRight)
 import Data.List (sort)
 import Data.List.NonEmpty qualified as NonEmpty
-import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, listToMaybe)
-import Data.Text qualified as Text
 import Data.Word (Word64)
 import GHC.Clock (getMonotonicTimeNSec)
 import System.Environment (lookupEnv)
@@ -39,20 +36,12 @@ import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import Text.Printf (printf)
 import Text.Read (readMaybe)
-import WMonad.Core (Effect (SetGeometry), Event (Event), EventKind (WindowClosed, WindowOpened), Time (Time), defaultConfig, update)
-import WMonad.Core.IndexedMap qualified as IndexedMap
-import WMonad.Core.Layout (Rect (Rect))
-import WMonad.Core.Log (Filter (Filter), Threshold (Off), runLogW)
-import WMonad.Core.Model (Model, connectOutput, defaultArrival, defaultConnection, emptyModel, insertWindow)
-import WMonad.Core.Model.Stored (Model (modelWindows))
-import WMonad.Core.Model.Tag (TagId (TagId), defaultTagNames)
-import WMonad.Core.Model.Window (WindowProps (WindowProps), windowIdFromWire)
+import WMonad.Core (defaultConfig)
+import WMonad.Core.Model (Model)
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Protocol.Generated.Windows qualified as W
-import WMonad.Runtime.Frame (encodeFrame)
-import WMonad.Runtime.Manage (wireCommand)
-import WMonad.Test (outputNamed)
 import WMonad.Test.Console (sayLine)
+import WMonad.Test.Cycle (cycleModel, cycleStep, heldWindows, placedWindows)
 import WMonad.Test.FakeCompositor (Served (servedResult), manageCycle, withFakeCompositor)
 import WMonad.Test.Session (connected, opened)
 import WMonad.Test.StandIn (runRole)
@@ -80,10 +69,6 @@ tests =
                 badCode @?= ExitFailure 1
                 assertContains "the refusal of another mode" "CYCLE_MODE is core or wire, not other" badErr
             ]
-
--- | The windows a cycle's answer places.
-placed :: [Effect] -> Int
-placed effects = length [() | SetGeometry _ _ <- effects]
 
 -- | Time the cycles of the mode the environment names, and print them.
 measure :: IO ()
@@ -131,33 +116,22 @@ wire count = do
 -- | Each cycle's core step and answer, on 100 windows over the nine stock tags.
 core :: Int -> IO [Word64]
 core count = do
-    start <- evaluate (foldl' (flip place) shown [1 .. 100])
+    start <- either (fail . show) evaluate cycleModel
     -- Positive controls: the model holds the 100 windows, and a step lays out the shown tag's.
-    let held = Map.size (IndexedMap.toMap (modelWindows start))
+    let held = heldWindows start
     when (held /= 100) (fail ("the model holds " <> show held <> " of 100 windows"))
-    let shownPlaced = placed (snd (fst (runLogW (Filter Off []) (update defaultConfig (Event (Time 0) (WindowClosed (windowIdFromWire churned))) start))))
+    let (_, effects, _) = cycleStep 2 start
+        shownPlaced = placedWindows effects
     when (shownPlaced < 11) (fail ("a step places " <> show shownPlaced <> " windows, not the shown tag's 11"))
     go 1 start []
   where
-    output = outputNamed "DP-1"
-    tags = NonEmpty.toList defaultTagNames
-    shown = connectOutput defaultConnection defaultTagNames output (Rect 0 0 2560 1440) emptyModel
-    props :: Word64 -> WindowProps
-    props n = WindowProps ("w" <> Text.pack (show n)) "app" Nothing
-    place :: Word64 -> Model -> Model
-    place n model = fromRight model (insertWindow defaultArrival (windowIdFromWire n) (props n) (tagOf n) model)
-    -- Window n goes on the (n mod 9)th tag.
-    tagOf :: Word64 -> TagId
-    tagOf n = TagId output (fromMaybe (NonEmpty.head defaultTagNames) (listToMaybe (drop (fromIntegral (n `mod` 9)) tags)))
     go :: Int -> Model -> [Word64] -> IO [Word64]
     go i model times
         | i > count = pure times
         | otherwise = do
-            let kind = if odd i then WindowOpened (windowIdFromWire churned) (props churned) else WindowClosed (windowIdFromWire churned)
             (model', took) <- timedValue $ do
-                let ((stepped, effects), _) = runLogW (Filter Off []) (update defaultConfig (Event (Time (fromIntegral i)) kind) model)
+                let (stepped, _, frame) = cycleStep i model
                 _ <- evaluate stepped
-                frame <- evaluate (encodeFrame (S.ManageFinish (fromIntegral i) (map wireCommand effects)))
                 _ <- evaluate (ByteString.length frame)
                 pure stepped
             go (i + 1) model' (took : times)
