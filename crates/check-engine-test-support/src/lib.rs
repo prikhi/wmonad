@@ -39,6 +39,9 @@ pub fn input<'a>(root: &'a Path, runner: &'a dyn Runner) -> Input<'a> {
 /// The value behind `mutex`. A test that panicked while it held the lock
 /// already failed, so the value is taken as it is.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // `wmonad_test_support::clock::lock` is the same line. It stays apart:
+    // that crate depends on the compositor, which the checks never build,
+    // and `test-assert` holds only assertions.
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
