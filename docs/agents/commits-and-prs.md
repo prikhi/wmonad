@@ -82,15 +82,27 @@ Every change reaches `master` through a pull request. Nobody pushes to
    - for each new dependency, its health: last release and recent commits,
      number of maintainers, open security advisories and license. Say why
      no dependency already in use will do.
-6. Set the pull request to merge when CI passes, with the checked message
+6. Wait for the report comment of CI's `report` job (`testing.md`,
+   "Measuring"). Read the report whose header names your last commit.
+   - Look at each benchmark that is slower than the noise in its own
+     section, and at a coverage total that falls. Explain each one in the
+     pull request. A number is a signal, so do not change code only to
+     move it.
+   - A report that says the pull request changes no code needs no
+     reading.
+   - If the job failed, read its log, then fix the job or ask.
+   - When you push your own commits after step 7, turn the merge off
+     first (`gh pr merge N --disable-auto`). Do step 6 again for the new
+     report.
+7. Set the pull request to merge when CI passes. Use the checked message
    as the squash commit's subject and body:
 
    ```sh
    gh pr merge N --squash --auto --subject "$(head -n 1 msg.txt)" --body "$(tail -n +3 msg.txt)"
    ```
 
-7. If CI is red, fix it before any new work.
-8. Once a branch is pushed, it is public. Never rebase it or force-push it
+8. If CI is red, fix it before any new work.
+9. Once a branch is pushed, it is public. Never rebase it or force-push it
    again. To bring it up to date, merge `master` into it
    (`git merge origin/master`) and push. Fix mistakes with new commits.
    The merge commits never reach `master`, because the squash replaces
