@@ -115,8 +115,8 @@ sequenceDiagram
 **A failed hello is a failed start.** The magic and `Hello` must arrive
 within the hello deadline, a compositor setting of its own, 2 s from the
 spawn by default. A refusal, a late hello or one that does not decode
-counts as a failed WM start. A late or undecodable hello is retried with
-backoff, as a crash is, and steps down after a run of failures. The
+counts as a failed WM start. A late or undecodable hello is retried at
+once, as a crash is, and steps down after a run of failures. The
 compositor ends a WM that missed its deadline as it ends a hung one:
 SIGTERM, then SIGKILL after 500 ms. A refused WM first gets those 500 ms
 to exit on its own, so that the reason it writes to its stderr is not cut
@@ -272,3 +272,6 @@ the version say the same thing.
   walks the fallback chain, and mod+q checks the probed range first.
 - 2026-12-24: a refused WM gets the 500 ms grace period to exit on its
   own before SIGTERM, from the owner's ruling in session (#542).
+- 2026-12-25: a late or undecodable hello is retried at once, not with
+  backoff. The owner ruled on 2026-12-23 that a failed WM starts again at
+  once, and architecture section 2.4 already says so.

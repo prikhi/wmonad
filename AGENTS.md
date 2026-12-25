@@ -21,8 +21,8 @@ outside contributor.
 - **The owner's agents** commit as the owner and use `gh` logged in as the
   owner. They work on one issue at a time, which they claim
   (`docs/agents/planning.md`). They push a branch,
-  open a pull request and set it to merge when CI passes
-  (`docs/agents/commits-and-prs.md`). They ask the owner questions in their
+  open a pull request, read CI's report on it and set it to merge when CI
+  passes (`docs/agents/commits-and-prs.md`). They ask the owner questions in their
   session. They never push to a repository outside the owner's account.
   They never open pull requests, issues or comments there either.
 - **Outside contributors' agents** open pull requests from a fork. They
@@ -35,7 +35,7 @@ outside contributor.
 - **Rule files**: this file and the files in `docs/agents/`.
 - `just`: the task runner. Its recipes live in `justfile`.
 - **CI**: the GitHub Actions run on every pull request and every push to
-  `master`. It runs `nix flake check` and the mutation runs (`testing.md`).
+  `master`. `testing.md` says what it runs.
 - `S-needs-owner` and `friction`: issue labels (`docs/agents/planning.md`).
 
 ## Commands

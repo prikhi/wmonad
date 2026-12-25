@@ -28,7 +28,7 @@ import VectorsTest qualified
 import VersionTest qualified
 import WMonad.Core.Log.InternalTest qualified as LogInternalTest
 import WMonad.Runtime.Control.InternalTest qualified as ControlInternalTest
-import WMonad.Test.StandIn (roleVariable)
+import WMonad.Test.StandIn (capOpenFiles, roleVariable)
 import WMonad.Test.SupportTest qualified as SupportTest
 
 {- | Run every test of the package. Some tests start this program again
@@ -38,6 +38,7 @@ hand.
 -}
 main :: IO ()
 main = do
+    capOpenFiles
     selected <- lookupEnv roleVariable
     case selected >>= (`lookup` standIns) of
         Just standIn -> standIn
