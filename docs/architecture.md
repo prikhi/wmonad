@@ -192,8 +192,14 @@ the reserved chords before it looks at the WM's bind table:
 
 - VT switching (moving between the Linux virtual terminals)
 - restart WM: the config chooses the chord, mod+q by default
-- quit: the config chooses the chord
+- quit: the config chooses the chord, mod+shift+q by default
 - revert generation: always `C-M-Escape`
+
+Their mod is Super on a session that owns the keyboard. In a nested
+window it is Super+Alt by default: the host's window manager may take
+Super's chords before the window sees them, and plain Alt stays for the
+clients inside (#599). `WMONAD_NESTED_MOD` names another, as modifier
+names joined by `+`, such as `alt`. `just nested MOD` sets it.
 
 Once the config has chosen them, the WM cannot bind or inhibit these
 chords. A keymap that tries fails validation.
