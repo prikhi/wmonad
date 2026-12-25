@@ -456,6 +456,7 @@ impl Ctx<'_> {
                 .unwrap_or_default();
         }
         writeln!(out, "}}\n").unwrap_or_default();
+        since_impl(out, &name, self.vis, oneof);
         writeln!(out, "impl Wire for {name} {{").unwrap_or_default();
         writeln!(
             out,
@@ -490,6 +491,29 @@ impl Ctx<'_> {
         ).unwrap_or_default();
         message_impl(out, &name);
     }
+}
+
+/// `since` on a union: the minor version each variant arrived in, with
+/// the variants of one minor in one arm.
+fn since_impl(out: &mut String, name: &str, vis: &str, oneof: &Oneof) {
+    let mut minors: Vec<u32> = oneof.variants.iter().map(|v| v.since).collect();
+    minors.sort_unstable();
+    minors.dedup();
+    writeln!(
+        out,
+        "impl {name} {{\n    /// The minor version this variant arrived in. Send it only to a peer\n    /// whose agreed version has it, since a reader refuses a variant its\n    /// schema lacks.\n    #[must_use]\n    {vis} const fn since(&self) -> u32 {{\n        match self {{"
+    )
+    .unwrap_or_default();
+    for minor in minors {
+        let arms: Vec<String> = oneof
+            .variants
+            .iter()
+            .filter(|v| v.since == minor)
+            .map(|v| format!("Self::{}(_)", pascal(&v.name)))
+            .collect();
+        writeln!(out, "            {} => {minor},", arms.join(" | ")).unwrap_or_default();
+    }
+    writeln!(out, "        }}\n    }}\n}}\n").unwrap_or_default();
 }
 
 fn message_impl(out: &mut String, name: &str) {

@@ -89,6 +89,7 @@ pub(crate) mod sample {
             Strategy::prop_map(any::<u32>(), crate::fixture::sample::Choice::Number),
             Strategy::prop_map(any_everything_inner(depth), crate::fixture::sample::Choice::Inner),
             Strategy::prop_map(super::other::any_point(depth), crate::fixture::sample::Choice::Point),
+            Strategy::prop_map("(?s).{0,32}", crate::fixture::sample::Choice::Word),
         ]
         .boxed()
     }

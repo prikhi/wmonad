@@ -37,7 +37,7 @@ import Data.Text qualified as Text
 import Data.Word (Word64)
 import Effectful (Eff, IOE, liftIO, (:>))
 import Effectful.Exception (try)
-import WMonad.Core (Config, Effect (Raise, SetBorder, SetGeometry), Event (Event), EventKind (OutputConnected, Started, WindowClosed, WindowOpened), commands, update)
+import WMonad.Core (Config, Effect (Raise, SetBorder, SetGeometry), Event (Event), EventKind (OutputConnected, Started, WindowChanged, WindowClosed, WindowOpened), commands, update)
 import WMonad.Core.Layout (Rect (Rect, rectHeight, rectWidth, rectX, rectY))
 import WMonad.Core.Log (
     Field (Field),
@@ -254,6 +254,7 @@ coreEvent now event = case event of
         Right output -> pure (Just (Event now (OutputConnected output (coreRect rect))))
     S.EventWindowOpened (W.Opened window props) -> pure (Just (Event now (WindowOpened (windowIdFromWire window) (coreProps props))))
     S.EventWindowClosed (W.Closed window) -> pure (Just (Event now (WindowClosed (windowIdFromWire window))))
+    S.EventWindowChanged (W.Changed window props) -> pure (Just (Event now (WindowChanged (windowIdFromWire window) (coreProps props))))
     S.EventClockChanged _ -> do
         logWith Debug (target "wm.runtime") [] "the clock record changed; the core reads time from each cycle"
         pure Nothing

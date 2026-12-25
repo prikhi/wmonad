@@ -53,6 +53,20 @@ fn the_schema_defines_its_version() {
     );
 }
 
+/// A union names the minor each variant arrived in, so a sender can keep a
+/// variant from a peer whose agreed version lacks it.
+#[test]
+fn a_union_variant_names_the_minor_it_arrived_in() {
+    assert_eq!(
+        (
+            Choice::Number(1).since(),
+            Choice::Point(Point { x: 1, y: 2 }).since(),
+            Choice::Word("w".to_owned()).since()
+        ),
+        (0, 0, 1)
+    );
+}
+
 #[test]
 fn a_framed_message_has_its_type_and_the_schema_its_cap() {
     assert_eq!(<Everything as Framed>::FRAME_TYPE, 4);

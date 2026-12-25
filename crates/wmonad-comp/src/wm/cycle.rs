@@ -92,8 +92,19 @@ impl Cycles {
         }
     }
 
-    /// Keep an event for the next cycle.
+    /// Keep an event for the next cycle. A window's change replaces one
+    /// for the same window that waits already, since a change carries the
+    /// window's whole props: the waiting events stay bounded however often
+    /// a client renames its window while a cycle is in flight.
     pub fn push(&mut self, event: Event) {
+        if let Event::WindowChanged(changed) = &event
+            && let Some(waiting) = self.pending.iter_mut().find(
+                |waiting| matches!(waiting, Event::WindowChanged(w) if w.window == changed.window),
+            )
+        {
+            *waiting = event;
+            return;
+        }
         self.pending.push(event);
     }
 
@@ -269,5 +280,30 @@ mod tests {
         second_wm.push(closed(2));
         let second = assert_some!("the next WM's cycle", second_wm.start(ms(6)));
         assert_eq!((first.seq, second.seq, counter.last()), (1, 2, 2));
+    }
+
+    fn renamed(window: u64, title: &str) -> Event {
+        Event::WindowChanged(wmonad_proto::generated::windows::Changed {
+            window,
+            props: wmonad_proto::generated::windows::Props {
+                title: title.to_owned(),
+                app_id: String::new(),
+                x11: None,
+            },
+        })
+    }
+
+    #[test]
+    fn a_window_change_replaces_the_one_that_waits_for_the_same_window() {
+        let mut cycles = Cycles::new();
+        cycles.push(renamed(1, "a"));
+        cycles.push(closed(9));
+        cycles.push(renamed(2, "b"));
+        cycles.push(renamed(1, "c"));
+        let start = assert_some!("the cycle", cycles.start(ms(5)));
+        assert_eq!(
+            start.events,
+            vec![renamed(1, "c"), closed(9), renamed(2, "b")]
+        );
     }
 }

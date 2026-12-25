@@ -60,6 +60,8 @@ module WMonad.Core.Model (
     placeWaiting,
     waitingWindows,
     removeWindow,
+    ChangePropsError (..),
+    changeProps,
     stampTime,
     reseed,
 
@@ -318,6 +320,21 @@ addSpot arrival tag window model = case IndexedMap.lookup window (modelWindows m
         let (spot, made) = arrive arrival (windowProps known) tag model
          in putWindow window known{windowPlacement = Placed home{homeSpots = NonEmptyMap.insert (tagName tag) spot (homeSpots home)}} made
     _ -> model
+
+-- | Why a window's props cannot change.
+type ChangePropsError :: Type
+newtype ChangePropsError
+    = -- | The model holds no such window.
+      ChangePropsUnknownWindow WindowId
+    deriving stock (Eq, Show)
+
+{- | Give a window the props its program reports now. Its tags, its place
+on each and every focus stay as they are.
+-}
+changeProps :: WindowId -> WindowProps -> Model -> Either ChangePropsError Model
+changeProps window props model = case IndexedMap.lookup window (modelWindows model) of
+    Nothing -> Left (ChangePropsUnknownWindow window)
+    Just known -> Right (putWindow window known{windowProps = props} model)
 
 {- | Take a window out of the model, and so out of every tag, or out of
 the waiting windows. Where it had a tag's focus, the 'Departure' says

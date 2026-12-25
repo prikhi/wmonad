@@ -188,16 +188,20 @@ data Choice
       ChoiceInner !EverythingInner
     | -- | A point from another family.
       ChoicePoint !Other.Point
+    | -- | A word, from the newer minor.
+      ChoiceWord !Text
     deriving stock (Eq, Show)
 
 instance Wire.Wire Choice where
     encodeWire (ChoiceNumber value) = Wire.variant 1 value
     encodeWire (ChoiceInner value) = Wire.variant 2 value
     encodeWire (ChoicePoint value) = Wire.variant 3 value
+    encodeWire (ChoiceWord value) = Wire.variant 4 value
     decodeWire = Wire.union "Choice" $ \case
         1 -> Just (ChoiceNumber <$> Wire.decodeWire)
         2 -> Just (ChoiceInner <$> Wire.decodeWire)
         3 -> Just (ChoicePoint <$> Wire.decodeWire)
+        4 -> Just (ChoiceWord <$> Wire.decodeWire)
         _ -> Nothing
 
 -- | A record without floats, so it derives \`Eq\`.

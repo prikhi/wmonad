@@ -302,6 +302,8 @@ data Event
       EventWindowClosed !Windows.Closed
     | -- | The clock record went stale.
       EventClockChanged !ClockChanged
+    | -- | A window\'s title or app id changed.
+      EventWindowChanged !Windows.Changed
     deriving stock (Eq, Show)
 
 instance Wire.Wire Event where
@@ -309,11 +311,13 @@ instance Wire.Wire Event where
     encodeWire (EventWindowOpened value) = Wire.variant 2 value
     encodeWire (EventWindowClosed value) = Wire.variant 3 value
     encodeWire (EventClockChanged value) = Wire.variant 4 value
+    encodeWire (EventWindowChanged value) = Wire.variant 5 value
     decodeWire = Wire.union "Event" $ \case
         1 -> Just (EventOutputConnected <$> Wire.decodeWire)
         2 -> Just (EventWindowOpened <$> Wire.decodeWire)
         3 -> Just (EventWindowClosed <$> Wire.decodeWire)
         4 -> Just (EventClockChanged <$> Wire.decodeWire)
+        5 -> Just (EventWindowChanged <$> Wire.decodeWire)
         _ -> Nothing
 
 -- | One manage cycle\'s commands, from the WM.

@@ -218,7 +218,7 @@ impl ModalWm {
                 Event::WindowClosed(closed) => {
                     self.windows.remove(&closed.window);
                 }
-                Event::ClockChanged(_) => {}
+                Event::ClockChanged(_) | Event::WindowChanged(_) => {}
             }
         }
     }
