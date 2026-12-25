@@ -54,21 +54,22 @@ config folder, so `wmonad.hs` imports the modules beside it.
    stack.yaml`, then `stack ghc --stack-yaml stack.yaml --` with the
    flags of route 3. The `stack.yaml` names the wmonad library: before
    Hackage, as a git `extra-deps` entry (`docs/architecture.md` 6.4).
-3. Plain `ghc` from `PATH`: `ghc --make wmonad.hs -threaded -outputdir
-   <slot>/build -o <slot>/wmonad`. It needs the wmonad library in GHC's
-   package environment, which Hackage gives from M8. Before that, this
-   route serves a library installed from a checkout, and the repository's
-   own example, which `just nested` builds in the dev shell's package
-   database.
+3. Plain `ghc` from `PATH`: `ghc --make wmonad.hs -threaded`, with
+   `-outputdir` and `-o` in a build folder that outlives each build,
+   then the binary copied into the slot (ADR 0041). It needs the wmonad
+   library in GHC's package environment, which Hackage gives from M8.
+   Before that, this route serves a library installed from a checkout,
+   and the repository's own example, which `just nested` builds in the
+   dev shell's package database.
 
 A build goes to a fresh folder that replaces slot 1 only when it
 succeeds. A failed build keeps the WM that runs (section 6.2 of
 `docs/architecture.md`), and shows GHC's errors on stderr (#26). In M0 a
 slot holds the binary and `build.log`. The rest of a generation
-(`meta.json`, the source snapshot, the build key, `current` and
-`last-good`) comes with M2's generations (#69). When the route's tool
-is missing, the front door refuses with the tool it looked for, why,
-and how to get it (`docs/agents/ui.md`).
+(`meta.json`, the source snapshot, `current` and `last-good`) comes
+with M2's generations (#69). When the route's tool is missing, the front
+door refuses with the tool it looked for, why, and how to get it
+(`docs/agents/ui.md`).
 
 A `flake.nix` is detected after the MVP (#454). Until then a Nix user
 writes a one-line `build`. The front door adds `-threaded` to every
@@ -153,3 +154,6 @@ untracked-files trap needs care (#454).
 
 - 2026-12-24: a missing config starts the stock WM built into `wmonad`, in
   place of building an example config, on the owner's ruling on #26 (#497).
+- 2026-12-25: route 3 keeps its build folder and binary between builds,
+  and a generation carries no build key, on the owner's acceptance of
+  ADR 0041.
