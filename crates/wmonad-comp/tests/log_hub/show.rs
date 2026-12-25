@@ -50,11 +50,11 @@ const fn style() -> TextStyle {
 
 /// What `show` writes for `query` at 12 minutes, and what it left out.
 #[track_caller]
-fn run(query: Query) -> (String, Shown) {
+fn run(query: &Query) -> (String, Shown) {
     let mut out = Vec::new();
     let shown = assert_ok!(
         "the records shown",
-        show(file().as_slice(), &query, at(12), &style(), &mut out)
+        show(file().as_slice(), query, at(12), &style(), &mut out)
     );
     (String::from_utf8(out).unwrap(), shown)
 }
@@ -73,7 +73,7 @@ fn b_and_c() -> String {
 
 #[test]
 fn every_record_shows_as_text_and_the_rest_is_counted() {
-    let (out, shown) = run(Query::default());
+    let (out, shown) = run(&Query::default());
     let want = [
         text(Level::Info, "a", 0),
         text(Level::Info, "b", 1),
@@ -92,7 +92,7 @@ fn every_record_shows_as_text_and_the_rest_is_counted() {
 
 #[test]
 fn json_shows_the_lines_as_written() {
-    let (out, _) = run(Query {
+    let (out, _) = run(&Query {
         json: true,
         ..Query::default()
     });
@@ -107,12 +107,12 @@ fn json_shows_the_lines_as_written() {
 
 #[test]
 fn last_keeps_the_newest() {
-    let (out, _) = run(Query {
+    let (out, _) = run(&Query {
         last: Some(2),
         ..Query::default()
     });
     assert_eq!(out, b_and_c());
-    let (none, _) = run(Query {
+    let (none, _) = run(&Query {
         last: Some(0),
         ..Query::default()
     });
@@ -121,12 +121,12 @@ fn last_keeps_the_newest() {
 
 #[test]
 fn since_keeps_what_was_written_within_it() {
-    let (out, _) = run(Query {
+    let (out, _) = run(&Query {
         since: Some(SignedDuration::from_mins(11)),
         ..Query::default()
     });
     assert_eq!(out, b_and_c());
-    let (edge, _) = run(Query {
+    let (edge, _) = run(&Query {
         since: Some(SignedDuration::from_mins(2)),
         ..Query::default()
     });

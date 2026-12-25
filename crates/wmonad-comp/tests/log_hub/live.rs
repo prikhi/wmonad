@@ -11,8 +11,8 @@ use std::sync::mpsc;
 use jiff::tz::TimeZone;
 use test_assert::{assert_matches, assert_ok, assert_some};
 use wmonad_comp::log::{
-    Ended, Found, Level, LogEnv, LogError, Note, Query, SessionWatch, TextStyle, find_session,
-    follow_sessions, show_live, show_log, text_line,
+    Change, Ended, Following, Found, Level, LogEnv, LogError, Note, Query, SessionWatch, TextStyle,
+    find_session, follow_sessions, show_live, show_log, text_line,
 };
 use wmonad_test_support::control::FakeSession;
 use wmonad_test_support::fs::make_dir;
@@ -103,7 +103,7 @@ fn waits_following_shows_the_ring_then_each_new_record_and_notes_drops() {
     .concat();
     let session = FakeSession::start(&runtime.path().join("wmonad"), "wayland-1", script.into());
     let query = Query {
-        follow: true,
+        follow: Some(Following::default()),
         ..Query::default()
     };
     let (out, notes, request, result) = live(session, &query);
@@ -116,6 +116,27 @@ fn waits_following_shows_the_ring_then_each_new_record_and_notes_drops() {
         )]
     );
     assert_eq!(request, "{\"request\":\"log\",\"follow\":true}\n");
+}
+
+#[test]
+fn waits_following_with_a_filter_sends_it_with_the_request() {
+    let runtime = assert_ok!("the runtime folder", tempfile::tempdir());
+    let script = [line("a"), CAUGHT_UP.to_owned()].concat();
+    let session = FakeSession::start(&runtime.path().join("wmonad"), "wayland-1", script.into());
+    let change: Change = assert_ok!("the follower's directives", "wm.layout=trace".parse());
+    let query = Query {
+        follow: Some(Following {
+            filter: Some(change.interest()),
+        }),
+        ..Query::default()
+    };
+    let (out, _, request, result) = live(session, &query);
+    assert_eq!(assert_ok!("the followed log", result), Ended::Session);
+    assert_eq!(out, shown("a"));
+    assert_eq!(
+        request,
+        "{\"request\":\"log\",\"follow\":true,\"filter\":\"off,wm.layout=trace\"}\n"
+    );
 }
 
 #[test]
@@ -251,7 +272,7 @@ fn several_sessions_and_no_match_show_the_last_file_and_say_how_to_pick() {
     };
     let mut out = Vec::new();
     let mut notes = Vec::new();
-    for follow in [false, true] {
+    for follow in [None, Some(Following::default())] {
         let query = Query {
             follow,
             ..Query::default()
@@ -301,7 +322,7 @@ fn waits_following_stops_when_its_reader_goes() {
     };
     let mut notes = Vec::new();
     let query = Query {
-        follow: true,
+        follow: Some(Following::default()),
         ..Query::default()
     };
     let result = follow_sessions(
@@ -340,7 +361,7 @@ fn follow(
 ) -> (String, Result<(), LogError>) {
     let mut out = Vec::new();
     let query = Query {
-        follow: true,
+        follow: Some(Following::default()),
         ..Query::default()
     };
     let first = match assert_ok!(

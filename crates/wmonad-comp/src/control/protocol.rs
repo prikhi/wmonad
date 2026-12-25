@@ -24,7 +24,9 @@ pub(crate) enum Request {
     /// Answer once nothing the WM decides is pending.
     Settled,
     /// The records the log ring holds, and with `Follow::Live` each new
-    /// one: `{"request":"log"}`, `{"request":"log","follow":true}`.
+    /// one: `{"request":"log"}`, `{"request":"log","follow":true}`, and
+    /// with a filter of the follower's own,
+    /// `{"request":"log","follow":true,"filter":"wm.layout=trace"}`.
     Log(Follow),
 }
 
@@ -89,7 +91,7 @@ impl Request {
         };
         let takes: &[&str] = match name.as_str() {
             "log-level" => &["set", "reset"],
-            "log" => &["follow"],
+            "log" => &["follow", "filter"],
             known if REQUESTS.contains(&known) => &[],
             _ => return Err(Refusal::Unknown(name.clone())),
         };
@@ -112,12 +114,34 @@ impl Request {
     }
 }
 
-/// The `log` request's follow, from its `follow` field.
+/// The `log` request's follow, from its `follow` and `filter` fields. A
+/// filter needs `follow`: it adds only records made while it follows.
 fn follow(fields: &Map<String, Value>) -> Result<Follow, Refusal> {
-    match fields.get("follow") {
-        None | Some(Value::Bool(false)) => Ok(Follow::Ring),
-        Some(Value::Bool(true)) => Ok(Follow::Live),
-        Some(_) => Err(Refusal::Malformed("follow is true or false".to_owned())),
+    let malformed = |why: &str| Refusal::Malformed(why.to_owned());
+    let stays = match fields.get("follow") {
+        None | Some(Value::Bool(false)) => false,
+        Some(Value::Bool(true)) => true,
+        Some(_) => return Err(malformed("follow is true or false")),
+    };
+    let filter = match fields.get("filter") {
+        None => None,
+        Some(Value::String(text)) => Some(
+            text.parse::<Change>()
+                .map_err(Refusal::Directive)?
+                .interest(),
+        ),
+        Some(_) => {
+            return Err(malformed(
+                "filter is a string of directives, such as wm.layout=trace",
+            ));
+        }
+    };
+    match (stays, filter) {
+        (false, None) => Ok(Follow::Ring),
+        (false, Some(_)) => Err(malformed(
+            "filter needs follow: a follower's filter adds only the records made while it follows",
+        )),
+        (true, filter) => Ok(Follow::Live(filter)),
     }
 }
 
@@ -177,6 +201,7 @@ impl Refusal {
 #[cfg(test)]
 mod tests {
     use test_assert::{assert_contains, assert_matches, assert_some, hint};
+    use tracing::level_filters::LevelFilter;
 
     use super::*;
 
@@ -213,7 +238,7 @@ mod tests {
     fn log_takes_follow_as_true_or_false() {
         assert_eq!(
             decode(r#"{"request":"log","follow":true}"#),
-            Ok(Request::Log(Follow::Live))
+            Ok(Request::Log(Follow::Live(None)))
         );
         assert_eq!(
             decode(r#"{"request":"log","follow":false}"#),
@@ -221,6 +246,39 @@ mod tests {
         );
         assert_malformed(&decode(r#"{"request":"log","follow":"yes"}"#));
         assert_malformed(&decode(r#"{"request":"log","last":3}"#));
+    }
+
+    #[test]
+    fn a_follower_takes_a_filter_of_its_own() {
+        let named = assert_matches!(
+            "the request decoded from a follow with a filter",
+            decode(r#"{"request":"log","follow":true,"filter":"wm.layout=trace"}"#),
+            Ok(Request::Log(Follow::Live(Some(directives)))) => directives
+        );
+        assert_eq!(named.level_for("wm.layout.tall"), LevelFilter::TRACE);
+        // A target it does not name adds nothing.
+        assert_eq!(named.level_for("comp"), LevelFilter::OFF);
+        // A default it names counts.
+        let with_default = assert_matches!(
+            "the request decoded from a follow with a default",
+            decode(r#"{"request":"log","follow":true,"filter":"debug"}"#),
+            Ok(Request::Log(Follow::Live(Some(directives)))) => directives
+        );
+        assert_eq!(with_default.level_for("comp"), LevelFilter::DEBUG);
+    }
+
+    #[test]
+    fn a_filter_needs_follow_and_good_directives() {
+        assert_malformed(&decode(r#"{"request":"log","filter":"wm=trace"}"#));
+        assert_malformed(&decode(
+            r#"{"request":"log","follow":false,"filter":"wm=trace"}"#,
+        ));
+        assert_malformed(&decode(r#"{"request":"log","follow":true,"filter":3}"#));
+        assert_matches!(
+            "the request decoded from a follower's regex filter",
+            decode(r#"{"request":"log","follow":true,"filter":"wm.*=trace"}"#),
+            Err(Refusal::Directive(DirectiveError::Pattern { .. }))
+        );
     }
 
     #[test]

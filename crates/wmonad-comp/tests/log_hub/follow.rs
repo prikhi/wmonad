@@ -5,9 +5,12 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 use test_assert::{assert_matches, assert_ok};
-use wmonad_comp::log::{Caps, Follow, Hub, Process, QueueCaps};
+use wmonad_comp::log::{
+    Caps, Change, DirectiveError, Directives, Draft, Follow, FollowError, Hub, JsonlCaps,
+    JsonlSink, LATEST, LIVE_TARGETS, Level, LiveFilter, Process, QueueCaps, Target, read_line,
+};
 use wmonad_test_support::clock::FakeClock;
-use wmonad_test_support::log::{FollowerProbe, Heard};
+use wmonad_test_support::log::{FollowerProbe, Heard, Probe, Seen};
 
 use crate::{draft, wall0};
 
@@ -76,7 +79,7 @@ fn gated_follower(hub: &Hub) -> (std::sync::mpsc::Sender<()>, Receiver<Heard>) {
     let (probe, open, heard) = FollowerProbe::gated();
     assert_ok!(
         "the follower's start",
-        hub.follow(Box::new(probe), Follow::Live)
+        hub.follow(Box::new(probe), Follow::Live(None))
     );
     (open, heard)
 }
@@ -95,7 +98,7 @@ fn waits_a_live_follower_gets_the_ring_then_each_new_record() {
     let hub = hub();
     hub.record(Process::Comp, draft("a"));
     hub.record(Process::Wm, draft("b"));
-    let heard = follower(&hub, Follow::Live);
+    let heard = follower(&hub, Follow::Live(None));
     hub.record(Process::Comp, draft("c"));
     assert_eq!(
         next_few(&heard, 4),
@@ -119,7 +122,7 @@ fn waits_an_empty_ring_is_caught_up_at_once_or_ends_at_once() {
     let (live, heard_live) = FollowerProbe::new();
     assert_ok!(
         "the live follower's start",
-        hub.follow(Box::new(live), Follow::Live)
+        hub.follow(Box::new(live), Follow::Live(None))
     );
     assert_eq!(next(&heard_live), "caught-up");
     let (ring, heard_ring) = FollowerProbe::new();
@@ -190,7 +193,7 @@ fn waits_a_follower_keeps_a_full_ring_and_what_comes_while_it_starts() {
 #[test]
 fn waits_closing_the_hub_ends_a_live_follower_once_it_wrote_what_it_holds() {
     let hub = hub();
-    let heard = follower(&hub, Follow::Live);
+    let heard = follower(&hub, Follow::Live(None));
     hub.record(Process::Comp, draft("a"));
     hub.close(WAIT);
     assert_eq!(next_few(&heard, 3), ["caught-up", "record a", "ended"]);
@@ -204,7 +207,7 @@ fn waits_a_follower_whose_write_fails_ends_and_hears_no_more() {
     let (probe, heard) = FollowerProbe::failing_after(1);
     assert_ok!(
         "the follower's start",
-        hub.follow(Box::new(probe), Follow::Live)
+        hub.follow(Box::new(probe), Follow::Live(None))
     );
     assert_eq!(next_few(&heard, 2), ["record a", "ended"]);
     hub.record(Process::Comp, draft("c"));
@@ -235,4 +238,189 @@ fn waits_the_ring_records_carry_the_wall_time_they_were_made_at() {
             assert_ok!("wall0 + 5 s", wall0().checked_add(five))
         ]
     );
+}
+
+/// A draft at `level` for `target` saying `message`.
+#[track_caller]
+fn at(level: Level, target: &str, message: &str) -> Draft {
+    Draft::new(
+        level,
+        Target::new(target.to_owned()).unwrap(),
+        message.to_owned(),
+    )
+}
+
+/// A follower's own filter, `text`, as the control socket reads it.
+#[track_caller]
+fn interest(text: &str) -> Directives {
+    let change: Change = assert_ok!("the follower's directives", text.parse());
+    change.interest()
+}
+
+/// A hub that keeps to a live filter of `session`, and the filter.
+#[track_caller]
+fn filtered_hub(session: &str) -> (std::sync::Arc<Hub>, LiveFilter) {
+    let live = LiveFilter::new(assert_ok!("the session's directives", session.parse()));
+    let hub = Hub::filtered(FakeClock::at(wall0()), Caps::default(), live.clone());
+    (hub, live)
+}
+
+/// The messages `seen` holds now, oldest first.
+fn messages_seen(seen: &Receiver<Seen>) -> Vec<String> {
+    seen.try_iter()
+        .map(|seen| seen.record.draft().message.clone())
+        .collect()
+}
+
+#[test]
+fn waits_a_followers_filter_adds_records_for_it_alone() {
+    let (hub, _live) = filtered_hub("info");
+    let (sink, written) = Probe::new("probe");
+    assert_ok!("the sink's attach", hub.attach(vec![Box::new(sink)]));
+    let raised = follower(&hub, Follow::Live(Some(interest("wm.layout=trace"))));
+    let plain = follower(&hub, Follow::Live(None));
+    assert_eq!(next(&raised), "caught-up");
+    assert_eq!(next(&plain), "caught-up");
+    assert_eq!(
+        hub.record(Process::Comp, at(Level::Info, "comp.test", "kept")),
+        Some(1)
+    );
+    assert_eq!(
+        hub.record(Process::Wm, at(Level::Trace, "wm.layout.tall", "raised")),
+        Some(2)
+    );
+    // What neither the session nor a follower takes gets no number.
+    assert_eq!(
+        hub.record(Process::Comp, at(Level::Debug, "comp.test", "dropped")),
+        None
+    );
+    assert_eq!(
+        hub.record(Process::Comp, at(Level::Info, "comp.test", "last")),
+        Some(3)
+    );
+    assert_eq!(
+        next_few(&raised, 3),
+        ["record kept", "record raised", "record last"]
+    );
+    assert_eq!(next_few(&plain, 2), ["record kept", "record last"]);
+    assert_ok!("the hub's flush", hub.flush(WAIT));
+    assert_eq!(messages_seen(&written), ["kept", "last"]);
+    let ring: Vec<String> = hub
+        .ring()
+        .iter()
+        .map(|record| record.draft().message.clone())
+        .collect();
+    assert_eq!(ring, ["kept", "last"]);
+}
+
+#[test]
+fn waits_a_followers_filter_counts_until_it_is_unfollowed() {
+    let (hub, live) = filtered_hub("info");
+    let (probe, heard) = FollowerProbe::new();
+    let id = assert_ok!(
+        "the follower's start",
+        hub.follow(
+            Box::new(probe),
+            Follow::Live(Some(interest("wm.layout=trace")))
+        )
+    );
+    assert_eq!(next(&heard), "caught-up");
+    assert!(live.lets(tracing::Level::TRACE, "wm.layout"));
+    hub.unfollow(id);
+    assert_eq!(next(&heard), "ended");
+    assert!(!live.lets(tracing::Level::TRACE, "wm.layout"));
+    assert_eq!(live.effective(), live.current());
+    assert_eq!(
+        hub.record(Process::Wm, at(Level::Trace, "wm.layout", "late")),
+        None
+    );
+    assert_silent(&heard);
+    // Unfollowing again changes nothing.
+    hub.unfollow(id);
+}
+
+#[test]
+fn waits_the_other_followers_filters_stay_when_one_is_unfollowed() {
+    let (hub, live) = filtered_hub("info");
+    let (one, heard_one) = FollowerProbe::new();
+    let first = assert_ok!(
+        "the first follower's start",
+        hub.follow(Box::new(one), Follow::Live(Some(interest("wm=debug"))))
+    );
+    let (two, heard_two) = FollowerProbe::new();
+    assert_ok!(
+        "the second follower's start",
+        hub.follow(
+            Box::new(two),
+            Follow::Live(Some(interest("wm.layout=trace")))
+        )
+    );
+    assert_eq!(next(&heard_one), "caught-up");
+    assert_eq!(next(&heard_two), "caught-up");
+    assert_eq!(
+        live.effective().to_string(),
+        "info,wm=debug,wm.layout=trace"
+    );
+    hub.unfollow(first);
+    assert_eq!(live.effective().to_string(), "info,wm.layout=trace");
+}
+
+#[test]
+fn a_followers_filter_past_the_most_targets_is_refused() {
+    let (hub, live) = filtered_hub("info");
+    let many = |count: usize| {
+        interest(
+            &(0..count)
+                .map(|n| format!("wm.t{n}=trace"))
+                .collect::<Vec<_>>()
+                .join(","),
+        )
+    };
+    let (probe, _heard) = FollowerProbe::new();
+    let refused = hub.follow(Box::new(probe), Follow::Live(Some(many(LIVE_TARGETS + 1))));
+    assert_matches!(
+        "the start of a follower with too many targets",
+        refused,
+        Err(FollowError::Filter(DirectiveError::TooMany))
+    );
+    assert_eq!(live.effective(), live.current());
+    // Positive control: as many as the filter keeps start.
+    let (fitting, heard) = FollowerProbe::new();
+    assert_ok!(
+        "the start of a follower with the most targets",
+        hub.follow(Box::new(fitting), Follow::Live(Some(many(LIVE_TARGETS))))
+    );
+    assert_eq!(next(&heard), "caught-up");
+}
+
+#[test]
+fn waits_a_followers_filter_does_not_change_the_session_file() {
+    let dir = assert_ok!("the log folder", tempfile::tempdir());
+    let (hub, _live) = filtered_hub("info");
+    let sink = assert_ok!(
+        "the session file",
+        JsonlSink::open(dir.path(), JsonlCaps::default())
+    );
+    assert_ok!("the sink's attach", hub.attach(vec![Box::new(sink)]));
+    let heard = follower(&hub, Follow::Live(Some(interest("wm=trace"))));
+    assert_eq!(next(&heard), "caught-up");
+    hub.record(Process::Comp, at(Level::Info, "comp.test", "kept"));
+    hub.record(Process::Wm, at(Level::Trace, "wm.layout", "raised"));
+    assert_eq!(next_few(&heard, 2), ["record kept", "record raised"]);
+    hub.close(WAIT);
+    let text = assert_ok!(
+        "the session file's text",
+        std::fs::read_to_string(dir.path().join(LATEST))
+    );
+    let messages: Vec<String> = text
+        .lines()
+        .map(|line| {
+            assert_ok!("a line of the file", read_line(line))
+                .record
+                .draft()
+                .message
+                .clone()
+        })
+        .collect();
+    assert_eq!(messages, ["kept"]);
 }

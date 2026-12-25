@@ -14,6 +14,7 @@ use std::thread;
 
 use jiff::Timestamp;
 
+use super::filter::Directives;
 use super::record::LogRecord;
 use super::sink::{QueueCaps, Shared};
 
@@ -51,23 +52,25 @@ pub trait Follower: Send + 'static {
     fn caught_up(&mut self) -> io::Result<()>;
 }
 
-/// How long a follower stays.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How long a follower stays, and what it gets.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Follow {
     /// It gets the ring's records and ends.
     Ring,
     /// It gets the ring's records, then each new one, until it goes or the
-    /// hub closes.
-    Live,
+    /// hub closes. With a filter of its own, it also gets the new records
+    /// that filter lets through, which the session does not keep.
+    Live(Option<Directives>),
 }
 
 /// Start the thread that writes `shared`'s records to `follower`. The first
-/// `ring` records queued are the ring's.
+/// `ring` records queued are the ring's. One that `stays` gets the new
+/// records after them.
 pub(super) fn spawn(
     follower: Box<dyn Follower>,
     shared: &Arc<Shared>,
     ring: u64,
-    follow: Follow,
+    stays: bool,
 ) -> io::Result<()> {
     let theirs = Arc::clone(shared);
     thread::Builder::new()
@@ -75,7 +78,7 @@ pub(super) fn spawn(
         .spawn(move || {
             // A panic ends the follower as its going does.
             panic::catch_unwind(AssertUnwindSafe(|| {
-                run(follower, &theirs, ring, follow);
+                run(follower, &theirs, ring, stays);
             }))
             .unwrap_or_default();
             // The hub stops feeding it.
@@ -86,12 +89,12 @@ pub(super) fn spawn(
 
 /// The follower thread's loop. Returns when the follower has gone, the
 /// ring is out and it does not follow, or the hub closed.
-fn run(mut follower: Box<dyn Follower>, shared: &Shared, ring: u64, follow: Follow) {
+fn run(mut follower: Box<dyn Follower>, shared: &Shared, ring: u64, stays: bool) {
     if follower.start().is_err() {
         return;
     }
     let mut left = ring;
-    if left == 0 && !caught_up(&mut *follower, follow) {
+    if left == 0 && !caught_up(&mut *follower, stays) {
         return;
     }
     loop {
@@ -102,7 +105,7 @@ fn run(mut follower: Box<dyn Follower>, shared: &Shared, ring: u64, follow: Foll
             }
             if left > 0 {
                 left = left.saturating_sub(dropped);
-                if left == 0 && !caught_up(&mut *follower, follow) {
+                if left == 0 && !caught_up(&mut *follower, stays) {
                     return;
                 }
             }
@@ -115,7 +118,7 @@ fn run(mut follower: Box<dyn Follower>, shared: &Shared, ring: u64, follow: Foll
         }
         if left > 0 {
             left -= 1;
-            if left == 0 && !caught_up(&mut *follower, follow) {
+            if left == 0 && !caught_up(&mut *follower, stays) {
                 return;
             }
         }
@@ -123,9 +126,9 @@ fn run(mut follower: Box<dyn Follower>, shared: &Shared, ring: u64, follow: Foll
 }
 
 /// Tell `follower` the ring is out. False when it ends here: it does not
-/// follow, or it has gone.
-fn caught_up(follower: &mut dyn Follower, follow: Follow) -> bool {
-    follow == Follow::Live && follower.caught_up().is_ok()
+/// stay, or it has gone.
+fn caught_up(follower: &mut dyn Follower, stays: bool) -> bool {
+    stays && follower.caught_up().is_ok()
 }
 
 /// A follower's caps: room for the whole ring and a sink queue's worth

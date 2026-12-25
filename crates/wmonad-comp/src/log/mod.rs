@@ -24,13 +24,13 @@ mod sink;
 mod start;
 mod stderr;
 
-pub use filter::{Change, DirectiveError, Directives, LiveFilter};
+pub use filter::{Change, DirectiveError, Directives, LIVE_TARGETS, LiveFilter};
 pub use flood::{Due, FloodGuard, FloodPolicy, ResetCause};
 pub use follow::{Follow, Follower};
 pub use format::{TextStyle, json_line, text_line};
 pub use hub::{
-    AttachError, Caps, Clock, FlushTicket, FlushTimedOut, Hub, PANIC_WAIT, QUEUE_BYTES,
-    QUEUE_RECORDS, RING_BYTES, RING_RECORDS, SystemClock, flush_on_panic,
+    AttachError, Caps, Clock, FlushTicket, FlushTimedOut, FollowError, FollowerId, Hub, PANIC_WAIT,
+    QUEUE_BYTES, QUEUE_RECORDS, RING_BYTES, RING_RECORDS, SystemClock, flush_on_panic,
 };
 pub use jsonl::{JsonlCaps, JsonlError, JsonlSink, KEEP_FILES, LATEST, ROTATE_BYTES, log_dir};
 pub use layer::HubLayer;
@@ -42,7 +42,8 @@ pub use record::{
     Draft, Level, Location, LogRecord, MESSAGE_MAX, Process, TARGET_MAX, Target, TargetError, Value,
 };
 pub use show::{
-    LatestError, Query, ShowError, Shown, SinceError, latest_log, parse_since, show, show_latest,
+    Following, LatestError, Query, ShowError, Shown, SinceError, latest_log, parse_since, show,
+    show_latest,
 };
 pub use sink::{QueueCaps, Sink};
 pub use start::{

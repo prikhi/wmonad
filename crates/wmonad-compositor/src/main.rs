@@ -13,7 +13,9 @@ use std::process::ExitCode;
 use tracing::error;
 use wmonad_backend as _;
 use wmonad_comp::headless::Headless;
-use wmonad_comp::log::{LogEnv, LogTo, Note, Query, parse_since, show_log, start_logging};
+use wmonad_comp::log::{
+    Change, Following, LogEnv, LogTo, Note, Query, parse_since, show_log, start_logging,
+};
 use wmonad_comp::wm::supervisor::WmCommand;
 
 /// How the compositor runs, from its command line.
@@ -51,7 +53,8 @@ enum Command {
 const USAGE: &str = "usage: wmonad-compositor (--nested | --headless N) [--build PROGRAM] [--wm PROGRAM [ARG...]] | --version | log [FLAGS]";
 
 /// The usage of `wmonad log`, which runs `wmonad-compositor log`.
-const LOG_USAGE: &str = "usage: wmonad log [--follow] [--json] [--last N] [--since SPAN]
+const LOG_USAGE: &str =
+    "usage: wmonad log [--follow [--filter DIRECTIVES]] [--json] [--last N] [--since SPAN]
 
 Show the running session's log, as the compositor's stderr shows it. With
 no session running, show the last session's,
@@ -59,6 +62,10 @@ $XDG_STATE_HOME/wmonad/logs/latest.jsonl.
 
   --follow      then show each new record; wait for a session when none
                 runs, and for the next when one ends, until stopped
+  --filter DIRECTIVES
+                with --follow, also show the new records these directives
+                let through, such as wm.layout=trace, while following; the
+                session's file and its other readers keep what they did
   --json        print each record as the JSON line the file holds
   --last N      only the newest N records so far
   --since SPAN  only records written in the last SPAN, such as 5m, 1h30m or 2d";
@@ -112,12 +119,21 @@ fn parse(args: &[String]) -> Result<Command, String> {
 /// Read `wmonad log`'s flags. A flag given twice keeps its last value.
 fn parse_log(args: &[String]) -> Result<Command, String> {
     let mut query = Query::default();
+    let mut follow = false;
+    let mut filter = None;
     let mut rest = args.iter();
     while let Some(flag) = rest.next() {
         match flag.as_str() {
             "--help" | "-h" => return Ok(Command::LogHelp),
             "--json" => query.json = true,
-            "--follow" => query.follow = true,
+            "--follow" => follow = true,
+            "--filter" => {
+                let text = rest
+                    .next()
+                    .ok_or("--filter takes directives, such as wm.layout=trace")?;
+                let change: Change = text.parse().map_err(|err| format!("--filter: {err}"))?;
+                filter = Some(change.interest());
+            }
             "--last" => {
                 let count = rest.next().ok_or("--last takes a number of records")?;
                 query.last = Some(count.parse().map_err(|err| {
@@ -131,6 +147,15 @@ fn parse_log(args: &[String]) -> Result<Command, String> {
             _ => return Err(format!("wmonad log has no flag '{flag}'")),
         }
     }
+    query.follow = match (follow, filter) {
+        (false, None) => None,
+        (false, Some(_)) => {
+            return Err(
+                "--filter needs --follow: it adds only records made while following".to_owned(),
+            );
+        }
+        (true, filter) => Some(Following { filter }),
+    };
     Ok(Command::Log(query))
 }
 
@@ -228,7 +253,7 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use test_assert::assert_err;
+    use test_assert::{assert_err, assert_matches};
 
     use super::*;
 
@@ -378,9 +403,30 @@ mod tests {
             panic!("log with every flag did not read as a log command");
         };
         assert!(query.json);
-        assert!(query.follow);
+        assert_eq!(query.follow, Some(Following { filter: None }));
         assert_eq!(query.last, Some(3));
         assert_eq!(query.since, Some(parse_since("5m").unwrap()));
+    }
+
+    #[test]
+    fn log_follows_with_a_filter_of_its_own() {
+        for line in [
+            &["log", "--follow", "--filter", "wm.layout=trace"][..],
+            &["log", "--filter", "wm.layout=trace", "--follow"],
+        ] {
+            let parsed = parse(&args(line));
+            let filter = assert_matches!(
+                "the log command read with a filter",
+                parsed,
+                Ok(Command::Log(Query {
+                    follow: Some(Following {
+                        filter: Some(filter)
+                    }),
+                    ..
+                })) => filter
+            );
+            assert_eq!(filter.to_string(), "off,wm.layout=trace");
+        }
     }
 
     #[test]
@@ -399,6 +445,9 @@ mod tests {
             &["log", "--since", "5"],
             &["log", "--since"],
             &["log", "extra"],
+            &["log", "--filter", "wm=trace"],
+            &["log", "--follow", "--filter"],
+            &["log", "--follow", "--filter", "wm.*=trace"],
         ] {
             assert_err!("a wrong log command line", parse(&args(wrong)));
         }

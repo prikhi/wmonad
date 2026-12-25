@@ -288,13 +288,14 @@ impl Comp {
         }
     }
 
-    /// Send the joined WM the live log filter, if there are both, lowered
-    /// to `info` while its flood guard says so, as the next generation.
+    /// Send the joined WM the effective log filter, the session's with the
+    /// log followers', if there are both, lowered to `info` while its flood
+    /// guard says so, as the next generation.
     pub(crate) fn send_wm_log_filter(&mut self) {
         let (Some(_), Some(filter)) = (&self.wm.session, &self.log_filter) else {
             return;
         };
-        let live = filter.current();
+        let live = filter.effective();
         self.wm.lowerable = log::wm_above(&live, LevelFilter::INFO);
         let lowered = self.wm.flood.as_ref().is_some_and(|f| f.guard.lowered());
         let directives = if lowered {

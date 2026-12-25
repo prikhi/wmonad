@@ -1,5 +1,12 @@
 //! The record hub: it numbers every record, keeps the newest in a ring and
-//! hands each one to the sinks.
+//! hands each one to the sinks and the log followers.
+//!
+//! A hub that keeps to a live filter judges each record by it: the ring
+//! and the sinks get only what the session's filter lets through, and a
+//! follower gets that and what its own filter lets through. A record that
+//! none of them takes is dropped before it gets a number, so the producers
+//! may make more than the session keeps, as a follower's filter asks
+//! (`docs/agents/logging.md`).
 
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -13,6 +20,7 @@ use std::time::{Duration, Instant};
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
+use super::filter::{DirectiveError, Directives, LiveFilter};
 use super::follow::{self, Follow, Follower};
 use super::record::{Draft, Level, Location, LogRecord, Process, Target, Value};
 use super::sink::{Item, Mailbox, QueueCaps, Shared, Sink, SinkThread, lock};
@@ -146,6 +154,22 @@ pub enum AttachError {
     Closed,
 }
 
+/// Why a follower could not start.
+#[derive(Debug, Error)]
+pub enum FollowError {
+    /// Its thread did not start.
+    #[error("its thread did not start: {0}")]
+    Thread(#[source] io::Error),
+    /// Its filter, with the session's and the other followers', would hold
+    /// too many targets.
+    #[error(transparent)]
+    Filter(#[from] DirectiveError),
+}
+
+/// A follower the hub feeds, to end it with [`Hub::unfollow`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FollowerId(u64);
+
 /// A flush ran out of time before the sinks wrote what they held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 #[error("the log sinks did not write their records in time")]
@@ -170,8 +194,29 @@ struct State {
     next_seq: u64,
     ring: Ring,
     sinks: Sinks,
-    /// The queues of the followers that stay for new records.
-    followers: Vec<Arc<Shared>>,
+    /// The followers that stay for new records.
+    followers: Vec<Watcher>,
+    /// The id the next follower gets.
+    next_follower: u64,
+}
+
+/// A follower that stays for new records: its queue, and its own filter.
+#[derive(Debug)]
+struct Watcher {
+    id: FollowerId,
+    shared: Arc<Shared>,
+    filter: Option<Directives>,
+}
+
+impl Watcher {
+    /// Whether this follower takes a record at `level` for `target`: the
+    /// session keeps it, or the follower's own filter lets it through.
+    fn takes(&self, kept: bool, level: tracing::Level, target: &str) -> bool {
+        kept || self
+            .filter
+            .as_ref()
+            .is_some_and(|filter| filter.lets(level, target))
+    }
 }
 
 /// The compositor's one record hub (`docs/architecture.md`, section 9).
@@ -183,6 +228,9 @@ pub struct Hub {
     mailbox: Arc<Mailbox>,
     clock: Box<dyn Clock>,
     caps: Caps,
+    /// The filter the session keeps to, and the followers' filters join.
+    /// With none, the session keeps every record.
+    filter: Option<LiveFilter>,
 }
 
 impl std::fmt::Debug for Hub {
@@ -226,9 +274,21 @@ impl Hub {
         Self::with_caps(clock, Caps::default())
     }
 
-    /// A hub with the given caps.
+    /// A hub with the given caps, which keeps every record it is given.
     #[must_use]
     pub fn with_caps(clock: impl Clock, caps: Caps) -> Arc<Self> {
+        Self::build(clock, caps, None)
+    }
+
+    /// A hub with the given caps that keeps to `filter`: the ring and the
+    /// sinks get the records the session's filter lets through, and the
+    /// followers' filters join the effective filter.
+    #[must_use]
+    pub fn filtered(clock: impl Clock, caps: Caps, filter: LiveFilter) -> Arc<Self> {
+        Self::build(clock, caps, Some(filter))
+    }
+
+    fn build(clock: impl Clock, caps: Caps, filter: Option<LiveFilter>) -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(State {
                 next_seq: 1,
@@ -238,17 +298,19 @@ impl Hub {
                 },
                 sinks: Sinks::Waiting,
                 followers: Vec::new(),
+                next_follower: 1,
             }),
             flushable: Mutex::new(Vec::new()),
             mailbox: Arc::new(Mailbox::default()),
             clock: Box::new(clock),
             caps,
+            filter,
         })
     }
 
-    /// Add a record from `process`, and return its number. Never blocks
-    /// on a sink.
-    pub fn record(&self, process: Process, draft: Draft) -> u64 {
+    /// Add a record from `process`, and return its number, or `None` when
+    /// neither the session nor a follower takes it. Never blocks on a sink.
+    pub fn record(&self, process: Process, draft: Draft) -> Option<u64> {
         let mut state = self.hold();
         self.drain_notes(&mut state);
         self.add(&mut state, process, draft)
@@ -304,19 +366,41 @@ impl Hub {
     }
 
     /// Start a follower: it gets the records the ring holds, then, when it
-    /// follows [`Follow::Live`], each new one until it goes or the hub
-    /// closes. It runs on its own thread, with a queue that holds the whole
-    /// ring.
+    /// follows [`Follow::Live`], each new one until it goes, the hub closes
+    /// or [`Hub::unfollow`] ends it. It runs on its own thread, with a
+    /// queue that holds the whole ring. A follower that stays may have a
+    /// filter of its own: it also gets the new records that filter lets
+    /// through, and the effective filter takes it in until it ends.
     ///
     /// # Errors
     ///
-    /// Fails when its thread cannot start.
+    /// Fails when its thread cannot start, or when its filter would make
+    /// the effective filter hold too many targets.
     #[expect(
         clippy::significant_drop_tightening,
         reason = "the lock is held until the follower is in place, so no record is missed"
     )]
-    pub fn follow(&self, follower: Box<dyn Follower>, how: Follow) -> io::Result<()> {
+    pub fn follow(
+        &self,
+        follower: Box<dyn Follower>,
+        how: Follow,
+    ) -> Result<FollowerId, FollowError> {
         let mut state = self.hold();
+        let id = FollowerId(state.next_follower);
+        state.next_follower += 1;
+        let (stays, filter) = match how {
+            Follow::Ring => (false, None),
+            Follow::Live(filter) => (true, filter),
+        };
+        if let (Some(live), Some(own)) = (&self.filter, &filter) {
+            live.try_set_followers(union(
+                state
+                    .followers
+                    .iter()
+                    .filter_map(|w| w.filter.as_ref())
+                    .chain([own]),
+            ))?;
+        }
         let caps = follow::caps(
             self.caps.ring_records,
             self.caps.ring_bytes,
@@ -328,11 +412,44 @@ impl Hub {
         for item in ring {
             shared.push(item);
         }
-        follow::spawn(follower, &shared, count, how)?;
-        if how == Follow::Live {
-            state.followers.push(shared);
+        if let Err(err) = follow::spawn(follower, &shared, count, stays) {
+            if filter.is_some() {
+                self.set_followers(&state);
+            }
+            return Err(FollowError::Thread(err));
         }
-        Ok(())
+        if stays {
+            state.followers.push(Watcher { id, shared, filter });
+        }
+        Ok(id)
+    }
+
+    /// End the follower `id`, if it still follows: the hub stops feeding
+    /// it, its thread ends once it wrote what it holds, and its filter
+    /// leaves the effective filter.
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the lock is held until the effective filter is set, so the filters of followers that come or go meanwhile are counted"
+    )]
+    pub fn unfollow(&self, id: FollowerId) {
+        let mut state = self.hold();
+        let Some(at) = state.followers.iter().position(|w| w.id == id) else {
+            return;
+        };
+        let gone = state.followers.swap_remove(at);
+        gone.shared.close();
+        if gone.filter.is_some() {
+            self.set_followers(&state);
+        }
+    }
+
+    /// Make the followers' filters in `state` the live filter's.
+    fn set_followers(&self, state: &State) {
+        if let Some(live) = &self.filter {
+            live.set_followers(union(
+                state.followers.iter().filter_map(|w| w.filter.as_ref()),
+            ));
+        }
     }
 
     /// The ring's records, oldest first, each with the wall time it was
@@ -387,7 +504,12 @@ impl Hub {
                 Sinks::Attached(threads) => threads,
                 Sinks::Waiting | Sinks::Closed => Vec::new(),
             };
-            (threads, std::mem::take(&mut state.followers))
+            let followers: Vec<Arc<Shared>> = std::mem::take(&mut state.followers)
+                .into_iter()
+                .map(|w| w.shared)
+                .collect();
+            drop(state);
+            (threads, followers)
         };
         let deadline = Instant::now() + timeout;
         for thread in &threads {
@@ -468,20 +590,37 @@ impl Hub {
         }
     }
 
-    fn add(&self, state: &mut State, process: Process, draft: Draft) -> u64 {
+    fn add(&self, state: &mut State, process: Process, draft: Draft) -> Option<u64> {
+        let level = draft.level.into();
+        let named = draft.target.as_str();
+        let kept = self
+            .filter
+            .as_ref()
+            .is_none_or(|filter| filter.keeps(level, named));
+        // A follower that ended stays in the effective filter until it is
+        // unfollowed, and only ever adds records here that nothing takes.
+        state.followers.retain(|w| !w.shared.finished());
+        if !kept && !state.followers.iter().any(|w| w.takes(kept, level, named)) {
+            return None;
+        }
         let mono = self.clock.mono();
         let seq = state.next_seq;
         state.next_seq += 1;
         let record = Arc::new(LogRecord::new(seq, mono, process, draft.cut()));
-        state.followers.retain(|follower| !follower.finished());
-        if !state.followers.is_empty() {
-            let wall = self.clock.wall();
-            for follower in &state.followers {
-                follower.push(Item {
-                    record: Arc::clone(&record),
-                    wall,
-                });
-            }
+        let target = record.draft().target.as_str();
+        let mut follower_wall = None;
+        for watcher in state
+            .followers
+            .iter()
+            .filter(|w| w.takes(kept, level, target))
+        {
+            watcher.shared.push(Item {
+                record: Arc::clone(&record),
+                wall: *follower_wall.get_or_insert_with(|| self.clock.wall()),
+            });
+        }
+        if !kept {
+            return Some(seq);
         }
         if let Sinks::Attached(threads) = &state.sinks {
             let wall = self.clock.wall();
@@ -502,8 +641,15 @@ impl Hub {
                 ring.bytes -= old.size();
             }
         }
-        seq
+        Some(seq)
     }
+}
+
+/// The union of `filters`, `None` when there are none.
+fn union<'a>(filters: impl Iterator<Item = &'a Directives>) -> Option<Directives> {
+    filters.fold(None, |acc, filter| {
+        Some(acc.map_or_else(|| filter.clone(), |acc: Directives| acc.union(filter)))
+    })
 }
 
 /// Make a panic add its record and wait up to [`PANIC_WAIT`] for the sinks

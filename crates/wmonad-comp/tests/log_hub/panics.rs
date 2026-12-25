@@ -179,7 +179,7 @@ fn waits_a_panic_under_the_hub_lock_still_flushes() {
     // what was queued before it is written.
     assert_eq!(seen, Some(vec!["one".to_owned(), "two".to_owned()]));
     // The hub goes on after the poisoned lock, with no gap in the numbers.
-    assert_eq!(hub.record(Process::Comp, draft("after")), 3);
+    assert_eq!(hub.record(Process::Comp, draft("after")), Some(3));
 }
 
 /// The holding clock's two channels: it says it holds the lock on the
