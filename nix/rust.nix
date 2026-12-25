@@ -16,9 +16,11 @@
       compositorLibs = [ pkgs.libxkbcommon ];
 
       # Libraries the nested backend loads at run time: winit's X11 and
-      # Wayland clients, and EGL. EGL runs on Mesa from nixpkgs, because a
-      # Nix binary cannot load the host's driver libraries; on a host
-      # whose GPU Mesa does not drive, that is software rendering.
+      # Wayland clients, and EGL. winit's X11 connection opens libX11,
+      # libX11-xcb, libXi and libXfixes, and fails without any of them.
+      # EGL runs on Mesa from nixpkgs, because a Nix binary cannot load
+      # the host's driver libraries; on a host whose GPU Mesa does not
+      # drive, that is software rendering.
       nestedRuntimeLibs = [
         pkgs.libGL
         pkgs.libxkbcommon
@@ -27,6 +29,7 @@
         pkgs.libxcursor
         pkgs.libxrandr
         pkgs.libxi
+        pkgs.libxfixes
         pkgs.libxcb
       ];
       # Mesa's EGL, which the nested backend draws with.
