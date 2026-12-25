@@ -10,6 +10,7 @@
 
 use std::io::{self, Write};
 use std::mem;
+use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 
 use jiff::Timestamp;
@@ -32,6 +33,9 @@ pub(super) struct SocketFollower {
     /// The client's place among the connected ones, given back when the
     /// follower ends.
     _slot: Option<Slot>,
+    /// Whether its thread started it. One the hub refused never did, and
+    /// its client still gets the refusal.
+    started: bool,
 }
 
 impl SocketFollower {
@@ -42,6 +46,7 @@ impl SocketFollower {
             pending,
             line: String::new(),
             _slot: slot,
+            started: false,
         }
     }
 
@@ -73,8 +78,22 @@ fn send(mut stream: &UnixStream, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+impl Drop for SocketFollower {
+    /// Close the connection both ways once the follower has started,
+    /// whatever ended it: the client sees its end, and the event loop's
+    /// watch on another handle of the same socket sees it hang up, which
+    /// ends the follower's filter.
+    fn drop(&mut self) {
+        if self.started {
+            // A socket the client closed already cannot be shut down.
+            self.stream.shutdown(Shutdown::Both).unwrap_or_default();
+        }
+    }
+}
+
 impl Follower for SocketFollower {
     fn start(&mut self) -> io::Result<()> {
+        self.started = true;
         let pending = mem::take(&mut self.pending);
         self.send(&pending)
     }

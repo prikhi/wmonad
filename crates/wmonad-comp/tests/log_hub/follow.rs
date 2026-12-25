@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use test_assert::{assert_matches, assert_ok};
 use wmonad_comp::log::{
-    Caps, Change, DirectiveError, Directives, Draft, Follow, FollowError, Hub, JsonlCaps,
-    JsonlSink, LATEST, LIVE_TARGETS, Level, LiveFilter, Process, QueueCaps, Target, read_line,
+    Caps, Change, DirectiveError, Directives, Draft, Follow, FollowError, FollowerId, Hub,
+    JsonlCaps, JsonlSink, LATEST, LIVE_TARGETS, Level, LiveFilter, Process, QueueCaps, Target,
+    read_line,
 };
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::log::{FollowerProbe, Heard, Probe, Seen};
@@ -257,6 +258,21 @@ fn interest(text: &str) -> Directives {
     change.interest()
 }
 
+/// Start `probe` as a live follower of `hub` with its own filter,
+/// `wm.layout=trace`, and wait until it caught up, as it says on `heard`.
+#[track_caller]
+fn raised(hub: &Hub, probe: FollowerProbe, heard: &Receiver<Heard>) -> FollowerId {
+    let id = assert_ok!(
+        "the follower's start",
+        hub.follow(
+            Box::new(probe),
+            Follow::Live(Some(interest("wm.layout=trace")))
+        )
+    );
+    assert_eq!(next(heard), "caught-up");
+    id
+}
+
 /// A hub that keeps to a live filter of `session`, and the filter.
 #[track_caller]
 fn filtered_hub(session: &str) -> (std::sync::Arc<Hub>, LiveFilter) {
@@ -317,14 +333,7 @@ fn waits_a_followers_filter_adds_records_for_it_alone() {
 fn waits_a_followers_filter_counts_until_it_is_unfollowed() {
     let (hub, live) = filtered_hub("info");
     let (probe, heard) = FollowerProbe::new();
-    let id = assert_ok!(
-        "the follower's start",
-        hub.follow(
-            Box::new(probe),
-            Follow::Live(Some(interest("wm.layout=trace")))
-        )
-    );
-    assert_eq!(next(&heard), "caught-up");
+    let id = raised(&hub, probe, &heard);
     assert!(live.lets(tracing::Level::TRACE, "wm.layout"));
     hub.unfollow(id);
     assert_eq!(next(&heard), "ended");
@@ -423,4 +432,37 @@ fn waits_a_followers_filter_does_not_change_the_session_file() {
         })
         .collect();
     assert_eq!(messages, ["kept"]);
+}
+
+#[test]
+fn waits_a_followers_filter_goes_when_it_ended_before_it_is_unfollowed() {
+    let (hub, live) = filtered_hub("info");
+    let (probe, heard) = FollowerProbe::failing_after(0);
+    let id = raised(&hub, probe, &heard);
+    // Its first write fails, which ends it; the next record forgets it.
+    hub.record(Process::Comp, at(Level::Info, "comp.test", "first"));
+    assert_eq!(next(&heard), "ended");
+    hub.record(Process::Comp, at(Level::Info, "comp.test", "second"));
+    hub.unfollow(id);
+    assert_eq!(live.effective(), live.current());
+}
+
+#[test]
+fn the_hubs_own_records_are_kept_whatever_the_filter() {
+    let (hub, _live) = filtered_hub("off");
+    assert_eq!(
+        hub.record_kept(Process::Comp, at(Level::Warn, "comp.wm", "kept")),
+        1
+    );
+    // Positive control: a record judged by the filter is dropped.
+    assert_eq!(
+        hub.record(Process::Comp, at(Level::Warn, "comp.wm", "judged")),
+        None
+    );
+    let ring: Vec<String> = hub
+        .ring()
+        .iter()
+        .map(|record| record.draft().message.clone())
+        .collect();
+    assert_eq!(ring, ["kept"]);
 }

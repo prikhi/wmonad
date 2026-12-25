@@ -151,7 +151,7 @@ fn help_shows_the_usage() {
     succeeded(&output);
     assert_contains!(
         "the help",
-        "usage: wmonad log [--follow] [--json] [--last N] [--since SPAN]",
+        "usage: wmonad log [--follow [--filter DIRECTIVES]] [--json] [--last N] [--since SPAN]",
         &stdout(&output)
     );
 }

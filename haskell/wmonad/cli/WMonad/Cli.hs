@@ -229,7 +229,7 @@ logMode =
         logWord
         (Parsed (ShowLog []))
         ( "Show the running session's log, or the last session's, as the compositor's stderr shows it."
-            <> " Run wmonad log --help for its flags: --follow, --json, --last N and --since SPAN."
+            <> " Run wmonad log --help for its flags: --follow, --filter DIRECTIVES, --json, --last N and --since SPAN."
         )
         (flagArg addLogWord "[FLAGS...]")
         []

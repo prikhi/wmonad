@@ -454,12 +454,27 @@ impl LiveFilter {
         Ok(())
     }
 
+    /// Whether the live filter would take `followers` as the union of the
+    /// log followers' own filters, without setting it.
+    ///
+    /// # Errors
+    ///
+    /// As [`LiveFilter::try_set_followers`] would refuse them.
+    pub(crate) fn fits(&self, followers: &Directives) -> Result<(), DirectiveError> {
+        let live = self.inner.read().unwrap_or_else(PoisonError::into_inner);
+        capped(&live.now, Some(followers)).map(drop)
+    }
+
     /// Set the union of the log followers' own filters, `None` when no
     /// follower has one, as one leaves: never refused, since it holds no
-    /// more than before.
+    /// more than before. Setting the union it has changes nothing.
     pub(crate) fn set_followers(&self, followers: Option<Directives>) {
         let effective = {
             let mut live = self.inner.write().unwrap_or_else(PoisonError::into_inner);
+            // An unchanged union needs no rebuild of the callsites' cache.
+            if live.followers == followers {
+                return;
+            }
             live.effective = with_followers(&live.now, followers.as_ref());
             live.followers = followers;
             live.effective.clone()

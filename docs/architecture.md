@@ -1962,11 +1962,12 @@ first, and the lines after the request get no reply. Past its queue it
 drops the oldest records, and the line `{"log":"dropped","count":N}`
 comes before the next one. A follower that follows ends when its client
 hangs up, which the event loop watches for, even if it has nothing to
-write. One that only reads the ring ends at its first write after its
-client goes. Either ends when the session ends, and holds the client's
-place among the 128 until then. A `filter` needs `follow`, or the line
-is `malformed`. Directives that do not parse, or that would pass the
-256 targets, get `directive`. A compositor with no log ring refuses the
+write. A client that only shuts down its writing still follows. One that
+only reads the ring ends at its first write after its client goes.
+Either ends when the session ends, and holds the client's place among
+the 128 until then. A `filter` needs `follow`, or the line is
+`malformed`. Directives that do not parse, or that would pass the 256
+targets, get `directive`. A compositor with no log ring refuses the
 request with `no-log`.
 
 Each output has a `name` and a `geometry` (`x`, `y`, `width`, `height`).

@@ -509,6 +509,10 @@ impl Client {
             Follow::Live(_) => Some(clone()?),
         };
         let filtered = matches!(how, Follow::Live(Some(_)));
+        // A refusal is a reply: the queued replies stay before it.
+        if let Follow::Live(Some(filter)) = &how {
+            hub.admits(filter).map_err(Refusal::Directive)?;
+        }
         let pending = std::mem::take(&mut self.output);
         let follower = SocketFollower::new(stream, pending, self.slot.take());
         let id = hub
@@ -551,8 +555,7 @@ impl Client {
 }
 
 /// Watch a log follower's client on `handle` until it hangs up, then end
-/// follower `id`. While it follows, what the client sends is read and
-/// dropped. With a filter of its own, `filtered`, the WM gets the new
+/// follower `id`. With a filter of its own, `filtered`, the WM gets the new
 /// effective filter now and once it ends. A follower that cannot be
 /// watched is ended at once, so its filter never outlives its client.
 fn watch_follower(
@@ -562,12 +565,12 @@ fn watch_follower(
     filtered: bool,
     session: &mut Session,
 ) {
+    // With no interest, the event loop wakes only when the socket hangs up
+    // or fails. A client that shut down only its writing still reads, and
+    // whatever it sends after the request stays unread.
     let watched = handle.insert_source(
-        Generic::new(stream, Interest::READ, Mode::Level),
-        move |_, stream, state| {
-            if !hung_up_reading(stream) {
-                return Ok(PostAction::Continue);
-            }
+        Generic::new(stream, Interest::EMPTY, Mode::Level),
+        move |_, _, state| {
             debug!(filtered, "a log follower's client hung up");
             unfollow(state, id, filtered);
             Ok(PostAction::Remove)
@@ -592,22 +595,6 @@ fn unfollow(session: &mut Session, id: FollowerId, filtered: bool) {
     if filtered {
         session.comp.send_wm_log_filter();
     }
-}
-
-/// Read and drop what a follower's client sent, and tell whether it hung
-/// up: its socket reached its end or failed. Reads at most 64 times, so a
-/// client that never stops writing cannot hold the event loop; the level
-/// source calls again for the rest.
-fn hung_up_reading(stream: &UnixStream) -> bool {
-    let mut buf = [0; 4096];
-    for _ in 0..64 {
-        match nonblocking::read(stream, &mut buf) {
-            Ok(Got::Bytes(_)) => {}
-            Ok(Got::Nothing) => return false,
-            Ok(Got::End) | Err(_) => return true,
-        }
-    }
-    false
 }
 
 /// Whether the client closed its socket for good, so no reply can reach

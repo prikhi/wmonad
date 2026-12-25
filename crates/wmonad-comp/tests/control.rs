@@ -879,6 +879,22 @@ fn next_filter(fixture: &mut Fixture, wm: &mut FakeWm) -> LogFilterSet {
     wm.read_message()
 }
 
+/// The request of a follower with its own filter, `wm.layout=trace`.
+const RAISED: &str = "{\"request\":\"log\",\"follow\":true,\"filter\":\"wm.layout=trace\"}\n";
+
+/// Connect a follower with the filter of [`RAISED`], and run the
+/// compositor until it has caught up and the WM has read the raised
+/// filter, which it returns.
+#[track_caller]
+fn raised_follower(fixture: &mut Fixture, wm: &mut FakeWm) -> (Control, LogFilterSet) {
+    let mut control = fixture.connect_sending(RAISED);
+    follower_lines(&mut control, &mut fixture.headless, |said, _| {
+        said.last().is_some_and(|last| last == "log:caught-up")
+    });
+    let raised = next_filter(fixture, wm);
+    (control, raised)
+}
+
 /// The messages of the records the hub's ring holds, oldest first.
 fn ring_messages(hub: &Hub) -> Vec<String> {
     hub.ring()
@@ -890,14 +906,9 @@ fn ring_messages(hub: &Hub) -> Vec<String> {
 #[test]
 fn waits_a_followers_filter_reaches_the_wm_as_it_comes_and_goes() {
     let (mut fixture, hub, live, mut wm) = following_fixture("info,wm=debug", Caps::default());
-    let mut control = fixture
-        .connect_sending("{\"request\":\"log\",\"follow\":true,\"filter\":\"wm.layout=trace\"}\n");
-    let ring = follower_lines(&mut control, &mut fixture.headless, |said, _| {
-        said.last().is_some_and(|last| last == "log:caught-up")
-    });
-    assert_elem!("the follower's lines", &"log:caught-up".to_owned(), &ring);
+    let (mut control, raised) = raised_follower(&mut fixture, &mut wm);
     assert_eq!(
-        next_filter(&mut fixture, &mut wm),
+        raised,
         filter_set(
             2,
             Threshold::Info,
@@ -910,14 +921,15 @@ fn waits_a_followers_filter_reaches_the_wm_as_it_comes_and_goes() {
             record(WireLevel::Debug, "wm", "kept"),
             // Neither the session nor the follower takes it.
             record(WireLevel::Trace, "wm", "made under an old filter"),
+            record(WireLevel::Info, "wm", "last"),
         ],
         dropped: 0,
         filter_generation: 2,
     });
     let live_lines = follower_lines(&mut control, &mut fixture.headless, |said, _| {
-        said.len() >= 2
+        said.last().is_some_and(|last| last == "last")
     });
-    assert_eq!(live_lines, ["raised", "kept"]);
+    assert_eq!(live_lines, ["raised", "kept", "last"]);
     assert_not_elem!(
         "the ring's messages",
         &"raised".to_owned(),
@@ -935,6 +947,68 @@ fn waits_a_followers_filter_reaches_the_wm_as_it_comes_and_goes() {
         filter_set(3, Threshold::Info, &[("wm", Threshold::Debug)])
     );
     assert_eq!(live.effective(), live.current());
+}
+
+/// A client that shuts down only its writing, as `socat` does at the end
+/// of its input, still reads: its follower and its filter stay until it
+/// closes.
+#[test]
+fn waits_a_follower_whose_client_only_stops_writing_stays() {
+    let (mut fixture, hub, _live, mut wm) = following_fixture("info", Caps::default());
+    let (mut control, _raised) = raised_follower(&mut fixture, &mut wm);
+    assert_ok!(
+        "the client's shutdown of its writing",
+        control.stream().shutdown(Shutdown::Write)
+    );
+    for _ in 0..ROUNDS {
+        assert_ok!("the dispatch", fixture.headless.dispatch());
+    }
+    assert!(
+        !wm.has_input(),
+        "the WM got a new filter after the client only stopped writing"
+    );
+    log(&hub, "after the shutdown");
+    let said = follower_lines(&mut control, &mut fixture.headless, |said, _| {
+        !said.is_empty()
+    });
+    assert_eq!(said, ["after the shutdown"]);
+    drop(control);
+    assert_eq!(
+        next_filter(&mut fixture, &mut wm),
+        filter_set(3, Threshold::Info, &[])
+    );
+}
+
+/// A follower that ends on its own, here as the hub closes, closes its
+/// client's connection, and its filter goes with it.
+#[test]
+fn waits_a_follower_that_ends_on_its_own_lets_its_client_and_filter_go() {
+    let (mut fixture, hub, live, mut wm) = following_fixture("info", Caps::default());
+    let (mut control, _raised) = raised_follower(&mut fixture, &mut wm);
+    hub.close(std::time::Duration::from_secs(10));
+    follower_lines(&mut control, &mut fixture.headless, |_, closed| closed);
+    assert_eq!(
+        next_filter(&mut fixture, &mut wm),
+        filter_set(3, Threshold::Info, &[])
+    );
+    assert_eq!(live.effective(), live.current());
+}
+
+/// The compositor's warnings about a WM's batch are kept as they were
+/// before followers had filters: whatever the session's filter.
+#[test]
+fn waits_the_warnings_about_a_wm_batch_are_kept_under_any_filter() {
+    let (mut fixture, hub, _live, mut wm) = following_fixture("off", Caps::default());
+    wm.send_message(&LogBatch {
+        records: vec![record(WireLevel::Info, "wm", "judged")],
+        dropped: 3,
+        filter_generation: 1,
+    });
+    assert_ok!("the dispatch", fixture.headless.dispatch());
+    assert_eq!(
+        ring_messages(&hub),
+        ["the WM dropped log records: its queue was full"]
+    );
 }
 
 #[test]
@@ -961,11 +1035,12 @@ fn waits_a_followers_filter_past_the_most_targets_is_refused() {
         .map(|n| format!("wm.t{n}=trace"))
         .collect();
     let request = json!({"request": "log", "follow": true, "filter": many.join(",")});
-    let mut control = fixture.connect_sending(&format!("{request}\n"));
+    let mut control = fixture.connect_sending(&format!("{{\"request\":\"version\"}}\n{request}\n"));
     let said = follower_lines(&mut control, &mut fixture.headless, |said, _| {
-        !said.is_empty()
+        said.len() >= 2
     });
-    assert_eq!(said, ["error:directive"]);
+    // The reply queued before the refusal stays before it.
+    assert_eq!(said, ["reply:version", "error:directive"]);
     assert_eq!(live.effective(), live.current());
 }
 
@@ -986,8 +1061,7 @@ fn waits_a_stuck_follower_slows_neither_the_compositor_nor_the_wm() {
         },
     };
     let (mut fixture, hub, _live, mut wm) = following_fixture("info", caps);
-    let mut stuck = fixture
-        .connect_sending("{\"request\":\"log\",\"follow\":true,\"filter\":\"wm.layout=trace\"}\n");
+    let mut stuck = fixture.connect_sending(RAISED);
     let _raised = next_filter(&mut fixture, &mut wm);
     let mut other = fixture.connect();
     let long = "x".repeat(1000);

@@ -231,6 +231,9 @@ pub struct Hub {
     /// The filter the session keeps to, and the followers' filters join.
     /// With none, the session keeps every record.
     filter: Option<LiveFilter>,
+    /// Held while a follower comes or goes, so changes to the followers'
+    /// filters reach the live filter one at a time and in order.
+    changing: Mutex<()>,
 }
 
 impl std::fmt::Debug for Hub {
@@ -305,6 +308,7 @@ impl Hub {
             clock: Box::new(clock),
             caps,
             filter,
+            changing: Mutex::new(()),
         })
     }
 
@@ -313,7 +317,17 @@ impl Hub {
     pub fn record(&self, process: Process, draft: Draft) -> Option<u64> {
         let mut state = self.hold();
         self.drain_notes(&mut state);
-        self.add(&mut state, process, draft)
+        self.add(&mut state, process, draft, Judge::ByFilter)
+    }
+
+    /// Add a record from `process` that the session keeps whatever its
+    /// filter, such as the compositor's warnings about a WM's batch, and
+    /// return its number. Never blocks on a sink.
+    pub fn record_kept(&self, process: Process, draft: Draft) -> u64 {
+        let mut state = self.hold();
+        self.drain_notes(&mut state);
+        self.add(&mut state, process, draft, Judge::Kept)
+            .unwrap_or_default()
     }
 
     /// The records the ring holds, oldest first.
@@ -360,7 +374,7 @@ impl Hub {
         state.sinks = Sinks::Attached(threads);
         for message in failed {
             let draft = Draft::new(Level::Warn, log_target(), message);
-            self.add(&mut state, Process::Comp, draft);
+            self.add(&mut state, Process::Comp, draft, Judge::Kept);
         }
         Ok(())
     }
@@ -370,7 +384,8 @@ impl Hub {
     /// or [`Hub::unfollow`] ends it. It runs on its own thread, with a
     /// queue that holds the whole ring. A follower that stays may have a
     /// filter of its own: it also gets the new records that filter lets
-    /// through, and the effective filter takes it in until it ends.
+    /// through, and the effective filter takes it in until it is
+    /// unfollowed.
     ///
     /// # Errors
     ///
@@ -385,22 +400,19 @@ impl Hub {
         follower: Box<dyn Follower>,
         how: Follow,
     ) -> Result<FollowerId, FollowError> {
-        let mut state = self.hold();
-        let id = FollowerId(state.next_follower);
-        state.next_follower += 1;
+        let _changing = lock(&self.changing);
         let (stays, filter) = match how {
             Follow::Ring => (false, None),
             Follow::Live(filter) => (true, filter),
         };
         if let (Some(live), Some(own)) = (&self.filter, &filter) {
-            live.try_set_followers(union(
-                state
-                    .followers
-                    .iter()
-                    .filter_map(|w| w.filter.as_ref())
-                    .chain([own]),
-            ))?;
+            // The callsites learn the new filter outside the hub's lock, so
+            // no producer waits on them.
+            live.try_set_followers(self.followers_with(Some(own)))?;
         }
+        let mut state = self.hold();
+        let id = FollowerId(state.next_follower);
+        state.next_follower += 1;
         let caps = follow::caps(
             self.caps.ring_records,
             self.caps.ring_bytes,
@@ -413,9 +425,8 @@ impl Hub {
             shared.push(item);
         }
         if let Err(err) = follow::spawn(follower, &shared, count, stays) {
-            if filter.is_some() {
-                self.set_followers(&state);
-            }
+            drop(state);
+            self.reset_followers();
             return Err(FollowError::Thread(err));
         }
         if stays {
@@ -424,32 +435,60 @@ impl Hub {
         Ok(id)
     }
 
-    /// End the follower `id`, if it still follows: the hub stops feeding
-    /// it, its thread ends once it wrote what it holds, and its filter
-    /// leaves the effective filter.
-    #[expect(
-        clippy::significant_drop_tightening,
-        reason = "the lock is held until the effective filter is set, so the filters of followers that come or go meanwhile are counted"
-    )]
-    pub fn unfollow(&self, id: FollowerId) {
-        let mut state = self.hold();
-        let Some(at) = state.followers.iter().position(|w| w.id == id) else {
-            return;
+    /// Whether a follower with its own `filter` would start, as far as its
+    /// filter goes: with the session's and the other followers', it holds
+    /// no more targets than the live filter keeps. A caller that must keep
+    /// what it hands the follower when it is refused asks this first.
+    ///
+    /// # Errors
+    ///
+    /// When [`Hub::follow`] would refuse the filter.
+    pub fn admits(&self, filter: &Directives) -> Result<(), DirectiveError> {
+        let Some(live) = &self.filter else {
+            return Ok(());
         };
-        let gone = state.followers.swap_remove(at);
-        gone.shared.close();
-        if gone.filter.is_some() {
-            self.set_followers(&state);
+        self.followers_with(Some(filter))
+            .map_or(Ok(()), |joined| live.fits(&joined))
+    }
+
+    /// End the follower `id`: the hub stops feeding it, its thread ends
+    /// once it wrote what it holds, and its filter leaves the effective
+    /// filter. That holds too for a follower that ended on its own, which
+    /// the hub forgets at its next record.
+    pub fn unfollow(&self, id: FollowerId) {
+        let _changing = lock(&self.changing);
+        let gone = {
+            let mut state = self.hold();
+            let at = state.followers.iter().position(|w| w.id == id);
+            let gone = at.map(|at| state.followers.swap_remove(at));
+            drop(state);
+            gone
+        };
+        if let Some(gone) = gone {
+            gone.shared.close();
+        }
+        self.reset_followers();
+    }
+
+    /// Make the filters of the followers the hub feeds the live filter's.
+    /// The callsites learn a change outside the hub's lock.
+    fn reset_followers(&self) {
+        if let Some(live) = &self.filter {
+            live.set_followers(self.followers_with(None));
         }
     }
 
-    /// Make the followers' filters in `state` the live filter's.
-    fn set_followers(&self, state: &State) {
-        if let Some(live) = &self.filter {
-            live.set_followers(union(
-                state.followers.iter().filter_map(|w| w.filter.as_ref()),
-            ));
-        }
+    /// The union of the filters of the followers the hub feeds, and of
+    /// `own` when there is one.
+    fn followers_with(&self, own: Option<&Directives>) -> Option<Directives> {
+        let state = self.hold();
+        union(
+            state
+                .followers
+                .iter()
+                .filter_map(|w| w.filter.as_ref())
+                .chain(own),
+        )
     }
 
     /// The ring's records, oldest first, each with the wall time it was
@@ -555,7 +594,12 @@ impl Hub {
                 }
                 Err(TryLockError::WouldBlock) => return,
             };
-            self.add(&mut Held::new(self, guard), Process::Comp, draft);
+            self.add(
+                &mut Held::new(self, guard),
+                Process::Comp,
+                draft,
+                Judge::Kept,
+            );
             return;
         }
     }
@@ -578,7 +622,7 @@ impl Hub {
             draft
                 .fields
                 .push(("sink".to_owned(), Value::Text(note.sink)));
-            self.add(state, Process::Comp, draft);
+            self.add(state, Process::Comp, draft, Judge::Kept);
         }
         if lost > 0 {
             let draft = Draft::new(
@@ -586,17 +630,18 @@ impl Hub {
                 log_target(),
                 format!("lost {lost} notes from the log sinks"),
             );
-            self.add(state, Process::Comp, draft);
+            self.add(state, Process::Comp, draft, Judge::Kept);
         }
     }
 
-    fn add(&self, state: &mut State, process: Process, draft: Draft) -> Option<u64> {
+    fn add(&self, state: &mut State, process: Process, draft: Draft, judge: Judge) -> Option<u64> {
         let level = draft.level.into();
         let named = draft.target.as_str();
-        let kept = self
-            .filter
-            .as_ref()
-            .is_none_or(|filter| filter.keeps(level, named));
+        let kept = judge == Judge::Kept
+            || self
+                .filter
+                .as_ref()
+                .is_none_or(|filter| filter.keeps(level, named));
         // A follower that ended stays in the effective filter until it is
         // unfollowed, and only ever adds records here that nothing takes.
         state.followers.retain(|w| !w.shared.finished());
@@ -643,6 +688,17 @@ impl Hub {
         }
         Some(seq)
     }
+}
+
+/// Whether the hub judges a record by the session's filter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Judge {
+    /// The session keeps it if its filter lets it through. A producer made
+    /// it under the effective filter, which may let more through.
+    ByFilter,
+    /// The session keeps it: the hub's own records, such as a panic's, and
+    /// those a caller marks so.
+    Kept,
 }
 
 /// The union of `filters`, `None` when there are none.

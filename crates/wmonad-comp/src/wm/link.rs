@@ -400,7 +400,7 @@ impl Comp {
             hub.record(Process::Wm, draft);
         }
         for warning in warnings {
-            hub.record(Process::Comp, warning);
+            hub.record_kept(Process::Comp, warning);
         }
     }
 

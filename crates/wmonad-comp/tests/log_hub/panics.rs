@@ -13,7 +13,9 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use test_assert::{assert_err, assert_ok, assert_some};
-use wmonad_comp::log::{Clock, Hub, Level, LogRecord, Process, Sink, flush_on_panic};
+use wmonad_comp::log::{
+    Caps, Clock, Hub, Level, LiveFilter, LogRecord, Process, Sink, flush_on_panic,
+};
 
 use wmonad_test_support::clock::{FakeClock, lock};
 
@@ -248,4 +250,23 @@ fn waits_a_panic_record_waits_out_another_threads_brief_hold() {
         .map(|r| r.draft().message.clone())
         .collect();
     assert_eq!(messages, ["held", "broke while another thread logged"]);
+}
+
+/// A panic's record is the hub's own, kept whatever the session's filter,
+/// even one that keeps nothing else.
+#[test]
+fn waits_a_panic_is_kept_under_a_filter_that_keeps_nothing() {
+    let off = LiveFilter::new(assert_ok!("the session's directives", "off".parse()));
+    let hub = Hub::filtered(FakeClock::at(wall0()), Caps::default(), off);
+    flush_on_panic(&hub);
+    // Positive control: the filter keeps nothing else.
+    assert_eq!(hub.record(Process::Comp, draft("judged")), None);
+    let panicked = thread::spawn(|| panic!("broke under off")).join();
+    assert_err!("the join of the thread that panicked", panicked);
+    let messages: Vec<String> = hub
+        .ring()
+        .iter()
+        .map(|r| r.draft().message.clone())
+        .collect();
+    assert_eq!(messages, ["broke under off"]);
 }
