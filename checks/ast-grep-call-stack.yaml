@@ -7,8 +7,10 @@
 # It cannot see a helper that asserts only through another helper or by
 # throwing HUnitFailure itself, a definition with no signature of its
 # own, a helper that takes no argument, or the second of two names in one
-# signature. A parameter named `failure` hides the assertion of that
-# name, but a `let` or `where` binding of that name does not.
+# signature. A `failure` that the definition binds itself (a parameter, a
+# lambda, a case, a do bind, a pattern guard, a let or a where) hides the
+# assertion of that name, so it misses a helper that binds one `failure`
+# and calls the assertion elsewhere in the same definition.
 id: call-stack
 language: haskell
 severity: error
@@ -55,7 +57,8 @@ rule:
                       regex: '^(assert[A-Z]\w*|expectationFailure)$'
                     - kind: operator
                       regex: '^(@\?=|@=\?|@\?|===|/==)$'
-              # `failure`, unless a parameter of the same name hides it.
+              # `failure`, unless the definition binds a `failure` of its
+              # own, which hides the assertion.
               - all:
                   - has:
                       stopBy: end
@@ -63,8 +66,29 @@ rule:
                       regex: '^failure$'
                   - not:
                       has:
-                        field: patterns
-                        has:
-                          stopBy: end
-                          kind: variable
-                          regex: '^failure$'
+                        stopBy: end
+                        any:
+                          # A parameter of the function or of a lambda.
+                          - kind: patterns
+                            has:
+                              stopBy: end
+                              kind: variable
+                              regex: '^failure$'
+                          # A case alternative, a do bind or a pattern guard.
+                          - has:
+                              field: pattern
+                              any:
+                                - kind: variable
+                                  regex: '^failure$'
+                                - has:
+                                    stopBy: end
+                                    kind: variable
+                                    regex: '^failure$'
+                          # A let or where binding.
+                          - any:
+                              - kind: bind
+                              - kind: function
+                            has:
+                              field: name
+                              kind: variable
+                              regex: '^failure$'
