@@ -5,17 +5,26 @@ the steps it runs, the build into the generation slot with fake tools on
 module FrontDoorTest (tests, standIns) where
 
 import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, readTVarIO)
+import Data.Aeson qualified as Aeson
+import Data.Aeson.Key qualified as Key
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString qualified as BS
 import Data.Foldable (for_)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
+import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
 import GHC.Stack (HasCallStack)
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist)
 import System.Environment (getExecutablePath, lookupEnv, setEnv, unsetEnv, withArgs)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
+import System.IO (hGetLine)
 import System.IO.Temp (withSystemTempDirectory)
+import System.Posix.Files (createNamedPipe)
+import System.Posix.IO (OpenMode (WriteOnly), closeFd, defaultFileFlags, fdWrite, openFd)
+import System.Process.Typed (createPipe, getStdout, setStdout, waitExitCode, withProcessTerm)
 import Test.Assert (assertContains, assertLeft, assertLeft_, assertMatch, assertNotContains, assertRight, assertRight_, matching)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
@@ -28,7 +37,7 @@ import WMonad.Runtime.Hello (helloBytes)
 import WMonad.Test.Deadline (withinDeadline)
 import WMonad.Test.FakeTool (Call (Call, callArgs), fakeToolCalls, writeFakeTool, writesAfterFlag, writesFirstArgument)
 import WMonad.Test.Socket (recvExactly)
-import WMonad.Test.StandIn (runRole, withStandIn)
+import WMonad.Test.StandIn (roleProcess, runRole, withStandIn)
 
 tests :: TestTree
 tests =
@@ -69,6 +78,10 @@ tests =
                 , testCase "a failed build with no WM before exits 1" exitsWithoutWm
                 , testCase "a log that is not ASCII shows under the C locale" showsUtf8Log
                 , testCase "a missing compositor exits 1 before any build" exitsWithoutCompositor
+                , testCase "wmonad build --json reports each step, then the WM that built" buildJsonBuilt
+                , testCase "wmonad build --json reports a failed build with its log, and exits 1" buildJsonFailed
+                , testCase "wmonad build --json with no config says so, names the stock WM, and exits 1" buildJsonNoConfig
+                , testCase "wmonad build --json writes each step as it happens" buildJsonStreams
                 , testCase "wmonad log becomes the compositor's log with its flags" showsLog
                 , testCase "wmonad log without a compositor exits 1" logWithoutCompositor
                 ]
@@ -324,6 +337,7 @@ missingStack = withScratch $ \(env, bin) -> do
 standIns :: [(String, IO ())]
 standIns =
     [ ("front-door-nested", start Nested)
+    , ("front-door-build-json", withArgs ["build", "--json"] Cli.main)
     , ("front-door-stock-wm", withArgs [stockWmRole] Cli.main)
     , ("front-door-log", withArgs ("log" : logFlags) Cli.main)
     , ("front-door-bare", bareFrontDoor)
@@ -389,6 +403,94 @@ runFrontDoorAs role extra (env, bin) = do
             )
     pure (code, err)
 
+{- | Run @wmonad build --json@ as a stand-in in the scratch folders: its
+exit code and each line it printed, as JSON.
+-}
+runBuildJson :: (HasCallStack) => Scratch -> IO (ExitCode, [Aeson.Value])
+runBuildJson scratch = do
+    (code, out, _) <- runRole "front-door-build-json" (buildVariables scratch)
+    decoded <- traverse jsonLine (filter (not . null) (lines out))
+    pure (code, decoded)
+
+-- | The variables the @wmonad build --json@ stand-in runs with.
+buildVariables :: Scratch -> [(String, String)]
+buildVariables (env, bin) =
+    [ ("HOME", envHome env)
+    , ("XDG_CONFIG_HOME", envHome env)
+    , ("XDG_STATE_HOME", envHome env </> "xdg-state")
+    , ("PATH", bin)
+    ]
+
+-- | One line of @wmonad build --json@, as JSON.
+jsonLine :: (HasCallStack) => String -> IO Aeson.Value
+jsonLine = assertRight "a line of wmonad build --json" . Aeson.eitherDecodeStrict . TE.encodeUtf8 . T.pack
+
+{- | Each step of @wmonad build --json@ reaches its reader as it happens:
+the first comes while the build's tool still runs, held at a gate.
+-}
+buildJsonStreams :: Assertion
+buildJsonStreams = withScratch $ \scratch@(env, bin) -> do
+    standInConfigFile env
+    let gate = bin </> "gate"
+    createNamedPipe gate 0o600
+    _ <- writeFakeTool bin "ghc" ("read _ <'" <> gate <> "'\nexit 1")
+    config <- setStdout createPipe <$> roleProcess "front-door-build-json" (buildVariables scratch)
+    withProcessTerm config $ \running -> do
+        first <- withinDeadline (pure "waiting for the first step of wmonad build --json") (hGetLine (getStdout running)) >>= jsonLine
+        field "event" first @?= textField "notice"
+        -- A blocking open waits for the fake tool to open its end.
+        withinDeadline (pure "opening the fake tool's gate") $ do
+            end <- openFd gate WriteOnly defaultFileFlags
+            _ <- fdWrite end "\n"
+            closeFd end
+        code <- withinDeadline (pure "waiting for wmonad build --json to end") (waitExitCode running)
+        code @?= ExitFailure 1
+
+buildJsonBuilt :: Assertion
+buildJsonBuilt = withScratch $ \scratch@(env, bin) -> do
+    standInConfigFile env
+    _ <- fakeGhc bin
+    (code, json) <- runBuildJson scratch
+    code @?= ExitSuccess
+    let wm = slotBinary (layoutSlot (layoutOf (standInEnv env)))
+    last json @?= Aeson.object [Key.fromString "result" Aeson..= ("built" :: String), Key.fromString "wm" Aeson..= [wm]]
+    map (field "event") (init json) @?= map textField ["notice", "notice", "success"]
+    readFile wm >>= (@?= "new wm")
+
+buildJsonFailed :: Assertion
+buildJsonFailed = withScratch $ \scratch@(env, bin) -> do
+    standInConfigFile env
+    old <- earlierWm (standInEnv env)
+    _ <- writeFakeTool bin "ghc" "echo 'wmonad.hs: parse error'\nexit 1"
+    (code, json) <- runBuildJson scratch
+    code @?= ExitFailure 1
+    let result = last json
+        logPath = buildLog (layoutFresh (layoutOf (standInEnv env)))
+    field "result" result @?= textField "failed"
+    field "log" result @?= Just (Aeson.String (T.pack logPath))
+    case field "message" result of
+        Just (Aeson.String message) -> assertContains "the result's message" "ghc --make" (T.unpack message)
+        other -> fail ("the result's message, as a text: Got " <> show other)
+    readFile old >>= (@?= "old wm")
+
+buildJsonNoConfig :: Assertion
+buildJsonNoConfig = withScratch $ \scratch -> do
+    (code, json) <- runBuildJson scratch
+    code @?= ExitFailure 1
+    self <- getExecutablePath
+    field "result" (last json) @?= textField "no-config"
+    field "wm" (last json) @?= Just (Aeson.toJSON [self, stockWmRole])
+
+-- | A field of a JSON object, if it is one and has it.
+field :: String -> Aeson.Value -> Maybe Aeson.Value
+field name = \case
+    Aeson.Object object -> KeyMap.lookup (Key.fromString name) object
+    _ -> Nothing
+
+-- | A field's value that is this text.
+textField :: String -> Maybe Aeson.Value
+textField = Just . Aeson.String . T.pack
+
 -- | The scratch environment as the stand-in sees it: XDG folders under home.
 standInEnv :: Environment -> Environment
 standInEnv env = env{envConfig = envHome env </> "wmonad", envState = envHome env </> "xdg-state" </> "wmonad"}
@@ -403,6 +505,16 @@ standInConfigFile env = do
     createDirectoryIfMissing True (envConfig (standInEnv env))
     writeFile (envConfig (standInEnv env) </> "wmonad.hs") "main = pure ()"
 
+{- | The fake compositor ran once, started as the front door starts a
+nested session with the WM @wm@, its program then its arguments, and
+with the front door's own path for the rebuild on mod+q.
+-}
+startedNestedWith :: (HasCallStack) => FilePath -> [String] -> Assertion
+startedNestedWith compositor wm = do
+    -- The stand-in is this test program, so the front door's own path is ours.
+    self <- getExecutablePath
+    fakeToolCalls compositor >>= (@?= [["--nested", "--build", self, "--wm"] <> wm]) . map callArgs
+
 startsBuilt :: Assertion
 startsBuilt = withScratch $ \scratch@(env, bin) -> do
     standInConfigFile env
@@ -411,7 +523,7 @@ startsBuilt = withScratch $ \scratch@(env, bin) -> do
     (code, _) <- runFrontDoor scratch
     code @?= ExitSuccess
     let wm = slotBinary (layoutSlot (layoutOf (standInEnv env)))
-    fakeToolCalls compositor >>= (@?= [["--nested", "--wm", wm]]) . map callArgs
+    startedNestedWith compositor [wm]
     readFile wm >>= (@?= "new wm")
 
 {- | Bare @wmonad@ with the variable @given@ set to @value@, and the other
@@ -425,8 +537,7 @@ bareStartsNested given value = withScratch $ \scratch@(env, bin) -> do
     compositor <- fakeCompositor bin
     (code, _) <- runFrontDoorAs "front-door-bare" [(given, value)] scratch
     code @?= ExitSuccess
-    let wm = slotBinary (layoutSlot (layoutOf (standInEnv env)))
-    fakeToolCalls compositor >>= (@?= [["--nested", "--wm", wm]]) . map callArgs
+    startedNestedWith compositor [slotBinary (layoutSlot (layoutOf (standInEnv env)))]
 
 bareRefusesTerminal :: Assertion
 bareRefusesTerminal = withScratch $ \scratch@(env, bin) -> do
@@ -448,7 +559,7 @@ startsLastGood = withScratch $ \scratch@(env, bin) -> do
     compositor <- fakeCompositor bin
     (code, err) <- runFrontDoor scratch
     code @?= ExitSuccess
-    fakeToolCalls compositor >>= (@?= [["--nested", "--wm", old]]) . map callArgs
+    startedNestedWith compositor [old]
     assertContains "the stderr" "wmonad.hs: parse error" err
     assertContains "the stderr" "wmonad: error: ghc --make" err
     assertContains "the stderr" "wmonad: warning: starting the last WM that built" err
@@ -457,11 +568,10 @@ startsStock :: Assertion
 startsStock = withScratch $ \scratch@(_, bin) -> do
     ghc <- fakeGhc bin
     compositor <- fakeCompositor bin
-    -- The stand-in is this test program, so the front door's own path is ours.
     self <- getExecutablePath
     (code, err) <- runFrontDoor scratch
     code @?= ExitSuccess
-    fakeToolCalls compositor >>= (@?= [["--nested", "--wm", self, stockWmRole]]) . map callArgs
+    startedNestedWith compositor [self, stockWmRole]
     fakeToolCalls ghc >>= (@?= [])
     assertContains "the stderr" "~/wmonad has no wmonad.hs and no executable build script, so wmonad is starting the stock WM" err
     assertContains "the stderr" "write a wmonad.hs there, such as: main = wmonad defaultConfig" err
@@ -492,7 +602,7 @@ showsUtf8Log = withScratch $ \scratch@(env, bin) -> do
     compositor <- fakeCompositor bin
     (code, err) <- runFrontDoorWith [("LANG", "C"), ("LC_ALL", "C")] scratch
     code @?= ExitSuccess
-    fakeToolCalls compositor >>= (@?= [["--nested", "--wm", old]]) . map callArgs
+    startedNestedWith compositor [old]
     assertContains "the stderr" "Not in scope: \226\128\152oops" err
 
 exitsWithoutCompositor :: Assertion

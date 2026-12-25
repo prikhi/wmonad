@@ -1,0 +1,491 @@
+//! mod+q on a supervised WM. The compositor rebuilds the config with the
+//! front door's `build --json` and restarts the WM that built. A failed
+//! build keeps the old WM and logs why, a missing config starts the stock
+//! WM the build names, and a restart asked for while a build runs follows
+//! its busy policy. With no front door, mod+q starts the same WM again. A
+//! fake front door plays the build and fake WM programs play the WMs.
+//!
+//! The fake WMs answer no cycle, so these tests wait on what the WMs were
+//! sent and on the compositor's log records, never on `settled`. Every
+//! test here captures the log, so they share a binary of their own
+//! (`wmonad_test_support::log::capture`).
+
+#![expect(
+    clippy::expect_used,
+    reason = "the test's helpers are test code and should fail loudly"
+)]
+
+use std::path::{Path, PathBuf};
+
+use serde_json::json;
+use smithay::input::keyboard::Keysym;
+use wmonad_comp::chords::{BusyPolicy, Chord, Mods, ReservedAction, ReservedChords};
+use wmonad_comp::headless::Headless;
+use wmonad_comp::log::{Draft, Hub, Level, Value};
+use wmonad_comp::wm::supervisor::WmCommand;
+use wmonad_proto::generated::session::{HelloAck, ManageStart, SessionStart};
+use wmonad_proto::wire::Framed;
+use wmonad_test_support::build::{FakeBuild, Gate};
+use wmonad_test_support::keys::{LEFT_ALT, LEFT_META, Q, R, chord};
+use wmonad_test_support::log::{capturing, field};
+use wmonad_test_support::turns::until_filled;
+use wmonad_test_support::wm::{FakeWmProgram, frame_types, version};
+
+/// The frames a WM that joined and got its first cycle has been sent.
+const JOINED: [u32; 3] = [
+    HelloAck::FRAME_TYPE,
+    SessionStart::FRAME_TYPE,
+    ManageStart::FRAME_TYPE,
+];
+
+/// What a build that named a WM logs before the restart.
+const BUILT: &str = "the config built; restarting the WM";
+
+/// A headless compositor, the hub its log goes to, and a scratch folder
+/// for the WMs' records.
+struct Rig<'a> {
+    headless: Headless,
+    hub: &'a Hub,
+    folder: tempfile::TempDir,
+}
+
+impl<'a> Rig<'a> {
+    #[track_caller]
+    fn new(hub: &'a Hub) -> Self {
+        Self {
+            headless: Headless::new(1).expect("start the headless compositor"),
+            hub,
+            folder: tempfile::tempdir().expect("a scratch folder"),
+        }
+    }
+
+    /// A WM that records what it is sent in a file named `name`, and the
+    /// file.
+    fn wm(&self, name: &str) -> (WmCommand, PathBuf) {
+        let record = self.folder.path().join(name);
+        let program = FakeWmProgram::hello_recording(vec![version(1, 0)], &record);
+        (program.command(), record)
+    }
+
+    /// Press and release mod+q, which must be the restart chord.
+    #[track_caller]
+    fn mod_q(&mut self) {
+        assert_eq!(
+            chord(&mut self.headless, &[LEFT_META], Q),
+            Some(ReservedAction::RestartWm(BusyPolicy::Queue))
+        );
+    }
+
+    /// Supervise a WM that records into `old`, rebuilt by the fake front
+    /// door that `build` makes for the WM that records into `new`, and let
+    /// the compositor run until the old WM joined.
+    #[track_caller]
+    fn start(&mut self, build: impl FnOnce(&WmCommand) -> FakeBuild) -> Started {
+        let (old, old_record) = self.wm("old");
+        let (new, new_record) = self.wm("new");
+        let build = build(&new);
+        self.headless.supervise_wm_rebuilt_by(old, build.program());
+        self.joined(&old_record);
+        Started {
+            build,
+            old: old_record,
+            new: new_record,
+        }
+    }
+
+    /// Let the compositor run until the WM recording into `record` has
+    /// joined and got its first cycle.
+    #[track_caller]
+    fn joined(&mut self, record: &Path) {
+        until_filled("the WM's first cycle", &mut None, |got| {
+            self.headless.dispatch().expect("dispatch");
+            if frame_types(&std::fs::read(record).unwrap_or_default()).starts_with(&JOINED) {
+                *got = Some(());
+            }
+        });
+    }
+
+    /// Let the compositor run until the fake front door has run `runs`
+    /// times.
+    #[track_caller]
+    fn ran(&mut self, build: &FakeBuild, runs: usize) {
+        until_filled("the build's runs", &mut None, |got| {
+            self.headless.dispatch().expect("dispatch");
+            if build.runs().len() >= runs {
+                *got = Some(());
+            }
+        });
+    }
+
+    /// The records logged so far with the message `message`.
+    fn logged(&self, message: &str) -> Vec<Draft> {
+        self.hub
+            .ring()
+            .iter()
+            .map(|record| record.draft().clone())
+            .filter(|draft| draft.message == message)
+            .collect()
+    }
+
+    /// Let the compositor run until `times` records with the message
+    /// `message` were logged, and return the last.
+    #[track_caller]
+    fn until_logged(&mut self, message: &str, times: usize) -> Draft {
+        until_filled(message, &mut None, |got| {
+            self.headless.dispatch().expect("dispatch");
+            let logged = self.logged(message);
+            if logged.len() >= times {
+                *got = logged.last().cloned();
+            }
+        })
+    }
+}
+
+/// A started rig's fake front door and the records of its two WMs.
+struct Started {
+    build: FakeBuild,
+    /// The record of the WM that runs first.
+    old: PathBuf,
+    /// The record of the WM that the build names.
+    new: PathBuf,
+}
+
+/// How many WMs that record into `record` were sent a session start.
+#[track_caller]
+fn starts(record: &Path) -> usize {
+    frame_types(&std::fs::read(record).unwrap_or_default())
+        .into_iter()
+        .filter(|frame| *frame == SessionStart::FRAME_TYPE)
+        .count()
+}
+
+/// The text field `name` of `draft`, if it has one.
+fn text_of(draft: &Draft, name: &str) -> Option<String> {
+    match field(draft, name) {
+        Some(Value::Text(text)) => Some(text.clone()),
+        _ => None,
+    }
+}
+
+#[test]
+fn waits_mod_q_rebuilds_the_config_and_restarts_the_wm_that_built() {
+    capturing("info", |hub| {
+        let mut rig = Rig::new(hub);
+        let started = rig.start(FakeBuild::built);
+        assert_eq!(started.build.runs(), Vec::<String>::new());
+
+        rig.mod_q();
+        rig.joined(&started.new);
+        assert_eq!(started.build.runs(), ["build --json"]);
+        assert_eq!(rig.logged(BUILT).len(), 1);
+        let step = rig.until_logged("the config's build", 1);
+        assert_eq!(
+            (step.level, text_of(&step, "said")),
+            (Level::Info, Some("building the config".to_owned()))
+        );
+        assert_eq!(starts(&started.old), 1);
+    });
+}
+
+#[test]
+fn waits_a_failed_build_keeps_the_old_wm_and_logs_why() {
+    capturing("info", |hub| {
+        let mut rig = Rig::new(hub);
+        let started = rig.start(|_| FakeBuild::failed());
+
+        rig.mod_q();
+        let failed = rig.until_logged("the config's build failed; the WM keeps running", 1);
+        assert_eq!(failed.level, Level::Warn);
+        assert_eq!(
+            text_of(&failed, "said"),
+            Some("the build failed".to_owned())
+        );
+        assert_eq!(text_of(&failed, "log"), Some("/build.log".to_owned()));
+        let step = rig.until_logged("the config's build", 1);
+        assert_eq!(
+            (step.level, text_of(&step, "said")),
+            (Level::Warn, Some("wmonad.hs: parse error".to_owned()))
+        );
+        // The old WM was never ended, and no other WM started.
+        assert_eq!(rig.logged("ending the WM for its restart").len(), 0);
+        assert_eq!(rig.logged(BUILT).len(), 0);
+        assert_eq!(starts(&started.old), 1);
+        assert!(!started.new.exists(), "no new WM started");
+        assert_eq!(started.build.runs(), ["build --json"]);
+    });
+}
+
+#[test]
+fn waits_a_build_with_no_result_keeps_the_old_wm() {
+    capturing("info", |hub| {
+        let mut rig = Rig::new(hub);
+        let started = rig.start(|_| FakeBuild::no_result());
+
+        rig.mod_q();
+        let ended = rig.until_logged(
+            "the config's build ended without a result; the WM keeps running",
+            1,
+        );
+        assert_eq!(ended.level, Level::Warn);
+        let printed = rig.until_logged("the config's build printed", 1);
+        assert_eq!(
+            text_of(&printed, "line"),
+            Some("\"not an object\"".to_owned())
+        );
+        assert_eq!(rig.logged("ending the WM for its restart").len(), 0);
+        assert!(!started.new.exists(), "no new WM started");
+    });
+}
+
+#[test]
+fn waits_with_no_config_mod_q_starts_the_stock_wm_the_build_names() {
+    capturing("info", |hub| {
+        let mut rig = Rig::new(hub);
+        // The build names the second WM as the stock one.
+        let started = rig.start(FakeBuild::no_config);
+
+        rig.mod_q();
+        rig.joined(&started.new);
+        let notice = rig.until_logged("there is no config to build; restarting the stock WM", 1);
+        assert_eq!(
+            (notice.level, text_of(&notice, "said")),
+            (Level::Info, Some("no config to build".to_owned()))
+        );
+    });
+}
+
+#[test]
+fn waits_with_no_front_door_mod_q_starts_the_same_wm_again() {
+    capturing("info", |hub| {
+        let mut rig = Rig::new(hub);
+        let records = rig.folder.path().join("by-pid");
+        std::fs::create_dir_all(&records).expect("a folder for the records");
+        let program = FakeWmProgram::hello_recording_each(vec![version(1, 0)], &records);
+        rig.headless.supervise_wm(program.command());
+        let started = |count: usize| -> Vec<PathBuf> {
+            let files: Vec<PathBuf> = std::fs::read_dir(&records)
+                .expect("read the records")
+                .map(|entry| entry.expect("a record").path())
+                .collect();
+            assert!(
+                files.len() <= count,
+                "more WMs started than {count}: {files:?}"
+            );
+            files
+        };
+        let first = until_filled("the first WM's record", &mut None, |got| {
+            rig.headless.dispatch().expect("dispatch");
+            *got = started(1).pop();
+        });
+        rig.joined(&first);
+
+        rig.mod_q();
+        // A second WM, with a pid of its own, joins; the first was ended.
+        let second = until_filled("the second WM's record", &mut None, |got| {
+            rig.headless.dispatch().expect("dispatch");
+            *got = started(2).into_iter().find(|record| *record != first);
+        });
+        rig.joined(&second);
+        rig.until_logged("the WM exited for its restart", 1);
+    });
+}
+
+#[test]
+fn waits_mod_q_during_a_build_queues_one_more_build_after_it() {
+    capturing("info", |hub| {
+        let mut rig = Rig::new(hub);
+        let started = rig.start(|wm: &WmCommand| FakeBuild::built_behind(wm, Gate::Shut));
+        let build = &started.build;
+
+        rig.mod_q();
+        rig.ran(build, 1);
+        // Twice more while it runs: one more build, not two.
+        rig.mod_q();
+        rig.mod_q();
+        assert_eq!(
+            rig.logged("a build of the config runs; one more follows it")
+                .len(),
+            2
+        );
+        build.open_gate();
+        rig.until_logged(BUILT, 1);
+        rig.ran(build, 2);
+        build.open_gate();
+        rig.until_logged(BUILT, 2);
+        rig.joined(&started.new);
+        assert_eq!(build.runs(), ["build --json", "build --json"]);
+    });
+}
+
+/// A restart with `busy` while a build runs at `gate`, through a chord
+/// that a config binds, alt+r. The rig and what it started, for the test
+/// to read.
+#[track_caller]
+fn while_building(hub: &Hub, busy: BusyPolicy, gate: Gate) -> (Rig<'_>, Started) {
+    let mut rig = Rig::new(hub);
+    rig.headless.set_reserved_chords(ReservedChords::new(vec![
+        (
+            Chord {
+                mods: Mods {
+                    logo: true,
+                    ..Mods::default()
+                },
+                key: Keysym::q,
+            },
+            ReservedAction::RestartWm(BusyPolicy::Queue),
+        ),
+        (
+            Chord {
+                mods: Mods {
+                    alt: true,
+                    ..Mods::default()
+                },
+                key: Keysym::r,
+            },
+            ReservedAction::RestartWm(busy),
+        ),
+    ]));
+    let started = rig.start(|wm: &WmCommand| FakeBuild::built_behind(wm, gate));
+    rig.mod_q();
+    rig.ran(&started.build, 1);
+    assert_eq!(
+        chord(&mut rig.headless, &[LEFT_ALT], R),
+        Some(ReservedAction::RestartWm(busy))
+    );
+    (rig, started)
+}
+
+#[test]
+fn waits_abort_ends_the_running_build_and_builds_again() {
+    capturing("info", |hub| {
+        let (mut rig, started) = while_building(hub, BusyPolicy::Abort, Gate::Shut);
+        // The first build ends at its gate, unanswered, and counts for
+        // nothing; the second waits there.
+        rig.until_logged("the aborted build of the config ended", 1);
+        rig.ran(&started.build, 2);
+        assert_eq!(rig.logged(BUILT).len(), 0);
+        started.build.open_gate();
+        rig.until_logged(BUILT, 1);
+        rig.joined(&started.new);
+        assert_eq!(started.build.runs(), ["build --json", "build --json"]);
+    });
+}
+
+#[test]
+fn waits_ignore_lets_the_running_build_go_on_alone() {
+    capturing("info", |hub| {
+        let (mut rig, started) = while_building(hub, BusyPolicy::Ignore, Gate::Shut);
+        assert_eq!(
+            rig.logged("a build of the config runs; this restart is ignored")
+                .len(),
+            1
+        );
+        started.build.open_gate();
+        rig.until_logged(BUILT, 1);
+        rig.joined(&started.new);
+        assert_eq!(started.build.runs(), ["build --json"]);
+        assert_eq!(
+            rig.logged("building the config again, as a restart asked during the last build")
+                .len(),
+            0
+        );
+    });
+}
+
+#[test]
+fn waits_abort_kills_a_build_that_ignores_sigterm_once_its_grace_passes() {
+    capturing("info", |hub| {
+        let (mut rig, started) = while_building(hub, BusyPolicy::Abort, Gate::ShutIgnoringTerm);
+        // SIGTERM leaves it at its gate; SIGKILL ends it.
+        rig.until_logged("the aborted build of the config ended", 1);
+        rig.ran(&started.build, 2);
+        started.build.open_gate();
+        rig.until_logged(BUILT, 1);
+        rig.joined(&started.new);
+    });
+}
+
+#[test]
+fn waits_a_front_door_that_cannot_start_keeps_the_old_wm() {
+    capturing("info", |hub| {
+        let mut rig = Rig::new(hub);
+        let (old, old_record) = rig.wm("old");
+        let missing = rig.folder.path().join("no-such-front-door");
+        rig.headless.supervise_wm_rebuilt_by(old, missing);
+        rig.joined(&old_record);
+
+        rig.mod_q();
+        let refused = rig.until_logged(
+            "the config's build could not start; the WM keeps running",
+            1,
+        );
+        assert_eq!(refused.level, Level::Warn);
+        assert_eq!(rig.logged("ending the WM for its restart").len(), 0);
+        assert_eq!(starts(&old_record), 1);
+    });
+}
+
+/// A build whose one line is `result`, which the compositor must refuse:
+/// mod+q logs `refusal` as a warning, and the old WM goes on.
+#[track_caller]
+fn refused_keeps_the_old_wm(hub: &Hub, result: &serde_json::Value, refusal: &str) {
+    let mut rig = Rig::new(hub);
+    let started = rig.start(|_| FakeBuild::answering(std::slice::from_ref(result), Gate::Open));
+
+    rig.mod_q();
+    let refused = rig.until_logged(refusal, 1);
+    assert_eq!(refused.level, Level::Warn);
+    assert_eq!(rig.logged("ending the WM for its restart").len(), 0);
+    assert_eq!(starts(&started.old), 1);
+}
+
+#[test]
+fn waits_a_build_that_names_no_wm_keeps_the_old_wm() {
+    capturing("info", |hub| {
+        refused_keeps_the_old_wm(
+            hub,
+            &json!({"result": "built", "wm": []}),
+            "the config's build named no WM; the WM keeps running",
+        );
+    });
+}
+
+#[test]
+fn waits_a_build_that_runs_when_the_session_ends_is_killed_and_reaped() {
+    capturing("info", |hub| {
+        let mut rig = Rig::new(hub);
+        let started =
+            rig.start(|wm: &WmCommand| FakeBuild::built_behind(wm, Gate::ShutIgnoringTerm));
+        rig.mod_q();
+        rig.ran(&started.build, 1);
+        let [pid] = started.build.pids()[..] else {
+            panic!("one run of the build, with its pid");
+        };
+        let alive = Path::new("/proc").join(pid.to_string());
+        assert!(alive.exists(), "the build runs before the session ends");
+
+        drop(rig);
+        // Reaped, so gone from /proc, not a zombie.
+        assert!(!alive.exists(), "the build is gone once the session ended");
+        let killed = hub
+            .ring()
+            .iter()
+            .filter(|record| {
+                record.draft().message
+                    == "the session ends during a build of the config; killing the build"
+            })
+            .count();
+        assert_eq!(killed, 1, "the session's end killed the build");
+    });
+}
+
+#[test]
+fn waits_a_no_config_result_that_names_no_stock_wm_keeps_the_old_wm() {
+    capturing("info", |hub| {
+        refused_keeps_the_old_wm(
+            hub,
+            &json!({"result": "no-config", "message": "no config to build", "wm": []}),
+            "there is no config to build, and the build named no stock WM; the WM keeps running",
+        );
+    });
+}

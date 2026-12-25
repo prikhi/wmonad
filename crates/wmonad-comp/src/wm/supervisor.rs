@@ -17,6 +17,12 @@
 //! so the tests' fake WMs, which carry one, and ADR 0019's fallback, if
 //! its tripwire fires, both depend on that thread. The compositor learns
 //! that a joined WM exited from its socket, which reaches end of file.
+//!
+//! A planned restart, as mod+q asks through [`Restarter`], ends the WM
+//! that runs and starts the chain's first WM, which the restart may
+//! replace. It is no failure: it clears the count, and it starts a WM
+//! again after the supervisor gave up. One WM runs at a time, so the new
+//! one starts once the old one has exited and is reaped.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -26,9 +32,8 @@ use std::process::Child;
 use std::rc::Rc;
 use std::time::Duration;
 
-use smithay::reexports::calloop::generic::Generic;
+use smithay::reexports::calloop::LoopHandle;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
-use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction};
 use tracing::{error, info, warn};
 use wmonad_proto::generated::session::{
     Clock as StartClock, HelloVersion, SessionStart, SessionStartFacts,
@@ -37,7 +42,7 @@ use wmonad_proto::generated::session::{
 use super::exchange::Agreed;
 use super::output::WmOutput;
 use super::start::{
-    HelloSide, StartFailure, StartTimes, WmStart, kill_and_reap, start_wm, terminate,
+    HelloSide, StartFailure, StartTimes, WmStart, kill_and_reap, start_wm, terminate, when_exited,
 };
 use super::tap::Tap;
 use crate::log::Clock;
@@ -192,6 +197,89 @@ struct State<D: 'static> {
     /// How many WMs this supervisor started: each one that spawned.
     spawns: u32,
     failures: Failures,
+    /// Where the current WM is.
+    phase: Phase,
+    /// Whether the current WM ends for a restart, so its end is no
+    /// failure and the chain's first WM starts next.
+    planned: bool,
+}
+
+/// Where the current WM is, for a restart to end it.
+enum Phase {
+    /// A start is scheduled.
+    Due,
+    /// The WM spawned and its hello runs.
+    Starting,
+    /// The WM joined; this ends it.
+    Joined(WmStop),
+    /// The joined WM was told to end, for a restart.
+    Ending,
+    /// No WM is left to start.
+    GaveUp,
+}
+
+/// Restarts the supervised WM, as mod+q asks. [`supervise`] returns it.
+pub struct Restarter<D: 'static>(Rc<Supervisor<D>>);
+
+impl<D: 'static> Clone for Restarter<D> {
+    fn clone(&self) -> Self {
+        Self(Rc::clone(&self.0))
+    }
+}
+
+impl<D: 'static> std::fmt::Debug for Restarter<D> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Restarter")
+    }
+}
+
+impl<D: 'static> Restarter<D> {
+    /// End the WM that runs and start the chain's first WM, which
+    /// `command` replaces when given. A WM whose hello runs is ended once
+    /// it joins; a start that is due starts the new first WM. After the
+    /// supervisor gave up, the first WM starts again.
+    pub fn restart(&self, command: Option<WmCommand>) {
+        let supervisor = &self.0;
+        let ending = {
+            let mut state = supervisor.state.borrow_mut();
+            if let Some(command) = command {
+                if let Some(first) = state.chain.first_mut() {
+                    *first = command;
+                } else {
+                    state.chain.push(command);
+                }
+            }
+            state.link = 0;
+            state.failures.clear();
+            match std::mem::replace(&mut state.phase, Phase::Due) {
+                Phase::Due => None,
+                Phase::Starting => {
+                    state.planned = true;
+                    state.phase = Phase::Starting;
+                    None
+                }
+                Phase::Joined(stop) => {
+                    state.planned = true;
+                    state.phase = Phase::Ending;
+                    Some(stop)
+                }
+                Phase::Ending => {
+                    state.phase = Phase::Ending;
+                    None
+                }
+                Phase::GaveUp => {
+                    drop(state);
+                    info!("restarting the WM after the supervisor gave up");
+                    schedule(supervisor);
+                    return;
+                }
+            }
+        };
+        if let Some(stop) = ending {
+            info!("ending the WM for its restart");
+            stop.stop();
+        }
+    }
 }
 
 /// The state and the report, apart, so a report never runs while the
@@ -214,7 +302,7 @@ pub fn supervise<D: 'static>(
     clock: impl Clock,
     seeds: impl FnMut() -> u64 + 'static,
     report: impl FnMut(Supervised, &mut D) + 'static,
-) {
+) -> Restarter<D> {
     let failures = Failures::new(settings.restarts);
     let supervisor = Rc::new(Supervisor {
         state: RefCell::new(State {
@@ -226,10 +314,13 @@ pub fn supervise<D: 'static>(
             seeds: Box::new(seeds),
             spawns: 0,
             failures,
+            phase: Phase::Due,
+            planned: false,
         }),
         report: RefCell::new(Box::new(report)),
     });
     schedule(&supervisor);
+    Restarter(supervisor)
 }
 
 /// A seed from the kernel's random source, or from the clock when it fails.
@@ -259,7 +350,11 @@ pub fn random_seed() -> u64 {
 /// or by the idle of a failed start, would wait for some event that has
 /// nothing to do with the WM.
 fn schedule<D: 'static>(supervisor: &Rc<Supervisor<D>>) {
-    let handle = supervisor.state.borrow().handle.clone();
+    let handle = {
+        let mut state = supervisor.state.borrow_mut();
+        state.phase = Phase::Due;
+        state.handle.clone()
+    };
     let next = Rc::clone(supervisor);
     let timer = handle.insert_source(Timer::immediate(), move |_, (), data| {
         start(&next, data);
@@ -314,7 +409,11 @@ fn start<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
     match begun {
         // The schema counts the WMs started, so a spawn that failed takes
         // no number.
-        Ok(()) => supervisor.state.borrow_mut().spawns += 1,
+        Ok(()) => {
+            let mut state = supervisor.state.borrow_mut();
+            state.spawns += 1;
+            state.phase = Phase::Starting;
+        }
         Err(err) => {
             warn!(%err, link, "the WM could not start");
             failed(supervisor);
@@ -341,9 +440,20 @@ fn started<D: 'static>(
     match end {
         WmStart::Joined(joined) => {
             let stop = stopper(supervisor, &joined.pidfd);
+            let ours = stopper(supervisor, &joined.pidfd);
             if !watch(supervisor, joined.child, joined.pidfd) {
                 return;
             }
+            if supervisor.state.borrow().planned {
+                // A restart came during the hello: this WM never joins
+                // the compositor, and the first WM starts once it exits.
+                supervisor.state.borrow_mut().phase = Phase::Ending;
+                info!("ending the WM that joined during its restart");
+                drop(joined.agreed);
+                stop.stop();
+                return;
+            }
+            supervisor.state.borrow_mut().phase = Phase::Joined(ours);
             let mut report = supervisor.report.borrow_mut();
             report(
                 Supervised::Joined(JoinedWm {
@@ -354,6 +464,10 @@ fn started<D: 'static>(
                 }),
                 data,
             );
+        }
+        WmStart::Failed(_) if take_planned(supervisor) => {
+            info!("starting the WM again for its restart");
+            schedule(supervisor);
         }
         WmStart::Failed(failure) => match failure.why {
             StartFailure::Refused(_) => step_down(supervisor),
@@ -379,51 +493,34 @@ fn stopper<D: 'static>(supervisor: &Rc<Supervisor<D>>, pidfd: &OwnedFd) -> WmSto
 }
 
 /// Reap the joined WM once its pidfd says it exited, and count that as a
-/// failure. Whether the WM is watched: one that cannot be is killed,
-/// reaped and counted as a failure here.
+/// failure, unless it ended for a restart. Whether the WM is watched: one
+/// that cannot be is killed, reaped and counted as a failure here.
 fn watch<D: 'static>(supervisor: &Rc<Supervisor<D>>, child: Child, pidfd: OwnedFd) -> bool {
     let handle = supervisor.state.borrow().handle.clone();
     let pid = child.id();
-    let slot = Rc::new(RefCell::new(Some(child)));
-    let watched = Rc::clone(&slot);
     let exited = Rc::clone(supervisor);
-    let inserted = handle.insert_source(
-        Generic::new(pidfd, Interest::READ, Mode::Level),
-        move |_, _, _| {
-            let mut held = watched.borrow_mut();
-            let Some(running) = held.as_mut() else {
-                return Ok(PostAction::Remove);
-            };
-            match running.try_wait() {
-                Ok(Some(status)) => {
-                    warn!(pid, %status, "the WM exited");
-                    *held = None;
-                    drop(held);
-                    failed(&exited);
-                    Ok(PostAction::Remove)
-                }
-                Ok(None) => Ok(PostAction::Continue),
-                Err(err) => {
-                    // Only a child that is not ours fails here, so watching
-                    // on would spin; stop, and say so.
-                    error!(pid, %err, "could not reap the WM; it is no longer watched");
-                    *held = None;
-                    Ok(PostAction::Remove)
-                }
-            }
-        },
-    );
-    if let Err(err) = inserted {
-        // Nothing can watch the WM, so end it here: a WM no one watches
-        // could not be restarted.
-        warn!(pid, err = %err.error, "could not watch the WM; killing it");
-        if let Some(mut running) = slot.borrow_mut().take() {
-            let _ = kill_and_reap(&mut running);
+    let watched = when_exited(&handle, child, pidfd, move |reaped, _| match reaped {
+        Ok(status) if take_planned(&exited) => {
+            info!(pid, %status, "the WM exited for its restart");
+            schedule(&exited);
         }
-        failed(supervisor);
-        return false;
+        Ok(status) => {
+            warn!(pid, %status, "the WM exited");
+            failed(&exited);
+        }
+        Err(err) => error!(pid, %err, "could not reap the WM; it is no longer watched"),
+    });
+    match watched {
+        Ok(()) => true,
+        Err((mut running, err)) => {
+            // Nothing can watch the WM, so end it here: a WM no one watches
+            // could not be restarted.
+            warn!(pid, %err, "could not watch the WM; killing it");
+            let _ = kill_and_reap(&mut running);
+            failed(supervisor);
+            false
+        }
     }
-    true
 }
 
 /// Count a failure of the current WM, and start it again or step down.
@@ -454,8 +551,14 @@ fn step_down<D: 'static>(supervisor: &Rc<Supervisor<D>>) {
     schedule(supervisor);
 }
 
+/// Whether the current WM ended for a restart, clearing the mark.
+fn take_planned<D: 'static>(supervisor: &Rc<Supervisor<D>>) -> bool {
+    std::mem::take(&mut supervisor.state.borrow_mut().planned)
+}
+
 /// Report that no WM is left to start.
 fn give_up<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
+    supervisor.state.borrow_mut().phase = Phase::GaveUp;
     error!("no WM is left to start; the session goes on without one");
     let mut report = supervisor.report.borrow_mut();
     report(Supervised::GaveUp, data);

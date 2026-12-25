@@ -1,6 +1,6 @@
 [package]
 name = "wmonad-test-support"
-description = "Test support shared by the compositor's tests: fixtures, a control client, the compositor binary run headless, fake clocks, a fake WM and the session it joins, an event-loop driver and the log capture"
+description = "Test support shared by the compositor's tests: fixtures, a control client, the compositor binary run headless, fake clocks, a fake WM and the session it joins, a fake front door for the rebuild, an event-loop driver and the log capture"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

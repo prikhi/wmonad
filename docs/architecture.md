@@ -297,15 +297,16 @@ packaged.
 | `wmonad init` | front door | M8 |
 | `<wm binary> --probe` | each built WM binary: prints the version list its `Hello` sends, and exits. The front door calls it | M2 |
 | `<wm binary> --check` | each built WM binary: loads the config values (keymap, rules) and prints diagnostics without connecting. The rebuild runs it before switching | M1 |
-| `wmonad-compositor --nested`, `--headless N`, each with `--wm PROGRAM [ARG...]` | compositor flags that the front door and tests pass; `--wm` names the WM the supervisor starts. Users run `wmonad --nested` | M0 |
+| `wmonad-compositor --nested`, `--headless N`, each with `--build PROGRAM` and `--wm PROGRAM [ARG...]` | compositor flags that the front door and tests pass; `--wm` names the WM the supervisor starts, and `--build` the front door whose `build --json` mod+q runs. Users run `wmonad --nested` | M0 |
 | `wmonad-compositor --version` | the compositor: its version and the protocol version it speaks, as one line. `wmonad version` shows it | M0 |
 | `wmonad-compositor log [FLAGS]` | the compositor: renders the session file for `wmonad log`, with the renderer its stderr uses | M0 |
 | `wmonad-replay [--shrink]` | developer tool in the repository, not packaged | M1 |
 
 The compositor learns the WM binary path from the front door as its
-`--wm` flag. The front door builds the config into that path as ADR 0035
-says. An ADR is an architecture decision record: a short document that
-records one decision.
+`--wm` flag, and the front door's own path as its `--build` flag. The
+front door builds the config into that path as ADR 0035 says. An ADR is
+an architecture decision record: a short document that records one
+decision.
 
 ## 3. Repository layout
 
@@ -1230,6 +1231,31 @@ sequenceDiagram
 
 Probation length is a setting, 10 s by default. M2 measurements may
 suggest a better default.
+
+**What M0 builds.** mod+q runs step 1, then restarts the WM that built.
+`wmonad build --json` prints one JSON object per line: each step of the
+build as `{"event":…,"message":…}`, where the event is `notice`,
+`success`, `warning` or `failure`, then the result. The result is
+`built` with the WM's command line, or `no-config` with a message and
+the stock WM's command line. It is `failed` with a message, and the
+build log's path when a tool ran. The compositor logs each step. On
+`built` it ends the old WM and starts the new one, and on `no-config`
+it starts the stock WM with a notice that says how to start a config.
+On `failed` it keeps the old WM and logs why. The banner for these
+comes with #57, and the version check, the saved state, `Bye` and
+probation come in M2. Without `--build`, mod+q starts the same WM
+again.
+
+**A restart while a build runs.** The restart action takes a busy
+policy, a named choice: `Queue` builds once more after the running
+build, `Abort` ends the running build and builds again, and `Ignore`
+does nothing. mod+q uses `Queue`. A config will bind other chords to
+the other choices once chords are configurable (#51). An aborted build
+gets SIGTERM with its process group, then SIGKILL after the 500 ms grace
+period. A build that still runs when the session ends is killed, so it
+never writes a WM where the next session builds. A planned restart is no
+failure of the fallback chain, and it starts a WM again after the
+supervisor gave up.
 
 ### 6.3 Login and crash loops
 

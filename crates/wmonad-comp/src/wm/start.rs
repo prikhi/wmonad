@@ -22,7 +22,9 @@ use std::time::{Duration, Instant};
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
-use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
+use smithay::reexports::calloop::{
+    Error as LoopError, Interest, LoopHandle, Mode, PostAction, RegistrationToken,
+};
 use thiserror::Error;
 use tracing::{debug, error, info, warn};
 use wmonad_proto::generated::session::{HelloRefused, HelloVersion, SessionStart};
@@ -239,47 +241,33 @@ impl<D: 'static> Starting<D> {
             done,
             ..
         } = self;
-        let shared = Rc::new(RefCell::new(Some((child, why, done))));
-        let on_exit = Rc::clone(&shared);
+        let pending = Rc::new(RefCell::new(Some((why, done))));
+        let reported = Rc::clone(&pending);
         let remover = handle.clone();
-        let inserted = handle.insert_source(
-            Generic::new(pidfd, Interest::READ, Mode::Level),
-            move |_, _, exit_data| {
-                let mut slot = on_exit.borrow_mut();
-                let Some((running, _, _)) = slot.as_mut() else {
-                    return Ok(PostAction::Remove);
-                };
-                let status = match running.try_wait() {
-                    Ok(Some(status)) => status,
-                    Ok(None) => return Ok(PostAction::Continue),
-                    Err(err) => {
-                        // Only a child that is not ours fails here, so
-                        // watching on would spin; stop, and say so.
-                        error!(%err, "could not reap the ended WM; it is no longer watched");
-                        if let Some(kill) = kill {
-                            remover.remove(kill);
-                        }
-                        return Ok(PostAction::Remove);
+        let watched = when_exited(&handle, child, pidfd, move |reaped, exit_data| {
+            if let Some(kill) = kill {
+                remover.remove(kill);
+            }
+            match reaped {
+                Ok(status) => {
+                    if let Some((failure, report_to)) = reported.borrow_mut().take() {
+                        report(failure, status, report_to, exit_data);
                     }
-                };
-                if let Some(kill) = kill {
-                    remover.remove(kill);
                 }
-                if let Some((_, failure, report_to)) = slot.take() {
-                    report(failure, status, report_to, exit_data);
+                Err(err) => {
+                    error!(%err, "could not reap the ended WM; it is no longer watched");
                 }
-                Ok(PostAction::Remove)
-            },
-        );
-        if let Err(err) = inserted {
+            }
+        });
+        if let Err((mut running, err)) = watched {
             // Nothing can watch the WM, so end it here: SIGKILL makes the
             // wait short, and no start may leave a zombie.
-            warn!(err = %err.error, "could not watch the ended WM; killing it");
+            warn!(%err, "could not watch the ended WM; killing it");
             if let Some(kill) = kill {
                 handle.remove(kill);
             }
-            if let Some((mut running, failure, report_to)) = shared.borrow_mut().take()
-                && let Some(status) = kill_and_reap(&mut running)
+            if let Some(status) = kill_and_reap(&mut running)
+                && let Some((failure, report_to)) = pending.borrow_mut().take()
             {
                 report(failure, status, report_to, data);
             }
@@ -293,8 +281,54 @@ fn report<D>(why: StartFailure, status: ExitStatus, done: Done<D>, data: &mut D)
     done(WmStart::Failed(FailedStart { why, status }), data);
 }
 
+/// A child that runs, and what hears of its exit, until it exits.
+type Watched<D> = Option<(Child, Box<dyn FnOnce(io::Result<ExitStatus>, &mut D)>)>;
+
+/// Reap `child` once `pidfd` says it exited, and call `exited` once with
+/// its exit status. A child that cannot be reaped is no longer watched,
+/// and `exited` gets the error: only a child that is not ours fails so,
+/// and watching on would spin. When the event loop cannot watch the
+/// child, the child comes back unreaped with the loop's error, and
+/// `exited` is never called.
+pub(super) fn when_exited<D: 'static>(
+    handle: &LoopHandle<'static, D>,
+    child: Child,
+    pidfd: OwnedFd,
+    exited: impl FnOnce(io::Result<ExitStatus>, &mut D) + 'static,
+) -> Result<(), (Child, LoopError)> {
+    let slot: Rc<RefCell<Watched<D>>> = Rc::new(RefCell::new(Some((child, Box::new(exited)))));
+    let watched = Rc::clone(&slot);
+    let inserted = handle.insert_source(
+        Generic::new(pidfd, Interest::READ, Mode::Level),
+        move |_, _, data| {
+            let mut held = watched.borrow_mut();
+            let Some((running, _)) = held.as_mut() else {
+                return Ok(PostAction::Remove);
+            };
+            let reaped = match running.try_wait() {
+                Ok(Some(status)) => Ok(status),
+                Ok(None) => return Ok(PostAction::Continue),
+                Err(err) => Err(err),
+            };
+            if let Some((_, report)) = held.take() {
+                drop(held);
+                report(reaped, data);
+            }
+            Ok(PostAction::Remove)
+        },
+    );
+    match inserted {
+        Ok(_) => Ok(()),
+        Err(err) => match slot.borrow_mut().take() {
+            Some((unwatched, _)) => Err((unwatched, err.error)),
+            // The source took the child only once it ran, and it never ran.
+            None => Ok(()),
+        },
+    }
+}
+
 /// A pidfd of `child`, which nothing has reaped, so its pid is still its.
-fn pidfd_of(child: &Child) -> io::Result<OwnedFd> {
+pub(super) fn pidfd_of(child: &Child) -> io::Result<OwnedFd> {
     let pid = Pid::from_raw(i32::try_from(child.id()).map_err(io::Error::other)?)
         .ok_or_else(|| io::Error::other("the WM has no pid"))?;
     pidfd_open(pid, PidfdFlags::empty()).map_err(io::Error::from)

@@ -3,6 +3,7 @@ explicit modes, and its help text. Nothing here does IO.
 -}
 module WMonad.Cli (
     Command (..),
+    BuildOutput (..),
     Backend (..),
     backendFromEnvironment,
     stockWmRole,
@@ -61,6 +62,17 @@ data Command
       compositor starts a WM. The front door starts it for a missing config.
       -}
       RunStockWm
+    | -- | Build the config, as the compositor asks on mod+q.
+      BuildConfig BuildOutput
+    deriving stock (Eq, Show)
+
+-- | How @wmonad build@ reports.
+type BuildOutput :: Type
+data BuildOutput
+    = -- | Messages for a person, as @wmonad --nested@ shows them.
+      BuildText
+    | -- | One JSON object per line, for the compositor.
+      BuildJson
     deriving stock (Eq, Show)
 
 {- | The hidden subcommand that runs the stock WM, alone on the command
@@ -101,6 +113,8 @@ data HelpFor
       MsgHelp
     | -- | The help of @wmonad version@.
       VersionHelp
+    | -- | The help of @wmonad build@.
+      BuildHelp
     deriving stock (Eq, Show)
 
 {- | Read the arguments after the program name. A wrong command line gives
@@ -120,6 +134,7 @@ parseCommand = \case
         Parsed ShowVersion -> Right ShowVersion
         Parsed RunStockWm -> Right RunStockWm
         Parsed (ShowLog args) -> Right (ShowLog args)
+        Parsed (BuildConfig output) -> Right (BuildConfig output)
         Msg MsgArgs{msgName = Nothing} -> Left "wmonad msg needs a REQUEST"
         Msg MsgArgs{msgName = Just name, msgDirectives, msgReset} ->
             Send <$> (readRequest name >>= withArguments name (reverse msgDirectives) msgReset)
@@ -130,6 +145,7 @@ helpFor = \case
     TopHelp -> render commandLine
     MsgHelp -> render msgMode
     VersionHelp -> render versionMode
+    BuildHelp -> render buildMode
   where
     render :: Mode Parse -> String
     render = showText (Wrap 80) . helpText [] HelpFormatDefault
@@ -180,7 +196,7 @@ data MsgArgs = MsgArgs
 -- | @wmonad@ and its subcommands.
 commandLine :: Mode Parse
 commandLine =
-    (modes "wmonad" (Parsed StartFromEnvironment) "wmonad - a tiling window manager for Wayland" [logMode, msgMode, versionMode])
+    (modes "wmonad" (Parsed StartFromEnvironment) "wmonad - a tiling window manager for Wayland" [buildMode, logMode, msgMode, versionMode])
         { modeHelpSuffix =
             [ "With no command, wmonad builds the config in ~/.config/wmonad and starts a session: nested in a window when DISPLAY or WAYLAND_DISPLAY is set, as --nested does. Starting from a bare terminal arrives in milestone M4a."
             ]
@@ -223,6 +239,21 @@ addLogWord :: String -> Parse -> Either String Parse
 addLogWord word = \case
     Parsed (ShowLog args) -> Right (Parsed (ShowLog (args <> [word])))
     other -> Right other
+
+-- | @wmonad build@.
+buildMode :: Mode Parse
+buildMode =
+    mode
+        "build"
+        (Parsed (BuildConfig BuildText))
+        ( "Build the config in ~/.config/wmonad into the WM that the next start"
+            <> " runs, as mod+q does, and say how it went. Exits 1 when the build"
+            <> " fails or there is no config to build."
+        )
+        (flagArg (\word _ -> Left ("wmonad build takes no arguments, not " <> show word)) "")
+        [ flagNone ["json"] (const (Parsed (BuildConfig BuildJson))) "Print each step and the result as one JSON object per line, for the compositor"
+        , flagHelpSimple (const (Parsed (ShowHelp BuildHelp)))
+        ]
 
 -- | @wmonad version@.
 versionMode :: Mode Parse

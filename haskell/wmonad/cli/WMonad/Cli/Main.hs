@@ -1,8 +1,9 @@
 {- | The @wmonad@ command. @wmonad --nested@ builds the config and starts
 the compositor with it, bare @wmonad@ does the same where the environment
 calls for a nested session, @wmonad msg@ sends a request to the running
-compositor and prints its reply, and @wmonad log@ shows the last session's
-log. The hidden @wmonad stock-wm@ is the stock
+compositor and prints its reply, @wmonad log@ shows the session's log,
+and @wmonad build@ builds the config, as the compositor asks on mod+q. The
+hidden @wmonad stock-wm@ is the stock
 WM, which the front door starts when there is no config.
 -}
 module WMonad.Cli.Main (main) where
@@ -12,11 +13,11 @@ import Data.Text qualified as T
 import System.Environment (getArgs, lookupEnv)
 import System.Exit (ExitCode (ExitFailure), exitSuccess, exitWith)
 import WMonad (defaultConfig, wmonad)
-import WMonad.Cli (Command (RunStockWm, Send, ShowHelp, ShowLog, ShowVersion, Start, StartFromEnvironment), backendFromEnvironment, helpFor, parseCommand, refusalTeaching)
+import WMonad.Cli (Command (BuildConfig, RunStockWm, Send, ShowHelp, ShowLog, ShowVersion, Start, StartFromEnvironment), backendFromEnvironment, helpFor, parseCommand, refusalTeaching)
 import WMonad.Cli.Build (Message (Message), Severity (Failure))
 import WMonad.Cli.Console (showError, showHelp, showMessage, showReply)
 import WMonad.Cli.Log (showLog)
-import WMonad.Cli.Start (start)
+import WMonad.Cli.Start (buildOnly, start)
 import WMonad.Cli.Version (versions)
 import WMonad.Runtime.Control (
     Refusal (Refusal),
@@ -41,6 +42,7 @@ main = do
         Right ShowVersion -> versions
         Right RunStockWm -> wmonad defaultConfig
         Right (ShowLog flags) -> showLog flags
+        Right (BuildConfig output) -> buildOnly output
 
 {- | Start on the backend the environment calls for, or say why there is
 none yet and exit 1.

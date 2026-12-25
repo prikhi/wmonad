@@ -34,12 +34,25 @@ use crate::clock::FakeClock;
 /// If `filter` does not parse.
 #[track_caller]
 pub fn capture(filter: &str, body: impl FnOnce()) -> Vec<Arc<LogRecord>> {
+    capturing(filter, |hub| {
+        body();
+        hub.ring()
+    })
+}
+
+/// [`capture`], with the hub the records go to handed to `body`, so it
+/// can read them as they come, and `body`'s value returned.
+///
+/// # Panics
+///
+/// If `filter` does not parse.
+#[track_caller]
+pub fn capturing<T>(filter: &str, body: impl FnOnce(&Hub) -> T) -> T {
     let hub = Hub::new(FakeClock::at(Timestamp::UNIX_EPOCH));
     let directives: Directives = filter.parse().expect("the capture's directives parse");
     let subscriber = tracing_subscriber::registry()
         .with(HubLayer::new(Arc::clone(&hub)).with_filter(LiveFilter::new(directives)));
-    tracing::subscriber::with_default(subscriber, body);
-    hub.ring()
+    tracing::subscriber::with_default(subscriber, || body(&hub))
 }
 
 /// The drafts of the records among `records` whose target is `target`,

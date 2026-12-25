@@ -18,7 +18,7 @@ use smithay::utils::Transform;
 use smithay::wayland::socket::ListeningSocketSource;
 use tracing::{info, warn};
 
-use crate::chords::ReservedAction;
+use crate::chords::{ReservedAction, ReservedChords};
 use crate::control::{self, ControlError, ControlSocket};
 use crate::error::{BackendError, HeadlessError};
 use crate::log::{Clock, FloodPolicy};
@@ -95,6 +95,12 @@ impl Headless {
         self.session.comp.join_wm(&handle, agreed, clock, None);
     }
 
+    /// Match the reserved chords of `table` from now on, in place of the
+    /// default ones, as a config that binds them will.
+    pub fn set_reserved_chords(&mut self, table: ReservedChords) {
+        self.session.comp.chords = table;
+    }
+
     /// Give the flood guard of each WM that joins from now on `policy`, in
     /// place of the default.
     pub const fn set_flood_policy(&mut self, policy: FloodPolicy) {
@@ -114,7 +120,19 @@ impl Headless {
     /// hub as `wm.stderr` lines; else they are this process's.
     pub fn supervise_wm(&mut self, command: WmCommand) {
         let handle = self.event_loop.handle();
-        self.session.comp.supervise_wm(&handle, command, false);
+        self.session
+            .comp
+            .supervise_wm(&handle, command, false, None);
+    }
+
+    /// [`Headless::supervise_wm`], with `build` as the front door whose
+    /// `build --json` rebuilds the config on a restart, before the WM that
+    /// built starts.
+    pub fn supervise_wm_rebuilt_by(&mut self, command: WmCommand, build: PathBuf) {
+        let handle = self.event_loop.handle();
+        self.session
+            .comp
+            .supervise_wm(&handle, command, false, Some(build));
     }
 
     /// Plug in one more virtual output, and return its name.
