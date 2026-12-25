@@ -9,7 +9,8 @@
 )]
 
 use std::path::Path;
-use std::process::{ExitStatus, Output};
+use std::process::{Command, ExitStatus, Output};
+use std::time::Duration;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -17,6 +18,7 @@ use test_assert::{assert_contains, assert_that};
 use wmonad_comp::log::{
     Draft, Hub, Level, LogRecord, Process, Target, TextStyle, json_line, text_line,
 };
+use wmonad_test_support::binary::Binary;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::log::write_session_log;
 use wmonad_test_support::process::cleared_command;
@@ -135,10 +137,10 @@ fn no_log_yet_says_where_it_looked_and_fails() {
 #[test]
 fn a_wrong_flag_shows_the_usage_and_exits_2() {
     let state = tempfile::tempdir().unwrap();
-    let output = log(state.path(), &["--follow"]);
+    let output = log(state.path(), &["--tail"]);
     assert_eq!(output.status.code(), Some(2));
     let err = stderr(&output);
-    assert_contains!("the error", "wmonad log has no flag '--follow'", &err);
+    assert_contains!("the error", "wmonad log has no flag '--tail'", &err);
     assert_contains!("the error", "usage: wmonad log", &err);
 }
 
@@ -149,7 +151,35 @@ fn help_shows_the_usage() {
     succeeded(&output);
     assert_contains!(
         "the help",
-        "usage: wmonad log [--json] [--last N] [--since SPAN]",
+        "usage: wmonad log [--follow] [--json] [--last N] [--since SPAN]",
+        &stdout(&output)
+    );
+}
+
+#[test]
+fn waits_log_shows_the_running_sessions_ring() {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_wmonad-compositor"));
+    command.args(["--headless", "1"]);
+    let mut compositor = Binary::spawn(command);
+    let socket = compositor.socket(Duration::from_secs(10));
+    let display = socket.file_stem().expect("the socket's display");
+    let runtime = socket
+        .parent()
+        .and_then(Path::parent)
+        .expect("the runtime folder");
+    // No session file: what shows comes from the running session's ring.
+    let state = tempfile::tempdir().unwrap();
+    let output = cleared_command(env!("CARGO_BIN_EXE_wmonad-compositor"))
+        .args(["log", "--json"])
+        .env("XDG_RUNTIME_DIR", runtime)
+        .env("WAYLAND_DISPLAY", display)
+        .env("XDG_STATE_HOME", state.path())
+        .output()
+        .expect("run wmonad-compositor log");
+    succeeded(&output);
+    assert_contains!(
+        "the running session's log",
+        "control socket listening",
         &stdout(&output)
     );
 }

@@ -10,7 +10,7 @@ use jiff::Timestamp;
 use tracing_subscriber::Layer as _;
 use tracing_subscriber::layer::SubscriberExt;
 use wmonad_comp::log::{
-    Directives, Draft, Hub, HubLayer, LATEST, LiveFilter, LogRecord, Sink, Value, log_dir,
+    Directives, Draft, Follower, Hub, HubLayer, LATEST, LiveFilter, LogRecord, Sink, Value, log_dir,
 };
 
 use crate::clock::FakeClock;
@@ -122,6 +122,104 @@ impl Sink for Probe {
                 wall,
             })
             .map_err(io::Error::other)
+    }
+}
+
+/// What a follower probe heard, in order.
+#[derive(Clone, Debug)]
+pub enum Heard {
+    /// A record, with its wall time.
+    Record(Seen),
+    /// This many records were dropped before the next one.
+    Dropped(u64),
+    /// The ring's records are out.
+    CaughtUp,
+    /// A gated probe waits at its gate before a record.
+    AtGate,
+    /// The follower ended: its thread let it go.
+    Ended,
+}
+
+/// A log follower that reports what it hears on a channel. With a gate,
+/// each record first waits for one token; with a limit, the record after
+/// it fails, as a reader that has gone does.
+#[derive(Debug)]
+pub struct FollowerProbe {
+    heard: Sender<Heard>,
+    gate: Option<Receiver<()>>,
+    records_left: Option<usize>,
+}
+
+impl FollowerProbe {
+    /// A probe and the receiver of what it hears.
+    #[must_use]
+    pub fn new() -> (Self, Receiver<Heard>) {
+        let (heard, rx) = mpsc::channel();
+        (
+            Self {
+                heard,
+                gate: None,
+                records_left: None,
+            },
+            rx,
+        )
+    }
+
+    /// A probe that waits for a token before each record, the sender of
+    /// the tokens, and the receiver of what it hears.
+    #[must_use]
+    pub fn gated() -> (Self, Sender<()>, Receiver<Heard>) {
+        let (mut probe, rx) = Self::new();
+        let (open, gate) = mpsc::channel();
+        probe.gate = Some(gate);
+        (probe, open, rx)
+    }
+
+    /// A probe that takes `count` records and fails on the next, and the
+    /// receiver of what it hears.
+    #[must_use]
+    pub fn failing_after(count: usize) -> (Self, Receiver<Heard>) {
+        let (mut probe, rx) = Self::new();
+        probe.records_left = Some(count);
+        (probe, rx)
+    }
+
+    fn hear(&self, heard: Heard) -> io::Result<()> {
+        self.heard.send(heard).map_err(io::Error::other)
+    }
+}
+
+impl Follower for FollowerProbe {
+    fn record(&mut self, record: &LogRecord, wall: Timestamp) -> io::Result<()> {
+        if let Some(gate) = &self.gate {
+            self.hear(Heard::AtGate)?;
+            gate.recv().map_err(io::Error::other)?;
+        }
+        if let Some(left) = &mut self.records_left {
+            if *left == 0 {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            *left -= 1;
+        }
+        self.hear(Heard::Record(Seen {
+            record: Arc::new(record.clone()),
+            wall,
+        }))
+    }
+
+    fn dropped(&mut self, count: u64) -> io::Result<()> {
+        self.hear(Heard::Dropped(count))
+    }
+
+    fn caught_up(&mut self) -> io::Result<()> {
+        self.hear(Heard::CaughtUp)
+    }
+}
+
+impl Drop for FollowerProbe {
+    fn drop(&mut self) {
+        // A test that stopped listening has its answer already.
+        self.hear(Heard::Ended).unwrap_or_default();
     }
 }
 

@@ -1,10 +1,12 @@
-//! The control socket: a headless compositor listening on one, and a
-//! client of it, in this process or another.
+//! The control socket: a headless compositor listening on one, a client
+//! of it, in this process or another, and a fake session that plays a
+//! script to one client.
 
 use std::ffi::OsStr;
-use std::io::{self, Read, Write};
-use std::os::unix::net::UnixStream;
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use rustix::fd::OwnedFd;
@@ -327,5 +329,67 @@ impl Control {
             self.closed
         ));
         assert_one(&hint, replies)
+    }
+}
+
+/// A fake running session on a control socket: it takes one client, reads
+/// its request line, writes a script, closes the connection and removes
+/// its socket, as a session that ends does.
+#[derive(Debug)]
+pub struct FakeSession {
+    path: PathBuf,
+    thread: JoinHandle<String>,
+}
+
+impl FakeSession {
+    /// Listen at `<dir>/<display>.sock`, making `dir` private if it is
+    /// not there, and play `script` to the first client. The socket
+    /// appears by a rename once it listens, as the compositor's does.
+    ///
+    /// # Panics
+    ///
+    /// If the socket cannot be made.
+    #[must_use]
+    #[track_caller]
+    pub fn start(dir: &Path, display: &str, script: Vec<u8>) -> Self {
+        if !dir.exists() {
+            make_dir(dir, 0o700);
+        }
+        let path = dir.join(format!("{display}.sock"));
+        let staged = dir.join(format!(".{display}.sock.new"));
+        let listener = assert_ok!("the fake session's socket", UnixListener::bind(&staged));
+        assert_ok!("the fake session's rename", std::fs::rename(&staged, &path));
+        let served = path.clone();
+        let thread = std::thread::spawn(move || {
+            let (stream, _) = assert_ok!("the fake session's client", listener.accept());
+            let mut request = String::new();
+            assert_ok!(
+                "the client's request",
+                BufReader::new(&stream).read_line(&mut request)
+            );
+            // A client that hung up early has its answer already.
+            (&stream).write_all(&script).unwrap_or_default();
+            drop(stream);
+            std::fs::remove_file(&served).unwrap_or_default();
+            request
+        });
+        Self { path, thread }
+    }
+
+    /// The socket's path.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Wait for the session to end and return the request its client sent.
+    ///
+    /// # Panics
+    ///
+    /// If the session's thread failed.
+    #[must_use]
+    #[track_caller]
+    pub fn request(self) -> String {
+        self.thread.join().expect("the fake session's thread ran")
     }
 }
