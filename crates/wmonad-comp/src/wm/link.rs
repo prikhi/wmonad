@@ -21,7 +21,7 @@ use tracing::{debug, info, info_span, warn};
 use wmonad_proto::generated::log::LogBatch;
 use wmonad_proto::generated::outputs::{Connected, Rect};
 use wmonad_proto::generated::session::{Command, Event, SessionStartFacts};
-use wmonad_proto::generated::windows::{Closed, Opened, Props};
+use wmonad_proto::generated::windows::{Changed, Closed, Opened, Props};
 
 use super::WmOutput;
 use super::exchange::Agreed;
@@ -152,9 +152,18 @@ impl Drop for WmLink {
 }
 
 impl WmLink {
-    /// Tell the WM, if one is joined.
+    /// Tell the WM, if one is joined and its agreed version has the
+    /// event: a reader refuses an event its schema lacks.
     fn push(&self, event: Event) {
         if let Some(session) = &self.session {
+            if event.since() > session.ack().minor {
+                debug!(
+                    since = event.since(),
+                    agreed = session.ack().minor,
+                    "the WM's protocol version has no such event; it is not told"
+                );
+                return;
+            }
             session.push(event);
         }
     }
@@ -183,6 +192,22 @@ impl Comp {
         self.wm.windows.insert(id, window.clone());
         debug!(win = id, "a window has its id");
         self.wm.push(opened(id, window));
+    }
+
+    /// Tell the WM that a toplevel's title or app id changed, once its
+    /// window has an id; before that, its opening carries them.
+    pub(crate) fn toplevel_renamed(&self, surface: &WlSurface) {
+        let renamed = self
+            .wm
+            .windows
+            .iter()
+            .find(|(_, window)| window.toplevel().is_some_and(|t| t.wl_surface() == surface))
+            .map(|(id, window)| (*id, props_of(window)));
+        if let Some((id, props)) = renamed {
+            debug!(win = id, "a window's title or app id changed");
+            self.wm
+                .push(Event::WindowChanged(Changed { window: id, props }));
+        }
     }
 
     /// Forget a destroyed toplevel's window, and tell the WM it closed.
@@ -513,15 +538,20 @@ impl Comp {
 
 /// A window's opening, for the WM.
 fn opened(id: u64, window: &Window) -> Event {
-    let (app_id, title) = toplevel_names(window);
     Event::WindowOpened(Opened {
         window: id,
-        props: Props {
-            title: title.unwrap_or_default(),
-            app_id: app_id.unwrap_or_default(),
-            x11: None,
-        },
+        props: props_of(window),
     })
+}
+
+/// What a window's program says about it now.
+fn props_of(window: &Window) -> Props {
+    let (app_id, title) = toplevel_names(window);
+    Props {
+        title: title.unwrap_or_default(),
+        app_id: app_id.unwrap_or_default(),
+        x11: None,
+    }
 }
 
 impl Comp {

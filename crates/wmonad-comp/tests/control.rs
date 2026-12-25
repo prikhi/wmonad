@@ -29,6 +29,7 @@ use wmonad_comp::log::{
 };
 use wmonad_proto::generated::log::{Level as WireLevel, LogBatch, LogFilterSet, Threshold};
 use wmonad_proto::generated::session::ManageStart;
+use wmonad_proto::generated::version::{MAJOR, MINOR};
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::{Control, Fixture, ROUNDS, WatchedRuntime, follower_lines};
 use wmonad_test_support::fs::{make_dir, mode};
@@ -251,7 +252,9 @@ fn control_version_names_the_compositor_version() {
 #[test]
 fn control_version_names_the_joined_wm_s_agreed_version_and_build() {
     let mut fixture = Fixture::new();
-    let (mut agreed, _wm) = FakeWm::agreed(Vec::new());
+    // Agreed on 1.0, below this build's newest minor, so the reply names
+    // the agreed version, not this side's.
+    let (mut agreed, _wm) = FakeWm::agreed_at(0, Vec::new());
     agreed.build = Some("wmonad 0.1.0 (abc123)".to_owned());
     fixture
         .headless
@@ -303,7 +306,7 @@ fn control_version_of_a_wm_whose_hello_named_no_build_has_none() {
     let mut control = fixture.connect();
     assert_eq!(
         wm_part(&mut control, &mut fixture.headless),
-        Some(json!({"protocol": "1.0", "build": null}))
+        Some(json!({"protocol": format!("{MAJOR}.{MINOR}"), "build": null}))
     );
 }
 

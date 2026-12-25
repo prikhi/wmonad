@@ -30,6 +30,7 @@ module WMonad.Protocol.Gen.Generated (
     genSessionSessionStartFacts,
     genWindowsProps,
     genWindowsOpened,
+    genWindowsChanged,
     genWindowsClosed,
     genWindowsSetGeometry,
     genWindowsSetBorder,
@@ -195,6 +196,7 @@ genSessionEvent d =
         , Session.EventWindowOpened <$> genWindowsOpened d
         , Session.EventWindowClosed <$> genWindowsClosed d
         , Session.EventClockChanged <$> genSessionClockChanged d
+        , Session.EventWindowChanged <$> genWindowsChanged d
         ]
 
 -- | Any @ManageFinish@, with lists and maps of messages @d@ deep.
@@ -239,6 +241,13 @@ genWindowsProps d =
 genWindowsOpened :: Int -> Gen Windows.Opened
 genWindowsOpened d =
     Windows.Opened
+        <$> Gen.word64 Range.linearBounded
+        <*> genWindowsProps d
+
+-- | Any @Changed@, with lists and maps of messages @d@ deep.
+genWindowsChanged :: Int -> Gen Windows.Changed
+genWindowsChanged d =
+    Windows.Changed
         <$> Gen.word64 Range.linearBounded
         <*> genWindowsProps d
 
@@ -306,6 +315,7 @@ roundTrips =
     , ("session SessionStart.Facts", roundTrip (genSessionSessionStartFacts depth))
     , ("windows Props", roundTrip (genWindowsProps depth))
     , ("windows Opened", roundTrip (genWindowsOpened depth))
+    , ("windows Changed", roundTrip (genWindowsChanged depth))
     , ("windows Closed", roundTrip (genWindowsClosed depth))
     , ("windows SetGeometry", roundTrip (genWindowsSetGeometry depth))
     , ("windows SetBorder", roundTrip (genWindowsSetBorder depth))

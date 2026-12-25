@@ -10,7 +10,8 @@ import Effectful (runPureEff)
 import Test.Assert (assertContains, assertMatch_, assertNotContains, assertNothing, assertRight, matching, withDetail)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
-import WMonad.Protocol.Generated.Session (HelloAck (..))
+import WMonad.Protocol.Generated.Session (Hello (helloVersions), HelloAck (..), HelloVersion (..))
+import WMonad.Protocol.Generated.Version qualified as Version
 import WMonad.Runtime.Frame (FrameError (BadMagic), encodeFrame, magic)
 import WMonad.Runtime.Hello
 import WMonad.Runtime.Socket (runScriptedSocket)
@@ -38,9 +39,19 @@ tests =
 ackHex :: String
 ackHex = "776d6e64" <> "00000007" <> "8202a201010200" <> "0000001d" <> "8204a40107020103a201f502f404a2011907d0021b0000019b2dcd7c00"
 
+{- | The protocol version this WM speaks, as its messages name it, such as
+@1.1@.
+-}
+spoken :: String
+spoken = show Version.major <> "." <> show Version.minor
+
 sharedBytes :: Assertion
 sharedBytes = do
-    hex helloBytes @?= "776d6e640000000a8201a10181a201010200"
+    -- A hello of 1.0 alone, as the Rust test writes it.
+    hex (magic <> encodeFrame hello{helloVersions = [HelloVersion 1 0]}) @?= "776d6e640000000a8201a10181a201010200"
+    -- This WM's own hello offers its major up to its newest minor.
+    helloVersions hello @?= [HelloVersion Version.major Version.minor]
+    helloBytes @?= magic <> encodeFrame hello
     readAnswer (unhex ackHex) @?= Right (Just (Agreed 1 0 sessionStart, ""))
     readAnswer (unhex "776d6e64000000078203a101626e6f") @?= Left (Refused "no")
 
@@ -70,7 +81,7 @@ refused :: Assertion
 refused = do
     failureMessage (Refused "they share none") @?= "the compositor refused this WM: they share none"
     let missing = failureMessage (NoSessionStart 1)
-    assertContains "the message for a missing session start" "protocol 1.0" (Text.unpack missing)
+    assertContains "the message for a missing session start" ("protocol " <> spoken) (Text.unpack missing)
     assertNotContains "the message for a missing session start" "type" (Text.unpack missing)
 
 notAnAnswer :: Assertion
@@ -98,4 +109,4 @@ cutShort = do
     runPureEff (runScriptedSocket [] exchangeHello) @?= (Left AnswerEnded, [helloBytes])
     let message = failureMessage AnswerEnded
     assertContains "the message for an answer that ended" "closed" (Text.unpack message)
-    assertContains "the message for an answer that ended" "protocol 1.0" (Text.unpack message)
+    assertContains "the message for an answer that ended" ("protocol " <> spoken) (Text.unpack message)

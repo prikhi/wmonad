@@ -30,7 +30,8 @@ use wmonad_proto::generated::outputs::{Connected, Rect};
 use wmonad_proto::generated::session::{
     Command, Event, HelloAck, ManageFinish, ManageStart, SessionStart,
 };
-use wmonad_proto::generated::windows::SetGeometry;
+use wmonad_proto::generated::version::MINOR;
+use wmonad_proto::generated::windows::{Changed, Props, SetGeometry};
 use wmonad_proto::wire::Framed;
 use wmonad_test_support::client::Client;
 use wmonad_test_support::clock::FakeClock;
@@ -343,13 +344,9 @@ fn waits_a_closed_window_is_reported_and_its_id_never_comes_back() {
         mut wm,
         mut client,
         toplevel,
-        opened,
         id,
-    } = one_window_opened();
-    wm.send_message(&ManageFinish {
-        seq: opened.seq,
-        commands: Vec::new(),
-    });
+        ..
+    } = one_window_answered_at(MINOR);
     toplevel.destroy();
     client.exchange(&mut fixture.headless);
     let close: ManageStart = wm.read_message();
@@ -383,8 +380,35 @@ struct OneWindow {
 /// Open one client window under a fake WM whose first cycle is answered.
 #[track_caller]
 fn one_window_opened() -> OneWindow {
+    one_window_opened_at(MINOR)
+}
+
+/// [`one_window_opened_at`], with the WM's answer to the window's cycle,
+/// which places nothing, sent.
+#[track_caller]
+fn one_window_answered_at(minor: u32) -> OneWindow {
+    let mut one = one_window_opened_at(minor);
+    one.wm.send_message(&ManageFinish {
+        seq: one.opened.seq,
+        commands: Vec::new(),
+    });
+    one
+}
+
+/// [`one_window_opened`], with a fake WM agreed on the minor `minor`.
+#[track_caller]
+fn one_window_opened_at(minor: u32) -> OneWindow {
     let mut fixture = Fixture::new();
-    let (mut wm, first) = joined::<ManageStart>(&mut fixture.headless);
+    let mut wm = FakeWm::join_at(
+        &mut fixture.headless,
+        FakeClock::at(jiff::Timestamp::UNIX_EPOCH),
+        minor,
+    );
+    assert_ok!(
+        "the dispatch after the WM joined",
+        fixture.headless.dispatch()
+    );
+    let first: ManageStart = wm.read_message();
     wm.send_message(&ManageFinish {
         seq: first.seq,
         commands: Vec::new(),
@@ -401,6 +425,64 @@ fn one_window_opened() -> OneWindow {
         opened,
         id,
     }
+}
+
+/// The event that tells the WM `window`'s program now reports `title`
+/// and `app_id`.
+fn changed_to(window: u64, title: &str, app_id: &str) -> Event {
+    Event::WindowChanged(Changed {
+        window,
+        props: Props {
+            title: title.to_owned(),
+            app_id: app_id.to_owned(),
+            x11: None,
+        },
+    })
+}
+
+#[test]
+fn waits_a_window_whose_title_changes_tells_the_wm_its_new_props() {
+    let OneWindow {
+        mut fixture,
+        mut wm,
+        mut client,
+        toplevel,
+        id,
+        ..
+    } = one_window_answered_at(MINOR);
+    toplevel.set_title("renamed".to_owned());
+    client.exchange(&mut fixture.headless);
+    assert_eq!(
+        answer(&mut wm, Vec::new()),
+        vec![changed_to(id, "renamed", "")]
+    );
+    toplevel.set_app_id("org.example".to_owned());
+    client.exchange(&mut fixture.headless);
+    assert_eq!(
+        answer(&mut wm, Vec::new()),
+        vec![changed_to(id, "renamed", "org.example")]
+    );
+}
+
+#[test]
+fn waits_a_wm_on_an_older_minor_is_never_told_of_a_title_change() {
+    // Agreed on 1.0, which has no window change.
+    let OneWindow {
+        mut fixture,
+        mut wm,
+        mut client,
+        toplevel,
+        ..
+    } = one_window_answered_at(0);
+    toplevel.set_title("renamed".to_owned());
+    client.exchange(&mut fixture.headless);
+    // Positive control: a second window is an event 1.0 has, so its cycle
+    // comes, and it carries only the opening.
+    client.open_window(&mut fixture.headless);
+    opened_id(assert_one(
+        &hint!("the events of the next cycle"),
+        &answer(&mut wm, Vec::new()),
+    ));
 }
 
 /// The one window of the compositor's state.
