@@ -7,18 +7,18 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::time::Duration;
 
-use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use test_assert::{assert_contains, assert_matches, assert_ok, assert_one};
 use wmonad_comp::log::{
     Change, Draft, Hub, LatestError, Level, LogEnv, LogRecord, Process, Query, Shown, SinceError,
-    Target, TextStyle, parse_since, show, show_latest, text_line,
+    Target, parse_since, show, show_latest,
 };
 
 use wmonad_test_support::clock::FakeClock;
-use wmonad_test_support::log::write_session_log;
+use wmonad_test_support::log::{
+    PLAIN, bare, json_text, plain_text, session_log_file, write_session_log,
+};
 
-use crate::format::{bare, json};
 use crate::wall0;
 
 /// `wall0` and `minutes` later.
@@ -34,19 +34,12 @@ fn at(minutes: u64) -> Timestamp {
 /// at its end.
 fn file() -> Vec<u8> {
     let mut out = Vec::new();
-    out.extend(json(&bare(Level::Info, "a"), Some(at(0))).into_bytes());
-    out.extend(json(&bare(Level::Info, "b"), Some(at(1))).into_bytes());
+    out.extend(json_text(&bare(Level::Info, "a"), Some(at(0))).into_bytes());
+    out.extend(json_text(&bare(Level::Info, "b"), Some(at(1))).into_bytes());
     out.extend(b"{\"seq\":3,\"mono\n");
-    out.extend(json(&bare(Level::Warn, "c"), Some(at(10))).into_bytes());
+    out.extend(json_text(&bare(Level::Warn, "c"), Some(at(10))).into_bytes());
     out.extend(b"\xff\xfe\n");
     out
-}
-
-const fn style() -> TextStyle {
-    TextStyle {
-        color: false,
-        zone: TimeZone::UTC,
-    }
 }
 
 /// What `show` writes for `query` at 12 minutes, and what it left out.
@@ -55,16 +48,14 @@ fn run(query: &Query) -> (String, Shown) {
     let mut out = Vec::new();
     let shown = assert_ok!(
         "the records shown",
-        show(file().as_slice(), query, at(12), &style(), &mut out)
+        show(file().as_slice(), query, at(12), &PLAIN, &mut out)
     );
     (String::from_utf8(out).unwrap(), shown)
 }
 
 /// The text line of a record `message` at `minutes`.
 fn text(level: Level, message: &str, minutes: u64) -> String {
-    let mut out = String::new();
-    text_line(&mut out, &bare(level, message), at(minutes), &style());
-    out
+    plain_text(&bare(level, message), at(minutes))
 }
 
 /// The text lines of `b` and `c`, the newest two records.
@@ -108,9 +99,9 @@ fn json_shows_the_lines_as_written() {
         ..Query::default()
     });
     let want = [
-        json(&bare(Level::Info, "a"), Some(at(0))),
-        json(&bare(Level::Info, "b"), Some(at(1))),
-        json(&bare(Level::Warn, "c"), Some(at(10))),
+        json_text(&bare(Level::Info, "a"), Some(at(0))),
+        json_text(&bare(Level::Info, "b"), Some(at(1))),
+        json_text(&bare(Level::Warn, "c"), Some(at(10))),
     ]
     .concat();
     assert_eq!(out, want);
@@ -149,9 +140,9 @@ fn last_counts_after_since() {
     // Wall times out of order, as a clock change leaves them: `--since`
     // keeps only `b`, and `--last 1` of what it kept is `b`, not `c`.
     let file = [
-        json(&bare(Level::Info, "a"), Some(at(0))),
-        json(&bare(Level::Info, "b"), Some(at(10))),
-        json(&bare(Level::Info, "c"), Some(at(1))),
+        json_text(&bare(Level::Info, "a"), Some(at(0))),
+        json_text(&bare(Level::Info, "b"), Some(at(10))),
+        json_text(&bare(Level::Info, "c"), Some(at(1))),
     ]
     .concat();
     let query = Query {
@@ -162,14 +153,14 @@ fn last_counts_after_since() {
     let mut out = Vec::new();
     assert_ok!(
         "the records shown",
-        show(file.as_bytes(), &query, at(12), &style(), &mut out)
+        show(file.as_bytes(), &query, at(12), &PLAIN, &mut out)
     );
     assert_eq!(String::from_utf8(out).unwrap(), text(Level::Info, "b", 10));
 }
 
 #[test]
 fn a_record_with_no_wall_time_is_outside_every_window() {
-    let line = json(&bare(Level::Info, "golden"), None);
+    let line = json_text(&bare(Level::Info, "golden"), None);
     let mut out = Vec::new();
     let query = Query {
         since: Some(SignedDuration::from_hours(24)),
@@ -177,7 +168,7 @@ fn a_record_with_no_wall_time_is_outside_every_window() {
     };
     assert_ok!(
         "a file of one record with no wall time, shown",
-        show(line.as_bytes(), &query, at(12), &style(), &mut out)
+        show(line.as_bytes(), &query, at(12), &PLAIN, &mut out)
     );
     assert_eq!(out, b"");
 }
@@ -251,7 +242,7 @@ fn the_latest_log_shows_with_a_note_on_its_unreadable_lines() {
 #[test]
 fn one_unreadable_line_is_named_alone() {
     let state = tempfile::tempdir().unwrap();
-    let mut contents = json(&bare(Level::Info, "a"), Some(at(0))).into_bytes();
+    let mut contents = json_text(&bare(Level::Info, "a"), Some(at(0))).into_bytes();
     contents.extend(b"{\"seq\"\n");
     write_session_log(state.path(), &contents);
     let notes = assert_ok!(
@@ -273,7 +264,7 @@ fn a_terminal_gets_color_unless_no_color_is_set() {
     let state = tempfile::tempdir().unwrap();
     write_session_log(
         state.path(),
-        json(&bare(Level::Info, "a"), Some(at(0))).as_bytes(),
+        json_text(&bare(Level::Info, "a"), Some(at(0))).as_bytes(),
     );
     let mut colored = Vec::new();
     assert_ok!(
@@ -330,7 +321,7 @@ fn a_missing_log_names_where_it_looked() {
 #[test]
 fn a_log_that_cannot_be_read_names_its_path() {
     let state = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(state.path().join("wmonad/logs/latest.jsonl")).unwrap();
+    std::fs::create_dir_all(session_log_file(state.path())).unwrap();
     let err = assert_matches!(
         "the latest log when it is a folder",
         show_latest(&Query::default(), &env(state.path()), false, &mut Vec::new()),
@@ -435,7 +426,7 @@ fn ids_shown(query: Query) -> Vec<String> {
         about("two again", Some(2), &[7, 8]),
     ]
     .iter()
-    .map(|record| json(record, Some(at(0))))
+    .map(|record| json_text(record, Some(at(0))))
     .collect();
     let mut out = Vec::new();
     let query = Query {
@@ -444,7 +435,7 @@ fn ids_shown(query: Query) -> Vec<String> {
     };
     assert_ok!(
         "the records shown",
-        show(file.as_bytes(), &query, at(12), &style(), &mut out)
+        show(file.as_bytes(), &query, at(12), &PLAIN, &mut out)
     );
     String::from_utf8(out)
         .unwrap()

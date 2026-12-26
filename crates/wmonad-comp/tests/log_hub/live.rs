@@ -8,40 +8,29 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::mpsc;
 
-use jiff::tz::TimeZone;
 use test_assert::{assert_matches, assert_ok, assert_some};
 use wmonad_comp::log::{
-    Change, Ended, Found, Level, LogEnv, LogError, Note, Query, SessionWatch, TextStyle,
-    find_session, follow_sessions, show_live, show_log, text_line,
+    Change, Ended, Found, Level, LogEnv, LogError, Note, Query, SessionWatch, find_session,
+    follow_sessions, show_live, show_log,
 };
 use wmonad_test_support::control::FakeSession;
 use wmonad_test_support::fs::make_dir;
-use wmonad_test_support::log::write_session_log;
+use wmonad_test_support::log::{PLAIN, bare, json_text, plain_text, write_session_log};
 
-use crate::format::{bare, json};
 use crate::show::about;
 use crate::wall0;
 
 /// The line a follower sends once the ring's records are out.
 const CAUGHT_UP: &str = "{\"log\":\"caught-up\"}\n";
 
-const fn style() -> TextStyle {
-    TextStyle {
-        color: false,
-        zone: TimeZone::UTC,
-    }
-}
-
 /// A record's line, as the session sends it, with the message `message`.
 fn line(message: &str) -> String {
-    json(&bare(Level::Info, message), Some(wall0()))
+    json_text(&bare(Level::Info, message), Some(wall0()))
 }
 
 /// The text `wmonad log` shows for `line(message)`.
 fn shown(message: &str) -> String {
-    let mut out = String::new();
-    text_line(&mut out, &bare(Level::Info, message), wall0(), &style());
-    out
+    plain_text(&bare(Level::Info, message), wall0())
 }
 
 /// The environment of a terminal whose runtime folder is `runtime` and
@@ -64,7 +53,7 @@ fn live(
     let stream = assert_ok!("the connection", UnixStream::connect(session.path()));
     let mut out = Vec::new();
     let mut notes = Vec::new();
-    let result = show_live(&stream, query, wall0(), &style(), &mut out, &mut |note| {
+    let result = show_live(&stream, query, wall0(), &PLAIN, &mut out, &mut |note| {
         notes.push(note);
     });
     let request = session.request();
@@ -152,7 +141,7 @@ fn waits_following_with_a_filter_sends_it_with_the_request() {
 #[test]
 fn waits_following_with_a_filter_shows_only_what_it_lets_through() {
     let runtime = assert_ok!("the runtime folder", tempfile::tempdir());
-    let warn = |message: &str| json(&bare(Level::Warn, message), Some(wall0()));
+    let warn = |message: &str| json_text(&bare(Level::Warn, message), Some(wall0()));
     let script = [
         line("a"),
         warn("w1"),
@@ -170,11 +159,7 @@ fn waits_following_with_a_filter_shows_only_what_it_lets_through() {
     };
     let (out, _, _, result) = live(session, &query);
     assert_eq!(assert_ok!("the followed log", result), Ended::Session);
-    let shown_warn = |message: &str| {
-        let mut text = String::new();
-        text_line(&mut text, &bare(Level::Warn, message), wall0(), &style());
-        text
-    };
+    let shown_warn = |message: &str| plain_text(&bare(Level::Warn, message), wall0());
     assert_eq!(out, [shown_warn("w1"), shown_warn("w2")].concat());
 }
 
@@ -184,7 +169,7 @@ fn waits_following_since_an_event_starts_at_its_cycle_and_keeps_all_after() {
     let one = about("one", Some(1), &[7]);
     let script = [
         line("before"),
-        json(&one, Some(wall0())),
+        json_text(&one, Some(wall0())),
         CAUGHT_UP.to_owned(),
         line("after"),
     ]
@@ -197,9 +182,7 @@ fn waits_following_since_an_event_starts_at_its_cycle_and_keeps_all_after() {
     };
     let (out, _, _, result) = live(session, &query);
     assert_eq!(assert_ok!("the followed log", result), Ended::Session);
-    let mut first = String::new();
-    text_line(&mut first, &one, wall0(), &style());
-    assert_eq!(out, [first, shown("after")].concat());
+    assert_eq!(out, [plain_text(&one, wall0()), shown("after")].concat());
 }
 
 #[test]
@@ -412,7 +395,7 @@ fn waits_following_stops_when_its_reader_goes() {
         first,
         &mut watch,
         &query,
-        &style(),
+        &PLAIN,
         &mut Gone,
         &mut |note| notes.push(note),
         &mut || true,
@@ -455,7 +438,7 @@ fn follow(
         Found::None => None,
         Found::Several(displays) => panic!("one session or none, not {displays:?}"),
     };
-    let result = follow_sessions(first, watch, &query, &style(), &mut out, note, more);
+    let result = follow_sessions(first, watch, &query, &PLAIN, &mut out, note, more);
     (String::from_utf8_lossy(&out).into_owned(), result)
 }
 

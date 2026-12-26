@@ -15,11 +15,11 @@ use std::time::Duration;
 
 use serde_json::json;
 use test_assert::{assert_ok, assert_some, assert_that, hint};
-use wmonad_comp::log::{Draft, Level, Value, read_line};
+use wmonad_comp::log::{Draft, Level, Value};
 use wmonad_test_support::binary::Binary;
 use wmonad_test_support::client::Client;
 use wmonad_test_support::control::Control;
-use wmonad_test_support::log::field;
+use wmonad_test_support::log::{field, read_session_log, session_log_file};
 use wmonad_test_support::wm::FakeWmProgram;
 use wmonad_test_support::wm::modes::serve_as_wm;
 use wmonad_test_support::xvfb::Xvfb;
@@ -55,18 +55,6 @@ fn role_the_wm() {
 #[track_caller]
 fn ask(control: &mut Control, request: &serde_json::Value) -> serde_json::Value {
     control.ask_waiting(&request.to_string(), WAIT)
-}
-
-/// The records of the session log `file`, oldest first.
-#[track_caller]
-fn session_log(file: &Path) -> Vec<Draft> {
-    let text = assert_ok!("the session log", std::fs::read_to_string(file));
-    text.lines()
-        .map(|line| {
-            let stored = assert_ok!("a line of the session log", read_line(line));
-            stored.record.draft().clone()
-        })
-        .collect()
 }
 
 /// The `took_us` of each record among `records` that says `message`, in
@@ -160,7 +148,7 @@ fn waits_the_nested_compositor_reads_the_wm_answer_between_frames() {
         &frames,
         |frames| *frames >= WINDOWS,
     );
-    let records = session_log(&state.join("wmonad/logs/latest.jsonl"));
+    let records = read_session_log(&session_log_file(&state));
     // winit's clipboard code logs an error for each selection that has no
     // owner, and Xvfb, with no other client, owns none. Its other errors
     // still count.
