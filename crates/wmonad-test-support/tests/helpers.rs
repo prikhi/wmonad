@@ -219,6 +219,30 @@ fn waits_a_binary_that_exits_before_it_listens_fails_with_its_status_and_stderr(
     assert_contains!("the failure's message", "no-display", &message);
 }
 
+#[test]
+fn waits_a_binary_logs_at_info_with_no_wayland_display_unless_its_set_up_says() {
+    let script = r#"echo "display=${WAYLAND_DISPLAY-unset} log=$WMONAD_LOG" >&2; exit 3"#;
+    let mut default = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", script]);
+    });
+    assert_contains!(
+        "the defaults, which drop any display this test has",
+        "display=unset log=info",
+        &socket_failure(&mut default, Duration::from_secs(10))
+    );
+    let mut set = Binary::spawn("/bin/sh", |command| {
+        command
+            .args(["-c", script])
+            .env("WAYLAND_DISPLAY", "/run/host-socket")
+            .env("WMONAD_LOG", "debug");
+    });
+    assert_contains!(
+        "what the set-up set",
+        "display=/run/host-socket log=debug",
+        &socket_failure(&mut set, Duration::from_secs(10))
+    );
+}
+
 /// What waiting `wait` for the socket of `binary`, which never makes one,
 /// failed with.
 #[track_caller]

@@ -23,6 +23,15 @@ use wmonad_comp::headless::Headless;
 
 use crate::process::readable;
 
+/// A window that [`Client::open_drawn_window`] opened and drew.
+#[derive(Debug)]
+pub struct DrawnWindow {
+    /// Its surface, which shows its buffer.
+    pub surface: wl_surface::WlSurface,
+    /// Its xdg toplevel.
+    pub toplevel: xdg_toplevel::XdgToplevel,
+}
+
 /// What the test client has seen.
 #[derive(Debug, Default)]
 pub struct Seen {
@@ -322,7 +331,7 @@ impl Client {
     ///
     /// When the buffer's memory cannot be made, or the connection fails.
     #[track_caller]
-    pub fn open_drawn_window(&mut self, fallback: (i32, i32)) -> xdg_toplevel::XdgToplevel {
+    pub fn open_drawn_window(&mut self, fallback: (i32, i32)) -> DrawnWindow {
         let (surface, toplevel) = self.create_toplevel(None);
         self.roundtrip();
         let (width, height) = match self.seen.sizes.last() {
@@ -355,7 +364,22 @@ impl Client {
         surface.commit();
         self.buffers.push((memory, pool, buffer));
         self.roundtrip();
-        toplevel
+        DrawnWindow { surface, toplevel }
+    }
+
+    /// Draw `window`'s next frame on the compositor in another process: its
+    /// whole buffer again, with a frame callback asked for, as a client
+    /// does once the last frame's callback came.
+    ///
+    /// # Panics
+    ///
+    /// When the connection fails.
+    #[track_caller]
+    pub fn draw_next_frame(&mut self, window: &DrawnWindow) {
+        window.surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
+        window.surface.frame(&self.queue.handle(), ());
+        window.surface.commit();
+        assert_ok!("the flush", self.conn.flush());
     }
 
     /// Let the server and then the client handle what the other sent.
