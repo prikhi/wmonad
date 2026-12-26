@@ -231,6 +231,7 @@ test-suite wmonad-test
     LogTest
     ManageTest
     ModelFocusTest
+    ModelMoveTest
     ModelTagsTest
     ModelTest
     ProtocolTest

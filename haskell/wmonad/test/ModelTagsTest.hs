@@ -123,7 +123,8 @@ named model op = case op of
     Open _ w _ tag -> ([tag], Just w)
     OpenLanded _ _ w _ -> (maybe [] (`viewedOn` model) (focusedOutput model), Just w)
     Close _ w -> (tagsNow w, Just w)
-    Move _ _ tag w -> (tag : tagsNow w, Just w)
+    MoveToTag _ _ tag w -> (tag : tagsNow w, Just w)
+    MoveFocused _ _ tag -> ([tag], Nothing)
     ToggleTag _ _ tag w -> ([tag], Just w)
     CloseHere _ _ w -> (tagsNow w, Just w)
   where
@@ -156,7 +157,7 @@ otherTagsUntouched = property $ do
         if changeTag change `elem` tags then pure () else annotateShow (changeTag change) >> changeWas change === changeIs change
   where
     isToggle = \case ToggleTag{} -> True; _ -> False
-    isMove = \case Move{} -> True; _ -> False
+    isMove = \case MoveToTag{} -> True; _ -> False
 
 othersKeepOrder :: Property
 othersKeepOrder = property $ do
@@ -164,7 +165,12 @@ othersKeepOrder = property $ do
     op <- forAll (genOpOn model)
     let after = applyOp model op
         without = maybe id (\w -> filter (/= w)) (snd (named model op))
-    for_ (tagsAcross model after) $ \change ->
+        -- A move reorders its own tag, and a trade moves two windows there;
+        -- ModelMoveTest checks that order against each move's reference.
+        reordered = case op of
+            MoveFocused _ _ tag -> [tag]
+            _ -> []
+    for_ (filter ((`notElem` reordered) . changeTag) (tagsAcross model after)) $ \change ->
         annotateShow (changeTag change) >> without (fst (changeWas change)) === without (fst (changeIs change))
 
 toggleTwice :: Property
