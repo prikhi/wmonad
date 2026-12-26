@@ -790,8 +790,8 @@ impl Comp {
             .into_iter()
             .map(|window| {
                 json!({
-                    "app_id": window.app_id,
-                    "title": window.title,
+                    "app_id": window.names.app_id,
+                    "title": window.names.title,
                     "geometry": window.place.map(rectangle),
                 })
             })

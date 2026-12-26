@@ -12,6 +12,7 @@ use wayland_protocols::wp::primary_selection::zv1::client::{
 };
 use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wmonad_comp::headless::Headless;
+use wmonad_comp::protocols::{Backends, ROWS, Row, Scope};
 use wmonad_test_support::client::Client;
 
 /// The MIME type the tests' selections offer.
@@ -25,33 +26,44 @@ fn primary_device_of(client: &Client) -> primary_device::ZwpPrimarySelectionDevi
     manager.get_device(&seat, &client.queue_handle(), ())
 }
 
+/// The interface and version of each global that `rows` says a client of
+/// the headless backend sees with `outputs` outputs, sorted.
+fn advertised(rows: &[Row], outputs: usize) -> Vec<(String, u32)> {
+    let mut globals: Vec<(String, u32)> = rows
+        .iter()
+        .filter(|row| match row.backends {
+            Backends::Every => true,
+        })
+        .flat_map(|row| {
+            let count = match row.scope {
+                Scope::Session => 1,
+                Scope::EachOutput => outputs,
+            };
+            std::iter::repeat_n((row.interface.to_owned(), row.version), count)
+        })
+        .collect();
+    globals.sort_unstable();
+    globals
+}
+
+/// A client of the headless compositor with two outputs sees each row's
+/// global at its version, a session row's once and an output row's once for
+/// each output, and nothing else: a global with no row fails, and so does
+/// a row with no global or a version Smithay changed.
 #[test]
-fn the_compositor_advertises_each_global_once() {
-    let mut headless = Headless::new(1).expect("headless");
+fn the_compositor_advertises_each_row_once_per_its_scope_and_nothing_else() {
+    let mut headless = Headless::new(2).expect("headless");
     let client = Client::connect(&mut headless);
-    let mut interfaces: Vec<&str> = client
+    let mut seen: Vec<(String, u32)> = client
         .seen()
         .globals
         .iter()
-        .map(|(_, interface, _)| interface.as_str())
+        .map(|(_, interface, version)| (interface.clone(), *version))
         .collect();
-    interfaces.sort_unstable();
-    assert_eq!(
-        interfaces,
-        [
-            "wl_compositor",
-            "wl_data_device_manager",
-            "wl_output",
-            "wl_seat",
-            "wl_shm",
-            "wl_subcompositor",
-            "wp_presentation",
-            "wp_viewporter",
-            "xdg_wm_base",
-            "zwp_primary_selection_device_manager_v1",
-            "zxdg_output_manager_v1",
-        ]
-    );
+    seen.sort_unstable();
+    assert_eq!(seen, advertised(&ROWS, 2));
+    // Positive control: one output fewer is one `wl_output` fewer.
+    assert_ne!(advertised(&ROWS, 2), advertised(&ROWS, 1));
 }
 
 #[test]

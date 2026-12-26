@@ -177,7 +177,7 @@ impl Headless {
     /// How many client windows are mapped.
     #[must_use]
     pub fn windows(&self) -> usize {
-        self.session.comp.space.elements().count()
+        self.session.comp.mapped_windows()
     }
 
     /// Connect a client over one end of a socket pair.

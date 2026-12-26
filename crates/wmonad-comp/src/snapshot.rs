@@ -22,24 +22,19 @@
 
 use std::fmt::Write as _;
 
-use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Point, Rectangle};
 
-use crate::held::{HeldWindow, configured_size};
+use crate::held::HeldWindow;
 use crate::state::Comp;
 
 /// The snapshot of what `comp` holds.
 pub(crate) fn snapshot(comp: &Comp) -> String {
-    let focus = comp
-        .seat
-        .get_keyboard()
-        .and_then(|keyboard| keyboard.current_focus());
     let outputs: Vec<(String, Rectangle<i32, Logical>)> = comp
         .held_outputs()
         .into_iter()
         .filter_map(|output| output.place.map(|place| (output.name, place)))
         .collect();
-    let mut placed: Vec<Vec<Shown<'_>>> = outputs.iter().map(|_| Vec::new()).collect();
+    let mut placed: Vec<Vec<Shown>> = outputs.iter().map(|_| Vec::new()).collect();
     let mut unplaced = Vec::new();
     for held in comp.held_windows() {
         let Some(place) = held.place else {
@@ -59,24 +54,18 @@ pub(crate) fn snapshot(comp: &Comp) -> String {
     for ((name, output), windows) in outputs.iter().zip(placed) {
         // Writing to a `String` cannot fail.
         writeln!(text, "output {name} {}x{}", output.size.w, output.size.h).unwrap_or_default();
-        write_windows(&mut text, &mut number, windows, output.loc, focus.as_ref());
+        write_windows(&mut text, &mut number, windows, output.loc);
     }
     if !unplaced.is_empty() {
         text.push_str("no output\n");
-        write_windows(
-            &mut text,
-            &mut number,
-            unplaced,
-            Point::default(),
-            focus.as_ref(),
-        );
+        write_windows(&mut text, &mut number, unplaced, Point::default());
     }
     text
 }
 
 /// A window with a place in the global space.
-struct Shown<'a> {
-    held: HeldWindow<'a>,
+struct Shown {
+    held: HeldWindow,
     place: Rectangle<i32, Logical>,
 }
 
@@ -85,29 +74,24 @@ struct Shown<'a> {
 fn write_windows(
     text: &mut String,
     number: &mut usize,
-    mut windows: Vec<Shown<'_>>,
+    mut windows: Vec<Shown>,
     origin: Point<i32, Logical>,
-    focus: Option<&WlSurface>,
 ) {
     // A stable sort, so windows at one place keep their stacking order.
     windows.sort_by_key(|shown| (shown.place.loc.y, shown.place.loc.x));
     for Shown { held, place } in windows {
         *number += 1;
         let at = place.loc - origin;
-        let size = configured_size(held.window).unwrap_or(place.size);
-        let focused = held
-            .window
-            .toplevel()
-            .is_some_and(|toplevel| focus == Some(toplevel.wl_surface()));
+        let size = held.configured.unwrap_or(place.size);
         writeln!(
             text,
             "  win {}#{number} [{},{} {}x{}]{}",
-            held.app_id.as_deref().unwrap_or("?"),
+            held.names.app_id.as_deref().unwrap_or("?"),
             at.x,
             at.y,
             size.w,
             size.h,
-            if focused { " focused" } else { "" }
+            if held.focused { " focused" } else { "" }
         )
         .unwrap_or_default();
     }

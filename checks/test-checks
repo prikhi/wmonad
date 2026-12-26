@@ -2,7 +2,7 @@
 # Table tests for the lint settings: .hlint.yaml, checks/hlint-core.yaml,
 # checks/hlint-runtime.yaml, the workspace lints, clippy.toml, deny.toml,
 # .jscpd.json, checks/ast-grep-call-stack.yaml and
-# checks/ast-grep-fake-wm.yaml,
+# checks/ast-grep-fake-wm.yaml and checks/ast-grep-smithay-boundary.yaml,
 # each run through its tool.
 # Each case either passes or names the reason it must be refused, so a case
 # only counts as caught when the rule it targets catches it. The checks
@@ -366,6 +366,14 @@ fakewm() {
     astgrep ast-grep-fake-wm.yaml rs "$want" "$2" "$3"
 }
 
+# The rule of `ast-grep-smithay-boundary` on one Rust file: $1 pass or
+# refuse, $2 case name, $3 file text.
+boundary() {
+    local want=$1
+    [[ $want == pass ]] || want="names Smithay's protocol code"
+    astgrep ast-grep-smithay-boundary.yaml rs "$want" "$2" "$3"
+}
+
 callstack pass "a helper with HasCallStack" \
     $'good :: (HasCallStack) => Int -> IO ()\ngood x = x @?= 3'
 callstack pass "HasCallStack among other constraints" \
@@ -444,6 +452,38 @@ fakewm pass "the type named in a signature, a call and a macro" \
     $'fn link(p: &FakeWmProgram) -> WmCommand {\n    p.command()\n}\nfn t() {\n    let c: Vec<WmCommand> = vec![WmCommand::from(x), f(WmCommand)];\n}'
 fakewm pass "another struct written out" \
     $'fn t() {\n    let s = WmCommandish { a: 1 };\n    let v = vec![Settings { a: 1 }];\n}'
+
+for path in wayland::compositor::with_states desktop::Window output::Output \
+    reexports::wayland_server::DisplayHandle \
+    reexports::wayland_protocols::xdg::shell::server::xdg_toplevel; do
+    boundary refuse "a use of smithay::$path" "use smithay::$path;"
+done
+boundary refuse "a use of a whole protocol module" 'use smithay::desktop;'
+boundary refuse "a braced use under a protocol module" \
+    'use smithay::wayland::shell::xdg::{ToplevelSurface, XdgShellState};'
+boundary refuse "a path written out in code" \
+    $'fn t(s: &Surface) {\n    let w = smithay::desktop::Window::new_wayland_window(s.clone());\n}'
+boundary refuse "a path in a type" $'struct S {\n    space: smithay::desktop::Space<W>,\n}'
+boundary pass "Smithay's value types, event loop and keyboard" \
+    $'use smithay::utils::{Logical, Rectangle};\nuse smithay::reexports::calloop::LoopHandle;\nuse smithay::input::keyboard::Keycode;\nuse smithay::backend::input::KeyState;'
+boundary pass "the compositor's own adapters" \
+    $'use crate::protocols::windows::Windows;\nfn t(c: &mut Comp) {\n    c.place_window(1, rect);\n}'
+boundary pass "a protocol path in a comment or a string" \
+    $'// smithay::wayland::compositor holds it.\nconst S: &str = "smithay::desktop::Window";'
+boundary pass "a crate whose name starts the same" 'use smithay_extra::wayland::Thing;'
+boundary refuse "an item under smithay's braces" \
+    'use smithay::{desktop::Window, utils::Rectangle};'
+boundary refuse "a protocol module under smithay's braces" 'use smithay::{desktop};'
+boundary refuse "an item under smithay::reexports' braces" \
+    'use smithay::reexports::{calloop::LoopHandle, wayland_server::Display};'
+boundary pass "value types under smithay's braces" \
+    'use smithay::{input::Seat, utils::Rectangle};'
+boundary pass "protocol-like names under another crate's braces" \
+    'use other::{desktop::Thing, output::Out, wayland_server::Display};'
+boundary pass "only the event loop under smithay::reexports' braces" \
+    'use smithay::reexports::{calloop::LoopHandle, rustix::fs};'
+boundary pass "a module whose name starts as a protocol module's does" \
+    $'use smithay::wayland_extra::Thing;\nuse smithay::outputs::Other;\nuse smithay::reexports::wayland_serverless::X;'
 
 hlintjudge
 

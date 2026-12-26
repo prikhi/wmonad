@@ -1,5 +1,8 @@
-//! The compositor's windows by id. The compositor owns the facts about its
-//! windows (`docs/architecture.md`, section 4.4), with or without a WM.
+//! The window registry: the compositor's windows by id, the one map
+//! between Smithay's windows and wmonad's window ids (ADR 0043). The
+//! compositor owns the facts about its windows (`docs/architecture.md`,
+//! section 4.4), with or without a WM; the rest of it names a window by
+//! its id alone.
 //!
 //! A window gets its id at its first commit, when the client has set its
 //! title and app id, and keeps it for the session; no other window ever
@@ -51,9 +54,12 @@ impl Windows {
             .map(|(id, window)| (*id, window))
     }
 
-    /// Forget the window with the id `id`, which closed.
-    pub(crate) fn remove(&mut self, id: u64) {
+    /// Forget the open window whose toplevel is `surface`, which closed,
+    /// and return its id.
+    pub(crate) fn remove_surface(&mut self, surface: &WlSurface) -> Option<u64> {
+        let (id, _) = self.by_surface(surface)?;
         self.by_id.remove(&id);
+        Some(id)
     }
 
     /// Whether the id `id` was given out: ids go out in order from 1 and
