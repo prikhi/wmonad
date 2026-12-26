@@ -41,6 +41,7 @@ tests =
         [ testProperty "a model saved and restored onto its snapshot is the same model" roundTrip
         , testProperty "a window the state does not place lands, and the others keep their tags and order" othersLand
         , testCase "with 50 windows opening during the restart, the others keep their tags and order" underLoad
+        , testProperty "with 50 windows opening during the restart, every window from before keeps its tags and order" crowdedRoundTrip
         , testCase "a state of another version, or of no version, is refused" refused
         , testCase "a state the WM cannot read leaves the model the snapshot built, with a warning" unreadableRebuilds
         , testCase "a tag's layout moves by its name to its place in the new list" layoutsByName
@@ -107,6 +108,26 @@ othersLand = property $ do
     windowIds back === windowIds model
     for_ placed $ \w -> tagsOf w back === tagsOf w model
     for_ [t | t <- tagIds model, tagOutput t `elem` outputIds model] $ \t -> ofPlaced (windowsOn t back) === ofPlaced (windowsOn t model)
+
+{- | Under load: with 50 windows that opened during the restart in the
+snapshot, every window from before keeps its tags and its place in each
+tag's order among the windows from before.
+-}
+crowdedRoundTrip :: Property
+crowdedRoundTrip = property $ do
+    model <- forAll genModel
+    let everyHome = all (home model) (windowIds model)
+        tagsShown = [t | t <- tagIds model, tagOutput t `elem` outputIds model]
+    cover 30 "every window is placed on a connected output" everyHome
+    cover 10 "a window from before is on two tags" (any (\w -> maybe False ((> 1) . length) (tagsOf w model)) (windowIds model))
+    when everyHome $ do
+        let fresh = take 50 [w | n <- [1 ..], let w = window n, w `notElem` windowIds model]
+            crowded = foldl (\built w -> fromRight built (openWindow defaultArrival landFirstViewed w (plainProps "new") built)) (snapshotOf model) fresh
+            back = restoredOnto crowded model
+            before = filter (`elem` windowIds model)
+        length (windowIds back) === length (windowIds model) + 50
+        for_ (windowIds model) $ \w -> tagsOf w back === tagsOf w model
+        for_ tagsShown $ \t -> fmap before (windowsOn t back) === windowsOn t model
 
 -- | Windows 3, 1 and 2 opened in that order on @term@, each the master as it opened.
 openedOutOfOrder :: Model
@@ -222,5 +243,5 @@ handedOnUnderLoad = do
     alone <- nextWm Nothing snapshot
     assertBool "the order of the three without the state differs" (three alone /= three laidOut)
   where
-    placed commands = [W.setGeometryWindow geometry | S.CommandSetGeometry geometry <- commands]
+    placed answer = [W.setGeometryWindow geometry | S.CommandSetGeometry geometry <- answer]
     three = filter (`elem` [1, 2, 3]) . placed
