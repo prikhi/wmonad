@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use smithay::backend::input::{InputTime, KeyState};
 use smithay::reexports::calloop::generic::Generic;
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
 use smithay::reexports::wayland_server::{Client, Display};
 use smithay::utils::Transform;
@@ -22,6 +23,7 @@ use crate::chords::{ReservedAction, ReservedChords};
 use crate::control::{self, ControlError, ControlSocket};
 use crate::error::{BackendError, HeadlessError};
 use crate::log::{Clock, FloodPolicy};
+use crate::outputs::made_up_frame_period;
 use crate::state::{ClientState, Comp, Session};
 use crate::wm::exchange::Agreed;
 use crate::wm::supervisor::WmCommand;
@@ -257,7 +259,10 @@ impl Headless {
     }
 
     /// Listen on a new Wayland socket and its control socket, run until the
-    /// quit chord or a quit request, and return.
+    /// quit chord or a quit request, and return. Each refresh of the
+    /// virtual outputs, every client that asked for a frame callback gets
+    /// one, as from a real output's repaint, so clients that wait for it
+    /// before they draw again keep drawing.
     ///
     /// # Errors
     ///
@@ -292,6 +297,16 @@ impl Headless {
                     Ok(PostAction::Continue)
                 },
             )
+            .map_err(|e| BackendError::EventLoop(e.error))?;
+        let period = made_up_frame_period();
+        handle
+            .insert_source(Timer::from_duration(period), move |_, (), session| {
+                let comp = &session.comp;
+                for output in &comp.outputs {
+                    comp.send_frames(&output.output);
+                }
+                TimeoutAction::ToDuration(period)
+            })
             .map_err(|e| BackendError::EventLoop(e.error))?;
         info!(socket = ?name, "headless compositor listening");
         self.event_loop

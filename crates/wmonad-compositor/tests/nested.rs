@@ -1,5 +1,6 @@
-//! The nested backend in a real window, on Xvfb with Mesa's software
-//! renderer (#570, #595). Its event loop must serve the WM between
+//! The nested backend in a real window, with Mesa's software renderer
+//! (#570, #595): on Xvfb, an X11 host, and on wmonad's own headless
+//! compositor, a Wayland host. Its event loop must serve the WM between
 //! frames: a manage cycle's round trip, which the compositor logs as
 //! `comp.wm.cycle` at debug, measures the WM and the socket, not frames.
 //! Before #570's fix the loop went from frame to frame, and a cycle took
@@ -10,13 +11,13 @@
 //! This test binary, started again in the role test below, is the WM:
 //! it answers every cycle with the column layout.
 
-use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 
 use serde_json::json;
 use test_assert::{assert_ok, assert_some, assert_that, hint};
 use wmonad_comp::log::{Draft, Level, Value};
-use wmonad_test_support::binary::Binary;
+use wmonad_test_support::binary::{Binary, wayland_socket};
 use wmonad_test_support::client::Client;
 use wmonad_test_support::control::Control;
 use wmonad_test_support::log::{field, read_session_log, session_log_file};
@@ -72,19 +73,84 @@ fn took_us(records: &[Draft], message: &str) -> Vec<u64> {
     times
 }
 
+/// Where the nested compositor's window opens.
+enum Host {
+    /// An X server with no screen.
+    X11(Xvfb),
+    /// wmonad's own compositor, headless, as a Wayland host.
+    Wayland(Binary),
+}
+
+impl Host {
+    /// Point the nested compositor's `command` at this host, and at no
+    /// other display.
+    fn show_on(&mut self, command: &mut Command) {
+        match self {
+            Self::X11(xvfb) => {
+                command.env("DISPLAY", xvfb.display());
+            }
+            Self::Wayland(host) => {
+                command
+                    .env("WAYLAND_DISPLAY", wayland_socket(&host.socket(WAIT)))
+                    .env_remove("DISPLAY");
+            }
+        }
+    }
+
+    /// Check that the nested window opened on this host. Only wmonad's own
+    /// host can say which windows it holds; Xvfb's cannot open elsewhere,
+    /// with no other display set.
+    #[track_caller]
+    fn holds_the_nested_window(&mut self) {
+        if let Self::Wayland(host) = self {
+            let mut control = Control::connect(&host.socket(WAIT));
+            let state = ask(&mut control, &json!({"request": "dump-state"}));
+            let titles: Vec<&serde_json::Value> = state["windows"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|window| &window["title"])
+                .collect();
+            assert_eq!(titles, [&json!("wmonad")], "the host's windows: {state}");
+        }
+    }
+
+    /// What the host wrote to its stderr, for a failure's message.
+    fn stderr(&self) -> String {
+        match self {
+            Self::X11(xvfb) => xvfb.stderr(),
+            Self::Wayland(host) => host.stderr(),
+        }
+    }
+}
+
 #[test]
-fn waits_the_nested_compositor_reads_the_wm_answer_between_frames() {
-    let xvfb = Xvfb::start(WAIT);
+fn waits_on_x11_the_nested_compositor_reads_the_wm_answer_between_frames() {
+    reads_the_wm_answer_between_frames(Host::X11(Xvfb::start(WAIT)));
+}
+
+#[test]
+fn waits_on_wayland_the_nested_compositor_reads_the_wm_answer_between_frames() {
+    let host = Binary::spawn(env!("CARGO_BIN_EXE_wmonad-compositor"), |command| {
+        command.args(["--headless", "1"]);
+    });
+    reads_the_wm_answer_between_frames(Host::Wayland(host));
+}
+
+/// Open the nested compositor on `host` with this binary as its WM, open
+/// windows one at a time, and check from its session log that the WM's
+/// answers were read between frames and that it drew.
+fn reads_the_wm_answer_between_frames(mut host: Host) {
     let scratch = assert_ok!("a scratch folder", tempfile::tempdir());
     let state = scratch.path().join("state");
     let wm = FakeWmProgram::this_test(ROLE, &scratch.path().join("pids")).command_under_child();
     let mut compositor = Binary::spawn(env!("CARGO_BIN_EXE_wmonad-compositor"), |command| {
+        host.show_on(command);
         command
             .arg("--nested")
             .arg("--wm")
             .arg(&wm.program)
             .args(&wm.args)
-            .env("DISPLAY", xvfb.display())
             .env("XDG_STATE_HOME", &state)
             .env("LIBGL_ALWAYS_SOFTWARE", "1");
     });
@@ -102,26 +168,15 @@ fn waits_the_nested_compositor_reads_the_wm_answer_between_frames() {
     .unwrap_or_else(|_| {
         let status = compositor.wait();
         panic!(
-            "the compositor went away ({status:?}); its stderr:\n{}\nXvfb's stderr:\n{}\nLD_LIBRARY_PATH set: {}",
+            "the compositor went away ({status:?}); its stderr:\n{}\nthe host's stderr:\n{}\nLD_LIBRARY_PATH set: {}",
             compositor.stderr(),
-            xvfb.stderr(),
+            host.stderr(),
             std::env::var_os("LD_LIBRARY_PATH").is_some()
         )
     });
     assert_eq!(set["reply"], "log-level", "{set}");
 
-    // The Wayland socket sits in the runtime folder, named as the control
-    // socket is without its extension.
-    let wayland: PathBuf = assert_ok!(
-        "the runtime folder",
-        socket
-            .parent()
-            .and_then(Path::parent)
-            .zip(socket.file_stem())
-            .map(|(runtime, name)| runtime.join(name))
-            .ok_or("the control socket's path has no runtime folder")
-    );
-    let mut client = Client::connect_to(&wayland);
+    let mut client = Client::connect_to(&wayland_socket(&socket));
     let settled = json!({"request": "settled"});
     for _ in 0..WINDOWS {
         client.open_drawn_window((640, 480));
@@ -130,6 +185,7 @@ fn waits_the_nested_compositor_reads_the_wm_answer_between_frames() {
     // The last window's frame comes with the next frame drawn.
     client.wait_until(WAIT, |seen| seen.frames >= WINDOWS);
     let frames = client.seen().frames;
+    host.holds_the_nested_window();
     assert_eq!(
         ask(&mut control, &json!({"request": "quit"}))["reply"],
         "quit"

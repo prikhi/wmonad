@@ -82,7 +82,7 @@
         // {
           # The xtask checks' tests make git repositories, the fake WMs
           # run under util-linux's setpriv, and the nested compositor's
-          # test draws on Xvfb.
+          # test draws on Xvfb and on the headless compositor.
           nativeCheckInputs = [
             pkgs.git
             pkgs.util-linux

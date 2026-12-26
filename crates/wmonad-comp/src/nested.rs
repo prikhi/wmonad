@@ -29,6 +29,7 @@ use tracing::{info, trace, warn};
 use crate::chords::{ReservedChords, parse_mod};
 use crate::control;
 use crate::error::{BackendError, NestedError, NestedModError};
+use crate::outputs::frame_period;
 use crate::state::{ClientState, Comp, Session};
 use crate::wm::supervisor::WmCommand;
 
@@ -229,16 +230,6 @@ fn fastest_refresh(rates: Vec<u32>) -> i32 {
         .map_or(0, |mhz| i32::try_from(mhz).unwrap_or(i32::MAX))
 }
 
-/// One refresh period of an output that refreshes `refresh_mhz` times in
-/// 1000 seconds, or of 60 Hz when it names no rate.
-fn frame_period(refresh_mhz: i32) -> Duration {
-    const NANOS_MHZ: u64 = 1_000_000_000_000;
-    match u64::try_from(refresh_mhz) {
-        Ok(mhz) if mhz > 0 => Duration::from_nanos(NANOS_MHZ / mhz),
-        _ => Duration::from_nanos(NANOS_MHZ / 60_000),
-    }
-}
-
 /// What drawing the nested output keeps from one frame to the next.
 struct Drawing {
     /// What changed on the output since each buffer was shown.
@@ -306,11 +297,7 @@ fn redraw(
         took_us = u64::try_from(elapsed.saturating_sub(began).as_micros()).unwrap_or(u64::MAX),
         shown, "drew the nested output"
     );
-    for window in comp.space.elements() {
-        window.send_frame(output, elapsed, Some(Duration::ZERO), |_, _| {
-            Some(output.clone())
-        });
-    }
+    comp.send_frames(output);
     comp.space.refresh();
     comp.popups.cleanup();
 }
@@ -321,9 +308,10 @@ mod tests {
     use std::os::unix::ffi::OsStrExt as _;
     use std::time::Duration;
 
-    use super::{chords_from, fastest_refresh, frame_period};
+    use super::{chords_from, fastest_refresh};
     use crate::chords::{ModError, Mods, ReservedChords};
     use crate::error::NestedModError;
+    use crate::outputs::frame_period;
 
     #[test]
     fn a_frame_lasts_one_refresh_of_the_output() {
