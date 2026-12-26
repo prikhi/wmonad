@@ -27,6 +27,7 @@ use wayland_client::protocol::{
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum};
 use wayland_client::{DispatchError, event_created_child};
+use wayland_protocols::wp::presentation_time::client::{wp_presentation, wp_presentation_feedback};
 use wayland_protocols::wp::primary_selection::zv1::client::{
     zwp_primary_selection_device_manager_v1 as primary_manager,
     zwp_primary_selection_device_v1 as primary_device,
@@ -46,6 +47,17 @@ pub struct DrawnWindow {
     pub surface: wl_surface::WlSurface,
     /// Its xdg toplevel.
     pub toplevel: xdg_toplevel::XdgToplevel,
+}
+
+/// What a presentation feedback said of a frame that was presented.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Presented {
+    /// When the frame was presented, on the clock the compositor named.
+    pub time: Duration,
+    /// How long one refresh of the output takes; zero when unknown.
+    pub refresh: Duration,
+    /// The output's refresh count at that frame.
+    pub seq: u64,
 }
 
 /// What the test client has seen.
@@ -77,6 +89,15 @@ pub struct Seen {
     /// Each request to send this client's primary selection: the MIME type
     /// and the end of a pipe to write it to, oldest first.
     pub primary_sends: Vec<(String, OwnedFd)>,
+    /// The clock the compositor's presentation times are on, as its
+    /// `wp_presentation` global named it.
+    pub presentation_clock: Option<u32>,
+    /// How many presentation feedbacks said their frame was presented.
+    pub presented: usize,
+    /// What the last feedback that said its frame was presented told.
+    pub last_presented: Option<Presented>,
+    /// How many presentation feedbacks said their frame was discarded.
+    pub discarded: usize,
 }
 
 impl Seen {
@@ -230,6 +251,54 @@ impl Dispatch<wl_callback::WlCallback, ()> for Seen {
 
 wayland_client::delegate_noop!(Seen: ignore primary_manager::ZwpPrimarySelectionDeviceManagerV1);
 wayland_client::delegate_noop!(Seen: ignore wp_viewporter::WpViewporter);
+
+impl Dispatch<wp_presentation::WpPresentation, ()> for Seen {
+    fn event(
+        state: &mut Self,
+        _: &wp_presentation::WpPresentation,
+        event: wp_presentation::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wp_presentation::Event::ClockId { clk_id } = event {
+            state.presentation_clock = Some(clk_id);
+        }
+    }
+}
+
+impl Dispatch<wp_presentation_feedback::WpPresentationFeedback, ()> for Seen {
+    fn event(
+        state: &mut Self,
+        _: &wp_presentation_feedback::WpPresentationFeedback,
+        event: wp_presentation_feedback::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wp_presentation_feedback::Event::Presented {
+                tv_sec_hi,
+                tv_sec_lo,
+                tv_nsec,
+                refresh,
+                seq_hi,
+                seq_lo,
+                ..
+            } => {
+                state.presented += 1;
+                state.last_presented = Some(Presented {
+                    time: Duration::from_secs((u64::from(tv_sec_hi) << 32) | u64::from(tv_sec_lo))
+                        + Duration::from_nanos(u64::from(tv_nsec)),
+                    refresh: Duration::from_nanos(u64::from(refresh)),
+                    seq: (u64::from(seq_hi) << 32) | u64::from(seq_lo),
+                });
+            }
+            wp_presentation_feedback::Event::Discarded => state.discarded += 1,
+            _ => {}
+        }
+    }
+}
 wayland_client::delegate_noop!(Seen: ignore wp_viewport::WpViewport);
 
 impl Dispatch<primary_device::ZwpPrimarySelectionDeviceV1, ()> for Seen {

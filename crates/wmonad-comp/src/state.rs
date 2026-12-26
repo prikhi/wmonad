@@ -11,8 +11,10 @@ use smithay::input::{Seat, SeatState};
 use smithay::reexports::calloop::LoopSignal;
 use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
 use smithay::reexports::wayland_server::{Display, DisplayHandle};
+use smithay::utils::{Clock, ClockSource as _, Monotonic};
 use smithay::wayland::compositor::{CompositorClientState, CompositorState};
 use smithay::wayland::output::OutputManagerState;
+use smithay::wayland::presentation::PresentationState;
 use smithay::wayland::selection::data_device::DataDeviceState;
 use smithay::wayland::selection::primary_selection::PrimarySelectionState;
 use smithay::wayland::shell::xdg::XdgShellState;
@@ -63,6 +65,11 @@ pub(crate) struct Comp {
     /// Kept alive for the `wp_viewporter` global, which lets a client show
     /// its buffer cropped and scaled to a size it picks.
     _viewporter_state: ViewporterState,
+    /// Kept alive for the `wp_presentation` global, which tells a client
+    /// when its frame was shown, on `clock`.
+    _presentation_state: PresentationState,
+    /// The monotonic clock that presentation times are read from.
+    pub(crate) clock: Clock<Monotonic>,
 }
 
 impl Comp {
@@ -86,6 +93,8 @@ impl Comp {
             primary_selection_state: PrimarySelectionState::new::<Self>(&dh),
             _output_manager_state: OutputManagerState::new_with_xdg_output::<Self>(&dh),
             _viewporter_state: ViewporterState::new::<Self>(&dh),
+            _presentation_state: PresentationState::new::<Self>(&dh, Monotonic::ID as u32),
+            clock: Clock::new(),
             display_handle: dh,
             loop_signal,
             started: Instant::now(),

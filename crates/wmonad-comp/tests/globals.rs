@@ -45,6 +45,7 @@ fn the_compositor_advertises_each_global_once() {
             "wl_seat",
             "wl_shm",
             "wl_subcompositor",
+            "wp_presentation",
             "wp_viewporter",
             "xdg_wm_base",
             "zwp_primary_selection_device_manager_v1",
