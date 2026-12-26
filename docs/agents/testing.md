@@ -60,8 +60,11 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
 - A test with Wayland clients of its own waits for the compositor in two
   steps. First a Wayland round trip, so the compositor has read the
   client's requests. Then the control socket's `settled`, so the WM has
-  answered the events they caused. A test that cannot wait this way goes
-  to the owner, since a Wayland global of its own would be its fix.
+  answered the events they caused. A client in another process, such as a
+  real terminal, gets no round trip from the test: turn the compositor's
+  loop until it holds that client's window, then ask `settled`. A test
+  that cannot wait either way goes to the owner, since a Wayland global of
+  its own would be its fix.
 - Some tests wait on something that can hang: a child process, a socket, the
   compositor fixture. Such a test has a timeout. The CI job's
   own limit covers the rest. Never raise a timeout to make a test pass.
