@@ -12,6 +12,7 @@ import FrontDoorTest qualified
 import GuardTest qualified
 import HelloTest qualified
 import IndexedMapTest qualified
+import LayoutCommandsTest qualified
 import LayoutTest qualified
 import LogQueueTest qualified
 import LogTest qualified
@@ -49,6 +50,7 @@ main = do
                     [ ActTest.tests
                     , CoreTest.tests
                     , LayoutTest.tests
+                    , LayoutCommandsTest.tests
                     , LogTest.tests
                     , LogQueueTest.tests
                     , ManageTest.tests

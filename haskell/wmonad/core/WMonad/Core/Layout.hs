@@ -27,6 +27,24 @@ module WMonad.Core.Layout (
     Tiling (..),
     defaultTiling,
 
+    -- * Stepping the master ratio
+    RatioStep (..),
+    Resized (..),
+    RatioEdge (..),
+    stayPut,
+    RatioRange,
+    ratioRange,
+    rangeLow,
+    rangeHigh,
+    clampWithin,
+    clampAndReturn,
+
+    -- * Stepping the master count
+    CountStep (..),
+    CountEdge (..),
+    countStaysPut,
+    countClampsAtZero,
+
     -- * Layouts
     LayoutName,
     mkLayoutName,
@@ -61,6 +79,7 @@ module WMonad.Core.Layout (
 
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import WMonad.Core.ChoiceName (ChoiceName, builtIn)
 import WMonad.Core.Name (NameError, checkName)
@@ -132,6 +151,157 @@ data Tiling = Tiling
 -- | 66% of the screen for one master.
 defaultTiling :: Tiling
 defaultTiling = Tiling{tilingRatio = defaultMasterRatio, tilingMasters = defaultMasterCount}
+
+-- | What a 'RatioEdge' sees when a step changes a tag's master ratio.
+type RatioStep :: Type
+data RatioStep = RatioStep
+    { ratioStepFrom :: !MasterRatio
+    -- ^ The ratio before the step.
+    , ratioStepBy :: !Rational
+    -- ^ What the step adds: above 0 it grows the masters' share, below 0 it shrinks it.
+    , ratioStepHeld :: !(Maybe MasterRatio)
+    -- ^ The ratio that the tag's last step kept for this one, if it kept one.
+    }
+    deriving stock (Eq, Show)
+
+-- | Where a step of the master ratio lands, and the ratio it keeps for the tag's next step.
+type Resized :: Type
+data Resized = Resized
+    { resizedRatio :: !MasterRatio
+    -- ^ The ratio after the step.
+    , resizedHeld :: !(Maybe MasterRatio)
+    -- ^ The ratio the next step sees as 'ratioStepHeld'.
+    }
+    deriving stock (Eq, Show)
+
+{- | What a step of the master ratio does, above all at the edge of the
+range: a named choice (ADR 0015). The command that steps the ratio takes
+it beside the step's size.
+-}
+type RatioEdge :: Type
+data RatioEdge = RatioEdge
+    { ratioEdgeName :: !ChoiceName
+    -- ^ What a config check and the docs call the choice.
+    , ratioEdgeStep :: RatioStep -> Resized
+    -- ^ Where the step lands.
+    }
+
+-- | An edge choice shows as its name.
+instance Show RatioEdge where
+    showsPrec d edge = showParen (d > 10) (showString "RatioEdge " . showsPrec 11 (ratioEdgeName edge))
+
+{- | A step that would reach or pass 0 or 1 does not move the ratio. So
+every ratio a tag reaches is the one it started from plus whole steps,
+and stepping back always returns to it. The choice the stock bindings
+are to take (#51).
+-}
+stayPut :: RatioEdge
+stayPut =
+    RatioEdge
+        { ratioEdgeName = builtIn "stay put"
+        , ratioEdgeStep = \step ->
+            Resized
+                { resizedRatio = fromMaybe (ratioStepFrom step) (masterRatio (ratioValue (ratioStepFrom step) + ratioStepBy step))
+                , resizedHeld = Nothing
+                }
+        }
+
+-- | The least and the greatest master ratio that a clamp keeps to.
+type RatioRange :: Type
+data RatioRange = RatioRange !MasterRatio !MasterRatio
+    deriving stock (Eq, Show)
+
+-- | The ratios from the first to the second, if the first is not above the second.
+ratioRange :: MasterRatio -> MasterRatio -> Maybe RatioRange
+ratioRange low high
+    | ratioValue low <= ratioValue high = Just (RatioRange low high)
+    | otherwise = Nothing
+
+-- | The least ratio of the range.
+rangeLow :: RatioRange -> MasterRatio
+rangeLow (RatioRange low _) = low
+
+-- | The greatest ratio of the range.
+rangeHigh :: RatioRange -> MasterRatio
+rangeHigh (RatioRange _ high) = high
+
+-- | What a 'CountEdge' sees when a step changes a tag's master count.
+type CountStep :: Type
+data CountStep = CountStep
+    { countStepFrom :: !MasterCount
+    -- ^ The count before the step.
+    , countStepBy :: !Int
+    -- ^ What the step adds: above 0 more masters, below 0 fewer.
+    }
+    deriving stock (Eq, Show)
+
+{- | What a step of the master count does when it would go below 0: a
+named choice (ADR 0015). The command that steps the count takes it beside
+the step's size.
+-}
+type CountEdge :: Type
+data CountEdge = CountEdge
+    { countEdgeName :: !ChoiceName
+    -- ^ What a config check and the docs call the choice.
+    , countEdgeStep :: CountStep -> MasterCount
+    -- ^ The count after the step.
+    }
+
+-- | An edge choice shows as its name.
+instance Show CountEdge where
+    showsPrec d edge = showParen (d > 10) (showString "CountEdge " . showsPrec 11 (countEdgeName edge))
+
+{- | A step that would go below 0 does not move the count. So every count a
+tag reaches is the one it started from plus whole steps, and stepping
+back always returns to it. The choice the stock bindings are to take
+(#51).
+-}
+countStaysPut :: CountEdge
+countStaysPut = CountEdge{countEdgeName = builtIn "stay put", countEdgeStep = \step -> fromMaybe (countStepFrom step) (masterCount (countValue (countStepFrom step) + countStepBy step))}
+
+-- | A step that would go below 0 lands on 0, as xmonad's @IncMasterN@ does.
+countClampsAtZero :: CountEdge
+countClampsAtZero = CountEdge{countEdgeName = builtIn "clamp at zero", countEdgeStep = \step -> MasterCount (max 0 (countValue (countStepFrom step) + countStepBy step))}
+
+-- | The ratio nearest to a number inside the range.
+clampTo :: RatioRange -> Rational -> MasterRatio
+clampTo (RatioRange low high) r
+    | r < ratioValue low = low
+    | r > ratioValue high = high
+    | otherwise = MasterRatio r
+
+{- | A step that would leave the range lands on its edge, as xmonad's
+@Tall@ clamps. Stepping back from the edge may then miss every ratio
+reached before.
+-}
+clampWithin :: RatioRange -> RatioEdge
+clampWithin range =
+    RatioEdge
+        { ratioEdgeName = builtIn "clamp"
+        , ratioEdgeStep = \step -> Resized{resizedRatio = clampTo range (ratioValue (ratioStepFrom step) + ratioStepBy step), resizedHeld = Nothing}
+        }
+
+{- | As 'clampWithin', but a step that the clamp cuts short keeps the
+ratio from before it, and the next step back returns to that ratio. A
+step on toward the edge stays there and keeps it. A step from a ratio
+outside the range, such as a config's ratio, only brings it inside, and
+a kept ratio outside the range, as another range's clamp may keep, comes
+back clamped.
+-}
+clampAndReturn :: RatioRange -> RatioEdge
+clampAndReturn range = RatioEdge{ratioEdgeName = builtIn "clamp and return", ratioEdgeStep = step}
+  where
+    step RatioStep{ratioStepFrom = from, ratioStepBy = by, ratioStepHeld = held} = case held of
+        Just before
+            | by /= 0 && signum by == signum (ratioValue before - ratioValue from) -> Resized{resizedRatio = clampTo range (ratioValue before), resizedHeld = Nothing}
+            | otherwise -> Resized{resizedRatio = landed, resizedHeld = held}
+        Nothing
+            | ratioValue landed == ratioValue from + by || landed == from || not inside -> Resized{resizedRatio = landed, resizedHeld = Nothing}
+            | otherwise -> Resized{resizedRatio = landed, resizedHeld = Just from}
+      where
+        landed = clampTo range (ratioValue from + by)
+        -- A ratio from outside the range, as the config's may be, is only brought inside: no step returns to it.
+        inside = clampTo range (ratioValue from) == from
 
 {- | A layout's stable name, such as @tall@. Code and the status bar tell
 layouts apart by it. It is not empty and has no control character.

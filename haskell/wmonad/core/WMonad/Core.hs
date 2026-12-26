@@ -28,6 +28,7 @@ module WMonad.Core (
 
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (listToMaybe)
 import Data.Traversable (mapAccumM)
 import WMonad.Core.Layout (
@@ -64,6 +65,7 @@ import WMonad.Core.Model (
     focusNeighbor,
     focusOn,
     landFirstViewed,
+    layoutOn,
     openWindow,
     outputIds,
     placeWaiting,
@@ -71,6 +73,7 @@ import WMonad.Core.Model (
     removeWindow,
     reseed,
     stampTime,
+    tilingOn,
     viewedIn,
     visibleIn,
  )
@@ -83,9 +86,13 @@ import WMonad.Core.Time (Time (Time))
 type Config :: Type
 data Config = Config
     { configTiling :: !Tiling
-    -- ^ The master ratio and the master count every tag starts with.
+    {- ^ The master ratio and the master count of every tag on which no
+    layout command set its own.
+    -}
     , configLayouts :: !(NonEmpty Layout)
-    -- ^ The layouts a tag can have. Every tag starts with the first.
+    {- ^ The layouts a tag can have, in the order the layout commands step
+    through them. Every tag starts with the first.
+    -}
     , configArrival :: !Arrival
     -- ^ Where a new window lands on its tag, and whether it takes the focus.
     , configDeparture :: !Departure
@@ -200,21 +207,27 @@ apply config kind model = case kind of
         | otherwise = connection
 
 {- | The commands that place every window of the model, as each cycle's
-answer gives them: absolute, so they say where everything is.
+answer gives them: absolute, so they say where everything is. An output
+places its windows with the layout and the tiling of its first viewed
+tag in the config's 'ViewOrder', as if the other viewed tags lent it
+their windows.
 -}
 commands :: Config -> Model -> [Effect]
 commands config model = concat [onOutput output rect | output <- outputIds model, Just rect <- [rectOf output model]]
   where
-    first :| _ = configLayouts config
     -- No window can be fullscreen until the model has that state.
     bordering = Bordering{borderingChoice = configBorders config, borderingOutputs = length (outputIds model), borderingFullscreen = const False}
     onOutput output rect =
         concat
             [ [SetGeometry window (frameRect frame), SetBorder window (frameBorder frame)]
-            | (window, frame) <- arrangeFramed bordering first (configTiling config) rect (visibleIn (configViewOrder config) output model)
+            | (window, frame) <- arrangeFramed bordering layout tiling rect (visibleIn (configViewOrder config) output model)
             ]
             -- In a layout that stacks, only the top window shows, so the focused one goes on top.
-            <> [Raise focus | activeShape rect first == Stacks, Just focus <- [listToMaybe (viewedIn (configViewOrder config) output model) >>= (`focusOn` model)]]
+            <> [Raise focus | activeShape rect layout == Stacks, Just focus <- [firstViewed >>= (`focusOn` model)]]
+      where
+        firstViewed = listToMaybe (viewedIn (configViewOrder config) output model)
+        layout = maybe (NonEmpty.head (configLayouts config)) (\tag -> layoutOn (configLayouts config) tag model) firstViewed
+        tiling = maybe (configTiling config) (\tag -> tilingOn (configTiling config) tag model) firstViewed
 
 -- | Run a list of events from a model, and collect each event's effects and records.
 run :: Config -> Model -> [Event] -> LogW (Model, [[Effect]])

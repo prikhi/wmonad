@@ -17,6 +17,7 @@ module WMonad.Test.Model (
 
     -- * Generated models
     Op (..),
+    testLayouts,
     genOp,
     genOpOn,
     applyOp,
@@ -96,6 +97,9 @@ data Op
     | MoveFocused Direction Move TagId
     | ToggleTag Arrival Departure TagId WindowId
     | CloseHere Departure TagId WindowId
+    | StepLayout Direction TagId
+    | ResizeMaster Rational TagId
+    | AddMasters Int TagId
     deriving stock (Show)
 
 -- | An operation on one of a few windows, tags and outputs, so that operations often meet.
@@ -114,6 +118,9 @@ genOp =
         , (1, MoveFocused <$> Gen.enumBounded <*> genMove <*> genTagId)
         , (6, ToggleTag <$> genArrival <*> genDeparture <*> genTagId <*> genWindowId)
         , (2, CloseHere <$> genDeparture <*> genTagId <*> genWindowId)
+        , (1, StepLayout <$> Gen.enumBounded <*> genTagId)
+        , (1, ResizeMaster <$> Gen.element [-0.1, 0.1] <*> genTagId)
+        , (1, AddMasters <$> Gen.element [-1, 1] <*> genTagId)
         ]
 
 -- | Any place in a tag's order, with or without the focus.
@@ -208,6 +215,13 @@ applyOp model op = case op of
         Right (StaysOpen after) -> after
         Right ClosesWindow -> removeWindow departure w model
         Left _ -> model
+    StepLayout direction tag -> fromRight model (stepTagLayout stepWrapping direction testLayouts tag model)
+    ResizeMaster by tag -> fromRight model (resizeTagMaster stayPut by defaultTiling tag model)
+    AddMasters by tag -> fromRight model (addTagMasters countStaysPut by defaultTiling tag model)
+
+-- | The layout list of the generated models' layout steps: three layouts.
+testLayouts :: NonEmpty Layout
+testLayouts = tall :| [mirror tall, full]
 
 {- | An operation that mostly names a window the model holds and a tag of
 that window's output, so that it is seldom refused. Without it, few
@@ -232,6 +246,8 @@ genOpOn model = case windowIds model of
             , (1, pure (FocusOutput (tagOutput tag)))
             , (2, pure (FocusWindow tag w))
             , (2, MoveFocused <$> Gen.enumBounded <*> genMove <*> pure tag)
+            , (1, pure (StepLayout Forward tag))
+            , (1, pure (ResizeMaster 0.1 tag))
             ]
 
 {- | A model that up to 60 operations built, each drawn by 'genOpOn'. Most

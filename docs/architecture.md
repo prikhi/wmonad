@@ -750,7 +750,9 @@ update :: Config -> Event -> Model -> LogW (Model, [Effect])
   changes the model or the effects.
 
 User actions run in `Act`. `Act` is a pure state monad over the model, an
-effect queue and a trace, with no `IO` and no `MonadIO`. The library
+effect queue and a trace, with no `IO` and no `MonadIO`. It reads the
+config the WM runs, so an action names no copy of a config value (ADR
+0042). The library
 gives `spawn`-style constructors and a command EDSL (embedded
 domain-specific language: a small language built from Haskell values).
 
@@ -980,8 +982,8 @@ A layout is a pure record with five parts:
 - a command handler
 - a versioned state codec
 
-Composition is plain functions (`choose`, `mirror`, `ifWider`, `named`,
-`noBorders`).
+Composition is plain functions (`mirror`, `ifWider`, `named`,
+`noBorders`), and the config's list of layouts is the cycle (ADR 0042).
 They replace xmonad's type-level `Choose` and its `LayoutModifier` class.
 
 A config imports the layouts from `WMonad.Layout`, one module for all
@@ -997,17 +999,36 @@ layouts = ifWider 1050 tall (mirror tall) :| [mirror tall, noBorders full]
 ```
 
 Two of the five parts are built: the name and `arrange`. The three
-shipped layouts keep no state of their own. A layout's state and its
-command handler come with the layout commands (#46), and its codec with
-the locked codecs (#71). `choose` comes with #46 too. Until then the
-config holds a list of layouts.
+shipped layouts keep no state of their own, and answer no command of
+their own. A layout's own state and command handler come with the first
+layout that needs them, such as a config's own layout (#361), and its
+codec with the locked codecs (#71).
 
 The master ratio and the master count are the tiling parameters. They
 belong to the tag and not to a layout, so a change of layout keeps them.
-The config gives the values every tag starts with, in `configTiling`.
-The defaults are 66% of the screen for one master. Until the layout
-commands exist (#46), every tag has those values and the first layout of
-the config's list.
+The config gives the values of every tag that no layout command changed,
+in `configTiling`. The defaults are 66% of the screen for one master.
+
+The layout commands change one tag (ADR 0042). A tag's layout is its
+place in the config's list, which a `Stepping` steps through, as it
+steps through tags: `stepWrapping` goes on from the end to the start, as
+xmonad's `NextLayout` does, and the first layout is one command. A
+master ratio step takes its size and an edge choice, a named choice
+(ADR 0015). `stayPut`, the choice the stock bindings are to take once
+keys can be bound (#51), does not move a ratio that would reach or pass
+0 or 1. So stepping back always returns to the ratio a tag started from.
+`clampWithin` stops at the edge of a
+range, as xmonad's `Tall` does, and `clampAndReturn` stops there too
+but steps back to the ratio from before the clamp. A master count step
+takes an edge choice too, for a step below 0: `countStaysPut`, the one
+the stock bindings are to take, does not move the count, and
+`countClampsAtZero` lands on 0, as xmonad's `IncMasterN` does. The model
+stores only what a command changed: a tag with no ratio or count of its own takes
+the config's. An output that shows several tags tiles with the layout and
+tiling of its first viewed tag in the config's view order. The other
+tags lend it their windows, and the commands act on the focused output's
+first viewed tag. This is fixed, as the meaning of a view of several
+tags. The view order is the config value that picks the first.
 
 Every layout keeps four rules, and the tests hold each shipped layout to
 them. It gives each window one rectangle. Every rectangle is inside the
@@ -1036,9 +1057,10 @@ config can write its own once issue #361 makes that public.
   logical pixels waits for the output config of issue #91, which brings
   the scale.
 - `named` gives its name to a layout, and to every branch of an
-  `ifWider`, so a tag shows one name at any width. Issue #46 keeps a
-  layout's state by its name, and settles there whether two branches may
-  share one.
+  `ifWider`, so a tag shows one name at any width. Across mod+q, a tag
+  finds its layout again by name (#49). Two entries of the list may
+  share a name, and a tag then keeps its place if its name still
+  matches.
 
 Two more things are fixed for reasons of their own. Rectangles are in
 whole pixels and must cover the screen, so one rounding rule decides the
@@ -1079,8 +1101,10 @@ colors.
 
 Struts (space kept free for bars) come from layer-shell exclusive zones.
 
-Commands are a closed `StdCmd` plus named `Custom` commands a layout
-declares. Handlers return `Handled` or `Unhandled reason`. An unhandled
+A layout's own commands are a closed `StdCmd` plus named `Custom`
+commands it declares. The layout commands above change the tag, not its
+layout, so no layout handles them. Handlers return `Handled` or
+`Unhandled reason`. An unhandled
 command is logged and linted, never silently dropped.
 
 Layout state is saved per name and version. So a config edit resets only

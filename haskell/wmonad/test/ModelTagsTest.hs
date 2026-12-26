@@ -127,6 +127,10 @@ named model op = case op of
     MoveFocused _ _ tag -> ([tag], Nothing)
     ToggleTag _ _ tag w -> ([tag], Just w)
     CloseHere _ _ w -> (tagsNow w, Just w)
+    -- A layout command changes no tag's windows or focus.
+    StepLayout _ _ -> ([], Nothing)
+    ResizeMaster _ _ -> ([], Nothing)
+    AddMasters _ _ -> ([], Nothing)
   where
     tagsNow w = maybe [] toList (tagsOf w model)
 

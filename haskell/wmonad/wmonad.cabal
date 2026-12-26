@@ -76,6 +76,7 @@ library core
     WMonad.Core.ChoiceName
     WMonad.Core.IndexedMap
     WMonad.Core.Layout
+    WMonad.Core.Layout.Commands
     WMonad.Core.Log
     WMonad.Core.Log.Internal
     WMonad.Core.Model
@@ -226,6 +227,7 @@ test-suite wmonad-test
     GuardTest
     HelloTest
     IndexedMapTest
+    LayoutCommandsTest
     LayoutTest
     LogQueueTest
     LogTest

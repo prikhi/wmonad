@@ -2,8 +2,8 @@
 
 {- | 'Act', what config actions run in (@docs\/adr\/0009-pure-config-actions.md@).
 
-An action is pure: it reads and changes the model, queues commands for the
-compositor and makes log records, and does no IO. Running it gives back
+An action is pure: it reads the config, reads and changes the model,
+queues commands for the compositor and makes log records, and does no IO. Running it gives back
 its result, the changed model, its commands in order and its records in
 order. Nothing an action logs changes what else it does.
 -}
@@ -14,23 +14,34 @@ module WMonad.Core.Act (
     Acted (..),
 
     -- * What an action can do
+    getConfig,
     getModel,
     putModel,
     queue,
 ) where
 
 import Data.Kind (Type)
-import WMonad.Core (Effect)
+import WMonad.Core (Config, Effect)
 import WMonad.Core.Log (Filter, LogRecord, Logs (emit, thresholdOf), thresholdFor)
 import WMonad.Core.Model (Model)
 
-{- | A config action that gives @a@. It sees the log filter, and keeps the
-model, the commands it queued and its records, newest first.
+{- | A config action that gives @a@. It sees the config and the log
+filter, and keeps the model, the commands it queued and its records,
+newest first.
 -}
 type Act :: Type -> Type
 
 type role Act representational
-newtype Act a = Act (Filter -> Done -> (Done, a))
+newtype Act a = Act (Seen -> Done -> (Done, a))
+
+-- | What an action sees and never changes.
+type Seen :: Type
+data Seen = Seen
+    { seenConfig :: Config
+    -- ^ The config the WM runs.
+    , seenFilter :: !Filter
+    -- ^ The session's log filter.
+    }
 
 -- | What an action has done so far.
 type Done :: Type
@@ -44,23 +55,23 @@ data Done = Done
     }
 
 instance Functor Act where
-    fmap f (Act run) = Act (\logFilter done -> fmap f (run logFilter done))
+    fmap f (Act run) = Act (\seen done -> fmap f (run seen done))
 
 instance Applicative Act where
     pure x = Act (\_ done -> (done, x))
-    Act runF <*> Act runX = Act $ \logFilter done ->
-        let (afterF, f) = runF logFilter done
-            (afterX, x) = runX logFilter afterF
+    Act runF <*> Act runX = Act $ \seen done ->
+        let (afterF, f) = runF seen done
+            (afterX, x) = runX seen afterF
          in (afterX, f x)
 
 instance Monad Act where
-    Act run >>= next = Act $ \logFilter done ->
-        let (after, x) = run logFilter done
+    Act run >>= next = Act $ \seen done ->
+        let (after, x) = run seen done
             Act runNext = next x
-         in runNext logFilter after
+         in runNext seen after
 
 instance Logs Act where
-    thresholdOf from = Act (\logFilter done -> (done, thresholdFor logFilter from))
+    thresholdOf from = Act (\seen done -> (done, thresholdFor (seenFilter seen) from))
     emit record = Act (\_ done -> (done{doneRecords = record : doneRecords done}, ()))
 
 -- | What running an action gave.
@@ -78,11 +89,15 @@ data Acted a = Acted
     -- ^ The records it made, in order.
     }
 
--- | Run an action on a model, under a log filter.
-runAct :: Filter -> Model -> Act a -> Acted a
-runAct logFilter model (Act run) =
-    let (Done{doneModel, doneEffects, doneRecords}, x) = run logFilter (Done model [] [])
+-- | Run an action on a model, with the config and under a log filter.
+runAct :: Config -> Filter -> Model -> Act a -> Acted a
+runAct config logFilter model (Act run) =
+    let (Done{doneModel, doneEffects, doneRecords}, x) = run Seen{seenConfig = config, seenFilter = logFilter} (Done model [] [])
      in Acted x doneModel (reverse doneEffects) (reverse doneRecords)
+
+-- | The config the WM runs.
+getConfig :: Act Config
+getConfig = Act (\seen done -> (done, seenConfig seen))
 
 -- | The model as the action has left it so far.
 getModel :: Act Model
