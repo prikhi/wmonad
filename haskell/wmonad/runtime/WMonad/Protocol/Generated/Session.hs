@@ -20,8 +20,10 @@ module WMonad.Protocol.Generated.Session (
     HelloVersion (..),
     SessionStartFacts (..),
     frameCap,
+    stateCap,
 ) where
 
+import Data.ByteString (ByteString)
 import Data.Int (Int64)
 import Data.Kind (Type)
 import Data.Text (Text)
@@ -261,24 +263,32 @@ data ManageStart = ManageStart
     -}
     , manageStartEvents :: ![Event]
     -- ^ Every event since the last cycle, in the order they happened.
+    , manageStartSavedState :: !(Maybe ByteString)
+    {- ^ The state the last WM saved, in the first cycle of a WM that joins
+    after one saved some: opaque bytes the compositor kept for it
+    (docs\/architecture.md section 4.4). The WM reads it after the cycle\'s
+    events. Absent in every later cycle.
+    -}
     }
     deriving stock (Eq, Show)
 
 instance Wire.Wire ManageStart where
     encodeWire value =
-        Wire.mapHeader (2 + Wire.present (manageStartEvents value))
+        Wire.mapHeader (2 + Wire.present (manageStartEvents value) + Wire.present (manageStartSavedState value))
             <> Wire.field 1 (manageStartSeq value)
             <> Wire.field 2 (manageStartNow value)
             <> Wire.nonEmptyField 3 (manageStartEvents value)
+            <> Wire.optionalField 4 (manageStartSavedState value)
     decodeWire = do
-        ManageStartSlots s1 s2 s3 <- Wire.entries (ManageStartSlots Nothing Nothing Nothing) $ \slots@(ManageStartSlots a1 a2 a3) key -> case key of
-            1 -> (\value -> ManageStartSlots value a2 a3) <$> Wire.set "ManageStart" 1 a1 Wire.decodeWire
-            2 -> (\value -> ManageStartSlots a1 value a3) <$> Wire.set "ManageStart" 2 a2 Wire.decodeWire
-            3 -> ManageStartSlots a1 a2 <$> Wire.set "ManageStart" 3 a3 Wire.decodeWire
+        ManageStartSlots s1 s2 s3 s4 <- Wire.entries (ManageStartSlots Nothing Nothing Nothing Nothing) $ \slots@(ManageStartSlots a1 a2 a3 a4) key -> case key of
+            1 -> (\value -> ManageStartSlots value a2 a3 a4) <$> Wire.set "ManageStart" 1 a1 Wire.decodeWire
+            2 -> (\value -> ManageStartSlots a1 value a3 a4) <$> Wire.set "ManageStart" 2 a2 Wire.decodeWire
+            3 -> (\value -> ManageStartSlots a1 a2 value a4) <$> Wire.set "ManageStart" 3 a3 Wire.decodeWire
+            4 -> ManageStartSlots a1 a2 a3 <$> Wire.set "ManageStart" 4 a4 Wire.decodeWire
             _ -> slots <$ Wire.skip
         v1 <- Wire.required "ManageStart" "seq" 1 s1
         v2 <- Wire.required "ManageStart" "now" 2 s2
-        pure ManageStart{manageStartSeq = v1, manageStartNow = v2, manageStartEvents = Wire.orEmpty s3}
+        pure ManageStart{manageStartSeq = v1, manageStartNow = v2, manageStartEvents = Wire.orEmpty s3, manageStartSavedState = s4}
 
 -- | The fields of 'ManageStart' read so far, while its map is read.
 type ManageStartSlots :: Type
@@ -287,6 +297,7 @@ data ManageStartSlots
         !(Maybe Word64)
         !(Maybe Word64)
         !(Maybe [Event])
+        !(Maybe ByteString)
 
 instance Wire.Framed ManageStart where
     frameType _ = 5
@@ -327,21 +338,28 @@ data ManageFinish = ManageFinish
     -- ^ The number of the \`ManageStart\` this answers.
     , manageFinishCommands :: ![Command]
     -- ^ Every command, applied together in one frame.
+    , manageFinishSavedState :: !(Maybe ByteString)
+    {- ^ The WM\'s state after the cycle, for the next WM to read, when it
+    differs from the state it last sent: opaque bytes the compositor keeps
+    and never reads, at most the state cap.
+    -}
     }
     deriving stock (Eq, Show)
 
 instance Wire.Wire ManageFinish where
     encodeWire value =
-        Wire.mapHeader (1 + Wire.present (manageFinishCommands value))
+        Wire.mapHeader (1 + Wire.present (manageFinishCommands value) + Wire.present (manageFinishSavedState value))
             <> Wire.field 1 (manageFinishSeq value)
             <> Wire.nonEmptyField 2 (manageFinishCommands value)
+            <> Wire.optionalField 3 (manageFinishSavedState value)
     decodeWire = do
-        ManageFinishSlots s1 s2 <- Wire.entries (ManageFinishSlots Nothing Nothing) $ \slots@(ManageFinishSlots a1 a2) key -> case key of
-            1 -> (\value -> ManageFinishSlots value a2) <$> Wire.set "ManageFinish" 1 a1 Wire.decodeWire
-            2 -> ManageFinishSlots a1 <$> Wire.set "ManageFinish" 2 a2 Wire.decodeWire
+        ManageFinishSlots s1 s2 s3 <- Wire.entries (ManageFinishSlots Nothing Nothing Nothing) $ \slots@(ManageFinishSlots a1 a2 a3) key -> case key of
+            1 -> (\value -> ManageFinishSlots value a2 a3) <$> Wire.set "ManageFinish" 1 a1 Wire.decodeWire
+            2 -> (\value -> ManageFinishSlots a1 value a3) <$> Wire.set "ManageFinish" 2 a2 Wire.decodeWire
+            3 -> ManageFinishSlots a1 a2 <$> Wire.set "ManageFinish" 3 a3 Wire.decodeWire
             _ -> slots <$ Wire.skip
         v1 <- Wire.required "ManageFinish" "seq" 1 s1
-        pure ManageFinish{manageFinishSeq = v1, manageFinishCommands = Wire.orEmpty s2}
+        pure ManageFinish{manageFinishSeq = v1, manageFinishCommands = Wire.orEmpty s2, manageFinishSavedState = s3}
 
 -- | The fields of 'ManageFinish' read so far, while its map is read.
 type ManageFinishSlots :: Type
@@ -349,6 +367,7 @@ data ManageFinishSlots
     = ManageFinishSlots
         !(Maybe Word64)
         !(Maybe [Command])
+        !(Maybe ByteString)
 
 instance Wire.Framed ManageFinish where
     frameType _ = 6
@@ -441,3 +460,9 @@ both directions (ADR 0034).
 -}
 frameCap :: Word32
 frameCap = 16777216
+
+{- | The most bytes the WM's saved state may hold under this protocol
+major (docs/architecture.md section 4.4).
+-}
+stateCap :: Word32
+stateCap = 4194304

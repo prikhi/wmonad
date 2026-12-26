@@ -43,6 +43,7 @@ fn start(windows: u64) -> ManageStart {
                 })
             })
             .collect(),
+        saved_state: None,
     }
 }
 
@@ -68,6 +69,7 @@ fn finish(windows: u64) -> ManageFinish {
                 ]
             })
             .collect(),
+        saved_state: None,
     }
 }
 

@@ -655,9 +655,21 @@ The compositor tracks what it last sent for each object and sends only
 the differences. For a new WM it resets that record. So the first
 `ManageStart` is a full snapshot, sent through the same code.
 
-The WM stores opaque bytes with the compositor: per window about 4 KiB,
-and one global blob of about 256 KiB. The compositor returns them in the
-snapshot. So state survives mod+q and crashes with no state file.
+The WM saves one state with the compositor: its model's tags, orders,
+focus, views and per-tag layouts, as opaque bytes the compositor never
+reads. It sends the state with a `ManageFinish` when the state changes.
+The compositor keeps the newest one and hands it to the next WM in its
+first `ManageStart`, after the snapshot's events. So state survives mod+q
+and crashes with no state file. There are no per-window states: the WM
+drops a closed window from its own state.
+
+The state is at most the schema's state cap, a per-major option beside
+the frame cap: 4 MiB, a quarter of the frame cap, so the state and the
+window snapshot share the next WM's first frame. The WM does not send a
+state over the cap, and the compositor refuses one, keeping the one
+before it. Each side logs a warning past half the cap, which the next look
+at the cap reads. The state's first value is its version. A WM that cannot
+read it rebuilds its model from the windows, with a warning.
 
 Unknown windows are adopted and run through the rules with
 `adopted = true`.

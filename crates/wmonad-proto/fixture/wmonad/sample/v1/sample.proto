@@ -11,6 +11,7 @@ import "wmonad/options.proto";
 import "wmonad/other/v1/other.proto";
 
 option (wmonad.frame_cap) = 1048576;
+option (wmonad.state_cap) = 262144;
 
 // What kind of window a record is.
 enum Kind {

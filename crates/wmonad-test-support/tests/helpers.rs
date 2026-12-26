@@ -341,6 +341,7 @@ fn start(compositor: &mut UnixStream, seq: u64, events: Vec<Event>) {
             seq,
             now: 0,
             events,
+            saved_state: None,
         },
     );
 }
@@ -400,6 +401,7 @@ fn two_columns(seq: u64) -> ManageFinish {
     ManageFinish {
         seq,
         commands: vec![column(1, 100, 500), column(2, 600, 500)],
+        saved_state: None,
     }
 }
 
@@ -444,6 +446,7 @@ fn waits_a_modal_wm_on_time_lays_out_the_windows_it_knows_in_columns() {
                 column(2, 433, 333),
                 column(3, 766, 334)
             ],
+            saved_state: None,
         }]
     );
 
@@ -460,6 +463,7 @@ fn waits_a_modal_wm_on_time_lays_out_the_windows_it_knows_in_columns() {
         [ManageFinish {
             seq: 2,
             commands: vec![column(1, 0, 300), column(3, 300, 300)],
+            saved_state: None,
         }]
     );
 }
@@ -474,6 +478,7 @@ fn waits_a_modal_wm_lays_out_nothing_before_it_hears_of_an_output() {
         [ManageFinish {
             seq: 1,
             commands: Vec::new(),
+            saved_state: None,
         }]
     );
 }

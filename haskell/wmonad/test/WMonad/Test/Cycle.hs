@@ -19,7 +19,7 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Text qualified as Text
 import Data.Word (Word64)
-import WMonad.Core (Effect (SetGeometry), Event (Event), EventKind (WindowClosed, WindowOpened), Time (Time), defaultConfig, update)
+import WMonad.Core (Effect (SetGeometry), Event (Event), EventKind (WindowClosed, WindowOpened), Time (Time), defaultConfig, savedState, update)
 import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Layout (Rect (Rect))
 import WMonad.Core.Log (Filter (Filter), Threshold (Off), runLogW)
@@ -54,10 +54,11 @@ churned = 101
 
 {- | Cycle @i@ on @model@: window 101 opens on an odd @i@ and closes on an
 even one. The stepped model, the cycle's commands, and its encoded
-answer.
+answer, which carries the model's saved state, since each cycle changes
+it.
 -}
 cycleStep :: Int -> Model -> (Model, [Effect], ByteString)
-cycleStep i model = (stepped, effects, encodeFrame (S.ManageFinish (fromIntegral i) (map wireCommand effects)))
+cycleStep i model = (stepped, effects, encodeFrame (S.ManageFinish (fromIntegral i) (map wireCommand effects) (Just (savedState defaultConfig stepped))))
   where
     kind = if odd i then WindowOpened (windowIdFromWire churned) (props churned) else WindowClosed (windowIdFromWire churned)
     ((stepped, effects), _) = runLogW (Filter Off []) (update defaultConfig (Event (Time (fromIntegral i)) kind) model)

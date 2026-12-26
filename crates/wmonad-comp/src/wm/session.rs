@@ -36,6 +36,7 @@ use wmonad_proto::wire::Framed;
 
 use super::cycle::{Answer, CycleCounter, Cycles};
 use super::exchange::Agreed;
+use super::saved::SavedState;
 use super::tap::{Direction, Tap};
 use crate::log::Clock;
 use crate::nonblocking::{self, Got, Sent};
@@ -137,6 +138,8 @@ struct State<D: 'static> {
     /// Hears every byte the session moves.
     tap: Rc<dyn Tap>,
     cycles: Cycles,
+    /// Keeps the state the WM saves, for the next WM.
+    saved: SavedState,
     /// What came from the WM that is not a whole frame yet.
     input: Vec<u8>,
     /// What waits to be written to the WM, from `written` on.
@@ -155,8 +158,9 @@ impl<D: 'static> WmSession<D> {
     /// that came after the hello first. `clock` gives each cycle its
     /// `now`, on the clock the session start was sent from, `tap` hears
     /// every byte the session moves, `cycles` numbers its cycles after
-    /// those of the WMs before it, and `report` hears each answer and the
-    /// end.
+    /// those of the WMs before it, `saved` holds the state the last WM
+    /// saved, which the first cycle hands on, and keeps the state this one
+    /// saves, and `report` hears each answer and the end.
     ///
     /// # Errors
     ///
@@ -168,6 +172,7 @@ impl<D: 'static> WmSession<D> {
         clock: impl Clock,
         tap: Rc<dyn Tap>,
         cycles: CycleCounter,
+        saved: SavedState,
         report: impl FnMut(SessionReport, &mut D) + 'static,
     ) -> Result<Self, SessionError> {
         let reading = agreed.socket.try_clone().map_err(SessionError::Socket)?;
@@ -183,7 +188,8 @@ impl<D: 'static> WmSession<D> {
                 socket: stream,
                 clock: Box::new(clock),
                 tap,
-                cycles: Cycles::counting(cycles),
+                cycles: Cycles::counting(cycles).handing(saved.current()),
+                saved,
                 input: rest,
                 output: Vec::new(),
                 written: 0,
@@ -442,10 +448,14 @@ fn take_frames<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
             frame
         };
         match taken {
-            Ok(Taken::Finish(finish)) => {
+            Ok(Taken::Finish(mut finish)) => {
                 let seq = finish.seq;
                 let answer = {
                     let mut state = shared.state.borrow_mut();
+                    // A late answer's state is still the WM's newest.
+                    if let Some(saved) = finish.saved_state.take() {
+                        state.saved.keep(saved);
+                    }
                     let now = state.clock.mono();
                     state.cycles.finish(finish, now)
                 };

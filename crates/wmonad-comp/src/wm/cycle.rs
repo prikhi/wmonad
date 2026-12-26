@@ -51,6 +51,8 @@ pub struct Cycles {
     in_flight: Option<InFlight>,
     /// Numbers the cycles.
     counter: CycleCounter,
+    /// The state the last WM saved, which the first cycle hands on.
+    handing: Option<Vec<u8>>,
 }
 
 /// A cycle that waits for its answer.
@@ -89,6 +91,15 @@ impl Cycles {
         Self {
             counter,
             ..Self::default()
+        }
+    }
+
+    /// These cycles, with `state` for the first one to hand to the WM.
+    #[must_use]
+    pub fn handing(self, state: Option<Vec<u8>>) -> Self {
+        Self {
+            handing: state,
+            ..self
         }
     }
 
@@ -135,6 +146,7 @@ impl Cycles {
             seq,
             now: u64::try_from(now.as_millis()).unwrap_or(u64::MAX),
             events: mem::take(&mut self.pending),
+            saved_state: self.handing.take(),
         })
     }
 
@@ -216,6 +228,7 @@ mod tests {
             ManageFinish {
                 seq: first.seq,
                 commands: vec![raise(1)],
+                saved_state: None,
             },
             ms(6),
         );
@@ -232,6 +245,7 @@ mod tests {
         let late = ManageFinish {
             seq: first.seq + 1,
             commands: vec![raise(1)],
+            saved_state: None,
         };
         assert_eq!(
             cycles.finish(late, ms(6)),
@@ -241,6 +255,7 @@ mod tests {
         let own = ManageFinish {
             seq: first.seq,
             commands: Vec::new(),
+            saved_state: None,
         };
         assert_eq!(cycles.finish(own.clone(), ms(6)), Answer::Apply(Vec::new()));
         assert_eq!(cycles.finish(own, ms(7)), Answer::Late { seq: first.seq });
@@ -257,6 +272,7 @@ mod tests {
         let late = ManageFinish {
             seq: first.seq + 1,
             commands: Vec::new(),
+            saved_state: None,
         };
         cycles.finish(late, ms(6));
         assert!(!cycles.idle(), "a late answer leaves the cycle in flight");
@@ -264,6 +280,7 @@ mod tests {
             ManageFinish {
                 seq: first.seq,
                 commands: Vec::new(),
+                saved_state: None,
             },
             ms(7),
         );

@@ -79,6 +79,7 @@ impl Cycle {
         self.pair.wm.send_message(&ManageFinish {
             seq: start.seq,
             commands: self.answer.clone(),
+            saved_state: None,
         });
         let mut reported = None;
         for _ in 0..TURNS {

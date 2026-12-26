@@ -19,7 +19,7 @@ import Numeric.Natural (Natural)
 import Test.Assert (assertAll, assertLength, assertMatch, assertMatch_, assertPredicate, matching, satisfying, throwsWhenForced, withDetail)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
-import WMonad.Core (Config (configBorders), Effect, Event (Event), EventKind (OutputConnected, Started, WindowChanged, WindowOpened), defaultConfig)
+import WMonad.Core (Config (configBorders), Effect, Event (Event), EventKind (OutputConnected, Started, WindowChanged, WindowOpened), defaultConfig, savedState)
 import WMonad.Core.Layout (Borders (Borders, bordersName, bordersPick), Framing (framingAlone), Rect (Rect))
 import WMonad.Core.Log (Filter (Filter), Threshold (Off), runLogW)
 import WMonad.Core.Model (emptyModel)
@@ -73,7 +73,7 @@ agreed :: Agreed
 agreed = Agreed 1 0 sessionStart
 
 cycleOf :: Word -> Word -> [S.Event] -> ByteString
-cycleOf seq_ now events = encodeFrame (S.ManageStart (fromIntegral seq_) (fromIntegral now) events)
+cycleOf seq_ now events = encodeFrame (S.ManageStart (fromIntegral seq_) (fromIntegral now) events Nothing)
 
 -- | What 'serve' sent, as frames, and how it ended.
 served :: Config -> [ByteString] -> IO (ServeEnd, [Sent])
@@ -103,6 +103,14 @@ coreCommands config kinds =
     lastOf :: [[Effect]] -> [Effect]
     lastOf = foldl (\_ x -> x) []
 
+{- | The state the core's model saves after these events, from the
+session's start: what the WM's first answer carries.
+-}
+coreState :: Config -> [EventKind] -> Maybe ByteString
+coreState config kinds =
+    let (model, _) = runUnlogged config emptyModel (Event (Time 2000) (Started (Seed 7)) : [Event (Time 5) kind | kind <- kinds])
+     in Just (savedState config model)
+
 -- | The core's events for 'connected' and @opened 1@.
 placedOne :: [EventKind]
 placedOne = [OutputConnected (outputNamed "DP-1") (Rect 0 0 1000 800), WindowOpened (window 1) (plainProps "w1")]
@@ -113,12 +121,12 @@ oneCycle = do
     end @?= Closed
     -- Positive control: the core places the window, so there is something to answer.
     assertLength "the commands the core gives for one placed window" 2 (coreCommands defaultConfig placedOne)
-    sent @?= [Finish (S.ManageFinish 1 (coreCommands defaultConfig placedOne))]
+    sent @?= [Finish (S.ManageFinish 1 (coreCommands defaultConfig placedOne) (coreState defaultConfig placedOne))]
 
 twoCycles :: Assertion
 twoCycles = do
     (_, sent) <- served defaultConfig [cycleOf 1 5 [connected, opened 1], cycleOf 2 5 [opened 2]]
-    commands <- assertMatch "the frames sent for two cycles" (matching "two answers, the second to cycle 2" (\case [_, Finish (S.ManageFinish 2 commands)] -> Just commands; _ -> Nothing)) sent
+    commands <- assertMatch "the frames sent for two cycles" (matching "two answers, the second to cycle 2" (\case [_, Finish (S.ManageFinish 2 commands _)] -> Just commands; _ -> Nothing)) sent
     commands @?= coreCommands defaultConfig (placedOne <> [WindowOpened (window 2) (plainProps "w2")])
 
 windowChanged :: Assertion
@@ -129,10 +137,11 @@ windowChanged =
 emptyCycle :: Assertion
 emptyCycle = do
     (_, sent) <- served defaultConfig [cycleOf 4 5 []]
-    sent @?= [Finish (S.ManageFinish 4 [])]
+    sent @?= [Finish (S.ManageFinish 4 [] (coreState defaultConfig []))]
     -- After a cycle that placed a window, an empty one says where it still is.
     (_, later) <- served defaultConfig [cycleOf 1 5 [connected, opened 1], cycleOf 2 5 []]
-    drop 1 later @?= [Finish (S.ManageFinish 2 (coreCommands defaultConfig placedOne))]
+    -- Its state is the one the cycle before sent, so it sends none.
+    drop 1 later @?= [Finish (S.ManageFinish 2 (coreCommands defaultConfig placedOne) Nothing)]
 
 -- | A filter set that lets warnings and more through, of this generation.
 warnings :: Word -> ByteString
@@ -142,9 +151,9 @@ records :: Assertion
 records = do
     -- Without a filter set, nothing is logged.
     (_, quiet) <- served defaultConfig [cycleOf 1 5 [S.EventOutputConnected (O.Connected "" screen)]]
-    quiet @?= [Finish (S.ManageFinish 1 [])]
+    quiet @?= [Finish (S.ManageFinish 1 [] (coreState defaultConfig []))]
     (_, sent) <- served defaultConfig [warnings 3, cycleOf 1 5 [S.EventOutputConnected (O.Connected "" screen)]]
-    record <- assertMatch "the frames sent under a filter of warnings" (matching "the answer, then a batch of one record" (\case [Finish (S.ManageFinish 1 []), Batch (L.LogBatch [record] 0 3)] -> Just record; _ -> Nothing)) sent
+    record <- assertMatch "the frames sent under a filter of warnings" (matching "the answer, then a batch of one record" (\case [Finish (S.ManageFinish 1 [] _), Batch (L.LogBatch [record] 0 3)] -> Just record; _ -> Nothing)) sent
     (L.logRecordLevel record, L.logRecordTarget record) @?= (L.LevelWarn, "wm.runtime")
 
 recordEvents :: Assertion
@@ -168,7 +177,7 @@ throwing = do
     let config = crowdThrows
     (end, sent) <- served config [warnings 1, cycleOf 1 5 [connected, opened 1, opened 2]]
     end @?= Closed
-    (commands, recs) <- assertMatch "the frames sent when a step throws" (matching "the answer, then a batch of records" (\case [Finish (S.ManageFinish 1 commands), Batch (L.LogBatch recs 0 1)] -> Just (commands, recs); _ -> Nothing)) sent
+    (commands, recs) <- assertMatch "the frames sent when a step throws" (matching "the answer, then a batch of records" (\case [Finish (S.ManageFinish 1 commands _), Batch (L.LogBatch recs 0 1)] -> Just (commands, recs); _ -> Nothing)) sent
     map (\r -> (L.logRecordLevel r, L.logRecordTarget r)) recs @?= [(L.LevelError, "wm.runtime")]
     -- The second window's step threw, so the answer is the step before it.
     commands @?= coreCommands config placedOne
@@ -178,20 +187,21 @@ overflowing :: Assertion
 overflowing = do
     let config = defaultConfig{configBorders = Borders{bordersName = bordersName (configBorders defaultConfig), bordersPick = \framing -> framingAlone framing || throw StackOverflow}}
     (end, sent) <- served config [cycleOf 1 5 [connected, opened 1, opened 2]]
-    (end, sent) @?= (Closed, [Finish (S.ManageFinish 1 (coreCommands config placedOne))])
+    (end, sent) @?= (Closed, [Finish (S.ManageFinish 1 (coreCommands config placedOne) (coreState config placedOne))])
 
 afterDropped :: Assertion
 afterDropped = do
     -- The second window's step throws; closing it then finds the model
     -- without it, which places the first alone, as before.
     (_, sent) <- served crowdThrows [cycleOf 1 5 [connected, opened 1, opened 2, closed 2, opened 3]]
-    commands <- assertMatch "the frames sent after a dropped step" (matching "one answer" (\case [Finish (S.ManageFinish 1 commands)] -> Just commands; _ -> Nothing)) sent
+    commands <- assertMatch "the frames sent after a dropped step" (matching "one answer" (\case [Finish (S.ManageFinish 1 commands _)] -> Just commands; _ -> Nothing)) sent
     commands @?= coreCommands crowdThrows placedOne
 
 allThrow :: Assertion
 allThrow = do
     (_, sent) <- served crowdThrows [cycleOf 1 5 [connected, opened 1], cycleOf 2 5 [opened 2]]
-    drop 1 sent @?= [Finish (S.ManageFinish 2 (coreCommands crowdThrows placedOne))]
+    -- The step threw, so the model and its state are those of the cycle before.
+    drop 1 sent @?= [Finish (S.ManageFinish 2 (coreCommands crowdThrows placedOne) Nothing)]
 
 framesRead :: Assertion
 framesRead = do
@@ -200,7 +210,7 @@ framesRead = do
         (front, back) = ByteString.splitAt 7 one
     (_, split) <- served defaultConfig [front, back <> two]
     (_, joined) <- served defaultConfig [one <> two]
-    let expected = [Finish (S.ManageFinish 1 (coreCommands defaultConfig placedOne)), Finish (S.ManageFinish 2 (coreCommands defaultConfig placedOne))]
+    let expected = [Finish (S.ManageFinish 1 (coreCommands defaultConfig placedOne) (coreState defaultConfig placedOne)), Finish (S.ManageFinish 2 (coreCommands defaultConfig placedOne) Nothing)]
     (split, joined) @?= (expected, expected)
 
 ends :: Assertion
@@ -258,7 +268,7 @@ tooBig = do
     -- the whole name: twenty thousand characters, more than a batch holds.
     let huge = S.EventOutputConnected (O.Connected ("\t" <> Text.replicate 20000 "x") screen)
     (_, sent) <- served defaultConfig [warnings 1, cycleOf 1 5 [huge]]
-    sent @?= [Finish (S.ManageFinish 1 []), Batch (L.LogBatch [] 1 1)]
+    sent @?= [Finish (S.ManageFinish 1 [] (coreState defaultConfig [])), Batch (L.LogBatch [] 1 1)]
 
 generations :: Assertion
 generations = do

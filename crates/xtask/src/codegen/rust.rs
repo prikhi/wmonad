@@ -95,13 +95,22 @@ fn family_text(schema: &Schema, family: &Family, module: &str, vis: &str, source
         out.push_str("use std::collections::BTreeMap;\n\n");
     }
     out.push_str("use crate::wire::{self, DecodeError, EncodeError, Reader, Wire, Writer};\n\n");
-    if let Some(cap) = family.frame_cap {
-        writeln!(
-            out,
-            "/// The most bytes a frame's body may hold under this protocol major, in\n/// both directions (ADR 0034).\n{vis} const FRAME_CAP: u32 = {};\n",
-            grouped(cap)
-        )
-        .unwrap_or_default();
+    for (cap, name, doc) in [
+        (
+            family.frame_cap,
+            "FRAME_CAP",
+            "/// The most bytes a frame's body may hold under this protocol major, in\n/// both directions (ADR 0034).",
+        ),
+        (
+            family.state_cap,
+            "STATE_CAP",
+            "/// The most bytes the WM's saved state may hold under this protocol\n/// major (docs/architecture.md section 4.4).",
+        ),
+    ] {
+        if let Some(cap) = cap {
+            writeln!(out, "{doc}\n{vis} const {name}: u32 = {};\n", grouped(cap))
+                .unwrap_or_default();
+        }
     }
     let ctx = Ctx {
         schema,
