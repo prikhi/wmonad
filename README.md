@@ -93,9 +93,11 @@ nothing to install. It opens a nested session with your config, or with
 the stock WM when you have none. Copy the example into the config folder,
 change it, and press mod+q: `just nested` builds it with the flake's GHC,
 which holds the wmonad library. In the nested window, mod is Super+Alt,
-and `just nested alt` makes it Alt. Outside `just nested`, until wmonad
-is on Hackage, the copy also needs a `stack.yaml` beside it that names
-the library from git (#76).
+and `just nested alt` makes it Alt. In another terminal, `nix develop -c
+just log` shows the session's log, and `just log --follow` keeps showing
+it.
+Outside `just nested`, until wmonad is on Hackage, the copy also needs a
+`stack.yaml` beside it that names the library from git (#76).
 
 ## Inspiration
 
