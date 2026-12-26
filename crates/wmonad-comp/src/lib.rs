@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+mod apply;
 pub mod chords;
 mod control;
 mod error;
@@ -21,6 +22,7 @@ mod private_dir;
 mod snapshot;
 mod state;
 pub mod version;
+mod windows;
 pub mod wm;
 
 pub use control::ControlError;

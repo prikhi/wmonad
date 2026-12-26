@@ -107,7 +107,7 @@ impl Headless {
     /// Give the flood guard of each WM that joins from now on `policy`, in
     /// place of the default.
     pub const fn set_flood_policy(&mut self, policy: FloodPolicy) {
-        self.session.comp.wm.flood_policy = policy;
+        self.session.comp.wm.log.flood_policy = policy;
     }
 
     /// Let `tap` hear every byte between the compositor and its WMs from
