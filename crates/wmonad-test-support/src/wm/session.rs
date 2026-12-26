@@ -10,9 +10,7 @@ use std::time::Duration;
 use calloop::EventLoop;
 use jiff::Timestamp;
 use test_assert::assert_matches;
-use wmonad_comp::wm::cycle::CycleCounter;
-use wmonad_comp::wm::saved::SavedState;
-use wmonad_comp::wm::session::{SessionEnd, SessionReport, WmSession};
+use wmonad_comp::wm::session::{Carried, SessionEnd, SessionReport, WmSession};
 use wmonad_comp::wm::tap::{NoTap, Tap};
 use wmonad_proto::generated::session::{Command, Event};
 use wmonad_proto::generated::windows::{Closed, Opened, Props, Raise};
@@ -80,8 +78,7 @@ impl SessionRun {
             agreed,
             clock.clone(),
             tap,
-            CycleCounter::default(),
-            SavedState::default(),
+            Carried::default(),
             |report, reports: &mut Reports| reports.push(report),
         )
         .expect("open the session");
