@@ -16,7 +16,8 @@ truth.
 | compositor policy unit tests and proptest                    | pre-push, CI   |
 | the examples in Rust doc comments, `compile_fail` ones included | pre-push, CI |
 | the real compositor with a fake WM and test clients in one process | CI             |
-| the compositor binary nested on Xvfb with Mesa's software renderer, a fake WM and a test client | CI |
+| the compositor binary nested on Xvfb and on its own headless compositor, with Mesa's software renderer, a fake WM and a test client | CI |
+| the M0 demo with the real front door, the example config and foot, in its own Nix check (`wmonad-demo-m0`) | CI |
 | pixel goldens from the CPU renderer at scale 1 and 2         | CI             |
 | fakes of logind, libseat, journald and the display manager, with wmonad's calls asserted | CI |
 
