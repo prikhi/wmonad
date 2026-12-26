@@ -13,6 +13,7 @@ use smithay::reexports::wayland_server::backend::{ClientData, ClientId, Disconne
 use smithay::reexports::wayland_server::{Display, DisplayHandle};
 use smithay::utils::{Clock, Monotonic};
 use smithay::wayland::compositor::{CompositorClientState, CompositorState};
+use smithay::wayland::dmabuf::DmabufState;
 use smithay::wayland::output::OutputManagerState;
 use smithay::wayland::presentation::PresentationState;
 use smithay::wayland::selection::data_device::DataDeviceState;
@@ -23,11 +24,12 @@ use smithay::wayland::viewporter::ViewporterState;
 
 use crate::chords::ReservedChords;
 use crate::control::Settling;
+use crate::protocols::linux_dmabuf::DmabufOffer;
 use crate::protocols::output::VirtualOutput;
 use crate::protocols::windows::Windows;
 use crate::protocols::{
-    compositor, data_device, output, presentation, primary_selection, seat, shm, viewporter,
-    xdg_shell,
+    compositor, data_device, linux_dmabuf, output, presentation, primary_selection, seat, shm,
+    viewporter, xdg_shell,
 };
 use crate::wm::link::WmLink;
 
@@ -73,6 +75,11 @@ pub(crate) struct Comp {
     _presentation_state: PresentationState,
     /// The monotonic clock that presentation times are read from.
     pub(crate) clock: Clock<Monotonic>,
+    /// The `zwp_linux_dmabuf_v1` state, with no global until a backend
+    /// that draws offers one.
+    pub(crate) dmabuf_state: DmabufState,
+    /// The global a backend that draws offers, with its import.
+    pub(crate) dmabuf: Option<DmabufOffer>,
 }
 
 impl Comp {
@@ -96,6 +103,8 @@ impl Comp {
             _viewporter_state: viewporter::global(&dh),
             _presentation_state: presentation::global(&dh),
             clock: Clock::new(),
+            dmabuf_state: linux_dmabuf::state(),
+            dmabuf: None,
             display_handle: dh,
             loop_signal,
             started: Instant::now(),

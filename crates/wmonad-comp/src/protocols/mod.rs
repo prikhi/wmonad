@@ -14,6 +14,7 @@
 
 pub(crate) mod compositor;
 pub(crate) mod data_device;
+pub(crate) mod linux_dmabuf;
 pub(crate) mod output;
 pub(crate) mod presentation;
 pub(crate) mod primary_selection;
@@ -71,6 +72,11 @@ impl Row {
             backends: Backends::Every,
         }
     }
+
+    /// This row, offered only by `backends`.
+    pub(crate) const fn offered_by(self, backends: Backends) -> Self {
+        Self { backends, ..self }
+    }
 }
 
 /// How many globals of a protocol exist.
@@ -119,14 +125,18 @@ pub enum ServedBy {
 pub enum Backends {
     /// Every backend: the headless one and the nested one.
     Every,
+    /// The backends that draw, which have a renderer: the nested one, not
+    /// the headless one.
+    Rendering,
 }
 
 /// Every protocol the compositor serves, in the order of the adapters'
 /// names.
-pub const ROWS: [Row; 11] = [
+pub const ROWS: [Row; 12] = [
     compositor::COMPOSITOR,
     compositor::SUBCOMPOSITOR,
     data_device::ROW,
+    linux_dmabuf::ROW,
     output::ROW,
     presentation::ROW,
     primary_selection::ROW,
