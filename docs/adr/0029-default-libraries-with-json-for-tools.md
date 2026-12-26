@@ -41,7 +41,8 @@ Haskell one. Without a close match, it is the library that best keeps
 invalid states out of the types and gives each operation its own error
 type.
 
-The live list of defaults is `docs/agents/ref/libraries.md`.
+JSON in tools is read with serde_json into types derived with serde. The
+live list of defaults is `docs/agents/ref/libraries.md`.
 
 ## Evidence
 
@@ -93,8 +94,7 @@ reads.
   not a silent pass. The check runs again whenever `flake.lock` changes.
 - `docs/agents/rust.md` and `docs/agents/haskell.md` point at
   `docs/agents/ref/libraries.md` for the defaults.
-- ADR 0024's status becomes "Superseded by 0029" in a pull request of its
-  own.
+- ADR 0024's status is "Superseded by 0029".
 - A new need adds its row to `docs/agents/ref/libraries.md` in a
   rule-file pull request. A core, hot-path or architecture-shaping library
   still needs an ADR of its own.
@@ -105,7 +105,6 @@ reads.
   check registry since ADR 0037 (#511).
 - 2026-12-24: the Rust benchmarks use tango-bench, whose comparison ADR
   0039 chose, not criterion or divan (#530).
-- 2026-12-26: the table of defaults moved to
-  `docs/agents/ref/libraries.md`, the live list, on the owner's ruling in
-  the M0 retro. A new need adds its row there in a rule-file pull request,
-  not in a superseding ADR (#679).
+- 2026-12-26: the table of defaults left the ADRs on the owner's ruling
+  in the M0 retro. It is now the live list in `docs/agents/ref/libraries.md`,
+  where a new need adds its row in a rule-file pull request (#679).
