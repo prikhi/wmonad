@@ -185,7 +185,8 @@ pickIsAhead = property $ do
         picked <- assertJust "the center's pick" (lookup n numbered)
         annotateShow (fromNear, picked)
         if middleOf' picked == middleOf' from then pure () else H.diff (middleAlong picked) (>) (middleAlong from)
-    cover 10 "line picks a window" (isJust (nearestToward byLine heading from before after))
+    -- Measured near 14%: a floor of 5 fails a run of 100 about once in 1000 draws, 10 once in 11 (#675).
+    cover 5 "line picks a window" (isJust (nearestToward byLine heading from before after))
 
 lineCrosses :: Property
 lineCrosses = property $ do
