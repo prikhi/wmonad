@@ -115,7 +115,8 @@ gen:
 # write one there, such as a copy of examples/minimal, and mod+q builds
 # it. In the window, mod is Super+Alt, or MOD, such as alt or ctrl+alt,
 # or else WMONAD_NESTED_MOD. Clients connect through the socket the
-# compositor logs.
+# compositor logs. From another terminal in the dev shell, `just log`
+# reads the session's log and `just msg` sends it requests.
 #
 # Run wmonad nested in a window on your X11 session, with mod Super+Alt.
 nested MOD="":
@@ -125,6 +126,41 @@ nested MOD="":
     if [[ -n $mod ]]; then
         export WMONAD_NESTED_MOD=$mod
     fi
+    exec {{ just_executable() }} _trial wmonad --nested
+
+# `wmonad log` is the compositor's own `log`, so this runs the compositor
+# that `just nested` built, with every argument, such as `--follow` or
+# `--last 5`, and builds it only if it is missing: the log stays readable
+# while the checkout does not build, with the reader the session ran.
+#
+# Read the log of the session `just nested` runs, or of the last one.
+[positional-arguments]
+log *ARGS:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    target=$(cargo metadata --locked --no-deps --format-version 1 | jq -r .target_directory)
+    if [[ ! -x $target/debug/wmonad-compositor ]]; then
+        cargo build --locked -p wmonad-compositor
+    fi
+    exec "$target/debug/wmonad-compositor" log "$@"
+
+# The front door sends the request, so this builds the trial as `just
+# nested` does. From a terminal outside the session, set WAYLAND_DISPLAY
+# to the session's display, which the compositor logs.
+#
+# Send a request to the session `just nested` runs, such as `log-level`.
+[positional-arguments]
+msg *ARGS:
+    @{{ just_executable() }} _trial wmonad msg "$@"
+
+# Run a command with the trial's `wmonad` and compositor on PATH: the
+# flake's wmonad-trial, whose GHC holds the wmonad library, and the
+# compositor this checkout builds.
+[private]
+[positional-arguments]
+_trial +CMD:
+    #!/usr/bin/env bash
+    set -euo pipefail
     trial=$(nix build --no-link --print-out-paths .#wmonad-trial)
     cargo build --locked -p wmonad-compositor
     target=$(cargo metadata --locked --no-deps --format-version 1 | jq -r .target_directory)
@@ -132,7 +168,7 @@ nested MOD="":
     # A GHC environment file of the user's, such as `cabal install --lib`
     # leaves, would hide the library from this GHC.
     export GHC_ENVIRONMENT=-
-    exec wmonad --nested
+    exec "$@"
 
 # Run every benchmark (docs/agents/testing.md, "Measuring"): each crate's
 # benches/ and the Haskell package's wmonad-bench. A tango binary run with
