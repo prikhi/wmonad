@@ -16,6 +16,7 @@ truth.
 | compositor policy unit tests and proptest                    | pre-push, CI   |
 | the examples in Rust doc comments, `compile_fail` ones included | pre-push, CI |
 | the real compositor with a fake WM and test clients in one process | CI             |
+| the compositor binary nested on Xvfb with Mesa's software renderer, a fake WM and a test client | CI |
 | pixel goldens from the CPU renderer at scale 1 and 2         | CI             |
 | fakes of logind, libseat, journald and the display manager, with wmonad's calls asserted | CI |
 
@@ -109,9 +110,11 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
   crate: the scripted runner, the scratch tree and a run of one entry.
   xtask's `tests/support` adds only what xtask's own tests share.
 - A test of `wmonad-comp` or `wmonad-compositor` starts a fake WM only
-  from `wmonad-test-support`'s `FakeWmProgram::command`. The kernel kills
-  the fake when the thread that started it ends. Start it from the test's
-  own thread or the event loop's thread.
+  from `wmonad-test-support`'s `FakeWmProgram::command`. A fake that a
+  compositor binary starts comes from `FakeWmProgram::command_under_child`,
+  and the test starts that compositor through `Binary`. The kernel kills
+  each fake, and `Binary`'s compositor, when the thread that started it
+  ends. Start each from the test's own thread or the event loop's thread.
 - Tests read logs and diagnostics as typed records through the shared
   capture, never by parsing rendered output.
 - A test that can time out reports how far it got. It records its progress,
