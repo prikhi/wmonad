@@ -41,20 +41,8 @@ Haskell one. Without a close match, it is the library that best keeps
 invalid states out of the types and gives each operation its own error
 type.
 
-| Need | Haskell | Rust |
-| --- | --- | --- |
-| Command line | cmdargs | clap, with derive |
-| Error helpers | an error type per operation, with `errors` | an error enum per operation, derived with thiserror |
-| JSON for the control socket | aeson | serde_json |
-| Child processes in tools | typed-process, `process` for a supervisor | std |
-| Unix sockets and system calls | network, unix | std, rustix |
-| Regular expressions in tools | no need yet | regex |
-| TOML in tools | no need yet | toml |
-| JSON in tools | no need yet | serde_json, reading into types derived with serde |
-| Wall time and time zones | no need yet | jiff, with default features off and `std`, `tz-system`, `tzdb-zoneinfo` on |
-| Tests | tasty, tasty-hunit, tasty-hedgehog | nextest, proptest, insta |
-| Temporary files in tests | temporary | tempfile |
-| Benchmarks | tasty-bench | tango-bench (ADR 0039) |
+JSON in tools is read with serde_json into types derived with serde. The
+live list of defaults is `docs/agents/ref/libraries.md`.
 
 ## Evidence
 
@@ -104,12 +92,12 @@ reads.
 - The report's shape is no more promised than the text table's. A
   nixpkgs bump that changes it fails the check with the parser's message,
   not a silent pass. The check runs again whenever `flake.lock` changes.
-- `docs/agents/rust.md` and `docs/agents/haskell.md` point at ADR 0024
-  for the defaults. They move to this ADR in a rule-file pull request of
-  their own.
-- ADR 0024's status becomes "Superseded by 0029" in a pull request of its
-  own.
-- A new need still adds a row through an ADR that supersedes this one.
+- `docs/agents/rust.md` and `docs/agents/haskell.md` point at
+  `docs/agents/ref/libraries.md` for the defaults.
+- ADR 0024's status is "Superseded by 0029".
+- A new need adds its row to `docs/agents/ref/libraries.md` in a
+  rule-file pull request. A core, hot-path or architecture-shaping library
+  still needs an ADR of its own.
 
 ## Amendments
 
@@ -117,3 +105,6 @@ reads.
   check registry since ADR 0037 (#511).
 - 2026-12-24: the Rust benchmarks use tango-bench, whose comparison ADR
   0039 chose, not criterion or divan (#530).
+- 2026-12-26: the table of defaults left the ADRs on the owner's ruling
+  in the M0 retro. It is now the live list in `docs/agents/ref/libraries.md`,
+  where a new need adds its row in a rule-file pull request (#679).
