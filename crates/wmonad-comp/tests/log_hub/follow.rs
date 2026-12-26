@@ -8,10 +8,9 @@ use test_assert::{assert_matches, assert_ok};
 use wmonad_comp::log::{
     Caps, Change, DirectiveError, Directives, Draft, Follow, FollowError, FollowerId, Hub,
     JsonlCaps, JsonlSink, LATEST, LIVE_TARGETS, Level, LiveFilter, Process, QueueCaps, Target,
-    read_line,
 };
 use wmonad_test_support::clock::FakeClock;
-use wmonad_test_support::log::{FollowerProbe, Heard, Probe, Seen};
+use wmonad_test_support::log::{FollowerProbe, Heard, Probe, Seen, read_session_log};
 
 use crate::{draft, wall0};
 
@@ -429,19 +428,9 @@ fn waits_a_followers_filter_does_not_change_the_session_file() {
     hub.record(Process::Wm, at(Level::Trace, "wm.layout", "raised"));
     assert_eq!(next(&heard), "record raised");
     hub.close(WAIT);
-    let text = assert_ok!(
-        "the session file's text",
-        std::fs::read_to_string(dir.path().join(LATEST))
-    );
-    let messages: Vec<String> = text
-        .lines()
-        .map(|line| {
-            assert_ok!("a line of the file", read_line(line))
-                .record
-                .draft()
-                .message
-                .clone()
-        })
+    let messages: Vec<String> = read_session_log(&dir.path().join(LATEST))
+        .into_iter()
+        .map(|draft| draft.message)
         .collect();
     assert_eq!(messages, ["kept"]);
 }

@@ -22,15 +22,8 @@ mod start;
 
 use std::sync::Arc;
 
-use jiff::Timestamp;
 use wmonad_comp::log::{Draft, Level, LogRecord, Target};
-use wmonad_test_support::log::{Probe, Seen};
-
-/// A fixed wall time: 2026-12-21 08:00:00 UTC.
-#[track_caller]
-fn wall0() -> Timestamp {
-    "2026-12-21T08:00:00Z".parse().unwrap()
-}
+use wmonad_test_support::log::{Probe, Seen, wall0};
 
 /// A draft with a fixed target and the given message.
 #[track_caller]
