@@ -39,8 +39,10 @@ pub struct Binary {
 
 impl Binary {
     /// Run `program`, the compositor binary, with the arguments and the
-    /// environment that `set_up` adds to its command, with no
-    /// `WAYLAND_DISPLAY` and no stdin or stdout.
+    /// environment that `set_up` adds to its command, and no stdin or
+    /// stdout. Its log is at `info` and it has no `WAYLAND_DISPLAY`,
+    /// unless `set_up` sets them, as for a host's socket; its runtime
+    /// folder is always its own.
     ///
     /// # Panics
     ///
@@ -51,12 +53,14 @@ impl Binary {
         let folders = WatchedRuntime::new();
         let stderr_file = folders.runtime.path().join("compositor.stderr");
         let mut command = Command::new("setpriv");
-        command.args(["--pdeathsig", "KILL", "--"]).arg(program);
+        command
+            .args(["--pdeathsig", "KILL", "--"])
+            .arg(program)
+            .env("WMONAD_LOG", "info")
+            .env_remove("WAYLAND_DISPLAY");
         set_up(&mut command);
         let child = command
             .env("XDG_RUNTIME_DIR", folders.runtime.path())
-            .env("WMONAD_LOG", "info")
-            .env_remove("WAYLAND_DISPLAY")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(File::create(&stderr_file).expect("make the stderr file"))
@@ -125,6 +129,27 @@ impl Binary {
     #[must_use]
     pub fn stderr(&self) -> String {
         std::fs::read_to_string(&self.stderr_file).unwrap_or_default()
+    }
+}
+
+/// The Wayland socket of the compositor whose control socket is
+/// `control`, as [`Binary::socket`] returns it: in the runtime folder,
+/// named as the control socket is without its extension.
+///
+/// # Panics
+///
+/// When `control` is not in a folder of a runtime folder, as the
+/// compositor's control socket always is.
+#[must_use]
+#[track_caller]
+pub fn wayland_socket(control: &Path) -> PathBuf {
+    let runtime = control.parent().and_then(Path::parent);
+    match runtime.zip(control.file_stem()) {
+        Some((runtime, name)) => runtime.join(name),
+        None => panic!(
+            "the control socket {} has no runtime folder",
+            control.display()
+        ),
     }
 }
 
