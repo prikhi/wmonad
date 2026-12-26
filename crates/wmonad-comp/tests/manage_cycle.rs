@@ -65,6 +65,7 @@ fn waits_events_go_out_in_one_manage_start_and_the_answer_comes_back() {
     run.wm.send_message(&ManageFinish {
         seq: 1,
         commands: vec![raise(1)],
+        saved_state: None,
     });
     run.until_reports(1);
     assert_eq!(commands(&run.reports), [vec![raise(1)]]);
@@ -81,6 +82,7 @@ fn waits_events_during_a_cycle_go_out_together_after_its_answer() {
     run.wm.send_message(&ManageFinish {
         seq: first.seq,
         commands: Vec::new(),
+        saved_state: None,
     });
     run.until_reports(1);
     run.turn();
@@ -94,10 +96,12 @@ fn waits_a_late_answer_is_dropped() {
     run.wm.send_message(&ManageFinish {
         seq: start.seq + 6,
         commands: vec![raise(7)],
+        saved_state: None,
     });
     run.wm.send_message(&ManageFinish {
         seq: start.seq,
         commands: vec![raise(1)],
+        saved_state: None,
     });
     run.until_reports(1);
     run.turn();
@@ -119,6 +123,7 @@ fn waits_a_log_batch_is_reported_and_the_session_goes_on() {
     run.wm.send_message(&ManageFinish {
         seq: start.seq,
         commands: Vec::new(),
+        saved_state: None,
     });
     run.until_reports(2);
     let reported =
@@ -239,6 +244,7 @@ fn waits_a_wm_that_reads_too_slowly_is_hung() {
         run.wm.send_message(&ManageFinish {
             seq,
             commands: Vec::new(),
+            saved_state: None,
         });
         run.until_reports(usize::try_from(seq).expect("a small number"));
     }
@@ -257,6 +263,7 @@ fn waits_the_tap_hears_the_session_both_ways_and_not_the_bytes_of_the_hello() {
     let late = ManageFinish {
         seq: 9,
         commands: Vec::new(),
+        saved_state: None,
     };
     let mut run = SessionRun::tapped(
         frame::encode_frame(&late).expect("encode a frame"),
@@ -268,6 +275,7 @@ fn waits_the_tap_hears_the_session_both_ways_and_not_the_bytes_of_the_hello() {
     let finish = ManageFinish {
         seq: start.seq,
         commands: vec![raise(1)],
+        saved_state: None,
     };
     run.wm.send_message(&finish);
     run.until_reports(1);

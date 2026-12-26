@@ -85,6 +85,7 @@ library core
     WMonad.Core.Model.Layouts
     WMonad.Core.Model.Moves
     WMonad.Core.Model.Outputs
+    WMonad.Core.Model.Saved
     WMonad.Core.Model.Spot
     WMonad.Core.Model.Step
     WMonad.Core.Model.Stored
@@ -98,6 +99,8 @@ library core
 
   build-depends:
     base >=4.21 && <4.23,
+    bytestring >=0.12 && <0.13,
+    cborg >=0.2.10 && <0.4,
     containers >=0.7 && <0.9,
     splitmix >=0.1.3 && <0.2,
     text >=2.1 && <2.2,
@@ -247,6 +250,7 @@ test-suite wmonad-test
     ProtocolTest
     PublicLayoutTest
     RunTest
+    SavedStateTest
     SocketTest
     StartTest
     VectorsTest

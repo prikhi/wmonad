@@ -24,6 +24,7 @@ use super::exchange::Agreed;
 use super::hello::ours;
 use super::log_relay::LogRelay;
 use super::rebuild::Rebuild;
+use super::saved::SavedState;
 use super::session::{SessionReport, WmSession};
 use super::start::StartTimes;
 use super::supervisor::{
@@ -56,6 +57,9 @@ pub(crate) struct WmLink {
     /// Numbers the cycles of every WM that joins, so a cycle's number is
     /// unique in the compositor's session.
     cycles: CycleCounter,
+    /// The newest state a WM saved, which the next WM gets in its first
+    /// cycle.
+    saved: SavedState,
     /// The WM's log filter, flood guard and records.
     pub(crate) log: LogRelay,
 }
@@ -71,6 +75,7 @@ impl Default for WmLink {
             rebuild: None,
             tap: TapSlot::new(),
             cycles: CycleCounter::default(),
+            saved: SavedState::default(),
             log: LogRelay::default(),
         }
     }
@@ -200,6 +205,7 @@ impl Comp {
             clock.clone(),
             Rc::<TapSlot>::clone(&self.wm.tap),
             self.wm.cycles.clone(),
+            self.wm.saved.clone(),
             |report, session: &mut Session| match report {
                 SessionReport::Commands { seq, commands } => session.comp.apply(seq, commands),
                 SessionReport::Log(batch) => session.comp.merge_wm_log(batch),

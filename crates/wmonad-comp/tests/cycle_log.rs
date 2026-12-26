@@ -29,10 +29,12 @@ fn one_cycle(filter: &str) -> Vec<Arc<LogRecord>> {
         run.wm.send_message(&ManageFinish {
             seq: start.seq + 1,
             commands: vec![raise(9)],
+            saved_state: None,
         });
         run.wm.send_message(&ManageFinish {
             seq: start.seq,
             commands: vec![raise(1), raise(2)],
+            saved_state: None,
         });
         run.until_reports(1);
     })

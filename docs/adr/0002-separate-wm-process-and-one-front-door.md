@@ -46,7 +46,7 @@ process ID that the session started (`docs/architecture.md`, section 2).
 - Thin: the deadlines and the cost of a full cycle with many windows are
   not measured yet. Spike #149 measures them. Tripwires: a soft deadline
   miss in a day of nested use, a cycle above 5 ms at the 99th percentile,
-  or a WM state blob above half of either size cap.
+  or a WM state above half the state cap.
 
 ## Alternatives
 
@@ -73,3 +73,9 @@ compositor keeps the process ID that the display manager started.
   (ADR 0007, ADR 0012).
 - The compositor carries a safety net of its own: reserved keys,
   deadlines and a fallback layout for when the WM does not answer.
+
+## Amendments
+
+- 2026-12-26: the tripwire names the one state cap. The WM saves one
+  state with no per-window states, as the owner ruled on #49 ("one
+  opaque-to-the-compositor state blob makes sense").

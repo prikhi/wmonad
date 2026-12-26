@@ -1,0 +1,193 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | The WM's saved state across mod+q (#49): a model saved and restored
+onto the compositor's snapshot keeps every window's tags and order, a
+state the WM cannot read leaves the model the snapshot built, and the
+runtime hands its state on and reads the one it is handed.
+-}
+module SavedStateTest (tests) where
+
+import Control.Monad (foldM, when)
+import Data.ByteString qualified as ByteString
+import Data.Either (fromRight)
+import Data.Foldable (for_)
+import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.List.NonEmpty qualified as NonEmpty
+import Hedgehog (Property, cover, forAll, property, (===))
+import Numeric.Natural (Natural)
+import Test.Assert (assertJust, assertLeft, assertLength, assertMatch_, assertRight, assertRight_, matching)
+import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
+import Test.Tasty.HUnit (Assertion, assertBool, testCase, (@?=))
+import Test.Tasty.Hedgehog (testProperty)
+import WMonad.Core
+import WMonad.Core.Layout
+import WMonad.Core.Log (Filter (Filter), Level (Warn), LogRecord (recordLevel, recordTarget), Threshold (Through), runLogW, targetText)
+import WMonad.Core.Model
+import WMonad.Core.Model.Saved (SavedError (UnknownVersion, Unreadable), readSaved, restoreSaved, saveModel)
+import WMonad.Core.Model.Tag
+import WMonad.Core.Model.Window (WindowId)
+import WMonad.Test
+import WMonad.Test.FakeCompositor (Served (servedResult), manageCycle, manageCycleHanding, withFakeCompositor, wmSavedState)
+import WMonad.Test.Model
+import WMonad.Test.Session (connected, opened)
+
+tests :: TestTree
+tests =
+    testGroup
+        "SavedState"
+        [ testProperty "a model saved and restored onto its snapshot is the same model" roundTrip
+        , testProperty "a window the state does not place lands, and the others keep their tags and order" othersLand
+        , testCase "with 50 windows opening during the restart, the others keep their tags and order" underLoad
+        , testCase "a state of another version, or of no version, is refused" refused
+        , testCase "a state the WM cannot read leaves the model the snapshot built, with a warning" unreadableRebuilds
+        , testCase "a tag's layout moves by its name to its place in the new list" layoutsByName
+        , testCase "the output the state focused keeps the focus over one that connected during the restart" focusKept
+        , -- The runtime test reads from a socket that another thread writes.
+          localOption (mkTimeout 10_000_000) $
+            testCase "the next WM, handed the state, lays the windows out as the WM before did" handedOn
+        ]
+
+-- | The names of 'testLayouts', which generated models step through.
+names :: [NonEmpty LayoutName]
+names = map layoutNames (NonEmpty.toList testLayouts)
+
+{- | What the next WM builds from the compositor's snapshot of @model@, with
+the same config: the outputs with their rectangles and their tags, then
+each window in the order of the ids, as the compositor sends them, under
+the default arrival and landing.
+-}
+snapshotOf :: Model -> Model
+snapshotOf model = foldl opening outputsOnly (windowIds model)
+  where
+    outputsOnly = foldl connect emptyModel (outputIds model)
+    connect built o = case (rectOf o model, NonEmpty.nonEmpty [tagName t | t <- tagIds model, tagOutput t == o]) of
+        (Just rect, Just tagNames) -> connectOutput defaultConnection tagNames o rect built
+        _ -> built
+    opening built w = maybe built (\props -> fromRight built (openWindow defaultArrival landFirstViewed w props built)) (propsOf w model)
+
+-- | The model restored from its own saved state onto @snapshot@.
+restoredOnto :: Model -> Model -> Model
+restoredOnto snapshot model = restoreSaved defaultArrival landFirstViewed names (valid (readSaved (saveModel names model))) snapshot
+
+-- | Whether a window is placed on an output that is connected.
+home :: Model -> WindowId -> Bool
+home model w = maybe False (all ((`elem` outputIds model) . tagOutput)) (tagsOf w model)
+
+-- | What a restored model must give back on the connected outputs.
+kept :: Model -> ([(TagId, Maybe [WindowId], Maybe WindowId, Natural, Tiling)], [(OutputId, [TagId])], Maybe OutputId)
+kept model =
+    ( [(t, windowsOn t model, focusOn t model, layoutPlaceOn t model, tilingOn defaultTiling t model) | t <- tagIds model, tagOutput t `elem` outputIds model]
+    , [(o, viewedOn o model) | o <- outputIds model]
+    , focusedOutput model
+    )
+
+roundTrip :: Property
+roundTrip = property $ do
+    model <- forAll genModel
+    -- A window on a tag of an output that never connected is one the next property covers.
+    let everyHome = all (home model) (windowIds model)
+    cover 30 "every window is placed on a connected output" everyHome
+    when everyHome $ do
+        let back = restoredOnto (snapshotOf model) model
+        observe back === observe model
+        kept back === kept model
+
+othersLand :: Property
+othersLand = property $ do
+    model <- forAll genModel
+    let back = restoredOnto (snapshotOf model) model
+        placed = filter (home model) (windowIds model)
+        ofPlaced = fmap (filter (`elem` placed))
+    cover 5 "a window is not placed on a connected output" (not (all (home model) (windowIds model)))
+    windowIds back === windowIds model
+    for_ placed $ \w -> tagsOf w back === tagsOf w model
+    for_ [t | t <- tagIds model, tagOutput t `elem` outputIds model] $ \t -> ofPlaced (windowsOn t back) === ofPlaced (windowsOn t model)
+
+-- | Windows 3, 1 and 2 opened in that order on @term@, each the master as it opened.
+openedOutOfOrder :: Model
+openedOutOfOrder = valid (foldM (\built n -> openWindow defaultArrival landFirstViewed (window n) (plainProps "w") built) (connectOutput defaultConnection (term :| [www]) left screen emptyModel) [3, 1, 2])
+
+underLoad :: Assertion
+underLoad = do
+    let before = openedOutOfOrder
+    windowsOn termTag before @?= Just [window 2, window 1, window 3]
+    -- The snapshot holds 50 windows more, opened while no WM ran.
+    let crowded = valid (foldM (\built n -> openWindow defaultArrival landFirstViewed (window n) (plainProps "new") built) (snapshotOf before) [100 .. 149])
+        back = restoredOnto crowded before
+        three = [window 1, window 2, window 3]
+    -- Positive control: the snapshot alone orders the three by their ids.
+    fmap (filter (`elem` three)) (windowsOn termTag crowded) @?= Just [window 3, window 2, window 1]
+    fmap (filter (`elem` three)) (windowsOn termTag back) @?= Just [window 2, window 1, window 3]
+    assertLength "the windows after the restore" 53 (windowIds back)
+
+refused :: Assertion
+refused = do
+    -- In CBOR, an array of one value, 2: a state whose version is 2.
+    assertLeft "a state of version 2" (readSaved (ByteString.pack [0x81, 0x02])) >>= (@?= UnknownVersion 2)
+    -- One with more values after its version, as a real later state has, is of that version too.
+    assertLeft "a longer state of version 2" (readSaved (ByteString.pack [0x83, 0x02, 0x00, 0x00])) >>= (@?= UnknownVersion 2)
+    assertLeft "bytes that are no state" (readSaved "not a state") >>= assertMatch_ "an unreadable state" unreadable
+    let whole = saveModel names base
+    assertLeft "a state cut short" (readSaved (ByteString.take (ByteString.length whole - 1) whole)) >>= assertMatch_ "an unreadable state" unreadable
+    -- Positive control: the whole state reads.
+    assertRight_ "the whole state" (readSaved whole)
+  where
+    unreadable = matching "Unreadable" $ \case
+        Unreadable _ -> Just ()
+        _ -> Nothing
+
+unreadableRebuilds :: Assertion
+unreadableRebuilds = do
+    let snapshot = [Event (Time 5) (OutputConnected left screen), Event (Time 5) (WindowOpened (window 1) (plainProps "w"))]
+        ranWith extra = runLogW (Filter (Through Warn) []) (run defaultConfig emptyModel (snapshot <> extra))
+        ((rebuilt, _), records) = ranWith [Event (Time 5) (StateRestored "not a state")]
+        ((plain, _), quiet) = ranWith []
+    observe rebuilt @?= observe plain
+    quiet @?= []
+    map (\r -> (recordLevel r, targetText (recordTarget r))) records @?= [(Warn, "wm.core")]
+
+layoutsByName :: Assertion
+layoutsByName = do
+    let layouts = tall :| [mirror tall, full]
+        oldNames = map layoutNames (NonEmpty.toList layouts)
+        onFull = valid (stepTagLayout stepWrapping Backward layouts termTag base)
+        moved newList = layoutPlaceOn termTag (restoreSaved defaultArrival landFirstViewed (map layoutNames newList) (valid (readSaved (saveModel oldNames onFull))) (snapshotOf onFull))
+    layoutPlaceOn termTag onFull @?= 2
+    -- The same list keeps the place.
+    moved [tall, mirror tall, full] @?= 2
+    -- A list in another order moves it to its name's place.
+    moved [full, tall] @?= 0
+    moved [tall, full] @?= 1
+    -- A list without the name gives the first layout.
+    moved [tall, mirror tall] @?= 0
+    -- A name twice keeps its place where the name there is the same.
+    let twice = tall :| [full, full]
+        onSecondFull = valid (stepTagLayout stepWrapping Backward twice termTag base)
+    layoutPlaceOn termTag onSecondFull @?= 2
+    layoutPlaceOn termTag (restoreSaved defaultArrival landFirstViewed (map layoutNames (NonEmpty.toList twice)) (valid (readSaved (saveModel (map layoutNames (NonEmpty.toList twice)) onSecondFull))) (snapshotOf onSecondFull)) @?= 2
+
+focusKept :: Assertion
+focusKept = do
+    let before = connectOutput defaultConnection (term :| []) left screen emptyModel
+        -- The snapshot connects the new output first, so it would have the focus.
+        snapshot = connectOutput defaultConnection (term :| []) left screen (connectOutput defaultConnection (term :| []) right (Rect 1920 0 1920 1080) emptyModel)
+    focusedOutput snapshot @?= Just right
+    focusedOutput (restoredOnto snapshot before) @?= Just left
+
+handedOn :: Assertion
+handedOn = do
+    -- The first WM: windows 3, 1 and 2 open in that order.
+    first <- withFakeCompositor defaultConfig $ \fake -> do
+        _ <- assertRight "the first cycle" =<< manageCycle fake [connected, opened 3]
+        _ <- assertRight "the second cycle" =<< manageCycle fake [opened 1]
+        laidOut <- assertRight "the third cycle" =<< manageCycle fake [opened 2]
+        state <- assertJust "the state the first WM saved" =<< wmSavedState fake
+        pure (laidOut, state)
+    let (laidOut, state) = servedResult first
+        -- The compositor's snapshot lists the windows by their ids.
+        snapshot = [connected, opened 1, opened 2, opened 3]
+    second <- withFakeCompositor defaultConfig $ \fake -> assertRight "the next WM's first cycle" =<< manageCycleHanding fake (Just state) snapshot
+    servedResult second @?= laidOut
+    -- Positive control: the snapshot alone lays the windows out otherwise.
+    alone <- withFakeCompositor defaultConfig $ \fake -> assertRight "a first cycle with no state" =<< manageCycle fake snapshot
+    assertBool "the layout without the state differs" (servedResult alone /= laidOut)

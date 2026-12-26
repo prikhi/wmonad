@@ -82,6 +82,8 @@ pub struct ModalWm {
     windows: BTreeSet<u64>,
     /// The answers held back, oldest first.
     held: VecDeque<ManageFinish>,
+    /// The state the next answer saves, as a WM saves its state.
+    saving: Option<Vec<u8>>,
 }
 
 impl ModalWm {
@@ -93,7 +95,14 @@ impl ModalWm {
             screen: None,
             windows: BTreeSet::new(),
             held: VecDeque::new(),
+            saving: None,
         }
+    }
+
+    /// Save `state` with the next answer, as a WM sends its state when it
+    /// changes.
+    pub fn save(&mut self, state: Vec<u8>) {
+        self.saving = Some(state);
     }
 
     /// The fake underneath, for what the modes do not cover.
@@ -116,6 +125,7 @@ impl ModalWm {
         let mut answer = ManageFinish {
             seq: start.seq,
             commands: self.layout(),
+            saved_state: self.saving.take(),
         };
         match mode {
             Mode::OnTime => self.wm.send_message(&answer),
