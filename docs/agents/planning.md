@@ -18,13 +18,13 @@ An open issue is ready for work, except in these cases:
 
 If the owner names an issue, work on that issue. If not, pick the ready
 issue in the earliest open milestone with the highest Priority. Between
-equal issues, pick the lowest issue number. That milestone is the active
-milestone.
+equal issues, pick the lowest issue number. The earliest open milestone is
+the active milestone.
 
 Take small product fixes as a batch: pull the ready small issues of one
 area together, work them as one change and open one pull request.
 
-One issue, one branch, one worktree.
+One issue, or one batch of small issues, per branch and worktree.
 
 ## Claim
 
@@ -68,14 +68,17 @@ Outside contributors claim an issue with a draft pull request that has
   that function with a checked name beside it. A choice that needs a
   private read shows a missing public one: make it public.
 - Stay inside the issue's acceptance criteria and its out-of-scope list.
-  Small follow-up work you find on the way is the exception: it rides in
-  your pull request. Anything bigger becomes a new issue. File it, and name it
-  in your report.
+  The owner's agents fix small follow-up work they find on the way in the
+  same pull request. The issue's out-of-scope list still holds. Small work
+  keeps the pull request's topic and is size S at most. Work too big for
+  the pull request becomes a new issue. File it, and name it in your
+  report.
 - **Fix the debt you find right away.** Debt is a copy of a shared
   helper, a stale line or a wrong shape. Fix it in the pull request that
   found it, root cause first. File an issue only for debt you cannot fix
   now, and take that issue next. Debt left waiting is copied by the next
-  change that reads it.
+  change that reads it. A stale line in a rule file goes in the session's
+  rule-file pull request instead.
 - **Design a kind of thing at its second instance.** A second check or a
   second protocol adapter are examples. When you add the second thing of
   one kind, propose how that kind is organized before a third one is
@@ -125,8 +128,8 @@ Agents file and tidy the issues they find, so the owner never has to.
     Size
 - An issue you add to a milestone also blocks the milestone's close issue.
 - An issue that joins the active milestone after work on it began names
-  its gate in one line of its body. An issue with no gate goes to the next
-  milestone. The gates:
+  its gate in one line of its body. An issue with no gate goes to a later
+  milestone whose goal needs it, or to none. The gates:
   - The milestone's goal or demo needs it.
   - It blocks work in flight.
   - It sets the shape of a kind of thing that has appeared twice.

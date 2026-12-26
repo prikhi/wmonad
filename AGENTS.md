@@ -19,8 +19,8 @@ under that account, you are one of the owner's agents. If not, you are an
 outside contributor.
 
 - **The owner's agents** commit as the owner and use `gh` logged in as the
-  owner. They work on one issue at a time, which they claim
-  (`docs/agents/planning.md`). They push a branch,
+  owner. They work on one issue, or a batch of small ones, at a time,
+  which they claim (`docs/agents/planning.md`). They push a branch,
   open a pull request, read CI's report on it and set it to merge when CI
   passes (`docs/agents/commits-and-prs.md`). They ask the owner questions in their
   session. They never push to a repository outside the owner's account.
@@ -65,7 +65,8 @@ them waits for the issue that builds it.
 5. Report the commands you ran and their results, what you left out, and
    the issues you filed.
 6. If something surprised you, a rule was wrong, or you found follow-up
-   work, file the issue yourself (`docs/agents/planning.md`).
+   work too big for this pull request, file the issue yourself
+   (`docs/agents/planning.md`).
 7. A wrong rule file is prose: fix it in its own pull request
    (`docs/agents/maintaining-rules.md`). A wrong check is code: file a
    `friction` issue and stop.
@@ -93,8 +94,7 @@ them waits for the issue that builds it.
   (`docs/agents/testing.md`).
 - Say that you dogfooded a build. Dogfooding is the owner trying a build's
   new features (`docs/agents/milestones.md`).
-- Tick a dogfooding or hardware item before the owner tried it with you.
-  Quote their sign-off beside the tick.
+- Tick a dogfooding or hardware item without the owner's quoted sign-off.
 
 ## Ask first
 

@@ -5,7 +5,8 @@ The live list of wmonad's default libraries. Its ADR:
 
 **Core, hot-path and architecture-shaping libraries** are chosen only by
 an ADR that argues the choice with evidence: measurements, sources and
-the simplest alternative at its strongest. These are the libraries that
+the simplest alternative at its strongest. The owner's preference is not
+evidence for them. These are the libraries that
 shape every module or sit on the manage cycle's path:
 
 - the compositor base: Smithay (ADR 0003, ADR 0017)

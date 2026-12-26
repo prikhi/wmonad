@@ -82,8 +82,8 @@ The lenses, most valuable first:
 ## Dogfooding
 
 Dogfooding means the owner tries the milestone's new features in its
-build, nested or on the metal, and checks that each one feels right. It is
-not the demo, so no agent can do it for them.
+build, nested or on the metal, and checks that each one feels right. The
+automated demo does not count, and no agent can do it for them.
 
 - In the close issue, give the owner the sheet below. It lists each new
   behavior of the milestone with the keys or command that tries it. Take
