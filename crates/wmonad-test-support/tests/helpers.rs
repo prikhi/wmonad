@@ -6,6 +6,7 @@ use std::io::{BufRead as _, BufReader, ErrorKind, Read as _, Write as _};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::panic;
 use std::path::PathBuf;
+use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -210,21 +211,55 @@ fn a_cleared_command_keeps_only_the_test_time_zone_and_the_kept_variables() {
 
 #[test]
 fn waits_a_binary_that_exits_before_it_listens_fails_with_its_status_and_stderr() {
-    let mut command = std::process::Command::new("/bin/sh");
-    command.args(["-c", "echo no-display >&2; exit 3"]);
-    let mut binary = Binary::spawn(command);
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "echo no-display >&2; exit 3"]);
+    });
+    let message = socket_failure(&mut binary, Duration::from_secs(10));
+    assert_contains!("the failure's message", "exit status: 3", &message);
+    assert_contains!("the failure's message", "no-display", &message);
+}
+
+/// What waiting `wait` for the socket of `binary`, which never makes one,
+/// failed with.
+#[track_caller]
+fn socket_failure(binary: &mut Binary, wait: Duration) -> String {
     let failed = assert_err!(
-        "the outcome of waiting for the socket of a binary that exits",
-        panic::catch_unwind(panic::AssertUnwindSafe(|| {
-            binary.socket(Duration::from_secs(10))
-        }))
+        "the outcome of waiting for a socket that never comes",
+        panic::catch_unwind(panic::AssertUnwindSafe(|| binary.socket(wait)))
     );
-    let message = assert_some!(
+    assert_some!(
         "the failure's message, as a text",
         failed.downcast_ref::<String>()
+    )
+    .clone()
+}
+
+#[test]
+fn waits_a_binary_ends_with_the_thread_that_started_it() {
+    let (hand_over, handed) = mpsc::channel();
+    let (finish, finished) = mpsc::channel::<()>();
+    let starter = std::thread::spawn(move || {
+        // It ignores SIGTERM and never listens.
+        let binary = Binary::spawn("/bin/sh", |command| {
+            command.args(["-c", "trap '' TERM; exec sleep 60"]);
+        });
+        hand_over.send(binary).expect("hand the binary over");
+        finished.recv().expect("the word to finish");
+    });
+    let mut binary = handed.recv().expect("the binary");
+
+    // Positive control: while the thread lives, the binary runs.
+    let alive = socket_failure(&mut binary, Duration::from_millis(200));
+    assert_contains!(
+        "the wait while the thread lives",
+        "no control socket",
+        &alive
     );
-    assert_contains!("the failure's message", "exit status: 3", message);
-    assert_contains!("the failure's message", "no-display", message);
+
+    finish.send(()).expect("tell the thread to finish");
+    starter.join().expect("the starting thread");
+    let ended = socket_failure(&mut binary, Duration::from_secs(10));
+    assert_contains!("the wait once the thread is gone", "signal: 9", &ended);
 }
 
 #[test]

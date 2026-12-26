@@ -9,7 +9,7 @@
 )]
 
 use std::path::Path;
-use std::process::{Command, ExitStatus, Output};
+use std::process::{ExitStatus, Output};
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -158,9 +158,9 @@ fn help_shows_the_usage() {
 
 #[test]
 fn waits_log_shows_the_running_sessions_ring() {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_wmonad-compositor"));
-    command.args(["--headless", "1"]);
-    let mut compositor = Binary::spawn(command);
+    let mut compositor = Binary::spawn(env!("CARGO_BIN_EXE_wmonad-compositor"), |command| {
+        command.args(["--headless", "1"]);
+    });
     let socket = compositor.socket(Duration::from_secs(10));
     let display = socket.file_stem().expect("the socket's display");
     let runtime = socket

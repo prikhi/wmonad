@@ -17,7 +17,8 @@
 //! every cycle, a compositor session on a fake WM with the window
 //! events and commands the tests build for it, a fake front door that
 //! answers the rebuild's `build --json`, the real front door on folders of
-//! the test's own, and modes that answer each
+//! the test's own, a virtual X server for the nested compositor's window,
+//! and modes that answer each
 //! cycle on time, late, out of order, wrongly or never, and a driver that
 //! turns an event loop until a result arrives. A helper about one module's
 //! own logic stays in that module's tests (`docs/agents/testing.md`).
@@ -41,3 +42,4 @@ pub mod process;
 pub mod tap;
 pub mod turns;
 pub mod wm;
+pub mod xvfb;
