@@ -117,8 +117,10 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
   from `wmonad-test-support`'s `FakeWmProgram::command`. A fake that a
   compositor binary starts comes from `FakeWmProgram::command_under_child`,
   and the test starts that compositor through `Binary`. The kernel kills
-  each fake, and `Binary`'s compositor, when the thread that started it
-  ends. Start each from the test's own thread or the event loop's thread.
+  a fake when the thread that started it ends. It kills `Binary`'s
+  compositor, with its fakes, when the test's thread that started it ends.
+  Start a `command` fake from the test's own thread or the event loop's,
+  and `Binary` from the test's own thread.
 - Tests read logs and diagnostics as typed records through the shared
   capture, never by parsing rendered output.
 - A test that can time out reports how far it got. It records its progress,
