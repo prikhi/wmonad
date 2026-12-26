@@ -13,14 +13,18 @@ module WMonad.Core.Model.Stored (
     Home (..),
     WindowGroup (..),
     Output (..),
+    TagLayout (..),
+    unchangedLayout,
+    OwnRatio (..),
 ) where
 
 import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.Map.Strict (Map)
 import Data.Set (Set)
+import Numeric.Natural (Natural)
 import WMonad.Core.IndexedMap (Indexed (Group, Sort, entries), IndexedMap)
-import WMonad.Core.Layout (Rect)
+import WMonad.Core.Layout (MasterCount, MasterRatio, Rect)
 import WMonad.Core.Model.Spot (Spot (spotFocusedAt, spotRank), Spots)
 import WMonad.Core.Model.Tag (OutputId, TagId (TagId), TagName)
 import WMonad.Core.Model.Window (WindowId, WindowProps)
@@ -38,6 +42,11 @@ data Model = Model
     -- ^ The tags that exist even with no window on them. A tag may belong to an output that is not connected.
     , modelOutputs :: !(Map OutputId Output)
     -- ^ The connected outputs. The one that got the focus last has it.
+    , modelLayouts :: !(Map TagId TagLayout)
+    {- ^ What the layout commands changed on each tag: its layout and its
+    tiling. A tag that is not here has the config's first layout and the
+    config's tiling, and so has a tag whose entry would say nothing else.
+    -}
     , modelViewedAt :: !(Map TagId Integer)
     {- ^ When each tag was last viewed, as a sequence number and not a
     time: the tag with the highest was viewed last. A tag that is gone may
@@ -121,5 +130,39 @@ data Output = Output
     {- ^ The output's own tags that it shows, each with its rank: the tag
     with the lowest rank is shown first.
     -}
+    }
+    deriving stock (Eq, Show)
+
+{- | What the layout commands changed on one tag. The layout is a place in
+the config's list and not a layout, because a layout is a function and
+the config holds it; a place past the end of the list reads as the first.
+The tiling holds only what a command set: a tag with no ratio or count of
+its own takes the config's, so a changed config reaches every tag that no
+command changed.
+-}
+type TagLayout :: Type
+data TagLayout = TagLayout
+    { tagLayoutPlace :: !Natural
+    -- ^ The place of the tag's layout in the config's list, from 0.
+    , tagLayoutRatio :: !(Maybe OwnRatio)
+    -- ^ The tag's own master ratio, if a command set one.
+    , tagLayoutMasters :: !(Maybe MasterCount)
+    -- ^ The tag's own master count, if a command set one.
+    }
+    deriving stock (Eq, Show)
+
+-- | What a tag holds that no command changed: the first layout and the config's tiling.
+unchangedLayout :: TagLayout
+unchangedLayout = TagLayout{tagLayoutPlace = 0, tagLayoutRatio = Nothing, tagLayoutMasters = Nothing}
+
+{- | A master ratio that a command set on a tag, with the ratio that the
+command's edge choice keeps for the next step, if it kept one.
+-}
+type OwnRatio :: Type
+data OwnRatio = OwnRatio
+    { ownRatio :: !MasterRatio
+    -- ^ The tag's master ratio.
+    , ownHeld :: !(Maybe MasterRatio)
+    -- ^ What the edge choice kept on the last step, such as the ratio from before a clamp.
     }
     deriving stock (Eq, Show)

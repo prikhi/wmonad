@@ -83,6 +83,13 @@ module WMonad.Core.Model (
     swapDown,
     swapUp,
 
+    -- * Changing a tag's layout and tiling
+    TagLayoutError (..),
+    stepTagLayout,
+    firstTagLayout,
+    resizeTagMaster,
+    addTagMasters,
+
     -- * Changing what an output shows
     ViewError (..),
     viewTag,
@@ -106,6 +113,9 @@ module WMonad.Core.Model (
     windowsOn,
     focusOn,
     focusHistoryOn,
+    layoutPlaceOn,
+    layoutOn,
+    tilingOn,
     outputIds,
     rectOf,
     viewedOn,
@@ -150,17 +160,30 @@ import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
 import Data.Ord (Down (Down), comparing)
 import Data.Set qualified as Set
 import Data.Text qualified as Text
+import Numeric.Natural (Natural)
 import WMonad.Core.ChoiceName (ChoiceName, builtIn)
 import WMonad.Core.IndexedMap qualified as IndexedMap
-import WMonad.Core.Layout (Rect (rectX, rectY))
+import WMonad.Core.Layout (
+    CountEdge (countEdgeStep),
+    CountStep (CountStep, countStepBy, countStepFrom),
+    Layout,
+    RatioEdge (ratioEdgeStep),
+    RatioStep (RatioStep, ratioStepBy, ratioStepFrom, ratioStepHeld),
+    Rect (rectX, rectY),
+    Resized (Resized),
+    Tiling (Tiling, tilingMasters, tilingRatio),
+ )
 import WMonad.Core.Model.Spot (Spot (Spot, spotFocusedAt, spotRank))
 import WMonad.Core.Model.Stored (
     Home (Home, homeOutput, homeSpots),
-    Model (Model, modelGen, modelNow, modelOutputs, modelTags, modelViewedAt, modelWindows),
+    Model (Model, modelGen, modelLayouts, modelNow, modelOutputs, modelTags, modelViewedAt, modelWindows),
     Output (Output, outputFocusedAt, outputRect, outputViews),
+    OwnRatio (OwnRatio, ownHeld, ownRatio),
     Placement (Placed, Waiting),
+    TagLayout (tagLayoutMasters, tagLayoutPlace, tagLayoutRatio),
     Window (Window, windowPlacement, windowProps),
     WindowGroup (ByFocus, ByRank),
+    unchangedLayout,
  )
 import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput), TagName, outputIdText)
 import WMonad.Core.Model.Window (WindowId, WindowProps)
@@ -175,6 +198,7 @@ emptyModel =
         { modelWindows = IndexedMap.empty
         , modelTags = Set.empty
         , modelOutputs = Map.empty
+        , modelLayouts = Map.empty
         , modelViewedAt = Map.empty
         , modelNow = Time 0
         , modelGen = streamGen (Seed 0) LayoutStream
@@ -283,6 +307,75 @@ focusWindow tag window model = case windowsOn tag model of
         | window `notElem` windows -> Left (FocusNotOnTag window tag)
         | otherwise -> Right (onSpot window tag (\spot -> spot{spotFocusedAt = nextFocus tag model}) model)
 
+-- | Why a tag's layout or tiling cannot change.
+type TagLayoutError :: Type
+newtype TagLayoutError
+    = -- | The tag does not exist ('tagIds').
+      LayoutNoTag TagId
+    deriving stock (Eq, Show)
+
+{- | Step a tag's layout through the config's list from its place there,
+as the 'Stepping' picks; every layout counts as having a window. A step
+that the stepping refuses changes nothing. The tag's tiling, every other
+tag and every window stay as they are.
+-}
+stepTagLayout :: Stepping -> Direction -> NonEmpty Layout -> TagId -> Model -> Either TagLayoutError Model
+stepTagLayout stepping direction layouts tag model = onTagLayout tag step model
+  where
+    places = [0 .. fromIntegral (length layouts) - 1] :: [Natural]
+    current = layoutPlaceOn tag model
+    at = if current < fromIntegral (length layouts) then current else 0
+    (before, after) = (filter (< at) places, filter (> at) places)
+    step stored = maybe stored (\place -> stored{tagLayoutPlace = place}) (steppingPick stepping (stepsFrom direction (const True) before after))
+
+{- | Give a tag the config's first layout. Its tiling, every other tag and
+every window stay as they are.
+-}
+firstTagLayout :: TagId -> Model -> Either TagLayoutError Model
+firstTagLayout tag = onTagLayout tag (\stored -> stored{tagLayoutPlace = 0})
+
+{- | Step a tag's master ratio by an amount, as the 'RatioEdge' says, from
+the tag's own ratio, or from the config's 'Tiling' when the tag has none.
+A step that changes nothing leaves the tag on the config's ratio. The
+tag's layout and master count, every other tag and every window stay as
+they are.
+-}
+resizeTagMaster :: RatioEdge -> Rational -> Tiling -> TagId -> Model -> Either TagLayoutError Model
+resizeTagMaster edge by config tag model = onTagLayout tag resize model
+  where
+    resize stored
+        | Resized to kept == Resized from held = stored
+        | otherwise = stored{tagLayoutRatio = Just OwnRatio{ownRatio = to, ownHeld = kept}}
+      where
+        from = tilingRatio (tilingOn config tag model)
+        held = tagLayoutRatio stored >>= ownHeld
+        Resized to kept = ratioEdgeStep edge RatioStep{ratioStepFrom = from, ratioStepBy = by, ratioStepHeld = held}
+
+{- | Add to a tag's master count, as the 'CountEdge' says, from the tag's
+own count, or from the config's 'Tiling' when the tag has none. A step
+that changes nothing leaves the tag on the config's count. The tag's
+layout and master ratio, every other tag and every window stay as they
+are.
+-}
+addTagMasters :: CountEdge -> Int -> Tiling -> TagId -> Model -> Either TagLayoutError Model
+addTagMasters edge by config tag model = onTagLayout tag add model
+  where
+    from = tilingMasters (tilingOn config tag model)
+    to = countEdgeStep edge CountStep{countStepFrom = from, countStepBy = by}
+    add stored
+        | to == from = stored
+        | otherwise = stored{tagLayoutMasters = Just to}
+
+-- | Change what a tag holds of its layout, keeping no entry that says nothing a tag without one does not.
+onTagLayout :: TagId -> (TagLayout -> TagLayout) -> Model -> Either TagLayoutError Model
+onTagLayout tag change model
+    | isNothing (windowsOn tag model) = Left (LayoutNoTag tag)
+    | otherwise = Right model{modelLayouts = Map.alter (keep . change . fromMaybe unchangedLayout) tag (modelLayouts model)}
+  where
+    keep stored
+        | stored == unchangedLayout = Nothing
+        | otherwise = Just stored
+
 -- | Why a window cannot be put into the model.
 type InsertError :: Type
 newtype InsertError
@@ -343,7 +436,7 @@ land :: Arrival -> Landing -> WindowId -> WindowProps -> Model -> Maybe Model
 land arrival landing window props model = do
     viewed <- focusedOutput model >>= NonEmpty.nonEmpty . (`viewedOn` model)
     let first :| rest = NonEmpty.nub (landingPick landing NewWindow{newWindowViewed = viewed, newWindowProps = props})
-        cleared = model{modelWindows = IndexedMap.delete window (modelWindows model)}
+        cleared = deleteWindow window model
         (spot, made) = arrive arrival props first cleared
         home = Home{homeOutput = tagOutput first, homeSpots = NonEmptyMap.singleton (tagName first) spot}
     -- Each other picked tag is a viewed tag of the same output, and the window is not on it yet.
@@ -381,7 +474,7 @@ which window gets it. An unknown window changes nothing.
 removeWindow :: Departure -> WindowId -> Model -> Model
 removeWindow departure window model =
     let passed = foldr (passFocus departure window) model (maybe [] toList (tagsOf window model))
-     in passed{modelWindows = IndexedMap.delete window (modelWindows passed)}
+     in deleteWindow window passed
 
 {- | What a 'Departure' sees when the focused window leaves a tag: the
 windows that stay on it, at least one. A pick returns one of them, and
@@ -611,11 +704,26 @@ leaveTag departure tag window known home model = do
     rest <- NonEmptyMap.delete (tagName tag) (homeSpots home)
     pure (putWindow window known{windowPlacement = Placed home{homeSpots = rest}} (passFocus departure window tag model))
 
+{- | Forget what the layout commands set on the tags that no longer exist,
+so a tag that is made again starts with the first layout and the
+config's tiling.
+-}
+settleLayouts :: Model -> Model
+settleLayouts model = model{modelLayouts = Map.filterWithKey (\tag _ -> isJust (windowsOn tag model)) (modelLayouts model)}
+
+{- | The writes of the windows and the outputs. Every change of a window's
+tags or of what an output shows goes through one of these three, so each
+of them forgets what the layout commands set on a tag that no longer
+exists, and no operation has to remember it.
+-}
 putWindow :: WindowId -> Window -> Model -> Model
-putWindow window known model = model{modelWindows = IndexedMap.insert window known (modelWindows model)}
+putWindow window known model = settleLayouts model{modelWindows = IndexedMap.insert window known (modelWindows model)}
 
 putOutput :: OutputId -> Output -> Model -> Model
-putOutput output known model = model{modelOutputs = Map.insert output known (modelOutputs model)}
+putOutput output known model = settleLayouts model{modelOutputs = Map.insert output known (modelOutputs model)}
+
+deleteWindow :: WindowId -> Model -> Model
+deleteWindow window model = settleLayouts model{modelWindows = IndexedMap.delete window (modelWindows model)}
 
 -- | A sequence number above every one of these.
 aboveAll :: (Foldable f) => f Integer -> Integer
@@ -798,6 +906,31 @@ last had the focus, most recent first. Nothing if the tag does not exist.
 -}
 focusHistoryOn :: TagId -> Model -> Maybe [WindowId]
 focusHistoryOn tag model = reverse (map snd (IndexedMap.group (ByFocus tag) (modelWindows model))) <$ windowsOn tag model
+
+{- | The place of a tag's layout in the config's list, from 0. A tag
+starts at the first, and only the layout commands move it.
+-}
+layoutPlaceOn :: TagId -> Model -> Natural
+layoutPlaceOn tag = maybe 0 tagLayoutPlace . Map.lookup tag . modelLayouts
+
+{- | A tag's layout from the config's list, at the tag's place there. A
+place past the end of the list, as a shorter list in a new config would
+leave, gives the first layout.
+-}
+layoutOn :: NonEmpty Layout -> TagId -> Model -> Layout
+layoutOn layouts tag model = fromMaybe (NonEmpty.head layouts) (listToMaybe (drop (fromIntegral (layoutPlaceOn tag model)) (toList layouts)))
+
+{- | A tag's tiling: the master ratio and the master count that a command
+set on it, and the config's 'Tiling' for each that no command set.
+-}
+tilingOn :: Tiling -> TagId -> Model -> Tiling
+tilingOn config tag model =
+    Tiling
+        { tilingRatio = maybe (tilingRatio config) ownRatio (stored >>= tagLayoutRatio)
+        , tilingMasters = fromMaybe (tilingMasters config) (stored >>= tagLayoutMasters)
+        }
+  where
+    stored = Map.lookup tag (modelLayouts model)
 
 -- | The connected outputs, in the order of the ids.
 outputIds :: Model -> [OutputId]

@@ -15,13 +15,17 @@ module Main (main) where
 
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.Either (fromRight)
+import Data.Map.Strict qualified as Map
 import Data.Text qualified as Text
 import Data.Word (Word64)
 import Test.Tasty.Bench (Benchmark, bench, bgroup, defaultMain, nf, whnf)
 import Test.Tasty.HUnit (testCase, (@?=))
-import WMonad.Core.Layout (arrange, defaultTiling, tall)
+import WMonad.Core.Layout (arrange, defaultTiling, stayPut, tall)
 import WMonad.Core.Layout qualified as Layout
-import WMonad.Core.Model (Model)
+import WMonad.Core.Model (Model, resizeTagMaster, tagIds)
+import WMonad.Core.Model.Stored (modelLayouts)
+import WMonad.Core.Model.Tag (NameError)
 import WMonad.Protocol.Generated.Outputs (Rect (Rect, rectHeight, rectWidth, rectX, rectY))
 import WMonad.Protocol.Generated.Session (
     Command (CommandSetBorder, CommandSetGeometry),
@@ -58,6 +62,9 @@ main =
             fmap (\model -> (heldWindows model, let (_, effects, _) = cycleStep 1 model in placedWindows effects)) cycleModel
                 @?= Right (100, 12)
         , bench "a manage cycle's step on 100 windows" (whnf (either (const 0) stepOnce) cycleModel)
+        , testCase "every tag of the changed cycle model keeps a tiling of its own" $
+            fmap (Map.size . modelLayouts) changedModel @?= Right 9
+        , bench "a manage cycle's step on 100 windows, every tag's tiling changed" (whnf (either (const 0) stepOnce) changedModel)
         ]
   where
     starts = map start windows
@@ -70,6 +77,12 @@ evaluated as the runtime evaluates it.
 -}
 stepOnce :: Model -> Int
 stepOnce model = let (stepped, _, frame) = cycleStep 1 model in stepped `seq` ByteString.length frame
+
+{- | The cycle's model with a master ratio of its own on every tag, so each
+write of a window or an output checks every tag's entry.
+-}
+changedModel :: Either NameError Model
+changedModel = (\model -> foldl' (\made tag -> fromRight made (resizeTagMaster stayPut (-0.01) defaultTiling tag made)) model (tagIds model)) <$> cycleModel
 
 -- | The window counts of the layout benchmarks.
 layoutSizes :: [Int]
