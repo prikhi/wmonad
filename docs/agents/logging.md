@@ -75,12 +75,12 @@ console-places` refuse printing anywhere else.
   `smithay.c`. A target over 64 bytes drops its last segments until it
   fits.
 - Put values in fields, not in the message text:
-  `debug!(win = %id, "mapped")`.
+  `debug!(output = %name, "added")`.
 - Work for one manage cycle runs inside the `manage` span
   (`event = seq`). Work for one window runs inside the `window` span
-  (`win = id`).
+  (`win = id`). Give both ids as numbers: `win = %id` fills no id.
 - The hub fills `event` and `windows` from those spans, so do not repeat
-  those ids by hand. Replay and `explain` use the same ids.
+  those ids by hand. A `win` or `event` field on a log line fills no id. Replay and `explain` use the same ids.
 - Nothing above `trace` on a per-frame path. `trace!` may be compiled out
   of release builds. `debug!` must not be.
 
