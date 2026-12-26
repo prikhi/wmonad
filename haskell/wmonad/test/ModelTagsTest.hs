@@ -165,7 +165,12 @@ othersKeepOrder = property $ do
     op <- forAll (genOpOn model)
     let after = applyOp model op
         without = maybe id (\w -> filter (/= w)) (snd (named model op))
-    for_ (tagsAcross model after) $ \change ->
+        -- A move reorders its own tag, and a trade moves two windows there;
+        -- ModelMoveTest checks that order against each move's reference.
+        reordered = case op of
+            MoveFocused _ _ tag -> [tag]
+            _ -> []
+    for_ (filter ((`notElem` reordered) . changeTag) (tagsAcross model after)) $ \change ->
         annotateShow (changeTag change) >> without (fst (changeWas change)) === without (fst (changeIs change))
 
 toggleTwice :: Property
