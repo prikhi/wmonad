@@ -11,13 +11,15 @@ import Control.Concurrent.STM (atomically, newEmptyTMVarIO, putTMVar, takeTMVar)
 import Control.Exception (finally, try)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.ByteString.Lazy.Char8 qualified as BLC
 import Data.Text qualified as Text
 import GHC.Stack (HasCallStack)
 import Network.Socket (Family (AF_UNIX), Socket, SocketType (Stream), close, defaultProtocol, socketPair)
 import Network.Socket.ByteString (recv, sendAll)
 import System.Exit (ExitCode (ExitSuccess), exitSuccess)
 import System.IO (BufferMode (LineBuffering), hGetBuffering, hGetLine, stdout)
-import Test.Assert (assertRight)
+import System.Process.Typed (createPipe, readProcessStderr, setStdin)
+import Test.Assert (assertRight, assertStartsWith)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Protocol.Generated.Session (HelloAck (..), HelloRefused (..))
@@ -28,7 +30,7 @@ import WMonad.Test.Console (sayLine)
 import WMonad.Test.Deadline (withinDeadline)
 import WMonad.Test.Session (sessionStart)
 import WMonad.Test.Socket (recvExactly)
-import WMonad.Test.StandIn (withStandInStdout, withStandInToItsEnd)
+import WMonad.Test.StandIn (roleProcess, withStandInStdout, withStandInToItsEnd)
 
 tests :: TestTree
 tests =
@@ -41,6 +43,7 @@ tests =
             , testCase "a WM whose compositor closes before answering exits and says so" saysWhyOnClose
             , testCase "a WM whose compositor is gone before its hello exits and says so" saysWhyWhenGone
             , testCase "a WM that joins writes nothing on stderr" quietOnJoin
+            , testCase "a WM run by hand, not by the compositor, exits and says why" saysWhyByHand
             , testCase "a line a joined WM writes on stdout arrives while it runs" stdoutByLine
             ]
 
@@ -107,6 +110,14 @@ saysWhyWhenGone = do
     (code, err) <- asStandIn close
     code @?= cannotJoin
     err @?= whyLine AnswerEnded
+
+saysWhyByHand :: Assertion
+saysWhyByHand = do
+    -- Standard input is a pipe, as when a built config runs by hand.
+    config <- setStdin createPipe <$> roleProcess joinRole []
+    (code, err) <- withinDeadline (pure "waiting for the WM run by hand") (readProcessStderr config)
+    code @?= cannotJoin
+    assertStartsWith "the stderr of a WM run by hand" "wmonad: error: standard input is not the compositor's socket" (BLC.unpack err)
 
 stdoutByLine :: Assertion
 stdoutByLine = withStandInStdout printRole $ \socket out -> do
