@@ -3,28 +3,16 @@
 
 use std::io::{Read as _, Write as _};
 
-use test_assert::{assert_ok, assert_one, assert_some};
+use test_assert::{assert_err, assert_ok, assert_one, assert_some};
 use wayland_client::Proxy as _;
-use wayland_client::protocol::{wl_compositor, wl_seat};
-use wayland_protocols::wp::primary_selection::zv1::client::{
-    zwp_primary_selection_device_manager_v1 as primary_manager,
-    zwp_primary_selection_device_v1 as primary_device,
-};
+use wayland_client::protocol::{wl_compositor, wl_subcompositor};
 use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wmonad_comp::headless::Headless;
 use wmonad_comp::protocols::{Backends, ROWS, Row, Scope};
-use wmonad_test_support::client::Client;
+use wmonad_test_support::client::{Client, Clipboard, Primary, Selection};
 
 /// The MIME type the tests' selections offer.
 const TEXT: &str = "text/plain;charset=utf-8";
-
-/// A client's primary selection device on its own seat.
-fn primary_device_of(client: &Client) -> primary_device::ZwpPrimarySelectionDeviceV1 {
-    let seat: wl_seat::WlSeat = client.bind("wl_seat");
-    let manager: primary_manager::ZwpPrimarySelectionDeviceManagerV1 =
-        client.bind("zwp_primary_selection_device_manager_v1");
-    manager.get_device(&seat, &client.queue_handle(), ())
-}
 
 /// The interface and version of each global that `rows` says a client of
 /// the headless backend sees with `outputs` outputs, sorted.
@@ -66,53 +54,51 @@ fn the_compositor_advertises_each_row_once_per_its_scope_and_nothing_else() {
     assert_ne!(advertised(&ROWS, 2), advertised(&ROWS, 1));
 }
 
-#[test]
-fn the_primary_selection_of_the_focused_client_reaches_the_next_one() {
+/// The selection `S` of the focused client reaches the client that gets the
+/// focus next, only the focused client may replace it, the reader reads it
+/// through a pipe the owner writes, and it goes with its owner.
+fn the_selection_of_the_focused_client_reaches_the_next_one<S: Selection>() {
     let mut headless = Headless::new(1).expect("headless");
     let mut owner = Client::connect(&mut headless);
-    let owner_device = primary_device_of(&owner);
+    let owner_device = S::device(&owner);
     // A window takes the keyboard focus as it opens.
     owner.open_window(&mut headless);
-    let manager: primary_manager::ZwpPrimarySelectionDeviceManagerV1 =
-        owner.bind("zwp_primary_selection_device_manager_v1");
-    let source = manager.create_source(&owner.queue_handle(), ());
-    source.offer(TEXT.to_owned());
-    owner_device.set_selection(Some(&source), 0);
+    let source = S::source(&owner, TEXT);
+    S::set(&owner_device, Some(&source));
     owner.exchange(&mut headless);
 
     let mut reader = Client::connect(&mut headless);
-    let _reader_device = primary_device_of(&reader);
+    let _reader_device = S::device(&reader);
     reader.exchange(&mut headless);
     // Positive control: before it has the focus, the reader is offered nothing.
-    assert_eq!(reader.seen().primary_selection_types(), None);
+    assert_eq!(S::seen(reader.seen()).types(), None);
     reader.open_window(&mut headless);
     assert_eq!(
-        reader.seen().primary_selection_types(),
+        S::seen(reader.seen()).types(),
         Some([TEXT.to_owned()].as_slice())
     );
 
     // The owner, no longer focused, cannot replace the selection.
-    let other = manager.create_source(&owner.queue_handle(), ());
-    other.offer("text/html".to_owned());
-    owner_device.set_selection(Some(&other), 0);
+    let other = S::source(&owner, "text/html");
+    S::set(&owner_device, Some(&other));
     owner.exchange(&mut headless);
     reader.exchange(&mut headless);
     assert_eq!(
-        reader.seen().primary_selection_types(),
+        S::seen(reader.seen()).types(),
         Some([TEXT.to_owned()].as_slice())
     );
 
     // The reader reads the text through a pipe that the owner writes.
     let offer = assert_some!(
-        "the reader's primary selection offer",
-        reader.seen().primary_selection.clone()
+        "the reader's selection offer",
+        S::seen(reader.seen()).selection.clone()
     );
     let (mut read_end, write_end) = assert_ok!("a pipe", std::io::pipe());
-    offer.receive(TEXT.to_owned(), std::os::fd::AsFd::as_fd(&write_end));
+    S::receive(&offer, TEXT, std::os::fd::AsFd::as_fd(&write_end));
     drop(write_end);
     reader.exchange(&mut headless);
     owner.exchange(&mut headless);
-    let (mime, fd) = assert_one!("the owner's requests to send", owner.take_primary_sends());
+    let (mime, fd) = assert_one!("the owner's requests to send", owner.take_sends::<S>());
     assert_eq!(mime, TEXT);
     let mut sent = std::fs::File::from(fd);
     assert_ok!("write the selection", sent.write_all(b"copied"));
@@ -124,7 +110,17 @@ fn the_primary_selection_of_the_focused_client_reaches_the_next_one() {
     // Once the owner is gone, so is its selection.
     drop(owner);
     reader.exchange(&mut headless);
-    assert_eq!(reader.seen().primary_selection_types(), None);
+    assert_eq!(S::seen(reader.seen()).types(), None);
+}
+
+#[test]
+fn the_primary_selection_of_the_focused_client_reaches_the_next_one() {
+    the_selection_of_the_focused_client_reaches_the_next_one::<Primary>();
+}
+
+#[test]
+fn the_clipboard_of_the_focused_client_reaches_the_next_one() {
+    the_selection_of_the_focused_client_reaches_the_next_one::<Clipboard>();
 }
 
 #[test]
@@ -150,4 +146,106 @@ fn a_viewport_takes_a_destination_and_refuses_a_negative_one() {
             "{width}x{height}"
         );
     }
+}
+
+/// Each `wl_output` global names its output and gives its mode, and the
+/// xdg output of each places it in the global space: the headless outputs
+/// stand side by side, the second to the right of the first.
+#[test]
+fn each_output_names_itself_and_its_xdg_output_places_it_beside_the_others() {
+    let mut headless = Headless::new(2).expect("headless");
+    let mut client = Client::connect(&mut headless);
+    let outputs = client.bind_outputs();
+    assert_eq!(outputs.len(), 2);
+    client.ask_xdg_outputs();
+    client.exchange(&mut headless);
+    let heard: Vec<_> = client
+        .seen()
+        .outputs_heard
+        .iter()
+        .map(|o| {
+            (
+                o.name.clone(),
+                o.mode,
+                o.logical_position,
+                o.logical_size,
+                o.done > 0,
+            )
+        })
+        .collect();
+    assert_eq!(
+        heard,
+        [
+            (
+                Some("headless-1".to_owned()),
+                Some((1920, 1080)),
+                Some((0, 0)),
+                Some((1920, 1080)),
+                true
+            ),
+            (
+                Some("headless-2".to_owned()),
+                Some((1920, 1080)),
+                Some((1920, 0)),
+                Some((1920, 1080)),
+                true
+            ),
+        ]
+    );
+}
+
+/// A surface takes the subsurface role once: the first `get_subsurface`
+/// for it is answered, and a second one is a protocol error.
+#[test]
+fn a_surface_becomes_a_subsurface_once_and_a_second_time_is_refused() {
+    let mut headless = Headless::new(1).expect("headless");
+    let mut client = Client::connect(&mut headless);
+    let compositor: wl_compositor::WlCompositor = client.bind("wl_compositor");
+    let subcompositor: wl_subcompositor::WlSubcompositor = client.bind("wl_subcompositor");
+    let queue = client.queue_handle();
+    let parent = compositor.create_surface(&queue, ());
+    let child = compositor.create_surface(&queue, ());
+    let _subsurface = subcompositor.get_subsurface(&child, &parent, &queue, ());
+    child.commit();
+    parent.commit();
+    assert_ok!(
+        "the exchange after the first",
+        client.try_exchange(&mut headless)
+    );
+    // Positive control: the first one is no error.
+    assert_eq!(client.protocol_error().map(|error| error.code), None);
+    let _again = subcompositor.get_subsurface(&child, &parent, &queue, ());
+    assert_err!(
+        "the exchange after the second",
+        client.try_exchange(&mut headless)
+    );
+    assert_eq!(
+        client
+            .protocol_error()
+            .map(|error| (error.object_interface, error.code)),
+        Some((
+            wl_subcompositor::WlSubcompositor::interface()
+                .name
+                .to_owned(),
+            wl_subcompositor::Error::BadSurface as u32
+        ))
+    );
+}
+
+/// A popup's first configure places it where its positioner says, against
+/// its parent, and a reposition moves it there with the request's token.
+#[test]
+fn a_popup_lands_where_its_positioner_says_and_moves_when_repositioned() {
+    let mut headless = Headless::new(1).expect("headless");
+    let mut client = Client::connect(&mut headless);
+    let positioner = client.positioner((100, 50), (10, 20, 1, 1));
+    let opened = client.open_popup(&mut headless, &positioner);
+    let moved = client.positioner((100, 50), (30, 40, 1, 1));
+    opened.popup.reposition(&moved, 7);
+    client.exchange(&mut headless);
+    assert_eq!(
+        client.seen().popup_places,
+        [(11, 21, 100, 50), (31, 41, 100, 50)]
+    );
+    assert_eq!(client.seen().popup_repositions, [7]);
 }
