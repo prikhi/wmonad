@@ -27,6 +27,10 @@ module WMonad.Test.Model (
     genLibraryArrival,
     placeAfterFirst,
     genDeparture,
+    genMove,
+    tradeFarthest,
+    twoPlaces,
+    moveFocused,
     genLanding,
     genConnection,
     startOnLast,
@@ -88,7 +92,8 @@ data Op
     | FocusWindow TagId WindowId
     | View TagId
     | ViewToggle TagId
-    | Move Arrival Departure TagId WindowId
+    | MoveToTag Arrival Departure TagId WindowId
+    | MoveFocused Direction Move TagId
     | ToggleTag Arrival Departure TagId WindowId
     | CloseHere Departure TagId WindowId
     deriving stock (Show)
@@ -105,7 +110,8 @@ genOp =
         , (1, FocusWindow <$> genTagId <*> genWindowId)
         , (2, View <$> genTagId)
         , (2, ViewToggle <$> genTagId)
-        , (2, Move <$> genArrival <*> genDeparture <*> genTagId <*> genWindowId)
+        , (2, MoveToTag <$> genArrival <*> genDeparture <*> genTagId <*> genWindowId)
+        , (1, MoveFocused <$> Gen.enumBounded <*> genMove <*> genTagId)
         , (6, ToggleTag <$> genArrival <*> genDeparture <*> genTagId <*> genWindowId)
         , (2, CloseHere <$> genDeparture <*> genTagId <*> genWindowId)
         ]
@@ -154,6 +160,29 @@ focusMaster =
         , departurePick = \leaving -> NonEmpty.head (NonEmpty.prependList (leavingBefore leaving <> leavingAfter leaving) (leavingRecent leaving))
         }
 
+-- | One of the library's moves, or one a config could write.
+genMove :: Gen Move
+genMove = Gen.element [pushing, swapping, stopping, tradeFarthest, twoPlaces]
+
+{- | A move a config could write: trade places with the window farthest
+from the focus in the move's direction, wrapping around.
+-}
+tradeFarthest :: Move
+tradeFarthest = Move{moveName = valid (mkChoiceName "trade farthest"), movePick = \steps -> maybe Stay TradeWith (listToMaybe (reverse (stepsAhead steps <> stepsAround steps)))}
+
+{- | A move a config could write: land just past the second window ahead,
+two places along, when the tag has three or more windows ahead of the
+focus in the move's direction; else stay.
+-}
+twoPlaces :: Move
+twoPlaces = Move{moveName = valid (mkChoiceName "two places"), movePick = maybe Stay LandBefore . listToMaybe . drop 2 . stepsAhead}
+
+-- | 'moveDown' or 'moveUp', as the direction says.
+moveFocused :: Direction -> Move -> TagId -> Model -> Either MoveFocusedError Model
+moveFocused = \case
+    Forward -> moveDown
+    Backward -> moveUp
+
 -- | A tag of one of the generated outputs and names.
 genTagId :: Gen TagId
 genTagId = TagId <$> genOutputId <*> genTagName
@@ -172,7 +201,8 @@ applyOp model op = case op of
     FocusWindow tag w -> fromRight model (focusWindow tag w model)
     View tag -> fromRight model (viewTag tag model)
     ViewToggle tag -> fromRight model (viewToggle tag model)
-    Move arrival departure tag w -> fromRight model (moveToTag arrival departure tag w model)
+    MoveToTag arrival departure tag w -> fromRight model (moveToTag arrival departure tag w model)
+    MoveFocused direction move tag -> fromRight model (moveFocused direction move tag model)
     ToggleTag arrival departure tag w -> fromRight model (toggleTag arrival departure tag w model)
     CloseHere departure tag w -> case closeHere departure tag w model of
         Right (StaysOpen after) -> after
@@ -195,12 +225,13 @@ genOpOn model = case windowIds model of
         departure <- genDeparture
         Gen.frequency
             [ (6, pure (ToggleTag arrival departure tag w))
-            , (2, pure (Move arrival departure tag w))
+            , (2, pure (MoveToTag arrival departure tag w))
             , (1, pure (CloseHere departure tag w))
             , (1, pure (View tag))
             , (2, pure (ViewToggle tag))
             , (1, pure (FocusOutput (tagOutput tag)))
             , (2, pure (FocusWindow tag w))
+            , (2, MoveFocused <$> Gen.enumBounded <*> genMove <*> pure tag)
             ]
 
 {- | A model that up to 60 operations built, each drawn by 'genOpOn'. Most

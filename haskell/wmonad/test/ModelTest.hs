@@ -20,6 +20,7 @@ import Hedgehog (Gen, Property, annotateShow, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import ModelFocusTest qualified
+import ModelMoveTest qualified
 import ModelTagsTest qualified
 import Test.Assert (ThrownWhenForced, assertDistinct, assertDoesNotThrow_, assertElem, assertJust, assertLeft, assertLength, assertMatch, assertNotElem, assertNothing, assertRight, assertRight_, assertSameElements, assertThrows_, matching, throwsWhenForced, withDetail)
 import Test.Tasty (TestTree, testGroup)
@@ -85,6 +86,7 @@ tests =
             ]
         , ModelTagsTest.tests
         , ModelFocusTest.tests
+        , ModelMoveTest.tests
         ]
 
 -- Types ------------------------------------------------------------------
