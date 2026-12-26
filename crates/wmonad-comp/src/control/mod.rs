@@ -41,7 +41,7 @@ use crate::log::{Directives, Follow, FollowError, FollowerId};
 use crate::nonblocking::{self, Got, Sent};
 use crate::private_dir::{Existing, Parents, PrivateDirError, private_dir};
 use crate::state::{Comp, Session};
-use crate::wm::link::LOWERED_NOTE;
+use crate::wm::log_relay::LOWERED_NOTE;
 
 /// The most replies, in bytes, that wait for a client to read them. A
 /// client with more than this waiting has stopped reading and is dropped,

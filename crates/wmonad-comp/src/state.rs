@@ -24,6 +24,7 @@ use smithay::wayland::viewporter::ViewporterState;
 use crate::chords::ReservedChords;
 use crate::control::Settling;
 use crate::outputs::VirtualOutput;
+use crate::windows::Windows;
 use crate::wm::link::WmLink;
 
 /// Key repeat delay and rate sent to clients.
@@ -56,7 +57,9 @@ pub(crate) struct Comp {
     /// The process's log hub, which the WM's records join. None in a
     /// compositor whose logging the binary did not start, as in tests.
     pub(crate) log_hub: Option<Arc<Hub>>,
-    /// The WM's session and the ids of the windows it knows.
+    /// Every open window that has an id, by its id.
+    pub(crate) windows: Windows,
+    /// The WM's session and what keeps a WM running.
     pub(crate) wm: WmLink,
     /// The control clients waiting for the compositor to settle.
     pub(crate) settling: Settling,
@@ -107,6 +110,7 @@ impl Comp {
             outputs: Vec::new(),
             log_filter: None,
             log_hub: None,
+            windows: Windows::default(),
             wm: WmLink::default(),
             settling: Settling::default(),
         })
