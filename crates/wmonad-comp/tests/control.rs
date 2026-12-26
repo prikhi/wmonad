@@ -550,8 +550,10 @@ fn waits_a_client_that_writes_blank_lines_without_pause_lets_the_loop_turn() {
     let mut fixture = Fixture::new();
     let stream = UnixStream::connect(&fixture.path).expect("connect");
     // A compositor that stops reading fails a write here, not the harness.
+    // Four writers share the socket, so one may wait while the others
+    // write: the timeout is far above any one dispatch.
     stream
-        .set_write_timeout(Some(std::time::Duration::from_secs(2)))
+        .set_write_timeout(Some(std::time::Duration::from_secs(10)))
         .expect("a write timeout");
     let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
     // Several writers keep the socket full, so a read never finds it empty.

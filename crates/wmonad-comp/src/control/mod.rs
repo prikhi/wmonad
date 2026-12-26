@@ -506,12 +506,22 @@ impl Client {
     /// unfinished line is too long. A reply that waits holds the lines
     /// after it.
     fn answer_input(&mut self, me: &Weak<RefCell<Self>>, session: &mut Session) {
+        // Lines are read by a cursor and drained once, so a read of many
+        // short lines costs its length, not its length squared.
+        let mut start = 0;
         while !self.waiting
-            && let Some(end) = self.input.iter().position(|byte| *byte == b'\n')
+            && let Some(len) = self.input[start..].iter().position(|byte| *byte == b'\n')
         {
-            let line: Vec<u8> = self.input.drain(..=end).collect();
-            self.answer(&line[..end], me, session);
+            let line = self.input[start..start + len].to_vec();
+            start += len + 1;
+            self.answer(&line, me, session);
+            // A refusal or a follower clears what is left.
+            if self.input.is_empty() {
+                start = 0;
+                break;
+            }
         }
+        self.input.drain(..start);
         if self.waiting {
             return;
         }
