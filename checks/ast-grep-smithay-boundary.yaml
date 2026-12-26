@@ -1,0 +1,45 @@
+# The rule of `ast-grep-smithay-boundary`: outside the protocols' adapters,
+# the backends with their shared session setup and `state.rs`, the
+# compositor names no path into Smithay's protocol code (ADR 0043,
+# docs/architecture.md section 3). It finds the path's first segments,
+# `smithay::wayland` and the like, in a `use` line, under its braces, or
+# written out in code. The registry's scope says which files it reads.
+# `checks/test-checks` holds its cases.
+#
+# It cannot see a path in a macro's arguments, where ast-grep sees only
+# tokens, one under braces nested below `smithay::{reexports::{..}}`, one
+# renamed by `use smithay as ..`, or a Smithay type an adapter re-exports.
+# Smithay's value types (`smithay::utils`), the event loop and the
+# keyboard's types stay open to every module.
+id: smithay-boundary
+language: rust
+severity: error
+message: This module names Smithay's protocol code, which only a protocol's adapter may.
+note: Move the code into its protocol's adapter under crates/wmonad-comp/src/protocols/, and call it with wmonad's types, a window id, an output name or a rectangle (ADR 0043).
+rule:
+  any:
+    # A path whose first segments are one of these, in a use line or in
+    # code: the node that holds just those segments.
+    - kind: scoped_identifier
+      regex: '^smithay::(wayland|desktop|output|reexports::wayland_server|reexports::wayland_protocols)$'
+    # `use smithay::{desktop::Window, ..}`: an item under the braces that
+    # starts with one of them.
+    - kind: scoped_use_list
+      all:
+        - has:
+            field: path
+            regex: '^smithay$'
+        - has:
+            field: list
+            has:
+              regex: '^(wayland|desktop|output|reexports::wayland_server|reexports::wayland_protocols)(::|$)'
+    # `use smithay::reexports::{wayland_server::Display, ..}`.
+    - kind: scoped_use_list
+      all:
+        - has:
+            field: path
+            regex: '^smithay::reexports$'
+        - has:
+            field: list
+            has:
+              regex: '^(wayland_server|wayland_protocols)(::|$)'

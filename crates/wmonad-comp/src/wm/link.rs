@@ -10,9 +10,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use smithay::desktop::Window;
 use smithay::reexports::calloop::LoopHandle;
-use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use tracing::{debug, info, info_span, warn};
 use wmonad_proto::generated::outputs::{Connected, Rect};
 use wmonad_proto::generated::session::{Event, SessionStartFacts};
@@ -33,7 +31,7 @@ use super::supervisor::{
 };
 use super::tap::{Tap, TapSlot};
 use crate::chords::BusyPolicy;
-use crate::held::toplevel_names;
+use crate::held::WindowNames;
 use crate::log::{Clock, SystemClock};
 use crate::state::{Comp, Session};
 
@@ -109,40 +107,29 @@ impl WmLink {
 }
 
 impl Comp {
-    /// Give a window its id at its first commit, and tell the WM it opened.
-    pub(crate) fn window_committed(&mut self, window: &Window) {
-        let Some(id) = self.windows.add(window) else {
-            return;
-        };
+    /// Tell the WM that the window `id`, which just got its id at its first
+    /// commit, opened with `names`.
+    pub(crate) fn window_opened(&self, id: u64, names: WindowNames) {
         let _window = info_span!("window", win = id).entered();
         debug!("a window has its id");
-        self.wm.push(opened(id, window));
+        self.wm.push(opened(id, names));
     }
 
-    /// Tell the WM that a toplevel's title or app id changed, once its
-    /// window has an id; before that, its opening carries them.
-    pub(crate) fn toplevel_renamed(&self, surface: &WlSurface) {
-        let renamed = self
-            .windows
-            .by_surface(surface)
-            .map(|(id, window)| (id, props_of(window)));
-        if let Some((id, props)) = renamed {
-            let _window = info_span!("window", win = id).entered();
-            debug!("a window's title or app id changed");
-            self.wm
-                .push(Event::WindowChanged(Changed { window: id, props }));
-        }
+    /// Tell the WM that the window `id`'s title or app id changed.
+    pub(crate) fn window_renamed(&self, id: u64, names: WindowNames) {
+        let _window = info_span!("window", win = id).entered();
+        debug!("a window's title or app id changed");
+        self.wm.push(Event::WindowChanged(Changed {
+            window: id,
+            props: props_of(names),
+        }));
     }
 
-    /// Forget a destroyed toplevel's window, and tell the WM it closed.
-    pub(crate) fn toplevel_gone(&mut self, surface: &WlSurface) {
-        let gone = self.windows.by_surface(surface).map(|(id, _)| id);
-        if let Some(id) = gone {
-            self.windows.remove(id);
-            let _window = info_span!("window", win = id).entered();
-            debug!("a window closed");
-            self.wm.push(Event::WindowClosed(Closed { window: id }));
-        }
+    /// Tell the WM that the window `id` closed.
+    pub(crate) fn window_closed(&self, id: u64) {
+        let _window = info_span!("window", win = id).entered();
+        debug!("a window closed");
+        self.wm.push(Event::WindowClosed(Closed { window: id }));
     }
 
     /// Whether nothing the WM decides is pending: no rebuild runs, no
@@ -173,8 +160,7 @@ impl Comp {
 
     /// The output called `name` as an event, while it is in the space.
     fn connected(&self, name: &str) -> Option<Event> {
-        let output = self.outputs.iter().find(|o| o.output.name() == name)?;
-        let geometry = self.space.output_geometry(&output.output)?;
+        let geometry = self.output_place(name)?;
         Some(Event::OutputConnected(Connected {
             output: name.to_owned(),
             rect: Rect {
@@ -243,30 +229,28 @@ impl Comp {
         if let Some(old) = std::mem::replace(&mut self.wm.stop, stop) {
             old.stop();
         }
-        let names: Vec<String> = self.outputs.iter().map(|o| o.output.name()).collect();
-        for name in names {
+        for name in self.output_names() {
             self.output_placed(&name);
         }
-        for (id, window) in self.windows.iter() {
-            self.wm.push(opened(id, window));
+        for (id, names) in self.window_names() {
+            self.wm.push(opened(id, names));
         }
     }
 }
 
 /// A window's opening, for the WM.
-fn opened(id: u64, window: &Window) -> Event {
+fn opened(id: u64, names: WindowNames) -> Event {
     Event::WindowOpened(Opened {
         window: id,
-        props: props_of(window),
+        props: props_of(names),
     })
 }
 
 /// What a window's program says about it now.
-fn props_of(window: &Window) -> Props {
-    let (app_id, title) = toplevel_names(window);
+fn props_of(names: WindowNames) -> Props {
     Props {
-        title: title.unwrap_or_default(),
-        app_id: app_id.unwrap_or_default(),
+        title: names.title.unwrap_or_default(),
+        app_id: names.app_id.unwrap_or_default(),
         x11: None,
     }
 }
