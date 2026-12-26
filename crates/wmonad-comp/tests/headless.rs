@@ -595,7 +595,7 @@ fn waits_commands_for_a_window_that_closed_during_the_cycle_log_at_debug() {
     });
     // Each record names its cycle and its window, from the manage and the
     // window spans.
-    let levels: Vec<(Level, Option<u64>, &[u64])> = of_target(&records, "comp.wm.link")
+    let levels: Vec<(Level, Option<u64>, &[u64])> = of_target(&records, "comp.apply")
         .into_iter()
         .filter(|draft| draft.message.contains("the WM"))
         .map(|draft| (draft.level, draft.event, draft.windows.as_slice()))
@@ -631,7 +631,7 @@ fn a_record_names_its_cycle_and_window_under_a_filter_that_holds_back_their_span
         });
         client.exchange(&mut fixture.headless);
     });
-    let never: Vec<(Option<u64>, &[u64])> = of_target(&records, "comp.wm.link")
+    let never: Vec<(Option<u64>, &[u64])> = of_target(&records, "comp.apply")
         .into_iter()
         .map(|draft| (draft.event, draft.windows.as_slice()))
         .collect();

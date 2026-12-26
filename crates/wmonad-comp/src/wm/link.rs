@@ -1,33 +1,28 @@
 //! The compositor's link to its WM (`docs/architecture.md`, section 4.1):
-//! the ids of its windows, the events the WM hears, and the commands it
-//! sends back.
+//! the joined WM's session and its supervision, and the events the WM
+//! hears about the compositor's windows and outputs.
 //!
-//! A window gets its id at its first commit, when the client has set its
-//! title and app id, and keeps it for the session; no other window ever
-//! gets that id. A WM that joins first hears every output and window as
-//! connected and opened, so a restarted WM starts from the whole picture.
-//! Its commands apply together, in the `manage` span of their cycle.
+//! A WM that joins first hears every output and window as connected and
+//! opened, so a restarted WM starts from the whole picture. Its commands
+//! apply together (`crate::apply`), and its logging goes through
+//! [`super::log_relay`].
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use smithay::desktop::Window;
-use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
-use smithay::reexports::calloop::{LoopHandle, RegistrationToken};
+use smithay::reexports::calloop::LoopHandle;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use tracing::level_filters::LevelFilter;
 use tracing::{debug, info, info_span, warn};
-use wmonad_proto::generated::log::LogBatch;
 use wmonad_proto::generated::outputs::{Connected, Rect};
-use wmonad_proto::generated::session::{Command, Event, SessionStartFacts};
+use wmonad_proto::generated::session::{Event, SessionStartFacts};
 use wmonad_proto::generated::windows::{Changed, Closed, Opened, Props};
 
 use super::WmOutput;
 use super::cycle::CycleCounter;
 use super::exchange::Agreed;
 use super::hello::ours;
-use super::log;
+use super::log_relay::LogRelay;
 use super::rebuild::Rebuild;
 use super::session::{SessionReport, WmSession};
 use super::start::StartTimes;
@@ -38,20 +33,12 @@ use super::supervisor::{
 use super::tap::{Tap, TapSlot};
 use crate::chords::BusyPolicy;
 use crate::held::toplevel_names;
-use crate::log::{Clock, Due, FloodGuard, FloodPolicy, Process, ResetCause, SystemClock};
+use crate::log::{Clock, SystemClock};
 use crate::state::{Comp, Session};
 
-/// The notice a log follower with a filter gets when the WM's filter is
-/// lowered for a flood.
-pub(crate) const LOWERED_NOTE: &str = "the WM's log flooded, so the WM makes no records above info for a while; those this filter asks for come back once the flood guard's window ends";
-
-/// The notice a log follower with a filter gets when the lowering ends.
-pub(crate) const RESTORED_NOTE: &str =
-    "the flood guard's window ended: the WM makes the records this filter asks for again";
-
-/// The WM's session, if one is joined, and the windows it knows by id.
+/// The WM's session, if one is joined, and what keeps a WM running.
 pub(crate) struct WmLink {
-    session: Option<WmSession<Session>>,
+    pub(super) session: Option<WmSession<Session>>,
     /// Ends the joined WM, when the supervisor started it.
     stop: Option<WmStop>,
     /// A supervisor keeps a WM running, so one is due whenever none is
@@ -69,38 +56,8 @@ pub(crate) struct WmLink {
     /// Numbers the cycles of every WM that joins, so a cycle's number is
     /// unique in the compositor's session.
     cycles: CycleCounter,
-    /// Every open window that has an id, by its id.
-    windows: BTreeMap<u64, Window>,
-    /// The id the next window gets.
-    next: u64,
-    /// The joined WM's flood guard, and what runs it.
-    flood: Option<Flood>,
-    /// What the flood guard of each WM that joins keeps to.
-    pub(crate) flood_policy: FloodPolicy,
-    /// What the last log filter sent to a WM was.
-    sent: SentFilter,
-}
-
-/// The last log filter sent to a WM, as the WM's batches and the flood
-/// guard read it.
-#[derive(Debug, Default)]
-struct SentFilter {
-    /// Its generation. Each filter sent gets the next, so a batch names
-    /// the filter it was made under.
-    generation: u64,
-    /// The last generation sent while a log follower's filter raised the
-    /// effective filter above the session's, or 0. A batch of a later
-    /// generation holds only records the session's filter let through.
-    raised: u64,
-    /// Whether it was lowered for a flood, as the log followers with
-    /// filters were last told.
-    lowered: bool,
-    /// Whether the effective filter, as last sent, lets a target of the WM
-    /// log above `info`, so that lowering it would change what the WM is
-    /// sent. Kept with each send, since each change to the live filter
-    /// (the control socket's `log-level`), each follower's filter and each
-    /// join sends one, and read for each batch.
-    lowerable: bool,
+    /// The WM's log filter, flood guard and records.
+    pub(crate) log: LogRelay,
 }
 
 impl Default for WmLink {
@@ -114,36 +71,8 @@ impl Default for WmLink {
             rebuild: None,
             tap: TapSlot::new(),
             cycles: CycleCounter::default(),
-            windows: BTreeMap::new(),
-            next: 1,
-            flood: None,
-            flood_policy: FloodPolicy::default(),
-            sent: SentFilter::default(),
+            log: LogRelay::default(),
         }
-    }
-}
-
-/// A joined WM's flood guard, the clock its session runs on, and the timer
-/// that ends a lowering. Dropping it stops the timer.
-struct Flood {
-    guard: FloodGuard,
-    clock: Box<dyn Clock>,
-    handle: LoopHandle<'static, Session>,
-    timer: Option<RegistrationToken>,
-}
-
-impl Flood {
-    /// Stop the timer that would end a lowering, if one runs.
-    fn stop_timer(&mut self) {
-        if let Some(timer) = self.timer.take() {
-            self.handle.remove(timer);
-        }
-    }
-}
-
-impl Drop for Flood {
-    fn drop(&mut self) {
-        self.stop_timer();
     }
 }
 
@@ -172,29 +101,14 @@ impl WmLink {
             session.push(event);
         }
     }
-
-    /// Whether `window` has an id.
-    fn has(&self, window: &Window) -> bool {
-        self.windows.values().any(|known| known == window)
-    }
-
-    /// Whether the compositor gave out the window id `id`: ids go out in
-    /// order from 1 and never come back, so one from 1 up to the next is a
-    /// window that opened, whether or not it is open now.
-    const fn gave_out(&self, id: u64) -> bool {
-        id >= 1 && id < self.next
-    }
 }
 
 impl Comp {
     /// Give a window its id at its first commit, and tell the WM it opened.
     pub(crate) fn window_committed(&mut self, window: &Window) {
-        if self.wm.has(window) {
+        let Some(id) = self.windows.add(window) else {
             return;
-        }
-        let id = self.wm.next;
-        self.wm.next += 1;
-        self.wm.windows.insert(id, window.clone());
+        };
         let _window = info_span!("window", win = id).entered();
         debug!("a window has its id");
         self.wm.push(opened(id, window));
@@ -204,11 +118,9 @@ impl Comp {
     /// window has an id; before that, its opening carries them.
     pub(crate) fn toplevel_renamed(&self, surface: &WlSurface) {
         let renamed = self
-            .wm
             .windows
-            .iter()
-            .find(|(_, window)| window.toplevel().is_some_and(|t| t.wl_surface() == surface))
-            .map(|(id, window)| (*id, props_of(window)));
+            .by_surface(surface)
+            .map(|(id, window)| (id, props_of(window)));
         if let Some((id, props)) = renamed {
             let _window = info_span!("window", win = id).entered();
             debug!("a window's title or app id changed");
@@ -219,14 +131,9 @@ impl Comp {
 
     /// Forget a destroyed toplevel's window, and tell the WM it closed.
     pub(crate) fn toplevel_gone(&mut self, surface: &WlSurface) {
-        let gone = self
-            .wm
-            .windows
-            .iter()
-            .find(|(_, window)| window.toplevel().is_some_and(|t| t.wl_surface() == surface))
-            .map(|(id, _)| *id);
+        let gone = self.windows.by_surface(surface).map(|(id, _)| id);
         if let Some(id) = gone {
-            self.wm.windows.remove(&id);
+            self.windows.remove(id);
             let _window = info_span!("window", win = id).entered();
             debug!("a window closed");
             self.wm.push(Event::WindowClosed(Closed { window: id }));
@@ -301,7 +208,7 @@ impl Comp {
                 // supervisor starts it again.
                 SessionReport::Ended(_) => {
                     session.comp.wm.session = None;
-                    session.comp.wm.flood = None;
+                    session.comp.wm.log.ended();
                     if let Some(ended) = session.comp.wm.stop.take() {
                         ended.stop();
                     }
@@ -324,12 +231,7 @@ impl Comp {
             old.close();
         }
         // A WM that joins starts on the live filter, with a guard of its own.
-        self.wm.flood = Some(Flood {
-            guard: FloodGuard::new(self.wm.flood_policy),
-            clock: Box::new(clock),
-            handle: handle.clone(),
-            timer: None,
-        });
+        self.wm.log.joined(Box::new(clock), handle.clone());
         // Ahead of the first cycle, so the WM logs under it from the start.
         self.send_wm_log_filter();
         if let Some(old) = std::mem::replace(&mut self.wm.stop, stop) {
@@ -339,206 +241,9 @@ impl Comp {
         for name in names {
             self.output_placed(&name);
         }
-        for (id, window) in &self.wm.windows {
-            self.wm.push(opened(*id, window));
+        for (id, window) in self.windows.iter() {
+            self.wm.push(opened(id, window));
         }
-    }
-
-    /// Send the joined WM the effective log filter, the session's with the
-    /// log followers', if there are both, lowered to `info` while its flood
-    /// guard says so, as the next generation.
-    pub(crate) fn send_wm_log_filter(&mut self) {
-        let (Some(_), Some(filter)) = (&self.wm.session, &self.log_filter) else {
-            return;
-        };
-        let live = filter.effective();
-        let raised = live != filter.current();
-        self.wm.sent.lowerable = log::wm_above(&live, LevelFilter::INFO);
-        let lowered = self.wm.flood.as_ref().is_some_and(|f| f.guard.lowered());
-        let directives = if lowered {
-            live.at_most(LevelFilter::INFO)
-        } else {
-            live
-        };
-        self.wm.sent.generation += 1;
-        if raised {
-            self.wm.sent.raised = self.wm.sent.generation;
-        }
-        if lowered != self.wm.sent.lowered {
-            self.wm.sent.lowered = lowered;
-            // A follower's filter may keep the flood guard's own records
-            // from it, so it hears of the lowering this way.
-            if let Some(hub) = &self.log_hub {
-                hub.notify_filtered(if lowered { LOWERED_NOTE } else { RESTORED_NOTE });
-            }
-        }
-        if let Some(session) = &self.wm.session {
-            session.send_log_filter(&log::filter_set(self.wm.sent.generation, &directives));
-        }
-    }
-
-    /// Whether the joined WM was last sent a filter lowered for a flood.
-    pub(crate) const fn wm_log_lowered(&self) -> bool {
-        self.wm.sent.lowered
-    }
-
-    /// Start the joined WM's flood guard over, as after a change to the live
-    /// filter. The caller sends the WM the filter.
-    pub(crate) fn reset_flood(&mut self) {
-        if let Some(flood) = &mut self.wm.flood {
-            flood.stop_timer();
-            flood.guard.reset(ResetCause::LogLevel);
-        }
-    }
-
-    /// Count a batch's `records` against the WM's flood guard, and send it
-    /// the lowered filter when they flood, with a timer to end the lowering.
-    fn watch_flood(&mut self, records: u64) {
-        // A flood at `info` or quieter is of records the lowering could
-        // not stop: the WM's queue and its drop warning handle it.
-        if !self.wm.sent.lowerable {
-            return;
-        }
-        let Some(flood) = &mut self.wm.flood else {
-            return;
-        };
-        let Some(window) = flood.guard.records(flood.clock.mono(), records) else {
-            return;
-        };
-        let timer = flood.handle.insert_source(
-            Timer::from_duration(window),
-            |_, (), session: &mut Session| session.comp.flood_due(),
-        );
-        match timer {
-            Ok(timer) => flood.timer = Some(timer),
-            Err(err) => {
-                // Without its timer the lowering would never end.
-                warn!(%err, "the flood guard's timer could not start; the WM keeps the live filter");
-                flood.guard.reset(ResetCause::NoTimer);
-                return;
-            }
-        }
-        self.send_wm_log_filter();
-    }
-
-    /// The flood guard's timer fired: end the lowering if its window has
-    /// passed, or wait for the rest of it.
-    fn flood_due(&mut self) -> TimeoutAction {
-        let Some(flood) = &mut self.wm.flood else {
-            return TimeoutAction::Drop;
-        };
-        match flood.guard.due(flood.clock.mono()) {
-            Due::Wait(rest) => TimeoutAction::ToDuration(rest),
-            Due::Live => {
-                flood.timer = None;
-                TimeoutAction::Drop
-            }
-            Due::Restored => {
-                flood.timer = None;
-                self.send_wm_log_filter();
-                TimeoutAction::Drop
-            }
-        }
-    }
-
-    /// Merge the WM's log records into the hub, followed by a warning for
-    /// the records it dropped and one for targets it may not use, and count
-    /// them all, dropped ones too, against the WM's flood guard.
-    fn merge_wm_log(&mut self, batch: LogBatch) {
-        let made = u64::try_from(batch.records.len())
-            .unwrap_or(u64::MAX)
-            .saturating_add(batch.dropped);
-        self.merge_wm_records(batch);
-        self.watch_flood(made);
-    }
-
-    /// Merge the WM's log records into the hub, then the compositor's
-    /// warnings about them. Without a hub, as in tests, the records are
-    /// dropped and the warnings logged. Only a batch made under a filter
-    /// that a log follower raised is judged by the session's filter: the
-    /// WM made any other under the session's own.
-    fn merge_wm_records(&self, batch: LogBatch) {
-        let judged = batch.filter_generation <= self.wm.sent.raised;
-        let dropped = batch.dropped;
-        let (drafts, bad) = log::drafts(batch);
-        let warnings = log::warnings(dropped, bad);
-        let Some(hub) = &self.log_hub else {
-            debug!(
-                records = drafts.len(),
-                "dropped the WM's log records: this compositor keeps no log hub"
-            );
-            for warning in warnings {
-                warn!(fields = ?warning.fields, "{}", warning.message);
-            }
-            return;
-        };
-        for draft in drafts {
-            if judged {
-                hub.record(Process::Wm, draft);
-            } else {
-                hub.record_kept(Process::Wm, draft);
-            }
-        }
-        for warning in warnings {
-            hub.record_kept(Process::Comp, warning);
-        }
-    }
-
-    /// Apply one cycle's commands together.
-    fn apply(&mut self, seq: u64, commands: Vec<Command>) {
-        let _cycle = info_span!("manage", event = seq).entered();
-        for command in commands {
-            let _window = info_span!("window", win = command_window(&command)).entered();
-            match command {
-                Command::SetGeometry(set) => {
-                    let Some(window) = self.wm.windows.get(&set.window).cloned() else {
-                        if self.wm.gave_out(set.window) {
-                            debug!("the WM placed a window that closed before its answer");
-                        } else {
-                            warn!("the WM placed a window the compositor never had");
-                        }
-                        continue;
-                    };
-                    if let Some(toplevel) = window.toplevel() {
-                        let width = i32::try_from(set.rect.width).unwrap_or(i32::MAX);
-                        let height = i32::try_from(set.rect.height).unwrap_or(i32::MAX);
-                        toplevel
-                            .with_pending_state(|state| state.size = Some((width, height).into()));
-                        toplevel.send_pending_configure();
-                    }
-                    // The window keeps its place in the stack: only `Raise`
-                    // changes that.
-                    self.space
-                        .relocate_element(&window, (set.rect.x, set.rect.y));
-                }
-                Command::Raise(raise) => {
-                    if let Some(window) = self.wm.windows.get(&raise.window).cloned() {
-                        // Raising does not activate: the keyboard focus does.
-                        self.space.raise_element(&window, false);
-                    } else if self.wm.gave_out(raise.window) {
-                        debug!("the WM raised a window that closed before its answer");
-                    } else {
-                        warn!("the WM raised a window the compositor never had");
-                    }
-                }
-                // The compositor draws no border yet (#58).
-                Command::SetBorder(border) => {
-                    debug!(
-                        shown = border.shown,
-                        "drew no border: the compositor draws none yet"
-                    );
-                }
-            }
-        }
-    }
-}
-
-/// The window a command is about.
-const fn command_window(command: &Command) -> u64 {
-    match command {
-        Command::SetGeometry(set) => set.window,
-        Command::Raise(raise) => raise.window,
-        Command::SetBorder(border) => border.window,
     }
 }
 

@@ -31,6 +31,7 @@ use smithay::wayland::shm::{ShmHandler, ShmState};
 use tracing::{debug, warn};
 
 use crate::state::{ClientState, Comp};
+use crate::windows::is_toplevel_of;
 
 /// Client state for a client inserted without `ClientState`, which never
 /// happens: every insert in this crate passes one.
@@ -71,7 +72,7 @@ impl Comp {
     fn window_for(&self, surface: &WlSurface) -> Option<Window> {
         self.space
             .elements()
-            .find(|w| w.toplevel().is_some_and(|t| t.wl_surface() == surface))
+            .find(|w| is_toplevel_of(w, surface))
             .cloned()
     }
 
