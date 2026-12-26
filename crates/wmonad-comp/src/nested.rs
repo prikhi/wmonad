@@ -24,7 +24,7 @@ use smithay::reexports::winit::dpi::LogicalSize;
 use smithay::reexports::winit::window::WindowAttributes;
 use smithay::utils::Transform;
 use smithay::wayland::socket::ListeningSocketSource;
-use tracing::{info, warn};
+use tracing::{info, trace, warn};
 
 use crate::chords::{ReservedChords, parse_mod};
 use crate::control;
@@ -238,13 +238,15 @@ fn frame_period(refresh_mhz: i32) -> Duration {
 
 /// Draw what changed on the nested output and tell clients a frame passed.
 /// A frame with no damage is not shown, so it does not wait for the host's
-/// vertical blank.
+/// vertical blank. Each frame logs, at trace, how long drawing and showing
+/// it took, and whether it was shown.
 fn redraw(
     backend: &mut WinitGraphicsBackend<GlesRenderer>,
     output: &Output,
     damage: &mut OutputDamageTracker,
     comp: &mut Comp,
 ) {
+    let began = comp.started.elapsed();
     // The back buffer's age lets the tracker draw only what changed since
     // that buffer was shown; 0, as when it is unknown, draws everything.
     let age = backend.buffer_age().unwrap_or(0);
@@ -269,12 +271,18 @@ fn redraw(
             Err(())
         }
     };
-    if let Ok(Some(changed)) = drawn
-        && let Err(err) = backend.submit(Some(&changed))
-    {
-        warn!(%err, "could not show the frame");
-    }
+    let shown = match drawn {
+        Ok(Some(changed)) => backend
+            .submit(Some(&changed))
+            .map_err(|err| warn!(%err, "could not show the frame"))
+            .is_ok(),
+        _ => false,
+    };
     let elapsed = comp.started.elapsed();
+    trace!(
+        took_us = u64::try_from(elapsed.saturating_sub(began).as_micros()).unwrap_or(u64::MAX),
+        shown, "drew the nested output"
+    );
     for window in comp.space.elements() {
         window.send_frame(output, elapsed, Some(Duration::ZERO), |_, _| {
             Some(output.clone())

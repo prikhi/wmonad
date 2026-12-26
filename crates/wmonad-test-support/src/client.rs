@@ -1,17 +1,27 @@
-//! A Wayland client of the headless compositor in the same process, for
-//! tests that open windows and press keys.
+//! A Wayland client of a compositor, for tests that open windows and press
+//! keys: the headless compositor in the same process, or a compositor in
+//! another process, reached by its socket's path.
 //!
-//! The client never blocks on a roundtrip, since the server runs in the
-//! same thread: each exchange lets the server and then the client handle
-//! what the other sent.
+//! With the headless compositor the client never blocks on a roundtrip,
+//! since the server runs in the same thread: each exchange lets the server
+//! and then the client handle what the other sent. With a compositor in
+//! another process, a roundtrip waits for it.
 
+use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::time::{Duration, Instant};
 
-use test_assert::{assert_some, hint};
-use wayland_client::protocol::{wl_compositor, wl_keyboard, wl_registry, wl_seat, wl_surface};
+use test_assert::{assert_ok, assert_some, hint};
+use wayland_client::protocol::{
+    wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_registry, wl_seat, wl_shm, wl_shm_pool,
+    wl_surface,
+};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use wmonad_comp::headless::Headless;
+
+use crate::process::readable;
 
 /// What the test client has seen.
 #[derive(Debug, Default)]
@@ -30,6 +40,9 @@ pub struct Seen {
     pub keys_with_mods: Vec<(u32, u32)>,
     /// The size of each toplevel configure, in order.
     pub sizes: Vec<(i32, i32)>,
+    /// How many frame callbacks came: each says the compositor drew a
+    /// frame after the commit that asked for it.
+    pub frames: usize,
 }
 
 impl Seen {
@@ -155,6 +168,24 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Seen {
     }
 }
 
+impl Dispatch<wl_callback::WlCallback, ()> for Seen {
+    fn event(
+        state: &mut Self,
+        _: &wl_callback::WlCallback,
+        event: wl_callback::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_callback::Event::Done { .. } = event {
+            state.frames += 1;
+        }
+    }
+}
+
+wayland_client::delegate_noop!(Seen: ignore wl_shm::WlShm);
+wayland_client::delegate_noop!(Seen: ignore wl_shm_pool::WlShmPool);
+wayland_client::delegate_noop!(Seen: ignore wl_buffer::WlBuffer);
 wayland_client::delegate_noop!(Seen: ignore wl_compositor::WlCompositor);
 wayland_client::delegate_noop!(Seen: ignore wl_surface::WlSurface);
 impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Seen {
@@ -179,6 +210,8 @@ pub struct Client {
     queue: EventQueue<Seen>,
     registry: wl_registry::WlRegistry,
     seen: Seen,
+    /// The buffers its drawn windows show, kept alive with their memory.
+    buffers: Vec<(OwnedFd, wl_shm_pool::WlShmPool, wl_buffer::WlBuffer)>,
 }
 
 impl Client {
@@ -198,17 +231,131 @@ impl Client {
     pub fn connect(headless: &mut Headless) -> Self {
         let (server_end, client_end) = UnixStream::pair().expect("socket pair");
         headless.insert_client(server_end).expect("client inserted");
-        let conn = Connection::from_socket(client_end).expect("connection");
+        let mut client = Self::on(client_end);
+        client.exchange(headless);
+        client
+    }
+
+    /// A client on `socket`, which has asked for the globals.
+    #[track_caller]
+    fn on(socket: UnixStream) -> Self {
+        let conn = assert_ok!("the Wayland connection", Connection::from_socket(socket));
         let queue = conn.new_event_queue::<Seen>();
         let registry = conn.display().get_registry(&queue.handle(), ());
-        let mut client = Self {
+        Self {
             conn,
             queue,
             registry,
             seen: Seen::default(),
-        };
-        client.exchange(headless);
+            buffers: Vec::new(),
+        }
+    }
+
+    /// A client of the compositor in another process whose Wayland socket
+    /// is at `path`, once it has seen the globals.
+    ///
+    /// # Panics
+    ///
+    /// When the connection fails.
+    #[must_use]
+    #[track_caller]
+    pub fn connect_to(path: &Path) -> Self {
+        let socket = assert_ok!("the connection to the socket", UnixStream::connect(path));
+        let mut client = Self::on(socket);
+        client.roundtrip();
         client
+    }
+
+    /// Wait until the compositor in another process has handled what the
+    /// client sent, and handle what it sent back.
+    ///
+    /// # Panics
+    ///
+    /// When the connection fails.
+    #[track_caller]
+    pub fn roundtrip(&mut self) {
+        assert_ok!(
+            "the roundtrip to the compositor",
+            self.queue.roundtrip(&mut self.seen)
+        );
+    }
+
+    /// Handle what the compositor in another process sends until `done`
+    /// holds for what the client has seen, waiting up to `wait`.
+    ///
+    /// # Panics
+    ///
+    /// At the deadline, with the frames seen so far, or when the
+    /// connection fails.
+    #[track_caller]
+    pub fn wait_until(&mut self, wait: Duration, done: impl Fn(&Seen) -> bool) {
+        let deadline = Instant::now() + wait;
+        loop {
+            assert_ok!(
+                "the client's dispatch",
+                self.queue.dispatch_pending(&mut self.seen)
+            );
+            if done(&self.seen) {
+                return;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(
+                !left.is_zero(),
+                "the client waited {wait:?}; frames seen: {}",
+                self.seen.frames
+            );
+            assert_ok!("the flush", self.conn.flush());
+            if let Some(guard) = self.queue.prepare_read()
+                && readable(&guard.connection_fd(), left)
+            {
+                assert_ok!("the client's read", guard.read());
+            }
+        }
+    }
+
+    /// Open one xdg toplevel on the compositor in another process, wait
+    /// for its configure, then show a buffer at the configured size (or
+    /// `fallback` when the compositor leaves the size to the client) and
+    /// ask for a frame callback, as a terminal draws its first frame.
+    ///
+    /// # Panics
+    ///
+    /// When the buffer's memory cannot be made, or the connection fails.
+    #[track_caller]
+    pub fn open_drawn_window(&mut self, fallback: (i32, i32)) -> xdg_toplevel::XdgToplevel {
+        let (surface, toplevel) = self.create_toplevel(None);
+        self.roundtrip();
+        let (width, height) = match self.seen.sizes.last() {
+            Some(&(width, height)) if width > 0 && height > 0 => (width, height),
+            _ => fallback,
+        };
+        let stride = width * 4;
+        let bytes = stride * height;
+        let memory = assert_ok!(
+            "the buffer's memory",
+            rustix::fs::memfd_create("wmonad-test-buffer", rustix::fs::MemfdFlags::CLOEXEC)
+        );
+        let size = assert_ok!("the buffer's size in bytes", u64::try_from(bytes));
+        assert_ok!("the buffer's size", rustix::fs::ftruncate(&memory, size));
+        let shm: wl_shm::WlShm = self.bind("wl_shm");
+        let queue = self.queue.handle();
+        let pool = shm.create_pool(std::os::fd::AsFd::as_fd(&memory), bytes, &queue, ());
+        let buffer = pool.create_buffer(
+            0,
+            width,
+            height,
+            stride,
+            wl_shm::Format::Xrgb8888,
+            &queue,
+            (),
+        );
+        surface.attach(Some(&buffer), 0, 0);
+        surface.damage_buffer(0, 0, width, height);
+        surface.frame(&queue, ());
+        surface.commit();
+        self.buffers.push((memory, pool, buffer));
+        self.roundtrip();
+        toplevel
     }
 
     /// Let the server and then the client handle what the other sent.
@@ -271,6 +418,19 @@ impl Client {
         headless: &mut Headless,
         app_id: Option<&str>,
     ) -> xdg_toplevel::XdgToplevel {
+        let (_, toplevel) = self.create_toplevel(app_id);
+        self.exchange(headless);
+        toplevel
+    }
+
+    /// Make one xdg toplevel, of the app `app_id` when there is one, and
+    /// commit its surface with no buffer, as a client asks for its first
+    /// configure.
+    #[track_caller]
+    fn create_toplevel(
+        &self,
+        app_id: Option<&str>,
+    ) -> (wl_surface::WlSurface, xdg_toplevel::XdgToplevel) {
         let compositor: wl_compositor::WlCompositor = self.bind("wl_compositor");
         let base: xdg_wm_base::XdgWmBase = self.bind("xdg_wm_base");
         let queue = self.queue.handle();
@@ -281,7 +441,6 @@ impl Client {
             toplevel.set_app_id(app_id.to_owned());
         }
         surface.commit();
-        self.exchange(headless);
-        toplevel
+        (surface, toplevel)
     }
 }
