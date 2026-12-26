@@ -2,8 +2,9 @@
 
 {- | The WM's own stdout and stderr, which the compositor reads into its
 log as @wm.stderr@ lines. The WM itself writes only the line that says
-why it exits when its socket cannot carry a log record, before the hello
-is agreed (@docs\/agents\/logging.md@). Everything else the WM logs.
+why it exits when its socket cannot carry a log record: before the hello
+is agreed, or once its socket fails (@docs\/agents\/logging.md@).
+Everything else the WM logs.
 -}
 module WMonad.Runtime.Console (
     lineBuffered,
