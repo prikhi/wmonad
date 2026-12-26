@@ -16,6 +16,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use test_assert::{
     assert_contains, assert_elem, assert_exactly, assert_matches, assert_not_elem, assert_ok,
     assert_one, assert_some, assert_that, hint,
@@ -540,11 +541,12 @@ fn waits_a_client_that_writes_without_pause_cannot_hold_the_loop() {
     assert_eq!(reply["reply"], "version");
 }
 
-/// A client's threads write blank lines, which get no reply, for two
-/// seconds, then the client sends a version request and reads its reply. No reply
-/// ever passes the backlog, so only the read budget lets the compositor
-/// finish dispatches while the client writes. The client stays, and its
-/// request is answered.
+/// A client's threads write blank lines, which get no reply, until the
+/// compositor has finished ten dispatches, then the client sends a version
+/// request and reads its reply. No reply ever passes the backlog, so only
+/// the read budget lets the compositor finish dispatches while the client
+/// writes: without it, one dispatch reads until the writers' deadline. The
+/// client stays, and its request is answered.
 #[test]
 fn waits_a_client_that_writes_blank_lines_without_pause_lets_the_loop_turn() {
     let mut fixture = Fixture::new();
@@ -555,14 +557,18 @@ fn waits_a_client_that_writes_blank_lines_without_pause_lets_the_loop_turn() {
     stream
         .set_write_timeout(Some(std::time::Duration::from_secs(10)))
         .expect("a write timeout");
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    // The writers stop once the loop has turned, or at the test's own
+    // deadline, after which the count below fails.
+    let stop = Arc::new(AtomicBool::new(false));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     // Several writers keep the socket full, so a read never finds it empty.
     let blank_writers: Vec<_> = (0..4)
         .map(|_| {
             let mut writer = stream.try_clone().expect("clone the client's socket");
+            let stop = Arc::clone(&stop);
             std::thread::spawn(move || {
                 let blanks = "\n".repeat(64 * 1024);
-                while std::time::Instant::now() < until {
+                while !stop.load(Ordering::Relaxed) && std::time::Instant::now() < deadline {
                     writer
                         .write_all(blanks.as_bytes())
                         .expect("write blank lines");
@@ -570,13 +576,20 @@ fn waits_a_client_that_writes_blank_lines_without_pause_lets_the_loop_turn() {
             })
         })
         .collect();
+    // Dispatches go on after the stop, so a writer blocked on a full
+    // socket finishes its write; only those before it count.
     let mut finished = 0;
     while !blank_writers
         .iter()
         .all(std::thread::JoinHandle::is_finished)
     {
         fixture.headless.dispatch().expect("dispatch");
-        finished += 1;
+        if !stop.load(Ordering::Relaxed) {
+            finished += 1;
+            if finished == 10 {
+                stop.store(true, Ordering::Relaxed);
+            }
+        }
     }
     for writer in blank_writers {
         writer.join().expect("a writer");

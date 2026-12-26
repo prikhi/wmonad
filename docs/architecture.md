@@ -172,13 +172,13 @@ stays:
 
 - every Wayland and XWayland client
 - window geometry
-- the WM's state blobs (section 4.4)
+- the WM's saved state (section 4.4)
 - the last status record, so bars keep their data
 - the log and diagnostic rings, and the log filter
 - the control socket and its clients
 - every autostarted program
 
-The new WM rebuilds its model from the first snapshot plus its blobs. So
+The new WM rebuilds its model from the first snapshot plus that state. So
 planned reloads and crash restarts share one code path, and every mod+q
 tests the crash path.
 
@@ -480,7 +480,7 @@ A manage cycle is one round of these messages:
   since the last cycle. Events include windows opened, closed or changed,
   requests such as fullscreen, bound keys, outputs and timers.
 - `ManageFinish{seq, commands}` (WM to compositor) carries every
-  decision: configure sizes, focus, close, the bind table, state blobs and
+  decision: configure sizes, focus, close, the bind table, the saved state and
   the status record. The cycle's log records, when there are any,
   follow it in up to four `LogBatch` frames. The WM's loop never waits
   to queue a batch: one that finds no slot left free for the next answer
@@ -646,7 +646,7 @@ Checks:
   generated generators
 - a cross-version CI matrix
 
-### 4.4 Snapshot, who owns which facts, state blobs
+### 4.4 Snapshot, who owns which facts, the saved state
 
 The compositor owns facts: windows, outputs, seats, geometry and lock
 state. The WM owns policy: tags, layouts and focus history.
@@ -1243,7 +1243,7 @@ its `Hello` sends, without starting it.
    version list. With no shared major it does not switch: the old WM
    keeps running, the banner shows the restart notice of section 6.4, and
    the new generation stays `current` for the next login. Otherwise the
-   compositor snapshots the WM blobs and sends the old WM
+   compositor keeps the WM's saved state and sends the old WM
    `Bye`. It starts generation N with `StartReason = Reload` and marks N
    `trial`.
 3. **No prompt.** The switch is immediate. Probation follows: a trial
