@@ -66,7 +66,7 @@ _: {
             haskellPackages.hlint
             haskellPackages.cabal-gild
 
-            # Reads cargo's metadata in `just nested`.
+            # Reads cargo's metadata in `just nested`, `just log` and `just msg`.
             pkgs.jq
 
             # Merges the fragments in changelog.d/ into CHANGELOG.md.
