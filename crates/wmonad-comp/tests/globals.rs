@@ -21,6 +21,7 @@ fn advertised(rows: &[Row], outputs: usize) -> Vec<(String, u32)> {
         .iter()
         .filter(|row| match row.backends {
             Backends::Every => true,
+            Backends::Rendering => false,
         })
         .flat_map(|row| {
             let count = match row.scope {

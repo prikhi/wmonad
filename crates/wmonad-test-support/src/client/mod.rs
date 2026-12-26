@@ -35,6 +35,7 @@ use wmonad_comp::headless::Headless;
 
 use crate::process::{Running, readable};
 
+mod dmabuf;
 mod output;
 mod popup;
 mod selection;
@@ -104,6 +105,9 @@ pub struct Seen {
     pub popup_places: Vec<(i32, i32, i32, i32)>,
     /// The token of each reposition the compositor answered, in order.
     pub popup_repositions: Vec<u32>,
+    /// Each buffer format the compositor said it imports as a dmabuf, as a
+    /// fourcc code, once for each `format` or `modifier` event.
+    pub dmabuf_formats: Vec<u32>,
 }
 
 impl Seen {
