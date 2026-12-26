@@ -92,6 +92,13 @@ Outside contributors claim an issue with a draft pull request that has
   as `docs/adr/README.md` says.
 - Status moves to In review when the pull request opens. It moves to Done
   when the pull request merges.
+- An issue closes through the pull request that says `Closes #N`.
+- Some issues close through no pull request: an epic, a record, or one
+  whose last pull request said `Part of #N`. Close one when every box is
+  ticked and every sub-issue is closed. First check that its goal holds.
+  Say how in the closing comment, and set its Status to Done.
+- A milestone's close issue also waits for the owner to sign off its
+  demo (`milestones.md`).
 
 ## Filing and triage
 
@@ -112,8 +119,8 @@ Agents file and tidy the issues they find, so the owner never has to.
 - Close an exact duplicate with a comment that names the issue you keep.
 - Close an issue that an agent filed when its cause is gone. Say why in a
   comment.
-- Never close an issue that a person opened. Never close an issue to mark
-  work done: the merged pull request does that.
+- Never close an issue that a person opened, nor one to mark work done,
+  except as "Done" says.
 
 ## Where each fact lives
 
