@@ -1,0 +1,104 @@
+# 0044. Diagnostics carry a code from the schema and live in a compositor ring
+
+## Status
+
+Proposed
+
+## Context
+
+`docs/architecture.md` section 9 makes diagnostics "a separate, stronger
+channel": typed values with stable codes, kept in a compositor ring that
+survives WM restarts, shown on the banner when severe and mirrored into the
+log. In section 2.4 a repeat within 30 s bumps the banner's counter, and
+warnings only count in the status feed. In section 5.1 a guard forces each
+step under `try` and a time budget. Issue #50 builds them. The issues
+numbered #51, #52, #53, #57 and #70 add codes or show them. Nothing yet
+says what a code
+looks like, or where the codes are listed so that none is reused. Nor does
+anything say what makes two diagnostics the same, how large the ring is,
+or what the guard's budgets are.
+
+## Decision
+
+**Codes come from the schema.** A protobuf enum, `wmonad.diagnostics.v1.Code`,
+lists every code in `protocol/`, and the generator writes it for both
+languages (ADR 0007). Its numbers follow the schema's rules: never
+renumbered, a removed one reserved, so a code is never reused, and
+`versions.lock` holds the enum like any other message. A code shows as
+`WMONAD-` and its number in four digits, such as `WMONAD-0012`, on the
+banner, in the log record's `code` field and in `wmonad msg errors`. Its
+documentation page names the number (#73's check holds each code to one).
+
+**A diagnostic** is the code, a severity, a message, an optional source
+location (file and line) and an optional subject (a binding's, rule's or
+layout's name). Two severities: an error shows on the banner, a warning
+only counts in the status feed. Two diagnostics are the same when code,
+location and subject agree: a repeat within 30 s bumps the first one's
+count instead of adding another.
+
+**The WM sends its own** in a `Diagnostic` message on the session socket,
+in the next minor version, gated on the agreed version (#640). The
+compositor raises its own (a build failure, a WM crash, a protocol
+mismatch) the same way. Both land in one ring in the compositor, beside
+the log ring, bounded at 256 diagnostics, the oldest dropped and counted.
+Each also writes one log record at its severity with the `code` field.
+`wmonad msg errors` lists the ring, newest last. `SpawnFailed` comes back
+to the WM with #52's spawn.
+
+**The step guard** forces each step under `try` and a time budget. A step
+that throws or passes its budget is dropped whole, with an error
+diagnostic naming the step. The budget is a config value, 50 ms by
+default. A fault budget, also a config value, counts dropped steps: after
+10 in 60 s, the WM drops further steps of the same subject until the 60 s
+end, with one warning. The front door builds configs with
+`-fno-omit-yields` so the time budget can interrupt a loop that does not
+allocate.
+
+## Evidence
+
+- Stable codes beside the message are what the toolchains wmonad users run
+  do: `ghc -fno-code Bad.hs` printed `Bad.hs:3:17: error: [GHC-88464]`,
+  and `rustc bad.rs` printed `error[E0425]: cannot find function`, with
+  `rustc --explain E0425` printing "An unresolved name was used." (GHC
+  9.12.4 and the workspace's rustc, run 2026-12-26.)
+- The time budget needs the yields. A strict `Int` loop built with `-O2
+  -threaded` was not interrupted by `timeout 300000`, and still ran at
+  10 s. Built with `-fno-omit-yields`, or at `-O0`, it was interrupted,
+  and so was an allocating loop in every build (spike on #50,
+  2026-12-26). Configs build at `-O0` today (`cli/WMonad/Cli/Build.hs`,
+  `ghcFlags`), so the flag protects configs built with optimization.
+- The 30 s repeat window and the error-or-warning split are section 2.4's.
+  The ring's 256, the 50 ms and the 10 in 60 s are picks, not measured:
+  ADR 0040 measured the slowest whole cycle of a 100-window model at
+  11.4 ms at one capability. That is under the 50 ms step budget, and its
+  soft deadline of 100 ms stays above both.
+- Thin: no real config has run under the guard. Tripwire: a step of a real
+  config dropped for its time budget, or a ring that drops diagnostics in
+  a day's session, reopens the numbers.
+
+## Alternatives
+
+**No codes: the message alone, as xmonad's `xmessage` window shows a
+build's text.** Simplest, and nothing to keep unique. It loses because
+a key must survive a reworded message: section 9's ring, the dedup of the
+banner (#57), the docs pages (#73) and `wmonad msg errors` all need one.
+And a test can assert a code where a message would pin wording.
+
+**Codes as strings in each language, such as `keymap.duplicate`.**
+Readable, and no schema change. It loses because two languages would hold
+two lists that can drift. And "never reused" would need a check of its
+own. The schema's numbering rules and `versions.lock` already give one.
+
+**No time budget, only the compositor's hard deadline (#56).** Less
+machinery: the compositor restarts a WM that stops answering. It loses
+because a restart drops the whole WM for one slow binding, where the guard
+drops one step and keeps going, as section 5.1 says.
+
+## Consequences
+
+- Adding a diagnostic is a schema change: a new enum value, regenerated
+  code, and its docs page.
+- The banner (#57), the keymap's load errors (#51), actions' exceptions
+  (#52) and the fallback chain (#70) each name the codes they add.
+- The front door's ghc and stack routes add `-fno-omit-yields`. A build
+  script's own flags are its own, and the docs say so.
