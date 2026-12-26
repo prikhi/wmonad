@@ -13,6 +13,7 @@ import Data.Either (fromRight)
 import Data.Foldable (for_)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
+import GHC.Stack (HasCallStack)
 import Hedgehog (Property, cover, forAll, property, (===))
 import Numeric.Natural (Natural)
 import Test.Assert (assertJust, assertLeft, assertLength, assertMatch_, assertRight, assertRight_, matching)
@@ -26,6 +27,8 @@ import WMonad.Core.Model
 import WMonad.Core.Model.Saved (SavedError (UnknownVersion, Unreadable), readSaved, restoreSaved, saveModel)
 import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Window (WindowId)
+import WMonad.Protocol.Generated.Session qualified as S
+import WMonad.Protocol.Generated.Windows qualified as W
 import WMonad.Test
 import WMonad.Test.FakeCompositor (Served (servedResult), manageCycle, manageCycleHanding, withFakeCompositor, wmSavedState)
 import WMonad.Test.Model
@@ -45,6 +48,8 @@ tests =
         , -- The runtime test reads from a socket that another thread writes.
           localOption (mkTimeout 10_000_000) $
             testCase "the next WM, handed the state, lays the windows out as the WM before did" handedOn
+        , localOption (mkTimeout 10_000_000) $
+            testCase "the next WM, handed the state and 50 windows that opened during the restart, keeps the order of the others" handedOnUnderLoad
         ]
 
 -- | The names of 'testLayouts', which generated models step through.
@@ -174,20 +179,48 @@ focusKept = do
     focusedOutput snapshot @?= Just right
     focusedOutput (restoredOnto snapshot before) @?= Just left
 
-handedOn :: Assertion
-handedOn = do
-    -- The first WM: windows 3, 1 and 2 open in that order.
+{- | The commands the first WM answers its third cycle with, after windows
+3, 1 and 2 open in that order, and the state it saved.
+-}
+firstWm :: (HasCallStack) => IO ([S.Command], ByteString.ByteString)
+firstWm = do
     first <- withFakeCompositor defaultConfig $ \fake -> do
         _ <- assertRight "the first cycle" =<< manageCycle fake [connected, opened 3]
         _ <- assertRight "the second cycle" =<< manageCycle fake [opened 1]
         laidOut <- assertRight "the third cycle" =<< manageCycle fake [opened 2]
         state <- assertJust "the state the first WM saved" =<< wmSavedState fake
         pure (laidOut, state)
-    let (laidOut, state) = servedResult first
-        -- The compositor's snapshot lists the windows by their ids.
-        snapshot = [connected, opened 1, opened 2, opened 3]
-    second <- withFakeCompositor defaultConfig $ \fake -> assertRight "the next WM's first cycle" =<< manageCycleHanding fake (Just state) snapshot
-    servedResult second @?= laidOut
+    pure (servedResult first)
+
+-- | The first cycle of a WM handed @state@, if any, and @snapshot@.
+nextWm :: (HasCallStack) => Maybe ByteString.ByteString -> [S.Event] -> IO [S.Command]
+nextWm state snapshot = servedResult <$> withFakeCompositor defaultConfig (\fake -> assertRight "the next WM's first cycle" =<< manageCycleHanding fake state snapshot)
+
+handedOn :: Assertion
+handedOn = do
+    (laidOut, state) <- firstWm
+    -- The compositor's snapshot lists the windows by their ids.
+    let snapshot = [connected, opened 1, opened 2, opened 3]
+    second <- nextWm (Just state) snapshot
+    second @?= laidOut
     -- Positive control: the snapshot alone lays the windows out otherwise.
-    alone <- withFakeCompositor defaultConfig $ \fake -> assertRight "a first cycle with no state" =<< manageCycle fake snapshot
-    assertBool "the layout without the state differs" (servedResult alone /= laidOut)
+    alone <- nextWm Nothing snapshot
+    assertBool "the layout without the state differs" (alone /= laidOut)
+
+{- | Under load: 50 windows open while the WM restarts, so the next WM's
+first cycle names them beside the three from before. The next WM places
+all 53, and the three keep the order the first WM gave them.
+-}
+handedOnUnderLoad :: Assertion
+handedOnUnderLoad = do
+    (laidOut, state) <- firstWm
+    let snapshot = connected : map opened ([1, 2, 3] <> [100 .. 149])
+    second <- nextWm (Just state) snapshot
+    assertLength "the windows the next WM places" 53 (placed second)
+    three second @?= three laidOut
+    -- Positive control: the snapshot alone orders the three otherwise.
+    alone <- nextWm Nothing snapshot
+    assertBool "the order of the three without the state differs" (three alone /= three laidOut)
+  where
+    placed commands = [W.setGeometryWindow geometry | S.CommandSetGeometry geometry <- commands]
+    three = filter (`elem` [1, 2, 3]) . placed
