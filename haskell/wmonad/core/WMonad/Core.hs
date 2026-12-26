@@ -23,6 +23,8 @@ module WMonad.Core (
     -- * Running
     update,
     commands,
+    Shown (..),
+    shownOn,
     run,
 ) where
 
@@ -207,27 +209,44 @@ apply config kind model = case kind of
         | otherwise = connection
 
 {- | The commands that place every window of the model, as each cycle's
-answer gives them: absolute, so they say where everything is. An output
-places its windows with the layout and the tiling of its first viewed
-tag in the config's 'ViewOrder', as if the other viewed tags lent it
-their windows.
+answer gives them: absolute, so they say where everything is.
 -}
 commands :: Config -> Model -> [Effect]
-commands config model = concat [onOutput output rect | output <- outputIds model, Just rect <- [rectOf output model]]
+commands config model = concat [onOutput (shownOn config model output rect) | output <- outputIds model, Just rect <- [rectOf output model]]
+  where
+    onOutput shown =
+        concat [[SetGeometry window (frameRect frame), SetBorder window (frameBorder frame)] | (window, frame) <- shownFrames shown]
+            <> [Raise top | Just top <- [shownRaised shown]]
+
+-- | What an output shows: where it places each window, and which one is on top.
+type Shown :: Type
+data Shown = Shown
+    { shownFrames :: [(WindowId, Frame)]
+    -- ^ Each window it shows, with its frame, in the order of its viewed tags.
+    , shownRaised :: Maybe WindowId
+    {- ^ In a layout that stacks, the focus of the first viewed tag, which
+    goes on top, so it is the only window that shows. Nothing in a layout
+    that tiles.
+    -}
+    }
+    deriving stock (Eq, Show)
+
+{- | What an output with this rectangle shows. It places its windows with
+the layout and the tiling of its first viewed tag in the config's
+'ViewOrder', as if the other viewed tags lent it their windows.
+-}
+shownOn :: Config -> Model -> OutputId -> Rect -> Shown
+shownOn config model output rect =
+    Shown
+        { shownFrames = arrangeFramed bordering layout tiling rect (visibleIn (configViewOrder config) output model)
+        , shownRaised = if activeShape rect layout == Stacks then firstViewed >>= (`focusOn` model) else Nothing
+        }
   where
     -- No window can be fullscreen until the model has that state.
     bordering = Bordering{borderingChoice = configBorders config, borderingOutputs = length (outputIds model), borderingFullscreen = const False}
-    onOutput output rect =
-        concat
-            [ [SetGeometry window (frameRect frame), SetBorder window (frameBorder frame)]
-            | (window, frame) <- arrangeFramed bordering layout tiling rect (visibleIn (configViewOrder config) output model)
-            ]
-            -- In a layout that stacks, only the top window shows, so the focused one goes on top.
-            <> [Raise focus | activeShape rect layout == Stacks, Just focus <- [firstViewed >>= (`focusOn` model)]]
-      where
-        firstViewed = listToMaybe (viewedIn (configViewOrder config) output model)
-        layout = maybe (NonEmpty.head (configLayouts config)) (\tag -> layoutOn (configLayouts config) tag model) firstViewed
-        tiling = maybe (configTiling config) (\tag -> tilingOn (configTiling config) tag model) firstViewed
+    firstViewed = listToMaybe (viewedIn (configViewOrder config) output model)
+    layout = maybe (NonEmpty.head (configLayouts config)) (\tag -> layoutOn (configLayouts config) tag model) firstViewed
+    tiling = maybe (configTiling config) (\tag -> tilingOn (configTiling config) tag model) firstViewed
 
 -- | Run a list of events from a model, and collect each event's effects and records.
 run :: Config -> Model -> [Event] -> LogW (Model, [[Effect]])

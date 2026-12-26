@@ -23,10 +23,8 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
 import WMonad.Core
-import WMonad.Core.Act (Act, Acted (actedModel), runAct)
 import WMonad.Core.Layout
 import WMonad.Core.Layout.Commands
-import WMonad.Core.Log (Filter (Filter), Threshold (Off))
 import WMonad.Core.Model
 import WMonad.Core.Model.Stored (Model (modelLayouts))
 import WMonad.Core.Model.Tag
@@ -286,10 +284,6 @@ firstViewedTiles = do
     -- The first viewed tag's layout decides the raise too: www stacks, so its focused window goes on top; term tiles.
     [w | Raise w <- commands config{configViewOrder = byLastViewed} termHalf] @?= [window 2]
     [w | Raise w <- commands config termHalf] @?= []
-
--- | Run an action on a model under a config, with logging off.
-acting :: Config -> Model -> Act () -> Model
-acting config model action = actedModel (runAct config (Filter Off []) model action)
 
 actionsOnShownTag :: Assertion
 actionsOnShownTag = do
