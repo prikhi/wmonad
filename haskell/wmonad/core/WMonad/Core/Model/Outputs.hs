@@ -1,0 +1,290 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | The model's outputs: connecting one, its focus, the tags it shows,
+and their orders.
+
+An output's focus and views are stored once (ADR 0028). The order of the
+outputs and the order of an output's viewed tags are named choices
+(ADR 0015). "WMonad.Core.Model" re-exports all of this.
+-}
+module WMonad.Core.Model.Outputs (
+    -- * Connecting and focusing
+    connectOutput,
+    FocusOutputError (..),
+    focusOutput,
+
+    -- * Changing what an output shows
+    ViewError (..),
+    viewTag,
+    ViewToggleError (..),
+    viewToggle,
+
+    -- * Reading them
+    outputIds,
+    rectOf,
+    visibleOn,
+    focusedOutput,
+
+    -- * The order of an output's viewed tags
+    ViewedTag (..),
+    ViewOrder (..),
+    byShownOrder,
+    byLastViewed,
+    viewedIn,
+    visibleIn,
+
+    -- * The order of the outputs
+    OutputPlace (..),
+    OutputOrder (..),
+    byPosition,
+    byLeftEdge,
+    byListed,
+    outputsInOrder,
+    outputBeside,
+) where
+
+import Data.Foldable (toList)
+import Data.Kind (Type)
+import Data.List (elemIndex, nub, sortBy, sortOn)
+import Data.List.NonEmpty (NonEmpty)
+import Data.List.NonEmpty qualified as NonEmpty
+import Data.Map.Strict qualified as Map
+import Data.Maybe (fromMaybe, listToMaybe)
+import Data.Ord (Down (Down), comparing)
+import Data.Set qualified as Set
+import Data.Text qualified as Text
+import WMonad.Core.ChoiceName (ChoiceName, builtIn)
+import WMonad.Core.Layout (Rect (rectX, rectY))
+import WMonad.Core.Model.Base (aboveAll, putOutput, tagWindows, viewedOn)
+import WMonad.Core.Model.Choice (
+    Connection (connectionFocus, connectionStart),
+    NewOutput (NewOutput, newOutputId, newOutputTags),
+    OutputStart (outputStartPick),
+ )
+import WMonad.Core.Model.Step (Direction, Stepping (steppingPick), stepsFrom)
+import WMonad.Core.Model.Stored (
+    Model (modelOutputs, modelTags, modelViewedAt),
+    Output (Output, outputFocusedAt, outputRect, outputViews),
+ )
+import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput), TagName, outputIdText)
+import WMonad.Core.Model.Window (WindowId)
+import WMonad.Core.NonEmptyMap qualified as NonEmptyMap
+
+{- | Connect an output, or change a connected output's rectangle. The
+output gets a tag for each name it does not have yet. An output that
+connects for the first time shows the tag that the 'Connection' picks,
+which counts as viewing that tag, and takes the focus if the
+'Connection' says so. An output that connects again keeps what it shows
+and its focus.
+-}
+connectOutput :: Connection -> NonEmpty TagName -> OutputId -> Rect -> Model -> Model
+connectOutput connection names output rect model = case Map.lookup output (modelOutputs model) of
+    Just known -> withTags (putOutput output known{outputRect = rect} model)
+    Nothing -> markViewed (TagId output start) (withTags (putOutput output new model))
+  where
+    start = outputStartPick (connectionStart connection) NewOutput{newOutputTags = NonEmpty.nub names, newOutputId = output}
+    withTags changed = changed{modelTags = modelTags changed <> Set.fromList (map (TagId output) (toList names))}
+    new = Output{outputRect = rect, outputFocusedAt = focusedAt, outputViews = NonEmptyMap.singleton start 0}
+    others = map outputFocusedAt (Map.elems (modelOutputs model))
+    focusedAt
+        | connectionFocus connection = aboveAll others
+        | otherwise = maybe 0 (subtract 1) (Set.lookupMin (Set.fromList others))
+
+-- | Why an output cannot get the focus.
+type FocusOutputError :: Type
+newtype FocusOutputError
+    = -- | The output is not connected.
+      FocusNotConnected OutputId
+    deriving stock (Eq, Show)
+
+-- | Give an output the focus. What it shows does not change.
+focusOutput :: OutputId -> Model -> Either FocusOutputError Model
+focusOutput output model = case Map.lookup output (modelOutputs model) of
+    Nothing -> Left (FocusNotConnected output)
+    Just known -> Right (putOutput output known{outputFocusedAt = aboveAll (fmap outputFocusedAt (modelOutputs model))} model)
+
+-- | Record that a tag is viewed now: its number goes above every other tag's.
+markViewed :: TagId -> Model -> Model
+markViewed tag model = model{modelViewedAt = Map.insert tag (aboveAll (modelViewedAt model)) (modelViewedAt model)}
+
+-- | Why an output cannot view a tag.
+type ViewError :: Type
+newtype ViewError
+    = -- | The tag's output is not connected.
+      ViewNotConnected OutputId
+    deriving stock (Eq, Show)
+
+{- | Make a tag's output show this tag alone. A tag that did not exist
+exists from now on, for as long as the output shows it. The focus of the
+outputs does not move.
+-}
+viewTag :: TagId -> Model -> Either ViewError Model
+viewTag tag model = case Map.lookup (tagOutput tag) (modelOutputs model) of
+    Nothing -> Left (ViewNotConnected (tagOutput tag))
+    Just known -> Right (markViewed tag (putOutput (tagOutput tag) known{outputViews = NonEmptyMap.singleton (tagName tag) 0} model))
+
+-- | Why an output cannot start or stop showing a tag beside its others.
+type ViewToggleError :: Type
+data ViewToggleError
+    = -- | The tag's output is not connected.
+      ViewToggleNotConnected !OutputId
+    | -- | The output shows this tag alone, and it must show a tag.
+      ViewToggleLastView !TagId
+    deriving stock (Eq, Show)
+
+{- | Show a tag beside the tags its output shows, or stop showing it. A
+tag that joins is shown last, so the order of the tags before it wins for
+a window on several. The tag that an output shows alone stays.
+-}
+viewToggle :: TagId -> Model -> Either ViewToggleError Model
+viewToggle tag model = case Map.lookup (tagOutput tag) (modelOutputs model) of
+    Nothing -> Left (ViewToggleNotConnected (tagOutput tag))
+    Just known -> case NonEmptyMap.lookup (tagName tag) (outputViews known) of
+        Nothing -> Right (markViewed tag (showing known (NonEmptyMap.insert (tagName tag) (aboveAll (fmap snd (NonEmptyMap.toList (outputViews known)))) (outputViews known))))
+        Just _ -> maybe (Left (ViewToggleLastView tag)) (Right . showing known) (NonEmptyMap.delete (tagName tag) (outputViews known))
+  where
+    showing known views = putOutput (tagOutput tag) known{outputViews = views} model
+
+-- | The connected outputs, in the order of the ids.
+outputIds :: Model -> [OutputId]
+outputIds = Map.keys . modelOutputs
+
+-- | An output and where it is, for an 'OutputOrder' to compare.
+type OutputPlace :: Type
+data OutputPlace = OutputPlace
+    { placeOutput :: !OutputId
+    -- ^ The output.
+    , placeRect :: !Rect
+    -- ^ Its rectangle in the layout of all outputs.
+    }
+    deriving stock (Eq, Show)
+
+{- | The order of the outputs for the actions that step through them or
+pick one by its place: a named choice (ADR 0015) that compares two
+outputs.
+-}
+type OutputOrder :: Type
+data OutputOrder = OutputOrder
+    { outputOrderName :: !ChoiceName
+    -- ^ What a config check and the docs call the choice.
+    , outputOrderCompare :: OutputPlace -> OutputPlace -> Ordering
+    -- ^ Which of two outputs comes first.
+    , outputOrderPrimary :: !(Maybe OutputId)
+    {- ^ The primary output, if the order names one: it takes the focus
+    when it connects for the first time, whatever the config's connection
+    says. A config's own order names its primary, or none. What a
+    returning output gets is #91's.
+    -}
+    }
+
+-- | An output order shows as its name.
+instance Show OutputOrder where
+    showsPrec d order = showParen (d > 10) (showString "OutputOrder " . showsPrec 11 (outputOrderName order))
+
+{- | By where the outputs are: the top edge first, then the left edge, as
+xmonad-contrib's @PhysicalScreens@ orders screens by default.
+-}
+byPosition :: OutputOrder
+byPosition = OutputOrder{outputOrderName = builtIn "position", outputOrderPrimary = Nothing, outputOrderCompare = comparing (\place -> (rectY (placeRect place), rectX (placeRect place)))}
+
+{- | By the left edge first, then the top edge, as xmonad-contrib's
+@horizontalScreenOrderer@ does: a row of outputs of different heights
+still goes from left to right.
+-}
+byLeftEdge :: OutputOrder
+byLeftEdge = OutputOrder{outputOrderName = builtIn "left edge", outputOrderPrimary = Nothing, outputOrderCompare = comparing (\place -> (rectX (placeRect place), rectY (placeRect place)))}
+
+{- | The listed outputs first, in the list's order, then the others by
+position. The first listed output is the primary one. Its name holds
+the list.
+-}
+byListed :: [OutputId] -> OutputOrder
+byListed listed = OutputOrder{outputOrderName = builtIn (Text.unwords ("listed" : map outputIdText listed)), outputOrderPrimary = listToMaybe listed, outputOrderCompare = comparing rank <> outputOrderCompare byPosition}
+  where
+    -- An output not in the list ranks after every listed one.
+    rank place = fromMaybe (length listed) (elemIndex (placeOutput place) listed)
+
+{- | The connected outputs in the order's order. Outputs that the order
+puts level keep the order of their ids.
+-}
+outputsInOrder :: OutputOrder -> Model -> [OutputId]
+outputsInOrder order model = map placeOutput (sortBy (outputOrderCompare order) [OutputPlace{placeOutput = output, placeRect = outputRect known} | (output, known) <- Map.toList (modelOutputs model)])
+
+{- | The output one step from this one in the order, as the 'Stepping'
+picks, as a step between tags does. An output has a window when it shows
+one. Nothing if the output is not connected, or if the stepping picks no
+output; a step never lands on the output it starts from.
+-}
+outputBeside :: Stepping -> OutputOrder -> Direction -> OutputId -> Model -> Maybe OutputId
+outputBeside stepping order direction output model = case break (== output) (outputsInOrder order model) of
+    (_, []) -> Nothing
+    (before, _ : after) -> steppingPick stepping (stepsFrom direction showsWindow before after)
+  where
+    showsWindow other = not (null (visibleOn other model))
+
+-- | A connected output's rectangle.
+rectOf :: OutputId -> Model -> Maybe Rect
+rectOf output = fmap outputRect . Map.lookup output . modelOutputs
+
+{- | The windows an output shows, in the order of its viewed tags. A window
+on two viewed tags appears once, at its place on the first of those tags.
+-}
+visibleOn :: OutputId -> Model -> [WindowId]
+visibleOn = visibleIn byShownOrder
+
+{- | One of an output's viewed tags, for a 'ViewOrder' to compare: where the
+output shows it, and how recently it was viewed.
+-}
+type ViewedTag :: Type
+data ViewedTag = ViewedTag
+    { viewedTagId :: !TagId
+    -- ^ The tag.
+    , viewedShownAt :: !Int
+    -- ^ Its place among the tags the output shows, from 0.
+    , viewedRecency :: !Int
+    -- ^ How many of the output's viewed tags were viewed since: 0 for the one viewed last.
+    }
+    deriving stock (Eq, Show)
+
+{- | Whose order comes first when an output shows several tags, so whose
+master is the output's master: a named choice (ADR 0015) that compares
+two viewed tags. A window on several viewed tags shows once, at its place
+on the first.
+-}
+type ViewOrder :: Type
+data ViewOrder = ViewOrder
+    { viewOrderName :: !ChoiceName
+    -- ^ What a config check and the docs call the choice.
+    , viewOrderCompare :: ViewedTag -> ViewedTag -> Ordering
+    -- ^ Which of two viewed tags comes first.
+    }
+
+-- | A view order shows as its name.
+instance Show ViewOrder where
+    showsPrec d order = showParen (d > 10) (showString "ViewOrder " . showsPrec 11 (viewOrderName order))
+
+-- | In the order the output shows the tags: a tag that joins comes last.
+byShownOrder :: ViewOrder
+byShownOrder = ViewOrder{viewOrderName = builtIn "shown order", viewOrderCompare = comparing viewedShownAt}
+
+-- | The tag viewed last first: a tag that joins the view puts its windows first.
+byLastViewed :: ViewOrder
+byLastViewed = ViewOrder{viewOrderName = builtIn "last viewed", viewOrderCompare = comparing viewedRecency <> comparing viewedShownAt}
+
+-- | The tags an output shows, in a 'ViewOrder'.
+viewedIn :: ViewOrder -> OutputId -> Model -> [TagId]
+viewedIn order output model = map viewedTagId (sortBy (viewOrderCompare order) (zipWith seen [0 ..] shown))
+  where
+    shown = viewedOn output model
+    byRecency = map snd (sortOn (Down . fst) [(Map.findWithDefault 0 tag (modelViewedAt model), tag) | tag <- shown])
+    seen place tag = ViewedTag{viewedTagId = tag, viewedShownAt = place, viewedRecency = fromMaybe 0 (elemIndex tag byRecency)}
+
+-- | The windows an output shows, its viewed tags taken in a 'ViewOrder'.
+visibleIn :: ViewOrder -> OutputId -> Model -> [WindowId]
+visibleIn order output model = nub (concatMap (`tagWindows` model) (viewedIn order output model))
+
+{- | The output with the focus: the connected output that got it last.
+There is none only while no output is connected.
+-}
+focusedOutput :: Model -> Maybe OutputId
+focusedOutput = fmap snd . Set.lookupMax . Set.fromList . map (\(output, connected) -> (outputFocusedAt connected, output)) . Map.toList . modelOutputs
