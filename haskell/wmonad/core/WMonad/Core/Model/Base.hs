@@ -1,0 +1,125 @@
+{- | What the rest of the model builds on: the empty model, the three
+writes of its windows and its outputs, and the reads that more than one
+part of the model uses.
+
+Every change of a window's tags or of what an output shows goes through
+'putWindow', 'putOutput' or 'deleteWindow'. Each of them forgets what the
+layout commands set on a tag that no longer exists (ADR 0042), so no
+operation has to remember it. No public module shows the three writes.
+-}
+module WMonad.Core.Model.Base (
+    -- * Building and writing it
+    emptyModel,
+    putWindow,
+    putOutput,
+    deleteWindow,
+    onSpot,
+    stampTime,
+    reseed,
+
+    -- * Reading it
+    windowsOn,
+    tagWindows,
+    focusOn,
+    nextFocus,
+    viewedOn,
+    aboveAll,
+) where
+
+import Data.Foldable (toList)
+import Data.List (sortOn)
+import Data.Map.Strict qualified as Map
+import Data.Maybe (isJust)
+import Data.Set qualified as Set
+import WMonad.Core.IndexedMap qualified as IndexedMap
+import WMonad.Core.Model.Spot (Spot)
+import WMonad.Core.Model.Stored (
+    Home (homeOutput, homeSpots),
+    Model (Model, modelGen, modelLayouts, modelNow, modelOutputs, modelTags, modelViewedAt, modelWindows),
+    Output (outputViews),
+    Placement (Placed),
+    Window (Window, windowPlacement),
+    WindowGroup (ByFocus, ByRank),
+ )
+import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput))
+import WMonad.Core.Model.Window (WindowId)
+import WMonad.Core.NonEmptyMap qualified as NonEmptyMap
+import WMonad.Core.Random (Seed (Seed), Stream (LayoutStream), streamGen)
+import WMonad.Core.Time (Time (Time))
+
+-- | The model before the session starts: no output, no tag and no window.
+emptyModel :: Model
+emptyModel =
+    Model
+        { modelWindows = IndexedMap.empty
+        , modelTags = Set.empty
+        , modelOutputs = Map.empty
+        , modelLayouts = Map.empty
+        , modelViewedAt = Map.empty
+        , modelNow = Time 0
+        , modelGen = streamGen (Seed 0) LayoutStream
+        }
+
+-- | Store a window, new or changed.
+putWindow :: WindowId -> Window -> Model -> Model
+putWindow window known model = settleLayouts model{modelWindows = IndexedMap.insert window known (modelWindows model)}
+
+-- | Store an output, new or changed.
+putOutput :: OutputId -> Output -> Model -> Model
+putOutput output known model = settleLayouts model{modelOutputs = Map.insert output known (modelOutputs model)}
+
+-- | Take a window out. An unknown window changes nothing.
+deleteWindow :: WindowId -> Model -> Model
+deleteWindow window model = settleLayouts model{modelWindows = IndexedMap.delete window (modelWindows model)}
+
+{- | Forget what the layout commands set on the tags that no longer exist,
+so a tag that is made again starts with the first layout and the
+config's tiling.
+-}
+settleLayouts :: Model -> Model
+settleLayouts model = model{modelLayouts = Map.filterWithKey (\tag _ -> isJust (windowsOn tag model)) (modelLayouts model)}
+
+-- | The windows on a tag, master first. Nothing if the tag does not exist.
+windowsOn :: TagId -> Model -> Maybe [WindowId]
+windowsOn tag model
+    | tagExists || not (null windows) = Just windows
+    | otherwise = Nothing
+  where
+    windows = tagWindows tag model
+    tagExists = tag `Set.member` modelTags model || tag `elem` viewedOn (tagOutput tag) model
+
+-- | The windows on a tag, master first, and none for a tag that does not exist.
+tagWindows :: TagId -> Model -> [WindowId]
+tagWindows tag = map snd . IndexedMap.group (ByRank tag) . modelWindows
+
+-- | The tags an output shows, the one with the lowest rank first.
+viewedOn :: OutputId -> Model -> [TagId]
+viewedOn output = maybe [] (map (TagId output . fst) . sortOn snd . toList . NonEmptyMap.toList . outputViews) . Map.lookup output . modelOutputs
+
+-- | A sequence number above every one of these.
+aboveAll :: (Foldable f) => f Integer -> Integer
+aboveAll = foldl' (\highest n -> max highest (n + 1)) 0
+
+-- | A sequence number above every window's on the tag: the window that takes it has the tag's focus.
+nextFocus :: TagId -> Model -> Integer
+nextFocus tag = maybe 0 ((+ 1) . fst) . IndexedMap.groupMax (ByFocus tag) . modelWindows
+
+-- | Change a window's spot on a tag. A window that is not on the tag stays as it is.
+onSpot :: WindowId -> TagId -> (Spot -> Spot) -> Model -> Model
+onSpot window tag change model = case IndexedMap.lookup window (modelWindows model) of
+    Just known@Window{windowPlacement = Placed home}
+        | homeOutput home == tagOutput tag ->
+            putWindow window known{windowPlacement = Placed home{homeSpots = NonEmptyMap.adjust change (tagName tag) (homeSpots home)}} model
+    _ -> model
+
+-- | Record the time of the event the model handles now.
+stampTime :: Time -> Model -> Model
+stampTime now model = model{modelNow = now}
+
+-- | Start the model's random streams again from a seed.
+reseed :: Seed -> Model -> Model
+reseed seed model = model{modelGen = streamGen seed LayoutStream}
+
+-- | The focused window of a tag.
+focusOn :: TagId -> Model -> Maybe WindowId
+focusOn tag = fmap snd . IndexedMap.groupMax (ByFocus tag) . modelWindows

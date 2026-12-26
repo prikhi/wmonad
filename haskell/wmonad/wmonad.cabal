@@ -80,10 +80,17 @@ library core
     WMonad.Core.Log
     WMonad.Core.Log.Internal
     WMonad.Core.Model
+    WMonad.Core.Model.Base
+    WMonad.Core.Model.Choice
+    WMonad.Core.Model.Layouts
+    WMonad.Core.Model.Moves
+    WMonad.Core.Model.Outputs
     WMonad.Core.Model.Spot
+    WMonad.Core.Model.Step
     WMonad.Core.Model.Stored
     WMonad.Core.Model.Tag
     WMonad.Core.Model.Window
+    WMonad.Core.Model.Windows
     WMonad.Core.Name
     WMonad.Core.NonEmptyMap
     WMonad.Core.Random
@@ -234,6 +241,7 @@ test-suite wmonad-test
     ManageTest
     ModelFocusTest
     ModelMoveTest
+    ModelOutputsTest
     ModelTagsTest
     ModelTest
     ProtocolTest
