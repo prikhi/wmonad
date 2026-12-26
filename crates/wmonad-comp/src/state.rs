@@ -14,8 +14,10 @@ use smithay::reexports::wayland_server::{Display, DisplayHandle};
 use smithay::wayland::compositor::{CompositorClientState, CompositorState};
 use smithay::wayland::output::OutputManagerState;
 use smithay::wayland::selection::data_device::DataDeviceState;
+use smithay::wayland::selection::primary_selection::PrimarySelectionState;
 use smithay::wayland::shell::xdg::XdgShellState;
 use smithay::wayland::shm::ShmState;
+use smithay::wayland::viewporter::ViewporterState;
 
 use crate::chords::ReservedChords;
 use crate::control::Settling;
@@ -38,6 +40,7 @@ pub(crate) struct Comp {
     pub(crate) shm_state: ShmState,
     pub(crate) seat_state: SeatState<Self>,
     pub(crate) data_device_state: DataDeviceState,
+    pub(crate) primary_selection_state: PrimarySelectionState,
     pub(crate) seat: Seat<Self>,
     pub(crate) chords: ReservedChords,
     /// Keys whose press a reserved chord took, so their release is not
@@ -57,6 +60,9 @@ pub(crate) struct Comp {
     pub(crate) settling: Settling,
     /// Kept alive for the `wl_output` and `xdg_output` globals.
     _output_manager_state: OutputManagerState,
+    /// Kept alive for the `wp_viewporter` global, which lets a client show
+    /// its buffer cropped and scaled to a size it picks.
+    _viewporter_state: ViewporterState,
 }
 
 impl Comp {
@@ -77,7 +83,9 @@ impl Comp {
             xdg_shell_state: XdgShellState::new::<Self>(&dh),
             shm_state: ShmState::new::<Self>(&dh, vec![]),
             data_device_state: DataDeviceState::new::<Self>(&dh),
+            primary_selection_state: PrimarySelectionState::new::<Self>(&dh),
             _output_manager_state: OutputManagerState::new_with_xdg_output::<Self>(&dh),
+            _viewporter_state: ViewporterState::new::<Self>(&dh),
             display_handle: dh,
             loop_signal,
             started: Instant::now(),
