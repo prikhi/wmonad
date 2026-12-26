@@ -25,6 +25,14 @@ complexity numbers as the next pass's baseline.
 Run each lens as a review of its own. Check every finding against the
 code, `docs/architecture.md` and the ADRs before you file it.
 
+File by change, not by finding. One issue holds what one pull request
+would fix. Findings that one change fixes are boxes of one issue, such as
+several patterns that one lint file gains. Keep each issue to one
+milestone and to size M at most. A finding that an open issue's acceptance
+criteria already cover goes on that issue (`planning.md`, "Filing and
+triage"). Before you file, list the planned issues with the findings each
+holds, and merge any two that one pull request would close.
+
 The lenses, most valuable first:
 
 1. Hotspots: code that is both complex and changes often, from the git
