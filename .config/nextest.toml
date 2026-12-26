@@ -14,11 +14,3 @@ slow-timeout = "30s"
 [[profile.default.overrides]]
 filter = 'test(/(^|::)waits_/)'
 slow-timeout = { period = "10s", terminate-after = 3 }
-
-# The nested compositor's test times manage cycles while the software
-# renderer draws, so it runs with no other test beside it: in CI, with the
-# rest of the tests running on the same few cores, its median cycle with
-# #570's fix was 3 ms, against 0.05 ms alone.
-[[profile.default.overrides]]
-filter = 'test(=waits_the_nested_compositor_reads_the_wm_answer_between_frames)'
-threads-required = "num-cpus"

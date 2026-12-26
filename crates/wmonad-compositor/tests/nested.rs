@@ -14,11 +14,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::json;
-use test_assert::{assert_ok, assert_that, hint};
-use wmonad_comp::log::{Value, read_line};
+use test_assert::{assert_ok, assert_some, assert_that, hint};
+use wmonad_comp::log::{Draft, Value, read_line};
 use wmonad_test_support::binary::Binary;
 use wmonad_test_support::client::Client;
 use wmonad_test_support::control::Control;
+use wmonad_test_support::log::field;
 use wmonad_test_support::wm::FakeWmProgram;
 use wmonad_test_support::wm::modes::serve_as_wm;
 use wmonad_test_support::xvfb::Xvfb;
@@ -29,14 +30,15 @@ const ROLE: &str = "role_the_wm";
 /// How many windows open, one at a time: each brings a manage cycle.
 const WINDOWS: usize = 20;
 
-/// The most a cycle may take at the median. Measured here (2026-12-25):
-/// before #570's fix the median was 4 to 6 ms and the shortest cycle
-/// 2.3 ms, a frame of the software renderer; after it, 0.05 ms. With the
-/// test and eight busy processes on four cores, 17 to 20 ms before the fix
-/// and 0.3 ms after it. A slower machine draws its frames slower too, so
-/// the pre-fix cycles only grow. The test runs with no other test beside
-/// it (`.config/nextest.toml`).
-const MEDIAN_MOST_US: u64 = 1_000;
+/// The median cycle must take less than the median frame's draw divided
+/// by this. Measured here (2026-12-25), idle and with the test and 8 or 32
+/// busy processes on four cores: after #570's fix the median cycle was
+/// 0.003 to 0.06 of the median draw, and before it 2.0 to 2.7, since the
+/// loop drew frame after frame and read the WM's answer only between them.
+/// Both come from one run, so a slower or busier machine slows them alike:
+/// in CI, with the fix, the median cycle was 1.6 to 3 ms, over a fixed
+/// bound of 1 ms.
+const DRAWS_PER_CYCLE: u64 = 2;
 
 /// How long a start or a reply may take: far above what each takes, and
 /// all of them together below the harness's 30 s for a `waits_` test.
@@ -55,24 +57,30 @@ fn ask(control: &mut Control, request: &serde_json::Value) -> serde_json::Value 
     control.ask_waiting(&request.to_string(), WAIT)
 }
 
-/// The round trip of each manage cycle in the session log `file`, in
-/// microseconds, oldest first.
+/// The records of the session log `file`, oldest first.
 #[track_caller]
-fn cycle_times(file: &Path) -> Vec<u64> {
+fn session_log(file: &Path) -> Vec<Draft> {
     let text = assert_ok!("the session log", std::fs::read_to_string(file));
-    let mut times = Vec::new();
-    for line in text.lines() {
-        let stored = assert_ok!("a line of the session log", read_line(line));
-        let draft = stored.record.draft();
-        if draft.target.as_str() != "comp.wm.cycle" {
-            continue;
-        }
-        for (name, value) in &draft.fields {
-            if let ("took_us", Value::Uint(took)) = (name.as_str(), value) {
-                times.push(*took);
-            }
-        }
-    }
+    text.lines()
+        .map(|line| {
+            let stored = assert_ok!("a line of the session log", read_line(line));
+            stored.record.draft().clone()
+        })
+        .collect()
+}
+
+/// The `took_us` of each record among `records` that says `message`, in
+/// microseconds, sorted.
+fn took_us(records: &[Draft], message: &str) -> Vec<u64> {
+    let mut times: Vec<u64> = records
+        .iter()
+        .filter(|draft| draft.message == message)
+        .filter_map(|draft| match field(draft, "took_us") {
+            Some(Value::Uint(took)) => Some(*took),
+            _ => None,
+        })
+        .collect();
+    times.sort_unstable();
     times
 }
 
@@ -100,7 +108,7 @@ fn waits_the_nested_compositor_reads_the_wm_answer_between_frames() {
     let set = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         ask(
             &mut control,
-            &json!({"request": "log-level", "set": "comp.wm.cycle=debug"}),
+            &json!({"request": "log-level", "set": "comp.wm.cycle=debug,comp.nested=trace"}),
         )
     }))
     .unwrap_or_else(|_| {
@@ -152,19 +160,22 @@ fn waits_the_nested_compositor_reads_the_wm_answer_between_frames() {
         &frames,
         |frames| *frames >= WINDOWS,
     );
-    let mut times = cycle_times(&state.join("wmonad/logs/latest.jsonl"));
+    let records = session_log(&state.join("wmonad/logs/latest.jsonl"));
+    let cycles = took_us(&records, "the WM answered the cycle");
     assert_that(
         &hint!("the manage cycles the compositor logged"),
         &hint!("one or more for each window"),
-        &times.len(),
+        &cycles.len(),
         |count| *count >= WINDOWS,
     );
-    times.sort_unstable();
-    let median = times[times.len() / 2];
+    let draws = took_us(&records, "drew the nested output");
+    let median_cycle = cycles[cycles.len() / 2];
+    let median_draw = assert_some!("the median frame's draw", draws.get(draws.len() / 2));
     assert_that(
-        &hint!("the median cycle, in microseconds, of").with(format_args!("{times:?}")),
-        &hint!("under 1 ms: the WM's answer read between frames, not after one"),
-        &median,
-        |median| *median < MEDIAN_MOST_US,
+        &hint!("the median cycle, in microseconds, of")
+            .with(format_args!("{cycles:?}, against the draws {draws:?}")),
+        &hint!("under half the median draw: the answer read between frames"),
+        &median_cycle,
+        |median| median * DRAWS_PER_CYCLE < *median_draw,
     );
 }
