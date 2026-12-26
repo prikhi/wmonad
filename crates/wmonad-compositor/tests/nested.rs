@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use serde_json::json;
 use test_assert::{assert_ok, assert_some, assert_that, hint};
-use wmonad_comp::log::{Draft, Value, read_line};
+use wmonad_comp::log::{Draft, Level, Value, read_line};
 use wmonad_test_support::binary::Binary;
 use wmonad_test_support::client::Client;
 use wmonad_test_support::control::Control;
@@ -161,6 +161,19 @@ fn waits_the_nested_compositor_reads_the_wm_answer_between_frames() {
         |frames| *frames >= WINDOWS,
     );
     let records = session_log(&state.join("wmonad/logs/latest.jsonl"));
+    // winit's clipboard code logs an error for each selection that has no
+    // owner, and Xvfb, with no other client, owns none. Its other errors
+    // still count.
+    let errors: Vec<(&str, &str)> = records
+        .iter()
+        .filter(|draft| draft.level == Level::Error)
+        .filter(|draft| {
+            draft.target.as_str() != "smithay.winit_x11.data_transfer"
+                || !draft.message.starts_with("Unable to request TARGETS for ")
+        })
+        .map(|draft| (draft.target.as_str(), draft.message.as_str()))
+        .collect();
+    assert_eq!(errors, Vec::new(), "the session's error records");
     let cycles = took_us(&records, "the WM answered the cycle");
     assert_that(
         &hint!("the manage cycles the compositor logged"),

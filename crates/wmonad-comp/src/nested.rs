@@ -133,7 +133,10 @@ pub fn run(
     let output = session
         .comp
         .add_output("winit", backend.window_size(), Transform::Flipped180);
-    let mut damage = OutputDamageTracker::from_output(&output);
+    let mut drawing = Drawing {
+        damage: OutputDamageTracker::from_output(&output),
+        bound: false,
+    };
     // The fastest monitor's rate, read once: the window may sit on any of
     // them, and on a slower one the extra frames with nothing new are not
     // shown.
@@ -152,7 +155,7 @@ pub fn run(
                 redraw(
                     &mut frames.backend.borrow_mut(),
                     &output,
-                    &mut damage,
+                    &mut drawing,
                     &mut state.comp,
                 );
                 frames.next();
@@ -236,6 +239,18 @@ fn frame_period(refresh_mhz: i32) -> Duration {
     }
 }
 
+/// What drawing the nested output keeps from one frame to the next.
+struct Drawing {
+    /// What changed on the output since each buffer was shown.
+    damage: OutputDamageTracker,
+    /// Whether a frame was bound since the window's surface was made. Until
+    /// then no bind has made the surface current, and EGL refuses its
+    /// buffer age with `BAD_SURFACE`. A frame that could not be shown may
+    /// have made the surface again (smithay's swap does when it was lost),
+    /// so it counts as no bind.
+    bound: bool,
+}
+
 /// Draw what changed on the nested output and tell clients a frame passed.
 /// A frame with no damage is not shown, so it does not wait for the host's
 /// vertical blank. Each frame logs, at trace, how long drawing and showing
@@ -243,15 +258,20 @@ fn frame_period(refresh_mhz: i32) -> Duration {
 fn redraw(
     backend: &mut WinitGraphicsBackend<GlesRenderer>,
     output: &Output,
-    damage: &mut OutputDamageTracker,
+    drawing: &mut Drawing,
     comp: &mut Comp,
 ) {
     let began = comp.started.elapsed();
     // The back buffer's age lets the tracker draw only what changed since
     // that buffer was shown; 0, as when it is unknown, draws everything.
-    let age = backend.buffer_age().unwrap_or(0);
+    let age = if drawing.bound {
+        backend.buffer_age().unwrap_or(0)
+    } else {
+        0
+    };
     let drawn = match backend.bind() {
         Ok((renderer, mut framebuffer)) => {
+            drawing.bound = true;
             render_output::<_, WaylandSurfaceRenderElement<GlesRenderer>, _, _>(
                 output,
                 renderer,
@@ -260,7 +280,7 @@ fn redraw(
                 age,
                 [&comp.space],
                 &[],
-                damage,
+                &mut drawing.damage,
                 BACKGROUND,
             )
             .map(|result| result.damage.cloned())
@@ -274,7 +294,10 @@ fn redraw(
     let shown = match drawn {
         Ok(Some(changed)) => backend
             .submit(Some(&changed))
-            .map_err(|err| warn!(%err, "could not show the frame"))
+            .map_err(|err| {
+                drawing.bound = false;
+                warn!(%err, "could not show the frame");
+            })
             .is_ok(),
         _ => false,
     };
