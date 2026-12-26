@@ -85,6 +85,7 @@ data Op
     | OpenLanded Arrival Landing WindowId WindowProps
     | Close Departure WindowId
     | FocusOutput OutputId
+    | FocusWindow TagId WindowId
     | View TagId
     | ViewToggle TagId
     | Move Arrival Departure TagId WindowId
@@ -101,6 +102,7 @@ genOp =
         , (3, OpenLanded <$> genArrival <*> genLanding <*> genWindowId <*> genProps)
         , (2, Close <$> genDeparture <*> genWindowId)
         , (1, FocusOutput <$> genOutputId)
+        , (1, FocusWindow <$> genTagId <*> genWindowId)
         , (2, View <$> genTagId)
         , (2, ViewToggle <$> genTagId)
         , (2, Move <$> genArrival <*> genDeparture <*> genTagId <*> genWindowId)
@@ -167,6 +169,7 @@ applyOp model op = case op of
     OpenLanded arrival landing w props -> fromRight model (openWindow arrival landing w props model)
     Close departure w -> removeWindow departure w model
     FocusOutput output -> fromRight model (focusOutput output model)
+    FocusWindow tag w -> fromRight model (focusWindow tag w model)
     View tag -> fromRight model (viewTag tag model)
     ViewToggle tag -> fromRight model (viewToggle tag model)
     Move arrival departure tag w -> fromRight model (moveToTag arrival departure tag w model)
@@ -197,6 +200,7 @@ genOpOn model = case windowIds model of
             , (1, pure (View tag))
             , (2, pure (ViewToggle tag))
             , (1, pure (FocusOutput (tagOutput tag)))
+            , (2, pure (FocusWindow tag w))
             ]
 
 {- | A model that up to 60 operations built, each drawn by 'genOpOn'. Most

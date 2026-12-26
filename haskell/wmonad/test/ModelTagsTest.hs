@@ -117,6 +117,7 @@ named :: Model -> Op -> ([TagId], Maybe WindowId)
 named model op = case op of
     Connect{} -> ([], Nothing)
     FocusOutput _ -> ([], Nothing)
+    FocusWindow tag _ -> ([tag], Nothing)
     View _ -> ([], Nothing)
     ViewToggle _ -> ([], Nothing)
     Open _ w _ tag -> ([tag], Just w)
