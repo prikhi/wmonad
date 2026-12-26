@@ -65,7 +65,7 @@ _: {
     in
     {
       _module.args = {
-        inherit haskellPackages ghcWithDeps;
+        inherit haskellPackages ghcWithDeps wmonad-trial;
       };
 
       packages = {
