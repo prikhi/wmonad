@@ -1,7 +1,10 @@
-//! A Wayland client of a compositor, for tests that open windows and press
-//! keys: the headless compositor in the same process, or a compositor in
-//! another process, reached by its socket's path; and a client program of
-//! the headless compositor that runs as a child process.
+//! Wayland clients of a compositor, for tests that open windows and press
+//! keys.
+//!
+//! The test's own client connects to the headless compositor in the same
+//! process, or to a compositor in another process by its socket's path. A
+//! client program, such as a real terminal, runs as a child process of the
+//! headless compositor's test.
 //!
 //! With the headless compositor the client never blocks on a roundtrip,
 //! since the server runs in the same thread: each exchange lets the server
