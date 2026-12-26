@@ -81,14 +81,20 @@ The lenses, most valuable first:
 
 ## Dogfooding
 
-Dogfooding means the owner runs the milestone's build on their own
-machine, for their own work. It is not the demo and not a test run, so no
-agent can do it for them.
+Dogfooding means the owner tries the milestone's new features in its
+build, nested or on the metal, and checks that each one feels right. It is
+not the demo, so no agent can do it for them.
 
-- In the close issue, give the owner the sheet below, filled in from the
-  dogfooding checklist in the GitHub milestone's description.
-- Never tick a dogfooding item. Never write that you dogfooded. Never tick
-  an item that needs the owner's hardware.
+- In the close issue, give the owner the sheet below. It lists each new
+  behavior of the milestone with the keys or command that tries it. Take
+  them from the milestone's issues and from the dogfooding checklist in
+  the GitHub milestone's description.
+- Before a large change merges, you may ask the owner to try its build,
+  with a sheet of that change's behaviors alone. Leave its merge off until
+  they answer. This is an option, never a required step.
+- Tick a dogfooding item, or an item that needs the owner's hardware, only
+  after you walked the owner through it. Quote their feedback or sign-off
+  in the issue beside the tick. Never write that you dogfooded.
 - You may run the automated demo. Report it under its own heading,
   "Automated demo".
 
@@ -96,11 +102,10 @@ agent can do it for them.
 # Dogfooding <milestone>: <name>
 
 Build: <commit>. Run it with: <command>. Logs: `wmonad log`.
-Suggested length: <for example, one working day nested>.
 
-## Try in your normal work (the owner ticks)
+## Try each new feature (the owner ticks)
 
-- [ ] <item from the milestone's dogfooding checklist>
+- [ ] <behavior>: <the keys or command that try it>
 
 ## Notes (the owner)
 

@@ -91,9 +91,10 @@ them waits for the issue that builds it.
   (`docs/agents/commits-and-prs.md`).
 - Commit real traces, logs or screenshots from the owner's sessions
   (`docs/agents/testing.md`).
-- Say that you dogfooded a build. Dogfooding is the owner using a build
-  for their own daily work (`docs/agents/milestones.md`).
-- Tick a dogfooding item, or an item that needs the owner's hardware.
+- Say that you dogfooded a build. Dogfooding is the owner trying a build's
+  new features (`docs/agents/milestones.md`).
+- Tick a dogfooding or hardware item before the owner tried it with you.
+  Quote their sign-off beside the tick.
 
 ## Ask first
 
@@ -115,8 +116,8 @@ everywhere. Ask before you:
 - Adapt code from another project for the first time.
 - Change the CI workflows, the hooks or the checks themselves.
 - Drop or loosen a rule that no check enforces.
-- Widen an issue's scope. File a follow-up issue instead. A fix to a wrong
-  rule file in its own pull request does not widen the scope.
+- Widen an issue's scope past small follow-up work: file an issue instead
+  (`docs/agents/planning.md`). A rule-file fix of its own is no widening.
 
 Code from niri, Pinnacle, Smithay's examples, xmonad, xmonad-contrib and
 tyrannical may be adapted. Keep its copyright notice in the file, and add
