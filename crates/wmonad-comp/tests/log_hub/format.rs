@@ -9,10 +9,11 @@ use test_assert::{
     assert_ends_with, assert_ok, assert_one, assert_some, assert_starts_with, assert_that, hint,
 };
 use wmonad_comp::log::{
-    Draft, Hub, Level, Location, LogRecord, Process, Target, TextStyle, Value, json_line, text_line,
+    Draft, Hub, Level, Location, LogRecord, Process, Target, TextStyle, Value, text_line,
 };
 
 use wmonad_test_support::clock::FakeClock;
+use wmonad_test_support::log::{bare, json_text};
 
 use crate::wall0;
 
@@ -45,25 +46,9 @@ pub(crate) fn full() -> Arc<LogRecord> {
     assert_one!("the ring after one record", hub.ring())
 }
 
-/// A record with only a level, target and message.
-#[track_caller]
-pub(crate) fn bare(level: Level, message: &str) -> Arc<LogRecord> {
-    let hub = Hub::new(FakeClock::at(wall0()));
-    let draft = Draft::new(level, Target::new("wm.layout").unwrap(), message.to_owned());
-    hub.record(Process::Wm, draft);
-    assert_one!("the ring after one record", hub.ring())
-}
-
 fn text(record: &LogRecord, wall: Timestamp, color: bool, zone: TimeZone) -> String {
     let mut out = String::new();
     text_line(&mut out, record, wall, &TextStyle { color, zone });
-    out
-}
-
-/// The JSON form of `record`.
-pub(crate) fn json(record: &LogRecord, wall: Option<Timestamp>) -> String {
-    let mut out = String::new();
-    json_line(&mut out, record, wall);
     out
 }
 
@@ -94,12 +79,12 @@ fn bare_text_lines_snapshot() {
 
 #[test]
 fn json_line_snapshot() {
-    insta::assert_snapshot!(json(&full(), Some(wall1())));
+    insta::assert_snapshot!(json_text(&full(), Some(wall1())));
 }
 
 #[test]
 fn bare_json_line_snapshot() {
-    insta::assert_snapshot!(json(&bare(Level::Warn, "laid out"), None));
+    insta::assert_snapshot!(json_text(&bare(Level::Warn, "laid out"), None));
 }
 
 #[test]
@@ -116,7 +101,7 @@ fn the_text_time_is_in_the_given_zone() {
 #[test]
 fn json_lines_parse_and_keep_the_message() {
     let tricky = "quote \" backslash \\ tab \t newline \n bell \u{7} del \u{7f} c1 \u{85} rlo \u{202e} ok é 😀";
-    let line = json(&bare(Level::Info, tricky), Some(wall0()));
+    let line = json_text(&bare(Level::Info, tricky), Some(wall0()));
     let value: serde_json::Value = assert_ok(
         &hint!("the JSON read from the line").with(format_args!("{line:?}")),
         serde_json::from_str(&line),
@@ -149,8 +134,8 @@ fn unsafe_characters_are_escaped_in_both_forms() {
         for line in [
             text(&record, wall0(), true, TimeZone::UTC),
             text(&with_field, wall0(), false, TimeZone::UTC),
-            json(&record, Some(wall0())),
-            json(&with_field, None),
+            json_text(&record, Some(wall0())),
+            json_text(&with_field, None),
         ] {
             // The color escapes are the sink's own; nothing else may be raw.
             let whole = assert_some(

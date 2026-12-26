@@ -10,50 +10,26 @@
 
 use std::path::Path;
 use std::process::{ExitStatus, Output};
+use std::sync::Arc;
 use std::time::Duration;
 
-use jiff::Timestamp;
-use jiff::tz::TimeZone;
 use test_assert::{assert_contains, assert_that};
-use wmonad_comp::log::{
-    Draft, Hub, Level, LogRecord, Process, Target, TextStyle, json_line, text_line,
-};
+use wmonad_comp::log::{Level, LogRecord};
 use wmonad_test_support::binary::Binary;
-use wmonad_test_support::clock::FakeClock;
-use wmonad_test_support::log::write_session_log;
+use wmonad_test_support::log::{bare, json_text, plain_text, wall0, write_session_log};
 use wmonad_test_support::process::cleared_command;
 
-/// 2026-12-21 08:00:00 UTC.
-fn wall() -> Timestamp {
-    "2026-12-21T08:00:00Z".parse().unwrap()
-}
-
 /// A record from the WM with `message`.
-fn record(message: &str) -> LogRecord {
-    let hub = Hub::new(FakeClock::at(wall()));
-    let draft = Draft::new(
-        Level::Info,
-        Target::new("wm.layout").unwrap(),
-        message.to_owned(),
-    );
-    hub.record(Process::Wm, draft);
-    (*hub.ring().pop().unwrap()).clone()
+fn record(message: &str) -> Arc<LogRecord> {
+    bare(Level::Info, message)
 }
 
 fn json(record: &LogRecord) -> String {
-    let mut out = String::new();
-    json_line(&mut out, record, Some(wall()));
-    out
+    json_text(record, Some(wall0()))
 }
 
 fn text(record: &LogRecord) -> String {
-    let mut out = String::new();
-    let style = TextStyle {
-        color: false,
-        zone: TimeZone::UTC,
-    };
-    text_line(&mut out, record, wall(), &style);
-    out
+    plain_text(record, wall0())
 }
 
 /// Run `wmonad-compositor log` with `args` and its state folder `state`,
