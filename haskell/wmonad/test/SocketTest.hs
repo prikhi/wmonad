@@ -24,12 +24,12 @@ import System.Posix.Files (readSymbolicLink)
 import System.Posix.IO (FdOption (CloseOnExec), queryFdOption)
 import System.Posix.Types (Fd (Fd))
 import System.Process.Typed (getExitCode, waitExitCode)
-import Test.Assert (assertNothing)
+import Test.Assert (assertNothing, assertStartsWith)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import WMonad.Runtime.Socket (AdoptError (StdinNotASocket), WmSocket, adoptSocket, forkReader, offerBytes, receive, runScriptedSocket, runScriptedSocketWithRoom, runWmSocket, sendBytes)
 import WMonad.Test.Socket (recvExactly, recvLine)
-import WMonad.Test.StandIn (withStandIn, withStandInOn)
+import WMonad.Test.StandIn (withStandIn, withStandInOn, withStandInToItsEnd)
 
 tests :: TestTree
 tests =
@@ -39,7 +39,7 @@ tests =
             "Socket"
             [ testCase "the WM moves its socket off stdin and talks on it" talks
             , testCase "the WM exits when the compositor closes its end" exitsOnClose
-            , testCase "the WM exits when its handler throws" exitsOnThrow
+            , testCase "the WM exits when its handler throws, and says why" exitsOnThrow
             , testCase "a WM whose stdin is not a socket refuses to start" notASocket
             , testCase "the scripted socket hands out its chunks, then end of file" scripted
             , testCase "the scripted socket refuses offers as its room says, then finds room" scriptedRoom
@@ -99,10 +99,12 @@ exitsOnClose = withStandIn childRole $ \socket wm -> do
     waitExitCode wm >>= (@?= ExitSuccess)
 
 exitsOnThrow :: IO ()
-exitsOnThrow = withStandIn childRole $ \socket wm -> do
-    recvLine socket >>= (@?= BC.pack (report "/dev/null" True))
-    sendAll socket (BC.pack "boom")
-    waitExitCode wm >>= (@?= ExitFailure 1)
+exitsOnThrow = do
+    ((), code, err) <- withStandInToItsEnd childRole $ \socket -> do
+        recvLine socket >>= (@?= BC.pack (report "/dev/null" True))
+        sendAll socket (BC.pack "boom")
+    code @?= ExitFailure 1
+    assertStartsWith "the stderr of a WM whose reader failed" "wmonad: error: reading the compositor's socket failed: user error (boom)" err
 
 notASocket :: IO ()
 notASocket = do
