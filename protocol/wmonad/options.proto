@@ -33,6 +33,11 @@ extend google.protobuf.EnumValueOptions {
 // both directions (docs/adr/0034). One file of the schema sets it.
 extend google.protobuf.FileOptions {
   uint32 frame_cap = 50000;
+  // The most bytes the WM's saved state may hold under this protocol
+  // major, below the frame cap so that it and the window snapshot share
+  // the next WM's first frame (docs/architecture.md section 4.4). The file
+  // that sets the frame cap sets it, or none does.
+  uint32 state_cap = 50001;
 }
 
 // The type number of the frame that carries this message (docs/adr/0034).

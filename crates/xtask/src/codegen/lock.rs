@@ -30,7 +30,7 @@ const HEADER: &str = "# Each protocol version with a fingerprint of its schema (
 pub(crate) enum LockError {
     /// The schema changed, but its version did not.
     #[error(
-        "the schema changed, but its version {version} did not: {LOCK} holds {locked} for it and the schema is {found}. An addition gives each new element the next minor in its `since`; when another branch already took that minor, take the one after. A break (a removal, or a changed key, type, frame type or frame cap) takes the next major: ask the owner first. A renamed message or enum changes the fingerprint too: ask the owner (docs/agents/protocol.md)"
+        "the schema changed, but its version {version} did not: {LOCK} holds {locked} for it and the schema is {found}. An addition gives each new element the next minor in its `since`; when another branch already took that minor, take the one after. A break (a removal, or a changed key, type, frame type, frame cap or state cap) takes the next major: ask the owner first. A renamed message or enum changes the fingerprint too: ask the owner (docs/agents/protocol.md)"
     )]
     Stale {
         /// The schema's version, such as `1.0`.
@@ -207,8 +207,8 @@ pub(crate) fn fingerprint(schema: &Schema) -> String {
 }
 
 /// What the schema says on the wire, one fact per line: each family with
-/// its major and frame cap; each enum by name, with each value's number;
-/// each message by name, with its frame type and each field's or variant's
+/// its major and frame cap, and its state cap when it sets one; each enum
+/// by name, with each value's number; each message by name, with its frame type and each field's or variant's
 /// key and type; and every `since`. Messages and enums come sorted by name,
 /// and members by number, so the order of a file changes nothing. Comments
 /// and the names of fields, variants, values and oneofs change nothing
@@ -221,6 +221,11 @@ pub(crate) fn canonical(schema: &Schema) -> String {
             .frame_cap
             .map_or_else(|| "-".to_owned(), |cap| cap.to_string());
         writeln!(out, "family {} v{} cap {cap}", family.name, family.major).unwrap_or_default();
+        // Only a schema that sets the state cap has its line, so the
+        // fingerprints of the versions before it stay as they are.
+        if let Some(state) = family.state_cap {
+            writeln!(out, "state cap {state}").unwrap_or_default();
+        }
         let mut enums: Vec<_> = family.enums.iter().collect();
         enums.sort_by(|a, b| a.name.cmp(&b.name));
         for e in enums {
@@ -288,7 +293,7 @@ fn ty(ty: &Type) -> String {
 
 #[cfg(test)]
 mod tests {
-    use test_assert::{assert_contains, assert_err, assert_matches, hint};
+    use test_assert::{assert_contains, assert_err, assert_matches, assert_not_contains, hint};
 
     use super::*;
     use crate::codegen::sample::{enumeration, family, record, schema};
@@ -362,12 +367,34 @@ mod tests {
     }
 
     #[test]
+    fn only_a_set_state_cap_adds_a_line() {
+        // The versions the lock holds were fingerprinted before the state
+        // cap existed, so a schema without one must give the same text.
+        let without = canonical(&schema(vec![windows()]));
+        assert_not_contains!(
+            "the canonical text without a state cap",
+            "state cap",
+            &without
+        );
+        let mut family = windows();
+        family.state_cap = Some(32);
+        let with = canonical(&schema(vec![family]));
+        assert_contains!(
+            "the canonical text with a state cap",
+            "state cap 32\n",
+            &with
+        );
+        assert_eq!(with.replace("state cap 32\n", ""), without);
+    }
+
+    #[test]
     fn every_fact_on_the_wire_changes_the_fingerprint() {
         let base = fingerprint(&schema(vec![windows()]));
-        let edits: [Edit; 16] = [
+        let edits: [Edit; 17] = [
             ("the family", |f| f.name = "outputs".to_owned()),
             ("the major", |f| f.major = 2),
             ("the frame cap", |f| f.frame_cap = Some(64)),
+            ("the state cap", |f| f.state_cap = Some(32)),
             ("a frame type", |f| f.messages[0].frame_type = Some(4)),
             ("a message's name", |f| {
                 f.messages[0].name = "Lower".to_owned();

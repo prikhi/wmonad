@@ -219,6 +219,7 @@ framed :: Assertion
 framed = do
     frameType (Proxy @Everything) @?= 4
     frameCap @?= 1048576
+    stateCap @?= 262144
 
 -- | The fixture's families end v1, and its newest elements carry since 1.
 schemaVersion :: Assertion

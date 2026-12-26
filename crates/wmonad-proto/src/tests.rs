@@ -9,7 +9,7 @@ use test_assert::{assert_err, assert_matches, assert_some};
 
 use crate::fixture::other::{Empty, Point, Sparse, SparseShade};
 use crate::fixture::sample::{
-    Choice, Corners, Everything, EverythingInner, Exact, FRAME_CAP, Kind, Scores, Shaded,
+    Choice, Corners, Everything, EverythingInner, Exact, FRAME_CAP, Kind, STATE_CAP, Scores, Shaded,
 };
 use crate::wire::{DecodeError, Framed, Message};
 
@@ -68,9 +68,10 @@ fn a_union_variant_names_the_minor_it_arrived_in() {
 }
 
 #[test]
-fn a_framed_message_has_its_type_and_the_schema_its_cap() {
+fn a_framed_message_has_its_type_and_the_schema_its_caps() {
     assert_eq!(<Everything as Framed>::FRAME_TYPE, 4);
     assert_eq!(FRAME_CAP, 1_048_576);
+    assert_eq!(STATE_CAP, 262_144);
 }
 
 #[test]

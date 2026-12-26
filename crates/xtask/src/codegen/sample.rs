@@ -24,6 +24,7 @@ pub(crate) fn family(name: &str, messages: Vec<Message>, enums: Vec<Enum>) -> Fa
         messages,
         enums,
         frame_cap: None,
+        state_cap: None,
     }
 }
 

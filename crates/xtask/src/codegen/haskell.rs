@@ -187,13 +187,23 @@ impl Ctx<'_> {
                 .unwrap_or_default();
             }
         }
-        if let Some(cap) = family.frame_cap {
-            exports.push("frameCap".to_owned());
-            writeln!(
-                body,
-                "{{- | The most bytes a frame's body may hold under this protocol major, in\nboth directions (ADR 0034).\n-}}\nframeCap :: Word32\nframeCap = {cap}\n"
-            )
-            .unwrap_or_default();
+        for (cap, name, doc) in [
+            (
+                family.frame_cap,
+                "frameCap",
+                "The most bytes a frame's body may hold under this protocol major, in\nboth directions (ADR 0034).",
+            ),
+            (
+                family.state_cap,
+                "stateCap",
+                "The most bytes the WM's saved state may hold under this protocol\nmajor (docs/architecture.md section 4.4).",
+            ),
+        ] {
+            if let Some(cap) = cap {
+                exports.push(name.to_owned());
+                writeln!(body, "{{- | {doc}\n-}}\n{name} :: Word32\n{name} = {cap}\n")
+                    .unwrap_or_default();
+            }
         }
         let mut out = String::new();
         if !exports.is_empty() {
@@ -265,7 +275,7 @@ impl Ctx<'_> {
             })
             .collect();
         let mut words = words;
-        if family.frame_cap.is_some() {
+        if family.frame_cap.is_some() || family.state_cap.is_some() {
             words.insert("Word32");
         }
         if !words.is_empty() {
@@ -553,11 +563,12 @@ mod tests {
     }
 
     /// The module of a family with one empty message, and the frame cap
-    /// `cap` when it holds one.
+    /// `frame` and the state cap `state`, each when it holds one.
     #[track_caller]
-    fn capped(cap: Option<u32>) -> String {
+    fn capped(frame: Option<u32>, state: Option<u32>) -> String {
         let mut family = sample::family("session", vec![sample::record("Bye", &[])], Vec::new());
-        family.frame_cap = cap;
+        family.frame_cap = frame;
+        family.state_cap = state;
         emit(
             &sample::schema(vec![family]),
             "WMonad.Protocol.Generated",
@@ -568,8 +579,29 @@ mod tests {
     }
 
     #[test]
+    fn a_family_with_the_state_cap_exports_it_beside_the_frame_cap() {
+        let with = capped(Some(64), Some(32));
+        assert_contains!(
+            "the module of a family with both caps",
+            "    frameCap,\n    stateCap,\n",
+            &with
+        );
+        assert_contains!(
+            "the module of a family with both caps",
+            "stateCap :: Word32\nstateCap = 32\n",
+            &with
+        );
+        // Positive control: with the frame cap alone, no state cap appears.
+        assert_not_contains!(
+            "the module of a family with the frame cap alone",
+            "stateCap",
+            &capped(Some(64), None)
+        );
+    }
+
+    #[test]
     fn a_family_with_the_frame_cap_exports_it_and_imports_its_type() {
-        let with = capped(Some(64));
+        let with = capped(Some(64), None);
         assert_contains!(
             "the module of a family with the frame cap",
             "    frameCap,\n",
@@ -586,7 +618,7 @@ mod tests {
             &with
         );
         // Positive control: without the cap, neither appears.
-        let without = capped(None);
+        let without = capped(None, None);
         assert_not_contains!(
             "the module of a family without the frame cap",
             "frameCap",
