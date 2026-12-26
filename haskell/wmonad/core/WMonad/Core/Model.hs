@@ -65,6 +65,10 @@ module WMonad.Core.Model (
     stampTime,
     reseed,
 
+    -- * Changing a tag's focus
+    FocusWindowError (..),
+    focusWindow,
+
     -- * Changing what an output shows
     ViewError (..),
     viewTag,
@@ -119,6 +123,7 @@ module WMonad.Core.Model (
     stepNonEmpty,
     tagBeside,
     previousTag,
+    windowBeside,
 ) where
 
 import Data.Foldable (toList)
@@ -244,6 +249,25 @@ focusOutput :: OutputId -> Model -> Either FocusOutputError Model
 focusOutput output model = case Map.lookup output (modelOutputs model) of
     Nothing -> Left (FocusNotConnected output)
     Just known -> Right (putOutput output known{outputFocusedAt = aboveAll (fmap outputFocusedAt (modelOutputs model))} model)
+
+-- | Why a window cannot take a tag's focus.
+type FocusWindowError :: Type
+data FocusWindowError
+    = -- | The tag does not exist ('tagIds').
+      FocusNoTag TagId
+    | -- | The window is not on the tag.
+      FocusNotOnTag WindowId TagId
+    deriving stock (Eq, Show)
+
+{- | Give a tag's focus to one of its windows. The tag's order, the
+window's other tags and every other tag stay as they are.
+-}
+focusWindow :: TagId -> WindowId -> Model -> Either FocusWindowError Model
+focusWindow tag window model = case windowsOn tag model of
+    Nothing -> Left (FocusNoTag tag)
+    Just windows
+        | window `notElem` windows -> Left (FocusNotOnTag window tag)
+        | otherwise -> Right (onSpot window tag (\spot -> spot{spotFocusedAt = nextFocus tag model}) model)
 
 -- | Why a window cannot be put into the model.
 type InsertError :: Type
@@ -929,10 +953,10 @@ data Direction
       Backward
     deriving stock (Eq, Show, Enum, Bounded)
 
-{- | What a 'Stepping' sees when a step starts from a tag or an output:
-the others, in the step's direction through their order. A pick returns
-one of them or none, and its type lets it return no other, nor the one
-the step starts from.
+{- | What a 'Stepping' sees when a step starts from a tag, an output or
+a tag's focused window: the others, in the step's direction through their
+order. A pick returns one of them or none, and its type lets it return no
+other, nor the one the step starts from.
 -}
 type Steps :: Type -> Type
 
@@ -943,10 +967,10 @@ data Steps t = Steps
     , stepsAround :: [t]
     -- ^ The ones reached by going on from the other end, nearest first, up to the start.
     , stepsHasWindows :: t -> Bool
-    -- ^ Whether a window is on the tag, or shows on the output.
+    -- ^ Whether a window is on the tag, or shows on the output. True of every window.
     }
 
--- | Where a step between tags or outputs lands: a named choice (ADR 0015). None means the step does not move.
+-- | Where a step between tags, outputs or a tag's windows lands: a named choice (ADR 0015). None means the step does not move.
 type Stepping :: Type
 data Stepping = Stepping
     { steppingName :: !ChoiceName
@@ -994,6 +1018,17 @@ tagBeside stepping direction spec output model = do
     steppingPick stepping (stepsFrom direction hasWindows before after)
   where
     hasWindows tag = maybe False (not . null) (windowsOn tag model)
+
+{- | The window one step from a tag's focus in the tag's order, master
+first, as the 'Stepping' picks; every window counts as having a window.
+Nothing if the tag has no window, and so no focus, or if the stepping
+picks no window. A step never lands on the focused window.
+-}
+windowBeside :: Stepping -> Direction -> TagId -> Model -> Maybe WindowId
+windowBeside stepping direction tag model = do
+    focused <- focusOn tag model
+    let (before, after) = drop 1 <$> break (== focused) (tagWindows tag model)
+    steppingPick stepping (stepsFrom direction (const True) before after)
 
 {- | The tag that an output viewed last, among its tags that exist and
 that it does not show now. Nothing if the output has viewed no other tag.
