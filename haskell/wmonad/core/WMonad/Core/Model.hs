@@ -834,9 +834,7 @@ output; a step never lands on the output it starts from.
 outputBeside :: Stepping -> OutputOrder -> Direction -> OutputId -> Model -> Maybe OutputId
 outputBeside stepping order direction output model = case break (== output) (outputsInOrder order model) of
     (_, []) -> Nothing
-    (before, _ : after) -> steppingPick stepping $ case direction of
-        Forward -> Steps{stepsAhead = after, stepsAround = before, stepsHasWindows = showsWindow}
-        Backward -> Steps{stepsAhead = reverse before, stepsAround = reverse after, stepsHasWindows = showsWindow}
+    (before, _ : after) -> steppingPick stepping (stepsFrom direction showsWindow before after)
   where
     showsWindow other = not (null (visibleOn other model))
 
@@ -957,6 +955,15 @@ data Stepping = Stepping
     -- ^ The tag the step lands on, if any.
     }
 
+{- | What a step in the direction sees from a start with @before@ the ones
+before it in the order and @after@ the ones after it, and with what has a
+window.
+-}
+stepsFrom :: Direction -> (t -> Bool) -> [t] -> [t] -> Steps t
+stepsFrom direction hasWindows before after = case direction of
+    Forward -> Steps{stepsAhead = after, stepsAround = before, stepsHasWindows = hasWindows}
+    Backward -> Steps{stepsAhead = reverse before, stepsAround = reverse after, stepsHasWindows = hasWindows}
+
 -- | A stepping shows as its name.
 instance Show Stepping where
     showsPrec d stepping = showParen (d > 10) (showString "Stepping " . showsPrec 11 (steppingName stepping))
@@ -984,10 +991,7 @@ tagBeside stepping direction spec output model = do
     shown <- listToMaybe (viewedOn output model)
     let tags = toList (numberedTags spec output model)
         (before, after) = drop 1 <$> break (== shown) tags
-        steps = case direction of
-            Forward -> Steps{stepsAhead = after, stepsAround = before, stepsHasWindows = hasWindows}
-            Backward -> Steps{stepsAhead = reverse before, stepsAround = reverse after, stepsHasWindows = hasWindows}
-    steppingPick stepping steps
+    steppingPick stepping (stepsFrom direction hasWindows before after)
   where
     hasWindows tag = maybe False (not . null) (windowsOn tag model)
 
