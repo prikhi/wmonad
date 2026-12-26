@@ -581,17 +581,34 @@ fn waits_a_client_that_writes_blank_lines_without_pause_lets_the_loop_turn() {
     for writer in blank_writers {
         writer.join().expect("a writer");
     }
+    // The writers may leave the socket full, so the request goes out
+    // between dispatches, as the compositor drains it.
     let mut client = stream;
-    client
-        .write_all(b"{\"request\":\"version\"}\n")
-        .expect("write the request");
+    client.set_nonblocking(true).expect("non-blocking");
+    let mut request: &[u8] = b"{\"request\":\"version\"}\n";
+    for _ in 0..ROUNDS * 64 {
+        if request.is_empty() {
+            break;
+        }
+        fixture.headless.dispatch().expect("dispatch");
+        match client.write(request) {
+            Ok(written) => request = &request[written..],
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
+            Err(err) => panic!("write the request: {err}"),
+        }
+    }
+    assert_that!(
+        "what is left of the request",
+        "nothing",
+        &request.len(),
+        |left| *left == 0
+    );
     assert_that!(
         "the dispatches finished while the client wrote",
         "at least 10",
         &finished,
         |n| *n >= 10
     );
-    client.set_nonblocking(true).expect("non-blocking");
     let mut reply = Vec::new();
     for _ in 0..ROUNDS * 64 {
         fixture.headless.dispatch().expect("dispatch");
