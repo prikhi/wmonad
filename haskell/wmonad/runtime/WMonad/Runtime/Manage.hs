@@ -27,7 +27,9 @@ module WMonad.Runtime.Manage (
     coreFilter,
 ) where
 
+import Control.Applicative ((<|>))
 import Control.Exception (AsyncException (StackOverflow), SomeAsyncException, SomeException, displayException, evaluate, fromException, throwIO)
+import Control.Monad (when)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Kind (Type)
@@ -37,7 +39,7 @@ import Data.Text qualified as Text
 import Data.Word (Word64)
 import Effectful (Eff, IOE, liftIO, (:>))
 import Effectful.Exception (try)
-import WMonad.Core (Config, Effect (Raise, SetBorder, SetGeometry), Event (Event), EventKind (OutputConnected, Started, WindowChanged, WindowClosed, WindowOpened), commands, update)
+import WMonad.Core (Config, Effect (Raise, SetBorder, SetGeometry), Event (Event), EventKind (OutputConnected, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), commands, savedState, update)
 import WMonad.Core.Layout (Rect (Rect, rectHeight, rectWidth, rectX, rectY))
 import WMonad.Core.Log (
     Field (Field),
@@ -87,6 +89,10 @@ data Serving = Serving
     , servingFilter :: !Filter
     , servingGeneration :: !Word64
     , servingLog :: !(LogQueue Queued)
+    , servingSaved :: !(Maybe ByteString)
+    {- ^ The state last sent, or last found over the cap, so the WM sends a
+    state only when it changes and warns once for each one too big.
+    -}
     }
 
 {- | A record that waits to go out: the filter generation it was made
@@ -105,7 +111,7 @@ the answer, until the compositor closes its end or sends a frame that is
 not one. The model starts from the session's seed and clock.
 -}
 serve :: (IOE :> es, WmSocket :> es) => Config -> Agreed -> ByteString -> Eff es ServeEnd
-serve config agreed = go (Serving started quiet 0 emptyQueue)
+serve config agreed = go (Serving started quiet 0 emptyQueue Nothing)
   where
     start = agreedStart agreed
     -- No record can pass the filter before the compositor sends one.
@@ -133,14 +139,40 @@ manage :: (IOE :> es, WmSocket :> es) => Config -> Serving -> S.ManageStart -> E
 manage config serving cycleStart = do
     let now = Time (S.manageStartNow cycleStart)
         (events, translated) = runLogW (servingFilter serving) (catMaybes <$> traverse (coreEvent now) (S.manageStartEvents cycleStart))
-    (model, effects, stepped) <- steps config (servingFilter serving) events (servingModel serving)
-    sendBytes (encodeFrame (S.ManageFinish (S.manageStartSeq cycleStart) (map wireCommand effects)))
+        -- The state the last WM saved is restored after the snapshot's events.
+        restored = [Event now (StateRestored saved) | Just saved <- [S.manageStartSavedState cycleStart]]
+    (model, effects, stepped) <- steps config (servingFilter serving) (events <> restored) (servingModel serving)
+    -- A state handed on counts as sent, so a restore that changes nothing sends nothing back.
+    let lastSent = S.manageStartSavedState cycleStart <|> servingSaved serving
+        ((toSave, saved), saving) = runLogW (servingFilter serving) (stateToSend config model lastSent)
+    sendBytes (encodeFrame (S.ManageFinish (S.manageStartSeq cycleStart) (map wireCommand effects) toSave))
     let generation = servingGeneration serving
     -- Every record of the cycle names it, so the compositor's log can show
     -- both sides of one cycle together.
     let cycleSeq = S.manageStartSeq cycleStart
-    rest <- sendRecords generation (enqueue (map (Queued generation cycleSeq) (translated <> stepped)) (servingLog serving))
-    pure serving{servingModel = model, servingLog = rest}
+    rest <- sendRecords generation (enqueue (map (Queued generation cycleSeq) (translated <> stepped <> saving)) (servingLog serving))
+    pure serving{servingModel = model, servingLog = rest, servingSaved = saved}
+
+{- | The model's state to send with a cycle's answer, if it differs from
+the state last sent, and the state to remember as sent. A state over the
+schema's state cap is not sent: it is logged once, and the compositor
+keeps the one before it. A state past half the cap is sent and logged.
+-}
+stateToSend :: Config -> Model -> Maybe ByteString -> LogW (Maybe ByteString, Maybe ByteString)
+stateToSend config model lastSent
+    | Just state == lastSent = pure (Nothing, lastSent)
+    | size > cap = do
+        logWith Warn (target "wm.runtime") sizes "the WM's state is over the state cap, so it is not saved; the compositor keeps the one before it"
+        pure (Nothing, Just state)
+    | otherwise = do
+        when (size > cap `div` 2) $
+            logWith Warn (target "wm.runtime") sizes "the WM's state is past half the state cap"
+        pure (Just state, Just state)
+  where
+    state = savedState config model
+    size = fromIntegral (ByteString.length state) :: Word64
+    cap = fromIntegral S.stateCap :: Word64
+    sizes = [Field "bytes" (UIntValue size), Field "cap" (UIntValue cap)]
 
 {- | Send what the queue holds, oldest first, in batches under the caps of
 "WMonad.Runtime.LogQueue", and give what is left for the next cycle. Each

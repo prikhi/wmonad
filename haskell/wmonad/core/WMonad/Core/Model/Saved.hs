@@ -1,0 +1,346 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | The WM's saved state: what the model holds that the compositor's
+window snapshot does not, which the compositor keeps across mod+q and
+hands to the next WM (@docs\/architecture.md@, section 4.4).
+
+The state holds each window's tags, its place in each tag's order and its
+focus there, the tags that exist, each output's focus and the tags it
+shows, what the layout commands set on each tag, when each tag was last
+viewed, and the names of the config's layouts. It does not hold what the
+snapshot brings again: each window's props and each output's rectangle.
+
+The state is CBOR, and its first value is its version, so a later WM can
+tell a state it cannot read. Encoding the same model gives the same
+bytes, so a WM can send its state only when it changed.
+-}
+module WMonad.Core.Model.Saved (
+    -- * The state
+    Saved,
+    SavedError (..),
+    savedVersion,
+
+    -- * Saving and reading it
+    saveModel,
+    readSaved,
+
+    -- * Restoring it
+    restoreSaved,
+) where
+
+import Codec.CBOR.Decoding (Decoder, decodeInteger, decodeListLen, decodeListLenOf, decodeString, decodeWord, decodeWord64)
+import Codec.CBOR.Encoding (Encoding, encodeInteger, encodeListLen, encodeString, encodeWord, encodeWord64)
+import Codec.CBOR.Read (deserialiseFromBytes)
+import Codec.CBOR.Write (toStrictByteString)
+import Control.Monad (replicateM, when)
+import Data.ByteString (ByteString)
+import Data.ByteString.Lazy qualified as Lazy
+import Data.Either (fromRight)
+import Data.Foldable (toList)
+import Data.Kind (Type)
+import Data.List (elemIndex)
+import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.List.NonEmpty qualified as NonEmpty
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
+import Data.Maybe (fromMaybe, isJust, listToMaybe)
+import Data.Ratio (denominator, numerator)
+import Data.Set (Set)
+import Data.Set qualified as Set
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Numeric.Natural (Natural)
+import WMonad.Core.IndexedMap qualified as IndexedMap
+import WMonad.Core.Layout (LayoutName, MasterRatio, countValue, layoutNameText, masterCount, masterRatio, mkLayoutName, ratioValue)
+import WMonad.Core.Model.Base (deleteWindow, putOutput, putWindow, windowsOn)
+import WMonad.Core.Model.Choice (Arrival, Landing)
+import WMonad.Core.Model.Spot (Spot (Spot, spotFocusedAt, spotRank))
+import WMonad.Core.Model.Stored (
+    Home (Home, homeOutput, homeSpots),
+    Model (modelLayouts, modelOutputs, modelTags, modelViewedAt, modelWindows),
+    Output (outputFocusedAt, outputViews),
+    OwnRatio (OwnRatio, ownHeld, ownRatio),
+    Placement (Placed, Waiting),
+    TagLayout (TagLayout, tagLayoutMasters, tagLayoutPlace, tagLayoutRatio),
+    Window (Window, windowPlacement, windowProps),
+    unchangedLayout,
+ )
+import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput), TagName, mkOutputId, mkTagName, outputIdText, tagNameText)
+import WMonad.Core.Model.Window (WindowId, windowIdFromWire, windowIdToWire)
+import WMonad.Core.Model.Windows (openWindow, propsOf, windowIds)
+import WMonad.Core.NonEmptyMap (NonEmptyMap)
+import WMonad.Core.NonEmptyMap qualified as NonEmptyMap
+
+-- | A state a WM saved, read back.
+type Saved :: Type
+data Saved = Saved
+    { savedWindows :: !(Map WindowId Placement)
+    -- ^ Where each window was.
+    , savedTags :: !(Set TagId)
+    -- ^ The tags that existed, such as those an output got on connecting.
+    , savedOutputs :: !(Map OutputId SavedOutput)
+    -- ^ Each output's focus and views.
+    , savedLayouts :: !(Map TagId TagLayout)
+    -- ^ What the layout commands set on each tag.
+    , savedViewedAt :: !(Map TagId Integer)
+    -- ^ When each tag was last viewed.
+    , savedLayoutNames :: ![NonEmpty LayoutName]
+    -- ^ The names of each layout in the config's list, in its order.
+    }
+    deriving stock (Eq, Show)
+
+-- | What a state holds for one output.
+type SavedOutput :: Type
+data SavedOutput = SavedOutput
+    { savedFocusedAt :: !Integer
+    -- ^ When the output last got the focus.
+    , savedViews :: !(NonEmptyMap TagName Integer)
+    -- ^ The tags it showed, each with its rank.
+    }
+    deriving stock (Eq, Show)
+
+-- | Why a state cannot be read.
+type SavedError :: Type
+data SavedError
+    = -- | A version this WM does not read.
+      UnknownVersion !Word
+    | -- | Bytes that are not a state of a version it reads, with what was wrong.
+      Unreadable !Text
+    deriving stock (Eq, Show)
+
+-- | The version of the state this WM saves.
+savedVersion :: Word
+savedVersion = 1
+
+{- | The model's state, for the config whose layouts have these names in
+their list's order.
+-}
+saveModel :: [NonEmpty LayoutName] -> Model -> ByteString
+saveModel names model =
+    toStrictByteString $
+        encodeListLen 7
+            <> encodeWord savedVersion
+            <> list window (Map.toList (IndexedMap.toMap (modelWindows model)))
+            <> list tag (Set.toList (modelTags model))
+            <> list output (Map.toList (modelOutputs model))
+            <> list layout (Map.toList (modelLayouts model))
+            <> list viewed (Map.toList (modelViewedAt model))
+            <> list (list (encodeString . layoutNameText) . toList) names
+  where
+    window (w, known) = encodeListLen 2 <> encodeWord64 (windowIdToWire w) <> placement (windowPlacement known)
+    placement = \case
+        Waiting n -> encodeListLen 2 <> encodeWord 0 <> encodeInteger n
+        Placed home -> encodeListLen 3 <> encodeWord 1 <> encodeString (outputIdText (homeOutput home)) <> list spot (toList (NonEmptyMap.toList (homeSpots home)))
+    spot (name, Spot{spotRank, spotFocusedAt}) = encodeListLen 3 <> encodeString (tagNameText name) <> encodeInteger spotRank <> encodeInteger spotFocusedAt
+    tag t = encodeListLen 2 <> encodeString (outputIdText (tagOutput t)) <> encodeString (tagNameText (tagName t))
+    output (o, known) = encodeListLen 3 <> encodeString (outputIdText o) <> encodeInteger (outputFocusedAt known) <> list view (toList (NonEmptyMap.toList (outputViews known)))
+    view (name, rank) = encodeListLen 2 <> encodeString (tagNameText name) <> encodeInteger rank
+    layout (t, TagLayout{tagLayoutPlace, tagLayoutRatio, tagLayoutMasters}) =
+        encodeListLen 4 <> tag t <> encodeInteger (toInteger tagLayoutPlace) <> optional ownRatio' tagLayoutRatio <> optional (encodeInteger . toInteger . countValue) tagLayoutMasters
+    ownRatio' OwnRatio{ownRatio, ownHeld} = encodeListLen 2 <> ratio ownRatio <> optional ratio ownHeld
+    ratio r = let value = ratioValue r in encodeListLen 2 <> encodeInteger (numerator value) <> encodeInteger (denominator value)
+    viewed (t, n) = encodeListLen 2 <> tag t <> encodeInteger n
+
+-- | A list of values, as a CBOR array.
+list :: (a -> Encoding) -> [a] -> Encoding
+list encode values = encodeListLen (fromIntegral (length values)) <> foldMap encode values
+
+-- | An absent or present value, as an array of none or one.
+optional :: (a -> Encoding) -> Maybe a -> Encoding
+optional encode = maybe (encodeListLen 0) (\value -> encodeListLen 1 <> encode value)
+
+-- | Read a state a WM saved.
+readSaved :: ByteString -> Either SavedError Saved
+readSaved bytes = case deserialiseFromBytes decodeSaved (Lazy.fromStrict bytes) of
+    Left err -> Left (Unreadable (Text.pack (show err)))
+    -- A state of another version is not read past its version.
+    Right (_, Left (UnknownVersion version)) -> Left (UnknownVersion version)
+    Right (rest, read')
+        | not (Lazy.null rest) -> Left (Unreadable "bytes after the state")
+        | otherwise -> read'
+
+-- | The decoder of a state: its version first, then a state of that version.
+decodeSaved :: forall s. Decoder s (Either SavedError Saved)
+decodeSaved = do
+    size <- decodeListLen
+    version <- decodeWord
+    if version /= savedVersion
+        then pure (Left (UnknownVersion version))
+        else do
+            when (size /= 7) (fail "a state of version 1 holds 7 values")
+            windows <- many' window
+            tags <- many' tag
+            outputs <- many' output
+            layouts <- many' layout
+            viewed <- many' viewedAt
+            names <- many' (many' (decodeString >>= named mkLayoutName) >>= nonEmpty "a layout's names")
+            pure . Right $
+                Saved
+                    { savedWindows = Map.fromList windows
+                    , savedTags = Set.fromList tags
+                    , savedOutputs = Map.fromList outputs
+                    , savedLayouts = Map.fromList layouts
+                    , savedViewedAt = Map.fromList viewed
+                    , savedLayoutNames = names
+                    }
+  where
+    window :: Decoder s (WindowId, Placement)
+    window = do
+        decodeListLenOf 2
+        w <- windowIdFromWire <$> decodeWord64
+        (w,) <$> placement
+    placement :: Decoder s Placement
+    placement = do
+        size <- decodeListLen
+        kind <- decodeWord
+        case (size, kind) of
+            (2, 0) -> Waiting <$> decodeInteger
+            (3, 1) -> do
+                home <- outputId
+                spots <- many' spot >>= nonEmpty "a window's spots"
+                pure (Placed Home{homeOutput = home, homeSpots = fromPairs spots})
+            _ -> fail "a placement is waiting or placed"
+    spot :: Decoder s (TagName, Spot)
+    spot = do
+        decodeListLenOf 3
+        name <- tagName'
+        rank <- decodeInteger
+        focusedAt <- decodeInteger
+        pure (name, Spot{spotRank = rank, spotFocusedAt = focusedAt})
+    tag :: Decoder s TagId
+    tag = do
+        decodeListLenOf 2
+        TagId <$> outputId <*> tagName'
+    output :: Decoder s (OutputId, SavedOutput)
+    output = do
+        decodeListLenOf 3
+        o <- outputId
+        focusedAt <- decodeInteger
+        views <- many' view >>= nonEmpty "an output's views"
+        pure (o, SavedOutput{savedFocusedAt = focusedAt, savedViews = fromPairs views})
+    view :: Decoder s (TagName, Integer)
+    view = do
+        decodeListLenOf 2
+        (,) <$> tagName' <*> decodeInteger
+    layout :: Decoder s (TagId, TagLayout)
+    layout = do
+        decodeListLenOf 4
+        t <- tag
+        place <- decodeInteger
+        place' <- if place < 0 then fail "a layout's place is 0 or more" else pure (fromInteger place :: Natural)
+        own <- option ownRatio'
+        masters <- option (decodeInteger >>= \n -> maybe (fail "a master count is 0 or more, and fits an Int") pure (if n > toInteger (maxBound :: Int) then Nothing else masterCount (fromInteger n)))
+        pure (t, TagLayout{tagLayoutPlace = place', tagLayoutRatio = own, tagLayoutMasters = masters})
+    ownRatio' :: Decoder s OwnRatio
+    ownRatio' = do
+        decodeListLenOf 2
+        r <- ratio
+        held <- option ratio
+        pure OwnRatio{ownRatio = r, ownHeld = held}
+    ratio :: Decoder s MasterRatio
+    ratio = do
+        decodeListLenOf 2
+        n <- decodeInteger
+        d <- decodeInteger
+        when (d <= 0) (fail "a ratio's denominator is above 0")
+        maybe (fail "a master ratio is between 0 and 1") pure (masterRatio (fromInteger n / fromInteger d))
+    viewedAt :: Decoder s (TagId, Integer)
+    viewedAt = do
+        decodeListLenOf 2
+        (,) <$> tag <*> decodeInteger
+    outputId :: Decoder s OutputId
+    outputId = decodeString >>= named mkOutputId
+    tagName' :: Decoder s TagName
+    tagName' = decodeString >>= named mkTagName
+
+-- | A value under a smart constructor, or a failed read.
+named :: (Show e) => (Text -> Either e a) -> Text -> Decoder s a
+named make text = either (\err -> fail ("a name that is not one: " <> show err)) pure (make text)
+
+-- | A CBOR array of values.
+many' :: Decoder s a -> Decoder s [a]
+many' decode = decodeListLen >>= (`replicateM` decode)
+
+-- | An array of none or one.
+option :: Decoder s a -> Decoder s (Maybe a)
+option decode = do
+    size <- decodeListLen
+    case size of
+        0 -> pure Nothing
+        1 -> Just <$> decode
+        _ -> fail "an optional value holds none or one"
+
+-- | A list that is not empty, or a failed read naming `what`.
+nonEmpty :: String -> [a] -> Decoder s (NonEmpty a)
+nonEmpty what = \case
+    first : rest -> pure (first :| rest)
+    [] -> fail (what <> " are never empty")
+
+-- | A map of the pairs, the last of two with one key winning.
+fromPairs :: (Ord k) => NonEmpty (k, v) -> NonEmptyMap k v
+fromPairs ((key, value) :| rest) = foldl (\built (k, v) -> NonEmptyMap.insert k v built) (NonEmptyMap.singleton key value) rest
+
+{- | Restore a saved state onto the model that the next WM built from the
+compositor's snapshot. A connected output gets back its focus and the
+tags it showed. A window on a connected output gets back its tags, its
+place in each tag's order and its focus there. Any other window, such as
+one that opened while no WM ran, lands again as a new one would, as the
+'Arrival' and the 'Landing' say. A tag gets back what the layout
+commands set on it, its layout moved by name to its place in this
+config's list (ADR 0042): it keeps its place where the name there is the
+same, takes the first place of that name otherwise, and the first layout
+when the list no longer has the name.
+-}
+restoreSaved :: Arrival -> Landing -> [NonEmpty LayoutName] -> Saved -> Model -> Model
+restoreSaved arrival landing names saved model = withLayouts relanded
+  where
+    connected o = Map.member o (modelOutputs model)
+    {- The outputs, the tags and when each tag was last viewed. An output or
+    a tag the state does not hold, such as one that connected while no WM
+    ran, takes a number below the state's, so the state's focus and its
+    order of views win. -}
+    withOutputs =
+        foldl
+            ( \built (o, kept) -> case Map.lookup o (modelOutputs built) of
+                Just known -> putOutput o known{outputFocusedAt = savedFocusedAt kept, outputViews = savedViews kept} built
+                Nothing -> built
+            )
+            (foldl lowerOutput model{modelTags = modelTags model <> Set.filter (connected . tagOutput) (savedTags saved), modelViewedAt = views} (Map.toList unsavedOutputs))
+            (Map.toList (savedOutputs saved))
+    unsavedOutputs = Map.difference (modelOutputs model) (savedOutputs saved)
+    focusShift = below (map savedFocusedAt (Map.elems (savedOutputs saved))) (map outputFocusedAt (Map.elems unsavedOutputs))
+    lowerOutput built (o, known) = putOutput o known{outputFocusedAt = outputFocusedAt known - focusShift} built
+    savedViewed = Map.filterWithKey (\t _ -> connected (tagOutput t)) (savedViewedAt saved)
+    unsavedViewed = Map.difference (modelViewedAt model) savedViewed
+    views = Map.union savedViewed (fmap (subtract (below (Map.elems savedViewed) (Map.elems unsavedViewed))) unsavedViewed)
+    -- How far to move the @lower@ numbers, in their order, so that each is below every one of @kept@.
+    below :: [Integer] -> [Integer] -> Integer
+    below kept lower = case (NonEmpty.nonEmpty kept, NonEmpty.nonEmpty lower) of
+        (Just k, Just l) -> max 0 (maximum l - minimum k + 1)
+        _ -> 0
+    -- The windows the state places on a connected output, which the snapshot holds.
+    restored = Map.filterWithKey (\w placement -> isJust (propsOf w model) && placedOnConnected placement) (savedWindows saved)
+    placedOnConnected = \case
+        Placed home -> connected (homeOutput home)
+        Waiting _ -> False
+    -- The others, which land again after the restored ones.
+    others = [(w, props) | w <- windowIds model, Map.notMember w restored, Just props <- [propsOf w model]]
+    placed =
+        foldl
+            (\built (w, placement) -> maybe built (\props -> putWindow w Window{windowProps = props, windowPlacement = placement} built) (propsOf w model))
+            (foldl (flip deleteWindow) withOutputs (map fst others))
+            (Map.toList restored)
+    relanded = foldl (\built (w, props) -> fromRight built (openWindow arrival landing w props built)) placed others
+    withLayouts built =
+        built
+            { modelLayouts =
+                Map.union
+                    (Map.fromList [(t, moved) | (t, kept) <- Map.toList (savedLayouts saved), isJust (windowsOn t built), let moved = movedPlace kept, moved /= unchangedLayout])
+                    (modelLayouts built)
+            }
+    movedPlace kept = kept{tagLayoutPlace = fromMaybe 0 (placeOf (tagLayoutPlace kept))}
+    placeOf place = do
+        old <- at place (savedLayoutNames saved)
+        if at place names == Just old then Just place else fromIntegral <$> elemIndex old names
+    at :: Natural -> [a] -> Maybe a
+    at place = listToMaybe . drop (fromIntegral place)

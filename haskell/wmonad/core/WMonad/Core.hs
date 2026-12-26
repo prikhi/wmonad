@@ -23,29 +23,35 @@ module WMonad.Core (
     -- * Running
     update,
     commands,
+    savedState,
     run,
 ) where
 
+import Data.ByteString (ByteString)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (listToMaybe)
+import Data.Text (Text)
+import Data.Text qualified as Text
 import Data.Traversable (mapAccumM)
 import WMonad.Core.Layout (
     Bordering (Bordering, borderingChoice, borderingFullscreen, borderingOutputs),
     Borders,
     Frame (frameBorder, frameRect),
     Layout,
+    LayoutName,
     Rect,
     Shape (Stacks),
     Tiling,
     activeShape,
     arrangeFramed,
     defaultTiling,
+    layoutNames,
     smartBorders,
     tall,
  )
-import WMonad.Core.Log (Field (Field), Level (Warn), LogW, Value (UIntValue), logWith, target)
+import WMonad.Core.Log (Field (Field), Level (Warn), LogW, Value (TextValue, UIntValue), logWith, target)
 import WMonad.Core.Model (
     Arrival,
     ChangePropsError (ChangePropsUnknownWindow),
@@ -77,6 +83,7 @@ import WMonad.Core.Model (
     viewedIn,
     visibleIn,
  )
+import WMonad.Core.Model.Saved (SavedError (UnknownVersion, Unreadable), readSaved, restoreSaved, saveModel)
 import WMonad.Core.Model.Tag (OutputId, TagName, defaultTagNames)
 import WMonad.Core.Model.Window (WindowId, WindowProps, windowIdToWire)
 import WMonad.Core.Random (Seed)
@@ -157,6 +164,10 @@ data EventKind
       WindowClosed !WindowId
     | -- | A window's program reports new props for it: its title or app id changed.
       WindowChanged !WindowId !WindowProps
+    | {- | The state the last WM saved, which the compositor handed on in
+      this WM's first cycle, after the cycle's other events.
+      -}
+      StateRestored !ByteString
     deriving stock (Eq, Show)
 
 -- | A command for the compositor.
@@ -195,6 +206,11 @@ apply config kind model = case kind of
             logWith Warn (target "wm.core") [Field "window" (UIntValue (windowIdToWire known))] "a window opened with an id the model already holds; the model keeps its window"
             pure model
     WindowClosed window -> pure (removeWindow (configDeparture config) window model)
+    StateRestored bytes -> case readSaved bytes of
+        Right saved -> pure (restoreSaved (configArrival config) (configLanding config) (layoutNamesOf config) saved model)
+        Left err -> do
+            logWith Warn (target "wm.core") [Field "why" (TextValue (savedErrorText err))] "the state the last WM saved cannot be read; the model is rebuilt from the windows"
+            pure model
     WindowChanged window props -> case changeProps window props model of
         Right changed -> pure changed
         Left (ChangePropsUnknownWindow unknown) -> do
@@ -228,6 +244,22 @@ commands config model = concat [onOutput output rect | output <- outputIds model
         firstViewed = listToMaybe (viewedIn (configViewOrder config) output model)
         layout = maybe (NonEmpty.head (configLayouts config)) (\tag -> layoutOn (configLayouts config) tag model) firstViewed
         tiling = maybe (configTiling config) (\tag -> tilingOn (configTiling config) tag model) firstViewed
+
+{- | The state to save for the next WM after mod+q (@docs\/architecture.md@,
+section 4.4): the same model under the same config gives the same bytes.
+-}
+savedState :: Config -> Model -> ByteString
+savedState config = saveModel (layoutNamesOf config)
+
+-- | The names of each layout in the config's list, in its order.
+layoutNamesOf :: Config -> [NonEmpty LayoutName]
+layoutNamesOf = map layoutNames . NonEmpty.toList . configLayouts
+
+-- | Why a saved state could not be read, for the log.
+savedErrorText :: SavedError -> Text
+savedErrorText = \case
+    UnknownVersion version -> "version " <> Text.pack (show version) <> ", which this WM does not read"
+    Unreadable why -> why
 
 -- | Run a list of events from a model, and collect each event's effects and records.
 run :: Config -> Model -> [Event] -> LogW (Model, [[Effect]])

@@ -21,6 +21,7 @@ import ModelTest qualified
 import ProtocolTest qualified
 import PublicLayoutTest qualified
 import RunTest qualified
+import SavedStateTest qualified
 import SocketTest qualified
 import StartTest qualified
 import System.Environment (lookupEnv)
@@ -54,6 +55,7 @@ main = do
                     , LogTest.tests
                     , LogQueueTest.tests
                     , ManageTest.tests
+                    , SavedStateTest.tests
                     , LogInternalTest.tests
                     , PublicLayoutTest.tests
                     , ProtocolTest.tests

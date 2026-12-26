@@ -104,14 +104,14 @@ answerWith finish socket = readFrame socket >> sendAll socket (encodeFrame finis
 unknownWindow :: Assertion
 unknownWindow = do
     let raise = S.CommandRaise (W.Raise 99)
-    result <- scripted (answerWith (S.ManageFinish 1 [S.CommandSetBorder (W.SetBorder 1 True), raise])) $ \fake ->
+    result <- scripted (answerWith (S.ManageFinish 1 [S.CommandSetBorder (W.SetBorder 1 True), raise] Nothing)) $ \fake ->
         manageCycle fake [connected, opened 1]
     assertLeft "the answer that raises window 99" result >>= (@?= UnknownWindow 99 raise)
 
 closedWindow :: Assertion
 closedWindow = do
     let raise = S.CommandRaise (W.Raise 1)
-        wm socket = answerWith (S.ManageFinish 1 [raise]) socket >> answerWith (S.ManageFinish 2 [raise]) socket
+        wm socket = answerWith (S.ManageFinish 1 [raise] Nothing) socket >> answerWith (S.ManageFinish 2 [raise] Nothing) socket
     (first, second) <- scripted wm $ \fake -> (,) <$> manageCycle fake [connected, opened 1] <*> manageCycle fake [closed 1]
     -- Positive control: the same command is legal while the window is open.
     assertRight "the answer that raises window 1 while it is open" first >>= (@?= [raise])
@@ -119,12 +119,12 @@ closedWindow = do
 
 otherCycle :: Assertion
 otherCycle = do
-    result <- scripted (answerWith (S.ManageFinish 7 [])) $ \fake -> manageCycle fake [connected]
+    result <- scripted (answerWith (S.ManageFinish 7 [] Nothing)) $ \fake -> manageCycle fake [connected]
     assertLeft "the answer to cycle 7" result >>= (@?= AnswerOutsideCycle 7)
 
 betweenCycles :: Assertion
 betweenCycles = do
-    let wm socket = answerWith (S.ManageFinish 1 []) socket >> sendAll socket (encodeFrame (S.ManageFinish 1 []))
+    let wm socket = answerWith (S.ManageFinish 1 [] Nothing) socket >> sendAll socket (encodeFrame (S.ManageFinish 1 [] Nothing))
     (first, end) <- scripted wm $ \fake -> (,) <$> manageCycle fake [connected] <*> finishFake fake
     assertRight "the answer to cycle 1" first >>= (@?= [])
     assertLeft "the end after a second answer to cycle 1" end >>= (@?= AnswerOutsideCycle 1)

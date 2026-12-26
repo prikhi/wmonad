@@ -292,6 +292,7 @@ fn waits_a_joined_wm_hears_the_outputs_then_a_window_and_its_commands_apply() {
     wm.send_message(&ManageFinish {
         seq: first.seq,
         commands: Vec::new(),
+        saved_state: None,
     });
 
     let mut client = Client::connect(&mut fixture.headless);
@@ -315,6 +316,7 @@ fn waits_a_joined_wm_hears_the_outputs_then_a_window_and_its_commands_apply() {
             }),
             raise(window),
         ],
+        saved_state: None,
     });
     client.exchange(&mut fixture.headless);
     assert_eq!(client.seen().sizes.last(), Some(&(300, 200)));
@@ -354,6 +356,7 @@ fn waits_a_closed_window_is_reported_and_its_id_never_comes_back() {
     wm.send_message(&ManageFinish {
         seq: close.seq,
         commands: Vec::new(),
+        saved_state: None,
     });
     client.open_window(&mut fixture.headless);
     let reopened: ManageStart = wm.read_message();
@@ -391,6 +394,7 @@ fn one_window_answered_at(minor: u32) -> OneWindow {
     one.wm.send_message(&ManageFinish {
         seq: one.opened.seq,
         commands: Vec::new(),
+        saved_state: None,
     });
     one
 }
@@ -412,6 +416,7 @@ fn one_window_opened_at(minor: u32) -> OneWindow {
     wm.send_message(&ManageFinish {
         seq: first.seq,
         commands: Vec::new(),
+        saved_state: None,
     });
     let mut client = Client::connect(&mut fixture.headless);
     let toplevel = client.open_window(&mut fixture.headless);
@@ -513,6 +518,7 @@ fn answer(wm: &mut FakeWm, commands: Vec<Command>) -> Vec<Event> {
     wm.send_message(&ManageFinish {
         seq: start.seq,
         commands,
+        saved_state: None,
     });
     start.events
 }
@@ -554,6 +560,7 @@ fn waits_a_window_the_wm_places_keeps_its_place_in_the_stack() {
     wm.send_message(&ManageFinish {
         seq: second.seq,
         commands: vec![place(first, 500), raise(first), place(other, 0)],
+        saved_state: None,
     });
     client.exchange(&mut fixture.headless);
     let windows = dumped_windows(&mut fixture);
@@ -590,6 +597,7 @@ fn waits_commands_for_a_window_that_closed_during_the_cycle_log_at_debug() {
                 // The id the next window would get.
                 place(id + 1, 0),
             ],
+            saved_state: None,
         });
         client.exchange(&mut fixture.headless);
     });
@@ -628,6 +636,7 @@ fn a_record_names_its_cycle_and_window_under_a_filter_that_holds_back_their_span
         wm.send_message(&ManageFinish {
             seq: opened.seq,
             commands: vec![place(NEVER_GIVEN, 0)],
+            saved_state: None,
         });
         client.exchange(&mut fixture.headless);
     });
@@ -700,6 +709,7 @@ fn waits_the_cycles_of_a_wm_that_joins_number_on_from_the_one_before() {
     old.send_message(&ManageFinish {
         seq: first.seq,
         commands: Vec::new(),
+        saved_state: None,
     });
     fixture.headless.dispatch().expect("dispatch");
     let (_new, next) = joined::<ManageStart>(&mut fixture.headless);
@@ -871,6 +881,7 @@ fn waits_wm_log_a_batch_reaches_the_hub_with_a_warning_for_its_dropped_records()
     wm.send_message(&ManageFinish {
         seq: start.seq,
         commands: Vec::new(),
+        saved_state: None,
     });
     let records = until_filled("the WM's records in the hub", &mut None, |done| {
         fixture.headless.dispatch().expect("dispatch");
@@ -1001,6 +1012,7 @@ fn two_placed(
     wm.send_message(&ManageFinish {
         seq: start.seq,
         commands: commands(first, second),
+        saved_state: None,
     });
     client.exchange(&mut headless);
     (headless, client)
