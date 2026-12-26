@@ -25,7 +25,8 @@ hook and in `just check-fast`.
 
 - Keep each rule in one place, and link to it from anywhere else that
   needs it.
-- Change rule files in their own pull request, never inside a feature one. Its
+- Change rule files in their own pull request, never inside a feature one:
+  one per session, holding every rule-file fix the session found. Its
   message says what moved where, and why.
 - Trimming, merging, splitting and moving are yours to do. Once a check
   enforces a rule, delete the prose: the check's own message carries the

@@ -29,19 +29,28 @@ The commit-msg hook checks the form, and its message says what to fix. It
 leaves merge commits and `fixup!` commits alone. To check another message,
 run `cargo run -q --locked -p xtask -- check commit-msg <file>`.
 
-## One change per pull request
+## One topic per pull request
 
 Pull requests are squash-merged. Each one becomes one commit on `master`,
-with the message you give the merge. So a pull request holds one logical
-change. Never mix a refactor with a change in behavior, with one
-exception. A change may move an existing helper into a shared module to
-reuse it. That move goes in a commit of its own.
+with the message you give the merge. So a pull request holds one topic:
+its purpose at the level the owner reviews it. Examples are one feature, a
+batch of small fixes in one area, or a session's rule-file fixes.
+
+Several small edits of one purpose belong together, so never open one
+pull request per edit or per ruling. Split a pull request only where a
+part needs a different review focus or must be revertable on its own.
+
+Never mix a refactor with a change in behavior, with one exception: debt
+that the change found and touches, such as an existing helper moved into
+a shared module to reuse it. That fix goes in a commit of its own.
 
 A change keeps its parts together in one pull request, such as both
-languages of a protocol change (`protocol.md`). One issue may take
-several pull requests, and a pull request never mixes two changes.
+languages of a protocol change (`protocol.md`). Small follow-up work found
+while working rides in the pull request that found it (`planning.md`,
+"While you work"). One issue may take several pull requests.
 
-Put a rule-file fix in a pull request of its own.
+Rule-file fixes go in a pull request of their own, one per session
+(`maintaining-rules.md`).
 
 ## Changelog fragments
 
@@ -58,7 +67,7 @@ Every change reaches `master` through a pull request. Nobody pushes to
 `master` directly.
 
 1. Work in your own worktree, on a branch named `agent/<N>-<slug>`. `<N>`
-   is the issue number. A fix with no issue, such as debt you found, uses
+   is the issue number, the lowest one for a batch. A fix with no issue, such as debt you found, uses
    `agent/fix-<slug>`.
 2. Before the branch's first push, tidy it with a rebase onto
    `origin/master`. Squash your `fixup!` commits in with

@@ -22,7 +22,7 @@ Every other crate is fully safe.
 | `check-engine-test-support` | the checks' shared test support, a dev-dependency only | forbidden |
 
 Prefer a crate the workspace already uses, and the defaults in
-`docs/adr/0029-default-libraries-with-json-for-tools.md`. A new dependency's pull
+`docs/agents/ref/libraries.md`. A new dependency's pull
 request reports its health (`commits-and-prs.md`).
 
 ## Third-party crates with `unsafe`
