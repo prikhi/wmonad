@@ -7,6 +7,7 @@ import ControlTest qualified
 import CoreTest qualified
 import CycleTimes qualified
 import FakeCompositorTest qualified
+import FocusTest qualified
 import FrameTest qualified
 import FrontDoorTest qualified
 import GuardTest qualified
@@ -51,6 +52,7 @@ main = do
                     , CoreTest.tests
                     , LayoutTest.tests
                     , LayoutCommandsTest.tests
+                    , FocusTest.tests
                     , LogTest.tests
                     , LogQueueTest.tests
                     , ManageTest.tests

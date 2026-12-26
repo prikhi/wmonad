@@ -1,0 +1,304 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | Directional focus: give the focus to the window that is nearest in a
+direction, from where the layouts put the windows on every output.
+
+Which window counts as nearest is a named choice (ADR 0015), a
+'Nearness', which the binding passes to 'focusToward'. The library's
+three follow the rules of xmonad-contrib's @Navigation2D@ strategies,
+their ties and their edges included: 'byLine' (its default), 'byCenter'
+and 'bySide'. None of them goes on from one edge of the screens to the
+other. With no window focused, the focus steps to the output in the
+direction, as @Navigation2D@ steps between screens.
+-}
+module WMonad.Core.Focus (
+    -- * Headings
+    Heading (..),
+
+    -- * Which window is nearest
+    Toward (..),
+    Nearness (..),
+    byLine,
+    byCenter,
+    bySide,
+    nearestToward,
+
+    -- * The action
+    focusToward,
+) where
+
+import Data.Foldable (for_)
+import Data.Kind (Type)
+import Data.List (find, sortOn)
+import Data.Maybe (listToMaybe)
+import Data.Text (Text)
+import Data.Text qualified as Text
+import WMonad.Core (Config (configOutputOrder, configViewOrder), Shown (shownFrames, shownRaised), shownOn)
+import WMonad.Core.Act (Act, getConfig, getModel, putModel)
+import WMonad.Core.ChoiceName (ChoiceName, builtIn)
+import WMonad.Core.Layout (Frame (frameRect), Rect (Rect, rectHeight, rectWidth, rectX, rectY))
+import WMonad.Core.Log (Field (Field), Level (Warn), Value (TextValue), logWith, target)
+import WMonad.Core.Model (
+    Model,
+    focusOn,
+    focusOutput,
+    focusWindow,
+    focusedOutput,
+    outputsInOrder,
+    rectOf,
+    viewedIn,
+    windowsOn,
+ )
+import WMonad.Core.Model.Tag (OutputId, TagId, outputIdText)
+import WMonad.Core.Model.Window (WindowId)
+
+-- | A direction on the screens.
+type Heading :: Type
+data Heading
+    = -- | Toward the left edge.
+      Leftward
+    | -- | Toward the right edge.
+      Rightward
+    | -- | Toward the top edge.
+      Upward
+    | -- | Toward the bottom edge.
+      Downward
+    deriving stock (Eq, Show, Enum, Bounded)
+
+{- | What a 'Nearness' sees when the focus moves: the rectangle it moves
+from, the heading, and what it may move to with their rectangles, split
+where the focused one stands in their order. A pick returns one of them
+or none, and its type lets it return no other.
+-}
+type Toward :: Type -> Type
+
+type role Toward representational
+data Toward w = Toward
+    { towardFrom :: !Rect
+    -- ^ The focused window's rectangle, or the focused output's when no window has the focus.
+    , towardHeading :: !Heading
+    -- ^ Where the focus moves.
+    , towardBefore :: [(w, Rect)]
+    {- ^ What comes before the focused one in the order, in that order. The
+    order of the windows is the outputs in the config's output order, and
+    on each its windows in the order it shows them. The order of the
+    outputs is the config's output order.
+    -}
+    , towardAfter :: [(w, Rect)]
+    -- ^ What comes after the focused one in the order, in that order.
+    }
+
+{- | Which window is nearest in a heading: a named choice (ADR 0015). Its
+pick gets what the focus may move to and returns one of them, or none to
+stay.
+-}
+type Nearness :: Type
+data Nearness = Nearness
+    { nearnessName :: !ChoiceName
+    -- ^ What a config check and the docs call the choice.
+    , nearnessPick :: forall w. Toward w -> Maybe w
+    -- ^ Where the focus moves, if anywhere.
+    }
+
+-- | A nearness shows as its name.
+instance Show Nearness where
+    showsPrec d nearness = showParen (d > 10) (showString "Nearness " . showsPrec 11 (nearnessName nearness))
+
+{- | Pick what the focus moves to from a rectangle, as the 'Nearness' says,
+with what comes before and after the focused one in the order.
+-}
+nearestToward :: Nearness -> Heading -> Rect -> [(w, Rect)] -> [(w, Rect)] -> Maybe w
+nearestToward nearness heading from before after =
+    nearnessPick nearness Toward{towardFrom = from, towardHeading = heading, towardBefore = before, towardAfter = after}
+
+{- | Draw a line in the heading through the middle of the focused window.
+Of the windows wholly ahead whose range across the heading holds the
+line, edges included, take the one whose near edge is nearest, the first
+in the order on a tie. This is @Navigation2D@'s @lineNavigation@ and its
+default.
+-}
+byLine :: Nearness
+byLine = Nearness{nearnessName = builtIn "line", nearnessPick = pick}
+  where
+    pick :: Toward w -> Maybe w
+    pick toward = nearest (score toward) (towardBefore toward <> towardAfter toward)
+    score :: Toward w -> Rect -> Maybe Int
+    score toward other =
+        let from = towardFrom toward
+            (middleX, middleY) = middleOf from
+            holds :: Int -> Int -> Int -> Bool
+            holds lo size at = lo <= at && at <= lo + size
+         in case towardHeading toward of
+                Rightward | rectX from + rectWidth from <= rectX other && holds (rectY other) (rectHeight other) middleY -> Just (rectX other - middleX)
+                Leftward | rectX other + rectWidth other <= rectX from && holds (rectY other) (rectHeight other) middleY -> Just (middleX - rectX other - rectWidth other)
+                Downward | rectY from + rectHeight from <= rectY other && holds (rectX other) (rectWidth other) middleX -> Just (rectY other - middleY)
+                Upward | rectY other + rectHeight other <= rectY from && holds (rectX other) (rectWidth other) middleX -> Just (middleY - rectY other - rectHeight other)
+                _ -> Nothing
+
+{- | Move to the next window whose middle is the focused window's own, in
+the order going right or down and against it going left or up. Else
+take the window whose middle is nearest, counting along and across the
+heading, among those whose middle lies in the quarter of the plane ahead.
+Of its two edges, that quarter holds the one toward the top going right,
+the bottom going left, the left going down and the right going up. Of two
+as near, take the one nearer that edge, and then the first in the order,
+or the last going left or up. This is @Navigation2D@'s
+@centerNavigation@.
+-}
+byCenter :: Nearness
+byCenter = Nearness{nearnessName = builtIn "center", nearnessPick = pick}
+  where
+    pick :: Toward w -> Maybe w
+    pick toward = case filter (same . snd) next of
+        (w, _) : _ -> Just w
+        [] -> nearest score (filter (not . same . snd) ordered)
+      where
+        heading = towardHeading toward
+        -- Going left or up, the order runs backward.
+        backward = heading == Leftward || heading == Upward
+        (next, ordered)
+            | backward = (reverse (towardBefore toward), reverse (towardBefore toward <> towardAfter toward))
+            | otherwise = (towardAfter toward, towardBefore toward <> towardAfter toward)
+        same other = middleOf other == middleOf (towardFrom toward)
+        -- The middle relative to the focused one's, turned so the heading points right.
+        turned other =
+            let (x, y) = middleOf other
+                (fromX, fromY) = middleOf (towardFrom toward)
+                (dx, dy) = (x - fromX, y - fromY)
+             in case heading of
+                    Rightward -> (dx, dy)
+                    Leftward -> (negate dx, negate dy)
+                    Downward -> (dy, dx)
+                    Upward -> (negate dy, negate dx)
+        score other =
+            let (ahead, across) = turned other
+             in if ahead > 0 && across < ahead && across >= negate ahead then Just (ahead + abs across, across) else Nothing
+
+{- | Push the focused window's edge in the heading until it meets windows
+that reach past it. Of those it meets first, take the one nearest to the
+middle of the edge, the first in the order on a tie. The middle counts
+one pixel toward the left of the heading, so that from one window, going
+one way and then the other picks different windows of a split. This is
+@Navigation2D@'s @sideNavigation@.
+-}
+bySide :: Nearness
+bySide = Nearness{nearnessName = builtIn "side", nearnessPick = pick}
+  where
+    pick :: Toward w -> Maybe w
+    pick toward =
+        let heading = towardHeading toward
+            face = turnedSides heading (towardFrom toward) (towardFrom toward)
+            sides = [(w, turnedSides heading (towardFrom toward) other) | (w, other) <- towardBefore toward <> towardAfter toward]
+            reaching = [(w, s) | (w, s) <- sides, sideFar s > sideFar face, sideTop s > sideBottom face, sideBottom s < sideTop face]
+            firstMet = case reaching of
+                [] -> []
+                (_, s) : rest -> let near = foldr (min . sideNear . snd) (sideNear s) rest in filter ((== near) . sideNear . snd) reaching
+         in fmap fst (listToMaybe (sortOn (fromBias . snd) firstMet))
+    -- How far a window's range across the heading is from one pixel to the left of the middle.
+    fromBias s
+        | sideBottom s <= 1 && 1 <= sideTop s = 0
+        | otherwise = min (abs (sideBottom s - 1)) (abs (sideTop s - 1))
+
+{- | A rectangle's sides, turned so that the heading points right and up is
+the side to the left of the heading, measured from the focused window's
+middle in whole pixels.
+-}
+type Sides :: Type
+data Sides = Sides
+    { sideNear :: !Int
+    -- ^ The side toward the focused window.
+    , sideFar :: !Int
+    -- ^ The side away from it.
+    , sideBottom :: !Int
+    -- ^ The side to the right of the heading.
+    , sideTop :: !Int
+    -- ^ The side to the left of the heading.
+    }
+
+-- | The sides of @other@ seen from @from@'s middle, turned so the heading points right.
+turnedSides :: Heading -> Rect -> Rect -> Sides
+turnedSides heading from other = turn (upward other `less` middle)
+  where
+    -- Up is the larger number here, as on a plane.
+    upward r = Sides{sideNear = rectX r, sideFar = rectX r + rectWidth r, sideBottom = negate (rectY r) - rectHeight r, sideTop = negate (rectY r)}
+    middle = let s = upward from in (div (sideNear s + sideFar s) 2, div (sideBottom s + sideTop s) 2)
+    less s (x, y) = Sides{sideNear = sideNear s - x, sideFar = sideFar s - x, sideBottom = sideBottom s - y, sideTop = sideTop s - y}
+    -- A quarter turn to the left about the middle.
+    quarter s = Sides{sideNear = negate (sideTop s), sideFar = negate (sideBottom s), sideBottom = sideNear s, sideTop = sideFar s}
+    turn = case heading of
+        Rightward -> id
+        Downward -> quarter
+        Leftward -> quarter . quarter
+        Upward -> quarter . quarter . quarter
+
+{- | The other with the lowest score, or the first of those with the lowest.
+An other that scores nothing is not a candidate.
+-}
+nearest :: (Ord s) => (Rect -> Maybe s) -> [(w, Rect)] -> Maybe w
+nearest score = fmap snd . foldl better Nothing
+  where
+    better best (w, rect) = case (score rect, best) of
+        (Nothing, _) -> best
+        (Just s, Just (b, _)) | b <= s -> best
+        (Just s, _) -> Just (s, w)
+
+-- | A rectangle's middle in whole pixels, rounded toward the top left.
+middleOf :: Rect -> (Int, Int)
+middleOf Rect{rectX, rectY, rectWidth, rectHeight} = (rectX + div rectWidth 2, rectY + div rectHeight 2)
+
+{- | Give the focus to the window that the 'Nearness' picks in the heading,
+among the windows that every output shows. In a layout that stacks, an
+output shows only its top window. The window takes the focus of the
+first of its output's viewed tags that holds it, and its output takes
+the output focus. With no window focused, the focus steps to the output
+that the 'Nearness' picks among the outputs instead. When it picks
+nothing, nothing changes.
+-}
+focusToward :: Nearness -> Heading -> Act ()
+focusToward nearness heading = do
+    config <- getConfig
+    model <- getModel
+    for_ (focusedOutput model) $ \output -> do
+        let shown = [(other, rect, visible (shownOn config model other rect)) | other <- outputsInOrder (configOutputOrder config) model, Just rect <- [rectOf other model]]
+            windows = [((other, w), frameRect frame) | (other, _, frames) <- shown, (w, frame) <- frames]
+            focused = do
+                tag <- listToMaybe (viewedIn (configViewOrder config) output model)
+                w <- focusOn tag model
+                find ((== (output, w)) . fst) windows
+        case focused of
+            Just (current, rect) ->
+                let (before, after) = drop 1 <$> break ((== current) . fst) windows
+                 in for_ (nearestToward nearness heading rect before after) (uncurry (giveFocus config model output))
+            Nothing -> for_ (rectOf output model) $ \rect -> do
+                let outputs = [(other, otherRect) | (other, otherRect, _) <- shown]
+                    (before, after) = drop 1 <$> break ((== output) . fst) outputs
+                for_ (nearestToward nearness heading rect before after) $ \other ->
+                    onOutputs other (focusOutput other model)
+  where
+    visible shown = case shownRaised shown of
+        Just top -> filter ((== top) . fst) (shownFrames shown)
+        Nothing -> shownFrames shown
+
+-- | Give the focus to a window that an output shows, and the output focus to that output.
+giveFocus :: Config -> Model -> OutputId -> OutputId -> WindowId -> Act ()
+giveFocus config model from output w = case find holds (viewedIn (configViewOrder config) output model) of
+    Nothing -> refused output "no viewed tag of the output holds the window"
+    Just tag -> case focusWindow tag w model of
+        Left err -> refused output (Text.pack (show err))
+        Right focused
+            | output == from -> putModel focused
+            | otherwise -> onOutputs output (focusOutput output focused)
+  where
+    holds :: TagId -> Bool
+    holds tag = maybe False (elem w) (windowsOn tag model)
+
+-- | Keep the model that an output focus gave, or log why it refused.
+onOutputs :: (Show e) => OutputId -> Either e Model -> Act ()
+onOutputs output = either (refused output . Text.pack . show) putModel
+
+{- | Log a refusal that cannot happen, since the focus moves only to what an
+output shows. The model stays as it is.
+-}
+refused :: OutputId -> Text -> Act ()
+refused output why =
+    logWith Warn (target "wm.core") [Field "output" (TextValue (outputIdText output)), Field "why" (TextValue why)] "directional focus found a window or output the model would not focus; the model is unchanged"

@@ -74,6 +74,7 @@ library core
     WMonad.Core
     WMonad.Core.Act
     WMonad.Core.ChoiceName
+    WMonad.Core.Focus
     WMonad.Core.IndexedMap
     WMonad.Core.Layout
     WMonad.Core.Layout.Commands
@@ -229,6 +230,7 @@ test-suite wmonad-test
     CoreTest
     CycleTimes
     FakeCompositorTest
+    FocusTest
     FrameTest
     FrontDoorTest
     GuardTest
