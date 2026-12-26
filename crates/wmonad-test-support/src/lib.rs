@@ -8,7 +8,8 @@
 //! It holds wmonad's own support: a scripted source of bytes, a Wayland
 //! client of the headless compositor, the headless control fixture and
 //! its client, the compositor binary run headless and
-//! the wait for its socket, a fake clock, the log capture, a sink and a
+//! the wait for its socket, a fake clock, the log capture, a session's log
+//! file, the records and lines the log's format tests compare, a sink and a
 //! follower that report what the log hub gives them, key codes, private
 //! folders, a child-process guard, a command with a cleared environment, a
 //! fake WM with the session start it gets, the log records it sends and the

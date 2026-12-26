@@ -235,7 +235,8 @@ come SIGTERM and SIGKILL (ADR 0034).
 The key that triggered a killed cycle is not replayed into the new WM.
 So a hang that the same key always triggers cannot become a crash loop.
 
-These numbers are starting points, to be measured.
+The manage cycle was measured against these numbers, and they stay (ADR
+0040). ADR 0040's tripwires reopen them.
 
 **Fallback chain.** A failed WM starts again at once, with no backoff.
 Three failures within 30 s step down this chain. The count and the

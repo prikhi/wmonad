@@ -1,16 +1,22 @@
 //! The log capture: what a test logged, as typed records, and a sink that
 //! hands a test each record the hub writes.
+//!
+//! It also writes and reads a session's log file, and makes the records
+//! and the text and JSON lines that the tests of the log's formats compare.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use jiff::Timestamp;
+use jiff::tz::TimeZone;
+use test_assert::{assert_ok, assert_one};
 use tracing_subscriber::Layer as _;
 use tracing_subscriber::layer::SubscriberExt;
 use wmonad_comp::log::{
-    Directives, Draft, Follower, Hub, HubLayer, LATEST, LiveFilter, LogRecord, Sink, Value, log_dir,
+    Directives, Draft, Follower, Hub, HubLayer, LATEST, Level, LiveFilter, LogRecord, Process,
+    Sink, Target, TextStyle, Value, json_line, log_dir, read_line, text_line,
 };
 
 use crate::clock::FakeClock;
@@ -242,9 +248,22 @@ impl Drop for FollowerProbe {
     }
 }
 
-/// Write `contents` as the session log, `latest.jsonl`, of a state folder
-/// `state` such as a test's own temporary folder, as `XDG_STATE_HOME`
-/// names it.
+/// The session log, `latest.jsonl`, of a state folder `state` such as a
+/// test's own temporary folder, as `XDG_STATE_HOME` names it.
+///
+/// # Panics
+///
+/// When `state` is relative, which a test's own folder never is.
+#[must_use]
+#[track_caller]
+pub fn session_log_file(state: &Path) -> PathBuf {
+    #[expect(clippy::expect_used, reason = "test support should fail loudly")]
+    let dir = log_dir(Some(state.as_os_str()), None).expect("an absolute state folder");
+    dir.join(LATEST)
+}
+
+/// Write `contents` as the session log of the state folder `state`
+/// ([`session_log_file`]).
 ///
 /// # Panics
 ///
@@ -252,10 +271,84 @@ impl Drop for FollowerProbe {
 /// own folder never is.
 #[track_caller]
 pub fn write_session_log(state: &Path, contents: &[u8]) {
+    let file = session_log_file(state);
+    if let Some(dir) = file.parent() {
+        #[expect(clippy::expect_used, reason = "test support should fail loudly")]
+        std::fs::create_dir_all(dir).expect("make the log folder");
+    }
     #[expect(clippy::expect_used, reason = "test support should fail loudly")]
-    let dir = log_dir(Some(state.as_os_str()), None).expect("an absolute state folder");
+    std::fs::write(file, contents).expect("write the session log");
+}
+
+/// The drafts of the records in the session log `file`, oldest first, as
+/// the compositor's JSONL sink wrote them.
+///
+/// # Panics
+///
+/// When the file cannot be read or a line of it is no record.
+#[must_use]
+#[track_caller]
+pub fn read_session_log(file: &Path) -> Vec<Draft> {
+    let text = assert_ok!("the session log", std::fs::read_to_string(file));
+    text.lines()
+        .map(|line| {
+            let stored = assert_ok!("a line of the session log", read_line(line));
+            stored.record.draft().clone()
+        })
+        .collect()
+}
+
+/// The wall time the log tests' records and lines carry: 2026-12-21
+/// 08:00:00 UTC.
+///
+/// # Panics
+///
+/// Never: the time is a literal that parses.
+#[must_use]
+#[track_caller]
+pub fn wall0() -> Timestamp {
     #[expect(clippy::expect_used, reason = "test support should fail loudly")]
-    std::fs::create_dir_all(&dir).expect("make the log folder");
+    "2026-12-21T08:00:00Z"
+        .parse()
+        .expect("the fixed wall time parses")
+}
+
+/// A record from the WM with only a level, the target `wm.layout` and
+/// `message`, as the hub keeps it.
+///
+/// # Panics
+///
+/// Never: the target is a literal that is valid.
+#[must_use]
+#[track_caller]
+pub fn bare(level: Level, message: &str) -> Arc<LogRecord> {
+    let hub = Hub::new(FakeClock::at(wall0()));
     #[expect(clippy::expect_used, reason = "test support should fail loudly")]
-    std::fs::write(dir.join(LATEST), contents).expect("write the session log");
+    let target = Target::new("wm.layout").expect("a valid target");
+    hub.record(Process::Wm, Draft::new(level, target, message.to_owned()));
+    assert_one!("the ring after one record", hub.ring())
+}
+
+/// The style of the text lines the tests compare: no color, in UTC.
+pub const PLAIN: TextStyle = TextStyle {
+    color: false,
+    zone: TimeZone::UTC,
+};
+
+/// The text line of `record` at `wall`, in the [`PLAIN`] style, as `wmonad
+/// log` shows it.
+#[must_use]
+pub fn plain_text(record: &LogRecord, wall: Timestamp) -> String {
+    let mut out = String::new();
+    text_line(&mut out, record, wall, &PLAIN);
+    out
+}
+
+/// The JSON line of `record`, with its wall time `wall` when there is
+/// one, as the session log stores it.
+#[must_use]
+pub fn json_text(record: &LogRecord, wall: Option<Timestamp>) -> String {
+    let mut out = String::new();
+    json_line(&mut out, record, wall);
+    out
 }

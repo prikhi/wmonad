@@ -5,24 +5,28 @@ use proptest::prelude::*;
 use test_assert::{assert_contains, assert_err, assert_matches, assert_ok};
 use wmonad_comp::log::{Draft, Hub, Level, Location, Process, ReadError, Target, Value, read_line};
 use wmonad_test_support::clock::FakeClock;
+use wmonad_test_support::log::{bare, json_text};
 
-use crate::format::{UNSAFE, bare, full, json, wall1};
+use crate::format::{UNSAFE, full, wall1};
 use crate::wall0;
 
 #[test]
 fn a_full_line_reads_back_to_its_record() {
     let record = full();
-    let line = json(&record, Some(wall1()));
+    let line = json_text(&record, Some(wall1()));
     let stored = assert_ok!("the full line read back", read_line(&line));
     assert_eq!(stored.record, *record);
     assert_eq!(stored.wall, Some(wall1()));
-    assert_eq!(json(&stored.record, stored.wall), line);
+    assert_eq!(json_text(&stored.record, stored.wall), line);
 }
 
 #[test]
 fn a_line_with_no_wall_time_reads_back_without_one() {
     let record = bare(Level::Warn, "laid out");
-    let stored = assert_ok!("the bare line read back", read_line(&json(&record, None)));
+    let stored = assert_ok!(
+        "the bare line read back",
+        read_line(&json_text(&record, None))
+    );
     assert_eq!(stored.record, *record);
     assert_eq!(stored.wall, None);
 }
@@ -39,7 +43,7 @@ fn every_level_reads_back() {
         let record = bare(level, "m");
         let stored = assert_ok!(
             "a line of each level, read back",
-            read_line(&json(&record, None))
+            read_line(&json_text(&record, None))
         );
         assert_eq!(stored.record, *record, "{level:?}");
     }
@@ -47,7 +51,7 @@ fn every_level_reads_back() {
 
 #[test]
 fn a_line_with_fields_of_a_wrong_shape_is_refused_saying_what_they_must_be() {
-    let line = json(&bare(Level::Info, "m"), Some(wall0()));
+    let line = json_text(&bare(Level::Info, "m"), Some(wall0()));
     let not_an_object = line.replace("}\n", ",\"fields\":[1]}\n");
     let list = assert_err!(
         "a line whose fields are a list, read",
@@ -71,7 +75,7 @@ fn a_line_with_fields_of_a_wrong_shape_is_refused_saying_what_they_must_be() {
 fn every_unsafe_character_reads_back() {
     for c in UNSAFE {
         let record = bare(Level::Info, &format!("a{c}b"));
-        let line = json(&record, Some(wall0()));
+        let line = json_text(&record, Some(wall0()));
         let stored = assert_ok!(
             "a line with an escaped character, read back",
             read_line(&line)
@@ -82,7 +86,7 @@ fn every_unsafe_character_reads_back() {
 
 #[test]
 fn a_half_written_line_is_refused() {
-    let line = json(&full(), Some(wall1()));
+    let line = json_text(&full(), Some(wall1()));
     let half = line.get(..line.len() / 2).unwrap();
     assert_matches!(
         "the first half of a line, read",
@@ -93,7 +97,7 @@ fn a_half_written_line_is_refused() {
 
 #[test]
 fn a_line_with_a_wrong_part_is_refused() {
-    let line = json(&bare(Level::Info, "m"), Some(wall0()));
+    let line = json_text(&bare(Level::Info, "m"), Some(wall0()));
     assert_matches!(
         "a line from an unknown process",
         read_line(&line.replace("\"wm\"", "\"bar\"")),
@@ -125,7 +129,7 @@ fn a_line_with_a_wrong_part_is_refused() {
 #[test]
 fn a_key_a_newer_writer_adds_is_skipped() {
     let record = bare(Level::Info, "m");
-    let line = json(&record, Some(wall0())).replace("}\n", ",\"span\":\"x\"}\n");
+    let line = json_text(&record, Some(wall0())).replace("}\n", ",\"span\":\"x\"}\n");
     let stored = assert_ok!("a line with an extra key, read", read_line(&line));
     assert_eq!(stored.record, *record);
 }
@@ -141,13 +145,13 @@ fn a_non_negative_signed_field_reads_as_unsigned_and_writes_the_same() {
     draft.fields = vec![("delta".to_owned(), Value::Int(4))];
     hub.record(Process::Wm, draft);
     let record = hub.ring().pop().unwrap();
-    let line = json(&record, Some(wall0()));
+    let line = json_text(&record, Some(wall0()));
     let stored = assert_ok!("a line with a signed field, read", read_line(&line));
     assert_eq!(
         stored.record.draft().fields,
         vec![("delta".to_owned(), Value::Uint(4))]
     );
-    assert_eq!(json(&stored.record, stored.wall), line);
+    assert_eq!(json_text(&stored.record, stored.wall), line);
 }
 
 /// Any text, control and bidi characters included, which `any::<String>`
@@ -185,8 +189,8 @@ proptest! {
         draft.location = location.map(|(file, line)| Location { file: file.into(), line });
         hub.record(Process::Comp, draft);
         let record = hub.ring().pop().unwrap();
-        let line = json(&record, Some(wall0()));
+        let line = json_text(&record, Some(wall0()));
         let stored = assert_ok!("a generated line, read back", read_line(&line));
-        prop_assert_eq!(json(&stored.record, stored.wall), line);
+        prop_assert_eq!(json_text(&stored.record, stored.wall), line);
     }
 }
