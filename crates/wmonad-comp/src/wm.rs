@@ -14,6 +14,7 @@
 //! decision.
 
 pub mod cycle;
+pub mod deadline;
 pub mod exchange;
 pub mod hello;
 pub(crate) mod link;

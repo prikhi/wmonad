@@ -19,6 +19,8 @@ use std::time::Duration;
 use tracing::{debug, info_span};
 use wmonad_proto::generated::session::{Command, Event, ManageFinish, ManageStart};
 
+use super::deadline::Waiting;
+
 /// The number of the last cycle started in the compositor's session.
 ///
 /// It is 0 before the first. Each WM's [`Cycles`] count on one counter, so
@@ -48,20 +50,11 @@ pub struct Cycles {
     /// The events no cycle has carried yet, oldest first.
     pending: Vec<Event>,
     /// The cycle in flight.
-    in_flight: Option<InFlight>,
+    in_flight: Option<Waiting>,
     /// Numbers the cycles.
     counter: CycleCounter,
     /// The state the last WM saved, which the first cycle hands on.
     handing: Option<Vec<u8>>,
-}
-
-/// A cycle that waits for its answer.
-#[derive(Debug, Clone, Copy)]
-struct InFlight {
-    /// Its number.
-    seq: u64,
-    /// When it started, on the session's clock.
-    started: Duration,
 }
 
 /// What an answer from the WM means.
@@ -125,6 +118,12 @@ impl Cycles {
         self.in_flight.is_none() && !self.pending.is_empty()
     }
 
+    /// The cycle in flight, which waits for its answer.
+    #[must_use]
+    pub const fn waiting(&self) -> Option<Waiting> {
+        self.in_flight
+    }
+
     /// Whether no cycle is in flight and no event waits for one, so the WM
     /// has nothing left to decide.
     #[must_use]
@@ -141,7 +140,7 @@ impl Cycles {
             return None;
         }
         let seq = self.counter.next();
-        self.in_flight = Some(InFlight { seq, started: now });
+        self.in_flight = Some(Waiting { seq, started: now });
         Some(ManageStart {
             seq,
             now: u64::try_from(now.as_millis()).unwrap_or(u64::MAX),

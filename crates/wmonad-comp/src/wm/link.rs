@@ -18,12 +18,13 @@ use wmonad_proto::generated::windows::{Changed, Closed, Opened, Props};
 
 use super::WmOutput;
 use super::cycle::CycleCounter;
+use super::deadline::Deadlines;
 use super::exchange::Agreed;
 use super::hello::ours;
 use super::log_relay::LogRelay;
 use super::rebuild::Rebuild;
 use super::saved::SavedState;
-use super::session::{SessionReport, WmSession};
+use super::session::{Carried, SessionReport, WmSession};
 use super::start::StartTimes;
 use super::supervisor::{
     RestartPolicy, Restarter, Supervised, SupervisorSettings, WmCommand, WmStop, random_seed,
@@ -60,6 +61,8 @@ pub(crate) struct WmLink {
     saved: SavedState,
     /// The WM's log filter, flood guard and records.
     pub(crate) log: LogRelay,
+    /// The deadlines of each WM's manage cycles.
+    pub(crate) deadlines: Deadlines,
 }
 
 impl Default for WmLink {
@@ -75,6 +78,7 @@ impl Default for WmLink {
             cycles: CycleCounter::default(),
             saved: SavedState::default(),
             log: LogRelay::default(),
+            deadlines: Deadlines::default(),
         }
     }
 }
@@ -89,6 +93,12 @@ impl Drop for WmLink {
 }
 
 impl WmLink {
+    /// The joined WM's session, if a WM is joined, to look at its
+    /// deadlines from a turn of the event loop.
+    pub(crate) fn joined_session(&self) -> Option<WmSession<Session>> {
+        self.session.clone()
+    }
+
     /// Tell the WM, if one is joined and its agreed version has the
     /// event: a reader refuses an event its schema lacks.
     fn push(&self, event: Event) {
@@ -190,8 +200,11 @@ impl Comp {
             agreed,
             clock.clone(),
             Rc::<TapSlot>::clone(&self.wm.tap),
-            self.wm.cycles.clone(),
-            self.wm.saved.clone(),
+            Carried {
+                cycles: self.wm.cycles.clone(),
+                saved: self.wm.saved.clone(),
+                deadlines: self.wm.deadlines,
+            },
             |report, session: &mut Session| match report {
                 SessionReport::Commands { seq, commands } => session.comp.apply(seq, commands),
                 SessionReport::Log(batch) => session.comp.merge_wm_log(batch),
