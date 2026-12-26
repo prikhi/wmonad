@@ -127,6 +127,9 @@ impl Session {
     /// for the compositor to settle, then send the Wayland clients what is
     /// queued for them.
     pub(crate) fn turn_ended(&mut self) {
+        if let Some(wm) = self.comp.wm.joined_session() {
+            wm.check_deadlines(self);
+        }
         crate::control::wake_settled(self);
         if let Err(err) = self.display.flush_clients() {
             tracing::warn!(%err, "could not flush clients");
