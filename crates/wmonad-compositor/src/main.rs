@@ -12,6 +12,7 @@ use std::process::ExitCode;
 
 use tracing::error;
 use wmonad_backend as _;
+use wmonad_comp::Wiring;
 use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{Change, LogEnv, LogTo, Note, Query, parse_since, show_log, start_logging};
 use wmonad_comp::wm::supervisor::WmCommand;
@@ -216,45 +217,24 @@ fn main() -> ExitCode {
         }) => LogTo::StderrAndFile,
         Ok(_) | Err(_) => LogTo::Stderr,
     });
-    let result = match run {
-        Ok(Run {
-            backend: Backend::Nested,
-            build,
+    let result = run.and_then(|Run { backend, build, wm }| {
+        let wiring = Wiring {
+            log_filter: logging.filter().clone(),
+            log_hub: std::sync::Arc::clone(logging.hub()),
             wm,
-        }) => wmonad_comp::nested::chords_from(
-            std::env::var_os(wmonad_comp::nested::MOD_VARIABLE).as_deref(),
-        )
-        .map_err(|e| e.to_string())
-        .and_then(|chords| {
-            wmonad_comp::nested::run(
-                logging.filter().clone(),
-                std::sync::Arc::clone(logging.hub()),
-                wm,
-                build,
-                chords,
+            build,
+        };
+        match backend {
+            Backend::Nested => wmonad_comp::nested::chords_from(
+                std::env::var_os(wmonad_comp::nested::MOD_VARIABLE).as_deref(),
             )
             .map_err(|e| e.to_string())
-        }),
-        Ok(Run {
-            backend: Backend::Headless(outputs),
-            build,
-            wm,
-        }) => Headless::new(outputs)
-            .and_then(|mut headless| {
-                headless.set_log_filter(logging.filter().clone());
-                headless.set_log_hub(std::sync::Arc::clone(logging.hub()));
-                match (wm, build) {
-                    (Some(command), Some(build)) => {
-                        headless.supervise_wm_rebuilt_by(command, build);
-                    }
-                    (Some(command), None) => headless.supervise_wm(command),
-                    (None, _) => {}
-                }
-                headless.run()
-            })
-            .map_err(|e| e.to_string()),
-        Err(usage) => Err(usage),
-    };
+            .and_then(|chords| wmonad_comp::nested::run(wiring, chords).map_err(|e| e.to_string())),
+            Backend::Headless(outputs) => Headless::new(outputs)
+                .and_then(|headless| headless.run(wiring))
+                .map_err(|e| e.to_string()),
+        }
+    });
     let code = match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {

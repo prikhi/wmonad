@@ -18,6 +18,7 @@ pub mod nested;
 mod nonblocking;
 mod outputs;
 mod private_dir;
+mod serve;
 mod snapshot;
 mod state;
 pub mod version;
@@ -25,3 +26,4 @@ pub mod wm;
 
 pub use control::ControlError;
 pub use error::{BackendError, HeadlessError, NestedError, NestedModError};
+pub use serve::Wiring;
