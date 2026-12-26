@@ -108,6 +108,8 @@ pub struct Seen {
     /// Each buffer format the compositor said it imports as a dmabuf, as a
     /// fourcc code, once for each `format` or `modifier` event.
     pub dmabuf_formats: Vec<u32>,
+    /// Each pixel format `wl_shm` said it takes, in order.
+    pub shm_formats: Vec<wl_shm::Format>,
 }
 
 impl Seen {
@@ -301,7 +303,23 @@ impl Dispatch<wp_presentation_feedback::WpPresentationFeedback, ()> for Seen {
 }
 wayland_client::delegate_noop!(Seen: ignore wp_viewport::WpViewport);
 
-wayland_client::delegate_noop!(Seen: ignore wl_shm::WlShm);
+impl Dispatch<wl_shm::WlShm, ()> for Seen {
+    fn event(
+        state: &mut Self,
+        _: &wl_shm::WlShm,
+        event: wl_shm::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_shm::Event::Format {
+            format: WEnum::Value(format),
+        } = event
+        {
+            state.shm_formats.push(format);
+        }
+    }
+}
 wayland_client::delegate_noop!(Seen: ignore wl_shm_pool::WlShmPool);
 wayland_client::delegate_noop!(Seen: ignore wl_buffer::WlBuffer);
 wayland_client::delegate_noop!(Seen: ignore wl_compositor::WlCompositor);
@@ -617,17 +635,24 @@ impl Client {
         xdg_surface::XdgSurface,
         xdg_toplevel::XdgToplevel,
     ) {
-        let compositor: wl_compositor::WlCompositor = self.bind("wl_compositor");
-        let base: xdg_wm_base::XdgWmBase = self.bind("xdg_wm_base");
-        let queue = self.queue.handle();
-        let surface = compositor.create_surface(&queue, ());
-        let xdg = base.get_xdg_surface(&surface, &queue, ());
-        let toplevel = xdg.get_toplevel(&queue, ());
+        let (surface, xdg) = self.create_xdg_surface();
+        let toplevel = xdg.get_toplevel(&self.queue.handle(), ());
         if let Some(app_id) = app_id {
             toplevel.set_app_id(app_id.to_owned());
         }
         surface.commit();
         (surface, xdg, toplevel)
+    }
+
+    /// A new surface and its xdg surface, with no role yet.
+    #[track_caller]
+    fn create_xdg_surface(&self) -> (wl_surface::WlSurface, xdg_surface::XdgSurface) {
+        let compositor: wl_compositor::WlCompositor = self.bind("wl_compositor");
+        let base: xdg_wm_base::XdgWmBase = self.bind("xdg_wm_base");
+        let queue = self.queue.handle();
+        let surface = compositor.create_surface(&queue, ());
+        let xdg = base.get_xdg_surface(&surface, &queue, ());
+        (surface, xdg)
     }
 }
 

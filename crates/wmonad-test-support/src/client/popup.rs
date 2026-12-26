@@ -45,13 +45,8 @@ impl Client {
     ) -> OpenPopup {
         let (_, parent, _) = self.create_xdg_toplevel(None);
         self.exchange(headless);
-        let compositor: wayland_client::protocol::wl_compositor::WlCompositor =
-            self.bind("wl_compositor");
-        let base: xdg_wm_base::XdgWmBase = self.bind("xdg_wm_base");
-        let queue = self.queue.handle();
-        let surface = compositor.create_surface(&queue, ());
-        let xdg = base.get_xdg_surface(&surface, &queue, ());
-        let popup = xdg.get_popup(Some(&parent), positioner, &queue, ());
+        let (surface, xdg) = self.create_xdg_surface();
+        let popup = xdg.get_popup(Some(&parent), positioner, &self.queue.handle(), ());
         surface.commit();
         self.exchange(headless);
         OpenPopup { popup }

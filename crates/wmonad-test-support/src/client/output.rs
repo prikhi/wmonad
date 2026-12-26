@@ -32,34 +32,30 @@ impl Client {
     /// [`Seen::outputs_heard`].
     #[must_use]
     pub fn bind_outputs(&mut self) -> Vec<wl_output::WlOutput> {
-        let names: Vec<(u32, u32)> = self
+        let first = self.seen.outputs_heard.len();
+        let bound: Vec<HeardOutput> = self
             .seen
             .globals
             .iter()
             .filter(|g| g.1 == "wl_output")
-            .map(|g| (g.0, g.2))
-            .collect();
-        names
-            .into_iter()
-            .map(|(name, version)| {
-                let index = self.seen.outputs_heard.len();
-                let output = self.registry.bind::<wl_output::WlOutput, usize, Seen>(
+            .enumerate()
+            .map(|(offset, &(name, _, version))| HeardOutput {
+                output: self.registry.bind::<wl_output::WlOutput, usize, Seen>(
                     name,
                     version.min(4),
                     &self.queue.handle(),
-                    index,
-                );
-                self.seen.outputs_heard.push(HeardOutput {
-                    output: output.clone(),
-                    name: None,
-                    mode: None,
-                    done: 0,
-                    logical_position: None,
-                    logical_size: None,
-                });
-                output
+                    first + offset,
+                ),
+                name: None,
+                mode: None,
+                done: 0,
+                logical_position: None,
+                logical_size: None,
             })
-            .collect()
+            .collect();
+        let outputs = bound.iter().map(|heard| heard.output.clone()).collect();
+        self.seen.outputs_heard.extend(bound);
+        outputs
     }
 
     /// Ask the xdg output manager for the xdg output of each output this
@@ -78,11 +74,11 @@ impl Dispatch<wl_output::WlOutput, usize> for Seen {
         state: &mut Self,
         _: &wl_output::WlOutput,
         event: wl_output::Event,
-        index: &usize,
+        data: &usize,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        let Some(heard) = state.outputs_heard.get_mut(*index) else {
+        let Some(heard) = state.outputs_heard.get_mut(*data) else {
             return;
         };
         match event {
@@ -106,11 +102,11 @@ impl Dispatch<xdg_output::ZxdgOutputV1, usize> for Seen {
         state: &mut Self,
         _: &xdg_output::ZxdgOutputV1,
         event: xdg_output::Event,
-        index: &usize,
+        data: &usize,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        let Some(heard) = state.outputs_heard.get_mut(*index) else {
+        let Some(heard) = state.outputs_heard.get_mut(*data) else {
             return;
         };
         match event {

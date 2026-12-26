@@ -3,9 +3,9 @@
 
 use std::io::{Read as _, Write as _};
 
-use test_assert::{assert_err, assert_ok, assert_one, assert_some};
+use test_assert::{assert_elem, assert_err, assert_ok, assert_one, assert_some};
 use wayland_client::Proxy as _;
-use wayland_client::protocol::{wl_compositor, wl_subcompositor};
+use wayland_client::protocol::{wl_compositor, wl_shm, wl_subcompositor};
 use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wmonad_comp::headless::Headless;
 use wmonad_comp::protocols::{Backends, ROWS, Row, Scope};
@@ -59,7 +59,7 @@ fn the_compositor_advertises_each_row_once_per_its_scope_and_nothing_else() {
 /// focus next, only the focused client may replace it, the reader reads it
 /// through a pipe the owner writes, and it goes with its owner.
 fn the_selection_of_the_focused_client_reaches_the_next_one<S: Selection>() {
-    let mut headless = Headless::new(1).expect("headless");
+    let mut headless = assert_ok!("a headless compositor", Headless::new(1));
     let mut owner = Client::connect(&mut headless);
     let owner_device = S::device(&owner);
     // A window takes the keyboard focus as it opens.
@@ -249,4 +249,21 @@ fn a_popup_lands_where_its_positioner_says_and_moves_when_repositioned() {
         [(11, 21, 100, 50), (31, 41, 100, 50)]
     );
     assert_eq!(client.seen().popup_repositions, [7]);
+}
+
+/// `wl_shm` names the two pixel formats every compositor must take, the
+/// ones a client's buffers in memory use.
+#[test]
+fn shared_memory_takes_the_two_formats_every_compositor_must() {
+    let mut headless = Headless::new(1).expect("headless");
+    let mut client = Client::connect(&mut headless);
+    let _shm: wl_shm::WlShm = client.bind("wl_shm");
+    client.exchange(&mut headless);
+    for format in [wl_shm::Format::Argb8888, wl_shm::Format::Xrgb8888] {
+        assert_elem!(
+            "the formats wl_shm takes",
+            &format,
+            &client.seen().shm_formats
+        );
+    }
 }

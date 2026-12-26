@@ -93,79 +93,70 @@ pub struct Clipboard;
 #[derive(Clone, Copy, Debug)]
 pub struct Primary;
 
-impl Selection for Clipboard {
-    type Offer = wl_data_offer::WlDataOffer;
-    type Device = wl_data_device::WlDataDevice;
-    type Source = wl_data_source::WlDataSource;
+/// The [`Selection`] of one protocol, from its types, its manager's
+/// interface and requests, and its field in [`Seen`].
+macro_rules! selection {
+    ($name:ident, $manager:ty, $interface:literal, $get_device:ident, $create_source:ident,
+     $offer:ty, $device:ty, $source:ty, $field:ident) => {
+        impl Selection for $name {
+            type Offer = $offer;
+            type Device = $device;
+            type Source = $source;
 
-    fn device(client: &Client) -> Self::Device {
-        let seat: wl_seat::WlSeat = client.bind("wl_seat");
-        let manager: wl_data_device_manager::WlDataDeviceManager =
-            client.bind("wl_data_device_manager");
-        manager.get_data_device(&seat, &client.queue_handle(), ())
-    }
+            fn device(client: &Client) -> Self::Device {
+                let seat: wl_seat::WlSeat = client.bind("wl_seat");
+                let manager: $manager = client.bind($interface);
+                manager.$get_device(&seat, &client.queue_handle(), ())
+            }
 
-    fn source(client: &Client, mime: &str) -> Self::Source {
-        let manager: wl_data_device_manager::WlDataDeviceManager =
-            client.bind("wl_data_device_manager");
-        let source = manager.create_data_source(&client.queue_handle(), ());
-        source.offer(mime.to_owned());
-        source
-    }
+            fn source(client: &Client, mime: &str) -> Self::Source {
+                let manager: $manager = client.bind($interface);
+                let source = manager.$create_source(&client.queue_handle(), ());
+                source.offer(mime.to_owned());
+                source
+            }
 
-    fn set(device: &Self::Device, source: Option<&Self::Source>) {
-        device.set_selection(source, 0);
-    }
+            fn set(device: &Self::Device, source: Option<&Self::Source>) {
+                device.set_selection(source, 0);
+            }
 
-    fn receive(offer: &Self::Offer, mime: &str, fd: BorrowedFd<'_>) {
-        offer.receive(mime.to_owned(), fd);
-    }
+            fn receive(offer: &Self::Offer, mime: &str, fd: BorrowedFd<'_>) {
+                offer.receive(mime.to_owned(), fd);
+            }
 
-    fn seen(seen: &Seen) -> &SelectionSeen<Self::Offer> {
-        &seen.clipboard
-    }
+            fn seen(seen: &Seen) -> &SelectionSeen<Self::Offer> {
+                &seen.$field
+            }
 
-    fn seen_mut(seen: &mut Seen) -> &mut SelectionSeen<Self::Offer> {
-        &mut seen.clipboard
-    }
+            fn seen_mut(seen: &mut Seen) -> &mut SelectionSeen<Self::Offer> {
+                &mut seen.$field
+            }
+        }
+    };
 }
 
-impl Selection for Primary {
-    type Offer = primary_offer::ZwpPrimarySelectionOfferV1;
-    type Device = primary_device::ZwpPrimarySelectionDeviceV1;
-    type Source = primary_source::ZwpPrimarySelectionSourceV1;
-
-    fn device(client: &Client) -> Self::Device {
-        let seat: wl_seat::WlSeat = client.bind("wl_seat");
-        let manager: primary_manager::ZwpPrimarySelectionDeviceManagerV1 =
-            client.bind("zwp_primary_selection_device_manager_v1");
-        manager.get_device(&seat, &client.queue_handle(), ())
-    }
-
-    fn source(client: &Client, mime: &str) -> Self::Source {
-        let manager: primary_manager::ZwpPrimarySelectionDeviceManagerV1 =
-            client.bind("zwp_primary_selection_device_manager_v1");
-        let source = manager.create_source(&client.queue_handle(), ());
-        source.offer(mime.to_owned());
-        source
-    }
-
-    fn set(device: &Self::Device, source: Option<&Self::Source>) {
-        device.set_selection(source, 0);
-    }
-
-    fn receive(offer: &Self::Offer, mime: &str, fd: BorrowedFd<'_>) {
-        offer.receive(mime.to_owned(), fd);
-    }
-
-    fn seen(seen: &Seen) -> &SelectionSeen<Self::Offer> {
-        &seen.primary
-    }
-
-    fn seen_mut(seen: &mut Seen) -> &mut SelectionSeen<Self::Offer> {
-        &mut seen.primary
-    }
-}
+selection!(
+    Clipboard,
+    wl_data_device_manager::WlDataDeviceManager,
+    "wl_data_device_manager",
+    get_data_device,
+    create_data_source,
+    wl_data_offer::WlDataOffer,
+    wl_data_device::WlDataDevice,
+    wl_data_source::WlDataSource,
+    clipboard
+);
+selection!(
+    Primary,
+    primary_manager::ZwpPrimarySelectionDeviceManagerV1,
+    "zwp_primary_selection_device_manager_v1",
+    get_device,
+    create_source,
+    primary_offer::ZwpPrimarySelectionOfferV1,
+    primary_device::ZwpPrimarySelectionDeviceV1,
+    primary_source::ZwpPrimarySelectionSourceV1,
+    primary
+);
 
 impl Client {
     /// Take the requests to send this client's selection `S` that came so
@@ -189,7 +180,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for Seen {
     ) {
         match event {
             wl_data_device::Event::DataOffer { id } => {
-                state.clipboard.offers.push((id, Vec::new()))
+                state.clipboard.offers.push((id, Vec::new()));
             }
             wl_data_device::Event::Selection { id } => state.clipboard.selection = id,
             _ => {}
