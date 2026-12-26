@@ -53,9 +53,10 @@ lock file or this list changes.
 - Never block the calloop event loop: no `std::thread::sleep`, no
   blocking file or socket IO, no waiting on the WM. Use calloop timers
   and sources.
-- In the compositor, only the supervisor (`Wm::spawn`, the part of the
-  compositor that starts, watches and restarts child processes) starts a
-  process. No other compositor code calls `std::process::Command::new`.
+- In the compositor, only the supervisor starts a process: the `wm`
+  module, which starts, watches and restarts the WM (`Wm::spawn`) and runs
+  the rebuild on mod+q (`wm/rebuild.rs`). No other compositor code calls
+  `std::process::Command::new`.
 - A test that starts a child that keeps running holds it in
   `wmonad-test-support`'s `Running`, which kills and reaps it. A test
   that waits for its child, with `output` or `status`, uses `Command`

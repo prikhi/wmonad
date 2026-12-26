@@ -16,6 +16,8 @@ truth.
 | compositor policy unit tests and proptest                    | pre-push, CI   |
 | the examples in Rust doc comments, `compile_fail` ones included | pre-push, CI |
 | the real compositor with a fake WM and test clients in one process | CI             |
+| the compositor binary nested on Xvfb and on its own headless compositor, with Mesa's software renderer, a fake WM and a test client | CI |
+| the M0 demo with the real front door, the example config and foot, in its own Nix check (`wmonad-demo-m0`) | CI |
 | pixel goldens from the CPU renderer at scale 1 and 2         | CI             |
 | fakes of logind, libseat, journald and the display manager, with wmonad's calls asserted | CI |
 
@@ -59,8 +61,11 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
 - A test with Wayland clients of its own waits for the compositor in two
   steps. First a Wayland round trip, so the compositor has read the
   client's requests. Then the control socket's `settled`, so the WM has
-  answered the events they caused. A test that cannot wait this way goes
-  to the owner, since a Wayland global of its own would be its fix.
+  answered the events they caused. A client in another process, such as a
+  real terminal, gets no round trip from the test: turn the compositor's
+  loop until it holds that client's window, then ask `settled`. A test
+  that cannot wait either way goes to the owner, since a Wayland global of
+  its own would be its fix.
 - Some tests wait on something that can hang: a child process, a socket, the
   compositor fixture. Such a test has a timeout. The CI job's
   own limit covers the rest. Never raise a timeout to make a test pass.
@@ -109,9 +114,13 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
   crate: the scripted runner, the scratch tree and a run of one entry.
   xtask's `tests/support` adds only what xtask's own tests share.
 - A test of `wmonad-comp` or `wmonad-compositor` starts a fake WM only
-  from `wmonad-test-support`'s `FakeWmProgram::command`. The kernel kills
-  the fake when the thread that started it ends. Start it from the test's
-  own thread or the event loop's thread.
+  from `wmonad-test-support`'s `FakeWmProgram::command`. A fake that a
+  compositor binary starts comes from `FakeWmProgram::command_under_child`,
+  and the test starts that compositor through `Binary`. The kernel kills
+  a fake when the thread that started it ends. It kills `Binary`'s
+  compositor, with its fakes, when the test's thread that started it ends.
+  Start a `command` fake from the test's own thread or the event loop's,
+  and `Binary` from the test's own thread.
 - Tests read logs and diagnostics as typed records through the shared
   capture, never by parsing rendered output.
 - A test that can time out reports how far it got. It records its progress,
