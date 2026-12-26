@@ -58,6 +58,10 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
   (`hub::waits_x`): a name that matches no test runs nothing and exits 0.
 - No sleeps and no wall clock in tests: use the fake clock and the seeded
   generator.
+- A coverage floor (hedgehog's `cover`) never fails by the draw alone.
+  Measure its rate with `--hedgehog-tests 10000`. Then pick a floor that a
+  run of 100 cases misses less than once in 100,000 runs, by the binomial
+  odds: a rate of 17% takes a floor of 3%.
 - A test with Wayland clients of its own waits for the compositor in two
   steps. First a Wayland round trip, so the compositor has read the
   client's requests. Then the control socket's `settled`, so the WM has
@@ -113,14 +117,13 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
 - The checks' shared test support is the `check-engine-test-support`
   crate: the scripted runner, the scratch tree and a run of one entry.
   xtask's `tests/support` adds only what xtask's own tests share.
-- A test of `wmonad-comp` or `wmonad-compositor` starts a fake WM only
-  from `wmonad-test-support`'s `FakeWmProgram::command`. A fake that a
-  compositor binary starts comes from `FakeWmProgram::command_under_child`,
-  and the test starts that compositor through `Binary`. The kernel kills
+- A fake WM that a compositor binary starts comes from
+  `FakeWmProgram::command_under_child`, and the test starts that
+  compositor through `Binary`. The kernel kills
   a fake when the thread that started it ends. It kills `Binary`'s
   compositor, with its fakes, when the test's thread that started it ends.
-  Start a `command` fake from the test's own thread or the event loop's,
-  and `Binary` from the test's own thread.
+  Start a `FakeWmProgram::command` fake from the test's own thread or the
+  event loop's, and `Binary` from the test's own thread.
 - Tests read logs and diagnostics as typed records through the shared
   capture, never by parsing rendered output.
 - A test that can time out reports how far it got. It records its progress,
@@ -141,9 +144,6 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
   `just check-fast`, `just test-rust` and `just test-hs` fail when a run
   takes more than 150% of it. Fix the slow tests, or move them to a later
   tier. Raise a budget only in a pull request that says why.
-- A property sets at most `max-cases` cases in its source
-  (`xtask check property-caps`). Raise the count for a long run from outside:
-  `PROPTEST_CASES` or `--hedgehog-tests`.
 - CI caches the Nix store in the GitHub Actions cache, which holds 10 GB.
   Only master saves it, once per commit, and keeps only its newest.
   An eviction or cache-size error in a CI log is the signal to file an
