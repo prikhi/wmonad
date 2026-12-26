@@ -130,10 +130,7 @@ impl FakeBuild {
             "#!/bin/sh\nexec setpriv --pdeathsig KILL -- /bin/sh -c '{}' fake-build \"$@\"\n",
             body.replace('\'', "'\\''")
         );
-        let program = fake.program();
-        fs::write(&program, script).expect("write the fake front door");
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755))
-            .expect("make the fake front door executable");
+        write_script(&fake.program(), &script);
         fake
     }
 
@@ -230,10 +227,7 @@ impl FrontDoor {
             state = utf8(&front_door.path("state")),
             config = utf8(config),
         );
-        let program = front_door.program();
-        fs::write(&program, script).expect("write the front door's script");
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755))
-            .expect("make the front door's script executable");
+        write_script(&front_door.program(), &script);
         front_door
     }
 
@@ -300,4 +294,18 @@ fn words(command: &WmCommand) -> Vec<String> {
 #[track_caller]
 fn utf8(path: &Path) -> &str {
     path.to_str().expect("a UTF-8 path")
+}
+
+/// Write `script` to `path` as a program its owner and everyone may run.
+///
+/// # Panics
+///
+/// If the file cannot be written or made executable.
+#[track_caller]
+fn write_script(path: &Path, script: &str) {
+    assert_ok!("the script's write", fs::write(path, script));
+    assert_ok!(
+        "the script's mode",
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+    );
 }
