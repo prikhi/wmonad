@@ -262,7 +262,8 @@ impl Headless {
     /// quit chord or a quit request, and return. Each refresh of the
     /// virtual outputs, every client that asked for a frame callback gets
     /// one, as from a real output's repaint, so clients that wait for it
-    /// before they draw again keep drawing.
+    /// before they draw again keep drawing, and every presentation feedback
+    /// it asked for says the frame was presented.
     ///
     /// # Errors
     ///
@@ -303,7 +304,7 @@ impl Headless {
             .insert_source(Timer::from_duration(period), move |_, (), session| {
                 let comp = &session.comp;
                 for output in &comp.outputs {
-                    comp.send_frames(&output.output);
+                    comp.send_frames(&output.output, true);
                 }
                 TimeoutAction::ToDuration(period)
             })

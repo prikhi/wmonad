@@ -2809,6 +2809,7 @@ dependencies = [
  "tempfile",
  "test-assert",
  "tracing",
+ "wayland-protocols",
  "wmonad-backend",
  "wmonad-comp",
  "wmonad-test-support",

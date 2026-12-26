@@ -3,9 +3,12 @@
 
 use std::time::Duration;
 
+use smithay::desktop::utils::OutputPresentationFeedback;
 use smithay::output::{Mode, Output, PhysicalProperties, Subpixel};
+use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
 use smithay::reexports::wayland_server::backend::GlobalId;
 use smithay::utils::{Physical, Size, Transform};
+use smithay::wayland::presentation::Refresh;
 
 use crate::state::Comp;
 
@@ -88,9 +91,43 @@ impl Comp {
     }
 
     /// Tell each window that a frame of `output` passed: every surface of
-    /// it that asked for a frame callback gets one, so a client that waits
-    /// for it before its next frame goes on drawing.
-    pub(crate) fn send_frames(&self, output: &Output) {
+    /// a window on it that asked for presentation feedback hears that the
+    /// frame was `presented`, or discarded when it was not, and then every
+    /// surface that asked for a frame callback gets one, so a client that
+    /// waits for it before its next frame goes on drawing. A window on no
+    /// output counts as on the first. The caller says whether the frame
+    /// counts as presented, such as a frame with nothing new to draw.
+    pub(crate) fn send_frames(&self, output: &Output, presented: bool) {
+        let mut feedback = OutputPresentationFeedback::new(output);
+        for window in self.space.elements() {
+            let primary = self
+                .space
+                .outputs_for_element(window)
+                .into_iter()
+                .next()
+                .or_else(|| self.outputs.first().map(|first| first.output.clone()));
+            let primary = &primary;
+            window.take_presentation_feedback(
+                &mut feedback,
+                move |_, _| primary.clone(),
+                |_, _| wp_presentation_feedback::Kind::empty(),
+            );
+        }
+        if presented {
+            let period = frame_period(output.current_mode().map_or(0, |mode| mode.refresh));
+            let now = self.clock.now();
+            // Not counted from a screen: the refreshes the clock's time
+            // holds, which never go down.
+            let seq = Duration::from(now).as_nanos() / period.as_nanos().max(1);
+            feedback.presented(
+                now,
+                Refresh::fixed(period),
+                u64::try_from(seq).unwrap_or(u64::MAX),
+                wp_presentation_feedback::Kind::empty(),
+            );
+        } else {
+            feedback.discarded();
+        }
         let now = self.started.elapsed();
         for window in self.space.elements() {
             window.send_frame(output, now, Some(Duration::ZERO), |_, _| {

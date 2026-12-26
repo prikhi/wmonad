@@ -245,7 +245,8 @@ struct Drawing {
 /// Draw what changed on the nested output and tell clients a frame passed.
 /// A frame with no damage is not shown, so it does not wait for the host's
 /// vertical blank. Each frame logs, at trace, how long drawing and showing
-/// it took, and whether it was shown.
+/// it took, and whether it was shown. The clients' presentation feedback
+/// says the frame was presented, unless it could not be drawn or shown.
 fn redraw(
     backend: &mut WinitGraphicsBackend<GlesRenderer>,
     output: &Output,
@@ -282,9 +283,9 @@ fn redraw(
             Err(())
         }
     };
-    let shown = match drawn {
+    let shown = match &drawn {
         Ok(Some(changed)) => backend
-            .submit(Some(&changed))
+            .submit(Some(changed))
             .map_err(|err| {
                 drawing.bound = false;
                 warn!(%err, "could not show the frame");
@@ -292,12 +293,14 @@ fn redraw(
             .is_ok(),
         _ => false,
     };
+    // A frame with nothing new shows what is already on screen.
+    let presented = shown || matches!(drawn, Ok(None));
     let elapsed = comp.started.elapsed();
     trace!(
         took_us = u64::try_from(elapsed.saturating_sub(began).as_micros()).unwrap_or(u64::MAX),
         shown, "drew the nested output"
     );
-    comp.send_frames(output);
+    comp.send_frames(output, presented);
     comp.space.refresh();
     comp.popups.cleanup();
 }

@@ -19,11 +19,22 @@ use std::time::{Duration, Instant};
 
 use rustix::io::{FdFlags, fcntl_setfd};
 use test_assert::{assert_ok, assert_some, hint};
+use wayland_client::backend::WaylandError;
+use wayland_client::backend::protocol::ProtocolError;
 use wayland_client::protocol::{
     wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_registry, wl_seat, wl_shm, wl_shm_pool,
     wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum};
+use wayland_client::{DispatchError, event_created_child};
+use wayland_protocols::wp::presentation_time::client::{wp_presentation, wp_presentation_feedback};
+use wayland_protocols::wp::primary_selection::zv1::client::{
+    zwp_primary_selection_device_manager_v1 as primary_manager,
+    zwp_primary_selection_device_v1 as primary_device,
+    zwp_primary_selection_offer_v1 as primary_offer,
+    zwp_primary_selection_source_v1 as primary_source,
+};
+use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use wmonad_comp::headless::Headless;
 
@@ -36,6 +47,17 @@ pub struct DrawnWindow {
     pub surface: wl_surface::WlSurface,
     /// Its xdg toplevel.
     pub toplevel: xdg_toplevel::XdgToplevel,
+}
+
+/// What a presentation feedback said of a frame that was presented.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Presented {
+    /// When the frame was presented, on the clock the compositor named.
+    pub time: Duration,
+    /// How long one refresh of the output takes; zero when unknown.
+    pub refresh: Duration,
+    /// The output's refresh count at that frame.
+    pub seq: u64,
 }
 
 /// What the test client has seen.
@@ -58,9 +80,38 @@ pub struct Seen {
     /// How many frame callbacks came: each says the compositor drew a
     /// frame after the commit that asked for it.
     pub frames: usize,
+    /// Each primary selection offer the compositor made, with the MIME
+    /// types it offered.
+    pub primary_offers: Vec<(primary_offer::ZwpPrimarySelectionOfferV1, Vec<String>)>,
+    /// The primary selection's offer, as the last `selection` event named
+    /// it: None when there is none.
+    pub primary_selection: Option<primary_offer::ZwpPrimarySelectionOfferV1>,
+    /// Each request to send this client's primary selection: the MIME type
+    /// and the end of a pipe to write it to, oldest first.
+    pub primary_sends: Vec<(String, OwnedFd)>,
+    /// The clock the compositor's presentation times are on, as its
+    /// `wp_presentation` global named it.
+    pub presentation_clock: Option<u32>,
+    /// How many presentation feedbacks said their frame was presented.
+    pub presented: usize,
+    /// What the last feedback that said its frame was presented told.
+    pub last_presented: Option<Presented>,
+    /// How many presentation feedbacks said their frame was discarded.
+    pub discarded: usize,
 }
 
 impl Seen {
+    /// The MIME types of the primary selection's offer: None when there is
+    /// no primary selection.
+    #[must_use]
+    pub fn primary_selection_types(&self) -> Option<&[String]> {
+        let selection = self.primary_selection.as_ref()?;
+        self.primary_offers
+            .iter()
+            .find(|(offer, _)| offer == selection)
+            .map(|(_, mimes)| mimes.as_slice())
+    }
+
     /// How many outputs it sees.
     #[must_use]
     pub fn outputs(&self) -> usize {
@@ -194,6 +245,116 @@ impl Dispatch<wl_callback::WlCallback, ()> for Seen {
     ) {
         if let wl_callback::Event::Done { .. } = event {
             state.frames += 1;
+        }
+    }
+}
+
+wayland_client::delegate_noop!(Seen: ignore primary_manager::ZwpPrimarySelectionDeviceManagerV1);
+wayland_client::delegate_noop!(Seen: ignore wp_viewporter::WpViewporter);
+
+impl Dispatch<wp_presentation::WpPresentation, ()> for Seen {
+    fn event(
+        state: &mut Self,
+        _: &wp_presentation::WpPresentation,
+        event: wp_presentation::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wp_presentation::Event::ClockId { clk_id } = event {
+            state.presentation_clock = Some(clk_id);
+        }
+    }
+}
+
+impl Dispatch<wp_presentation_feedback::WpPresentationFeedback, ()> for Seen {
+    fn event(
+        state: &mut Self,
+        _: &wp_presentation_feedback::WpPresentationFeedback,
+        event: wp_presentation_feedback::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wp_presentation_feedback::Event::Presented {
+                tv_sec_hi,
+                tv_sec_lo,
+                tv_nsec,
+                refresh,
+                seq_hi,
+                seq_lo,
+                ..
+            } => {
+                state.presented += 1;
+                state.last_presented = Some(Presented {
+                    time: Duration::from_secs((u64::from(tv_sec_hi) << 32) | u64::from(tv_sec_lo))
+                        + Duration::from_nanos(u64::from(tv_nsec)),
+                    refresh: Duration::from_nanos(u64::from(refresh)),
+                    seq: (u64::from(seq_hi) << 32) | u64::from(seq_lo),
+                });
+            }
+            wp_presentation_feedback::Event::Discarded => state.discarded += 1,
+            _ => {}
+        }
+    }
+}
+wayland_client::delegate_noop!(Seen: ignore wp_viewport::WpViewport);
+
+impl Dispatch<primary_device::ZwpPrimarySelectionDeviceV1, ()> for Seen {
+    fn event(
+        state: &mut Self,
+        _: &primary_device::ZwpPrimarySelectionDeviceV1,
+        event: primary_device::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            primary_device::Event::DataOffer { offer } => {
+                state.primary_offers.push((offer, Vec::new()));
+            }
+            primary_device::Event::Selection { id } => state.primary_selection = id,
+            _ => {}
+        }
+    }
+
+    event_created_child!(Seen, primary_device::ZwpPrimarySelectionDeviceV1, [
+        primary_device::EVT_DATA_OFFER_OPCODE => (primary_offer::ZwpPrimarySelectionOfferV1, ()),
+    ]);
+}
+
+impl Dispatch<primary_offer::ZwpPrimarySelectionOfferV1, ()> for Seen {
+    fn event(
+        state: &mut Self,
+        proxy: &primary_offer::ZwpPrimarySelectionOfferV1,
+        event: primary_offer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let primary_offer::Event::Offer { mime_type } = event
+            && let Some((_, mimes)) = state
+                .primary_offers
+                .iter_mut()
+                .find(|(known, _)| known == proxy)
+        {
+            mimes.push(mime_type);
+        }
+    }
+}
+
+impl Dispatch<primary_source::ZwpPrimarySelectionSourceV1, ()> for Seen {
+    fn event(
+        state: &mut Self,
+        _: &primary_source::ZwpPrimarySelectionSourceV1,
+        event: primary_source::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let primary_source::Event::Send { mime_type, fd } = event {
+            state.primary_sends.push((mime_type, fd));
         }
     }
 }
@@ -395,17 +556,62 @@ impl Client {
     /// When either side fails to dispatch.
     #[track_caller]
     pub fn exchange(&mut self, headless: &mut Headless) {
+        assert_ok!("the client's dispatch", self.try_exchange(headless));
+    }
+
+    /// [`Client::exchange`], with the client's failure to dispatch, such as
+    /// a protocol error the compositor sent, given back.
+    ///
+    /// # Errors
+    ///
+    /// When the client fails to dispatch what the compositor sent.
+    ///
+    /// # Panics
+    ///
+    /// When the compositor fails to dispatch.
+    #[track_caller]
+    pub fn try_exchange(&mut self, headless: &mut Headless) -> Result<(), DispatchError> {
         for _ in 0..4 {
-            self.conn.flush().expect("flush");
-            headless.dispatch().expect("server dispatch");
-            if let Some(guard) = self.queue.prepare_read() {
-                // Nothing to read is fine; the next round tries again.
-                guard.read().ok();
+            // A connection that a protocol error ended cannot flush; the
+            // dispatch below reports the error.
+            if let Err(err) = self.conn.flush()
+                && self.conn.protocol_error().is_none()
+            {
+                return Err(DispatchError::Backend(err));
             }
-            self.queue
-                .dispatch_pending(&mut self.seen)
-                .expect("client dispatch");
+            assert_ok!("the server's dispatch", headless.dispatch());
+            if let Some(guard) = self.queue.prepare_read() {
+                match guard.read() {
+                    // Nothing to read is fine; the next round tries again.
+                    Err(WaylandError::Io(err)) if err.kind() == std::io::ErrorKind::WouldBlock => {}
+                    Err(err) => return Err(DispatchError::Backend(err)),
+                    Ok(_) => {}
+                }
+            }
+            self.queue.dispatch_pending(&mut self.seen)?;
         }
+        Ok(())
+    }
+
+    /// Take the requests to send this client's primary selection that came
+    /// so far, oldest first, each with the end of a pipe to write it to.
+    pub fn take_primary_sends(&mut self) -> Vec<(String, OwnedFd)> {
+        std::mem::take(&mut self.seen.primary_sends)
+    }
+
+    /// The handle that a request which makes an object, such as
+    /// `create_surface`, takes, so that the object's events reach this
+    /// client's [`Seen`].
+    #[must_use]
+    pub fn queue_handle(&self) -> QueueHandle<Seen> {
+        self.queue.handle()
+    }
+
+    /// The protocol error the compositor ended this client's connection
+    /// with, if it did.
+    #[must_use]
+    pub fn protocol_error(&self) -> Option<ProtocolError> {
+        self.conn.protocol_error()
     }
 
     /// Bind the global of `interface`.
