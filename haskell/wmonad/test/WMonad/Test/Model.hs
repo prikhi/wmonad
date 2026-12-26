@@ -14,6 +14,10 @@ module WMonad.Test.Model (
     ghostTag,
     screen,
     base,
+    spec,
+    buildThree,
+    buildTwoOutputs,
+    accepted,
 
     -- * Generated models
     Op (..),
@@ -49,10 +53,11 @@ import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (listToMaybe)
+import GHC.Stack (HasCallStack)
 import Hedgehog (Gen)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import Test.Assert (Matching, matching)
+import Test.Assert (Matching, assertRight, matching)
 import WMonad.Core.ChoiceName
 import WMonad.Core.Layout
 import WMonad.Core.Model
@@ -81,6 +86,24 @@ base :: Model
 base =
     valid $
         insertWindow defaultArrival (window 1) (plainProps "one") termTag (connectOutput defaultConnection (term :| [www]) left screen emptyModel)
+
+-- | The fixed model's tag names, in the config's order.
+spec :: NonEmpty TagName
+spec = term :| [www]
+
+-- | What an operation gave, or nothing if it was refused.
+accepted :: Either e a -> Maybe a
+accepted = either (const Nothing) Just
+
+-- | The fixed model with window 2 on @www@, and window 3 above window 1 on @term@.
+buildThree :: (HasCallStack) => IO Model
+buildThree = do
+    withTwo <- assertRight "the fixed model after window 2 opens on www" (insertWindow defaultArrival (window 2) (plainProps "two") wwwTag base)
+    assertRight "the fixed model after window 3 opens on term" (insertWindow defaultArrival (window 3) (plainProps "three") termTag withTwo)
+
+-- | The fixed model with a second output that has the same tags.
+buildTwoOutputs :: (HasCallStack) => IO Model
+buildTwoOutputs = connectOutput defaultConnection spec right screen <$> buildThree
 
 -- | One operation of the model, as a value that a failing property can show.
 type Op :: Type

@@ -11,8 +11,6 @@ import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, listToMaybe)
-import Data.Ord (comparing)
 import Data.Text qualified as Text
 import Data.Word (Word64)
 import GHC.Stack (HasCallStack)
@@ -21,8 +19,9 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import ModelFocusTest qualified
 import ModelMoveTest qualified
+import ModelOutputsTest qualified
 import ModelTagsTest qualified
-import Test.Assert (ThrownWhenForced, assertDistinct, assertDoesNotThrow_, assertElem, assertJust, assertLeft, assertLength, assertMatch, assertNotElem, assertNothing, assertRight, assertRight_, assertSameElements, assertThrows_, matching, throwsWhenForced, withDetail)
+import Test.Assert (ThrownWhenForced, assertDistinct, assertDoesNotThrow_, assertElem, assertJust, assertLeft, assertMatch, assertNotElem, assertNothing, assertRight, assertRight_, assertSameElements, assertThrows_, matching, throwsWhenForced, withDetail)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
@@ -58,13 +57,7 @@ tests =
             ]
         , testGroup
             "operations"
-            [ testProperty "an output has the focus exactly while one is connected" focusIsConnected
-            , testProperty "connecting an output moves the focus only to a new output that takes it" connectKeepsFocus
-            , testCase "a new output shows the tag its start picks, and takes the focus if its connection says so" connectionChoices
-            , testCase "the output that got the focus last has it" focusByNumber
-            , testCase "the first output gets the focus, a tag for each name, and shows the first" firstOutput
-            , testCase "connecting an output again changes only its rectangle" reconnect
-            , testCase "a new window is the master and the focus of its one tag" insertPlaces
+            [ testCase "a new window is the master and the focus of its one tag" insertPlaces
             , testCase "a known window is refused" insertRefuses
             , testCase "a tag exists while a window is on it" tagExistsByWindow
             , testProperty "a window is on a tag exactly when the tag lists it" tagsAgreeWithWindows
@@ -78,13 +71,11 @@ tests =
             , testCase "the library's choices are named by the name rule" builtInNames
             , testCase "a new window opens on the viewed tags its landing picks, each once" opensWhereLanded
             , testCase "a waiting window lands in its opening order, takes a place by a move, and has no tag before" waitingWindow
-            , testCase "a window on two viewed tags shows once, where the first tag has it" visibleOnce
-            , testCase "a view order says whose windows come first when an output shows two tags" viewOrders
-            , testProperty "every view order shows the same windows, each once" viewOrdersShowAll
             , testCase "a tag's focus need not be its master" focusNotMaster
             , testCase "a window's spots and an output's views hold no unevaluated value" storedStrictly
             ]
         , ModelTagsTest.tests
+        , ModelOutputsTest.tests
         , ModelFocusTest.tests
         , ModelMoveTest.tests
         ]
@@ -162,87 +153,6 @@ lastSpotStays = do
 
 -- Operations -------------------------------------------------------------
 
-focusIsConnected :: Property
-focusIsConnected = property $ do
-    ops <- forAll (Gen.list (Range.linear 0 60) genOp)
-    for_ (scanl applyOp emptyModel ops) $ \model -> do
-        annotateShow model
-        case focusedOutput model of
-            Nothing -> outputIds model === []
-            Just output -> assertElem "the connected outputs" output (outputIds model)
-
-{- | A new output takes the focus only when its connection says so, and
-an output that connects again never moves the focus.
--}
-connectKeepsFocus :: Property
-connectKeepsFocus = property $ do
-    model <- forAll genModel
-    connection <- forAll genConnection
-    output <- forAll genOutputId
-    after <- connectOutput connection <$> forAll genNames <*> pure output <*> forAll genRect <*> pure model
-    case focusedOutput model of
-        Nothing -> assertLength "the outputs once the first one connects" 1 (outputIds after)
-        Just focused
-            | output `notElem` outputIds model && connectionFocus connection -> focusedOutput after === Just output
-            | otherwise -> focusedOutput after === Just focused
-
-focusByNumber :: IO ()
-focusByNumber = do
-    let two = connectOutput defaultConnection (term :| []) right screen base
-        portrait = outputNamed "portrait"
-    onRight <- assertRight "the model after the focus goes to the right output" (focusOutput right two)
-    focusedOutput two @?= Just left
-    focusedOutput onRight @?= Just right
-    -- A third output, and the first one again, leave the focus where it is.
-    focusedOutput (connectOutput defaultConnection (term :| []) portrait screen onRight) @?= Just right
-    focusedOutput (connectOutput defaultConnection (term :| []) left screen onRight) @?= Just right
-    backOnLeft <- assertRight "the model after the focus returns to the left output" (focusOutput left onRight)
-    focusedOutput backOnLeft @?= Just left
-    -- Focusing the focused output again keeps it there, and an output that is not connected is refused.
-    stillOnRight <- assertRight "the model after the focused output is focused again" (focusOutput right onRight)
-    focusedOutput stillOnRight @?= Just right
-    assertLeft "the focus of an output that is not connected" (focusOutput portrait two) >>= (@?= FocusNotConnected portrait)
-
-firstOutput :: IO ()
-firstOutput = do
-    let model = connectOutput defaultConnection (term :| [www]) right (Rect 1920 0 1920 1080) (connectOutput defaultConnection (term :| [www]) left screen emptyModel)
-    focusedOutput model @?= Just left
-    outputIds model @?= [left, right]
-    tagIds model @?= [termTag, wwwTag, TagId right term, TagId right www]
-    viewedOn left model @?= [termTag]
-    viewedOn right model @?= [TagId right term]
-    rectOf right model @?= Just (Rect 1920 0 1920 1080)
-    assertNothing "the focused output of a model with no outputs" (focusedOutput emptyModel)
-    viewedOn left emptyModel @?= []
-
-{- | The right output starts on @www@ when a config's own start picks the
-tag by the output, and takes the focus when the connection says so. An
-output that connects again keeps what it shows and does not take the
-focus.
--}
-connectionChoices :: IO ()
-connectionChoices = do
-    let byOutput = OutputStart{outputStartName = valid (mkChoiceName "by output"), outputStartPick = \new -> case newOutputTags new of first :| rest -> if newOutputId new == right then fromMaybe first (listToMaybe rest) else first}
-        taking = Connection{connectionStart = byOutput, connectionFocus = True}
-        two = connectOutput taking (term :| [www]) right screen base
-    viewedOn right two @?= [TagId right www]
-    focusedOutput two @?= Just right
-    viewedOn right (connectOutput defaultConnection (term :| [www]) right screen base) @?= [TagId right term]
-    focusedOutput (connectOutput defaultConnection (term :| [www]) right screen base) @?= Just left
-    -- Connecting the left output again with a taking connection changes neither its view nor the focus.
-    let back = connectOutput taking (term :| [www]) left screen two
-    viewedOn left back @?= [termTag]
-    focusedOutput back @?= Just right
-
-reconnect :: IO ()
-reconnect = do
-    let resized = connectOutput defaultConnection (www :| [ghost]) left (Rect 0 0 800 600) base
-    rectOf left resized @?= Just (Rect 0 0 800 600)
-    viewedOn left resized @?= viewedOn left base
-    windowsOn termTag resized @?= Just [window 1]
-    tagIds resized @?= [ghostTag, termTag, wwwTag]
-    focusedOutput resized @?= Just left
-
 insertPlaces :: IO ()
 insertPlaces = do
     model <- assertRight "the model after window 2 opens on term" (insertWindow defaultArrival (window 2) (plainProps "two") termTag base)
@@ -313,24 +223,6 @@ removeEverywhere = property $ do
     observe after === ([(tag, fmap (filter (/= w)) ws) | (tag, ws) <- tags, tag `elem` tagIds after], filter ((/= w) . fst) windows)
     -- A tag goes only when the removed window was the one thing that kept it.
     map snd gone === map (const (Just [w])) gone
-
--- | Window 1 is on both tags that the output shows, between window 3 on one and window 2 on the other.
-visibleOnce :: IO ()
-visibleOnce = do
-    withTwo <- assertRight "the model after window 2 opens on www" (insertWindow defaultArrival (window 2) (plainProps "two") wwwTag base)
-    both <- assertRight "the model after window 1 joins www" (toggleTag defaultArrival focusNeighbor wwwTag (window 1) withTwo)
-    withThree <- assertRight "the model after window 3 opens on term" (insertWindow defaultArrival (window 3) (plainProps "three") termTag both)
-    onWww <- assertRight "the model after the view of www" (viewTag wwwTag withThree)
-    wwwFirst <- assertRight "the model that shows term after www" (viewToggle termTag onWww)
-    termFirst <- assertRight "the model that shows www after term" (viewToggle wwwTag withThree)
-    tagsOf (window 1) both @?= Just (termTag :| [wwwTag])
-    -- The views come in the order of their ranks, not of their names.
-    viewedOn left wwwFirst @?= [wwwTag, termTag]
-    visibleOn left wwwFirst @?= [window 1, window 2, window 3]
-    viewedOn left termFirst @?= [termTag, wwwTag]
-    visibleOn left termFirst @?= [window 3, window 1, window 2]
-    visibleOn left base @?= [window 1]
-    visibleOn right base @?= []
 
 -- | Change a placed window's spots, as a test does by hand. A waiting window fails the test.
 onSpots :: (HasCallStack) => (Spots -> Spots) -> Window -> IO Window
@@ -462,31 +354,6 @@ builtInNames = do
     range <- assertJust "the range of the default ratio alone" (ratioRange defaultMasterRatio defaultMasterRatio)
     for_ [countEdgeName countStaysPut, countEdgeName countClampsAtZero, ratioEdgeName stayPut, ratioEdgeName (clampWithin range), ratioEdgeName (clampAndReturn range), departureName focusNeighbor, departureName focusRecent, landingName landFirstViewed, landingName landAllViewed, steppingName stepWrapping, steppingName stepStopping, steppingName stepNonEmpty, outputStartName startOnFirst, outputOrderName byPosition, outputOrderName byLeftEdge, outputOrderName (byListed []), outputOrderName (byListed [left, right]), viewOrderName byShownOrder, viewOrderName byLastViewed, placeName atMaster, placeName aboveFocus, placeName belowFocus, placeName atEnd, bordersName alwaysBorders, bordersName smartBorders, bordersName noBorderWhenAlone] $ \name ->
         mkChoiceName (choiceNameText name) @?= Right name
-
-{- | The output shows @term@, with window 1, and then @www@, which joined
-the view last, with window 2.
--}
-viewOrders :: IO ()
-viewOrders = do
-    shown <- assertRight "the model that shows www beside term" (viewToggle wwwTag base)
-    both <- assertRight "the model after window 2 opens on www" (insertWindow defaultArrival (window 2) (plainProps "two") wwwTag shown)
-    viewedIn byShownOrder left both @?= [termTag, wwwTag]
-    visibleIn byShownOrder left both @?= [window 1, window 2]
-    viewedIn byLastViewed left both @?= [wwwTag, termTag]
-    visibleIn byLastViewed left both @?= [window 2, window 1]
-    visibleOn left both @?= visibleIn byShownOrder left both
-    -- A config's own order: by the tag's name, from the end.
-    let byName = ViewOrder{viewOrderName = valid (mkChoiceName "name"), viewOrderCompare = flip (comparing viewedTagId)}
-    viewedIn byName left both @?= [wwwTag, termTag]
-
-viewOrdersShowAll :: Property
-viewOrdersShowAll = property $ do
-    model <- forAll genModel
-    for_ (outputIds model) $ \output -> do
-        let shown = visibleIn byShownOrder output model
-        assertSameElements "the windows shown by last viewed" shown (visibleIn byLastViewed output model)
-        assertDistinct "the windows shown in their order" shown
-        assertSameElements "the tags viewed by last viewed" (viewedOn output model) (viewedIn byLastViewed output model)
 
 -- | The output shows @term@ and then @www@.
 opensWhereLanded :: IO ()
