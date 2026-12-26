@@ -488,6 +488,126 @@ fn control_drops_a_client_that_stops_reading() {
     assert!(dropped, "a client that stops reading is dropped");
 }
 
+/// How a client that writes without pause and never reads came to stop.
+#[derive(Debug, PartialEq, Eq)]
+enum Stopped {
+    /// The compositor dropped it, so a write failed.
+    Dropped,
+    /// It wrote until its own deadline: nothing dropped it.
+    Deadline,
+    /// A write waited past its timeout: the compositor stopped reading and
+    /// did not drop it.
+    Stuck,
+}
+
+/// A client on its own thread writes version requests without pause and
+/// never reads its replies. The compositor must still turn its loop, so it
+/// sees the client's unread replies pass 1 MiB and drops it, long before
+/// the client's own deadline.
+#[test]
+fn waits_a_client_that_writes_without_pause_cannot_hold_the_loop() {
+    let mut fixture = Fixture::new();
+    let mut stream = UnixStream::connect(&fixture.path).expect("connect");
+    stream
+        .set_write_timeout(Some(std::time::Duration::from_secs(2)))
+        .expect("a write timeout");
+    let writer = std::thread::spawn(move || {
+        let batch = "{\"request\":\"version\"}\n".repeat(256);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::time::Instant::now() < deadline {
+            match stream.write_all(batch.as_bytes()) {
+                Ok(()) => {}
+                Err(err)
+                    if matches!(
+                        err.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    return Stopped::Stuck;
+                }
+                Err(_) => return Stopped::Dropped,
+            }
+        }
+        Stopped::Deadline
+    });
+    while !writer.is_finished() {
+        fixture.headless.dispatch().expect("dispatch");
+    }
+    assert_eq!(writer.join().expect("the writer"), Stopped::Dropped);
+    // Positive control: the loop still serves another client.
+    let mut control = fixture.connect();
+    let reply = control.ask(&mut fixture.headless, r#"{"request":"version"}"#);
+    assert_eq!(reply["reply"], "version");
+}
+
+/// A client's threads write blank lines, which get no reply, for two
+/// seconds, then the client sends a version request and reads its reply. No reply
+/// ever passes the backlog, so only the read budget lets the compositor
+/// finish dispatches while the client writes. The client stays, and its
+/// request is answered.
+#[test]
+fn waits_a_client_that_writes_blank_lines_without_pause_lets_the_loop_turn() {
+    let mut fixture = Fixture::new();
+    let stream = UnixStream::connect(&fixture.path).expect("connect");
+    // A compositor that stops reading fails a write here, not the harness.
+    stream
+        .set_write_timeout(Some(std::time::Duration::from_secs(2)))
+        .expect("a write timeout");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    // Several writers keep the socket full, so a read never finds it empty.
+    let blank_writers: Vec<_> = (0..4)
+        .map(|_| {
+            let mut writer = stream.try_clone().expect("clone the client's socket");
+            std::thread::spawn(move || {
+                let blanks = "\n".repeat(64 * 1024);
+                while std::time::Instant::now() < until {
+                    writer
+                        .write_all(blanks.as_bytes())
+                        .expect("write blank lines");
+                }
+            })
+        })
+        .collect();
+    let mut finished = 0;
+    while !blank_writers
+        .iter()
+        .all(std::thread::JoinHandle::is_finished)
+    {
+        fixture.headless.dispatch().expect("dispatch");
+        finished += 1;
+    }
+    for writer in blank_writers {
+        writer.join().expect("a writer");
+    }
+    let mut client = stream;
+    client
+        .write_all(b"{\"request\":\"version\"}\n")
+        .expect("write the request");
+    assert_that!(
+        "the dispatches finished while the client wrote",
+        "at least 10",
+        &finished,
+        |n| *n >= 10
+    );
+    client.set_nonblocking(true).expect("non-blocking");
+    let mut reply = Vec::new();
+    for _ in 0..ROUNDS * 64 {
+        fixture.headless.dispatch().expect("dispatch");
+        let mut buf = [0; 4096];
+        match io::Read::read(&mut client, &mut buf) {
+            Ok(0) => break,
+            Ok(read) => reply.extend_from_slice(&buf[..read]),
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
+            Err(err) => panic!("read the reply: {err}"),
+        }
+        if reply.ends_with(b"\n") {
+            break;
+        }
+    }
+    let reply: Value = serde_json::from_slice(&reply).expect("one JSON reply");
+    assert_eq!(reply["reply"], "version");
+}
+
 #[test]
 fn control_serves_128_clients_and_tells_the_next_one_it_is_busy() {
     let mut fixture = Fixture::new();
