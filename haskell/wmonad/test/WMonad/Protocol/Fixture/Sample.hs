@@ -17,6 +17,7 @@ module WMonad.Protocol.Fixture.Sample (
     Tree (..),
     EverythingInner (..),
     frameCap,
+    stateCap,
 ) where
 
 import Data.ByteString (ByteString)
@@ -373,3 +374,9 @@ both directions (ADR 0034).
 -}
 frameCap :: Word32
 frameCap = 1048576
+
+{- | The most bytes the WM's saved state may hold under this protocol
+major (docs/architecture.md section 4.4).
+-}
+stateCap :: Word32
+stateCap = 262144
