@@ -29,6 +29,7 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::net::sockopt::socket_peercred;
 use serde_json::{Value, json};
 use smithay::reexports::calloop::generic::Generic;
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{
     Interest, LoopHandle, Mode, PostAction, Readiness, RegistrationToken,
 };
@@ -50,6 +51,11 @@ const MAX_BACKLOG: usize = 1024 * 1024;
 
 /// The most control clients connected at once.
 const MAX_CLIENTS: usize = 128;
+
+/// The most reads of a client's socket in one dispatch of the event loop,
+/// so a client that never stops writing cannot hold the loop. The rest is
+/// read in a later dispatch.
+const READS_PER_DISPATCH: usize = 64;
 
 /// Why the control socket could not start.
 #[derive(Debug, Error)]
@@ -244,6 +250,8 @@ fn admit(
         closing: false,
         waiting: false,
         slot: Some(Slot::take(clients)),
+        token: None,
+        resuming: false,
     }));
     let served = Rc::clone(&client);
     let added = handle.insert_source(
@@ -254,7 +262,10 @@ fn admit(
         },
     );
     match added {
-        Ok(_) => debug!("control client connected"),
+        Ok(token) => {
+            client.borrow_mut().token = Some(token);
+            debug!("control client connected");
+        }
         Err(err) => warn!(err = %err.error, "could not serve a control client"),
     }
 }
@@ -306,6 +317,11 @@ struct Client {
     /// The client's place among the connected ones, until a log follower
     /// takes the connection over.
     slot: Option<Slot>,
+    /// The client's event source, which a later dispatch's read removes
+    /// when the client is done.
+    token: Option<RegistrationToken>,
+    /// A later dispatch reads on, since this one read as much as it may.
+    resuming: bool,
 }
 
 impl Drop for Client {
@@ -399,7 +415,11 @@ impl Client {
         self.flush(&stream).ok();
     }
 
-    /// Read until the socket is empty, answering each whole line.
+    /// Read until the socket is empty, answering each whole line, but at
+    /// most [`READS_PER_DISPATCH`] times: then a later dispatch reads on,
+    /// since the edge-triggered source would not fire again for what is
+    /// left. Stop early once the unread replies pass [`MAX_BACKLOG`]: the
+    /// caller flushes them, and drops the client if they still pass it.
     fn read(
         &mut self,
         stream: &UnixStream,
@@ -407,7 +427,10 @@ impl Client {
         session: &mut Session,
     ) -> io::Result<()> {
         let mut buf = [0; 4096];
-        while !self.closing {
+        for _ in 0..READS_PER_DISPATCH {
+            if self.closing || self.output.len() > MAX_BACKLOG {
+                break;
+            }
             match nonblocking::read(stream, &mut buf) {
                 Ok(Got::End) => {
                     self.closing = true;
@@ -431,7 +454,51 @@ impl Client {
                 }
             }
         }
+        if !self.closing {
+            self.read_on(me);
+        }
         Ok(())
+    }
+
+    /// Read on in a later dispatch of the event loop, as if the socket
+    /// were readable again, and remove the client's source if that read
+    /// finds it done. An immediate timer wakes the loop for it, as an idle
+    /// callback would not.
+    fn read_on(&mut self, me: &Weak<RefCell<Self>>) {
+        if std::mem::replace(&mut self.resuming, true) {
+            return;
+        }
+        let me = Weak::clone(me);
+        let handle = self.handle.clone();
+        let added = self
+            .handle
+            .insert_source(Timer::immediate(), move |_, (), session| {
+                let Some(client) = me.upgrade() else {
+                    return TimeoutAction::Drop;
+                };
+                let readable = Readiness {
+                    readable: true,
+                    writable: true,
+                    error: false,
+                };
+                let action = {
+                    let mut client = client.borrow_mut();
+                    client.resuming = false;
+                    client.ready(&me, readable, session)
+                };
+                if matches!(action, PostAction::Remove) {
+                    let token = client.borrow_mut().token.take();
+                    if let Some(token) = token {
+                        handle.remove(token);
+                    }
+                }
+                TimeoutAction::Drop
+            });
+        if let Err(err) = added {
+            // The rest waits for the client's next write.
+            warn!(err = %err.error, "could not read on from a control client later");
+            self.resuming = false;
+        }
     }
 
     /// Answer every whole line in the input, then, once the client hung
@@ -439,12 +506,22 @@ impl Client {
     /// unfinished line is too long. A reply that waits holds the lines
     /// after it.
     fn answer_input(&mut self, me: &Weak<RefCell<Self>>, session: &mut Session) {
+        // Lines are read by a cursor and drained once, so a read of many
+        // short lines costs its length, not its length squared.
+        let mut start = 0;
         while !self.waiting
-            && let Some(end) = self.input.iter().position(|byte| *byte == b'\n')
+            && let Some(len) = self.input[start..].iter().position(|byte| *byte == b'\n')
         {
-            let line: Vec<u8> = self.input.drain(..=end).collect();
-            self.answer(&line[..end], me, session);
+            let line = self.input[start..start + len].to_vec();
+            start += len + 1;
+            self.answer(&line, me, session);
+            // A refusal or a follower clears what is left.
+            if self.input.is_empty() {
+                start = 0;
+                break;
+            }
         }
+        self.input.drain(..start);
         if self.waiting {
             return;
         }
