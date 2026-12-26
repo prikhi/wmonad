@@ -13,6 +13,7 @@ import Data.Either (fromRight)
 import Data.Foldable (for_)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
+import GHC.Stack (HasCallStack)
 import Hedgehog (Property, cover, forAll, property, (===))
 import Numeric.Natural (Natural)
 import Test.Assert (assertJust, assertLeft, assertLength, assertMatch_, assertRight, assertRight_, matching)
@@ -26,6 +27,8 @@ import WMonad.Core.Model
 import WMonad.Core.Model.Saved (SavedError (UnknownVersion, Unreadable), readSaved, restoreSaved, saveModel)
 import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Window (WindowId)
+import WMonad.Protocol.Generated.Session qualified as S
+import WMonad.Protocol.Generated.Windows qualified as W
 import WMonad.Test
 import WMonad.Test.FakeCompositor (Served (servedResult), manageCycle, manageCycleHanding, withFakeCompositor, wmSavedState)
 import WMonad.Test.Model
@@ -38,6 +41,7 @@ tests =
         [ testProperty "a model saved and restored onto its snapshot is the same model" roundTrip
         , testProperty "a window the state does not place lands, and the others keep their tags and order" othersLand
         , testCase "with 50 windows opening during the restart, the others keep their tags and order" underLoad
+        , testProperty "with 50 windows opening during the restart, every window from before keeps its tags and order" crowdedRoundTrip
         , testCase "a state of another version, or of no version, is refused" refused
         , testCase "a state the WM cannot read leaves the model the snapshot built, with a warning" unreadableRebuilds
         , testCase "a tag's layout moves by its name to its place in the new list" layoutsByName
@@ -45,6 +49,8 @@ tests =
         , -- The runtime test reads from a socket that another thread writes.
           localOption (mkTimeout 10_000_000) $
             testCase "the next WM, handed the state, lays the windows out as the WM before did" handedOn
+        , localOption (mkTimeout 10_000_000) $
+            testCase "the next WM, handed the state and 50 windows that opened during the restart, keeps the order of the others" handedOnUnderLoad
         ]
 
 -- | The names of 'testLayouts', which generated models step through.
@@ -102,6 +108,26 @@ othersLand = property $ do
     windowIds back === windowIds model
     for_ placed $ \w -> tagsOf w back === tagsOf w model
     for_ [t | t <- tagIds model, tagOutput t `elem` outputIds model] $ \t -> ofPlaced (windowsOn t back) === ofPlaced (windowsOn t model)
+
+{- | Under load: with 50 windows that opened during the restart in the
+snapshot, every window from before keeps its tags and its place in each
+tag's order among the windows from before.
+-}
+crowdedRoundTrip :: Property
+crowdedRoundTrip = property $ do
+    model <- forAll genModel
+    let everyHome = all (home model) (windowIds model)
+        tagsShown = [t | t <- tagIds model, tagOutput t `elem` outputIds model]
+    cover 30 "every window is placed on a connected output" everyHome
+    cover 10 "a window from before is on two tags" (any (\w -> maybe False ((> 1) . length) (tagsOf w model)) (windowIds model))
+    when everyHome $ do
+        let fresh = take 50 [w | n <- [1 ..], let w = window n, w `notElem` windowIds model]
+            crowded = foldl (\built w -> fromRight built (openWindow defaultArrival landFirstViewed w (plainProps "new") built)) (snapshotOf model) fresh
+            back = restoredOnto crowded model
+            before = filter (`elem` windowIds model)
+        length (windowIds back) === length (windowIds model) + 50
+        for_ (windowIds model) $ \w -> tagsOf w back === tagsOf w model
+        for_ tagsShown $ \t -> fmap before (windowsOn t back) === windowsOn t model
 
 -- | Windows 3, 1 and 2 opened in that order on @term@, each the master as it opened.
 openedOutOfOrder :: Model
@@ -174,20 +200,48 @@ focusKept = do
     focusedOutput snapshot @?= Just right
     focusedOutput (restoredOnto snapshot before) @?= Just left
 
-handedOn :: Assertion
-handedOn = do
-    -- The first WM: windows 3, 1 and 2 open in that order.
+{- | The commands the first WM answers its third cycle with, after windows
+3, 1 and 2 open in that order, and the state it saved.
+-}
+firstWm :: (HasCallStack) => IO ([S.Command], ByteString.ByteString)
+firstWm = do
     first <- withFakeCompositor defaultConfig $ \fake -> do
         _ <- assertRight "the first cycle" =<< manageCycle fake [connected, opened 3]
         _ <- assertRight "the second cycle" =<< manageCycle fake [opened 1]
         laidOut <- assertRight "the third cycle" =<< manageCycle fake [opened 2]
         state <- assertJust "the state the first WM saved" =<< wmSavedState fake
         pure (laidOut, state)
-    let (laidOut, state) = servedResult first
-        -- The compositor's snapshot lists the windows by their ids.
-        snapshot = [connected, opened 1, opened 2, opened 3]
-    second <- withFakeCompositor defaultConfig $ \fake -> assertRight "the next WM's first cycle" =<< manageCycleHanding fake (Just state) snapshot
-    servedResult second @?= laidOut
+    pure (servedResult first)
+
+-- | The first cycle of a WM handed @state@, if any, and @snapshot@.
+nextWm :: (HasCallStack) => Maybe ByteString.ByteString -> [S.Event] -> IO [S.Command]
+nextWm state snapshot = servedResult <$> withFakeCompositor defaultConfig (\fake -> assertRight "the next WM's first cycle" =<< manageCycleHanding fake state snapshot)
+
+handedOn :: Assertion
+handedOn = do
+    (laidOut, state) <- firstWm
+    -- The compositor's snapshot lists the windows by their ids.
+    let snapshot = [connected, opened 1, opened 2, opened 3]
+    second <- nextWm (Just state) snapshot
+    second @?= laidOut
     -- Positive control: the snapshot alone lays the windows out otherwise.
-    alone <- withFakeCompositor defaultConfig $ \fake -> assertRight "a first cycle with no state" =<< manageCycle fake snapshot
-    assertBool "the layout without the state differs" (servedResult alone /= laidOut)
+    alone <- nextWm Nothing snapshot
+    assertBool "the layout without the state differs" (alone /= laidOut)
+
+{- | Under load: 50 windows open while the WM restarts, so the next WM's
+first cycle names them beside the three from before. The next WM places
+all 53, and the three keep the order the first WM gave them.
+-}
+handedOnUnderLoad :: Assertion
+handedOnUnderLoad = do
+    (laidOut, state) <- firstWm
+    let snapshot = connected : map opened ([1, 2, 3] <> [100 .. 149])
+    second <- nextWm (Just state) snapshot
+    assertLength "the windows the next WM places" 53 (placed second)
+    three second @?= three laidOut
+    -- Positive control: the snapshot alone orders the three otherwise.
+    alone <- nextWm Nothing snapshot
+    assertBool "the order of the three without the state differs" (three alone /= three laidOut)
+  where
+    placed answer = [W.setGeometryWindow geometry | S.CommandSetGeometry geometry <- answer]
+    three = filter (`elem` [1, 2, 3]) . placed
