@@ -375,13 +375,29 @@ through std's safe API (ADR 0019, ADR 0022).
 The policy crate `wmonad-comp` never imports the unsafe crate. The
 `wmonad-compositor` binary crate links it.
 
+**Wayland protocols.** Each protocol the compositor serves is one
+adapter, `wmonad-comp/src/protocols/<name>.rs`, the only module that
+names its Smithay types (ADR 0043). The adapter declares the protocol's
+row. A row holds the interface and version, and whether the session has
+one global or each output has one. It also says where the protocol is
+published, its phase, its privilege class, who serves it and the
+backends that offer it. `protocols/mod.rs` holds the
+one list of rows, and the globals test checks it against what a client
+sees. The window registry, the one map between Smithay's windows and
+window ids, lives there too. The rest of the compositor names a window
+by its id and an output by its name. The check `ast-grep-smithay-boundary`
+refuses Smithay's protocol paths outside `protocols/`, the backends with
+their shared session setup and `state.rs`, which keeps Smithay's state
+structs.
+
 Third-party crates that hide `unsafe` behind a safe API come from an
 allow list in `docs/agents/rust.md`, which names each one and what it is
 for.
 
 **`compat::smithay`.** A Smithay bug or gap gets a tested wrapper in our
-own crate, linked to the upstream issue. The wrapper goes in the backend
-crate if it needs FFI. Coding agents may draft upstream fixes, but
+own crate, linked to the upstream issue. A workaround for one protocol
+lives in that protocol's adapter. The wrapper goes in the backend crate
+if it needs FFI. Coding agents may draft upstream fixes, but
 nothing waits on them.
 
 Known Smithay gaps:
@@ -2078,7 +2094,8 @@ WM-level ones with request ids.
 - `xwayland_shell_v1` is only for XWayland.
 - Direct screen capture is denied to sandboxed clients.
 
-One filter function decides, with a unit test per global. A global is a
+One filter function decides from each protocol's privilege class, which
+its row declares (section 3), with a unit test per row. A global is a
 protocol interface the compositor advertises to clients.
 
 **Untrusted strings.** Titles and app ids never reach a shell. Processes
