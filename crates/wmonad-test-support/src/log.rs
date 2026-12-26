@@ -82,6 +82,18 @@ pub fn field<'a>(draft: &'a Draft, name: &str) -> Option<&'a Value> {
         .map(|(_, value)| value)
 }
 
+/// The field `name` of each record in `hub`'s ring whose message is
+/// `message`, oldest first. A record without the field adds nothing.
+#[must_use]
+pub fn fields_of(hub: &Hub, message: &str, name: &str) -> Vec<Value> {
+    hub.ring()
+        .iter()
+        .map(|record| record.draft())
+        .filter(|draft| draft.message == message)
+        .filter_map(|draft| field(draft, name).cloned())
+        .collect()
+}
+
 /// What a probe saw: the record and the wall time it was given.
 #[derive(Clone, Debug)]
 pub struct Seen {

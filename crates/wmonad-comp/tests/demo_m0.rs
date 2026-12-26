@@ -8,18 +8,26 @@
 //! the role test below, plays both WMs: each answers every cycle with the
 //! column layout. Every test here captures the log, so they keep a binary
 //! of their own (`wmonad_test_support::log::capture`).
+//!
+//! The demo with the real pieces, the real front door, the example config
+//! and a real foot, needs foot and the flake's `wmonad-trial` on `PATH`, so
+//! it is ignored here and runs in the Nix check `wmonad-demo-m0`
+//! (`nix build .#checks.x86_64-linux.wmonad-demo-m0`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use serde_json::json;
 use wmonad_comp::chords::{BusyPolicy, ReservedAction};
 use wmonad_comp::headless::Headless;
-use wmonad_comp::log::Hub;
-use wmonad_test_support::build::FakeBuild;
-use wmonad_test_support::client::Client;
+use wmonad_comp::log::{Hub, Value};
+use wmonad_test_support::build::{FakeBuild, FrontDoor};
+use wmonad_test_support::client::{Client, start_program};
 use wmonad_test_support::control::{Control, Fixture};
 use wmonad_test_support::keys::{LEFT_META, Q, chord};
-use wmonad_test_support::log::capturing;
+use wmonad_test_support::log::{capturing, fields_of};
+use wmonad_test_support::process::cleared_command;
+use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::modes::serve_as_wm;
 use wmonad_test_support::wm::{FakeWmProgram, missing_wm};
 
@@ -160,5 +168,77 @@ fn waits_settled_replies_once_a_restart_s_wm_cannot_start_and_the_supervisor_giv
             })
             .count();
         assert_eq!(gave_up, 1, "the supervisor gave up on the WM that built");
+    });
+}
+
+/// The example config, which the real front door builds.
+fn example_config() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/minimal")
+}
+
+/// foot, the terminal, from `PATH`, with a shell and nothing of the
+/// machine's but `PATH` and the fonts' config, with its home and runtime
+/// folder in `folder`. It runs under `setpriv --pdeathsig KILL`, so the
+/// kernel ends it with the thread that started it, as it does a fake WM.
+fn foot(folder: &Path) -> Command {
+    let mut command = cleared_command("setpriv");
+    command
+        .args(["--pdeathsig", "KILL", "--", "foot", "--", "/bin/sh"])
+        .env("HOME", folder.join("home"))
+        .env("XDG_RUNTIME_DIR", folder);
+    for name in ["PATH", "FONTCONFIG_FILE"] {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    command
+}
+
+#[test]
+#[ignore = "needs foot and the flake's wmonad-trial on PATH: the Nix check wmonad-demo-m0 runs it"]
+fn waits_demo_m0_with_the_real_front_door_the_example_config_and_foot() {
+    capturing("info", |hub| {
+        let folder = tempfile::tempdir().expect("a scratch folder");
+        let front_door = FrontDoor::building(&example_config());
+        let wm = front_door.build();
+        let mut fixture = Fixture::new();
+        fixture
+            .headless
+            .supervise_wm_rebuilt_by(wm, front_door.program());
+        let mut control = fixture.connect();
+        settled(&mut control, &mut fixture.headless);
+
+        // foot maps its window, and the WM lays it out.
+        let mut foot = start_program(&mut fixture.headless, foot(folder.path()));
+        until_filled("foot's window", &mut None, |mapped| {
+            fixture
+                .headless
+                .dispatch()
+                .expect("dispatch the compositor");
+            if fixture.headless.windows() == 1 {
+                *mapped = Some(());
+            }
+        });
+        settled(&mut control, &mut fixture.headless);
+        let before = fixture.headless.snapshot();
+        insta::assert_snapshot!("real_before", before);
+
+        mod_q(&mut fixture.headless);
+        // Through the real build, the old WM's end and the new WM's first
+        // cycle.
+        settled(&mut control, &mut fixture.headless);
+        assert_eq!(
+            fields_of(hub, "started the config's build", "program"),
+            [Value::Text(front_door.program().display().to_string())],
+            "mod+q ran the real front door's build"
+        );
+        let pids = fields_of(hub, "the WM joined its session", "pid");
+        assert_eq!(pids.len(), 2, "each WM said its own hello: {pids:?}");
+        assert_ne!(pids[0], pids[1], "the new WM is a new process");
+
+        // foot is still running and connected, its window where it was.
+        assert_eq!(foot.exited(), None, "foot is still running");
+        assert_eq!(fixture.headless.windows(), 1);
+        assert_eq!(fixture.headless.snapshot(), before);
     });
 }
