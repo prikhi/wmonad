@@ -1,12 +1,9 @@
 //! The nested backend: wmonad runs in a window on the host session.
 
-use crate::log::{Hub, LiveFilter};
 use std::cell::{Cell, RefCell};
 use std::ffi::OsStr;
 use std::num::NonZeroU32;
-use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Duration;
 
 use smithay::backend::input::InputTime;
@@ -16,22 +13,18 @@ use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::winit::{self, WinitEvent, WinitGraphicsBackend};
 use smithay::desktop::space::render_output;
 use smithay::output::Output;
-use smithay::reexports::calloop::generic::Generic;
+use smithay::reexports::calloop::LoopHandle;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
-use smithay::reexports::calloop::{EventLoop, Interest, LoopHandle, Mode, PostAction};
-use smithay::reexports::wayland_server::Display;
 use smithay::reexports::winit::dpi::LogicalSize;
 use smithay::reexports::winit::window::WindowAttributes;
 use smithay::utils::Transform;
-use smithay::wayland::socket::ListeningSocketSource;
 use tracing::{info, trace, warn};
 
 use crate::chords::{ReservedChords, parse_mod};
-use crate::control;
 use crate::error::{BackendError, NestedError, NestedModError};
 use crate::outputs::frame_period;
-use crate::state::{ClientState, Comp, Session};
-use crate::wm::supervisor::WmCommand;
+use crate::serve::{self, Wiring, serve};
+use crate::state::{Comp, Session};
 
 /// The variable that names the nested window's mod, such as `alt` or
 /// `super+alt`.
@@ -60,69 +53,20 @@ pub fn chords_from(value: Option<&OsStr>) -> Result<ReservedChords, NestedModErr
 /// The background drawn where no window is.
 const BACKGROUND: [f32; 4] = [0.106, 0.114, 0.118, 1.0];
 
-/// Open a window on the host session, listen on a new Wayland socket and
-/// run until the window closes or the quit chord is pressed, with the WM
-/// `wm` runs supervised, if one is given.
+/// Open a window on the host session, serve the session that `wiring`
+/// names on a new Wayland socket and its control socket, and run until the
+/// window closes or the quit chord is pressed.
 ///
 /// `chords` are its reserved chords ([`chords_from`]).
-///
-/// A restart rebuilds the config first with the front door `build`, if
-/// one is given.
-///
-/// `log_filter` and `log_hub` are the process's logging, which the control
-/// socket and the WM use.
 ///
 /// # Errors
 ///
 /// Fails when the window, the display, the socket or the keyboard cannot
 /// be set up, or when the event loop fails.
-pub fn run(
-    log_filter: LiveFilter,
-    log_hub: Arc<Hub>,
-    wm: Option<WmCommand>,
-    build: Option<PathBuf>,
-    chords: ReservedChords,
-) -> Result<(), NestedError> {
-    let mut event_loop: EventLoop<'static, Session> =
-        EventLoop::try_new().map_err(BackendError::EventLoop)?;
-    let display = Display::new().map_err(|e| NestedError::Wayland(std::io::Error::other(e)))?;
-    let comp =
-        Comp::new(&display, event_loop.get_signal(), chords).map_err(BackendError::Keyboard)?;
-    let mut session = Session { display, comp };
-    session.comp.log_filter = Some(log_filter);
-    session.comp.log_hub = Some(log_hub);
-
-    let socket = ListeningSocketSource::new_auto()
-        .map_err(|e| NestedError::Wayland(std::io::Error::other(e)))?;
-    let name = socket.socket_name().to_os_string();
+pub fn run(wiring: Wiring, chords: ReservedChords) -> Result<(), NestedError> {
+    let (mut event_loop, mut session) = serve::start(chords, NestedError::Wayland)?;
     let handle = event_loop.handle();
-    handle
-        .insert_source(socket, |stream, (), state| {
-            let data = Arc::new(ClientState::default());
-            if let Err(err) = state.display.handle().insert_client(stream, data) {
-                warn!(%err, "could not accept a client");
-            }
-        })
-        .map_err(|e| BackendError::EventLoop(e.error))?;
-    let _control = control::listen_in_session(&handle, &name).map_err(BackendError::Control)?;
-    if let Some(command) = wm {
-        session.comp.supervise_wm(&handle, command, true, build);
-    }
-    let poll = session
-        .display
-        .backend()
-        .poll_fd()
-        .try_clone_to_owned()
-        .map_err(NestedError::Wayland)?;
-    handle
-        .insert_source(
-            Generic::new(poll, Interest::READ, Mode::Level),
-            |_, _, state| {
-                state.dispatch_clients()?;
-                Ok(PostAction::Continue)
-            },
-        )
-        .map_err(|e| BackendError::EventLoop(e.error))?;
+    let served = serve(&handle, &mut session, wiring, true, NestedError::Wayland)?;
 
     let (backend, window_events) = winit::init_from_attributes::<GlesRenderer>(
         WindowAttributes::default()
@@ -167,10 +111,9 @@ pub fn run(
         })
         .map_err(|e| BackendError::EventLoop(e.error))?;
 
-    info!(socket = ?name, "nested compositor listening; run clients with WAYLAND_DISPLAY set to it");
-    event_loop
-        .run(None, &mut session, Session::turn_ended)
-        .map_err(BackendError::EventLoop)?;
+    info!(socket = ?served.name, "nested compositor listening; run clients with WAYLAND_DISPLAY set to it");
+    serve::run(&mut event_loop, &mut session)?;
+    drop(served);
     Ok(())
 }
 

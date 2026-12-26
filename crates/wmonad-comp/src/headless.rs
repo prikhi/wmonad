@@ -11,20 +11,19 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use smithay::backend::input::{InputTime, KeyState};
-use smithay::reexports::calloop::generic::Generic;
+use smithay::reexports::calloop::EventLoop;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
-use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
-use smithay::reexports::wayland_server::{Client, Display};
+use smithay::reexports::wayland_server::Client;
 use smithay::utils::Transform;
-use smithay::wayland::socket::ListeningSocketSource;
-use tracing::{info, warn};
+use tracing::info;
 
 use crate::chords::{ReservedAction, ReservedChords};
 use crate::control::{self, ControlError, ControlSocket};
 use crate::error::{BackendError, HeadlessError};
 use crate::log::{Clock, FloodPolicy};
 use crate::outputs::made_up_frame_period;
-use crate::state::{ClientState, Comp, Session};
+use crate::serve::{self, Wiring, serve};
+use crate::state::{ClientState, Session};
 use crate::wm::exchange::Agreed;
 use crate::wm::supervisor::WmCommand;
 use crate::wm::tap::Tap;
@@ -58,14 +57,11 @@ impl Headless {
     /// Fails when the event loop, the display or the keyboard cannot be set
     /// up.
     pub fn new(outputs: u32) -> Result<Self, HeadlessError> {
-        let event_loop = EventLoop::try_new().map_err(BackendError::EventLoop)?;
-        let display =
-            Display::new().map_err(|e| HeadlessError::Wayland(std::io::Error::other(e)))?;
-        let comp = Comp::new(&display, event_loop.get_signal(), ReservedChords::default())
-            .map_err(BackendError::Keyboard)?;
+        let (event_loop, session) =
+            serve::start(ReservedChords::default(), HeadlessError::Wayland)?;
         let mut headless = Self {
             event_loop,
-            session: Session { display, comp },
+            session,
             next_output: 1,
             control: None,
         };
@@ -258,8 +254,11 @@ impl Headless {
         self.session.comp.release_held_keys(InputTime::now());
     }
 
-    /// Listen on a new Wayland socket and its control socket, run until the
-    /// quit chord or a quit request, and return. Each refresh of the
+    /// Serve the session that `wiring` names on a new Wayland socket and its
+    /// control socket, run until the quit chord or a quit request, and
+    /// return. The setters above are for tests that turn the loop with
+    /// [`Headless::dispatch`]; a run takes its logging and WM from `wiring`
+    /// alone. Each refresh of the
     /// virtual outputs, every client that asked for a frame callback gets
     /// one, as from a real output's repaint, so clients that wait for it
     /// before they draw again keep drawing, and every presentation feedback
@@ -268,37 +267,16 @@ impl Headless {
     /// # Errors
     ///
     /// Fails when a socket cannot be created or the event loop fails.
-    pub fn run(mut self) -> Result<(), HeadlessError> {
-        let socket = ListeningSocketSource::new_auto()
-            .map_err(|e| HeadlessError::Wayland(std::io::Error::other(e)))?;
-        let name = socket.socket_name().to_os_string();
+    pub fn run(mut self, wiring: Wiring) -> Result<(), HeadlessError> {
         let handle = self.event_loop.handle();
-        handle
-            .insert_source(socket, |stream, (), session| {
-                let data = Arc::new(ClientState::default());
-                if let Err(err) = session.display.handle().insert_client(stream, data) {
-                    warn!(%err, "could not accept a client");
-                }
-            })
-            .map_err(|e| BackendError::EventLoop(e.error))?;
-        self.control =
-            Some(control::listen_in_session(&handle, &name).map_err(BackendError::Control)?);
-        let poll = self
-            .session
-            .display
-            .backend()
-            .poll_fd()
-            .try_clone_to_owned()
-            .map_err(HeadlessError::Wayland)?;
-        handle
-            .insert_source(
-                Generic::new(poll, Interest::READ, Mode::Level),
-                |_, _, session| {
-                    session.dispatch_clients()?;
-                    Ok(PostAction::Continue)
-                },
-            )
-            .map_err(|e| BackendError::EventLoop(e.error))?;
+        let served = serve(
+            &handle,
+            &mut self.session,
+            wiring,
+            false,
+            HeadlessError::Wayland,
+        )?;
+        self.control = Some(served.control);
         let period = made_up_frame_period();
         handle
             .insert_source(Timer::from_duration(period), move |_, (), session| {
@@ -309,10 +287,8 @@ impl Headless {
                 TimeoutAction::ToDuration(period)
             })
             .map_err(|e| BackendError::EventLoop(e.error))?;
-        info!(socket = ?name, "headless compositor listening");
-        self.event_loop
-            .run(None, &mut self.session, Session::turn_ended)
-            .map_err(BackendError::EventLoop)?;
+        info!(socket = ?served.name, "headless compositor listening");
+        serve::run(&mut self.event_loop, &mut self.session)?;
         Ok(())
     }
 }
