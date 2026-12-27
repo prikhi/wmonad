@@ -74,6 +74,7 @@ tests =
         , testCase "gateValues logs no second record once it has logged" gateValuesLogsNoSecond
         , testCase "gateValues keeps every variant at the agreed minor" gateValuesAtAgreed
         , testCase "gateValues logs nothing when nothing is withheld" gateValuesNothingWithheld
+        , testCase "gateValues keeps nothing and logs nothing when given no values" gateValuesNoValues
         ]
 
 agreed :: Agreed
@@ -124,6 +125,13 @@ gateValuesNothingWithheld :: Assertion
 gateValuesNothingWithheld = do
     let ((kept, logged), made) = runLogW warnFilter (gateValues 0 False [number])
     kept @?= [number]
+    logged @?= False
+    made @?= []
+
+gateValuesNoValues :: Assertion
+gateValuesNoValues = do
+    let ((kept, logged), made) = runLogW warnFilter (gateValues 0 False ([] :: [Choice]))
+    kept @?= []
     logged @?= False
     made @?= []
 

@@ -193,7 +193,7 @@ gateValues :: (Since a) => Word32 -> Bool -> [a] -> LogW ([a], Bool)
 gateValues agreed alreadyLogged values
     | null withheld || alreadyLogged = pure (kept, alreadyLogged)
     | otherwise = do
-        logWith Warn (target "wm.runtime") [Field "since" (UIntValue (fromIntegral (maximum (map since withheld)))), Field "agreed" (UIntValue (fromIntegral agreed))] "the compositor's protocol version lacks a value the WM made; it is not sent"
+        logWith Warn (target "wm.runtime") [Field "since" (UIntValue (fromIntegral (maximum (0 : map since withheld)))), Field "agreed" (UIntValue (fromIntegral agreed))] "the compositor's protocol version lacks a value the WM made; it is not sent"
         pure (kept, True)
   where
     split = withhold agreed values
