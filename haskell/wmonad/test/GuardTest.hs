@@ -30,6 +30,7 @@ tests =
         , testCase "a record that fits is not cut" cutFits
         , testCase "the longest text is cut, and only it, with the length it had" cutLongest
         , testCase "a cut keeps whole characters, as many as fit" cutWholeCharacters
+        , testCase "a cut keeps whole three- and four-byte characters" cutWideCharacters
         , testCase "a long message is cut and marked as message_bytes" cutMessage
         , testCase "texts are cut to one cap, so a short one stays whole" cutSeveral
         , testCase "two fields of one name are each cut and marked" cutSameName
@@ -138,6 +139,16 @@ cutWholeCharacters = do
     -- 7 + 1 + f_bytes 7 + its 8 = 23 bytes besides the text: 977 bytes are
     -- left, 488 whole characters, and the half of one more is not cut in.
     cutToFit sizeOf 1000 wide @?= Just (record [Field "f" (TextValue (Text.replicate 488 "é")), Field "f_bytes" (UIntValue 18000)])
+
+cutWideCharacters :: Assertion
+cutWideCharacters = do
+    -- Three bytes for each ideograph, four for each emoji.
+    let mixed = record [Field "f" (TextValue (Text.replicate 300 "日😀"))]
+    -- 23 bytes besides the text, as above: 77 are left, eleven pairs of 7
+    -- bytes, and the ideograph of a twelfth would pass the cap.
+    cutToFit sizeOf 100 mixed @?= Just (record [Field "f" (TextValue (Text.replicate 11 "日😀")), Field "f_bytes" (UIntValue 2100)])
+    -- One byte less for the cap: the last emoji no longer fits, its ideograph does.
+    cutToFit sizeOf 99 mixed @?= Just (record [Field "f" (TextValue (Text.replicate 10 "日😀" <> "日")), Field "f_bytes" (UIntValue 2100)])
 
 cutMessage :: Assertion
 cutMessage = do
