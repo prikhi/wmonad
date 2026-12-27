@@ -278,6 +278,13 @@ impl Ctx<'_> {
         if family.frame_cap.is_some() || family.state_cap.is_some() {
             words.insert("Word32");
         }
+        if family
+            .messages
+            .iter()
+            .any(|m| matches!(&m.body, Body::Union(_)))
+        {
+            words.insert("Word32");
+        }
         if !words.is_empty() {
             let list: Vec<&str> = words.into_iter().collect();
             lines.insert(format!("import Data.Word ({})", list.join(", ")));
@@ -533,6 +540,11 @@ impl Ctx<'_> {
             .unwrap_or_default();
         }
         writeln!(out, "        _ -> Nothing\n").unwrap_or_default();
+        writeln!(out, "instance Wire.Since {name} where").unwrap_or_default();
+        for v in &oneof.variants {
+            writeln!(out, "    since ({} _) = {}", case(&v.name), v.since).unwrap_or_default();
+        }
+        out.push('\n');
     }
 }
 
@@ -542,6 +554,7 @@ mod tests {
 
     use super::*;
     use crate::codegen::sample;
+    use crate::codegen::schema::Variant;
 
     /// The fixture schema's Haskell, before fourmolu lays it out.
     #[track_caller]
@@ -628,6 +641,56 @@ mod tests {
             "the module of a family without the frame cap",
             "Data.Word",
             &without
+        );
+    }
+
+    #[test]
+    fn a_union_with_only_string_and_message_variants_imports_word32_and_gives_each_since() {
+        let mut choice = sample::record("Choice", &[]);
+        choice.body = Body::Union(Oneof {
+            name: "choice".to_owned(),
+            variants: vec![
+                Variant {
+                    name: "word".to_owned(),
+                    key: 1,
+                    ty: Type::String,
+                    since: 1,
+                    doc: "D.".to_owned(),
+                },
+                Variant {
+                    name: "thing".to_owned(),
+                    key: 2,
+                    ty: Type::Message(Name {
+                        family: "sample".to_owned(),
+                        name: "Thing".to_owned(),
+                    }),
+                    since: 0,
+                    doc: "D.".to_owned(),
+                },
+            ],
+        });
+        let text = emit(
+            &sample::schema(vec![sample::family("sample", vec![choice], Vec::new())]),
+            "WMonad.Protocol.Generated",
+            "protocol",
+        )
+        .remove(0)
+        .text;
+        assert_contains!(
+            "the module of a family whose one union has only string and message variants",
+            "import Data.Word (Word32)\n",
+            &text
+        );
+        assert_contains!(
+            "the module of a family whose one union has only string and message variants",
+            "instance Wire.Since Choice where\n    since (ChoiceWord _) = 1\n    since (ChoiceThing _) = 0\n",
+            &text
+        );
+        // Positive control: a family with no union imports no `Word32`.
+        assert_not_contains!(
+            "the module of a family without a union",
+            "Data.Word",
+            &capped(None, None)
         );
     }
 

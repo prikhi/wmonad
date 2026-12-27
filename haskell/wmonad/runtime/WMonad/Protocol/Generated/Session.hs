@@ -331,6 +331,13 @@ instance Wire.Wire Event where
         5 -> Just (EventWindowChanged <$> Wire.decodeWire)
         _ -> Nothing
 
+instance Wire.Since Event where
+    since (EventOutputConnected _) = 0
+    since (EventWindowOpened _) = 0
+    since (EventWindowClosed _) = 0
+    since (EventClockChanged _) = 0
+    since (EventWindowChanged _) = 1
+
 -- | One manage cycle\'s commands, from the WM.
 type ManageFinish :: Type
 data ManageFinish = ManageFinish
@@ -392,6 +399,11 @@ instance Wire.Wire Command where
         2 -> Just (CommandSetBorder <$> Wire.decodeWire)
         3 -> Just (CommandRaise <$> Wire.decodeWire)
         _ -> Nothing
+
+instance Wire.Since Command where
+    since (CommandSetGeometry _) = 0
+    since (CommandSetBorder _) = 0
+    since (CommandRaise _) = 0
 
 -- | One major version and the highest minor of it the WM speaks.
 type HelloVersion :: Type

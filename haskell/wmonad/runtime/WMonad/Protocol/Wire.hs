@@ -14,6 +14,7 @@ module WMonad.Protocol.Wire (
     -- * Messages
     Wire (..),
     Framed (..),
+    Since (..),
     toBytes,
     fromBytes,
 
@@ -101,6 +102,14 @@ class Wire a where
 
     -- | Read one value.
     decodeWire :: Reader s a
+
+{- | The minor version a value's variant arrived in. A sender withholds a
+value whose 'since' is newer than the minor agreed in the hello.
+-}
+type Since :: Type -> Constraint
+class Since a where
+    -- | The minor version the value's variant arrived in.
+    since :: a -> Word32
 
 {- | A message that travels alone in a frame, under its own type number
 (ADR 0034).
