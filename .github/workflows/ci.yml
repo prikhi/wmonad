@@ -55,8 +55,32 @@ jobs:
           purge-prefixes: nix-${{ runner.os }}-
           purge-created: 0
           purge-primary-key: never
+      # A pull request's new and changed tests run 30 times over inside the
+      # test builds, up to a 2-minute cap (docs/agents/testing.md, "Stress
+      # runs"). `xtask changed-tests` lists them; the list reaches the builds
+      # as the flake input stress-tests, which on master stays
+      # nix/stress-tests, a list of none. A list whose tests no build ran
+      # fails the step, so a lost override cannot pass unseen.
+      - name: Tests this pull request adds or changes
+        if: github.event_name == 'pull_request'
+        run: |
+          nix run .#xtask -- changed-tests HEAD^1 >"$RUNNER_TEMP/stress-tests"
+          cat "$RUNNER_TEMP/stress-tests"
       - name: nix flake check
-        run: nix flake check --print-build-logs
+        run: |
+          set -o pipefail
+          if [ "${{ github.event_name }}" != pull_request ]; then
+            nix flake check --print-build-logs
+            exit
+          fi
+          nix flake check --print-build-logs --override-input stress-tests "path:$RUNNER_TEMP/stress-tests" 2>&1 | tee "$RUNNER_TEMP/flake-check.log"
+          for kind in Rust Haskell; do
+            word=$(echo "$kind" | tr '[:upper:]' '[:lower:]')
+            if grep -q "^$word " "$RUNNER_TEMP/stress-tests" && ! grep -q "stress: [0-9]* $kind tests" "$RUNNER_TEMP/flake-check.log"; then
+              echo "The stress list names $kind tests, but no test build ran them: the flake input stress-tests did not reach it."
+              exit 1
+            fi
+          done
       # Every mutant, of the xtask checks, their engine, the test assertions
       # and the lint settings, on master.
       - name: Mutation runs

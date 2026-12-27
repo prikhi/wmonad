@@ -2,8 +2,50 @@
 # against it.
 _: {
   perSystem =
-    { pkgs, lib, ... }:
+    {
+      pkgs,
+      lib,
+      stressTests,
+      ...
+    }:
     let
+      # The stress list's Haskell tests, by label, run again and again in
+      # the package's build after its tests (nix/stress.nix): up to the set
+      # number of runs, and no new run once the cap, shared by the test
+      # suites, has passed. Each test ends after 30 s, so a test that hangs
+      # fails there. Each test suite of the cabal file whose tests match
+      # runs; a list that matches no test fails, so a label the list misread
+      # cannot pass unseen.
+      stressPattern = lib.concatMapStringsSep " || " (
+        label: "$NF == \"${lib.escape [ "\\" "\"" ] label}\""
+      ) stressTests.haskell;
+      stressHaskell = lib.optionalString (stressTests.haskell != [ ]) ''
+        echo "stress: ${toString (lib.length stressTests.haskell)} Haskell tests, ${toString stressTests.runs} runs each, a ${toString stressTests.capSeconds} s cap"
+        export TASTY_PATTERN=${lib.escapeShellArg stressPattern}
+        matched=0
+        start=$SECONDS
+        for suite in $(sed -n 's/^test-suite \([^ ]*\).*/\1/p' ./*.cabal); do
+          count=$("dist/build/$suite/$suite" --list-tests | wc -l)
+          test "$count" -gt 0 || continue
+          matched=$((matched + count))
+          run=0
+          while [ "$run" -lt ${toString stressTests.runs} ] && [ $((SECONDS - start)) -lt ${toString stressTests.capSeconds} ]; do
+            run=$((run + 1))
+            if ! "dist/build/$suite/$suite" --hide-successes --timeout 30s >stress.log 2>&1; then
+              cat stress.log
+              echo "stress: $suite run $run of ${toString stressTests.runs} failed"
+              exit 1
+            fi
+          done
+          echo "stress: $suite ran $count tests $run times, every run passed"
+        done
+        unset TASTY_PATTERN
+        if [ "$matched" -eq 0 ]; then
+          echo "stress: no Haskell test matches the list"
+          exit 1
+        fi
+      '';
+
       # The Haskell package set with the wmonad package in it. Its build
       # adds -Werror, which the cabal file never sets.
       haskellPackages = pkgs.haskellPackages.extend (
@@ -21,9 +63,12 @@ _: {
             # build; its times mean nothing here.
             pkgs.haskell.lib.compose.overrideCabal
               (drv: {
-                postCheck = (drv.postCheck or "") + ''
-                  ./Setup bench wmonad-bench --benchmark-options='--stdev Infinity'
-                '';
+                postCheck =
+                  (drv.postCheck or "")
+                  + stressHaskell
+                  + ''
+                    ./Setup bench wmonad-bench --benchmark-options='--stdev Infinity'
+                  '';
               })
               (
                 pkgs.haskell.lib.compose.doBenchmark (
