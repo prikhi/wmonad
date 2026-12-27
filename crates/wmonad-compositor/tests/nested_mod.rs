@@ -8,7 +8,7 @@ use test_assert::{assert_contains, assert_that};
 use wmonad_test_support::process::cleared_command;
 
 #[test]
-fn a_nested_mod_that_names_no_modifier_stops_the_compositor_with_what_it_takes() {
+fn waits_a_nested_mod_that_names_no_modifier_stops_the_compositor_with_what_it_takes() {
     let state = tempfile::tempdir().expect("a state folder");
     // No DISPLAY or WAYLAND_DISPLAY: a run that got past the variable
     // would fail on the window instead, with another message.

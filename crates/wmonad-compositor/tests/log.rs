@@ -71,7 +71,7 @@ fn log_of(contents: &str, args: &[&str]) -> Output {
 }
 
 #[test]
-fn the_records_show_as_text_and_a_torn_line_is_named() {
+fn waits_the_records_show_as_text_and_a_torn_line_is_named() {
     let (a, b) = (record("a"), record("b"));
     let torn = "{\"seq\":2,\"mo\n";
     let output = log_of(&[json(&a), torn.to_owned(), json(&b)].concat(), &[]);
@@ -90,7 +90,7 @@ fn the_records_show_as_text_and_a_torn_line_is_named() {
 }
 
 #[test]
-fn json_and_last_print_the_newest_line_as_written() {
+fn waits_json_and_last_print_the_newest_line_as_written() {
     let (a, b) = (record("a"), record("b"));
     let output = log_of(&[json(&a), json(&b)].concat(), &["--json", "--last", "1"]);
     succeeded(&output);
@@ -99,7 +99,7 @@ fn json_and_last_print_the_newest_line_as_written() {
 }
 
 #[test]
-fn no_log_yet_says_where_it_looked_and_fails() {
+fn waits_no_log_yet_says_where_it_looked_and_fails() {
     let state = tempfile::tempdir().unwrap();
     let output = log(state.path(), &[]);
     assert_eq!(output.status.code(), Some(1));
@@ -111,7 +111,7 @@ fn no_log_yet_says_where_it_looked_and_fails() {
 }
 
 #[test]
-fn a_wrong_flag_shows_the_usage_and_exits_2() {
+fn waits_a_wrong_flag_shows_the_usage_and_exits_2() {
     let state = tempfile::tempdir().unwrap();
     let output = log(state.path(), &["--tail"]);
     assert_eq!(output.status.code(), Some(2));
@@ -121,7 +121,7 @@ fn a_wrong_flag_shows_the_usage_and_exits_2() {
 }
 
 #[test]
-fn help_shows_the_usage() {
+fn waits_help_shows_the_usage() {
     let state = tempfile::tempdir().unwrap();
     let output = log(state.path(), &["--help"]);
     succeeded(&output);
