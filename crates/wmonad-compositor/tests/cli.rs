@@ -9,7 +9,7 @@
 
 use std::process::Output;
 
-use test_assert::{assert_contains, assert_exit, assert_not_contains};
+use test_assert::{assert_contains, assert_exit, assert_not_contains, assert_starts_with};
 use wmonad_test_support::process::{cleared_command, stderr_text, stdout_text};
 
 /// Run `wmonad-compositor` with `args` in a cleared environment.
@@ -60,4 +60,19 @@ fn waits_the_help_names_every_command_and_flag() {
     ] {
         assert_contains!("the help", name, &help);
     }
+}
+
+#[test]
+fn waits_the_version_is_one_line_naming_the_protocol() {
+    let output = compositor(&["--version"]);
+    assert_exit!("the version", 0, &output);
+    let version = stdout_text(&output);
+    // The front door's `wmonad version` shows this one line as it is.
+    assert_starts_with!("the version", "wmonad-compositor ", &version);
+    assert_contains!("the version", ", protocol ", &version);
+    assert_eq!(
+        version.lines().count(),
+        1,
+        "the version's lines: {version:?}"
+    );
 }
