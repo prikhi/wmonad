@@ -105,18 +105,18 @@ as one constant beside its code:
 
 - the interface name, and the version wmonad advertises
 - whether one global exists for the session or one for each output
-- where the protocol comes from: wayland-protocols, wlroots, KDE, misc, or
-  wmonad itself
+- where the protocol comes from, one of the values of `protocols::Origin`
 - its wayland-protocols phase: stable, staging, experimental, or unstable
   (the older phase whose names start with `z`)
 - its privilege class
 - who serves it: Smithay, or wmonad's own code
-- the backends that offer it, since linux-dmabuf needs a renderer and the
-  headless backend has none
+- the backends that offer it, one of the values of `protocols::Backends`,
+  since linux-dmabuf needs a renderer and the headless backend has none
 
-`protocols/mod.rs` holds the one list of rows. The privilege filter of
-architecture section 13 reads the privilege class from the rows, so its
-unit test per global is a test per row.
+`crates/wmonad-comp/src/protocols/mod.rs` holds the one list of rows and
+the types of its fields, which grow as protocols need new values. The
+privilege filter of architecture section 13 reads the privilege class
+from the rows, so its unit test per global is a test per row.
 
 The globals test checks what a client sees on the headless backend with
 two outputs. Each row of a session global is advertised once, with its
@@ -126,10 +126,9 @@ a row with no global. The version in a row is typed out on purpose, as a
 pin. A Smithay bump that changes a version fails the test, and the bump's
 pull request changes the row after reading Smithay's changes.
 
-The test runs on each backend that runs in the tests, which today is only
-the headless one. The page of supported protocols is drawn from the rows
-once the docs site exists (#133). Until then the list in
-`protocols/mod.rs` is the live list.
+Each row is tested on at least one backend it names. The page of
+supported protocols is drawn from the rows once the docs site exists
+(#133). Until then the list in `protocols/mod.rs` is the live list.
 
 ### Versions
 
@@ -276,3 +275,10 @@ test it against.
 - A Smithay bump touches adapters and rows only. A changed version shows
   up as a failed globals test, never as a silent change.
 - #133 gets a box: draw the supported-protocols page from the rows.
+
+## Amendments
+
+- 2026-12-26: a row's origin and backends point to the types that hold
+  their values, in place of lists. A row is tested on at least one backend
+  it names, since linux-dmabuf is tested on the nested backend (#684,
+  #688).
