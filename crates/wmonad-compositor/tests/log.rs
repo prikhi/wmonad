@@ -116,8 +116,8 @@ fn a_wrong_flag_shows_the_usage_and_exits_2() {
     let output = log(state.path(), &["--tail"]);
     assert_eq!(output.status.code(), Some(2));
     let err = stderr(&output);
-    assert_contains!("the error", "wmonad log has no flag '--tail'", &err);
-    assert_contains!("the error", "usage: wmonad log", &err);
+    assert_contains!("the error", "unexpected argument '--tail'", &err);
+    assert_contains!("the error", "Usage: wmonad log", &err);
 }
 
 #[test]
@@ -125,11 +125,20 @@ fn help_shows_the_usage() {
     let state = tempfile::tempdir().unwrap();
     let output = log(state.path(), &["--help"]);
     succeeded(&output);
-    assert_contains!(
-        "the help",
-        "usage: wmonad log [--follow] [--filter DIRECTIVES] [--json] [--last N] [--since SPAN]",
-        &stdout(&output)
-    );
+    let help = stdout(&output);
+    assert_contains!("the help", "Usage: wmonad log [OPTIONS]", &help);
+    for flag in [
+        "--follow",
+        "--filter",
+        "--json",
+        "--last",
+        "--since",
+        "--event",
+        "--since-event",
+        "--window",
+    ] {
+        assert_contains!("the help", flag, &help);
+    }
 }
 
 #[test]
