@@ -33,7 +33,7 @@ import WMonad.Protocol.Wire (toBytes)
 import WMonad.Runtime.Frame (FrameError (ZeroLength), encodeFrame, takeFrame)
 import WMonad.Runtime.Hello (Agreed (Agreed))
 import WMonad.Runtime.LogQueue (Placement (InBatch), batchCap, place, recordBudget, startPacking)
-import WMonad.Runtime.Manage (ServeEnd (BadFrame, Closed, UnexpectedFrame), Withheld (Withheld, keptValues, withheldValues), coreEvent, gateCommands, serve, wireCommand, withhold)
+import WMonad.Runtime.Manage (ServeEnd (BadFrame, Closed, UnexpectedFrame), Withheld (Withheld, keptValues, withheldValues), coreEvent, gateValues, serve, wireCommand, withhold)
 import WMonad.Runtime.Run (chunkBudget, replySlots)
 import WMonad.Runtime.Socket (Chunks, newChunks, newReplies, offerChunk, repliesQueue, runQueuedSocket, runScriptedSocket, runScriptedSocketWithRoom)
 import WMonad.Test (outputNamed, plainProps, runUnlogged, window)
@@ -70,10 +70,10 @@ tests =
         , localOption (mkTimeout 10_000_000) $
             testCase "the reply queue holds a cycle's answer and four batches with a slot to spare" replyRoom
         , testCase "withhold keeps only the variants at or below the agreed minor" withholdKeeps
-        , testCase "gateCommands withholds a newer variant and logs one record" gateLogsOnce
-        , testCase "gateCommands logs no second record once it has logged" gateLogsNoSecond
-        , testCase "gateCommands keeps every variant at the agreed minor" gateAtAgreed
-        , testCase "gateCommands logs nothing when nothing is withheld" gateNothingWithheld
+        , testCase "gateValues withholds a newer variant and logs one record" gateValuesLogsOnce
+        , testCase "gateValues logs no second record once it has logged" gateValuesLogsNoSecond
+        , testCase "gateValues keeps every variant at the agreed minor" gateValuesAtAgreed
+        , testCase "gateValues logs nothing when nothing is withheld" gateValuesNothingWithheld
         ]
 
 agreed :: Agreed
@@ -96,32 +96,32 @@ withholdKeeps =
     withhold 0 [word, number, word]
         @?= Withheld{keptValues = [number], withheldValues = [word, word]}
 
-gateLogsOnce :: Assertion
-gateLogsOnce = do
-    let ((kept, logged), made) = runLogW warnFilter (gateCommands 0 False [word, number, word])
+gateValuesLogsOnce :: Assertion
+gateValuesLogsOnce = do
+    let ((kept, logged), made) = runLogW warnFilter (gateValues 0 False [word, number, word])
     kept @?= [number]
     logged @?= True
-    map whole made @?= [(Warn, "wm.runtime", "the compositor's protocol version lacks a command the WM made; it is not sent", [Field "since" (UIntValue 1), Field "agreed" (UIntValue 0)])]
+    map whole made @?= [(Warn, "wm.runtime", "the compositor's protocol version lacks a value the WM made; it is not sent", [Field "since" (UIntValue 1), Field "agreed" (UIntValue 0)])]
   where
     whole record = (recordLevel record, targetText (recordTarget record), recordMessage record, recordFields record)
 
-gateLogsNoSecond :: Assertion
-gateLogsNoSecond = do
-    let ((kept, logged), made) = runLogW warnFilter (gateCommands 0 True [word, number, word])
+gateValuesLogsNoSecond :: Assertion
+gateValuesLogsNoSecond = do
+    let ((kept, logged), made) = runLogW warnFilter (gateValues 0 True [word, number, word])
     kept @?= [number]
     logged @?= True
     made @?= []
 
-gateAtAgreed :: Assertion
-gateAtAgreed = do
-    let ((kept, logged), made) = runLogW warnFilter (gateCommands 1 False [word, number, word])
+gateValuesAtAgreed :: Assertion
+gateValuesAtAgreed = do
+    let ((kept, logged), made) = runLogW warnFilter (gateValues 1 False [word, number, word])
     kept @?= [word, number, word]
     logged @?= False
     made @?= []
 
-gateNothingWithheld :: Assertion
-gateNothingWithheld = do
-    let ((kept, logged), made) = runLogW warnFilter (gateCommands 0 False [number])
+gateValuesNothingWithheld :: Assertion
+gateValuesNothingWithheld = do
+    let ((kept, logged), made) = runLogW warnFilter (gateValues 0 False [number])
     kept @?= [number]
     logged @?= False
     made @?= []

@@ -23,7 +23,7 @@ module WMonad.Runtime.Manage (
     -- * The agreed minor's gate
     Withheld (..),
     withhold,
-    gateCommands,
+    gateValues,
 
     -- * Translating
     coreEvent,
@@ -102,7 +102,7 @@ data Serving = Serving
     state only when it changes and warns once for each one too big.
     -}
     , servingGateLogged :: !Bool
-    -- ^ Whether a withheld command has been logged in this session.
+    -- ^ Whether a withheld value has been logged in this session.
     }
 
 {- | A record that waits to go out: the filter generation it was made
@@ -155,7 +155,7 @@ manage config serving cycleStart = do
     -- A state handed on counts as sent, so a restore that changes nothing sends nothing back.
     let lastSent = S.manageStartSavedState cycleStart <|> servingSaved serving
         ((toSave, saved), saving) = runLogW (servingFilter serving) (stateToSend config model lastSent)
-        ((kept, gateLogged), gated) = runLogW (servingFilter serving) (gateCommands (servingAgreed serving) (servingGateLogged serving) (map wireCommand effects))
+        ((kept, gateLogged), gated) = runLogW (servingFilter serving) (gateValues (servingAgreed serving) (servingGateLogged serving) (map wireCommand effects))
     sendBytes (encodeFrame (S.ManageFinish (S.manageStartSeq cycleStart) kept toSave))
     let generation = servingGeneration serving
     -- Every record of the cycle names it, so the compositor's log can show
@@ -187,13 +187,13 @@ withhold agreed values =
 
 {- | The values that 'withhold' keeps at the agreed minor, and whether a
 withholding has been logged in this session. The first withholding logs
-one warning; a withholding after that logs none.
+one warning. A withholding after that logs none.
 -}
-gateCommands :: (Since a) => Word32 -> Bool -> [a] -> LogW ([a], Bool)
-gateCommands agreed alreadyLogged values
+gateValues :: (Since a) => Word32 -> Bool -> [a] -> LogW ([a], Bool)
+gateValues agreed alreadyLogged values
     | null withheld || alreadyLogged = pure (kept, alreadyLogged)
     | otherwise = do
-        logWith Warn (target "wm.runtime") [Field "since" (UIntValue (fromIntegral (maximum (map since withheld)))), Field "agreed" (UIntValue (fromIntegral agreed))] "the compositor's protocol version lacks a command the WM made; it is not sent"
+        logWith Warn (target "wm.runtime") [Field "since" (UIntValue (fromIntegral (maximum (map since withheld)))), Field "agreed" (UIntValue (fromIntegral agreed))] "the compositor's protocol version lacks a value the WM made; it is not sent"
         pure (kept, True)
   where
     split = withhold agreed values
