@@ -21,10 +21,11 @@ import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
 import WMonad.Core (Config (configBorders), Effect, Event (Event), EventKind (OutputConnected, Started, WindowChanged, WindowOpened), defaultConfig, savedState)
 import WMonad.Core.Layout (Borders (Borders, bordersName, bordersPick), Framing (framingAlone), Rect (Rect))
-import WMonad.Core.Log (Filter (Filter), Threshold (Off), runLogW)
+import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Warn), LogRecord (recordFields, recordLevel, recordMessage, recordTarget), Threshold (Off, Through), Value (UIntValue), runLogW, targetText)
 import WMonad.Core.Model (emptyModel)
 import WMonad.Core.Random (Seed (Seed))
 import WMonad.Core.Time (Time (Time))
+import WMonad.Protocol.Fixture.Sample (Choice (..))
 import WMonad.Protocol.Generated.Log qualified as L
 import WMonad.Protocol.Generated.Outputs qualified as O
 import WMonad.Protocol.Generated.Session qualified as S
@@ -32,7 +33,7 @@ import WMonad.Protocol.Wire (toBytes)
 import WMonad.Runtime.Frame (FrameError (ZeroLength), encodeFrame, takeFrame)
 import WMonad.Runtime.Hello (Agreed (Agreed))
 import WMonad.Runtime.LogQueue (Placement (InBatch), batchCap, place, recordBudget, startPacking)
-import WMonad.Runtime.Manage (ServeEnd (BadFrame, Closed, UnexpectedFrame), coreEvent, serve, wireCommand)
+import WMonad.Runtime.Manage (ServeEnd (BadFrame, Closed, UnexpectedFrame), coreEvent, gateCommands, serve, wireCommand, withhold)
 import WMonad.Runtime.Run (chunkBudget, replySlots)
 import WMonad.Runtime.Socket (Chunks, newChunks, newReplies, offerChunk, repliesQueue, runQueuedSocket, runScriptedSocket, runScriptedSocketWithRoom)
 import WMonad.Test (outputNamed, plainProps, runUnlogged, window)
@@ -68,10 +69,60 @@ tests =
         , testCase "a batch with no room at a change of filter generation goes back whole" refusedAtGeneration
         , localOption (mkTimeout 10_000_000) $
             testCase "the reply queue holds a cycle's answer and four batches with a slot to spare" replyRoom
+        , testCase "withhold keeps only the variants at or below the agreed minor" withholdKeeps
+        , testCase "gateCommands withholds a newer variant and logs one record" gateLogsOnce
+        , testCase "gateCommands logs no second record once it has logged" gateLogsNoSecond
+        , testCase "gateCommands keeps every variant at the agreed minor" gateAtAgreed
+        , testCase "gateCommands logs nothing when nothing is withheld" gateNothingWithheld
         ]
 
 agreed :: Agreed
 agreed = Agreed 1 0 sessionStart
+
+-- | A filter that lets warnings for @wm.runtime@ through.
+warnFilter :: Filter
+warnFilter = Filter Off [("wm.runtime", Through Warn)]
+
+-- | The fixture's since-1 variant.
+word :: Choice
+word = ChoiceWord "w"
+
+-- | The fixture's since-0 variant.
+number :: Choice
+number = ChoiceNumber 4
+
+withholdKeeps :: Assertion
+withholdKeeps = withhold 0 [word, number, word] @?= ([number], [word, word])
+
+gateLogsOnce :: Assertion
+gateLogsOnce = do
+    let ((kept, logged), records) = runLogW warnFilter (gateCommands 0 False [word, number, word])
+    kept @?= [number]
+    logged @?= True
+    map whole records @?= [(Warn, "wm.runtime", "the compositor's protocol version lacks a command the WM made; it is not sent", [Field "since" (UIntValue 1), Field "agreed" (UIntValue 0)])]
+  where
+    whole record = (recordLevel record, targetText (recordTarget record), recordMessage record, recordFields record)
+
+gateLogsNoSecond :: Assertion
+gateLogsNoSecond = do
+    let ((kept, logged), records) = runLogW warnFilter (gateCommands 0 True [word, number, word])
+    kept @?= [number]
+    logged @?= True
+    records @?= []
+
+gateAtAgreed :: Assertion
+gateAtAgreed = do
+    let ((kept, logged), records) = runLogW warnFilter (gateCommands 1 False [word, number, word])
+    kept @?= [word, number, word]
+    logged @?= False
+    records @?= []
+
+gateNothingWithheld :: Assertion
+gateNothingWithheld = do
+    let ((kept, logged), records) = runLogW warnFilter (gateCommands 0 False [number])
+    kept @?= [number]
+    logged @?= False
+    records @?= []
 
 cycleOf :: Word -> Word -> [S.Event] -> ByteString
 cycleOf seq_ now events = encodeFrame (S.ManageStart (fromIntegral seq_) (fromIntegral now) events Nothing)
