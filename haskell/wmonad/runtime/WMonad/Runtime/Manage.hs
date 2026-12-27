@@ -21,6 +21,7 @@ module WMonad.Runtime.Manage (
     ServeEnd (..),
 
     -- * The agreed minor's gate
+    Withheld (..),
     withhold,
     gateCommands,
 
@@ -163,11 +164,26 @@ manage config serving cycleStart = do
     rest <- sendRecords generation (enqueue (map (Queued generation cycleSeq) (translated <> stepped <> saving <> gated)) (servingLog serving))
     pure serving{servingModel = model, servingLog = rest, servingSaved = saved, servingGateLogged = gateLogged}
 
+-- | The values of a 'withhold', split at the agreed minor.
+type Withheld :: Type -> Type
+
+type role Withheld representational
+data Withheld a = Withheld
+    { keptValues :: [a]
+    -- ^ The values at or below the agreed minor, in order.
+    , withheldValues :: [a]
+    -- ^ The values newer than the agreed minor, in order.
+    }
+    deriving stock (Eq, Show)
+
 {- | The values whose variant arrived by the agreed minor, in order, and
 the values newer than it, in order.
 -}
-withhold :: (Since a) => Word32 -> [a] -> ([a], [a])
-withhold agreed = partition ((<= agreed) . since)
+withhold :: (Since a) => Word32 -> [a] -> Withheld a
+withhold agreed values =
+    Withheld{keptValues = kept, withheldValues = withheld}
+  where
+    (kept, withheld) = partition ((<= agreed) . since) values
 
 {- | The values that 'withhold' keeps at the agreed minor, and whether a
 withholding has been logged in this session. The first withholding logs
@@ -180,7 +196,9 @@ gateCommands agreed alreadyLogged values
         logWith Warn (target "wm.runtime") [Field "since" (UIntValue (fromIntegral (maximum (map since withheld)))), Field "agreed" (UIntValue (fromIntegral agreed))] "the compositor's protocol version lacks a command the WM made; it is not sent"
         pure (kept, True)
   where
-    (kept, withheld) = withhold agreed values
+    split = withhold agreed values
+    kept = keptValues split
+    withheld = withheldValues split
 
 {- | The model's state to send with a cycle's answer, if it differs from
 the state last sent, and the state to remember as sent. A state over the

@@ -33,7 +33,7 @@ import WMonad.Protocol.Wire (toBytes)
 import WMonad.Runtime.Frame (FrameError (ZeroLength), encodeFrame, takeFrame)
 import WMonad.Runtime.Hello (Agreed (Agreed))
 import WMonad.Runtime.LogQueue (Placement (InBatch), batchCap, place, recordBudget, startPacking)
-import WMonad.Runtime.Manage (ServeEnd (BadFrame, Closed, UnexpectedFrame), coreEvent, gateCommands, serve, wireCommand, withhold)
+import WMonad.Runtime.Manage (ServeEnd (BadFrame, Closed, UnexpectedFrame), Withheld (Withheld, keptValues, withheldValues), coreEvent, gateCommands, serve, wireCommand, withhold)
 import WMonad.Runtime.Run (chunkBudget, replySlots)
 import WMonad.Runtime.Socket (Chunks, newChunks, newReplies, offerChunk, repliesQueue, runQueuedSocket, runScriptedSocket, runScriptedSocketWithRoom)
 import WMonad.Test (outputNamed, plainProps, runUnlogged, window)
@@ -92,7 +92,9 @@ number :: Choice
 number = ChoiceNumber 4
 
 withholdKeeps :: Assertion
-withholdKeeps = withhold 0 [word, number, word] @?= ([number], [word, word])
+withholdKeeps =
+    withhold 0 [word, number, word]
+        @?= Withheld{keptValues = [number], withheldValues = [word, word]}
 
 gateLogsOnce :: Assertion
 gateLogsOnce = do
