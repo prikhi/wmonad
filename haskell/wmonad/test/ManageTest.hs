@@ -18,7 +18,7 @@ import GHC.Stack (HasCallStack)
 import Numeric.Natural (Natural)
 import Test.Assert (assertAll, assertLength, assertMatch, assertMatch_, assertPredicate, matching, satisfying, throwsWhenForced, withDetail)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
-import Test.Tasty.HUnit (Assertion, testCase, (@?=))
+import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
 import WMonad.Core (Config (configBorders), Effect, Event (Event), EventKind (OutputConnected, Started, WindowChanged, WindowOpened), defaultConfig, savedState)
 import WMonad.Core.Layout (Borders (Borders, bordersName, bordersPick), Framing (framingAlone), Rect (Rect))
 import WMonad.Core.Log (Filter (Filter), Threshold (Off), runLogW)
@@ -53,13 +53,14 @@ tests =
         , testCase "a step's own records go in the cycle's batch" coreRecords
         , testCase "a step that throws is dropped with an error record, and the cycle is answered" throwing
         , testCase "a step that overflows the stack is dropped like any other" overflowing
+        , testCase "a step that throws a long error sends its record cut, with the length it had" longThrow
         , testCase "the steps after a dropped one start from the model before it" afterDropped
         , testCase "a cycle whose every step throws answers with the model as it stands" allThrow
         , testCase "frames split across reads, or sharing one, are each read" framesRead
         , testCase "serving ends on a closed socket, an unexpected frame or a bad one" ends
         , testCase "a flood of records is capped per batch and per cycle, and its drops are counted" flood
         , testCase "records a cycle could not send go out in the next" leftovers
-        , testCase "a record no batch can hold is dropped, and its count still goes out" tooBig
+        , testCase "a record no batch can hold goes out cut, with the length it had" tooBig
         , testCase "records keep the filter generation they were made under" generations
         , testCase "a full batch with the widest count and generation stays under its cap" widest
         , localOption (mkTimeout 10_000_000) $
@@ -183,6 +184,27 @@ throwing = do
     commands @?= coreCommands config placedOne
     assertLength "the commands of the step before the one that threw" 2 commands
 
+longThrow :: Assertion
+longThrow = do
+    -- The second window's step throws twenty thousand characters: more
+    -- than a batch holds, so the error record goes out cut, none dropped.
+    let config = defaultConfig{configBorders = Borders{bordersName = bordersName (configBorders defaultConfig), bordersPick = \framing -> framingAlone framing || error (replicate 20000 'x')}}
+    (_, sent) <- served config [warnings 1, cycleOf 1 5 [connected, opened 1, opened 2]]
+    record <- assertMatch "the frames sent when a step throws a long error" (matching "the answer, then a batch of one record and no drop" (\case [Finish _, Batch (L.LogBatch [record] 0 1)] -> Just record; _ -> Nothing)) sent
+    (L.logRecordLevel record, L.logRecordTarget record, L.logRecordMessage record) @?= (L.LevelError, "wm.runtime", "an event's step threw; it is dropped")
+    cut <- assertMatch "the record's error field" (matching "a text" (\case L.LogValueText text -> Just text; _ -> Nothing)) (fieldNamed "error" record)
+    assertPredicate "the cut error" (satisfying "a nonempty run of x, shorter than the error" (\text -> not (Text.null text) && Text.all (== 'x') text && Text.length text < 20000)) cut
+    before <- assertMatch "the record's error_bytes field" (matching "a count" (\case L.LogValueUint n -> Just n; _ -> Nothing)) (fieldNamed "error_bytes" record)
+    -- The error's text is the twenty thousand x.
+    before @?= 20000
+    assertPredicate "the cut record's size" (satisfying "within a batch's budget for records" (<= recordBudget)) (ByteString.length (toBytes record))
+    -- The message fits, so it is neither cut nor marked.
+    [name | L.LogField name _ <- L.logRecordFields record] @?= ["error", "error_bytes"]
+  where
+    fieldNamed name record = case [value | L.LogField field value <- L.logRecordFields record, field == name] of
+        [value] -> value
+        _ -> L.LogValueFlag False
+
 overflowing :: Assertion
 overflowing = do
     let config = defaultConfig{configBorders = Borders{bordersName = bordersName (configBorders defaultConfig), bordersPick = \framing -> framingAlone framing || throw StackOverflow}}
@@ -265,10 +287,18 @@ leftovers = do
 tooBig :: Assertion
 tooBig = do
     -- A name with a control character is no name, and its warning carries
-    -- the whole name: twenty thousand characters, more than a batch holds.
+    -- the whole name: twenty thousand and one characters, more than a
+    -- batch holds. The warning goes out with the name cut, none dropped.
     let huge = S.EventOutputConnected (O.Connected ("\t" <> Text.replicate 20000 "x") screen)
     (_, sent) <- served defaultConfig [warnings 1, cycleOf 1 5 [huge]]
-    sent @?= [Finish (S.ManageFinish 1 [] (coreState defaultConfig [])), Batch (L.LogBatch [] 1 1)]
+    record <- assertMatch "the frames sent for the long name" (matching "the answer, then a batch of one record and no drop" (\case [Finish (S.ManageFinish 1 [] _), Batch (L.LogBatch [record] 0 1)] -> Just record; _ -> Nothing)) sent
+    L.logRecordMessage record @?= "an output's name is no name; its event is dropped"
+    case [(name, value) | L.LogField name value <- L.logRecordFields record] of
+        [("output", L.LogValueText name), ("output_bytes", L.LogValueUint before)] -> do
+            assertPredicate "the cut name" (satisfying "the tab and a run of x, shorter than the name" (\text -> Text.isPrefixOf "\tx" text && Text.length text < 20001)) name
+            before @?= 20001
+        fields -> assertFailure ("the warning's fields: " <> take 200 (show fields))
+    assertPredicate "the cut record's size" (satisfying "within a batch's budget for records" (<= recordBudget)) (ByteString.length (toBytes record))
 
 generations :: Assertion
 generations = do

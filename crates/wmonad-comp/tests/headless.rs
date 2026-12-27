@@ -907,7 +907,7 @@ fn waits_wm_log_a_batch_reaches_the_hub_with_a_warning_for_its_dropped_records()
                 Process::Comp,
                 Level::Warn,
                 "comp.wm.log",
-                "the WM dropped log records: its queue was full"
+                "the WM dropped log records: its queue was full, or a record was too big to send even cut"
             ),
             (
                 Process::Comp,

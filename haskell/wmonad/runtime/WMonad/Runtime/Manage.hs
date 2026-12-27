@@ -67,8 +67,8 @@ import WMonad.Protocol.Generated.Windows qualified as W
 import WMonad.Protocol.Wire (Framed (frameType), toBytes)
 import WMonad.Runtime.Frame (Frame (frameNumber), FrameError, encodeFrame, frameMessage, takeFrame)
 import WMonad.Runtime.Hello (Agreed (agreedStart))
-import WMonad.Runtime.Log (guardRecord)
-import WMonad.Runtime.LogQueue (LogQueue, Packing, Placement (InBatch, InNextBatch, NextCycle, TooBig), closeBatch, countDropped, emptyQueue, enqueue, place, pop, pushFront, startPacking, takeDropped)
+import WMonad.Runtime.Log (cutToFit, guardRecord)
+import WMonad.Runtime.LogQueue (LogQueue, Packing, Placement (InBatch, InNextBatch, NextCycle, TooBig), closeBatch, countDropped, emptyQueue, enqueue, place, pop, pushFront, recordBudget, startPacking, takeDropped)
 import WMonad.Runtime.Socket (WmSocket, offerBytes, receive, sendBytes)
 
 -- | Why serving the session ended.
@@ -210,7 +210,9 @@ sendRecords current = go startPacking Nothing []
                         InBatch packed -> fit packed (Just made) ((queued record, wire) : batch) queue queued more
                         InNextBatch packed -> flush generation batch (map queued records) queue >>= either pure (\left -> fit packed (Just made) [(queued record, wire)] left queued more)
                         NextCycle -> finish generation batch (pushFront (map queued records) queue)
-                        TooBig -> fit packing generation batch (countDropped 1 queue) queued more
+                        TooBig -> case cutToFit (ByteString.length . toBytes . wireRecord (queuedEvent (queued record))) recordBudget record of
+                            Just cut -> fit packing generation batch queue queued (cut : more)
+                            Nothing -> fit packing generation batch (countDropped 1 queue) queued more
           where
             made = queuedGeneration (queued record)
     finish :: Maybe Word64 -> [(Queued, L.LogRecord)] -> LogQueue Queued -> Eff es (LogQueue Queued)
