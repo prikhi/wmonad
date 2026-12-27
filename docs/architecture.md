@@ -255,8 +255,10 @@ The session never ends because of the WM.
 
 **Error banner.** The compositor draws build errors, rollbacks, mismatch
 notices and the WM's typed diagnostics. So they show even when the WM is
-dead. A repeat within 30 s bumps a counter. At most three banners show.
-Warnings only count in the status feed.
+dead. A repeat within 30 s bumps a counter. Up to three error notices
+show, each numbered against the total ("error 1 of 7"). One more notice
+counts the errors and warnings not shown and names `wmonad msg errors`,
+which lists them all. Their place on screen is a config value (ADR 0044).
 
 ### 2.5 Autostart, once per session
 
@@ -293,6 +295,7 @@ packaged.
 | `wmonad msg dump-state` | compositor: its outputs and windows, with their places and sizes, as JSON | M0 |
 | `wmonad msg log-level [DIRECTIVES...] [--reset]` | compositor: prints, changes or resets the live log filter | M0 |
 | `wmonad msg settled` | compositor: replies once nothing the WM decides is pending | M0 |
+| `wmonad msg errors` | compositor: lists the diagnostic ring, errors and warnings, newest last | M1 |
 | `wmonad log [--follow] [--filter DIRECTIVES] [--json] [--last N] [--since SPAN] [--event N] [--since-event N] [--window N]` | front door: `execve`s `wmonad-compositor log`, which shows the running session's log through the control socket, or the last session's file. The journal comes with M4b | M0 |
 | `wmonad build [--json]` | front door. The compositor runs it on mod+q | M0 (store M2) |
 | `wmonad generations ...` | front door | M2 |
@@ -1255,8 +1258,8 @@ its `Hello` sends, without starting it.
 ### 6.2 mod+q: build, switch, probation
 
 1. The compositor runs `wmonad build --json` as its own child. The old WM
-   keeps running. A compile or lint failure keeps the old WM and puts the
-   first error on the banner.
+   keeps running. A compile or lint failure keeps the old WM and puts its
+   errors on the banner.
 2. On success, the compositor checks the new generation's probed
    version list. With no shared major it does not switch: the old WM
    keeps running, the banner shows the restart notice of section 6.4, and
@@ -1279,7 +1282,7 @@ sequenceDiagram
     You->>C: mod+q
     Note over C,New: build your config while the old WM keeps running
     alt the build fails
-        C-->>You: banner with the first error
+        C-->>You: banner with the errors
     else the build works
         C->>Old: stop
         C->>New: start, with the saved state
