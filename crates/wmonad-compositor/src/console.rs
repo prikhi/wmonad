@@ -1,5 +1,6 @@
 //! What `wmonad-compositor` shows a person outside a session: its
-//! versions and the session log that `wmonad log` reads. Everything else
+//! versions, its help, a refused command line, and the session log that
+//! `wmonad log` reads. Everything else
 //! it says goes through the log. Only this module writes to stdout, and to
 //! stderr outside the log.
 
@@ -12,7 +13,7 @@ use std::io::{self, IsTerminal as _, Write};
 /// Fails when stdout cannot be written.
 #[expect(
     clippy::disallowed_methods,
-    reason = "the version line is the compositor's output"
+    reason = "the version line and the help are the compositor's output"
 )]
 pub(crate) fn show_line(text: &str) -> io::Result<()> {
     let mut out = io::stdout().lock();
@@ -32,11 +33,12 @@ pub(crate) fn with_stdout<T>(write: impl FnOnce(&mut io::StdoutLock<'static>, bo
     write(&mut stdout.lock(), is_terminal)
 }
 
-/// Write `text` and a newline to stderr, for `wmonad log`, which starts no
-/// log of its own.
+/// Write `text` and a newline to stderr, for what the compositor says
+/// before or without a log of its own: a refused command line, and
+/// `wmonad log`'s errors and notes.
 #[expect(
     clippy::disallowed_methods,
-    reason = "wmonad log's errors and notes are its output"
+    reason = "a refused command line and wmonad log's errors and notes are their output"
 )]
 pub(crate) fn show_error(text: &str) {
     let mut err = io::stderr().lock();

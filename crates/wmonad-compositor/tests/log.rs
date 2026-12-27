@@ -17,7 +17,7 @@ use test_assert::{assert_contains, assert_that};
 use wmonad_comp::log::{Level, LogRecord};
 use wmonad_test_support::binary::Binary;
 use wmonad_test_support::log::{bare, json_text, plain_text, wall0, write_session_log};
-use wmonad_test_support::process::cleared_command;
+use wmonad_test_support::process::{cleared_command, stderr_text, stdout_text};
 
 /// A record from the WM with `message`.
 fn record(message: &str) -> Arc<LogRecord> {
@@ -34,6 +34,7 @@ fn text(record: &LogRecord) -> String {
 
 /// Run `wmonad-compositor log` with `args` and its state folder `state`,
 /// in UTC and an otherwise cleared environment.
+#[track_caller]
 fn log(state: &Path, args: &[&str]) -> Output {
     cleared_command(env!("CARGO_BIN_EXE_wmonad-compositor"))
         .arg("log")
@@ -41,14 +42,6 @@ fn log(state: &Path, args: &[&str]) -> Output {
         .env("XDG_STATE_HOME", state)
         .output()
         .expect("run wmonad-compositor log")
-}
-
-fn stdout(output: &Output) -> String {
-    String::from_utf8(output.stdout.clone()).unwrap()
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8(output.stderr.clone()).unwrap()
 }
 
 /// Fail unless the run exited 0.
@@ -71,65 +64,74 @@ fn log_of(contents: &str, args: &[&str]) -> Output {
 }
 
 #[test]
-fn the_records_show_as_text_and_a_torn_line_is_named() {
+fn waits_the_records_show_as_text_and_a_torn_line_is_named() {
     let (a, b) = (record("a"), record("b"));
     let torn = "{\"seq\":2,\"mo\n";
     let output = log_of(&[json(&a), torn.to_owned(), json(&b)].concat(), &[]);
     succeeded(&output);
-    assert_eq!(stdout(&output), [text(&a), text(&b)].concat());
+    assert_eq!(stdout_text(&output), [text(&a), text(&b)].concat());
     assert_contains!(
         "the note on stderr",
         "wmonad log: warning: line 2 of ",
-        &stderr(&output)
+        &stderr_text(&output)
     );
     assert_contains!(
         "the note on stderr",
         "is not a log record and was left out.",
-        &stderr(&output)
+        &stderr_text(&output)
     );
 }
 
 #[test]
-fn json_and_last_print_the_newest_line_as_written() {
+fn waits_json_and_last_print_the_newest_line_as_written() {
     let (a, b) = (record("a"), record("b"));
     let output = log_of(&[json(&a), json(&b)].concat(), &["--json", "--last", "1"]);
     succeeded(&output);
-    assert_eq!(stdout(&output), json(&b));
-    assert_eq!(stderr(&output), "");
+    assert_eq!(stdout_text(&output), json(&b));
+    assert_eq!(stderr_text(&output), "");
 }
 
 #[test]
-fn no_log_yet_says_where_it_looked_and_fails() {
+fn waits_no_log_yet_says_where_it_looked_and_fails() {
     let state = tempfile::tempdir().unwrap();
     let output = log(state.path(), &[]);
     assert_eq!(output.status.code(), Some(1));
-    assert_eq!(stdout(&output), "");
-    let err = stderr(&output);
+    assert_eq!(stdout_text(&output), "");
+    let err = stderr_text(&output);
     assert_contains!("the error", "wmonad log: error: no session log at", &err);
     assert_contains!("the error", "wmonad/logs/latest.jsonl", &err);
     assert_contains!("the error", "wmonad --nested", &err);
 }
 
 #[test]
-fn a_wrong_flag_shows_the_usage_and_exits_2() {
+fn waits_a_wrong_flag_shows_the_usage_and_exits_2() {
     let state = tempfile::tempdir().unwrap();
     let output = log(state.path(), &["--tail"]);
     assert_eq!(output.status.code(), Some(2));
-    let err = stderr(&output);
-    assert_contains!("the error", "wmonad log has no flag '--tail'", &err);
-    assert_contains!("the error", "usage: wmonad log", &err);
+    let err = stderr_text(&output);
+    assert_contains!("the error", "unexpected argument '--tail'", &err);
+    assert_contains!("the error", "Usage: wmonad log", &err);
 }
 
 #[test]
-fn help_shows_the_usage() {
+fn waits_help_shows_the_usage() {
     let state = tempfile::tempdir().unwrap();
     let output = log(state.path(), &["--help"]);
     succeeded(&output);
-    assert_contains!(
-        "the help",
-        "usage: wmonad log [--follow] [--filter DIRECTIVES] [--json] [--last N] [--since SPAN]",
-        &stdout(&output)
-    );
+    let help = stdout_text(&output);
+    assert_contains!("the help", "Usage: wmonad log [OPTIONS]", &help);
+    for flag in [
+        "--follow",
+        "--filter",
+        "--json",
+        "--last",
+        "--since",
+        "--event",
+        "--since-event",
+        "--window",
+    ] {
+        assert_contains!("the help", flag, &help);
+    }
 }
 
 #[test]
@@ -156,6 +158,6 @@ fn waits_log_shows_the_running_sessions_ring() {
     assert_contains!(
         "the running session's log",
         "control socket listening",
-        &stdout(&output)
+        &stdout_text(&output)
     );
 }
