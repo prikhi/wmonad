@@ -96,33 +96,33 @@ withholdKeeps = withhold 0 [word, number, word] @?= ([number], [word, word])
 
 gateLogsOnce :: Assertion
 gateLogsOnce = do
-    let ((kept, logged), records) = runLogW warnFilter (gateCommands 0 False [word, number, word])
+    let ((kept, logged), made) = runLogW warnFilter (gateCommands 0 False [word, number, word])
     kept @?= [number]
     logged @?= True
-    map whole records @?= [(Warn, "wm.runtime", "the compositor's protocol version lacks a command the WM made; it is not sent", [Field "since" (UIntValue 1), Field "agreed" (UIntValue 0)])]
+    map whole made @?= [(Warn, "wm.runtime", "the compositor's protocol version lacks a command the WM made; it is not sent", [Field "since" (UIntValue 1), Field "agreed" (UIntValue 0)])]
   where
     whole record = (recordLevel record, targetText (recordTarget record), recordMessage record, recordFields record)
 
 gateLogsNoSecond :: Assertion
 gateLogsNoSecond = do
-    let ((kept, logged), records) = runLogW warnFilter (gateCommands 0 True [word, number, word])
+    let ((kept, logged), made) = runLogW warnFilter (gateCommands 0 True [word, number, word])
     kept @?= [number]
     logged @?= True
-    records @?= []
+    made @?= []
 
 gateAtAgreed :: Assertion
 gateAtAgreed = do
-    let ((kept, logged), records) = runLogW warnFilter (gateCommands 1 False [word, number, word])
+    let ((kept, logged), made) = runLogW warnFilter (gateCommands 1 False [word, number, word])
     kept @?= [word, number, word]
     logged @?= False
-    records @?= []
+    made @?= []
 
 gateNothingWithheld :: Assertion
 gateNothingWithheld = do
-    let ((kept, logged), records) = runLogW warnFilter (gateCommands 0 False [number])
+    let ((kept, logged), made) = runLogW warnFilter (gateCommands 0 False [number])
     kept @?= [number]
     logged @?= False
-    records @?= []
+    made @?= []
 
 cycleOf :: Word -> Word -> [S.Event] -> ByteString
 cycleOf seq_ now events = encodeFrame (S.ManageStart (fromIntegral seq_) (fromIntegral now) events Nothing)
