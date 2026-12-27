@@ -1,0 +1,5 @@
+# The tests a pull request adds or changes, which the test builds run many
+# times over (docs/agents/testing.md, "Stress runs"). This file lists none:
+# it is the default of the flake input stress-tests, so local builds and
+# master's run each test once. CI passes a pull request's own list, which
+# `xtask changed-tests` writes, with --override-input stress-tests.

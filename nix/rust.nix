@@ -7,6 +7,7 @@
       pkgs,
       lib,
       wmonad-trial,
+      stressTests,
       ...
     }:
     let
@@ -75,6 +76,24 @@
         doInstallCargoArtifacts = false;
       };
 
+      # The stress list's Rust tests, run many times over in the same build
+      # after the normal run, up to the cap (nix/stress.nix). A run that
+      # reaches the cap stops there and passes.
+      stressRust = lib.optionalString (stressTests.rust != [ ]) ''
+        echo "stress: ${toString (lib.length stressTests.rust)} Rust tests, ${toString stressTests.runs} runs each, a ${toString stressTests.capSeconds} s cap"
+        if timeout ${toString stressTests.capSeconds} cargo nextest run ''${CARGO_PROFILE:+--cargo-profile $CARGO_PROFILE} --workspace --locked --no-tests=warn --stress-count ${toString stressTests.runs} -E ${
+          lib.escapeShellArg (lib.concatMapStringsSep " | " (name: "test(/(^|::)${name}$/)") stressTests.rust)
+        }; then
+          echo "stress: every Rust run passed"
+        else
+          status=$?
+          if [ "$status" -ne 124 ]; then
+            exit "$status"
+          fi
+          echo "stress: the Rust loop reached the cap; every run until then passed"
+        fi
+      '';
+
       # The workspace's tests, with the committed lock file. A run that
       # finds no test fails.
       wmonad-crates = craneLib.cargoNextest (
@@ -98,7 +117,7 @@
           # tango's benchmarks cannot run under nextest (ADR 0039), so
           # each bench binary runs once here (`solo -s 1`), and one that
           # cannot run fails the check. A run that finds no binary fails.
-          postCheck = ''
+          postCheck = stressRust + ''
             cargo test --workspace --locked --benches --no-run 2>&1 |
               sed -n 's|^ *Executable benches/.*\.rs (\(.*\))$|\1|p' >bench-binaries
             test -s bench-binaries

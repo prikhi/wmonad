@@ -162,6 +162,7 @@
         "jscpd": "jscpd",
         "nixpkgs": "nixpkgs",
         "rust-overlay": "rust-overlay",
+        "stress-tests": "stress-tests",
         "treefmt-nix": "treefmt-nix"
       }
     },
@@ -201,6 +202,18 @@
         "repo": "rust-overlay",
         "type": "github"
       }
+    },
+    "stress-tests": {
+      "flake": false,
+      "locked": {
+        "path": "./nix/stress-tests",
+        "type": "path"
+      },
+      "original": {
+        "path": "./nix/stress-tests",
+        "type": "path"
+      },
+      "parent": []
     },
     "systems": {
       "locked": {

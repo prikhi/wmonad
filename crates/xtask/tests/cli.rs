@@ -458,6 +458,31 @@ fn waits_lint_settings_changed_answers_on_stdout() {
 }
 
 #[test]
+fn waits_changed_tests_lists_the_branch_s_tests_or_says_why_it_cannot() {
+    let repo = Repo::init();
+    repo.commit(&[("src/lib.rs", "fn helper() {}\n")], "base");
+    repo.git(&["checkout", "-q", "-b", "topic"]);
+    repo.commit(
+        &[("src/lib.rs", "fn helper() {}\n\n#[test]\nfn added() {}\n")],
+        "test",
+    );
+    let listed = xtask_in(Some(repo.path()), &["changed-tests", "master"]);
+    assert_exit!("the run on a branch that adds a test", 0, &listed);
+    assert_eq!(
+        String::from_utf8_lossy(&listed.stdout),
+        "# The tests the branch adds or changes (xtask changed-tests).\nrust added\n"
+    );
+    let broken = xtask_in(Some(repo.path()), &["changed-tests", "nope"]);
+    assert_exit!("the run against a base that is not there", 2, &broken);
+    assert_eq!(String::from_utf8_lossy(&broken.stdout), "");
+    assert_starts_with!(
+        "what the run printed as errors",
+        "changed-tests: could not run: ",
+        &String::from_utf8_lossy(&broken.stderr)
+    );
+}
+
+#[test]
 fn waits_mutate_configs_runs_on_the_root_it_is_given() {
     let dir = tree(&[
         (".hlint.yaml", "# No entries.\n"),

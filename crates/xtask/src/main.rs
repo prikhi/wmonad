@@ -8,6 +8,7 @@
 
 #![forbid(unsafe_code)]
 
+mod changed_tests;
 mod checks;
 mod codegen;
 mod console;
@@ -61,6 +62,12 @@ enum Task {
     /// a lint setting, `checks/` or what the lint mutants depend on since
     /// it left BASE, and `no` when not.
     LintSettingsChanged {
+        /// The branch this one merges into, such as origin/master.
+        base: String,
+    },
+    /// Print the tests the branch adds or changes since it left BASE, one
+    /// per line, for CI's stress loop: `rust NAME` or `haskell LABEL`.
+    ChangedTests {
         /// The branch this one merges into, such as origin/master.
         base: String,
     },
@@ -124,6 +131,13 @@ fn run(task: Task) -> ExitCode {
                 Err(err) => fail("lint-settings-changed", LINT_RULES, err),
             }
         }
+        Task::ChangedTests { base } => match changed_tests::run(Path::new("."), &base) {
+            Ok(found) => match console::answer(&found.render()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => fail("changed-tests", STRESS_RULES, err),
+            },
+            Err(err) => fail("changed-tests", STRESS_RULES, err),
+        },
         Task::Gen { root } => match codegen::run(&root, &System) {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => fail("gen", GEN_RULES, err),
@@ -142,6 +156,11 @@ const BUDGET_RULES: Rules = Rules {
 const LINT_RULES: Rules = Rules {
     file: "docs/agents/testing.md",
     section: Some("Rules"),
+};
+/// The rules of `changed-tests`.
+const STRESS_RULES: Rules = Rules {
+    file: "docs/agents/testing.md",
+    section: Some("Stress runs"),
 };
 /// The rules of `gen`.
 const GEN_RULES: Rules = Rules {
