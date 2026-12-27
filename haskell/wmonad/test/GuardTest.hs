@@ -5,11 +5,15 @@
 module GuardTest (tests) where
 
 import Control.Exception (AsyncException (StackOverflow, ThreadKilled), throw, try)
-import Test.Assert (assertJust_, assertMatch_, matching, throwsWhenForced)
+import Data.ByteString qualified as ByteString
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
+import Test.Assert (assertJust_, assertMatch_, assertNothing, matching, throwsWhenForced)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Core.Log
-import WMonad.Runtime.Log (guardRecord, messageThrew)
+import WMonad.Runtime.Log (cutToFit, guardRecord, messageThrew)
 
 tests :: TestTree
 tests =
@@ -23,6 +27,15 @@ tests =
         , testCase "the warning names what threw and keeps the record's place" warningShape
         , testCase "a stack overflow is the record's fault" overflow
         , testCase "an asynchronous exception is thrown on" asyncOn
+        , testCase "a record that fits is not cut" cutFits
+        , testCase "the longest text is cut, and only it, with the length it had" cutLongest
+        , testCase "a cut keeps whole characters, as many as fit" cutWholeCharacters
+        , testCase "a cut keeps whole three- and four-byte characters" cutWideCharacters
+        , testCase "a long message is cut and marked as message_bytes" cutMessage
+        , testCase "texts are cut to one cap, so a short one stays whole" cutSeveral
+        , testCase "two fields of one name are each cut and marked" cutSameName
+        , testCase "a record of many texts is cut to one cap" cutMany
+        , testCase "a record that cannot fit with every text cut is not cut" cutCannotFit
         ]
 
 record :: [Field] -> LogRecord
@@ -90,3 +103,90 @@ asyncOn :: Assertion
 asyncOn = do
     result <- try (guardRecord (record []){recordMessage = throw ThreadKilled})
     assertMatch_ "the guard of a message that throws ThreadKilled" (matching "ThreadKilled, thrown on" (\case Left ThreadKilled -> Just (); _ -> Nothing)) result
+
+{- | A size that counts each text's UTF-8 bytes and eight bytes for each
+other value, as a stand-in for the wire's, so the tests can work out by
+hand what fits.
+-}
+sizeOf :: LogRecord -> Int
+sizeOf r = bytes (recordMessage r) + sum [bytes name + valueBytes value | Field name value <- recordFields r]
+  where
+    valueBytes = \case
+        TextValue text -> bytes text
+        _ -> 8
+
+bytes :: Text -> Int
+bytes = ByteString.length . encodeUtf8
+
+cutFits :: Assertion
+cutFits = do
+    let small = record [Field "rule" (TextValue "firefox")]
+    -- 7 + 4 + 7 bytes, exactly the budget: as it is.
+    cutToFit sizeOf 18 small @?= Just small
+
+cutLongest :: Assertion
+cutLongest = do
+    let long = record [Field "note" (TextValue (Text.replicate 500 "y")), Field "rule" (TextValue "firefox")]
+    -- "matched" 7, "note" 4 and its text, "rule" 4 and "firefox" 7, then
+    -- note_bytes 10 and its 8: 40 bytes besides the note's text, so 60 of it fit.
+    cutToFit sizeOf 100 long
+        @?= Just (record [Field "note" (TextValue (Text.replicate 60 "y")), Field "rule" (TextValue "firefox"), Field "note_bytes" (UIntValue 500)])
+
+cutWholeCharacters :: Assertion
+cutWholeCharacters = do
+    -- Two bytes for each: 9000 of them take 18000.
+    let wide = record [Field "f" (TextValue (Text.replicate 9000 "é"))]
+    -- 7 + 1 + f_bytes 7 + its 8 = 23 bytes besides the text: 977 bytes are
+    -- left, 488 whole characters, and the half of one more is not cut in.
+    cutToFit sizeOf 1000 wide @?= Just (record [Field "f" (TextValue (Text.replicate 488 "é")), Field "f_bytes" (UIntValue 18000)])
+
+cutWideCharacters :: Assertion
+cutWideCharacters = do
+    -- Three bytes for each ideograph, four for each emoji.
+    let mixed = record [Field "f" (TextValue (Text.replicate 300 "日😀"))]
+    -- 23 bytes besides the text, as above: 77 are left, eleven pairs of 7
+    -- bytes, and the ideograph of a twelfth would pass the cap.
+    cutToFit sizeOf 100 mixed @?= Just (record [Field "f" (TextValue (Text.replicate 11 "日😀")), Field "f_bytes" (UIntValue 2100)])
+    -- One byte less for the cap: the last emoji no longer fits, its ideograph does.
+    cutToFit sizeOf 99 mixed @?= Just (record [Field "f" (TextValue (Text.replicate 10 "日😀" <> "日")), Field "f_bytes" (UIntValue 2100)])
+
+cutMessage :: Assertion
+cutMessage = do
+    let loud = LogRecord Info (target "user.rules") (Text.replicate 5000 "m") [Field "rule" (TextValue "firefox")] Nothing
+    -- "rule" and "firefox" 11, message_bytes 13 and its 8: 32 bytes, so
+    -- 68 of the message fit.
+    cutToFit sizeOf 100 loud
+        @?= Just (LogRecord Info (target "user.rules") (Text.replicate 68 "m") [Field "rule" (TextValue "firefox"), Field "message_bytes" (UIntValue 5000)] Nothing)
+
+cutSeveral :: Assertion
+cutSeveral = do
+    let two = record [Field "a" (TextValue (Text.replicate 300 "a")), Field "b" (TextValue (Text.replicate 200 "b")), Field "c" (TextValue "ccc")]
+    -- 7 + "a" 1 + "b" 1 + "c" 1 + "ccc" 3, a_bytes 7 + 8, b_bytes 7 + 8 =
+    -- 43 bytes besides a and b: they share 57, so both are cut to 28, and
+    -- c, shorter than that, stays whole.
+    cutToFit sizeOf 100 two
+        @?= Just (record [Field "a" (TextValue (Text.replicate 28 "a")), Field "b" (TextValue (Text.replicate 28 "b")), Field "c" (TextValue "ccc"), Field "a_bytes" (UIntValue 300), Field "b_bytes" (UIntValue 200)])
+
+cutCannotFit :: Assertion
+cutCannotFit = do
+    -- A thousand counts take 8000 bytes and hold no text to cut.
+    let counts = record [Field "n" (UIntValue (fromIntegral n)) | n <- [1 .. 1000 :: Int]]
+    assertNothing "the record of a thousand counts, cut to fit 1000 bytes" (cutToFit sizeOf 1000 counts)
+    -- Positive control: under a budget it fits, it goes as it is.
+    cutToFit sizeOf 10000 counts @?= Just counts
+
+cutSameName :: Assertion
+cutSameName = do
+    let twins = record [Field "k" (TextValue (Text.replicate 300 "x")), Field "k" (TextValue (Text.replicate 100 "y"))]
+    -- 7 + "k" 1 twice, k_bytes 7 + 8 twice = 39 bytes besides the texts:
+    -- the two share 61, so each is cut to 30, with a mark of its own.
+    cutToFit sizeOf 100 twins
+        @?= Just (record [Field "k" (TextValue (Text.replicate 30 "x")), Field "k" (TextValue (Text.replicate 30 "y")), Field "k_bytes" (UIntValue 300), Field "k_bytes" (UIntValue 100)])
+
+cutMany :: Assertion
+cutMany = do
+    let many = record [Field "f" (TextValue (Text.replicate 100 "z")) | _ <- [1 .. 400 :: Int]]
+    -- Each field takes "f" 1, its text and f_bytes 7 + 8 once cut: with the
+    -- message's 7, a budget of 16352 leaves 40 bytes a field, 24 of them text.
+    cutToFit sizeOf 16352 many
+        @?= Just (record ([Field "f" (TextValue (Text.replicate 24 "z")) | _ <- [1 .. 400 :: Int]] <> [Field "f_bytes" (UIntValue 100) | _ <- [1 .. 400 :: Int]]))

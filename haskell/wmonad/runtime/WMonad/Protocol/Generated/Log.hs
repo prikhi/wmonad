@@ -172,7 +172,7 @@ data LogBatch = LogBatch
     -- ^ The records, oldest first.
     , logBatchDropped :: !Word64
     {- ^ How many records the WM dropped since its last batch, because its
-    queue was full.
+    queue was full or a record was too big to send even cut.
     -}
     , logBatchFilterGeneration :: !Word64
     -- ^ The generation of the filter the records were made under.

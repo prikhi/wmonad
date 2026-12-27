@@ -752,7 +752,7 @@ the caps below (ADR 0038).
 | Cycles in flight | 1 | events coalesce into the next `ManageStart` |
 | Bound keys during a cycle | 64-entry inbox | input held until the cycle ends, released at the soft deadline |
 | Compositor to WM buffer | 32 MiB, two frames at the 16 MiB cap | WM treated as hung |
-| WM log output | 16 KiB per batch, 64 KiB per cycle, 4096-record queue | drop oldest, count in `dropped` |
+| WM log output | 16 KiB per batch, 64 KiB per cycle, 4096-record queue | drop oldest, count in `dropped`; a record bigger than a batch is cut to fit, its longest texts first, each marked by a `NAME_bytes` field; one that cannot fit even cut is dropped and counted |
 | Log hub ring | 10000 records or 4 MiB | drop oldest |
 | Each log record's message | 16 KiB | cut at a character boundary, `message_bytes` gives its length |
 | Each log sink's queue, one thread per sink | 8192 records or 4 MiB | drop oldest, then a `comp.log` warning with the count |

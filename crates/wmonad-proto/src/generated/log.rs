@@ -232,7 +232,7 @@ pub struct LogBatch {
     /// The records, oldest first.
     pub records: Vec<LogRecord>,
     /// How many records the WM dropped since its last batch, because its
-    /// queue was full.
+    /// queue was full or a record was too big to send even cut.
     pub dropped: u64,
     /// The generation of the filter the records were made under.
     pub filter_generation: u64,

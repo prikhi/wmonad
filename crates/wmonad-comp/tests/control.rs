@@ -1155,7 +1155,9 @@ fn waits_the_warnings_about_a_wm_batch_are_kept_under_any_filter() {
     assert_ok!("the dispatch", fixture.headless.dispatch());
     assert_eq!(
         ring_messages(&hub),
-        ["the WM dropped log records: its queue was full"]
+        [
+            "the WM dropped log records: its queue was full, or a record was too big to send even cut"
+        ]
     );
 }
 
