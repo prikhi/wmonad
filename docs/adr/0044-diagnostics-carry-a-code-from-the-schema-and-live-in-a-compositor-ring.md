@@ -9,8 +9,9 @@ Accepted
 `docs/architecture.md` section 9 makes diagnostics "a separate, stronger
 channel": typed values with stable codes, kept in a compositor ring that
 survives WM restarts, shown on the banner when severe and mirrored into the
-log. In section 2.4 a repeat within 30 s bumps the banner's counter, and
-warnings only count in the status feed. In section 5.1 a guard forces each
+log. Section 2.4 gave each error a banner, at most three, bumped a banner's
+counter on a repeat within 30 s, and counted warnings only in the status
+feed. In section 5.1 a guard forces each
 step under `try` and a time budget. Issue #50 builds them. The issues
 numbered #51, #52, #53, #57 and #70 add codes or show them. Nothing yet
 says what a code
@@ -23,7 +24,8 @@ toward the "elm compiler errors" standard he set for every message. One
 banner per error left a user who fixed three to find three more: "you could
 get through all 3, reload, and then get 3 more to fix when you thought
 you've finished already". He also asked that the stack's place be any of
-nine, not only the corners. His word on the result: "sure".
+nine, not only the corners. His word on the proposal, with that change:
+"sure but it shouldn't just be corners".
 
 ## Decision
 
@@ -40,7 +42,8 @@ documentation page names the number (#73's check holds each code to one).
 next, which every diagnostic must say. It may also carry a source location
 (file and line) and a subject (a binding's, rule's or layout's name). It may
 carry another tool's output, such as GHC's, kept in that tool's own words. There
-are two severities, error and warning. A config load reports every error
+are two severities, error and warning, which ui.md's message types call
+failure and warning. A config load reports every error
 it finds in one pass. Two diagnostics are the same when code, location and
 subject agree: a repeat within 30 s bumps the first one's count instead of
 adding another.
@@ -51,9 +54,10 @@ error or any warning is not shown, one more notice counts them and names
 the command, as in "4 more errors and 2 warnings: run `wmonad msg errors`".
 Warnings show only there. The notices stack at one of nine places, top,
 middle or bottom crossed with left, center or right. The place is a config
-value, and the compositor keeps the last one a WM sent. A broken build never
-replaces the running WM, so the last good config's place stays. With no
-config, the stock WM sends the default.
+value, and the compositor keeps the last one a WM sent. Before any WM has
+sent one, the compositor uses the same default the stock WM sends. A
+broken build never replaces the running WM, so the last good config's
+place stays. With no config, the stock WM sends the default.
 
 **The WM sends its own** in a `Diagnostic` message on the session socket,
 in the next minor version, gated on the agreed version (#640). The
@@ -61,15 +65,17 @@ compositor raises its own (a build failure, a WM crash, a protocol
 mismatch) the same way. Both land in one ring in the compositor, beside
 the log ring, bounded at 256 diagnostics, the oldest dropped and counted.
 Each also writes one log record at its severity with the `code` field.
-`wmonad msg errors` lists the ring, newest last. `SpawnFailed` comes back
-to the WM with #52's spawn.
+`wmonad msg errors` lists the ring, newest last. The schema gains
+`SpawnFailed` (compositor to WM) beside `Diagnostic`, and #52's spawn sends
+it.
 
 **The step guard** forces each step under `try` and a time budget. A step
 that throws or passes its budget is dropped whole, with an error
 diagnostic naming the step. The budget is a config value, 50 ms by
-default. A fault budget, also a config value, counts dropped steps: after
-10 in 60 s, the WM drops further steps of the same subject until the 60 s
-end, with one warning. The front door builds configs with
+default. A fault budget, also a config value, counts dropped steps per
+subject: after 10 of one subject in 60 s, the WM drops that subject's
+further steps until the 60 s end, with one warning. The front door builds
+configs with
 `-fno-omit-yields` so the time budget can interrupt a loop that does not
 allocate.
 
@@ -91,7 +97,8 @@ allocate.
   ADR 0040 measured the slowest whole cycle of a 100-window model at
   11.4 ms at one capability. That is under the 50 ms step budget, and its
   soft deadline of 100 ms stays above both.
-- Thin: no real config has run under the guard. Tripwire: a step of a real
+- Not measured: no real config has run under the guard yet, and both
+  budgets are config values. Tripwire: a step of a real
   config dropped for its time budget, or a ring that drops diagnostics in
   a day's session, reopens the numbers.
 
