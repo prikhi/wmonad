@@ -45,6 +45,10 @@ const DRAWS_PER_CYCLE: u64 = 2;
 /// all of them together below the harness's 30 s for a `waits_` test.
 const WAIT: Duration = Duration::from_secs(10);
 
+/// How long a compositor that answered nothing may take to exit and say
+/// why, before the test reads its stderr anyway.
+const EXIT_WAIT: Duration = Duration::from_secs(5);
+
 /// The WM, when the test starts this binary as one; else nothing.
 #[test]
 #[ignore = "the test's WM: the test starts this binary again to run it"]
@@ -166,9 +170,15 @@ fn reads_the_wm_answer_between_frames(mut host: Host) {
         )
     }))
     .unwrap_or_else(|_| {
-        let status = compositor.wait();
+        // A compositor that hangs never exits, so the wait is bounded; one
+        // whose window cannot open closes the connection first and writes
+        // why just after. Dropping it at the panic kills it.
+        let how = compositor.exited_within(EXIT_WAIT).map_or_else(
+            || "still runs and answered nothing".to_owned(),
+            |status| format!("went away ({status})"),
+        );
         panic!(
-            "the compositor went away ({status:?}); its stderr:\n{}\nthe host's stderr:\n{}\nLD_LIBRARY_PATH set: {}",
+            "the compositor {how}; its stderr:\n{}\nthe host's stderr:\n{}\nLD_LIBRARY_PATH set: {}",
             compositor.stderr(),
             host.stderr(),
             std::env::var_os("LD_LIBRARY_PATH").is_some()

@@ -115,6 +115,12 @@ impl Binary {
         }
     }
 
+    /// The compositor's exit status once it exits, waiting up to `wait` for
+    /// it; none while it still runs then.
+    pub fn exited_within(&mut self, wait: Duration) -> Option<ExitStatus> {
+        self.running.exited_within(wait)
+    }
+
     /// Wait for the compositor to exit.
     ///
     /// # Errors

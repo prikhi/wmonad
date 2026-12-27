@@ -58,6 +58,24 @@ impl Running {
             .and_then(|child| child.try_wait().ok().flatten())
     }
 
+    /// The exit status once the child exits, waiting up to `wait` for it;
+    /// none while it still runs then.
+    pub fn exited_within(&mut self, wait: Duration) -> Option<ExitStatus> {
+        if let Some(status) = self.exited() {
+            return Some(status);
+        }
+        let pid = self
+            .0
+            .as_ref()
+            .and_then(|child| i32::try_from(child.id()).ok())
+            .and_then(rustix::process::Pid::from_raw)?;
+        // The process's file descriptor turns readable when it exits.
+        if let Ok(fd) = rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::empty()) {
+            readable(&fd, wait);
+        }
+        self.exited()
+    }
+
     /// The child's stdout, if it was piped and not taken already.
     pub fn take_stdout(&mut self) -> Option<std::process::ChildStdout> {
         self.0.as_mut().and_then(|child| child.stdout.take())
