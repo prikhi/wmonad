@@ -141,15 +141,16 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
 ## Stress runs
 
 CI on a pull request runs each test that the pull request adds or changes
-30 more times, inside the Nix test builds. Each run ends a test after 30
-seconds. No new run starts once 2 minutes have passed, counted apart for
+30 more times, inside the Nix test builds. A test still running after 30
+seconds is ended and fails its run. No new run starts once 2 minutes have passed, counted apart for
 the Rust and the Haskell tests. A failure names the test and its run.
 
 - `xtask changed-tests BASE` lists the tests. A Rust test counts when the
-  branch edits its function or its attributes. A tasty test counts when
-  the branch edits its entry, or a top-level binding that its entry names.
-  A helper that a Rust test calls does not count, and neither does a
-  tasty test whose label is built at run time.
+  branch edits its function, its attributes or the comments right above
+  it. A tasty test counts when the branch edits its entry, or a top-level
+  binding named on the line of its label. A helper that a Rust test calls
+  does not count, and neither does a tasty test whose label is built at
+  run time. An ignored Rust test is not run.
 - To run the loop yourself, write that list to a file and run
   `nix flake check --override-input stress-tests path:FILE`.
 
@@ -167,9 +168,13 @@ the Rust and the Haskell tests. A failure names the test and its run.
 ## Measuring
 
 Coverage and benchmarks are measured, and neither is a target: a number
-is a signal for the reviewer, and nobody reshapes code to move it. The
-tools, the recipes, the pull request report and how to write a benchmark
-are in `ref/measuring.md`.
+is a signal for the reviewer, and nobody reshapes code to move it.
+
+- Every hot path has a benchmark: a manage cycle, layouts over many
+  windows, codec encode and decode, and the log path.
+- A benchmark that cannot run fails the run.
+- The tools, the recipes, the pull request report and how to write a
+  benchmark are in `ref/measuring.md`.
 
 ## Turning a bug into a test
 
