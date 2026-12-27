@@ -115,6 +115,12 @@ impl Binary {
         }
     }
 
+    /// The compositor's exit status if it has exited, without waiting; none
+    /// while it still runs.
+    pub fn exited(&mut self) -> Option<ExitStatus> {
+        self.running.exited()
+    }
+
     /// Wait for the compositor to exit.
     ///
     /// # Errors

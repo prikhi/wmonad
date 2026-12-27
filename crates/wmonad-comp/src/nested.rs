@@ -69,6 +69,7 @@ pub fn run(wiring: Wiring, chords: ReservedChords) -> Result<(), NestedError> {
     let handle = event_loop.handle();
     let served = serve(&handle, &mut session, wiring, true, NestedError::Wayland)?;
 
+    info!("opening the nested window");
     let (mut backend, window_events) = winit::init_from_attributes::<GlesRenderer>(
         WindowAttributes::default()
             .with_surface_size(LogicalSize::new(1280.0, 800.0))
@@ -87,6 +88,7 @@ pub fn run(wiring: Wiring, chords: ReservedChords) -> Result<(), NestedError> {
     // them, and on a slower one the extra frames with nothing new are not
     // shown.
     let period = frame_period(fastest_refresh(desktop_refreshes(&backend)));
+    info!("the nested window is open; reading its renderer's dmabuf formats");
     let formats = backend.renderer().dmabuf_formats();
     let backend = Rc::new(RefCell::new(backend));
     let importing = Rc::clone(&backend);

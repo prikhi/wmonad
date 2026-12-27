@@ -166,9 +166,14 @@ fn reads_the_wm_answer_between_frames(mut host: Host) {
         )
     }))
     .unwrap_or_else(|_| {
-        let status = compositor.wait();
+        // A compositor that hangs never exits, so its state is read, not
+        // waited for; dropping it at the panic kills it.
+        let how = compositor.exited().map_or_else(
+            || "still runs and answered nothing".to_owned(),
+            |status| format!("went away ({status})"),
+        );
         panic!(
-            "the compositor went away ({status:?}); its stderr:\n{}\nthe host's stderr:\n{}\nLD_LIBRARY_PATH set: {}",
+            "the compositor {how}; its stderr:\n{}\nthe host's stderr:\n{}\nLD_LIBRARY_PATH set: {}",
             compositor.stderr(),
             host.stderr(),
             std::env::var_os("LD_LIBRARY_PATH").is_some()
