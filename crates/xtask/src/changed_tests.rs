@@ -219,10 +219,22 @@ fn indentation(line: &str) -> usize {
     line.len() - line.trim_start().len()
 }
 
-/// A tasty entry with its label: a function whose name starts with `test`
-/// or `golden`, such as `testCase` or `testProperty`, then a string.
+/// A function applied to a string literal: the candidate tasty entries.
 static TASTY_ENTRY: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r#"\b((?:test|golden)[A-Za-z0-9_']*)\s+"((?:[^"\\]|\\.)*)""#));
+    LazyLock::new(|| pattern(r#"\b([a-z_][A-Za-z0-9_']*)\s+"((?:[^"\\]|\\.)*)""#));
+
+/// Whether a function named `name` makes a tasty test from the label
+/// after it: its name starts with `test` or `golden`, as `testCase` and
+/// `goldenVsString` do, or ends with `Golden`, `Test` or `Property`, as
+/// the shared `typedGolden` does. `testGroup` names a group, not a test.
+fn makes_test(name: &str) -> bool {
+    name != "testGroup"
+        && (name.starts_with("test")
+            || name.starts_with("golden")
+            || name.ends_with("Golden")
+            || name.ends_with("Test")
+            || name.ends_with("Property"))
+}
 
 /// A top-level Haskell declaration's name, at the start of a line.
 static HASKELL_TOP: LazyLock<Regex> = LazyLock::new(|| pattern("^([a-z_][A-Za-z0-9_']*)"));
@@ -232,11 +244,7 @@ static HASKELL_TOP: LazyLock<Regex> = LazyLock::new(|| pattern("^([a-z_][A-Za-z0
 fn labels(line: &str) -> Vec<String> {
     TASTY_ENTRY
         .captures_iter(line)
-        .filter(|found| {
-            found
-                .get(1)
-                .is_some_and(|name| name.as_str() != "testGroup")
-        })
+        .filter(|found| found.get(1).is_some_and(|name| makes_test(name.as_str())))
         .filter_map(|found| {
             found
                 .get(2)
@@ -256,10 +264,15 @@ struct Binding {
 /// its first line at column 0 to the next line at column 0 that names
 /// another, or that is no binding at all, such as a comment.
 fn bindings(lines: &[&str]) -> Vec<Binding> {
+    let open = in_block_comment(lines);
     let marks: Vec<(usize, Option<&str>)> = lines
         .iter()
         .enumerate()
-        .filter(|(_, line)| !line.is_empty() && !line.starts_with(char::is_whitespace))
+        .filter(|&(at, line)| {
+            !line.is_empty()
+                && !line.starts_with(char::is_whitespace)
+                && !open.get(at).copied().unwrap_or_default()
+        })
         .map(|(at, line)| (at, top_name(line)))
         .collect();
     let mut found = Vec::new();
@@ -286,6 +299,56 @@ fn bindings(lines: &[&str]) -> Vec<Binding> {
         });
     }
     found
+}
+
+/// For each of `lines`, whether it starts inside a `{- -}` comment, which
+/// may nest.
+fn in_block_comment(lines: &[&str]) -> Vec<bool> {
+    let mut depth = 0_usize;
+    lines
+        .iter()
+        .map(|line| {
+            let inside = depth > 0;
+            let mut rest = *line;
+            while let Some(at) = rest.find(['{', '-']) {
+                let tail = rest.get(at..).unwrap_or_default();
+                if tail.starts_with("{-") {
+                    depth += 1;
+                } else if tail.starts_with("-}") {
+                    depth = depth.saturating_sub(1);
+                } else {
+                    rest = tail.get(1..).unwrap_or_default();
+                    continue;
+                }
+                rest = tail.get(2..).unwrap_or_default();
+            }
+            inside
+        })
+        .collect()
+}
+
+/// `line` with each string literal's text taken out, so a word inside a
+/// label is not taken for a name the code uses.
+fn outside_strings(line: &str) -> String {
+    let mut kept = String::new();
+    let mut in_string = false;
+    let mut escaped = false;
+    for c in line.chars() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_string = false;
+                kept.push(c);
+            }
+        } else {
+            in_string = c == '"';
+            kept.push(c);
+        }
+    }
+    kept
 }
 
 /// The name a line at column 0 declares, or none for a line that declares
@@ -344,7 +407,8 @@ fn haskell_tests(text: &str, changed: &BTreeSet<usize>) -> BTreeSet<String> {
             .collect();
         if inside.is_empty() {
             for (i, entry) in lines.iter().enumerate() {
-                if !binding.lines.contains(&i) && names_word(entry, &binding.name) {
+                if !binding.lines.contains(&i) && names_word(&outside_strings(entry), &binding.name)
+                {
                     names.extend(labels(entry));
                 }
             }
@@ -518,6 +582,45 @@ mod tests {
             .map(|b| (b.name.as_str(), b.lines.clone()))
             .collect();
         assert_eq!(spans, [("f", 0..4), ("g", 5..7), ("h", 7..8)]);
+    }
+
+    #[test]
+    fn a_comment_block_at_column_zero_declares_nothing() {
+        let lines = [
+            "{- | The tests.",
+            "the text goes on {- nested -}",
+            "still -}",
+            "tests = x",
+            "{-",
+            "f = 1",
+            "-}",
+            "g = 2",
+        ];
+        let found = bindings(&lines);
+        let names: Vec<&str> = found.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(names, ["tests", "g"]);
+        assert_eq!(
+            in_block_comment(&lines),
+            [false, true, true, false, false, true, true, false]
+        );
+    }
+
+    #[test]
+    fn a_word_inside_a_label_is_no_use_of_a_binding() {
+        let text = "tests =\n    testGroup\n        \"G\"\n        [ testCase \"the helper\" x\n        , testCase \"uses\" helper\n        ]\n\nhelper :: Assertion\nhelper = pure ()\n";
+        assert_eq!(haskell_tests(text, &at(&[9])), named(&["uses"]));
+        assert_eq!(outside_strings(r#"a "b \" c" d"#), r#"a "" d"#);
+    }
+
+    #[test]
+    fn helpers_named_for_tests_make_tests() {
+        assert_eq!(labels("typedGolden \"pinned\" f"), ["pinned"]);
+        assert_eq!(labels("layoutTest \"t\" x"), ["t"]);
+        assert_eq!(labels("modelProperty \"p\" x"), ["p"]);
+        assert_eq!(labels("putStrLn \"no\""), Vec::<String>::new());
+        assert!(!makes_test("testGroup"));
+        assert!(!makes_test("attest"));
+        assert!(makes_test("goldenVsString"));
     }
 
     #[test]

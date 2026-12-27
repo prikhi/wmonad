@@ -9,11 +9,13 @@ _: {
       ...
     }:
     let
-      # The stress list's Haskell tests, by label, run many times over in
-      # the package's build after its tests, up to the cap (nix/stress.nix).
-      # Each test suite of the cabal file whose tests match runs; a list
-      # that matches no test
-      # fails, so a label the list misread cannot pass unseen.
+      # The stress list's Haskell tests, by label, run again and again in
+      # the package's build after its tests (nix/stress.nix): up to the set
+      # number of runs, and no new run once the cap, shared by the test
+      # suites, has passed. Each test ends after 30 s, so a test that hangs
+      # fails there. Each test suite of the cabal file whose tests match
+      # runs; a list that matches no test fails, so a label the list misread
+      # cannot pass unseen.
       stressPattern = lib.concatMapStringsSep " || " (
         label: "$NF == \"${lib.escape [ "\\" "\"" ] label}\""
       ) stressTests.haskell;
@@ -21,15 +23,15 @@ _: {
         echo "stress: ${toString (lib.length stressTests.haskell)} Haskell tests, ${toString stressTests.runs} runs each, a ${toString stressTests.capSeconds} s cap"
         export TASTY_PATTERN=${lib.escapeShellArg stressPattern}
         matched=0
+        start=$SECONDS
         for suite in $(sed -n 's/^test-suite \([^ ]*\).*/\1/p' ./*.cabal); do
           count=$("dist/build/$suite/$suite" --list-tests | wc -l)
           test "$count" -gt 0 || continue
           matched=$((matched + count))
           run=0
-          start=$SECONDS
           while [ "$run" -lt ${toString stressTests.runs} ] && [ $((SECONDS - start)) -lt ${toString stressTests.capSeconds} ]; do
             run=$((run + 1))
-            if ! "dist/build/$suite/$suite" --hide-successes >stress.log 2>&1; then
+            if ! "dist/build/$suite/$suite" --hide-successes --timeout 30s >stress.log 2>&1; then
               cat stress.log
               echo "stress: $suite run $run of ${toString stressTests.runs} failed"
               exit 1
@@ -43,6 +45,7 @@ _: {
           exit 1
         fi
       '';
+
       # The Haskell package set with the wmonad package in it. Its build
       # adds -Werror, which the cabal file never sets.
       haskellPackages = pkgs.haskellPackages.extend (

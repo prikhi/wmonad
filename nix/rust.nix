@@ -76,21 +76,33 @@
         doInstallCargoArtifacts = false;
       };
 
-      # The stress list's Rust tests, run many times over in the same build
-      # after the normal run, up to the cap (nix/stress.nix). A run that
-      # reaches the cap stops there and passes.
+      # The stress list's Rust tests, run again and again in the same build
+      # after the normal run (nix/stress.nix): up to the set number of runs,
+      # and no new run once the cap has passed. Each run uses nextest's
+      # stress profile, which ends a test after 30 s, so a test that hangs
+      # fails there. A listed test that is ignored runs nowhere and is
+      # skipped.
       stressRust = lib.optionalString (stressTests.rust != [ ]) ''
         echo "stress: ${toString (lib.length stressTests.rust)} Rust tests, ${toString stressTests.runs} runs each, a ${toString stressTests.capSeconds} s cap"
-        if timeout ${toString stressTests.capSeconds} cargo nextest run ''${CARGO_PROFILE:+--cargo-profile $CARGO_PROFILE} --workspace --locked --no-tests=warn --stress-count ${toString stressTests.runs} -E ${
+        filter=${
           lib.escapeShellArg (lib.concatMapStringsSep " | " (name: "test(/(^|::)${name}$/)") stressTests.rust)
-        }; then
-          echo "stress: every Rust run passed"
+        }
+        nextest_args=(''${CARGO_PROFILE:+--cargo-profile "$CARGO_PROFILE"} --workspace --locked -E "$filter")
+        count=$(cargo nextest list "''${nextest_args[@]}" --message-format oneline | wc -l)
+        if [ "$count" -eq 0 ]; then
+          echo "stress: none of the listed Rust tests runs here"
         else
-          status=$?
-          if [ "$status" -ne 124 ]; then
-            exit "$status"
-          fi
-          echo "stress: the Rust loop reached the cap; every run until then passed"
+          run=0
+          start=$SECONDS
+          while [ "$run" -lt ${toString stressTests.runs} ] && [ $((SECONDS - start)) -lt ${toString stressTests.capSeconds} ]; do
+            run=$((run + 1))
+            if ! cargo nextest run "''${nextest_args[@]}" --profile stress --no-tests=fail >stress.log 2>&1; then
+              cat stress.log
+              echo "stress: Rust run $run of ${toString stressTests.runs} failed"
+              exit 1
+            fi
+          done
+          echo "stress: $count Rust tests ran $run times, every run passed"
         fi
       '';
 
