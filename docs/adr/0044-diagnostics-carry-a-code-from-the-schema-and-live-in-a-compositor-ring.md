@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -18,6 +18,13 @@ looks like, or where the codes are listed so that none is reused. Nor does
 anything say what makes two diagnostics the same, how large the ring is,
 or what the guard's budgets are.
 
+The owner accepted it in session (2026-12-27) after changing how it shows,
+toward the "elm compiler errors" standard he set for every message. One
+banner per error left a user who fixed three to find three more: "you could
+get through all 3, reload, and then get 3 more to fix when you thought
+you've finished already". He also asked that the stack's place be any of
+nine, not only the corners. His word on the result: "sure".
+
 ## Decision
 
 **Codes come from the schema.** A protobuf enum, `wmonad.diagnostics.v1.Code`,
@@ -29,12 +36,24 @@ renumbered, a removed one reserved, so a code is never reused, and
 banner, in the log record's `code` field and in `wmonad msg errors`. Its
 documentation page names the number (#73's check holds each code to one).
 
-**A diagnostic** is the code, a severity, a message, an optional source
-location (file and line) and an optional subject (a binding's, rule's or
-layout's name). Two severities: an error shows on the banner, a warning
-only counts in the status feed. Two diagnostics are the same when code,
-location and subject agree: a repeat within 30 s bumps the first one's
-count instead of adding another.
+**A diagnostic** is the code, a severity, what went wrong, and what to do
+next, which every diagnostic must say. It may also carry a source location
+(file and line) and a subject (a binding's, rule's or layout's name). It may
+carry another tool's output, such as GHC's, kept in that tool's own words. There
+are two severities, error and warning. A config load reports every error
+it finds in one pass. Two diagnostics are the same when code, location and
+subject agree: a repeat within 30 s bumps the first one's count instead of
+adding another.
+
+**On screen**, the compositor shows up to three error notices, each one
+line in M1 and numbered against the total, as in "error 1 of 7". When an
+error or any warning is not shown, one more notice counts them and names
+the command, as in "4 more errors and 2 warnings: run `wmonad msg errors`".
+Warnings show only there. The notices stack at one of nine places, top,
+middle or bottom crossed with left, center or right. The place is a config
+value, and the compositor keeps the last one a WM sent. A broken build never
+replaces the running WM, so the last good config's place stays. With no
+config, the stock WM sends the default.
 
 **The WM sends its own** in a `Diagnostic` message on the session socket,
 in the next minor version, gated on the agreed version (#640). The
@@ -100,5 +119,9 @@ drops one step and keeps going, as section 5.1 says.
   code, and its docs page.
 - The banner (#57), the keymap's load errors (#51), actions' exceptions
   (#52) and the fallback chain (#70) each name the codes they add.
+- `docs/architecture.md` section 2.4 says how the notices show, in this
+  record's pull request.
+- The banner (#57) picks the default place, clear of where notification
+  daemons draw by default.
 - The front door's ghc and stack routes add `-fno-omit-yields`. A build
   script's own flags are its own, and the docs say so.

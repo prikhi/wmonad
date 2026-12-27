@@ -255,8 +255,10 @@ The session never ends because of the WM.
 
 **Error banner.** The compositor draws build errors, rollbacks, mismatch
 notices and the WM's typed diagnostics. So they show even when the WM is
-dead. A repeat within 30 s bumps a counter. At most three banners show.
-Warnings only count in the status feed.
+dead. A repeat within 30 s bumps a counter. Up to three error notices
+show, each numbered against the total ("error 1 of 7"). One more notice
+counts the errors and warnings not shown and names `wmonad msg errors`,
+which lists them all. Their place on screen is a config value (ADR 0044).
 
 ### 2.5 Autostart, once per session
 
