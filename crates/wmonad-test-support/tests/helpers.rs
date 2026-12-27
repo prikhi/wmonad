@@ -26,7 +26,7 @@ use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::Control;
 use wmonad_test_support::fs::{make_dir, mode};
 use wmonad_test_support::keys::{A, ENTER, Key, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
-use wmonad_test_support::process::{TEST_TZ, cleared_command};
+use wmonad_test_support::process::{Running, TEST_TZ, cleared_command};
 use wmonad_test_support::turns::{until_filled, until_filled_within};
 use wmonad_test_support::wm::FakeWm;
 use wmonad_test_support::wm::log::{filter_set, record};
@@ -68,6 +68,50 @@ impl Listening {
             line
         })
     }
+}
+
+#[test]
+fn waits_a_bounded_exit_wait_returns_the_status_of_a_child_that_exits() {
+    let child = std::process::Command::new("true").spawn();
+    let mut running = Running::new(assert_ok!("start true", child));
+    let status = assert_some!(
+        "the exit of a child that exits at once",
+        running.exited_within(Duration::from_secs(10))
+    );
+    assert!(status.success(), "{status}");
+}
+
+#[test]
+fn waits_a_bounded_exit_wait_sees_a_child_exit_during_it() {
+    let child = std::process::Command::new("cat")
+        .stdin(std::process::Stdio::piped())
+        .spawn();
+    let mut child = assert_ok!("start cat", child);
+    // Closing the pipe ends cat, a moment after the wait begins.
+    drop(child.stdin.take());
+    let mut running = Running::new(child);
+    let status = assert_some!(
+        "the exit of cat once its stdin closed",
+        running.exited_within(Duration::from_secs(10))
+    );
+    assert!(status.success(), "{status}");
+}
+
+#[test]
+fn waits_a_bounded_exit_wait_ends_while_a_child_still_runs() {
+    // cat with an open stdin pipe runs until the pipe closes, which this
+    // test does only after the wait.
+    let child = std::process::Command::new("cat")
+        .stdin(std::process::Stdio::piped())
+        .spawn();
+    let mut running = Running::new(assert_ok!("start cat", child));
+    let started = std::time::Instant::now();
+    assert_eq!(running.exited_within(Duration::from_millis(200)), None);
+    assert!(
+        started.elapsed() >= Duration::from_millis(200),
+        "the wait ended early: {:?}",
+        started.elapsed()
+    );
 }
 
 #[test]
