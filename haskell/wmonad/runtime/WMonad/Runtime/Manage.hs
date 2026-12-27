@@ -21,7 +21,7 @@ module WMonad.Runtime.Manage (
     ServeEnd (..),
 
     -- * The agreed minor's gate
-    Withheld (..),
+    Withheld (keptValues, withheldValues),
     withhold,
     gateValues,
 
