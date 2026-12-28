@@ -2101,17 +2101,16 @@ It has two roles. `observer` covers queries and events, for bars.
 `controller` covers commands. M0 has only the controller role, for
 `wmonad msg`. The observer role arrives with the M3 status feed.
 
-The `wmonad` command's own errors and messages show a control character
-other than a newline or a tab, and a character stderr cannot encode, as
-`\u{XXXX}`. Another tool's output, such as the build log, prints as the
-tool wrote it. The WM's one exit line escapes a character its stderr
-cannot encode the same way, and shows each control character as a
-space. Both are fixed, not config values: the command line runs before
-any config loads, and the WM writes its line once its config can no
-longer run.
-
 There is no generic `exec`. Spawning goes through the config's named
 actions.
+
+The `wmonad` command's own errors and messages show a control character
+other than a newline or a tab, and a character stderr cannot encode, as
+`\u{XXXX}`. The build log prints as the compiler wrote it. The WM's one
+exit line escapes a character its stderr cannot encode the same way, and
+shows each control character as a space. Both are fixed, not config
+values: the command line runs before any config loads, and the WM writes
+its line as it exits.
 
 The compositor answers its own queries while the WM is hung, and forwards
 WM-level ones with request ids.
