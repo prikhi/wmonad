@@ -14,6 +14,7 @@ module WMonad.Runtime.Console (
     lineBuffered,
     sayWhyItExits,
     writeEscaped,
+    writeEscapedLines,
 ) where
 
 import Control.Exception (IOException, try)
@@ -44,13 +45,31 @@ sayWhyItExits reason = do
 {- | Write @text@ on stderr, with each control character, and each
 character stderr's encoding cannot encode, shown as @\\u{XXXX}@, its
 code point in hex with at least four digits. The rest prints as written,
-so writing never throws for a character in @text@.
+so writing never throws for a character in @text@. A newline in @text@
+shows as an escape, so the text stays on one line.
 -}
 writeEscaped :: String -> IO ()
-writeEscaped = mapM_ writeChar
+writeEscaped = writeEscapedWith False
+
+{- | Write @text@ on stderr, with each control character other than a
+newline, and each character stderr's encoding cannot encode, shown as
+@\\u{XXXX}@, its code point in hex with at least four digits. A newline
+in @text@ prints as a newline, and nothing is added. The rest prints as
+written, so writing never throws for a character in @text@.
+-}
+writeEscapedLines :: String -> IO ()
+writeEscapedLines = writeEscapedWith True
+
+{- | Write @text@ on stderr, escaping control characters and characters
+stderr's encoding cannot encode. A newline prints as a newline when
+@keepNewline@, and shows as an escape otherwise.
+-}
+writeEscapedWith :: Bool -> String -> IO ()
+writeEscapedWith keepNewline = mapM_ writeChar
   where
     writeChar :: Char -> IO ()
     writeChar c
+        | c == '\n' && keepNewline = hPutChar stderr c
         | isControl c = hPutStr stderr (escape c)
         | otherwise = do
             written <- try (hPutChar stderr c)

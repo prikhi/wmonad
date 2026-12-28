@@ -101,6 +101,8 @@ tests =
                 "wmonad msg"
                 [ testCase "wmonad msg version prints the compositor's reply" msgVersionPrints
                 , testCase "wmonad msg version finds the only session with no WAYLAND_DISPLAY" msgVersionFindsOnlySession
+                , testCase "wmonad msg with no runtime dir prints one line" msgNoRuntimeDirPrintsOneLine
+                , testCase "a wrong command line prints the teaching on two lines" usageErrorPrintsTeaching
                 , testCase "wmonad msg several live sessions escape a name stderr cannot encode" msgSeveralEscapesBadName
                 , testCase "wmonad msg a socket that cannot be probed escapes a name stderr cannot encode" msgCannotProbeEscapesBadName
                 ]
@@ -117,6 +119,8 @@ standIns :: [(String, IO ())]
 standIns =
     [ ("msg-version", withArgs ["msg", "version"] Cli.main)
     , ("msg-version-unset-display", msgVersionUnsetDisplay)
+    , ("msg-no-runtime-dir", msgNoRuntimeDir)
+    , ("usage-error", withArgs ["msg", "bogus"] Cli.main)
     , ("show-message", showMessage (Message Failure "bad\xFF and \ESC[31mred"))
     ]
 
@@ -125,6 +129,12 @@ environment inherited.
 -}
 msgVersionUnsetDisplay :: IO ()
 msgVersionUnsetDisplay = unsetEnv "WAYLAND_DISPLAY" *> withArgs ["msg", "version"] Cli.main
+
+{- | @wmonad msg version@ with @XDG_RUNTIME_DIR@ and @WAYLAND_DISPLAY@
+unset, whatever the environment inherited.
+-}
+msgNoRuntimeDir :: IO ()
+msgNoRuntimeDir = unsetEnv "XDG_RUNTIME_DIR" *> unsetEnv "WAYLAND_DISPLAY" *> withArgs ["msg", "version"] Cli.main
 
 -- socketPath ---------------------------------------------------------------
 
@@ -659,6 +669,26 @@ msgVersionFindsOnlySession = do
         assertLength "the lines wmonad msg printed" 1 (lines out)
         Aeson.decode @Aeson.Value (BLC.pack out) @?= Aeson.decode (BLC.pack reply)
 
+{- | @wmonad msg version@ with no @XDG_RUNTIME_DIR@ exits 3 and prints
+the error on one line, with one trailing newline and no escape.
+-}
+msgNoRuntimeDirPrintsOneLine :: IO ()
+msgNoRuntimeDirPrintsOneLine = do
+    (code, out, err) <- runRole "msg-no-runtime-dir" []
+    code @?= ExitFailure 3
+    out @?= ""
+    err @?= "wmonad msg: error: XDG_RUNTIME_DIR is unset or not an absolute path, so the control socket cannot be found. Run wmonad msg inside the wmonad session.\n"
+
+{- | @wmonad msg bogus@ exits 2 and prints the error, then the two-line
+usage teaching, each line as written.
+-}
+usageErrorPrintsTeaching :: IO ()
+usageErrorPrintsTeaching = do
+    (code, out, err) <- runRole "usage-error" []
+    code @?= ExitFailure 2
+    out @?= ""
+    err @?= "wmonad: error: unknown request \"bogus\"; the requests are: version, quit, dump-state, log-level, settled.\nUsage: wmonad msg [OPTIONS] REQUEST [DIRECTIVES...]\nRun `wmonad msg --help` for more.\n"
+
 {- | @wmonad msg@ with live sessions named @bad\xFF.sock@ and
 @good.sock@ and no display exits 3 and shows the bad name as an escape
 and the good name as written, on a stderr whose encoding is ASCII.
@@ -668,7 +698,7 @@ encoding cannot encode.
 msgSeveralEscapesBadName :: IO ()
 msgSeveralEscapesBadName =
     withNamedSockets ["bad\xFF.sock", "good.sock"] $ \dir -> do
-        (code, _, err) <-
+        (code, out, err) <-
             runRole
                 "msg-version-unset-display"
                 [ ("XDG_RUNTIME_DIR", dir)
@@ -676,8 +706,8 @@ msgSeveralEscapesBadName =
                 , ("LANG", "C")
                 ]
         code @?= ExitFailure 3
-        assertContains "the stderr for several live sessions" "several running wmonad sessions were found" err
-        assertContains "the stderr for several live sessions" "bad\\u{dcff}, good" err
+        out @?= ""
+        err @?= "wmonad msg: error: several running wmonad sessions were found in " <> (dir </> "wmonad") <> ": bad\\u{dcff}, good. Set WAYLAND_DISPLAY to one of them.\n"
 
 {- | @wmonad msg@ scanning a self-pointing symlink named
 @bad\xFF.sock@ exits 3 and shows its name as an escape, on a stderr
