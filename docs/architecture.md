@@ -1595,7 +1595,9 @@ is not a record, such as the half-written last line of a crash, is left
 out, and stderr says how many were.
 
 Every command that talks to the control socket finds the session the
-same way. `WAYLAND_DISPLAY` names its socket, at
+same way. The lookup is fixed, not a config value. It runs in the
+command line before any config is loaded, so no config value can
+change it. `WAYLAND_DISPLAY` names its socket, at
 `$XDG_RUNTIME_DIR/wmonad/<display>.sock`. An empty, path or dot
 `WAYLAND_DISPLAY` counts as unset. With it unset, or with that socket
 refusing a connection or missing, the session is the only socket in
