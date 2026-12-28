@@ -471,17 +471,15 @@ withNonRoot body = do
         then pure "skipped: running as root, so a mode 000 socket still accepts connections"
         else body >> pure ""
 
-{- | A socket whose file no one can write gives a permission error when
-probed, which is neither a refusal nor a missing file, so 'findSession'
-reports it instead of falling back to the live socket beside it. As
-root, the mode does not block, so the test only reports that.
+{- | A mode 000 socket gives a permission error when probed.
+'findSession' reports it instead of using the live socket beside it.
+As root, the mode does not block, so the test only reports that.
 -}
 cannotProbe :: IO String
 cannotProbe = withNonRoot (expectCannotProbe (Just "wayland-9") cannotProbeCheck)
 
-{- | With no display, a scanned socket whose file no one can write gives
-a permission error when probed, which is neither a refusal nor a missing
-file, so 'findSession' reports it instead of using the live socket
+{- | With no display, a scanned mode 000 socket gives a permission error
+when probed. 'findSession' reports it instead of using the live socket
 beside it. As root, the mode does not block, so the test only reports that.
 -}
 scannedCannotProbe :: IO String

@@ -1596,14 +1596,16 @@ out, and stderr says how many were.
 
 Every command that talks to the control socket finds the session the
 same way. `WAYLAND_DISPLAY` names its socket, at
-`$XDG_RUNTIME_DIR/wmonad/<display>.sock`. With it unset, or with that
-socket refusing a connection or missing, the session is the only socket
-in `$XDG_RUNTIME_DIR/wmonad` that accepts a connection. Any other
-failure to connect to the named socket is an error naming that socket.
-A terminal outside a nested session finds it too. A socket that refuses
-a connection does not count, such as one left by a session that crashed.
-With no socket that accepts a connection, or with several, the command
-names the live sockets found. It then says to set `WAYLAND_DISPLAY`.
+`$XDG_RUNTIME_DIR/wmonad/<display>.sock`. An empty, path or dot
+`WAYLAND_DISPLAY` counts as unset. With it unset, or with that socket
+refusing a connection or missing, the session is the only socket in
+`$XDG_RUNTIME_DIR/wmonad` that accepts a connection. Any other failure
+to connect to a socket, named or found by the scan, is an error naming
+that socket. A terminal outside a nested session finds it too. A socket
+that refuses a connection does not count, such as one left by a session
+that crashed. With no socket that accepts a connection, or with several,
+the command names the live sockets found. It then says to set
+`WAYLAND_DISPLAY`.
 `wmonad log` is the exception. It shows the last session's file
 instead, with a warning when several run. With a running session,
 `wmonad log` shows the records its ring holds. With none, it shows the

@@ -180,13 +180,12 @@ data SocketPathError
       CannotProbe FilePath IOException
     deriving stock (Eq, Show)
 
-{- | The control socket of the session, from the values of
-@XDG_RUNTIME_DIR@ and @WAYLAND_DISPLAY@ and the socket file names in the
-control socket folder that accept a connection. A display that is empty,
-contains a slash, or starts with a dot names no socket, as with no
-display. The display's socket wins when it is live. With no display, or
-a display whose socket is not live, the only live socket is used. With
-none live, or several live, there is no socket to use.
+{- | The control socket of the session, from @XDG_RUNTIME_DIR@,
+@WAYLAND_DISPLAY@ and the live socket file names. A display that is
+empty, contains a slash, or starts with a dot names no socket, as with
+no display. The display's socket wins when it is live. With no display,
+or a display whose socket is not live, the only live socket is used.
+With none live, or several live, there is no socket to use.
 -}
 socketPath :: Maybe FilePath -> Maybe String -> [String] -> Either SocketPathError FilePath
 socketPath runtimeDir display live = do
@@ -221,10 +220,11 @@ isSocketName name =
 
 {- | Find the session's control socket and connect to it, giving the open
 connection and the socket's path. The display's socket is tried first.
-With no display, or a display whose socket refuses a connection or is
-missing, the only socket in the control socket folder that accepts a
-connection is used. Any other failure to connect to the display's
-socket is an error naming that socket. The caller closes the connection.
+An empty, path or dot display counts as unset. With no display, or a
+display whose socket refuses a connection or is missing, the only live
+socket in the folder is used. Any other failure to connect to a socket,
+named or scanned, is an error naming that socket. The caller closes the
+connection.
 -}
 findSession :: Maybe FilePath -> Maybe String -> IO (Either SocketPathError (Socket, FilePath))
 findSession runtimeDir display =
