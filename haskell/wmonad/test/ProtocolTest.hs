@@ -39,7 +39,7 @@ import WMonad.Protocol.Generated.Log (
  )
 import WMonad.Protocol.Generated.Session (Clock (..), ClockChanged (..), Command (..), Event (..), Hello (..), HelloAck (..), HelloRefused (..), HelloVersion (..), ManageFinish (..), ManageStart (..))
 import WMonad.Protocol.Generated.Windows (Closed (..), Raise (..))
-import WMonad.Protocol.Wire (DecodeError (..), Framed (frameType), Problem (..), Wire, fromBytes, toBytes)
+import WMonad.Protocol.Wire (DecodeError (..), Framed (frameType), Problem (..), Since (since), Wire, fromBytes, toBytes)
 import WMonad.Test (unhex)
 import WMonad.Test.Bytes (hex)
 
@@ -53,6 +53,7 @@ tests =
         , testCase "a log filter and a batch write their bytes" logBytes
         , testCase "a framed message has its type and the schema its cap" framed
         , testCase "the schema defines its version, as in the Rust codecs" schemaVersion
+        , testCase "a union variant's since is the minor it arrived in" variantSince
         , testCase "a record with every shape round-trips" everyShape
         , testCase "a record with every shape writes the bytes the Rust codecs write" sharedBytes
         , testCase "a record is a map with integer keys" integerKeys
@@ -225,6 +226,12 @@ framed = do
 -- | The fixture's families end v1, and its newest elements carry since 1.
 schemaVersion :: Assertion
 schemaVersion = (Version.major, Version.minor) @?= (1, 1)
+
+-- | The fixture's `Choice.word` arrived in minor 1, and `number` in 0.
+variantSince :: Assertion
+variantSince = do
+    since (ChoiceWord "w") @?= 1
+    since (ChoiceNumber 4) @?= 0
 
 skipsUnknown :: Assertion
 skipsUnknown =

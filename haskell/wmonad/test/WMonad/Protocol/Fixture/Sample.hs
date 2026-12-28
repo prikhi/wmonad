@@ -201,6 +201,12 @@ instance Wire.Wire Choice where
         4 -> Just (ChoiceWord <$> Wire.decodeWire)
         _ -> Nothing
 
+instance Wire.Since Choice where
+    since (ChoiceNumber _) = 0
+    since (ChoiceInner _) = 0
+    since (ChoicePoint _) = 0
+    since (ChoiceWord _) = 1
+
 -- | A record without floats, so it derives \`Eq\`.
 type Exact :: Type
 newtype Exact = Exact

@@ -323,6 +323,12 @@ instance Wire.Wire LogValue where
         4 -> Just (LogValueFlag <$> Wire.decodeWire)
         _ -> Nothing
 
+instance Wire.Since LogValue where
+    since (LogValueText _) = 0
+    since (LogValueInt _) = 0
+    since (LogValueUint _) = 0
+    since (LogValueFlag _) = 0
+
 -- | Where in the source a record was made.
 type LogLocation :: Type
 data LogLocation = LogLocation

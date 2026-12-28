@@ -12,7 +12,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Kind (Type)
 import Data.Text qualified as Text
-import Data.Word (Word64)
+import Data.Word (Word32, Word64)
 import Effectful (runEff)
 import GHC.Stack (HasCallStack)
 import Numeric.Natural (Natural)
@@ -21,18 +21,19 @@ import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
 import WMonad.Core (Config (configBorders), Effect, Event (Event), EventKind (OutputConnected, Started, WindowChanged, WindowOpened), defaultConfig, savedState)
 import WMonad.Core.Layout (Borders (Borders, bordersName, bordersPick), Framing (framingAlone), Rect (Rect))
-import WMonad.Core.Log (Filter (Filter), Threshold (Off), runLogW)
+import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Warn), LogRecord (recordFields, recordLevel, recordMessage, recordTarget), Threshold (Off, Through), Value (UIntValue), runLogW, targetText)
 import WMonad.Core.Model (emptyModel)
 import WMonad.Core.Random (Seed (Seed))
 import WMonad.Core.Time (Time (Time))
+import WMonad.Protocol.Fixture.Sample (Choice (..))
 import WMonad.Protocol.Generated.Log qualified as L
 import WMonad.Protocol.Generated.Outputs qualified as O
 import WMonad.Protocol.Generated.Session qualified as S
-import WMonad.Protocol.Wire (toBytes)
+import WMonad.Protocol.Wire (Since (since), toBytes)
 import WMonad.Runtime.Frame (FrameError (ZeroLength), encodeFrame, takeFrame)
 import WMonad.Runtime.Hello (Agreed (Agreed))
 import WMonad.Runtime.LogQueue (Placement (InBatch), batchCap, place, recordBudget, startPacking)
-import WMonad.Runtime.Manage (ServeEnd (BadFrame, Closed, UnexpectedFrame), coreEvent, serve, wireCommand)
+import WMonad.Runtime.Manage (Gated (gatedKept, gatedLogged), ServeEnd (BadFrame, Closed, UnexpectedFrame), coreEvent, gateValues, serve, wireCommand)
 import WMonad.Runtime.Run (chunkBudget, replySlots)
 import WMonad.Runtime.Socket (Chunks, newChunks, newReplies, offerChunk, repliesQueue, runQueuedSocket, runScriptedSocket, runScriptedSocketWithRoom)
 import WMonad.Test (outputNamed, plainProps, runUnlogged, window)
@@ -68,10 +69,114 @@ tests =
         , testCase "a batch with no room at a change of filter generation goes back whole" refusedAtGeneration
         , localOption (mkTimeout 10_000_000) $
             testCase "the reply queue holds a cycle's answer and four batches with a slot to spare" replyRoom
+        , testCase "gateValues withholds a newer variant and logs one record" gateValuesLogsOnce
+        , testCase "gateValues logs no second record once it has logged" gateValuesLogsNoSecond
+        , testCase "gateValues keeps every variant at the agreed minor" gateValuesAtAgreed
+        , testCase "gateValues logs nothing when nothing is withheld" gateValuesNothingWithheld
+        , testCase "gateValues keeps nothing and logs nothing when given no values" gateValuesNoValues
+        , testCase "gateValues logs one record for a single withheld value" gateValuesSingleWithheld
+        , testCase "gateValues keeps a logged flag when nothing is withheld" gateValuesKeepsLogged
+        , testCase "gateValues logs the highest since among the withheld values" gateValuesHighestSince
+        , testCase "gateValues keeps several values in their input order" gateValuesKeepsInputOrder
         ]
 
 agreed :: Agreed
 agreed = Agreed 1 0 sessionStart
+
+-- | A filter that lets warnings for @wm.runtime@ through.
+warnFilter :: Filter
+warnFilter = Filter Off [("wm.runtime", Through Warn)]
+
+-- | The fixture's since-1 variant.
+word :: Choice
+word = ChoiceWord "w"
+
+-- | The fixture's since-0 variant.
+number :: Choice
+number = ChoiceNumber 4
+
+{- | A value with the minor it arrived in, for the gate tests.
+The fixture's values arrive only in minors 0 and 1.
+-}
+type Dated :: Type
+newtype Dated = Dated
+    { datedSince :: Word32
+    }
+    deriving stock (Eq, Show)
+
+instance Since Dated where
+    since = datedSince
+
+-- | A log record as its level, target, message and fields.
+whole :: LogRecord -> (Level, Text.Text, Text.Text, [Field])
+whole record = (recordLevel record, targetText (recordTarget record), recordMessage record, recordFields record)
+
+gateValuesLogsOnce :: Assertion
+gateValuesLogsOnce = do
+    let (gated, made) = runLogW warnFilter (gateValues 0 False [word, number, word])
+    gatedKept gated @?= [number]
+    gatedLogged gated @?= True
+    map whole made @?= [(Warn, "wm.runtime", "the compositor's protocol version lacks a value the WM made; it is not sent", [Field "since" (UIntValue 1), Field "agreed" (UIntValue 0)])]
+
+gateValuesLogsNoSecond :: Assertion
+gateValuesLogsNoSecond = do
+    let (gated, made) = runLogW warnFilter (gateValues 0 True [word, number, word])
+    gatedKept gated @?= [number]
+    gatedLogged gated @?= True
+    made @?= []
+
+gateValuesAtAgreed :: Assertion
+gateValuesAtAgreed = do
+    let (gated, made) = runLogW warnFilter (gateValues 1 False [word, number, word])
+    gatedKept gated @?= [word, number, word]
+    gatedLogged gated @?= False
+    made @?= []
+
+gateValuesNothingWithheld :: Assertion
+gateValuesNothingWithheld = do
+    let (gated, made) = runLogW warnFilter (gateValues 0 False [number])
+    gatedKept gated @?= [number]
+    gatedLogged gated @?= False
+    made @?= []
+
+gateValuesNoValues :: Assertion
+gateValuesNoValues = do
+    let (gated, made) = runLogW warnFilter (gateValues 0 False ([] :: [Choice]))
+    gatedKept gated @?= []
+    gatedLogged gated @?= False
+    made @?= []
+
+gateValuesSingleWithheld :: Assertion
+gateValuesSingleWithheld = do
+    let (gated, made) = runLogW warnFilter (gateValues 0 False [word])
+    gatedKept gated @?= []
+    gatedLogged gated @?= True
+    map whole made @?= [(Warn, "wm.runtime", "the compositor's protocol version lacks a value the WM made; it is not sent", [Field "since" (UIntValue 1), Field "agreed" (UIntValue 0)])]
+
+gateValuesKeepsLogged :: Assertion
+gateValuesKeepsLogged = do
+    let (gated, made) = runLogW warnFilter (gateValues 0 True [number])
+    gatedKept gated @?= [number]
+    gatedLogged gated @?= True
+    made @?= []
+
+gateValuesHighestSince :: Assertion
+gateValuesHighestSince = do
+    -- The withheld values arrive in minors 2, 5 and 3, in that order,
+    -- so the highest is neither the first nor the last of them.
+    let (gated, made) = runLogW warnFilter (gateValues 1 False [Dated 2, Dated 0, Dated 5, Dated 3])
+    gatedKept gated @?= [Dated 0]
+    gatedLogged gated @?= True
+    map whole made @?= [(Warn, "wm.runtime", "the compositor's protocol version lacks a value the WM made; it is not sent", [Field "since" (UIntValue 5), Field "agreed" (UIntValue 1)])]
+
+gateValuesKeepsInputOrder :: Assertion
+gateValuesKeepsInputOrder = do
+    -- The kept numbers come in as 3, 1 and 2, with a withheld word
+    -- between each pair, so reversing or sorting them changes the list.
+    let (gated, made) = runLogW warnFilter (gateValues 0 False [ChoiceNumber 3, word, ChoiceNumber 1, word, ChoiceNumber 2])
+    gatedKept gated @?= [ChoiceNumber 3, ChoiceNumber 1, ChoiceNumber 2]
+    gatedLogged gated @?= True
+    map whole made @?= [(Warn, "wm.runtime", "the compositor's protocol version lacks a value the WM made; it is not sent", [Field "since" (UIntValue 1), Field "agreed" (UIntValue 0)])]
 
 cycleOf :: Word -> Word -> [S.Event] -> ByteString
 cycleOf seq_ now events = encodeFrame (S.ManageStart (fromIntegral seq_) (fromIntegral now) events Nothing)
