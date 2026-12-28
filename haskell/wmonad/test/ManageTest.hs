@@ -21,7 +21,8 @@ import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
 import WMonad.Core (Config (configBorders), Effect, Event (Event), EventKind (OutputConnected, Started, WindowChanged, WindowOpened), defaultConfig, savedState)
 import WMonad.Core.Layout (Borders (Borders, bordersName, bordersPick), Framing (framingAlone), Rect (Rect))
-import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Warn), LogRecord (recordFields, recordLevel, recordMessage, recordTarget), Threshold (Off, Through), Value (UIntValue), runLogW, targetText)
+import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Warn), LogRecord (LogRecord, recordFields, recordLevel, recordMessage, recordTarget), Threshold (Off, Through), Value (TextValue, UIntValue, WindowValue), runLogW, targetText)
+import WMonad.Core.Log qualified as CoreLog
 import WMonad.Core.Model (emptyModel)
 import WMonad.Core.Random (Seed (Seed))
 import WMonad.Core.Time (Time (Time))
@@ -33,7 +34,7 @@ import WMonad.Protocol.Wire (Since (since), toBytes)
 import WMonad.Runtime.Frame (FrameError (ZeroLength), encodeFrame, takeFrame)
 import WMonad.Runtime.Hello (Agreed (Agreed))
 import WMonad.Runtime.LogQueue (Placement (InBatch), batchCap, place, recordBudget, startPacking)
-import WMonad.Runtime.Manage (Gated (gatedKept, gatedLogged), ServeEnd (BadFrame, Closed, UnexpectedFrame), coreEvent, gateValues, serve, wireCommand)
+import WMonad.Runtime.Manage (Gated (gatedKept, gatedLogged), ServeEnd (BadFrame, Closed, UnexpectedFrame), coreEvent, gateValues, serve, wireCommand, wireRecord)
 import WMonad.Runtime.Run (chunkBudget, replySlots)
 import WMonad.Runtime.Socket (Chunks, newChunks, newReplies, offerChunk, repliesQueue, runQueuedSocket, runScriptedSocket, runScriptedSocketWithRoom)
 import WMonad.Test (outputNamed, plainProps, runUnlogged, window)
@@ -52,6 +53,8 @@ tests =
         , testCase "records follow the answer, under the filter the compositor set" records
         , testCase "each record names the cycle it was made in" recordEvents
         , testCase "a step's own records go in the cycle's batch" coreRecords
+        , testCase "a duplicate-open warning carries its window in windows, and a record with no window carries none" duplicateOpenWindow
+        , testCase "wireRecord lists each window once, in field order, and sends each as an unsigned number" wireRecordWindows
         , testCase "a step that throws is dropped with an error record, and the cycle is answered" throwing
         , testCase "a step that overflows the stack is dropped like any other" overflowing
         , testCase "a step that throws a long error sends its record cut, with the length it had" longThrow
@@ -277,6 +280,31 @@ coreRecords = do
     (_, sent) <- served defaultConfig [warnings 1, cycleOf 1 5 [connected, opened 1, opened 1]]
     recs <- assertMatch "the frames sent when a window id opens twice" (matching "the answer, then a batch of records" (\case [Finish _, Batch (L.LogBatch recs 0 1)] -> Just recs; _ -> Nothing)) sent
     map (\r -> (L.logRecordLevel r, L.logRecordTarget r)) recs @?= [(L.LevelWarn, "wm.core")]
+
+duplicateOpenWindow :: Assertion
+duplicateOpenWindow = do
+    (_, sent) <- served defaultConfig [warnings 1, cycleOf 1 5 [connected, opened 1, opened 1]]
+    record <- assertMatch "the frames sent when a window id opens twice" (matching "the answer, then a batch of one record" (\case [Finish _, Batch (L.LogBatch [record] 0 1)] -> Just record; _ -> Nothing)) sent
+    L.logRecordWindows record @?= [1]
+    L.logRecordFields record @?= [L.LogField "window" (L.LogValueUint 1)]
+    -- Positive control: a warning about an output names no window.
+    (_, quiet) <- served defaultConfig [warnings 1, cycleOf 1 5 [S.EventOutputConnected (O.Connected "" screen)]]
+    control <- assertMatch "the frames sent for a bad output name" (matching "the answer, then a batch of one record" (\case [Finish _, Batch (L.LogBatch [control] 0 1)] -> Just control; _ -> Nothing)) quiet
+    L.logRecordWindows control @?= []
+
+wireRecordWindows :: Assertion
+wireRecordWindows = do
+    let record =
+            LogRecord
+                Warn
+                (CoreLog.target "wm.core")
+                "about two windows"
+                [Field "first" (WindowValue (window 2)), Field "note" (TextValue "x"), Field "again" (WindowValue (window 2)), Field "second" (WindowValue (window 1))]
+                Nothing
+        wire = wireRecord 9 record
+    L.logRecordWindows wire @?= [2, 1]
+    L.logRecordFields wire
+        @?= [L.LogField "first" (L.LogValueUint 2), L.LogField "note" (L.LogValueText "x"), L.LogField "again" (L.LogValueUint 2), L.LogField "second" (L.LogValueUint 1)]
 
 throwing :: Assertion
 throwing = do

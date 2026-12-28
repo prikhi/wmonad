@@ -37,7 +37,7 @@ import Control.Monad (when)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Kind (Type)
-import Data.List (partition)
+import Data.List (nub, partition)
 import Data.List.NonEmpty (nonEmpty)
 import Data.Maybe (catMaybes, fromMaybe)
 import Data.Proxy (Proxy (Proxy))
@@ -56,7 +56,7 @@ import WMonad.Core.Log (
     LogRecord (recordFields, recordLevel, recordLocation, recordMessage, recordTarget),
     LogW,
     Threshold (Off, Through),
-    Value (FlagValue, IntValue, TextValue, UIntValue),
+    Value (FlagValue, IntValue, TextValue, UIntValue, WindowValue),
     logWith,
     runLogW,
     target,
@@ -356,7 +356,7 @@ wireRecord event record =
         , L.logRecordMessage = recordMessage record
         , L.logRecordFields = [L.LogField name (wireValue value) | Field name value <- recordFields record]
         , L.logRecordEvent = Just event
-        , L.logRecordWindows = []
+        , L.logRecordWindows = nub [windowIdToWire window | Field _ (WindowValue window) <- recordFields record]
         , L.logRecordLocation = fmap (\Location{locationFile, locationLine} -> L.LogLocation locationFile locationLine) (recordLocation record)
         }
   where
@@ -365,6 +365,7 @@ wireRecord event record =
         IntValue n -> L.LogValueInt n
         UIntValue n -> L.LogValueUint n
         FlagValue b -> L.LogValueFlag b
+        WindowValue window -> L.LogValueUint (windowIdToWire window)
 
 wireLevel :: Level -> L.Level
 wireLevel level = case level of
