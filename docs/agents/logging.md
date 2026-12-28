@@ -98,11 +98,9 @@ The levels:
   actions run in. The actions are `logError`, `logWarn`, `logInfo`,
   `logDebug`, `logTrace` and `logWith level target fields msg`. They come
   from `WMonad.Log`. `HasCallStack` adds the source location.
-- Pure library code outside `Act`, such as layouts and rules, logs
-  through `LogW`, a pure writer of log records. WM code names the window
-  a record is about with a `WindowValue` field, under its own field name.
-  The runtime sends it as an unsigned number. It puts the id in the
-  record's `windows`.
+- Pure library code outside `Act`, such as layouts and rules, logs through
+  `LogW`, a pure writer of log records. WM code names the window a record
+  is about with a `WindowValue` field, which the runtime sends as a number and lists in `windows`.
 - Runtime code in `IO` logs through a `Logger` (`logIO`).
 - Never write to the WM's `stdout` or `stderr` handles. The compositor
   owns them. A blocked or closed pipe must never stall or kill the WM.
