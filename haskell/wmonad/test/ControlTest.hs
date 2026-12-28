@@ -19,7 +19,7 @@ import System.Directory (createDirectory)
 import System.Environment (unsetEnv, withArgs)
 import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath (takeDirectory, (<.>), (</>))
-import System.IO.Error (doesNotExistErrorType, isDoesNotExistError, mkIOError)
+import System.IO.Error (doesNotExistErrorType, isDoesNotExistError, mkIOError, permissionErrorType)
 import System.IO.Temp (withSystemTempDirectory)
 import System.Posix.Files (nullFileMode, setFileMode)
 import System.Posix.User (getEffectiveUserID)
@@ -58,6 +58,8 @@ tests =
             [ testCase "a connect error shows no socket number" connectMessage
             , testCase "no live session says how to start one" noLiveMessage
             , testCase "several live sessions name them and say to set the display" severalMessage
+            , testCase "an unreadable folder names it and says what to do" unreadableFolderMessage
+            , testCase "a socket that cannot be probed names it and says what to do" cannotProbeMessage
             ]
         , localOption (mkTimeout 5_000_000) $
             testGroup
@@ -73,6 +75,8 @@ tests =
                 , testCase "a missing control folder is no session" missingControlFolder
                 , testCase "a control folder that cannot be listed is an error" unlistableControlFolder
                 , testCaseInfo "a socket that cannot be probed is an error" cannotProbe
+                , testCaseInfo "a scanned socket that cannot be probed is an error" scannedCannotProbe
+                , testCase "a display that is a path to a live socket elsewhere is treated as unset" slashDisplayFindsFolderSocket
                 , testCase "a named socket path at the socket limit is an error" longNamedSocket
                 , testCase "a scanned socket path at the socket limit is an error" longScannedSocket
                 ]
@@ -232,6 +236,21 @@ severalMessage = do
     let message = describeSocketPathError (SeveralLiveSessions "/run/wmonad" ["wayland-2", "wayland-3"])
     assertContains "the message for several live sessions" "wayland-2, wayland-3" message
     assertContains "the message for several live sessions" "Set WAYLAND_DISPLAY to one of them." message
+
+unreadableFolderMessage :: IO ()
+unreadableFolderMessage = do
+    let message = describeSocketPathError (UnreadableFolder "/run/user/1000/wmonad" (mkIOError permissionErrorType "raw" Nothing Nothing))
+    assertContains "the message for an unreadable folder" "/run/user/1000/wmonad" message
+    assertContains "the message for an unreadable folder" "permission denied" message
+    assertContains "the message for an unreadable folder" "Check that the folder can be listed" message
+    assertContains "the message for an unreadable folder" "set WAYLAND_DISPLAY" message
+
+cannotProbeMessage :: IO ()
+cannotProbeMessage = do
+    let message = describeSocketPathError (CannotProbe "/run/user/1000/wmonad/wayland-9.sock" (mkIOError permissionErrorType "raw" Nothing Nothing))
+    assertContains "the message for a socket that cannot be probed" "/run/user/1000/wmonad/wayland-9.sock" message
+    assertContains "the message for a socket that cannot be probed" "permission denied" message
+    assertContains "the message for a socket that cannot be probed" "Try again, and check the compositor's log if it keeps happening." message
 
 -- sendRequest --------------------------------------------------------------
 
@@ -444,27 +463,76 @@ unlistableControlFolder = do
         path <- foundPath =<< findSession (Just dir) Nothing
         path @?= dir </> "wmonad" </> "wayland-1.sock"
 
+-- | Run the body, or report that root lets a mode 000 socket accept connections.
+withNonRoot :: IO () -> IO String
+withNonRoot body = do
+    uid <- getEffectiveUserID
+    if uid == 0
+        then pure "skipped: running as root, so a mode 000 socket still accepts connections"
+        else body >> pure ""
+
 {- | A socket whose file no one can write gives a permission error when
 probed, which is neither a refusal nor a missing file, so 'findSession'
 reports it instead of falling back to the live socket beside it. As
 root, the mode does not block, so the test only reports that.
 -}
 cannotProbe :: IO String
-cannotProbe = do
-    uid <- getEffectiveUserID
-    if uid == 0
-        then pure "skipped: running as root, so a mode 000 socket still accepts connections"
-        else do
-            withNamedSockets ["wayland-1.sock", "wayland-9.sock"] $ \dir -> do
-                setFileMode (dir </> "wmonad" </> "wayland-9.sock") nullFileMode
-                found <- findSession (Just dir) (Just "wayland-9")
-                assertMatch
-                    "the search naming a socket that cannot be probed"
-                    (matching "a CannotProbe error for that socket" (\case Left (CannotProbe path _) | path == dir </> "wmonad" </> "wayland-9.sock" -> Just (); _ -> Nothing))
-                    found
-                path <- foundPath =<< findSession (Just dir) (Just "wayland-1")
+cannotProbe = withNonRoot (expectCannotProbe (Just "wayland-9") cannotProbeCheck)
+
+{- | With no display, a scanned socket whose file no one can write gives
+a permission error when probed, which is neither a refusal nor a missing
+file, so 'findSession' reports it instead of using the live socket
+beside it. As root, the mode does not block, so the test only reports that.
+-}
+scannedCannotProbe :: IO String
+scannedCannotProbe = withNonRoot (expectCannotProbe Nothing scannedCannotProbeCheck)
+
+cannotProbeCheck :: (HasCallStack) => FilePath -> Either SocketPathError (Socket, FilePath) -> IO ()
+cannotProbeCheck dir =
+    assertMatch
+        "the search naming a socket that cannot be probed"
+        (matching "a CannotProbe error for that socket" (\case Left (CannotProbe path _) | path == dir </> "wmonad" </> "wayland-9.sock" -> Just (); _ -> Nothing))
+
+scannedCannotProbeCheck :: (HasCallStack) => FilePath -> Either SocketPathError (Socket, FilePath) -> IO ()
+scannedCannotProbeCheck dir =
+    assertMatch
+        "the search scanning a socket that cannot be probed"
+        (matching "a CannotProbe error for that socket" (\case Left (CannotProbe path _) | path == dir </> "wmonad" </> "wayland-9.sock" -> Just (); _ -> Nothing))
+
+{- | A search by @display@ for a mode 000 wayland-9 socket beside a
+live wayland-1 socket. The check takes the runtime folder and the
+search's result. The live socket is then found by naming it.
+-}
+expectCannotProbe :: (HasCallStack) => Maybe String -> (FilePath -> Either SocketPathError (Socket, FilePath) -> IO ()) -> IO ()
+expectCannotProbe display check =
+    withNamedSockets ["wayland-1.sock", "wayland-9.sock"] $ \dir -> do
+        setFileMode (dir </> "wmonad" </> "wayland-9.sock") nullFileMode
+        found <- findSession (Just dir) display
+        check dir found
+        path <- foundPath =<< findSession (Just dir) (Just "wayland-1")
+        path @?= dir </> "wmonad" </> "wayland-1.sock"
+
+{- | A display that is a path to a live socket outside the folder names
+no socket, so the scan finds the folder's own socket.
+-}
+slashDisplayFindsFolderSocket :: IO ()
+slashDisplayFindsFolderSocket = do
+    withSystemTempDirectory "wmonad-control" $ \dir -> do
+        createDirectory (dir </> "wmonad")
+        inside <- listenNamed dir "wayland-1.sock"
+        outside <- do
+            listener <- socket AF_UNIX Stream defaultProtocol
+            bind listener (SockAddrUnix (dir </> "outside.sock"))
+            listen listener 1
+            pure listener
+        finally
+            ( do
+                path <- foundPath =<< findSession (Just dir) (Just (dir </> "outside"))
                 path @?= dir </> "wmonad" </> "wayland-1.sock"
-            pure ""
+                byDisplay <- foundPath =<< findSession (Just dir) (Just "wayland-1")
+                byDisplay @?= dir </> "wmonad" </> "wayland-1.sock"
+            )
+            (close inside >> close outside)
 
 -- | A display whose socket path in @folder@ has the given length.
 displayOfLength :: FilePath -> Int -> String
