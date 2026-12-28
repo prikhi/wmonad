@@ -1,3 +1,5 @@
+{-# LANGUAGE RequiredTypeArguments #-}
+
 -- | Tests of the control socket client: paths, codecs and one exchange.
 module ControlTest (tests, standIns) where
 
@@ -23,7 +25,7 @@ import System.IO.Error (doesNotExistErrorType, isDoesNotExistError, mkIOError, p
 import System.IO.Temp (withSystemTempDirectory)
 import System.Posix.Files (nullFileMode, setFileMode)
 import System.Posix.User (getEffectiveUserID)
-import Test.Assert (assertContains, assertLeft_, assertLength, assertMatch, assertNotContains, assertNothing, assertPredicate, matching, satisfying, withDetail)
+import Test.Assert (Hint, assertContains, assertLeft_, assertLength, assertMatch, assertNotContains, assertNothing, assertPredicate, matching, satisfying, withDetail)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (testCase, testCaseInfo, (@?=))
 import WMonad.Cli.Control
@@ -487,25 +489,19 @@ withNonRoot body = do
 As root, the mode does not block, so the test only reports that.
 -}
 cannotProbe :: IO String
-cannotProbe = withNonRoot (expectCannotProbe (Just "wayland-9") cannotProbeCheck)
+cannotProbe = withNonRoot (expectCannotProbe (Just "wayland-9") (cannotProbeCheck "the search naming a socket that cannot be probed"))
 
 {- | With no display, a scanned mode 000 socket gives a permission error
 when probed. 'findSession' reports it instead of using the live socket
 beside it. As root, the mode does not block, so the test only reports that.
 -}
 scannedCannotProbe :: IO String
-scannedCannotProbe = withNonRoot (expectCannotProbe Nothing scannedCannotProbeCheck)
+scannedCannotProbe = withNonRoot (expectCannotProbe Nothing (cannotProbeCheck "the search scanning a socket that cannot be probed"))
 
-cannotProbeCheck :: (HasCallStack) => FilePath -> Either SocketPathError (Socket, FilePath) -> IO ()
-cannotProbeCheck dir =
+cannotProbeCheck :: forall hint -> (HasCallStack, Hint hint) => FilePath -> Either SocketPathError (Socket, FilePath) -> IO ()
+cannotProbeCheck hint dir =
     assertMatch
-        "the search naming a socket that cannot be probed"
-        (matching "a CannotProbe error for that socket" (\case Left (CannotProbe path _) | path == dir </> "wmonad" </> "wayland-9.sock" -> Just (); _ -> Nothing))
-
-scannedCannotProbeCheck :: (HasCallStack) => FilePath -> Either SocketPathError (Socket, FilePath) -> IO ()
-scannedCannotProbeCheck dir =
-    assertMatch
-        "the search scanning a socket that cannot be probed"
+        hint
         (matching "a CannotProbe error for that socket" (\case Left (CannotProbe path _) | path == dir </> "wmonad" </> "wayland-9.sock" -> Just (); _ -> Nothing))
 
 {- | A search by @display@ for a mode 000 wayland-9 socket beside a
