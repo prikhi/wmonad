@@ -23,6 +23,7 @@ import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (takeDirectory, (<.>), (</>))
 import System.IO.Error (doesNotExistErrorType, mkIOError, permissionErrorType)
 import System.IO.Temp (withSystemTempDirectory)
+import System.OsPath (encodeFS, toChar, unpack)
 import System.Posix.Files (createSymbolicLink)
 import System.Posix.Files.ByteString qualified as FilesByteString
 import Test.Assert (Hint, assertContains, assertLeft_, assertLength, assertMatch, assertNotContains, assertNothing, matching, withDetail)
@@ -86,6 +87,7 @@ tests =
                 , testCase "a display that is a path to a live socket elsewhere is treated as unset" slashDisplayFindsFolderSocket
                 , testCase "a named socket path at the socket limit is an error" longNamedSocket
                 , testCase "a scanned socket path at the socket limit is an error" longScannedSocket
+                , testCase "the only live socket with a non-ASCII name is found" nonAsciiSocketFound
                 ]
         , localOption (mkTimeout 5_000_000) $
             testGroup
@@ -256,7 +258,7 @@ exchangeMessage = do
 
 noLiveMessage :: IO ()
 noLiveMessage = do
-    let message = describeSocketPathError (NoLiveSession "/run/user/1000/wmonad")
+    message <- describeSocketPathError (NoLiveSession "/run/user/1000/wmonad")
     assertContains "the message for no live session" "no running wmonad session was found" message
     assertContains "the message for no live session" "/run/user/1000/wmonad" message
     assertContains "the message for no live session" "wmonad --nested" message
@@ -264,13 +266,13 @@ noLiveMessage = do
 
 severalMessage :: IO ()
 severalMessage = do
-    let message = describeSocketPathError (SeveralLiveSessions "/run/wmonad" ["wayland-2", "wayland-3"])
+    message <- describeSocketPathError (SeveralLiveSessions "/run/wmonad" ["wayland-2", "wayland-3"])
     assertContains "the message for several live sessions" "wayland-2, wayland-3" message
     assertContains "the message for several live sessions" "Set WAYLAND_DISPLAY to one of them." message
 
 unreadableFolderMessage :: IO ()
 unreadableFolderMessage = do
-    let message = describeSocketPathError (UnreadableFolder "/run/user/1000/wmonad" (mkIOError permissionErrorType "raw" Nothing Nothing))
+    message <- describeSocketPathError (UnreadableFolder "/run/user/1000/wmonad" (mkIOError permissionErrorType "raw" Nothing Nothing))
     assertContains "the message for an unreadable folder" "/run/user/1000/wmonad" message
     assertContains "the message for an unreadable folder" "permission denied" message
     assertContains "the message for an unreadable folder" "Check that the folder can be listed" message
@@ -278,7 +280,7 @@ unreadableFolderMessage = do
 
 cannotProbeMessage :: IO ()
 cannotProbeMessage = do
-    let message = describeSocketPathError (CannotProbe "/run/user/1000/wmonad/wayland-9.sock" (mkIOError permissionErrorType "raw" Nothing Nothing))
+    message <- describeSocketPathError (CannotProbe "/run/user/1000/wmonad/wayland-9.sock" (mkIOError permissionErrorType "raw" Nothing Nothing))
     assertContains "the message for a socket that cannot be probed" "/run/user/1000/wmonad/wayland-9.sock" message
     assertContains "the message for a socket that cannot be probed" "permission denied" message
     assertContains "the message for a socket that cannot be probed" "Check the socket's owner and mode." message
@@ -287,7 +289,7 @@ cannotProbeMessage = do
 cannotProbeTooLongMessage :: IO ()
 cannotProbeTooLongMessage = do
     let path = "/run/user/1000/wmonad/" <> replicate 100 'a' <> ".sock"
-        message = describeSocketPathError (CannotProbe path (userError "the path is too long for a socket"))
+    message <- describeSocketPathError (CannotProbe path (userError "the path is too long for a socket"))
     assertContains "the message for a socket path that is too long" path message
     assertContains "the message for a socket path that is too long" "the path is too long for a socket" message
     assertContains "the message for a socket path that is too long" "Use a shorter XDG_RUNTIME_DIR or display name." message
@@ -295,7 +297,7 @@ cannotProbeTooLongMessage = do
 
 cannotProbeOtherMessage :: IO ()
 cannotProbeOtherMessage = do
-    let message = describeSocketPathError (CannotProbe "/run/user/1000/wmonad/wayland-9.sock" (userError "too many levels of symbolic links"))
+    message <- describeSocketPathError (CannotProbe "/run/user/1000/wmonad/wayland-9.sock" (userError "too many levels of symbolic links"))
     assertContains "the message for a socket probed for another reason" "/run/user/1000/wmonad/wayland-9.sock" message
     assertContains "the message for a socket probed for another reason" "too many levels of symbolic links" message
     assertContains "the message for a socket probed for another reason" "Try again, and check the compositor's log if it keeps happening." message
@@ -409,6 +411,19 @@ listenAt :: FilePath -> IO Socket
 listenAt path = do
     listener <- socket AF_UNIX Stream defaultProtocol
     bind listener (SockAddrUnix path)
+    listen listener 1
+    pure listener
+
+{- | A listener at @path@, bound at the path's bytes in the file
+system's encoding, as the compositor binds a socket. A name past
+ASCII, such as @café.sock@, holds those bytes, not one byte per
+character.
+-}
+listenEncoded :: FilePath -> IO Socket
+listenEncoded path = do
+    address <- map toChar . unpack <$> encodeFS path
+    listener <- socket AF_UNIX Stream defaultProtocol
+    bind listener (SockAddrUnix address)
     listen listener 1
     pure listener
 
@@ -604,9 +619,10 @@ longNamedSocket = do
                 "the search naming a socket at the socket limit"
                 (matching "a CannotProbe error for that socket" (\case Left err@(CannotProbe path _) | path == folder </> (displayOfLength folder 108 <.> "sock") -> Just err; _ -> Nothing))
                 found
-        assertContains "the message for a socket path at the limit" "the path is too long for a socket" (describeSocketPathError err)
-        assertContains "the message for a socket path at the limit" "Use a shorter XDG_RUNTIME_DIR or display name." (describeSocketPathError err)
-        assertContains "the message for a socket path at the limit" (folder </> (displayOfLength folder 108 <.> "sock")) (describeSocketPathError err)
+        message <- describeSocketPathError err
+        assertContains "the message for a socket path at the limit" "the path is too long for a socket" message
+        assertContains "the message for a socket path at the limit" "Use a shorter XDG_RUNTIME_DIR or display name." message
+        assertContains "the message for a socket path at the limit" (folder </> (displayOfLength folder 108 <.> "sock")) message
 
 longScannedSocket :: IO ()
 longScannedSocket = do
@@ -629,9 +645,25 @@ longScannedSocket = do
                 "the search scanning a socket at the socket limit"
                 (matching "a CannotProbe error for that socket" (\case Left err@(CannotProbe path _) | path == folder </> name -> Just err; _ -> Nothing))
                 found
-        assertContains "the message for a scanned socket path at the limit" "the path is too long for a socket" (describeSocketPathError err)
-        assertContains "the message for a scanned socket path at the limit" "Use a shorter XDG_RUNTIME_DIR or display name." (describeSocketPathError err)
-        assertContains "the message for a scanned socket path at the limit" (folder </> name) (describeSocketPathError err)
+        message <- describeSocketPathError err
+        assertContains "the message for a scanned socket path at the limit" "the path is too long for a socket" message
+        assertContains "the message for a scanned socket path at the limit" "Use a shorter XDG_RUNTIME_DIR or display name." message
+        assertContains "the message for a scanned socket path at the limit" (folder </> name) message
+
+{- | The only live socket in the folder, named @café.sock@ at its
+bytes in the file system's encoding, is found with no display.
+-}
+nonAsciiSocketFound :: IO ()
+nonAsciiSocketFound =
+    withSystemTempDirectory "wmonad-control" $ \dir -> do
+        createDirectory (dir </> "wmonad")
+        listener <- listenEncoded (dir </> "wmonad" </> "café.sock")
+        finally
+            ( do
+                path <- foundPath =<< findSession (Just dir) Nothing
+                path @?= dir </> "wmonad" </> "café.sock"
+            )
+            (close listener)
 
 -- wmonad msg ---------------------------------------------------------------
 

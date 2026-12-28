@@ -66,7 +66,9 @@ send request = do
     display <- lookupEnv "WAYLAND_DISPLAY"
     found <- findSession runtimeDir display
     case found of
-        Left err -> failWith unreachable (describeSocketPathError err)
+        Left err -> do
+            message <- describeSocketPathError err
+            failWith unreachable message
         Right (sock, path) -> do
             reply <- sendRequestOn sock request `finally` close sock
             case reply of

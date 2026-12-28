@@ -38,7 +38,6 @@ import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
-import Data.ByteString.Char8 qualified as BC
 import Data.ByteString.Lazy qualified as BL
 import Data.Kind (Type)
 import Data.List (intercalate, isPrefixOf, isSuffixOf, nub, sort)
@@ -61,6 +60,7 @@ import Network.Socket.ByteString (recv, sendAll)
 import System.Directory (getDirectoryContents)
 import System.FilePath (dropExtension, isAbsolute, takeFileName, (<.>), (</>))
 import System.IO.Error (ioeGetErrorString, isDoesNotExistError, isPermissionError)
+import System.OsPath (encodeFS, toChar, unpack)
 import System.Timeout (timeout)
 import WMonad.Cli.Control.Internal (
     LineError (LineTooLong, SourceEnded),
@@ -275,11 +275,21 @@ findSession runtimeDir display =
     closeExcept live sock = mapM_ (close . snd) [pair | pair <- live, snd pair /= sock]
 
 {- | The largest socket path 'Network.Socket' accepts, in bytes.
-'Network.Socket' counts one byte for each character of the path,
-and rejects a path longer than this.
+'Network.Socket' counts one byte for each character of a
+@SockAddrUnix@, and rejects a path longer than this.
 -}
 maxSocketPath :: Int
 maxSocketPath = 107
+
+{- | The string a 'SockAddrUnix' for @path@ needs: each byte of
+@path@ in the file system's encoding as one character.
+'Network.Socket' keeps one byte per character of a @SockAddrUnix@,
+so a character past ASCII, such as @é@ in @café.sock@, keeps its
+bytes instead of collapsing to one. Its length is the path's
+length in bytes.
+-}
+socketAddressPath :: FilePath -> IO String
+socketAddressPath path = map toChar . unpack <$> encodeFS path
 
 {- | Connect to the socket at @path@, giving the connection when one is
 accepted. 'Nothing' when nothing listens there: the file is gone, or
@@ -287,20 +297,21 @@ the connection is refused. A path too long for a socket is a
 'CannotProbe' error.
 -}
 probe :: FilePath -> IO (Either SocketPathError (Maybe Socket))
-probe path
-    | BS.length (BC.pack path) > maxSocketPath =
-        pure (Left (CannotProbe path (userError "the path is too long for a socket")))
-    | otherwise = do
-        created <- try (socket AF_UNIX Stream defaultProtocol)
-        case created of
-            Left err -> pure (Left (CannotProbe path err))
-            Right sock -> do
-                connected <- try (connect sock (SockAddrUnix path))
-                case connected of
-                    Right () -> pure (Right (Just sock))
-                    Left err
-                        | isDoesNotExistError err || isConnectionRefused err -> close sock >> pure (Right Nothing)
-                        | otherwise -> close sock >> pure (Left (CannotProbe path err))
+probe path = do
+    address <- socketAddressPath path
+    if length address > maxSocketPath
+        then pure (Left (CannotProbe path (userError "the path is too long for a socket")))
+        else do
+            created <- try (socket AF_UNIX Stream defaultProtocol)
+            case created of
+                Left err -> pure (Left (CannotProbe path err))
+                Right sock -> do
+                    connected <- try (connect sock (SockAddrUnix address))
+                    case connected of
+                        Right () -> pure (Right (Just sock))
+                        Left err
+                            | isDoesNotExistError err || isConnectionRefused err -> close sock >> pure (Right Nothing)
+                            | otherwise -> close sock >> pure (Left (CannotProbe path err))
 
 -- | Whether the connection was refused, by its error number.
 isConnectionRefused :: IOException -> Bool
@@ -308,47 +319,65 @@ isConnectionRefused err = case eCONNREFUSED of
     Errno code -> ioe_errno err == Just code
 
 -- | What went wrong and what to do, for a user.
-describeSocketPathError :: SocketPathError -> String
+describeSocketPathError :: SocketPathError -> IO String
 describeSocketPathError = \case
     NoRuntimeDir ->
-        "XDG_RUNTIME_DIR is unset or not an absolute path, so the control socket"
-            <> " cannot be found. Run wmonad msg inside the wmonad session."
+        pure
+            ( "XDG_RUNTIME_DIR is unset or not an absolute path, so the control socket"
+                <> " cannot be found. Run wmonad msg inside the wmonad session."
+            )
     NoLiveSession folder ->
-        "no running wmonad session was found in "
-            <> folder
-            <> ". Start one (wmonad --nested) or set WAYLAND_DISPLAY to its display,"
-            <> " such as wayland-1."
+        pure
+            ( "no running wmonad session was found in "
+                <> folder
+                <> ". Start one (wmonad --nested) or set WAYLAND_DISPLAY to its display,"
+                <> " such as wayland-1."
+            )
     SeveralLiveSessions folder displays ->
-        "several running wmonad sessions were found in "
-            <> folder
-            <> ": "
-            <> intercalate ", " displays
-            <> ". Set WAYLAND_DISPLAY to one of them."
+        pure
+            ( "several running wmonad sessions were found in "
+                <> folder
+                <> ": "
+                <> intercalate ", " displays
+                <> ". Set WAYLAND_DISPLAY to one of them."
+            )
     UnreadableFolder folder err ->
-        "cannot list the control socket folder "
-            <> folder
-            <> ": "
-            <> ioReason err
-            <> ". Check that the folder can be listed, or set WAYLAND_DISPLAY"
-            <> " to a session's display, such as wayland-1."
-    CannotProbe path err ->
-        "cannot check whether the control socket at "
-            <> path
-            <> " is running: "
-            <> ioReason err
-            <> ". "
-            <> probeAdvice path err
+        pure
+            ( "cannot list the control socket folder "
+                <> folder
+                <> ": "
+                <> ioReason err
+                <> ". Check that the folder can be listed, or set WAYLAND_DISPLAY"
+                <> " to a session's display, such as wayland-1."
+            )
+    CannotProbe path err -> do
+        advice <- probeAdvice path err
+        pure
+            ( "cannot check whether the control socket at "
+                <> path
+                <> " is running: "
+                <> ioReason err
+                <> ". "
+                <> advice
+            )
 
 {- | What to do next when a control socket cannot be probed. A path
 past the socket limit and a permission error each need their own
-next step. Any other cause keeps the general advice.
+next step. Any other cause keeps the general advice. The limit is
+measured on the path's bytes in the file system's encoding, as
+'probe' measures it.
 -}
-probeAdvice :: FilePath -> IOException -> String
-probeAdvice path err
-    | BS.length (BC.pack path) > maxSocketPath =
-        "Use a shorter XDG_RUNTIME_DIR or display name."
-    | isPermissionError err = "Check the socket's owner and mode."
-    | otherwise = "Try again, and check the compositor's log if it keeps happening."
+probeAdvice :: FilePath -> IOException -> IO String
+probeAdvice path err = do
+    tooLong <- (> maxSocketPath) . length <$> socketAddressPath path
+    pure
+        ( if tooLong
+            then "Use a shorter XDG_RUNTIME_DIR or display name."
+            else
+                if isPermissionError err
+                    then "Check the socket's owner and mode."
+                    else "Try again, and check the compositor's log if it keeps happening."
+        )
 
 -- | The compositor's answer to a request.
 type Reply :: Type
