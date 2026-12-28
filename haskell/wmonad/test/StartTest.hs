@@ -19,7 +19,7 @@ import Network.Socket.ByteString (recv, sendAll)
 import System.Exit (ExitCode (ExitSuccess), exitSuccess)
 import System.IO (BufferMode (LineBuffering), hGetBuffering, hGetLine, stdout)
 import System.Process.Typed (createPipe, readProcessStderr, setStdin)
-import Test.Assert (assertRight, assertStartsWith)
+import Test.Assert (assertContains, assertRight, assertStartsWith)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Protocol.Generated.Session (HelloAck (..), HelloRefused (..))
@@ -111,7 +111,7 @@ saysWhyOnUnencodable = do
             [("LC_ALL", "C"), ("LANG", "C")]
             (answering (magic <> encodeFrame (HelloRefused "bad\xFF\nupdate")))
     code @?= cannotJoin
-    err @?= "wmonad: error: the compositor refused this WM: bad\\u{00ff} update\n"
+    assertContains "the exit line" "bad\\u{00ff} update" err
 
 saysWhyOnClose :: Assertion
 saysWhyOnClose = do

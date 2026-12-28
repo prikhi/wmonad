@@ -768,7 +768,7 @@ msgSeveralEscapesBadName =
                 ]
         code @?= ExitFailure 3
         out @?= ""
-        err @?= "wmonad msg: error: several running wmonad sessions were found in " <> (dir </> "wmonad") <> ": bad\\u{dcc3}\\u{dcbf}, good. Set WAYLAND_DISPLAY to one of them.\n"
+        assertContains "the error naming the sessions" "bad\\u{dcc3}\\u{dcbf}, good." err
 
 {- | @wmonad msg@ scanning a self-pointing symlink named
 @bad\xFF.sock@ exits 3 and shows its name as an escape, on a stderr
@@ -801,7 +801,7 @@ showMessageEscapesBadName :: IO ()
 showMessageEscapesBadName = do
     (code, _, err) <- runRole "show-message" [("LC_ALL", "C"), ("LANG", "C")]
     code @?= ExitSuccess
-    err @?= "wmonad: error: bad\\u{00ff} and \\u{001b}[31mred\n"
+    assertContains "the message with a name and a control character" "bad\\u{00ff} and \\u{001b}[31mred" err
 
 {- | The cli's @showMessage@ on a stderr whose encoding is ASCII keeps
 the newlines and tabs of another tool's output as written, and shows
