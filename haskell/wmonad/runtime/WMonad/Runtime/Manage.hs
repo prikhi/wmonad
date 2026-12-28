@@ -21,8 +21,7 @@ module WMonad.Runtime.Manage (
     ServeEnd (..),
 
     -- * The agreed minor's gate
-    Withheld (keptValues, withheldValues),
-    withhold,
+    Gated (gatedKept, gatedLogged),
     gateValues,
 
     -- * Translating
@@ -39,8 +38,10 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Kind (Type)
 import Data.List (partition)
+import Data.List.NonEmpty (nonEmpty)
 import Data.Maybe (catMaybes, fromMaybe)
 import Data.Proxy (Proxy (Proxy))
+import Data.Semigroup (Max (Max, getMax), sconcat)
 import Data.Text qualified as Text
 import Data.Word (Word32, Word64)
 import Effectful (Eff, IOE, liftIO, (:>))
@@ -155,50 +156,43 @@ manage config serving cycleStart = do
     -- A state handed on counts as sent, so a restore that changes nothing sends nothing back.
     let lastSent = S.manageStartSavedState cycleStart <|> servingSaved serving
         ((toSave, saved), saving) = runLogW (servingFilter serving) (stateToSend config model lastSent)
-        ((kept, gateLogged), gated) = runLogW (servingFilter serving) (gateValues (servingAgreed serving) (servingGateLogged serving) (map wireCommand effects))
-    sendBytes (encodeFrame (S.ManageFinish (S.manageStartSeq cycleStart) kept toSave))
+        (gated, gateRecords) = runLogW (servingFilter serving) (gateValues (servingAgreed serving) (servingGateLogged serving) (map wireCommand effects))
+    sendBytes (encodeFrame (S.ManageFinish (S.manageStartSeq cycleStart) (gatedKept gated) toSave))
     let generation = servingGeneration serving
     -- Every record of the cycle names it, so the compositor's log can show
     -- both sides of one cycle together.
     let cycleSeq = S.manageStartSeq cycleStart
-    rest <- sendRecords generation (enqueue (map (Queued generation cycleSeq) (translated <> stepped <> saving <> gated)) (servingLog serving))
-    pure serving{servingModel = model, servingLog = rest, servingSaved = saved, servingGateLogged = gateLogged}
+    rest <- sendRecords generation (enqueue (map (Queued generation cycleSeq) (translated <> stepped <> saving <> gateRecords)) (servingLog serving))
+    pure serving{servingModel = model, servingLog = rest, servingSaved = saved, servingGateLogged = gatedLogged gated}
 
--- | The values of a 'withhold', split at the agreed minor.
-type Withheld :: Type -> Type
+{- | The result of 'gateValues'. It holds the values kept at the
+agreed minor and whether a withholding has been logged.
+-}
+type Gated :: Type -> Type
 
-type role Withheld representational
-data Withheld a = Withheld
-    { keptValues :: [a]
+type role Gated representational
+data Gated a = Gated
+    { gatedKept :: [a]
     -- ^ The values at or below the agreed minor, in order.
-    , withheldValues :: [a]
-    -- ^ The values newer than the agreed minor, in order.
+    , gatedLogged :: Bool
+    -- ^ Whether a withholding has been logged in this session.
     }
     deriving stock (Eq, Show)
 
-{- | The values whose variant arrived by the agreed minor, in order, and
-the values newer than it, in order.
--}
-withhold :: (Since a) => Word32 -> [a] -> Withheld a
-withhold agreed values =
-    Withheld{keptValues = kept, withheldValues = withheld}
-  where
-    (kept, withheld) = partition ((<= agreed) . since) values
-
-{- | The values that 'withhold' keeps at the agreed minor, and whether a
+{- | The values that stay at the agreed minor, in order, and whether a
 withholding has been logged in this session. The first withholding logs
 one warning. A withholding after that logs none.
 -}
-gateValues :: (Since a) => Word32 -> Bool -> [a] -> LogW ([a], Bool)
-gateValues agreed alreadyLogged values
-    | null withheld || alreadyLogged = pure (kept, alreadyLogged)
-    | otherwise = do
-        logWith Warn (target "wm.runtime") [Field "since" (UIntValue (fromIntegral (maximum (0 : map since withheld)))), Field "agreed" (UIntValue (fromIntegral agreed))] "the compositor's protocol version lacks a value the WM made; it is not sent"
-        pure (kept, True)
+gateValues :: (Since a) => Word32 -> Bool -> [a] -> LogW (Gated a)
+gateValues agreed alreadyLogged values = case nonEmpty withheld of
+    Nothing -> pure Gated{gatedKept = kept, gatedLogged = alreadyLogged}
+    Just ws
+        | alreadyLogged -> pure Gated{gatedKept = kept, gatedLogged = alreadyLogged}
+        | otherwise -> do
+            logWith Warn (target "wm.runtime") [Field "since" (UIntValue (fromIntegral (getMax (sconcat (fmap (Max . since) ws))))), Field "agreed" (UIntValue (fromIntegral agreed))] "the compositor's protocol version lacks a value the WM made; it is not sent"
+            pure Gated{gatedKept = kept, gatedLogged = True}
   where
-    split = withhold agreed values
-    kept = keptValues split
-    withheld = withheldValues split
+    (kept, withheld) = partition ((<= agreed) . since) values
 
 {- | The model's state to send with a cycle's answer, if it differs from
 the state last sent, and the state to remember as sent. A state over the
