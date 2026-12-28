@@ -1594,14 +1594,20 @@ stderr sink's renderer, so both escape a record the same way. A line that
 is not a record, such as the half-written last line of a crash, is left
 out, and stderr says how many were.
 
-The running session is the one whose control socket `WAYLAND_DISPLAY`
-names, as for `wmonad msg`. With no such socket, it is the only control
-socket in `$XDG_RUNTIME_DIR/wmonad`, so a terminal outside a nested
-session finds it too. With a running session, `wmonad log` shows the
-records its ring holds. A socket left by a session that crashed is no
-session. With none, it shows the last session's file, `latest.jsonl`, and
-with two or more and no match, the file and how to pick one. `--last`
-and `--since` cut either.
+Every command that talks to the control socket finds the session the
+same way. `WAYLAND_DISPLAY` names its socket, at
+`$XDG_RUNTIME_DIR/wmonad/<display>.sock`. With it unset, or with that
+socket not accepting a connection, the session is the only socket in
+`$XDG_RUNTIME_DIR/wmonad` that accepts a connection. A terminal
+outside a nested session finds it too. A socket that refuses a
+connection does not count, such as one left by a session that crashed.
+With no socket that accepts a connection, or with several, the command
+names the live sockets found. It then says to set `WAYLAND_DISPLAY`.
+`wmonad log` is the exception. It shows the last session's file
+instead, with a warning when several run. With a running session,
+`wmonad log` shows the records its ring holds. With none, it shows the
+last session's file, `latest.jsonl`, and with two or more and no match,
+the file and how to pick one. `--last` and `--since` cut either.
 
 `--follow` then shows each new record. With no session running, it waits
 for one to start. When the session ends, it says so on stderr and waits
@@ -2071,9 +2077,9 @@ has stopped reading, and the compositor drops it. It also drops a client
 that sends more than 1 MiB behind a waiting `settled`, and one that hangs
 up for good while its `settled` waits.
 
-`wmonad msg <request>` is the command-line client. It finds the socket
-from `XDG_RUNTIME_DIR` and `WAYLAND_DISPLAY`, sends one request, and
-prints the reply as one JSON line. It exits with one of these codes:
+`wmonad msg <request>` is the command-line client. It finds the session
+as section 9 describes, sends one request, and prints the reply as one
+JSON line. It exits with one of these codes:
 
 - 0: the compositor answered.
 - 1: the compositor refused the request.
