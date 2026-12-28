@@ -7,13 +7,12 @@ is agreed, or once its socket fails (@docs\/agents\/logging.md@).
 Everything else the WM logs.
 
 The @wmonad@ command line, which prints to a person's terminal, shares
-'writeEscaped' from here: both write foreign text on stderr, and both
-must not throw for a character in it.
+'writeEscapedLines' from here: both write foreign text on stderr, and
+both must not throw for a character in it.
 -}
 module WMonad.Runtime.Console (
     lineBuffered,
     sayWhyItExits,
-    writeEscaped,
     writeEscapedLines,
 ) where
 
@@ -42,23 +41,15 @@ sayWhyItExits reason = do
         Left (_ :: IOException) -> pure ()
         Right () -> pure ()
 
-{- | Write @text@ on stderr, with each control character, and each
-character stderr's encoding cannot encode, shown as @\\u{XXXX}@, its
-code point in hex with at least four digits. The rest prints as written,
-so writing never throws for a character in @text@. A newline in @text@
-shows as an escape, so the text stays on one line.
--}
-writeEscaped :: String -> IO ()
-writeEscaped = writeEscapedWith (const False) escapeControl
-
 {- | Write @text@ on stderr, with each control character other than a
-newline, and each character stderr's encoding cannot encode, shown as
-@\\u{XXXX}@, its code point in hex with at least four digits. A newline
-in @text@ prints as a newline, and nothing is added. The rest prints as
-written, so writing never throws for a character in @text@.
+newline or a tab, and each character stderr's encoding cannot encode,
+shown as @\\u{XXXX}@, its code point in hex with at least four digits. A
+newline or a tab in @text@ prints as written, and nothing is added. The
+rest prints as written, so writing never throws for a character in
+@text@.
 -}
 writeEscapedLines :: String -> IO ()
-writeEscapedLines = writeEscapedWith (== '\n') escapeControl
+writeEscapedLines = writeEscapedWith (\c -> c == '\n' || c == '\t') escapeControl
 
 {- | Write @text@ on stderr, keeping each character @keep@ accepts as
 written, turning each other control character with @onControl@, and

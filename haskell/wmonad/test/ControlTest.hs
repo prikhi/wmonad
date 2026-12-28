@@ -116,6 +116,7 @@ tests =
             testGroup
                 "console"
                 [ testCase "showMessage escapes a name stderr cannot encode and a control character" showMessageEscapesBadName
+                , testCase "showMessage keeps newlines and tabs in another tool's output" showMessageKeepsLines
                 ]
         ]
 
@@ -127,6 +128,7 @@ standIns =
     , ("msg-no-runtime-dir", msgNoRuntimeDir)
     , ("usage-error", withArgs ["msg", "bogus"] Cli.main)
     , ("show-message", showMessage (Message Failure "bad\xFF and \ESC[31mred"))
+    , ("show-message-lines", showMessage (Message Failure "wmonad-compositor --version failed with exit code 1: first line\nsecond\tline \ESC[31mred \xFF"))
     ]
 
 {- | @wmonad msg version@ with @WAYLAND_DISPLAY@ unset, whatever the
@@ -822,3 +824,13 @@ showMessageEscapesBadName = do
     (code, _, err) <- runRole "show-message" [("LC_ALL", "C"), ("LANG", "C")]
     code @?= ExitSuccess
     err @?= "wmonad: error: bad\\u{00ff} and \\u{001b}[31mred\n"
+
+{- | The cli's @showMessage@ on a stderr whose encoding is ASCII keeps
+the newlines and tabs of another tool's output as written, and shows
+its other control characters and a name it cannot encode as escapes.
+-}
+showMessageKeepsLines :: IO ()
+showMessageKeepsLines = do
+    (code, _, err) <- runRole "show-message-lines" [("LC_ALL", "C"), ("LANG", "C")]
+    code @?= ExitSuccess
+    err @?= "wmonad: error: wmonad-compositor --version failed with exit code 1: first line\nsecond\tline \\u{001b}[31mred \\u{00ff}\n"
