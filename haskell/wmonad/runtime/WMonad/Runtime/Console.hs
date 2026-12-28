@@ -36,7 +36,14 @@ cannot take the line drops it: the WM exits either way.
 -}
 sayWhyItExits :: Text -> IO ()
 sayWhyItExits reason = do
-    written <- try (writeEscapedWith (const False) (const (hPutChar stderr ' ')) ("wmonad: error: " <> Text.unpack reason) *> hPutChar stderr '\n')
+    written <-
+        try
+            ( writeEscapedWith
+                (const False)
+                (const (hPutChar stderr ' '))
+                ("wmonad: error: " <> Text.unpack reason)
+                *> hPutChar stderr '\n'
+            )
     case written of
         Left (_ :: IOException) -> pure ()
         Right () -> pure ()
