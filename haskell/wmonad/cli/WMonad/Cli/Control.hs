@@ -160,10 +160,6 @@ type SocketPathError :: Type
 data SocketPathError
     = -- | @XDG_RUNTIME_DIR@ is unset or not an absolute path.
       NoRuntimeDir
-    | -- | @WAYLAND_DISPLAY@ is empty.
-      NoWaylandDisplay
-    | -- | @WAYLAND_DISPLAY@ names no usable socket file.
-      BadDisplayName String
     | {- | No socket in the control socket folder accepts a connection.
       The folder.
       -}
@@ -185,16 +181,16 @@ data SocketPathError
 
 {- | The control socket of the session, from the values of
 @XDG_RUNTIME_DIR@ and @WAYLAND_DISPLAY@ and the socket file names in the
-control socket folder that accept a connection. A display given as a path
-names its socket file. The display's socket wins when it is live. With no
-display, or a display whose socket is not live, the only live socket is
-used. With none live, or several live, there is no socket to use.
+control socket folder that accept a connection. A display that is empty,
+contains a slash, or starts with a dot names no socket, as with no
+display. The display's socket wins when it is live. With no display, or
+a display whose socket is not live, the only live socket is used. With
+none live, or several live, there is no socket to use.
 -}
 socketPath :: Maybe FilePath -> Maybe String -> [String] -> Either SocketPathError FilePath
 socketPath runtimeDir display live = do
     folder <- controlDir runtimeDir
-    named <- namedSocket display
-    case named of
+    case namedSocket display of
         Just name | name `elem` live -> Right (folder </> name)
         _ -> case nub (sort live) of
             [] -> Left (NoLiveSession folder)
@@ -208,16 +204,12 @@ controlDir = \case
     _ -> Left NoRuntimeDir
 
 {- | The socket file name @WAYLAND_DISPLAY@ names, or 'Nothing' when it
-is unset. A display given as a path names its socket file.
+is unset, empty, contains a slash, or starts with a dot.
 -}
-namedSocket :: Maybe String -> Either SocketPathError (Maybe String)
+namedSocket :: Maybe String -> Maybe String
 namedSocket = \case
-    Nothing -> Right Nothing
-    Just "" -> Left NoWaylandDisplay
-    Just display -> case takeFileName display of
-        "" -> Left (BadDisplayName display)
-        '.' : _ -> Left (BadDisplayName display)
-        plain -> Right (Just (plain <.> "sock"))
+    Just display@(_ : _) | not ("." `isPrefixOf` display), '/' `notElem` display -> Just (display <.> "sock")
+    _ -> Nothing
 
 {- | Whether @name@ is a control socket's file name: @<display>.sock@,
 not starting with a dot.
@@ -237,9 +229,7 @@ findSession :: Maybe FilePath -> Maybe String -> IO (Either SocketPathError (Soc
 findSession runtimeDir display =
     case controlDir runtimeDir of
         Left err -> pure (Left err)
-        Right folder -> case namedSocket display of
-            Left err -> pure (Left err)
-            Right named -> findNamed folder named
+        Right folder -> findNamed folder (namedSocket display)
   where
     findNamed :: FilePath -> Maybe String -> IO (Either SocketPathError (Socket, FilePath))
     findNamed folder (Just name) = do
@@ -312,14 +302,6 @@ describeSocketPathError = \case
     NoRuntimeDir ->
         "XDG_RUNTIME_DIR is unset or not an absolute path, so the control socket"
             <> " cannot be found. Run wmonad msg inside the wmonad session."
-    NoWaylandDisplay ->
-        "WAYLAND_DISPLAY is empty, so wmonad msg cannot tell which session to ask."
-            <> " Set WAYLAND_DISPLAY to its display, such as wayland-1."
-    BadDisplayName display ->
-        "WAYLAND_DISPLAY is "
-            <> show display
-            <> ", which names no socket. Set it to the session's display,"
-            <> " such as wayland-1."
     NoLiveSession folder ->
         "no running wmonad session was found in "
             <> folder

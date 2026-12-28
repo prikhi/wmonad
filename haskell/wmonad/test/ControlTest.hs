@@ -38,9 +38,9 @@ tests =
         [ testGroup
             "socketPath"
             [ testCase "the display names the socket" socketFromDisplay
-            , testCase "a display path names its file" socketFromDisplayPath
+            , testCase "a display path is treated as unset" displayPathIsUnset
             , testCase "the runtime dir is set and absolute" runtimeDirNeeded
-            , testCase "the display is set and plain" displayNeeded
+            , testCase "an empty, path or dot display is treated as unset" unnamedDisplayIsUnset
             , testCase "with no display the only live socket is used" onlyLiveWithoutDisplay
             , testCase "with no live socket there is an error" noLiveSocket
             , testCase "with several live sockets there is an error" severalLiveSockets
@@ -68,6 +68,7 @@ tests =
                 , testCase "the display wins even with others live" displayWins
                 , testCase "a dead socket beside a live one finds the live one" deadBesideLive
                 , testCase "a display naming a missing socket finds the live one" missingDisplaySocket
+                , testCase "a display that names no socket is treated as unset" unnamedDisplayFindsOnly
                 , testCase "live listeners with non-socket names are ignored" nonSocketNamesIgnored
                 , testCase "a missing control folder is no session" missingControlFolder
                 , testCase "a control folder that cannot be listed is an error" unlistableControlFolder
@@ -110,10 +111,12 @@ socketFromDisplay =
     socketPath (Just "/run/user/1000") (Just "wayland-1") ["wayland-2.sock", "wayland-1.sock"]
         @?= Right "/run/user/1000/wmonad/wayland-1.sock"
 
-socketFromDisplayPath :: IO ()
-socketFromDisplayPath =
+displayPathIsUnset :: IO ()
+displayPathIsUnset = do
     socketPath (Just "/run/user/1000") (Just "/run/user/1000/wayland-2") ["wayland-2.sock"]
         @?= Right "/run/user/1000/wmonad/wayland-2.sock"
+    socketPath (Just "/run/user/1000") (Just "/run/user/1000/wayland-2") ["wayland-3.sock", "wayland-2.sock"]
+        @?= Left (SeveralLiveSessions "/run/user/1000/wmonad" ["wayland-2", "wayland-3"])
 
 runtimeDirNeeded :: IO ()
 runtimeDirNeeded = do
@@ -122,15 +125,23 @@ runtimeDirNeeded = do
     socketPath (Just "/run") (Just "wayland-1") ["wayland-1.sock"]
         @?= Right "/run/wmonad/wayland-1.sock"
 
-displayNeeded :: IO ()
-displayNeeded = do
-    socketPath (Just "/run") (Just "") ["wayland-1.sock"] @?= Left NoWaylandDisplay
-    socketPath (Just "/run") (Just "wayland-1/") ["wayland-1.sock"] @?= Left (BadDisplayName "wayland-1/")
-    socketPath (Just "/run") (Just "/") ["wayland-1.sock"] @?= Left (BadDisplayName "/")
-    socketPath (Just "/run") (Just "..") ["wayland-1.sock"] @?= Left (BadDisplayName "..")
-    socketPath (Just "/run") (Just ".hidden") ["wayland-1.sock"] @?= Left (BadDisplayName ".hidden")
+unnamedDisplayIsUnset :: IO ()
+unnamedDisplayIsUnset = do
+    mapM_ check ["", "wayland-1/", "/", "/run/user/1000/wayland-2", "..", ".hidden"]
+    -- A live socket under the name an empty or dot display would
+    -- wrongly name does not win over the other live socket.
+    socketPath (Just "/run") (Just "") [".sock", "wayland-1.sock"]
+        @?= Left (SeveralLiveSessions "/run/wmonad" ["", "wayland-1"])
+    socketPath (Just "/run") (Just ".hidden") [".hidden.sock", "wayland-1.sock"]
+        @?= Left (SeveralLiveSessions "/run/wmonad" [".hidden", "wayland-1"])
     socketPath (Just "/run") (Just "wayland-1") ["wayland-1.sock"]
         @?= Right "/run/wmonad/wayland-1.sock"
+  where
+    check display = do
+        socketPath (Just "/run") (Just display) ["wayland-1.sock"]
+            @?= Right "/run/wmonad/wayland-1.sock"
+        socketPath (Just "/run") (Just display) ["wayland-3.sock", "wayland-2.sock"]
+            @?= Left (SeveralLiveSessions "/run/wmonad" ["wayland-2", "wayland-3"])
 
 onlyLiveWithoutDisplay :: IO ()
 onlyLiveWithoutDisplay = do
@@ -374,6 +385,28 @@ missingDisplaySocket =
     withSockets (["wayland-2"], []) $ \dir -> do
         path <- foundPath =<< findSession (Just dir) (Just "wayland-1")
         path @?= dir </> "wmonad" </> "wayland-2.sock"
+
+unnamedDisplayFindsOnly :: IO ()
+unnamedDisplayFindsOnly = do
+    mapM_ one ["", "/run/user/1000/wayland-2", ".hidden"]
+    mapM_ several ["", "/run/user/1000/wayland-2", ".hidden"]
+    -- A live listener under the name an empty or dot display would
+    -- wrongly name is not a session, so the other live socket is found.
+    withNamedSockets [".sock", "wayland-1.sock"] $ \dir -> do
+        path <- foundPath =<< findSession (Just dir) (Just "")
+        path @?= dir </> "wmonad" </> "wayland-1.sock"
+    withNamedSockets [".hidden.sock", "wayland-1.sock"] $ \dir -> do
+        path <- foundPath =<< findSession (Just dir) (Just ".hidden")
+        path @?= dir </> "wmonad" </> "wayland-1.sock"
+  where
+    one display =
+        withSockets (["wayland-2"], []) $ \dir -> do
+            path <- foundPath =<< findSession (Just dir) (Just display)
+            path @?= dir </> "wmonad" </> "wayland-2.sock"
+    several display =
+        withSockets (["wayland-3", "wayland-2"], []) $ \dir ->
+            findSession (Just dir) (Just display)
+                >>= (@?= Left (SeveralLiveSessions (dir </> "wmonad") ["wayland-2", "wayland-3"]))
 
 nonSocketNamesIgnored :: IO ()
 nonSocketNamesIgnored =
