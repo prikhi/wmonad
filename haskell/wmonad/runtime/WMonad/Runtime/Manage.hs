@@ -103,7 +103,7 @@ data Serving = Serving
     state only when it changes and warns once for each one too big.
     -}
     , servingGateLogged :: !Bool
-    -- ^ Whether a withheld value has been logged in this session.
+    -- ^ Whether the withholding warning was tried in this session, even if the filter dropped it.
     }
 
 {- | A record that waits to go out: the filter generation it was made
@@ -166,7 +166,7 @@ manage config serving cycleStart = do
     pure serving{servingModel = model, servingLog = rest, servingSaved = saved, servingGateLogged = gatedLogged gated}
 
 {- | The result of 'gateValues'. It holds the values kept at the
-agreed minor and whether a withholding has been logged.
+agreed minor and whether the withholding warning was tried, even if the filter dropped it.
 -}
 type Gated :: Type -> Type
 
@@ -175,13 +175,13 @@ data Gated a = Gated
     { gatedKept :: [a]
     -- ^ The values at or below the agreed minor, in order.
     , gatedLogged :: Bool
-    -- ^ Whether a withholding has been logged in this session.
+    -- ^ Whether the withholding warning was tried in this session, even if the filter dropped it.
     }
     deriving stock (Eq, Show)
 
-{- | The values that stay at the agreed minor, in order, and whether a
-withholding has been logged in this session. The first withholding logs
-one warning. A withholding after that logs none.
+{- | The values that stay at the agreed minor, in order, and whether the
+withholding warning was tried, even if the filter dropped it. The first
+withholding tries one warning. A withholding after that tries none.
 -}
 gateValues :: (Since a) => Word32 -> Bool -> [a] -> LogW (Gated a)
 gateValues agreed alreadyLogged values = case nonEmpty withheld of
