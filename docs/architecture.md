@@ -2093,8 +2093,8 @@ JSON line. It exits with one of these codes:
 - 0: the compositor answered.
 - 1: the compositor refused the request.
 - 2: the command line is wrong.
-- 3: no reply came within five seconds, for example because no session
-  runs, or, for `settled`, because the WM has not answered yet.
+- 3: the session could not be found, or no reply came within five
+  seconds, for example, for `settled`, because the WM has not answered yet.
 
 It has two roles. `observer` covers queries and events, for bars.
 `controller` covers commands. M0 has only the controller role, for
