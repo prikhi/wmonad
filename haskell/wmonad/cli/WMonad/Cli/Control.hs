@@ -215,7 +215,7 @@ namedSocket = \case
     Nothing -> Right Nothing
     Just "" -> Left NoWaylandDisplay
     Just display -> case takeFileName display of
-        "" -> Left NoWaylandDisplay
+        "" -> Left (BadDisplayName display)
         '.' : _ -> Left (BadDisplayName display)
         plain -> Right (Just (plain <.> "sock"))
 

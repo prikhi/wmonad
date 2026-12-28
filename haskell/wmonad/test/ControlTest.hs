@@ -125,6 +125,8 @@ runtimeDirNeeded = do
 displayNeeded :: IO ()
 displayNeeded = do
     socketPath (Just "/run") (Just "") ["wayland-1.sock"] @?= Left NoWaylandDisplay
+    socketPath (Just "/run") (Just "wayland-1/") ["wayland-1.sock"] @?= Left (BadDisplayName "wayland-1/")
+    socketPath (Just "/run") (Just "/") ["wayland-1.sock"] @?= Left (BadDisplayName "/")
     socketPath (Just "/run") (Just "..") ["wayland-1.sock"] @?= Left (BadDisplayName "..")
     socketPath (Just "/run") (Just ".hidden") ["wayland-1.sock"] @?= Left (BadDisplayName ".hidden")
     socketPath (Just "/run") (Just "wayland-1") ["wayland-1.sock"]
