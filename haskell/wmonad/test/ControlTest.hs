@@ -67,6 +67,7 @@ tests =
                 , testCase "several live sockets are an error" severalLiveSessions
                 , testCase "the display wins even with others live" displayWins
                 , testCase "a dead socket beside a live one finds the live one" deadBesideLive
+                , testCase "a display naming a missing socket finds the live one" missingDisplaySocket
                 , testCase "a missing control folder is no session" missingControlFolder
                 , testCase "a control folder that cannot be listed is an error" unlistableControlFolder
                 , testCaseInfo "a socket that cannot be probed is an error" cannotProbe
@@ -350,6 +351,12 @@ deadBesideLive = do
         byDisplay @?= dir </> "wmonad" </> "wayland-2.sock"
     withSockets ([], ["wayland-1"]) $ \dir ->
         findSession (Just dir) Nothing >>= (@?= Left (NoLiveSession (dir </> "wmonad")))
+
+missingDisplaySocket :: IO ()
+missingDisplaySocket =
+    withSockets (["wayland-2"], []) $ \dir -> do
+        path <- foundPath =<< findSession (Just dir) (Just "wayland-1")
+        path @?= dir </> "wmonad" </> "wayland-2.sock"
 
 missingControlFolder :: IO ()
 missingControlFolder = do
