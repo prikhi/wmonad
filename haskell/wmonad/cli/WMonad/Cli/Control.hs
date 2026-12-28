@@ -195,7 +195,7 @@ socketPath runtimeDir display live = do
         _ -> case nub (sort live) of
             [] -> Left (NoLiveSession folder)
             [only] -> Right (folder </> only)
-            names -> Left (SeveralLiveSessions folder (map dropExtension names))
+            names -> Left (SeveralLiveSessions folder (sort (map dropExtension names)))
 
 -- | The control socket folder, from @XDG_RUNTIME_DIR@.
 controlDir :: Maybe FilePath -> Either SocketPathError FilePath

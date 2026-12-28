@@ -168,6 +168,10 @@ severalLiveSockets :: IO ()
 severalLiveSockets = do
     socketPath (Just "/run") Nothing ["wayland-3.sock", "wayland-2.sock"]
         @?= Left (SeveralLiveSessions "/run/wmonad" ["wayland-2", "wayland-3"])
+    socketPath (Just "/run") Nothing ["wayland.sock", "wayland-1.sock"]
+        @?= Left (SeveralLiveSessions "/run/wmonad" ["wayland", "wayland-1"])
+    socketPath (Just "/run") Nothing ["wayland-1.sock", "wayland.sock"]
+        @?= Left (SeveralLiveSessions "/run/wmonad" ["wayland", "wayland-1"])
     socketPath (Just "/run") (Just "wayland-1") ["wayland-3.sock", "wayland-2.sock"]
         @?= Left (SeveralLiveSessions "/run/wmonad" ["wayland-2", "wayland-3"])
     socketPath (Just "/run") (Just "wayland-2") ["wayland-3.sock", "wayland-2.sock"]
