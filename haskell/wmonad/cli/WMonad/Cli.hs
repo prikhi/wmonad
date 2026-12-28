@@ -31,7 +31,7 @@ import System.Console.CmdArgs.Explicit (
     toGroup,
  )
 import System.Console.CmdArgs.Text (TextFormat (Wrap), showText)
-import WMonad.Runtime.Control (
+import WMonad.Cli.Control (
     LevelChange (ResetLevels, SetLevels, ShowLevels),
     Request (LogLevel),
     requestNamed,

@@ -1,7 +1,7 @@
 {- | Tests of how the control client reads one reply line, from a stub
 source of bytes in place of a socket.
 -}
-module WMonad.Runtime.Control.InternalTest (tests) where
+module WMonad.Cli.Control.InternalTest (tests) where
 
 import Control.Concurrent.STM (atomically, newTVarIO, stateTVar)
 import Data.ByteString (ByteString)
@@ -9,7 +9,7 @@ import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BC
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
-import WMonad.Runtime.Control.Internal
+import WMonad.Cli.Control.Internal
 
 tests :: TestTree
 tests =

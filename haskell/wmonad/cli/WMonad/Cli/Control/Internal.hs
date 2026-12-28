@@ -1,7 +1,7 @@
 {- | How the control client reads one reply line: from any source of bytes,
-up to a cap. 'WMonad.Runtime.Control' reads from the socket with it.
+up to a cap. 'WMonad.Cli.Control' reads from the socket with it.
 -}
-module WMonad.Runtime.Control.Internal (
+module WMonad.Cli.Control.Internal (
     LineError (..),
     maxReply,
     readSize,

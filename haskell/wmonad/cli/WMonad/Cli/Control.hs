@@ -5,7 +5,7 @@ reply.
 Requests and replies are JSON lines. docs/architecture.md, section 13,
 lists them.
 -}
-module WMonad.Runtime.Control (
+module WMonad.Cli.Control (
     -- * Requests
     Request (..),
     LevelChange (..),
@@ -55,7 +55,7 @@ import Network.Socket.ByteString (recv, sendAll)
 import System.FilePath (isAbsolute, takeFileName, (<.>), (</>))
 import System.IO.Error (ioeGetErrorString, isDoesNotExistError, isPermissionError)
 import System.Timeout (timeout)
-import WMonad.Runtime.Control.Internal (
+import WMonad.Cli.Control.Internal (
     LineError (LineTooLong, SourceEnded),
     maxReply,
     newline,

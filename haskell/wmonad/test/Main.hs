@@ -28,8 +28,8 @@ import System.Environment (lookupEnv)
 import Test.Tasty (defaultMain, testGroup)
 import VectorsTest qualified
 import VersionTest qualified
+import WMonad.Cli.Control.InternalTest qualified as ControlInternalTest
 import WMonad.Core.Log.InternalTest qualified as LogInternalTest
-import WMonad.Runtime.Control.InternalTest qualified as ControlInternalTest
 import WMonad.Test.StandIn (capOpenFiles, roleVariable)
 import WMonad.Test.SupportTest qualified as SupportTest
 
