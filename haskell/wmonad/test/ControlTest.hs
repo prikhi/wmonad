@@ -453,27 +453,16 @@ cannotProbe = do
     if uid == 0
         then pure "skipped: running as root, so a mode 000 socket still accepts connections"
         else do
-            withSystemTempDirectory "wmonad-control" $ \dir -> do
-                createDirectory (dir </> "wmonad")
-                live <- listener (dir </> "wmonad" </> "wayland-1.sock")
-                blocked <- listener (dir </> "wmonad" </> "wayland-9.sock")
-                finally (probeBlocked dir) (close live >> close blocked)
+            withNamedSockets ["wayland-1.sock", "wayland-9.sock"] $ \dir -> do
+                setFileMode (dir </> "wmonad" </> "wayland-9.sock") nullFileMode
+                found <- findSession (Just dir) (Just "wayland-9")
+                assertMatch
+                    "the search naming a socket that cannot be probed"
+                    (matching "a CannotProbe error for that socket" (\case Left (CannotProbe path _) | path == dir </> "wmonad" </> "wayland-9.sock" -> Just (); _ -> Nothing))
+                    found
+                path <- foundPath =<< findSession (Just dir) (Just "wayland-1")
+                path @?= dir </> "wmonad" </> "wayland-1.sock"
             pure ""
-  where
-    listener path = do
-        sock <- socket AF_UNIX Stream defaultProtocol
-        bind sock (SockAddrUnix path)
-        listen sock 1
-        pure sock
-    probeBlocked dir = do
-        setFileMode (dir </> "wmonad" </> "wayland-9.sock") nullFileMode
-        found <- findSession (Just dir) (Just "wayland-9")
-        assertMatch
-            "the search naming a socket that cannot be probed"
-            (matching "a CannotProbe error for that socket" (\case Left (CannotProbe path _) | path == dir </> "wmonad" </> "wayland-9.sock" -> Just (); _ -> Nothing))
-            found
-        path <- foundPath =<< findSession (Just dir) (Just "wayland-1")
-        path @?= dir </> "wmonad" </> "wayland-1.sock"
 
 -- wmonad msg ---------------------------------------------------------------
 
