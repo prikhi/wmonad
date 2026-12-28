@@ -30,7 +30,7 @@ import WMonad.Test.Console (sayLine)
 import WMonad.Test.Deadline (withinDeadline)
 import WMonad.Test.Session (sessionStart)
 import WMonad.Test.Socket (recvExactly)
-import WMonad.Test.StandIn (roleProcess, withStandInStdout, withStandInToItsEnd)
+import WMonad.Test.StandIn (roleProcess, withStandInStdout, withStandInToItsEnd, withStandInToItsEndEnv)
 
 tests :: TestTree
 tests =
@@ -40,6 +40,7 @@ tests =
             "Start"
             [ testCase "the WM joins on an Ack and keeps what came after it" joins
             , testCase "a refused WM exits and says why on one stderr line" saysWhyOnRefusal
+            , testCase "a refused WM with a name stderr cannot encode exits and says so" saysWhyOnUnencodable
             , testCase "a WM whose compositor closes before answering exits and says so" saysWhyOnClose
             , testCase "a WM whose compositor is gone before its hello exits and says so" saysWhyWhenGone
             , testCase "a WM that joins writes nothing on stderr" quietOnJoin
@@ -93,10 +94,24 @@ whyLine why = "wmonad: error: " <> Text.unpack (failureMessage why) <> "\n"
 
 saysWhyOnRefusal :: Assertion
 saysWhyOnRefusal = do
-    -- A newline and an escape in the reason show as escapes in the one line.
+    -- A newline and an escape in the reason show as spaces in the one line.
     (code, err) <- asStandIn (answering (magic <> encodeFrame (HelloRefused "protocol 2.0\nupdate \ESC[31mwmonad")))
     code @?= cannotJoin
-    err @?= "wmonad: error: the compositor refused this WM: protocol 2.0\\u{000a}update \\u{001b}[31mwmonad\n"
+    err @?= "wmonad: error: the compositor refused this WM: protocol 2.0 update  [31mwmonad\n"
+
+{- | A refusal naming a character stderr cannot encode, on a stderr
+whose encoding is ASCII, shows the name as an escape and the newline
+as a space, and the WM still exits with 'cannotJoin'.
+-}
+saysWhyOnUnencodable :: Assertion
+saysWhyOnUnencodable = do
+    ((), code, err) <-
+        withStandInToItsEndEnv
+            joinRole
+            [("LC_ALL", "C"), ("LANG", "C")]
+            (answering (magic <> encodeFrame (HelloRefused "bad\xFF\nupdate")))
+    code @?= cannotJoin
+    err @?= "wmonad: error: the compositor refused this WM: bad\\u{00ff} update\n"
 
 saysWhyOnClose :: Assertion
 saysWhyOnClose = do

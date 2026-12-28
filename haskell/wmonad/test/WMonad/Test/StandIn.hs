@@ -12,6 +12,7 @@ module WMonad.Test.StandIn (
     withStandIn,
     withStandInWithin,
     withStandInToItsEnd,
+    withStandInToItsEndEnv,
     withStandInStdout,
     withStandInOn,
     roleProcess,
@@ -115,8 +116,14 @@ our end of the socket, then wait for the stand-in to end, and give the
 test's result, the stand-in's exit code and what it wrote on stderr.
 -}
 withStandInToItsEnd :: (HasCallStack) => String -> (Socket -> IO a) -> IO (a, ExitCode, String)
-withStandInToItsEnd role test = do
-    (ours, config) <- standInPair role
+withStandInToItsEnd role = withStandInToItsEndEnv role []
+
+{- | 'withStandInToItsEnd', with the given variables set over this
+program's environment for the stand-in.
+-}
+withStandInToItsEndEnv :: (HasCallStack) => String -> [(String, String)] -> (Socket -> IO a) -> IO (a, ExitCode, String)
+withStandInToItsEndEnv role variables test = do
+    (ours, config) <- standInPairEnv role variables
     flip finally (close ours) . runStandIn standInDeadline role (setStderr byteStringOutput config) $ \standIn -> do
         result <- test ours
         code <- withinDeadline (pure "waiting for the stand-in to exit") (waitExitCode standIn)
@@ -178,18 +185,24 @@ endWith signal standIn = do
 other end as its stdin.
 -}
 standInPair :: String -> IO (Socket, ProcessConfig () () ())
-standInPair role = do
+standInPair role = standInPairEnv role []
+
+standInPairEnv :: String -> [(String, String)] -> IO (Socket, ProcessConfig () () ())
+standInPairEnv role variables = do
     (ours, theirs) <- socketPair AF_UNIX Stream defaultProtocol
     withFdSocket ours setCloseOnExecIfNeeded
     theirHandle <- socketToHandle theirs ReadWriteMode
-    config <- standInConfig role theirHandle
+    config <- standInConfigEnv role variables theirHandle
     pure (ours, config)
 
 {- | This test program as the stand-in of @role@, with the handle as its
 stdin. Starting it closes our copy of the handle.
 -}
 standInConfig :: String -> Handle -> IO (ProcessConfig () () ())
-standInConfig role stdinHandle = setStdin (useHandleClose stdinHandle) <$> roleProcess role []
+standInConfig role = standInConfigEnv role []
+
+standInConfigEnv :: String -> [(String, String)] -> Handle -> IO (ProcessConfig () () ())
+standInConfigEnv role variables stdinHandle = setStdin (useHandleClose stdinHandle) <$> roleProcess role variables
 
 {- | This test program in @role@, with the variables set over this
 program's environment.
