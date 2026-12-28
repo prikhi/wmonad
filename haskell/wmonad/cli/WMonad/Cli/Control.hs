@@ -336,7 +336,19 @@ describeSocketPathError = \case
             <> path
             <> " is running: "
             <> ioReason err
-            <> ". Try again, and check the compositor's log if it keeps happening."
+            <> ". "
+            <> probeAdvice path err
+
+{- | What to do next when a control socket cannot be probed. A path
+past the socket limit and a permission error each need their own
+next step. Any other cause keeps the general advice.
+-}
+probeAdvice :: FilePath -> IOException -> String
+probeAdvice path err
+    | BS.length (BC.pack path) > maxSocketPath =
+        "Use a shorter XDG_RUNTIME_DIR or display name."
+    | isPermissionError err = "Check the socket's owner and mode."
+    | otherwise = "Try again, and check the compositor's log if it keeps happening."
 
 -- | The compositor's answer to a request.
 type Reply :: Type

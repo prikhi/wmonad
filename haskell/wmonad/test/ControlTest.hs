@@ -61,6 +61,8 @@ tests =
             , testCase "several live sessions name them and say to set the display" severalMessage
             , testCase "an unreadable folder names it and says what to do" unreadableFolderMessage
             , testCase "a socket that cannot be probed names it and says what to do" cannotProbeMessage
+            , testCase "a probed socket path that is too long says to shorten it" cannotProbeTooLongMessage
+            , testCase "a socket probed for another reason says to try again" cannotProbeOtherMessage
             ]
         , localOption (mkTimeout 5_000_000) $
             testGroup
@@ -257,7 +259,24 @@ cannotProbeMessage = do
     let message = describeSocketPathError (CannotProbe "/run/user/1000/wmonad/wayland-9.sock" (mkIOError permissionErrorType "raw" Nothing Nothing))
     assertContains "the message for a socket that cannot be probed" "/run/user/1000/wmonad/wayland-9.sock" message
     assertContains "the message for a socket that cannot be probed" "permission denied" message
-    assertContains "the message for a socket that cannot be probed" "Try again, and check the compositor's log if it keeps happening." message
+    assertContains "the message for a socket that cannot be probed" "Check the socket's owner and mode." message
+    assertNotContains "the message for a socket that cannot be probed" "Try again" message
+
+cannotProbeTooLongMessage :: IO ()
+cannotProbeTooLongMessage = do
+    let path = "/run/user/1000/wmonad/" <> replicate 100 'a' <> ".sock"
+        message = describeSocketPathError (CannotProbe path (userError "the path is too long for a socket"))
+    assertContains "the message for a socket path that is too long" path message
+    assertContains "the message for a socket path that is too long" "the path is too long for a socket" message
+    assertContains "the message for a socket path that is too long" "Use a shorter XDG_RUNTIME_DIR or display name." message
+    assertNotContains "the message for a socket path that is too long" "Try again" message
+
+cannotProbeOtherMessage :: IO ()
+cannotProbeOtherMessage = do
+    let message = describeSocketPathError (CannotProbe "/run/user/1000/wmonad/wayland-9.sock" (userError "too many levels of symbolic links"))
+    assertContains "the message for a socket probed for another reason" "/run/user/1000/wmonad/wayland-9.sock" message
+    assertContains "the message for a socket probed for another reason" "too many levels of symbolic links" message
+    assertContains "the message for a socket probed for another reason" "Try again, and check the compositor's log if it keeps happening." message
 
 -- sendRequestOn ------------------------------------------------------------
 
@@ -565,6 +584,7 @@ longNamedSocket = do
                 (matching "a CannotProbe error for that socket" (\case Left err@(CannotProbe path _) | path == folder </> (displayOfLength folder 108 <.> "sock") -> Just err; _ -> Nothing))
                 found
         assertContains "the message for a socket path at the limit" "the path is too long for a socket" (describeSocketPathError err)
+        assertContains "the message for a socket path at the limit" "Use a shorter XDG_RUNTIME_DIR or display name." (describeSocketPathError err)
         assertContains "the message for a socket path at the limit" (folder </> (displayOfLength folder 108 <.> "sock")) (describeSocketPathError err)
 
 longScannedSocket :: IO ()
@@ -589,6 +609,7 @@ longScannedSocket = do
                 (matching "a CannotProbe error for that socket" (\case Left err@(CannotProbe path _) | path == folder </> name -> Just err; _ -> Nothing))
                 found
         assertContains "the message for a scanned socket path at the limit" "the path is too long for a socket" (describeSocketPathError err)
+        assertContains "the message for a scanned socket path at the limit" "Use a shorter XDG_RUNTIME_DIR or display name." (describeSocketPathError err)
         assertContains "the message for a scanned socket path at the limit" (folder </> name) (describeSocketPathError err)
 
 -- wmonad msg ---------------------------------------------------------------
