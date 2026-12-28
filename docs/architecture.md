@@ -2107,13 +2107,14 @@ actions.
 The compositor answers its own queries while the WM is hung, and forwards
 WM-level ones with request ids.
 
-In its errors and messages, the `wmonad` command shows a control
-character other than a newline or a tab, and a character stderr cannot
-encode, as `\u{XXXX}`. A build log, with the lines that frame it,
-prints byte for byte. The line the WM writes to say why it exits shows
-the same escape for a character stderr cannot encode, and a space for
-each control character. Both kinds of escaping are fixed, not config
-values: they keep the output printable, a guarantee, not a preference.
+**Text on stderr.** In its errors and messages on stderr, `wmonad`
+shows a control character other than a newline or a tab, and a
+character stderr cannot encode, as `\u{XXXX}`. A build log,
+with the lines that frame it, prints byte for byte. The line the WM
+writes to say why it exits shows the same escape for a character stderr
+cannot encode, and a space for each control character. This escaping is
+fixed, not a config value, so that a character in foreign text never
+stops a line from printing.
 
 **Privileged Wayland protocols.**
 
