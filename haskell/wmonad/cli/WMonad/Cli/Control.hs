@@ -220,10 +220,10 @@ isSocketName name =
 
 {- | Find the session's control socket and connect to it, giving the open
 connection and the socket's path. The display's socket is tried first.
-With no display, or a display whose socket does not accept a connection,
-the only socket in the control socket folder that accepts a connection
-is used. A socket that refuses a connection, or whose file is gone,
-does not count. The caller closes the connection.
+With no display, or a display whose socket refuses a connection or is
+missing, the only socket in the control socket folder that accepts a
+connection is used. Any other failure to connect to the display's
+socket is an error naming that socket. The caller closes the connection.
 -}
 findSession :: Maybe FilePath -> Maybe String -> IO (Either SocketPathError (Socket, FilePath))
 findSession runtimeDir display =
