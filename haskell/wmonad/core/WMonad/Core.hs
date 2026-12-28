@@ -51,7 +51,7 @@ import WMonad.Core.Layout (
     smartBorders,
     tall,
  )
-import WMonad.Core.Log (Field (Field), Level (Warn), LogW, Value (TextValue, UIntValue), logWith, target)
+import WMonad.Core.Log (Field (Field), Level (Warn), LogW, Value (TextValue, WindowValue), logWith, target)
 import WMonad.Core.Model (
     Arrival,
     ChangePropsError (ChangePropsUnknownWindow),
@@ -85,7 +85,7 @@ import WMonad.Core.Model (
  )
 import WMonad.Core.Model.Saved (SavedError (UnknownVersion, Unreadable), readSaved, restoreSaved, saveModel)
 import WMonad.Core.Model.Tag (OutputId, TagName, defaultTagNames)
-import WMonad.Core.Model.Window (WindowId, WindowProps, windowIdToWire)
+import WMonad.Core.Model.Window (WindowId, WindowProps)
 import WMonad.Core.Random (Seed)
 import WMonad.Core.Time (Time (Time))
 
@@ -203,7 +203,7 @@ apply config kind model = case kind of
     WindowOpened window props -> case openWindow (configArrival config) (configLanding config) window props model of
         Right opened -> pure opened
         Left (OpenWindowExists known) -> do
-            logWith Warn (target "wm.core") [Field "window" (UIntValue (windowIdToWire known))] "a window opened with an id the model already holds; the model keeps its window"
+            logWith Warn (target "wm.core") [Field "window" (WindowValue known)] "a window opened with an id the model already holds; the model keeps its window"
             pure model
     WindowClosed window -> pure (removeWindow (configDeparture config) window model)
     StateRestored bytes -> case readSaved bytes of
@@ -214,7 +214,7 @@ apply config kind model = case kind of
     WindowChanged window props -> case changeProps window props model of
         Right changed -> pure changed
         Left (ChangePropsUnknownWindow unknown) -> do
-            logWith Warn (target "wm.core") [Field "window" (UIntValue (windowIdToWire unknown))] "a window the model does not hold changed its props; the model is unchanged"
+            logWith Warn (target "wm.core") [Field "window" (WindowValue unknown)] "a window the model does not hold changed its props; the model is unchanged"
             pure model
   where
     -- The primary output takes the focus when it connects, whatever the connection says.

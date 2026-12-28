@@ -75,6 +75,7 @@ eachKind = do
                 , Field "i" (IntValue throwsWhenForced)
                 , Field "u" (UIntValue throwsWhenForced)
                 , Field "f" (FlagValue throwsWhenForced)
+                , Field "w" (WindowValue throwsWhenForced)
                 , Field "t" (TextValue "fine")
                 ]
             )
@@ -83,6 +84,7 @@ eachKind = do
             , Field "i" (TextValue messageThrew)
             , Field "u" (TextValue messageThrew)
             , Field "f" (TextValue messageThrew)
+            , Field "w" (TextValue messageThrew)
             , Field "t" (TextValue "fine")
             ]
 

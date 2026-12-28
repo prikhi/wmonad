@@ -27,10 +27,11 @@ import WMonad.Core.Log (
     Field (Field, fieldName, fieldValue),
     Level (Warn),
     LogRecord (LogRecord, recordFields, recordLocation, recordMessage, recordTarget),
-    Value (FlagValue, IntValue, TextValue, UIntValue),
+    Value (FlagValue, IntValue, TextValue, UIntValue, WindowValue),
     target,
     targetText,
  )
+import WMonad.Core.Model.Window (windowIdToWire)
 
 -- | What stands in for a message or a field value that threw.
 messageThrew :: Text
@@ -87,6 +88,7 @@ forceValue value = case value of
     IntValue n -> n `seq` value
     UIntValue n -> n `seq` value
     FlagValue b -> b `seq` value
+    WindowValue window -> windowIdToWire window `seq` value
 
 {- | The value evaluated to weak head normal form, or the exception that
 evaluating it threw. 'Text' is strict, so its weak head normal form is

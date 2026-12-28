@@ -37,7 +37,7 @@ import Control.Monad (when)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Kind (Type)
-import Data.List (partition)
+import Data.List (nub, partition)
 import Data.List.NonEmpty (nonEmpty)
 import Data.Maybe (catMaybes, fromMaybe)
 import Data.Proxy (Proxy (Proxy))
@@ -56,7 +56,7 @@ import WMonad.Core.Log (
     LogRecord (recordFields, recordLevel, recordLocation, recordMessage, recordTarget),
     LogW,
     Threshold (Off, Through),
-    Value (FlagValue, IntValue, TextValue, UIntValue),
+    Value (FlagValue, IntValue, TextValue, UIntValue, WindowValue),
     logWith,
     runLogW,
     target,
@@ -103,7 +103,7 @@ data Serving = Serving
     state only when it changes and warns once for each one too big.
     -}
     , servingGateLogged :: !Bool
-    -- ^ Whether a withheld value has been logged in this session.
+    -- ^ Whether the withholding warning was tried in this session, even if the filter dropped it.
     }
 
 {- | A record that waits to go out: the filter generation it was made
@@ -166,7 +166,7 @@ manage config serving cycleStart = do
     pure serving{servingModel = model, servingLog = rest, servingSaved = saved, servingGateLogged = gatedLogged gated}
 
 {- | The result of 'gateValues'. It holds the values kept at the
-agreed minor and whether a withholding has been logged.
+agreed minor and whether the withholding warning was tried, even if the filter dropped it.
 -}
 type Gated :: Type -> Type
 
@@ -175,13 +175,13 @@ data Gated a = Gated
     { gatedKept :: [a]
     -- ^ The values at or below the agreed minor, in order.
     , gatedLogged :: Bool
-    -- ^ Whether a withholding has been logged in this session.
+    -- ^ Whether the withholding warning was tried in this session, even if the filter dropped it.
     }
     deriving stock (Eq, Show)
 
-{- | The values that stay at the agreed minor, in order, and whether a
-withholding has been logged in this session. The first withholding logs
-one warning. A withholding after that logs none.
+{- | The values that stay at the agreed minor, in order, and whether the
+withholding warning was tried, even if the filter dropped it. The first
+withholding tries one warning. A withholding after that tries none.
 -}
 gateValues :: (Since a) => Word32 -> Bool -> [a] -> LogW (Gated a)
 gateValues agreed alreadyLogged values = case nonEmpty withheld of
@@ -356,7 +356,7 @@ wireRecord event record =
         , L.logRecordMessage = recordMessage record
         , L.logRecordFields = [L.LogField name (wireValue value) | Field name value <- recordFields record]
         , L.logRecordEvent = Just event
-        , L.logRecordWindows = []
+        , L.logRecordWindows = nub [windowIdToWire window | Field _ (WindowValue window) <- recordFields record]
         , L.logRecordLocation = fmap (\Location{locationFile, locationLine} -> L.LogLocation locationFile locationLine) (recordLocation record)
         }
   where
@@ -365,6 +365,7 @@ wireRecord event record =
         IntValue n -> L.LogValueInt n
         UIntValue n -> L.LogValueUint n
         FlagValue b -> L.LogValueFlag b
+        WindowValue window -> L.LogValueUint (windowIdToWire window)
 
 wireLevel :: Level -> L.Level
 wireLevel level = case level of

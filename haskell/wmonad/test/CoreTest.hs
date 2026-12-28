@@ -18,7 +18,7 @@ import Test.Tasty.Hedgehog (testProperty)
 import Text.Read (readMaybe)
 import WMonad.Core
 import WMonad.Core.Layout
-import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Trace, Warn), LogRecord (recordFields, recordLevel, recordTarget), Threshold (Off, Through), Value (UIntValue), runLogW, targetText)
+import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Trace, Warn), LogRecord (recordFields, recordLevel, recordTarget), Threshold (Off, Through), Value (WindowValue), runLogW, targetText)
 import WMonad.Core.Model
 import WMonad.Core.Model.Stored (Model (modelGen, modelNow))
 import WMonad.Core.Model.Tag
@@ -412,7 +412,7 @@ openedTwice = do
     -- The model has no Eq; its Show shows every part of it.
     (show again, effects) @?= (show (stampTime (Time 99) first), commands defaultConfig first)
     [(recordLevel record, targetText (recordTarget record), recordFields record) | record <- records]
-        @?= [(Warn, "wm.core", [Field "window" (UIntValue 1)])]
+        @?= [(Warn, "wm.core", [Field "window" (WindowValue (window 1))])]
 
 propsChanged :: IO ()
 propsChanged = do
@@ -431,7 +431,7 @@ unknownChanged = do
         ((after, _), records) = runLogW (Filter (Through Trace) []) (update defaultConfig (Event (Time 99) (WindowChanged (window 7) (plainProps "seven"))) opened)
     show after @?= show (stampTime (Time 99) opened)
     [(recordLevel record, targetText (recordTarget record), recordFields record) | record <- records]
-        @?= [(Warn, "wm.core", [Field "window" (UIntValue 7)])]
+        @?= [(Warn, "wm.core", [Field "window" (WindowValue (window 7))])]
 
 closedWindowGone :: IO ()
 closedWindowGone = do
