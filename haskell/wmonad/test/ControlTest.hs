@@ -67,6 +67,7 @@ tests =
             , testCase "a socket that cannot be probed names it and says what to do" cannotProbeMessage
             , testCase "a probed socket path that is too long says to shorten it" cannotProbeTooLongMessage
             , testCase "a socket probed for another reason says to try again" cannotProbeOtherMessage
+            , testCase "a non-ASCII socket path past the byte limit says to shorten it" nonAsciiTooLongMessage
             ]
         , localOption (mkTimeout 5_000_000) $
             testGroup
@@ -88,6 +89,7 @@ tests =
                 , testCase "a named socket path at the socket limit is an error" longNamedSocket
                 , testCase "a scanned socket path at the socket limit is an error" longScannedSocket
                 , testCase "the only live socket with a non-ASCII name is found" nonAsciiSocketFound
+                , testCase "a non-ASCII socket path at the byte limit is an error" nonAsciiSocketAtLimit
                 ]
         , localOption (mkTimeout 5_000_000) $
             testGroup
@@ -301,6 +303,18 @@ cannotProbeOtherMessage = do
     assertContains "the message for a socket probed for another reason" "/run/user/1000/wmonad/wayland-9.sock" message
     assertContains "the message for a socket probed for another reason" "too many levels of symbolic links" message
     assertContains "the message for a socket probed for another reason" "Try again, and check the compositor's log if it keeps happening." message
+
+{- | A path of 60 @é@ characters is 86 characters but 146 bytes in
+the file system's encoding, past the socket limit, so its advice
+says to shorten it, not to try again.
+-}
+nonAsciiTooLongMessage :: IO ()
+nonAsciiTooLongMessage = do
+    let path = "/run/user/1000/wmonad/" <> replicate 60 'é' <> ".sock"
+    message <- describeSocketPathError (CannotProbe path (userError "the path is too long for a socket"))
+    assertContains "the message for a non-ASCII socket path past the byte limit" path message
+    assertContains "the message for a non-ASCII socket path past the byte limit" "Use a shorter XDG_RUNTIME_DIR or display name." message
+    assertNotContains "the message for a non-ASCII socket path past the byte limit" "Try again" message
 
 -- sendRequestOn ------------------------------------------------------------
 
@@ -664,6 +678,26 @@ nonAsciiSocketFound =
                 path @?= dir </> "wmonad" </> "café.sock"
             )
             (close listener)
+
+{- | A display whose socket path is 107 characters but 108 bytes,
+because its first character is @é@, is past the socket limit in
+bytes and is an error, not a missing socket.
+-}
+nonAsciiSocketAtLimit :: IO ()
+nonAsciiSocketAtLimit =
+    withSystemTempDirectory "wmonad-control" $ \dir -> do
+        createDirectory (dir </> "wmonad")
+        let folder = dir </> "wmonad"
+            display = 'é' : replicate (107 - length folder - 7) 'a'
+        found <- findSession (Just dir) (Just display)
+        err <-
+            assertMatch
+                "the search naming a non-ASCII socket at the byte limit"
+                (matching "a CannotProbe error for that socket" (\case Left err@(CannotProbe path _) | path == folder </> (display <.> "sock") -> Just err; _ -> Nothing))
+                found
+        message <- describeSocketPathError err
+        assertContains "the message for a non-ASCII socket path at the byte limit" "the path is too long for a socket" message
+        assertContains "the message for a non-ASCII socket path at the byte limit" "Use a shorter XDG_RUNTIME_DIR or display name." message
 
 -- wmonad msg ---------------------------------------------------------------
 
