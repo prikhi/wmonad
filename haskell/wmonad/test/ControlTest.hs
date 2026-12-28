@@ -23,7 +23,6 @@ import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (takeDirectory, (<.>), (</>))
 import System.IO.Error (doesNotExistErrorType, mkIOError, permissionErrorType)
 import System.IO.Temp (withSystemTempDirectory)
-import System.OsPath (encodeFS, toChar, unpack)
 import System.Posix.Files (createSymbolicLink)
 import System.Posix.Files.ByteString qualified as FilesByteString
 import Test.Assert (Hint, assertContains, assertLeft_, assertLength, assertMatch, assertNotContains, assertNothing, matching, withDetail)
@@ -33,7 +32,7 @@ import WMonad.Cli.Build (Message (Message), Severity (Failure))
 import WMonad.Cli.Console (showMessage)
 import WMonad.Cli.Control
 import WMonad.Cli.Main qualified as Cli
-import WMonad.Test.Socket (recvLine)
+import WMonad.Test.Socket (listenAt, recvLine)
 import WMonad.Test.StandIn (runRole)
 
 tests :: TestTree
@@ -355,9 +354,7 @@ withServer answer body =
         createDirectory (dir </> "wmonad")
         let path = dir </> "wmonad" </> "wayland-test.sock"
         received <- newEmptyTMVarIO
-        bracket (socket AF_UNIX Stream defaultProtocol) close $ \listener -> do
-            bind listener (SockAddrUnix path)
-            listen listener 1
+        bracket (listenAt path) close $ \listener -> do
             let serve = do
                     (conn, _) <- accept listener
                     line <- recvLine conn
@@ -437,26 +434,6 @@ withNamedSockets names body =
 
 listenNamed :: FilePath -> String -> IO Socket
 listenNamed dir name = listenAt (dir </> "wmonad" </> name)
-
-listenAt :: FilePath -> IO Socket
-listenAt path = do
-    listener <- socket AF_UNIX Stream defaultProtocol
-    bind listener (SockAddrUnix path)
-    listen listener 1
-    pure listener
-
-{- | A listener at @path@, bound at the path's bytes in the file
-system's encoding, as the compositor binds a socket. A name past
-ASCII, such as @café.sock@, holds those bytes, not one byte per
-character.
--}
-listenEncoded :: FilePath -> IO Socket
-listenEncoded path = do
-    address <- map toChar . unpack <$> encodeFS path
-    listener <- socket AF_UNIX Stream defaultProtocol
-    bind listener (SockAddrUnix address)
-    listen listener 1
-    pure listener
 
 -- | The path of the session 'findSession' found, closing its connection.
 foundPath :: (HasCallStack) => Either SocketPathError (Socket, FilePath) -> IO FilePath
@@ -688,7 +665,7 @@ nonAsciiSocketFound :: IO ()
 nonAsciiSocketFound =
     withSystemTempDirectory "wmonad-control" $ \dir -> do
         createDirectory (dir </> "wmonad")
-        listener <- listenEncoded (dir </> "wmonad" </> "café.sock")
+        listener <- listenAt (dir </> "wmonad" </> "café.sock")
         finally
             ( do
                 path <- foundPath =<< findSession (Just dir) Nothing
@@ -773,9 +750,10 @@ usageErrorPrintsTeaching = do
     err @?= "wmonad: error: unknown request \"bogus\"; the requests are: version, quit, dump-state, log-level, settled.\nUsage: wmonad msg [OPTIONS] REQUEST [DIRECTIVES...]\nRun `wmonad msg --help` for more.\n"
 
 {- | @wmonad msg@ with live sessions named @bad\xFF.sock@ and
-@good.sock@ and no display exits 3 and shows the bad name as an escape
+@good.sock@ and no display exits 3 and shows the bad name as escapes
 and the good name as written, on a stderr whose encoding is ASCII.
-Listing the folder decodes the byte @0xFF@ as @U+DCFF@, which that
+The name's bytes in the file system's encoding are @C3 BF@, and
+listing the folder decodes them as @U+DCC3@ and @U+DCBF@, which that
 encoding cannot encode.
 -}
 msgSeveralEscapesBadName :: IO ()
@@ -790,7 +768,7 @@ msgSeveralEscapesBadName =
                 ]
         code @?= ExitFailure 3
         out @?= ""
-        err @?= "wmonad msg: error: several running wmonad sessions were found in " <> (dir </> "wmonad") <> ": bad\\u{dcff}, good. Set WAYLAND_DISPLAY to one of them.\n"
+        err @?= "wmonad msg: error: several running wmonad sessions were found in " <> (dir </> "wmonad") <> ": bad\\u{dcc3}\\u{dcbf}, good. Set WAYLAND_DISPLAY to one of them.\n"
 
 {- | @wmonad msg@ scanning a self-pointing symlink named
 @bad\xFF.sock@ exits 3 and shows its name as an escape, on a stderr
