@@ -19,14 +19,17 @@ import Network.Socket
 import Network.Socket.ByteString (sendAll)
 import System.Directory (createDirectory)
 import System.Environment (unsetEnv, withArgs)
-import System.Exit (ExitCode (ExitSuccess))
+import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (takeDirectory, (<.>), (</>))
 import System.IO.Error (doesNotExistErrorType, mkIOError, permissionErrorType)
 import System.IO.Temp (withSystemTempDirectory)
 import System.Posix.Files (createSymbolicLink)
+import System.Posix.Files.ByteString qualified as FilesByteString
 import Test.Assert (Hint, assertContains, assertLeft_, assertLength, assertMatch, assertNotContains, assertNothing, matching, withDetail)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
+import WMonad.Cli.Build (Message (Message), Severity (Failure))
+import WMonad.Cli.Console (showMessage)
 import WMonad.Cli.Control
 import WMonad.Cli.Main qualified as Cli
 import WMonad.Test.Socket (recvLine)
@@ -98,6 +101,14 @@ tests =
                 "wmonad msg"
                 [ testCase "wmonad msg version prints the compositor's reply" msgVersionPrints
                 , testCase "wmonad msg version finds the only session with no WAYLAND_DISPLAY" msgVersionFindsOnlySession
+                , testCase "wmonad msg several live sessions escape a name stderr cannot encode" msgSeveralEscapesBadName
+                , testCase "wmonad msg a socket that cannot be probed escapes a name stderr cannot encode" msgCannotProbeEscapesBadName
+                ]
+        , -- It runs the cli's console as a stand-in.
+          localOption (mkTimeout 10_000_000) $
+            testGroup
+                "console"
+                [ testCase "showMessage escapes a name stderr cannot encode and a control character" showMessageEscapesBadName
                 ]
         ]
 
@@ -106,6 +117,7 @@ standIns :: [(String, IO ())]
 standIns =
     [ ("msg-version", withArgs ["msg", "version"] Cli.main)
     , ("msg-version-unset-display", msgVersionUnsetDisplay)
+    , ("show-message", showMessage (Message Failure "bad\xFF and \ESC[31mred"))
     ]
 
 {- | @wmonad msg version@ with @WAYLAND_DISPLAY@ unset, whatever the
@@ -646,3 +658,56 @@ msgVersionFindsOnlySession = do
         request >>= (@?= encodeRequest Version)
         assertLength "the lines wmonad msg printed" 1 (lines out)
         Aeson.decode @Aeson.Value (BLC.pack out) @?= Aeson.decode (BLC.pack reply)
+
+{- | @wmonad msg@ with live sessions named @bad\xFF.sock@ and
+@good.sock@ and no display exits 3 and shows the bad name as an escape
+and the good name as written, on a stderr whose encoding is ASCII.
+Listing the folder decodes the byte @0xFF@ as @U+DCFF@, which that
+encoding cannot encode.
+-}
+msgSeveralEscapesBadName :: IO ()
+msgSeveralEscapesBadName =
+    withNamedSockets ["bad\xFF.sock", "good.sock"] $ \dir -> do
+        (code, _, err) <-
+            runRole
+                "msg-version-unset-display"
+                [ ("XDG_RUNTIME_DIR", dir)
+                , ("LC_ALL", "C")
+                , ("LANG", "C")
+                ]
+        code @?= ExitFailure 3
+        assertContains "the stderr for several live sessions" "several running wmonad sessions were found" err
+        assertContains "the stderr for several live sessions" "bad\\u{dcff}, good" err
+
+{- | @wmonad msg@ scanning a self-pointing symlink named
+@bad\xFF.sock@ exits 3 and shows its name as an escape, on a stderr
+whose encoding is ASCII. Listing the folder decodes the byte @0xFF@ as
+@U+DCFF@, which that encoding cannot encode.
+-}
+msgCannotProbeEscapesBadName :: IO ()
+msgCannotProbeEscapesBadName =
+    withSystemTempDirectory "wmonad-control" $ \dir -> do
+        createDirectory (dir </> "wmonad")
+        -- The name as bytes, so the file holds the byte 0xFF itself.
+        let unprobeable = BC.pack (dir </> "wmonad" </> "bad\xFF.sock")
+        FilesByteString.createSymbolicLink unprobeable unprobeable
+        (code, _, err) <-
+            runRole
+                "msg-version-unset-display"
+                [ ("XDG_RUNTIME_DIR", dir)
+                , ("LC_ALL", "C")
+                , ("LANG", "C")
+                ]
+        code @?= ExitFailure 3
+        assertContains "the stderr for a socket that cannot be probed" "cannot check whether the control socket at" err
+        assertContains "the stderr for a socket that cannot be probed" "bad\\u{dcff}.sock" err
+
+{- | The cli's @showMessage@ on a stderr whose encoding is ASCII shows a
+name it cannot encode and a control character as escapes, and the rest
+as written.
+-}
+showMessageEscapesBadName :: IO ()
+showMessageEscapesBadName = do
+    (code, _, err) <- runRole "show-message" [("LC_ALL", "C"), ("LANG", "C")]
+    code @?= ExitSuccess
+    err @?= "wmonad: error: bad\\u{00ff} and \\u{001b}[31mred\n"

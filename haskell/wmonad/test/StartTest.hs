@@ -93,10 +93,10 @@ whyLine why = "wmonad: error: " <> Text.unpack (failureMessage why) <> "\n"
 
 saysWhyOnRefusal :: Assertion
 saysWhyOnRefusal = do
-    -- A newline and an escape in the reason show as spaces in the one line.
+    -- A newline and an escape in the reason show as escapes in the one line.
     (code, err) <- asStandIn (answering (magic <> encodeFrame (HelloRefused "protocol 2.0\nupdate \ESC[31mwmonad")))
     code @?= cannotJoin
-    err @?= "wmonad: error: the compositor refused this WM: protocol 2.0 update  [31mwmonad\n"
+    err @?= "wmonad: error: the compositor refused this WM: protocol 2.0\\u{000a}update \\u{001b}[31mwmonad\n"
 
 saysWhyOnClose :: Assertion
 saysWhyOnClose = do

@@ -14,8 +14,9 @@ module WMonad.Cli.Console (
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy (ByteString)
 import Data.ByteString.Lazy.Char8 qualified as BLC
-import System.IO (hFlush, hPutStr, hPutStrLn, stderr, stdout)
+import System.IO (hFlush, hPutChar, stderr, stdout)
 import WMonad.Cli.Build (Message (Message), Severity (Failure, Notice, Success, Warning))
+import WMonad.Runtime.Console (writeEscaped)
 
 -- | Print help text on stdout.
 showHelp :: String -> IO ()
@@ -28,15 +29,22 @@ comes.
 showReply :: ByteString -> IO ()
 showReply reply = BLC.putStrLn reply *> hFlush stdout
 
--- | Print an error on stderr, as written.
+{- | Print an error on stderr, with each control character and each
+character stderr's encoding cannot encode shown as an escape, and a
+newline at the end. The rest prints as written, so printing never
+throws for a character in the error.
+-}
 showError :: String -> IO ()
-showError = hPutStr stderr
+showError text = writeEscaped text *> hPutChar stderr '\n'
 
 {- | Print a message of the front door on stderr, as one line that starts
 with the program's name and, for a failure or a warning, the severity.
+Control characters and characters stderr's encoding cannot encode show
+as escapes, so the message stays one line and printing never throws for
+a character in it.
 -}
 showMessage :: Message -> IO ()
-showMessage (Message severity text) = hPutStrLn stderr ("wmonad: " <> label <> text)
+showMessage (Message severity text) = writeEscaped ("wmonad: " <> label <> text) *> hPutChar stderr '\n'
   where
     label = case severity of
         Failure -> "error: "
