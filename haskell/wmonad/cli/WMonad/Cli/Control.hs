@@ -291,6 +291,13 @@ length in bytes.
 socketAddressPath :: FilePath -> IO String
 socketAddressPath path = map toChar . unpack <$> encodeFS path
 
+{- | Whether the string a socket address needs is past the largest
+socket path. Its length counts one byte for each character, as
+'socketAddressPath' gives it.
+-}
+socketAddressTooLong :: String -> Bool
+socketAddressTooLong = (> maxSocketPath) . length
+
 {- | Connect to the socket at @path@, giving the connection when one is
 accepted. 'Nothing' when nothing listens there: the file is gone, or
 the connection is refused. A path too long for a socket is a
@@ -299,7 +306,7 @@ the connection is refused. A path too long for a socket is a
 probe :: FilePath -> IO (Either SocketPathError (Maybe Socket))
 probe path = do
     address <- socketAddressPath path
-    if length address > maxSocketPath
+    if socketAddressTooLong address
         then pure (Left (CannotProbe path (userError "the path is too long for a socket")))
         else do
             created <- try (socket AF_UNIX Stream defaultProtocol)
@@ -369,7 +376,7 @@ measured on the path's bytes in the file system's encoding, as
 -}
 probeAdvice :: FilePath -> IOException -> IO String
 probeAdvice path err = do
-    tooLong <- (> maxSocketPath) . length <$> socketAddressPath path
+    tooLong <- socketAddressTooLong <$> socketAddressPath path
     pure
         ( if tooLong
             then "Use a shorter XDG_RUNTIME_DIR or display name."

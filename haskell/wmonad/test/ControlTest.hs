@@ -66,6 +66,7 @@ tests =
             , testCase "an unreadable folder names it and says what to do" unreadableFolderMessage
             , testCase "a socket that cannot be probed names it and says what to do" cannotProbeMessage
             , testCase "a probed socket path that is too long says to shorten it" cannotProbeTooLongMessage
+            , testCase "a permission error on a socket path at the socket limit says to check its owner" cannotProbeAtLimitPermissionMessage
             , testCase "a socket probed for another reason says to try again" cannotProbeOtherMessage
             , testCase "a non-ASCII socket path past the byte limit says to shorten it" nonAsciiTooLongMessage
             ]
@@ -297,6 +298,20 @@ cannotProbeTooLongMessage = do
     assertContains "the message for a socket path that is too long" "Use a shorter XDG_RUNTIME_DIR or display name." message
     assertNotContains "the message for a socket path that is too long" "Try again" message
 
+{- | A permission error on a path of 107 bytes, the largest
+accepted length, is a permission error, not a path that is too
+long.
+-}
+cannotProbeAtLimitPermissionMessage :: IO ()
+cannotProbeAtLimitPermissionMessage = do
+    let path = "/run/user/1000/wmonad/" <> replicate 80 'a' <> ".sock"
+    message <- describeSocketPathError (CannotProbe path (mkIOError permissionErrorType "raw" Nothing Nothing))
+    assertContains "the message for a permission error at the socket limit" path message
+    assertContains "the message for a permission error at the socket limit" "permission denied" message
+    assertContains "the message for a permission error at the socket limit" "Check the socket's owner and mode." message
+    assertNotContains "the message for a permission error at the socket limit" "Use a shorter XDG_RUNTIME_DIR or display name." message
+    assertNotContains "the message for a permission error at the socket limit" "Try again" message
+
 cannotProbeOtherMessage :: IO ()
 cannotProbeOtherMessage = do
     message <- describeSocketPathError (CannotProbe "/run/user/1000/wmonad/wayland-9.sock" (userError "too many levels of symbolic links"))
@@ -304,7 +319,7 @@ cannotProbeOtherMessage = do
     assertContains "the message for a socket probed for another reason" "too many levels of symbolic links" message
     assertContains "the message for a socket probed for another reason" "Try again, and check the compositor's log if it keeps happening." message
 
-{- | A path of 60 @é@ characters is 86 characters but 146 bytes in
+{- | A path of 60 @é@ characters is 87 characters but 147 bytes in
 the file system's encoding, past the socket limit, so its advice
 says to shorten it, not to try again.
 -}
