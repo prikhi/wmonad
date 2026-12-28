@@ -64,7 +64,8 @@ tests =
         , localOption (mkTimeout 5_000_000) $
             testGroup
                 "findSession"
-                [ testCase "the only live socket is found with no display" oneLiveSocket
+                [ testCase "an unset or relative runtime dir is an error" noRuntimeDir
+                , testCase "the only live socket is found with no display" oneLiveSocket
                 , testCase "no live socket is an error" noLiveSession
                 , testCase "several live sockets are an error" severalLiveSessions
                 , testCase "the display wins even with others live" displayWins
@@ -361,6 +362,12 @@ foundPath result = do
             result
     close sock
     pure path
+
+noRuntimeDir :: IO ()
+noRuntimeDir = do
+    findSession Nothing Nothing >>= (@?= Left NoRuntimeDir)
+    findSession (Just "run/user") Nothing >>= (@?= Left NoRuntimeDir)
+    oneLiveFound
 
 oneLiveSocket :: IO ()
 oneLiveSocket =
