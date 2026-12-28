@@ -68,6 +68,7 @@ tests =
                 , testCase "the display wins even with others live" displayWins
                 , testCase "a dead socket beside a live one finds the live one" deadBesideLive
                 , testCase "a display naming a missing socket finds the live one" missingDisplaySocket
+                , testCase "live listeners with non-socket names are ignored" nonSocketNamesIgnored
                 , testCase "a missing control folder is no session" missingControlFolder
                 , testCase "a control folder that cannot be listed is an error" unlistableControlFolder
                 , testCaseInfo "a socket that cannot be probed is an error" cannotProbe
@@ -296,11 +297,25 @@ withSockets (liveDisplays, deadDisplays) body =
         mapM_ (listenOn dir >=> close) deadDisplays
         finally (body dir) (mapM_ close listeners)
   where
-    listenOn dir display = do
-        listener <- socket AF_UNIX Stream defaultProtocol
-        bind listener (SockAddrUnix (dir </> "wmonad" </> display <.> "sock"))
-        listen listener 1
-        pure listener
+    listenOn dir display = listenNamed dir (display <.> "sock")
+
+{- | Run @body@ with a runtime folder holding live listeners for the
+given socket file names, exactly as written. The body gets the runtime
+folder.
+-}
+withNamedSockets :: [String] -> (FilePath -> IO a) -> IO a
+withNamedSockets names body =
+    withSystemTempDirectory "wmonad-control" $ \dir -> do
+        createDirectory (dir </> "wmonad")
+        listeners <- mapM (listenNamed dir) names
+        finally (body dir) (mapM_ close listeners)
+
+listenNamed :: FilePath -> String -> IO Socket
+listenNamed dir name = do
+    listener <- socket AF_UNIX Stream defaultProtocol
+    bind listener (SockAddrUnix (dir </> "wmonad" </> name))
+    listen listener 1
+    pure listener
 
 -- | The path of the session 'findSession' found, closing its connection.
 foundPath :: (HasCallStack) => Either SocketPathError (Socket, FilePath) -> IO FilePath
@@ -357,6 +372,12 @@ missingDisplaySocket =
     withSockets (["wayland-2"], []) $ \dir -> do
         path <- foundPath =<< findSession (Just dir) (Just "wayland-1")
         path @?= dir </> "wmonad" </> "wayland-2.sock"
+
+nonSocketNamesIgnored :: IO ()
+nonSocketNamesIgnored =
+    withNamedSockets [".wayland-9.sock", "wayland-1.sock", "wayland-9.sock.new"] $ \dir -> do
+        path <- foundPath =<< findSession (Just dir) Nothing
+        path @?= dir </> "wmonad" </> "wayland-1.sock"
 
 missingControlFolder :: IO ()
 missingControlFolder = do
