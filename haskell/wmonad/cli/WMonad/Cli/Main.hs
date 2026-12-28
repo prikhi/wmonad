@@ -8,8 +8,10 @@ WM, which the front door starts when there is no config.
 -}
 module WMonad.Cli.Main (main) where
 
+import Control.Exception (finally)
 import Data.Aeson qualified as Aeson
 import Data.Text qualified as T
+import Network.Socket (close)
 import System.Environment (getArgs, lookupEnv)
 import System.Exit (ExitCode (ExitFailure), exitSuccess, exitWith)
 import WMonad (defaultConfig, wmonad)
@@ -22,8 +24,8 @@ import WMonad.Cli.Control (
     Request,
     describeControlError,
     describeSocketPathError,
-    sendRequest,
-    socketPath,
+    findSession,
+    sendRequestOn,
  )
 import WMonad.Cli.Log (showLog)
 import WMonad.Cli.Start (buildOnly, start)
@@ -62,10 +64,11 @@ send :: Request -> IO ()
 send request = do
     runtimeDir <- lookupEnv "XDG_RUNTIME_DIR"
     display <- lookupEnv "WAYLAND_DISPLAY"
-    case socketPath runtimeDir display of
+    found <- findSession runtimeDir display
+    case found of
         Left err -> failWith unreachable (describeSocketPathError err)
-        Right path -> do
-            reply <- sendRequest path request
+        Right (sock, path) -> do
+            reply <- sendRequestOn sock request `finally` close sock
             case reply of
                 Right (Answered fields) -> showReply (Aeson.encode fields)
                 Right (Refused (Refusal kind message)) ->

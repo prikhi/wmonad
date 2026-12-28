@@ -18,6 +18,7 @@ module WMonad.Cli.Control (
     SocketPathError (..),
     socketPath,
     describeSocketPathError,
+    findSession,
 
     -- * Replies
     Reply (..),
@@ -27,6 +28,7 @@ module WMonad.Cli.Control (
     -- * Sending a request
     ControlError (..),
     sendRequest,
+    sendRequestOn,
     describeControlError,
 ) where
 
@@ -39,12 +41,16 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as BL
 import Data.Kind (Type)
+import Data.List (intercalate, isPrefixOf, isSuffixOf, nub, sort)
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
+import Foreign.C.Error (Errno (Errno), eCONNREFUSED)
+import GHC.IO.Exception (ioe_errno)
 import Network.Socket (
     Family (AF_UNIX),
     SockAddr (SockAddrUnix),
+    Socket,
     SocketType (Stream),
     close,
     connect,
@@ -52,7 +58,8 @@ import Network.Socket (
     socket,
  )
 import Network.Socket.ByteString (recv, sendAll)
-import System.FilePath (isAbsolute, takeFileName, (<.>), (</>))
+import System.Directory (getDirectoryContents)
+import System.FilePath (dropExtension, isAbsolute, takeFileName, (<.>), (</>))
 import System.IO.Error (ioeGetErrorString, isDoesNotExistError, isPermissionError)
 import System.Timeout (timeout)
 import WMonad.Cli.Control.Internal (
@@ -153,27 +160,151 @@ type SocketPathError :: Type
 data SocketPathError
     = -- | @XDG_RUNTIME_DIR@ is unset or not an absolute path.
       NoRuntimeDir
-    | -- | @WAYLAND_DISPLAY@ is unset or empty.
+    | -- | @WAYLAND_DISPLAY@ is empty.
       NoWaylandDisplay
     | -- | @WAYLAND_DISPLAY@ names no usable socket file.
       BadDisplayName String
+    | {- | No socket in the control socket folder accepts a connection.
+      The folder.
+      -}
+      NoLiveSession FilePath
+    | {- | Several sockets in the control socket folder accept a connection,
+      and @WAYLAND_DISPLAY@ names none of them. The folder, then the
+      displays of the live sessions, sorted.
+      -}
+      SeveralLiveSessions FilePath [String]
+    | {- | The control socket folder cannot be listed. The folder, then
+      why.
+      -}
+      UnreadableFolder FilePath IOException
+    | {- | A control socket cannot be checked for a reason other than
+      that nothing listens on it. The socket's path, then why.
+      -}
+      CannotProbe FilePath IOException
     deriving stock (Eq, Show)
 
 {- | The control socket of the session, from the values of
-@XDG_RUNTIME_DIR@ and @WAYLAND_DISPLAY@. A display given as a path names
-its socket file.
+@XDG_RUNTIME_DIR@ and @WAYLAND_DISPLAY@ and the socket file names in the
+control socket folder that accept a connection. A display given as a path
+names its socket file. The display's socket wins when it is live. With no
+display, or a display whose socket is not live, the only live socket is
+used. With none live, or several live, there is no socket to use.
 -}
-socketPath :: Maybe FilePath -> Maybe String -> Either SocketPathError FilePath
-socketPath runtimeDir display = do
-    dir <- case runtimeDir of
-        Just path | isAbsolute path -> Right path
-        _ -> Left NoRuntimeDir
-    name <- case takeFileName <$> display of
-        Nothing -> Left NoWaylandDisplay
-        Just "" -> Left NoWaylandDisplay
-        Just ('.' : _) -> Left (BadDisplayName (fromMaybe "" display))
-        Just plain -> Right plain
-    Right (dir </> "wmonad" </> name <.> "sock")
+socketPath :: Maybe FilePath -> Maybe String -> [String] -> Either SocketPathError FilePath
+socketPath runtimeDir display live = do
+    folder <- controlDir runtimeDir
+    named <- namedSocket display
+    case named of
+        Just name | name `elem` live -> Right (folder </> name)
+        _ -> case nub (sort live) of
+            [] -> Left (NoLiveSession folder)
+            [only] -> Right (folder </> only)
+            names -> Left (SeveralLiveSessions folder (map dropExtension names))
+
+-- | The control socket folder, from @XDG_RUNTIME_DIR@.
+controlDir :: Maybe FilePath -> Either SocketPathError FilePath
+controlDir = \case
+    Just path | isAbsolute path -> Right (path </> "wmonad")
+    _ -> Left NoRuntimeDir
+
+{- | The socket file name @WAYLAND_DISPLAY@ names, or 'Nothing' when it
+is unset. A display given as a path names its socket file.
+-}
+namedSocket :: Maybe String -> Either SocketPathError (Maybe String)
+namedSocket = \case
+    Nothing -> Right Nothing
+    Just "" -> Left NoWaylandDisplay
+    Just display -> case takeFileName display of
+        "" -> Left NoWaylandDisplay
+        '.' : _ -> Left (BadDisplayName display)
+        plain -> Right (Just (plain <.> "sock"))
+
+{- | Whether @name@ is a control socket's file name: @<display>.sock@,
+not starting with a dot.
+-}
+isSocketName :: String -> Bool
+isSocketName name =
+    length name > length ".sock" && not ("." `isPrefixOf` name) && ".sock" `isSuffixOf` name
+
+{- | Find the session's control socket and connect to it, giving the open
+connection and the socket's path. The display's socket is tried first.
+With no display, or a display whose socket does not accept a connection,
+the only socket in the control socket folder that accepts a connection
+is used. A socket that refuses a connection, or whose file is gone,
+does not count. The caller closes the connection.
+-}
+findSession :: Maybe FilePath -> Maybe String -> IO (Either SocketPathError (Socket, FilePath))
+findSession runtimeDir display =
+    case controlDir runtimeDir of
+        Left err -> pure (Left err)
+        Right folder -> case namedSocket display of
+            Left err -> pure (Left err)
+            Right named -> findNamed folder named
+  where
+    findNamed :: FilePath -> Maybe String -> IO (Either SocketPathError (Socket, FilePath))
+    findNamed folder (Just name) = do
+        probed <- probe (folder </> name)
+        case probed of
+            Right (Just sock) -> pure (Right (sock, folder </> name))
+            Right Nothing -> findOthers folder (Just name)
+            Left err -> pure (Left err)
+    findNamed folder Nothing = findOthers folder Nothing
+
+    findOthers :: FilePath -> Maybe String -> IO (Either SocketPathError (Socket, FilePath))
+    findOthers folder named = do
+        listed <- try (getDirectoryContents folder)
+        case listed of
+            Left err | isDoesNotExistError err -> pure (Left (NoLiveSession folder))
+            Left err -> pure (Left (UnreadableFolder folder err))
+            Right entries ->
+                probeMore folder [] [name | name <- sort entries, isSocketName name, Just name /= named]
+
+    probeMore :: FilePath -> [(String, Socket)] -> [String] -> IO (Either SocketPathError (Socket, FilePath))
+    probeMore folder live [] = choose live
+      where
+        choose :: [(String, Socket)] -> IO (Either SocketPathError (Socket, FilePath))
+        choose live' = case socketPath runtimeDir display (map fst live') of
+            Left err -> closeAll live' >> pure (Left err)
+            Right path -> case lookup (takeFileName path) live' of
+                Just sock -> closeExcept live' sock >> pure (Right (sock, path))
+                -- 'socketPath' only names a socket from the live list,
+                -- so this cannot happen. Close what was probed and say
+                -- no live session was found rather than leak connections.
+                Nothing -> closeAll live' >> pure (Left (NoLiveSession folder))
+    probeMore folder live (name : rest) = do
+        probed <- probe (folder </> name)
+        case probed of
+            Right (Just sock) -> probeMore folder ((name, sock) : live) rest
+            Right Nothing -> probeMore folder live rest
+            Left err -> closeAll live >> pure (Left err)
+
+    closeAll :: [(String, Socket)] -> IO ()
+    closeAll = mapM_ (close . snd)
+
+    closeExcept :: [(String, Socket)] -> Socket -> IO ()
+    closeExcept live sock = mapM_ (close . snd) [pair | pair <- live, snd pair /= sock]
+
+{- | Connect to the socket at @path@, giving the connection when one is
+accepted. 'Nothing' when nothing listens there: the file is gone, or
+the connection is refused.
+-}
+probe :: FilePath -> IO (Either SocketPathError (Maybe Socket))
+probe path = do
+    created <- try (socket AF_UNIX Stream defaultProtocol)
+    case created of
+        Left err -> pure (Left (CannotProbe path err))
+        Right sock -> do
+            connected <- try (connect sock (SockAddrUnix path))
+            case connected of
+                Right () -> pure (Right (Just sock))
+                Left err
+                    | isDoesNotExistError err || isConnectionRefused err -> close sock >> pure (Right Nothing)
+                    | otherwise -> close sock >> pure (Left (CannotProbe path err))
+
+-- | Whether the connection was refused, by its error number.
+isConnectionRefused :: IOException -> Bool
+isConnectionRefused err = case eCONNREFUSED of
+    Errno code -> ioe_errno err == Just code
 
 -- | What went wrong and what to do, for a user.
 describeSocketPathError :: SocketPathError -> String
@@ -182,14 +313,37 @@ describeSocketPathError = \case
         "XDG_RUNTIME_DIR is unset or not an absolute path, so the control socket"
             <> " cannot be found. Run wmonad msg inside the wmonad session."
     NoWaylandDisplay ->
-        "WAYLAND_DISPLAY is unset, so wmonad msg cannot tell which session to ask."
-            <> " Run it inside the session, or set WAYLAND_DISPLAY to its display,"
-            <> " such as wayland-1."
+        "WAYLAND_DISPLAY is empty, so wmonad msg cannot tell which session to ask."
+            <> " Set WAYLAND_DISPLAY to its display, such as wayland-1."
     BadDisplayName display ->
         "WAYLAND_DISPLAY is "
             <> show display
             <> ", which names no socket. Set it to the session's display,"
             <> " such as wayland-1."
+    NoLiveSession folder ->
+        "no running wmonad session was found in "
+            <> folder
+            <> ". Start one (wmonad --nested) or set WAYLAND_DISPLAY to its display,"
+            <> " such as wayland-1."
+    SeveralLiveSessions folder displays ->
+        "several running wmonad sessions were found in "
+            <> folder
+            <> ": "
+            <> intercalate ", " displays
+            <> ". Set WAYLAND_DISPLAY to one of them."
+    UnreadableFolder folder err ->
+        "cannot list the control socket folder "
+            <> folder
+            <> ": "
+            <> ioReason err
+            <> ". Check that the folder can be listed, or set WAYLAND_DISPLAY"
+            <> " to a session's display, such as wayland-1."
+    CannotProbe path err ->
+        "cannot check whether the control socket at "
+            <> path
+            <> " is running: "
+            <> ioReason err
+            <> ". Try again, and check the compositor's log if it keeps happening."
 
 -- | The compositor's answer to a request.
 type Reply :: Type
@@ -256,15 +410,26 @@ sendRequest :: FilePath -> Request -> IO (Either ControlError Reply)
 sendRequest path request =
     fromMaybe (Left TimedOut) <$> timeout replyTimeout (exchange path request)
 
+{- | Send one request over an open connection and read its reply. The
+caller closes the connection. Gives up after five seconds.
+-}
+sendRequestOn :: Socket -> Request -> IO (Either ControlError Reply)
+sendRequestOn sock request =
+    fromMaybe (Left TimedOut) <$> timeout replyTimeout (exchangeOn sock request)
+
 -- | Connect, send the request and read one reply line.
 exchange :: FilePath -> Request -> IO (Either ControlError Reply)
 exchange path request = bracket (socket AF_UNIX Stream defaultProtocol) close $ \sock -> do
     connected <- try (connect sock (SockAddrUnix path))
     case connected of
         Left err -> pure (Left (CannotConnect err))
-        Right () -> do
-            line <- try (sendAll sock (encodeRequest request) *> readReplyLine (recv sock readSize))
-            pure (either (Left . ExchangeFailed) (either (Left . fromLineError) Right) line >>= decodeReply)
+        Right () -> exchangeOn sock request
+
+-- | Send the request over an open connection and read one reply line.
+exchangeOn :: Socket -> Request -> IO (Either ControlError Reply)
+exchangeOn sock request = do
+    line <- try (sendAll sock (encodeRequest request) *> readReplyLine (recv sock readSize))
+    pure (either (Left . ExchangeFailed) (either (Left . fromLineError) Right) line >>= decodeReply)
 
 -- | Why a reply line could not be read, as a reason the request failed.
 fromLineError :: LineError -> ControlError

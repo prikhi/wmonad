@@ -3,7 +3,8 @@ module ControlTest (tests, standIns) where
 
 import Control.Concurrent (forkIO, killThread)
 import Control.Concurrent.STM (atomically, newEmptyTMVarIO, putTMVar, readTMVar)
-import Control.Exception (IOException, bracket, try)
+import Control.Exception (IOException, bracket, finally, try)
+import Control.Monad ((>=>))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
@@ -15,9 +16,9 @@ import GHC.Stack (HasCallStack)
 import Network.Socket
 import Network.Socket.ByteString (sendAll)
 import System.Directory (createDirectory)
-import System.Environment (withArgs)
+import System.Environment (unsetEnv, withArgs)
 import System.Exit (ExitCode (ExitSuccess))
-import System.FilePath (takeDirectory, (</>))
+import System.FilePath (takeDirectory, (<.>), (</>))
 import System.IO.Error (doesNotExistErrorType, isDoesNotExistError, mkIOError)
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Assert (assertContains, assertLeft_, assertLength, assertMatch, assertNotContains, assertNothing, assertPredicate, matching, satisfying, withDetail)
@@ -38,6 +39,10 @@ tests =
             , testCase "a display path names its file" socketFromDisplayPath
             , testCase "the runtime dir is set and absolute" runtimeDirNeeded
             , testCase "the display is set and plain" displayNeeded
+            , testCase "with no display the only live socket is used" onlyLiveWithoutDisplay
+            , testCase "with no live socket there is an error" noLiveSocket
+            , testCase "with several live sockets there is an error" severalLiveSockets
+            , testCase "a display whose socket is not live falls back" displayNotLiveFallsBack
             ]
         , testGroup
             "codecs"
@@ -48,7 +53,21 @@ tests =
             ]
         , testGroup
             "messages"
-            [testCase "a connect error shows no socket number" connectMessage]
+            [ testCase "a connect error shows no socket number" connectMessage
+            , testCase "no live session says how to start one" noLiveMessage
+            , testCase "several live sessions name them and say to set the display" severalMessage
+            ]
+        , localOption (mkTimeout 5_000_000) $
+            testGroup
+                "findSession"
+                [ testCase "the only live socket is found with no display" oneLiveSocket
+                , testCase "no live socket is an error" noLiveSession
+                , testCase "several live sockets are an error" severalLiveSessions
+                , testCase "the display wins even with others live" displayWins
+                , testCase "a dead socket beside a live one finds the live one" deadBesideLive
+                , testCase "a missing control folder is no session" missingControlFolder
+                , testCase "a control folder that cannot be listed is an error" unlistableControlFolder
+                ]
         , localOption (mkTimeout 5_000_000) $
             testGroup
                 "sendRequest"
@@ -61,36 +80,78 @@ tests =
           localOption (mkTimeout 10_000_000) $
             testGroup
                 "wmonad msg"
-                [testCase "wmonad msg version prints the compositor's reply" msgVersionPrints]
+                [ testCase "wmonad msg version prints the compositor's reply" msgVersionPrints
+                , testCase "wmonad msg version finds the only session with no WAYLAND_DISPLAY" msgVersionFindsOnlySession
+                ]
         ]
 
 -- | Each stand-in role of these tests, and what it runs.
 standIns :: [(String, IO ())]
-standIns = [("msg-version", withArgs ["msg", "version"] Cli.main)]
+standIns =
+    [ ("msg-version", withArgs ["msg", "version"] Cli.main)
+    , ("msg-version-unset-display", msgVersionUnsetDisplay)
+    ]
+
+{- | @wmonad msg version@ with @WAYLAND_DISPLAY@ unset, whatever the
+environment inherited.
+-}
+msgVersionUnsetDisplay :: IO ()
+msgVersionUnsetDisplay = unsetEnv "WAYLAND_DISPLAY" *> withArgs ["msg", "version"] Cli.main
 
 -- socketPath ---------------------------------------------------------------
 
 socketFromDisplay :: IO ()
 socketFromDisplay =
-    socketPath (Just "/run/user/1000") (Just "wayland-1")
+    socketPath (Just "/run/user/1000") (Just "wayland-1") ["wayland-2.sock", "wayland-1.sock"]
         @?= Right "/run/user/1000/wmonad/wayland-1.sock"
 
 socketFromDisplayPath :: IO ()
 socketFromDisplayPath =
-    socketPath (Just "/run/user/1000") (Just "/run/user/1000/wayland-2")
+    socketPath (Just "/run/user/1000") (Just "/run/user/1000/wayland-2") ["wayland-2.sock"]
         @?= Right "/run/user/1000/wmonad/wayland-2.sock"
 
 runtimeDirNeeded :: IO ()
 runtimeDirNeeded = do
-    socketPath Nothing (Just "wayland-1") @?= Left NoRuntimeDir
-    socketPath (Just "run/user") (Just "wayland-1") @?= Left NoRuntimeDir
+    socketPath Nothing (Just "wayland-1") ["wayland-1.sock"] @?= Left NoRuntimeDir
+    socketPath (Just "run/user") (Just "wayland-1") ["wayland-1.sock"] @?= Left NoRuntimeDir
+    socketPath (Just "/run") (Just "wayland-1") ["wayland-1.sock"]
+        @?= Right "/run/wmonad/wayland-1.sock"
 
 displayNeeded :: IO ()
 displayNeeded = do
-    socketPath (Just "/run") Nothing @?= Left NoWaylandDisplay
-    socketPath (Just "/run") (Just "") @?= Left NoWaylandDisplay
-    socketPath (Just "/run") (Just "..") @?= Left (BadDisplayName "..")
-    socketPath (Just "/run") (Just ".hidden") @?= Left (BadDisplayName ".hidden")
+    socketPath (Just "/run") (Just "") ["wayland-1.sock"] @?= Left NoWaylandDisplay
+    socketPath (Just "/run") (Just "..") ["wayland-1.sock"] @?= Left (BadDisplayName "..")
+    socketPath (Just "/run") (Just ".hidden") ["wayland-1.sock"] @?= Left (BadDisplayName ".hidden")
+    socketPath (Just "/run") (Just "wayland-1") ["wayland-1.sock"]
+        @?= Right "/run/wmonad/wayland-1.sock"
+
+onlyLiveWithoutDisplay :: IO ()
+onlyLiveWithoutDisplay = do
+    socketPath (Just "/run") Nothing ["wayland-2.sock"]
+        @?= Right "/run/wmonad/wayland-2.sock"
+    socketPath (Just "/run") Nothing ["wayland-2.sock", "wayland-2.sock"]
+        @?= Right "/run/wmonad/wayland-2.sock"
+
+noLiveSocket :: IO ()
+noLiveSocket = do
+    socketPath (Just "/run") Nothing [] @?= Left (NoLiveSession "/run/wmonad")
+    socketPath (Just "/run") (Just "wayland-1") [] @?= Left (NoLiveSession "/run/wmonad")
+    socketPath (Just "/run") Nothing ["wayland-2.sock"]
+        @?= Right "/run/wmonad/wayland-2.sock"
+
+severalLiveSockets :: IO ()
+severalLiveSockets = do
+    socketPath (Just "/run") Nothing ["wayland-3.sock", "wayland-2.sock"]
+        @?= Left (SeveralLiveSessions "/run/wmonad" ["wayland-2", "wayland-3"])
+    socketPath (Just "/run") (Just "wayland-1") ["wayland-3.sock", "wayland-2.sock"]
+        @?= Left (SeveralLiveSessions "/run/wmonad" ["wayland-2", "wayland-3"])
+    socketPath (Just "/run") (Just "wayland-2") ["wayland-3.sock", "wayland-2.sock"]
+        @?= Right "/run/wmonad/wayland-2.sock"
+
+displayNotLiveFallsBack :: IO ()
+displayNotLiveFallsBack =
+    socketPath (Just "/run") (Just "wayland-1") ["wayland-2.sock"]
+        @?= Right "/run/wmonad/wayland-2.sock"
 
 -- codecs -------------------------------------------------------------------
 
@@ -137,6 +198,20 @@ connectMessage = do
         message = describeControlError "/run/wmonad/wayland-1.sock" (CannotConnect err)
     assertContains "the message for a missing socket" "the socket does not exist" message
     assertNotContains "the message for a missing socket" "<socket" message
+
+noLiveMessage :: IO ()
+noLiveMessage = do
+    let message = describeSocketPathError (NoLiveSession "/run/user/1000/wmonad")
+    assertContains "the message for no live session" "no running wmonad session was found" message
+    assertContains "the message for no live session" "/run/user/1000/wmonad" message
+    assertContains "the message for no live session" "wmonad --nested" message
+    assertContains "the message for no live session" "set WAYLAND_DISPLAY" message
+
+severalMessage :: IO ()
+severalMessage = do
+    let message = describeSocketPathError (SeveralLiveSessions "/run/wmonad" ["wayland-2", "wayland-3"])
+    assertContains "the message for several live sessions" "wayland-2, wayland-3" message
+    assertContains "the message for several live sessions" "Set WAYLAND_DISPLAY to one of them." message
 
 -- sendRequest --------------------------------------------------------------
 
@@ -202,6 +277,105 @@ exchangeNoSocket =
         err <- assertMatch "the reply from a missing socket" (matching "a CannotConnect error" (\case Left (CannotConnect err) -> Just err; _ -> Nothing)) reply
         assertPredicate "the connect error" (satisfying "an error that says the socket does not exist" isDoesNotExistError) err
 
+-- findSession --------------------------------------------------------------
+
+{- | Run @body@ with a runtime folder holding live listeners for the
+given displays and dead socket files for the other given displays. A
+dead socket is a socket bound and then closed, so its file stays and
+nothing listens on it. The body gets the runtime folder.
+-}
+withSockets :: ([String], [String]) -> (FilePath -> IO a) -> IO a
+withSockets (liveDisplays, deadDisplays) body =
+    withSystemTempDirectory "wmonad-control" $ \dir -> do
+        createDirectory (dir </> "wmonad")
+        listeners <- mapM (listenOn dir) liveDisplays
+        mapM_ (listenOn dir >=> close) deadDisplays
+        finally (body dir) (mapM_ close listeners)
+  where
+    listenOn dir display = do
+        listener <- socket AF_UNIX Stream defaultProtocol
+        bind listener (SockAddrUnix (dir </> "wmonad" </> display <.> "sock"))
+        listen listener 1
+        pure listener
+
+-- | The path of the session 'findSession' found, closing its connection.
+foundPath :: (HasCallStack) => Either SocketPathError (Socket, FilePath) -> IO FilePath
+foundPath result = do
+    (sock, path) <-
+        assertMatch
+            "the session found"
+            (matching "a live session" (\case Right found -> Just found; _ -> Nothing))
+            result
+    close sock
+    pure path
+
+oneLiveSocket :: IO ()
+oneLiveSocket =
+    withSockets (["wayland-2"], []) $ \dir -> do
+        path <- foundPath =<< findSession (Just dir) Nothing
+        path @?= dir </> "wmonad" </> "wayland-2.sock"
+
+noLiveSession :: IO ()
+noLiveSession = do
+    withSockets ([], []) $ \dir ->
+        findSession (Just dir) Nothing >>= (@?= Left (NoLiveSession (dir </> "wmonad")))
+    oneLiveFound
+
+severalLiveSessions :: IO ()
+severalLiveSessions = do
+    withSockets (["wayland-3", "wayland-2"], []) $ \dir ->
+        findSession (Just dir) Nothing
+            >>= (@?= Left (SeveralLiveSessions (dir </> "wmonad") ["wayland-2", "wayland-3"]))
+    withSockets (["wayland-2"], []) $ \dir -> do
+        path <- foundPath =<< findSession (Just dir) Nothing
+        path @?= dir </> "wmonad" </> "wayland-2.sock"
+
+displayWins :: IO ()
+displayWins = do
+    withSockets (["wayland-1", "wayland-2"], []) $ \dir -> do
+        findSession (Just dir) Nothing
+            >>= (@?= Left (SeveralLiveSessions (dir </> "wmonad") ["wayland-1", "wayland-2"]))
+        path <- foundPath =<< findSession (Just dir) (Just "wayland-1")
+        path @?= dir </> "wmonad" </> "wayland-1.sock"
+
+deadBesideLive :: IO ()
+deadBesideLive = do
+    withSockets (["wayland-2"], ["wayland-1"]) $ \dir -> do
+        path <- foundPath =<< findSession (Just dir) Nothing
+        path @?= dir </> "wmonad" </> "wayland-2.sock"
+        byDisplay <- foundPath =<< findSession (Just dir) (Just "wayland-1")
+        byDisplay @?= dir </> "wmonad" </> "wayland-2.sock"
+    withSockets ([], ["wayland-1"]) $ \dir ->
+        findSession (Just dir) Nothing >>= (@?= Left (NoLiveSession (dir </> "wmonad")))
+
+missingControlFolder :: IO ()
+missingControlFolder = do
+    withSystemTempDirectory "wmonad-control" $ \dir ->
+        findSession (Just dir) Nothing >>= (@?= Left (NoLiveSession (dir </> "wmonad")))
+    oneLiveFound
+
+{- | The positive control for the no-session cases: one live socket with
+no display is found.
+-}
+oneLiveFound :: IO ()
+oneLiveFound =
+    withSockets (["wayland-1"], []) $ \dir -> do
+        path <- foundPath =<< findSession (Just dir) Nothing
+        path @?= dir </> "wmonad" </> "wayland-1.sock"
+
+unlistableControlFolder :: IO ()
+unlistableControlFolder = do
+    withSystemTempDirectory "wmonad-control" $ \dir -> do
+        writeFile (dir </> "wmonad") ""
+        found <- findSession (Just dir) Nothing
+        assertMatch
+            "the search with a control folder that is a file"
+            (matching "an UnreadableFolder error for the folder" (\case Left (UnreadableFolder folder _) | folder == dir </> "wmonad" -> Just (); _ -> Nothing))
+            found
+    withSockets (["wayland-1"], []) $ \dir -> do
+        path <- foundPath =<< findSession (Just dir) Nothing
+        path @?= dir </> "wmonad" </> "wayland-1.sock"
+
 -- wmonad msg ---------------------------------------------------------------
 
 {- | @wmonad msg version@ sends the request to the display's socket and
@@ -219,5 +393,21 @@ msgVersionPrints = do
                 ]
         request >>= (@?= encodeRequest Version)
         (code, err) @?= (ExitSuccess, "")
+        assertLength "the lines wmonad msg printed" 1 (lines out)
+        Aeson.decode @Aeson.Value (BLC.pack out) @?= Aeson.decode (BLC.pack reply)
+
+{- | @wmonad msg version@ with no @WAYLAND_DISPLAY@ sends the request to
+the only session in the runtime folder and prints its reply.
+-}
+msgVersionFindsOnlySession :: IO ()
+msgVersionFindsOnlySession = do
+    let reply = "{\"reply\":\"version\",\"compositor\":\"0.0.0\",\"wm\":{\"protocol\":\"1.0\",\"build\":\"wmonad 0.1.0\"}}"
+    withServer (Just [BC.pack (reply <> "\n")]) $ \path request -> do
+        (code, out, err) <-
+            runRole
+                "msg-version-unset-display"
+                [("XDG_RUNTIME_DIR", takeDirectory (takeDirectory path))]
+        (code, err) @?= (ExitSuccess, "")
+        request >>= (@?= encodeRequest Version)
         assertLength "the lines wmonad msg printed" 1 (lines out)
         Aeson.decode @Aeson.Value (BLC.pack out) @?= Aeson.decode (BLC.pack reply)
