@@ -337,8 +337,7 @@ describeSocketPathError = \case
         pure
             ( "no running wmonad session was found in "
                 <> folder
-                <> ". Start one (wmonad --nested) or set WAYLAND_DISPLAY to its display,"
-                <> " such as wayland-1."
+                <> ". Start one with wmonad --nested."
             )
     SeveralLiveSessions folder displays ->
         pure

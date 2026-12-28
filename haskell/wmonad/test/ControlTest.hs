@@ -267,7 +267,7 @@ noLiveMessage = do
     assertContains "the message for no live session" "no running wmonad session was found" message
     assertContains "the message for no live session" "/run/user/1000/wmonad" message
     assertContains "the message for no live session" "wmonad --nested" message
-    assertContains "the message for no live session" "set WAYLAND_DISPLAY" message
+    assertNotContains "the message for no live session" "WAYLAND_DISPLAY" message
 
 severalMessage :: IO ()
 severalMessage = do
