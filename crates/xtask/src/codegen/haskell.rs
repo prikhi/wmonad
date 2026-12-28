@@ -278,13 +278,6 @@ impl Ctx<'_> {
         if family.frame_cap.is_some() || family.state_cap.is_some() {
             words.insert("Word32");
         }
-        if family
-            .messages
-            .iter()
-            .any(|m| matches!(&m.body, Body::Union(_)))
-        {
-            words.insert("Word32");
-        }
         if !words.is_empty() {
             let list: Vec<&str> = words.into_iter().collect();
             lines.insert(format!("import Data.Word ({})", list.join(", ")));
@@ -645,7 +638,7 @@ mod tests {
     }
 
     #[test]
-    fn a_union_with_only_string_and_message_variants_imports_word32_and_gives_each_since() {
+    fn a_union_with_only_string_and_message_variants_imports_no_word32_and_gives_each_since() {
         let mut choice = sample::record("Choice", &[]);
         choice.body = Body::Union(Oneof {
             name: "choice".to_owned(),
@@ -670,15 +663,19 @@ mod tests {
             ],
         });
         let text = emit(
-            &sample::schema(vec![sample::family("sample", vec![choice], Vec::new())]),
+            &sample::schema(vec![sample::family(
+                "sample",
+                vec![choice.clone()],
+                Vec::new(),
+            )]),
             "WMonad.Protocol.Generated",
             "protocol",
         )
         .remove(0)
         .text;
-        assert_contains!(
+        assert_not_contains!(
             "the module of a family whose one union has only string and message variants",
-            "import Data.Word (Word32)\n",
+            "Data.Word",
             &text
         );
         assert_contains!(
@@ -686,11 +683,28 @@ mod tests {
             "instance Wire.Since Choice where\n    since (ChoiceWord _) = 1\n    since (ChoiceThing _) = 0\n",
             &text
         );
-        // Positive control: a family with no union imports no `Word32`.
-        assert_not_contains!(
-            "the module of a family without a union",
-            "Data.Word",
-            &capped(None, None)
+        // Positive control: the same union with a `Word32` variant imports
+        // `Data.Word`, so the import follows a variant that needs it.
+        let mut with_word = choice;
+        if let Body::Union(oneof) = &mut with_word.body {
+            oneof.variants[0].ty = Type::U32;
+        }
+        let with_word = emit(
+            &sample::schema(vec![sample::family("sample", vec![with_word], Vec::new())]),
+            "WMonad.Protocol.Generated",
+            "protocol",
+        )
+        .remove(0)
+        .text;
+        assert_contains!(
+            "the module of a family whose one union has a Word32 variant",
+            "import Data.Word (Word32)\n",
+            &with_word
+        );
+        assert_contains!(
+            "the module of a family whose one union has a Word32 variant",
+            "instance Wire.Since Choice where\n    since (ChoiceWord _) = 1\n    since (ChoiceThing _) = 0\n",
+            &with_word
         );
     }
 
