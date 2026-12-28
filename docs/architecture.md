@@ -2092,10 +2092,10 @@ as section 9 describes, sends one request, and prints the reply as one
 JSON line. Its errors, like the `wmonad` command's other errors and
 messages, show a control character other than a newline or a tab, and
 a character the terminal cannot show, as `\u{XXXX}`. The WM's one exit
-line shows such a character the same way, and its control characters as
-spaces. Both are fixed, not config values: they run before any config
-loads, or after it can no longer run. It exits with one of
-these codes:
+line escapes a character its stderr cannot encode the same way, and
+shows each control character as a space. Both are fixed, not config
+values: they run before any config loads, or after it can no longer
+run. It exits with one of these codes:
 
 - 0: the compositor answered.
 - 1: the compositor refused the request.
