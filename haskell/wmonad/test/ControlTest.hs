@@ -21,9 +21,11 @@ import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath (takeDirectory, (<.>), (</>))
 import System.IO.Error (doesNotExistErrorType, isDoesNotExistError, mkIOError)
 import System.IO.Temp (withSystemTempDirectory)
+import System.Posix.Files (nullFileMode, setFileMode)
+import System.Posix.User (getEffectiveUserID)
 import Test.Assert (assertContains, assertLeft_, assertLength, assertMatch, assertNotContains, assertNothing, assertPredicate, matching, satisfying, withDetail)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
-import Test.Tasty.HUnit (testCase, (@?=))
+import Test.Tasty.HUnit (testCase, testCaseInfo, (@?=))
 import WMonad.Cli.Control
 import WMonad.Cli.Main qualified as Cli
 import WMonad.Test.Socket (recvLine)
@@ -67,6 +69,7 @@ tests =
                 , testCase "a dead socket beside a live one finds the live one" deadBesideLive
                 , testCase "a missing control folder is no session" missingControlFolder
                 , testCase "a control folder that cannot be listed is an error" unlistableControlFolder
+                , testCaseInfo "a socket that cannot be probed is an error" cannotProbe
                 ]
         , localOption (mkTimeout 5_000_000) $
             testGroup
@@ -374,6 +377,39 @@ unlistableControlFolder = do
             found
     withSockets (["wayland-1"], []) $ \dir -> do
         path <- foundPath =<< findSession (Just dir) Nothing
+        path @?= dir </> "wmonad" </> "wayland-1.sock"
+
+{- | A socket whose file no one can write gives a permission error when
+probed, which is neither a refusal nor a missing file, so 'findSession'
+reports it instead of falling back to the live socket beside it. As
+root, the mode does not block, so the test only reports that.
+-}
+cannotProbe :: IO String
+cannotProbe = do
+    uid <- getEffectiveUserID
+    if uid == 0
+        then pure "skipped: running as root, so a mode 000 socket still accepts connections"
+        else do
+            withSystemTempDirectory "wmonad-control" $ \dir -> do
+                createDirectory (dir </> "wmonad")
+                live <- listener (dir </> "wmonad" </> "wayland-1.sock")
+                blocked <- listener (dir </> "wmonad" </> "wayland-9.sock")
+                finally (probeBlocked dir) (close live >> close blocked)
+            pure ""
+  where
+    listener path = do
+        sock <- socket AF_UNIX Stream defaultProtocol
+        bind sock (SockAddrUnix path)
+        listen sock 1
+        pure sock
+    probeBlocked dir = do
+        setFileMode (dir </> "wmonad" </> "wayland-9.sock") nullFileMode
+        found <- findSession (Just dir) (Just "wayland-9")
+        assertMatch
+            "the search naming a socket that cannot be probed"
+            (matching "a CannotProbe error for that socket" (\case Left (CannotProbe path _) | path == dir </> "wmonad" </> "wayland-9.sock" -> Just (); _ -> Nothing))
+            found
+        path <- foundPath =<< findSession (Just dir) (Just "wayland-1")
         path @?= dir </> "wmonad" </> "wayland-1.sock"
 
 -- wmonad msg ---------------------------------------------------------------
