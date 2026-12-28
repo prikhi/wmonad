@@ -299,12 +299,12 @@ wireRecordWindows = do
                 Warn
                 (CoreLog.target "wm.core")
                 "about two windows"
-                [Field "first" (WindowValue (window 2)), Field "note" (TextValue "x"), Field "again" (WindowValue (window 2)), Field "second" (WindowValue (window 1))]
+                [Field "first" (WindowValue (window 2)), Field "note" (TextValue "x"), Field "count" (UIntValue 42), Field "again" (WindowValue (window 2)), Field "second" (WindowValue (window 1))]
                 Nothing
         wire = wireRecord 9 record
     L.logRecordWindows wire @?= [2, 1]
     L.logRecordFields wire
-        @?= [L.LogField "first" (L.LogValueUint 2), L.LogField "note" (L.LogValueText "x"), L.LogField "again" (L.LogValueUint 2), L.LogField "second" (L.LogValueUint 1)]
+        @?= [L.LogField "first" (L.LogValueUint 2), L.LogField "note" (L.LogValueText "x"), L.LogField "count" (L.LogValueUint 42), L.LogField "again" (L.LogValueUint 2), L.LogField "second" (L.LogValueUint 1)]
 
 throwing :: Assertion
 throwing = do
