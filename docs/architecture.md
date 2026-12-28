@@ -1605,9 +1605,10 @@ refusing a connection or missing, the session is the only socket in
 to connect to a socket, named or found by the scan, is an error naming
 that socket. A terminal outside a nested session finds it too. A socket
 that refuses a connection does not count, such as one left by a session
-that crashed. With no socket that accepts a connection, or with several,
-the command names the live sockets found. It then says to set
-`WAYLAND_DISPLAY`.
+that crashed. With no socket that accepts a connection, the command
+names the folder it searched and says to start one or set
+`WAYLAND_DISPLAY`. With several, it names the displays of the live
+sessions found and says to set `WAYLAND_DISPLAY` to one of them.
 `wmonad log` is the exception. It shows the last session's file
 instead, with a warning when several run. With a running session,
 `wmonad log` shows the records its ring holds. With none, it shows the
