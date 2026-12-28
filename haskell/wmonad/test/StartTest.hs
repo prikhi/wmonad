@@ -19,7 +19,7 @@ import Network.Socket.ByteString (recv, sendAll)
 import System.Exit (ExitCode (ExitSuccess), exitSuccess)
 import System.IO (BufferMode (LineBuffering), hGetBuffering, hGetLine, stdout)
 import System.Process.Typed (createPipe, readProcessStderr, setStdin)
-import Test.Assert (assertRight, assertStartsWith)
+import Test.Assert (assertContains, assertRight, assertStartsWith)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Protocol.Generated.Session (HelloAck (..), HelloRefused (..))
@@ -30,7 +30,7 @@ import WMonad.Test.Console (sayLine)
 import WMonad.Test.Deadline (withinDeadline)
 import WMonad.Test.Session (sessionStart)
 import WMonad.Test.Socket (recvExactly)
-import WMonad.Test.StandIn (roleProcess, withStandInStdout, withStandInToItsEnd)
+import WMonad.Test.StandIn (roleProcess, withStandInStdout, withStandInToItsEnd, withStandInToItsEndEnv)
 
 tests :: TestTree
 tests =
@@ -40,6 +40,7 @@ tests =
             "Start"
             [ testCase "the WM joins on an Ack and keeps what came after it" joins
             , testCase "a refused WM exits and says why on one stderr line" saysWhyOnRefusal
+            , testCase "a refused WM with a name stderr cannot encode exits and says so" saysWhyOnUnencodable
             , testCase "a WM whose compositor closes before answering exits and says so" saysWhyOnClose
             , testCase "a WM whose compositor is gone before its hello exits and says so" saysWhyWhenGone
             , testCase "a WM that joins writes nothing on stderr" quietOnJoin
@@ -97,6 +98,20 @@ saysWhyOnRefusal = do
     (code, err) <- asStandIn (answering (magic <> encodeFrame (HelloRefused "protocol 2.0\nupdate \ESC[31mwmonad")))
     code @?= cannotJoin
     err @?= "wmonad: error: the compositor refused this WM: protocol 2.0 update  [31mwmonad\n"
+
+{- | A refusal naming a character stderr cannot encode, on a stderr
+whose encoding is ASCII, shows the name as an escape and the newline
+as a space, and the WM still exits with 'cannotJoin'.
+-}
+saysWhyOnUnencodable :: Assertion
+saysWhyOnUnencodable = do
+    ((), code, err) <-
+        withStandInToItsEndEnv
+            joinRole
+            [("LC_ALL", "C"), ("LANG", "C")]
+            (answering (magic <> encodeFrame (HelloRefused "bad\xFF\nupdate")))
+    code @?= cannotJoin
+    assertContains "the exit line" "bad\\u{00ff} update" err
 
 saysWhyOnClose :: Assertion
 saysWhyOnClose = do

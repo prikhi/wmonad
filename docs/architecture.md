@@ -1594,14 +1594,30 @@ stderr sink's renderer, so both escape a record the same way. A line that
 is not a record, such as the half-written last line of a crash, is left
 out, and stderr says how many were.
 
-The running session is the one whose control socket `WAYLAND_DISPLAY`
-names, as for `wmonad msg`. With no such socket, it is the only control
-socket in `$XDG_RUNTIME_DIR/wmonad`, so a terminal outside a nested
-session finds it too. With a running session, `wmonad log` shows the
-records its ring holds. A socket left by a session that crashed is no
-session. With none, it shows the last session's file, `latest.jsonl`, and
-with two or more and no match, the file and how to pick one. `--last`
-and `--since` cut either.
+Every command that talks to the control socket finds the session the
+same way. The lookup is fixed, not a config value. It runs in the
+command line before any config is loaded, so no config value can
+change it. `WAYLAND_DISPLAY` names its socket, at
+`$XDG_RUNTIME_DIR/wmonad/<display>.sock`. An empty, path or dot
+`WAYLAND_DISPLAY` counts as unset. With it unset, or with that socket
+refusing a connection or missing, the session is the only socket in
+`$XDG_RUNTIME_DIR/wmonad` that accepts a connection. Any other failure
+to connect to a socket, named or found by the scan, is an error naming
+that socket. A terminal outside a nested session finds it too. A socket
+that refuses a connection does not count, such as one left by a session
+that crashed. With no socket that accepts a connection, the command
+names the folder it searched and says to start one with
+`wmonad --nested`. With several, it names the displays of the live
+sessions found and says to set `WAYLAND_DISPLAY` to one of them.
+`wmonad log` is the exception. It shows the last session's file
+instead, with a warning when several run. When `WAYLAND_DISPLAY` is
+unset or its socket refuses a connection or is missing, and the control
+folder cannot be listed, `wmonad msg` reports the folder and the
+reason. `wmonad log` treats that as no session and shows the last
+session's file. With a running session,
+`wmonad log` shows the records its ring holds. With none, it shows the
+last session's file, `latest.jsonl`, and with two or more and no match,
+the file and how to pick one. `--last` and `--since` cut either.
 
 `--follow` then shows each new record. With no session running, it waits
 for one to start. When the session ends, it says so on stderr and waits
@@ -2071,15 +2087,15 @@ has stopped reading, and the compositor drops it. It also drops a client
 that sends more than 1 MiB behind a waiting `settled`, and one that hangs
 up for good while its `settled` waits.
 
-`wmonad msg <request>` is the command-line client. It finds the socket
-from `XDG_RUNTIME_DIR` and `WAYLAND_DISPLAY`, sends one request, and
-prints the reply as one JSON line. It exits with one of these codes:
+`wmonad msg <request>` is the command-line client. It finds the session
+as section 9 describes, sends one request, and prints the reply as one
+JSON line. `wmonad msg` exits with one of these codes:
 
 - 0: the compositor answered.
 - 1: the compositor refused the request.
 - 2: the command line is wrong.
-- 3: no reply came within five seconds, for example because no session
-  runs, or, for `settled`, because the WM has not answered yet.
+- 3: the session could not be found, or no reply came within five
+  seconds, for example, for `settled`, because the WM has not answered yet.
 
 It has two roles. `observer` covers queries and events, for bars.
 `controller` covers commands. M0 has only the controller role, for
@@ -2090,6 +2106,15 @@ actions.
 
 The compositor answers its own queries while the WM is hung, and forwards
 WM-level ones with request ids.
+
+**Text on stderr.** In the errors and messages it writes on stderr
+itself, `wmonad` shows a control character other than a newline or a tab, and a
+character stderr cannot encode, as `\u{XXXX}`. A build log,
+with the lines that frame it, prints byte for byte. The line the WM
+writes to say why it exits shows the same escape for a character stderr
+cannot encode, and a space for each control character. This escaping is
+fixed, not a config value, so that a character in foreign text never
+stops a line from printing.
 
 **Privileged Wayland protocols.**
 

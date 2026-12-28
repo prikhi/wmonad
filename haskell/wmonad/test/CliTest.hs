@@ -86,6 +86,7 @@ helpTexts = do
     assertContains "the help of version" "the compositor on PATH" (helpFor VersionHelp)
     assertContains "the help of msg" "version, quit, dump-state, log-level" (helpFor MsgHelp)
     assertContains "the help of msg" "--reset" (helpFor MsgHelp)
+    assertContains "the help of msg" "3 when the session cannot be found" (helpFor MsgHelp)
 
 bareBackend :: IO ()
 bareBackend = do
