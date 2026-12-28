@@ -381,9 +381,12 @@ withNamedSockets names body =
         finally (body dir) (mapM_ close listeners)
 
 listenNamed :: FilePath -> String -> IO Socket
-listenNamed dir name = do
+listenNamed dir name = listenAt (dir </> "wmonad" </> name)
+
+listenAt :: FilePath -> IO Socket
+listenAt path = do
     listener <- socket AF_UNIX Stream defaultProtocol
-    bind listener (SockAddrUnix (dir </> "wmonad" </> name))
+    bind listener (SockAddrUnix path)
     listen listener 1
     pure listener
 
@@ -550,11 +553,7 @@ slashDisplayFindsFolderSocket = do
     withSystemTempDirectory "wmonad-control" $ \dir -> do
         createDirectory (dir </> "wmonad")
         inside <- listenNamed dir "wayland-1.sock"
-        outside <- do
-            listener <- socket AF_UNIX Stream defaultProtocol
-            bind listener (SockAddrUnix (dir </> "outside.sock"))
-            listen listener 1
-            pure listener
+        outside <- listenAt (dir </> "outside.sock")
         finally
             ( do
                 path <- foundPath =<< findSession (Just dir) (Just (dir </> "outside"))
