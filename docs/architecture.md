@@ -2089,13 +2089,7 @@ up for good while its `settled` waits.
 
 `wmonad msg <request>` is the command-line client. It finds the session
 as section 9 describes, sends one request, and prints the reply as one
-JSON line. Its errors, like the `wmonad` command's other errors and
-messages, show a control character other than a newline or a tab, and
-a character the terminal cannot show, as `\u{XXXX}`. The WM's one exit
-line escapes a character its stderr cannot encode the same way, and
-shows each control character as a space. Both are fixed, not config
-values: they run before any config loads, or after it can no longer
-run. It exits with one of these codes:
+JSON line. `wmonad msg` exits with one of these codes:
 
 - 0: the compositor answered.
 - 1: the compositor refused the request.
@@ -2106,6 +2100,15 @@ run. It exits with one of these codes:
 It has two roles. `observer` covers queries and events, for bars.
 `controller` covers commands. M0 has only the controller role, for
 `wmonad msg`. The observer role arrives with the M3 status feed.
+
+The `wmonad` command's own errors and messages show a control character
+other than a newline or a tab, and a character stderr cannot encode, as
+`\u{XXXX}`. Another tool's output, such as the build log, prints as the
+tool wrote it. The WM's one exit line escapes a character its stderr
+cannot encode the same way, and shows each control character as a
+space. Both are fixed, not config values: the command line runs before
+any config loads, and the WM writes its line once its config can no
+longer run.
 
 There is no generic `exec`. Spawning goes through the config's named
 actions.
