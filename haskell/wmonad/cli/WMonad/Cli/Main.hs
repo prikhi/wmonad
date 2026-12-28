@@ -85,7 +85,7 @@ refused = 1
 usage :: Int
 usage = 2
 
--- | The exit code when no reply came.
+-- | The exit code when the session cannot be found or no reply came.
 unreachable :: Int
 unreachable = 3
 

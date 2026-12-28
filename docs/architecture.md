@@ -1610,10 +1610,10 @@ names the folder it searched and says to start one or set
 `WAYLAND_DISPLAY`. With several, it names the displays of the live
 sessions found and says to set `WAYLAND_DISPLAY` to one of them.
 `wmonad log` is the exception. It shows the last session's file
-instead, with a warning when several run. When the control folder
-cannot be listed, `wmonad msg` reports the folder and the reason,
-while `wmonad log` treats it as no session and shows the last
-session's file. With a running session,
+instead, with a warning when several run. When `WAYLAND_DISPLAY` names
+no live socket and the control folder cannot be listed, `wmonad msg`
+reports the folder and the reason. `wmonad log` treats that as no
+session and shows the last session's file. With a running session,
 `wmonad log` shows the records its ring holds. With none, it shows the
 last session's file, `latest.jsonl`, and with two or more and no match,
 the file and how to pick one. `--last` and `--since` cut either.

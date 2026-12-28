@@ -284,7 +284,7 @@ msgMode =
             <> " settled replies once the WM has answered every event so far."
             <> " Every request gives up after five seconds."
             <> " Exits 1 when the compositor refuses it, 2 on a wrong command"
-            <> " line, and 3 when no reply comes."
+            <> " line, and 3 when the session cannot be found or no reply comes."
         )
         (flagArg setArgument "REQUEST [DIRECTIVES...]")
         [ flagNone ["reset"] setReset "log-level: restore the filter the session started with"
