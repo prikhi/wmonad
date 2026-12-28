@@ -277,10 +277,10 @@ findSession runtimeDir display =
 
 {- | The largest socket path 'Network.Socket' accepts, in bytes.
 'Network.Socket' counts one byte for each character of the path,
-and rejects a path of this length or more.
+and rejects a path longer than this.
 -}
 maxSocketPath :: Int
-maxSocketPath = 108
+maxSocketPath = 107
 
 {- | Connect to the socket at @path@, giving the connection when one is
 accepted. 'Nothing' when nothing listens there: the file is gone, or
@@ -289,7 +289,7 @@ the connection is refused. A path too long for a socket is a
 -}
 probe :: FilePath -> IO (Either SocketPathError (Maybe Socket))
 probe path
-    | BS.length (BC.pack path) >= maxSocketPath =
+    | BS.length (BC.pack path) > maxSocketPath =
         pure (Left (CannotProbe path (userError "the path is too long for a socket")))
     | otherwise = do
         created <- try (socket AF_UNIX Stream defaultProtocol)
