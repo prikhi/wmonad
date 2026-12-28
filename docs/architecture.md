@@ -2089,7 +2089,11 @@ up for good while its `settled` waits.
 
 `wmonad msg <request>` is the command-line client. It finds the session
 as section 9 describes, sends one request, and prints the reply as one
-JSON line. It exits with one of these codes:
+JSON line. Its errors, like the `wmonad` command's other errors and
+messages, show a control character other than a newline or a tab, and
+a character the terminal cannot show, as `\u{XXXX}`. This is fixed, not
+a config value: it runs before any config loads. It exits with one of
+these codes:
 
 - 0: the compositor answered.
 - 1: the compositor refused the request.
