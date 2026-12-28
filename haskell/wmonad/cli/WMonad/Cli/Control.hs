@@ -27,12 +27,11 @@ module WMonad.Cli.Control (
 
     -- * Sending a request
     ControlError (..),
-    sendRequest,
     sendRequestOn,
     describeControlError,
 ) where
 
-import Control.Exception (IOException, bracket, try)
+import Control.Exception (IOException, try)
 import Data.Aeson (Object, Value (Object, String), (.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as Key
@@ -379,9 +378,7 @@ textField name fields = case KeyMap.lookup (Key.fromString name) fields of
 -- | Why a request got no reply.
 type ControlError :: Type
 data ControlError
-    = -- | The socket does not exist or refuses connections.
-      CannotConnect IOException
-    | -- | Sending the request or reading the reply failed.
+    = -- | Sending the request or reading the reply failed.
       ExchangeFailed IOException
     | -- | The compositor closed the connection before a whole reply.
       ClosedEarly
@@ -397,27 +394,12 @@ data ControlError
 replyTimeout :: Int
 replyTimeout = 5_000_000
 
-{- | Send one request to the socket at the path and read its reply. Gives
-up after five seconds.
--}
-sendRequest :: FilePath -> Request -> IO (Either ControlError Reply)
-sendRequest path request =
-    fromMaybe (Left TimedOut) <$> timeout replyTimeout (exchange path request)
-
 {- | Send one request over an open connection and read its reply. The
 caller closes the connection. Gives up after five seconds.
 -}
 sendRequestOn :: Socket -> Request -> IO (Either ControlError Reply)
 sendRequestOn sock request =
     fromMaybe (Left TimedOut) <$> timeout replyTimeout (exchangeOn sock request)
-
--- | Connect, send the request and read one reply line.
-exchange :: FilePath -> Request -> IO (Either ControlError Reply)
-exchange path request = bracket (socket AF_UNIX Stream defaultProtocol) close $ \sock -> do
-    connected <- try (connect sock (SockAddrUnix path))
-    case connected of
-        Left err -> pure (Left (CannotConnect err))
-        Right () -> exchangeOn sock request
 
 -- | Send the request over an open connection and read one reply line.
 exchangeOn :: Socket -> Request -> IO (Either ControlError Reply)
@@ -443,12 +425,6 @@ ioReason err
 -- | What went wrong and what to do, for a user, given the socket's path.
 describeControlError :: FilePath -> ControlError -> String
 describeControlError path = \case
-    CannotConnect err ->
-        "cannot connect to "
-            <> path
-            <> ": "
-            <> ioReason err
-            <> ". Check that wmonad runs in this session."
     ExchangeFailed err ->
         "the connection to " <> path <> " failed: " <> ioReason err <> ". Try again."
     ClosedEarly ->

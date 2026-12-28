@@ -21,11 +21,11 @@ import System.Directory (createDirectory)
 import System.Environment (unsetEnv, withArgs)
 import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath (takeDirectory, (<.>), (</>))
-import System.IO.Error (doesNotExistErrorType, isDoesNotExistError, mkIOError, permissionErrorType)
+import System.IO.Error (doesNotExistErrorType, mkIOError, permissionErrorType)
 import System.IO.Temp (withSystemTempDirectory)
 import System.Posix.Files (nullFileMode, setFileMode)
 import System.Posix.User (getEffectiveUserID)
-import Test.Assert (Hint, assertContains, assertLeft_, assertLength, assertMatch, assertNotContains, assertNothing, assertPredicate, matching, satisfying, withDetail)
+import Test.Assert (Hint, assertContains, assertLeft_, assertLength, assertMatch, assertNotContains, assertNothing, matching, withDetail)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (testCase, testCaseInfo, (@?=))
 import WMonad.Cli.Control
@@ -57,7 +57,7 @@ tests =
             ]
         , testGroup
             "messages"
-            [ testCase "a connect error shows no socket number" connectMessage
+            [ testCase "an exchange error shows no socket number" exchangeMessage
             , testCase "no live session says how to start one" noLiveMessage
             , testCase "several live sessions name them and say to set the display" severalMessage
             , testCase "an unreadable folder names it and says what to do" unreadableFolderMessage
@@ -85,11 +85,11 @@ tests =
                 ]
         , localOption (mkTimeout 5_000_000) $
             testGroup
-                "sendRequest"
-                [ testCase "sends the request and reads the reply" exchangeAnswered
-                , testCase "reads a refusal" exchangeRefused
-                , testCase "a close before the reply is an error" exchangeClosedEarly
-                , testCase "a missing socket cannot be reached" exchangeNoSocket
+                "sendRequestOn"
+                [ testCase "sends the request and reads the reply" sendRequestOnAnswered
+                , testCase "reads a refusal" sendRequestOnRefused
+                , testCase "a close before the reply is an error" sendRequestOnClosedEarly
+                , testCase "an unconnected socket fails the exchange" sendRequestOnUnconnected
                 ]
         , -- It runs @wmonad msg@ as a stand-in.
           localOption (mkTimeout 10_000_000) $
@@ -223,12 +223,12 @@ malformedReplies =
 
 -- messages -----------------------------------------------------------------
 
-connectMessage :: IO ()
-connectMessage = do
-    let err = mkIOError doesNotExistErrorType "Network.Socket.connect: <socket: 6>" Nothing Nothing
-        message = describeControlError "/run/wmonad/wayland-1.sock" (CannotConnect err)
-    assertContains "the message for a missing socket" "the socket does not exist" message
-    assertNotContains "the message for a missing socket" "<socket" message
+exchangeMessage :: IO ()
+exchangeMessage = do
+    let err = mkIOError doesNotExistErrorType "Network.Socket.sendAll: <socket: 6>" Nothing Nothing
+        message = describeControlError "/run/wmonad/wayland-1.sock" (ExchangeFailed err)
+    assertContains "the message for a failed exchange" "the socket does not exist" message
+    assertNotContains "the message for a failed exchange" "<socket" message
 
 noLiveMessage :: IO ()
 noLiveMessage = do
@@ -259,7 +259,15 @@ cannotProbeMessage = do
     assertContains "the message for a socket that cannot be probed" "permission denied" message
     assertContains "the message for a socket that cannot be probed" "Try again, and check the compositor's log if it keeps happening." message
 
--- sendRequest --------------------------------------------------------------
+-- sendRequestOn ------------------------------------------------------------
+
+{- | Connect to the server at @path@, send one request over the connection
+with 'sendRequestOn', and close the connection.
+-}
+sendOn :: FilePath -> Request -> IO (Either ControlError Reply)
+sendOn path request = bracket (socket AF_UNIX Stream defaultProtocol) close $ \sock -> do
+    connect sock (SockAddrUnix path)
+    sendRequestOn sock request
 
 {- | Run a fake compositor that reads one request line, hands it over, and
 answers with the given bytes, if any. Gives the body the socket's path and
@@ -292,11 +300,11 @@ answered =
         Right (Answered fields) -> Just fields
         _ -> Nothing
 
-exchangeAnswered :: IO ()
-exchangeAnswered =
+sendRequestOnAnswered :: IO ()
+sendRequestOnAnswered =
     -- The reply is longer than one read, so the client must join reads.
     withServer (Just [BC.pack ("{\"reply\":\"version\",\"compositor\":\"" <> long <> "\"}\n")]) $ \path request -> do
-        reply <- sendRequest path Version
+        reply <- sendOn path Version
         request >>= (@?= encodeRequest Version)
         fields <- answered reply
         KeyMap.lookup (Key.fromString "compositor") fields
@@ -304,24 +312,26 @@ exchangeAnswered =
   where
     long = replicate 10_000 'x'
 
-exchangeRefused :: IO ()
-exchangeRefused =
+sendRequestOnRefused :: IO ()
+sendRequestOnRefused =
     withServer (Just [BC.pack "{\"error\":\"busy\",\"message\":\"close one\"}\n"]) $ \path _ -> do
-        reply <- sendRequest path Quit
+        reply <- sendOn path Quit
         reply @?= Right (Refused (Refusal (T.pack "busy") (T.pack "close one")))
 
-exchangeClosedEarly :: IO ()
-exchangeClosedEarly =
+sendRequestOnClosedEarly :: IO ()
+sendRequestOnClosedEarly =
     withServer Nothing $ \path _ -> do
-        reply <- sendRequest path DumpState
+        reply <- sendOn path DumpState
         reply @?= Left ClosedEarly
 
-exchangeNoSocket :: IO ()
-exchangeNoSocket =
-    withSystemTempDirectory "wmonad-control" $ \dir -> do
-        reply <- sendRequest (dir </> "missing.sock") Version
-        err <- assertMatch "the reply from a missing socket" (matching "a CannotConnect error" (\case Left (CannotConnect err) -> Just err; _ -> Nothing)) reply
-        assertPredicate "the connect error" (satisfying "an error that says the socket does not exist" isDoesNotExistError) err
+sendRequestOnUnconnected :: IO ()
+sendRequestOnUnconnected =
+    bracket (socket AF_UNIX Stream defaultProtocol) close $ \sock -> do
+        reply <- sendRequestOn sock Version
+        assertMatch
+            "the reply from an unconnected socket"
+            (matching "an ExchangeFailed error" (\case Left (ExchangeFailed _) -> Just (); _ -> Nothing))
+            reply
 
 -- findSession --------------------------------------------------------------
 
