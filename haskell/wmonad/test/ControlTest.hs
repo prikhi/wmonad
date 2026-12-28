@@ -23,11 +23,10 @@ import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath (takeDirectory, (<.>), (</>))
 import System.IO.Error (doesNotExistErrorType, mkIOError, permissionErrorType)
 import System.IO.Temp (withSystemTempDirectory)
-import System.Posix.Files (nullFileMode, setFileMode)
-import System.Posix.User (getEffectiveUserID)
+import System.Posix.Files (createSymbolicLink)
 import Test.Assert (Hint, assertContains, assertLeft_, assertLength, assertMatch, assertNotContains, assertNothing, matching, withDetail)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
-import Test.Tasty.HUnit (testCase, testCaseInfo, (@?=))
+import Test.Tasty.HUnit (testCase, (@?=))
 import WMonad.Cli.Control
 import WMonad.Cli.Main qualified as Cli
 import WMonad.Test.Socket (recvLine)
@@ -77,8 +76,8 @@ tests =
                 , testCase "live listeners with non-socket names are ignored" nonSocketNamesIgnored
                 , testCase "a missing control folder is no session" missingControlFolder
                 , testCase "a control folder that cannot be listed is an error" unlistableControlFolder
-                , testCaseInfo "a socket that cannot be probed is an error" cannotProbe
-                , testCaseInfo "a scanned socket that cannot be probed is an error" scannedCannotProbe
+                , testCase "a socket that cannot be probed is an error" cannotProbe
+                , testCase "a scanned socket that cannot be probed is an error" scannedCannotProbe
                 , testCase "a display that is a path to a live socket elsewhere is treated as unset" slashDisplayFindsFolderSocket
                 , testCase "a named socket path at the socket limit is an error" longNamedSocket
                 , testCase "a scanned socket path at the socket limit is an error" longScannedSocket
@@ -146,6 +145,7 @@ unnamedDisplayIsUnset = do
     socketPath (Just "/run") (Just "wayland-1") ["wayland-1.sock"]
         @?= Right "/run/wmonad/wayland-1.sock"
   where
+    check :: (HasCallStack) => String -> IO ()
     check display = do
         socketPath (Just "/run") (Just display) ["wayland-1.sock"]
             @?= Right "/run/wmonad/wayland-1.sock"
@@ -443,10 +443,12 @@ unnamedDisplayFindsOnly = do
         path <- foundPath =<< findSession (Just dir) (Just ".hidden")
         path @?= dir </> "wmonad" </> "wayland-1.sock"
   where
+    one :: (HasCallStack) => String -> IO ()
     one display =
         withSockets (["wayland-2"], []) $ \dir -> do
             path <- foundPath =<< findSession (Just dir) (Just display)
             path @?= dir </> "wmonad" </> "wayland-2.sock"
+    several :: (HasCallStack) => String -> IO ()
     several display =
         withSockets (["wayland-3", "wayland-2"], []) $ \dir ->
             findSession (Just dir) (Just display)
@@ -467,7 +469,7 @@ missingControlFolder = do
 {- | The positive control for the no-session cases: one live socket with
 no display is found.
 -}
-oneLiveFound :: IO ()
+oneLiveFound :: (HasCallStack) => IO ()
 oneLiveFound =
     withSockets (["wayland-1"], []) $ \dir -> do
         path <- foundPath =<< findSession (Just dir) Nothing
@@ -486,27 +488,19 @@ unlistableControlFolder = do
         path <- foundPath =<< findSession (Just dir) Nothing
         path @?= dir </> "wmonad" </> "wayland-1.sock"
 
--- | Run the body, or report that root lets a mode 000 socket accept connections.
-withNonRoot :: IO () -> IO String
-withNonRoot body = do
-    uid <- getEffectiveUserID
-    if uid == 0
-        then pure "skipped: running as root, so a mode 000 socket still accepts connections"
-        else body >> pure ""
-
-{- | A mode 000 socket gives a permission error when probed.
+{- | A symbolic link named @wayland-9.sock@ that points to itself gives
+"too many levels of symbolic links" when probed, for every user.
 'findSession' reports it instead of using the live socket beside it.
-As root, the mode does not block, so the test only reports that.
 -}
-cannotProbe :: IO String
-cannotProbe = withNonRoot (expectCannotProbe (Just "wayland-9") (cannotProbeCheck "the search naming a socket that cannot be probed"))
+cannotProbe :: IO ()
+cannotProbe = expectCannotProbe (Just "wayland-9") (cannotProbeCheck "the search naming a socket that cannot be probed")
 
-{- | With no display, a scanned mode 000 socket gives a permission error
-when probed. 'findSession' reports it instead of using the live socket
-beside it. As root, the mode does not block, so the test only reports that.
+{- | With no display, a scanned symbolic link named @wayland-9.sock@ that
+points to itself gives "too many levels of symbolic links" when probed.
+'findSession' reports it instead of using the live socket beside it.
 -}
-scannedCannotProbe :: IO String
-scannedCannotProbe = withNonRoot (expectCannotProbe Nothing (cannotProbeCheck "the search scanning a socket that cannot be probed"))
+scannedCannotProbe :: IO ()
+scannedCannotProbe = expectCannotProbe Nothing (cannotProbeCheck "the search scanning a socket that cannot be probed")
 
 cannotProbeCheck :: forall hint -> (HasCallStack, Hint hint) => FilePath -> Either SocketPathError (Socket, FilePath) -> IO ()
 cannotProbeCheck hint dir =
@@ -514,14 +508,16 @@ cannotProbeCheck hint dir =
         hint
         (matching "a CannotProbe error for that socket" (\case Left (CannotProbe path _) | path == dir </> "wmonad" </> "wayland-9.sock" -> Just (); _ -> Nothing))
 
-{- | A search by @display@ for a mode 000 wayland-9 socket beside a
-live wayland-1 socket. The check takes the runtime folder and the
-search's result. The live socket is then found by naming it.
+{- | A search by @display@ for a symbolic link named @wayland-9.sock@ that
+points to itself, beside a live wayland-1 socket. The check takes the
+runtime folder and the search's result. The live socket is then found
+by naming it.
 -}
 expectCannotProbe :: (HasCallStack) => Maybe String -> (FilePath -> Either SocketPathError (Socket, FilePath) -> IO ()) -> IO ()
 expectCannotProbe display check =
-    withNamedSockets ["wayland-1.sock", "wayland-9.sock"] $ \dir -> do
-        setFileMode (dir </> "wmonad" </> "wayland-9.sock") nullFileMode
+    withNamedSockets ["wayland-1.sock"] $ \dir -> do
+        let unprobeable = dir </> "wmonad" </> "wayland-9.sock"
+        createSymbolicLink unprobeable unprobeable
         found <- findSession (Just dir) display
         check dir found
         path <- foundPath =<< findSession (Just dir) (Just "wayland-1")
