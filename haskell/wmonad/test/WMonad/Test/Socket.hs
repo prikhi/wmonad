@@ -11,7 +11,8 @@ module WMonad.Test.Socket (
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BC
-import Network.Socket (Family (AF_UNIX), SockAddr (SockAddrUnix), Socket, SocketType (Stream), bind, defaultProtocol, listen, socket)
+import Network.Socket (Family (AF_UNIX), SockAddr (SockAddrUnix), Socket, SocketType (Stream), bind, defaultProtocol, listen)
+import Network.Socket qualified as NS
 import Network.Socket.ByteString (recv)
 import System.OsPath (encodeFS, toChar, unpack)
 
@@ -45,7 +46,7 @@ those bytes, not one byte per character. The caller closes it.
 listenAt :: FilePath -> IO Socket
 listenAt path = do
     address <- map toChar . unpack <$> encodeFS path
-    listener <- socket AF_UNIX Stream defaultProtocol
+    listener <- NS.socket AF_UNIX Stream defaultProtocol
     bind listener (SockAddrUnix address)
     listen listener 1
     pure listener
