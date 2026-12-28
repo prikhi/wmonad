@@ -324,6 +324,22 @@ fn the_session_is_the_displays_else_the_only_one_that_listens() {
 }
 
 #[test]
+fn a_dead_socket_beside_a_live_one_is_not_a_session() {
+    let runtime = assert_ok!("the runtime folder", tempfile::tempdir());
+    let dir = runtime.path().join("wmonad");
+    make_dir(&dir, 0o700);
+    // A socket file whose listener is gone, beside one that still listens.
+    let dead = listening(&dir, "wayland-1");
+    let keeper = listening(&dir, "wayland-2");
+    drop(dead);
+    let only = [("wayland-2", &keeper)];
+    assert_eq!(found(runtime.path(), None, &only), "wayland-2");
+    assert_eq!(found(runtime.path(), Some("wayland-1"), &only), "wayland-2");
+    drop(keeper);
+    assert_eq!(found(runtime.path(), None, &[]), "none");
+}
+
+#[test]
 fn several_sessions_and_no_match_show_the_last_file_and_say_how_to_pick() {
     let runtime = assert_ok!("the runtime folder", tempfile::tempdir());
     let state = assert_ok!("the state folder", tempfile::tempdir());
