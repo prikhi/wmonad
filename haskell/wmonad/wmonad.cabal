@@ -118,10 +118,7 @@ library runtime
     WMonad.Protocol.Generated.Version
     WMonad.Protocol.Generated.Windows
     WMonad.Protocol.Wire
-    WMonad.Runtime
     WMonad.Runtime.Console
-    WMonad.Runtime.Control
-    WMonad.Runtime.Control.Internal
     WMonad.Runtime.Frame
     WMonad.Runtime.Hello
     WMonad.Runtime.Log
@@ -132,14 +129,12 @@ library runtime
     WMonad.Runtime.Start
 
   build-depends:
-    aeson >=2.2 && <2.3,
     base >=4.21 && <4.23,
     bytestring >=0.12 && <0.13,
     cborg >=0.2.10 && <0.4,
     containers >=0.7 && <0.9,
     effectful >=2.6 && <2.8,
     effectful-core >=2.6 && <2.8,
-    filepath >=1.5 && <1.6,
     network >=3.2 && <3.3,
     stm >=2.5 && <2.6,
     text >=2.1 && <2.2,
@@ -161,6 +156,8 @@ library cli
     WMonad.Cli.Build
     WMonad.Cli.Build.Run
     WMonad.Cli.Console
+    WMonad.Cli.Control
+    WMonad.Cli.Control.Internal
     WMonad.Cli.Log
     WMonad.Cli.Main
     WMonad.Cli.Start
@@ -175,6 +172,7 @@ library cli
     cmdargs >=0.10.22 && <0.11,
     directory >=1.3.8 && <1.4,
     filepath >=1.5 && <1.6,
+    network >=3.2 && <3.3,
     stm >=2.5 && <2.6,
     text >=2.1 && <2.2,
     typed-process >=0.2.13 && <0.3,
@@ -255,6 +253,7 @@ test-suite wmonad-test
     StartTest
     VectorsTest
     VersionTest
+    WMonad.Cli.Control.InternalTest
     WMonad.Core.Log.InternalTest
     WMonad.Protocol.Fixture.Other
     WMonad.Protocol.Fixture.Sample
@@ -263,7 +262,6 @@ test-suite wmonad-test
     WMonad.Protocol.Gen.Generated
     WMonad.Protocol.Vector
     WMonad.Protocol.Vector.Generated
-    WMonad.Runtime.Control.InternalTest
     WMonad.Test
     WMonad.Test.Bytes
     WMonad.Test.Console

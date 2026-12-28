@@ -7,7 +7,7 @@ import Test.Assert (assertContains, assertLeft, assertLeft_, assertNotContains, 
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import WMonad.Cli
-import WMonad.Runtime.Control (
+import WMonad.Cli.Control (
     LevelChange (ResetLevels, SetLevels, ShowLevels),
     Request (DumpState, LogLevel, Quit, Settled, Version),
  )

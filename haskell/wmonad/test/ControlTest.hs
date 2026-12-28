@@ -23,8 +23,8 @@ import System.IO.Temp (withSystemTempDirectory)
 import Test.Assert (assertContains, assertLeft_, assertLength, assertMatch, assertNotContains, assertNothing, assertPredicate, matching, satisfying, withDetail)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
+import WMonad.Cli.Control
 import WMonad.Cli.Main qualified as Cli
-import WMonad.Runtime.Control
 import WMonad.Test.Socket (recvLine)
 import WMonad.Test.StandIn (runRole)
 

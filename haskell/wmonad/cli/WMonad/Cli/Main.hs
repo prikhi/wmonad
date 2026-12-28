@@ -16,10 +16,7 @@ import WMonad (defaultConfig, wmonad)
 import WMonad.Cli (Command (BuildConfig, RunStockWm, Send, ShowHelp, ShowLog, ShowVersion, Start, StartFromEnvironment), backendFromEnvironment, helpFor, parseCommand, refusalTeaching)
 import WMonad.Cli.Build (Message (Message), Severity (Failure))
 import WMonad.Cli.Console (showError, showHelp, showMessage, showReply)
-import WMonad.Cli.Log (showLog)
-import WMonad.Cli.Start (buildOnly, start)
-import WMonad.Cli.Version (versions)
-import WMonad.Runtime.Control (
+import WMonad.Cli.Control (
     Refusal (Refusal),
     Reply (Answered, Refused),
     Request,
@@ -28,6 +25,9 @@ import WMonad.Runtime.Control (
     sendRequest,
     socketPath,
  )
+import WMonad.Cli.Log (showLog)
+import WMonad.Cli.Start (buildOnly, start)
+import WMonad.Cli.Version (versions)
 
 -- | Run the @wmonad@ command.
 main :: IO ()
