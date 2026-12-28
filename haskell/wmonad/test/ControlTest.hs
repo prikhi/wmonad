@@ -73,6 +73,8 @@ tests =
                 , testCase "a missing control folder is no session" missingControlFolder
                 , testCase "a control folder that cannot be listed is an error" unlistableControlFolder
                 , testCaseInfo "a socket that cannot be probed is an error" cannotProbe
+                , testCase "a named socket path at the socket limit is an error" longNamedSocket
+                , testCase "a scanned socket path at the socket limit is an error" longScannedSocket
                 ]
         , localOption (mkTimeout 5_000_000) $
             testGroup
@@ -463,6 +465,52 @@ cannotProbe = do
                 path <- foundPath =<< findSession (Just dir) (Just "wayland-1")
                 path @?= dir </> "wmonad" </> "wayland-1.sock"
             pure ""
+
+-- | A display whose socket path in @folder@ has the given length.
+displayOfLength :: FilePath -> Int -> String
+displayOfLength folder target = replicate (target - length folder - 6) 'a'
+
+longNamedSocket :: IO ()
+longNamedSocket = do
+    withSystemTempDirectory "wmonad-control" $ \dir -> do
+        createDirectory (dir </> "wmonad")
+        let folder = dir </> "wmonad"
+        -- One byte under the limit: the probe tries, finds nothing, and
+        -- the scan finds no live socket.
+        findSession (Just dir) (Just (displayOfLength folder 107))
+            >>= (@?= Left (NoLiveSession folder))
+        found <- findSession (Just dir) (Just (displayOfLength folder 108))
+        err <-
+            assertMatch
+                "the search naming a socket at the socket limit"
+                (matching "a CannotProbe error for that socket" (\case Left err@(CannotProbe path _) | path == folder </> (displayOfLength folder 108 <.> "sock") -> Just err; _ -> Nothing))
+                found
+        assertContains "the message for a socket path at the limit" "the path is too long for a socket" (describeSocketPathError err)
+        assertContains "the message for a socket path at the limit" (folder </> (displayOfLength folder 108 <.> "sock")) (describeSocketPathError err)
+
+longScannedSocket :: IO ()
+longScannedSocket = do
+    withSystemTempDirectory "wmonad-control" $ \dir -> do
+        createDirectory (dir </> "wmonad")
+        let folder = dir </> "wmonad"
+        -- One byte under the limit: a dead socket file is probed, refused,
+        -- and the search finds no live socket.
+        dead <- listenNamed dir (displayOfLength folder 107 <.> "sock")
+        close dead
+        findSession (Just dir) Nothing >>= (@?= Left (NoLiveSession folder))
+    withSystemTempDirectory "wmonad-control" $ \dir -> do
+        createDirectory (dir </> "wmonad")
+        let folder = dir </> "wmonad"
+            name = displayOfLength folder 108 <.> "sock"
+        writeFile (folder </> name) ""
+        found <- findSession (Just dir) Nothing
+        err <-
+            assertMatch
+                "the search scanning a socket at the socket limit"
+                (matching "a CannotProbe error for that socket" (\case Left err@(CannotProbe path _) | path == folder </> name -> Just err; _ -> Nothing))
+                found
+        assertContains "the message for a scanned socket path at the limit" "the path is too long for a socket" (describeSocketPathError err)
+        assertContains "the message for a scanned socket path at the limit" (folder </> name) (describeSocketPathError err)
 
 -- wmonad msg ---------------------------------------------------------------
 

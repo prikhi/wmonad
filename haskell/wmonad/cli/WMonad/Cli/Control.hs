@@ -39,6 +39,7 @@ import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
+import Data.ByteString.Char8 qualified as BC
 import Data.ByteString.Lazy qualified as BL
 import Data.Kind (Type)
 import Data.List (intercalate, isPrefixOf, isSuffixOf, nub, sort)
@@ -274,22 +275,33 @@ findSession runtimeDir display =
     closeExcept :: [(String, Socket)] -> Socket -> IO ()
     closeExcept live sock = mapM_ (close . snd) [pair | pair <- live, snd pair /= sock]
 
+{- | The largest socket path 'Network.Socket' accepts, in bytes.
+'Network.Socket' counts one byte for each character of the path,
+and rejects a path of this length or more.
+-}
+maxSocketPath :: Int
+maxSocketPath = 108
+
 {- | Connect to the socket at @path@, giving the connection when one is
 accepted. 'Nothing' when nothing listens there: the file is gone, or
-the connection is refused.
+the connection is refused. A path too long for a socket is a
+'CannotProbe' error.
 -}
 probe :: FilePath -> IO (Either SocketPathError (Maybe Socket))
-probe path = do
-    created <- try (socket AF_UNIX Stream defaultProtocol)
-    case created of
-        Left err -> pure (Left (CannotProbe path err))
-        Right sock -> do
-            connected <- try (connect sock (SockAddrUnix path))
-            case connected of
-                Right () -> pure (Right (Just sock))
-                Left err
-                    | isDoesNotExistError err || isConnectionRefused err -> close sock >> pure (Right Nothing)
-                    | otherwise -> close sock >> pure (Left (CannotProbe path err))
+probe path
+    | BS.length (BC.pack path) >= maxSocketPath =
+        pure (Left (CannotProbe path (userError "the path is too long for a socket")))
+    | otherwise = do
+        created <- try (socket AF_UNIX Stream defaultProtocol)
+        case created of
+            Left err -> pure (Left (CannotProbe path err))
+            Right sock -> do
+                connected <- try (connect sock (SockAddrUnix path))
+                case connected of
+                    Right () -> pure (Right (Just sock))
+                    Left err
+                        | isDoesNotExistError err || isConnectionRefused err -> close sock >> pure (Right Nothing)
+                        | otherwise -> close sock >> pure (Left (CannotProbe path err))
 
 -- | Whether the connection was refused, by its error number.
 isConnectionRefused :: IOException -> Bool
