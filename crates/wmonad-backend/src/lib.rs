@@ -99,3 +99,26 @@ fn name(signal: Signal) -> &'static str {
         _ => unreachable!("only SIGINT, SIGTERM and SIGHUP are listened for"),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_session_signal_has_its_name() {
+        assert_eq!(name(Signal::SIGHUP), "SIGHUP");
+        assert_eq!(name(Signal::SIGINT), "SIGINT");
+        assert_eq!(name(Signal::SIGTERM), "SIGTERM");
+    }
+
+    #[test]
+    fn a_source_error_names_the_signal_source() {
+        let err = SignalSourceError(calloop::Error::InvalidToken);
+        assert!(
+            err.to_string()
+                .starts_with("the signal source could not be made: "),
+            "{}",
+            err
+        );
+    }
+}
