@@ -293,6 +293,22 @@ impl Control {
         self.one_reply(line)
     }
 
+    /// The `wm` part of the `version` reply once a WM has joined the
+    /// compositor in this process, asking until one has, within
+    /// [`crate::turns::GIVE_UP`].
+    ///
+    /// # Panics
+    ///
+    /// If no WM joins in time, or a reply is not the one reply to its
+    /// request.
+    #[track_caller]
+    pub fn wait_joined(&mut self, headless: &mut Headless) -> Value {
+        until_filled("a version reply with a WM part", &mut None, |got| {
+            let reply = self.ask(headless, r#"{"request":"version"}"#);
+            *got = reply.get("wm").filter(|wm| wm.is_object()).cloned();
+        })
+    }
+
     /// Send `line` to a compositor in another process and return the one
     /// reply to it, waiting up to `wait`.
     ///
