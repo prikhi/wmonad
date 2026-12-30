@@ -62,10 +62,6 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
   Measure its rate with `--hedgehog-tests 10000`. Then pick a floor that a
   run of 100 cases misses less than once in 100,000 runs, by the binomial
   odds: a rate of 17% takes a floor of 3%.
-- A property sets at most `max-cases` cases in its source
-  (`xtask check property-caps`), a number in `checks/test-budgets.toml`.
-  Raise the count for a long run from outside: `PROPTEST_CASES` or
-  `--hedgehog-tests`.
 - A test with Wayland clients of its own waits for the compositor in two
   steps. First a Wayland round trip, so the compositor has read the
   client's requests. Then the control socket's `settled`, so the WM has
@@ -166,6 +162,10 @@ the Rust and the Haskell tests. A failure names the test and its run.
 
 - Raise a budget in `checks/test-budgets.toml` only in a pull request that
   says why.
+- A property sets at most `max-cases` cases in its source
+  (`xtask check property-caps`), a number in `checks/test-budgets.toml`.
+  Raise the count for a long run from outside: `PROPTEST_CASES` or
+  `--hedgehog-tests`.
 - CI caches the Nix store in the GitHub Actions cache, which holds 10 GB.
   Only master saves it, once per commit, and keeps only its newest.
   An eviction or cache-size error in a CI log is the signal to file an
