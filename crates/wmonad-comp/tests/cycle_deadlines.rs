@@ -36,6 +36,13 @@ fn next_cycle(run: &mut SessionRun, window: u64) -> ManageStart {
     run.wm.read_message()
 }
 
+/// A session whose bytes and markers a recording tap hears.
+fn tapped_run() -> (Rc<RecordingTap>, SessionRun) {
+    let tap = Rc::new(RecordingTap::default());
+    let run = SessionRun::tapped(Vec::new(), Rc::<RecordingTap>::clone(&tap));
+    (tap, run)
+}
+
 /// Look at the deadlines, as a turn of the compositor's loop does.
 fn check(run: &mut SessionRun) {
     run.session.check_deadlines(&mut run.reports);
@@ -70,6 +77,26 @@ fn waits_a_cycle_unanswered_for_the_hard_deadline_ends_the_session() {
                 })
                 .to_string()
             )
+        );
+    });
+}
+
+#[test]
+fn waits_a_cycle_unanswered_for_the_hard_deadline_marks_its_miss() {
+    capturing("warn", |_| {
+        let (tap, mut run) = tapped_run();
+        let start = next_cycle(&mut run, 1);
+        run.clock.advance(ms(2000));
+        check(&mut run);
+        assert_matches!("the end at the hard deadline", end(&run), Some(_));
+        assert_eq!(
+            tap.marks().last(),
+            Some(&Marker::DeadlineMiss {
+                spawn: SPAWN,
+                seq: start.seq
+            }),
+            "the hang marks its cycle's miss: {:?}",
+            tap.marks()
         );
     });
 }
@@ -131,15 +158,14 @@ fn waits_the_third_soft_miss_within_ten_seconds_ends_the_session() {
 #[test]
 fn waits_the_third_soft_miss_within_ten_seconds_marks_each_miss() {
     capturing("warn", |_| {
-        let tap = Rc::new(RecordingTap::default());
-        let mut run = SessionRun::tapped(Vec::new(), Rc::<RecordingTap>::clone(&tap));
+        let (tap, mut run) = tapped_run();
         let mut seqs = Vec::new();
         for window in 1..=2 {
             let start = next_cycle(&mut run, window);
             seqs.push(start.seq);
             run.clock.advance(ms(150));
             check(&mut run);
-            answer(&mut run, &start);
+            run.answer_empty(&start);
             run.clock.advance(ms(3000));
         }
         let third = next_cycle(&mut run, 3);

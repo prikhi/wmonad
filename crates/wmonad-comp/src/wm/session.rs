@@ -415,9 +415,9 @@ fn watch_deadlines<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
                     "the WM missed the cycle's soft deadline"
                 );
             }
-            Due::Hung(hung @ Hung::Misses { .. }) => {
-                // The miss that made the count hangs the WM, so it is a
-                // soft miss like the others and marks the tap too.
+            Due::Hung(hung) => {
+                // A hang is a miss too: the soft miss that made the count,
+                // or the hard deadline's, so it marks the tap like the others.
                 if let Some(cycle) = waiting {
                     tap.marker(Marker::DeadlineMiss {
                         spawn,
@@ -426,7 +426,6 @@ fn watch_deadlines<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
                 }
                 return end(shared, SessionEnd::Deadline(hung), data);
             }
-            Due::Hung(hung) => return end(shared, SessionEnd::Deadline(hung), data),
             Due::Wait(next) => return set_deadline_timer(shared, next),
         }
     }

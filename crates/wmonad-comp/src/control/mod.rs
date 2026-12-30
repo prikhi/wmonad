@@ -658,15 +658,9 @@ impl Client {
         let inserted = self.handle.insert_source(
             receiver,
             move |event: channel::Event<Result<PathBuf, TraceError>>, (), later: &mut Session| {
-                let written = match event {
-                    channel::Event::Msg(written) => written,
-                    // The writer ended with no reply: it never started, or
-                    // it panicked. The dump still gets one, and the next
-                    // may write.
-                    channel::Event::Closed if !answered => Err(TraceError::Stopped),
-                    channel::Event::Closed => return,
+                let Some(written) = dump_answer(event, &mut answered) else {
+                    return;
                 };
-                answered = true;
                 later.comp.trace.writing = false;
                 let reply = match written {
                     Ok(path) => {
@@ -807,11 +801,52 @@ fn discard_input(mut stream: &UnixStream) {
     }
 }
 
+/// What a dump's reply source answers for `event`, once: the writer's
+/// result, or a refusal when the writer ended with none, as one that never
+/// started or that panicked leaves. `answered` says a reply went out.
+fn dump_answer(
+    event: channel::Event<Result<PathBuf, TraceError>>,
+    answered: &mut bool,
+) -> Option<Result<PathBuf, TraceError>> {
+    let written = match event {
+        channel::Event::Msg(written) => written,
+        channel::Event::Closed if !*answered => Err(TraceError::Stopped),
+        channel::Event::Closed => return None,
+    };
+    *answered = true;
+    Some(written)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use smithay::reexports::calloop::EventLoop;
     use test_assert::{assert_matches, assert_ok};
+
+    #[test]
+    fn a_dump_whose_writer_ends_with_no_result_is_answered_once() {
+        let mut answered = false;
+        let first = dump_answer(channel::Event::Closed, &mut answered);
+        test_assert::assert_matches!(
+            "the answer to a writer that never sent",
+            first,
+            Some(Err(TraceError::Stopped))
+        );
+        assert_eq!(
+            dump_answer(channel::Event::Closed, &mut answered).map(|_| ()),
+            None
+        );
+        // The positive control: a writer that sent is answered with what it
+        // sent, and its end after that answers nothing.
+        let mut sent = false;
+        let path = PathBuf::from("/traces/trace-1.wmtrace");
+        let reply = dump_answer(channel::Event::Msg(Ok(path.clone())), &mut sent);
+        assert_eq!(reply.map(Result::ok), Some(Some(path)));
+        assert_eq!(
+            dump_answer(channel::Event::Closed, &mut sent).map(|_| ()),
+            None
+        );
+    }
 
     /// A connected client end, with the server end admitted for `uid`.
     /// Returns the client end and the client count.

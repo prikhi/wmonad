@@ -464,7 +464,9 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use test_assert::{assert_elem, assert_len, assert_matches, assert_not_elem};
+    use test_assert::{
+        assert_elem, assert_err, assert_len, assert_matches, assert_not_elem, assert_ok,
+    };
     use wmonad_test_support::fs::{make_dir, names};
     use wmonad_test_support::trace::{Value, int, items, text};
 
@@ -541,7 +543,10 @@ mod tests {
             ),
             at(8, EntryKind::Marker(Marker::WmExited { spawn: 3 })),
         ];
-        let bytes = encode_trace(&snapshot(1_700_000_000_000, entries)).expect("the trace encodes");
+        let bytes = assert_ok!(
+            "the trace encodes",
+            encode_trace(&snapshot(1_700_000_000_000, entries))
+        );
         assert_eq!(
             items(&bytes),
             [
@@ -595,7 +600,7 @@ mod tests {
         let mut empty = snapshot(5, Vec::new());
         empty.header.source = Source::Recorded;
         empty.header.agreed = None;
-        let bytes = encode_trace(&empty).expect("the trace encodes");
+        let bytes = assert_ok!("the trace encodes", encode_trace(&empty));
         let fields = assert_matches!(
             "the items of an empty ring's trace",
             items(&bytes).as_slice(),
@@ -617,8 +622,10 @@ mod tests {
     fn a_dump_writes_a_private_trace_named_by_its_time_and_no_part() {
         let dir = tempfile::tempdir().expect("a scratch folder");
         let traces = dir.path().join("wmonad/traces");
-        let path =
-            write_trace_file(&traces, &snapshot(42, Vec::new())).expect("the trace is written");
+        let path = assert_ok!(
+            "the trace is written",
+            write_trace_file(&traces, &snapshot(42, Vec::new()))
+        );
         assert_eq!(path, traces.join("trace-42.wmtrace"));
         assert_eq!(names(&traces), ["trace-42.wmtrace"]);
         let mode = fs::metadata(&path)
@@ -629,7 +636,7 @@ mod tests {
         let written = fs::read(&path).expect("the trace reads");
         assert_eq!(
             written,
-            encode_trace(&snapshot(42, Vec::new())).expect("the trace encodes")
+            assert_ok!("the trace encodes", encode_trace(&snapshot(42, Vec::new())))
         );
     }
 
@@ -637,8 +644,10 @@ mod tests {
     fn a_dump_whose_name_is_taken_takes_the_next_millisecond() {
         let dir = tempfile::tempdir().expect("a scratch folder");
         fs::write(dir.path().join("trace-42.wmtrace"), b"older").expect("an older trace");
-        let path =
-            write_trace_file(dir.path(), &snapshot(42, Vec::new())).expect("the trace is written");
+        let path = assert_ok!(
+            "the trace is written",
+            write_trace_file(dir.path(), &snapshot(42, Vec::new()))
+        );
         assert_eq!(path, dir.path().join("trace-43.wmtrace"));
         assert_eq!(
             fs::read(dir.path().join("trace-42.wmtrace")).expect("the older trace"),
@@ -652,8 +661,10 @@ mod tests {
         // A folder where the part would go: opening it to write fails.
         let part = part_name(42, std::process::id());
         make_dir(&dir.path().join(&part), 0o700);
-        let err = write_trace_file(dir.path(), &snapshot(42, Vec::new()))
-            .expect_err("no trace can be written");
+        let err = assert_err!(
+            "no trace can be written",
+            write_trace_file(dir.path(), &snapshot(42, Vec::new()))
+        );
         assert_matches!("the dump's error", err, TraceError::Write { .. });
         assert_eq!(names(dir.path()), [part]);
     }
@@ -664,8 +675,10 @@ mod tests {
         for ms in 42..42 + NAME_TRIES {
             fs::write(dir.path().join(trace_name(ms)), b"older").expect("an older trace");
         }
-        let err =
-            write_trace_file(dir.path(), &snapshot(42, Vec::new())).expect_err("no name is free");
+        let err = assert_err!(
+            "no name is free",
+            write_trace_file(dir.path(), &snapshot(42, Vec::new()))
+        );
         let source =
             assert_matches!("the dump's error", err, TraceError::Write { source, .. } => source);
         assert_eq!(source.kind(), io::ErrorKind::AlreadyExists);
@@ -684,7 +697,7 @@ mod tests {
         let part = dir.path().join(part_name(42, std::process::id()));
         fs::write(&part, b"new").expect("a whole part");
         let no_links = |_: &Path, _: &Path| Err(io::ErrorKind::Unsupported.into());
-        let path = name_part_by(dir.path(), &part, 42, no_links).expect("a free name");
+        let path = assert_ok!("a free name", name_part_by(dir.path(), &part, 42, no_links));
         assert_eq!(path, dir.path().join(trace_name(43)));
         assert_eq!(fs::read(&path).expect("the new trace"), b"new");
         assert_eq!(
@@ -702,7 +715,10 @@ mod tests {
         fs::write(dir.path().join("trace-keep-me.wmtrace"), b"").expect("a renamed trace");
         fs::write(dir.path().join("notes.txt"), b"").expect("another file");
         fs::write(dir.path().join("trace-7.wmtrace.part"), b"").expect("a cut-off dump");
-        write_trace_file(dir.path(), &snapshot(50, Vec::new())).expect("the trace is written");
+        assert_ok!(
+            "the trace is written",
+            write_trace_file(dir.path(), &snapshot(50, Vec::new()))
+        );
         // As numbers, 100 is the newest: as text it would sort first.
         assert_eq!(
             names(dir.path()),
@@ -719,7 +735,7 @@ mod tests {
     }
 
     #[test]
-    fn a_dump_removes_only_the_parts_no_dump_still_writes() {
+    fn waits_a_dump_removes_only_the_parts_no_dump_still_writes() {
         let dir = tempfile::tempdir().expect("a scratch folder");
         let mut exited = std::process::Command::new("true")
             .spawn()
@@ -737,7 +753,10 @@ mod tests {
         for part in &parts {
             fs::write(dir.path().join(part), b"").expect("a part");
         }
-        write_trace_file(dir.path(), &snapshot(50, Vec::new())).expect("the trace is written");
+        assert_ok!(
+            "the trace is written",
+            write_trace_file(dir.path(), &snapshot(50, Vec::new()))
+        );
         assert_eq!(
             names(dir.path()),
             [parts[2].clone(), "trace-50.wmtrace".to_owned()]
@@ -750,7 +769,10 @@ mod tests {
         for ms in 100..106 {
             fs::write(dir.path().join(trace_name(ms)), b"").expect("a newer trace");
         }
-        write_trace_file(dir.path(), &snapshot(1, Vec::new())).expect("the trace is written");
+        assert_ok!(
+            "the trace is written",
+            write_trace_file(dir.path(), &snapshot(1, Vec::new()))
+        );
         assert_eq!(
             names(dir.path()),
             [

@@ -52,6 +52,10 @@ pub const UNFRAMED_KEEP: usize = 4096;
 /// hold more memory than the budget says.
 pub const ENTRY_COST: usize = size_of::<(u64, Entry)>() + 2 * size_of::<usize>();
 
+/// The buffer a stream keeps after a big frame, for the frames that
+/// follow.
+const KEPT_BUFFER: usize = 64 * 1024;
+
 /// The WMs whose streams are reassembled at once: one, and the one that
 /// replaces it while the first's session runs on until the next joins.
 const STREAMS: usize = 2;
@@ -276,6 +280,11 @@ impl Stream {
             }
         }
         pending.drain(..start);
+        // A big frame that came whole leaves its buffer behind: give back
+        // what the part left no longer needs.
+        if pending.capacity() > KEPT_BUFFER && pending.len() < pending.capacity() / 4 {
+            pending.shrink_to(pending.len().max(KEPT_BUFFER));
+        }
     }
 
     /// The start of a magic or frame that has not all come, if any, at

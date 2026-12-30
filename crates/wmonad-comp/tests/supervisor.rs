@@ -201,15 +201,15 @@ fn waits_three_failures_step_down_marks_the_fallback() {
         &tap.spawns(),
         |spawn: &u32| *spawn >= 3
     );
-    // The chain steps down once to the good WM and once past it, so
-    // the tap hears a fallback each time.
+    // The chain steps down once to the good WM and once past it: only
+    // the step to a WM is a fallback.
     assert_eq!(
         tap.marks()
             .iter()
             .filter(|mark| **mark == Marker::Fallback)
             .count(),
-        2,
-        "each step down marks the tap: {:?}",
+        1,
+        "only a step down to a WM marks the tap: {:?}",
         tap.marks()
     );
 }

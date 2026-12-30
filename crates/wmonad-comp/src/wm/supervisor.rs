@@ -614,7 +614,11 @@ fn step_down<D: 'static>(supervisor: &Rc<Supervisor<D>>) {
         let mut state = supervisor.state.borrow_mut();
         state.link += 1;
         state.failures.clear();
-        state.settings.tap.marker(Marker::Fallback);
+        // Past the chain's end nothing is stepped down to: the supervisor
+        // gives up, and the trace shows the last WM's exit alone.
+        if state.link < state.chain.len() {
+            state.settings.tap.marker(Marker::Fallback);
+        }
         state.link
     };
     warn!(link, "stepping down to the next WM of the chain");

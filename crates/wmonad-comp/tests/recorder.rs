@@ -326,8 +326,8 @@ fn a_partial_frame_is_timed_by_its_first_byte() {
     recorder.bytes(1, TO, &first[3..8]);
     clock.advance(Duration::from_millis(5));
     // More of the same frame keeps the time its first byte came.
-    let partial = assert_some!("the last entry", recorder.snapshot().pop());
-    assert_eq!(partial.at, Duration::from_millis(5));
+    let growing = assert_some!("the last entry", recorder.snapshot().pop());
+    assert_eq!(growing.at, Duration::from_millis(5));
     // The rest of the first frame and the start of the second: the part
     // left began in this run.
     recorder.bytes(1, TO, &[first[8..].to_vec(), second[..2].to_vec()].concat());

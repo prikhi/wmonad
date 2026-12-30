@@ -773,8 +773,12 @@ request while one writes is refused, and says to ask again once the
 first has replied. The file is written under a `.part` name that holds
 the compositor's process id, and linked to its name when whole. So a
 failed write leaves no trace, and two compositors that share the folder
-never overwrite each other's. A failure replies with a refusal that says
-what to do.
+never overwrite each other's, on a file system with hard links. One with
+none takes a free name by a rename, which two dumps in the same
+millisecond could race for. A failure replies with a refusal that says
+what to do. The folder, the names and one dump at a time are fixed as
+well: the owner ruled the folder and its newest five, and dumps one at a
+time never prune each other's files.
 
 The file is named `trace-MS.wmtrace`, MS being when the snapshot was
 taken, in milliseconds since the Unix epoch. The folder keeps the
@@ -2172,8 +2176,8 @@ KIND is one of these:
 - `no-log-filter`: the compositor did not start the process's logging, so
   it has no live filter. Only a test builds one so.
 - `dump-trace`: no state folder was found, the traces folder could not
-  be made, the trace file could not be written, or another dump is
-  writing. The reply says what to do.
+  be made, the trace file could not be written, the dump's writer
+  stopped, or another dump is writing. The reply says what to do.
 
 Blank lines get no reply. A client with more than 1 MiB of unread replies
 has stopped reading, and the compositor drops it. It also drops a client
