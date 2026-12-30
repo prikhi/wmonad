@@ -8,7 +8,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use test_assert::{assert_len, assert_matches, assert_ok, assert_some};
 use wmonad_comp::wm::recorder::{
-    Budgets, ENTRY_COST, Entry, EntryKind, Moved, NOTE_CAP, Recorder, UNFRAMED_KEEP,
+    Budgets, ENTRY_COST, Entry, EntryKind, Moved, Recorder, UNFRAMED_KEEP,
 };
 use wmonad_comp::wm::tap::{Direction, Marker, Tap};
 use wmonad_proto::Framed;
@@ -187,7 +187,8 @@ fn a_log_frame_to_the_wm_counts_with_the_frames() {
 #[test]
 fn a_frame_bigger_than_its_budget_keeps_only_its_type_and_length() {
     let recorder = recorder(Budgets {
-        frames: 30 + ENTRY_COST,
+        // The magic, and the note, which counts against the frames' budget.
+        frames: MAGIC.len() + 2 * ENTRY_COST,
         logs: 30 + ENTRY_COST,
     });
     recorder.bytes(1, FROM, &MAGIC);
@@ -367,9 +368,15 @@ fn bytes_that_do_not_frame_keep_at_most_their_first_four_kib() {
 }
 
 #[test]
-fn notes_past_their_cap_drop_the_oldest() {
-    let recorder = recorder(Budgets::default());
-    let count = u64::try_from(NOTE_CAP).expect("the cap fits a u64") + 5;
+fn markers_count_against_the_frames_budget_and_leave_the_log_frames() {
+    const KEPT: usize = 8;
+    let log = frame(LogBatch::FRAME_TYPE, 6);
+    let recorder = recorder(Budgets {
+        frames: KEPT * ENTRY_COST,
+        logs: 1000,
+    });
+    recorder.bytes(1, FROM, &[MAGIC.to_vec(), log.clone()].concat());
+    let count = u64::try_from(KEPT).expect("the count fits a u64") + 5;
     for seq in 0..count {
         recorder.marker(Marker::DeadlineMiss {
             spawn: 1,
@@ -377,16 +384,28 @@ fn notes_past_their_cap_drop_the_oldest() {
             hard: false,
         });
     }
-    let notes = recorder.snapshot();
-    assert_len!("the notes kept", NOTE_CAP, &notes);
+    let entries = recorder.snapshot();
+    let markers: Vec<&EntryKind> = entries
+        .iter()
+        .map(|entry| &entry.kind)
+        .filter(|kind| matches!(kind, EntryKind::Marker(_)))
+        .collect();
+    assert_len!(
+        "the newest markers the frames' budget holds",
+        KEPT,
+        &markers
+    );
     assert_eq!(
-        notes[0].kind,
-        EntryKind::Marker(Marker::DeadlineMiss {
+        markers[0],
+        &EntryKind::Marker(Marker::DeadlineMiss {
             spawn: 1,
             seq: 5,
             hard: false,
         })
     );
+    // The markers pushed the magic out of the frames' lane, but the log
+    // frame keeps under its own budget.
+    assert_eq!(moved(&recorder), [(1, FROM, Moved::Frame, log)]);
 }
 
 #[test]

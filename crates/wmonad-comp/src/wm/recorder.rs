@@ -7,7 +7,9 @@
 //! clock. A WM's `LogBatch` frames keep under their own budget, so a log
 //! flood cannot push the cycles out. Within each budget the oldest go
 //! first. A frame bigger than its budget keeps no bytes: a note names its
-//! type and length, since a cut frame cannot be replayed. Bytes that do
+//! type and length, since a cut frame cannot be replayed. Notes and
+//! markers count against the frames' budget at their bookkeeping's cost,
+//! so they cover the same span as the frames around them. Bytes that do
 //! not frame, where the session refuses the WM, keep their start, and the
 //! rest of that stream is not recorded.
 //!
@@ -37,11 +39,6 @@ pub const FRAME_BUDGET: usize = 16 * 1024 * 1024;
 /// The most bytes of the WM's `LogBatch` frames the ring keeps, under
 /// their own budget: the owner's pilot value on #61.
 pub const LOG_BUDGET: usize = 4 * 1024 * 1024;
-
-/// The most notes, markers and oversized frames, the ring keeps. Notes
-/// hold no bytes, so the budgets do not bound them, and every queue is
-/// bounded (`docs/architecture.md`, section 4.7).
-pub const NOTE_CAP: usize = 1024;
 
 /// The most bytes kept of a stream that stopped framing: enough to see
 /// the head that broke it.
@@ -152,7 +149,6 @@ impl fmt::Debug for Recorder {
         f.debug_struct("Recorder")
             .field("frame_bytes", &ring.frames.bytes)
             .field("log_bytes", &ring.logs.bytes)
-            .field("notes", &ring.notes.len())
             .finish_non_exhaustive()
     }
 }
@@ -343,22 +339,21 @@ impl Lane {
     }
 }
 
-/// The bytes a lane counts for an entry, its cost included.
+/// The bytes a lane counts for an entry, its cost included. A note,
+/// which holds no bytes, costs its bookkeeping alone.
 fn moved_len(entry: &Entry) -> usize {
     match &entry.kind {
         EntryKind::Moved { bytes, .. } => bytes.len() + ENTRY_COST,
-        EntryKind::Oversized { .. } | EntryKind::Marker(_) => 0,
+        EntryKind::Oversized { .. } | EntryKind::Marker(_) => ENTRY_COST,
     }
 }
 
-/// The ring: a lane per budget and the notes, and the streams being
-/// reassembled.
+/// The ring: a lane per budget, and the streams being reassembled.
 struct Ring {
     /// The order of the next entry.
     seq: u64,
     frames: Lane,
     logs: Lane,
-    notes: VecDeque<(u64, Entry)>,
     /// The newest WMs' streams, to the WM and from it, oldest WM first,
     /// each with when the first byte of its part of a frame came.
     streams: VecDeque<(u32, Ways)>,
@@ -370,7 +365,6 @@ impl Ring {
             seq: 0,
             frames: Lane::new(budgets.frames),
             logs: Lane::new(budgets.logs),
-            notes: VecDeque::new(),
             streams: VecDeque::new(),
         }
     }
@@ -451,13 +445,12 @@ impl Ring {
         lane.push(seq, entry, size);
     }
 
-    /// Keep a note, dropping the oldest past [`NOTE_CAP`].
+    /// Keep a note in the frames' lane at its bookkeeping's cost, so a
+    /// flood of notes drops the oldest frames, never the log frames, and
+    /// the notes cover the same span as the frames around them.
     fn note(&mut self, entry: Entry) {
         let seq = self.next();
-        if self.notes.len() == NOTE_CAP {
-            self.notes.pop_front();
-        }
-        self.notes.push_back((seq, entry));
+        self.frames.push(seq, entry, ENTRY_COST);
     }
 
     /// The start of each stream's magic or frame that has not all come,
@@ -489,10 +482,8 @@ impl Ring {
         let mut lanes = [
             self.frames.held.iter().peekable(),
             self.logs.held.iter().peekable(),
-            self.notes.iter().peekable(),
         ];
-        let mut out =
-            Vec::with_capacity(self.frames.held.len() + self.logs.held.len() + self.notes.len());
+        let mut out = Vec::with_capacity(self.frames.held.len() + self.logs.held.len());
         loop {
             let oldest = lanes
                 .iter_mut()

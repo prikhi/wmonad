@@ -745,18 +745,19 @@ owner set on #61:
 Within each budget the oldest entries go first. Each entry counts its
 bytes and the ring's bookkeeping for it, so many small frames hold no
 more memory than the budget. `LogFilterSet` is an input and counts with
-the frames. A frame bigger than its budget keeps
-no bytes: a note names its type number and its length, since a cut
-frame cannot be replayed. Notes, which hold no bytes, keep the newest
-1024. Bytes that do not frame, such as a bad magic or a length over the
-cap, end the WM's session. The recorder keeps their first 4 KiB and
-nothing more of that stream. Every entry carries its time on the
-compositor's clock, the one that times the cycles' `now`. Markers
-record what the compositor knows that is not bytes on the socket: a
-WM's spawn and exit, a fallback step and a deadline miss. These values,
-and the five traces below, are fixed, not config values: the recorder
-runs from the session's start, before a WM and its config are there to
-set them. A dump that no longer holds what went wrong raises the budgets
+the frames. A frame bigger than its budget keeps no bytes: a note names
+its type number and its length, since a cut frame cannot be replayed.
+Bytes that do not frame, such as a bad magic or a length over the cap,
+end the WM's session. The recorder keeps their first 4 KiB and nothing
+more of that stream. Every entry carries its time on the compositor's
+clock, the one that times the cycles' `now`. Markers record what the
+compositor knows that is not bytes on the socket: a WM's spawn and exit,
+a fallback step and a deadline miss. Notes and markers hold no bytes.
+They count against the frames' budget at the size of their bookkeeping,
+so they cover the same span as the frames around them. These values, and
+the five traces below, are fixed, not config values: the recorder runs
+from the session's start, before a WM and its config are there to set
+them. A dump that no longer holds what went wrong raises the budgets
 (the tripwire below).
 
 A trace holds window titles and the WM's log records, so it stays on
@@ -846,9 +847,9 @@ flood cannot push the cycles out.
 | Each log sink's queue, one thread per sink | 8192 records or 4 MiB | drop oldest, then a `comp.log` warning with the count |
 | Control socket clients | per-client buffer | drop the client |
 | Log followers | per-follower queue that holds the whole ring | drop oldest, then a `{"log":"dropped","count":N}` line |
-| Flight recorder frames | 16 MiB | drop oldest frame |
+| Flight recorder frames | 16 MiB | drop oldest frame or note |
 | Flight recorder log frames (`LogBatch`) | 4 MiB | drop oldest log frame |
-| Flight recorder notes, markers and oversized frames | 1024 | drop oldest note |
+| Flight recorder notes, markers and oversized frames | the frames' 16 MiB, each at the size of its bookkeeping | drop oldest frame or note |
 | Trace dumps writing | one | refuse the request, which says to ask again |
 | Flight recorder frames being reassembled | one frame per direction for each of the two newest WMs, each at most the frame cap | the oldest WM's stream is forgotten |
 
