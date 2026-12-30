@@ -48,7 +48,7 @@ use super::cycle::{Answer, CycleCounter, Cycles};
 use super::deadline::{Deadlines, Due, Hung, Watch};
 use super::exchange::Agreed;
 use super::saved::SavedState;
-use super::tap::{Direction, Tap};
+use super::tap::{Direction, Marker, Tap};
 use crate::log::Clock;
 use crate::nonblocking::{self, Got, Sent};
 
@@ -172,6 +172,8 @@ struct State<D: 'static> {
     clock: Box<dyn Clock>,
     /// Hears every byte the session moves.
     tap: Rc<dyn Tap>,
+    /// The WM's spawn number, which the tap hears its bytes under.
+    spawn: u32,
     cycles: Cycles,
     /// The deadlines of the cycles.
     deadlines: Deadlines,
@@ -224,6 +226,7 @@ impl<D: 'static> WmSession<D> {
             build,
             socket: stream,
             rest,
+            spawn,
         } = agreed;
         let shared = Rc::new(Shared {
             state: RefCell::new(State {
@@ -231,6 +234,7 @@ impl<D: 'static> WmSession<D> {
                 socket: stream,
                 clock: Box::new(clock),
                 tap,
+                spawn,
                 cycles: Cycles::counting(cycles).handing(saved.current()),
                 deadlines,
                 watch: Watch::default(),
@@ -388,24 +392,45 @@ fn flush<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
 /// session of a WM they find hung, and set the timer for the next one.
 fn watch_deadlines<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
     loop {
-        let due = {
+        let (due, tap, spawn, waiting) = {
             let mut state = shared.state.borrow_mut();
             if state.ended {
                 return;
             }
             let now = state.clock.mono();
             let (deadlines, waiting) = (state.deadlines, state.cycles.waiting());
-            state.watch.check(deadlines, waiting, now)
+            (
+                state.watch.check(deadlines, waiting, now),
+                Rc::clone(&state.tap),
+                state.spawn,
+                waiting,
+            )
         };
         match due {
             Due::SoftMiss { seq, waited } => {
+                tap.marker(Marker::DeadlineMiss {
+                    spawn,
+                    seq,
+                    hard: false,
+                });
                 let _cycle = info_span!("manage", event = seq).entered();
                 warn!(
                     waited_ms = u64::try_from(waited.as_millis()).unwrap_or(u64::MAX),
                     "the WM missed the cycle's soft deadline"
                 );
             }
-            Due::Hung(hung) => return end(shared, SessionEnd::Deadline(hung), data),
+            Due::Hung(hung) => {
+                // A hang is a miss too: the soft miss that made the count,
+                // or the hard deadline's, so it marks the tap like the others.
+                if let Some(cycle) = waiting {
+                    tap.marker(Marker::DeadlineMiss {
+                        spawn,
+                        seq: cycle.seq,
+                        hard: !matches!(hung, Hung::Misses { .. }),
+                    });
+                }
+                return end(shared, SessionEnd::Deadline(hung), data);
+            }
             Due::Wait(next) => return set_deadline_timer(shared, next),
         }
     }
@@ -457,9 +482,11 @@ fn write_out<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
             match written {
                 Ok(Sent::Bytes(count)) => {
                     let from = state.written;
-                    state
-                        .tap
-                        .bytes(Direction::ToWm, &state.output[from..from + count]);
+                    state.tap.bytes(
+                        state.spawn,
+                        Direction::ToWm,
+                        &state.output[from..from + count],
+                    );
                     state.written += count;
                 }
                 Ok(Sent::Nothing) => break,
@@ -504,7 +531,9 @@ fn on_ready<D: 'static>(
             Ok(Got::Bytes(count)) => {
                 {
                     let mut state = shared.state.borrow_mut();
-                    state.tap.bytes(Direction::FromWm, &buf[..count]);
+                    state
+                        .tap
+                        .bytes(state.spawn, Direction::FromWm, &buf[..count]);
                     state.input.extend_from_slice(&buf[..count]);
                 }
                 // Act on each frame as it comes, so a frame over the cap

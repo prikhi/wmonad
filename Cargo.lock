@@ -2789,6 +2789,7 @@ version = "0.0.0"
 name = "wmonad-comp"
 version = "0.0.0"
 dependencies = [
+ "cbor4ii",
  "insta",
  "jiff",
  "log",
@@ -2843,6 +2844,7 @@ name = "wmonad-test-support"
 version = "0.0.0"
 dependencies = [
  "calloop",
+ "cbor4ii",
  "jiff",
  "rustix",
  "serde_json",

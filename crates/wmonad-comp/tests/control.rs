@@ -295,9 +295,7 @@ fn control_version_names_a_supervised_wm_after_its_hello() {
         .headless
         .supervise_wm(FakeWmProgram::hello(vec![version(1, 0)]).command());
     let mut control = fixture.connect();
-    let joined = until_filled("a version reply with a WM part", &mut None, |got| {
-        *got = wm_part(&mut control, &mut fixture.headless).filter(Value::is_object);
-    });
+    let joined = control.wait_joined(&mut fixture.headless);
     assert_eq!(joined, json!({"protocol": "1.0", "build": null}));
 }
 

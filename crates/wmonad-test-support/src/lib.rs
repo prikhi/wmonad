@@ -42,6 +42,7 @@ pub mod keys;
 pub mod log;
 pub mod process;
 pub mod tap;
+pub mod trace;
 pub mod turns;
 pub mod wm;
 pub mod xvfb;

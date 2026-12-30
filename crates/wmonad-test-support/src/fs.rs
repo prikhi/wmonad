@@ -33,3 +33,21 @@ pub fn make_dir(path: &Path, mode: u32) {
         .create(path)
         .expect("make the folder");
 }
+
+/// The names of the entries of `dir`, sorted.
+///
+/// # Panics
+///
+/// If `dir` cannot be listed, or a name is not UTF-8.
+#[must_use]
+#[track_caller]
+pub fn names(dir: &Path) -> Vec<String> {
+    let mut names = Vec::new();
+    // A loop, not a `map`: a closure does not track its caller.
+    for entry in fs::read_dir(dir).expect("list the folder") {
+        let name = entry.expect("read an entry of the folder").file_name();
+        names.push(name.into_string().expect("a UTF-8 name"));
+    }
+    names.sort();
+    names
+}
