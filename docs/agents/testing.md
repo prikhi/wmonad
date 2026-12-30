@@ -148,7 +148,8 @@ the Rust and the Haskell tests. A failure names the test and its run.
 - `xtask changed-tests BASE` lists the tests. A Rust test counts when the
   branch edits its function, its attributes or the comments right above
   it. A tasty test counts when the branch edits its entry, or a top-level
-  binding named on the line of its label. A helper that a Rust test calls
+  binding named on the line of its label. That binding's name starts
+  with `test` or `golden`, or ends in `Golden`, `Test` or `Property`. A helper that a Rust test calls
   does not count, and neither does a tasty test whose label is built at
   run time. An ignored Rust test is not run.
 - To run the loop yourself, write that list to a file and run
@@ -167,14 +168,8 @@ the Rust and the Haskell tests. A failure names the test and its run.
 
 ## Measuring
 
-Coverage and benchmarks are measured, and neither is a target: a number
-is a signal for the reviewer, and nobody reshapes code to move it.
-
-- Every hot path has a benchmark: a manage cycle, layouts over many
-  windows, codec encode and decode, and the log path.
-- A benchmark that cannot run fails the run.
-- The tools, the recipes, the pull request report and how to write a
-  benchmark are in `ref/measuring.md`.
+Coverage and benchmarks are measured, never targets. Writing a benchmark
+and reading CI's report on a pull request are in `benchmarks.md`.
 
 ## Turning a bug into a test
 

@@ -1,10 +1,16 @@
-# Measuring: coverage, benchmarks and the report
+# Benchmarks, coverage and the pull request report
 
-The tools, the recipes and how to write a benchmark, for
-`docs/agents/testing.md`, "Measuring".
+Read this before you write or change a benchmark, or read CI's report on
+a pull request.
 
-A target, if one is ever set, comes after the numbers have been watched
+Coverage and benchmarks are measured, and neither is a target: a number
+is a signal for the reviewer, and nobody reshapes code to move it. A
+target, if one is ever set, comes after the numbers have been watched
 for a while.
+
+- Every hot path has a benchmark: a manage cycle, layouts over many
+  windows, codec encode and decode, and the log path.
+- A benchmark that cannot run fails the run.
 
 - Coverage: hpc for Haskell and `cargo llvm-cov` for Rust, with the
   change against `master` reported on each pull request. `just coverage`

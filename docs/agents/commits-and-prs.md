@@ -91,8 +91,8 @@ Every change reaches `master` through a pull request. Nobody pushes to
    - for each new dependency, its health: last release and recent commits,
      number of maintainers, open security advisories and license. Say why
      no dependency already in use will do.
-6. Wait for the report comment of CI's `report` job (`testing.md`,
-   "Measuring"). Read the report whose header names your last commit.
+6. Wait for the report comment of CI's `report` job (`benchmarks.md`).
+   Read the report whose header names your last commit.
    - Look at each benchmark that is slower than the noise in its own
      section, and at a coverage total that falls. Explain each one in the
      pull request. A number is a signal, so do not change code only to
