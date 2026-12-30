@@ -6,7 +6,8 @@ use std::ffi::OsString;
 use std::io::{self, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 
 use test_assert::{assert_matches, assert_ok, assert_some};
 use wmonad_comp::log::{
@@ -476,7 +477,8 @@ struct Followed {
 /// [`wmonad_test_support::turns::GIVE_UP`] with every note and piece of
 /// output so far. Given `search`, a runtime folder and a terminal's
 /// display, it first looks for the running session as `wmonad log` does;
-/// else it starts with none found. `heard` sees each note as it comes.
+/// else it starts with none found. `heard` sees each note as it comes, and
+/// `beside` adds what the test's other threads did to a failure's message.
 #[track_caller]
 fn followed_on_a_thread(
     what: &str,
@@ -484,6 +486,7 @@ fn followed_on_a_thread(
     mut watch: SessionWatch,
     mut heard: impl FnMut(&Note) + Send + 'static,
     mut more: impl FnMut() -> bool + Send + 'static,
+    beside: impl FnOnce() -> String,
 ) -> Followed {
     let (tell, steps) = mpsc::channel();
     let (kept, result) = finished(
@@ -529,10 +532,16 @@ fn followed_on_a_thread(
                     Step::Shown(text) => format!("showed {text:?}"),
                 })
                 .collect();
-            if told.is_empty() {
+            let follower = if told.is_empty() {
                 "the follower told nothing".to_owned()
             } else {
                 format!("the follower {}", told.join(", then "))
+            };
+            let others = beside();
+            if others.is_empty() {
+                follower
+            } else {
+                format!("{follower}; {others}")
             }
         },
     );
@@ -550,10 +559,9 @@ fn followed_on_a_thread(
     }
 }
 
-/// Whether a fake session told the test it listens, for a failure's
-/// message.
-fn listens(told: &mpsc::Receiver<()>) -> String {
-    if told.try_recv().is_ok() {
+/// Whether the second fake session listens yet, for a failure's message.
+fn listens(listening: &AtomicBool) -> String {
+    if listening.load(Ordering::SeqCst) {
         "the second session listens".to_owned()
     } else {
         "the second session has not started".to_owned()
@@ -568,7 +576,8 @@ fn waits_following_goes_on_to_the_next_session() {
         "wayland-1",
         [line("a"), CAUGHT_UP.to_owned(), line("b")].concat().into(),
     );
-    let (tell_listening, listening) = mpsc::channel();
+    let listening = Arc::new(AtomicBool::new(false));
+    let tell_listening = Arc::clone(&listening);
     let second = std::thread::spawn(move || {
         assert_eq!(first.request(), "{\"request\":\"log\",\"follow\":true}\n");
         let next = FakeSession::start(
@@ -576,7 +585,7 @@ fn waits_following_goes_on_to_the_next_session() {
             "wayland-1",
             [line("c"), CAUGHT_UP.to_owned(), line("d")].concat().into(),
         );
-        tell_listening.send(()).unwrap_or_default();
+        tell_listening.store(true, Ordering::SeqCst);
         next.request()
     });
     let mut sessions = 0;
@@ -589,6 +598,7 @@ fn waits_following_goes_on_to_the_next_session() {
             sessions += 1;
             sessions < 2
         },
+        || listens(&listening),
     );
     assert_ok!("the followed sessions", result);
     let request = finished(
@@ -635,6 +645,7 @@ fn waits_following_with_no_session_waits_for_the_first_to_start() {
             }
         },
         || false,
+        String::new,
     );
     assert_ok!("the followed session", result);
     assert_some!("the session's request", session.join().ok());
@@ -665,6 +676,7 @@ fn waits_following_finds_a_session_that_started_before_its_watch() {
         watch,
         |_| {},
         || false,
+        String::new,
     );
     assert_ok!("the followed session", result);
     assert_eq!(out, shown("a"));
