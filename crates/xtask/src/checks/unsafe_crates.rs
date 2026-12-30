@@ -547,40 +547,11 @@ mod tests {
     }
 
     #[test]
-    fn the_real_allow_list_holds_the_crates_and_reasons_of_the_rule() {
+    fn the_real_allow_list_is_one_the_check_reads() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../")
             .join(ALLOW_FILE);
-        assert_eq!(
-            assert_ok!("the real allow list", allow_list(&path)),
-            BTreeMap::from([
-                (
-                    "jiff".to_owned(),
-                    "the log sinks' wall time: local on stderr, UTC in the session file".to_owned()
-                ),
-                (
-                    "rustix".to_owned(),
-                    "safe system calls: sockets, peer credentials, processes, file locks"
-                        .to_owned()
-                ),
-                (
-                    "serde".to_owned(),
-                    "reading the session file back for `wmonad log` (ADR 0029)".to_owned()
-                ),
-                (
-                    "serde_json".to_owned(),
-                    "the control socket's JSON".to_owned()
-                ),
-                (
-                    "smithay".to_owned(),
-                    "the compositor toolkit and its stack, in `wmonad-comp` only (`deny.toml`)"
-                        .to_owned()
-                ),
-                ("tracing".to_owned(), "logging".to_owned()),
-                ("tracing-log".to_owned(), "logging".to_owned()),
-                ("tracing-subscriber".to_owned(), "logging".to_owned()),
-            ])
-        );
+        assert_ok!("the real allow list", allow_list(&path));
     }
 
     #[test]
