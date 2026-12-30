@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 calloop = "0.14.5"
+nix = { version = "0.31", features = ["signal"] }
 signal-hook = "0.4"
 
 [dev-dependencies]

@@ -6,6 +6,7 @@
 [crates]
 calloop = "the compositor's event loop and its signal source, in wmonad-backend; smithay's own loop"
 jiff = "the log sinks' wall time: local on stderr, UTC in the session file"
+nix = "unblocking the session's signals, in wmonad-backend"
 rustix = "safe system calls: sockets, peer credentials, processes, file locks"
 serde = "reading the session file back for `wmonad log` (ADR 0029)"
 serde_json = "the control socket's JSON"

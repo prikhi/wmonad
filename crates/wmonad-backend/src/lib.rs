@@ -4,7 +4,9 @@
 //! carries a `// SAFETY:` comment that says why it is sound.
 //!
 //! It also holds the session's signal source. Handlers, not a mask,
-//! wake it, so a child starts with the default dispositions.
+//! wake it. Making the source also clears any block the parent left
+//! on the calling thread, so a child starts with the default
+//! dispositions.
 
 use std::fmt;
 use std::io::{self, ErrorKind, Read};
@@ -12,14 +14,16 @@ use std::os::unix::net::UnixStream;
 
 use calloop::generic::Generic;
 use calloop::{EventSource, Interest, Mode, Poll, PostAction, Readiness, Token, TokenFactory};
+use nix::sys::signal::{SigSet, SigmaskHow, Signal, sigprocmask};
 
 /// An event source for the signals that end a session: SIGINT, SIGTERM
 /// and SIGHUP. Each event is the signal's name, such as `"SIGTERM"`.
 ///
 /// Each signal has a handler of its own. The handler writes to one end
-/// of a socket pair, and the source watches the other end. No signal
-/// is blocked, so a child starts with the default disposition for each
-/// of them. A handler is reset to the default on `exec`.
+/// of a socket pair, and the source watches the other end. Making the
+/// source clears any block the parent left on the calling thread, so
+/// a child starts with the default disposition for each of them. A
+/// handler is reset to the default on `exec`.
 ///
 /// The handlers stay installed until the process exits. A signal that
 /// arrives after the first only wakes the loop again, so teardown
@@ -41,18 +45,37 @@ struct Watched {
 /// handler for each. The handlers stay installed until the process
 /// exits.
 ///
+/// Making the source clears any block the parent left on the
+/// calling thread for each of them.
+///
 /// # Errors
 ///
-/// Fails when a socket pair cannot be made or a handler cannot be
-/// installed.
+/// Fails when a socket pair cannot be made, a handler cannot be
+/// installed, or the signals cannot be unblocked.
 pub fn session_signals() -> Result<SessionSignals, SignalSourceError> {
-    Ok(SessionSignals {
-        sources: [
-            watch(signal_hook::consts::SIGHUP)?,
-            watch(signal_hook::consts::SIGINT)?,
-            watch(signal_hook::consts::SIGTERM)?,
-        ],
-    })
+    let sources = [
+        watch(signal_hook::consts::SIGHUP)?,
+        watch(signal_hook::consts::SIGINT)?,
+        watch(signal_hook::consts::SIGTERM)?,
+    ];
+    unblock_session_signals()?;
+    Ok(SessionSignals { sources })
+}
+
+/// Clear any block the parent left on the calling thread for the
+/// session's three signals, so a handler can run for each of them.
+///
+/// # Errors
+///
+/// Fails when the calling thread's signal mask cannot be changed.
+fn unblock_session_signals() -> Result<(), SignalSourceError> {
+    let mut set = SigSet::empty();
+    set.add(Signal::SIGHUP);
+    set.add(Signal::SIGINT);
+    set.add(Signal::SIGTERM);
+    sigprocmask(SigmaskHow::SIG_UNBLOCK, Some(&set), None)
+        .map_err(|err| SignalSourceError(io::Error::from(err)))?;
+    Ok(())
 }
 
 /// Why the session's signal source could not be made.
@@ -257,6 +280,30 @@ mod tests {
             event_loop.dispatch(Duration::ZERO, &mut seen)
         );
         assert_eq!(seen, Vec::<&'static str>::new());
+    }
+
+    #[test]
+    fn making_the_source_unblocks_the_session_signals_on_the_thread() {
+        let mut set = SigSet::empty();
+        set.add(Signal::SIGHUP);
+        set.add(Signal::SIGINT);
+        set.add(Signal::SIGTERM);
+        set.add(Signal::SIGUSR1);
+        assert_ok!(
+            "blocking the session signals",
+            sigprocmask(SigmaskHow::SIG_BLOCK, Some(&set), None)
+        );
+        let mask = assert_ok!("reading the thread's mask", SigSet::thread_get_mask());
+        assert!(mask.contains(Signal::SIGHUP));
+        assert!(mask.contains(Signal::SIGINT));
+        assert!(mask.contains(Signal::SIGTERM));
+        assert!(mask.contains(Signal::SIGUSR1));
+        assert_ok!("the signal source", session_signals());
+        let unblocked = assert_ok!("reading the thread's mask again", SigSet::thread_get_mask());
+        assert!(!unblocked.contains(Signal::SIGHUP));
+        assert!(!unblocked.contains(Signal::SIGINT));
+        assert!(!unblocked.contains(Signal::SIGTERM));
+        assert!(unblocked.contains(Signal::SIGUSR1));
     }
 
     #[test]
