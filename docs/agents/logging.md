@@ -102,7 +102,8 @@ The levels:
 - Pure library code outside `Act`, such as layouts and rules, logs through
   `LogW`, a pure writer of log records. WM code names the window a record
   is about with a `WindowValue` field, which the runtime sends as a number and lists in `windows`.
-- Runtime code in `IO` logs through a `Logger` (`logIO`).
+- Runtime code makes records through the pure writer `LogW`, and
+  `WMonad.Runtime.LogQueue` queues them for sending.
 - Never write to the WM's `stdout` or `stderr` handles. The compositor
   owns them. A blocked or closed pipe must never stall or kill the WM.
   The one exception is a socket that cannot carry a log record: before

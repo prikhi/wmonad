@@ -6,7 +6,6 @@ are the design. Where the code differs, the code is the truth.
 ## Crates
 
 Code that needs `unsafe` lives in its own small crate, `wmonad-backend`.
-Every other crate is fully safe.
 
 | Crate               | Holds                                                         | `unsafe`         |
 | ------------------- | ------------------------------------------------------------- | ---------------- |
@@ -28,26 +27,27 @@ request reports its health (`commits-and-prs.md`).
 ## Third-party crates with `unsafe`
 
 A shipped crate depends directly only on third-party crates that contain
-no `unsafe`, or on a crate in this table. A listed crate brings its own
-dependencies with it. Dev-dependencies do not ship, so they need no row.
-To add a crate, add its row in the pull request that adds the dependency.
+no `unsafe`, or on a crate in `checks/unsafe-crates.toml`. A listed crate
+brings its own dependencies with it. Dev-dependencies do not ship, so they
+need no entry.
 `xtask check unsafe-crates` checks it with cargo-geiger when a manifest, the
-lock file or this list changes.
+lock file or `checks/unsafe-crates.toml` changes.
 
-| Crate                           | Used for                                                                  |
-| ------------------------------- | ------------------------------------------------------------------------- |
-| `smithay`                       | the compositor toolkit and its stack, in `wmonad-comp` only (`deny.toml`) |
-| `rustix`                        | safe system calls: sockets, peer credentials, processes, file locks        |
-| `serde_json`                    | the control socket's JSON                                                 |
-| `tracing`, `tracing-subscriber`, `tracing-log` | logging                                                   |
-| `jiff`                          | the log sinks' wall time: local on stderr, UTC in the session file        |
-| `serde`                         | reading the session file back for `wmonad log` (ADR 0029)                 |
+The allowed crates, each with its reason, are in `checks/unsafe-crates.toml`:
+add a dependency's entry, with its reason, in the pull request that adds the
+dependency.
 
 ## Rules
 
 - Every `unsafe` block has a `// SAFETY:` comment saying why it is sound.
   Ask before you add one. Its issue gets the `R-unsafe` label.
-- Only `wmonad-backend` depends on `libc` or calls FFI.
+- Only `wmonad-backend` depends on `libc` or calls FFI. The smithay
+  features that `wmonad-comp` turns on bring their own C bindings. In a
+  crate that ships, turn on any other feature that brings C bindings only
+  in `wmonad-backend`.
+  calloop's `signals`, which brings `nix`, is one such feature. The binary
+  hands the backend's safe result to `wmonad-comp`, which never imports
+  `wmonad-backend` (`docs/architecture.md`, "Split by safety").
 - Log instead of printing. Only a console module prints (`logging.md`,
   "Printing").
 - Never block the calloop event loop: no `std::thread::sleep`, no
