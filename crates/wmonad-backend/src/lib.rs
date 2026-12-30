@@ -98,7 +98,7 @@ fn watch(signal: i32) -> Result<Watched, SignalSourceError> {
 /// the drain and reports no byte, so a spurious readiness changes
 /// nothing and never ends the loop.
 fn held_a_byte(mut stream: &UnixStream) -> bool {
-    let mut buf = [0u8; 32];
+    let mut buf = [0_u8; 32];
     let mut held = false;
     loop {
         match stream.read(&mut buf) {
@@ -133,7 +133,7 @@ impl EventSource for SessionSignals {
             watched
                 .source
                 .process_events(readiness, token, |_, stream| {
-                    if held_a_byte(&**stream) {
+                    if held_a_byte(stream) {
                         callback(name, &mut ());
                     }
                     Ok(PostAction::Continue)

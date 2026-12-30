@@ -70,7 +70,7 @@ fn waits_a_wm_starts_with_no_session_signal_blocked_or_ignored() {
             .arg(&script);
     });
     compositor.socket(LISTEN_DEADLINE);
-    let (blocked, ignored) = masks(&mut compositor, &watch, &file);
+    let (blocked, ignored) = masks(&compositor, &watch, &file);
     assert_that(
         &hint!("the WM's SigBlk"),
         &hint!("no SIGHUP, SIGINT or SIGTERM bit"),
@@ -94,7 +94,7 @@ fn waits_a_wm_starts_with_no_session_signal_blocked_or_ignored() {
 /// At the deadline, with the last read and the compositor's stderr.
 #[track_caller]
 fn masks(
-    compositor: &mut Binary,
+    compositor: &Binary,
     watch: &impl std::os::unix::io::AsFd,
     file: &std::path::Path,
 ) -> (u64, u64) {
