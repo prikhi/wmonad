@@ -326,8 +326,11 @@ impl SessionWatch {
         false
     }
 
-    /// Drop the events so far: the session just reached is not a new one.
-    fn forget_pending(&self) {
+    /// Drop the events so far, and start watching the folder if it was not
+    /// watched yet: the session just reached is not a new one, and neither
+    /// is any other socket in the folder now.
+    fn forget_pending(&mut self) {
+        self.watch_dir();
         // A watch that cannot be read now fails the next wait instead.
         rustix::fs::fcntl_setfl(&self.fd, rustix::fs::OFlags::NONBLOCK).unwrap_or_default();
         let mut buf = [MaybeUninit::uninit(); 4096];
@@ -599,5 +602,45 @@ fn unreadable(count: usize) -> String {
         "a line from the session is not a log record and was left out".to_owned()
     } else {
         format!("{count} lines from the session are not log records and were left out")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+    use std::os::unix::net::UnixListener;
+
+    use test_assert::assert_ok;
+    use wmonad_test_support::fs::make_dir;
+
+    use super::SessionWatch;
+
+    /// A session whose socket appears in a folder that did not exist when
+    /// its watch started. `reached` says whether the follower reached it
+    /// before it waits.
+    #[track_caller]
+    fn waits_after(reached: bool) -> Vec<OsString> {
+        let runtime = assert_ok!("the runtime folder", tempfile::tempdir());
+        let dir = runtime.path().join("wmonad");
+        let mut watch = assert_ok!("the watch", SessionWatch::new(&dir));
+        make_dir(&dir, 0o700);
+        let _session = assert_ok!(
+            "the session's socket",
+            UnixListener::bind(dir.join("wayland-1.sock"))
+        );
+        if reached {
+            watch.forget_pending();
+        }
+        watch.scan_if_newly_watched()
+    }
+
+    #[test]
+    fn a_session_reached_before_its_folder_was_watched_is_no_new_one() {
+        // The positive control: a socket made before the folder's watch has
+        // no event, so the first wait looks for it.
+        assert_eq!(waits_after(false), [OsString::from("wayland-1.sock")]);
+        // A session the follower reached is not the next one, even when the
+        // folder's watch starts only after it.
+        assert_eq!(waits_after(true), Vec::<OsString>::new());
     }
 }

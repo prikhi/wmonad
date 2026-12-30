@@ -16,6 +16,7 @@ use wmonad_comp::log::{
 use wmonad_test_support::control::FakeSession;
 use wmonad_test_support::fs::make_dir;
 use wmonad_test_support::log::{PLAIN, bare, json_text, plain_text, write_session_log};
+use wmonad_test_support::turns::GIVE_UP;
 
 use crate::show::about;
 use crate::wall0;
@@ -466,35 +467,60 @@ fn waits_following_goes_on_to_the_next_session() {
         "wayland-1",
         [line("a"), CAUGHT_UP.to_owned(), line("b")].concat().into(),
     );
-    let next = std::thread::spawn(move || {
+    // Each side reports to the test as it goes, so a wait that never ends
+    // fails at its deadline with how far each got.
+    let (tell_second, second) = mpsc::channel();
+    std::thread::spawn(move || {
         assert_eq!(first.request(), "{\"request\":\"log\",\"follow\":true}\n");
-        FakeSession::start(
+        let next = FakeSession::start(
             &dir,
             "wayland-1",
             [line("c"), CAUGHT_UP.to_owned(), line("d")].concat().into(),
-        )
-        .request()
+        );
+        tell_second.send(None).unwrap_or_default();
+        tell_second.send(Some(next.request())).unwrap_or_default();
     });
-    let mut notes = Vec::new();
-    let mut sessions = 0;
-    let (out, result) = follow(
-        runtime.path(),
-        "wayland-1",
-        &mut watch,
-        &mut |note| notes.push(note),
-        &mut || {
-            sessions += 1;
-            sessions < 2
-        },
-    );
+    let (tell_note, noted) = mpsc::channel();
+    let (tell_end, followed) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut sessions = 0;
+        let ended = follow(
+            runtime.path(),
+            "wayland-1",
+            &mut watch,
+            &mut |note| tell_note.send(note).unwrap_or_default(),
+            &mut || {
+                sessions += 1;
+                sessions < 2
+            },
+        );
+        tell_end.send(ended).unwrap_or_default();
+    });
+    let so_far = |what: &str| -> ! {
+        let heard: Vec<Note> = noted.try_iter().collect();
+        let second: Vec<Option<String>> = second.try_iter().collect();
+        panic!(
+            "{what} within {GIVE_UP:?}; the follower's notes: {heard:?}; the second session (None once it listens, then its request): {second:?}"
+        )
+    };
+    let (out, result) = followed
+        .recv_timeout(GIVE_UP)
+        .unwrap_or_else(|_| so_far("the follower did not end"));
     assert_ok!("the followed sessions", result);
-    assert_some!("the second session's request", next.join().ok());
+    let request = loop {
+        match second.recv_timeout(GIVE_UP) {
+            Ok(Some(request)) => break request,
+            Ok(None) => {}
+            Err(_) => so_far("the second session had no request"),
+        }
+    };
+    assert_eq!(request, "{\"request\":\"log\",\"follow\":true}\n");
     assert_eq!(
         out,
         [shown("a"), shown("b"), shown("c"), shown("d")].concat()
     );
     assert_eq!(
-        notes,
+        noted.try_iter().collect::<Vec<_>>(),
         [Note::Notice(
             "the session ended; waiting for the next one".to_owned()
         )]
