@@ -331,6 +331,24 @@ fn waits_a_binary_ends_with_the_thread_that_started_it() {
 }
 
 #[test]
+fn waits_a_binary_signal_ends_its_child_by_that_signal() {
+    use std::os::unix::process::ExitStatusExt as _;
+
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "exec sleep 60"]);
+    });
+    assert_ok!(
+        "sending SIGTERM to the binary",
+        binary.signal(rustix::process::Signal::TERM)
+    );
+    let status = assert_some!(
+        "the exit of the binary after SIGTERM",
+        binary.exited_within(Duration::from_secs(10))
+    );
+    assert_eq!(status.signal(), Some(15), "{status}");
+}
+
+#[test]
 fn until_filled_takes_what_the_turn_that_filled_the_slot_put() {
     let mut turns = 0;
     let taken = until_filled("third turn", &mut None, |slot| {

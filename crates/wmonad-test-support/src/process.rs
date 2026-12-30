@@ -98,6 +98,21 @@ impl Running {
         self.exited()
     }
 
+    /// Send `signal` to the child.
+    ///
+    /// # Errors
+    ///
+    /// If the child was already waited for, or sending the signal fails.
+    pub fn signal(&mut self, signal: rustix::process::Signal) -> io::Result<()> {
+        let Some(child) = self.0.as_ref() else {
+            return Err(io::Error::other("already waited for"));
+        };
+        let pid = i32::try_from(child.id()).map_err(io::Error::other)?;
+        let pid = rustix::process::Pid::from_raw(pid)
+            .ok_or_else(|| io::Error::other("the child has no pid"))?;
+        rustix::process::kill_process(pid, signal).map_err(io::Error::from)
+    }
+
     /// The child's stdout, if it was piped and not taken already.
     pub fn take_stdout(&mut self) -> Option<std::process::ChildStdout> {
         self.0.as_mut().and_then(|child| child.stdout.take())

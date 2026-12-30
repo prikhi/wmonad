@@ -115,6 +115,16 @@ impl Binary {
         }
     }
 
+    /// Send `signal` to the compositor.
+    ///
+    /// # Errors
+    ///
+    /// If the compositor was already waited for, or sending the signal
+    /// fails.
+    pub fn signal(&mut self, signal: rustix::process::Signal) -> io::Result<()> {
+        self.running.signal(signal)
+    }
+
     /// The compositor's exit status once it exits, waiting up to `wait` for
     /// it; none while it still runs then.
     pub fn exited_within(&mut self, wait: Duration) -> Option<ExitStatus> {
