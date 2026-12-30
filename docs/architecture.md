@@ -815,7 +815,7 @@ compositor's clock, then what the kind carries:
 | `oversized` | the spawn number, the direction, the type number, the body's length |
 | `spawned`, `exited` | the spawn number |
 | `fallback` | nothing more |
-| `deadline-miss` | the spawn number, the cycle's number |
+| `deadline-miss` | the spawn number, the cycle's number, `soft` or `hard` |
 
 Verbatim bytes keep old traces readable with the codec of their
 recorded version.

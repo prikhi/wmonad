@@ -82,22 +82,21 @@ fn waits_a_cycle_unanswered_for_the_hard_deadline_ends_the_session() {
 }
 
 #[test]
-fn waits_a_cycle_unanswered_for_the_hard_deadline_marks_its_miss() {
+fn waits_a_cycle_unanswered_for_the_hard_deadline_marks_its_soft_then_hard_miss() {
     capturing("warn", |_| {
         let (tap, mut run) = tapped_run();
         let start = next_cycle(&mut run, 1);
-        run.clock.advance(ms(2000));
+        run.clock.advance(ms(150));
+        check(&mut run);
+        run.clock.advance(ms(1850));
         check(&mut run);
         assert_matches!("the end at the hard deadline", end(&run), Some(_));
-        assert_eq!(
-            tap.marks().last(),
-            Some(&Marker::DeadlineMiss {
-                spawn: SPAWN,
-                seq: start.seq
-            }),
-            "the hang marks its cycle's miss: {:?}",
-            tap.marks()
-        );
+        let miss = |hard| Marker::DeadlineMiss {
+            spawn: SPAWN,
+            seq: start.seq,
+            hard,
+        };
+        assert_eq!(tap.marks(), [miss(false), miss(true)]);
     });
 }
 
@@ -175,7 +174,11 @@ fn waits_the_third_soft_miss_within_ten_seconds_marks_each_miss() {
         assert_eq!(
             tap.marks(),
             seqs.into_iter()
-                .map(|seq| Marker::DeadlineMiss { spawn: SPAWN, seq })
+                .map(|seq| Marker::DeadlineMiss {
+                    spawn: SPAWN,
+                    seq,
+                    hard: false,
+                })
                 .collect::<Vec<_>>(),
             "each soft miss, the third included, marks the tap"
         );

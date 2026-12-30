@@ -429,12 +429,13 @@ fn put_entry(out: &mut BufWriter, entry: &Entry) -> Result<(), Unencoded> {
                 put(out, &"fallback")?;
                 put(out, &at)
             }
-            Marker::DeadlineMiss { spawn, seq } => {
-                Array::bounded(4, out).map_err(unencoded)?;
+            Marker::DeadlineMiss { spawn, seq, hard } => {
+                Array::bounded(5, out).map_err(unencoded)?;
                 put(out, &"deadline-miss")?;
                 put(out, &at)?;
                 put(out, spawn)?;
-                put(out, seq)
+                put(out, seq)?;
+                put(out, &if *hard { "hard" } else { "soft" })
             }
         },
     }
@@ -496,9 +497,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_trace_is_its_header_then_each_entry_in_order() {
-        let entries = vec![
+    /// An entry of each kind, a millisecond apart.
+    fn one_of_each_kind() -> Vec<Entry> {
+        vec![
             at(1, EntryKind::Marker(Marker::WmSpawned { spawn: 3 })),
             at(
                 2,
@@ -539,10 +540,19 @@ mod tests {
             at(6, EntryKind::Marker(Marker::Fallback)),
             at(
                 7,
-                EntryKind::Marker(Marker::DeadlineMiss { spawn: 3, seq: 12 }),
+                EntryKind::Marker(Marker::DeadlineMiss {
+                    spawn: 3,
+                    seq: 12,
+                    hard: true,
+                }),
             ),
             at(8, EntryKind::Marker(Marker::WmExited { spawn: 3 })),
-        ];
+        ]
+    }
+
+    #[test]
+    fn a_trace_is_its_header_then_each_entry_in_order() {
+        let entries = one_of_each_kind();
         let bytes = assert_ok!(
             "the trace encodes",
             encode_trace(&snapshot(1_700_000_000_000, entries))
@@ -589,7 +599,13 @@ mod tests {
                     int(9_000_000),
                 ]),
                 Value::Array(vec![text("fallback"), int(6)]),
-                Value::Array(vec![text("deadline-miss"), int(7), int(3), int(12)]),
+                Value::Array(vec![
+                    text("deadline-miss"),
+                    int(7),
+                    int(3),
+                    int(12),
+                    text("hard"),
+                ]),
                 Value::Array(vec![text("exited"), int(8), int(3)]),
             ]
         );

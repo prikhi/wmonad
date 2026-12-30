@@ -408,7 +408,11 @@ fn watch_deadlines<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
         };
         match due {
             Due::SoftMiss { seq, waited } => {
-                tap.marker(Marker::DeadlineMiss { spawn, seq });
+                tap.marker(Marker::DeadlineMiss {
+                    spawn,
+                    seq,
+                    hard: false,
+                });
                 let _cycle = info_span!("manage", event = seq).entered();
                 warn!(
                     waited_ms = u64::try_from(waited.as_millis()).unwrap_or(u64::MAX),
@@ -422,6 +426,7 @@ fn watch_deadlines<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
                     tap.marker(Marker::DeadlineMiss {
                         spawn,
                         seq: cycle.seq,
+                        hard: !matches!(hung, Hung::Misses { .. }),
                     });
                 }
                 return end(shared, SessionEnd::Deadline(hung), data);

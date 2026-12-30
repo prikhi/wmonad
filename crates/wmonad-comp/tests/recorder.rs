@@ -371,13 +371,21 @@ fn notes_past_their_cap_drop_the_oldest() {
     let recorder = recorder(Budgets::default());
     let count = u64::try_from(NOTE_CAP).expect("the cap fits a u64") + 5;
     for seq in 0..count {
-        recorder.marker(Marker::DeadlineMiss { spawn: 1, seq });
+        recorder.marker(Marker::DeadlineMiss {
+            spawn: 1,
+            seq,
+            hard: false,
+        });
     }
     let notes = recorder.snapshot();
     assert_len!("the notes kept", NOTE_CAP, &notes);
     assert_eq!(
         notes[0].kind,
-        EntryKind::Marker(Marker::DeadlineMiss { spawn: 1, seq: 5 })
+        EntryKind::Marker(Marker::DeadlineMiss {
+            spawn: 1,
+            seq: 5,
+            hard: false,
+        })
     );
 }
 

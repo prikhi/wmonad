@@ -41,12 +41,15 @@ pub enum Marker {
     },
     /// The fallback chain stepped down to the next WM.
     Fallback,
-    /// A manage cycle missed its soft deadline.
+    /// A manage cycle missed a deadline: its soft one, or its hard one,
+    /// where the WM is hung.
     DeadlineMiss {
         /// The WM's spawn number.
         spawn: u32,
         /// The cycle's number.
         seq: u64,
+        /// Whether the deadline was the hard one.
+        hard: bool,
     },
 }
 
@@ -147,14 +150,22 @@ mod tests {
         slot.set(tap);
         slot.bytes(1, Direction::FromWm, b"wmnd");
         slot.marker(Marker::WmSpawned { spawn: 1 });
-        slot.marker(Marker::DeadlineMiss { spawn: 1, seq: 7 });
+        slot.marker(Marker::DeadlineMiss {
+            spawn: 1,
+            seq: 7,
+            hard: false,
+        });
         slot.bytes(1, Direction::ToWm, &[0, 0, 0, 2]);
         assert_eq!(
             *heard.borrow(),
             [
                 Heard::Bytes(1, Direction::FromWm, b"wmnd".to_vec()),
                 Heard::Marker(Marker::WmSpawned { spawn: 1 }),
-                Heard::Marker(Marker::DeadlineMiss { spawn: 1, seq: 7 }),
+                Heard::Marker(Marker::DeadlineMiss {
+                    spawn: 1,
+                    seq: 7,
+                    hard: false,
+                }),
                 Heard::Bytes(1, Direction::ToWm, vec![0, 0, 0, 2]),
             ]
         );
