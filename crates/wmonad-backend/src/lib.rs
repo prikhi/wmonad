@@ -185,7 +185,9 @@ fn name(signal: i32) -> &'static str {
 #[cfg(test)]
 mod tests {
     use std::io::Write as _;
+    use std::time::Duration;
 
+    use calloop::EventLoop;
     use test_assert::{assert_ok, assert_some, assert_starts_with};
 
     use super::*;
@@ -223,6 +225,38 @@ mod tests {
         );
         assert!(held_a_byte(&read));
         assert!(!held_a_byte(&read));
+    }
+
+    #[test]
+    fn waits_each_session_signal_reports_its_name_once() {
+        let mut event_loop = assert_ok!("a new event loop", EventLoop::try_new());
+        let mut seen: Vec<&'static str> = Vec::new();
+        assert_ok!(
+            "inserting the signal source",
+            event_loop.handle().insert_source(
+                assert_ok!("the signal source", session_signals()),
+                |signal, (), data: &mut Vec<&'static str>| data.push(signal),
+            )
+        );
+        for (signal, expected) in [
+            (signal_hook::consts::SIGHUP, "SIGHUP"),
+            (signal_hook::consts::SIGINT, "SIGINT"),
+            (signal_hook::consts::SIGTERM, "SIGTERM"),
+        ] {
+            seen.clear();
+            assert_ok!("raising the signal", signal_hook::low_level::raise(signal));
+            assert_ok!(
+                "dispatching the raised signal",
+                event_loop.dispatch(Duration::from_secs(1), &mut seen)
+            );
+            assert_eq!(seen, [expected]);
+        }
+        seen.clear();
+        assert_ok!(
+            "dispatching with no signal raised",
+            event_loop.dispatch(Duration::ZERO, &mut seen)
+        );
+        assert_eq!(seen, Vec::<&'static str>::new());
     }
 
     #[test]
