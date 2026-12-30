@@ -109,6 +109,8 @@ mod tests {
     use std::io;
     use std::path::PathBuf;
 
+    use test_assert::assert_starts_with;
+
     use super::*;
 
     #[test]
@@ -121,6 +123,16 @@ mod tests {
         assert_eq!(
             HeadlessError::Wayland(cause()).to_string(),
             "the Wayland display failed: no space left"
+        );
+    }
+
+    #[test]
+    fn a_signal_source_failure_names_the_signal_source() {
+        assert_starts_with!(
+            "the insert failure's message",
+            "the signal source could not be inserted: ",
+            &BackendError::SignalSource(smithay::reexports::calloop::Error::InvalidToken)
+                .to_string()
         );
     }
 

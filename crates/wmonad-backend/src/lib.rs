@@ -102,6 +102,8 @@ fn name(signal: Signal) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use test_assert::{assert_some, assert_starts_with};
+
     use super::*;
 
     #[test]
@@ -112,13 +114,14 @@ mod tests {
     }
 
     #[test]
-    fn a_source_error_names_the_signal_source() {
+    fn a_source_error_names_the_signal_source_and_keeps_its_cause() {
         let err = SignalSourceError(calloop::Error::InvalidToken);
-        assert!(
-            err.to_string()
-                .starts_with("the signal source could not be made: "),
-            "{}",
-            err
+        assert_starts_with!(
+            "the error's message",
+            "the signal source could not be made: ",
+            &err.to_string()
         );
+        let cause = assert_some!("the error's cause", std::error::Error::source(&err));
+        assert_eq!(cause.to_string(), calloop::Error::InvalidToken.to_string());
     }
 }

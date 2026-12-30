@@ -9,5 +9,8 @@ repository.workspace = true
 [dependencies]
 calloop = { version = "0.14.5", features = ["signals"] }
 
+[dev-dependencies]
+test-assert = { path = "../test-assert" }
+
 [lints]
 workspace = true

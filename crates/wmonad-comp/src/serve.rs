@@ -4,7 +4,6 @@
 //! supervised WM. A backend adds only its outputs, its input and its frame
 //! pacing.
 
-use std::cell::Cell;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -79,12 +78,9 @@ pub(crate) fn serve<E: From<BackendError>, S>(
 where
     S: EventSource<Event = &'static str, Metadata = (), Ret = ()> + 'static,
 {
-    let logged = Cell::new(false);
     handle
         .insert_source(signals, move |signal, (), state| {
-            if !logged.replace(true) {
-                info!(signal = %signal, "ending the session on a signal");
-            }
+            info!(signal = %signal, "ending the session on a signal");
             state.comp.loop_signal.stop();
         })
         .map_err(|e| BackendError::SignalSource(e.error))?;
