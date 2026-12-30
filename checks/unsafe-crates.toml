@@ -1,0 +1,14 @@
+# Third-party crates with `unsafe` that a shipped crate may depend on
+# directly. `xtask check unsafe-crates` reads this file. Each entry names
+# a crate and what it is used for. Add an entry in the pull request that
+# adds the dependency.
+
+[crates]
+jiff = "the log sinks' wall time: local on stderr, UTC in the session file"
+rustix = "safe system calls: sockets, peer credentials, processes, file locks"
+serde = "reading the session file back for `wmonad log` (ADR 0029)"
+serde_json = "the control socket's JSON"
+smithay = "the compositor toolkit and its stack, in `wmonad-comp` only (`deny.toml`)"
+tracing = "logging"
+tracing-log = "logging"
+tracing-subscriber = "logging"
