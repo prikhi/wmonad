@@ -6,7 +6,8 @@ use std::ffi::OsString;
 use std::io::{self, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 
 use test_assert::{assert_matches, assert_ok, assert_some};
 use wmonad_comp::log::{
@@ -16,6 +17,7 @@ use wmonad_comp::log::{
 use wmonad_test_support::control::FakeSession;
 use wmonad_test_support::fs::make_dir;
 use wmonad_test_support::log::{PLAIN, bare, json_text, plain_text, write_session_log};
+use wmonad_test_support::turns::finished;
 
 use crate::show::about;
 use crate::wall0;
@@ -431,64 +433,180 @@ fn watched() -> (tempfile::TempDir, std::path::PathBuf, SessionWatch) {
     (runtime, dir, watch)
 }
 
-/// Follow sessions from a terminal of `display` whose runtime folder is
-/// `runtime`, as `watch` sees them start, until `more` says no. Returns
-/// what it showed and how it ended.
-fn follow(
-    runtime: &Path,
-    display: &str,
-    watch: &mut SessionWatch,
-    note: &mut impl FnMut(Note),
-    more: &mut impl FnMut() -> bool,
-) -> (String, Result<(), LogError>) {
-    let mut out = Vec::new();
-    let query = Query {
-        follow: true,
-        ..Query::default()
-    };
-    let first = match assert_ok!(
-        "the search for a session",
-        find_session(&env(runtime, Some(display)))
-    ) {
-        Found::One(stream) => Some(stream),
-        Found::None => None,
-        Found::Several(displays) => panic!("one session or none, not {displays:?}"),
-    };
-    let result = follow_sessions(first, watch, &query, &PLAIN, &mut out, note, more);
-    (String::from_utf8_lossy(&out).into_owned(), result)
+/// What a follower on a thread of its own did, in order, as it told the
+/// test.
+enum Step {
+    /// A note it gave.
+    Noted(Note),
+    /// Output it wrote, as text.
+    Shown(String),
+}
+
+/// A follower's output: kept for the test, and told as a step.
+struct Reporting {
+    kept: Vec<u8>,
+    tell: mpsc::Sender<Step>,
+}
+
+impl Write for Reporting {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.kept.extend_from_slice(buf);
+        self.tell
+            .send(Step::Shown(String::from_utf8_lossy(buf).into_owned()))
+            .unwrap_or_default();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// How a follower on a thread of its own ended.
+struct Followed {
+    /// What it showed.
+    out: String,
+    /// How it ended.
+    result: Result<(), LogError>,
+    /// Its notes, in order.
+    notes: Vec<Note>,
+}
+
+/// Follow sessions on a thread of its own, as `watch` sees them start,
+/// until `more` says no. After [`wmonad_test_support::turns::GIVE_UP`] it
+/// fails the test with every note and piece of output so far. Given
+/// `search`, a runtime folder and a terminal's display, it first looks for
+/// the running session as `wmonad log` does. Else it starts with none
+/// found. `heard` sees each note as it comes. `beside` adds what the test's
+/// other threads did to a failure's message.
+#[track_caller]
+fn followed_on_a_thread(
+    what: &str,
+    search: Option<(std::path::PathBuf, &'static str)>,
+    mut watch: SessionWatch,
+    mut heard: impl FnMut(&Note) + Send + 'static,
+    mut more: impl FnMut() -> bool + Send + 'static,
+    beside: impl FnOnce() -> String,
+) -> Followed {
+    let (tell, steps) = mpsc::channel();
+    let (kept, result) = finished(
+        what,
+        move || {
+            let first = search.and_then(|(runtime, display)| {
+                match assert_ok!(
+                    "the search for a session",
+                    find_session(&env(&runtime, Some(display)))
+                ) {
+                    Found::One(stream) => Some(stream),
+                    Found::None => None,
+                    Found::Several(displays) => panic!("one session or none, not {displays:?}"),
+                }
+            });
+            let query = Query {
+                follow: true,
+                ..Query::default()
+            };
+            let mut out = Reporting {
+                kept: Vec::new(),
+                tell: tell.clone(),
+            };
+            let result = follow_sessions(
+                first,
+                &mut watch,
+                &query,
+                &PLAIN,
+                &mut out,
+                &mut |note| {
+                    heard(&note);
+                    tell.send(Step::Noted(note)).unwrap_or_default();
+                },
+                &mut more,
+            );
+            (out.kept, result)
+        },
+        || {
+            let told: Vec<String> = steps
+                .try_iter()
+                .map(|step| match step {
+                    Step::Noted(note) => format!("noted {note:?}"),
+                    Step::Shown(text) => format!("showed {text:?}"),
+                })
+                .collect();
+            let follower = if told.is_empty() {
+                "the follower told nothing".to_owned()
+            } else {
+                format!("the follower {}", told.join(", then "))
+            };
+            let others = beside();
+            if others.is_empty() {
+                follower
+            } else {
+                format!("{follower}; {others}")
+            }
+        },
+    );
+    let notes = steps
+        .try_iter()
+        .filter_map(|step| match step {
+            Step::Noted(note) => Some(note),
+            Step::Shown(_) => None,
+        })
+        .collect();
+    Followed {
+        out: String::from_utf8_lossy(&kept).into_owned(),
+        result,
+        notes,
+    }
+}
+
+/// Whether the second fake session listens yet, for a failure's message.
+fn listens(listening: &AtomicBool) -> String {
+    if listening.load(Ordering::SeqCst) {
+        "the second session listens".to_owned()
+    } else {
+        "the second session has not started".to_owned()
+    }
 }
 
 #[test]
 fn waits_following_goes_on_to_the_next_session() {
-    let (runtime, dir, mut watch) = watched();
+    let (runtime, dir, watch) = watched();
     let first = FakeSession::start(
         &dir,
         "wayland-1",
         [line("a"), CAUGHT_UP.to_owned(), line("b")].concat().into(),
     );
-    let next = std::thread::spawn(move || {
+    let listening = Arc::new(AtomicBool::new(false));
+    let tell_listening = Arc::clone(&listening);
+    let second = std::thread::spawn(move || {
         assert_eq!(first.request(), "{\"request\":\"log\",\"follow\":true}\n");
-        FakeSession::start(
+        let next = FakeSession::start(
             &dir,
             "wayland-1",
             [line("c"), CAUGHT_UP.to_owned(), line("d")].concat().into(),
-        )
-        .request()
+        );
+        tell_listening.store(true, Ordering::SeqCst);
+        next.request()
     });
-    let mut notes = Vec::new();
     let mut sessions = 0;
-    let (out, result) = follow(
-        runtime.path(),
-        "wayland-1",
-        &mut watch,
-        &mut |note| notes.push(note),
-        &mut || {
+    let Followed { out, result, notes } = followed_on_a_thread(
+        "the follower of two sessions",
+        Some((runtime.path().to_owned(), "wayland-1")),
+        watch,
+        |_| {},
+        move || {
             sessions += 1;
             sessions < 2
         },
+        || listens(&listening),
     );
     assert_ok!("the followed sessions", result);
-    assert_some!("the second session's request", next.join().ok());
+    let request = finished(
+        "the second session's wait for its request",
+        move || second.join().expect("the sessions' thread ran"),
+        || listens(&listening),
+    );
+    assert_eq!(request, "{\"request\":\"log\",\"follow\":true}\n");
     assert_eq!(
         out,
         [shown("a"), shown("b"), shown("c"), shown("d")].concat()
@@ -503,7 +621,7 @@ fn waits_following_goes_on_to_the_next_session() {
 
 #[test]
 fn waits_following_with_no_session_waits_for_the_first_to_start() {
-    let (runtime, dir, mut watch) = watched();
+    let (runtime, dir, watch) = watched();
     let (waiting, heard) = mpsc::channel();
     // The session starts once the follower says it waits, with a name that
     // is not the terminal's display, as a nested session's seen from the
@@ -517,18 +635,17 @@ fn waits_following_with_no_session_waits_for_the_first_to_start() {
         )
         .request()
     });
-    let mut notes = Vec::new();
-    let (out, result) = follow(
-        runtime.path(),
-        "wayland-1",
-        &mut watch,
-        &mut |note| {
-            if matches!(&note, Note::Notice(text) if text.contains("waiting for one")) {
+    let Followed { out, result, notes } = followed_on_a_thread(
+        "the follower's wait for the first session",
+        Some((runtime.path().to_owned(), "wayland-1")),
+        watch,
+        move |note| {
+            if matches!(note, Note::Notice(text) if text.contains("waiting for one")) {
                 waiting.send(()).unwrap_or_default();
             }
-            notes.push(note);
         },
-        &mut || false,
+        || false,
+        String::new,
     );
     assert_ok!("the followed session", result);
     assert_some!("the session's request", session.join().ok());
@@ -539,4 +656,35 @@ fn waits_following_with_no_session_waits_for_the_first_to_start() {
             "no session is running; waiting for one to start".to_owned()
         )]
     );
+}
+
+#[test]
+fn waits_following_finds_a_session_that_started_before_its_watch() {
+    let runtime = assert_ok!("the runtime folder", tempfile::tempdir());
+    let dir = runtime.path().join("wmonad");
+    // The session starts after the search for one found none, and before
+    // the follower's watch: it makes no event the watch could see.
+    let session = FakeSession::start(
+        &dir,
+        "wayland-1",
+        [line("a"), CAUGHT_UP.to_owned()].concat().into(),
+    );
+    let watch = assert_ok!("the watch", SessionWatch::new(&dir));
+    let Followed { out, result, notes } = followed_on_a_thread(
+        "the follower's wait for the session",
+        None,
+        watch,
+        |_| {},
+        || false,
+        String::new,
+    );
+    assert_ok!("the followed session", result);
+    assert_eq!(out, shown("a"));
+    assert_eq!(
+        notes,
+        [Note::Notice(
+            "no session is running; waiting for one to start".to_owned()
+        )]
+    );
+    assert_eq!(session.request(), "{\"request\":\"log\",\"follow\":true}\n");
 }
