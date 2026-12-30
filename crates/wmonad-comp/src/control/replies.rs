@@ -2,11 +2,16 @@
 //! reply it comes to. The socket's transport, clients and backpressure are
 //! in [`super`]; the requests' wire format is in [`super::protocol`].
 
+use std::path::PathBuf;
+
 use serde_json::{Value, json};
 use tracing::info;
 
 use super::Outcome;
 use super::protocol::{LogLevel, Refusal, Request};
+use super::trace::{
+    Source, TraceError, TraceHeader, TraceSnapshot, Traces, refusal as trace_refusal, trace_dir,
+};
 use crate::state::Comp;
 
 /// Carry out `request` and return what it comes to.
@@ -24,6 +29,9 @@ pub(super) fn reply(request: Request, comp: &mut Comp) -> Outcome {
         Request::Settled => json!({"reply": "settled"}),
         Request::LogLevel(change) => comp.log_level(&change),
         Request::Log(how, filter) => return Outcome::Follow(how, filter),
+        // A dump writes on a thread: `Client::answer` starts it and
+        // replies once the file is written.
+        Request::DumpTrace => return comp.dump_trace(),
     })
 }
 
@@ -93,6 +101,62 @@ impl Comp {
             .collect();
         json!({"reply": "dump-state", "outputs": outputs, "windows": windows})
     }
+}
+
+impl Comp {
+    /// Start a `dump-trace`: the snapshot of the ring and the folder it
+    /// goes to, written on a thread. Refused while another dump writes,
+    /// or when there is no folder for it.
+    fn dump_trace(&mut self) -> Outcome {
+        if self.trace.writing {
+            return Outcome::Reply(trace_refusal(&TraceError::Busy));
+        }
+        match trace_folder(&self.trace) {
+            Ok(dir) => {
+                self.trace.writing = true;
+                Outcome::Dump(self.trace_snapshot(), dir)
+            }
+            Err(err) => Outcome::Reply(trace_refusal(&err)),
+        }
+    }
+
+    /// The flight recorder's snapshot, with the header of the versions.
+    /// It shares the ring's bytes, so recording goes on while the dump
+    /// writes it on a thread.
+    fn trace_snapshot(&self) -> TraceSnapshot {
+        let agreed = self.joined_wm().map(|session| {
+            let ack = session.ack();
+            format!("{}.{}", ack.major, ack.minor)
+        });
+        let taken = self.wm.recorder.wall().as_millisecond();
+        TraceSnapshot {
+            header: TraceHeader {
+                source: Source::Recorded,
+                compositor: crate::version::COMPOSITOR.to_owned(),
+                protocol: format!(
+                    "{}.{}",
+                    wmonad_proto::generated::version::MAJOR,
+                    wmonad_proto::generated::version::MINOR
+                ),
+                agreed,
+                taken_ms: u64::try_from(taken).unwrap_or(0),
+            },
+            entries: self.wm.recorder.snapshot(),
+        }
+    }
+}
+
+/// The traces folder: the one a test set, else the one the environment
+/// names, as the session logs' folder is found.
+fn trace_folder(traces: &Traces) -> Result<PathBuf, TraceError> {
+    if let Some(dir) = &traces.dir {
+        return Ok(dir.clone());
+    }
+    trace_dir(
+        std::env::var_os("XDG_STATE_HOME").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+    )
+    .ok_or(TraceError::NoStateDir)
 }
 
 /// A rectangle as `{"x","y","width","height"}`.

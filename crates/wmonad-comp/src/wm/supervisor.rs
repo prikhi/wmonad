@@ -42,9 +42,10 @@ use wmonad_proto::generated::session::{
 use super::exchange::Agreed;
 use super::output::WmOutput;
 use super::start::{
-    HelloSide, StartFailure, StartTimes, WmStart, kill_and_reap, start_wm, terminate, when_exited,
+    HelloSide, StartError, StartFailure, StartTimes, WmStart, kill_and_reap, start_wm, terminate,
+    when_exited,
 };
-use super::tap::Tap;
+use super::tap::{Marker, Tap};
 use crate::log::Clock;
 
 /// A WM program and its arguments: one link of the fallback chain.
@@ -397,26 +398,46 @@ fn start<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
     };
     let ended = Rc::clone(supervisor);
     let sent = start;
+    let spawn = start.spawn;
     let begun = start_wm(
         &handle,
         &command.program,
         &command.args,
         &output,
         times,
-        HelloSide { ours, start, tap },
+        HelloSide {
+            ours,
+            start,
+            tap: Rc::clone(&tap),
+        },
         move |end, at_end| started(&ended, link, sent, end, at_end),
     );
     match begun {
         // The schema counts the WMs started, so a spawn that failed takes
         // no number.
         Ok(()) => {
+            tap.marker(Marker::WmSpawned { spawn });
             let mut state = supervisor.state.borrow_mut();
             state.spawns += 1;
             state.phase = Phase::Starting;
         }
         Err(err) => {
             warn!(%err, link, "the WM could not start");
+            mark_spawned_and_exited(&tap, spawn, &err);
             failed(supervisor);
+        }
+    }
+}
+
+/// Mark a start that failed after spawning: `start_wm` killed and
+/// reaped the WM, so its spawn and exit both happened, while a
+/// spawn failure started nothing.
+fn mark_spawned_and_exited(tap: &Rc<dyn Tap>, spawn: u32, err: &StartError) {
+    match err {
+        StartError::Spawn(_) => {}
+        StartError::Pidfd(_) | StartError::Exchange(_) => {
+            tap.marker(Marker::WmSpawned { spawn });
+            tap.marker(Marker::WmExited { spawn });
         }
     }
 }
@@ -441,7 +462,7 @@ fn started<D: 'static>(
         WmStart::Joined(joined) => {
             let stop = stopper(supervisor, &joined.pidfd);
             let ours = stopper(supervisor, &joined.pidfd);
-            if !watch(supervisor, joined.child, joined.pidfd) {
+            if !watch(supervisor, joined.child, joined.pidfd, start.spawn) {
                 return;
             }
             if supervisor.state.borrow().planned {
@@ -466,13 +487,27 @@ fn started<D: 'static>(
             );
         }
         WmStart::Failed(_) if take_planned(supervisor) => {
+            supervisor
+                .state
+                .borrow()
+                .settings
+                .tap
+                .marker(Marker::WmExited { spawn: start.spawn });
             info!("starting the WM again for its restart");
             schedule(supervisor);
         }
-        WmStart::Failed(failure) => match failure.why {
-            StartFailure::Refused(_) => step_down(supervisor),
-            StartFailure::Hello(_) => failed(supervisor),
-        },
+        WmStart::Failed(failure) => {
+            supervisor
+                .state
+                .borrow()
+                .settings
+                .tap
+                .marker(Marker::WmExited { spawn: start.spawn });
+            match failure.why {
+                StartFailure::Refused(_) => step_down(supervisor),
+                StartFailure::Hello(_) => failed(supervisor),
+            }
+        }
     }
 }
 
@@ -495,20 +530,46 @@ fn stopper<D: 'static>(supervisor: &Rc<Supervisor<D>>, pidfd: &OwnedFd) -> WmSto
 /// Reap the joined WM once its pidfd says it exited, and count that as a
 /// failure, unless it ended for a restart. Whether the WM is watched: one
 /// that cannot be is killed, reaped and counted as a failure here.
-fn watch<D: 'static>(supervisor: &Rc<Supervisor<D>>, child: Child, pidfd: OwnedFd) -> bool {
+fn watch<D: 'static>(
+    supervisor: &Rc<Supervisor<D>>,
+    child: Child,
+    pidfd: OwnedFd,
+    spawn: u32,
+) -> bool {
     let handle = supervisor.state.borrow().handle.clone();
     let pid = child.id();
     let exited = Rc::clone(supervisor);
     let watched = when_exited(&handle, child, pidfd, move |reaped, _| match reaped {
         Ok(status) if take_planned(&exited) => {
+            exited
+                .state
+                .borrow()
+                .settings
+                .tap
+                .marker(Marker::WmExited { spawn });
             info!(pid, %status, "the WM exited for its restart");
             schedule(&exited);
         }
         Ok(status) => {
+            exited
+                .state
+                .borrow()
+                .settings
+                .tap
+                .marker(Marker::WmExited { spawn });
             warn!(pid, %status, "the WM exited");
             failed(&exited);
         }
-        Err(err) => error!(pid, %err, "could not reap the WM; it is no longer watched"),
+        Err(err) => {
+            // Its pidfd woke, so it exited; only reaping failed.
+            exited
+                .state
+                .borrow()
+                .settings
+                .tap
+                .marker(Marker::WmExited { spawn });
+            error!(pid, %err, "could not reap the WM; it is no longer watched");
+        }
     });
     match watched {
         Ok(()) => true,
@@ -517,6 +578,12 @@ fn watch<D: 'static>(supervisor: &Rc<Supervisor<D>>, child: Child, pidfd: OwnedF
             // could not be restarted.
             warn!(pid, %err, "could not watch the WM; killing it");
             let _ = kill_and_reap(&mut running);
+            supervisor
+                .state
+                .borrow()
+                .settings
+                .tap
+                .marker(Marker::WmExited { spawn });
             failed(supervisor);
             false
         }
@@ -545,6 +612,7 @@ fn step_down<D: 'static>(supervisor: &Rc<Supervisor<D>>) {
         let mut state = supervisor.state.borrow_mut();
         state.link += 1;
         state.failures.clear();
+        state.settings.tap.marker(Marker::Fallback);
         state.link
     };
     warn!(link, "stepping down to the next WM of the chain");
@@ -566,7 +634,64 @@ fn give_up<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
 
 #[cfg(test)]
 mod tests {
+    use std::io;
+
+    use super::super::WmSpawnError;
+    use super::super::exchange::ExchangeError;
+    use super::super::tap::Direction;
     use super::*;
+
+    /// A tap that keeps each marker it is told.
+    #[derive(Debug, Default)]
+    struct RecordingTap {
+        markers: Rc<RefCell<Vec<Marker>>>,
+    }
+
+    impl Tap for RecordingTap {
+        fn bytes(&self, _spawn: u32, _direction: Direction, _bytes: &[u8]) {}
+
+        fn marker(&self, marker: Marker) {
+            self.markers.borrow_mut().push(marker);
+        }
+    }
+
+    fn recording_tap() -> (Rc<dyn Tap>, Rc<RefCell<Vec<Marker>>>) {
+        let markers = Rc::new(RefCell::new(Vec::new()));
+        let tap: Rc<dyn Tap> = Rc::new(RecordingTap {
+            markers: Rc::clone(&markers),
+        });
+        (tap, markers)
+    }
+
+    #[test]
+    fn a_start_that_never_spawned_marks_no_spawn_or_exit() {
+        let (tap, markers) = recording_tap();
+        mark_spawned_and_exited(
+            &tap,
+            4,
+            &StartError::Spawn(WmSpawnError::Spawn(io::Error::other("no such WM"))),
+        );
+        assert!(markers.borrow().is_empty(), "{:?}", markers.borrow());
+    }
+
+    #[test]
+    fn a_start_that_spawned_and_then_failed_marks_spawn_and_exit() {
+        for err in [
+            StartError::Pidfd(io::Error::other("no pidfd")),
+            StartError::Exchange(ExchangeError::NonBlocking(io::Error::other("no socket"))),
+        ] {
+            let (tap, markers) = recording_tap();
+            mark_spawned_and_exited(&tap, 4, &err);
+            assert_eq!(
+                *markers.borrow(),
+                [
+                    Marker::WmSpawned { spawn: 4 },
+                    Marker::WmExited { spawn: 4 }
+                ],
+                "{err:?}"
+            );
+        }
+    }
 
     const fn at(seconds: u64) -> Duration {
         Duration::from_secs(seconds)

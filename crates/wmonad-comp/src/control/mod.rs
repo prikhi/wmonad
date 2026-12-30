@@ -13,6 +13,7 @@
 mod follower;
 mod protocol;
 mod replies;
+pub(crate) mod trace;
 
 use std::cell::RefCell;
 use std::ffi::{OsStr, OsString};
@@ -29,6 +30,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::net::sockopt::socket_peercred;
 use serde_json::{Value, json};
+use smithay::reexports::calloop::channel;
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{
@@ -40,6 +42,7 @@ use tracing::{debug, info, warn};
 use self::follower::SocketFollower;
 use self::protocol::{MAX_LINE, Refusal, Request};
 use self::replies::reply;
+use self::trace::{TraceError, TraceSnapshot, refusal as trace_refusal, write_trace_file};
 use crate::log::{Directives, Follow, FollowError, FollowerId};
 use crate::nonblocking::{self, Got, Sent};
 use crate::private_dir::{Existing, Parents, PrivateDirError, private_dir};
@@ -250,7 +253,7 @@ fn admit(
         input: Vec::new(),
         output: Vec::new(),
         closing: false,
-        waiting: false,
+        pending: None,
         slot: Some(Slot::take(clients)),
         token: None,
         resuming: false,
@@ -302,6 +305,15 @@ impl Drop for Slot {
     }
 }
 
+/// Why a client's reply waits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pending {
+    /// A `settled` request waits for the compositor to settle.
+    Settled,
+    /// A `dump-trace` request writes its file on a thread.
+    Dump,
+}
+
 /// A connected client: what it sent that has no newline yet, and the
 /// replies it has not read.
 struct Client {
@@ -313,9 +325,10 @@ struct Client {
     output: Vec<u8>,
     /// The client hung up or was refused. Close once the replies are out.
     closing: bool,
-    /// A `settled` request waits for its reply. The lines after it wait
-    /// too, so the replies keep the order of the requests.
-    waiting: bool,
+    /// A reply waits for the compositor to settle or for a dump's
+    /// file to be written. The lines after it wait too, so the replies
+    /// keep the order of the requests.
+    pending: Option<Pending>,
     /// The client's place among the connected ones, until a log follower
     /// takes the connection over.
     slot: Option<Slot>,
@@ -334,11 +347,12 @@ impl Drop for Client {
     }
 }
 
-/// What a request comes to: a reply, or a log follower that takes the
-/// connection over.
+/// What a request comes to: a reply, a log follower that takes the
+/// connection over, or a trace dump that writes on a thread.
 enum Outcome {
     Reply(Value),
     Follow(Follow, Option<Directives>),
+    Dump(TraceSnapshot, PathBuf),
 }
 
 /// The control clients whose `settled` request waits for the compositor to
@@ -373,7 +387,7 @@ impl Client {
         }
         // A reply that waits for a client gone for good would hold its
         // place among the clients for as long as the WM takes.
-        if self.waiting && self.closing && hung_up(&stream) {
+        if self.pending.is_some() && self.closing && hung_up(&stream) {
             debug!("dropped a control client that hung up while its reply waited");
             return PostAction::Remove;
         }
@@ -397,7 +411,7 @@ impl Client {
 
     /// Whether the client hung up or was refused, and every reply is out.
     const fn done(&self) -> bool {
-        self.closing && !self.waiting && self.output.is_empty()
+        self.closing && self.pending.is_none() && self.output.is_empty()
     }
 
     /// Answer the `settled` request that waits, now that the compositor
@@ -405,10 +419,10 @@ impl Client {
     /// the client can take. A client that is done closes on its next event,
     /// which its read of the reply brings, as that frees room to write.
     fn settle(&mut self, me: &Weak<RefCell<Self>>, session: &mut Session) {
-        if !self.waiting {
+        if self.pending != Some(Pending::Settled) {
             return;
         }
-        self.waiting = false;
+        self.pending = None;
         self.queue(&json!({"reply": "settled"}));
         self.answer_input(me, session);
         let stream = Rc::clone(&self.stream);
@@ -511,7 +525,7 @@ impl Client {
         // Lines are read by a cursor and drained once, so a read of many
         // short lines costs its length, not its length squared.
         let mut start = 0;
-        while !self.waiting
+        while self.pending.is_none()
             && let Some(len) = self.input[start..].iter().position(|byte| *byte == b'\n')
         {
             let line = self.input[start..start + len].to_vec();
@@ -524,7 +538,7 @@ impl Client {
             }
         }
         self.input.drain(..start);
-        if self.waiting {
+        if self.pending.is_some() {
             return;
         }
         if self.input.len() > MAX_LINE || (self.closing && !self.input.is_empty()) {
@@ -542,7 +556,7 @@ impl Client {
         let reply = match Request::decode(line) {
             Ok(Request::Settled) if !session.comp.settled() => {
                 debug!("control request: settled, which waits for the WM");
-                self.waiting = true;
+                self.pending = Some(Pending::Settled);
                 session.comp.settling.0.push(Weak::clone(me));
                 return;
             }
@@ -557,6 +571,10 @@ impl Client {
                             refusal.reply()
                         }
                     },
+                    Outcome::Dump(snapshot, dir) => {
+                        self.start_dump(me, snapshot, dir, session);
+                        return;
+                    }
                 }
             }
             Err(refusal) => {
@@ -620,6 +638,65 @@ impl Client {
         self.closing = true;
         self.input.clear();
         Ok(())
+    }
+
+    /// Write `snapshot` to `dir` on a thread, then reply with the file's
+    /// path. The event loop never waits on the file: recording goes on
+    /// while the thread writes, and the reply comes on a later turn. The
+    /// replies to the lines after the request wait for it, so they keep
+    /// the order of the requests.
+    fn start_dump(
+        &mut self,
+        me: &Weak<RefCell<Self>>,
+        snapshot: TraceSnapshot,
+        dir: PathBuf,
+        session: &mut Session,
+    ) {
+        let (sender, receiver) = channel::sync_channel(1);
+        let me = Weak::clone(me);
+        let inserted = self.handle.insert_source(
+            receiver,
+            move |event: channel::Event<Result<PathBuf, TraceError>>, (), later: &mut Session| {
+                let channel::Event::Msg(written) = event else {
+                    return;
+                };
+                later.comp.trace.writing = false;
+                let reply = match written {
+                    Ok(path) => {
+                        info!(path = %path.display(), "wrote a flight-recorder trace");
+                        json!({"reply": "dump-trace", "path": path.to_string_lossy()})
+                    }
+                    Err(err) => {
+                        warn!(%err, "could not write a flight-recorder trace");
+                        trace_refusal(&err)
+                    }
+                };
+                let Some(client) = me.upgrade() else {
+                    return;
+                };
+                let mut client = client.borrow_mut();
+                client.pending = None;
+                client.queue(&reply);
+                client.answer_input(&me, later);
+                // This source runs apart from the client's own, so flush
+                // what was queued instead of waiting for its next event.
+                let stream = Rc::clone(&client.stream);
+                client.flush(&stream).ok();
+            },
+        );
+        if let Err(err) = inserted {
+            session.comp.trace.writing = false;
+            self.queue(&trace_refusal(&TraceError::Write {
+                path: dir,
+                source: io::Error::other(err.error.to_string()),
+            }));
+            return;
+        }
+        self.pending = Some(Pending::Dump);
+        std::thread::spawn(move || {
+            // The reply's source is gone only when the compositor is.
+            let _sent = sender.send(write_trace_file(&dir, &snapshot));
+        });
     }
 
     /// Queue `reply` as one line.

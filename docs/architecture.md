@@ -295,6 +295,7 @@ packaged.
 | `wmonad msg dump-state` | compositor: its outputs and windows, with their places and sizes, as JSON | M0 |
 | `wmonad msg log-level [DIRECTIVES...] [--reset]` | compositor: prints, changes or resets the live log filter | M0 |
 | `wmonad msg settled` | compositor: replies once nothing the WM decides is pending | M0 |
+| `wmonad msg dump-trace` | compositor: writes the flight recorder's ring to a trace file and replies with its path | M1 |
 | `wmonad msg errors` | compositor: lists the diagnostic ring, errors and warnings, newest last | M1 |
 | `wmonad log [--follow] [--filter DIRECTIVES] [--json] [--last N] [--since SPAN] [--event N] [--since-event N] [--window N]` | front door: `execve`s `wmonad-compositor log`, which shows the running session's log through the control socket, or the last session's file. The journal comes with M4b | M0 |
 | `wmonad build [--json]` | front door. The compositor runs it on mod+q | M0 (store M2) |
@@ -722,30 +723,98 @@ File reads and command output also come back as events. All of these
 ship in M0, because adding them later breaks every config that reads time
 through `IO`.
 
-Recording happens in the compositor's framing module. Both directions
-pass through it, the magic and the hello frames included, and it
-survives a WM crash. It has two modes:
+Recording happens in the compositor's tap, the one point every byte
+between the compositor and its WMs passes. Both directions go through
+it, the magic and the hello frames included. The tap outlives every WM,
+so the recorder hears a WM's exit and the next WM. Each run of bytes
+comes with the spawn number of its WM, the one its `SessionStart`
+sends it. Two WMs can move bytes at once, since the WM before a restart
+keeps its session until the next one joins, and the spawn number keeps
+their streams apart. The WM's stdout and stderr are not recorded: the
+log hub has them.
 
-- a **flight recorder**: a ring buffer, dumped on a crash, deadline miss,
-  invariant failure or request
-- a **full record** mode
+The flight recorder is on in every session, from its start, with no
+switch: a trace must already hold the cycles before a bug that nobody
+saw coming. It is a ring with two byte budgets, fixed pilot values the
+owner set on #61:
 
-Trace files are CBOR sequences of:
+- 16 MiB of frames to and from the WM, the magic included
+- 4 MiB of the WM's `LogBatch` frames, under their own budget, so a
+  log flood cannot push the cycles out
 
-- a header: versions, the agreed protocol version, config hash, GHC and RTS
-  flags, `rng_seed`, outputs
-- frames stored verbatim with timestamps
-- markers: WM spawn and exit, fallbacks, deadline misses
+Within each budget the oldest entries go first. `LogFilterSet` is an
+input and counts with the frames. A frame bigger than its budget keeps
+no bytes: a note names its type number and its length, since a cut
+frame cannot be replayed. Notes, which hold no bytes, keep the newest
+1024. Bytes that do not frame, such as a bad magic or a length over the
+cap, end the WM's session. The recorder keeps their first 4 KiB and
+nothing more of that stream. Every entry carries its time on the
+compositor's clock, the one that times the cycles' `now`. Markers
+record what the compositor knows that is not bytes on the socket: a
+WM's spawn and exit, a fallback step and a deadline miss. These values
+are fixed: the compositor's ring has no config value, and a dump that
+misses what went wrong is the tripwire below that raises them.
 
-Verbatim bytes keep old traces readable with the codec of their recorded
-version.
+`wmonad msg dump-trace` writes the ring to a `.wmtrace` file in
+`$XDG_STATE_HOME/wmonad/traces/`, beside the session logs, and replies
+with its path. It works with no WM joined: an empty ring writes the
+header alone. The dump takes a snapshot on the event loop, which
+shares the ring's bytes, and writes it on a thread. So recording never
+stops for a dump, and the event loop never waits on the file. One dump
+writes at a time: a request while one writes is refused, and says to
+ask again once the first has replied. The file is written under a
+`.part` name and renamed when whole, so a failed write leaves no
+trace. A failure replies with a refusal that says what to do.
+
+The file is named `trace-MS.wmtrace`, MS being when the snapshot was
+taken, in milliseconds since the Unix epoch. The folder keeps the
+newest five of the traces the compositor named. A trace you rename
+stays, and a part that a stopped compositor left is removed. Only a
+request dumps for now: a dump on a crash, a deadline miss or an
+invariant failure, and a full record mode, are not built.
+
+A trace file is a CBOR sequence. Its first item is the header, a map:
+
+| Key | Value |
+| --- | --- |
+| `format` | the trace format version, 1 |
+| `source` | `recorded` for a dump, `synthetic` for a trace a test or tool made (`docs/agents/testing.md`) |
+| `compositor` | the compositor's build |
+| `protocol` | the protocol version the compositor speaks, `major.minor` |
+| `agreed` | the version agreed with the joined WM, or null with none |
+| `taken` | when the snapshot was taken, in milliseconds since the Unix epoch |
+
+The config hash, GHC and RTS flags are not in the header: the WM sends
+none of them yet. The `rng_seed` and the outputs are in the recorded
+frames, so the header does not repeat them. Each item after the header
+is an entry, an array of its kind, its time in milliseconds on the
+compositor's clock, then what the kind carries:
+
+| Entry | Its items |
+| --- | --- |
+| `magic`, `frame`, `unframed` | the spawn number, `to-wm` or `from-wm`, the bytes verbatim |
+| `oversized` | the spawn number, the direction, the type number, the body's length |
+| `spawned`, `exited` | the spawn number |
+| `fallback` | nothing more |
+| `deadline-miss` | the spawn number, the cycle's number |
+
+Verbatim bytes keep old traces readable with the codec of their
+recorded version.
+
+Tripwire (#146): if, by the M3 close, no bug was diagnosed from a
+recorded trace, stop extending the recorder. Tripwire for the
+budgets: a dumped trace that no longer holds the cycle that went
+wrong raises them.
 
 ### 4.7 Backpressure
 
 Every queue is bounded, and nothing blocks the compositor's event loop.
 No log source gets a share of the ring or of a sink's queue: a source
 that obeys a filter is bounded where it listens, and any other only by
-the caps below (ADR 0038).
+the caps below (ADR 0038). The flight recorder's log budget is the
+owner's ruling on #61, not a share of the log ring: ADR 0038's rule is
+about the log ring, and the recorder keeps log frames apart so a log
+flood cannot push the cycles out.
 
 | Where | Bound | On overflow |
 | --- | --- | --- |
@@ -758,6 +827,10 @@ the caps below (ADR 0038).
 | Each log sink's queue, one thread per sink | 8192 records or 4 MiB | drop oldest, then a `comp.log` warning with the count |
 | Control socket clients | per-client buffer | drop the client |
 | Log followers | per-follower queue that holds the whole ring | drop oldest, then a `{"log":"dropped","count":N}` line |
+| Flight recorder frames | 16 MiB | drop oldest frame |
+| Flight recorder log frames (`LogBatch`) | 4 MiB | drop oldest log frame |
+| Flight recorder notes, markers and oversized frames | 1024 | drop oldest note |
+| Trace dumps writing | one | refuse the request, which says to ask again |
 
 ## 5. The Haskell model
 
@@ -2031,6 +2104,7 @@ allowed in the object yet:
 | `{"request":"dump-state"}` | `{"reply":"dump-state","outputs":[...],"windows":[...]}` |
 | `{"request":"log-level"}`, with `"set":"comp.input=debug"` or `"reset":true` | `{"reply":"log-level","directives":"info,comp.input=debug"}`, the live filter after the change |
 | `{"request":"settled"}` | `{"reply":"settled"}`, once nothing the WM decides is pending |
+| `{"request":"dump-trace"}` | `{"reply":"dump-trace","path":"$XDG_STATE_HOME/wmonad/traces/trace-….wmtrace"}`, once the flight recorder's ring is written to that file |
 | `{"request":"log"}`, with `"follow":true`, and `"filter":"wm.layout=trace"` | each record the log ring holds, as the line `latest.jsonl` has; then the connection closes, or, with `follow`, `{"log":"caught-up"}` and each new record; with `filter`, only the records it lets through |
 
 Nothing the WM decides is pending when the joined WM has answered every
@@ -2081,6 +2155,9 @@ KIND is one of these:
   it was.
 - `no-log-filter`: the compositor did not start the process's logging, so
   it has no live filter. Only a test builds one so.
+- `dump-trace`: the traces folder could not be made, the trace file
+  could not be written, or another dump is writing. The reply says what
+  to do.
 
 Blank lines get no reply. A client with more than 1 MiB of unread replies
 has stopped reading, and the compositor drops it. It also drops a client

@@ -23,6 +23,7 @@ use super::exchange::Agreed;
 use super::hello::ours;
 use super::log_relay::LogRelay;
 use super::rebuild::Rebuild;
+use super::recorder::{Budgets, Recorder};
 use super::saved::SavedState;
 use super::session::{Carried, SessionReport, WmSession};
 use super::start::StartTimes;
@@ -53,6 +54,12 @@ pub(crate) struct WmLink {
     rebuild: Option<Rebuild<Session>>,
     /// Hears every byte between the compositor and its WMs.
     pub(crate) tap: Rc<TapSlot>,
+    /// The flight recorder the tap fills, on from the session's start.
+    pub(crate) recorder: Rc<Recorder>,
+    /// The compositor's clock: it times the recorder's entries, the
+    /// supervised WMs' session starts and their cycles, so a trace's times
+    /// read against the cycles' `now`.
+    clock: SystemClock,
     /// Numbers the cycles of every WM that joins, so a cycle's number is
     /// unique in the compositor's session.
     cycles: CycleCounter,
@@ -67,6 +74,9 @@ pub(crate) struct WmLink {
 
 impl Default for WmLink {
     fn default() -> Self {
+        let clock = SystemClock::new();
+        let recorder = Rc::new(Recorder::new(Budgets::default(), clock));
+        let tap = TapSlot::new(Rc::<Recorder>::clone(&recorder));
         Self {
             session: None,
             stop: None,
@@ -74,7 +84,9 @@ impl Default for WmLink {
             restarter: None,
             restarting: false,
             rebuild: None,
-            tap: TapSlot::new(),
+            tap,
+            recorder,
+            clock,
             cycles: CycleCounter::default(),
             saved: SavedState::default(),
             log: LogRelay::default(),
@@ -287,7 +299,7 @@ impl Comp {
         let tap: Rc<dyn Tap> = Rc::<TapSlot>::clone(&self.wm.tap);
         let output = WmOutput::of(self.log_hub.as_ref(), self.log_filter.as_ref());
         self.wm.supervising = true;
-        let clock = SystemClock::new();
+        let clock = self.wm.clock;
         let joining = handle.clone();
         let times = StartTimes::default();
         let restarter = supervise(

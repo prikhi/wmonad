@@ -6,6 +6,7 @@
 //! headless compositor whose clock moved ends a hung WM's session too.
 //! Every test here captures the log, so they keep a binary of their own.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use serde_json::json;
@@ -13,12 +14,14 @@ use test_assert::{assert_matches, assert_one};
 use wmonad_comp::log::Value;
 use wmonad_comp::wm::deadline::Hung;
 use wmonad_comp::wm::session::{SessionEnd, SessionReport};
+use wmonad_comp::wm::tap::Marker;
 use wmonad_proto::generated::session::ManageStart;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::Fixture;
 use wmonad_test_support::log::{capturing, fields_of};
+use wmonad_test_support::tap::RecordingTap;
 use wmonad_test_support::wm::FakeWm;
-use wmonad_test_support::wm::session::{SessionRun, closed};
+use wmonad_test_support::wm::session::{SPAWN, SessionRun, closed};
 
 const fn ms(millis: u64) -> Duration {
     Duration::from_millis(millis)
@@ -121,6 +124,34 @@ fn waits_the_third_soft_miss_within_ten_seconds_ends_the_session() {
         assert_eq!(
             fields_of(hub, "the WM missed the cycle's soft deadline", "waited_ms"),
             [Value::Uint(150), Value::Uint(150)]
+        );
+    });
+}
+
+#[test]
+fn waits_the_third_soft_miss_within_ten_seconds_marks_each_miss() {
+    capturing("warn", |_| {
+        let tap = Rc::new(RecordingTap::default());
+        let mut run = SessionRun::tapped(Vec::new(), Rc::<RecordingTap>::clone(&tap));
+        let mut seqs = Vec::new();
+        for window in 1..=2 {
+            let start = next_cycle(&mut run, window);
+            seqs.push(start.seq);
+            run.clock.advance(ms(150));
+            check(&mut run);
+            answer(&mut run, &start);
+            run.clock.advance(ms(3000));
+        }
+        let third = next_cycle(&mut run, 3);
+        seqs.push(third.seq);
+        run.clock.advance(ms(150));
+        check(&mut run);
+        assert_eq!(
+            tap.marks(),
+            seqs.into_iter()
+                .map(|seq| Marker::DeadlineMiss { spawn: SPAWN, seq })
+                .collect::<Vec<_>>(),
+            "each soft miss, the third included, marks the tap"
         );
     });
 }

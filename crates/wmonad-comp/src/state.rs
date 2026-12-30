@@ -63,6 +63,8 @@ pub(crate) struct Comp {
     pub(crate) windows: Windows,
     /// The WM's session and what keeps a WM running.
     pub(crate) wm: WmLink,
+    /// Where `dump-trace` writes, and whether a dump is writing.
+    pub(crate) trace: crate::control::trace::Traces,
     /// The control clients waiting for the compositor to settle.
     pub(crate) settling: Settling,
     /// Kept alive for the `wl_output` and `xdg_output` globals.
@@ -119,6 +121,7 @@ impl Comp {
             log_hub: None,
             windows: Windows::default(),
             wm: WmLink::default(),
+            trace: crate::control::trace::Traces::default(),
             settling: Settling::default(),
         })
     }

@@ -22,6 +22,7 @@ pub mod log;
 pub(crate) mod log_relay;
 pub mod output;
 pub mod rebuild;
+pub mod recorder;
 pub mod saved;
 pub mod session;
 pub mod start;

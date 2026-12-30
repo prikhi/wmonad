@@ -218,11 +218,11 @@ displayNotLiveFallsBack =
 
 namesRoundTrip :: IO ()
 namesRoundTrip = do
-    map requestNamed ["version", "quit", "dump-state", "log-level", "settled"]
-        @?= map Just [Version, Quit, DumpState, LogLevel ShowLevels, Settled]
-    map requestName [Version, Quit, DumpState, LogLevel ResetLevels, Settled]
-        @?= ["version", "quit", "dump-state", "log-level", "settled"]
-    requestNames @?= ["version", "quit", "dump-state", "log-level", "settled"]
+    map requestNamed ["version", "quit", "dump-state", "log-level", "settled", "dump-trace"]
+        @?= map Just [Version, Quit, DumpState, LogLevel ShowLevels, Settled, DumpTrace]
+    map requestName [Version, Quit, DumpState, LogLevel ResetLevels, Settled, DumpTrace]
+        @?= ["version", "quit", "dump-state", "log-level", "settled", "dump-trace"]
+    requestNames @?= ["version", "quit", "dump-state", "log-level", "settled", "dump-trace"]
     assertNothing "the request of a name that is no request" (requestNamed "exec")
 
 requestLine :: IO ()
@@ -230,6 +230,7 @@ requestLine = do
     encodeRequest Version @?= BC.pack "{\"request\":\"version\"}\n"
     encodeRequest DumpState @?= BC.pack "{\"request\":\"dump-state\"}\n"
     encodeRequest Settled @?= BC.pack "{\"request\":\"settled\"}\n"
+    encodeRequest DumpTrace @?= BC.pack "{\"request\":\"dump-trace\"}\n"
     -- The shapes the compositor reads (docs/architecture.md, section 13).
     encodeRequest (LogLevel ShowLevels) @?= BC.pack "{\"request\":\"log-level\"}\n"
     encodeRequest (LogLevel (SetLevels (T.pack "comp.input=debug")))
