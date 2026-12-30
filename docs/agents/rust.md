@@ -42,8 +42,9 @@ dependency.
 - Every `unsafe` block has a `// SAFETY:` comment saying why it is sound.
   Ask before you add one. Its issue gets the `R-unsafe` label.
 - Only `wmonad-backend` depends on `libc` or calls FFI. The smithay
-  features that `wmonad-comp` turns on bring their own C bindings. Turn on
-  any other feature that brings C bindings only in `wmonad-backend`.
+  features that `wmonad-comp` turns on bring their own C bindings. In a
+  crate that ships, turn on any other feature that brings C bindings only
+  in `wmonad-backend`.
   calloop's `signals`, which brings `nix`, is one such feature. The binary
   hands the backend's safe result to `wmonad-comp`, which never imports
   `wmonad-backend` (`docs/architecture.md`, "Split by safety").
