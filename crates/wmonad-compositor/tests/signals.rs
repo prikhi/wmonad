@@ -59,15 +59,18 @@ fn waits_a_wm_starts_with_no_session_signal_blocked_or_ignored() {
         WatchFlags::CREATE | WatchFlags::MODIFY | WatchFlags::CLOSE_WRITE,
     )
     .expect("watch the masks folder");
-    let script = format!(
-        "grep SigBlk /proc/self/status > {}; grep SigIgn /proc/self/status >> {}",
-        file.display(),
-        file.display()
-    );
     let mut compositor = Binary::spawn(env!("CARGO_BIN_EXE_wmonad-compositor"), |command| {
         command
-            .args(["--headless", "1", "--wm", "/bin/sh", "-c"])
-            .arg(&script);
+            .args([
+                "--headless",
+                "1",
+                "--wm",
+                "/bin/sh",
+                "-c",
+                "grep SigBlk /proc/self/status > \"$1\"; grep SigIgn /proc/self/status >> \"$1\"",
+                "sh",
+            ])
+            .arg(&file);
     });
     compositor.socket(LISTEN_DEADLINE);
     let (blocked, ignored) = masks(&compositor, &watch, &file);
