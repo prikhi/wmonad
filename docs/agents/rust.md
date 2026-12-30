@@ -33,7 +33,9 @@ need no entry.
 `xtask check unsafe-crates` checks it with cargo-geiger when a manifest, the
 lock file or `checks/unsafe-crates.toml` changes.
 
-The allowed crates, each with its reason, are in `checks/unsafe-crates.toml`: add a dependency's entry, with its reason, in the pull request that adds the dependency.
+The allowed crates, each with its reason, are in `checks/unsafe-crates.toml`:
+add a dependency's entry, with its reason, in the pull request that adds the
+dependency.
 
 ## Rules
 
