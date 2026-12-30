@@ -13,7 +13,7 @@ use test_assert::{assert_matches, assert_one};
 use wmonad_comp::log::Value;
 use wmonad_comp::wm::deadline::Hung;
 use wmonad_comp::wm::session::{SessionEnd, SessionReport};
-use wmonad_proto::generated::session::{ManageFinish, ManageStart};
+use wmonad_proto::generated::session::ManageStart;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::Fixture;
 use wmonad_test_support::log::{capturing, fields_of};
@@ -31,18 +31,6 @@ fn next_cycle(run: &mut SessionRun, window: u64) -> ManageStart {
     run.session.push(closed(window));
     run.turn();
     run.wm.read_message()
-}
-
-/// Answer `start` with no command, and wait until the session reported it.
-#[track_caller]
-fn answer(run: &mut SessionRun, start: &ManageStart) {
-    let before = run.reports.len();
-    run.wm.send_message(&ManageFinish {
-        seq: start.seq,
-        commands: Vec::new(),
-        saved_state: None,
-    });
-    run.until_reports(before + 1);
 }
 
 /// Look at the deadlines, as a turn of the compositor's loop does.
@@ -92,7 +80,7 @@ fn waits_an_answer_before_the_hard_deadline_keeps_the_session_and_logs_its_soft_
         check(&mut run);
         run.clock.advance(ms(1350));
         check(&mut run);
-        answer(&mut run, &start);
+        run.answer_empty(&start);
         run.clock.advance(ms(5000));
         check(&mut run);
         assert_matches!("the end after an answer in time", end(&run), None);
@@ -112,7 +100,7 @@ fn waits_the_third_soft_miss_within_ten_seconds_ends_the_session() {
             let start = next_cycle(&mut run, window);
             run.clock.advance(ms(150));
             check(&mut run);
-            answer(&mut run, &start);
+            run.answer_empty(&start);
             run.clock.advance(ms(3000));
         }
         // Positive control: two misses are no hung WM.

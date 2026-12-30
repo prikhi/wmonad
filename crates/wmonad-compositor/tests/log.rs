@@ -13,7 +13,7 @@ use std::process::{ExitStatus, Output};
 use std::sync::Arc;
 use std::time::Duration;
 
-use test_assert::{assert_contains, assert_that};
+use test_assert::{assert_contains, assert_not_contains, assert_that};
 use wmonad_comp::log::{Level, LogRecord};
 use wmonad_test_support::binary::Binary;
 use wmonad_test_support::log::{bare, json_text, plain_text, wall0, write_session_log};
@@ -80,6 +80,21 @@ fn waits_the_records_show_as_text_and_a_torn_line_is_named() {
         "is not a log record and was left out.",
         &stderr_text(&output)
     );
+}
+
+#[test]
+fn waits_a_control_character_in_a_note_shows_as_an_escape() {
+    // The note names the log's path, and this state folder's name holds
+    // an escape character, which written raw would act on the terminal,
+    // and a tab, which prints as written.
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("st\u{1b}a\tte");
+    write_session_log(&state, b"{\"seq\":2,\"mo\n");
+    let output = log(&state, &[]);
+    succeeded(&output);
+    let err = stderr_text(&output);
+    assert_contains!("the note on stderr", "st\\u{001b}a\tte", &err);
+    assert_not_contains!("the note on stderr", "\u{1b}", &err);
 }
 
 #[test]

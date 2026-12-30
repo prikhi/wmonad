@@ -5,7 +5,7 @@
 use std::process::ExitStatus;
 
 use test_assert::{assert_contains, assert_that};
-use wmonad_test_support::process::cleared_command;
+use wmonad_test_support::process::{cleared_command, stderr_text};
 
 #[test]
 fn waits_a_nested_mod_that_names_no_modifier_stops_the_compositor_with_what_it_takes() {
@@ -24,7 +24,7 @@ fn waits_a_nested_mod_that_names_no_modifier_stops_the_compositor_with_what_it_t
         &output.status,
         |status: &ExitStatus| !status.success()
     );
-    let stderr = String::from_utf8(output.stderr).expect("UTF-8 on stderr");
+    let stderr = stderr_text(&output);
     assert_contains!(
         "the compositor's stderr",
         "WMONAD_NESTED_MOD is 'meta': 'meta' is no modifier: use super, alt or ctrl, joined by +, such as super+alt",
