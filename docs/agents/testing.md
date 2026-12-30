@@ -160,10 +160,8 @@ the Rust and the Haskell tests. A failure names the test and its run.
 
 ## Time budgets
 
-- `checks/test-budgets.toml` gives each tier a time budget.
-  `just check-fast`, `just test-rust` and `just test-hs` fail when a run
-  takes more than 150% of it. Fix the slow tests, or move them to a later
-  tier. Raise a budget only in a pull request that says why.
+- Raise a budget only in a pull request that says why.
+- A property sets at most `max-cases` cases in its source (`xtask check property-caps`). Raise the count for a long run from outside: `PROPTEST_CASES` or `--hedgehog-tests`.
 - CI caches the Nix store in the GitHub Actions cache, which holds 10 GB.
   Only master saves it, once per commit, and keeps only its newest.
   An eviction or cache-size error in a CI log is the signal to file an

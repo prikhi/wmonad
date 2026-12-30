@@ -6,7 +6,6 @@ are the design. Where the code differs, the code is the truth.
 ## Crates
 
 Code that needs `unsafe` lives in its own small crate, `wmonad-backend`.
-Every other crate is fully safe.
 
 | Crate               | Holds                                                         | `unsafe`         |
 | ------------------- | ------------------------------------------------------------- | ---------------- |
@@ -28,20 +27,13 @@ request reports its health (`commits-and-prs.md`).
 ## Third-party crates with `unsafe`
 
 A shipped crate depends directly only on third-party crates that contain
-no `unsafe`, or on a crate in this table. A listed crate brings its own
-dependencies with it. Dev-dependencies do not ship, so they need no row.
-To add a crate, add its row in the pull request that adds the dependency.
+no `unsafe`, or on a crate in `checks/unsafe-crates.toml`. A listed crate
+brings its own dependencies with it. Dev-dependencies do not ship, so they
+need no entry.
 `xtask check unsafe-crates` checks it with cargo-geiger when a manifest, the
-lock file or this list changes.
+lock file or `checks/unsafe-crates.toml` changes.
 
-| Crate                           | Used for                                                                  |
-| ------------------------------- | ------------------------------------------------------------------------- |
-| `smithay`                       | the compositor toolkit and its stack, in `wmonad-comp` only (`deny.toml`) |
-| `rustix`                        | safe system calls: sockets, peer credentials, processes, file locks        |
-| `serde_json`                    | the control socket's JSON                                                 |
-| `tracing`, `tracing-subscriber`, `tracing-log` | logging                                                   |
-| `jiff`                          | the log sinks' wall time: local on stderr, UTC in the session file        |
-| `serde`                         | reading the session file back for `wmonad log` (ADR 0029)                 |
+The allowed crates, each with its reason, are in `checks/unsafe-crates.toml`: add a dependency's entry, with its reason, in the pull request that adds the dependency.
 
 ## Rules
 

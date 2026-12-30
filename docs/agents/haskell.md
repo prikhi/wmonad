@@ -63,7 +63,7 @@ here are the design. Where the code differs, the code is the truth.
   request reports its health (`commits-and-prs.md`).
 - Log instead of printing or tracing. Only a `Console` module prints
   (`logging.md`, "Printing").
-- Explicit import and export lists outside tests. `X.Internal.*` modules
+- `X.Internal.*` modules
   hold implementation details and only `X` and its own modules import
   them. A test module inside the tree, such as `X.InternalTest`, is one of
   its own.
