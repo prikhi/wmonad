@@ -604,6 +604,14 @@ impl Client {
                     Outcome::DumpWaits => {
                         debug!("control request: dump-trace, which waits for the dump writing");
                         self.pending = Some(Pending::Dump);
+                        // A waiter that hung up leaves its place: drop it,
+                        // so the queue stays bounded by the clients.
+                        session
+                            .comp
+                            .trace
+                            .waiting
+                            .0
+                            .retain(|waiter| waiter.strong_count() > 0);
                         session.comp.trace.waiting.0.push_back(Weak::clone(me));
                         return;
                     }

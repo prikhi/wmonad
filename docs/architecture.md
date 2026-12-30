@@ -728,10 +728,11 @@ between the compositor and its WMs passes. Both directions go through
 it, the magic and the hello frames included. The tap outlives every WM,
 so the recorder hears a WM's exit and the next WM. Each run of bytes
 comes with the spawn number of its WM, the one its `SessionStart` sends
-it. Each WM's bytes so frame in a stream of their own. A WM's last bytes
-can still be read after the compositor marks its exit, and a part of a
-frame it left never garbles the next WM's. The WM's stdout and stderr
-are not recorded: the log hub has them.
+it: how many WMs the compositor started before it, counting one that
+spawned and then failed to start. Each WM's bytes so frame in a stream
+of their own. A WM's last bytes can still be read after the compositor
+marks its exit, and a part of a frame it left never garbles the next
+WM's. The WM's stdout and stderr are not recorded: the log hub has them.
 
 The flight recorder is on in every session, from its start, with no
 switch: a trace must already hold the cycles before a bug that nobody

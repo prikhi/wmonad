@@ -5,8 +5,9 @@
 //!
 //! A dump's snapshot is taken on the event loop and its file is written
 //! on a thread, one dump at a time: one asked for while another writes
-//! waits its turn. The file is written under a `.part` name and renamed
-//! when whole, so a failed or cut-off write never stands as a trace.
+//! waits its turn. The file is written under a `.part` name and linked
+//! to its trace name when whole, so a failed or cut-off write never
+//! stands as a trace.
 
 use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
