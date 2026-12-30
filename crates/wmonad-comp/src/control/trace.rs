@@ -123,6 +123,12 @@ pub(crate) enum TraceError {
         "no state folder: set XDG_STATE_HOME or HOME to an absolute path, then run `wmonad msg dump-trace` again."
     )]
     NoStateDir,
+    /// The dump's writer ended before it replied: it could not start, or
+    /// it stopped part-way.
+    #[error(
+        "the trace's writer stopped before it finished: run `wmonad msg dump-trace` again, and if it stops again, read the compositor's log."
+    )]
+    Stopped,
     /// Another dump is writing its file.
     #[error(
         "another dump is writing its trace: run `wmonad msg dump-trace` again once it has replied."
@@ -201,9 +207,21 @@ fn write_part(part: &Path, bytes: &[u8]) -> Result<(), TraceError> {
 /// remove the part. A link never takes a name that exists, so two
 /// compositors that share the folder never overwrite each other's trace.
 fn name_part(dir: &Path, part: &Path, taken: u64) -> Result<PathBuf, TraceError> {
+    name_part_by(dir, part, taken, |from, to| fs::hard_link(from, to))
+}
+
+/// [`name_part`], with `link` making the trace's name. A file system with
+/// no hard links refuses the link: then a free name is taken by a rename,
+/// which a dump of another compositor could race for the same name.
+fn name_part_by(
+    dir: &Path,
+    part: &Path,
+    taken: u64,
+    link: impl Fn(&Path, &Path) -> io::Result<()>,
+) -> Result<PathBuf, TraceError> {
     for ms in (0..NAME_TRIES).map(|later| taken.saturating_add(later)) {
         let path = dir.join(trace_name(ms));
-        match fs::hard_link(part, &path) {
+        match link(part, &path) {
             Ok(()) => {
                 if let Err(err) = fs::remove_file(part) {
                     warn!(%err, path = %part.display(), "could not remove a written trace's part");
@@ -211,7 +229,12 @@ fn name_part(dir: &Path, part: &Path, taken: u64) -> Result<PathBuf, TraceError>
                 return Ok(path);
             }
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(source) => return Err(TraceError::Write { path, source }),
+            Err(_) if path.symlink_metadata().is_err() => {
+                return fs::rename(part, &path)
+                    .map(|()| path.clone())
+                    .map_err(|source| TraceError::Write { path, source });
+            }
+            Err(_) => {}
         }
     }
     Err(TraceError::Write {
@@ -442,7 +465,7 @@ mod tests {
     use std::time::Duration;
 
     use test_assert::{assert_elem, assert_len, assert_matches, assert_not_elem};
-    use wmonad_test_support::fs::make_dir;
+    use wmonad_test_support::fs::{make_dir, names};
     use wmonad_test_support::trace::{Value, int, items, text};
 
     use super::*;
@@ -469,21 +492,6 @@ mod tests {
             at: Duration::from_millis(ms),
             kind,
         }
-    }
-
-    fn names(dir: &Path) -> Vec<String> {
-        let mut names: Vec<String> = fs::read_dir(dir)
-            .expect("the traces folder lists")
-            .map(|entry| {
-                entry
-                    .expect("an entry of the traces folder")
-                    .file_name()
-                    .to_string_lossy()
-                    .into_owned()
-            })
-            .collect();
-        names.sort();
-        names
     }
 
     #[test]
@@ -666,6 +674,22 @@ mod tests {
             "the traces after the dump",
             &part_name(42, std::process::id()),
             &names(dir.path())
+        );
+    }
+
+    #[test]
+    fn a_folder_with_no_hard_links_takes_a_free_name_by_a_rename() {
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        fs::write(dir.path().join(trace_name(42)), b"older").expect("an older trace");
+        let part = dir.path().join(part_name(42, std::process::id()));
+        fs::write(&part, b"new").expect("a whole part");
+        let no_links = |_: &Path, _: &Path| Err(io::ErrorKind::Unsupported.into());
+        let path = name_part_by(dir.path(), &part, 42, no_links).expect("a free name");
+        assert_eq!(path, dir.path().join(trace_name(43)));
+        assert_eq!(fs::read(&path).expect("the new trace"), b"new");
+        assert_eq!(
+            fs::read(dir.path().join(trace_name(42))).expect("the older trace"),
+            b"older"
         );
     }
 

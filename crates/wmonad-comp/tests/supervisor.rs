@@ -296,10 +296,19 @@ fn was_started(record: &Path) -> bool {
 /// each WM ends at its join but the `nth`, which stays until `restart`
 /// ends it. `restart` runs at that join with the restarter.
 fn restarted_at_join(nth: usize, restart: impl Fn(&Restarter<usize>) + 'static) -> Vec<Seen> {
+    restarted_at_join_tapped(nth, Rc::new(NoTap), restart)
+}
+
+/// [`restarted_at_join`], with `tap` hearing the WMs.
+fn restarted_at_join_tapped(
+    nth: usize,
+    tap: Rc<dyn Tap>,
+    restart: impl Fn(&Restarter<usize>) + 'static,
+) -> Vec<Seen> {
     let mut joins = 0;
     restarted(
         vec![link(&FakeWmProgram::hello(vec![v(1, 0)]))],
-        Rc::new(NoTap),
+        tap,
         FakeClock::at(Timestamp::UNIX_EPOCH),
         1,
         |_, _| {},
@@ -445,6 +454,23 @@ fn waits_a_failed_hello_after_a_restart_came_during_it_counts_no_failure() {
             joined(0, 2, 102),
             joined(0, 3, 103),
             Seen::GaveUp,
+        ]
+    );
+}
+
+#[test]
+fn waits_a_restart_marks_the_ended_wm_s_exit_before_the_next_spawn() {
+    let tap = Rc::new(RecordingTap::default());
+    let seen = restarted_at_join_tapped(1, Rc::<RecordingTap>::clone(&tap), |restarter| {
+        restarter.restart(None);
+    });
+    assert_eq!(seen, ONE_RESTART);
+    assert_eq!(
+        tap.marks()[..3],
+        [
+            Marker::WmSpawned { spawn: 0 },
+            Marker::WmExited { spawn: 0 },
+            Marker::WmSpawned { spawn: 1 },
         ]
     );
 }

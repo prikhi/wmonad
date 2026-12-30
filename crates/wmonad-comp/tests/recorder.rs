@@ -8,7 +8,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use test_assert::{assert_len, assert_matches, assert_ok, assert_some};
 use wmonad_comp::wm::recorder::{
-    Budgets, Entry, EntryKind, Moved, NOTE_CAP, Recorder, UNFRAMED_KEEP,
+    Budgets, ENTRY_COST, Entry, EntryKind, Moved, NOTE_CAP, Recorder, UNFRAMED_KEEP,
 };
 use wmonad_comp::wm::tap::{Direction, Marker, Tap};
 use wmonad_proto::Framed;
@@ -107,7 +107,7 @@ fn a_log_flood_evicts_the_oldest_log_frames_and_keeps_the_cycles() {
     let log = frame(LogBatch::FRAME_TYPE, 6);
     let recorder = recorder(Budgets {
         frames: 1000,
-        logs: 3 * log.len(),
+        logs: 3 * (log.len() + ENTRY_COST),
     });
     recorder.bytes(1, FROM, &MAGIC);
     recorder.bytes(1, TO, &MAGIC);
@@ -132,7 +132,7 @@ fn a_log_flood_evicts_the_oldest_log_frames_and_keeps_the_cycles() {
 fn a_frame_flood_evicts_the_oldest_frames_and_keeps_the_log_frames() {
     let log = frame(LogBatch::FRAME_TYPE, 6);
     let recorder = recorder(Budgets {
-        frames: 4 + 2 * frame(5, 10).len(),
+        frames: 4 + ENTRY_COST + 2 * (frame(5, 10).len() + ENTRY_COST),
         logs: 1000,
     });
     recorder.bytes(1, FROM, &MAGIC);
@@ -186,8 +186,8 @@ fn a_log_frame_to_the_wm_counts_with_the_frames() {
 #[test]
 fn a_frame_bigger_than_its_budget_keeps_only_its_type_and_length() {
     let recorder = recorder(Budgets {
-        frames: 30,
-        logs: 30,
+        frames: 30 + ENTRY_COST,
+        logs: 30 + ENTRY_COST,
     });
     recorder.bytes(1, FROM, &MAGIC);
     recorder.bytes(1, FROM, &frame(LogBatch::FRAME_TYPE, 40));
@@ -311,6 +311,30 @@ fn a_snapshot_ends_with_the_start_of_each_frame_not_all_here() {
             (3, FROM, Moved::Magic, MAGIC.to_vec()),
         ]
     );
+}
+
+#[test]
+fn a_partial_frame_is_timed_by_its_first_byte() {
+    let clock = FakeClock::at(Timestamp::UNIX_EPOCH);
+    let recorder = Recorder::new(Budgets::default(), clock.clone());
+    let first = frame(5, 10);
+    let second = frame(6, 10);
+    recorder.bytes(1, TO, &MAGIC);
+    clock.advance(Duration::from_millis(5));
+    recorder.bytes(1, TO, &first[..3]);
+    clock.advance(Duration::from_millis(5));
+    recorder.bytes(1, TO, &first[3..8]);
+    clock.advance(Duration::from_millis(5));
+    // More of the same frame keeps the time its first byte came.
+    let partial = assert_some!("the last entry", recorder.snapshot().pop());
+    assert_eq!(partial.at, Duration::from_millis(5));
+    // The rest of the first frame and the start of the second: the part
+    // left began in this run.
+    recorder.bytes(1, TO, &[first[8..].to_vec(), second[..2].to_vec()].concat());
+    clock.advance(Duration::from_millis(5));
+    let partial = assert_some!("the last entry", recorder.snapshot().pop());
+    assert_eq!(partial.at, Duration::from_millis(15));
+    assert_eq!(name(&partial), "partial");
 }
 
 #[test]

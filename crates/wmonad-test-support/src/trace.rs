@@ -6,7 +6,7 @@ use std::path::Path;
 pub use cbor4ii::core::Value;
 use cbor4ii::core::dec::{Decode, Read};
 use cbor4ii::core::utils::SliceReader;
-use test_assert::{assert_ok, hint};
+use test_assert::{assert_matches, assert_ok, hint};
 
 /// Every CBOR item of a trace's bytes, its header first, in order.
 ///
@@ -48,9 +48,7 @@ pub fn read(path: &Path) -> Vec<Value> {
 #[must_use]
 #[track_caller]
 pub fn field<'a>(header: &'a Value, key: &str) -> &'a Value {
-    let Value::Map(fields) = header else {
-        panic!("the trace's header: Got {header:?}, Expected a map");
-    };
+    let fields = assert_matches!("the trace's header", header, Value::Map(fields) => fields);
     let found = fields
         .iter()
         .find(|(name, _)| *name == Value::Text(key.to_owned()))

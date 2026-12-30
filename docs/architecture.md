@@ -742,8 +742,10 @@ owner set on #61:
 - 4 MiB of the WM's `LogBatch` frames, under their own budget, so a
   log flood cannot push the cycles out
 
-Within each budget the oldest entries go first. `LogFilterSet` is an
-input and counts with the frames. A frame bigger than its budget keeps
+Within each budget the oldest entries go first. Each entry counts its
+bytes and the ring's bookkeeping for it, so many small frames hold no
+more memory than the budget. `LogFilterSet` is an input and counts with
+the frames. A frame bigger than its budget keeps
 no bytes: a note names its type number and its length, since a cut
 frame cannot be replayed. Notes, which hold no bytes, keep the newest
 1024. Bytes that do not frame, such as a bad magic or a length over the
@@ -757,20 +759,22 @@ runs from the session's start, before a WM and its config are there to
 set them. A dump that no longer holds what went wrong raises the budgets
 (the tripwire below).
 
-`wmonad msg dump-trace` writes the ring to a `.wmtrace` file in
-`$XDG_STATE_HOME/wmonad/traces/`, beside the session logs, and replies
-with its path. It works with no WM joined: an empty ring writes the
-header alone. The dump takes a snapshot on the event loop, which
-shares the ring's bytes, and writes it on a thread. So recording never
-stops for a dump, and the event loop never waits on the file. The
-snapshot ends with the start of each frame that has not all come, up
-to 4 KiB of it, as a WM that hangs part-way through a frame leaves. One
-dump writes at a time: a request while one writes is refused, and says
-to ask again once the first has replied. The file is written under a
-`.part` name that holds the compositor's process id, and linked to its
-name when whole. So a failed write leaves no trace, and two compositors
-that share the folder never overwrite each other's. A failure replies
-with a refusal that says what to do.
+A trace holds window titles and the WM's log records, so it stays on
+your machine. The request `wmonad msg dump-trace` writes the ring to a
+`.wmtrace` file in `$XDG_STATE_HOME/wmonad/traces/`, beside the session
+logs. It replies with the file's path. It works with no WM joined: an
+empty ring writes the header alone. The dump takes a snapshot on the
+event loop, which shares the ring's bytes, and writes it on a thread. So
+recording never stops for a dump, and the event loop never waits on the
+file. The snapshot ends with the start of each frame that has not all
+come, up to 4 KiB of it, timed by its first byte. A WM that hangs
+part-way through a frame leaves one. One dump writes at a time: a
+request while one writes is refused, and says to ask again once the
+first has replied. The file is written under a `.part` name that holds
+the compositor's process id, and linked to its name when whole. So a
+failed write leaves no trace, and two compositors that share the folder
+never overwrite each other's. A failure replies with a refusal that says
+what to do.
 
 The file is named `trace-MS.wmtrace`, MS being when the snapshot was
 taken, in milliseconds since the Unix epoch. The folder keeps the
@@ -840,6 +844,7 @@ flood cannot push the cycles out.
 | Flight recorder log frames (`LogBatch`) | 4 MiB | drop oldest log frame |
 | Flight recorder notes, markers and oversized frames | 1024 | drop oldest note |
 | Trace dumps writing | one | refuse the request, which says to ask again |
+| Flight recorder frames being reassembled | one frame per direction for each of the two newest WMs, each at most the frame cap | the oldest WM's stream is forgotten |
 
 ## 5. The Haskell model
 
@@ -1997,8 +2002,10 @@ model. They cover:
   tag is the one viewed before
 - codec round trips
 
-**Replay.** Flight-recorder traces replay into the WM alone, exactly. A
-replay reports the first point where it diverges. A shrinker turns a
+**Replay.** A flight-recorder trace that holds the WM's session from its
+start replays into the WM alone, exactly. How a trace that starts
+part-way replays is #62's to decide. A replay reports the first point
+where it diverges. A shrinker turns a
 failing trace into a regression test under `test/traces/`.
 
 Committed traces come from synthetic or scripted sessions only. Traces,
@@ -2170,8 +2177,10 @@ KIND is one of these:
 
 Blank lines get no reply. A client with more than 1 MiB of unread replies
 has stopped reading, and the compositor drops it. It also drops a client
-that sends more than 1 MiB behind a waiting `settled`, and one that hangs
-up for good while its `settled` waits.
+that sends more than 1 MiB behind a waiting `settled` or `dump-trace`,
+and one that hangs up for good while either waits. A dump still writes
+its trace then. The replies to the lines after a waiting request wait
+too, so they keep the order of the requests.
 
 `wmonad msg <request>` is the command-line client. It finds the session
 as section 9 describes, sends one request, and prints the reply as one

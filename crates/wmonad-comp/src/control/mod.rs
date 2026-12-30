@@ -654,12 +654,19 @@ impl Client {
     ) {
         let (sender, receiver) = channel::sync_channel(1);
         let me = Weak::clone(me);
+        let mut answered = false;
         let inserted = self.handle.insert_source(
             receiver,
             move |event: channel::Event<Result<PathBuf, TraceError>>, (), later: &mut Session| {
-                let channel::Event::Msg(written) = event else {
-                    return;
+                let written = match event {
+                    channel::Event::Msg(written) => written,
+                    // The writer ended with no reply: it never started, or
+                    // it panicked. The dump still gets one, and the next
+                    // may write.
+                    channel::Event::Closed if !answered => Err(TraceError::Stopped),
+                    channel::Event::Closed => return,
                 };
+                answered = true;
                 later.comp.trace.writing = false;
                 let reply = match written {
                     Ok(path) => {
@@ -693,10 +700,17 @@ impl Client {
             return;
         }
         self.pending = Some(Pending::Dump);
-        std::thread::spawn(move || {
-            // The reply's source is gone only when the compositor is.
-            let _sent = sender.send(write_trace_file(&dir, &snapshot));
-        });
+        let writer = std::thread::Builder::new()
+            .name("wmonad-trace".to_owned())
+            .spawn(move || {
+                // The reply's source is gone only when the compositor is.
+                let _sent = sender.send(write_trace_file(&dir, &snapshot));
+            });
+        // A writer that never started drops its sender, and the reply's
+        // source answers the dump as stopped.
+        if let Err(err) = writer {
+            warn!(%err, "could not start the flight-recorder trace's writer");
+        }
     }
 
     /// Queue `reply` as one line.

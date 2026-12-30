@@ -47,6 +47,11 @@ pub const NOTE_CAP: usize = 1024;
 /// the head that broke it.
 pub const UNFRAMED_KEEP: usize = 4096;
 
+/// What one kept entry costs a budget beyond its bytes: its place in the
+/// ring and its bytes' shared allocation. Many small frames so cannot
+/// hold more memory than the budget says.
+pub const ENTRY_COST: usize = size_of::<(u64, Entry)>() + 2 * size_of::<usize>();
+
 /// The WMs whose streams are reassembled at once: one, and the one that
 /// replaces it while the first's session runs on until the next joins.
 const STREAMS: usize = 2;
@@ -127,6 +132,10 @@ pub enum Moved {
     Partial,
 }
 
+/// One WM's two streams, to it and from it, each with when the first
+/// byte of its part of a frame came.
+type Ways = [(Stream, Option<Duration>); 2];
+
 /// The bounded ring, and the tap that fills it.
 pub struct Recorder {
     ring: RefCell<Ring>,
@@ -167,7 +176,7 @@ impl Recorder {
     pub fn snapshot(&self) -> Vec<Entry> {
         let ring = self.ring.borrow();
         let mut entries = ring.snapshot();
-        entries.extend(ring.partials(self.clock.mono()));
+        entries.extend(ring.partials());
         entries
     }
 }
@@ -177,7 +186,15 @@ impl Tap for Recorder {
         let at = self.clock.mono();
         let mut ring = self.ring.borrow_mut();
         let mut pieces = Vec::new();
-        ring.stream(spawn, direction).feed(bytes, &mut pieces);
+        let (stream, since) = ring.stream(spawn, direction);
+        stream.feed(bytes, &mut pieces);
+        // A part of a frame left now began in this run when the run
+        // finished a frame or the stream had no part before.
+        *since = match stream.partial() {
+            None => None,
+            Some(_) if !pieces.is_empty() || since.is_none() => Some(at),
+            Some(_) => *since,
+        };
         for piece in pieces {
             ring.keep(at, spawn, direction, piece);
         }
@@ -317,10 +334,10 @@ impl Lane {
     }
 }
 
-/// The bytes a lane counts for an entry.
+/// The bytes a lane counts for an entry, its cost included.
 fn moved_len(entry: &Entry) -> usize {
     match &entry.kind {
-        EntryKind::Moved { bytes, .. } => bytes.len(),
+        EntryKind::Moved { bytes, .. } => bytes.len() + ENTRY_COST,
         EntryKind::Oversized { .. } | EntryKind::Marker(_) => 0,
     }
 }
@@ -333,8 +350,9 @@ struct Ring {
     frames: Lane,
     logs: Lane,
     notes: VecDeque<(u64, Entry)>,
-    /// The newest WMs' streams, to the WM and from it, oldest WM first.
-    streams: VecDeque<(u32, [Stream; 2])>,
+    /// The newest WMs' streams, to the WM and from it, oldest WM first,
+    /// each with when the first byte of its part of a frame came.
+    streams: VecDeque<(u32, Ways)>,
 }
 
 impl Ring {
@@ -356,7 +374,7 @@ impl Ring {
 
     /// The stream of `spawn` in `direction`. A WM heard for the first
     /// time starts at the magic and forgets the oldest WM past [`STREAMS`].
-    fn stream(&mut self, spawn: u32, direction: Direction) -> &mut Stream {
+    fn stream(&mut self, spawn: u32, direction: Direction) -> &mut (Stream, Option<Duration>) {
         let held = self.streams.iter().position(|(held, _)| *held == spawn);
         let index = held.unwrap_or_else(|| {
             if self.streams.len() == STREAMS {
@@ -364,7 +382,10 @@ impl Ring {
             }
             self.streams.push_back((
                 spawn,
-                [Stream::Magic(Vec::new()), Stream::Magic(Vec::new())],
+                [
+                    (Stream::Magic(Vec::new()), None),
+                    (Stream::Magic(Vec::new()), None),
+                ],
             ));
             self.streams.len() - 1
         });
@@ -387,7 +408,7 @@ impl Ring {
                 } else {
                     self.frames.budget
                 };
-                if bytes.len() > budget {
+                if bytes.len() + ENTRY_COST > budget {
                     let length = u32::try_from(bytes.len() - 4).unwrap_or(u32::MAX);
                     return self.note(Entry {
                         at,
@@ -402,7 +423,7 @@ impl Ring {
                 (Moved::Frame, bytes, logs)
             }
         };
-        let size = bytes.len();
+        let size = bytes.len() + ENTRY_COST;
         let entry = Entry {
             at,
             kind: EntryKind::Moved {
@@ -431,13 +452,14 @@ impl Ring {
     }
 
     /// The start of each stream's magic or frame that has not all come,
-    /// as entries at `at`.
-    fn partials(&self, at: Duration) -> Vec<Entry> {
+    /// as entries at the time its first byte came.
+    fn partials(&self) -> Vec<Entry> {
         let mut found = Vec::new();
         for (spawn, ways) in &self.streams {
-            for (direction, stream) in [(Direction::ToWm, &ways[0]), (Direction::FromWm, &ways[1])]
+            for (direction, (stream, since)) in
+                [(Direction::ToWm, &ways[0]), (Direction::FromWm, &ways[1])]
             {
-                if let Some(bytes) = stream.partial() {
+                if let (Some(bytes), Some(at)) = (stream.partial(), *since) {
                     found.push(Entry {
                         at,
                         kind: EntryKind::Moved {

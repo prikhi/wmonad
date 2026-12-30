@@ -111,7 +111,12 @@ impl Comp {
         if self.trace.writing {
             return Outcome::Reply(trace_refusal(&TraceError::Busy));
         }
-        match trace_folder(&self.trace) {
+        let folder = trace_folder(
+            &self.trace,
+            std::env::var_os("XDG_STATE_HOME").as_deref(),
+            std::env::var_os("HOME").as_deref(),
+        );
+        match folder {
             Ok(dir) => {
                 self.trace.writing = true;
                 Outcome::Dump(self.trace_snapshot(), dir)
@@ -146,17 +151,17 @@ impl Comp {
     }
 }
 
-/// The traces folder: the one a test set, else the one the environment
-/// names, as the session logs' folder is found.
-fn trace_folder(traces: &Traces) -> Result<PathBuf, TraceError> {
+/// The traces folder: the one a test set, else the one that
+/// `XDG_STATE_HOME` or `HOME` names, as the session logs' folder is found.
+fn trace_folder(
+    traces: &Traces,
+    xdg_state_home: Option<&std::ffi::OsStr>,
+    home: Option<&std::ffi::OsStr>,
+) -> Result<PathBuf, TraceError> {
     if let Some(dir) = &traces.dir {
         return Ok(dir.clone());
     }
-    trace_dir(
-        std::env::var_os("XDG_STATE_HOME").as_deref(),
-        std::env::var_os("HOME").as_deref(),
-    )
-    .ok_or(TraceError::NoStateDir)
+    trace_dir(xdg_state_home, home).ok_or(TraceError::NoStateDir)
 }
 
 /// A rectangle as `{"x","y","width","height"}`.
@@ -167,4 +172,39 @@ fn rectangle<K>(rect: smithay::utils::Rectangle<i32, K>) -> Value {
         "width": rect.size.w,
         "height": rect.size.h,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsStr;
+
+    use test_assert::{assert_contains, assert_matches};
+
+    use super::*;
+
+    #[test]
+    fn a_dump_with_no_state_folder_is_refused_with_what_to_do() {
+        let err = assert_matches!(
+            "the traces folder with no absolute state folder",
+            trace_folder(&Traces::default(), None, Some(OsStr::new("relative"))),
+            Err(err) => err
+        );
+        assert_matches!("the error", &err, TraceError::NoStateDir);
+        let reply = trace_refusal(&err);
+        assert_eq!(reply["error"], "dump-trace");
+        assert_contains!(
+            "the refusal's message",
+            "set XDG_STATE_HOME or HOME to an absolute path",
+            reply["message"].as_str().unwrap_or_default()
+        );
+        // The positive control: a folder a test set comes first.
+        let set = Traces {
+            dir: Some(PathBuf::from("/set")),
+            writing: false,
+        };
+        assert_eq!(
+            trace_folder(&set, None, None).ok(),
+            Some(PathBuf::from("/set"))
+        );
+    }
 }
