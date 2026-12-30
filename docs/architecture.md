@@ -757,8 +757,9 @@ They count against the frames' budget at the size of their bookkeeping,
 so they cover the same span as the frames around them. These values, and
 the five traces below, are fixed, not config values: the recorder runs
 from the session's start, before a WM and its config are there to set
-them. A dump that no longer holds what went wrong raises the budgets
-(the tripwire below).
+them. A dump that no longer holds what went wrong raises the budgets, or
+adds debug environment variables for them and the traces kept (the
+tripwire below).
 
 A trace holds window titles and the WM's log records, so it stays on
 your machine. The request `wmonad msg dump-trace` writes the ring to a
@@ -823,9 +824,10 @@ Verbatim bytes keep old traces readable with the codec of their
 recorded version.
 
 Tripwire (#146): if, by the M3 close, no bug was diagnosed from a
-recorded trace, stop extending the recorder. Tripwire for the
-budgets: a dumped trace that no longer holds the cycle that went
-wrong raises them.
+recorded trace, stop extending the recorder. Tripwire for the budgets: a
+dumped trace that no longer holds the cycle that went wrong raises them.
+It may instead add debug environment variables for the ring's budgets
+and the traces kept, beside the compositor's other `WMONAD_*` variables.
 
 ### 4.7 Backpressure
 
