@@ -412,34 +412,36 @@ fn start<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
         },
         move |end, at_end| started(&ended, link, sent, end, at_end),
     );
+    // The schema counts the WMs started: a WM that never spawned takes no
+    // number, and one that spawned and then failed took one, so the next
+    // WM's number tells the two apart in a trace.
+    let did_spawn = spawned(&begun);
+    if did_spawn {
+        supervisor.state.borrow_mut().spawns += 1;
+    }
     match begun {
-        // The schema counts the WMs started, so a spawn that failed takes
-        // no number.
         Ok(()) => {
             tap.marker(Marker::WmSpawned { spawn });
-            let mut state = supervisor.state.borrow_mut();
-            state.spawns += 1;
-            state.phase = Phase::Starting;
+            supervisor.state.borrow_mut().phase = Phase::Starting;
         }
         Err(err) => {
             warn!(%err, link, "the WM could not start");
-            mark_spawned_and_exited(&tap, spawn, &err);
+            if did_spawn {
+                // `start_wm` killed and reaped the WM, so its spawn and
+                // exit both happened.
+                tap.marker(Marker::WmSpawned { spawn });
+                tap.marker(Marker::WmExited { spawn });
+            }
             failed(supervisor);
         }
     }
 }
 
-/// Mark a start that failed after spawning: `start_wm` killed and
-/// reaped the WM, so its spawn and exit both happened, while a
-/// spawn failure started nothing.
-fn mark_spawned_and_exited(tap: &Rc<dyn Tap>, spawn: u32, err: &StartError) {
-    match err {
-        StartError::Spawn(_) => {}
-        StartError::Pidfd(_) | StartError::Exchange(_) => {
-            tap.marker(Marker::WmSpawned { spawn });
-            tap.marker(Marker::WmExited { spawn });
-        }
-    }
+/// Whether a start spawned its WM: one that failed after spawning did,
+/// and `start_wm` killed and reaped it, while a spawn failure started
+/// nothing.
+const fn spawned(begun: &Result<(), StartError>) -> bool {
+    !matches!(begun, Err(StartError::Spawn(_)))
 }
 
 /// The time of a session start, from the supervisor's clock.
@@ -638,59 +640,23 @@ mod tests {
 
     use super::super::WmSpawnError;
     use super::super::exchange::ExchangeError;
-    use super::super::tap::Direction;
     use super::*;
 
-    /// A tap that keeps each marker it is told.
-    #[derive(Debug, Default)]
-    struct RecordingTap {
-        markers: Rc<RefCell<Vec<Marker>>>,
-    }
-
-    impl Tap for RecordingTap {
-        fn bytes(&self, _spawn: u32, _direction: Direction, _bytes: &[u8]) {}
-
-        fn marker(&self, marker: Marker) {
-            self.markers.borrow_mut().push(marker);
-        }
-    }
-
-    fn recording_tap() -> (Rc<dyn Tap>, Rc<RefCell<Vec<Marker>>>) {
-        let markers = Rc::new(RefCell::new(Vec::new()));
-        let tap: Rc<dyn Tap> = Rc::new(RecordingTap {
-            markers: Rc::clone(&markers),
-        });
-        (tap, markers)
-    }
-
     #[test]
-    fn a_start_that_never_spawned_marks_no_spawn_or_exit() {
-        let (tap, markers) = recording_tap();
-        mark_spawned_and_exited(
-            &tap,
-            4,
-            &StartError::Spawn(WmSpawnError::Spawn(io::Error::other("no such WM"))),
-        );
-        assert!(markers.borrow().is_empty(), "{:?}", markers.borrow());
-    }
-
-    #[test]
-    fn a_start_that_spawned_and_then_failed_marks_spawn_and_exit() {
+    fn a_start_that_spawned_counts_whether_or_not_it_then_failed() {
+        assert!(spawned(&Ok(())));
         for err in [
             StartError::Pidfd(io::Error::other("no pidfd")),
             StartError::Exchange(ExchangeError::NonBlocking(io::Error::other("no socket"))),
         ] {
-            let (tap, markers) = recording_tap();
-            mark_spawned_and_exited(&tap, 4, &err);
-            assert_eq!(
-                *markers.borrow(),
-                [
-                    Marker::WmSpawned { spawn: 4 },
-                    Marker::WmExited { spawn: 4 }
-                ],
-                "{err:?}"
-            );
+            assert!(spawned(&Err(err)), "a start that failed after spawning");
         }
+        assert!(
+            !spawned(&Err(StartError::Spawn(WmSpawnError::Spawn(
+                io::Error::other("no such WM")
+            )))),
+            "a WM that never spawned takes no spawn number"
+        );
     }
 
     const fn at(seconds: u64) -> Duration {

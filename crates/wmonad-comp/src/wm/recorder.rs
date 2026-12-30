@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use wmonad_proto::Framed;
-use wmonad_proto::frame::{MAGIC, take_frame, take_magic};
+use wmonad_proto::frame::{HELLO_CAP, MAGIC, take_frame, take_magic};
 use wmonad_proto::generated::log::LogBatch;
 use wmonad_proto::generated::session::FRAME_CAP;
 
@@ -120,6 +120,11 @@ pub enum Moved {
     /// The start of bytes that do not frame, at most [`UNFRAMED_KEEP`]
     /// of them. The stream records nothing after them.
     Unframed,
+    /// The start of a magic or frame that had not all come when the
+    /// snapshot was taken, at most [`UNFRAMED_KEEP`] bytes of it: what a
+    /// WM that hangs part-way through a frame sent. Only a snapshot has
+    /// these, after every other entry.
+    Partial,
 }
 
 /// The bounded ring, and the tap that fills it.
@@ -155,11 +160,15 @@ impl Recorder {
         self.clock.wall()
     }
 
-    /// The ring's entries, oldest first. The snapshot shares the ring's
-    /// bytes, so taking it copies none of them.
+    /// The ring's entries, oldest first, then the start of each frame
+    /// that has not all come. The snapshot shares the ring's bytes, so
+    /// taking it copies none of them but those starts.
     #[must_use]
     pub fn snapshot(&self) -> Vec<Entry> {
-        self.ring.borrow().snapshot()
+        let ring = self.ring.borrow();
+        let mut entries = ring.snapshot();
+        entries.extend(ring.partials(self.clock.mono()));
+        entries
     }
 }
 
@@ -196,8 +205,10 @@ enum Piece {
 enum Stream {
     /// Waiting for the magic, with what came of it.
     Magic(Vec<u8>),
-    /// Past the magic, with the start of a frame not all here yet.
-    Frames(Vec<u8>),
+    /// Past the magic, with the start of a frame not all here yet, and
+    /// whether the hello's frame came: until it has, a frame holds at most
+    /// the hello's cap, as the hello's reader allows.
+    Frames { pending: Vec<u8>, past_hello: bool },
     /// The bytes stopped framing: the rest is not recorded.
     Broken,
 }
@@ -208,25 +219,34 @@ impl Stream {
     fn feed(&mut self, bytes: &[u8], out: &mut Vec<Piece>) {
         match self {
             Self::Broken => return,
-            Self::Magic(pending) | Self::Frames(pending) => pending.extend_from_slice(bytes),
+            Self::Magic(pending) | Self::Frames { pending, .. } => pending.extend_from_slice(bytes),
         }
         if let Self::Magic(pending) = self {
             match take_magic(pending) {
                 Ok(None) => return,
                 Ok(Some(rest)) => {
                     out.push(Piece::Magic);
-                    *self = Self::Frames(rest.to_vec());
+                    *self = Self::Frames {
+                        pending: rest.to_vec(),
+                        past_hello: false,
+                    };
                 }
                 Err(_) => return self.break_with(0, out),
             }
         }
-        let Self::Frames(pending) = self else {
+        let Self::Frames {
+            pending,
+            past_hello,
+        } = self
+        else {
             return;
         };
         let mut start = 0;
         loop {
-            match take_frame(FRAME_CAP, &pending[start..]) {
+            let cap = if *past_hello { FRAME_CAP } else { HELLO_CAP };
+            match take_frame(cap, &pending[start..]) {
                 Ok(Some((frame, rest))) => {
+                    *past_hello = true;
                     let end = pending.len() - rest.len();
                     out.push(Piece::Frame {
                         number: frame.number,
@@ -241,10 +261,21 @@ impl Stream {
         pending.drain(..start);
     }
 
+    /// The start of a magic or frame that has not all come, if any, at
+    /// most [`UNFRAMED_KEEP`] bytes of it.
+    fn partial(&self) -> Option<&[u8]> {
+        match self {
+            Self::Magic(pending) | Self::Frames { pending, .. } if !pending.is_empty() => {
+                Some(&pending[..pending.len().min(UNFRAMED_KEEP)])
+            }
+            Self::Magic(_) | Self::Frames { .. } | Self::Broken => None,
+        }
+    }
+
     /// The bytes from `start` do not frame: keep their start and record
     /// nothing more.
     fn break_with(&mut self, start: usize, out: &mut Vec<Piece>) {
-        if let Self::Magic(pending) | Self::Frames(pending) = self {
+        if let Self::Magic(pending) | Self::Frames { pending, .. } = self {
             let bad = &pending[start..];
             out.push(Piece::Unframed(
                 bad[..bad.len().min(UNFRAMED_KEEP)].to_vec(),
@@ -397,6 +428,29 @@ impl Ring {
             self.notes.pop_front();
         }
         self.notes.push_back((seq, entry));
+    }
+
+    /// The start of each stream's magic or frame that has not all come,
+    /// as entries at `at`.
+    fn partials(&self, at: Duration) -> Vec<Entry> {
+        let mut found = Vec::new();
+        for (spawn, ways) in &self.streams {
+            for (direction, stream) in [(Direction::ToWm, &ways[0]), (Direction::FromWm, &ways[1])]
+            {
+                if let Some(bytes) = stream.partial() {
+                    found.push(Entry {
+                        at,
+                        kind: EntryKind::Moved {
+                            spawn: *spawn,
+                            direction,
+                            what: Moved::Partial,
+                            bytes: bytes.into(),
+                        },
+                    });
+                }
+            }
+        }
+        found
     }
 
     /// Every entry, in the order it was recorded.

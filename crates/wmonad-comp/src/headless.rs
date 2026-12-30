@@ -115,7 +115,7 @@ impl Headless {
 
     /// Let `tap` hear every byte between the compositor and its WMs from
     /// now on, for every WM, whether its supervisor started before or
-    /// after, as the flight recorder will.
+    /// after, in place of the flight recorder, which hears nothing more.
     pub fn set_wm_tap(&mut self, tap: Rc<dyn Tap>) {
         self.session.comp.wm.tap.set(tap);
     }

@@ -6,13 +6,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Timestamp;
-use test_assert::{assert_len, assert_matches, assert_ok};
+use test_assert::{assert_len, assert_matches, assert_ok, assert_some};
 use wmonad_comp::wm::recorder::{
     Budgets, Entry, EntryKind, Moved, NOTE_CAP, Recorder, UNFRAMED_KEEP,
 };
 use wmonad_comp::wm::tap::{Direction, Marker, Tap};
 use wmonad_proto::Framed;
-use wmonad_proto::frame::MAGIC;
+use wmonad_proto::frame::{HELLO_CAP, MAGIC};
 use wmonad_proto::generated::log::LogBatch;
 use wmonad_proto::generated::session::{FRAME_CAP, ManageStart};
 use wmonad_test_support::clock::FakeClock;
@@ -261,6 +261,76 @@ fn bytes_that_do_not_frame_keep_their_start_and_end_that_stream() {
 }
 
 #[test]
+fn a_first_frame_over_the_hello_s_cap_does_not_frame_and_a_later_one_does() {
+    let over = (HELLO_CAP + 1).to_be_bytes().to_vec();
+    let recorder = recorder(Budgets::default());
+    recorder.bytes(1, FROM, &[MAGIC.to_vec(), over.clone()].concat());
+    assert_eq!(
+        moved(&recorder),
+        [
+            (1, FROM, Moved::Magic, MAGIC.to_vec()),
+            (1, FROM, Moved::Unframed, over.clone()),
+        ]
+    );
+    // The positive control: past the hello, the session's cap applies, so
+    // a frame of that length only waits for the rest of its body.
+    let after = recorder_past_hello();
+    after.bytes(1, FROM, &over);
+    assert_eq!(
+        moved(&after),
+        [
+            (1, FROM, Moved::Magic, MAGIC.to_vec()),
+            (1, FROM, Moved::Frame, frame(1, 0)),
+            (1, FROM, Moved::Partial, over),
+        ]
+    );
+}
+
+#[test]
+fn a_snapshot_ends_with_the_start_of_each_frame_not_all_here() {
+    let whole = frame(5, 10);
+    let recorder = recorder(Budgets::default());
+    recorder.bytes(2, TO, &[MAGIC.to_vec(), whole[..6].to_vec()].concat());
+    recorder.bytes(3, FROM, &MAGIC[..2]);
+    assert_eq!(
+        moved(&recorder),
+        [
+            (2, TO, Moved::Magic, MAGIC.to_vec()),
+            (2, TO, Moved::Partial, whole[..6].to_vec()),
+            (3, FROM, Moved::Partial, MAGIC[..2].to_vec()),
+        ]
+    );
+    // Once the rest comes, the frame is whole and nothing is partial.
+    recorder.bytes(2, TO, &whole[6..]);
+    recorder.bytes(3, FROM, &MAGIC[2..]);
+    assert_eq!(
+        moved(&recorder),
+        [
+            (2, TO, Moved::Magic, MAGIC.to_vec()),
+            (2, TO, Moved::Frame, whole),
+            (3, FROM, Moved::Magic, MAGIC.to_vec()),
+        ]
+    );
+}
+
+#[test]
+fn a_partial_frame_keeps_at_most_its_first_four_kib() {
+    let big = frame(5, UNFRAMED_KEEP + 100);
+    let recorder = recorder(Budgets::default());
+    recorder.bytes(
+        1,
+        TO,
+        &[MAGIC.to_vec(), big[..UNFRAMED_KEEP + 50].to_vec()].concat(),
+    );
+    let kept = moved(&recorder);
+    let last = assert_some!("the last entry", kept.last());
+    assert_eq!(
+        (last.2, last.3.as_slice()),
+        (Moved::Partial, &big[..UNFRAMED_KEEP])
+    );
+}
+
+#[test]
 fn bytes_that_do_not_frame_keep_at_most_their_first_four_kib() {
     let recorder = recorder(Budgets::default());
     let bad = vec![0xff; UNFRAMED_KEEP + 100];
@@ -357,6 +427,13 @@ fn a_snapshot_shares_the_ring_s_bytes() {
     assert!(Arc::ptr_eq(&bytes(&first), &bytes(&second)));
 }
 
+/// A recorder that heard WM 1's magic and hello from it.
+fn recorder_past_hello() -> Recorder {
+    let recorder = recorder(Budgets::default());
+    recorder.bytes(1, FROM, &[MAGIC.to_vec(), frame(1, 0)].concat());
+    recorder
+}
+
 /// A recorder on a clock that stands still.
 fn recorder(budgets: Budgets) -> Recorder {
     Recorder::new(budgets, FakeClock::at(Timestamp::UNIX_EPOCH))
@@ -409,6 +486,10 @@ const fn name(entry: &Entry) -> &'static str {
             what: Moved::Unframed,
             ..
         } => "unframed",
+        EntryKind::Moved {
+            what: Moved::Partial,
+            ..
+        } => "partial",
         EntryKind::Oversized { .. } => "oversized",
         EntryKind::Marker(Marker::WmSpawned { .. }) => "spawned",
         EntryKind::Marker(Marker::WmExited { .. }) => "exited",

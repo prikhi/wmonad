@@ -175,9 +175,10 @@ fn waits_three_failures_step_down_marks_the_fallback() {
     );
     assert_eq!(seen.first(), Some(&joined(1, 3, 103)));
     // Each WM that failed is marked under its own spawn number, then the
-    // step down to the next WM.
+    // step down to the next WM, which joins and later exits as a joined
+    // WM does.
     assert_eq!(
-        tap.marks()[..7],
+        tap.marks()[..9],
         [
             Marker::WmSpawned { spawn: 0 },
             Marker::WmExited { spawn: 0 },
@@ -186,6 +187,8 @@ fn waits_three_failures_step_down_marks_the_fallback() {
             Marker::WmSpawned { spawn: 2 },
             Marker::WmExited { spawn: 2 },
             Marker::Fallback,
+            Marker::WmSpawned { spawn: 3 },
+            Marker::WmExited { spawn: 3 },
         ]
     );
     // The hello of the WM that joined moved under its spawn number.

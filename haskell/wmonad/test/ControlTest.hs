@@ -749,7 +749,7 @@ usageErrorPrintsTeaching = do
     (code, out, err) <- runRole "usage-error" []
     code @?= ExitFailure 2
     out @?= ""
-    err @?= "wmonad: error: unknown request \"bogus\"; the requests are: version, quit, dump-state, log-level, settled.\nUsage: wmonad msg [OPTIONS] REQUEST [DIRECTIVES...]\nRun `wmonad msg --help` for more.\n"
+    err @?= "wmonad: error: unknown request \"bogus\"; the requests are: version, quit, dump-state, log-level, settled, dump-trace.\nUsage: wmonad msg [OPTIONS] REQUEST [DIRECTIVES...]\nRun `wmonad msg --help` for more.\n"
 
 {- | @wmonad msg@ with live sessions named @bad\xFF.sock@ and
 @good.sock@ and no display exits 3 and shows the bad name as escapes

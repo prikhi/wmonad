@@ -751,27 +751,34 @@ cap, end the WM's session. The recorder keeps their first 4 KiB and
 nothing more of that stream. Every entry carries its time on the
 compositor's clock, the one that times the cycles' `now`. Markers
 record what the compositor knows that is not bytes on the socket: a
-WM's spawn and exit, a fallback step and a deadline miss. These values
-are fixed: the compositor's ring has no config value, and a dump that
-misses what went wrong is the tripwire below that raises them.
+WM's spawn and exit, a fallback step and a deadline miss. These values,
+and the five traces below, are fixed, not config values: the recorder
+runs from the session's start, before a WM and its config are there to
+set them. A dump that no longer holds what went wrong raises the budgets
+(the tripwire below).
 
 `wmonad msg dump-trace` writes the ring to a `.wmtrace` file in
 `$XDG_STATE_HOME/wmonad/traces/`, beside the session logs, and replies
 with its path. It works with no WM joined: an empty ring writes the
 header alone. The dump takes a snapshot on the event loop, which
 shares the ring's bytes, and writes it on a thread. So recording never
-stops for a dump, and the event loop never waits on the file. One dump
-writes at a time: a request while one writes is refused, and says to
-ask again once the first has replied. The file is written under a
-`.part` name and renamed when whole, so a failed write leaves no
-trace. A failure replies with a refusal that says what to do.
+stops for a dump, and the event loop never waits on the file. The
+snapshot ends with the start of each frame that has not all come, up
+to 4 KiB of it, as a WM that hangs part-way through a frame leaves. One
+dump writes at a time: a request while one writes is refused, and says
+to ask again once the first has replied. The file is written under a
+`.part` name that holds the compositor's process id, and linked to its
+name when whole. So a failed write leaves no trace, and two compositors
+that share the folder never overwrite each other's. A failure replies
+with a refusal that says what to do.
 
 The file is named `trace-MS.wmtrace`, MS being when the snapshot was
 taken, in milliseconds since the Unix epoch. The folder keeps the
-newest five of the traces the compositor named. A trace you rename
-stays, and a part that a stopped compositor left is removed. Only a
-request dumps for now: a dump on a crash, a deadline miss or an
-invariant failure, and a full record mode, are not built.
+newest five of the traces the compositor named, as the owner ruled on
+issue #61. A trace you rename stays, and a part that a stopped compositor
+left is removed. Only a request dumps for now: a dump on a crash, a
+deadline miss or an invariant failure, and a full record mode, are not
+built yet (#711).
 
 A trace file is a CBOR sequence. Its first item is the header, a map:
 
@@ -785,14 +792,16 @@ A trace file is a CBOR sequence. Its first item is the header, a map:
 | `taken` | when the snapshot was taken, in milliseconds since the Unix epoch |
 
 The config hash, GHC and RTS flags are not in the header: the WM sends
-none of them yet. The `rng_seed` and the outputs are in the recorded
-frames, so the header does not repeat them. Each item after the header
+none of them yet (#711). The `rng_seed` and the outputs come in each
+WM's `SessionStart` and first `ManageStart`, which the ring holds until
+its budget drops them. A long session's trace so starts part-way, and
+how a replay starts from one is #62's to decide. Each item after the header
 is an entry, an array of its kind, its time in milliseconds on the
 compositor's clock, then what the kind carries:
 
 | Entry | Its items |
 | --- | --- |
-| `magic`, `frame`, `unframed` | the spawn number, `to-wm` or `from-wm`, the bytes verbatim |
+| `magic`, `frame`, `unframed`, `partial` | the spawn number, `to-wm` or `from-wm`, the bytes verbatim |
 | `oversized` | the spawn number, the direction, the type number, the body's length |
 | `spawned`, `exited` | the spawn number |
 | `fallback` | nothing more |
@@ -2155,9 +2164,9 @@ KIND is one of these:
   it was.
 - `no-log-filter`: the compositor did not start the process's logging, so
   it has no live filter. Only a test builds one so.
-- `dump-trace`: the traces folder could not be made, the trace file
-  could not be written, or another dump is writing. The reply says what
-  to do.
+- `dump-trace`: no state folder was found, the traces folder could not
+  be made, the trace file could not be written, or another dump is
+  writing. The reply says what to do.
 
 Blank lines get no reply. A client with more than 1 MiB of unread replies
 has stopped reading, and the compositor drops it. It also drops a client

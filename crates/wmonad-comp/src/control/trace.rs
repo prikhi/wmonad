@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 use cbor4ii::core::enc::Encode;
 use cbor4ii::core::types::{Array, Bytes, Map, Null};
 use cbor4ii::core::utils::BufWriter;
+use rustix::io::Errno;
+use rustix::process::{Pid, test_kill_process};
 use thiserror::Error;
 use tracing::warn;
 
@@ -159,7 +161,7 @@ pub(crate) fn write_trace_file(
         source,
     })?;
     let taken = snapshot.header.taken_ms;
-    let part = dir.join(format!("trace-{taken}{PART}"));
+    let part = dir.join(part_name(taken, std::process::id()));
     let written = encode_trace(snapshot)
         .map_err(|err| TraceError::Write {
             path: part.clone(),
@@ -195,23 +197,60 @@ fn write_part(part: &Path, bytes: &[u8]) -> Result<(), TraceError> {
         })
 }
 
-/// Rename the whole `part` to the first free trace name from `taken` on.
+/// Give the whole `part` the first free trace name from `taken` on, then
+/// remove the part. A link never takes a name that exists, so two
+/// compositors that share the folder never overwrite each other's trace.
 fn name_part(dir: &Path, part: &Path, taken: u64) -> Result<PathBuf, TraceError> {
     for ms in (0..NAME_TRIES).map(|later| taken.saturating_add(later)) {
         let path = dir.join(trace_name(ms));
-        // One dump writes at a time, so nothing takes the name between
-        // this look and the rename.
-        if path.symlink_metadata().is_ok() {
-            continue;
+        match fs::hard_link(part, &path) {
+            Ok(()) => {
+                if let Err(err) = fs::remove_file(part) {
+                    warn!(%err, path = %part.display(), "could not remove a written trace's part");
+                }
+                return Ok(path);
+            }
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(source) => return Err(TraceError::Write { path, source }),
         }
-        return fs::rename(part, &path)
-            .map(|()| path.clone())
-            .map_err(|source| TraceError::Write { path, source });
     }
     Err(TraceError::Write {
         path: dir.join(trace_name(taken)),
         source: io::ErrorKind::AlreadyExists.into(),
     })
+}
+
+/// The name a trace taken at `ms` is written under by the process `pid`,
+/// until it is whole.
+fn part_name(ms: u64, pid: u32) -> String {
+    format!("trace-{ms}-{pid}{PART}")
+}
+
+/// Whether `name` is a part that no dump still writes: one of this
+/// process, whose one dump at a time is done, or of a process that is
+/// gone. A part of another live compositor is its dump in progress.
+fn stale_part(name: &str) -> bool {
+    let Some(rest) = name
+        .strip_prefix("trace-")
+        .and_then(|rest| rest.strip_suffix(PART))
+    else {
+        return false;
+    };
+    let pid = rest
+        .rsplit_once('-')
+        .and_then(|(_, pid)| pid.parse::<i32>().ok())
+        .and_then(Pid::from_raw);
+    match pid {
+        None => true,
+        Some(pid)
+            if pid.as_raw_nonzero().get() == i32::try_from(std::process::id()).unwrap_or(0) =>
+        {
+            true
+        }
+        // A process that exists but is not ours refuses the test with
+        // EPERM: it is alive.
+        Some(pid) => matches!(test_kill_process(pid), Err(Errno::SRCH)),
+    }
 }
 
 /// The name of a trace taken at `ms`.
@@ -232,8 +271,8 @@ fn trace_time(name: &str) -> Option<u64> {
 /// Delete all but the newest [`KEEP_TRACES`] traces in `dir`, counting
 /// `keep`, the one just written, which stays even when a clock that
 /// stepped back makes it the oldest. Only names the compositor gives
-/// count, so a trace renamed to keep it stays. A part left by a dump that
-/// never finished goes too: one dump writes at a time, and this one is done.
+/// count, so a trace renamed to keep it stays. A part that no dump still
+/// writes goes too (see [`stale_part`]).
 fn prune(dir: &Path, keep: &Path) {
     let listing = match fs::read_dir(dir) {
         Ok(listing) => listing,
@@ -248,7 +287,7 @@ fn prune(dir: &Path, keep: &Path) {
         let Some(name) = path.file_name().and_then(OsStr::to_str) else {
             continue;
         };
-        if name.starts_with("trace-") && name.ends_with(PART) {
+        if stale_part(name) {
             gone.push(path);
         } else if let Some(time) = trace_time(name)
             && path != keep
@@ -327,6 +366,7 @@ fn put_entry(out: &mut BufWriter, entry: &Entry) -> Result<(), Unencoded> {
                 Moved::Magic => "magic",
                 Moved::Frame => "frame",
                 Moved::Unframed => "unframed",
+                Moved::Partial => "partial",
             };
             Array::bounded(5, out).map_err(unencoded)?;
             put(out, &name)?;
@@ -602,11 +642,12 @@ mod tests {
     fn a_dump_that_cannot_write_leaves_no_trace() {
         let dir = tempfile::tempdir().expect("a scratch folder");
         // A folder where the part would go: opening it to write fails.
-        make_dir(&dir.path().join("trace-42.wmtrace.part"), 0o700);
+        let part = part_name(42, std::process::id());
+        make_dir(&dir.path().join(&part), 0o700);
         let err = write_trace_file(dir.path(), &snapshot(42, Vec::new()))
             .expect_err("no trace can be written");
         assert_matches!("the dump's error", err, TraceError::Write { .. });
-        assert_eq!(names(dir.path()), ["trace-42.wmtrace.part"]);
+        assert_eq!(names(dir.path()), [part]);
     }
 
     #[test]
@@ -623,7 +664,7 @@ mod tests {
         assert_len!("the traces after the dump", 16, &names(dir.path()));
         assert_not_elem!(
             "the traces after the dump",
-            &"trace-42.wmtrace.part".to_owned(),
+            &part_name(42, std::process::id()),
             &names(dir.path())
         );
     }
@@ -650,6 +691,32 @@ mod tests {
                 "trace-50.wmtrace",
                 "trace-keep-me.wmtrace",
             ]
+        );
+    }
+
+    #[test]
+    fn a_dump_removes_only_the_parts_no_dump_still_writes() {
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        let mut exited = std::process::Command::new("true")
+            .spawn()
+            .expect("start true");
+        exited.wait().expect("reap true");
+        let parts = [
+            // Of this process, whose dump is done.
+            part_name(3, std::process::id()),
+            // Of a process that is gone.
+            part_name(4, exited.id()),
+            // Of init, a live process that is not this one: its dump may
+            // still be writing.
+            part_name(5, 1),
+        ];
+        for part in &parts {
+            fs::write(dir.path().join(part), b"").expect("a part");
+        }
+        write_trace_file(dir.path(), &snapshot(50, Vec::new())).expect("the trace is written");
+        assert_eq!(
+            names(dir.path()),
+            [parts[2].clone(), "trace-50.wmtrace".to_owned()]
         );
     }
 

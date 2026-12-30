@@ -85,9 +85,13 @@ helpTexts = do
     assertContains "the top help" "With no command, wmonad builds the config" (helpFor TopHelp)
     assertContains "the top help" "when DISPLAY or WAYLAND_DISPLAY is set" (helpFor TopHelp)
     assertContains "the help of version" "the compositor on PATH" (helpFor VersionHelp)
-    assertContains "the help of msg" "version, quit, dump-state, log-level" (helpFor MsgHelp)
-    assertContains "the help of msg" "--reset" (helpFor MsgHelp)
-    assertContains "the help of msg" "3 when the session cannot be found" (helpFor MsgHelp)
+    -- The help wraps at a column, so its words are checked with the
+    -- breaks between them taken out.
+    let msgHelp = unwords (words (helpFor MsgHelp))
+    assertContains "the help of msg" "version, quit, dump-state, log-level" msgHelp
+    assertContains "the help of msg" "--reset" msgHelp
+    assertContains "the help of msg" "3 when the session cannot be found" msgHelp
+    assertContains "the help of msg" "dump-trace writes the flight recorder's ring to a trace file" msgHelp
 
 bareBackend :: IO ()
 bareBackend = do
