@@ -4,6 +4,7 @@
 # adds the dependency.
 
 [crates]
+calloop = "the event loop's signal source for the compositor's session, in wmonad-backend; smithay's own loop"
 jiff = "the log sinks' wall time: local on stderr, UTC in the session file"
 rustix = "safe system calls: sockets, peer credentials, processes, file locks"
 serde = "reading the session file back for `wmonad log` (ADR 0029)"
