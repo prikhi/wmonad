@@ -284,20 +284,23 @@ pub struct SessionWatch {
     fd: OwnedFd,
     /// The control sockets' folder, `$XDG_RUNTIME_DIR/wmonad`.
     dir: PathBuf,
-    /// Whether `dir` is watched yet: it may not exist before the first
-    /// session, and then its parent is watched for it.
+    /// Whether `dir` is watched yet: from the first wait or the first
+    /// session reached, once it exists. Until then its parent is watched
+    /// for it.
     watching_dir: bool,
 }
 
 impl SessionWatch {
-    /// Watch `dir`, or, while it does not exist, its parent for it.
+    /// Watch for `dir` to appear. `dir` itself is watched from the first
+    /// wait, which looks through it then, or from the first session
+    /// reached, whatever it holds then counting as seen.
     ///
     /// # Errors
     ///
     /// When the watch cannot be made.
     pub fn new(dir: &Path) -> io::Result<Self> {
         let fd = inotify::init(CreateFlags::CLOEXEC)?;
-        let mut watch = Self {
+        let watch = Self {
             fd,
             dir: dir.to_owned(),
             watching_dir: false,
@@ -305,7 +308,6 @@ impl SessionWatch {
         if let Some(parent) = dir.parent() {
             inotify::add_watch(&watch.fd, parent, WatchFlags::CREATE | WatchFlags::MOVED_TO)?;
         }
-        watch.watch_dir();
         Ok(watch)
     }
 
@@ -632,6 +634,24 @@ mod tests {
             watch.forget_pending();
         }
         watch.scan_if_newly_watched()
+    }
+
+    #[test]
+    fn a_session_in_the_folder_before_its_watch_is_found_by_the_first_wait() {
+        let runtime = assert_ok!("the runtime folder", tempfile::tempdir());
+        let dir = runtime.path().join("wmonad");
+        make_dir(&dir, 0o700);
+        // A session that started after the search for one, but before the
+        // watch.
+        let _session = assert_ok!(
+            "the session's socket",
+            UnixListener::bind(dir.join("wayland-1.sock"))
+        );
+        let mut watch = assert_ok!("the watch", SessionWatch::new(&dir));
+        assert_eq!(
+            watch.scan_if_newly_watched(),
+            [OsString::from("wayland-1.sock")]
+        );
     }
 
     #[test]

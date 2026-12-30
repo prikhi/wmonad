@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::io::{self, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::mpsc::{self, RecvTimeoutError};
 
 use test_assert::{assert_matches, assert_ok, assert_some};
 use wmonad_comp::log::{
@@ -502,22 +502,26 @@ fn waits_following_goes_on_to_the_next_session() {
     // What the second session reported so far: None once it listens,
     // then its request.
     let mut second_saw: Vec<Option<String>> = Vec::new();
-    let so_far = |what: &str, reported: &mut Vec<Option<String>>| -> ! {
+    let so_far = |what: &str, why: RecvTimeoutError, reported: &mut Vec<Option<String>>| -> ! {
         reported.extend(second.try_iter());
         let heard: Vec<Note> = noted.try_iter().collect();
+        let when = match why {
+            RecvTimeoutError::Timeout => format!("within {GIVE_UP:?}"),
+            RecvTimeoutError::Disconnected => "before its thread ended (it panicked)".to_owned(),
+        };
         panic!(
-            "{what} within {GIVE_UP:?}; the follower's notes: {heard:?}; the second session (None once it listens, then its request): {reported:?}"
+            "{what} {when}; the follower's notes: {heard:?}; the second session (None once it listens, then its request): {reported:?}"
         )
     };
     let (out, result) = followed
         .recv_timeout(GIVE_UP)
-        .unwrap_or_else(|_| so_far("the follower did not end", &mut second_saw));
+        .unwrap_or_else(|why| so_far("the follower did not end", why, &mut second_saw));
     assert_ok!("the followed sessions", result);
     let request = loop {
         match second.recv_timeout(GIVE_UP) {
             Ok(Some(request)) => break request,
             Ok(None) => second_saw.push(None),
-            Err(_) => so_far("the second session had no request", &mut second_saw),
+            Err(why) => so_far("the second session had no request", why, &mut second_saw),
         }
     };
     assert_eq!(request, "{\"request\":\"log\",\"follow\":true}\n");
