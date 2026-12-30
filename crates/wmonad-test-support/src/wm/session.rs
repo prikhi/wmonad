@@ -12,7 +12,7 @@ use jiff::Timestamp;
 use test_assert::assert_matches;
 use wmonad_comp::wm::session::{Carried, SessionEnd, SessionReport, WmSession};
 use wmonad_comp::wm::tap::{NoTap, Tap};
-use wmonad_proto::generated::session::{Command, Event};
+use wmonad_proto::generated::session::{Command, Event, ManageFinish, ManageStart};
 use wmonad_proto::generated::windows::{Closed, Opened, Props, Raise};
 
 use super::FakeWm;
@@ -89,6 +89,23 @@ impl SessionRun {
             reports: Vec::new(),
             clock,
         }
+    }
+
+    /// Answer `start` with no command, and wait until the session reported
+    /// the answer.
+    ///
+    /// # Panics
+    ///
+    /// When the answer cannot be sent, or no report comes in time.
+    #[track_caller]
+    pub fn answer_empty(&mut self, start: &ManageStart) {
+        let before = self.reports.len();
+        self.wm.send_message(&ManageFinish {
+            seq: start.seq,
+            commands: Vec::new(),
+            saved_state: None,
+        });
+        self.until_reports(before + 1);
     }
 
     /// Dispatch once, without waiting.

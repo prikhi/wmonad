@@ -98,6 +98,13 @@ const fn color(level: Level) -> u8 {
     }
 }
 
+/// Write `c` as `\u{XXXX}`: its code point in hex, with at least four
+/// digits. The log's text and the compositor's own errors on stderr show
+/// a character they must not print so.
+pub fn push_escape(out: &mut String, c: char) {
+    write!(out, "\\u{{{:04x}}}", u32::from(c)).unwrap_or_default();
+}
+
 /// Text with backslashes doubled and unsafe characters as `\u{…}`.
 fn push_text(out: &mut String, text: &str) {
     for c in text.chars() {
@@ -105,9 +112,7 @@ fn push_text(out: &mut String, text: &str) {
             '\\' => out.push_str("\\\\"),
             '\n' => out.push_str("\\n"),
             '\t' => out.push_str("\\t"),
-            c if needs_escape(c) => {
-                write!(out, "\\u{{{:04x}}}", u32::from(c)).unwrap_or_default();
-            }
+            c if needs_escape(c) => push_escape(out, c),
             c => out.push(c),
         }
     }
