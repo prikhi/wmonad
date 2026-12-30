@@ -482,10 +482,13 @@ fn waits_following_goes_on_to_the_next_session() {
     });
     let (tell_note, noted) = mpsc::channel();
     let (tell_end, followed) = mpsc::channel();
+    // The test keeps the runtime folder, so a follower that ends early
+    // leaves it to the second session.
+    let path = runtime.path().to_owned();
     std::thread::spawn(move || {
         let mut sessions = 0;
         let ended = follow(
-            runtime.path(),
+            &path,
             "wayland-1",
             &mut watch,
             &mut |note| tell_note.send(note).unwrap_or_default(),
@@ -496,22 +499,25 @@ fn waits_following_goes_on_to_the_next_session() {
         );
         tell_end.send(ended).unwrap_or_default();
     });
-    let so_far = |what: &str| -> ! {
+    // What the second session reported so far: None once it listens,
+    // then its request.
+    let mut second_saw: Vec<Option<String>> = Vec::new();
+    let so_far = |what: &str, reported: &mut Vec<Option<String>>| -> ! {
+        reported.extend(second.try_iter());
         let heard: Vec<Note> = noted.try_iter().collect();
-        let second: Vec<Option<String>> = second.try_iter().collect();
         panic!(
-            "{what} within {GIVE_UP:?}; the follower's notes: {heard:?}; the second session (None once it listens, then its request): {second:?}"
+            "{what} within {GIVE_UP:?}; the follower's notes: {heard:?}; the second session (None once it listens, then its request): {reported:?}"
         )
     };
     let (out, result) = followed
         .recv_timeout(GIVE_UP)
-        .unwrap_or_else(|_| so_far("the follower did not end"));
+        .unwrap_or_else(|_| so_far("the follower did not end", &mut second_saw));
     assert_ok!("the followed sessions", result);
     let request = loop {
         match second.recv_timeout(GIVE_UP) {
             Ok(Some(request)) => break request,
-            Ok(None) => {}
-            Err(_) => so_far("the second session had no request"),
+            Ok(None) => second_saw.push(None),
+            Err(_) => so_far("the second session had no request", &mut second_saw),
         }
     };
     assert_eq!(request, "{\"request\":\"log\",\"follow\":true}\n");
