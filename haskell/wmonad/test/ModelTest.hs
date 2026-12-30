@@ -29,6 +29,7 @@ import WMonad.Core.ChoiceName
 import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Layout
 import WMonad.Core.Model
+import WMonad.Core.Model.Base (modelWindows, putWindow)
 import WMonad.Core.Model.Spot
 import WMonad.Core.Model.Stored
 import WMonad.Core.Model.Tag
@@ -393,7 +394,7 @@ onWindow :: (HasCallStack) => WindowId -> (Window -> IO Window) -> Model -> IO M
 onWindow w change model = do
     known <- withDetail (show w) (assertJust "the window the model stores under the id" (IndexedMap.lookup w (modelWindows model)))
     changed <- change known
-    pure model{modelWindows = IndexedMap.insert w changed (modelWindows model)}
+    pure (putWindow w changed model)
 
 {- | Windows 1 and 2 open while no output is connected, and so wait. The
 output connects, but nothing has placed them yet.

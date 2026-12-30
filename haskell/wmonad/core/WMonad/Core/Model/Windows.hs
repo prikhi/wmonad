@@ -45,7 +45,7 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
 import Data.Set qualified as Set
 import WMonad.Core.IndexedMap qualified as IndexedMap
-import WMonad.Core.Model.Base (aboveAll, deleteWindow, focusOn, nextFocus, onSpot, putWindow, tagWindows, viewedOn, windowsOn)
+import WMonad.Core.Model.Base (Model (modelTags, modelViewedAt), aboveAll, deleteWindow, focusOn, modelOutputs, modelWindows, nextFocus, onSpot, putWindow, tagWindows, viewedOn, windowsOn)
 import WMonad.Core.Model.Choice (
     Arrival (arrivalFocus, arrivalPlace),
     Arriving (Arriving, arrivingAfter, arrivingBefore, arrivingFocus, arrivingProps, arrivingWindow),
@@ -60,7 +60,6 @@ import WMonad.Core.Model.Spot (Spot (Spot, spotFocusedAt, spotRank))
 import WMonad.Core.Model.Step (Direction, Stepping (steppingPick), stepsFrom)
 import WMonad.Core.Model.Stored (
     Home (Home, homeOutput, homeSpots),
-    Model (modelOutputs, modelTags, modelViewedAt, modelWindows),
     Placement (Placed, Waiting),
     Window (Window, windowPlacement, windowProps),
     WindowGroup (ByFocus, ByRank),
