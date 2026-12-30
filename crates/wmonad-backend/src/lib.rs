@@ -94,9 +94,9 @@ fn watch(signal: i32) -> Result<Watched, SignalSourceError> {
 
 /// Whether `stream` held a byte written by a handler, draining it
 /// until a nonblocking read says nothing is left. A readiness with
-/// nothing to read, or a read that fails for another reason, ends
-/// the drain and reports no byte, so a spurious readiness changes
-/// nothing and never ends the loop.
+/// nothing to read ends the drain with no byte, and a read that
+/// fails for another reason ends the drain too, so a spurious
+/// readiness changes nothing and never ends the loop.
 fn held_a_byte(mut stream: &UnixStream) -> bool {
     let mut buf = [0_u8; 32];
     let mut held = false;
