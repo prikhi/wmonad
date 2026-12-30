@@ -55,10 +55,9 @@ pub(crate) fn show_error(text: &str) {
 }
 
 /// `text` with each control character other than a newline or a tab
-/// shown as `\u{XXXX}`, its code point in hex with at least four digits,
-/// as the front door shows its own errors (`docs/architecture.md`, "Text
-/// on stderr"). A file or session name can hold such a character, and
-/// written raw it would act on the terminal.
+/// shown as `\u{XXXX}`, as the front door shows its own errors
+/// (`docs/architecture.md`, "Text on stderr"). A file or session name can
+/// hold such a character. Written raw, it would act on the terminal.
 fn escaped(text: &str) -> String {
     let mut shown = String::with_capacity(text.len());
     for c in text.chars() {
