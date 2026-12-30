@@ -35,7 +35,8 @@ pub(crate) fn with_stdout<T>(write: impl FnOnce(&mut io::StdoutLock<'static>, bo
 
 /// Write `text` and a newline to stderr, for what the compositor says
 /// before or without a log of its own: a refused command line, and
-/// `wmonad log`'s errors and notes.
+/// `wmonad log`'s errors and notes. Each control character in `text`
+/// other than a newline or a tab shows as an escape (see [`escaped`]).
 #[expect(
     clippy::disallowed_methods,
     reason = "a refused command line and wmonad log's errors and notes are their output"
@@ -43,10 +44,46 @@ pub(crate) fn with_stdout<T>(write: impl FnOnce(&mut io::StdoutLock<'static>, bo
 pub(crate) fn show_error(text: &str) {
     let mut err = io::stderr().lock();
     match err
-        .write_all(text.as_bytes())
+        .write_all(escaped(text).as_bytes())
         .and_then(|()| err.write_all(b"\n"))
     {
         // Nothing is left to tell a person whose stderr cannot be written.
         Ok(()) | Err(_) => {}
+    }
+}
+
+/// `text` with each control character other than a newline or a tab
+/// shown as `\u{XXXX}`, its code point in hex with at least four digits,
+/// as the front door shows its own errors (`docs/architecture.md`, "Text
+/// on stderr"). A file or session name can hold such a character, and
+/// written raw it would act on the terminal.
+fn escaped(text: &str) -> String {
+    let mut shown = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_control() && c != '\n' && c != '\t' {
+            // A control character is at most U+009F, so four digits hold it.
+            shown.push_str("\\u{");
+            for shift in [12, 8, 4, 0] {
+                let digit = (u32::from(c) >> shift) & 0xf;
+                shown.push(char::from_digit(digit, 16).unwrap_or('0'));
+            }
+            shown.push('}');
+        } else {
+            shown.push(c);
+        }
+    }
+    shown
+}
+
+#[cfg(test)]
+mod tests {
+    use super::escaped;
+
+    #[test]
+    fn a_control_character_shows_as_its_escape_and_a_newline_or_tab_as_written() {
+        assert_eq!(
+            escaped("a\u{1b}[31m\tb\nc\u{7f}\u{9b}é"),
+            "a\\u{001b}[31m\tb\nc\\u{007f}\\u{009b}é"
+        );
     }
 }
