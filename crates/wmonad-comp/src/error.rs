@@ -18,6 +18,9 @@ pub enum BackendError {
     /// The control socket could not start.
     #[error(transparent)]
     Control(ControlError),
+    /// The signal source could not be inserted in the event loop.
+    #[error("the signal source could not be inserted: {0}")]
+    SignalSource(#[source] smithay::reexports::calloop::Error),
 }
 
 /// Why `WMONAD_NESTED_MOD` names no mod for the nested window.

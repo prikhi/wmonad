@@ -15,7 +15,6 @@ use clap::error::ErrorKind;
 use clap::{ArgGroup, Args, CommandFactory as _, Parser, Subcommand};
 use jiff::SignedDuration;
 use tracing::error;
-use wmonad_backend as _;
 use wmonad_comp::Wiring;
 use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{Change, LogEnv, LogTo, Note, Query, parse_since, show_log, start_logging};
@@ -240,6 +239,10 @@ fn show_log_command(query: &Query) -> ExitCode {
 
 /// Run a session until it ends, with its log.
 fn run_session(Run { backend, build, wm }: Run) -> ExitCode {
+    // Make the signal source before anything starts a thread: it blocks
+    // SIGINT, SIGTERM and SIGHUP only on this thread, so threads started
+    // after it inherit the mask.
+    let signals = wmonad_backend::session_signals();
     let logging = start_logging(match backend {
         Backend::Nested => LogTo::StderrAndFile,
         Backend::Headless(_) => LogTo::Stderr,
@@ -250,15 +253,20 @@ fn run_session(Run { backend, build, wm }: Run) -> ExitCode {
         wm,
         build,
     };
-    let result = match backend {
-        Backend::Nested => wmonad_comp::nested::chords_from(
-            std::env::var_os(wmonad_comp::nested::MOD_VARIABLE).as_deref(),
-        )
-        .map_err(|e| e.to_string())
-        .and_then(|chords| wmonad_comp::nested::run(wiring, chords).map_err(|e| e.to_string())),
-        Backend::Headless(outputs) => Headless::new(outputs)
-            .and_then(|headless| headless.run(wiring))
-            .map_err(|e| e.to_string()),
+    let result = match signals {
+        Err(err) => Err(err.to_string()),
+        Ok(signals) => match backend {
+            Backend::Nested => wmonad_comp::nested::chords_from(
+                std::env::var_os(wmonad_comp::nested::MOD_VARIABLE).as_deref(),
+            )
+            .map_err(|e| e.to_string())
+            .and_then(|chords| {
+                wmonad_comp::nested::run(wiring, chords, signals).map_err(|e| e.to_string())
+            }),
+            Backend::Headless(outputs) => Headless::new(outputs)
+                .and_then(|headless| headless.run(wiring, signals))
+                .map_err(|e| e.to_string()),
+        },
     };
     let code = match result {
         Ok(()) => ExitCode::SUCCESS,
