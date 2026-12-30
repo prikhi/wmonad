@@ -55,9 +55,10 @@ pub fn chords_from(value: Option<&OsStr>) -> Result<ReservedChords, NestedModErr
 const BACKGROUND: [f32; 4] = [0.106, 0.114, 0.118, 1.0];
 
 /// Open a window on the host session, serve the session that `wiring`
-/// names on a new Wayland socket and its control socket, and run until the
-/// window closes, the quit chord is pressed or a session-ending signal
-/// from `signals` arrives.
+/// names on a new Wayland socket and its control socket.
+///
+/// Run until the window closes, the quit chord is pressed or a
+/// session-ending signal from `signals` arrives.
 ///
 /// `chords` are its reserved chords ([`chords_from`]).
 ///
