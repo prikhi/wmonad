@@ -17,7 +17,7 @@ import WMonad.Core (Effect (Raise), defaultConfig)
 import WMonad.Core.Act
 import WMonad.Core.Log
 import WMonad.Core.Model (emptyModel, stampTime)
-import WMonad.Core.Model.Stored (Model (modelNow))
+import WMonad.Core.Model.Base (Model (modelNow))
 import WMonad.Core.Time (Time (Time))
 import WMonad.Test (window)
 

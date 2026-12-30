@@ -52,12 +52,11 @@ import Data.Text qualified as Text
 import Numeric.Natural (Natural)
 import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Layout (LayoutName, MasterRatio, countValue, layoutNameText, masterCount, masterRatio, mkLayoutName, ratioValue)
-import WMonad.Core.Model.Base (deleteWindow, putOutput, putWindow, windowsOn)
+import WMonad.Core.Model.Base (Model (modelLayouts, modelTags, modelViewedAt), deleteWindow, modelOutputs, modelWindows, putOutput, putWindow, windowsOn)
 import WMonad.Core.Model.Choice (Arrival, Landing)
 import WMonad.Core.Model.Spot (Spot (Spot, spotFocusedAt, spotRank))
 import WMonad.Core.Model.Stored (
     Home (Home, homeOutput, homeSpots),
-    Model (modelLayouts, modelOutputs, modelTags, modelViewedAt, modelWindows),
     Output (outputFocusedAt, outputViews),
     OwnRatio (OwnRatio, ownHeld, ownRatio),
     Placement (Placed, Waiting),

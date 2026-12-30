@@ -28,7 +28,7 @@ import WMonad.Core.Layout
 import WMonad.Core.Layout.Commands
 import WMonad.Core.Log (Filter (Filter), Threshold (Off))
 import WMonad.Core.Model
-import WMonad.Core.Model.Stored (Model (modelLayouts))
+import WMonad.Core.Model.Base (Model (modelLayouts))
 import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Window (WindowId)
 import WMonad.Test
