@@ -92,6 +92,46 @@ fn waits_a_dump_asked_for_while_another_writes_waits_and_writes_its_own() {
 }
 
 #[test]
+fn waits_dumps_that_wait_take_their_turns_in_the_order_they_came() {
+    let (_state, _traces, mut fixture) = traced();
+    let mut first = fixture.connect();
+    let mut second = fixture.connect();
+    let mut third = fixture.connect();
+    first.send(&format!("{DUMP}\n"));
+    fixture
+        .headless
+        .dispatch()
+        .expect("dispatch the compositor");
+    // The first writes: the second, then the third, wait behind it.
+    second.send(&format!("{DUMP}\n"));
+    third.send(&format!("{DUMP}\n"));
+    let mut got: [Option<Value>; 3] = [None, None, None];
+    until_filled("a reply to each dump", &mut None, |done| {
+        fixture
+            .headless
+            .dispatch()
+            .expect("dispatch the compositor");
+        for (slot, control) in got.iter_mut().zip([&mut first, &mut second, &mut third]) {
+            control.read_ready();
+            if let Some(reply) = control.take_replies().pop() {
+                *slot = Some(reply);
+            }
+        }
+        if got.iter().all(Option::is_some) {
+            *done = Some(());
+        }
+    });
+    let times: Vec<u64> = got.iter().flatten().map(taken_of).collect();
+    let mut sorted = times.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(
+        times, sorted,
+        "each dump's trace is named after the one before"
+    );
+}
+
+#[test]
 fn waits_a_waiting_dump_whose_client_hangs_up_is_skipped_for_the_next() {
     let (_state, traces, mut fixture) = traced();
     let mut first = fixture.connect();
@@ -156,6 +196,21 @@ fn waits_a_dump_whose_folder_cannot_be_made_is_refused_with_what_to_do() {
         reply.get("message").and_then(Value::as_str),
     );
     assert_contains!("the refusal's message", "wmonad msg dump-trace", message);
+}
+
+/// The time in the name of the trace a `dump-trace` reply names.
+#[track_caller]
+fn taken_of(reply: &Value) -> u64 {
+    let name = assert_some!(
+        "the trace's name",
+        path_of(reply).file_name().and_then(|name| name.to_str())
+    );
+    let digits = assert_some!(
+        "the time in the trace's name",
+        name.strip_prefix("trace-")
+            .and_then(|rest| rest.strip_suffix(".wmtrace"))
+    );
+    assert_ok!("the trace's time", digits.parse())
 }
 
 /// A fixture whose dumps go to a fresh traces folder, which the returned

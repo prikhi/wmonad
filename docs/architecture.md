@@ -764,7 +764,9 @@ tripwire below).
 A trace holds window titles and the WM's log records, so it stays on
 your machine. The request `wmonad msg dump-trace` writes the ring to a
 `.wmtrace` file in `$XDG_STATE_HOME/wmonad/traces/`, beside the session
-logs. It replies with the file's path. It works with no WM joined: an
+logs, and under `$HOME/.local/state` when `XDG_STATE_HOME` is unset or
+relative, as the logs are. The folder and each trace are readable by you
+alone. It replies with the file's path. It works with no WM joined: an
 empty ring writes the header alone. The dump takes a snapshot on the
 event loop, which shares the ring's bytes, and writes it on a thread. So
 recording never stops for a dump, and the event loop never waits on the
