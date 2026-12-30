@@ -195,6 +195,10 @@ the reserved chords before it looks at the WM's bind table:
 - quit: the config chooses the chord, mod+shift+q by default
 - revert generation: always `C-M-Escape`
 
+SIGINT, SIGTERM and SIGHUP end the session as the quit chord does:
+the event loop stops, so a running build is killed, the log sinks
+flush and the control socket is removed.
+
 Their mod is Super on a session that owns the keyboard. In a nested
 window it is Super+Alt by default: the host's window manager may take
 Super's chords before the window sees them, and plain Alt stays for the
