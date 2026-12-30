@@ -112,6 +112,23 @@ fn waits_a_dump_asked_for_while_another_writes_is_refused() {
 }
 
 #[test]
+fn waits_a_request_sent_behind_a_dump_is_answered_after_it() {
+    let (_state, _traces, mut fixture) = traced();
+    let mut control = fixture.connect();
+    control.send(&format!("{DUMP}\n{{\"request\":\"version\"}}\n"));
+    let mut replies = Vec::new();
+    until_filled("a reply to each request", &mut None, |got| {
+        control.exchange(&mut fixture.headless);
+        replies.extend(control.take_replies());
+        if replies.len() >= 2 {
+            *got = Some(());
+        }
+    });
+    let order: Vec<&Value> = replies.iter().map(|reply| &reply["reply"]).collect();
+    assert_eq!(order, ["dump-trace", "version"], "{replies:?}");
+}
+
+#[test]
 fn waits_a_dump_whose_folder_cannot_be_made_is_refused_with_what_to_do() {
     let root = assert_ok!("a scratch folder", tempfile::tempdir());
     let blocker = root.path().join("traces");

@@ -777,8 +777,9 @@ never overwrite each other's, on a file system with hard links. One with
 none takes a free name by a rename, which two dumps in the same
 millisecond could race for. A failure replies with a refusal that says
 what to do. The folder, the names and one dump at a time are fixed as
-well: the owner ruled the folder and its newest five, and dumps one at a
-time never prune each other's files.
+well: the owner ruled the folder and its newest five, the names sort by
+when each snapshot was taken, and dumps one at a time never prune each
+other's files.
 
 The file is named `trace-MS.wmtrace`, MS being when the snapshot was
 taken, in milliseconds since the Unix epoch. The folder keeps the
