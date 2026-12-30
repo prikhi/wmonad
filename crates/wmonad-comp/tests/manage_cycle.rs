@@ -79,12 +79,7 @@ fn waits_events_during_a_cycle_go_out_together_after_its_answer() {
     run.turn();
     run.session.push(closed(3));
     run.turn();
-    run.wm.send_message(&ManageFinish {
-        seq: first.seq,
-        commands: Vec::new(),
-        saved_state: None,
-    });
-    run.until_reports(1);
+    run.answer_empty(&first);
     run.turn();
     let second: ManageStart = run.wm.read_message();
     assert_eq!((second.seq, second.events), (2, vec![closed(2), closed(3)]));

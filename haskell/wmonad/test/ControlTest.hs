@@ -348,10 +348,9 @@ a way to get the request the server read.
 -}
 withServer :: Maybe [ByteString] -> (FilePath -> IO ByteString -> IO a) -> IO a
 withServer answer body =
-    withSystemTempDirectory "wmonad-control" $ \dir -> do
-        -- Where 'socketPath' looks for the display wayland-test, with dir as
-        -- the runtime folder.
-        createDirectory (dir </> "wmonad")
+    -- Where 'socketPath' looks for the display wayland-test, with dir as
+    -- the runtime folder.
+    withRuntime $ \dir -> do
         let path = dir </> "wmonad" </> "wayland-test.sock"
         received <- newEmptyTMVarIO
         bracket (listenAt path) close $ \listener -> do
@@ -413,8 +412,7 @@ nothing listens on it. The body gets the runtime folder.
 -}
 withSockets :: ([String], [String]) -> (FilePath -> IO a) -> IO a
 withSockets (liveDisplays, deadDisplays) body =
-    withSystemTempDirectory "wmonad-control" $ \dir -> do
-        createDirectory (dir </> "wmonad")
+    withRuntime $ \dir -> do
         listeners <- mapM (listenOn dir) liveDisplays
         mapM_ (listenOn dir >=> close) deadDisplays
         finally (body dir) (mapM_ close listeners)
@@ -427,10 +425,19 @@ folder.
 -}
 withNamedSockets :: [String] -> (FilePath -> IO a) -> IO a
 withNamedSockets names body =
-    withSystemTempDirectory "wmonad-control" $ \dir -> do
-        createDirectory (dir </> "wmonad")
+    withRuntime $ \dir -> do
         listeners <- mapM (listenNamed dir) names
         finally (body dir) (mapM_ close listeners)
+
+{- | Run @body@ with a fresh runtime folder holding the empty session
+folder @wmonad@, where 'socketPath' and 'findSession' look. The body gets
+the runtime folder.
+-}
+withRuntime :: (FilePath -> IO a) -> IO a
+withRuntime body =
+    withSystemTempDirectory "wmonad-control" $ \dir -> do
+        createDirectory (dir </> "wmonad")
+        body dir
 
 listenNamed :: FilePath -> String -> IO Socket
 listenNamed dir name = listenAt (dir </> "wmonad" </> name)
@@ -595,8 +602,7 @@ no socket, so the scan finds the folder's own socket.
 -}
 slashDisplayFindsFolderSocket :: IO ()
 slashDisplayFindsFolderSocket = do
-    withSystemTempDirectory "wmonad-control" $ \dir -> do
-        createDirectory (dir </> "wmonad")
+    withRuntime $ \dir -> do
         inside <- listenNamed dir "wayland-1.sock"
         outside <- listenAt (dir </> "outside.sock")
         finally
@@ -614,8 +620,7 @@ displayOfLength folder target = replicate (target - length folder - 6) 'a'
 
 longNamedSocket :: IO ()
 longNamedSocket = do
-    withSystemTempDirectory "wmonad-control" $ \dir -> do
-        createDirectory (dir </> "wmonad")
+    withRuntime $ \dir -> do
         let folder = dir </> "wmonad"
         -- One byte under the limit: the probe tries, finds nothing, and
         -- the scan finds no live socket.
@@ -634,16 +639,14 @@ longNamedSocket = do
 
 longScannedSocket :: IO ()
 longScannedSocket = do
-    withSystemTempDirectory "wmonad-control" $ \dir -> do
-        createDirectory (dir </> "wmonad")
+    withRuntime $ \dir -> do
         let folder = dir </> "wmonad"
         -- One byte under the limit: a dead socket file is probed, refused,
         -- and the search finds no live socket.
         dead <- listenNamed dir (displayOfLength folder 107 <.> "sock")
         close dead
         findSession (Just dir) Nothing >>= (@?= Left (NoLiveSession folder))
-    withSystemTempDirectory "wmonad-control" $ \dir -> do
-        createDirectory (dir </> "wmonad")
+    withRuntime $ \dir -> do
         let folder = dir </> "wmonad"
             name = displayOfLength folder 108 <.> "sock"
         writeFile (folder </> name) ""
@@ -663,8 +666,7 @@ bytes in the file system's encoding, is found with no display.
 -}
 nonAsciiSocketFound :: IO ()
 nonAsciiSocketFound =
-    withSystemTempDirectory "wmonad-control" $ \dir -> do
-        createDirectory (dir </> "wmonad")
+    withRuntime $ \dir -> do
         listener <- listenAt (dir </> "wmonad" </> "café.sock")
         finally
             ( do
@@ -679,8 +681,7 @@ bytes and is an error, not a missing socket.
 -}
 nonAsciiSocketAtLimit :: IO ()
 nonAsciiSocketAtLimit =
-    withSystemTempDirectory "wmonad-control" $ \dir -> do
-        createDirectory (dir </> "wmonad")
+    withRuntime $ \dir -> do
         let folder = dir </> "wmonad"
             display = 'é' : replicate (107 - length folder - 7) 'a'
         found <- findSession (Just dir) (Just display)
@@ -777,8 +778,7 @@ whose encoding is ASCII. Listing the folder decodes the byte @0xFF@ as
 -}
 msgCannotProbeEscapesBadName :: IO ()
 msgCannotProbeEscapesBadName =
-    withSystemTempDirectory "wmonad-control" $ \dir -> do
-        createDirectory (dir </> "wmonad")
+    withRuntime $ \dir -> do
         -- The name as bytes, so the file holds the byte 0xFF itself.
         let unprobeable = BC.pack (dir </> "wmonad" </> "bad\xFF.sock")
         FilesByteString.createSymbolicLink unprobeable unprobeable

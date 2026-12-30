@@ -81,6 +81,7 @@ library core
     WMonad.Core.Log.Internal
     WMonad.Core.Model
     WMonad.Core.Model.Base
+    WMonad.Core.Model.Base.Internal
     WMonad.Core.Model.Choice
     WMonad.Core.Model.Layouts
     WMonad.Core.Model.Moves

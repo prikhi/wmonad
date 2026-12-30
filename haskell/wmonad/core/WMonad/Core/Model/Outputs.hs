@@ -55,7 +55,7 @@ import Data.Set qualified as Set
 import Data.Text qualified as Text
 import WMonad.Core.ChoiceName (ChoiceName, builtIn)
 import WMonad.Core.Layout (Rect (rectX, rectY))
-import WMonad.Core.Model.Base (aboveAll, putOutput, tagWindows, viewedOn)
+import WMonad.Core.Model.Base (Model (modelTags, modelViewedAt), aboveAll, modelOutputs, putOutput, tagWindows, viewedOn)
 import WMonad.Core.Model.Choice (
     Connection (connectionFocus, connectionStart),
     NewOutput (NewOutput, newOutputId, newOutputTags),
@@ -63,7 +63,6 @@ import WMonad.Core.Model.Choice (
  )
 import WMonad.Core.Model.Step (Direction, Stepping (steppingPick), stepsFrom)
 import WMonad.Core.Model.Stored (
-    Model (modelOutputs, modelTags, modelViewedAt),
     Output (Output, outputFocusedAt, outputRect, outputViews),
  )
 import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput), TagName, outputIdText)

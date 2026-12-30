@@ -24,7 +24,7 @@ import Test.Tasty.HUnit (testCase, (@?=))
 import WMonad.Core.Layout (arrange, defaultTiling, stayPut, tall)
 import WMonad.Core.Layout qualified as Layout
 import WMonad.Core.Model (Model, resizeTagMaster, tagIds)
-import WMonad.Core.Model.Stored (modelLayouts)
+import WMonad.Core.Model.Base (modelLayouts)
 import WMonad.Core.Model.Tag (NameError)
 import WMonad.Protocol.Generated.Outputs (Rect (Rect, rectHeight, rectWidth, rectX, rectY))
 import WMonad.Protocol.Generated.Session (

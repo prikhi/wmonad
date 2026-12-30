@@ -24,7 +24,7 @@ import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Layout (Rect (Rect))
 import WMonad.Core.Log (Filter (Filter), Threshold (Off), runLogW)
 import WMonad.Core.Model (Model, connectOutput, defaultArrival, defaultConnection, emptyModel, insertWindow)
-import WMonad.Core.Model.Stored (modelWindows)
+import WMonad.Core.Model.Base (modelWindows)
 import WMonad.Core.Model.Tag (NameError, OutputId, TagId (TagId), defaultTagNames, mkOutputId)
 import WMonad.Core.Model.Window (WindowProps (WindowProps), windowIdFromWire)
 import WMonad.Protocol.Generated.Session qualified as S

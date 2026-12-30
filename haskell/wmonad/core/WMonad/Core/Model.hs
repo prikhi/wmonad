@@ -41,7 +41,7 @@ module WMonad.Core.Model (
     module WMonad.Core.Model.Moves,
 ) where
 
-import WMonad.Core.Model.Base (emptyModel, focusOn, reseed, stampTime, viewedOn, windowsOn)
+import WMonad.Core.Model.Base (Model, emptyModel, focusOn, reseed, stampTime, viewedOn, windowsOn)
 import WMonad.Core.Model.Choice (
     Arrival (Arrival, arrivalFocus, arrivalPlace),
     Arriving (Arriving, arrivingAfter, arrivingBefore, arrivingFocus, arrivingProps, arrivingWindow),
@@ -123,7 +123,6 @@ import WMonad.Core.Model.Step (
     stepStopping,
     stepWrapping,
  )
-import WMonad.Core.Model.Stored (Model)
 import WMonad.Core.Model.Windows (
     ChangePropsError (ChangePropsUnknownWindow),
     CloseHere (ClosesWindow, StaysOpen),

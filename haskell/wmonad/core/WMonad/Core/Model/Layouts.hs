@@ -32,10 +32,9 @@ import WMonad.Core.Layout (
     Resized (Resized),
     Tiling (Tiling, tilingMasters, tilingRatio),
  )
-import WMonad.Core.Model.Base (windowsOn)
+import WMonad.Core.Model.Base (Model (modelLayouts), windowsOn)
 import WMonad.Core.Model.Step (Direction, Stepping (steppingPick), stepsFrom)
 import WMonad.Core.Model.Stored (
-    Model (modelLayouts),
     OwnRatio (OwnRatio, ownHeld, ownRatio),
     TagLayout (tagLayoutMasters, tagLayoutPlace, tagLayoutRatio),
     unchangedLayout,

@@ -19,8 +19,8 @@ are the truth.
   or restores the filter (`docs/architecture.md`, section 9).
 - **The filter replays.** The WM treats the level table as input. So the
   flight recorder keeps it, and a replay sees the same filter. The flight
-  recorder is the compositor's recording of everything it sends to the
-  WM, kept for replay.
+  recorder is the compositor's recording of every byte between it and
+  its WMs, both ways, kept for replay.
 - **Pure code logs by returning records**, like any other effect. So a
   replay makes the WM's log lines again. A diff against the recorded lines
   finds nondeterminism.
@@ -75,7 +75,8 @@ console-places` refuse printing anywhere else.
   `smithay.c`. A target over 64 bytes drops its last segments until it
   fits.
 - Put values in fields, not in the message text:
-  `debug!(output = %name, "added")`.
+  `debug!(output = %name, "added")`. Never name a field `message`:
+  `tracing` takes it as the record's message.
 - Work for one manage cycle runs inside the `manage` span
   (`event = seq`). Work for one window runs inside the `window` span
   (`win = id`). Give both ids as numbers: `win = %id` fills no id.
