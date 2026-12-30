@@ -1,6 +1,6 @@
 # Testing
 
-Read this before you write, fix or speed up a test or a benchmark. Paths and
+Read this before you write, fix or speed up a test. Paths and
 tools here are the design. Where the code differs, the code and `just` are the
 truth.
 
@@ -147,11 +147,14 @@ the Rust and the Haskell tests. A failure names the test and its run.
 
 - `xtask changed-tests BASE` lists the tests. A Rust test counts when the
   branch edits its function, its attributes or the comments right above
-  it. A tasty test counts when the branch edits its entry, or a top-level
-  binding named on the line of its label. That binding's name starts
-  with `test` or `golden`, or ends in `Golden`, `Test` or `Property`. A helper that a Rust test calls
-  does not count, and neither does a tasty test whose label is built at
-  run time. An ignored Rust test is not run.
+  it. A helper that a Rust test calls does not count. An ignored Rust test
+  is not run.
+- A tasty test counts when the branch edits its entry, or a top-level
+  binding named on the line of its label. The entry applies a function to
+  the label, such as `testCase`. That function's name starts with `test`
+  or `golden`, or ends in `Golden`, `Test` or `Property`, or the test
+  does not count. Neither does a tasty test whose label is built at run
+  time.
 - To run the loop yourself, write that list to a file and run
   `nix flake check --override-input stress-tests path:FILE`.
 
@@ -168,8 +171,8 @@ the Rust and the Haskell tests. A failure names the test and its run.
 
 ## Measuring
 
-Coverage and benchmarks are measured, never targets. Writing a benchmark
-and reading CI's report on a pull request are in `benchmarks.md`.
+Writing a benchmark and reading CI's report on a pull request are in
+`benchmarks.md`.
 
 ## Turning a bug into a test
 
