@@ -6,6 +6,8 @@
 
 use std::io::{self, IsTerminal as _, Write};
 
+use wmonad_comp::log::push_escape;
+
 /// Write `text` and a newline to stdout.
 ///
 /// # Errors
@@ -61,13 +63,7 @@ fn escaped(text: &str) -> String {
     let mut shown = String::with_capacity(text.len());
     for c in text.chars() {
         if c.is_control() && c != '\n' && c != '\t' {
-            // A control character is at most U+009F, so four digits hold it.
-            shown.push_str("\\u{");
-            for shift in [12, 8, 4, 0] {
-                let digit = (u32::from(c) >> shift) & 0xf;
-                shown.push(char::from_digit(digit, 16).unwrap_or('0'));
-            }
-            shown.push('}');
+            push_escape(&mut shown, c);
         } else {
             shown.push(c);
         }
