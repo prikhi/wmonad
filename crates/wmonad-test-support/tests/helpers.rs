@@ -358,18 +358,22 @@ fn until_filled_gives_up_naming_what_it_waited_for_and_its_turns() {
 }
 
 #[test]
-fn finished_takes_what_the_work_returned() {
-    assert_eq!(finished("the sum", || 2 + 2), 4);
+fn waits_finished_takes_what_the_work_returned() {
+    assert_eq!(finished("the sum", || 2 + 2, String::new), 4);
 }
 
 #[test]
-fn finished_gives_up_naming_the_work() {
+fn waits_finished_gives_up_naming_the_work_and_how_far_it_got() {
     let (_hold, held) = mpsc::channel::<()>();
     let failed = assert_err!(
         "the wait for work that never returns",
         panic::catch_unwind(move || {
-            let _never =
-                finished_within(Duration::from_millis(10), "the wait", move || held.recv());
+            let _never = finished_within(
+                Duration::from_millis(10),
+                "the wait",
+                move || held.recv(),
+                || "one step".to_owned(),
+            );
         })
     );
     let message = assert_some!(
@@ -378,17 +382,21 @@ fn finished_gives_up_naming_the_work() {
     );
     assert_contains!(
         "the failure's message",
-        "the wait had not finished after 10ms",
+        "the wait had not finished after 10ms; so far: one step",
         message
     );
 }
 
 #[test]
-fn finished_names_work_whose_thread_panicked() {
+fn waits_finished_names_work_whose_thread_panicked() {
     let failed = assert_err!(
         "the wait for work that panics",
         panic::catch_unwind(|| {
-            finished("the parse", || -> () { panic!("bad input") });
+            finished(
+                "the parse",
+                || -> () { panic!("bad input") },
+                || "two lines".to_owned(),
+            );
         })
     );
     let message = assert_some!(
@@ -397,7 +405,7 @@ fn finished_names_work_whose_thread_panicked() {
     );
     assert_contains!(
         "the failure's message",
-        "the parse ended in a panic of its thread",
+        "the parse ended in a panic of its thread; so far: two lines",
         message
     );
 }

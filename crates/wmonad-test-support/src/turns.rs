@@ -1,8 +1,10 @@
-//! Driving an event loop until what a test waits for arrives.
+//! A test's waits under one deadline: turning an event loop until what
+//! the test waits for arrives, and running a wait on a thread of its own.
 
 use std::time::{Duration, Instant};
 
-/// How long [`until_filled`] turns a test's event loop before it gives up.
+/// How long a test's wait lasts before it gives up: the turns of
+/// [`until_filled`], or the work [`finished`] runs.
 pub const GIVE_UP: Duration = Duration::from_secs(10);
 
 /// Call `turn` until it fills `slot`, and take what it put there. Each
@@ -42,17 +44,23 @@ pub fn until_filled_within<T>(
     }
 }
 
-/// Run `work` on a thread of its own and take what it returns, so a wait
-/// in it that never ends fails the test at its deadline instead of at the
-/// harness's timeout.
+/// Run `work` on a thread of its own and take what it returns.
+///
+/// A wait in `work` that never ends then fails the test at its deadline
+/// instead of at the harness's timeout. `so_far` says how far the work
+/// got, from what it reported to the test, such as over a channel.
 ///
 /// # Panics
 ///
 /// When `work` has not returned after [`GIVE_UP`], or its thread panicked;
-/// the message names `what`.
+/// the message names `what` and gives `so_far`.
 #[track_caller]
-pub fn finished<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
-    finished_within(GIVE_UP, what, work)
+pub fn finished<T: Send + 'static>(
+    what: &str,
+    work: impl FnOnce() -> T + Send + 'static,
+    so_far: impl FnOnce() -> String,
+) -> T {
+    finished_within(GIVE_UP, what, work, so_far)
 }
 
 /// [`finished`], giving up after `limit`.
@@ -60,22 +68,29 @@ pub fn finished<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send +
 /// # Panics
 ///
 /// When `work` has not returned after `limit`, or its thread panicked; the
-/// message names `what`.
+/// message names `what` and gives `so_far`.
 #[track_caller]
 pub fn finished_within<T: Send + 'static>(
     limit: Duration,
     what: &str,
     work: impl FnOnce() -> T + Send + 'static,
+    so_far: impl FnOnce() -> String,
 ) -> T {
     let (done, finished) = std::sync::mpsc::channel();
     std::thread::spawn(move || done.send(work()).unwrap_or_default());
     match finished.recv_timeout(limit) {
         Ok(value) => value,
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-            panic!("{what} had not finished after {limit:?}")
+            panic!(
+                "{what} had not finished after {limit:?}; so far: {}",
+                so_far()
+            )
         }
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-            panic!("{what} ended in a panic of its thread")
+            panic!(
+                "{what} ended in a panic of its thread; so far: {}",
+                so_far()
+            )
         }
     }
 }

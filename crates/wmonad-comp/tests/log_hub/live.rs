@@ -554,27 +554,35 @@ fn waits_following_with_no_session_waits_for_the_first_to_start() {
         .request()
     });
     let path = runtime.path().to_owned();
-    let (out, result, notes) = finished("the follower's wait for the first session", move || {
-        let mut notes = Vec::new();
-        let (out, result) = follow(
-            &path,
-            "wayland-1",
-            &mut watch,
-            &mut |note| {
-                if matches!(&note, Note::Notice(text) if text.contains("waiting for one")) {
-                    waiting.send(()).unwrap_or_default();
-                }
-                notes.push(note);
-            },
-            &mut || false,
-        );
-        (out, result, notes)
-    });
+    let (tell_note, noted) = mpsc::channel();
+    let (out, result) = finished(
+        "the follower's wait for the first session",
+        move || {
+            follow(
+                &path,
+                "wayland-1",
+                &mut watch,
+                &mut |note| {
+                    if matches!(&note, Note::Notice(text) if text.contains("waiting for one")) {
+                        waiting.send(()).unwrap_or_default();
+                    }
+                    tell_note.send(note).unwrap_or_default();
+                },
+                &mut || false,
+            )
+        },
+        || {
+            format!(
+                "the follower's notes: {:?}",
+                noted.try_iter().collect::<Vec<_>>()
+            )
+        },
+    );
     assert_ok!("the followed session", result);
     assert_some!("the session's request", session.join().ok());
     assert_eq!(out, shown("a"));
     assert_eq!(
-        notes,
+        noted.try_iter().collect::<Vec<_>>(),
         [Note::Notice(
             "no session is running; waiting for one to start".to_owned()
         )]
@@ -593,24 +601,40 @@ fn waits_following_finds_a_session_that_started_before_its_watch() {
         [line("a"), CAUGHT_UP.to_owned()].concat().into(),
     );
     let mut watch = assert_ok!("the watch", SessionWatch::new(&dir));
-    let (out, result) = finished("the follower's wait for the session", move || {
-        let mut out = Vec::new();
-        let query = Query {
-            follow: true,
-            ..Query::default()
-        };
-        let result = follow_sessions(
-            None,
-            &mut watch,
-            &query,
-            &PLAIN,
-            &mut out,
-            &mut |_| {},
-            &mut || false,
-        );
-        (String::from_utf8_lossy(&out).into_owned(), result)
-    });
+    let (tell_note, noted) = mpsc::channel();
+    let (out, result) = finished(
+        "the follower's wait for the session",
+        move || {
+            let mut out = Vec::new();
+            let query = Query {
+                follow: true,
+                ..Query::default()
+            };
+            let result = follow_sessions(
+                None,
+                &mut watch,
+                &query,
+                &PLAIN,
+                &mut out,
+                &mut |note| tell_note.send(note).unwrap_or_default(),
+                &mut || false,
+            );
+            (String::from_utf8_lossy(&out).into_owned(), result)
+        },
+        || {
+            format!(
+                "the follower's notes: {:?}",
+                noted.try_iter().collect::<Vec<_>>()
+            )
+        },
+    );
     assert_ok!("the followed session", result);
     assert_eq!(out, shown("a"));
+    assert_eq!(
+        noted.try_iter().collect::<Vec<_>>(),
+        [Note::Notice(
+            "no session is running; waiting for one to start".to_owned()
+        )]
+    );
     assert_eq!(session.request(), "{\"request\":\"log\",\"follow\":true}\n");
 }
