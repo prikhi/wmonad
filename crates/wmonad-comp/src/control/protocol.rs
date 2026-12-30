@@ -23,6 +23,8 @@ pub(crate) enum Request {
     LogLevel(LogLevel),
     /// Answer once nothing the WM decides is pending.
     Settled,
+    /// Write the flight recorder's ring to a trace file.
+    DumpTrace,
     /// The records the log ring holds, and with `Follow::Live` each new
     /// one: `{"request":"log"}`, `{"request":"log","follow":true}`. A
     /// `filter`, such as `{"request":"log","follow":true,"filter":"wm.layout=trace"}`,
@@ -53,17 +55,19 @@ enum Kind {
     LogLevel,
     Settled,
     Log,
+    DumpTrace,
 }
 
 impl Kind {
     /// Every kind, in the order the unknown-request reply lists them.
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Version,
         Self::Quit,
         Self::DumpState,
         Self::LogLevel,
         Self::Settled,
         Self::Log,
+        Self::DumpTrace,
     ];
 
     /// The name a client sends.
@@ -75,6 +79,7 @@ impl Kind {
             Self::LogLevel => "log-level",
             Self::Settled => "settled",
             Self::Log => "log",
+            Self::DumpTrace => "dump-trace",
         }
     }
 
@@ -83,7 +88,7 @@ impl Kind {
         match self {
             Self::LogLevel => &["set", "reset"],
             Self::Log => &["follow", "filter"],
-            Self::Version | Self::Quit | Self::DumpState | Self::Settled => &[],
+            Self::Version | Self::Quit | Self::DumpState | Self::Settled | Self::DumpTrace => &[],
         }
     }
 
@@ -143,6 +148,7 @@ impl Request {
             Kind::Quit => Self::Quit,
             Kind::DumpState => Self::DumpState,
             Kind::Settled => Self::Settled,
+            Kind::DumpTrace => Self::DumpTrace,
             Kind::Log => {
                 let (how, filter) = follow(&fields)?;
                 Self::Log(how, filter)
@@ -273,7 +279,8 @@ mod tests {
             | Kind::DumpState
             | Kind::LogLevel
             | Kind::Settled
-            | Kind::Log => 6,
+            | Kind::Log
+            | Kind::DumpTrace => 7,
         };
         assert_eq!(Kind::ALL.len(), kinds(Kind::Version));
     }
@@ -287,6 +294,10 @@ mod tests {
             Ok(Request::DumpState)
         );
         assert_eq!(decode(r#"{"request":"settled"}"#), Ok(Request::Settled));
+        assert_eq!(
+            decode(r#"{"request":"dump-trace"}"#),
+            Ok(Request::DumpTrace)
+        );
         assert_eq!(
             decode(r#"{"request":"log"}"#),
             Ok(Request::Log(Follow::Ring, None))

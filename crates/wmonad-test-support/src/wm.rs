@@ -155,6 +155,7 @@ impl FakeWm {
             build: None,
             socket,
             rest,
+            spawn: 0,
         };
         (agreed, wm)
     }

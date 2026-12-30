@@ -18,16 +18,18 @@ use std::time::Duration;
 use jiff::Timestamp;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{EventLoop, LoopHandle};
+use test_assert::assert_all;
 use wmonad_comp::wm::WmOutput;
 use wmonad_comp::wm::hello::ours;
 use wmonad_comp::wm::start::StartTimes;
 use wmonad_comp::wm::supervisor::{
     JoinedWm, RestartPolicy, Restarter, Supervised, SupervisorSettings, WmCommand, supervise,
 };
-use wmonad_comp::wm::tap::NoTap;
+use wmonad_comp::wm::tap::{Marker, NoTap, Tap};
 use wmonad_proto::generated::session::{HelloAck, SessionStart, SessionStartFacts};
 use wmonad_proto::wire::Framed;
 use wmonad_test_support::clock::FakeClock;
+use wmonad_test_support::tap::RecordingTap;
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::{FakeWmProgram, frame_types, missing_wm, version as v};
 
@@ -53,6 +55,7 @@ fn supervised(chain: Vec<WmCommand>, on_join: impl Fn(&FakeClock) + 'static) -> 
     let moved = clock.clone();
     restarted(
         chain,
+        Rc::new(NoTap),
         clock,
         1,
         |_, _| {},
@@ -71,6 +74,7 @@ fn supervised(chain: Vec<WmCommand>, on_join: impl Fn(&FakeClock) + 'static) -> 
 #[track_caller]
 fn restarted(
     chain: Vec<WmCommand>,
+    tap: Rc<dyn Tap>,
     clock: FakeClock,
     ends: usize,
     before: impl FnOnce(&Restarter<usize>, &LoopHandle<'static, usize>),
@@ -101,7 +105,7 @@ fn restarted(
                 nested: true,
                 xwayland: false,
             },
-            tap: Rc::new(NoTap),
+            tap,
             output: WmOutput::Inherited,
         },
         clock,
@@ -153,6 +157,61 @@ fn before_a_good_wm(first: WmCommand) -> Vec<Seen> {
 /// A WM of the command at `link` that joined as start `spawn` with `seed`.
 const fn joined(link: usize, spawn: u32, seed: u64) -> Seen {
     Seen::Joined { link, spawn, seed }
+}
+
+#[test]
+fn waits_three_failures_step_down_marks_the_fallback() {
+    let tap = Rc::new(RecordingTap::default());
+    let seen = restarted(
+        vec![
+            link(&FakeWmProgram::exits(1)),
+            link(&FakeWmProgram::hello(vec![v(1, 0)])),
+        ],
+        Rc::<RecordingTap>::clone(&tap),
+        FakeClock::at(Timestamp::UNIX_EPOCH),
+        1,
+        |_, _| {},
+        |_, _| false,
+    );
+    assert_eq!(seen.first(), Some(&joined(1, 3, 103)));
+    // Each WM that failed is marked under its own spawn number, then the
+    // step down to the next WM, which joins and later exits as a joined
+    // WM does.
+    assert_eq!(
+        tap.marks()[..9],
+        [
+            Marker::WmSpawned { spawn: 0 },
+            Marker::WmExited { spawn: 0 },
+            Marker::WmSpawned { spawn: 1 },
+            Marker::WmExited { spawn: 1 },
+            Marker::WmSpawned { spawn: 2 },
+            Marker::WmExited { spawn: 2 },
+            Marker::Fallback,
+            Marker::WmSpawned { spawn: 3 },
+            Marker::WmExited { spawn: 3 },
+        ]
+    );
+    // The hello of the WM that joined moved under its spawn number.
+    // The WMs that failed exited before any bytes moved, and the good
+    // WM's hello came under its own number, as did each later one's.
+    assert_eq!(tap.spawns().first(), Some(&3));
+    assert_all!(
+        "the spawns the hellos' bytes moved under",
+        "the spawn of a WM that said hello",
+        &tap.spawns(),
+        |spawn: &u32| *spawn >= 3
+    );
+    // The chain steps down once to the good WM and once past it: only
+    // the step to a WM is a fallback.
+    assert_eq!(
+        tap.marks()
+            .iter()
+            .filter(|mark| **mark == Marker::Fallback)
+            .count(),
+        1,
+        "only a step down to a WM marks the tap: {:?}",
+        tap.marks()
+    );
 }
 
 #[test]
@@ -237,9 +296,19 @@ fn was_started(record: &Path) -> bool {
 /// each WM ends at its join but the `nth`, which stays until `restart`
 /// ends it. `restart` runs at that join with the restarter.
 fn restarted_at_join(nth: usize, restart: impl Fn(&Restarter<usize>) + 'static) -> Vec<Seen> {
+    restarted_at_join_tapped(nth, Rc::new(NoTap), restart)
+}
+
+/// [`restarted_at_join`], with `tap` hearing the WMs.
+fn restarted_at_join_tapped(
+    nth: usize,
+    tap: Rc<dyn Tap>,
+    restart: impl Fn(&Restarter<usize>) + 'static,
+) -> Vec<Seen> {
     let mut joins = 0;
     restarted(
         vec![link(&FakeWmProgram::hello(vec![v(1, 0)]))],
+        tap,
         FakeClock::at(Timestamp::UNIX_EPOCH),
         1,
         |_, _| {},
@@ -273,6 +342,7 @@ fn restarted_after_giving_up(chain: Vec<WmCommand>, wm: WmCommand) -> Vec<Seen> 
     let mut restarted_once = false;
     restarted(
         chain,
+        Rc::new(NoTap),
         FakeClock::at(Timestamp::UNIX_EPOCH),
         2,
         |_, _| {},
@@ -324,6 +394,7 @@ fn waits_a_restart_before_the_first_start_starts_the_new_first_wm() {
     let replacement = recording(&new);
     let seen = restarted(
         vec![recording(&old)],
+        Rc::new(NoTap),
         FakeClock::at(Timestamp::UNIX_EPOCH),
         1,
         move |restarter, _| restarter.restart(Some(replacement)),
@@ -341,6 +412,7 @@ fn restarted_during_the_hello(first: WmCommand, new: &Path) -> Vec<Seen> {
     let replacement = recording(new);
     restarted(
         vec![first],
+        Rc::new(NoTap),
         FakeClock::at(Timestamp::UNIX_EPOCH),
         1,
         move |restarter, handle| {
@@ -382,6 +454,23 @@ fn waits_a_failed_hello_after_a_restart_came_during_it_counts_no_failure() {
             joined(0, 2, 102),
             joined(0, 3, 103),
             Seen::GaveUp,
+        ]
+    );
+}
+
+#[test]
+fn waits_a_restart_marks_the_ended_wm_s_exit_before_the_next_spawn() {
+    let tap = Rc::new(RecordingTap::default());
+    let seen = restarted_at_join_tapped(1, Rc::<RecordingTap>::clone(&tap), |restarter| {
+        restarter.restart(None);
+    });
+    assert_eq!(seen, ONE_RESTART);
+    assert_eq!(
+        tap.marks()[..3],
+        [
+            Marker::WmSpawned { spawn: 0 },
+            Marker::WmExited { spawn: 0 },
+            Marker::WmSpawned { spawn: 1 },
         ]
     );
 }

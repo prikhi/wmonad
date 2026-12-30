@@ -8,7 +8,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use test_assert::assert_matches;
+use test_assert::{assert_all, assert_matches};
 use wmonad_comp::wm::session::{SessionEnd, SessionReport};
 use wmonad_comp::wm::tap::Direction;
 use wmonad_proto::frame::{self, FrameError};
@@ -20,7 +20,7 @@ use wmonad_proto::wire::Framed as _;
 use wmonad_test_support::tap::RecordingTap;
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::log::{filter_set, record};
-use wmonad_test_support::wm::session::{Reports, SessionRun, closed, opened_titled, raise};
+use wmonad_test_support::wm::session::{Reports, SPAWN, SessionRun, closed, opened_titled, raise};
 use wmonad_test_support::wm::session_start;
 
 /// A session that told its WM of one closed window, and that
@@ -280,5 +280,11 @@ fn waits_the_tap_hears_the_session_both_ways_and_not_the_bytes_of_the_hello() {
             frame::encode_frame(&start).expect("encode a frame"),
             frame::encode_frame(&finish).expect("encode a frame")
         )
+    );
+    assert_all!(
+        "the spawns the session's bytes moved under",
+        "the session's spawn number",
+        &tap.spawns(),
+        |spawn: &u32| *spawn == SPAWN
     );
 }

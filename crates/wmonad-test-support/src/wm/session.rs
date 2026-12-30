@@ -22,6 +22,10 @@ use crate::turns::until_filled;
 /// What a session reported, in order.
 pub type Reports = Vec<SessionReport>;
 
+/// The spawn number of a [`SessionRun`]'s WM: not the first WM's 0, so
+/// a test sees the number reach what the session tells its tap.
+pub const SPAWN: u32 = 7;
+
 /// A session whose hello is done, its fake WM, and what it reported.
 ///
 /// The session's clock stands at the Unix epoch until the test moves it.
@@ -71,7 +75,8 @@ impl SessionRun {
     #[track_caller]
     pub fn tapped(rest: Vec<u8>, tap: Rc<dyn Tap>) -> Self {
         let event_loop = EventLoop::try_new().expect("make an event loop");
-        let (agreed, wm) = FakeWm::agreed(rest);
+        let (mut agreed, wm) = FakeWm::agreed(rest);
+        agreed.spawn = SPAWN;
         let clock = FakeClock::at(Timestamp::UNIX_EPOCH);
         let session = WmSession::open(
             &event_loop.handle(),

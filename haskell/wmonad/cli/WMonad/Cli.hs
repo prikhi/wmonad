@@ -282,6 +282,8 @@ msgMode =
             <> " such as comp.input=debug wm=trace, it changes the filter, and"
             <> " with --reset it restores the filter the session started with."
             <> " settled replies once the WM has answered every event so far."
+            <> " dump-trace writes the flight recorder's ring to a trace file"
+            <> " and prints its path."
             <> " Every request gives up after five seconds."
             <> " Exits 1 when the compositor refuses it, 2 on a wrong command"
             <> " line, and 3 when the session cannot be found or no reply comes."

@@ -5,7 +5,9 @@
 //! The fake WM's own decoding and encoding count in the time, as the
 //! compositor's do, and so does its copy of the 100 commands: the answer
 //! carries each cycle's number, so it cannot be encoded beforehand. ADR
-//! 0040 measures the WM's side.
+//! 0040 measures the WM's side. The cycle is measured twice: once with no
+//! tap, and once with the flight recorder hearing both ways, as every
+//! session runs (`docs/architecture.md`, section 4.6).
 //!
 //! tango may build a benchmark more than once, so each build makes its own
 //! session, and drops it when the benchmark is done.
@@ -15,11 +17,15 @@
 //! `test-assert`, and each cycle checks that its answer came back. The
 //! hints are made once, before the measuring.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use tango_bench::{IntoBenchmarks, benchmark_fn, tango_benchmarks};
 use test_assert::{Hint, assert_len, assert_ok, assert_some, hint};
+use wmonad_comp::log::SystemClock;
+use wmonad_comp::wm::recorder::{Budgets, Recorder};
 use wmonad_comp::wm::session::SessionReport;
+use wmonad_comp::wm::tap::{NoTap, Tap};
 use wmonad_proto::generated::outputs::Rect;
 use wmonad_proto::generated::session::{Command, ManageFinish, ManageStart};
 use wmonad_proto::generated::windows::SetGeometry;
@@ -48,12 +54,13 @@ struct Cycle {
 }
 
 impl Cycle {
-    /// A session open on a fake WM, with nothing sent yet.
+    /// A session open on a fake WM, with nothing sent yet, telling `tap`
+    /// its bytes.
     #[track_caller]
-    fn new() -> Self {
+    fn new(tap: Rc<dyn Tap>) -> Self {
         let answer = (1..=WINDOWS).map(placed).collect();
         Self {
-            pair: SessionRun::new(),
+            pair: SessionRun::tapped(Vec::new(), tap),
             answer,
             opens: true,
             dispatched: hint!("the event loop's turn"),
@@ -121,10 +128,18 @@ fn placed(window: u64) -> Command {
 
 /// Every benchmark of the manage cycle.
 fn benchmarks() -> impl IntoBenchmarks {
-    [benchmark_fn("manage_cycle_100_windows", |bencher| {
-        let mut cycle = Cycle::new();
-        // The cycle is checked once before the measuring.
-        cycle.run();
-        bencher.iter(move || cycle.run())
-    })]
+    [
+        benchmark_fn("manage_cycle_100_windows", |bencher| {
+            let mut cycle = Cycle::new(Rc::new(NoTap));
+            // The cycle is checked once before the measuring.
+            cycle.run();
+            bencher.iter(move || cycle.run())
+        }),
+        benchmark_fn("manage_cycle_100_windows_recorded", |bencher| {
+            let recorder = Recorder::new(Budgets::default(), SystemClock::new());
+            let mut cycle = Cycle::new(Rc::new(recorder));
+            cycle.run();
+            bencher.iter(move || cycle.run())
+        }),
+    ]
 }

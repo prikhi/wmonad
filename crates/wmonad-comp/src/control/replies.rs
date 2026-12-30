@@ -2,11 +2,16 @@
 //! reply it comes to. The socket's transport, clients and backpressure are
 //! in [`super`]; the requests' wire format is in [`super::protocol`].
 
+use std::path::PathBuf;
+
 use serde_json::{Value, json};
 use tracing::info;
 
 use super::Outcome;
 use super::protocol::{LogLevel, Refusal, Request};
+use super::trace::{
+    Source, TraceError, TraceHeader, TraceSnapshot, Traces, refusal as trace_refusal, trace_dir,
+};
 use crate::state::Comp;
 
 /// Carry out `request` and return what it comes to.
@@ -24,6 +29,9 @@ pub(super) fn reply(request: Request, comp: &mut Comp) -> Outcome {
         Request::Settled => json!({"reply": "settled"}),
         Request::LogLevel(change) => comp.log_level(&change),
         Request::Log(how, filter) => return Outcome::Follow(how, filter),
+        // A dump writes on a thread: `Client::answer` starts it and
+        // replies once the file is written.
+        Request::DumpTrace => return comp.dump_trace(),
     })
 }
 
@@ -95,6 +103,71 @@ impl Comp {
     }
 }
 
+impl Comp {
+    /// Start a `dump-trace`: the snapshot of the ring and the folder it
+    /// goes to, written on a thread. It waits while another dump writes,
+    /// and is refused when there is no folder for it.
+    fn dump_trace(&mut self) -> Outcome {
+        if self.trace.writing {
+            return Outcome::DumpWaits;
+        }
+        match self.begin_dump() {
+            Ok((snapshot, dir)) => Outcome::Dump(snapshot, dir),
+            Err(err) => Outcome::Reply(trace_refusal(&err)),
+        }
+    }
+
+    /// Mark a dump as writing, and take its snapshot of the ring as it
+    /// stands now and the folder it goes to.
+    pub(super) fn begin_dump(&mut self) -> Result<(TraceSnapshot, PathBuf), TraceError> {
+        let dir = trace_folder(
+            &self.trace,
+            std::env::var_os("XDG_STATE_HOME").as_deref(),
+            std::env::var_os("HOME").as_deref(),
+        )?;
+        self.trace.writing = true;
+        Ok((self.trace_snapshot(), dir))
+    }
+
+    /// The flight recorder's snapshot, with the header of the versions.
+    /// It shares the ring's bytes, so recording goes on while the dump
+    /// writes it on a thread.
+    fn trace_snapshot(&self) -> TraceSnapshot {
+        let agreed = self.joined_wm().map(|session| {
+            let ack = session.ack();
+            format!("{}.{}", ack.major, ack.minor)
+        });
+        let taken = self.wm.recorder.wall().as_millisecond();
+        TraceSnapshot {
+            header: TraceHeader {
+                source: Source::Recorded,
+                compositor: crate::version::COMPOSITOR.to_owned(),
+                protocol: format!(
+                    "{}.{}",
+                    wmonad_proto::generated::version::MAJOR,
+                    wmonad_proto::generated::version::MINOR
+                ),
+                agreed,
+                taken_ms: u64::try_from(taken).unwrap_or(0),
+            },
+            entries: self.wm.recorder.snapshot(),
+        }
+    }
+}
+
+/// The traces folder: the one a test set, else the one that
+/// `XDG_STATE_HOME` or `HOME` names, as the session logs' folder is found.
+fn trace_folder(
+    traces: &Traces,
+    xdg_state_home: Option<&std::ffi::OsStr>,
+    home: Option<&std::ffi::OsStr>,
+) -> Result<PathBuf, TraceError> {
+    if let Some(dir) = &traces.dir {
+        return Ok(dir.clone());
+    }
+    trace_dir(xdg_state_home, home).ok_or(TraceError::NoStateDir)
+}
+
 /// A rectangle as `{"x","y","width","height"}`.
 fn rectangle<K>(rect: smithay::utils::Rectangle<i32, K>) -> Value {
     json!({
@@ -103,4 +176,39 @@ fn rectangle<K>(rect: smithay::utils::Rectangle<i32, K>) -> Value {
         "width": rect.size.w,
         "height": rect.size.h,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsStr;
+
+    use test_assert::{assert_contains, assert_matches};
+
+    use super::*;
+
+    #[test]
+    fn a_dump_with_no_state_folder_is_refused_with_what_to_do() {
+        let err = assert_matches!(
+            "the traces folder with no absolute state folder",
+            trace_folder(&Traces::default(), None, Some(OsStr::new("relative"))),
+            Err(err) => err
+        );
+        assert_matches!("the error", &err, TraceError::NoStateDir);
+        let reply = trace_refusal(&err);
+        assert_eq!(reply["error"], "dump-trace");
+        assert_contains!(
+            "the refusal's message",
+            "set XDG_STATE_HOME or HOME to an absolute path",
+            reply["message"].as_str().unwrap_or_default()
+        );
+        // The positive control: a folder a test set comes first.
+        let set = Traces {
+            dir: Some(PathBuf::from("/set")),
+            ..Traces::default()
+        };
+        assert_eq!(
+            trace_folder(&set, None, None).ok(),
+            Some(PathBuf::from("/set"))
+        );
+    }
 }
