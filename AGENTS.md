@@ -51,9 +51,8 @@ When you commit, the formatters and linters run on the staged files, and
 a hook checks the commit message. When you push, `just check-fast` runs.
 
 Some recipes run code that does not exist yet: `docs` and `hw-test` (the
-manual hardware checklist).
-Each of them fails with a message that says so. A task that needs one of
-them waits for the issue that builds it.
+manual hardware checklist). Each of them fails with a message that says
+so. A task that needs one of them waits for the issue that builds it.
 
 ## Before you finish
 
@@ -135,7 +134,8 @@ wmonad GPL-3.0-only (`docs/adr/0006-gpl-3-or-later-for-everything.md`).
 | editing Rust under `crates/`, or a Smithay bug | `docs/agents/rust.md`              |
 | editing Haskell under `haskell/`               | `docs/agents/haskell.md`           |
 | changing the protocol between the two halves   | `docs/agents/protocol.md`          |
-| writing or fixing tests or benchmarks          | `docs/agents/testing.md`           |
+| writing or fixing tests                        | `docs/agents/testing.md`           |
+| writing a benchmark, or reading CI's report    | `docs/agents/benchmarks.md`        |
 | adding log lines or debugging a running build  | `docs/agents/logging.md`           |
 | writing docs, doc comments or any Markdown     | `docs/agents/docs-style.md`        |
 | drawing anything on screen, or writing a user message | `docs/agents/ui.md`         |
