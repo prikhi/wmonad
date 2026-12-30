@@ -64,8 +64,8 @@ impl EventSource for SessionSignals {
     where
         C: FnMut(Self::Event, &mut Self::Metadata) -> Self::Ret,
     {
-        self.inner.process_events(readiness, token, |event, _| {
-            callback(name(event.signal()), &mut ())
+        self.inner.process_events(readiness, token, |event, ()| {
+            callback(name(event.signal()), &mut ());
         })
     }
 
