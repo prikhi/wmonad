@@ -473,12 +473,12 @@ struct Followed {
 }
 
 /// Follow sessions on a thread of its own, as `watch` sees them start,
-/// until `more` says no, and fail the test after
-/// [`wmonad_test_support::turns::GIVE_UP`] with every note and piece of
-/// output so far. Given `search`, a runtime folder and a terminal's
-/// display, it first looks for the running session as `wmonad log` does;
-/// else it starts with none found. `heard` sees each note as it comes, and
-/// `beside` adds what the test's other threads did to a failure's message.
+/// until `more` says no. After [`wmonad_test_support::turns::GIVE_UP`] it
+/// fails the test with every note and piece of output so far. Given
+/// `search`, a runtime folder and a terminal's display, it first looks for
+/// the running session as `wmonad log` does. Else it starts with none
+/// found. `heard` sees each note as it comes. `beside` adds what the test's
+/// other threads did to a failure's message.
 #[track_caller]
 fn followed_on_a_thread(
     what: &str,

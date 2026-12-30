@@ -291,9 +291,9 @@ pub struct SessionWatch {
 }
 
 impl SessionWatch {
-    /// Watch for `dir` to appear. `dir` itself is watched from the first
-    /// wait, which looks through it then, or from the first session
-    /// reached, whatever it holds then counting as seen.
+    /// Watch for `dir` to appear. The first wait starts the watch of `dir`
+    /// and looks through it. When a session is reached first, the watch
+    /// starts then, and what `dir` holds counts as seen.
     ///
     /// # Errors
     ///
@@ -328,9 +328,9 @@ impl SessionWatch {
         false
     }
 
-    /// Drop the events so far, and start watching the folder if it was not
-    /// watched yet: the session just reached is not a new one, and neither
-    /// is any other socket in the folder now.
+    /// Drop the events so far, and start watching the folder if it is not
+    /// watched yet. The session just reached is not a new one. No other
+    /// socket in the folder now is a new one either.
     fn forget_pending(&mut self) {
         self.watch_dir();
         // A watch that cannot be read now fails the next wait instead.
