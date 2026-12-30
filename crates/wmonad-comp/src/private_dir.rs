@@ -64,6 +64,15 @@ pub(crate) fn private_dir(
     Ok(())
 }
 
+/// Make `dir` private as [`private_dir`] asks, as an `io::Error`:
+/// a folder that is not the one asked for reads as not a directory.
+pub(crate) fn make_private_dir(dir: &Path, parents: Parents, existing: Existing) -> io::Result<()> {
+    private_dir(dir, parents, existing).map_err(|err| match err {
+        PrivateDirError::Io(err) => err,
+        PrivateDirError::NotOurs => io::ErrorKind::NotADirectory.into(),
+    })
+}
+
 /// The metadata of `dir`, once it is what `existing` asks for.
 fn examine(dir: &Path, existing: Existing) -> Result<Metadata, PrivateDirError> {
     let meta = match existing {
