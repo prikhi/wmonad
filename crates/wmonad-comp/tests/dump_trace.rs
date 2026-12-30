@@ -97,8 +97,9 @@ fn waits_a_waiting_dump_whose_client_hangs_up_is_skipped_for_the_next() {
     let mut first = fixture.connect();
     let mut gone = fixture.connect();
     let mut last = fixture.connect();
-    // All three lines are there for the same turn: the second and the
-    // third wait for the first, and the second's client is gone by then.
+    // All three lines are there for the same turn, and the second's
+    // client hangs up before the compositor reads it: its dump writes no
+    // trace, and the third's still does.
     for control in [&mut first, &mut gone, &mut last] {
         control.send(&format!("{DUMP}\n"));
     }
