@@ -11,6 +11,8 @@ for a while.
 - Every hot path has a benchmark: a manage cycle, layouts over many
   windows, codec encode and decode, and the log path.
 - A benchmark that cannot run fails the run.
+- Bench code follows `testing.md`, "Rules", as test code does: its shared
+  test support, its hints and its caller-tracking helpers.
 
 - Coverage: hpc for Haskell and `cargo llvm-cov` for Rust, with the
   change against `master` reported on each pull request. `just coverage`
