@@ -2,40 +2,62 @@
 //!
 //! The one crate that may hold `unsafe` code. Every `unsafe` block
 //! carries a `// SAFETY:` comment that says why it is sound.
+//!
+//! It also holds the session's signal source. Handlers, not a mask,
+//! wake it, so a child starts with the default dispositions.
 
 use std::fmt;
+use std::io::{self, ErrorKind, Read};
+use std::os::unix::net::UnixStream;
 
-use calloop::signals::{Signal, Signals};
-use calloop::{EventSource, Poll, PostAction, Readiness, Token, TokenFactory};
+use calloop::generic::Generic;
+use calloop::{EventSource, Interest, Mode, Poll, PostAction, Readiness, Token, TokenFactory};
 
 /// An event source for the signals that end a session: SIGINT, SIGTERM
 /// and SIGHUP. Each event is the signal's name, such as `"SIGTERM"`.
 ///
-/// Make it before any other thread starts. Calloop blocks the signals
-/// only on the thread that makes the source, so a thread started before
-/// it would keep the default action. Dropping the source unmasks the
-/// signals again.
+/// Each signal has a handler of its own. The handler writes to one end
+/// of a socket pair, and the source watches the other end. No signal
+/// is blocked, so a child starts with the default disposition for each
+/// of them. A handler is reset to the default on `exec`.
+///
+/// The handlers stay installed until the process exits. A signal that
+/// arrives after the first only wakes the loop again, so teardown
+/// always finishes. Make the source before any other thread starts,
+/// so the handlers are installed early.
 #[derive(Debug)]
 pub struct SessionSignals {
-    inner: Signals,
+    sources: [Watched; 3],
 }
 
-/// Make the source for SIGINT, SIGTERM and SIGHUP, blocking those
-/// signals on the calling thread.
+/// One session-ending signal: its name and the socket pair's read end.
+#[derive(Debug)]
+struct Watched {
+    name: &'static str,
+    source: Generic<UnixStream>,
+}
+
+/// Make the source for SIGINT, SIGTERM and SIGHUP, installing a
+/// handler for each. The handlers stay installed until the process
+/// exits.
 ///
 /// # Errors
 ///
-/// Fails when the signal mask or the signal file descriptor cannot be
-/// set up.
+/// Fails when a socket pair cannot be made or a handler cannot be
+/// installed.
 pub fn session_signals() -> Result<SessionSignals, SignalSourceError> {
-    Signals::new(&[Signal::SIGINT, Signal::SIGTERM, Signal::SIGHUP])
-        .map(|inner| SessionSignals { inner })
-        .map_err(SignalSourceError)
+    Ok(SessionSignals {
+        sources: [
+            watch(signal_hook::consts::SIGHUP)?,
+            watch(signal_hook::consts::SIGINT)?,
+            watch(signal_hook::consts::SIGTERM)?,
+        ],
+    })
 }
 
 /// Why the session's signal source could not be made.
 #[derive(Debug)]
-pub struct SignalSourceError(calloop::Error);
+pub struct SignalSourceError(io::Error);
 
 impl fmt::Display for SignalSourceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -49,11 +71,51 @@ impl std::error::Error for SignalSourceError {
     }
 }
 
+/// Watch `signal`: a handler writes to the pair's write end, and the
+/// read end, nonblocking, becomes a `Generic` source.
+///
+/// The handler's id is dropped, never unregistered, so the handler
+/// stays installed until the process exits.
+///
+/// # Errors
+///
+/// Fails when the socket pair cannot be made, the read end cannot be
+/// made nonblocking, or the handler cannot be installed.
+fn watch(signal: i32) -> Result<Watched, SignalSourceError> {
+    let (read, write) = UnixStream::pair().map_err(SignalSourceError)?;
+    read.set_nonblocking(true).map_err(SignalSourceError)?;
+    // The id is dropped, not unregistered: the handler stays.
+    let _ = signal_hook::low_level::pipe::register(signal, write).map_err(SignalSourceError)?;
+    Ok(Watched {
+        name: name(signal),
+        source: Generic::new(read, Interest::READ, Mode::Level),
+    })
+}
+
+/// Whether `stream` held a byte written by a handler, draining it
+/// until a nonblocking read says nothing is left. A readiness with
+/// nothing to read, or a read that fails for another reason, ends
+/// the drain and reports no byte, so a spurious readiness changes
+/// nothing and never ends the loop.
+fn held_a_byte(mut stream: &UnixStream) -> bool {
+    let mut buf = [0u8; 32];
+    let mut held = false;
+    loop {
+        match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(_) => held = true,
+            Err(err) if err.kind() == ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+    held
+}
+
 impl EventSource for SessionSignals {
     type Event = &'static str;
     type Metadata = ();
     type Ret = ();
-    type Error = calloop::signals::SignalError;
+    type Error = io::Error;
 
     fn process_events<C>(
         &mut self,
@@ -64,9 +126,20 @@ impl EventSource for SessionSignals {
     where
         C: FnMut(Self::Event, &mut Self::Metadata) -> Self::Ret,
     {
-        self.inner.process_events(readiness, token, |event, ()| {
-            callback(name(event.signal()), &mut ());
-        })
+        // Only the source whose token this is calls its inner
+        // callback, so each watched source is tried in turn.
+        for watched in &mut self.sources {
+            let name = watched.name;
+            watched
+                .source
+                .process_events(readiness, token, |_, stream| {
+                    if held_a_byte(&**stream) {
+                        callback(name, &mut ());
+                    }
+                    Ok(PostAction::Continue)
+                })?;
+        }
+        Ok(PostAction::Continue)
     }
 
     fn register(
@@ -74,7 +147,10 @@ impl EventSource for SessionSignals {
         poll: &mut Poll,
         token_factory: &mut TokenFactory,
     ) -> calloop::Result<()> {
-        self.inner.register(poll, token_factory)
+        for watched in &mut self.sources {
+            watched.source.register(poll, token_factory)?;
+        }
+        Ok(())
     }
 
     fn reregister(
@@ -82,20 +158,26 @@ impl EventSource for SessionSignals {
         poll: &mut Poll,
         token_factory: &mut TokenFactory,
     ) -> calloop::Result<()> {
-        self.inner.reregister(poll, token_factory)
+        for watched in &mut self.sources {
+            watched.source.reregister(poll, token_factory)?;
+        }
+        Ok(())
     }
 
     fn unregister(&mut self, poll: &mut Poll) -> calloop::Result<()> {
-        self.inner.unregister(poll)
+        for watched in &mut self.sources {
+            watched.source.unregister(poll)?;
+        }
+        Ok(())
     }
 }
 
 /// The name of `signal`, for the session's three signals.
-fn name(signal: Signal) -> &'static str {
+fn name(signal: i32) -> &'static str {
     match signal {
-        Signal::SIGHUP => "SIGHUP",
-        Signal::SIGINT => "SIGINT",
-        Signal::SIGTERM => "SIGTERM",
+        signal_hook::consts::SIGHUP => "SIGHUP",
+        signal_hook::consts::SIGINT => "SIGINT",
+        signal_hook::consts::SIGTERM => "SIGTERM",
         _ => unreachable!("only SIGINT, SIGTERM and SIGHUP are listened for"),
     }
 }
@@ -108,20 +190,20 @@ mod tests {
 
     #[test]
     fn each_session_signal_has_its_name() {
-        assert_eq!(name(Signal::SIGHUP), "SIGHUP");
-        assert_eq!(name(Signal::SIGINT), "SIGINT");
-        assert_eq!(name(Signal::SIGTERM), "SIGTERM");
+        assert_eq!(name(signal_hook::consts::SIGHUP), "SIGHUP");
+        assert_eq!(name(signal_hook::consts::SIGINT), "SIGINT");
+        assert_eq!(name(signal_hook::consts::SIGTERM), "SIGTERM");
     }
 
     #[test]
     fn a_source_error_names_the_signal_source_and_keeps_its_cause() {
-        let err = SignalSourceError(calloop::Error::InvalidToken);
+        let err = SignalSourceError(io::Error::other("no socket pair"));
         assert_starts_with!(
             "the error's message",
             "the signal source could not be made: ",
             &err.to_string()
         );
         let cause = assert_some!("the error's cause", std::error::Error::source(&err));
-        assert_eq!(cause.to_string(), calloop::Error::InvalidToken.to_string());
+        assert_eq!(cause.to_string(), "no socket pair");
     }
 }
