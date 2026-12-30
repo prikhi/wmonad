@@ -79,38 +79,32 @@ fn waits_a_dump_holds_the_joined_wms_hello_both_ways() {
 }
 
 #[test]
-fn waits_a_dump_asked_for_while_another_writes_is_refused() {
-    let (_state, _traces, mut fixture) = traced();
+fn waits_a_dump_asked_for_while_another_writes_waits_and_writes_its_own() {
+    let (_state, traces, mut fixture) = traced();
     let mut first = fixture.connect();
     let mut second = fixture.connect();
     // Both lines are there for the same turn, so the second is read while
     // the first's file is still being written.
     first.send(&format!("{DUMP}\n"));
     second.send(&format!("{DUMP}\n"));
-    let mut replies = Vec::new();
-    until_filled("a reply to each dump", &mut None, |got| {
-        first.exchange(&mut fixture.headless);
-        second.read_ready();
-        replies.extend(first.take_replies());
-        replies.extend(second.take_replies());
-        if replies.len() >= 2 {
-            *got = Some(());
-        }
-    });
-    let refused = assert_one!(
-        "the refused dump",
-        replies.iter().filter(|reply| reply.get("error").is_some())
-    );
-    assert_eq!(refused["error"], "dump-trace");
-    let message = assert_some!("the refusal's message", refused["message"].as_str());
-    assert_contains!("the refusal's message", "another dump", message);
-    let written = assert_one!(
-        "the dump that was written",
-        replies.iter().filter(|reply| reply.get("reply").is_some())
-    );
-    path_of(written);
-    // The positive control: once the first has replied, a dump is written.
-    dumped(&mut second, &mut fixture);
+    let replies = replies_of(&mut fixture, &mut [&mut first, &mut second], 2);
+    written_apart(&replies, &traces);
+}
+
+#[test]
+fn waits_a_waiting_dump_whose_client_hangs_up_is_skipped_for_the_next() {
+    let (_state, traces, mut fixture) = traced();
+    let mut first = fixture.connect();
+    let mut gone = fixture.connect();
+    let mut last = fixture.connect();
+    // All three lines are there for the same turn: the second and the
+    // third wait for the first, and the second's client is gone by then.
+    for control in [&mut first, &mut gone, &mut last] {
+        control.send(&format!("{DUMP}\n"));
+    }
+    drop(gone);
+    let replies = replies_of(&mut fixture, &mut [&mut first, &mut last], 2);
+    written_apart(&replies, &traces);
 }
 
 #[test]
@@ -137,13 +131,8 @@ fn waits_a_dump_whose_client_hangs_up_still_writes_and_frees_the_next() {
     gone.send(&format!("{DUMP}\n"));
     drop(gone);
     let mut control = fixture.connect();
-    // The first dump may still be writing: ask until one is written.
-    until_filled("a dump once the first one is written", &mut None, |got| {
-        let reply = control.ask_waiting_here(&mut fixture.headless, DUMP);
-        if reply.get("reply").is_some() {
-            *got = Some(path_of(&reply).to_path_buf());
-        }
-    });
+    // The first dump may still be writing: this one waits for it.
+    dumped(&mut control, &mut fixture);
     // Both dumps wrote: the one whose client went, and this one.
     assert_len!("the traces written", 2, &names(&traces));
 }
@@ -176,6 +165,41 @@ fn traced() -> (tempfile::TempDir, PathBuf, Fixture) {
     let mut fixture = Fixture::new();
     fixture.headless.set_trace_dir(traces.clone());
     (state, traces, fixture)
+}
+
+/// The replies the `controls` read until `count` came, the first of
+/// them turning the compositor.
+#[track_caller]
+fn replies_of(fixture: &mut Fixture, controls: &mut [&mut Control], count: usize) -> Vec<Value> {
+    let mut replies = Vec::new();
+    until_filled("a reply to each dump", &mut None, |got| {
+        for (index, control) in controls.iter_mut().enumerate() {
+            if index == 0 {
+                control.exchange(&mut fixture.headless);
+            } else {
+                control.read_ready();
+            }
+            replies.extend(control.take_replies());
+        }
+        if replies.len() >= count {
+            *got = Some(());
+        }
+    });
+    replies
+}
+
+/// Check that `replies` name a file each, all in `traces` and apart, and
+/// that the folder holds those files alone.
+#[track_caller]
+fn written_apart(replies: &[Value], traces: &Path) {
+    let mut paths: Vec<&Path> = replies.iter().map(path_of).collect();
+    for path in &paths {
+        assert_eq!(path.parent(), Some(traces), "{replies:?}");
+    }
+    paths.sort();
+    paths.dedup();
+    assert_len!("the files the dumps wrote", replies.len(), &paths);
+    assert_len!("the traces written", replies.len(), &names(traces));
 }
 
 /// Ask for a dump and return the path its reply names.

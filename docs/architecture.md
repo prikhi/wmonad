@@ -769,19 +769,20 @@ event loop, which shares the ring's bytes, and writes it on a thread. So
 recording never stops for a dump, and the event loop never waits on the
 file. The snapshot ends with the start of each frame that has not all
 come, up to 4 KiB of it, timed by its first byte. A WM that hangs
-part-way through a frame leaves one. One dump writes at a time: a
-request while one writes is refused, and says to ask again once the
-first has replied. The file is written under a `.part` name that holds
-the compositor's process id, and linked to its name when whole. So a
-failed write leaves no trace, and two compositors that share the folder
-never overwrite each other's, on a file system with hard links. One with
-none takes a free name by a rename, which two dumps in the same
-millisecond could race for. A failure replies with a refusal that says
-what to do. The folder, the names and one dump at a time are fixed as
-well. The protocol carries no setting of the compositor's own yet, so
-the folder and its newest five stand as the owner ruled them. The names
-sort by when each snapshot was taken, and dumps one at a time never
-prune each other's files.
+part-way through a frame leaves one. One dump writes at a time. A
+request while one writes waits for it, and the waiting requests take
+their turns in the order they came. Each takes its own snapshot when its
+turn comes. The file is written under a `.part` name that holds the
+compositor's process id, and linked to its name when whole. So a failed
+write leaves no trace, and two compositors that share the folder never
+overwrite each other's, on a file system with hard links. One with none
+takes a free name by a rename, which two dumps in the same millisecond
+could race for. A failure replies with a refusal that says what to do.
+The folder, the names and one dump at a time are fixed as well. The
+protocol carries no setting of the compositor's own yet, so the folder
+and its newest five stand as the owner ruled them. The names sort by
+when each snapshot was taken, and dumps one at a time never prune each
+other's files.
 
 The file is named `trace-MS.wmtrace`, MS being when the snapshot was
 taken, in milliseconds since the Unix epoch. The folder keeps the
@@ -850,7 +851,7 @@ flood cannot push the cycles out.
 | Flight recorder frames | 16 MiB | drop oldest frame or note |
 | Flight recorder log frames (`LogBatch`) | 4 MiB | drop oldest log frame |
 | Flight recorder notes, markers and oversized frames | the frames' 16 MiB, each at the size of its bookkeeping | drop oldest frame or note |
-| Trace dumps writing | one | refuse the request, which says to ask again |
+| Trace dumps writing | one, then a queue of at most one waiting dump per control client | the dump waits its turn, then snapshots the ring as it stands |
 | Flight recorder frames being reassembled | one frame per direction for each of the two newest WMs, each at most the frame cap | the oldest WM's stream is forgotten |
 
 ## 5. The Haskell model
@@ -2127,7 +2128,7 @@ allowed in the object yet:
 | `{"request":"dump-state"}` | `{"reply":"dump-state","outputs":[...],"windows":[...]}` |
 | `{"request":"log-level"}`, with `"set":"comp.input=debug"` or `"reset":true` | `{"reply":"log-level","directives":"info,comp.input=debug"}`, the live filter after the change |
 | `{"request":"settled"}` | `{"reply":"settled"}`, once nothing the WM decides is pending |
-| `{"request":"dump-trace"}` | `{"reply":"dump-trace","path":"$XDG_STATE_HOME/wmonad/traces/trace-….wmtrace"}`, once the flight recorder's ring is written to that file |
+| `{"request":"dump-trace"}` | `{"reply":"dump-trace","path":"$XDG_STATE_HOME/wmonad/traces/trace-….wmtrace"}`, once the flight recorder's ring is written to that file, after any dump that writes before it |
 | `{"request":"log"}`, with `"follow":true`, and `"filter":"wm.layout=trace"` | each record the log ring holds, as the line `latest.jsonl` has; then the connection closes, or, with `follow`, `{"log":"caught-up"}` and each new record; with `filter`, only the records it lets through |
 
 Nothing the WM decides is pending when the joined WM has answered every
@@ -2179,15 +2180,17 @@ KIND is one of these:
 - `no-log-filter`: the compositor did not start the process's logging, so
   it has no live filter. Only a test builds one so.
 - `dump-trace`: no state folder was found, the traces folder could not
-  be made, the trace file could not be written, the dump's writer
-  stopped, or another dump is writing. The reply says what to do.
+  be made, the trace file could not be written, or the dump's writer
+  stopped. The reply says what to do. A dump asked for while another
+  writes is no refusal: it waits for its turn.
 
-Blank lines get no reply. A client with more than 1 MiB of unread replies
-has stopped reading, and the compositor drops it. It also drops a client
-that sends more than 1 MiB behind a waiting `settled` or `dump-trace`,
-and one that hangs up for good while either waits. A dump still writes
-its trace then. The replies to the lines after a waiting request wait
-too, so they keep the order of the requests.
+Blank lines get no reply. A client with more than 1 MiB of unread
+replies has stopped reading, and the compositor drops it. It also drops
+a client that sends more than 1 MiB behind a waiting `settled` or
+`dump-trace`, and one that hangs up for good while either waits. A dump
+that has started still writes its trace then. One that waits for another
+dump is dropped with its client. The replies to the lines after a
+waiting request wait too, so they keep the order of the requests.
 
 `wmonad msg <request>` is the command-line client. It finds the session
 as section 9 describes, sends one request, and prints the reply as one

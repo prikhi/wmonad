@@ -4,9 +4,9 @@
 //! readable with the codec of its recorded version.
 //!
 //! A dump's snapshot is taken on the event loop and its file is written
-//! on a thread, one dump at a time. The file is written under a `.part`
-//! name and renamed when whole, so a failed or cut-off write never stands
-//! as a trace.
+//! on a thread, one dump at a time: one asked for while another writes
+//! waits its turn. The file is written under a `.part` name and renamed
+//! when whole, so a failed or cut-off write never stands as a trace.
 
 use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
@@ -44,15 +44,18 @@ const PART: &str = ".wmtrace.part";
 /// taken.
 const NAME_TRIES: u64 = 16;
 
-/// The compositor's dumps: where they go and whether one is writing.
+/// The compositor's dumps: where they go, whether one is writing, and
+/// the ones that wait for it.
 #[derive(Debug, Default)]
 pub(crate) struct Traces {
     /// The traces folder a test set. `None` resolves it from the
     /// environment, as a session does.
     pub(crate) dir: Option<PathBuf>,
-    /// A dump is writing its file. Another is refused until it replies,
-    /// so dumps never run side by side or prune each other's files.
+    /// A dump is writing its file. Another waits until it replies, so
+    /// dumps never run side by side or prune each other's files.
     pub(crate) writing: bool,
+    /// The clients whose dump waits for the one writing, oldest first.
+    pub(crate) waiting: super::DumpQueue,
 }
 
 /// Where a trace came from (`docs/agents/testing.md`: every committed
@@ -129,11 +132,6 @@ pub(crate) enum TraceError {
         "the trace's writer stopped before it finished: run `wmonad msg dump-trace` again, and if it stops again, read the compositor's log."
     )]
     Stopped,
-    /// Another dump is writing its file.
-    #[error(
-        "another dump is writing its trace: run `wmonad msg dump-trace` again once it has replied."
-    )]
-    Busy,
 }
 
 /// The traces folder: `$XDG_STATE_HOME/wmonad/traces`, beside the session

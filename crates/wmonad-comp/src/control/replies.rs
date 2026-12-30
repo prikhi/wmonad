@@ -105,24 +105,28 @@ impl Comp {
 
 impl Comp {
     /// Start a `dump-trace`: the snapshot of the ring and the folder it
-    /// goes to, written on a thread. Refused while another dump writes,
-    /// or when there is no folder for it.
+    /// goes to, written on a thread. It waits while another dump writes,
+    /// and is refused when there is no folder for it.
     fn dump_trace(&mut self) -> Outcome {
         if self.trace.writing {
-            return Outcome::Reply(trace_refusal(&TraceError::Busy));
+            return Outcome::DumpWaits;
         }
-        let folder = trace_folder(
+        match self.begin_dump() {
+            Ok((snapshot, dir)) => Outcome::Dump(snapshot, dir),
+            Err(err) => Outcome::Reply(trace_refusal(&err)),
+        }
+    }
+
+    /// Mark a dump as writing, and take its snapshot of the ring as it
+    /// stands now and the folder it goes to.
+    pub(super) fn begin_dump(&mut self) -> Result<(TraceSnapshot, PathBuf), TraceError> {
+        let dir = trace_folder(
             &self.trace,
             std::env::var_os("XDG_STATE_HOME").as_deref(),
             std::env::var_os("HOME").as_deref(),
-        );
-        match folder {
-            Ok(dir) => {
-                self.trace.writing = true;
-                Outcome::Dump(self.trace_snapshot(), dir)
-            }
-            Err(err) => Outcome::Reply(trace_refusal(&err)),
-        }
+        )?;
+        self.trace.writing = true;
+        Ok((self.trace_snapshot(), dir))
     }
 
     /// The flight recorder's snapshot, with the header of the versions.
@@ -200,7 +204,7 @@ mod tests {
         // The positive control: a folder a test set comes first.
         let set = Traces {
             dir: Some(PathBuf::from("/set")),
-            writing: false,
+            ..Traces::default()
         };
         assert_eq!(
             trace_folder(&set, None, None).ok(),

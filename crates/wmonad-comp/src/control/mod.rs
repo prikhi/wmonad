@@ -16,6 +16,7 @@ mod replies;
 pub(crate) mod trace;
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, Permissions};
 use std::io::{self, Read, Write};
@@ -310,7 +311,8 @@ impl Drop for Slot {
 enum Pending {
     /// A `settled` request waits for the compositor to settle.
     Settled,
-    /// A `dump-trace` request writes its file on a thread.
+    /// A `dump-trace` request writes its file on a thread, or waits for
+    /// the dump before it to be written.
     Dump,
 }
 
@@ -326,7 +328,7 @@ struct Client {
     /// The client hung up or was refused. Close once the replies are out.
     closing: bool,
     /// A reply waits for the compositor to settle or for a dump's
-    /// file to be written. The lines after it wait too, so the replies
+    /// file, or the one before it, to be written. The lines after it wait too, so the replies
     /// keep the order of the requests.
     pending: Option<Pending>,
     /// The client's place among the connected ones, until a log follower
@@ -348,17 +350,39 @@ impl Drop for Client {
 }
 
 /// What a request comes to: a reply, a log follower that takes the
-/// connection over, or a trace dump that writes on a thread.
+/// connection over, a trace dump that writes on a thread, or a dump that
+/// waits for the one writing.
 enum Outcome {
     Reply(Value),
     Follow(Follow, Option<Directives>),
     Dump(TraceSnapshot, PathBuf),
+    DumpWaits,
 }
 
 /// The control clients whose `settled` request waits for the compositor to
 /// settle.
 #[derive(Default)]
 pub(crate) struct Settling(Vec<Weak<RefCell<Client>>>);
+
+/// The control clients whose `dump-trace` waits for the dump writing,
+/// oldest first. Each has at most one, since its later lines wait behind
+/// it, so the queue is bounded by the clients.
+#[derive(Debug, Default)]
+pub(crate) struct DumpQueue(VecDeque<Weak<RefCell<Client>>>);
+
+/// Start the dump of the oldest waiting client, once no dump writes. A
+/// client that hung up is skipped, and so is one whose dump is answered
+/// at once, as one that finds no folder is.
+fn start_waiting_dump(session: &mut Session) {
+    while !session.comp.trace.writing {
+        let Some(waiter) = session.comp.trace.waiting.0.pop_front() else {
+            return;
+        };
+        if let Some(client) = waiter.upgrade() {
+            client.borrow_mut().take_turn(&waiter, session);
+        }
+    }
+}
 
 /// Answer each control client whose `settled` request waits, once the
 /// compositor has settled. The event loop calls this after each turn.
@@ -572,7 +596,15 @@ impl Client {
                         }
                     },
                     Outcome::Dump(snapshot, dir) => {
-                        self.start_dump(me, snapshot, dir, session);
+                        match self.start_dump(me, snapshot, dir, session) {
+                            Ok(()) => return,
+                            Err(refusal) => refusal,
+                        }
+                    }
+                    Outcome::DumpWaits => {
+                        debug!("control request: dump-trace, which waits for the dump writing");
+                        self.pending = Some(Pending::Dump);
+                        session.comp.trace.waiting.0.push_back(Weak::clone(me));
                         return;
                     }
                 }
@@ -640,18 +672,42 @@ impl Client {
         Ok(())
     }
 
+    /// Start the dump that waited for another, now that its turn has
+    /// come: its snapshot is of the ring as it stands now. A dump that
+    /// cannot start is answered at once, then the lines behind it.
+    fn take_turn(&mut self, me: &Weak<RefCell<Self>>, session: &mut Session) {
+        if self.pending != Some(Pending::Dump) {
+            return;
+        }
+        let refusal = match session.comp.begin_dump() {
+            Ok((snapshot, dir)) => match self.start_dump(me, snapshot, dir, session) {
+                Ok(()) => return,
+                Err(refusal) => refusal,
+            },
+            Err(err) => trace_refusal(&err),
+        };
+        self.pending = None;
+        self.queue(&refusal);
+        self.answer_input(me, session);
+        let stream = Rc::clone(&self.stream);
+        // A failed write shows again on the client's next event, which
+        // ends it.
+        self.flush(&stream).ok();
+    }
+
     /// Write `snapshot` to `dir` on a thread, then reply with the file's
     /// path. The event loop never waits on the file: recording goes on
     /// while the thread writes, and the reply comes on a later turn. The
     /// replies to the lines after the request wait for it, so they keep
-    /// the order of the requests.
+    /// the order of the requests. Once it replies, the oldest dump that
+    /// waits for it starts. A dump that cannot start returns its refusal.
     fn start_dump(
         &mut self,
         me: &Weak<RefCell<Self>>,
         snapshot: TraceSnapshot,
         dir: PathBuf,
         session: &mut Session,
-    ) {
+    ) -> Result<(), Value> {
         let (sender, receiver) = channel::sync_channel(1);
         let me = Weak::clone(me);
         let mut answered = false;
@@ -662,6 +718,9 @@ impl Client {
                     return;
                 };
                 later.comp.trace.writing = false;
+                // The next dump starts before this client's later lines
+                // are read, so a dump they ask for waits behind it.
+                start_waiting_dump(later);
                 let reply = match written {
                     Ok(path) => {
                         info!(path = %path.display(), "wrote a flight-recorder trace");
@@ -687,11 +746,10 @@ impl Client {
         );
         if let Err(err) = inserted {
             session.comp.trace.writing = false;
-            self.queue(&trace_refusal(&TraceError::Write {
+            return Err(trace_refusal(&TraceError::Write {
                 path: dir,
                 source: io::Error::other(err.error.to_string()),
             }));
-            return;
         }
         self.pending = Some(Pending::Dump);
         let writer = std::thread::Builder::new()
@@ -705,6 +763,7 @@ impl Client {
         if let Err(err) = writer {
             warn!(%err, "could not start the flight-recorder trace's writer");
         }
+        Ok(())
     }
 
     /// Queue `reply` as one line.
