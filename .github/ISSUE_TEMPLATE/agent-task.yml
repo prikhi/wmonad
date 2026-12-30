@@ -62,9 +62,10 @@ body:
     attributes:
       label: Out of scope
       description: >-
-        What not to touch. Small follow-up work found on the way rides
-        in the pull request; anything bigger becomes a follow-up issue
-        (docs/agents/planning.md).
+        What not to touch, even as small follow-up work. The owner's
+        agents fix small follow-up work they find outside this list in
+        the same pull request, size S at most and on its topic; anything
+        else becomes a follow-up issue (docs/agents/planning.md).
     validations:
       required: true
   - type: checkboxes
