@@ -16,7 +16,7 @@ use wmonad_comp::log::{
 use wmonad_test_support::control::FakeSession;
 use wmonad_test_support::fs::make_dir;
 use wmonad_test_support::log::{PLAIN, bare, json_text, plain_text, write_session_log};
-use wmonad_test_support::turns::GIVE_UP;
+use wmonad_test_support::turns::{GIVE_UP, finished};
 
 use crate::show::about;
 use crate::wall0;
@@ -553,19 +553,23 @@ fn waits_following_with_no_session_waits_for_the_first_to_start() {
         )
         .request()
     });
-    let mut notes = Vec::new();
-    let (out, result) = follow(
-        runtime.path(),
-        "wayland-1",
-        &mut watch,
-        &mut |note| {
-            if matches!(&note, Note::Notice(text) if text.contains("waiting for one")) {
-                waiting.send(()).unwrap_or_default();
-            }
-            notes.push(note);
-        },
-        &mut || false,
-    );
+    let path = runtime.path().to_owned();
+    let (out, result, notes) = finished("the follower's wait for the first session", move || {
+        let mut notes = Vec::new();
+        let (out, result) = follow(
+            &path,
+            "wayland-1",
+            &mut watch,
+            &mut |note| {
+                if matches!(&note, Note::Notice(text) if text.contains("waiting for one")) {
+                    waiting.send(()).unwrap_or_default();
+                }
+                notes.push(note);
+            },
+            &mut || false,
+        );
+        (out, result, notes)
+    });
     assert_ok!("the followed session", result);
     assert_some!("the session's request", session.join().ok());
     assert_eq!(out, shown("a"));
@@ -575,4 +579,38 @@ fn waits_following_with_no_session_waits_for_the_first_to_start() {
             "no session is running; waiting for one to start".to_owned()
         )]
     );
+}
+
+#[test]
+fn waits_following_finds_a_session_that_started_before_its_watch() {
+    let runtime = assert_ok!("the runtime folder", tempfile::tempdir());
+    let dir = runtime.path().join("wmonad");
+    // The session starts after the search for one found none, and before
+    // the follower's watch: it makes no event the watch could see.
+    let session = FakeSession::start(
+        &dir,
+        "wayland-1",
+        [line("a"), CAUGHT_UP.to_owned()].concat().into(),
+    );
+    let mut watch = assert_ok!("the watch", SessionWatch::new(&dir));
+    let (out, result) = finished("the follower's wait for the session", move || {
+        let mut out = Vec::new();
+        let query = Query {
+            follow: true,
+            ..Query::default()
+        };
+        let result = follow_sessions(
+            None,
+            &mut watch,
+            &query,
+            &PLAIN,
+            &mut out,
+            &mut |_| {},
+            &mut || false,
+        );
+        (String::from_utf8_lossy(&out).into_owned(), result)
+    });
+    assert_ok!("the followed session", result);
+    assert_eq!(out, shown("a"));
+    assert_eq!(session.request(), "{\"request\":\"log\",\"follow\":true}\n");
 }

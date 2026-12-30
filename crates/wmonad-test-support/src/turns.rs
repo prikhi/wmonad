@@ -41,3 +41,41 @@ pub fn until_filled_within<T>(
         turns += 1;
     }
 }
+
+/// Run `work` on a thread of its own and take what it returns, so a wait
+/// in it that never ends fails the test at its deadline instead of at the
+/// harness's timeout.
+///
+/// # Panics
+///
+/// When `work` has not returned after [`GIVE_UP`], or its thread panicked;
+/// the message names `what`.
+#[track_caller]
+pub fn finished<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
+    finished_within(GIVE_UP, what, work)
+}
+
+/// [`finished`], giving up after `limit`.
+///
+/// # Panics
+///
+/// When `work` has not returned after `limit`, or its thread panicked; the
+/// message names `what`.
+#[track_caller]
+pub fn finished_within<T: Send + 'static>(
+    limit: Duration,
+    what: &str,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> T {
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send(work()).unwrap_or_default());
+    match finished.recv_timeout(limit) {
+        Ok(value) => value,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            panic!("{what} had not finished after {limit:?}")
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            panic!("{what} ended in a panic of its thread")
+        }
+    }
+}

@@ -27,7 +27,7 @@ use wmonad_test_support::control::Control;
 use wmonad_test_support::fs::{make_dir, mode};
 use wmonad_test_support::keys::{A, ENTER, Key, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
 use wmonad_test_support::process::{Running, TEST_TZ, cleared_command};
-use wmonad_test_support::turns::{until_filled, until_filled_within};
+use wmonad_test_support::turns::{finished, finished_within, until_filled, until_filled_within};
 use wmonad_test_support::wm::FakeWm;
 use wmonad_test_support::wm::log::{filter_set, record};
 use wmonad_test_support::wm::modes::{ModalWm, Mode, UNKNOWN_WINDOW};
@@ -355,6 +355,51 @@ fn until_filled_gives_up_naming_what_it_waited_for_and_its_turns() {
         failed.downcast_ref::<String>()
     );
     assert_contains!("the failure's message", "no start after 0 turns", message);
+}
+
+#[test]
+fn finished_takes_what_the_work_returned() {
+    assert_eq!(finished("the sum", || 2 + 2), 4);
+}
+
+#[test]
+fn finished_gives_up_naming_the_work() {
+    let (_hold, held) = mpsc::channel::<()>();
+    let failed = assert_err!(
+        "the wait for work that never returns",
+        panic::catch_unwind(move || {
+            let _never =
+                finished_within(Duration::from_millis(10), "the wait", move || held.recv());
+        })
+    );
+    let message = assert_some!(
+        "the failure's message, as a text",
+        failed.downcast_ref::<String>()
+    );
+    assert_contains!(
+        "the failure's message",
+        "the wait had not finished after 10ms",
+        message
+    );
+}
+
+#[test]
+fn finished_names_work_whose_thread_panicked() {
+    let failed = assert_err!(
+        "the wait for work that panics",
+        panic::catch_unwind(|| {
+            finished("the parse", || -> () { panic!("bad input") });
+        })
+    );
+    let message = assert_some!(
+        "the failure's message, as a text",
+        failed.downcast_ref::<String>()
+    );
+    assert_contains!(
+        "the failure's message",
+        "the parse ended in a panic of its thread",
+        message
+    );
 }
 
 /// A fake WM in modes, and the compositor's end of its socket, which never
