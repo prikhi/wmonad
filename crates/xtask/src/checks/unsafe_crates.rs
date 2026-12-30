@@ -338,8 +338,8 @@ fn scan_all(input: &Input<'_>, crates: &[String]) -> Vec<Result<String, UnsafeCr
 ///
 /// # Errors
 ///
-/// Fails when the file cannot be read or is not TOML, has a top-level key
-/// other than `[crates]`, has no `[crates]` table or an empty one, or an
+/// Fails when the file cannot be read or is not TOML, or when its only
+/// table is not a `[crates]` table with entries. Fails also when an
 /// entry has an empty name, a value that is not a string, or an empty
 /// reason.
 fn allow_list(path: &Path) -> Result<BTreeMap<String, String>, UnsafeCratesError> {
@@ -520,7 +520,7 @@ mod tests {
     /// The allow list of the test's data file.
     #[track_caller]
     fn allowed() -> BTreeMap<String, String> {
-        allow_list_of(ALLOW_TOML).unwrap()
+        assert_ok!("the test's allow list", allow_list_of(ALLOW_TOML))
     }
 
     /// The report for `wmonad-text` depending on `deps`, each scanned with
@@ -552,7 +552,7 @@ mod tests {
             .join("../../")
             .join(ALLOW_FILE);
         assert_eq!(
-            allow_list(&path).unwrap(),
+            assert_ok!("the real allow list", allow_list(&path)),
             BTreeMap::from([
                 (
                     "jiff".to_owned(),
@@ -730,7 +730,10 @@ mod tests {
 
     #[test]
     fn an_unlisted_dependency_with_unsafe_is_refused() {
-        let found = check("wmonad-text", &text_with(&[("memchr", 3, 4)]), &allowed()).unwrap();
+        let found = assert_ok!(
+            "the check's refusals",
+            check("wmonad-text", &text_with(&[("memchr", 3, 4)]), &allowed())
+        );
         assert_eq!(
             found,
             [UnsafeCrates::NotListed {
@@ -743,7 +746,10 @@ mod tests {
 
     #[test]
     fn unsafe_in_code_that_is_not_built_counts() {
-        let found = check("wmonad-text", &text_with(&[("memchr", 0, 1)]), &allowed()).unwrap();
+        let found = assert_ok!(
+            "the check's refusals",
+            check("wmonad-text", &text_with(&[("memchr", 0, 1)]), &allowed())
+        );
         assert_len!("the refusals of a dependency with unbuilt code", 1, &found);
     }
 
@@ -751,7 +757,10 @@ mod tests {
     fn a_listed_or_safe_dependency_passes() {
         let deps = [("rustix", 9, 0), ("tracing-log", 2, 0), ("thiserror", 0, 0)];
         assert_eq!(
-            check("wmonad-text", &text_with(&deps), &allowed()).unwrap(),
+            assert_ok!(
+                "the check's refusals",
+                check("wmonad-text", &text_with(&deps), &allowed())
+            ),
             []
         );
         // Positive control: the same report refuses rustix off the list.
@@ -760,7 +769,10 @@ mod tests {
         assert_len!(
             "the refusals of the same report with rustix off the list",
             1,
-            &check("wmonad-text", &text_with(&deps), &fewer).unwrap()
+            &assert_ok!(
+                "the check's refusals",
+                check("wmonad-text", &text_with(&deps), &fewer)
+            )
         );
     }
 
@@ -776,7 +788,13 @@ mod tests {
             ),
             scanned(&comp, &[], 5, 0),
         ]);
-        assert_eq!(check("wmonad-compositor", &text, &allowed()).unwrap(), []);
+        assert_eq!(
+            assert_ok!(
+                "the check's refusals",
+                check("wmonad-compositor", &text, &allowed())
+            ),
+            []
+        );
     }
 
     #[test]
@@ -793,7 +811,10 @@ mod tests {
             scanned(&old, &[], 0, 0),
             scanned(&new, &[], 6, 0),
         ]);
-        let found = check("wmonad-text", &text, &allowed()).unwrap();
+        let found = assert_ok!(
+            "the check's refusals",
+            check("wmonad-text", &text, &allowed())
+        );
         assert_matches!(
             "the refusals of a crate that depends on the newer version",
             found.as_slice(),
@@ -806,7 +827,10 @@ mod tests {
         let missing = id("memchr", "1.0.0", false);
         let text = report(&[scanned(&id("wmonad-text", "0.0.0", true), &[missing], 0, 0)]);
         assert_eq!(
-            check("wmonad-text", &text, &allowed()).unwrap(),
+            assert_ok!(
+                "the check's refusals",
+                check("wmonad-text", &text, &allowed())
+            ),
             [UnsafeCrates::NotCounted {
                 krate: "wmonad-text".to_owned(),
                 dependency: "memchr".to_owned(),
@@ -878,7 +902,10 @@ mod tests {
             ("crates/wmonad-test-support/Cargo.toml", ""),
             ("crates/xtask/Cargo.toml", ""),
         ]);
-        assert_eq!(shipped(dir.path()).unwrap(), ["wmonad-comp"]);
+        assert_eq!(
+            assert_ok!("the shipped crates", shipped(dir.path())),
+            ["wmonad-comp"]
+        );
     }
 
     /// A repository root with the data file, two shipped crates, the xtask
@@ -1064,7 +1091,7 @@ mod tests {
         assert_len!(
             "the refusals since a base once a manifest changed",
             1,
-            &run(&input(dir, &geiger(5)), Some("master")).unwrap()
+            &assert_ok!("the run", run(&input(dir, &geiger(5)), Some("master")))
         );
         assert_err!(
             "the run since a base that is not there",
@@ -1106,7 +1133,10 @@ mod tests {
             &format!(r#""build_dependencies": [{dep}]"#),
         );
         let text = report(&[root, scanned(&dep, &[], 2, 0)]);
-        let found = check("wmonad-text", &text, &allowed()).unwrap();
+        let found = assert_ok!(
+            "the check's refusals",
+            check("wmonad-text", &text, &allowed())
+        );
         assert_matches!(
             "the refusals of a build dependency with the word",
             found.as_slice(),
