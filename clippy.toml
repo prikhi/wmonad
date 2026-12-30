@@ -1,5 +1,6 @@
-# Tests may unwrap and expect; everything else returns errors
-# (docs/agents/rust.md, "Rules").
+# Tests may unwrap (`docs/agents/testing.md`); the workspace lints in
+# `Cargo.toml` deny `unwrap_used` and `expect_used` for everything else.
+# `expect` in tests is allowed by `allow-expect-in-tests` below.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 

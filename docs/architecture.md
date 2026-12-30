@@ -396,8 +396,8 @@ their shared session setup and `state.rs`, which keeps Smithay's state
 structs.
 
 Third-party crates that hide `unsafe` behind a safe API come from an
-allow list in `docs/agents/rust.md`, which names each one and what it is
-for.
+allow list in `checks/unsafe-crates.toml`, which names each one and what
+it is for.
 
 **`compat::smithay`.** A Smithay bug or gap gets a tested wrapper in our
 own crate, linked to the upstream issue. A workaround for one protocol

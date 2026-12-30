@@ -47,6 +47,8 @@
         ../Cargo.lock
         ../clippy.toml
         ../crates
+        # The unsafe-crates check's tests read the real allow list.
+        ../checks/unsafe-crates.toml
         ../.config/nextest.toml
         # The codec generator's tests read the protocol schema.
         ../protocol

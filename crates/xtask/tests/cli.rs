@@ -151,8 +151,8 @@ fn log_targets_runs_on_the_files_it_is_given() {
 fn waits_unsafe_crates_reads_the_reports_its_option_names() {
     let dir = tree(&[
         (
-            "docs/agents/rust.md",
-            "## Third-party crates with `unsafe`\n\n| Crate | Used for |\n| --- | --- |\n| `rustix` | calls |\n",
+            "checks/unsafe-crates.toml",
+            "[crates]\nrustix = \"calls\"\n",
         ),
         ("crates/wmonad-text/Cargo.toml", ""),
     ]);

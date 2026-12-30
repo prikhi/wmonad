@@ -82,7 +82,7 @@ _: {
       );
 
       # A shipped crate's direct dependencies contain no `unsafe` unless
-      # docs/agents/rust.md lists them (`xtask check unsafe-crates`).
+      # checks/unsafe-crates.toml lists them (`xtask check unsafe-crates`).
       wmonad-unsafe-crates =
         pkgs.runCommand "wmonad-unsafe-crates"
           {
@@ -90,7 +90,7 @@ _: {
               root = ../.;
               fileset = lib.fileset.unions [
                 (lib.fileset.fileFilter (file: file.name == "Cargo.toml") ../crates)
-                ../docs/agents/rust.md
+                ../checks/unsafe-crates.toml
               ];
             };
           }
