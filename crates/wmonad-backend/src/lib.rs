@@ -184,7 +184,9 @@ fn name(signal: i32) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use test_assert::{assert_some, assert_starts_with};
+    use std::io::Write as _;
+
+    use test_assert::{assert_ok, assert_some, assert_starts_with};
 
     use super::*;
 
@@ -193,6 +195,34 @@ mod tests {
         assert_eq!(name(signal_hook::consts::SIGHUP), "SIGHUP");
         assert_eq!(name(signal_hook::consts::SIGINT), "SIGINT");
         assert_eq!(name(signal_hook::consts::SIGTERM), "SIGTERM");
+    }
+
+    #[test]
+    fn held_a_byte_says_whether_a_handler_wrote() {
+        let (mut write, read) = assert_ok!("the socket pair", UnixStream::pair());
+        assert_ok!(
+            "making the read end nonblocking",
+            read.set_nonblocking(true)
+        );
+        assert!(!held_a_byte(&read));
+        assert_ok!("writing a handler's byte", write.write_all(b"X"));
+        assert!(held_a_byte(&read));
+        assert!(!held_a_byte(&read));
+    }
+
+    #[test]
+    fn held_a_byte_drains_more_than_one_buffer() {
+        let (mut write, read) = assert_ok!("the socket pair", UnixStream::pair());
+        assert_ok!(
+            "making the read end nonblocking",
+            read.set_nonblocking(true)
+        );
+        assert_ok!(
+            "writing more than one buffer",
+            write.write_all(&[b'X'; 100])
+        );
+        assert!(held_a_byte(&read));
+        assert!(!held_a_byte(&read));
     }
 
     #[test]

@@ -128,6 +128,20 @@ fn mask_of(text: &str, prefix: &str) -> Option<u64> {
     })
 }
 
+#[test]
+fn a_mask_reads_the_hexadecimal_after_its_prefix() {
+    let text = "SigBlk:\t0000000000004003\nSigIgn: 0000000000000000\n";
+    assert_eq!(mask_of(text, "SigBlk"), Some(0x4003));
+    assert_eq!(mask_of(text, "SigIgn"), Some(0));
+}
+
+#[test]
+fn a_mask_is_none_without_a_hexadecimal_line() {
+    assert_eq!(mask_of("", "SigBlk"), None);
+    assert_eq!(mask_of("SigBlk: not-hex\n", "SigBlk"), None);
+    assert_eq!(mask_of("SigIgn: 0000000000000000\n", "SigBlk"), None);
+}
+
 /// A second signal right after the first still ends the session
 /// cleanly: the loop stops on the first, and the second changes
 /// nothing.
