@@ -41,7 +41,11 @@ dependency.
 
 - Every `unsafe` block has a `// SAFETY:` comment saying why it is sound.
   Ask before you add one. Its issue gets the `R-unsafe` label.
-- Only `wmonad-backend` depends on `libc` or calls FFI.
+- Only `wmonad-backend` depends on `libc` or calls FFI. That covers what a
+  dependency's features bring: a feature that pulls in C bindings, such as
+  calloop's `signals` (which brings `nix`), is enabled from `wmonad-backend`
+  alone. The binary hands its safe result to `wmonad-comp`, which never
+  imports `wmonad-backend` (`docs/architecture.md`, "Split by safety").
 - Log instead of printing. Only a console module prints (`logging.md`,
   "Printing").
 - Never block the calloop event loop: no `std::thread::sleep`, no
