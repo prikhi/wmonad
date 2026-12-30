@@ -239,9 +239,8 @@ fn show_log_command(query: &Query) -> ExitCode {
 
 /// Run a session until it ends, with its log.
 fn run_session(Run { backend, build, wm }: Run) -> ExitCode {
-    // Make the signal source before anything starts a thread: it blocks
-    // SIGINT, SIGTERM and SIGHUP only on this thread, so threads started
-    // after it inherit the mask.
+    // Make the signal source before logging starts, so the handlers
+    // for SIGINT, SIGTERM and SIGHUP are installed before the loop runs.
     let signals = wmonad_backend::session_signals();
     let logging = start_logging(match backend {
         Backend::Nested => LogTo::StderrAndFile,

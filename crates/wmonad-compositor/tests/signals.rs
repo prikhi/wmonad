@@ -2,7 +2,7 @@
 //! reads no log: it waits for the socket where the code puts it,
 //! `$XDG_RUNTIME_DIR/wmonad/<display>.sock`, in a runtime directory it
 //! owns, sends a signal, and checks the exit status and the socket's
-//! path. The in-process tests of `wmonad-comp` read the log records.
+//! path.
 
 use std::mem::MaybeUninit;
 use std::process::ExitStatus;
