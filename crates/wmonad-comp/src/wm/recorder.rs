@@ -56,8 +56,8 @@ pub const ENTRY_COST: usize = size_of::<(u64, Entry)>() + 2 * size_of::<usize>()
 /// follow.
 const KEPT_BUFFER: usize = 64 * 1024;
 
-/// The WMs whose streams are reassembled at once: one, and the one that
-/// replaces it while the first's session runs on until the next joins.
+/// The WMs whose streams are reassembled at once: the newest, and the one
+/// before it, whose last bytes can still come after the next WM spawned.
 const STREAMS: usize = 2;
 
 /// The ring's two byte budgets. Tests use small budgets through the same

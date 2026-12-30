@@ -6,9 +6,8 @@
 //! the hello frames included, each run with the spawn number of the WM it
 //! moved for. They all hear it through one [`TapSlot`], which outlives
 //! every WM, so a recorder hears a WM's crash and the next WM, and
-//! replacing the slot's tap reaches all of them at once. Two WMs can move
-//! bytes at once: the one before a restart keeps its session until the
-//! next joins. The spawn number keeps their streams apart. The supervisor
+//! replacing the slot's tap reaches all of them at once. Each run's spawn number keeps one WM's stream apart from the
+//! next's: a WM's last bytes can still be read after its exit is marked. The supervisor
 //! and the session also tell the tap of the events the compositor knows
 //! that are not bytes on the socket, as [`Marker`]s.
 

@@ -4,9 +4,11 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use test_assert::{assert_contains, assert_elem, assert_ok, assert_one, assert_some, hint};
+use test_assert::{
+    assert_contains, assert_elem, assert_len, assert_ok, assert_one, assert_some, hint,
+};
 use wmonad_test_support::control::{Control, Fixture};
-use wmonad_test_support::fs::mode;
+use wmonad_test_support::fs::{mode, names};
 use wmonad_test_support::trace::{self, field, int, text};
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::{FakeWmProgram, version};
@@ -126,6 +128,24 @@ fn waits_a_request_sent_behind_a_dump_is_answered_after_it() {
     });
     let order: Vec<&Value> = replies.iter().map(|reply| &reply["reply"]).collect();
     assert_eq!(order, ["dump-trace", "version"], "{replies:?}");
+}
+
+#[test]
+fn waits_a_dump_whose_client_hangs_up_still_writes_and_frees_the_next() {
+    let (_state, traces, mut fixture) = traced();
+    let mut gone = fixture.connect();
+    gone.send(&format!("{DUMP}\n"));
+    drop(gone);
+    let mut control = fixture.connect();
+    // The first dump may still be writing: ask until one is written.
+    until_filled("a dump once the first one is written", &mut None, |got| {
+        let reply = control.ask_waiting_here(&mut fixture.headless, DUMP);
+        if reply.get("reply").is_some() {
+            *got = Some(path_of(&reply).to_path_buf());
+        }
+    });
+    // Both dumps wrote: the one whose client went, and this one.
+    assert_len!("the traces written", 2, &names(&traces));
 }
 
 #[test]

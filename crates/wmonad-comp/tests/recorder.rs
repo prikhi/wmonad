@@ -42,8 +42,9 @@ fn frames_split_anywhere_across_runs_are_kept_whole_and_in_order() {
 
 #[test]
 fn two_wms_moving_bytes_at_once_keep_their_streams_apart() {
-    // The WM before a restart keeps its session until the next joins, so
-    // its frames and the next WM's hello can come byte by byte in turn.
+    // A WM's last bytes can still be read once the next WM moves its own,
+    // and a test may join two WMs at once: even byte by byte in turn, each
+    // WM's frames stay whole.
     let old = [frame(5, 6), frame(6, 2)].concat();
     let new = [MAGIC.to_vec(), frame(1, 9)].concat();
     let recorder = recorder(Budgets::default());

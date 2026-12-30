@@ -727,11 +727,11 @@ Recording happens in the compositor's tap, the one point every byte
 between the compositor and its WMs passes. Both directions go through
 it, the magic and the hello frames included. The tap outlives every WM,
 so the recorder hears a WM's exit and the next WM. Each run of bytes
-comes with the spawn number of its WM, the one its `SessionStart`
-sends it. Two WMs can move bytes at once, since the WM before a restart
-keeps its session until the next one joins, and the spawn number keeps
-their streams apart. The WM's stdout and stderr are not recorded: the
-log hub has them.
+comes with the spawn number of its WM, the one its `SessionStart` sends
+it. Each WM's bytes so frame in a stream of their own. A WM's last bytes
+can still be read after the compositor marks its exit, and a part of a
+frame it left never garbles the next WM's. The WM's stdout and stderr
+are not recorded: the log hub has them.
 
 The flight recorder is on in every session, from its start, with no
 switch: a trace must already hold the cycles before a bug that nobody
@@ -777,9 +777,10 @@ never overwrite each other's, on a file system with hard links. One with
 none takes a free name by a rename, which two dumps in the same
 millisecond could race for. A failure replies with a refusal that says
 what to do. The folder, the names and one dump at a time are fixed as
-well: the owner ruled the folder and its newest five, the names sort by
-when each snapshot was taken, and dumps one at a time never prune each
-other's files.
+well. The protocol carries no setting of the compositor's own yet, so
+the folder and its newest five stand as the owner ruled them. The names
+sort by when each snapshot was taken, and dumps one at a time never
+prune each other's files.
 
 The file is named `trace-MS.wmtrace`, MS being when the snapshot was
 taken, in milliseconds since the Unix epoch. The folder keeps the
