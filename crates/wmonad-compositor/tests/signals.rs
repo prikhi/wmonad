@@ -4,6 +4,7 @@
 //! owns, sends a signal, and checks the exit status and the socket's
 //! path.
 
+use std::os::unix::net::UnixListener;
 use std::process::ExitStatus;
 use std::time::Duration;
 
@@ -117,23 +118,48 @@ fn a_mask_file_needs_both_lines() {
     assert_eq!(assert_ok!("both masks", masks_from(&file)), (0x4003, 1));
 }
 
-/// A second signal right after the first still ends the session
-/// cleanly: the loop stops on the first, and the second changes
-/// nothing.
+/// A second signal ends the process at once, with 128 plus its number,
+/// when the first could not end the session. Here the nested
+/// compositor's host is a socket of the test's own that takes the
+/// connection and never answers. The compositor listens on its control
+/// socket, then hangs in the window's setup, before its event loop ever
+/// runs, so the first SIGTERM only arms the second.
 #[test]
-fn waits_two_signals_end_the_session_and_remove_the_socket() {
+fn waits_a_second_signal_ends_a_hung_session_at_once() {
+    let scratch = assert_ok!("a folder for the silent host", tempfile::tempdir());
+    let host = scratch.path().join("silent-host");
+    // The kernel takes a connection into the backlog without an
+    // accept, and nothing ever reads or writes on it.
+    let _listener = assert_ok!("the silent host's socket", UnixListener::bind(&host));
     let mut compositor = Binary::spawn(env!("CARGO_BIN_EXE_wmonad-compositor"), |command| {
-        command.args(["--headless", "1"]);
+        command
+            .arg("--nested")
+            .env("WAYLAND_DISPLAY", &host)
+            .env_remove("DISPLAY")
+            .env("XDG_STATE_HOME", scratch.path().join("state"));
     });
 
-    let path = compositor.socket(LISTEN_DEADLINE);
+    compositor.socket(LISTEN_DEADLINE);
+    // Two SIGTERMs sent at once would merge into one, so the second
+    // goes only once the first one's handler has run.
+    compositor
+        .signal_handled(Signal::TERM, EXIT_DEADLINE)
+        .unwrap_or_else(|err| panic!("the first SIGTERM to the compositor: {err}"));
     compositor
         .signal(Signal::TERM)
-        .unwrap_or_else(|err| panic!("sending SIGTERM to the compositor: {err}"));
-    // A refusal here only means the first signal already ended the
-    // process, which is what the checks below prove.
-    drop(compositor.signal(Signal::TERM));
-    check_ended("SIGTERM twice", &mut compositor, &path);
+        .unwrap_or_else(|err| panic!("sending the second SIGTERM to the compositor: {err}"));
+    let exited = compositor.exited_within(EXIT_DEADLINE);
+    let status = assert_some(
+        &hint!("the hung compositor's exit, within the deadline, after SIGTERM twice")
+            .with(compositor.stderr()),
+        exited,
+    );
+    assert_that(
+        &hint!("the hung compositor's exit status after SIGTERM twice"),
+        &hint!("143, which is 128 plus SIGTERM's 15"),
+        &status,
+        |status| status.code() == Some(143),
+    );
 }
 
 /// Start the headless compositor, send `signal` to it, and check it

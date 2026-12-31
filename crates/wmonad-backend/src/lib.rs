@@ -4,14 +4,19 @@
 //! carries a `// SAFETY:` comment that says why it is sound.
 //!
 //! It also holds the session's source for SIGINT, SIGTERM and SIGHUP.
-//! Handlers, not a mask, wake it. Making the source also clears a
-//! block the parent left on those three signals, through nix's safe
-//! `sigprocmask`. A handler can then run, and a child starts with none
-//! of the three blocked.
+//! Handlers, not a mask, wake it. The first of the three signals ends
+//! the session through its teardown. A second one ends the process at
+//! once, with status 128 plus its number, such as 143 for SIGTERM.
+//!
+//! Making the source also clears a block the parent left on those
+//! three signals, through nix's safe `sigprocmask`. A handler can then
+//! run, and a child starts with none of the three blocked.
 
 use std::fmt;
 use std::io::{self, ErrorKind, Read};
 use std::os::unix::net::UnixStream;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use calloop::generic::Generic;
 use calloop::{EventSource, Interest, Mode, Poll, PostAction, Readiness, Token, TokenFactory};
@@ -20,17 +25,20 @@ use nix::sys::signal::{SigSet, SigmaskHow, Signal, sigprocmask};
 /// An event source for the signals that end a session: SIGINT, SIGTERM
 /// and SIGHUP. Each event is the signal's name, such as `"SIGTERM"`.
 ///
-/// Each signal has a handler of its own. The handler writes to one end
-/// of a socket pair, and the source watches the other end. Making the
-/// source clears a block the parent left on these signals for the
-/// calling thread, so a child starts with none of them blocked. A child also starts with
-/// the default disposition for each, because `exec` resets a handler
-/// to the default.
+/// Each signal has handlers of its own. One of them writes to one end
+/// of a socket pair, and the source watches the other end. The first
+/// of the three signals only wakes the source. A second one, of any of
+/// the three, ends the process at once with status 128 plus its
+/// number, and skips the teardown.
 ///
-/// The handlers stay installed until the process exits. A later
-/// signal changes nothing, because the handlers stay installed and
-/// nothing reads them after the loop stops. Make the source before
-/// any other thread starts, so the handlers are installed early.
+/// Making the source clears a block the parent left on these signals
+/// for the calling thread, so a child starts with none of them blocked.
+/// A child also starts with the default disposition for each, because
+/// `exec` resets a handler to the default.
+///
+/// The handlers stay installed until the process exits. Make the
+/// source before any other thread starts, so the handlers are
+/// installed early.
 #[derive(Debug)]
 pub struct SessionSignals {
     sources: [Watched; 3],
@@ -43,12 +51,13 @@ struct Watched {
     source: Generic<UnixStream>,
 }
 
-/// Make the source for SIGINT, SIGTERM and SIGHUP, installing a
-/// handler for each. The handlers stay installed until the process
+/// Make the source for SIGINT, SIGTERM and SIGHUP, installing
+/// handlers for each. The handlers stay installed until the process
 /// exits.
 ///
-/// A later signal changes nothing, because the handlers stay
-/// installed and nothing reads them after the loop stops.
+/// The first of these signals only wakes the source. A second one, of
+/// any of the three, ends the process at once with status 128 plus its
+/// number.
 ///
 /// Making the source clears a block the parent left on these three
 /// signals for the calling thread.
@@ -58,10 +67,12 @@ struct Watched {
 /// Fails when a socket pair cannot be made, a handler cannot be
 /// installed, or the signals cannot be unblocked.
 pub fn session_signals() -> Result<SessionSignals, SignalSourceError> {
+    // One flag for all three, so the first of any arms the exit on each.
+    let armed = Arc::new(AtomicBool::new(false));
     let sources = [
-        watch(signal_hook::consts::SIGHUP)?,
-        watch(signal_hook::consts::SIGINT)?,
-        watch(signal_hook::consts::SIGTERM)?,
+        watch(signal_hook::consts::SIGHUP, &armed)?,
+        watch(signal_hook::consts::SIGINT, &armed)?,
+        watch(signal_hook::consts::SIGTERM, &armed)?,
     ];
     unblock_session_signals()?;
     Ok(SessionSignals { sources })
@@ -99,20 +110,29 @@ impl std::error::Error for SignalSourceError {
     }
 }
 
-/// Watch `signal`: a handler writes to the pair's write end, and the
-/// read end, nonblocking, becomes a `Generic` source.
+/// Watch `signal` with three handlers, run in this order. The first
+/// ends the process with status 128 plus `signal` when `armed` is
+/// set. The second sets `armed`. The third writes to the pair's write
+/// end, and the read end, nonblocking, becomes a `Generic` source.
 ///
-/// The handler's id is dropped, never unregistered, so the handler
-/// stays installed until the process exits.
+/// The handlers' ids are dropped, never unregistered, so the handlers
+/// stay installed until the process exits.
 ///
 /// # Errors
 ///
 /// Fails when the socket pair cannot be made, the read end cannot be
-/// made nonblocking, or the handler cannot be installed.
-fn watch(signal: i32) -> Result<Watched, SignalSourceError> {
+/// made nonblocking, or a handler cannot be installed.
+fn watch(signal: i32, armed: &Arc<AtomicBool>) -> Result<Watched, SignalSourceError> {
     let (read, write) = UnixStream::pair().map_err(SignalSourceError)?;
     read.set_nonblocking(true).map_err(SignalSourceError)?;
-    // The id is dropped, not unregistered: the handler stays.
+    // signal-hook runs a signal's handlers in the order they were
+    // installed. The exit goes first, so the first signal finds it
+    // unarmed and then arms it. The ids are dropped, not unregistered:
+    // the handlers stay.
+    let _ =
+        signal_hook::flag::register_conditional_shutdown(signal, 128 + signal, Arc::clone(armed))
+            .map_err(SignalSourceError)?;
+    let _ = signal_hook::flag::register(signal, Arc::clone(armed)).map_err(SignalSourceError)?;
     let _ = signal_hook::low_level::pipe::register(signal, write).map_err(SignalSourceError)?;
     Ok(Watched {
         name: name(signal),
@@ -255,30 +275,42 @@ mod tests {
         assert!(!held_a_byte(&read));
     }
 
-    #[test]
-    fn waits_each_session_signal_reports_its_name_once() {
+    /// Make the source, raise `signal` once, and check that one
+    /// dispatch reports `expected` once. Only one signal is raised in a
+    /// test's process: a second one would end it with 128 plus that
+    /// signal's number.
+    #[track_caller]
+    fn raised_signal_reports_its_name_once(signal: i32, expected: &'static str) {
         let mut event_loop = assert_ok!("a new event loop", EventLoop::try_new());
         let mut seen: Vec<&'static str> = Vec::new();
         assert_ok!(
             "inserting the signal source",
             event_loop.handle().insert_source(
                 assert_ok!("the signal source", session_signals()),
-                |signal, (), data: &mut Vec<&'static str>| data.push(signal),
+                |name, (), data: &mut Vec<&'static str>| data.push(name),
             )
         );
-        for (signal, expected) in [
-            (signal_hook::consts::SIGHUP, "SIGHUP"),
-            (signal_hook::consts::SIGINT, "SIGINT"),
-            (signal_hook::consts::SIGTERM, "SIGTERM"),
-        ] {
-            seen.clear();
-            assert_ok!("raising the signal", signal_hook::low_level::raise(signal));
-            assert_ok!(
-                "dispatching the raised signal",
-                event_loop.dispatch(Duration::from_secs(1), &mut seen)
-            );
-            assert_eq!(seen, [expected]);
-        }
+        assert_ok!("raising the signal", signal_hook::low_level::raise(signal));
+        assert_ok!(
+            "dispatching the raised signal",
+            event_loop.dispatch(Duration::from_secs(1), &mut seen)
+        );
+        assert_eq!(seen, [expected]);
+    }
+
+    #[test]
+    fn waits_sighup_reports_its_name_once() {
+        raised_signal_reports_its_name_once(signal_hook::consts::SIGHUP, "SIGHUP");
+    }
+
+    #[test]
+    fn waits_sigint_reports_its_name_once() {
+        raised_signal_reports_its_name_once(signal_hook::consts::SIGINT, "SIGINT");
+    }
+
+    #[test]
+    fn waits_sigterm_reports_its_name_once() {
+        raised_signal_reports_its_name_once(signal_hook::consts::SIGTERM, "SIGTERM");
     }
 
     /// One watched source whose write end is dropped, so its read end
@@ -306,7 +338,7 @@ mod tests {
             "inserting the signal source",
             event_loop.handle().insert_source(
                 SessionSignals { sources },
-                |signal, (), data: &mut Vec<&'static str>| data.push(signal),
+                |name, (), data: &mut Vec<&'static str>| data.push(name),
             )
         );
         assert_ok!(

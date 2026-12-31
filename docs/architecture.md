@@ -206,13 +206,15 @@ chords. A keymap that tries fails validation.
 
 SIGINT, SIGTERM and SIGHUP end the session as the quit chord does:
 the event loop stops, so a running build is killed, the log sinks
-flush and the control socket is removed. The compositor catches
-them with handlers, not a mask. Making the source clears a block the
-parent left on those three signals, so a child starts with none of
-them blocked. `exec` resets a handler to the default, so a child also
-starts with the default dispositions. A later signal changes nothing,
-because the handlers stay installed and nothing reads them after the
-loop stops.
+flush and the control socket is removed. A second one, of any of the
+three, ends the process at once with status 128 plus its number, such
+as 130 for SIGINT. It skips the teardown, so a session that hangs
+before its loop runs still ends on a second Ctrl-C.
+
+The compositor catches them with handlers, not a mask. Making the
+source clears a block the parent left on those three signals, so a
+child starts with none of them blocked. `exec` resets a handler to the
+default, so a child also starts with the default dispositions.
 
 Decided: rollback catches a config that crashes or fails to load. It does
 not catch a config that loads fine but binds mod+q away or to nothing.
