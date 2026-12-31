@@ -139,17 +139,17 @@ stepCrossesTags = do
             next <- assertJust "the window one step on" (windowBesideOn byShownOrder stepWrapping Forward left m)
             assertRight "the model after the step" (focusShown byShownOrder next m)
     onTwo <- stepped shown
-    (pointedOn left onTwo, outputFocus left onTwo) @?= (Just wwwTag, Just (window 2))
+    pointing onTwo @?= (Just wwwTag, Just (window 2))
     backOnOne <- stepped onTwo
-    (pointedOn left backOnOne, outputFocus left backOnOne) @?= (Just termTag, Just (window 1))
+    pointing backOnOne @?= (Just termTag, Just (window 1))
     -- The tag's own step has nowhere to go: term holds one window.
     assertNothing "a step within term" (windowBeside stepWrapping Forward termTag shown)
     -- Pointing at the empty ghost beside term, the output has no focused window: a step takes the first shown one.
     onGhost <- assertRight "the model that shows ghost alone" (viewTag ghostTag base)
     emptyFirst <- assertRight "the model that shows term beside ghost" (viewToggle testHiding termTag onGhost)
-    (pointedOn left emptyFirst, outputFocus left emptyFirst) @?= (Just ghostTag, Nothing)
+    pointing emptyFirst @?= (Just ghostTag, Nothing)
     fromNone <- stepped emptyFirst
-    (pointedOn left fromNone, outputFocus left fromNone) @?= (Just termTag, Just (window 1))
+    pointing fromNone @?= (Just termTag, Just (window 1))
     -- With two windows shown, a step back from no focus takes the last of them.
     twoShown <- assertRight "the model with window 4 on term too" (insertWindow (Arrival atEnd False) (window 4) (plainProps "four") termTag emptyFirst)
     visibleOn left twoShown @?= [window 1, window 4]

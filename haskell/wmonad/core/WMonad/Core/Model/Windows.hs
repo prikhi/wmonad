@@ -215,18 +215,15 @@ the output's focus, as 'focusShownOn' gives it.
 passOutputFocus :: Departure -> ViewOrder -> WindowId -> Model -> Model -> Model
 passOutputFocus departure order window model changed = foldr passOutput changed (filter ((== Just window) . (`outputFocus` model)) (outputIds model))
   where
-    known other = (other,) . windowProps <$> IndexedMap.lookup other (modelWindows model)
     passOutput output made
         | outputFocus output made == Just window = made
         | window `elem` visibleIn order output made = fromMaybe made (focusShownOn order output window made)
         | otherwise = fromMaybe made $ do
-            let (before, after) = break ((== window) . fst) (mapMaybe known (visibleIn order output model))
-                staying = before <> drop 1 after
+            let shown = visibleIn order output model
                 -- The pointed tag's windows first, by when each had the focus, then the others in the order shown.
-                history = maybe [] (\tag -> mapMaybe known (filter (/= window) (fromMaybe [] (focusHistoryOn tag model)))) (pointedOn output model)
-            recent <- NonEmpty.nonEmpty (history <> filter (`notElem` history) staying)
-            let picked = departurePick departure Leaving{leavingBefore = before, leavingAfter = drop 1 after, leavingRecent = recent, leavingProps = snd}
-            focusShownOn order output (fst picked) made
+                history = maybe [] (\tag -> fromMaybe [] (focusHistoryOn tag model)) (pointedOn output model)
+            picked <- departing departure model window shown (history <> filter (`notElem` history) shown)
+            focusShownOn order output picked made
 
 {- | Before a window leaves a tag whose focus it has, give the focus to the
 staying window that the 'Departure' picks.
@@ -234,12 +231,17 @@ staying window that the 'Departure' picks.
 passFocus :: Departure -> WindowId -> TagId -> Model -> Model
 passFocus departure window tag model
     | focusOn tag model /= Just window = model
-    | otherwise = case NonEmpty.nonEmpty (mapMaybe known (filter (/= window) (fromMaybe [] (focusHistoryOn tag model)))) of
-        Nothing -> model
-        Just recent ->
-            let (before, after) = break ((== window) . fst) (mapMaybe known (tagWindows tag model))
-                picked = departurePick departure Leaving{leavingBefore = before, leavingAfter = drop 1 after, leavingRecent = recent, leavingProps = snd}
-             in focusSpot (fst picked) tag model
+    | otherwise = maybe model (\picked -> focusSpot picked tag model) (departing departure model window (tagWindows tag model) (fromMaybe [] (focusHistoryOn tag model)))
+
+{- | The window that the 'Departure' picks when a window leaves an order:
+the order's windows, and the same windows by recent focus, most recent
+first. Nothing when no other window of the model stays.
+-}
+departing :: Departure -> Model -> WindowId -> [WindowId] -> [WindowId] -> Maybe WindowId
+departing departure model window order byRecent = do
+    recent <- NonEmpty.nonEmpty (mapMaybe known (filter (/= window) byRecent))
+    let (before, after) = break ((== window) . fst) (mapMaybe known order)
+    pure (fst (departurePick departure Leaving{leavingBefore = before, leavingAfter = drop 1 after, leavingRecent = recent, leavingProps = snd}))
   where
     known other = (other,) . windowProps <$> IndexedMap.lookup other (modelWindows model)
 

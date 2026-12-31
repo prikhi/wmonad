@@ -311,10 +311,6 @@ the right.
 twoShown :: Model
 twoShown = valid (insertWindow defaultArrival (window 2) (plainProps "w") wwwTag (valid (viewToggle testHiding wwwTag (valid (insertWindow defaultArrival (window 1) (plainProps "w") termTag twoOutputs)))))
 
--- | The left output's pointed tag and focused window.
-pointing :: Model -> (Maybe TagId, Maybe WindowId)
-pointing model = (pointedOn left model, outputFocus left model)
-
 fromSecondTag :: Assertion
 fromSecondTag = do
     onTwo <- assertRight "the model with the focus on window 2" (focusShown byShownOrder (window 2) twoShown)

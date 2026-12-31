@@ -441,7 +441,6 @@ landingPoints = do
     joined <- assertRight "the model that shows www beside term" (viewToggle testHiding wwwTag base)
     shown <- assertRight "the model after window 2 opens on www" (insertWindow defaultArrival (window 2) (plainProps "two") wwwTag joined)
     let open arrival landing = openWindow arrival landing byShownOrder (window 3) (plainProps "three")
-        pointing model = (pointedOn left model, outputFocus left model)
     pointing shown @?= (Just termTag, Just (window 1))
     -- The default lands on the pointed tag.
     onTerm <- assertRight "the model after window 3 opens on the pointed term" (open defaultArrival landPointed shown)
@@ -469,10 +468,10 @@ closePassesAcrossShown = do
     shown <- assertRight "the model that shows www beside term" (viewToggle testHiding wwwTag three)
     visibleOn left shown @?= [window 3, window 1, window 2]
     onOne <- assertRight "the model with the focus on window 1" (focusShown byShownOrder (window 1) shown)
-    (pointedOn left onOne, outputFocus left onOne) @?= (Just termTag, Just (window 1))
+    pointing onOne @?= (Just termTag, Just (window 1))
     -- The next shown window is on www: it takes the focus there, and the output points at www.
     let closedNeighbor = removeWindow focusNeighbor byShownOrder (window 1) onOne
-    (pointedOn left closedNeighbor, outputFocus left closedNeighbor) @?= (Just wwwTag, Just (window 2))
+    pointing closedNeighbor @?= (Just wwwTag, Just (window 2))
     -- term still passes its own focus as its departure says.
     focusOn termTag closedNeighbor @?= Just (window 3)
     -- The window focused most recently on the pointed tag comes first for a recent departure.
@@ -482,7 +481,7 @@ closePassesAcrossShown = do
     visibleIn byLastViewed left onOne @?= [window 2, window 3, window 1]
     -- A window that is not the output's focus moves neither the focus nor the pointer.
     let closedOther = removeWindow focusNeighbor byShownOrder (window 2) onOne
-    (pointedOn left closedOther, outputFocus left closedOther) @?= (Just termTag, Just (window 1))
+    pointing closedOther @?= (Just termTag, Just (window 1))
 
 {- | The output shows @term@, with windows 3 and 1, and then @www@, with
 window 2, with the focus on window 1. Window 1 leaves @term@ in each way
@@ -493,7 +492,6 @@ leavingPassesAcrossShown = do
     three <- buildThree
     shown <- assertRight "the model that shows www beside term" (viewToggle testHiding wwwTag three)
     onOne <- assertRight "the model with the focus on window 1" (focusShown byShownOrder (window 1) shown)
-    let pointing model = (pointedOn left model, outputFocus left model)
     -- Off the view, the focus passes to the next window shown, window 2 on www, as a close passes it.
     moved <- assertRight "the model after window 1 moves to ghost" (moveToTag defaultArrival focusNeighbor byShownOrder ghostTag (window 1) onOne)
     pointing moved @?= (Just wwwTag, Just (window 2))
@@ -522,8 +520,7 @@ arrivingTakesFocus = do
     three <- buildThree
     shown <- assertRight "the model that shows www beside term" (viewToggle testHiding wwwTag three)
     onOne <- assertRight "the model with the focus on window 1" (focusShown byShownOrder (window 1) shown)
-    let pointing model = (pointedOn left model, outputFocus left model)
-        quietly = Arrival atMaster False
+    let quietly = Arrival atMaster False
     -- Moved to www with the focus, window 3 takes the output's focus there.
     moved <- assertRight "the model after window 3 moves to www" (moveToTag defaultArrival focusNeighbor byShownOrder wwwTag (window 3) onOne)
     pointing moved @?= (Just wwwTag, Just (window 3))

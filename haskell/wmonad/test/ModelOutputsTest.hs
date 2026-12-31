@@ -352,38 +352,37 @@ leavingPointed = do
     withFive <- assertRight "the model with window 5 on both tags" (toggleTag (Arrival atEnd True) focusNeighbor byShownOrder wwwTag (window 5) withFiveOnTerm)
     let onWindow :: (HasCallStack) => Word64 -> Model -> IO Model
         onWindow n m = assertRight "the model after the window takes the focus" (focusShown byShownOrder (window n) m)
-        focusNow m = (pointedOn left m, outputFocus left m)
         offTerm, offWww :: (HasCallStack) => Model -> IO Model
         offTerm m = assertRight "the model after term leaves the view" (viewToggle testHiding termTag m)
         offWww m = assertRight "the model after www leaves the view" (viewToggle testHiding wwwTag m)
     -- A tag that the output does not point at leaves alone.
     onFour <- onWindow 4 withFive
-    focusNow onFour @?= (Just termTag, Just (window 4))
-    offWww onFour >>= (@?= (Just termTag, Just (window 4))) . focusNow
+    pointing onFour @?= (Just termTag, Just (window 4))
+    offWww onFour >>= (@?= (Just termTag, Just (window 4))) . pointing
     -- The focused window is on www too: it keeps the focus, and the output points at www, though www's own focus was window 2.
     onFive <- assertRight "the model with www's focus on window 2" (focusWindow wwwTag (window 2) withFive) >>= onWindow 5
     focusOn wwwTag onFive @?= Just (window 2)
     afterFive <- offTerm onFive
-    focusNow afterFive @?= (Just wwwTag, Just (window 5))
+    pointing afterFive @?= (Just wwwTag, Just (window 5))
     -- The focused window was on term alone, on the right: window 3 is now on the right, under where it was.
     afterFour <- offTerm onFour
     visibleOn left afterFour @?= [window 2, window 3, window 5]
-    focusNow afterFour @?= (Just wwwTag, Just (window 3))
+    pointing afterFour @?= (Just wwwTag, Just (window 3))
     -- From the master on the left, window 2, the master now, is under where it was.
     afterOne <- onWindow 1 withFive >>= offTerm
-    focusNow afterOne @?= (Just wwwTag, Just (window 2))
+    pointing afterOne @?= (Just wwwTag, Just (window 2))
     -- A config's own refocus picks among every window still shown, in the order shown.
     let lastShown = Refocus{refocusName = valid (mkChoiceName "last shown"), refocusPick = fst . NonEmpty.last . refocusingShown}
     byLast <- onWindow 1 withFive >>= assertRight "the model after term leaves, with the last shown taking the focus" . viewToggle testHiding{hidingRefocus = lastShown} termTag
-    focusNow byLast @?= (Just wwwTag, Just (window 5))
+    pointing byLast @?= (Just wwwTag, Just (window 5))
     -- With no window left on screen, the output points at the first tag it still shows.
     let empty = valid (viewToggle testHiding wwwTag base)
-    focusNow empty @?= (Just termTag, Just (window 1))
+    pointing empty @?= (Just termTag, Just (window 1))
     noneLeft <- offTerm empty
-    focusNow noneLeft @?= (Just wwwTag, Nothing)
+    pointing noneLeft @?= (Just wwwTag, Nothing)
     -- Of the tags it still shows, the first in the view order.
     withGhost <- assertRight "the model that shows ghost as a third tag" (viewToggle testHiding ghostTag empty)
-    offTerm withGhost >>= (@?= (Just wwwTag, Nothing)) . focusNow
+    offTerm withGhost >>= (@?= (Just wwwTag, Nothing)) . pointing
 
 viewKeepsFocus :: IO ()
 viewKeepsFocus = do

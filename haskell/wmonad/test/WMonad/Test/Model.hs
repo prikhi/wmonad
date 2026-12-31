@@ -49,6 +49,7 @@ module WMonad.Test.Model (
 
     -- * Comparing
     observe,
+    pointing,
     staysOpen,
 ) where
 
@@ -345,6 +346,10 @@ observe model =
     ( [(tag, windowsOn tag model) | tag <- tagIds model]
     , [(w, tagsOf w model) | w <- windowIds model]
     )
+
+-- | The left output's pointed tag and its focused window.
+pointing :: Model -> (Maybe TagId, Maybe WindowId)
+pointing model = (pointedOn left model, outputFocus left model)
 
 -- | The model after a close that left the window open on another tag.
 staysOpen :: Matching (Either CloseHereError CloseHere) Model
