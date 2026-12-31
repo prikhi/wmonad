@@ -229,8 +229,8 @@ however many arrive, so they always end the session through its
 teardown when the loop runs. In a hung start, where the loop never
 runs, no session signal ends the session through its teardown. Among
 the three, only a second SIGINT ends a hung start at once. SIGKILL
-ends it regardless. A signal with no handler, such as SIGQUIT, ends
-it by its default action. Under an ignored SIGINT, no session signal
+ends it regardless. A SIGQUIT that is not ignored has no handler and
+ends it by its default action. Under an ignored SIGINT, no session signal
 ends a hung start at once. That forced exit skips the teardown: a
 running build keeps running, and the Wayland and control socket
 files stay. The rule is fixed, not a config value: each sender's
