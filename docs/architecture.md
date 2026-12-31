@@ -1547,7 +1547,7 @@ gets SIGTERM with its process group, then SIGKILL after the 500 ms grace
 period. A build that still runs when the session's teardown runs is
 killed, so it never writes a WM where the next session builds. A
 second session-ending signal skips the teardown, and then the build
-keeps running. A planned restart is no
+keeps running (#723). A planned restart is no
 failure of the fallback chain, and it starts a WM again after the
 supervisor gave up.
 
