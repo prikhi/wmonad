@@ -27,8 +27,9 @@ Conventions:
   them.
 - **unverified** marks a fact nobody has checked.
 - Crate, package, module, file and command names are the build's names.
-  A part that is not built yet is marked with its milestone or issue, and
-  its names are proposals.
+  A part that is not built yet has names that are proposals. Many such
+  parts are marked with their milestone or issue, but not every one is
+  yet: check the code before you rely on a sentence about the build.
 - Milestones `M0`-`M8`, research tracks `R1`-`R4` and side project `S1`
   are the GitHub milestones of those names.
 - M4 comes in two halves. M4a is "on the metal": wmonad runs on real
@@ -144,11 +145,16 @@ What each part holds:
    imports the environment and starts `wmonad.service`, a systemd user
    service. This is the pattern of niri (another Wayland compositor),
    copied, not depended on. The compositor signals `READY=1` once its
-   sockets exist.
+   sockets exist. This step is planned (#90, M4a): today you run
+   `wmonad --nested` yourself.
 2. The front door picks a generation (section 6). It `execve`s the
    compositor with the WM binary and the fallback list. A stale config
    never blocks login: the best runnable generation starts, and the
-   compositor rebuilds in the background.
+   compositor rebuilds in the background. Generations, the fallback list
+   and the background rebuild are planned (#69 and #70, M2). Today the
+   front door builds the config first, then `execve`s the compositor
+   with the WM that built. A failed build starts the last WM that built,
+   and no config starts the stock WM.
 3. The compositor creates a `CLOEXEC` socketpair (a connected pair of
    sockets that programs it runs later do not inherit). It spawns the WM
    with one end as its standard input, and watches it via a pidfd. At the
@@ -227,13 +233,13 @@ is hung. The compositor sends SIGTERM, then SIGKILL after 500 ms, and
 starts the WM again at once.
 
 The WM's `Hello` must arrive within the **hello deadline**, 2 s after
-the spawn in every session. A config cannot set it, because the WM
-cannot send the deadline of its own hello. #663 asks how a config's
-value would reach the compositor. A late or undecodable hello is a
-failed start: the compositor ends the WM as it ends a hung one, and
-starts it again at once. A refused WM first gets 500 ms to exit on its
-own, so that the reason it writes to its stderr is not cut off. Then
-come SIGTERM and SIGKILL (ADR 0034).
+the spawn. ADR 0034 makes it a compositor setting of its own, 2 s by
+default. Today every session uses 2 s, since nothing sets another yet.
+How such a setting reaches the compositor is #663's to carry. A late or
+undecodable hello is a failed start: the compositor ends the WM as it
+ends a hung one, and starts it again at once. A refused WM first gets
+500 ms to exit on its own, so that the reason it writes to its stderr is
+not cut off. Then come SIGTERM and SIGKILL (ADR 0034).
 
 The key that triggered a killed cycle is not replayed into the new WM.
 So a hang that the same key always triggers cannot become a crash loop.
@@ -337,9 +343,10 @@ wmonad/
   flake.nix                 the flake's inputs; it imports nix/
   nix/                      the flake's Nix code, a file per concern: Rust
                             and Haskell builds, repository checks, hooks,
-                            formatters with fourmolu's settings, dev
-                            shells (dev and CI only); and checks.json,
-                            the hooks the check registry lists (ADR 0037)
+                            formatters, fourmolu among them with its
+                            default settings, dev shells (dev and CI
+                            only); and checks.json, the hooks the check
+                            registry lists (ADR 0037)
   Cargo.toml rust-toolchain.toml clippy.toml deny.toml
   crates/
     wmonad-comp/            compositor policy, compat::smithay (safe)
@@ -655,7 +662,7 @@ family, in the package `wmonad.<family>.v1`, and one file for wmonad's
 options. Only the IDL is used. The wire is CBOR, and each field's number
 is its CBOR key. A Rust `xtask` generator (a build helper program kept in
 the repository) reads the schema with protox, a `.proto` compiler in pure
-Rust. It emits four things, and in M0 that is all it does:
+Rust. It writes five things, and that is all it does today:
 
 - Rust types with cbor4ii codecs
 - Haskell records with `cborg` codecs
@@ -663,6 +670,8 @@ Rust. It emits four things, and in M0 that is all it does:
   message and enum, with a round-trip property for every message in each
   language
 - the shared test vectors
+- `protocol/versions.lock`, the fingerprint of each version's schema
+  (section 4.2)
 
 The CDDL (a schema language for CBOR) and the Markdown reference page
 come in M2. The control socket's JSON is hand-written, not generated.
@@ -738,8 +747,10 @@ File reads and command output are to come back as events too. These
 inputs come as one design, because adding one later breaks every config
 that reads it through `IO`. The build has part of it:
 
-- The `now`, the clock record, `rng_seed` and the SplitMix64 streams are
-  built.
+- The `now`, `rng_seed` and the SplitMix64 streams are built.
+- The compositor sends the clock record, but the WM reads only its
+  monotonic time, as the time of the session's first event. No issue
+  yet gives a config the time of day from the record's wall clock.
 - `ClockChanged` is in the schema, and the WM's runtime decodes it, but
   only a test sends it. The compositor sends it from M4a (#405).
 - Timers, file reads and command output have no message yet (#404).
@@ -892,16 +903,16 @@ update :: Config -> Event -> Model -> LogW (Model, [Effect])
 ```
 
 - `Event` is what the compositor reports. The internal events timer
-  fired and task finished come with timers (#404) and `runIO`, which no
-  issue builds yet. A new log filter is no event: the runtime keeps the
-  filter beside the model and runs each step under it.
+  fired and task finished are planned with timers and `runIO`, whose
+  design #404 decides. A new log filter is no event: the runtime keeps
+  the filter beside the model and runs each step under it.
 - `Model` is abstract. It stores each fact once, so it has no invariant
   that an operation could break and no check to run (ADR 0027,
   ADR 0028). A later shape that could be invalid argues for its check in
   its own ADR.
 - `Effect` is data. Today it holds the compositor commands that place a
   window, draw its border and raise it. Spawn requests come with #52,
-  status with #79, timers with #404 and `RunIO` tasks with `runIO`.
+  status with #79, and timers and `RunIO` tasks with #404.
 - `LogW` is the pure writer of log records: a step's records come back
   beside its effects, made under the session's log filter, which never
   changes the model or the effects.
@@ -913,9 +924,11 @@ config the WM runs, so an action names no copy of a config value (ADR
 gives `spawn`-style constructors and a command EDSL (embedded
 domain-specific language: a small language built from Haskell values).
 
-A binding that truly needs IO uses `runIO`. It runs off the loop with a
-timeout and returns its result as an event. IO needed to build the config
-runs once, before the loop. No effect library appears in public types.
+A binding that truly needs IO is to use `runIO`, which is planned. The
+design of IO results as events in #404 decides it. It is to run off the
+loop with a timeout and return its result as an event. IO needed to
+build the config runs once, before the loop. No effect library appears
+in public types.
 
 This replaces xmonad's `X` monad, where any code can do any IO. It also
 replaces xmonad's blocking nested loops.
@@ -1685,11 +1698,15 @@ dependency. It offers:
 
 - `logError` to `logTrace`, and `logWith`, as pure `Act` actions with
   `HasCallStack` locations
-- `LogW`, a pure writer of log records, for layouts and rules
+- `LogW`, a pure writer of log records, for pure code outside `Act`.
+  The core's `update` and its layout commands log through it today. A
+  layout itself makes no records yet, and rules come with #53.
 
-The runtime makes its own records through `LogW` too. No IO logger
-exists: `WMonad.Runtime.LogQueue` queues the records for sending, as
-pure data, and they go out after each cycle's answer (section 4.7).
+The runtime makes most of its own records through `LogW` too. The
+warning for a record that throws is a `LogRecord` it builds directly.
+No IO logger exists: `WMonad.Runtime.LogQueue` queues the records for
+sending, as pure data, and they go out after each cycle's answer
+(section 4.7).
 
 A message that throws becomes a marker plus a warning. It never drops the
 event.
@@ -2281,5 +2298,9 @@ get argv vectors. Status clicks are typed ids.
 - No `unwrap`, `expect` or blocking calls on the Rust event loop.
 - No partial functions in Haskell, plus the step guard (section 5.1).
 - Every queue is bounded (section 4.7).
-- Every persisted format is versioned, with a `codecs.lock` check,
-  because version tags cannot be added after the first release.
+- Every persisted format is to carry its version, because version tags
+  cannot be added after the first release. The protocol's versions are
+  locked in `protocol/versions.lock` (section 4.2), and the saved state
+  and trace files start with their version. The session log's JSONL
+  lines carry none yet. Locked codecs for the saved state, with a
+  `codecs.lock` check and migrations, are planned (#71, M2).
