@@ -407,8 +407,22 @@ fn arm_grace<D: 'static>(
         timer: None,
         active: true,
     }));
-    let waking = Rc::clone(&shared);
-    let timer = handle.insert_source(Timer::from_duration(grace), move |_, (), _| {
+    if !schedule_grace(handle, &shared, grace) {
+        return None;
+    }
+    Some(Grace { state: shared })
+}
+
+/// Wake the loop `remaining` from now, to look at the grace again, and
+/// check it on the loop's next turn too. Without a timer the process
+/// gets SIGKILL now, and the grace ends.
+fn schedule_grace<D: 'static>(
+    handle: &LoopHandle<'static, D>,
+    shared: &Rc<RefCell<GraceState<D>>>,
+    remaining: Duration,
+) -> bool {
+    let waking = Rc::clone(shared);
+    let timer = handle.insert_source(Timer::from_duration(remaining), move |_, (), _| {
         waking.borrow_mut().timer = None;
         check_grace(&waking);
         TimeoutAction::Drop
@@ -419,12 +433,12 @@ fn arm_grace<D: 'static>(
             warn!(err = %err.error, "could not time the WM's grace period; killing it");
             shared.borrow_mut().active = false;
             signal(&shared.borrow().pidfd, Signal::KILL);
-            return None;
+            return false;
         }
     }
-    let checking = Rc::clone(&shared);
+    let checking = Rc::clone(shared);
     handle.insert_idle(move |_| check_grace(&checking));
-    Some(Grace { state: shared })
+    true
 }
 
 /// The grace's state: the clock decides, a timer only wakes the loop,
@@ -504,23 +518,7 @@ fn check_grace<D: 'static>(shared: &Rc<RefCell<GraceState<D>>>) {
         handle.remove(old);
     }
     let remaining = next_due.saturating_sub(clock.mono());
-    let waking = Rc::clone(shared);
-    let timer = handle.insert_source(Timer::from_duration(remaining), move |_, (), _| {
-        waking.borrow_mut().timer = None;
-        check_grace(&waking);
-        TimeoutAction::Drop
-    });
-    match timer {
-        Ok(token) => shared.borrow_mut().timer = Some(token),
-        Err(err) => {
-            warn!(err = %err.error, "could not time the WM's grace period; killing it");
-            shared.borrow_mut().active = false;
-            signal(&shared.borrow().pidfd, Signal::KILL);
-            return;
-        }
-    }
-    let checking = Rc::clone(shared);
-    handle.insert_idle(move |_| check_grace(&checking));
+    schedule_grace(&handle, shared, remaining);
 }
 
 /// Send `signal` to the process. One that has exited already takes it

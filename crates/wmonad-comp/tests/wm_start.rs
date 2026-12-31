@@ -109,6 +109,28 @@ fn until_refusal(event_loop: &mut StartLoop, end: &mut Option<WmStart>, tap: &Re
     });
 }
 
+/// Start `program` with `grace` as its kill grace, on a fake clock, and
+/// drive the loop until the refusal starts the grace period. Returns
+/// the loop, the clock to move and the start's end, still empty.
+#[track_caller]
+fn refused(program: &FakeWmProgram, grace: Duration) -> (StartLoop, FakeClock, Option<WmStart>) {
+    let times = StartTimes {
+        kill_grace: grace,
+        ..PATIENT
+    };
+    let clock = FakeClock::at(Timestamp::UNIX_EPOCH);
+    let tap = Rc::new(RecordingTap::default());
+    let mut event_loop = begin(
+        program,
+        times,
+        Rc::<RecordingTap>::clone(&tap),
+        clock.clone(),
+    );
+    let mut end = None;
+    until_refusal(&mut event_loop, &mut end, &tap);
+    (event_loop, clock, end)
+}
+
 /// A millisecond short of `grace`, which every grace test sets over a
 /// millisecond.
 const fn short_of(grace: Duration) -> Duration {
@@ -185,22 +207,14 @@ fn waits_a_refused_wm_exits_on_its_own_unsignaled() {
 #[test]
 fn waits_a_refused_wm_that_stays_gets_sigterm_after_its_grace_period() {
     let grace = Duration::from_millis(500);
-    let times = StartTimes {
-        kill_grace: grace,
-        ..PATIENT
-    };
-    let clock = FakeClock::at(Timestamp::UNIX_EPOCH);
-    let tap = Rc::new(RecordingTap::default());
-    let mut event_loop = begin(
-        &FakeWmProgram::stays(vec![v(2, 0)]),
-        times,
-        Rc::<RecordingTap>::clone(&tap),
-        clock.clone(),
-    );
-    let mut end = None;
-    until_refusal(&mut event_loop, &mut end, &tap);
-    // A millisecond short of the grace, the WM still runs: two turns,
-    // so a SIGTERM sent early would have its exit reported too.
+    let (mut event_loop, clock, mut end) = refused(&FakeWmProgram::stays(vec![v(2, 0)]), grace);
+    // Turns of the loop with the clock unmoved do not signal it: only
+    // the grace passing on the clock does. Two turns, so a SIGTERM
+    // sent early would have its exit reported too.
+    turn(&mut event_loop, &mut end);
+    turn(&mut event_loop, &mut end);
+    assert_matches!("the end before the clock moves", &end, None);
+    // A millisecond short of the grace, the WM still runs.
     clock.advance(short_of(grace));
     turn(&mut event_loop, &mut end);
     turn(&mut event_loop, &mut end);
@@ -212,49 +226,9 @@ fn waits_a_refused_wm_that_stays_gets_sigterm_after_its_grace_period() {
 }
 
 #[test]
-fn waits_a_refused_wm_that_stays_gets_no_sigterm_before_its_grace_period() {
-    let grace = Duration::from_millis(500);
-    let times = StartTimes {
-        kill_grace: grace,
-        ..PATIENT
-    };
-    let clock = FakeClock::at(Timestamp::UNIX_EPOCH);
-    let tap = Rc::new(RecordingTap::default());
-    let mut event_loop = begin(
-        &FakeWmProgram::stays(vec![v(2, 0)]),
-        times,
-        Rc::<RecordingTap>::clone(&tap),
-        clock.clone(),
-    );
-    let mut end = None;
-    until_refusal(&mut event_loop, &mut end, &tap);
-    // Turns of the loop with the clock unmoved do not signal it: only
-    // the grace passing on the clock does.
-    turn(&mut event_loop, &mut end);
-    turn(&mut event_loop, &mut end);
-    assert_matches!("the end before the clock moves", &end, None);
-    clock.advance(grace);
-    let failed = failed(ended(&mut event_loop));
-    assert_eq!(failed.status.signal(), Some(15), "{failed:?}");
-}
-
-#[test]
 fn waits_a_refused_wm_that_ignores_sigterm_gets_sigkill_a_grace_period_later() {
     let grace = Duration::from_millis(200);
-    let times = StartTimes {
-        kill_grace: grace,
-        ..PATIENT
-    };
-    let clock = FakeClock::at(Timestamp::UNIX_EPOCH);
-    let tap = Rc::new(RecordingTap::default());
-    let mut event_loop = begin(
-        &FakeWmProgram::deaf(vec![v(2, 0)]),
-        times,
-        Rc::<RecordingTap>::clone(&tap),
-        clock.clone(),
-    );
-    let mut end = None;
-    until_refusal(&mut event_loop, &mut end, &tap);
+    let (mut event_loop, clock, mut end) = refused(&FakeWmProgram::deaf(vec![v(2, 0)]), grace);
     // A millisecond short of the first grace, nothing is sent.
     clock.advance(short_of(grace));
     turn(&mut event_loop, &mut end);
