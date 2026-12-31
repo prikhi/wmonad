@@ -318,7 +318,7 @@ fn each_output_presents_its_frames_at_its_own_rate() {
         "one frame callback per output"
     );
     // The window sits on the first output, so its feedback is at
-    // that output's period, not the fastest one's alone.
+    // that output's period.
     let first = assert_some!(
         "the feedback of the window on the first output",
         client.seen().presented_frames.first()
