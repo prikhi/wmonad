@@ -1187,7 +1187,8 @@ rectangle, as xmonad-contrib's `updatePointer` does. Its two pairs of
 fractions, the point and the box's reach, are each a `Fractions` record
 of one across and one down. `onOutputChange` keeps a warp for a move to
 another output. `followOutputFocus` moves the pointer to the middle of
-the newly focused window when the focus moves to another output.
+the newly focused window when the focus moves to another output, and
+leaves a pointer that is already in that window.
 Each answer decides the warp once, from where the focus was when its
 cycle started to where it is at its end. So a step that moves the focus
 to another output is never undone by a later step on that output. A
