@@ -28,7 +28,7 @@ Conventions:
 - **unverified** marks a fact nobody has checked.
 - Crate, package, module, file and command names are the build's names.
   A part that is not built yet is marked with its milestone or issue, or
-  says that it has no issue yet, and its names are proposals.
+  as not scheduled, and its names are proposals.
 - Milestones `M0`-`M8`, research tracks `R1`-`R4` and side project `S1`
   are the GitHub milestones of those names.
 - M4 comes in two halves. M4a is "on the metal": wmonad runs on real
@@ -499,8 +499,8 @@ to them:
 
 Later packages (proposal):
 
-- `wmonad-batteries`: official extras, released in lockstep, with no
-  issue yet
+- `wmonad-batteries`: official extras, released in lockstep (not
+  scheduled)
 - `wmonad-test`: helpers for testing a config (#119, M6)
 
 **Naming.** The Rust policy crate is `wmonad-comp`, so it is never
@@ -656,8 +656,10 @@ mismatched compositor and WM reopens this.
 
 A library call that needs a newer minor than the one agreed returns a
 typed "unsupported" result and logs once. Today the runtime leaves out
-of its answer each value the agreed minor lacks, and logs that once. The
-typed result is not built yet, and has no issue yet.
+of its answer each value the agreed minor lacks, and logs that once. No
+library call has a result to type yet, since every command is in minor
+0. The typed result comes with the first command a later minor adds
+(#47, M1).
 
 **Releases and versions.** Until the first Hackage upload, the major
 version is `0.0`, which marks a build as not ready for others. Each
@@ -785,8 +787,9 @@ that reads it through `IO`. The build has part of it:
 
 - The `now`, `rng_seed` and the SplitMix64 streams are built.
 - The compositor sends the clock record, but the WM reads only its
-  monotonic time, as the time of the session's first event. No issue
-  yet gives a config the time of day from the record's wall clock.
+  monotonic time, as the time of the session's first event. Reading the
+  record's wall clock, so that a config has the time of day, comes with
+  #405 (M4a), which builds it first or files it as its blocker.
 - `ClockChanged` is in the schema, and the WM's runtime decodes it, but
   only a test sends it. The compositor sends it from M4a (#405).
 - Timers, file reads and command output have no message yet (#404).
@@ -1937,9 +1940,8 @@ config option names are proposals. `comp.*` and `wm.*` records go to
 journald from M4b as planned.
 
 **Log viewer.** A viewer in the overlay is a later improvement, after the
-feature work (not scheduled, with no issue yet). The overlay is the
-compositor-drawn layer that shows the banner and, from M3, the native
-prompt.
+feature work (not scheduled). The overlay is the compositor-drawn layer
+that shows the banner and, from M3, the native prompt.
 
 **Replay diffing.** The core's records are a function of its inputs, so
 `wmonad-replay` is to regenerate them (#64, M1). A difference reveals
@@ -1973,7 +1975,7 @@ window properties with their X11 branch. The rest is planned:
   invariants (#122, M7)
 - output names, output config, the unplug policy, `reconcile`, idle
   blanking and VRR on resume (#91, M4a), and more VRR controls (#129, M7)
-- dropping `non-desktop` connectors, with the DRM backend (M4a)
+- dropping `non-desktop` connectors (#724, M4a)
 - the keyboard settings (#617, M3)
 - notifications (#86, M3), screenshots (#99), night light (#100) and
   auto-type (#101), all M4b
@@ -2193,7 +2195,7 @@ Users extend wmonad in Haskell without forking it.
 This section is planned. Rules come with #53, event handlers with #343,
 the extension point with #52 and extension state with #179 (all M1), and
 a config's own layouts with #361 (M8). Named commands, `onCommit`, the
-`Extension` record with `extend`, and the tiers have no issue yet.
+`Extension` record with `extend`, and the tiers are not scheduled.
 
 **Narrow, typed hook points.** The hook points are:
 
@@ -2234,7 +2236,7 @@ dynamic plugins.
 effects (decided), but nothing may rule them out. Per-window opacity,
 such as xmonad's `FadeInactive`, must stay possible. It could come as a
 small configurable feature, or as an extension example that proves the
-hook points can carry it (not scheduled, with no issue yet).
+hook points can carry it (not scheduled).
 
 Opacity never applies to a fullscreen window, so direct scanout stays
 possible. Direct scanout shows a window's buffer on screen without the
