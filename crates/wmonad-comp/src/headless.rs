@@ -57,8 +57,7 @@ impl Headless {
     /// Fails when the event loop, the display or the keyboard cannot be set
     /// up.
     pub fn new(outputs: u32) -> Result<Self, HeadlessError> {
-        let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
-        Self::with_clock(outputs, clock)
+        Self::with_clock(outputs, SystemClock::new())
     }
 
     /// Start a compositor with `outputs` virtual outputs, timing its
@@ -68,7 +67,8 @@ impl Headless {
     ///
     /// Fails when the event loop, the display or the keyboard cannot be set
     /// up.
-    pub fn with_clock(outputs: u32, clock: Arc<dyn Clock>) -> Result<Self, HeadlessError> {
+    pub fn with_clock(outputs: u32, clock: impl Clock) -> Result<Self, HeadlessError> {
+        let clock: Arc<dyn Clock> = Arc::new(clock);
         let (event_loop, session) =
             serve::start(ReservedChords::default(), HeadlessError::Wayland, clock)?;
         let mut headless = Self {
@@ -105,14 +105,6 @@ impl Headless {
         let handle = self.event_loop.handle();
         let clock: Arc<dyn Clock> = Arc::new(clock);
         self.session.comp.join_wm(&handle, agreed, clock, None);
-    }
-
-    /// Time the recorder and the supervised WMs on `clock` from now on,
-    /// in place of the system clock. Set it before a WM joins or a
-    /// supervisor starts, so nothing keeps the clock before.
-    pub fn set_clock(&mut self, clock: impl Clock) {
-        let clock: Arc<dyn Clock> = Arc::new(clock);
-        self.session.comp.wm.set_clock(clock);
     }
 
     /// Match the reserved chords of `table` from now on, in place of the

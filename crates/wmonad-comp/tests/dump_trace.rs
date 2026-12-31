@@ -97,7 +97,6 @@ fn waits_a_dump_asked_for_while_another_writes_waits_and_writes_its_own() {
 
 #[test]
 fn waits_dumps_that_wait_take_their_turns_in_the_order_they_came() {
-    let (_state, traces, mut fixture) = traced();
     // The recorder names a dump by the clock it reads, so the first
     // dump's part is known in advance: a FIFO there holds its writer
     // until the test reads, so the second and third dumps always wait
@@ -107,7 +106,7 @@ fn waits_dumps_that_wait_take_their_turns_in_the_order_they_came() {
         "a wall time for the dumps",
         Timestamp::from_millisecond(taken)
     ));
-    fixture.headless.set_clock(clock.clone());
+    let (_state, traces, mut fixture) = traced_on(Fixture::with_clock(clock.clone()));
     let part = hold_first_dump(&traces, taken);
     let mut first = fixture.connect();
     let mut second = fixture.connect();
@@ -281,9 +280,14 @@ fn taken_of(reply: &Value) -> u64 {
 /// A fixture whose dumps go to a fresh traces folder, which the returned
 /// folder keeps alive.
 fn traced() -> (tempfile::TempDir, PathBuf, Fixture) {
+    traced_on(Fixture::new())
+}
+
+/// [`traced`], on `fixture`.
+#[track_caller]
+fn traced_on(mut fixture: Fixture) -> (tempfile::TempDir, PathBuf, Fixture) {
     let state = assert_ok!("a state folder", tempfile::tempdir());
     let traces = state.path().join("wmonad/traces");
-    let mut fixture = Fixture::new();
     fixture.headless.set_trace_dir(traces.clone());
     (state, traces, fixture)
 }

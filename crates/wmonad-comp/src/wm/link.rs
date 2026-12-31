@@ -95,16 +95,6 @@ impl WmLink {
             deadlines: Deadlines::default(),
         }
     }
-
-    /// Time the recorder and the supervised WMs on `clock` from now on,
-    /// in place of the clock the link was made with. Set it before a WM
-    /// joins or a supervisor starts, so nothing keeps the clock before.
-    pub(crate) fn set_clock(&mut self, clock: Arc<dyn Clock>) {
-        let recorder = Rc::new(Recorder::new(Budgets::default(), Arc::clone(&clock)));
-        self.tap.set(Rc::<Recorder>::clone(&recorder));
-        self.recorder = recorder;
-        self.clock = clock;
-    }
 }
 
 impl Drop for WmLink {
