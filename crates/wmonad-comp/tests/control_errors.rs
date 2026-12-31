@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use serde_json::{Value, json};
 use std::time::Duration;
 
-use test_assert::{assert_contains, assert_exactly, assert_not_contains, assert_ok};
+use test_assert::{assert_contains, assert_exactly, assert_not_contains, assert_ok, assert_some};
 use wmonad_comp::diag::{CUT_MARKER, RING_DIAGNOSTICS, TEXT_CAP};
 use wmonad_proto::generated::diagnostics::{Code, Diagnostic, Severity};
 use wmonad_proto::generated::log::LogLocation as Location;
@@ -512,11 +512,14 @@ fn planned_restart_raises_nothing(rebuilt: bool) {
     }
     let pids = starts_listed(&mut control, &mut fixture, &starts, 2);
     control.wait_joined(&mut fixture.headless);
-    let next: i32 = pids[1].parse().expect("the next WM's pid");
+    let next: i32 = assert_ok!("the next WM's pid", pids[1].parse());
     assert_ok!(
         "the kill of the next WM",
         rustix::process::kill_process(
-            rustix::process::Pid::from_raw(next).expect("a positive pid"),
+            assert_some!(
+                "the next WM's pid as a pid",
+                rustix::process::Pid::from_raw(next)
+            ),
             rustix::process::Signal::KILL
         )
     );
