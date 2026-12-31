@@ -312,10 +312,10 @@ impl<D: 'static> FailureWake<D> {
 
 /// Log each ended run once, with its count.
 fn log_ended(ended: Vec<StreakEnded>) {
-    for ended in ended {
+    for run in ended {
         info!(
-            site = %ended.site,
-            failures = ended.failures,
+            site = %run.site,
+            failures = run.failures,
             "a run of nested draw failures ended"
         );
     }

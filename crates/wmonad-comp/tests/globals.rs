@@ -320,7 +320,7 @@ fn each_output_presents_its_frames_at_its_own_rate() {
     // With the first output gone the window's primary is the second
     // output, and its feedback is at that output's period.
     assert!(headless.remove_output("headless-1"));
-    let _feedback = presentation.feedback(&window.surface, &client.queue_handle(), ());
+    let _second_feedback = presentation.feedback(&window.surface, &client.queue_handle(), ());
     client.draw_next_frame(&window);
     client.exchange(&mut headless);
     headless.present_frames();
