@@ -435,11 +435,12 @@ mod tests {
     use std::rc::Rc;
     use std::time::{Duration, Instant};
 
-    use smithay::output::{Mode, Output, PhysicalProperties, Subpixel};
+    use smithay::output::{Mode, Output};
     use smithay::reexports::calloop::EventLoop;
     use smithay::utils::{Physical, Size, Transform};
 
     use super::{Headless, output_period, pace_outputs, present_output};
+    use crate::protocols::output::virtual_output;
 
     /// Outputs added at each of `refreshes`, in order, named
     /// `headless-1` upward, cloned out of a compositor that made them.
@@ -639,16 +640,7 @@ mod tests {
 
     #[test]
     fn an_output_with_no_mode_paces_at_a_made_up_rate() {
-        let bare = Output::new(
-            "bare".to_owned(),
-            PhysicalProperties {
-                size: (0, 0).into(),
-                subpixel: Subpixel::Unknown,
-                make: "wmonad".into(),
-                model: "virtual".into(),
-                serial_number: String::new(),
-            },
-        );
+        let bare = virtual_output("bare");
         assert_eq!(
             output_period(&bare),
             Duration::from_nanos(16_666_666),

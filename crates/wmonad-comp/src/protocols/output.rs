@@ -37,6 +37,21 @@ pub(crate) struct VirtualOutput {
     global: GlobalId,
 }
 
+/// An output named `name` with no mode yet, made up by wmonad rather than
+/// read from a screen.
+pub(crate) fn virtual_output(name: &str) -> Output {
+    Output::new(
+        name.to_owned(),
+        PhysicalProperties {
+            size: (0, 0).into(),
+            subpixel: Subpixel::Unknown,
+            make: "wmonad".into(),
+            model: "virtual".into(),
+            serial_number: String::new(),
+        },
+    )
+}
+
 impl Comp {
     /// Add an output of `size` that refreshes `refresh_mhz` times in 1000
     /// seconds to the right of the others, and advertise it to clients. A
@@ -48,16 +63,7 @@ impl Comp {
         transform: Transform,
         refresh_mhz: i32,
     ) -> Output {
-        let output = Output::new(
-            name.to_owned(),
-            PhysicalProperties {
-                size: (0, 0).into(),
-                subpixel: Subpixel::Unknown,
-                make: "wmonad".into(),
-                model: "virtual".into(),
-                serial_number: String::new(),
-            },
-        );
+        let output = virtual_output(name);
         let global = output.create_global::<Self>(&self.display_handle);
         let x = self
             .space
