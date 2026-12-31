@@ -27,20 +27,13 @@ import Network.Socket (Family (AF_UNIX), SockAddr (SockAddrUnix), Socket, Socket
 import Network.Socket qualified as NS
 import Network.Socket.ByteString (recv)
 import System.IO.Temp (withTempDirectory)
-import System.OsPath (encodeFS, toChar, unpack)
-
-{- | The largest Unix socket path, in bytes: @sun_path@ holds 108
-bytes, including the terminating NUL, so a path of 108 bytes is past
-the cap.
--}
-maxSocketPathBytes :: Int
-maxSocketPathBytes = 107
+import WMonad.Cli.SocketPath (maxSocketPath, socketAddressPath, socketAddressTooLong)
 
 {- | A fresh folder under @\/tmp@ for a test's socket, however long
 @TMPDIR@ is. The parent is fixed, not the caller's @TMPDIR@, so a
 socket path under it is as long as the socket's name makes it, never
 longer because of the caller's folder. 'listenAt' and 'connectAt'
-still refuse a name that takes the path past 'maxSocketPathBytes'.
+still refuse a name that takes the path past 'maxSocketPath'.
 The folder is removed after use.
 -}
 withShortTempDirectory :: (FilePath -> IO a) -> IO a
@@ -48,13 +41,13 @@ withShortTempDirectory = withTempDirectory "/tmp" "wmonad-test"
 
 {- | The string a 'SockAddrUnix' for @path@ needs: each byte of
 @path@ in the file system's encoding as one character, so its length
-counts bytes, not characters. A path past 'maxSocketPathBytes' fails
+counts bytes, not characters. A path past 'maxSocketPath' fails
 with a message naming the path and the cap, not @pokeSockAddr@.
 -}
 socketAddress :: FilePath -> IO String
 socketAddress path = do
-    address <- map toChar . unpack <$> encodeFS path
-    if length address > maxSocketPathBytes
+    address <- socketAddressPath path
+    if socketAddressTooLong address
         then throwIO (userError (socketPathTooLongMessage path (length address)))
         else pure address
 
@@ -66,7 +59,7 @@ socketPathTooLongMessage path size =
         <> "\" is "
         <> show size
         <> " bytes, past the "
-        <> show maxSocketPathBytes
+        <> show maxSocketPath
         <> "-byte Unix socket path cap (sun_path holds 108 bytes, including the terminating NUL); use a shorter folder for the socket"
 
 {- | Fail when @path@ is past the Unix socket path cap, naming the

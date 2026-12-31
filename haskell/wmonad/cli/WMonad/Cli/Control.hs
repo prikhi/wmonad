@@ -60,7 +60,6 @@ import Network.Socket.ByteString (recv, sendAll)
 import System.Directory (getDirectoryContents)
 import System.FilePath (dropExtension, isAbsolute, takeFileName, (<.>), (</>))
 import System.IO.Error (ioeGetErrorString, isDoesNotExistError, isPermissionError)
-import System.OsPath (encodeFS, toChar, unpack)
 import System.Timeout (timeout)
 import WMonad.Cli.Control.Internal (
     LineError (LineTooLong, SourceEnded),
@@ -69,6 +68,7 @@ import WMonad.Cli.Control.Internal (
     readReplyLine,
     readSize,
  )
+import WMonad.Cli.SocketPath (socketAddressPath, socketAddressTooLong)
 
 -- | A request the compositor answers.
 type Request :: Type
@@ -278,30 +278,6 @@ findSession runtimeDir display =
 
     closeExcept :: [(String, Socket)] -> Socket -> IO ()
     closeExcept live sock = mapM_ (close . snd) [pair | pair <- live, snd pair /= sock]
-
-{- | The largest socket path 'Network.Socket' accepts, in bytes.
-'Network.Socket' counts one byte for each character of a
-@SockAddrUnix@, and rejects a path longer than this.
--}
-maxSocketPath :: Int
-maxSocketPath = 107
-
-{- | The string a 'SockAddrUnix' for @path@ needs: each byte of
-@path@ in the file system's encoding as one character.
-'Network.Socket' keeps one byte per character of a @SockAddrUnix@,
-so a character past ASCII, such as @é@ in @café.sock@, keeps its
-bytes instead of collapsing to one. Its length is the path's
-length in bytes.
--}
-socketAddressPath :: FilePath -> IO String
-socketAddressPath path = map toChar . unpack <$> encodeFS path
-
-{- | Whether the string a socket address needs is past the largest
-socket path. Its length counts one byte for each character, as
-'socketAddressPath' gives it.
--}
-socketAddressTooLong :: String -> Bool
-socketAddressTooLong = (> maxSocketPath) . length
 
 {- | Connect to the socket at @path@, giving the connection when one is
 accepted. 'Nothing' when nothing listens there: the file is gone, or
