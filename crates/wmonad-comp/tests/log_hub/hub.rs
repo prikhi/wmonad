@@ -10,6 +10,7 @@ use test_assert::{
     assert_contains, assert_exactly, assert_len, assert_ok, assert_one, assert_some,
     assert_starts_with, assert_that, hint,
 };
+use wmonad_comp::clock::RealDeadline;
 use wmonad_comp::log::{
     AttachError, Caps, FlushTimedOut, Hub, LogRecord, MESSAGE_MAX, Process, QueueCaps,
     RING_RECORDS, Sink, Value,
@@ -251,7 +252,10 @@ fn waits_a_flush_waits_only_for_records_given_before_it() {
     let ticket = hub.flush_ticket();
     hub.record(Process::Comp, draft("after"));
     open.send(()).unwrap();
-    assert_eq!(ticket.wait(Duration::from_secs(20)), Ok(()));
+    assert_eq!(
+        ticket.wait(RealDeadline::after(Duration::from_secs(20))),
+        Ok(())
+    );
     assert_eq!(texts(&take(&rx, 1)), ["before"]);
     // `after` is still held at the gate.
     assert_eq!(rx.try_recv().map(|_| ()), Err(TryRecvError::Empty));

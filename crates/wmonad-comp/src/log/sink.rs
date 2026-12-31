@@ -13,11 +13,11 @@ use std::mem;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::{self, JoinHandle, ThreadId};
-use std::time::Instant;
 
 use jiff::Timestamp;
 
 use super::record::{Level, LogRecord};
+use crate::clock::RealDeadline;
 
 /// A place records are written to.
 pub trait Sink: Send + 'static {
@@ -202,7 +202,7 @@ impl Shared {
 
     /// Wait until `target` records are retired or the sink died. False when
     /// `deadline` passed first.
-    pub(super) fn wait_retired(&self, target: u64, deadline: Instant) -> bool {
+    pub(super) fn wait_retired(&self, target: u64, deadline: RealDeadline) -> bool {
         self.wait_until(deadline, |q| q.retired >= target || q.dead)
     }
 
@@ -212,12 +212,13 @@ impl Shared {
         clippy::significant_drop_tightening,
         reason = "the guard is held across the condvar wait on purpose"
     )]
-    fn wait_until(&self, deadline: Instant, done: impl Fn(&Queue) -> bool) -> bool {
+    fn wait_until(&self, deadline: RealDeadline, done: impl Fn(&Queue) -> bool) -> bool {
         let mut q = lock(&self.queue);
         while !done(&q) {
-            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+            let left = deadline.left();
+            if left.is_zero() {
                 return false;
-            };
+            }
             q = self
                 .changed
                 .wait_timeout(q, left)
@@ -234,7 +235,7 @@ impl Shared {
     }
 
     /// Wait until the thread stopped. False when `deadline` passed first.
-    pub(super) fn wait_finished(&self, deadline: Instant) -> bool {
+    pub(super) fn wait_finished(&self, deadline: RealDeadline) -> bool {
         self.wait_until(deadline, |q| q.finished)
     }
 
@@ -336,7 +337,7 @@ impl SinkThread {
 
     /// Join the thread if it stopped by `deadline`; else leave it running
     /// on its own.
-    pub(super) fn join_by(mut self, deadline: Instant) {
+    pub(super) fn join_by(mut self, deadline: RealDeadline) {
         if self.shared.wait_finished(deadline)
             && let Some(handle) = self.handle.take()
         {
