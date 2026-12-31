@@ -588,6 +588,13 @@ quietKeepsFocus = do
     focusOn ghostTag onBoth @?= Just (window 5)
     joinedBoth <- assertRight "the model after ghost joins, holding window 1" (viewToggle (hidingIn byLastViewed) ghostTag onBoth)
     (pointedOn left joinedBoth, outputFocus byLastViewed left joinedBoth, focusOn ghostTag joinedBoth) @?= (Just wwwTag, Just (window 1), Just (window 1))
+    -- When term, not pointed, leaves, window 1 stays shown on spare, and ghost, now first with a window, does not hold it: the output points at spare.
+    let spareTag = TagId left (tagNamed "spare")
+    four <- assertRight "the model that shows ghost and spare too" (viewToggle testHiding ghostTag beside >>= viewToggle testHiding spareTag)
+    onSpare <- assertRight "the model with window 1 on spare too" (toggleTag (Arrival atEnd False) focusNeighbor byShownOrder spareTag (window 1) four)
+    pointing onSpare @?= (Just wwwTag, Just (window 1))
+    termLeft <- assertRight "the model after term leaves" (viewToggle testHiding termTag onSpare)
+    (pointing termLeft, focusOn ghostTag termLeft) @?= ((Just spareTag, Just (window 1)), Just (window 5))
     -- A window that lands on www without the focus leaves it on window 1.
     opened <- assertRight "the model after window 2 opens on www without the focus" (openWindow (Arrival atEnd False) landPointed byShownOrder (window 2) (plainProps "two") beside)
     windowsOn wwwTag opened @?= Just [window 2]

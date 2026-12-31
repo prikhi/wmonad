@@ -27,6 +27,7 @@ import WMonad.Core.ChoiceName
 import WMonad.Core.Layout (Rect (..))
 import WMonad.Core.Model
 import WMonad.Core.Model.Tag
+import WMonad.Core.Model.Window (WindowId)
 import WMonad.Test
 import WMonad.Test.Model
 
@@ -267,10 +268,10 @@ leavingKeepsFocus = property $ do
                 for_ (pointedOn output after) (assertElem "the tags the output still shows" `flip` viewedOn output after)
                 snd (observe after) === snd (observe model)
                 if not pointed
-                    then -- A focus still shown stays, and so does the pointer. A focus that left goes to a window still shown, if any, and the pointer follows it there.
-                        if maybe False (`elem` stillShown) focused
-                            then (pointedOn output after, outputFocus order output after) === (pointedOn output model, focused)
-                            else for_ (outputFocus order output after) $ \w -> do
+                    then -- A focus still shown stays, and the pointer as 'keptPointer' says. A focus that left goes to a window still shown, if any, and the pointer follows it there.
+                        case focused of
+                            Just w | w `elem` stillShown -> (pointedOn output after, outputFocus order output after) === (keptPointer order output w model after, focused)
+                            _ -> for_ (outputFocus order output after) $ \w -> do
                                 assertElem "the windows the output still shows" w stillShown
                                 H.assert (pointedOn output after == pointedOn output model || maybe False (elem w . (`tagWindowsOf` after)) (pointedOn output after))
                     else case focused of
@@ -299,13 +300,27 @@ joiningKeepsFocus = property $ do
             let pointedEmpty = maybe False (null . (`tagWindowsOf` model)) (pointedOn output model)
             cover 10 "the pointed tag has no window, and the joining tag has one" (pointedEmpty && not (null (tagWindowsOf tag model)))
             H.classify "the pointed tag has no window, and the joining tag holds the focused window as another's focus" (pointedEmpty && maybe False (\w -> w `elem` tagWindowsOf tag model && focusOn tag model /= Just w) (outputFocus order output model))
-            for_ (outputFocus order output model) $ \w -> do
-                outputFocus order output after === Just w
-                -- The pointer stays, or else points at the first shown tag in the view order that holds the window.
-                H.assert (pointedOn output after == pointedOn output model || pointedOn output after == find (elem w . (`tagWindowsOf` after)) (viewedIn order output after))
+            for_ (outputFocus order output model) $ \w -> (pointedOn output after, outputFocus order output after) === (keptPointer order output w model after, Just w)
         _ -> pure ()
   where
     tagWindowsOf t m = fromMaybe [] (windowsOn t m)
+
+{- | Where an output points once a change that is not its pointed tag's
+keeps the focus on a window it still shows: from the model before to the
+model after. A pointed tag with a window stays. While it is empty, it
+stays if the tag that now gives the output's focus holds the window,
+and else the output points at the first shown tag in the view order
+that holds it.
+-}
+keptPointer :: ViewOrder -> OutputId -> WindowId -> Model -> Model -> Maybe TagId
+keptPointer order output w model after
+    | pointedEmpty && not (maybe False (elem w . windowsIn) source) = find (elem w . windowsIn) (viewedIn order output after)
+    | otherwise = pointedOn output model
+  where
+    pointedEmpty = maybe True (null . fromMaybe [] . (`windowsOn` model)) (pointedOn output model)
+    windowsIn t = fromMaybe [] (windowsOn t after)
+    -- The tag whose focus is the output's: the pointed one if it has a window, else the first shown one that has.
+    source = find (not . null . windowsIn) (maybe id (:) (pointedOn output model) (viewedIn order output after))
 
 {- | A model from 'genTwoShown'. Few such models point at an empty tag
 beside one with windows, so most get one made, on an output that shows a

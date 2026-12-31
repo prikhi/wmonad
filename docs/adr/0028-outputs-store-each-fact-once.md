@@ -61,12 +61,11 @@ pointer and the focus. Each names its source on #47.
 - Viewing a tag alone points at that tag, the one the output shows. A
   tag that joins the view leaves the pointer where it is (8113567071).
   A window the user focused keeps the focus while it is shown. When the
-  pointed tag holds no window, a tag that joins or a window that arrives
-  without the focus can put another window first. The focused window
-  then keeps the focus, as when a tag that is not pointed leaves. If the
-  tag now first holds the window, the pointer stays and the window takes
-  that tag's focus. Else the output points at the first shown tag in the
-  view order that holds it (8240381243).
+  pointed tag holds no window, a tag that joins or leaves, or a window
+  that arrives without the focus, can change the tag that gives the
+  output's focus. If that tag holds the focused window, the pointer stays
+  and the window takes that tag's focus. Else the output points at the
+  first shown tag in the view order that holds it (8240381243).
 - A window that takes the focus points its output at its tag
   (8113617810, 8206903576): the pointed tag if that holds the window,
   else the first shown tag in the config's view order that does
