@@ -9,8 +9,9 @@ use jiff::Timestamp;
 use wmonad_comp::clock::Clock;
 use wmonad_comp::diag::{
     CUT_MARKER, DiagnosticRing, Kept, REPEAT_WINDOW, RING_DIAGNOSTICS, TEXT_CAP, cut_escaped,
-    render_code,
+    render_code, restart_next,
 };
+use wmonad_comp::wm::supervisor::RestartPolicy;
 use wmonad_proto::generated::diagnostics::{Code, Diagnostic, Severity};
 use wmonad_proto::generated::log::LogLocation as Location;
 use wmonad_test_support::clock::FakeClock;
@@ -245,4 +246,16 @@ fn the_ring_cuts_every_text_it_keeps() {
             "each text is cut to the cap"
         );
     }
+}
+
+#[test]
+fn a_failures_next_step_reads_the_supervisors_policy() {
+    let next = restart_next(RestartPolicy {
+        failures: 5,
+        within: Duration::from_secs(12),
+    });
+    assert_eq!(
+        next,
+        "wmonad starts the WM again until it fails 5 times within 12 s, then stops starting it. Run wmonad log --last 300 to see why, fix the cause, then press mod+q."
+    );
 }
