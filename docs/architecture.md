@@ -304,8 +304,10 @@ door started, and the supervisor gives up after three failures and logs
 it. The session never ends because of the WM.
 
 **Error banner.** The banner is planned (#57, M1). It is to draw the
-compositor's diagnostic ring (section 9), which holds build errors,
-rollbacks, mismatch notices and the WM's typed diagnostics. So they show
+compositor's diagnostic ring (section 9). Today the ring holds the WM's
+typed diagnostics and the compositor's own: a WM that did not start,
+exited, or that the compositor stopped, and a refused hello. Build errors
+join it with a later part of #50, and rollbacks with #69. So they show
 even when the WM is dead. A repeat within 30 s bumps a counter. Up to
 three error notices show, each numbered against the total ("error 1 of
 7"). One more notice counts the errors and warnings not shown and names
@@ -2158,10 +2160,14 @@ typed value with a stable code from the schema's
 `wmonad.diagnostics.v1.Code`, shown as `WMONAD-` and four digits. It
 says what went wrong and what to do next. The WM sends its own in a
 cycle's answer, when the agreed minor has them. The compositor raises its
-own for a WM that exits while it runs and for a hello it refuses.
+own for a hello it refuses and for a WM that does not start or exits
+while it runs. It raises one too when it stops a WM for a fault in its
+session.
 
 The compositor keeps every diagnostic in one ring of 256, beside the log
-ring, and drops the oldest when it is full, counting each drop. Two
+ring, and drops the oldest when it is full, counting each drop. It cuts
+each text of a diagnostic to the length that lets a full ring's `errors`
+reply fit the control socket's 1 MiB backlog, ending a cut text in `...`. Two
 diagnostics are the same when their code, place and subject agree. A
 repeat within 30 s of the first one bumps that one's count instead of
 adding another. The ring survives WM restarts, and `wmonad msg errors`
