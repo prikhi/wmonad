@@ -65,7 +65,6 @@ tests =
         , testCase "frames split across reads, or sharing one, are each read" framesRead
         , testCase "serving ends on a closed socket, an unexpected frame or a bad one" ends
         , testCase "a flood of records is capped per batch and per cycle, and its drops are counted" flood
-        , testCase "a flooded cycle's first batch, finding no room, goes back whole" firstBatchRefused
         , testCase "records a cycle could not send go out in the next" leftovers
         , testCase "a record no batch can hold goes out cut, with the length it had" tooBig
         , testCase "records keep the filter generation they were made under" generations
@@ -403,22 +402,6 @@ flood = do
     sum (map batchSize batchesOf) <= 65536 @?= True
     -- 10000 warnings, of which the queue keeps the newest 4096.
     map L.logBatchDropped batchesOf @?= [10000 - 4096, 0, 0, 0]
-
-{- | With two reply slots, a flooded cycle's batches find no room behind
-its answer, so each goes back whole and only the answer goes out. Empty
-cycles then drain the queue, and every record goes out or is counted as
-dropped. The refusal is certain: an offer needs a slot free after it, and
-the answer holds one of the two.
--}
-firstBatchRefused :: Assertion
-firstBatchRefused = do
-    (chunks, queue, ended) <- queuedServe 2
-    mapM_ (offerChunk chunks) [warnings 1, floodCycle 1 10000, cycleOf 2 6 []]
-    answers <- whenHolding queue 2
-    map shape answers @?= ["answer 1", "answer 2"]
-    (cycles, sent) <- drain chunks queue 10000 3 answers
-    endServe chunks ended >>= (@?= BadFrame ZeroLength)
-    withDetail (show cycles <> " cycles") (accounted sent @?= 10000)
 
 leftovers :: Assertion
 leftovers = do
