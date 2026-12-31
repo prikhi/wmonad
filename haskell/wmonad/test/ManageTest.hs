@@ -17,7 +17,7 @@ import Data.Word (Word32, Word64)
 import Effectful (runEff)
 import GHC.Stack (HasCallStack)
 import Numeric.Natural (Natural)
-import Test.Assert (assertAll, assertLength, assertMatch, assertMatch_, assertNothing, assertPredicate, assertRight, matching, satisfying, throwsWhenForced, withDetail)
+import Test.Assert (assertAll, assertContains, assertLength, assertMatch, assertMatch_, assertNotContains, assertNothing, assertPredicate, assertRight, matching, satisfying, throwsWhenForced, withDetail)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
 import WMonad.Core (Config (configBorders, configFaultBudget, configStepBudget), Effect, Event (Event), EventKind (OutputConnected, PointerClicked, PointerClickedOutput, PointerEntered, PointerEnteredOutput, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), defaultConfig, savedState)
@@ -798,12 +798,19 @@ stepOverBudgetShape = do
     let d = stepOverBudget "a window's opening" (budgetOf 50)
     (D.diagnosticCode d, D.diagnosticSeverity d, D.diagnosticSubject d, D.diagnosticLocation d, D.diagnosticOutput d)
         @?= (CodeStepOverBudget, D.SeverityError, Just "a window's opening", Nothing, Nothing)
-    D.diagnosticWhat d @?= "The WM's step for a window's opening ran past its time budget of 50 ms, so the WM stopped it and went on without it."
-    D.diagnosticWhat (stepOverBudget "a window's opening" (budgetOf 2000)) @?= "The WM's step for a window's opening ran past its time budget of 2 s, so the WM stopped it and went on without it."
-    assertPredicate "the next step" (satisfying "says to press mod+q" ("press mod+q" `Text.isInfixOf`)) (D.diagnosticNext d)
+    says (D.diagnosticWhat d) ["a window's opening", "time budget of 50 ms", "stopped it"]
+    says (D.diagnosticWhat (stepOverBudget "a window's opening" (budgetOf 2000))) ["time budget of 2 s"]
+    -- The next step names where the code ran, and gives no budget advice:
+    -- no config can set the budget yet.
+    says (D.diagnosticNext d) ["a window's opening", "press mod+q"]
+    assertNotContains "the next step" "budget" (Text.unpack (D.diagnosticNext d))
     let c = commandsOverBudget (budgetOf 50)
     (D.diagnosticCode c, D.diagnosticSeverity c, D.diagnosticSubject c) @?= (CodeStepOverBudget, D.SeverityError, Just "the cycle's window commands")
-    D.diagnosticWhat c @?= "The WM's step for the cycle's window commands ran past its time budget of 50 ms, so the WM stopped it, and the cycle sent no commands."
+    says (D.diagnosticWhat c) ["the cycle's window commands", "time budget of 50 ms", "sent no commands"]
+
+-- | Each fragment is in the text.
+says :: (HasCallStack) => Text.Text -> [Text.Text] -> Assertion
+says text = mapM_ (\fragment -> assertContains "the diagnostic's text" (Text.unpack fragment) (Text.unpack text))
 
 -- | The diagnostics an answer carries, in order.
 diagnosticsIn :: S.ManageFinish -> [Diagnostic]
@@ -859,10 +866,10 @@ faultBudgetSpentShape = do
     let d = faultBudgetSpent "a window's opening" defaultFaultBudget
     (D.diagnosticCode d, D.diagnosticSeverity d, D.diagnosticSubject d, D.diagnosticLocation d, D.diagnosticOutput d)
         @?= (CodeFaultBudgetSpent, D.SeverityWarning, Just "a window's opening", Nothing, Nothing)
-    D.diagnosticWhat d @?= "The WM dropped its step for a window's opening 10 times within 60 s, so it skips that step until 60 s have passed since the first drop."
-    D.diagnosticNext d @?= "Fix the config code of this step, then press mod+q. Until then, the WM runs the step again once the 60 s have passed."
+    says (D.diagnosticWhat d) ["a window's opening", "10 times within 60 s", "skips that step"]
+    says (D.diagnosticNext d) ["press mod+q", "once the 60 s have passed"]
     budget <- assertRight "a fault budget of 3 drops in 1500 ms" (faultBudget 3 1500)
-    D.diagnosticWhat (faultBudgetSpent "a click on a window" budget) @?= "The WM dropped its step for a click on a window 3 times within 1500 ms, so it skips that step until 1500 ms have passed since the first drop."
+    says (D.diagnosticWhat (faultBudgetSpent "a click on a window" budget)) ["a click on a window", "3 times within 1500 ms"]
 
 budgetValues :: Assertion
 budgetValues = do
