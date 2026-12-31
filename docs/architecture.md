@@ -1078,27 +1078,36 @@ each is now. The default, `refocusUnder`, takes the window now under the
 middle of where the focused one was, so the focus stays where the user
 looks. `refocusNearest` takes the window whose middle is nearest that
 point. With no window shown, the output points at its first shown tag.
+A config cannot set `configRefocus` or `configLanding` yet: the library
+exports the config without its fields until config code can reach them
+(#343).
 A focus step on an output goes through the windows it shows, in the
 order it shows them. From an output with no focused window, it takes the
-first shown window going forward and the last going backward.
+first shown window going forward and the last going backward. The order
+is `configViewOrder`'s, and the `Stepping` the binding passes says
+whether a step wraps. The rest is fixed, because a cycling step goes
+through the windows as the output shows them (#47 comment 8240214175).
 
 Directional focus, `focusToward`, moves the focus to the nearest window
 in a heading, from the output's focused window. Which window is nearest
 is the `Nearness` the binding passes, a named choice (ADR 0015) with
 three built-ins, each following its strategy in xmonad-contrib's
 `Navigation2D`: `byLine`, that module's default and the owner's,
-`byCenter` and `bySide`. The stock config leaves directional focus
-unbound and cycles instead, as xmonad's defaults do (#47 comment
-8085519107). The candidates are the windows every output shows, the
-outputs in `configOutputOrder` and each one's windows in the order it
-shows them. These rules are fixed:
+`byCenter` and `bySide`. No key can run it until the key bindings exist
+(#51). The stock config is then to leave it unbound and cycle instead,
+as xmonad's defaults do (#47 comment 8085519107). The candidates are the
+windows every output shows, the outputs in `configOutputOrder` and each
+one's windows in the order it shows them. These rules are fixed:
 
 - A stacked output offers only its top window, because the others
   cannot be seen.
 - The focus never goes on from one edge of the screens to the other,
   as in `Navigation2D`.
-- With no focused window, the focus steps to the output in the heading.
-- When the nearness picks nothing, nothing changes.
+- With no focused window, the focus steps to the output in the heading,
+  as `Navigation2D` steps between screens, so an empty output can be
+  left by the same keys.
+- When the nearness picks nothing, nothing changes, so a key pressed at
+  an edge does no harm.
 
 Config code reads the model through `WMonad.Model`, which exports no
 lens and no constructor of a stored record (ADR 0028). A tag exists when
