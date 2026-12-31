@@ -1,4 +1,6 @@
 //! The nested backend: wmonad runs in a window on the host session.
+//! Its output refreshes at the fastest rate the host display server
+//! offers, read once at start and fixed, not a config value.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::OsStr;
@@ -99,7 +101,9 @@ pub fn run(
     .map_err(NestedError::Window)?;
     // The fastest monitor's rate, read once: the window may sit on any of
     // them, and on a slower one the extra frames with nothing new are not
-    // shown.
+    // shown. Fixed, not a config value: nested runs for dogfooding and
+    // demos, and exact per-output pacing belongs to the hardware session
+    // (#60).
     let output = session.comp.add_output(
         "winit",
         backend.window_size(),

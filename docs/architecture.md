@@ -177,6 +177,11 @@ What each part holds:
 Bare `wmonad` does the same when `DISPLAY` or `WAYLAND_DISPLAY` is set.
 Milestones M0-M3 happen there. M4a moves to DRM.
 
+Its output's refresh rate is fixed. It is the fastest rate the host
+display server offers, read once at start. A nested session serves
+dogfooding and demos, so the rate is not a config value. Exact
+per-output pacing belongs to the hardware session (#60).
+
 ### 2.3 What survives a mod+q
 
 mod+q restarts only the WM process. Everything the compositor holds
