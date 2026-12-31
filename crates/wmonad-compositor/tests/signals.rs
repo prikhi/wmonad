@@ -16,7 +16,7 @@ use rustix::fs::inotify::WatchFlags;
 use rustix::process::Signal;
 use tempfile::TempDir;
 use test_assert::{assert_err, assert_ok, assert_some, assert_that, hint};
-use wmonad_comp::log::{Level, Value};
+use wmonad_comp::log::{Draft, Level, Value};
 use wmonad_test_support::binary::Binary;
 use wmonad_test_support::control::Control;
 use wmonad_test_support::fs::watch_folder;
@@ -257,12 +257,17 @@ fn waits_a_sighup_the_parent_ignored_stays_ignored() {
     );
 }
 
-/// SIGTERM ends a nested session, in a window on Xvfb, as the quit
-/// chord does: it exits 0, and its control socket is gone. Its session
-/// file ends with the record that it ends on SIGTERM, and then the
-/// teardown's one record, that the control socket was removed.
+/// SIGTERM ends a running nested session, in a window on Xvfb, as the
+/// quit chord does: it exits 0, and its control socket is gone. The
+/// control socket listens before the window opens, and only the event
+/// loop answers it, so a reply says that the loop runs.
+///
+/// The session file then ends with the record that the session ends on
+/// SIGTERM, and last the teardown's record that the control socket was
+/// removed. Between them come only winit's clipboard errors, from the
+/// loop's last turn: Xvfb owns no selection.
 #[test]
-fn waits_on_x11_sigterm_ends_the_nested_session_with_its_record_last() {
+fn waits_on_x11_sigterm_ends_a_running_nested_session_with_its_records_last() {
     let xvfb = Xvfb::start(WAIT);
     let scratch = assert_ok!("a scratch folder", tempfile::tempdir());
     let state = scratch.path().join("state");
@@ -275,31 +280,63 @@ fn waits_on_x11_sigterm_ends_the_nested_session_with_its_record_last() {
     });
 
     let path = compositor.socket(WAIT);
+    let mut control = Control::connect(&path);
+    let reply = control.ask_waiting(r#"{"request":"dump-state"}"#, WAIT);
+    assert_eq!(reply["reply"], "dump-state", "the running session's reply");
     compositor
         .signal(Signal::TERM)
         .unwrap_or_else(|err| panic!("sending SIGTERM to the compositor: {err}"));
     check_ended("SIGTERM, nested on Xvfb", &mut compositor, &path);
+
     let records = read_session_log(&session_log_file(&state));
-    let tail: Vec<(Level, &str, Option<&Value>)> = records
-        .iter()
-        .rev()
-        .take(2)
-        .rev()
-        .map(|draft| {
-            let value = field(draft, "signal").or_else(|| field(draft, "path"));
-            (draft.level, draft.message.as_str(), value)
-        })
-        .collect();
+    let ending = "ending the session on a signal";
+    assert_eq!(
+        records
+            .iter()
+            .filter(|draft| draft.message == ending)
+            .count(),
+        1,
+        "the records that the session ends on a signal, of {records:?}"
+    );
+    let from = assert_some!(
+        "the record that the session ends on a signal",
+        records.iter().position(|draft| draft.message == ending)
+    );
+    let tail = &records[from..];
     let signal = Value::Text("SIGTERM".to_owned());
     let socket = Value::Text(path.display().to_string());
     assert_eq!(
-        tail,
-        [
-            (Level::Info, "ending the session on a signal", Some(&signal)),
-            (Level::Info, "control socket removed", Some(&socket)),
-        ],
-        "the session file's last two records, of {records:?}"
+        (summary(&tail[0]), tail.last().map(summary)),
+        (
+            (Level::Info, ending, Some(&signal)),
+            Some((Level::Info, "control socket removed", Some(&socket)))
+        ),
+        "the first and the last record from the signal on, of {tail:?}"
     );
+    let between: Vec<_> = tail[1..tail.len() - 1]
+        .iter()
+        .filter(|draft| !is_clipboard_error(draft))
+        .map(summary)
+        .collect();
+    assert_eq!(
+        between,
+        Vec::new(),
+        "the records between the signal's and the socket's, but winit's clipboard errors"
+    );
+}
+
+/// The level, the message and the `signal` or `path` field of `draft`.
+fn summary(draft: &Draft) -> (Level, &str, Option<&Value>) {
+    let value = field(draft, "signal").or_else(|| field(draft, "path"));
+    (draft.level, draft.message.as_str(), value)
+}
+
+/// Whether `draft` is winit's error for a clipboard selection that has
+/// no owner, which it logs on Xvfb, where no client owns one.
+fn is_clipboard_error(draft: &Draft) -> bool {
+    draft.level == Level::Error
+        && draft.target.as_str() == "smithay.winit_x11.data_transfer"
+        && draft.message.starts_with("Unable to request TARGETS for ")
 }
 
 /// Start the headless compositor, send `signal` to it, and check it
