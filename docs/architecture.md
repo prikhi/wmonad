@@ -26,8 +26,9 @@ Conventions:
 - **(inferred)** marks a conclusion drawn from the sources, not read in
   them.
 - **unverified** marks a fact nobody has checked.
-- Crate, package, module, file and command names are proposals until the
-  M0 scaffold (the first skeleton of the repository) lands.
+- Crate, package, module, file and command names are the build's names.
+  A part that is not built yet is marked with its milestone or issue, and
+  its names are proposals.
 - Milestones `M0`-`M8`, research tracks `R1`-`R4` and side project `S1`
   are the GitHub milestones of those names.
 - M4 comes in two halves. M4a is "on the metal": wmonad runs on real
@@ -225,8 +226,10 @@ No answer for a **hard 2 s**, or three soft misses in 10 s, means the WM
 is hung. The compositor sends SIGTERM, then SIGKILL after 500 ms, and
 starts the WM again at once.
 
-The WM's `Hello` must arrive within the **hello deadline**, a setting of
-its own, 2 s after the spawn by default. A late or undecodable hello is a
+The WM's `Hello` must arrive within the **hello deadline**, 2 s after
+the spawn in every session. A config cannot set it, because the WM
+cannot send the deadline of its own hello. #663 asks how a config's
+value would reach the compositor. A late or undecodable hello is a
 failed start: the compositor ends the WM as it ends a hung one, and
 starts it again at once. A refused WM first gets 500 ms to exit on its
 own, so that the reason it writes to its stderr is not cut off. Then
@@ -240,10 +243,11 @@ The manage cycle was measured against these numbers, and they stay (ADR
 
 **Fallback chain.** A failed WM starts again at once, with no backoff.
 Three failures within 30 s step down this chain. The count and the
-window are settings with those defaults. A failure is a failed start, a
-crash or a hung WM. A failed build is none, and the old WM keeps
-running. A refused hello steps down at once, since a retry would be
-refused again (section 4.2):
+window are to be config values with those defaults, as the owner ruled
+on #22. Until #663 carries them from the config, every session uses
+those defaults. A failure is a failed start, a crash or a hung WM. A
+failed build is none, and the old WM keeps running. A refused hello
+steps down at once, since a retry would be refused again (section 4.2):
 
 1. the new generation
 2. the newest good generation the compositor would not refuse
@@ -325,16 +329,17 @@ wmonad is one monorepo, public from the first commit. Rust and Haskell
 never link each other. The only shared artifact is the protocol schema,
 so one commit changes the schema, both sides and the docs together.
 
-Names are proposals until the M0 scaffold:
+The tree below is the build's. A path marked planned does not exist yet,
+and its name is a proposal:
 
 ```text
 wmonad/
   flake.nix                 the flake's inputs; it imports nix/
   nix/                      the flake's Nix code, a file per concern: Rust
                             and Haskell builds, repository checks, hooks,
-                            formatters, dev shells (dev and CI only); and
-                            checks.json, the hooks the check registry
-                            lists (ADR 0037)
+                            formatters with fourmolu's settings, dev
+                            shells (dev and CI only); and checks.json,
+                            the hooks the check registry lists (ADR 0037)
   Cargo.toml rust-toolchain.toml clippy.toml deny.toml
   crates/
     wmonad-comp/            compositor policy, compat::smithay (safe)
@@ -351,7 +356,10 @@ wmonad/
                             on nothing of wmonad's (dev only, ADR 0037)
     check-engine-test-support/
                             the checks' shared test support (dev only)
-  cabal.project stack.yaml .hlint.yaml fourmolu.yaml
+  checks/                   the checks' data: ast-grep and hlint rules, the
+                            unsafe-crates allow list, the test budgets,
+                            and the scripts copies and test-checks
+  cabal.project .hlint.yaml
   haskell/
     wmonad/                 Hackage package: library WMonad.*, private
                             sublibraries wmonad:core (pure),
@@ -361,13 +369,18 @@ wmonad/
                             wmonad:test-assert (test assertions that
                             depend on nothing of wmonad's),
                             generated WMonad/Protocol/Generated/ (committed)
-    wmonad-status/          stopgap bar feeder (M3)
+    wmonad-status/          stopgap bar feeder (planned, M3, #81)
   protocol/  *.proto (the schema: a file per family, one for options),
-             vectors/ (CBOR corpus)
-  resources/ wmonad.desktop, wmonad-session, wmonad.service
-  packaging/ in-repo PKGBUILD (M4a); deb and rpm later
-  test/traces/              shrunk synthetic traces kept as regression tests
-  docs/                     mdBook site, ADRs, docs/agents/
+             vectors/ (CBOR corpus), versions.lock (ADR 0012)
+  examples/                 example configs: minimal/, the smallest one
+  changelog.d/              changelog fragments, one file per change
+  resources/ wmonad.desktop, wmonad-session, wmonad.service (planned,
+             M4a, #90)
+  packaging/ in-repo PKGBUILD (planned, M4a, #93); deb and rpm later
+  test/traces/              shrunk synthetic traces kept as regression
+                            tests (planned, M1, #62)
+  docs/                     this file, ADRs, docs/agents/, snippets/; the
+                            mdBook site (planned, M8, #133)
 ```
 
 **Split by safety.** Code that needs `unsafe` lives in its own small
@@ -624,12 +637,14 @@ versions.
 `buf breaking` checks the schema against the last of these releases.
 Until the first release exists, it checks against `master`.
 
-Runtime facts (`xwayland`, `nested`, `drm_lease`, `hdr`) are typed
-fields of `SessionStart`, which follows the Ack.
+Runtime facts are typed fields of `SessionStart`, which follows the Ack.
+Its `Facts` holds `nested` and `xwayland` today. Facts for drm-lease and
+HDR are planned with their research tracks (#138, R2, and #137, R1).
 
-Fields are reserved now for accessibility, input-method preedit and
-commit, and HDR hints. Preedit is the text an input method shows while
-the user is still composing it.
+Fields for accessibility, input-method preedit and commit, and HDR hints
+are to be reserved in the schema (#59, M1). None is reserved yet.
+Preedit is the text an input method shows while the user is still
+composing it.
 
 ### 4.3 Schema and code generation
 
@@ -719,9 +734,15 @@ gets them as inputs:
 - timers as `SetTimer` and `TimerFired`
 - a wmonad-owned SplitMix64 generator with named streams
 
-File reads and command output also come back as events. All of these
-ship in M0, because adding them later breaks every config that reads time
-through `IO`.
+File reads and command output are to come back as events too. These
+inputs come as one design, because adding one later breaks every config
+that reads it through `IO`. The build has part of it:
+
+- The `now`, the clock record, `rng_seed` and the SplitMix64 streams are
+  built.
+- `ClockChanged` is in the schema, and the WM's runtime decodes it, but
+  only a test sends it. The compositor sends it from M4a (#405).
+- Timers, file reads and command output have no message yet (#404).
 
 Recording happens in the compositor's tap, the one point every byte
 between the compositor and its WMs passes. Both directions go through
@@ -870,14 +891,17 @@ Every event goes through one update function:
 update :: Config -> Event -> Model -> LogW (Model, [Effect])
 ```
 
-- `Event` is everything the compositor reports, plus internal events:
-  timer fired, task finished, log filter changed.
+- `Event` is what the compositor reports. The internal events timer
+  fired and task finished come with timers (#404) and `runIO`, which no
+  issue builds yet. A new log filter is no event: the runtime keeps the
+  filter beside the model and runs each step under it.
 - `Model` is abstract. It stores each fact once, so it has no invariant
   that an operation could break and no check to run (ADR 0027,
   ADR 0028). A later shape that could be invalid argues for its check in
   its own ADR.
-- `Effect` is data: compositor commands, status, spawn requests, timers
-  and `RunIO` tasks.
+- `Effect` is data. Today it holds the compositor commands that place a
+  window, draw its border and raise it. Spawn requests come with #52,
+  status with #79, timers with #404 and `RunIO` tasks with `runIO`.
 - `LogW` is the pure writer of log records: a step's records come back
   beside its effects, made under the session's log filter, which never
   changes the model or the effects.
@@ -1395,8 +1419,10 @@ sequenceDiagram
     end
 ```
 
-Probation length is a setting, 10 s by default. M2 measurements may
-suggest a better default.
+Probation is not built yet (#69, M2). Its length is to be a config
+value, 10 s by default. Like the restart count of section 2.4, it judges
+the WM, so the WM cannot send it, and #663 picks how it reaches the
+compositor. M2 measurements may suggest a better default.
 
 **What M0 builds.** mod+q runs step 1, then restarts the WM that built.
 `wmonad build --json` prints one JSON object per line: each step of the
@@ -1648,18 +1674,22 @@ A record holds no wall time. Each sink adds its own: the local time of
 day on stderr, and UTC in the session file.
 
 **Filter before encoding.** The compositor pushes the level table as
-`LogFilterSet`. The WM treats it as an input event. So the flight
-recorder captures it, and a replay sees the same filter. A disabled
-`logDebug` never builds or forces its message.
+`LogFilterSet`. The WM's runtime keeps it beside the model and makes each
+step's records under it. It is no event of `update`, and it never
+changes the model. It is a frame to the WM, so the flight recorder
+captures it, and a replay sees the same filter. A disabled `logDebug`
+never builds or forces its message.
 
 **Haskell API.** The API is `WMonad.Log`, with no third-party logging
 dependency. It offers:
 
 - `logError` to `logTrace`, and `logWith`, as pure `Act` actions with
   `HasCallStack` locations
-- a pure writer for layouts and rules
-- an IO `Logger` (in `wmonad:runtime`) writing through a bounded STM
-  queue
+- `LogW`, a pure writer of log records, for layouts and rules
+
+The runtime makes its own records through `LogW` too. No IO logger
+exists: `WMonad.Runtime.LogQueue` queues the records for sending, as
+pure data, and they go out after each cycle's answer (section 4.7).
 
 A message that throws becomes a marker plus a warning. It never drops the
 event.
@@ -1681,8 +1711,9 @@ record. A flood within the next window lowers the filter again for twice
 as long, up to 60 s, so the live filter comes back at least once a
 minute. A change to the live filter ends a lowering at once and starts
 the guard over. A WM that joins starts on the live filter with a guard
-of its own. The numbers are a config value, the compositor's
-`FloodPolicy`.
+of its own. These numbers are fixed, not config values. They bound what
+the log costs inside the compositor, a detail of how it is built and
+nothing a user tunes, as the owner ruled on #651.
 
 **CLI.** `wmonad log [--follow] [--json] [--event N] [--filter …]` reads
 the live session, or the last session's file or journal. Today it has
@@ -2128,7 +2159,7 @@ allowed in the object yet:
 
 | Request | Reply |
 | --- | --- |
-| `{"request":"version"}` | `{"reply":"version","compositor":"0.0.0","wm":{"protocol":"1.0","build":null}}`: the joined WM's protocol version, as its hello agreed, and its build, as its hello named it; `wm` is `null` while no WM is joined |
+| `{"request":"version"}` | `{"reply":"version","compositor":"0.0.0","wm":{"protocol":"1.2","build":null}}`: the joined WM's protocol version, as its hello agreed, and its build, as its hello named it; `wm` is `null` while no WM is joined |
 | `{"request":"quit"}` | `{"reply":"quit"}`, then the session ends |
 | `{"request":"dump-state"}` | `{"reply":"dump-state","outputs":[...],"windows":[...]}` |
 | `{"request":"log-level"}`, with `"set":"comp.input=debug"` or `"reset":true` | `{"reply":"log-level","directives":"info,comp.input=debug"}`, the live filter after the change |
@@ -2184,6 +2215,10 @@ KIND is one of these:
   it was.
 - `no-log-filter`: the compositor did not start the process's logging, so
   it has no live filter. Only a test builds one so.
+- `no-log`: a `log` request reached a compositor that keeps no log ring.
+  Only a test builds one so.
+- `follower`: a `log` request's follower could not start, because the
+  connection could not be shared with it or its thread did not start.
 - `dump-trace`: no state folder was found, the traces folder could not
   be made, the trace file could not be written, or the dump's writer
   stopped. The reply says what to do. A dump asked for while another
