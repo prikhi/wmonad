@@ -140,8 +140,9 @@ pub enum Supervised {
     /// supervisor steps down after it.
     Refused(HelloRefused),
     /// A WM failed before it joined: it did not spawn, it exited or closed
-    /// its socket before or during its hello, or its hello did not come by
-    /// the deadline. The supervisor counts it as a failure.
+    /// its socket before or during its hello, its hello did not come by
+    /// the deadline, or the compositor could not watch it once its hello
+    /// came. The supervisor counts it as a failure.
     StartFailed(NotStarted),
     /// No WM is left to start; the session goes on without one.
     GaveUp,
@@ -708,10 +709,10 @@ mod tests {
     use super::*;
 
     /// A WM that joined its hello but whose pidfd cannot be watched, here a
-    /// regular file that epoll refuses, is killed and reaped, and reported
-    /// as a start that failed, with why.
+    /// regular file that epoll refuses, is killed and reaped, reported as a
+    /// start that failed, with why, and counted as a failure.
     #[test]
-    fn a_joined_wm_that_cannot_be_watched_is_reported_as_not_started() {
+    fn a_joined_wm_that_cannot_be_watched_is_reported_and_counted_as_not_started() {
         use std::os::unix::net::UnixStream;
 
         use smithay::reexports::calloop::EventLoop;
@@ -750,38 +751,45 @@ mod tests {
                 }
             },
         );
-        let child = std::process::Command::new(&program)
-            .spawn()
-            .expect("a child");
-        let file = std::fs::File::open(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
-            .expect("a regular file");
-        let (socket, _peer) = UnixStream::pair().expect("a socket pair");
-        let joined = Joined {
-            child,
-            pidfd: OwnedFd::from(file),
-            agreed: Agreed {
-                ack: HelloAck { major: 1, minor: 0 },
-                build: None,
-                socket,
-                rest: Vec::new(),
-                spawn: 0,
-            },
-        };
-        let start = SessionStart {
-            rng_seed: 7,
-            spawn: 0,
-            facts: SessionStartFacts {
-                nested: true,
-                xwayland: false,
-            },
-            clock: StartClock {
-                monotonic: 0,
-                unix: 0,
-            },
-        };
+        // Each start that cannot be watched is reported, and counted: the
+        // third within the policy's window steps down the chain.
         let mut heard = Vec::new();
-        started(&restarter.0, 0, start, WmStart::Joined(joined), &mut heard);
-        let [line] = test_assert::assert_exactly!("the starts reported as failed", heard);
+        let mut links = Vec::new();
+        for _ in 0..3 {
+            let child = std::process::Command::new(&program)
+                .spawn()
+                .expect("a child");
+            let file = std::fs::File::open(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
+                .expect("a regular file");
+            let (socket, _peer) = UnixStream::pair().expect("a socket pair");
+            let joined = Joined {
+                child,
+                pidfd: OwnedFd::from(file),
+                agreed: Agreed {
+                    ack: HelloAck { major: 1, minor: 0 },
+                    build: None,
+                    socket,
+                    rest: Vec::new(),
+                    spawn: 0,
+                },
+            };
+            let start = SessionStart {
+                rng_seed: 7,
+                spawn: 0,
+                facts: SessionStartFacts {
+                    nested: true,
+                    xwayland: false,
+                },
+                clock: StartClock {
+                    monotonic: 0,
+                    unix: 0,
+                },
+            };
+            started(&restarter.0, 0, start, WmStart::Joined(joined), &mut heard);
+            links.push(restarter.0.state.borrow().link);
+        }
+        assert_eq!(links, [0, 0, 1], "the chain's link after each failure");
+        let [line, _, _] = test_assert::assert_exactly!("the starts reported as failed", heard);
         test_assert::assert_contains!(
             "the failed start",
             "/bin/true: the compositor could not watch it",

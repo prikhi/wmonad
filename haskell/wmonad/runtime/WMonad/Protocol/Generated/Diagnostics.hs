@@ -44,9 +44,10 @@ data Code
       -}
       CodeHelloRefused
     | {- | The WM failed before it joined: it did not spawn, it exited or closed
-      its socket before or during its hello, or its hello did not come by
-      the deadline. The compositor raises it, and the supervisor counts it
-      as a failure of the WM.
+      its socket before or during its hello, its hello did not come by the
+      deadline, or the compositor could not watch it once its hello came.
+      The compositor raises it, and the supervisor counts it as a failure of
+      the WM.
       -}
       CodeWmDidNotStart
     | {- | The compositor stopped the joined WM, because of what it saw in the
