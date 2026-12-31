@@ -27,12 +27,15 @@ use wmonad_proto::generated::windows::SetGeometry;
 use wmonad_proto::wire::Framed;
 use wmonad_test_support::binary::Binary;
 use wmonad_test_support::clock::FakeClock;
-use wmonad_test_support::control::Control;
+use wmonad_test_support::control::{Control, Fixture, WatchedRuntime};
 use wmonad_test_support::fs::{make_dir, mode, watch_folder};
 use wmonad_test_support::keys::{A, ENTER, Key, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
 use wmonad_test_support::process::{
     Running, SignalRead, TEST_TZ, blocked_in, cleared_command, polling, signal_read, status_mask,
     this_thread, timespec,
+};
+use wmonad_test_support::socket::{
+    check_socket_path, connect_at, listen_at, short_temp_dir, socket_path_too_long,
 };
 use wmonad_test_support::turns::{finished, finished_within, until_filled, until_filled_within};
 use wmonad_test_support::wm::FakeWm;
@@ -50,9 +53,9 @@ struct Listening {
 
 impl Listening {
     fn start() -> Self {
-        let dir = assert_ok!("the scratch folder", tempfile::tempdir());
+        let dir = short_temp_dir();
         let path = dir.path().join("control.sock");
-        let listener = assert_ok!("the listening socket", UnixListener::bind(&path));
+        let listener = assert_ok!("the listening socket", listen_at(&path));
         Self {
             _dir: dir,
             path,
@@ -75,6 +78,137 @@ impl Listening {
             line
         })
     }
+}
+
+#[test]
+fn short_temp_dir_is_directly_under_tmp_and_removed_with_it() {
+    let first = short_temp_dir();
+    let second = short_temp_dir();
+    assert_eq!(first.path().parent(), Some(std::path::Path::new("/tmp")));
+    assert_eq!(second.path().parent(), Some(std::path::Path::new("/tmp")));
+    assert_ne!(first.path(), second.path());
+    assert!(
+        first
+            .path()
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with("wmonad-test-")),
+        "the short folder's name: {}",
+        first.path().display()
+    );
+    assert!(first.path().exists(), "the short folder exists");
+    let path = first.path().to_owned();
+    drop(first);
+    assert!(!path.exists(), "the short folder is removed with it");
+}
+
+#[test]
+fn check_socket_path_accepts_107_bytes_and_refuses_108_with_the_cap() {
+    let at_cap = PathBuf::from(format!("/tmp/{}", "a".repeat(102)));
+    assert_eq!(at_cap.as_os_str().len(), 107);
+    assert_ok!("a path at the cap", check_socket_path(&at_cap));
+    assert!(
+        !socket_path_too_long(&at_cap),
+        "a path at the cap is not too long"
+    );
+    let past_cap = PathBuf::from(format!("/tmp/{}", "a".repeat(103)));
+    assert_eq!(past_cap.as_os_str().len(), 108);
+    let err = assert_err!("a path past the cap", check_socket_path(&past_cap));
+    assert_eq!(err.kind(), ErrorKind::InvalidInput, "{err}");
+    let message = err.to_string();
+    assert_contains!("the cap message", &past_cap.display().to_string(), &message);
+    assert_contains!("the cap message", "108 bytes", &message);
+    assert_contains!("the cap message", "107-byte", &message);
+    assert_contains!("the cap message", "sun_path holds 108 bytes", &message);
+}
+
+#[test]
+fn socket_path_too_long_counts_bytes_not_characters() {
+    // `é` is one character and two bytes. 100 `a` plus `é` is 107 bytes
+    // and fits. 101 `a` plus `é` is 107 characters and 108 bytes, so it
+    // does not fit.
+    let fits = PathBuf::from(format!("/tmp/{}é", "a".repeat(100)));
+    assert!(!socket_path_too_long(&fits), "107 bytes of path fit");
+    let past = PathBuf::from(format!("/tmp/{}é", "a".repeat(101)));
+    assert_eq!(past.as_os_str().len(), 108);
+    assert!(socket_path_too_long(&past), "108 bytes of path do not fit");
+    let err = assert_err!("a past-the-cap path in bytes", check_socket_path(&past));
+    assert_contains!(
+        "the cap message",
+        &past.display().to_string(),
+        &err.to_string()
+    );
+}
+
+#[test]
+fn waits_listen_at_and_connect_at_exchange_bytes_under_a_short_folder() {
+    // The accept and the read block, so the exchange runs under the
+    // test's own deadline, and says which step it reached.
+    let step: Arc<std::sync::Mutex<&'static str>> = Arc::new(std::sync::Mutex::new("started"));
+    let reached = Arc::clone(&step);
+    let read = finished(
+        "a byte exchange over a socket under a short folder",
+        move || {
+            let at = |name| *reached.lock().expect("the step") = name;
+            let dir = short_temp_dir();
+            let path = dir.path().join("wayland-test.sock");
+            let listener = assert_ok!("the listening socket", listen_at(&path));
+            at("listening");
+            let mut stream = assert_ok!("the connection", connect_at(&path));
+            at("connected");
+            let (mut accepted, _) = assert_ok!("the accepted client", listener.accept());
+            at("accepted");
+            assert_ok!("the write", stream.write_all(b"hi"));
+            at("written");
+            let mut read = [0; 2];
+            assert_ok!("the read", accepted.read_exact(&mut read));
+            read
+        },
+        || format!("the last step reached: {}", step.lock().expect("the step")),
+    );
+    assert_eq!(read, *b"hi");
+}
+
+#[test]
+fn a_fixture_s_and_a_watched_runtime_s_folders_are_directly_under_tmp() {
+    // Every spawned or headless compositor's sockets live in one of these.
+    let fixture = Fixture::new();
+    assert_eq!(
+        fixture.runtime.path().parent(),
+        Some(std::path::Path::new("/tmp")),
+        "the fixture's runtime folder: {}",
+        fixture.runtime.path().display()
+    );
+    let watched = WatchedRuntime::new();
+    assert_eq!(
+        watched.runtime.path().parent(),
+        Some(std::path::Path::new("/tmp")),
+        "the watched runtime folder: {}",
+        watched.runtime.path().display()
+    );
+}
+
+#[test]
+fn listen_at_and_connect_at_refuse_a_path_past_the_cap_before_the_kernel() {
+    let dir = short_temp_dir();
+    let path = dir.path().join("a".repeat(120)).with_extension("sock");
+    assert!(socket_path_too_long(&path), "the test path is past the cap");
+    let listened = assert_err!("listening past the cap", listen_at(&path));
+    assert_contains!(
+        "the cap message",
+        &path.display().to_string(),
+        &listened.to_string()
+    );
+    assert_contains!("the cap message", "107-byte", &listened.to_string());
+    assert!(!path.exists(), "no socket file is made past the cap");
+    // A connect to a socket that was never bound would fail on the
+    // missing file, so the cap message proves the check came first.
+    let connected = assert_err!("connecting past the cap", connect_at(&path));
+    assert_contains!(
+        "the cap message",
+        &path.display().to_string(),
+        &connected.to_string()
+    );
+    assert_contains!("the cap message", "107-byte", &connected.to_string());
 }
 
 #[test]
@@ -382,9 +516,9 @@ fn waits_binary_ask_waiting_names_a_compositor_that_went_away_and_its_stderr() {
 /// the binary to exit.
 #[track_caller]
 fn connect_waiting_failure(binary: &mut Binary, wait: Duration, exit_wait: Duration) -> String {
-    let dir = assert_ok!("the scratch folder", tempfile::tempdir());
+    let dir = short_temp_dir();
     let path = dir.path().join("wayland.sock");
-    let _listener = assert_ok!("the listening socket", UnixListener::bind(&path));
+    let _listener = assert_ok!("the listening socket", listen_at(&path));
     panic_text(panic::catch_unwind(panic::AssertUnwindSafe(|| {
         binary.connect_waiting(&path, wait, exit_wait, String::new)
     })))
@@ -395,9 +529,9 @@ fn waits_binary_connect_waiting_returns_a_client_of_a_compositor_that_answers() 
     let mut binary = Binary::spawn("/bin/sh", |command| {
         command.args(["-c", "exec sleep 60"]);
     });
-    let dir = assert_ok!("the scratch folder", tempfile::tempdir());
+    let dir = short_temp_dir();
     let path = dir.path().join("wayland.sock");
-    let listener = assert_ok!("the listening socket", UnixListener::bind(&path));
+    let listener = assert_ok!("the listening socket", listen_at(&path));
     let stop = Arc::new(AtomicBool::new(false));
     let serving = Arc::clone(&stop);
     // A headless compositor on a thread of its own answers the one client

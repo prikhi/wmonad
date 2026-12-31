@@ -34,6 +34,7 @@ use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_ba
 use wmonad_comp::headless::Headless;
 
 use crate::process::{Running, readable};
+use crate::socket::connect_at;
 use crate::turns::finished_within;
 
 mod dmabuf;
@@ -447,7 +448,7 @@ impl Client {
     #[must_use]
     #[track_caller]
     pub fn connect_to(path: &Path) -> Self {
-        let socket = assert_ok!("the connection to the socket", UnixStream::connect(path));
+        let socket = assert_ok!("the connection to the socket", connect_at(path));
         let mut client = Self::on(socket);
         client.roundtrip();
         client

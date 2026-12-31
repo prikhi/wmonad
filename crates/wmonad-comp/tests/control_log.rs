@@ -9,12 +9,13 @@ use test_assert::{assert_one, hint};
 use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{Level, Value};
 use wmonad_test_support::log::capture;
+use wmonad_test_support::socket::short_temp_dir;
 
 /// The record a client or a test waits for: it names the socket's path in
 /// a field, not only in its text.
 #[test]
 fn control_logs_where_it_listens_as_a_record() {
-    let runtime = tempfile::tempdir().expect("runtime dir");
+    let runtime = short_temp_dir();
     let mut headless = Headless::new(1).expect("headless");
     let mut path = None;
     let records = capture("info", || {

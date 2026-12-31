@@ -20,11 +20,9 @@ use smithay::reexports::calloop::EventLoop;
 use test_assert::{assert_matches, assert_none, assert_that};
 use wmonad_comp::log::{Clock, LogRecord, SystemClock};
 use wmonad_comp::wm::WmOutput;
-use wmonad_comp::wm::exchange::HelloFailure;
+use wmonad_comp::wm::exchange::{HelloFailure, HelloSide};
 use wmonad_comp::wm::hello::ours;
-use wmonad_comp::wm::start::{
-    FailedStart, HelloSide, Joined, StartFailure, StartTimes, WmStart, start_wm,
-};
+use wmonad_comp::wm::start::{FailedStart, Joined, StartFailure, StartTimes, WmStart, start_wm};
 use wmonad_comp::wm::tap::{Direction, NoTap, Tap};
 use wmonad_proto::generated::session::HelloAck;
 use wmonad_test_support::clock::FakeClock;
@@ -60,7 +58,7 @@ fn begin(
         &command,
         &WmOutput::Inherited,
         times,
-        clock,
+        &clock,
         HelloSide {
             ours: ours(),
             start: session_start(),

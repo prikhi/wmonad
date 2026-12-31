@@ -27,6 +27,7 @@ use wmonad_test_support::control::{Control, Fixture};
 use wmonad_test_support::keys::{LEFT_META, Q, chord};
 use wmonad_test_support::log::{capturing, fields_of};
 use wmonad_test_support::process::cleared_command;
+use wmonad_test_support::socket::short_temp_dir;
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::modes::serve_as_wm;
 use wmonad_test_support::wm::{FakeWmProgram, missing_wm};
@@ -198,7 +199,7 @@ fn foot(folder: &Path) -> Command {
 #[ignore = "needs foot and the flake's wmonad-trial on PATH: the Nix check wmonad-demo-m0 runs it"]
 fn waits_demo_m0_with_the_real_front_door_the_example_config_and_foot() {
     capturing("info", |hub| {
-        let folder = tempfile::tempdir().expect("a scratch folder");
+        let folder = short_temp_dir();
         let front_door = FrontDoor::building(&example_config());
         let wm = front_door.build();
         let mut fixture = Fixture::new();

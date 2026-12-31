@@ -4,7 +4,7 @@
 
 use std::ffi::OsStr;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -19,6 +19,7 @@ use wmonad_comp::log::{Clock, SystemClock};
 
 use crate::fs::{make_dir, watch_folder};
 use crate::process::readable;
+use crate::socket::{connect_at, listen_at, short_temp_dir};
 use crate::turns::until_filled;
 
 /// How many compositor dispatches a reply in this process may take to
@@ -50,7 +51,7 @@ impl WatchedRuntime {
     #[must_use]
     #[track_caller]
     pub fn new() -> Self {
-        let runtime = tempfile::tempdir().expect("make the runtime folder");
+        let runtime = short_temp_dir();
         let dir = runtime.path().join("wmonad");
         make_dir(&dir, 0o700);
         let watch = watch_folder(&dir, WatchFlags::CREATE | WatchFlags::MOVED_TO);
@@ -101,7 +102,7 @@ impl Fixture {
     #[must_use]
     #[track_caller]
     pub fn with_clock(clock: impl Clock) -> Self {
-        let runtime = tempfile::tempdir().expect("make the runtime folder");
+        let runtime = short_temp_dir();
         let mut headless = Headless::with_clock(1, clock).expect("start the headless compositor");
         let path = headless
             .listen_control(runtime.path(), OsStr::new("wayland-test"))
@@ -169,7 +170,7 @@ impl Control {
     #[must_use]
     #[track_caller]
     pub fn connect_sending(path: &Path, text: &str) -> Self {
-        let mut stream = UnixStream::connect(path).expect("connect to the control socket");
+        let mut stream = connect_at(path).expect("connect to the control socket");
         stream
             .write_all(text.as_bytes())
             .expect("write to the control socket");
@@ -405,7 +406,7 @@ impl FakeSession {
         }
         let path = dir.join(format!("{display}.sock"));
         let staged = dir.join(format!(".{display}.sock.new"));
-        let listener = assert_ok!("the fake session's socket", UnixListener::bind(&staged));
+        let listener = assert_ok!("the fake session's socket", listen_at(&staged));
         assert_ok!("the fake session's rename", std::fs::rename(&staged, &path));
         let served = path.clone();
         let thread = std::thread::spawn(move || {

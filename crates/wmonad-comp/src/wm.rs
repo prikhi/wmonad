@@ -13,6 +13,7 @@
 //! `docs/adr/0019-wm-socket-on-stdin-without-a-death-signal.md` records the
 //! decision.
 
+pub mod clock_timer;
 pub mod cycle;
 pub mod deadline;
 pub mod exchange;

@@ -21,20 +21,21 @@
 //!
 //! A cycle's wait for its answer runs on the session's clock against its
 //! [`Deadlines`]: a soft miss is logged, and a WM that is hung by them
-//! ends the session the same way. The deadlines are looked at after each
-//! cycle starts and each answer, on a timer set for the next one, and at
-//! each turn of the event loop ([`WmSession::check_deadlines`]), so a
-//! clock that a test moves fires them too.
+//! ends the session the same way. A [`ClockTimer`] wakes the loop at
+//! the cycle in flight's next deadline, and a check on each turn of the
+//! event loop looks at the deadlines, so a clock that a test moves
+//! fires them too. The check also runs after each cycle starts and
+//! each answer, so a deadline counts first over an answer that came
+//! in the same turn.
 
 use std::cell::RefCell;
 use std::io;
 use std::os::unix::net::UnixStream;
 use std::rc::Rc;
-
+use std::sync::Arc;
 use std::time::Duration;
 
 use smithay::reexports::calloop::generic::{Generic, NoIoDrop};
-use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
 use thiserror::Error;
 use tracing::{debug, info_span, warn};
@@ -45,6 +46,7 @@ use wmonad_proto::generated::log::{LogBatch, LogFilterSet};
 use wmonad_proto::generated::session::{Command, Event, FRAME_CAP, HelloAck, ManageFinish};
 use wmonad_proto::wire::Framed;
 
+use super::clock_timer::ClockTimer;
 use super::cycle::{Answer, CycleCounter, Cycles};
 use super::deadline::{Deadlines, Due, Hung, Watch};
 use super::exchange::Agreed;
@@ -164,13 +166,16 @@ struct Shared<D: 'static> {
     ack: HelloAck,
     /// The WM's build, as its hello named it.
     build: Option<String>,
+    /// Wakes the loop at the cycle in flight's next deadline, and
+    /// looks at the deadlines on each turn.
+    timer: ClockTimer<D>,
 }
 
 /// The session's state.
 struct State<D: 'static> {
     handle: LoopHandle<'static, D>,
     socket: UnixStream,
-    clock: Box<dyn Clock>,
+    clock: Arc<dyn Clock>,
     /// Hears every byte the session moves.
     tap: Rc<dyn Tap>,
     /// The WM's spawn number, which the tap hears its bytes under.
@@ -180,8 +185,6 @@ struct State<D: 'static> {
     deadlines: Deadlines,
     /// The soft misses so far.
     watch: Watch,
-    /// Wakes the loop at the cycle in flight's next deadline.
-    deadline_timer: Option<RegistrationToken>,
     /// Keeps the state the WM saves, for the next WM.
     saved: SavedState,
     /// What came from the WM that is not a whole frame yet.
@@ -211,7 +214,7 @@ impl<D: 'static> WmSession<D> {
     pub fn open(
         handle: &LoopHandle<'static, D>,
         agreed: Agreed,
-        clock: impl Clock,
+        clock: Arc<dyn Clock>,
         tap: Rc<dyn Tap>,
         carried: Carried,
         report: impl FnMut(SessionReport, &mut D) + 'static,
@@ -229,28 +232,35 @@ impl<D: 'static> WmSession<D> {
             rest,
             spawn,
         } = agreed;
-        let shared = Rc::new(Shared {
-            state: RefCell::new(State {
-                handle: handle.clone(),
-                socket: stream,
-                clock: Box::new(clock),
-                tap,
-                spawn,
-                cycles: Cycles::counting(cycles).handing(saved.current()),
-                deadlines,
-                watch: Watch::default(),
-                deadline_timer: None,
-                saved,
-                input: rest,
-                output: Vec::new(),
-                written: 0,
-                reader: None,
-                flush_due: false,
-                ended: false,
-            }),
-            report: RefCell::new(Box::new(report)),
-            ack,
-            build,
+        let shared = Rc::new_cyclic(|weak: &std::rc::Weak<Shared<D>>| {
+            let weak = std::rc::Weak::clone(weak);
+            let timer = ClockTimer::new(handle, Arc::clone(&clock), move |data, now| {
+                let shared = weak.upgrade()?;
+                watch_deadlines(&shared, data, now)
+            });
+            Shared {
+                state: RefCell::new(State {
+                    handle: handle.clone(),
+                    socket: stream,
+                    clock,
+                    tap,
+                    spawn,
+                    cycles: Cycles::counting(cycles).handing(saved.current()),
+                    deadlines,
+                    watch: Watch::default(),
+                    saved,
+                    input: rest,
+                    output: Vec::new(),
+                    written: 0,
+                    reader: None,
+                    flush_due: false,
+                    ended: false,
+                }),
+                report: RefCell::new(Box::new(report)),
+                ack,
+                build,
+                timer,
+            }
         });
         let ready = Rc::clone(&shared);
         let reader = handle
@@ -326,7 +336,7 @@ impl<D: 'static> WmSession<D> {
     /// event loop does, so a clock that moved without a timer, as a test's
     /// does, fires them.
     pub fn check_deadlines(&self, data: &mut D) {
-        watch_deadlines(&self.shared, data);
+        self.shared.timer.check(data);
     }
 
     /// Whether the WM answered every cycle and no event waits for the next,
@@ -392,19 +402,24 @@ fn flush<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
         return end(shared, SessionEnd::Hung, data);
     }
     write_out(shared, data);
-    watch_deadlines(shared, data);
+    shared.timer.check(data);
 }
 
-/// Look at the deadlines of the cycle in flight: log a soft miss, end the
-/// session of a WM they find hung, and set the timer for the next one.
-fn watch_deadlines<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
+/// Look at the deadlines of the cycle in flight at `now`: log a soft
+/// miss, end the session of a WM they find hung, and say when the next
+/// deadline comes, or none when no cycle waits. The timer arms itself
+/// from what this says.
+fn watch_deadlines<D: 'static>(
+    shared: &Rc<Shared<D>>,
+    data: &mut D,
+    now: Duration,
+) -> Option<Duration> {
     loop {
         let (due, tap, spawn, waiting) = {
             let mut state = shared.state.borrow_mut();
             if state.ended {
-                return;
+                return None;
             }
-            let now = state.clock.mono();
             let (deadlines, waiting) = (state.deadlines, state.cycles.waiting());
             (
                 state.watch.check(deadlines, waiting, now),
@@ -436,34 +451,11 @@ fn watch_deadlines<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
                         hard: !matches!(hung, Hung::Misses { .. }),
                     });
                 }
-                return end(shared, SessionEnd::Deadline(hung), data);
+                end(shared, SessionEnd::Deadline(hung), data);
+                return None;
             }
-            Due::Wait(next) => return set_deadline_timer(shared, next),
+            Due::Wait(next) => return next.map(|remaining| now.saturating_add(remaining)),
         }
-    }
-}
-
-/// Wake the loop once `next` passes, to look at the deadlines again, in
-/// place of the timer set before; with no `next`, set none.
-fn set_deadline_timer<D: 'static>(shared: &Rc<Shared<D>>, next: Option<Duration>) {
-    let mut state = shared.state.borrow_mut();
-    let handle = state.handle.clone();
-    if let Some(before) = state.deadline_timer.take() {
-        handle.remove(before);
-    }
-    let Some(after) = next else {
-        return;
-    };
-    let due = Rc::clone(shared);
-    let timer = handle.insert_source(Timer::from_duration(after), move |_, (), data| {
-        // This timer ends here, so the next look must not remove it.
-        due.state.borrow_mut().deadline_timer = None;
-        watch_deadlines(&due, data);
-        TimeoutAction::Drop
-    });
-    match timer {
-        Ok(token) => state.deadline_timer = Some(token),
-        Err(err) => warn!(err = %err.error, "could not time the cycle's next deadline"),
     }
 }
 
@@ -592,7 +584,7 @@ fn take_frames<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
             Ok(Taken::Finish(mut finish)) => {
                 // A loop that stalled may read an answer and a deadline in
                 // one turn: the deadline counts first.
-                watch_deadlines(shared, data);
+                shared.timer.check(data);
                 if shared.state.borrow().ended {
                     return;
                 }
@@ -612,7 +604,7 @@ fn take_frames<D: 'static>(shared: &Rc<Shared<D>>, data: &mut D) {
                             let mut report = shared.report.borrow_mut();
                             report(SessionReport::Commands { seq, commands }, data);
                         }
-                        watch_deadlines(shared, data);
+                        shared.timer.check(data);
                         schedule_flush(shared);
                     }
                     Answer::Late { seq: late } => {
@@ -682,9 +674,7 @@ fn stop<D: 'static>(shared: &Rc<Shared<D>>) -> bool {
         if let Some(reader) = state.reader.take() {
             handle.remove(reader);
         }
-        if let Some(timer) = state.deadline_timer.take() {
-            handle.remove(timer);
-        }
+        shared.timer.cancel();
         state.output.clear();
         state.written = 0;
         if let Err(err) = state.socket.shutdown(std::net::Shutdown::Both) {
