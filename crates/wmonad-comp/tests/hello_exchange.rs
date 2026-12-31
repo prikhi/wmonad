@@ -260,13 +260,11 @@ fn waits_an_answer_waits_until_the_wm_reads() {
     );
 }
 
-#[test]
-fn waits_no_hello_a_millisecond_short_of_the_deadline_waits_and_at_it_is_late() {
-    let (socket, mut wm) = FakeWm::pair();
-    let clock = clock();
-    let mut run = Run::start(socket, clock.clone(), Duration::from_secs(1));
-    run.turn();
-    assert_none!("the hello's end before the deadline", run.end.as_ref());
+/// Advance `clock` to a millisecond short of the 1 s deadline, turn
+/// and assert the hello still waits, then advance the last
+/// millisecond and turn.
+#[track_caller]
+fn short_then_at(run: &mut Run, clock: &FakeClock) {
     clock.advance(Duration::from_millis(999));
     run.turn();
     assert_none!(
@@ -275,6 +273,16 @@ fn waits_no_hello_a_millisecond_short_of_the_deadline_waits_and_at_it_is_late() 
     );
     clock.advance(Duration::from_millis(1));
     run.turn();
+}
+
+#[test]
+fn waits_no_hello_a_millisecond_short_of_the_deadline_waits_and_at_it_is_late() {
+    let (socket, mut wm) = FakeWm::pair();
+    let clock = clock();
+    let mut run = Run::start(socket, clock.clone(), Duration::from_secs(1));
+    run.turn();
+    assert_none!("the hello's end before the deadline", run.end.as_ref());
+    short_then_at(&mut run, &clock);
     assert_matches!(
         "the end of a hello that never came by the deadline",
         run.end,
@@ -297,14 +305,7 @@ fn waits_an_answer_a_millisecond_short_of_the_deadline_waits_and_at_it_is_unread
         "the hello's end while its answer is unwritten",
         run.end.as_ref()
     );
-    clock.advance(Duration::from_millis(999));
-    run.turn();
-    assert_none!(
-        "the hello's end a millisecond short of the deadline",
-        run.end.as_ref()
-    );
-    clock.advance(Duration::from_millis(1));
-    run.turn();
+    short_then_at(&mut run, &clock);
     assert_matches!(
         "the end of a hello whose answer stays unread by the deadline",
         run.end,

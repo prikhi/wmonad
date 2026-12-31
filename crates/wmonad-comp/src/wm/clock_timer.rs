@@ -287,17 +287,28 @@ mod tests {
             .expect("dispatch");
     }
 
-    #[test]
-    fn a_clock_moved_past_the_due_fires_on_the_next_turn() {
-        let mut event_loop = EventLoop::try_new().expect("make an event loop");
-        let clock = SyncArc::new(ManualClock::default());
+    /// An event loop and a timer armed for `due` on `clock`, and
+    /// what the timer fired.
+    #[track_caller]
+    fn armed(
+        due: Duration,
+        clock: &SyncArc<ManualClock>,
+    ) -> (EventLoop<'static, ()>, ClockTimer<()>, Fires) {
+        let event_loop = EventLoop::try_new().expect("make an event loop");
         let fires: Fires = Rc::default();
         let timer = ClockTimer::new(
             &event_loop.handle(),
-            arc_clock(&clock),
-            firing(Duration::from_secs(1), Rc::clone(&fires)),
+            arc_clock(clock),
+            firing(due, Rc::clone(&fires)),
         );
-        timer.arm(Duration::from_secs(1)).expect("arm the timer");
+        timer.arm(due).expect("arm the timer");
+        (event_loop, timer, fires)
+    }
+
+    #[test]
+    fn a_clock_moved_past_the_due_fires_on_the_next_turn() {
+        let clock = SyncArc::new(ManualClock::default());
+        let (mut event_loop, _timer, fires) = armed(Duration::from_secs(1), &clock);
         turn(&mut event_loop);
         assert_eq!(fires.borrow().as_slice(), &[]);
         clock.advance(Duration::from_millis(999));
@@ -330,15 +341,8 @@ mod tests {
 
     #[test]
     fn cancel_stops_the_timer() {
-        let mut event_loop = EventLoop::try_new().expect("make an event loop");
         let clock = SyncArc::new(ManualClock::default());
-        let fires: Fires = Rc::default();
-        let timer = ClockTimer::new(
-            &event_loop.handle(),
-            arc_clock(&clock),
-            firing(Duration::from_secs(1), Rc::clone(&fires)),
-        );
-        timer.arm(Duration::from_secs(1)).expect("arm the timer");
+        let (mut event_loop, timer, fires) = armed(Duration::from_secs(1), &clock);
         timer.cancel();
         clock.advance(Duration::from_secs(10));
         turn(&mut event_loop);
