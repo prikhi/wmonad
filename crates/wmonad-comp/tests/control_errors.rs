@@ -19,7 +19,8 @@ use wmonad_test_support::turns::until_filled;
 const MAX_BACKLOG: usize = 1024 * 1024;
 use wmonad_comp::wm::supervisor::WmCommand;
 use wmonad_test_support::clock::FakeClock;
-use wmonad_test_support::control::Fixture;
+use wmonad_test_support::control::{Control, Fixture};
+use wmonad_test_support::keys::{LEFT_META, Q};
 use wmonad_test_support::socket::short_temp_dir;
 use wmonad_test_support::wm::modes::{ModalWm, Mode};
 use wmonad_test_support::wm::{FakeWm, FakeWmProgram, missing_wm, version};
@@ -314,13 +315,7 @@ fn stopped_after_the_grace(rest: &str, killed: bool) -> Value {
         starts.display(),
         folder.path().join("hold").display()
     );
-    let clock = FakeClock::at(Timestamp::UNIX_EPOCH);
-    let mut fixture = Fixture::with_clock(clock.clone());
-    fixture
-        .headless
-        .supervise_wm(FakeWmProgram::joins_then(vec![version(MAJOR, 0)], &script).command());
-    let mut control = fixture.connect();
-    control.wait_joined(&mut fixture.headless);
+    let (mut fixture, clock, mut control) = joined_then(&script);
     until_filled("the WM's connection to end", &mut None, |ended| {
         let reply = control.ask(&mut fixture.headless, VERSION);
         if reply["wm"].is_null() {
@@ -334,24 +329,67 @@ fn stopped_after_the_grace(rest: &str, killed: bool) -> Value {
     );
     // Past the compositor's 500 ms grace for the WM's exit.
     clock.advance(Duration::from_millis(600));
-    let entry = until_filled("the stop's diagnostic", &mut None, |got| {
-        let reply = control.ask(&mut fixture.headless, ERRORS);
-        *got = reply["diagnostics"]
-            .as_array()
-            .and_then(|listed| listed.first().cloned());
-    });
+    let entry = first_listed(&mut control, &mut fixture);
     if killed {
         // Past the 500 ms grace from SIGTERM to SIGKILL.
         clock.advance(Duration::from_millis(600));
     }
-    until_filled("the next WM's start", &mut None, |next| {
-        control.ask(&mut fixture.headless, VERSION);
-        let started = std::fs::read_to_string(&starts).unwrap_or_default();
-        if started.lines().count() >= 2 {
-            *next = Some(());
-        }
-    });
+    starts_listed(&mut control, &mut fixture, &starts, 2);
     entry
+}
+
+/// A WM supervised on a clock that stands still until the test moves it,
+/// which joins, then runs `rest`, a shell script.
+#[track_caller]
+fn supervised_then(rest: &str) -> (Fixture, FakeClock) {
+    let clock = FakeClock::at(Timestamp::UNIX_EPOCH);
+    let mut fixture = Fixture::with_clock(clock.clone());
+    fixture
+        .headless
+        .supervise_wm(FakeWmProgram::joins_then(vec![version(MAJOR, 0)], rest).command());
+    (fixture, clock)
+}
+
+/// [`supervised_then`], with a control client once the WM joined.
+#[track_caller]
+fn joined_then(rest: &str) -> (Fixture, FakeClock, Control) {
+    let (mut fixture, clock) = supervised_then(rest);
+    let mut control = fixture.connect();
+    control.wait_joined(&mut fixture.headless);
+    (fixture, clock, control)
+}
+
+/// The first diagnostic listed, once one is.
+#[track_caller]
+fn first_listed(control: &mut Control, fixture: &mut Fixture) -> Value {
+    until_filled("a diagnostic listed", &mut None, |got| {
+        let reply = control.ask(&mut fixture.headless, ERRORS);
+        *got = reply["diagnostics"]
+            .as_array()
+            .and_then(|listed| listed.first().cloned());
+    })
+}
+
+/// The lines of `starts`, one a WM's start writes, once there are
+/// `count` of them.
+#[track_caller]
+fn starts_listed(
+    control: &mut Control,
+    fixture: &mut Fixture,
+    starts: &std::path::Path,
+    count: usize,
+) -> Vec<String> {
+    until_filled("the WMs' starts", &mut None, |got| {
+        control.ask(&mut fixture.headless, VERSION);
+        let lines: Vec<String> = std::fs::read_to_string(starts)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        if lines.len() >= count {
+            *got = Some(lines);
+        }
+    })
 }
 
 #[test]
@@ -391,17 +429,71 @@ fn waits_a_wm_that_closes_and_ignores_sigterm_is_stopped_with_sigkill() {
 }
 
 /// The one diagnostic once the supervisor gave up on a WM that joins and
-/// then runs `rest`, each of its three times, on a clock that stands still.
+/// then runs `rest`, each of its three times, on a clock that stands still
+/// until then. The clock then moves past the exit wait, and the list stays
+/// as it was: no wait left behind stops a WM that already exited.
 #[track_caller]
 fn exited_three_times(rest: &str) -> Value {
-    let mut fixture = Fixture::with_clock(FakeClock::at(Timestamp::UNIX_EPOCH));
-    fixture
-        .headless
-        .supervise_wm(FakeWmProgram::joins_then(vec![version(MAJOR, 0)], rest).command());
+    let (mut fixture, clock) = supervised_then(rest);
     let entry = only_entry(&mut fixture);
     assert_eq!(entry["code"], "WMONAD-0001");
     assert_eq!(entry["count"], 3);
+    // Past the 500 ms the compositor waits after a connection closes.
+    clock.advance(Duration::from_millis(600));
+    assert_eq!(
+        only_entry(&mut fixture),
+        entry,
+        "the list once the wait passed"
+    );
     entry
+}
+
+#[test]
+fn waits_a_wm_whose_child_holds_its_socket_after_it_exits_is_listed_as_exited_alone() {
+    // The child keeps the socket open past the WM's exit, so the
+    // connection closes after the exit is seen.
+    let entry = exited_three_times("sleep 0.3 >/dev/null 2>&1 & exit 3");
+    assert_contains!(
+        "what the exit diagnostic says",
+        "exit status: 3",
+        entry["what"].as_str().unwrap_or_default()
+    );
+}
+
+#[test]
+fn waits_a_planned_restart_raises_nothing_after_the_wait_and_the_next_wm_still_tells_its_end() {
+    let folder = short_temp_dir();
+    let starts = folder.path().join("starts");
+    let script = format!("echo $$ >>'{}'; exec cat >/dev/null", starts.display());
+    let (mut fixture, clock, mut control) = joined_then(&script);
+    starts_listed(&mut control, &mut fixture, &starts, 1);
+    // mod+q: the restart ends the WM, whose connection then closes.
+    fixture.headless.key(LEFT_META.xkb(), true);
+    fixture.headless.key(Q.xkb(), true);
+    fixture.headless.key(Q.xkb(), false);
+    fixture.headless.key(LEFT_META.xkb(), false);
+    let pids = starts_listed(&mut control, &mut fixture, &starts, 2);
+    control.wait_joined(&mut fixture.headless);
+    // Past the 500 ms the compositor waits after a connection closes.
+    clock.advance(Duration::from_millis(600));
+    // The next WM never answers its cycles, so the compositor never
+    // settles: the list is read as it stands.
+    assert_eq!(
+        control.ask(&mut fixture.headless, ERRORS)["diagnostics"],
+        json!([]),
+        "the diagnostics after mod+q and the wait"
+    );
+    // The next WM's end is its own: killed from outside, it exited.
+    let next: i32 = pids[1].parse().unwrap_or_default();
+    assert_ok!(
+        "the kill of the next WM",
+        rustix::process::kill_process(
+            rustix::process::Pid::from_raw(next).unwrap_or(rustix::process::Pid::INIT),
+            rustix::process::Signal::KILL
+        )
+    );
+    let entry = first_listed(&mut control, &mut fixture);
+    assert_eq!(entry["code"], "WMONAD-0001");
 }
 
 #[test]
