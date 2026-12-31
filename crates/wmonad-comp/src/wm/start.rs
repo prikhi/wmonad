@@ -456,6 +456,7 @@ mod tests {
     use std::os::unix::process::ExitStatusExt as _;
 
     use smithay::reexports::calloop::EventLoop;
+    use wmonad_test_support::process::Running;
 
     use super::*;
     use crate::log::SystemClock;
@@ -476,7 +477,11 @@ mod tests {
         );
         let spawned =
             Wm::spawn("/bin/sh", ["-c", &script], &WmOutput::Inherited).expect("start the deaf WM");
-        let (mut child, _socket) = spawned.into_parts();
+        let (child, _socket) = spawned.into_parts();
+        let pidfd = pidfd_of(&child).expect("open the pidfd");
+        // `Running` kills and reaps the child if an assertion below
+        // fails before the grace kills it.
+        let mut child = Running::new(child);
         for _ in 0..100 {
             if ready.exists() {
                 break;
@@ -486,7 +491,6 @@ mod tests {
                 .expect("dispatch");
         }
         assert!(ready.exists(), "the deaf WM ignored SIGTERM");
-        let pidfd = pidfd_of(&child).expect("open the pidfd");
         let grace = Duration::from_millis(50);
         // Dropping the grace must not end it: a watcher may drop it, as
         // the supervisor's stopper does, and SIGKILL must still follow
@@ -497,7 +501,7 @@ mod tests {
         event_loop.dispatch(None, &mut ()).expect("dispatch");
         let mut exited = None;
         for _ in 0..100 {
-            if let Some(status) = child.try_wait().expect("try_wait") {
+            if let Some(status) = child.exited() {
                 exited = Some(status);
                 break;
             }
@@ -505,9 +509,8 @@ mod tests {
                 .dispatch(Some(Duration::from_millis(10)), &mut ())
                 .expect("dispatch");
         }
-        if exited.is_none() {
-            kill_and_reap(&mut child);
-        }
+        // If the grace sent nothing, this panics and `Running`'s drop
+        // kills and reaps the child.
         let exited = exited.expect("a dropped grace still sends SIGKILL at the grace");
         assert_eq!(exited.signal(), Some(9), "{exited:?}");
         std::fs::remove_file(&ready).ok();
