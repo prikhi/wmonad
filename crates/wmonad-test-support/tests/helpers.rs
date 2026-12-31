@@ -338,7 +338,7 @@ fn waits_binary_ask_waiting_names_a_still_running_compositor_and_its_stderr() {
     );
     assert_contains!(
         "the failure's message",
-        "still runs and answered nothing",
+        "the compositor still runs; its stderr:",
         &message
     );
     assert_contains!("the failure's message", "its stderr:", &message);
@@ -401,7 +401,7 @@ fn waits_binary_connect_waiting_names_a_still_running_compositor_and_its_stderr(
     );
     assert_contains!(
         "the failure's message",
-        "still runs and answered nothing",
+        "the compositor still runs; its stderr:",
         &message
     );
     assert_contains!(

@@ -25,7 +25,7 @@ fn headless_with_client() -> (Binary, Client) {
         command.args(["--headless", "1"]);
     });
     let socket = compositor.socket(WAIT);
-    let client = Client::connect_to(&wayland_socket(&socket));
+    let client = compositor.connect_waiting(&wayland_socket(&socket), WAIT, WAIT, String::new);
     (compositor, client)
 }
 

@@ -220,13 +220,14 @@ impl Binary {
         extra: impl FnOnce() -> String,
         work: impl FnOnce() -> T,
     ) -> T {
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or_else(|payload| {
-            panic!(
-                "{}\n{}",
-                panic_message(payload.as_ref()),
-                self.failure_report(exit_wait, extra)
-            )
-        })
+        // A match, not a closure: the panic names the test's line.
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
+            Ok(value) => value,
+            Err(payload) => {
+                let report = self.failure_report(exit_wait, extra);
+                panic!("{}\n{report}", panic_message(payload.as_ref()))
+            }
+        }
     }
 
     /// The report for a wait that failed: whether this compositor still
@@ -234,7 +235,7 @@ impl Binary {
     /// `exit_wait` for it to exit and say why, plus `extra`.
     fn failure_report(&mut self, exit_wait: Duration, extra: impl FnOnce() -> String) -> String {
         let how = self.exited_within(exit_wait).map_or_else(
-            || "still runs and answered nothing".to_owned(),
+            || "still runs".to_owned(),
             |status| format!("went away ({status})"),
         );
         let mut report = format!("the compositor {how}; its stderr:\n{}", self.stderr());

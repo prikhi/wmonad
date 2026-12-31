@@ -18,7 +18,6 @@ use serde_json::json;
 use test_assert::{assert_ok, assert_some, assert_that, hint};
 use wmonad_comp::log::{Draft, Level, Value};
 use wmonad_test_support::binary::{Binary, wayland_socket};
-use wmonad_test_support::client::Client;
 use wmonad_test_support::control::Control;
 use wmonad_test_support::log::{field, read_session_log, session_log_file};
 use wmonad_test_support::wm::FakeWmProgram;
@@ -56,10 +55,29 @@ fn role_the_wm() {
     let _played = serve_as_wm();
 }
 
-/// Send `request` on `control` and return its reply.
+/// Send `request` on `control` to `compositor`, which runs on `host`,
+/// and return its reply. A wait that fails reports the compositor's
+/// state and stderr, then the host's.
 #[track_caller]
-fn ask(control: &mut Control, request: &serde_json::Value) -> serde_json::Value {
-    control.ask_waiting(&request.to_string(), WAIT)
+fn ask(
+    compositor: &mut Binary,
+    host: &Host,
+    control: &mut Control,
+    request: &serde_json::Value,
+) -> serde_json::Value {
+    compositor.ask_waiting(control, &request.to_string(), WAIT, EXIT_WAIT, || {
+        host_note(host)
+    })
+}
+
+/// What a failed wait adds about the host: its stderr, and whether
+/// `LD_LIBRARY_PATH` is set.
+fn host_note(host: &Host) -> String {
+    format!(
+        "the host's stderr:\n{}\nLD_LIBRARY_PATH set: {}",
+        host.stderr(),
+        std::env::var_os("LD_LIBRARY_PATH").is_some()
+    )
 }
 
 /// The `took_us` of each record among `records` that says `message`, in
@@ -108,7 +126,13 @@ impl Host {
     fn holds_the_nested_window(&mut self) {
         if let Self::Wayland(host) = self {
             let mut control = Control::connect(&host.socket(WAIT));
-            let state = ask(&mut control, &json!({"request": "dump-state"}));
+            let state = host.ask_waiting(
+                &mut control,
+                &json!({"request": "dump-state"}).to_string(),
+                WAIT,
+                EXIT_WAIT,
+                String::new,
+            );
             let titles: Vec<&serde_json::Value> = state["windows"]
                 .as_array()
                 .into_iter()
@@ -163,34 +187,36 @@ fn reads_the_wm_answer_between_frames(mut host: Host) {
     // The control socket listens before the window opens: a compositor
     // whose window cannot open drops the connection, and its stderr says
     // why.
-    let set = compositor.ask_waiting(
+    let set = ask(
+        &mut compositor,
+        &host,
         &mut control,
-        &json!({"request": "log-level", "set": "comp.wm.cycle=debug,comp.nested=trace"})
-            .to_string(),
-        WAIT,
-        EXIT_WAIT,
-        || {
-            format!(
-                "the host's stderr:\n{}\nLD_LIBRARY_PATH set: {}",
-                host.stderr(),
-                std::env::var_os("LD_LIBRARY_PATH").is_some()
-            )
-        },
+        &json!({"request": "log-level", "set": "comp.wm.cycle=debug,comp.nested=trace"}),
     );
     assert_eq!(set["reply"], "log-level", "{set}");
 
-    let mut client = Client::connect_to(&wayland_socket(&socket));
+    let mut client = compositor.connect_waiting(&wayland_socket(&socket), WAIT, EXIT_WAIT, || {
+        host_note(&host)
+    });
     let settled = json!({"request": "settled"});
     for _ in 0..WINDOWS {
         client.open_drawn_window((640, 480));
-        assert_eq!(ask(&mut control, &settled), json!({"reply": "settled"}));
+        assert_eq!(
+            ask(&mut compositor, &host, &mut control, &settled),
+            json!({"reply": "settled"})
+        );
     }
     // The last window's frame comes with the next frame drawn.
     client.wait_until(WAIT, |seen| seen.frames >= WINDOWS);
     let frames = client.seen().frames;
     host.holds_the_nested_window();
     assert_eq!(
-        ask(&mut control, &json!({"request": "quit"}))["reply"],
+        ask(
+            &mut compositor,
+            &host,
+            &mut control,
+            &json!({"request": "quit"})
+        )["reply"],
         "quit"
     );
     let status = assert_ok!("the compositor's exit", compositor.wait());

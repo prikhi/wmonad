@@ -11,9 +11,15 @@ use wmonad_comp::protocols::ROWS;
 use wmonad_test_support::binary::{Binary, wayland_socket};
 use wmonad_test_support::xvfb::Xvfb;
 
-/// How long a start or a reply may take: far above what each takes, and
-/// all of them together below the harness's 30 s for a `waits_` test.
+/// How long a start or a reply may take: far above what each takes. A
+/// hang in one wait leaves the others their usual time, so the hung one
+/// and the exit wait after it end below the harness's 30 s for a
+/// `waits_` test.
 const WAIT: Duration = Duration::from_secs(10);
+
+/// How long a compositor that answered nothing may take to exit and say
+/// why, before the test reads its stderr anyway.
+const EXIT_WAIT: Duration = Duration::from_secs(5);
 
 #[test]
 fn waits_the_nested_compositor_offers_dmabufs_in_its_renderer_s_formats() {
@@ -25,7 +31,8 @@ fn waits_the_nested_compositor_offers_dmabufs_in_its_renderer_s_formats() {
             .env("LIBGL_ALWAYS_SOFTWARE", "1");
     });
     let socket = compositor.socket(WAIT);
-    let mut client = compositor.connect_waiting(&wayland_socket(&socket), WAIT, WAIT, String::new);
+    let mut client =
+        compositor.connect_waiting(&wayland_socket(&socket), WAIT, EXIT_WAIT, String::new);
     let row = ROWS
         .iter()
         .find(|row| row.interface == "zwp_linux_dmabuf_v1")
