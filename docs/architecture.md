@@ -222,11 +222,16 @@ chords. A keymap that tries fails validation (#51, M1).
 
 SIGINT, SIGTERM and SIGHUP end the session as the quit chord does:
 the event loop stops, so a running build is killed, the log sinks
-flush and the control socket is removed. A second one, of any of the
-three, ends the process at once with status 128 plus its number, such
-as 130 for SIGINT. So a session that hangs before its loop runs still
-ends on a second Ctrl-C. That exit skips the teardown: a running build
-keeps running, and the Wayland and control socket files stay.
+flush and the control socket is removed. The first of the three also
+arms the forced exit. Only a second SIGINT ends the process at once
+with status 130. So a session that hangs before its loop runs still
+ends on a second Ctrl-C. A second SIGTERM or SIGHUP only wakes the
+source again, so the session still ends through its teardown when
+the loop runs. In a hung start, only SIGINT or SIGKILL ends it. That
+forced exit skips the teardown: a running build keeps running, and
+the Wayland and control socket files stay. The rule is fixed, not a
+config value: each sender's escalation is its own, a person repeats
+Ctrl-C, and systemd and `timeout` escalate with SIGKILL.
 
 The compositor catches them with handlers, not a mask. A signal that
 the parent left ignored stays ignored, read from `SigIgn` in
@@ -1546,8 +1551,8 @@ the other choices once chords are configurable (#51). An aborted build
 gets SIGTERM with its process group, then SIGKILL after the 500 ms grace
 period. A build that still runs when the session's teardown runs is
 killed, so it never writes a WM where the next session builds. A
-second session-ending signal skips the teardown, and then the build
-keeps running (#723). A planned restart is no
+second SIGINT skips the teardown, and then the build keeps running
+(#723). A planned restart is no
 failure of the fallback chain, and it starts a WM again after the
 supervisor gave up.
 
