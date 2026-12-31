@@ -370,22 +370,29 @@ fn waits_binary_ask_waiting_names_a_compositor_that_went_away_and_its_stderr() {
     assert_contains!("the failure's message", "went-away-stderr", &message);
 }
 
+/// What `binary.connect_waiting` failed with against a socket that
+/// never answers, waiting `wait` for the connect and `exit_wait` for
+/// the binary to exit.
+#[track_caller]
+fn connect_waiting_failure(binary: &mut Binary, wait: Duration, exit_wait: Duration) -> String {
+    let dir = assert_ok!("the scratch folder", tempfile::tempdir());
+    let path = dir.path().join("wayland.sock");
+    let _listener = assert_ok!("the listening socket", UnixListener::bind(&path));
+    panic_text(panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        binary.connect_waiting(&path, wait, exit_wait, String::new)
+    })))
+}
+
 #[test]
 fn waits_binary_connect_waiting_names_a_still_running_compositor_and_its_stderr() {
     let mut binary = Binary::spawn("/bin/sh", |command| {
         command.args(["-c", "echo connect-still-here >&2; exec sleep 60"]);
     });
-    let dir = assert_ok!("the scratch folder", tempfile::tempdir());
-    let path = dir.path().join("wayland.sock");
-    let _listener = assert_ok!("the listening socket", UnixListener::bind(&path));
-    let message = panic_text(panic::catch_unwind(panic::AssertUnwindSafe(|| {
-        binary.connect_waiting(
-            &path,
-            Duration::from_millis(200),
-            Duration::from_millis(200),
-            String::new,
-        )
-    })));
+    let message = connect_waiting_failure(
+        &mut binary,
+        Duration::from_millis(200),
+        Duration::from_millis(200),
+    );
     assert_contains!(
         "the failure's message",
         "still runs and answered nothing",
@@ -399,17 +406,11 @@ fn waits_binary_connect_waiting_names_a_compositor_that_went_away_and_its_stderr
     let mut binary = Binary::spawn("/bin/sh", |command| {
         command.args(["-c", "echo connect-went-away >&2; exit 3"]);
     });
-    let dir = assert_ok!("the scratch folder", tempfile::tempdir());
-    let path = dir.path().join("wayland.sock");
-    let _listener = assert_ok!("the listening socket", UnixListener::bind(&path));
-    let message = panic_text(panic::catch_unwind(panic::AssertUnwindSafe(|| {
-        binary.connect_waiting(
-            &path,
-            Duration::from_millis(200),
-            Duration::from_secs(10),
-            String::new,
-        )
-    })));
+    let message = connect_waiting_failure(
+        &mut binary,
+        Duration::from_millis(200),
+        Duration::from_secs(10),
+    );
     assert_contains!(
         "the failure's message",
         "went away (exit status: 3)",
