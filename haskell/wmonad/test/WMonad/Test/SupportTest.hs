@@ -11,7 +11,7 @@ import Network.Socket.ByteString (sendAll)
 import System.Directory (createDirectory)
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
-import System.FilePath ((</>))
+import System.FilePath (takeDirectory, (</>))
 import System.IO.Error (ioeGetErrorString)
 import System.Posix.Signals (Handler (Ignore), installHandler, sigTERM)
 import System.Process.Typed (Process, getExitCode)
@@ -46,6 +46,7 @@ tests =
             , testCase "a stand-in writes its coverage nowhere" standInCoverage
             , testCase "a socket path at the cap passes and past it names the path and the cap" socketPathCap
             , testCase "listenAt refuses a socket path past the cap with the cap, not pokeSockAddr" listenAtPastCap
+            , testCase "connectAt refuses a socket path past the cap with the cap, not pokeSockAddr" connectAtPastCap
             , testCase "a short socket folder stays under /tmp and binds and connects" shortSocketFolder
             ]
 
@@ -105,6 +106,17 @@ listenAtPastCap = do
     assertContains "the failure of a listener past the cap" "107" (ioeGetErrorString failure)
     assertNotContains "the failure of a listener past the cap" "pokeSockAddr" (ioeGetErrorString failure)
 
+{- | The same refusal from 'connectAt', before it looks for a
+listener.
+-}
+connectAtPastCap :: Assertion
+connectAtPastCap = do
+    let tooLong = "/tmp/" <> replicate 98 'a' <> ".sock"
+    failure <- assertThrows @IOException "a connection to a socket path of 108 bytes" (connectAt tooLong)
+    assertContains "the failure of a connection past the cap" tooLong (ioeGetErrorString failure)
+    assertContains "the failure of a connection past the cap" "107" (ioeGetErrorString failure)
+    assertNotContains "the failure of a connection past the cap" "pokeSockAddr" (ioeGetErrorString failure)
+
 {- | The short folder is under @\/tmp@ however long @TMPDIR@ is, so a
 socket under it binds and connects. This is the positive control
 for 'socketPathCap' and 'listenAtPastCap'.
@@ -112,7 +124,8 @@ for 'socketPathCap' and 'listenAtPastCap'.
 shortSocketFolder :: Assertion
 shortSocketFolder =
     withShortTempDirectory $ \dir -> do
-        assertStartsWith "the short socket folder" "/tmp/" dir
+        -- Directly under /tmp, not under a TMPDIR that is itself in /tmp.
+        takeDirectory dir @?= "/tmp"
         createDirectory (dir </> "wmonad")
         let path = dir </> "wmonad" </> "wayland-1.sock"
         checkSocketPath path
