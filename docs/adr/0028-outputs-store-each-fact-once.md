@@ -257,4 +257,4 @@ from the numbers in use.
   split the flake's Nix code into `nix/` (#511).
 - 2026-12-31: an output points at one of the tags it shows, which holds
   its focus, by the rules the owner gave on #47. The tag that stands for
-  a window is each asker's choice, as #295 ruled (#738).
+  a window is each asker's choice, as #295 ruled (#742).
