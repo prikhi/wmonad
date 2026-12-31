@@ -196,14 +196,12 @@ fn wait_for_watch<T>(
 
 /// The file names in `dir`, for a wait's deadline message.
 fn file_names(dir: &Path) -> Vec<OsString> {
-    std::fs::read_dir(dir)
-        .map(|entries| {
-            entries
-                .filter_map(Result::ok)
-                .map(|entry| entry.file_name())
-                .collect()
-        })
-        .unwrap_or_default()
+    std::fs::read_dir(dir).map_or_default(|entries| {
+        entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name())
+            .collect()
+    })
 }
 
 /// What was written to the stderr file, or nothing yet.

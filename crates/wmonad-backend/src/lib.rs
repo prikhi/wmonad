@@ -43,8 +43,10 @@ struct Watched {
 
 /// Make the source for SIGINT, SIGTERM and SIGHUP, installing a
 /// handler for each. The handlers stay installed until the process
-/// exits. A later signal changes nothing, because the handlers
-/// stay installed and nothing reads them after the loop stops.
+/// exits.
+///
+/// A later signal changes nothing, because the handlers stay
+/// installed and nothing reads them after the loop stops.
 ///
 /// Making the source clears any block the parent left on the
 /// calling thread for each of them.
