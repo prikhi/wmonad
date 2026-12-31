@@ -436,10 +436,11 @@ fn next_slot(due: Duration, now: Duration, period: Duration) -> Duration {
     if next > now || period.is_zero() {
         return next;
     }
-    let period_ns = period.as_nanos();
-    let missed = now.saturating_sub(next).as_nanos() / period_ns + 1;
-    let skip = u64::try_from(missed.saturating_mul(period_ns)).unwrap_or(u64::MAX);
-    next.saturating_add(Duration::from_nanos(skip))
+    // `now` sits `past` into a period of the grid; the next refresh is
+    // the rest of that period away, never more than one period.
+    let past = now.saturating_sub(next).as_nanos() % period.as_nanos();
+    let into = Duration::from_nanos_u128(past);
+    now.saturating_add(period.saturating_sub(into))
 }
 
 /// Present a frame on `output`, when it is still among `comp`'s
@@ -623,6 +624,13 @@ mod tests {
                 ns(1),
                 ns(5_000_000_001),
                 "past u32::MAX periods",
+            ),
+            (
+                Duration::ZERO,
+                Duration::from_hours(10_000_001),
+                Duration::from_hours(7_000_003),
+                Duration::from_hours(14_000_006),
+                "a period past u64::MAX nanoseconds stays on the grid",
             ),
             (
                 ms(10),
