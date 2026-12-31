@@ -49,7 +49,9 @@ impl AgentFiles {
     fn what(&self) -> String {
         match self {
             Self::TooLong { lines, limit, .. } => {
-                format!("it has {lines} lines, and the limit is under {limit}.")
+                format!(
+                    "does this file still hold one task? It has {lines} lines, and the limit is under {limit}."
+                )
             }
             Self::ClaudeNotImport => "it is not the one line @AGENTS.md.".to_owned(),
         }
@@ -59,7 +61,7 @@ impl AgentFiles {
     const fn fix(&self) -> &'static str {
         match self {
             Self::TooLong { .. } => {
-                "Delete prose a check now enforces, merge rules, or move long examples to docs/agents/ref/."
+                "If it holds two tasks, split it by task first. See \"When a file grows\" in docs/agents/maintaining-rules.md. If it still holds one task, delete prose a check now enforces, merge rules, or move long examples to docs/agents/ref/."
             }
             Self::ClaudeNotImport => {
                 "Put rules in AGENTS.md or docs/agents/, and make CLAUDE.md import AGENTS.md only."
@@ -179,8 +181,29 @@ mod tests {
             Refusal::from(found.into_iter().next().unwrap()),
             Refusal::new(
                 Place::File(PathBuf::from("AGENTS.md")),
-                "it has 150 lines, and the limit is under 150.",
-                "Delete prose a check now enforces, merge rules, or move long examples to docs/agents/ref/."
+                "does this file still hold one task? It has 150 lines, and the limit is under 150.",
+                "If it holds two tasks, split it by task first. See \"When a file grows\" in docs/agents/maintaining-rules.md. If it still holds one task, delete prose a check now enforces, merge rules, or move long examples to docs/agents/ref/."
+            )
+        );
+    }
+
+    #[test]
+    fn a_rule_file_over_its_limit_reports_its_count_and_the_shortenings() {
+        let found = refusals(&[("docs/agents/rust.md", 230)], None);
+        assert_eq!(
+            found,
+            [AgentFiles::TooLong {
+                path: PathBuf::from("docs/agents/rust.md"),
+                lines: 230,
+                limit: 200
+            }]
+        );
+        assert_eq!(
+            Refusal::from(found.into_iter().next().unwrap()),
+            Refusal::new(
+                Place::File(PathBuf::from("docs/agents/rust.md")),
+                "does this file still hold one task? It has 230 lines, and the limit is under 200.",
+                "If it holds two tasks, split it by task first. See \"When a file grows\" in docs/agents/maintaining-rules.md. If it still holds one task, delete prose a check now enforces, merge rules, or move long examples to docs/agents/ref/."
             )
         );
     }
