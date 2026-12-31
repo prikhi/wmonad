@@ -9,8 +9,11 @@ allow-expect-in-tests = true
 # a program's `console` module or in the log hub's stderr sink. Real
 # time is read only through the `Clock` a piece of code is handed,
 # except for the real-time waits that take a deadline made in
-# `crates/wmonad-comp/src/clock.rs`, and `std::thread::sleep` is
-# banned everywhere. A file that must make an exception carries an
+# `crates/wmonad-comp/src/clock.rs`, xtask's one budget timer in
+# `crates/xtask/src/checks/budget.rs` (which does not depend on
+# `wmonad-comp`), and, until #56, the `CLOCK_MONOTONIC` read in
+# `crates/wmonad-compositor/tests/frames.rs`, and
+# `std::thread::sleep` is banned everywhere. A file that must make an exception carries an
 # `expect` of the disallowed-methods lint whose reason starts with
 # its ban's name; `xtask check banned-call-locations` refuses the
 # `expect` in any file `checks/banned-call-locations.toml` does not

@@ -7,8 +7,10 @@
 //!
 //! A wait that only real time can end takes a [`RealDeadline`] made
 //! here instead: a fake clock never ends such a wait, so the deadline
-//! is not a `Clock` method. This file is the only production code that
-//! reads the system's time directly, and [`RealDeadline`] is its one
+//! is not a `Clock` method. This file is the only production code
+//! that reads the system's time directly, apart from xtask's one
+//! budget timer (`crates/xtask/src/checks/budget.rs`), which does
+//! not depend on this crate, and [`RealDeadline`] is its one
 //! real-time deadline type.
 
 use std::sync::Arc;
