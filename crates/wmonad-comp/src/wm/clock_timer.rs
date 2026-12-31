@@ -144,6 +144,11 @@ impl<D: 'static> ClockTimer<D> {
             let mut inner = self.inner.borrow_mut();
             inner.check = check;
         }
+        // A check that cancelled the timer stays cancelled, whatever
+        // it said.
+        if self.inner.borrow().stopped {
+            return;
+        }
         match next {
             None => {
                 let (handle, timer) = {
@@ -345,6 +350,7 @@ mod tests {
         let (mut event_loop, timer, fires) = armed(Duration::from_secs(1), &clock);
         timer.cancel();
         clock.advance(Duration::from_secs(10));
+        timer.check(&mut ());
         turn(&mut event_loop);
         turn(&mut event_loop);
         assert_eq!(fires.borrow().as_slice(), &[]);
