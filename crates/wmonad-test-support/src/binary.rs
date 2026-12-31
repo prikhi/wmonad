@@ -134,7 +134,9 @@ impl Binary {
 
     /// Send `signal` to the compositor, and wait up to `wait` until its
     /// main thread has run the signal's handler and sleeps again, or
-    /// it has exited ([`Running::signal_handled`]).
+    /// it has exited ([`Running::signal_handled`]). The result says
+    /// which: true when it has exited, false when the handler
+    /// returned and the main thread sleeps again.
     ///
     /// # Errors
     ///
@@ -143,7 +145,7 @@ impl Binary {
         &mut self,
         signal: rustix::process::Signal,
         wait: Duration,
-    ) -> io::Result<()> {
+    ) -> io::Result<bool> {
         self.running.signal_handled(signal, wait)
     }
 

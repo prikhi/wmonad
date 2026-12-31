@@ -111,7 +111,13 @@ impl Running {
 
     /// Send `signal` to the child, and wait up to `wait` until the
     /// child's main thread has run the signal's handler and sleeps
-    /// again, or the child has exited.
+    /// again, or the child has exited. The result says which: true
+    /// when the child has exited, false when the handler returned
+    /// and the main thread sleeps again. This holds only for a child
+    /// whose main thread sleeps outside the event loop, as a hung
+    /// start does. A running session's main thread sleeps in epoll
+    /// inside its loop, so the wait does not hold there: a second
+    /// send can merge into the first or find the process gone.
     ///
     /// The kernel gives a signal sent to a process to its main thread
     /// when that thread can take it, as a sleeping thread can. While
@@ -128,7 +134,7 @@ impl Running {
     ///
     /// If sending the signal fails, the status has no state or mask, or
     /// the deadline passes, with the last status read.
-    pub fn signal_handled(&mut self, signal: Signal, wait: Duration) -> io::Result<()> {
+    pub fn signal_handled(&mut self, signal: Signal, wait: Duration) -> io::Result<bool> {
         let path = format!("/proc/{}/status", self.pid()?.as_raw_nonzero());
         self.signal(signal)?;
         let deadline = Instant::now() + wait;
@@ -136,7 +142,7 @@ impl Running {
         loop {
             // A child that the test reaped has no status at all.
             let Ok(status) = std::fs::read_to_string(&path) else {
-                return Ok(());
+                return Ok(true);
             };
             let read = signal_read(&status, signal.as_raw()).ok_or_else(|| {
                 io::Error::new(
@@ -144,8 +150,11 @@ impl Running {
                     format!("no state or mask in {status:?}"),
                 )
             })?;
-            if read.gone || (cleared && read.clear && read.asleep) {
-                return Ok(());
+            if read.gone {
+                return Ok(true);
+            }
+            if cleared && read.clear && read.asleep {
+                return Ok(false);
             }
             cleared |= read.clear;
             if Instant::now() >= deadline {
