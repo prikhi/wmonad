@@ -418,6 +418,22 @@ mod tests {
     }
 
     #[test]
+    fn waits_sigterm_then_sigint_report_their_names() {
+        raised_signals_report_their_names(&[
+            (signal_hook::consts::SIGTERM, "SIGTERM"),
+            (signal_hook::consts::SIGINT, "SIGINT"),
+        ]);
+    }
+
+    #[test]
+    fn waits_sighup_then_sigint_report_their_names() {
+        raised_signals_report_their_names(&[
+            (signal_hook::consts::SIGHUP, "SIGHUP"),
+            (signal_hook::consts::SIGINT, "SIGINT"),
+        ]);
+    }
+
+    #[test]
     fn sig_ign_reads_the_mask_of_its_line() {
         let status = "Name:\tcomp\nSigBlk:\t0000000000000002\nSigIgn:\t0000000000001001\n";
         assert_eq!(sig_ign(status), Some(0x1001));

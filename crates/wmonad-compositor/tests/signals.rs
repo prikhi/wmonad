@@ -8,6 +8,7 @@
 
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixListener;
+use std::os::unix::process::ExitStatusExt as _;
 use std::path::PathBuf;
 use std::process::ExitStatus;
 use std::time::Duration;
@@ -196,34 +197,51 @@ fn hung_compositor() -> (Binary, TempDir, UnixListener) {
     (compositor, scratch, listener)
 }
 
-/// A SIGINT after a SIGTERM ends a hung session at once with status
-/// 130: the SIGTERM only arms the forced exit, and the SIGINT takes
-/// it.
+/// Two SIGINTs end a hung session at once with status 130: the
+/// first arms the forced exit, and the second takes it.
 #[test]
-fn waits_sigterm_then_sigint_ends_a_hung_session_at_once() {
+fn waits_two_sigints_end_a_hung_session_with_130() {
     let (mut compositor, _scratch, _listener) = hung_compositor();
     compositor.socket(WAIT);
-    // The SIGINT goes only once the SIGTERM's handler has run, so
-    // the two do not merge into one.
-    let handler_exited = compositor
-        .signal_handled(Signal::TERM, WAIT)
-        .unwrap_or_else(|err| panic!("the SIGTERM to the compositor: {err}"));
-    assert!(!handler_exited, "the hung compositor exited after SIGTERM");
+    let exited = compositor
+        .signal_handled(Signal::INT, WAIT)
+        .unwrap_or_else(|err| panic!("the first SIGINT to the hung compositor: {err}"));
+    assert!(!exited, "the hung compositor exited after the first SIGINT");
     compositor
         .signal(Signal::INT)
-        .unwrap_or_else(|err| panic!("sending the SIGINT to the compositor: {err}"));
-    let exited = compositor.exited_within(WAIT);
+        .unwrap_or_else(|err| panic!("sending the second SIGINT to the hung compositor: {err}"));
     let status = assert_some(
-        &hint!("the hung compositor's exit, within the deadline, after SIGTERM then SIGINT")
+        &hint!("the hung compositor's exit, within the deadline, after two SIGINTs")
             .with(compositor.stderr()),
-        exited,
+        compositor.exited_within(WAIT),
     );
     assert_that(
-        &hint!("the hung compositor's exit status after SIGTERM then SIGINT"),
+        &hint!("the hung compositor's exit status after two SIGINTs"),
         &hint!("130, which is 128 plus SIGINT's 2"),
         &status,
         |status| status.code() == Some(130),
     );
+}
+
+/// A SIGINT after a SIGTERM leaves a hung session running: SIGTERM
+/// does not arm the forced exit, so the SIGINT only arms it. Only
+/// SIGKILL ends it here.
+#[test]
+fn waits_sigterm_then_sigint_leaves_a_hung_session_running() {
+    let (mut compositor, _scratch, _listener) = hung_compositor();
+    compositor.socket(WAIT);
+    let exited = compositor
+        .signal_handled(Signal::TERM, WAIT)
+        .unwrap_or_else(|err| panic!("the SIGTERM to the hung compositor: {err}"));
+    assert!(!exited, "the hung compositor exited after SIGTERM");
+    let exited = compositor
+        .signal_handled(Signal::INT, WAIT)
+        .unwrap_or_else(|err| panic!("the SIGINT to the hung compositor: {err}"));
+    assert!(
+        !exited,
+        "the hung compositor exited after SIGINT following SIGTERM"
+    );
+    kill_a_hung_compositor(&mut compositor);
 }
 
 /// Two SIGTERMs leave a hung session running: SIGTERM never forces
@@ -253,12 +271,26 @@ fn two_signals_leave_a_hung_session_running(name: &str, signal: Signal) {
             .unwrap_or_else(|err| panic!("the {name} to the hung compositor: {err}"));
         assert!(!exited, "the hung compositor exited after {name}");
     }
+    kill_a_hung_compositor(&mut compositor);
+}
+
+/// End a hung compositor with SIGKILL, which needs no handler, and
+/// check it died of signal 9.
+#[track_caller]
+fn kill_a_hung_compositor(compositor: &mut Binary) {
     compositor
         .signal(Signal::KILL)
         .unwrap_or_else(|err| panic!("sending SIGKILL to the hung compositor: {err}"));
-    assert_some!(
-        "the hung compositor's exit, within the deadline, after SIGKILL",
-        compositor.exited_within(WAIT)
+    let status = assert_some(
+        &hint!("the hung compositor's exit, within the deadline, after SIGKILL")
+            .with(compositor.stderr()),
+        compositor.exited_within(WAIT),
+    );
+    assert_that(
+        &hint!("the hung compositor's exit after SIGKILL"),
+        &hint!("death by signal 9"),
+        &status,
+        |status| status.signal() == Some(9),
     );
 }
 
