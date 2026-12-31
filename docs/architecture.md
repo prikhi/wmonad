@@ -209,8 +209,8 @@ the event loop stops, so a running build is killed, the log sinks
 flush and the control socket is removed. The compositor catches
 them with handlers, not a mask. Making the source clears any block
 the parent left on the calling thread, so a child starts with the
-default dispositions. A signal that arrives after the first changes
-nothing.
+default dispositions. A later signal changes nothing, because the
+handlers stay installed and nothing reads them after the loop stops.
 
 Decided: rollback catches a config that crashes or fails to load. It does
 not catch a config that loads fine but binds mod+q away or to nothing.

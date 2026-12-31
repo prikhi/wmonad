@@ -5,8 +5,8 @@
 //!
 //! It also holds the session's signal source. Handlers, not a mask,
 //! wake it. Making the source also clears any block the parent left
-//! on the calling thread, so a child starts with the default
-//! dispositions.
+//! on the calling thread, through nix's safe `sigprocmask`, so a
+//! handler can run and a child starts with the default dispositions.
 
 use std::fmt;
 use std::io::{self, ErrorKind, Read};
@@ -25,10 +25,10 @@ use nix::sys::signal::{SigSet, SigmaskHow, Signal, sigprocmask};
 /// a child starts with the default disposition for each of them. A
 /// handler is reset to the default on `exec`.
 ///
-/// The handlers stay installed until the process exits. A signal that
-/// arrives after the first only wakes the loop again, so teardown
-/// always finishes. Make the source before any other thread starts,
-/// so the handlers are installed early.
+/// The handlers stay installed until the process exits. A later
+/// signal changes nothing, because the handlers stay installed and
+/// nothing reads them after the loop stops. Make the source before
+/// any other thread starts, so the handlers are installed early.
 #[derive(Debug)]
 pub struct SessionSignals {
     sources: [Watched; 3],
@@ -43,7 +43,8 @@ struct Watched {
 
 /// Make the source for SIGINT, SIGTERM and SIGHUP, installing a
 /// handler for each. The handlers stay installed until the process
-/// exits.
+/// exits. A later signal changes nothing, because the handlers
+/// stay installed and nothing reads them after the loop stops.
 ///
 /// Making the source clears any block the parent left on the
 /// calling thread for each of them.
