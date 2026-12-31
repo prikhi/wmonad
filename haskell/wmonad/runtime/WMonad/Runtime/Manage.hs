@@ -403,9 +403,10 @@ steps config logFilter mayWarp now faults0 events start = go faults0 [] [] Nothi
                     )
                 )
         onThrow err = do
-            -- The error's message may throw too, so it is forced here, under a
-            -- guard of its own, and never later, in the answer's encoding.
-            shown <- liftIO (shownError err)
+            -- The error's message may throw or loop too, so it is forced here,
+            -- under a guard and a step budget of its own, and never later, in
+            -- the answer's encoding.
+            shown <- fromMaybe errorThrew <$> withinBudget budget (shownError err)
             pure (guardThrew shown, logged (logWith Error (target "wm.runtime") [Field "error" (TextValue shown), stepField] guardMessage))
     -- A step's records, newest first.
     logged = reverse . snd . runLogW logFilter
@@ -423,8 +424,8 @@ data Guard = Guard
     }
 
 {- | An error's message, forced whole, or 'errorThrew' when forcing it
-throws, a stack overflow included. Another asynchronous exception is
-thrown on, as 'forced' does.
+throws, a stack overflow included. Another asynchronous exception, such
+as the step budget's timeout, is thrown on, as 'forced' does.
 -}
 shownError :: SomeException -> IO Text.Text
 shownError err = fromRight errorThrew <$> forced (Text.pack (displayException err))

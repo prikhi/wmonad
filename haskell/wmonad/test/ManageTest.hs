@@ -8,7 +8,7 @@ module ManageTest (tests) where
 import Control.Arrow ((&&&))
 import Control.Concurrent (forkIO)
 import Control.Concurrent.STM (TBQueue, TMVar, atomically, flushTBQueue, lengthTBQueue, newEmptyTMVarIO, putTMVar, readTBQueue, retry, takeTMVar)
-import Control.Exception (AsyncException (StackOverflow), ErrorCall (ErrorCall), throw, toException)
+import Control.Exception (AsyncException (StackOverflow), ErrorCall (ErrorCall), Exception, throw, toException)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Kind (Type)
@@ -82,6 +82,8 @@ tests =
             , localOption (mkTimeout 10_000_000) $
                 testCase "a step that loops without allocating, built with -fno-omit-yields, is dropped at the config's step budget on the real clock" loopStrict
             , testCase "a step under the step budget on the real clock is kept" underRealBudget
+            , localOption (mkTimeout 10_000_000) $
+                testCase "a step whose error text loops is dropped, its diagnostic showing the guard's text, on the real clock" loopingErrorText
             , testCase "the real step timer waits a budget's milliseconds in microseconds" realTimer
             , testCase "a step at the config's step budget is kept, and one past it is dropped with an error record" pastConfigBudget
             , testCase "a step budget's diagnostic names the step and the budget" stepOverBudgetShape
@@ -911,3 +913,22 @@ newerCodeWithheld = do
     -- And at minor 6 the newer code goes out.
     current <- servedAt 6 101 defaultConfig{configStepBudget = budgetOf 100} [cycleOf 1 5 [connected, opened 1]]
     answerDiagnostics current @?= [[(CodeStepOverBudget, Just "an output's connection"), (CodeStepOverBudget, Just "a window's opening"), (CodeStepOverBudget, Just "the cycle's window commands")]]
+
+loopingErrorText :: Assertion
+loopingErrorText = do
+    -- Only the real timer can stop the error text's loop: the stand-in
+    -- runs a step whole. The budget of 1 s is far above any real step.
+    let config = (crowdedBorders (const (throw LoopingText))){configStepBudget = budgetOf 1000}
+    (end, sent) <- withinDeadline (pure "the cycle whose error text loops was not answered") (servedTimed config [cycleOf 1 5 [connected, opened 1, opened 2]])
+    end @?= Closed
+    commands <- assertMatch "the frames sent when an error's text loops" (matching "one answer" (\case [Finish (S.ManageFinish 1 commands _)] -> Just commands; _ -> Nothing)) sent
+    commands @?= coreCommands config placedOne <> [S.CommandDiagnostic (stepThrew "a window's opening" errorThrew)]
+
+-- | An exception whose text loops when it is shown.
+type LoopingText :: Type
+data LoopingText = LoopingText
+
+instance Show LoopingText where
+    show _ = if spinAllocating False then "never" else "shown"
+
+instance Exception LoopingText
