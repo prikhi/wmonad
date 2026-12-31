@@ -244,10 +244,10 @@ applyOp model op = case op of
     ViewToggle order tag -> fromRight model (viewToggle (hidingIn order) tag model)
     FocusShown order w -> fromRight model (focusShown order w model)
     StepShown order direction output -> maybe model (\w -> fromRight model (focusShown order w model)) (windowBesideOn order stepWrapping direction output model)
-    MoveToTag arrival departure tag w -> fromRight model (moveToTag arrival departure tag w model)
+    MoveToTag arrival departure tag w -> fromRight model (moveToTag arrival departure byShownOrder tag w model)
     MoveFocused direction move tag -> fromRight model (moveFocused direction move tag model)
-    ToggleTag arrival departure tag w -> fromRight model (toggleTag arrival departure tag w model)
-    CloseHere departure tag w -> case closeHere departure tag w model of
+    ToggleTag arrival departure tag w -> fromRight model (toggleTag arrival departure byShownOrder tag w model)
+    CloseHere departure tag w -> case closeHere departure byShownOrder tag w model of
         Right (StaysOpen after) -> after
         Right ClosesWindow -> removeWindow departure byShownOrder w model
         Left _ -> model

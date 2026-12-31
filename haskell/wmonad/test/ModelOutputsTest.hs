@@ -349,7 +349,7 @@ leavingPointed = do
     joined <- assertRight "the model that shows www beside term" (viewToggle testHiding wwwTag base)
     shown <- assertRight "the model with the five windows" (open termTag 4 joined >>= open wwwTag 2 >>= open wwwTag 3)
     withFiveOnTerm <- assertRight "the model with window 5 on term" (open termTag 5 shown)
-    withFive <- assertRight "the model with window 5 on both tags" (toggleTag (Arrival atEnd True) focusNeighbor wwwTag (window 5) withFiveOnTerm)
+    withFive <- assertRight "the model with window 5 on both tags" (toggleTag (Arrival atEnd True) focusNeighbor byShownOrder wwwTag (window 5) withFiveOnTerm)
     let onWindow :: (HasCallStack) => Word64 -> Model -> IO Model
         onWindow n m = assertRight "the model after the window takes the focus" (focusShown byShownOrder (window n) m)
         focusNow m = (pointedOn left m, outputFocus left m)
@@ -402,7 +402,7 @@ viewKeepsFocus = do
 visibleOnce :: IO ()
 visibleOnce = do
     withTwo <- assertRight "the model after window 2 opens on www" (insertWindow defaultArrival (window 2) (plainProps "two") wwwTag base)
-    both <- assertRight "the model after window 1 joins www" (toggleTag defaultArrival focusNeighbor wwwTag (window 1) withTwo)
+    both <- assertRight "the model after window 1 joins www" (toggleTag defaultArrival focusNeighbor byShownOrder wwwTag (window 1) withTwo)
     withThree <- assertRight "the model after window 3 opens on term" (insertWindow defaultArrival (window 3) (plainProps "three") termTag both)
     onWww <- assertRight "the model after the view of www" (viewTag wwwTag withThree)
     wwwFirst <- assertRight "the model that shows term after www" (viewToggle testHiding termTag onWww)
