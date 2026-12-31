@@ -230,15 +230,15 @@ fn waits_two_sigints_end_a_hung_session_with_130() {
 fn waits_sigterm_then_sigint_leaves_a_hung_session_running() {
     let (mut compositor, _scratch, _listener) = hung_compositor();
     compositor.socket(WAIT);
-    let exited = compositor
+    let term_exited = compositor
         .signal_handled(Signal::TERM, WAIT)
         .unwrap_or_else(|err| panic!("the SIGTERM to the hung compositor: {err}"));
-    assert!(!exited, "the hung compositor exited after SIGTERM");
-    let exited = compositor
+    assert!(!term_exited, "the hung compositor exited after SIGTERM");
+    let int_exited = compositor
         .signal_handled(Signal::INT, WAIT)
         .unwrap_or_else(|err| panic!("the SIGINT to the hung compositor: {err}"));
     assert!(
-        !exited,
+        !int_exited,
         "the hung compositor exited after SIGINT following SIGTERM"
     );
     kill_a_hung_compositor(&mut compositor);
