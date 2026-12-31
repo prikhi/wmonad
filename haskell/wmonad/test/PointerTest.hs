@@ -77,6 +77,7 @@ tests =
                 [ testCase "a compositor too old for the focus command gets none, once logged, and the model still moves" focusWithheld
                 , testCase "a cycle's answer warps once, from the focus it started with to the focus at its end" warpOfWholeCycle
                 , testCase "a joining WM's first cycle never warps, whatever it replays" firstCycleNeverWarps
+                , testCase "a warp that throws is dropped with an error record, and the rest of the answer goes out" throwingWarpDropped
                 ]
         ]
 
@@ -399,3 +400,20 @@ firstCycleNeverWarps = for_ [middle, followOutputFocus] $ \warp -> do
     warpsIn first @?= []
     -- Positive control: a later cycle that moves the focus to another output warps.
     assertLength "the warps of a later cycle that moves the focus to another output" 1 (warpsIn later)
+
+throwingWarpDropped :: Assertion
+throwingWarpDropped = do
+    let throwing = Warp{warpName = warpName middle, warpPick = \_ -> error "the warp throws"}
+        answers warp = withFakeCompositor defaultConfig{configWarp = warp} $ \fake -> do
+            setLogFilter fake (L.LogFilterSet 1 L.ThresholdError [])
+            _ <- assertRight "the first answer" =<< manageCyclePointer fake farOnWire [connected, opened 1]
+            second <- assertRight "the answer that warps" =<< manageCyclePointer fake farOnWire [opened 2]
+            pure (fake, second)
+    (fake, second) <- servedResult <$> answers throwing
+    warpsIn second @?= []
+    -- The rest of the answer goes out: the keyboard goes to window 2.
+    [focus | S.CommandFocus focus <- second] @?= [I.Focus (Just 2) False]
+    logRecords fake >>= (@?= 1)
+    -- Positive control: a warp that does not throw goes out with the same answer.
+    (_, warped) <- servedResult <$> answers middle
+    warpsIn warped @?= [(330, 400)]

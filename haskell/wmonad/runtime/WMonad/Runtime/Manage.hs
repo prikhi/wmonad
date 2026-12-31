@@ -288,35 +288,44 @@ that throws is dropped, with its records and an error record, and the
 next starts from the model before it. The commands are those of the
 last step that ran, or, when none ran, those of the model as it stands.
 When the answer may warp, it ends with the warp 'answerWarp' gives for
-the steps that ran.
+the steps that ran. A warp that throws is dropped, with an error record,
+and the answer goes without one.
 -}
 steps :: (IOE :> es) => Config -> Filter -> Bool -> [Event] -> Model -> Eff es (Model, [Effect], [LogRecord])
 steps config logFilter mayWarp events start = go [] Nothing [] events start
   where
     go records latest ran [] model = case latest of
-        Just effects -> pure (model, effects <> [warp | mayWarp, Just warp <- [answerWarp config start (reverse ran)]], reverse records)
+        Just effects
+            | mayWarp -> do
+                warped <- guarded "the answer's warp threw; the answer goes without it" (forceStep ((model, maybe [] pure (answerWarp config start (reverse ran))), []))
+                pure $ case warped of
+                    Right ((_, warp), _) -> (model, effects <> warp, reverse records)
+                    Left threw -> (model, effects, reverse (threw <> records))
+            | otherwise -> pure (model, effects, reverse records)
         Nothing -> do
-            current <- guarded (forceStep ((model, commands config model), []))
+            current <- guarded stepThrew (forceStep ((model, commands config model), []))
             pure $ case current of
                 Right ((_, effects), _) -> (model, effects, reverse records)
                 Left threw -> (model, [], reverse (threw <> records))
     go records latest ran (event@(Event _ kind) : rest) model = do
-        stepped <- guarded (forceStep (runLogW logFilter (update config event model)))
+        stepped <- guarded stepThrew (forceStep (runLogW logFilter (update config event model)))
         case stepped of
             Right ((model', effects), made) -> go (reverse made <> records) (Just effects) ((kind, model') : ran) rest model'
             Left threw -> go (threw <> records) latest ran rest model
-    -- The step's result, or the error record of its throw, newest first.
-    guarded step = do
+    stepThrew :: Text.Text
+    stepThrew = "an event's step threw; it is dropped"
+    -- The step's result, or the error record of its throw, with the message, newest first.
+    guarded message step = do
         result <- try (liftIO step)
         case result of
             Right ok -> pure (Right ok)
             Left (err :: SomeException)
-                | Just StackOverflow <- fromException err -> pure (Left (threwRecord err))
+                | Just StackOverflow <- fromException err -> pure (Left (threwRecord message err))
                 | Just (_ :: SomeAsyncException) <- fromException err -> liftIO (throwIO err)
-                | otherwise -> pure (Left (threwRecord err))
-    threwRecord err =
+                | otherwise -> pure (Left (threwRecord message err))
+    threwRecord message err =
         reverse . snd . runLogW logFilter $
-            logWith Error (target "wm.runtime") [Field "error" (TextValue (Text.pack (displayException err)))] "an event's step threw; it is dropped"
+            logWith Error (target "wm.runtime") [Field "error" (TextValue (Text.pack (displayException err)))] message
 
 {- | The step's model, every command and the spine of its record list
 evaluated, so a throw happens here. Each record's contents are forced
