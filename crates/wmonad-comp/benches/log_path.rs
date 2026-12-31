@@ -27,7 +27,7 @@ use test_assert::{assert_ok, hint};
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::Layer as _;
 use tracing_subscriber::layer::SubscriberExt;
-use wmonad_comp::clock::{Clock, SystemClock};
+use wmonad_comp::clock::{Clock, RealDeadline, SystemClock};
 use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{
     Caps, Change, Directives, Draft, FloodPolicy, Follow, Follower, FollowerId, Hub, HubLayer,
@@ -98,11 +98,10 @@ impl Flood {
             let hub = Arc::clone(hub);
             let stop = Arc::clone(&stop);
             move || {
-                let clock = SystemClock::new();
                 while !stop.load(Ordering::Relaxed) {
                     // A spin, not a sleep: a sleep wakes far too late.
-                    let next = clock.mono() + LINE_GAP;
-                    while clock.mono() < next {}
+                    let deadline = RealDeadline::after(LINE_GAP);
+                    while !deadline.passed() {}
                     let line = Draft::new(Level::Info, target.clone(), "a line".to_owned());
                     hub.record(Process::Wm, line);
                 }
