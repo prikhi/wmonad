@@ -402,6 +402,36 @@ impl Client {
         client
     }
 
+    /// [`Client::connect_to`], giving up after `wait` for the first
+    /// roundtrip. The roundtrip polls without a bound, so a compositor
+    /// that never answers hangs it; the connection runs on a thread of
+    /// its own and this waits on it.
+    ///
+    /// # Panics
+    ///
+    /// At the deadline, naming the wait, or when the connection ends in
+    /// a panic of its thread.
+    #[must_use]
+    #[track_caller]
+    pub fn connect_to_waiting(path: &Path, wait: Duration) -> Self {
+        let (done, finished) = std::sync::mpsc::channel();
+        let owned = path.to_path_buf();
+        std::thread::spawn(move || {
+            done.send(Self::connect_to(&owned)).unwrap_or_default();
+        });
+        match finished.recv_timeout(wait) {
+            Ok(client) => client,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!(
+                "the Wayland connection to {} had not finished after {wait:?}",
+                path.display()
+            ),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => panic!(
+                "the Wayland connection to {} ended in a panic of its thread",
+                path.display()
+            ),
+        }
+    }
+
     /// Wait until the compositor in another process has handled what the
     /// client sent, and handle what it sent back.
     ///

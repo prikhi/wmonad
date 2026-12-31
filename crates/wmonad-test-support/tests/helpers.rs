@@ -279,6 +279,145 @@ fn waits_ask_waiting_names_what_arrived_before_a_close() {
     assert_contains!("the failure's message", r#"{\"rep"#, message);
 }
 
+/// The text of a caught panic, which `assert_err!` takes as its error.
+#[track_caller]
+fn panic_text<T: std::fmt::Debug>(outcome: Result<T, Box<dyn std::any::Any + Send>>) -> String {
+    let failed = assert_err!("the outcome that panicked", outcome);
+    assert_some!(
+        "the panic's message, as a text",
+        failed.downcast_ref::<String>()
+    )
+    .clone()
+}
+
+#[test]
+fn waits_binary_ask_waiting_returns_the_reply_of_another_thread() {
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "exec sleep 60"]);
+    });
+    let socket = Listening::start();
+    let server = socket.answering(b"{\"reply\":\"version\"}\n");
+    let mut control = Control::connect(&socket.path);
+    let reply = binary.ask_waiting(
+        &mut control,
+        r#"{"request":"version"}"#,
+        Duration::from_secs(10),
+        Duration::from_secs(10),
+        || String::new(),
+    );
+    assert_eq!(reply, json!({"reply": "version"}));
+    assert_eq!(
+        server.join().expect("the server ran"),
+        "{\"request\":\"version\"}\n"
+    );
+}
+
+#[test]
+fn waits_binary_ask_waiting_names_a_still_running_compositor_and_its_stderr() {
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "echo still-here >&2; exec sleep 60"]);
+    });
+    let socket = Listening::start();
+    let mut control = Control::connect(&socket.path);
+    // Take the client and never answer it.
+    let _held = socket.listener.accept().expect("accept");
+    let message = panic_text(panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        binary.ask_waiting(
+            &mut control,
+            r#"{"request":"version"}"#,
+            Duration::from_millis(50),
+            Duration::from_millis(200),
+            || "the host's stderr:\nHOST".to_owned(),
+        )
+    })));
+    assert_contains!(
+        "the failure's message",
+        "still runs and answered nothing",
+        &message
+    );
+    assert_contains!("the failure's message", "its stderr:", &message);
+    assert_contains!("the failure's message", "still-here", &message);
+    assert_contains!(
+        "the failure's message",
+        "the host's stderr:\nHOST",
+        &message
+    );
+}
+
+#[test]
+fn waits_binary_ask_waiting_names_a_compositor_that_went_away_and_its_stderr() {
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "echo went-away-stderr >&2; exit 3"]);
+    });
+    let socket = Listening::start();
+    let server = socket.answering(b"");
+    let mut control = Control::connect(&socket.path);
+    let message = panic_text(panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        binary.ask_waiting(
+            &mut control,
+            r#"{"request":"version"}"#,
+            Duration::from_secs(10),
+            Duration::from_secs(10),
+            || String::new(),
+        )
+    })));
+    server.join().expect("the server ran");
+    assert_contains!(
+        "the failure's message",
+        "went away (exit status: 3)",
+        &message
+    );
+    assert_contains!("the failure's message", "went-away-stderr", &message);
+}
+
+#[test]
+fn waits_binary_connect_waiting_names_a_still_running_compositor_and_its_stderr() {
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "echo connect-still-here >&2; exec sleep 60"]);
+    });
+    let dir = assert_ok!("the scratch folder", tempfile::tempdir());
+    let path = dir.path().join("wayland.sock");
+    let _listener = assert_ok!("the listening socket", UnixListener::bind(&path));
+    let message = panic_text(panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        binary.connect_waiting(
+            &path,
+            Duration::from_millis(200),
+            Duration::from_millis(200),
+            || String::new(),
+        )
+    })));
+    assert_contains!(
+        "the failure's message",
+        "still runs and answered nothing",
+        &message
+    );
+    assert_contains!("the failure's message", "connect-still-here", &message);
+}
+
+#[test]
+fn waits_binary_connect_waiting_names_a_compositor_that_went_away_and_its_stderr() {
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "echo connect-went-away >&2; exit 3"]);
+    });
+    let dir = assert_ok!("the scratch folder", tempfile::tempdir());
+    let path = dir.path().join("wayland.sock");
+    let _listener = assert_ok!("the listening socket", UnixListener::bind(&path));
+    let message = panic_text(panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        binary.connect_waiting(
+            &path,
+            Duration::from_millis(200),
+            Duration::from_secs(10),
+            || String::new(),
+        )
+    })));
+    assert_contains!(
+        "the failure's message",
+        "went away (exit status: 3)",
+        &message
+    );
+    assert_contains!("the failure's message", "connect-went-away", &message);
+}
+
 #[test]
 fn a_cleared_command_keeps_only_the_test_time_zone_and_the_kept_variables() {
     // Positive control: the test's own process has a HOME to drop.
