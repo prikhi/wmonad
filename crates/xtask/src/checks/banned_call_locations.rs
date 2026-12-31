@@ -465,137 +465,445 @@ enum Exception {
 }
 
 /// Each place that names the lint or a group holding it in `text`, at
-/// its first line. Comment lines and the code after a `//` on a line
-/// are not read as attributes. An attribute spans lines up to its
-/// closing `]`.
+/// its first line. The walk is lexical, not line based: strings,
+/// byte strings, char literals, raw strings and comments are
+/// skipped whole, so a `#`, a quote or a `//` inside one is never
+/// read as code. Whitespace and comments between the tokens of an
+/// attribute are separators, so `clippy :: disallowed_methods`,
+/// `# [expect` and `# ![expect` name the lint as surely as the
+/// joined spellings do. An attribute runs to its closing `]`, or
+/// to the end of the text when it never closes.
 fn exceptions(text: &str) -> Vec<Exception> {
-    // Blank comment lines and drop the comment after a `//`, keeping
-    // every line, so a line number in the result is still `text`'s.
-    let mut code = String::new();
-    for line in text.lines() {
-        if !line.trim_start().starts_with("//") {
-            code.push_str(line.split("//").next().unwrap_or(line));
-        }
-        code.push('\n');
-    }
-    let bytes = code.as_bytes();
+    let bytes = text.as_bytes();
     let mut found = Vec::new();
     let mut i = 0;
-    while let Some(at) = next_hash_outside_string(&code, i) {
-        // A helper that hands back a place already passed makes no
-        // progress; stop instead of rescanning it.
-        if at < i {
-            break;
-        }
-        let inner = bytes.get(at + 1) == Some(&b'!');
-        let bracket = if inner { at + 2 } else { at + 1 };
-        if bytes.get(bracket) != Some(&b'[') {
-            i = at.checked_add(1).unwrap_or(at);
+    while i < bytes.len() {
+        if is_comment_start(bytes, i) {
+            i = skip_comment(bytes, i);
             continue;
         }
-        let end = attribute_end(bytes, bracket);
-        let attribute = code.get(at..end).unwrap_or("");
-        if let Some(exception) = classify(attribute, inner, line_of(&code, at)) {
-            found.push(exception);
+        if let Some(end) = literal_end(bytes, i) {
+            i = end;
+            continue;
         }
-        // Past the attribute, and past `at` when it gave no end.
-        i = end.max(at.checked_add(1).unwrap_or(at));
+        if bytes[i] == b'#'
+            && let Some((inner, bracket)) = attribute_head(bytes, i)
+        {
+            let (tokens, end) = attribute_tokens(bytes, bracket);
+            if let Some(exception) = classify(&tokens, inner, line_of(text, i)) {
+                found.push(exception);
+            }
+            i = end;
+            continue;
+        }
+        i += 1;
     }
     found
 }
 
-/// Whether a byte walk is inside a string, and whether the last
-/// byte was an escape in one.
-struct StringState {
-    in_string: bool,
-    escaped: bool,
+/// One token of an attribute, as far as naming the lint needs.
+#[derive(Debug, PartialEq, Eq)]
+enum Token {
+    /// An identifier, raw identifiers without their `r#`.
+    Ident(String),
+    /// A string literal, its text between the quotes.
+    Str(String),
+    /// `::`.
+    ColonColon,
+    /// `(`.
+    LParen,
+    /// `)`.
+    RParen,
+    /// `,`.
+    Comma,
+    /// `=`.
+    Eq,
+    /// `[`.
+    LBracket,
+    /// `]`.
+    RBracket,
+    /// Anything else, one byte or one literal.
+    Other,
 }
 
-impl StringState {
-    const fn new() -> Self {
-        Self {
-            in_string: false,
-            escaped: false,
+/// The byte just past the comment at `i`, a `//` line or a nested
+/// `/* */` block. `i` is a comment start.
+fn skip_comment(bytes: &[u8], i: usize) -> usize {
+    if bytes.get(i + 1) == Some(&b'/') {
+        let mut end = i + 2;
+        while end < bytes.len() && bytes[end] != b'\n' {
+            end += 1;
         }
+        return end;
     }
-
-    /// Advance over `byte`: true when it is in a string, its
-    /// opening and closing quotes included.
-    const fn step(&mut self, byte: u8) -> bool {
-        if self.in_string {
-            if self.escaped {
-                self.escaped = false;
-            } else if byte == b'\\' {
-                self.escaped = true;
-            } else if byte == b'"' {
-                self.in_string = false;
-            }
-            true
-        } else {
-            self.in_string = byte == b'"';
-            byte == b'"'
-        }
-    }
-}
-
-/// The next `#` at or after `from` that is not in a string, or `None`.
-fn next_hash_outside_string(code: &str, from: usize) -> Option<usize> {
-    let mut state = StringState::new();
-    for (i, &byte) in code.as_bytes().iter().enumerate().skip(from) {
-        if state.step(byte) {
-            continue;
-        }
-        if byte == b'#' {
-            return Some(i);
-        }
-    }
-    None
-}
-
-/// The byte just past the `]` matching the `[` at `bracket`, or the
-/// end of the text when it never closes. Strings inside are skipped,
-/// so a `]` in a reason does not close the attribute. A `bracket`
-/// that is no `[` gives `bracket` back.
-fn attribute_end(bytes: &[u8], bracket: usize) -> usize {
-    if bytes.get(bracket) != Some(&b'[') {
-        return bracket;
-    }
-    let mut depth = 0;
-    let mut state = StringState::new();
-    for (i, &byte) in bytes.iter().enumerate().skip(bracket) {
-        if state.step(byte) {
-            continue;
-        }
-        if byte == b'[' {
+    let mut depth = 1;
+    let mut end = i + 2;
+    while end < bytes.len() && depth > 0 {
+        if bytes.get(end) == Some(&b'/') && bytes.get(end + 1) == Some(&b'*') {
             depth += 1;
-        } else if byte == b']' {
+            end += 2;
+        } else if bytes.get(end) == Some(&b'*') && bytes.get(end + 1) == Some(&b'/') {
             depth -= 1;
-            if depth == 0 {
-                return i.checked_add(1).unwrap_or(bytes.len());
+            end += 2;
+        } else {
+            end += 1;
+        }
+    }
+    end
+}
+
+/// Whether a comment starts at `i`.
+fn is_comment_start(bytes: &[u8], i: usize) -> bool {
+    bytes[i] == b'/' && matches!(bytes.get(i + 1), Some(b'/' | b'*'))
+}
+
+/// The length, in bytes, of the whitespace character at `i`, or 0.
+fn whitespace_len(bytes: &[u8], i: usize) -> usize {
+    match bytes.get(i) {
+        Some(b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) => 1,
+        Some(byte) if *byte >= 0x80 => {
+            let len = utf8_len(bytes, i);
+            if len == 0 {
+                0
+            } else if std::str::from_utf8(&bytes[i..i + len])
+                .ok()
+                .and_then(|text| text.chars().next())
+                .is_some_and(char::is_whitespace)
+            {
+                len
+            } else {
+                0
             }
+        }
+        _ => 0,
+    }
+}
+
+/// The length, in bytes, of the UTF-8 character at `i`, or 0 when
+/// the lead byte names no multi-byte character. The text is `&str`,
+/// so a lead byte names a valid character.
+fn utf8_len(bytes: &[u8], i: usize) -> usize {
+    match bytes.get(i) {
+        Some(0xC2..=0xDF) => 2,
+        Some(0xE0..=0xEF) => 3,
+        Some(0xF0..=0xF4) => 4,
+        _ => 0,
+    }
+}
+
+/// Skip whitespace and comments from `i`.
+fn skip_ws_and_comments(bytes: &[u8], mut i: usize) -> usize {
+    loop {
+        let len = whitespace_len(bytes, i);
+        if len > 0 {
+            i += len;
+        } else if i < bytes.len() && is_comment_start(bytes, i) {
+            i = skip_comment(bytes, i);
+        } else {
+            return i;
+        }
+    }
+}
+
+/// Whether `i` is inside an identifier, so a `b`, `r` or `br` there
+/// is no literal prefix.
+fn inside_identifier(bytes: &[u8], i: usize) -> bool {
+    i > 0
+        && bytes
+            .get(i - 1)
+            .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_' || *byte >= 0x80)
+}
+
+/// The `(hashes, quote)` of a raw string whose prefix ends at `i`,
+/// or `None` when no quote follows the hashes.
+fn raw_start(bytes: &[u8], i: usize) -> Option<(usize, usize)> {
+    let mut hashes = 0;
+    while bytes.get(i + hashes) == Some(&b'#') {
+        hashes += 1;
+    }
+    (bytes.get(i + hashes) == Some(&b'"')).then_some((hashes, i + hashes))
+}
+
+/// The byte just past the raw string opening at `quote` with
+/// `hashes` hashes, or the end of the text when it never closes.
+fn skip_raw(bytes: &[u8], quote: usize, hashes: usize) -> usize {
+    let mut i = quote + 1;
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            let mut count = 0;
+            while bytes.get(i + 1 + count) == Some(&b'#') {
+                count += 1;
+            }
+            if count == hashes {
+                return i + 1 + hashes;
+            }
+        }
+        i += 1;
+    }
+    bytes.len()
+}
+
+/// The byte just past the string opening at `quote`, or the end of
+/// the text when it never closes. An escape hides the next byte,
+/// so an escaped quote does not close it.
+const fn skip_string(bytes: &[u8], quote: usize) -> usize {
+    let mut i = quote + 1;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            i += 2;
+        } else if bytes[i] == b'"' {
+            return i + 1;
+        } else {
+            i += 1;
         }
     }
     bytes.len()
 }
 
+/// The byte just past the char literal opening at `quote`, or
+/// `None` when `quote` opens a lifetime instead: a char literal
+/// holds one character, an escape, then a closing quote.
+fn char_end(bytes: &[u8], quote: usize) -> Option<usize> {
+    let mut i = quote + 1;
+    if bytes.get(i) == Some(&b'\\') {
+        i += 1;
+        if bytes.get(i) == Some(&b'u') && bytes.get(i + 1) == Some(&b'{') {
+            i += 2;
+            while bytes.get(i) != Some(&b'}') {
+                i = i.checked_add(1)?;
+            }
+            i += 1;
+        } else if bytes.get(i) == Some(&b'x') {
+            i += 1;
+            for _ in 0..2 {
+                if bytes.get(i).is_some_and(u8::is_ascii_hexdigit) {
+                    i += 1;
+                }
+            }
+        } else {
+            i = i.checked_add(1)?;
+        }
+    } else {
+        i += utf8_len(bytes, i).max(1);
+    }
+    (bytes.get(i) == Some(&b'\'')).then_some(i + 1)
+}
+
+/// The byte just past the literal starting at `i`, or `None` when
+/// no literal starts there.
+fn literal_end(bytes: &[u8], i: usize) -> Option<usize> {
+    if bytes[i] == b'"' {
+        return Some(skip_string(bytes, i));
+    }
+    if bytes[i] == b'\'' {
+        return char_end(bytes, i);
+    }
+    if inside_identifier(bytes, i) {
+        return None;
+    }
+    if bytes[i] == b'b' && bytes.get(i + 1) == Some(&b'"') {
+        return Some(skip_string(bytes, i + 1));
+    }
+    if bytes[i] == b'b' && bytes.get(i + 1) == Some(&b'\'') {
+        return char_end(bytes, i + 1);
+    }
+    if bytes[i] == b'b'
+        && bytes.get(i + 1) == Some(&b'r')
+        && let Some((hashes, quote)) = raw_start(bytes, i + 2)
+    {
+        return Some(skip_raw(bytes, quote, hashes));
+    }
+    if bytes[i] == b'r'
+        && let Some((hashes, quote)) = raw_start(bytes, i + 1)
+    {
+        return Some(skip_raw(bytes, quote, hashes));
+    }
+    None
+}
+
+/// The string literal starting at `i`, as its text and the byte
+/// just past it, or `None` when no string starts there. A char
+/// literal or a byte literal is not a string.
+fn string_token(bytes: &[u8], i: usize) -> Option<(String, usize)> {
+    if bytes[i] == b'"' {
+        let end = skip_string(bytes, i);
+        let close = end.checked_sub(1)?;
+        let text = if bytes.get(close) == Some(&b'"') {
+            &bytes[i + 1..close]
+        } else {
+            &bytes[i + 1..]
+        };
+        return Some((String::from_utf8_lossy(text).into_owned(), end));
+    }
+    if inside_identifier(bytes, i) {
+        return None;
+    }
+    let prefix = if bytes[i] == b'b'
+        && bytes.get(i + 1) == Some(&b'r')
+        && let Some((hashes, quote)) = raw_start(bytes, i + 2)
+    {
+        (hashes, quote)
+    } else if bytes[i] == b'r'
+        && let Some((hashes, quote)) = raw_start(bytes, i + 1)
+    {
+        (hashes, quote)
+    } else {
+        return None;
+    };
+    let end = skip_raw(bytes, prefix.1, prefix.0);
+    let close = end.checked_sub(1 + prefix.0)?;
+    let text = if bytes.get(close) == Some(&b'"') {
+        &bytes[prefix.1 + 1..close]
+    } else {
+        &bytes[prefix.1 + 1..]
+    };
+    Some((String::from_utf8_lossy(text).into_owned(), end))
+}
+
+/// Whether an attribute starts at the `#` at `i`: after whitespace
+/// and comments, an optional `!`, then `[`. Gives whether it is
+/// inner and where the `[` stands.
+fn attribute_head(bytes: &[u8], i: usize) -> Option<(bool, usize)> {
+    let mut at = skip_ws_and_comments(bytes, i + 1);
+    let mut inner = false;
+    if bytes.get(at) == Some(&b'!') {
+        inner = true;
+        at = skip_ws_and_comments(bytes, at + 1);
+    }
+    (bytes.get(at) == Some(&b'[')).then_some((inner, at))
+}
+
+/// The tokens inside the attribute whose `[` stands at `bracket`,
+/// and the byte just past its closing `]`, or the end of the text
+/// when it never closes. Brackets nest; literals and comments are
+/// skipped whole, so a `]` in a reason does not close it.
+fn attribute_tokens(bytes: &[u8], bracket: usize) -> (Vec<Token>, usize) {
+    let mut tokens = Vec::new();
+    let mut depth = 1;
+    let mut i = bracket + 1;
+    while i < bytes.len() {
+        i = skip_ws_and_comments(bytes, i);
+        if i >= bytes.len() {
+            break;
+        }
+        match bytes[i] {
+            b'[' => {
+                depth += 1;
+                tokens.push(Token::LBracket);
+                i += 1;
+            }
+            b']' => {
+                depth -= 1;
+                i += 1;
+                if depth == 0 {
+                    return (tokens, i);
+                }
+                tokens.push(Token::RBracket);
+            }
+            b'"' | b'b' | b'r' if string_token(bytes, i).is_some() => {
+                if let Some((text, end)) = string_token(bytes, i) {
+                    tokens.push(Token::Str(text));
+                    i = end;
+                } else {
+                    i += 1;
+                }
+            }
+            b'\'' | b'b' | b'r' if literal_end(bytes, i).is_some() => {
+                if let Some(end) = literal_end(bytes, i) {
+                    i = end;
+                } else {
+                    i += 1;
+                }
+                tokens.push(Token::Other);
+            }
+            b':' if bytes.get(i + 1) == Some(&b':') => {
+                tokens.push(Token::ColonColon);
+                i += 2;
+            }
+            b'(' => {
+                tokens.push(Token::LParen);
+                i += 1;
+            }
+            b')' => {
+                tokens.push(Token::RParen);
+                i += 1;
+            }
+            b',' => {
+                tokens.push(Token::Comma);
+                i += 1;
+            }
+            b'=' => {
+                tokens.push(Token::Eq);
+                i += 1;
+            }
+            _ if is_ident_start(bytes, i) => {
+                let (name, end) = ident(bytes, i);
+                tokens.push(Token::Ident(name));
+                i = end;
+            }
+            _ => {
+                tokens.push(Token::Other);
+                i += 1;
+            }
+        }
+    }
+    (tokens, i)
+}
+
+/// Whether an identifier starts at `i`.
+fn is_ident_start(bytes: &[u8], i: usize) -> bool {
+    bytes
+        .get(i)
+        .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_' || *byte >= 0x80)
+}
+
+/// The identifier at `i`, as its name and the byte just past it.
+/// A raw identifier `r#name` gives `name`.
+fn ident(bytes: &[u8], i: usize) -> (String, usize) {
+    let start =
+        if bytes[i] == b'r' && bytes.get(i + 1) == Some(&b'#') && is_ident_start(bytes, i + 2) {
+            i + 2
+        } else {
+            i
+        };
+    let mut end = start;
+    while bytes
+        .get(end)
+        .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_' || *byte >= 0x80)
+    {
+        end += 1;
+    }
+    (
+        String::from_utf8_lossy(&bytes[start..end]).into_owned(),
+        end,
+    )
+}
+
 /// What an attribute that names the lint or a group holding it is:
 /// an accepted outer `#[expect]` with a reason, or the form it took.
-/// `None` when it names neither.
-fn classify(attribute: &str, inner: bool, line: usize) -> Option<Exception> {
-    let names_lint = attribute.contains(LINT);
-    let group = GROUPS.iter().find(|group| attribute.contains(**group));
+/// `None` when it names neither. The path is matched token by
+/// token, so a name inside a string or a comment does not count.
+fn classify(tokens: &[Token], inner: bool, line: usize) -> Option<Exception> {
+    let mut names_lint = false;
+    let mut group: Option<&str> = None;
+    for window in tokens.windows(3) {
+        if let [Token::Ident(first), Token::ColonColon, Token::Ident(second)] = window {
+            let path = format!("{first}::{second}");
+            if path == LINT {
+                names_lint = true;
+            }
+            if group.is_none() {
+                group = GROUPS.iter().find(|candidate| **candidate == path).copied();
+            }
+        }
+    }
     if !names_lint && group.is_none() {
         return None;
     }
-    let first = attribute
-        .trim_start_matches('#')
-        .trim_start_matches('!')
-        .trim_start_matches('[')
-        .trim_start()
-        .split(|c: char| c == '(' || c.is_whitespace())
-        .next()
-        .unwrap_or_default()
-        .to_owned();
+    let first = match tokens.first() {
+        Some(Token::Ident(name)) => name.clone(),
+        _ => String::new(),
+    };
     if let Some(group) = group {
         return Some(Exception::BadForm {
             line,
@@ -604,7 +912,7 @@ fn classify(attribute: &str, inner: bool, line: usize) -> Option<Exception> {
     }
     if first == "expect" && !inner {
         return Some(
-            reason_of(attribute)
+            reason_of(tokens)
                 .and_then(|reason| {
                     reason
                         .split_once(": ")
@@ -629,14 +937,16 @@ fn classify(attribute: &str, inner: bool, line: usize) -> Option<Exception> {
     Some(Exception::BadForm { line, form })
 }
 
-/// The value of `reason = "..."` in `attribute`, or `None` when it
-/// has none.
-fn reason_of(attribute: &str) -> Option<String> {
-    let rest = attribute.split_once("reason")?.1.trim_start();
-    let rest = rest.strip_prefix('=')?.trim_start();
-    let rest = rest.strip_prefix('"')?;
-    let end = rest.find('"')?;
-    Some(rest.get(..end)?.to_owned())
+/// The value of `reason = "..."` in the attribute's tokens, or
+/// `None` when it has none.
+fn reason_of(tokens: &[Token]) -> Option<String> {
+    tokens.windows(3).find_map(|window| {
+        if let [Token::Ident(name), Token::Eq, Token::Str(value)] = window {
+            (name == "reason").then(|| value.clone())
+        } else {
+            None
+        }
+    })
 }
 
 #[cfg(test)]
@@ -1121,6 +1431,310 @@ mod tests {
             &[("lint", "clippy::disallowed_m\u{65}thods")],
         );
         assert_eq!(exceptions(&text), []);
+    }
+
+    /// The lint's path, spelled with an escape so this file never
+    /// holds it in full.
+    const LINT_TEXT: &str = "clippy::disallowed_m\u{65}thods";
+
+    /// The lint's path with spaces around `::`.
+    const LINT_SPACED: &str = concat!("clippy", " :: ", "disallowed_m\u{65}thods");
+
+    #[test]
+    fn an_allow_with_spaces_around_the_colons_is_refused() {
+        let found = with_extra(&format!("#[allow({LINT_SPACED})]\n"));
+        assert_matches!(
+            "the refusal of an allow with spaces around the colons",
+            found.as_slice(),
+            [BannedCallLocations::BadForm { form, .. }] if form == "allow"
+        );
+    }
+
+    #[test]
+    fn an_expect_with_a_space_between_hash_and_bracket_is_refused_when_unlisted() {
+        let found = with_extra(&format!(
+            "# [expect({LINT_TEXT}, reason = \"real time: x\")]\n"
+        ));
+        assert_matches!(
+            "the refusal of an expect with a space between hash and bracket",
+            found.as_slice(),
+            [BannedCallLocations::Unlisted { ban, .. }] if ban == "real time"
+        );
+    }
+
+    #[test]
+    fn an_inner_expect_with_a_space_between_hash_and_bang_is_refused() {
+        let found = with_extra(&format!(
+            "# ![expect({LINT_TEXT}, reason = \"real time: x\")]\n"
+        ));
+        assert_matches!(
+            "the refusal of an inner expect with a space between hash and bang",
+            found.as_slice(),
+            [BannedCallLocations::BadForm { form, .. }] if form == "inner expect"
+        );
+    }
+
+    #[test]
+    fn a_slash_slash_inside_a_string_does_not_hide_an_allow_after_it() {
+        let found = with_extra(&format!(
+            "const S: &str = \"http://x\"; #[allow({LINT_TEXT})]\n"
+        ));
+        assert_matches!(
+            "the refusal of an allow after a string holding a slash slash",
+            found.as_slice(),
+            [BannedCallLocations::BadForm { form, .. }] if form == "allow"
+        );
+    }
+
+    #[test]
+    fn a_char_holding_a_quote_does_not_hide_an_allow_after_it() {
+        let found = with_extra(&format!("const C: char = '\"'; #[allow({LINT_TEXT})]\n"));
+        assert_matches!(
+            "the refusal of an allow after a char holding a quote",
+            found.as_slice(),
+            [BannedCallLocations::BadForm { form, .. }] if form == "allow"
+        );
+    }
+
+    #[test]
+    fn a_raw_string_holding_a_quote_does_not_hide_an_allow_after_it() {
+        let found = with_extra(&format!(
+            "const S: &str = r#\"a \" b\"#; #[allow({LINT_TEXT})]\n"
+        ));
+        assert_matches!(
+            "the refusal of an allow after a raw string holding a quote",
+            found.as_slice(),
+            [BannedCallLocations::BadForm { form, .. }] if form == "allow"
+        );
+    }
+
+    #[test]
+    fn a_quote_inside_a_block_comment_does_not_hide_an_allow_after_it() {
+        let found = with_extra(&format!("/* \" */ #[allow({LINT_TEXT})]\n"));
+        assert_matches!(
+            "the refusal of an allow after a block comment holding a quote",
+            found.as_slice(),
+            [BannedCallLocations::BadForm { form, .. }] if form == "allow"
+        );
+    }
+
+    #[test]
+    fn a_spaced_expect_in_a_listed_file_passes() {
+        let clock = format!("#[expect({LINT_SPACED}, reason = \"real time: x\")]\n");
+        let found = assert_ok!(
+            "the run with a spaced expect in the listed clock file",
+            refusals(
+                &clippy(),
+                &data(),
+                &[
+                    (
+                        "crates/a/src/console.rs",
+                        &exception("console output", false)
+                    ),
+                    ("crates/a/src/clock.rs", &clock),
+                ]
+            )
+        );
+        assert_eq!(found, []);
+    }
+
+    #[test]
+    fn an_allow_after_a_byte_string_or_byte_char_is_refused() {
+        for prefix in ["const S: &[u8] = b\"http://x\"; ", "const C: u8 = b'\"'; "] {
+            let found = with_extra(&format!("{prefix}#[allow({LINT_TEXT})]\n"));
+            assert_matches!(
+                "the refusal of an allow after a byte literal",
+                found.as_slice(),
+                [BannedCallLocations::BadForm { form, .. }] if form == "allow"
+            );
+        }
+    }
+
+    #[test]
+    fn a_nested_block_comment_holds_the_attribute_it_wraps() {
+        let text = format!("/* /* \" */ #[allow({LINT_TEXT})] */ fn f() {{}}\n");
+        assert_eq!(exceptions(&text), []);
+        let after = format!("/* /* \" */ */ #[allow({LINT_TEXT})]\n");
+        assert_eq!(
+            exceptions(&after),
+            [Exception::BadForm {
+                line: 1,
+                form: "allow".to_owned()
+            }]
+        );
+    }
+
+    #[test]
+    fn a_block_comment_between_tokens_does_not_hide_an_expect() {
+        let text = format!("#/*x*/[expect(/*y*/{LINT_TEXT}, reason = \"real time: x\")]\n");
+        assert_eq!(
+            exceptions(&text),
+            [Exception::Known("real time".to_owned(), 1)]
+        );
+    }
+
+    #[test]
+    fn whitespace_between_every_token_of_an_expect_is_accepted() {
+        let text = format!("#\n!\n[ expect ( {LINT_TEXT} , reason = \"real time: x\" ) ]\n");
+        // The bang makes it inner, so the spaced form is refused as
+        // inner even though every token is spaced.
+        assert_eq!(
+            exceptions(&text),
+            [Exception::BadForm {
+                line: 1,
+                form: "inner expect".to_owned()
+            }]
+        );
+        let spaced = format!("# [ expect ( {LINT_TEXT} , reason = \"real time: x\" ) ]\n");
+        assert_eq!(
+            exceptions(&spaced),
+            [Exception::Known("real time".to_owned(), 1)]
+        );
+    }
+
+    #[test]
+    fn a_lint_name_in_a_string_or_comment_inside_an_attribute_does_not_count() {
+        let text = format!("#[expect(clippy::other, reason = \"{LINT_TEXT}\")]\n");
+        assert_eq!(exceptions(&text), []);
+        let commented = format!("#[expect(/* {LINT_TEXT} */ clippy::other)]\n");
+        assert_eq!(exceptions(&commented), []);
+    }
+
+    #[test]
+    fn a_lifetime_before_an_allow_does_not_hide_it() {
+        let found = with_extra(&format!(
+            "fn f<'a>(x: &'a str) {{}} #[allow({LINT_TEXT})]\n"
+        ));
+        assert_matches!(
+            "the refusal of an allow after a lifetime",
+            found.as_slice(),
+            [BannedCallLocations::BadForm { form, .. }] if form == "allow"
+        );
+    }
+
+    #[test]
+    fn a_char_escape_before_an_allow_does_not_hide_it() {
+        for prefix in ["const C: char = '\\\''; ", "const C: char = '\\\\'; "] {
+            let found = with_extra(&format!("{prefix}#[allow({LINT_TEXT})]\n"));
+            assert_matches!(
+                "the refusal of an allow after a char escape",
+                found.as_slice(),
+                [BannedCallLocations::BadForm { form, .. }] if form == "allow"
+            );
+        }
+    }
+
+    #[test]
+    fn an_attribute_in_a_raw_string_or_block_comment_is_not_read() {
+        let text = format!("const S: &str = r#\"#[allow({LINT_TEXT})]\"#;\n");
+        assert_eq!(exceptions(&text), []);
+        let commented = format!("/* #[allow({LINT_TEXT})] */\n");
+        assert_eq!(exceptions(&commented), []);
+    }
+
+    #[test]
+    fn a_slash_slash_inside_a_reason_does_not_hide_the_expect() {
+        let text = format!("#[expect({LINT_TEXT}, reason = \"real time: a // b\")]\n");
+        assert_eq!(
+            exceptions(&text),
+            [Exception::Known("real time".to_owned(), 1)]
+        );
+    }
+
+    #[test]
+    fn a_group_with_spaces_around_the_colons_is_refused() {
+        let found = with_extra("#[allow(clippy :: a\u{6c}l)]\n");
+        assert_matches!(
+            "the refusal of an allow naming a spaced group",
+            found.as_slice(),
+            [BannedCallLocations::BadForm { form, .. }] if form.contains("clippy::all")
+        );
+    }
+
+    #[test]
+    fn a_cfg_attr_with_a_spaced_lint_is_refused() {
+        let found = with_extra(&format!(
+            "#[cfg_attr(all(), expect({LINT_SPACED}, reason = \"real time: x\"))]\n"
+        ));
+        assert_matches!(
+            "the refusal of a cfg_attr with a spaced lint",
+            found.as_slice(),
+            [BannedCallLocations::BadForm { form, .. }] if form == "cfg_attr"
+        );
+    }
+
+    #[test]
+    fn an_expect_with_a_raw_string_reason_is_accepted() {
+        let text = format!("#[expect({LINT_TEXT}, reason = r#\"real time: x\"#)]\n");
+        assert_eq!(
+            exceptions(&text),
+            [Exception::Known("real time".to_owned(), 1)]
+        );
+    }
+
+    #[test]
+    fn an_expect_with_an_escaped_quote_in_its_reason_is_accepted() {
+        let text = format!("#[expect({LINT_TEXT}, reason = \"real time: a \\\" b\")]\n");
+        assert_eq!(
+            exceptions(&text),
+            [Exception::Known("real time".to_owned(), 1)]
+        );
+    }
+
+    #[test]
+    fn raw_strings_with_more_hashes_and_byte_raw_strings_do_not_hide_an_allow() {
+        for prefix in [
+            "const S: &str = r##\"a \" b\"##; ",
+            "const S: &[u8] = br#\"a \" b\"#; ",
+        ] {
+            let found = with_extra(&format!("{prefix}#[allow({LINT_TEXT})]\n"));
+            assert_matches!(
+                "the refusal of an allow after a hashed raw string",
+                found.as_slice(),
+                [BannedCallLocations::BadForm { form, .. }] if form == "allow"
+            );
+        }
+    }
+
+    #[test]
+    fn char_escapes_naming_a_quote_do_not_hide_an_allow() {
+        for prefix in [
+            "const C: char = '\\u{22}'; ",
+            "const C: char = '\\x22'; ",
+            "const C: char = 'é'; ",
+        ] {
+            let found = with_extra(&format!("{prefix}#[allow({LINT_TEXT})]\n"));
+            assert_matches!(
+                "the refusal of an allow after a char escape naming a quote",
+                found.as_slice(),
+                [BannedCallLocations::BadForm { form, .. }] if form == "allow"
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_comment_inside_an_attribute_does_not_hide_the_expect() {
+        let text = format!("#[expect({LINT_TEXT}, // the ban\n reason = \"real time: x\")]\n");
+        assert_eq!(
+            exceptions(&text),
+            [Exception::Known("real time".to_owned(), 1)]
+        );
+    }
+
+    #[test]
+    fn a_longer_identifier_naming_the_lint_does_not_count() {
+        assert_eq!(
+            exceptions("#[allow(clippy::disallowed_m\u{65}thods_extra)]\n"),
+            []
+        );
+        let spaced = "#[allow(clippy :: disallowed_m\u{65}thods)]\n";
+        assert_eq!(
+            exceptions(spaced),
+            [Exception::BadForm {
+                line: 1,
+                form: "allow".to_owned()
+            }]
+        );
     }
 
     #[test]
