@@ -414,11 +414,7 @@ fn present_frames(comp: &Comp) {
 /// Present a frame on `output`, when it is still among `comp`'s
 /// outputs, and return whether it was presented.
 fn present_output(comp: &Comp, output: &Output) -> bool {
-    if comp
-        .outputs
-        .iter()
-        .any(|held| held.output.name() == output.name())
-    {
+    if comp.outputs.iter().any(|held| held.output == *output) {
         comp.send_frames(output, true);
         true
     } else {
@@ -441,7 +437,7 @@ mod tests {
 
     use smithay::output::{Mode, Output};
     use smithay::reexports::calloop::EventLoop;
-    use smithay::utils::{Physical, Size};
+    use smithay::utils::{Physical, Size, Transform};
 
     use super::{Headless, output_period, pace_outputs, present_output};
 
@@ -587,6 +583,34 @@ mod tests {
         assert!(
             present_output(&headless.session.comp, &outputs[1]),
             "the other output still presents"
+        );
+    }
+
+    #[test]
+    fn present_output_tells_same_named_outputs_apart() {
+        let mut headless = Headless::new(0).expect("headless");
+        let first = headless.session.comp.add_output(
+            "headless-1",
+            Size::<i32, Physical>::from((1920, 1080)),
+            Transform::Normal,
+            144_000,
+        );
+        let second = headless.session.comp.add_output(
+            "headless-1",
+            Size::<i32, Physical>::from((1920, 1080)),
+            Transform::Normal,
+            60_000,
+        );
+        assert!(present_output(&headless.session.comp, &first));
+        assert!(present_output(&headless.session.comp, &second));
+        assert!(headless.remove_output("headless-1"));
+        assert!(
+            !present_output(&headless.session.comp, &first),
+            "the removed output does not present, though another shares its name"
+        );
+        assert!(
+            present_output(&headless.session.comp, &second),
+            "the output still there presents"
         );
     }
 
