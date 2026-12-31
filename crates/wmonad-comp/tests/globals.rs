@@ -2,10 +2,12 @@
 //! real Wayland client of the headless compositor in the same process.
 
 use std::io::{Read as _, Write as _};
+use std::time::Duration;
 
 use test_assert::{assert_elem, assert_err, assert_ok, assert_one, assert_some};
 use wayland_client::Proxy as _;
 use wayland_client::protocol::{wl_compositor, wl_shm, wl_subcompositor};
+use wayland_protocols::wp::presentation_time::client::wp_presentation;
 use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wmonad_comp::headless::Headless;
 use wmonad_comp::protocols::{Backends, ROWS, Row, Scope};
@@ -249,6 +251,41 @@ fn a_popup_lands_where_its_positioner_says_and_moves_when_repositioned() {
         [(11, 21, 100, 50), (31, 41, 100, 50)]
     );
     assert_eq!(client.seen().popup_repositions, [7]);
+}
+
+/// An output's refresh reaches clients twice: in its `wl_output` mode,
+/// and as the refresh period of the presentation feedback of a frame on it.
+#[test]
+fn an_output_s_refresh_reaches_its_mode_and_its_frames_presentation_feedback() {
+    // 144 Hz, then a 60 Hz output as the positive control.
+    for (refresh, period) in [(144_000, 6_944_444), (60_000, 16_666_666)] {
+        let mut headless = Headless::new(0).expect("headless");
+        headless.add_output_at(refresh);
+        let mut client = Client::connect(&mut headless);
+        let _outputs = client.bind_outputs();
+        let presentation: wp_presentation::WpPresentation = client.bind("wp_presentation");
+        let window = client.open_drawn_window_in(&mut headless, (640, 480));
+        let _feedback = presentation.feedback(&window.surface, &client.queue_handle(), ());
+        client.draw_next_frame(&window);
+        client.exchange(&mut headless);
+        headless.present_frames();
+        client.exchange(&mut headless);
+        let heard = assert_one!(
+            "the output the client heard of",
+            &client.seen().outputs_heard
+        );
+        assert_eq!(
+            heard.refresh,
+            Some(refresh),
+            "the output's mode at {refresh} mHz"
+        );
+        let frame = assert_some!("the presented frame", client.seen().last_presented);
+        assert_eq!(
+            frame.refresh,
+            Duration::from_nanos(period),
+            "the refresh at {refresh} mHz"
+        );
+    }
 }
 
 /// `wl_shm` names the two pixel formats every compositor must take, the

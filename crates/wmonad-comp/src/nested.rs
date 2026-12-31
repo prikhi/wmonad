@@ -23,7 +23,7 @@ use tracing::{info, trace, warn};
 
 use crate::chords::{ReservedChords, parse_mod};
 use crate::error::{BackendError, NestedError, NestedModError};
-use crate::outputs::frame_period;
+use crate::outputs::{REFRESH_MHZ, frame_period};
 use crate::serve::{self, Wiring, serve};
 use crate::state::{Comp, Session};
 
@@ -93,17 +93,19 @@ pub fn run(
             .with_visible(true),
     )
     .map_err(NestedError::Window)?;
-    let output = session
-        .comp
-        .add_output("winit", backend.window_size(), Transform::Flipped180);
+    // The fastest monitor's rate, read once: the window may sit on any of
+    // them, and on a slower one the extra frames with nothing new are not
+    // shown.
+    let output = session.comp.add_output(
+        "winit",
+        backend.window_size(),
+        Transform::Flipped180,
+        fastest_refresh(desktop_refreshes(&backend)),
+    );
     let mut drawing = Drawing {
         damage: OutputDamageTracker::from_output(&output),
         bound: false,
     };
-    // The fastest monitor's rate, read once: the window may sit on any of
-    // them, and on a slower one the extra frames with nothing new are not
-    // shown.
-    let period = frame_period(fastest_refresh(desktop_refreshes(&backend)));
     info!("the nested window is open; reading its renderer's dmabuf formats");
     let formats = backend.renderer().dmabuf_formats();
     let backend = Rc::new(RefCell::new(backend));
@@ -121,7 +123,7 @@ pub fn run(
     let frames = Frames {
         backend,
         handle: handle.clone(),
-        period,
+        output: output.clone(),
         due: Rc::new(Cell::new(false)),
     };
     handle
@@ -155,13 +157,18 @@ pub fn run(
 struct Frames {
     backend: Rc<RefCell<WinitGraphicsBackend<GlesRenderer>>>,
     handle: LoopHandle<'static, Session>,
-    /// One refresh of the nested output.
-    period: Duration,
+    /// The nested output, whose mode's refresh paces the frames.
+    output: Output,
     /// Whether a timer for the next frame is set already.
     due: Rc<Cell<bool>>,
 }
 
 impl Frames {
+    /// One refresh of the nested output, as its current mode gives it.
+    fn period(&self) -> Duration {
+        frame_period(self.output.current_mode().map_or(0, |mode| mode.refresh))
+    }
+
     /// Ask for the next frame one period from now, unless it is asked for
     /// already.
     fn next(&self) {
@@ -170,13 +177,13 @@ impl Frames {
         }
         let backend = Rc::clone(&self.backend);
         let due = Rc::clone(&self.due);
-        let set = self
-            .handle
-            .insert_source(Timer::from_duration(self.period), move |_, (), _| {
-                due.set(false);
-                backend.borrow().window().request_redraw();
-                TimeoutAction::Drop
-            });
+        let set =
+            self.handle
+                .insert_source(Timer::from_duration(self.period()), move |_, (), _| {
+                    due.set(false);
+                    backend.borrow().window().request_redraw();
+                    TimeoutAction::Drop
+                });
         if let Err(err) = set {
             warn!(error = %err.error, "could not time the next frame; drawing it at once");
             self.due.set(false);
@@ -197,12 +204,13 @@ fn desktop_refreshes(backend: &WinitGraphicsBackend<GlesRenderer>) -> Vec<u32> {
         .collect()
 }
 
-/// The fastest of `rates`, in millihertz, or 0 when there are none.
+/// The fastest of `rates`, in millihertz, or a made-up output's rate when
+/// there are none.
 fn fastest_refresh(rates: Vec<u32>) -> i32 {
     rates
         .into_iter()
         .max()
-        .map_or(0, |mhz| i32::try_from(mhz).unwrap_or(i32::MAX))
+        .map_or(REFRESH_MHZ, |mhz| i32::try_from(mhz).unwrap_or(i32::MAX))
 }
 
 /// What drawing the nested output keeps from one frame to the next.
@@ -302,11 +310,8 @@ mod tests {
         assert_eq!(fastest_refresh(vec![59_960, 120_000, 60_000]), 120_000);
         // Positive control: one monitor alone sets it.
         assert_eq!(fastest_refresh(vec![59_960]), 59_960);
-        assert_eq!(fastest_refresh(Vec::new()), 0);
-        assert_eq!(
-            frame_period(fastest_refresh(Vec::new())),
-            frame_period(60_000)
-        );
+        // No monitor names a rate: a made-up output's 60 Hz.
+        assert_eq!(fastest_refresh(Vec::new()), 60_000);
     }
 
     #[test]

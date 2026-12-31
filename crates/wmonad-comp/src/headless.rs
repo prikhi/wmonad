@@ -22,9 +22,9 @@ use crate::chords::{ReservedAction, ReservedChords};
 use crate::control::{self, ControlError, ControlSocket};
 use crate::error::{BackendError, HeadlessError};
 use crate::log::FloodPolicy;
-use crate::outputs::made_up_frame_period;
+use crate::outputs::{REFRESH_MHZ, frame_period, made_up_frame_period};
 use crate::serve::{self, Wiring, serve};
-use crate::state::{ClientState, Session};
+use crate::state::{ClientState, Comp, Session};
 use crate::wm::exchange::Agreed;
 use crate::wm::supervisor::WmCommand;
 use crate::wm::tap::Tap;
@@ -153,13 +153,19 @@ impl Headless {
             .supervise_wm(&handle, command, false, Some(build));
     }
 
-    /// Plug in one more virtual output, and return its name.
+    /// Plug in one more virtual output, at 60 Hz, and return its name.
     pub fn add_output(&mut self) -> String {
+        self.add_output_at(REFRESH_MHZ)
+    }
+
+    /// Plug in one more virtual output that refreshes `refresh_mhz` times
+    /// in 1000 seconds, and return its name.
+    pub fn add_output_at(&mut self, refresh_mhz: i32) -> String {
         let name = format!("headless-{}", self.next_output);
         self.next_output += 1;
         self.session
             .comp
-            .add_output(&name, OUTPUT_SIZE.into(), Transform::Normal);
+            .add_output(&name, OUTPUT_SIZE.into(), Transform::Normal, refresh_mhz);
         info!(output = %name, "output added");
         name
     }
@@ -172,6 +178,13 @@ impl Headless {
             info!(output = %name, "output removed");
         }
         removed
+    }
+
+    /// Present a frame on every output, as [`Headless::run`] does once a
+    /// refresh: each window's frame callbacks and presentation feedback
+    /// go out.
+    pub fn present_frames(&self) {
+        present_frames(&self.session.comp);
     }
 
     /// The names of the outputs, in the order they were added.
@@ -335,18 +348,34 @@ impl Headless {
             HeadlessError::Wayland,
         )?;
         self.control = Some(served.control);
-        let period = made_up_frame_period();
         handle
-            .insert_source(Timer::from_duration(period), move |_, (), session| {
-                let comp = &session.comp;
-                for output in &comp.outputs {
-                    comp.send_frames(&output.output, true);
-                }
-                TimeoutAction::ToDuration(period)
-            })
+            .insert_source(
+                Timer::from_duration(output_period(&self.session.comp)),
+                move |_, (), session| {
+                    present_frames(&session.comp);
+                    TimeoutAction::ToDuration(output_period(&session.comp))
+                },
+            )
             .map_err(|e| BackendError::EventLoop(e.error))?;
         info!(socket = ?served.name, "headless compositor listening");
         serve::run(&mut self.event_loop, &mut self.session)?;
         Ok(())
     }
+}
+
+/// Present a frame on each of `comp`'s outputs.
+fn present_frames(comp: &Comp) {
+    for output in &comp.outputs {
+        comp.send_frames(&output.output, true);
+    }
+}
+
+/// One refresh period of the fastest of `comp`'s outputs, as its mode
+/// gives it, or of a made-up output when it has none.
+fn output_period(comp: &Comp) -> Duration {
+    comp.outputs
+        .iter()
+        .map(|output| frame_period(output.output.current_mode().map_or(0, |mode| mode.refresh)))
+        .min()
+        .unwrap_or_else(made_up_frame_period)
 }

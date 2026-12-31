@@ -38,13 +38,15 @@ pub(crate) struct VirtualOutput {
 }
 
 impl Comp {
-    /// Add an output of `size` to the right of the others, and advertise
-    /// it to clients.
+    /// Add an output of `size` that refreshes `refresh_mhz` times in 1000
+    /// seconds to the right of the others, and advertise it to clients. A
+    /// rate of zero or less becomes a made-up output's rate.
     pub(crate) fn add_output(
         &mut self,
         name: &str,
         size: Size<i32, Physical>,
         transform: Transform,
+        refresh_mhz: i32,
     ) -> Output {
         let output = Output::new(
             name.to_owned(),
@@ -66,7 +68,11 @@ impl Comp {
             .unwrap_or(0);
         let mode = Mode {
             size,
-            refresh: REFRESH_MHZ,
+            refresh: if refresh_mhz > 0 {
+                refresh_mhz
+            } else {
+                REFRESH_MHZ
+            },
         };
         output.change_current_state(Some(mode), Some(transform), None, Some((x, 0).into()));
         output.set_preferred(mode);
@@ -91,17 +97,15 @@ impl Comp {
         true
     }
 
-    /// Change the size of an existing output, and tell the WM.
+    /// Change the size of an existing output, keeping its refresh rate,
+    /// and tell the WM.
     pub(crate) fn resize_output(&self, output: &Output, size: Size<i32, Physical>) {
-        output.change_current_state(
-            Some(Mode {
-                size,
-                refresh: REFRESH_MHZ,
-            }),
-            None,
-            None,
-            None,
-        );
+        // A mode without a rate is not a refresh a client can pace by.
+        let refresh = match output.current_mode().map(|mode| mode.refresh) {
+            Some(refresh) if refresh > 0 => refresh,
+            _ => REFRESH_MHZ,
+        };
+        output.change_current_state(Some(Mode { size, refresh }), None, None, None);
         self.output_placed(&output.name());
     }
 
