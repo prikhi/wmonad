@@ -451,9 +451,10 @@ fn exited_three_times(rest: &str) -> Value {
 
 #[test]
 fn waits_a_wm_whose_child_holds_its_socket_after_it_exits_is_listed_as_exited_alone() {
-    // The child keeps the socket open past the WM's exit, so the
-    // connection closes after the exit is seen.
-    let entry = exited_three_times("sleep 0.3 >/dev/null 2>&1 & exit 3");
+    // The WM's socket is its stdin, which sh gives a background job as
+    // /dev/null, so fd 3 holds a copy: the child keeps the socket open
+    // past the WM's exit, and the connection closes after the exit is seen.
+    let entry = exited_three_times("exec 3<&0; sleep 0.3 >/dev/null 2>&1 & exit 3");
     assert_contains!(
         "what the exit diagnostic says",
         "exit status: 3",
@@ -511,11 +512,11 @@ fn planned_restart_raises_nothing(rebuilt: bool) {
     }
     let pids = starts_listed(&mut control, &mut fixture, &starts, 2);
     control.wait_joined(&mut fixture.headless);
-    let next: i32 = pids[1].parse().unwrap_or_default();
+    let next: i32 = pids[1].parse().expect("the next WM's pid");
     assert_ok!(
         "the kill of the next WM",
         rustix::process::kill_process(
-            rustix::process::Pid::from_raw(next).unwrap_or(rustix::process::Pid::INIT),
+            rustix::process::Pid::from_raw(next).expect("a positive pid"),
             rustix::process::Signal::KILL
         )
     );
