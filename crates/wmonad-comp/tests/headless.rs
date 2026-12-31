@@ -990,7 +990,8 @@ fn two_placed(
     apps: [Option<&str>; 2],
     commands: impl FnOnce(u64, u64) -> Vec<Command>,
 ) -> (Headless, Client) {
-    let mut headless = Headless::new(outputs).expect("headless");
+    let mut headless = Headless::with_clock(outputs, FakeClock::at(jiff::Timestamp::UNIX_EPOCH))
+        .expect("headless");
     let mut wm = join_fake_wm(&mut headless);
     headless.dispatch().expect("dispatch");
     answer(&mut wm, Vec::new());

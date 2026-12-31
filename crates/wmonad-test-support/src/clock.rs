@@ -14,7 +14,7 @@ struct Now {
 }
 
 /// A clock that tests set by hand. Its clones share one time, so a test
-/// keeps a clone to move the clock it gave the hub.
+/// keeps a clone to move the clock it gave the compositor or the hub.
 #[derive(Clone, Debug)]
 pub struct FakeClock {
     now: Arc<Mutex<Now>>,
