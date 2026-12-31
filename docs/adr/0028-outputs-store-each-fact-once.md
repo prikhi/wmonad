@@ -48,13 +48,50 @@ output shows the tag that the config's connection picks, the config's
 first tag by default. The issue that lets a tag's
 spec leave an output out decides what an output with no tag shows.
 
+**An output points at one of the tags it shows**, the pointed tag, which
+holds its focus. The pointer is the one marked entry of the output's
+views, behind a module whose exports cannot leave it on a tag the output
+does not show. The model stores no window and no history for it. The
+output's focused window is the pointed tag's own focus. These rules move
+it, each one the owner's on #47:
+
+- Viewing a tag alone points at that tag. A tag that joins the view
+  leaves the pointer where it is.
+- A window that takes the focus points its output at its tag: the
+  pointed tag if that holds the window, else the first shown tag in the
+  config's view order that does.
+- A tag that leaves the view and is not pointed changes nothing else.
+- When the pointed tag leaves and the focused window is still shown, the
+  window keeps the focus. Else the config's refocus choice picks the
+  shown window that takes it: by default, the one now under the middle
+  of where the focused window was. With no window shown, the output
+  points at the first shown tag in the view order.
+- A new window that no rule places lands on the pointed tag by default.
+  When its arrival takes the focus, it takes the output's focus as any
+  window does.
+- A close passes the output's focus as if one tag held every window the
+  output shows, in the order it shows them. A focus step goes through
+  them in that order too.
+- In a layout that stacks, the output's focused window is on top. Any
+  other window there would leave the focus on a window nobody sees.
+
+The landing, the refocus choice and the view order are config values
+(ADR 0015). The rest is fixed, because it is what an output's focus
+means. The focus is the pointed tag's focus, so a window that takes the
+focus must point the output at its tag. A window the user focused keeps
+the focus while it is on screen. A tag that joins moves no focus, as a
+view moves none, and a binding that wants it focused adds a focus action.
+The saved state carries the pointer across `mod+q`.
+
 **The model stores when each tag was last viewed**, as a sequence number
 one above every other tag's in the model. Reads use the numbers of tags
 that exist, so a number left by a tag that is gone breaks nothing. The
-first operation that views a tag builds this, in issue #44. When a
-command needs one tag for a window that is on several, the default is
-the one viewed last. Issue #295 decides whether a window also stores a
-home tag.
+first operation that views a tag builds this, in issue #44. A command may
+need one tag to stand for a window that is on several. That tag is a
+named choice of each command that asks, with a default of its own, as
+the owner ruled on #295 (see Evidence). The output's pointed tag is
+one more such asker. Its default is the first of the shown tags in the
+view order.
 
 **The model has no invariant check.** `validModel`, `Violation`, `step`,
 `InvalidModel` and the config's `configModelChecks` go. `update` stays
@@ -87,6 +124,15 @@ Fields are named for what they record: `spotFocusedAt` and
   `cabal test all` with one line changed. They cover a new output's
   number, a known output connecting again, the focus read, the view order
   and the never-empty map. The code's pull request lists them.
+- The owner's ruling that the tag that stands for a window is a named
+  choice per asker, each with its own default:
+  <https://github.com/prikhi/wmonad/issues/295#issuecomment-7970097475>,
+  written 2026-12-22.
+- The owner's rules for an output's pointed tag are comments 8108918959,
+  8112983101, 8113567071, 8113617810, 8206746956 and 8206903576 on #47,
+  written 2026-12-26 to 2026-12-29. The rules for a focus step, the
+  refocus default and a pointed tag that leaves were ruled in session
+  on 2026-12-30.
 - The owner's example for the tag that stands for a window:
   <https://github.com/prikhi/wmonad/issues/295#issuecomment-7938510496>,
   written 2026-12-22.
@@ -140,6 +186,12 @@ from the numbers in use.
 
 - Issue #44 writes the view and focus operations on this shape. No
   operation has an invariant to keep.
+- Issue #47 adds the pointed tag, version 2 of the saved state and
+  directional focus from the output's focused window. A reader of
+  version 1 points each output at the first tag it shows.
+- The model keeps no focus history across an output's shown tags. So a
+  close that passes the output's focus lists the pointed tag's windows
+  first, by their history there, and then the other shown windows.
 - Each guarantee about outputs is a property of its own in the tests.
 - On an unplug, the focus falls to the output that got it last. Issue
   #91 makes that a config value, and its policy gives the chosen output
@@ -163,3 +215,6 @@ from the numbers in use.
   connects (#359).
 - 2026-12-24: the build failure lives in `nix/haskell.nix`, since #492
   split the flake's Nix code into `nix/` (#511).
+- 2026-12-30: an output points at one of the tags it shows, which holds
+  its focus, by the rules the owner gave on #47. The tag that stands for
+  a window is each asker's choice, as #295 ruled (#PRNUMBER).
