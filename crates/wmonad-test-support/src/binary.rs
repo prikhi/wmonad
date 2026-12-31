@@ -1,10 +1,11 @@
 //! The compositor's binary, run headless in a runtime folder of its own,
-//! and the wait for its control socket.
+//! and the waits on inotify watches for files that appear.
 
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
 use std::mem::MaybeUninit;
+use std::os::unix::io::AsFd;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
@@ -78,41 +79,47 @@ impl Binary {
     ///
     /// # Panics
     ///
-    /// At the deadline, naming every file it saw, or as soon as the
-    /// compositor exits, with its status and its stderr.
+    /// At the deadline, naming the files in the control folder and its
+    /// stderr, or as soon as the compositor exits, with its status and
+    /// its stderr.
     #[track_caller]
     pub fn socket(&mut self, wait: Duration) -> PathBuf {
-        let deadline = Instant::now() + wait;
-        let mut seen: Vec<OsString> = Vec::new();
-        let mut buf = [MaybeUninit::uninit(); 4096];
-        loop {
-            // A socket made before the watch began is found here too.
-            if let Some(socket) = socket_in(&self.folders.dir) {
-                return socket;
-            }
-            if let Some(status) = self.running.exited() {
-                panic!(
-                    "the compositor exited ({status}) before it listened; its stderr:\n{}",
-                    self.stderr()
-                );
-            }
-            let left = deadline.saturating_duration_since(Instant::now());
-            assert!(
-                !left.is_zero(),
-                "no control socket in {} after {wait:?}; files created: {seen:?}",
-                self.folders.dir.display()
-            );
-            if readable(&self.folders.watch, left.min(CHECK_EVERY)) {
-                let mut events = inotify::Reader::new(&self.folders.watch, &mut buf);
-                while let Ok(event) = events.next() {
-                    seen.extend(
-                        event
-                            .file_name()
-                            .map(|name| OsString::from(name.to_string_lossy().into_owned())),
-                    );
-                }
-            }
-        }
+        let dir = self.folders.dir.clone();
+        // A socket made before the watch began is found here too.
+        wait_for_watch(
+            wait,
+            &self.folders.watch,
+            &mut self.running,
+            &self.stderr_file,
+            || {
+                socket_in(&dir).ok_or_else(|| {
+                    format!(
+                        "no control socket in {}; files present: {:?}",
+                        dir.display(),
+                        file_names(&dir)
+                    )
+                })
+            },
+        )
+    }
+
+    /// Wait up to `wait` for `check` to succeed, polling `watch`
+    /// between checks and draining its events. `check` says what a
+    /// not-yet-success leaves, for the deadline's message.
+    ///
+    /// # Panics
+    ///
+    /// As soon as the compositor exits, with its status and its
+    /// stderr. At the deadline, with what `check` last left and its
+    /// stderr.
+    #[track_caller]
+    pub fn wait_on_watch<T>(
+        &mut self,
+        wait: Duration,
+        watch: &impl AsFd,
+        check: impl FnMut() -> Result<T, String>,
+    ) -> T {
+        wait_for_watch(wait, watch, &mut self.running, &self.stderr_file, check)
     }
 
     /// Send `signal` to the compositor.
@@ -144,8 +151,64 @@ impl Binary {
     /// message.
     #[must_use]
     pub fn stderr(&self) -> String {
-        std::fs::read_to_string(&self.stderr_file).unwrap_or_default()
+        stderr_text(&self.stderr_file)
     }
+}
+
+/// The wait behind [`Binary::socket`] and [`Binary::wait_on_watch`]:
+/// `check` first, then the compositor's exit, then the deadline,
+/// then a wait on `watch` that drains its events. A check that
+/// succeeds wins over an exit seen at the same time.
+#[track_caller]
+fn wait_for_watch<T>(
+    wait: Duration,
+    watch: &impl AsFd,
+    running: &mut Running,
+    stderr_file: &Path,
+    mut check: impl FnMut() -> Result<T, String>,
+) -> T {
+    let deadline = Instant::now() + wait;
+    let mut last_detail;
+    let mut buf = [MaybeUninit::uninit(); 4096];
+    loop {
+        match check() {
+            Ok(value) => return value,
+            Err(detail) => last_detail = detail,
+        }
+        if let Some(status) = running.exited() {
+            panic!(
+                "the compositor exited ({status}) before the wait finished; its stderr:\n{}",
+                stderr_text(stderr_file)
+            );
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        assert!(
+            !left.is_zero(),
+            "the wait timed out after {wait:?}: {last_detail}; its stderr:\n{}",
+            stderr_text(stderr_file)
+        );
+        if readable(watch, left.min(CHECK_EVERY)) {
+            let mut events = inotify::Reader::new(watch, &mut buf);
+            while let Ok(_event) = events.next() {}
+        }
+    }
+}
+
+/// The file names in `dir`, for a wait's deadline message.
+fn file_names(dir: &Path) -> Vec<OsString> {
+    std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.file_name())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// What was written to the stderr file, or nothing yet.
+fn stderr_text(stderr_file: &Path) -> String {
+    std::fs::read_to_string(stderr_file).unwrap_or_default()
 }
 
 /// The Wayland socket of the compositor whose control socket is

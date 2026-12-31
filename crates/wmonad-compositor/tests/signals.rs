@@ -4,15 +4,13 @@
 //! owns, sends a signal, and checks the exit status and the socket's
 //! path.
 
-use std::mem::MaybeUninit;
 use std::process::ExitStatus;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
 use rustix::process::Signal;
 use test_assert::{assert_that, hint};
 use wmonad_test_support::binary::Binary;
-use wmonad_test_support::process::readable;
 
 /// How long the compositor may take to listen, and then to exit after a
 /// signal. Far above a normal start and exit, and both waits together
@@ -22,9 +20,6 @@ const LISTEN_DEADLINE: Duration = Duration::from_secs(10);
 const EXIT_DEADLINE: Duration = Duration::from_secs(10);
 /// How long the WM may take to write its masks: far above a normal start.
 const MASK_DEADLINE: Duration = Duration::from_secs(10);
-/// How long one wait on the mask file's watch lasts before the wait
-/// checks the deadline again.
-const CHECK_EVERY: Duration = Duration::from_millis(200);
 /// The bits of `SigBlk` and `SigIgn` for SIGHUP, SIGINT and SIGTERM:
 /// signal `N` is bit `N - 1`.
 const SESSION_SIGNALS: u64 = (1 << 0) | (1 << 1) | (1 << 14);
@@ -73,7 +68,7 @@ fn waits_a_wm_starts_with_no_session_signal_blocked_or_ignored() {
             .arg(&file);
     });
     compositor.socket(LISTEN_DEADLINE);
-    let (blocked, ignored) = masks(&compositor, &watch, &file);
+    let (blocked, ignored) = compositor.wait_on_watch(MASK_DEADLINE, &watch, || masks_from(&file));
     assert_that(
         &hint!("the WM's SigBlk"),
         &hint!("no SIGHUP, SIGINT or SIGTERM bit"),
@@ -90,36 +85,13 @@ fn waits_a_wm_starts_with_no_session_signal_blocked_or_ignored() {
 
 /// The `SigBlk` and `SigIgn` masks in `file`, once one read holds
 /// both. A restart of the WM truncates the file, so a read with only
-/// one line is not enough.
-///
-/// # Panics
-///
-/// At the deadline, with the last read and the compositor's stderr.
-#[track_caller]
-fn masks(
-    compositor: &Binary,
-    watch: &impl std::os::unix::io::AsFd,
-    file: &std::path::Path,
-) -> (u64, u64) {
-    let deadline = Instant::now() + MASK_DEADLINE;
-    loop {
-        let last = std::fs::read_to_string(file).unwrap_or_default();
-        if let (Some(blocked), Some(ignored)) = (mask_of(&last, "SigBlk"), mask_of(&last, "SigIgn"))
-        {
-            return (blocked, ignored);
-        }
-        let left = deadline.saturating_duration_since(Instant::now());
-        assert!(
-            !left.is_zero(),
-            "no complete mask file after {MASK_DEADLINE:?}; last seen: {last:?}; \
-             its stderr:\n{}",
-            compositor.stderr()
-        );
-        if readable(watch, left.min(CHECK_EVERY)) {
-            let mut buf = [MaybeUninit::uninit(); 4096];
-            let mut events = inotify::Reader::new(watch, &mut buf);
-            while let Ok(_event) = events.next() {}
-        }
+/// one line is not enough. What the last read held, when it holds
+/// only one, is the wait's deadline message.
+fn masks_from(file: &std::path::Path) -> Result<(u64, u64), String> {
+    let last = std::fs::read_to_string(file).unwrap_or_default();
+    match (mask_of(&last, "SigBlk"), mask_of(&last, "SigIgn")) {
+        (Some(blocked), Some(ignored)) => Ok((blocked, ignored)),
+        _ => Err(format!("no complete mask file; last seen: {last:?}")),
     }
 }
 
