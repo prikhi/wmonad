@@ -150,6 +150,11 @@ stepCrossesTags = do
     (pointedOn left emptyFirst, outputFocus left emptyFirst) @?= (Just ghostTag, Nothing)
     fromNone <- stepped emptyFirst
     (pointedOn left fromNone, outputFocus left fromNone) @?= (Just termTag, Just (window 1))
+    -- With two windows shown, a step back from no focus takes the last of them.
+    twoShown <- assertRight "the model with window 4 on term too" (insertWindow (Arrival atEnd False) (window 4) (plainProps "four") termTag emptyFirst)
+    visibleOn left twoShown @?= [window 1, window 4]
+    windowBesideOn byShownOrder stepWrapping Backward left twoShown @?= Just (window 4)
+    windowBesideOn byShownOrder stepWrapping Forward left twoShown @?= Just (window 1)
 
 threeWindows :: IO ()
 threeWindows = do
