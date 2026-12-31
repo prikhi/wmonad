@@ -23,6 +23,7 @@ use tracing::{info, trace, warn};
 
 use crate::chords::{ReservedChords, parse_mod};
 use crate::error::{BackendError, NestedError, NestedModError};
+use crate::log::FailureStreak;
 use crate::outputs::{REFRESH_MHZ, frame_period};
 use crate::serve::{self, Wiring, serve};
 use crate::state::{Comp, Session};
@@ -74,6 +75,7 @@ pub fn run(
     signals: impl EventSource<Event = &'static str, Metadata = (), Ret = ()> + 'static,
     clock: std::sync::Arc<dyn crate::clock::Clock>,
 ) -> Result<(), NestedError> {
+    let streak_clock = std::sync::Arc::clone(&clock);
     let (mut event_loop, mut session) = serve::start(chords, NestedError::Wayland, clock)?;
     let handle = event_loop.handle();
     let served = serve(
@@ -105,6 +107,7 @@ pub fn run(
     let mut drawing = Drawing {
         damage: OutputDamageTracker::from_output(&output),
         bound: false,
+        failures: FailureStreak::new(streak_clock),
     };
     info!("the nested window is open; reading its renderer's dmabuf formats");
     let formats = backend.renderer().dmabuf_formats();
@@ -223,6 +226,10 @@ struct Drawing {
     /// have made the surface again (smithay's swap does when it was lost),
     /// so it counts as no bind.
     bound: bool,
+    /// The draw failures since their last failure went quiet, by site:
+    /// the first of a run logs, repeats are counted, and a run quiet for
+    /// a second logs its count.
+    failures: FailureStreak,
 }
 
 /// Draw what changed on the nested output and tell clients a frame passed.
@@ -236,6 +243,15 @@ fn redraw(
     drawing: &mut Drawing,
     comp: &mut Comp,
 ) {
+    // End runs of failures that have gone quiet, before this frame's
+    // failure, if any, joins one.
+    for ended in drawing.failures.check() {
+        info!(
+            site = %ended.site,
+            failures = ended.failures,
+            "a run of nested draw failures ended"
+        );
+    }
     let began = comp.started.elapsed();
     // The back buffer's age lets the tracker draw only what changed since
     // that buffer was shown; 0, as when it is unknown, draws everything.
@@ -259,10 +275,16 @@ fn redraw(
                 BACKGROUND,
             )
             .map(|result| result.damage.cloned())
-            .map_err(|err| warn!(?err, "could not draw the nested output"))
+            .map_err(|err| {
+                if drawing.failures.failed("draw") {
+                    warn!(?err, "could not draw the nested output");
+                }
+            })
         }
         Err(err) => {
-            warn!(%err, "could not bind the nested window");
+            if drawing.failures.failed("bind") {
+                warn!(%err, "could not bind the nested window");
+            }
             Err(())
         }
     };
@@ -271,7 +293,9 @@ fn redraw(
             .submit(Some(changed))
             .map_err(|err| {
                 drawing.bound = false;
-                warn!(%err, "could not show the frame");
+                if drawing.failures.failed("show") {
+                    warn!(%err, "could not show the frame");
+                }
             })
             .is_ok(),
         _ => false,

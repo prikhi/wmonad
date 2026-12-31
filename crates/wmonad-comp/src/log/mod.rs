@@ -23,6 +23,7 @@ mod show;
 mod sink;
 mod start;
 mod stderr;
+mod streak;
 
 pub use filter::{Change, DirectiveError, Directives, LIVE_TARGETS, LiveFilter};
 pub use flood::{Due, FloodGuard, FloodPolicy, ResetCause};
@@ -50,3 +51,4 @@ pub use start::{
     CLOSE_WAIT, DEFAULT_FILTER, LogEnv, LogTo, Logging, SessionSinks, session_sinks, start_logging,
 };
 pub use stderr::{StderrSink, use_color, zone_or_utc};
+pub use streak::{FAILURE_QUIET, FailureStreak, StreakEnded};
