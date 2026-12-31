@@ -143,14 +143,15 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
   never paste one into an issue, pull request or commit. Test data comes
   from mocks, synthetic traces or the scripted test environment, and
   every committed trace says `source: synthetic` in its header.
-- A test runs only what the Nix check provides: `/bin/sh`, the binaries
-  the build makes, files the test writes, and programs in the check's
-  inputs. Add a program a test needs to those inputs. Never name another
-  system path, such as `/bin/true`: the Nix sandbox has only `/bin/sh`
-  there. A script uses POSIX `sh` alone, since CI's coverage runner's
-  `/bin/sh` is not bash.
-- Run Rust tests, apart from doc examples, with nextest, as
-  `just test-rust` does: some suites rely on its one process per test.
+- A test runs only what the Nix check provides: `/bin/sh`, the build's
+  standard tools such as `cat` and `mkfifo`, the binaries the build makes,
+  files the test writes, and programs in the check's inputs. Add any
+  other program a test needs to those inputs. Never run a program by a
+  system path other than `/bin/sh`, such as `/bin/true`. A script uses
+  POSIX `sh` alone, since CI's coverage runner's `/bin/sh` is not bash.
+- Run Rust tests with nextest, as `just test-rust` does. Some suites
+  rely on its one process per test. Doc examples run under
+  `cargo test --doc`.
 
 ## Stress runs
 
