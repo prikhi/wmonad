@@ -557,6 +557,22 @@ impl FakeWmProgram {
         }
     }
 
+    /// This fake, writing its pid to the file at `file` before anything
+    /// else, so that a test can signal it. The pid is the one the
+    /// compositor's child has.
+    ///
+    /// # Panics
+    ///
+    /// When `file` is not UTF-8, which a test's own folder always is.
+    #[must_use]
+    #[track_caller]
+    pub fn noting_pid(self, file: &std::path::Path) -> Self {
+        let file = file.to_str().expect("a UTF-8 path");
+        Self {
+            script: format!("echo $$ >'{file}'; {}", self.script),
+        }
+    }
+
     /// Says hello as a WM that speaks `versions`, then reads its socket
     /// until the compositor closes it.
     #[must_use]

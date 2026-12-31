@@ -6,11 +6,13 @@ use std::io::{BufRead as _, BufReader, ErrorKind, Read as _, Write as _};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::panic;
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use jiff::Timestamp;
+use rustix::event::Timespec;
 use rustix::fs::inotify::WatchFlags;
 use serde_json::json;
 use tempfile::TempDir;
@@ -28,7 +30,8 @@ use wmonad_test_support::control::Control;
 use wmonad_test_support::fs::{make_dir, mode, watch_folder};
 use wmonad_test_support::keys::{A, ENTER, Key, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
 use wmonad_test_support::process::{
-    Running, SignalRead, TEST_TZ, cleared_command, signal_read, status_mask,
+    Running, SignalRead, TEST_TZ, blocked_in, cleared_command, polling, signal_read, status_mask,
+    this_thread, timespec,
 };
 use wmonad_test_support::turns::{finished, finished_within, until_filled, until_filled_within};
 use wmonad_test_support::wm::FakeWm;
@@ -90,12 +93,27 @@ fn waits_a_bounded_exit_wait_sees_a_child_exit_during_it() {
         .stdin(std::process::Stdio::piped())
         .spawn();
     let mut child = assert_ok!("start cat", child);
-    // Closing the pipe ends cat, a moment after the wait begins.
-    drop(child.stdin.take());
+    let stdin = child.stdin.take();
     let mut running = Running::new(child);
+    let waiter = this_thread();
+    let wait_over = Arc::new(AtomicBool::new(false));
+    let closer = {
+        let wait_over = Arc::clone(&wait_over);
+        // Closing the pipe ends cat, and it closes only once the wait has
+        // begun, or once a wait that never began has ended.
+        std::thread::spawn(move || {
+            while !polling(waiter) && !wait_over.load(Ordering::SeqCst) {
+                std::thread::yield_now();
+            }
+            drop(stdin);
+        })
+    };
+    let exited = running.exited_within(Duration::from_secs(10));
+    wait_over.store(true, Ordering::SeqCst);
+    assert_ok!("the thread that closes cat's stdin", closer.join());
     let status = assert_some!(
-        "the exit of cat once its stdin closed",
-        running.exited_within(Duration::from_secs(10))
+        "the exit of cat, whose stdin closed during the wait",
+        exited
     );
     assert!(status.success(), "{status}");
 }
@@ -108,12 +126,37 @@ fn waits_a_bounded_exit_wait_ends_while_a_child_still_runs() {
         .stdin(std::process::Stdio::piped())
         .spawn();
     let mut running = Running::new(assert_ok!("start cat", child));
-    let started = std::time::Instant::now();
     assert_eq!(running.exited_within(Duration::from_millis(200)), None);
+}
+
+#[test]
+fn a_bounded_wait_polls_for_all_of_its_time() {
+    let at = |tv_sec, tv_nsec| Timespec { tv_sec, tv_nsec };
+    assert_eq!(timespec(Duration::from_millis(200)), at(0, 200_000_000));
+    assert_eq!(timespec(Duration::new(3, 7)), at(3, 7));
+    assert_eq!(timespec(Duration::MAX), at(i64::MAX, 999_999_999));
+}
+
+#[test]
+fn waits_a_thread_blocked_outside_a_poll_is_not_polling() {
+    let (mut reader, writer) = assert_ok!("a socket pair", UnixStream::pair());
+    let (tid_tx, tid_rx) = mpsc::channel();
+    let blocked = std::thread::spawn(move || {
+        assert_ok!("send the reader's thread", tid_tx.send(this_thread()));
+        // Blocks in read until the writer closes.
+        let mut byte = [0; 1];
+        assert_ok!("the read that ends at the close", reader.read(&mut byte))
+    });
+    let thread = assert_ok!("the reader's thread", tid_rx.recv());
+    let call = until_filled("the reader blocked in a system call", &mut None, |call| {
+        *call = blocked_in(thread);
+    });
+    let polled = polling(thread);
+    drop(writer);
+    assert_eq!(assert_ok!("the reader", blocked.join()), 0);
     assert!(
-        started.elapsed() >= Duration::from_millis(200),
-        "the wait ended early: {:?}",
-        started.elapsed()
+        !polled,
+        "a thread blocked in system call {call} reads as polling"
     );
 }
 
@@ -812,10 +855,11 @@ fn waits_a_handled_signal_returns_once_the_child_has_exited() {
     let mut binary = Binary::spawn("/bin/sh", |command| {
         command.args(["-c", "exec sleep 60"]);
     });
-    assert_ok!(
+    let exited = assert_ok!(
         "SIGTERM to a child that it ends",
         binary.signal_handled(rustix::process::Signal::TERM, Duration::from_secs(10))
     );
+    assert!(exited, "the handled signal's report that the child exited");
     assert_some!(
         "the child's exit after SIGTERM",
         binary.exited_within(Duration::from_secs(10))
@@ -861,9 +905,13 @@ fn waits_a_handled_signal_returns_once_the_thread_sleeps_with_it_clear() {
     // Positive control of the deadline test: the same ignored SIGTERM,
     // but the main thread sleeps.
     let (mut binary, _scratch) = ignoring_term("exec sleep 60");
-    assert_ok!(
+    let exited = assert_ok!(
         "SIGTERM to a sleeping child that ignores it",
         binary.signal_handled(rustix::process::Signal::TERM, Duration::from_secs(10))
+    );
+    assert!(
+        !exited,
+        "the handled signal's report that the child still runs"
     );
     assert_eq!(
         binary.exited_within(Duration::ZERO),
