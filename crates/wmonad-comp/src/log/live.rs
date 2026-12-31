@@ -10,10 +10,10 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
+use jiff::Timestamp;
 use rustix::fd::OwnedFd;
 use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
 
-use jiff::Timestamp;
 use serde_json::Value;
 use thiserror::Error;
 
@@ -22,6 +22,7 @@ use super::read::read_line;
 use super::show::{EventStart, LatestError, Query, ShowError, show_from, show_latest, write_one};
 use super::start::LogEnv;
 use super::stderr::use_color;
+use crate::clock::Clock;
 
 /// The line a follower sends once the ring's records are out.
 const CAUGHT_UP: &str = r#"{"log":"caught-up"}"#;
@@ -194,6 +195,7 @@ pub fn show_log(
     out_is_terminal: bool,
     out: &mut impl Write,
     note: &mut impl FnMut(Note),
+    clock: &dyn Clock,
 ) -> Result<(), LogError> {
     let style = TextStyle {
         color: use_color(out_is_terminal, env.no_color.as_deref()),
@@ -203,17 +205,35 @@ pub fn show_log(
     match (found, query.follow, control_dir(env)) {
         (Found::One(stream), false, _) => {
             note_zone(env, note);
-            return show_live(&stream, query, Timestamp::now(), &style, out, note).map(drop);
+            return show_live(&stream, query, clock.wall(), &style, out, note).map(drop);
         }
         (Found::One(stream), true, Some(dir)) => {
             note_zone(env, note);
             let mut watch = SessionWatch::new(&dir).map_err(LogError::Watch)?;
-            return follow_sessions(Some(stream), &mut watch, query, &style, out, note, &mut || true);
+            return follow_sessions(
+                Some(stream),
+                &mut watch,
+                query,
+                &style,
+                out,
+                note,
+                clock,
+                &mut || true,
+            );
         }
         (Found::None, true, Some(dir)) => {
             note_zone(env, note);
             let mut watch = SessionWatch::new(&dir).map_err(LogError::Watch)?;
-            return follow_sessions(None, &mut watch, query, &style, out, note, &mut || true);
+            return follow_sessions(
+                None,
+                &mut watch,
+                query,
+                &style,
+                out,
+                note,
+                clock,
+                &mut || true,
+            );
         }
         (Found::Several(displays), _, _) => note(Note::Warning(format!(
             "{} sessions are running and WAYLAND_DISPLAY names none of them, so this is the last session's log; to show one, set WAYLAND_DISPLAY to its display: {}",
@@ -225,7 +245,7 @@ pub fn show_log(
         )),
         (Found::None, false, _) => {}
     }
-    for line in show_latest(query, env, out_is_terminal, out)? {
+    for line in show_latest(query, env, out_is_terminal, out, clock)? {
         note(Note::Warning(line));
     }
     Ok(())
@@ -254,6 +274,7 @@ pub fn follow_sessions(
     style: &TextStyle,
     out: &mut impl Write,
     note: &mut impl FnMut(Note),
+    clock: &dyn Clock,
     more: &mut impl FnMut() -> bool,
 ) -> Result<(), LogError> {
     let mut stream = if let Some(stream) = first {
@@ -266,9 +287,7 @@ pub fn follow_sessions(
     };
     loop {
         watch.forget_pending();
-        if show_live(&stream, query, Timestamp::now(), style, out, note)? == Ended::Reader
-            || !more()
-        {
+        if show_live(&stream, query, clock.wall(), style, out, note)? == Ended::Reader || !more() {
             return Ok(());
         }
         note(Note::Notice(

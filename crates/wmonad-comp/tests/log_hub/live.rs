@@ -8,12 +8,15 @@ use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
+use jiff::SignedDuration;
 use test_assert::{assert_matches, assert_ok, assert_some};
 use wmonad_comp::log::{
     Change, Ended, Found, Level, LogEnv, LogError, Note, Query, SessionWatch, find_session,
     follow_sessions, show_live, show_log,
 };
+use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::FakeSession;
 use wmonad_test_support::fs::make_dir;
 use wmonad_test_support::log::{PLAIN, bare, json_text, plain_text, write_session_log};
@@ -364,7 +367,14 @@ fn several_sessions_and_no_match_show_the_last_file_and_say_how_to_pick() {
         };
         assert_ok!(
             "the log with two sessions",
-            show_log(&query, &env, false, &mut out, &mut |note| notes.push(note))
+            show_log(
+                &query,
+                &env,
+                false,
+                &mut out,
+                &mut |note| notes.push(note),
+                &FakeClock::at(wall0())
+            )
         );
     }
     assert_eq!(
@@ -417,6 +427,7 @@ fn waits_following_stops_when_its_reader_goes() {
         &PLAIN,
         &mut Gone,
         &mut |note| notes.push(note),
+        &FakeClock::at(wall0()),
         &mut || true,
     );
     assert_ok!("following for a reader that went", result);
@@ -487,6 +498,8 @@ fn followed_on_a_thread(
     mut watch: SessionWatch,
     mut heard: impl FnMut(&Note) + Send + 'static,
     mut more: impl FnMut() -> bool + Send + 'static,
+    clock: FakeClock,
+    since: Option<SignedDuration>,
     beside: impl FnOnce() -> String,
 ) -> Followed {
     let (tell, steps) = mpsc::channel();
@@ -505,6 +518,7 @@ fn followed_on_a_thread(
             });
             let query = Query {
                 follow: true,
+                since,
                 ..Query::default()
             };
             let mut out = Reporting {
@@ -521,6 +535,7 @@ fn followed_on_a_thread(
                     heard(&note);
                     tell.send(Step::Noted(note)).unwrap_or_default();
                 },
+                &clock,
                 &mut more,
             );
             (out.kept, result)
@@ -599,6 +614,8 @@ fn waits_following_goes_on_to_the_next_session() {
             sessions += 1;
             sessions < 2
         },
+        FakeClock::at(wall0()),
+        None,
         || listens(&listening),
     );
     assert_ok!("the followed sessions", result);
@@ -612,6 +629,88 @@ fn waits_following_goes_on_to_the_next_session() {
         out,
         [shown("a"), shown("b"), shown("c"), shown("d")].concat()
     );
+    assert_eq!(
+        notes,
+        [Note::Notice(
+            "the session ended; waiting for the next one".to_owned()
+        )]
+    );
+}
+
+/// A record line at `minutes` after `wall0`.
+fn line_at(message: &str, minutes: u64) -> String {
+    json_text(
+        &bare(Level::Info, message),
+        Some(
+            wall0()
+                .checked_add(Duration::from_secs(minutes * 60))
+                .unwrap(),
+        ),
+    )
+}
+
+/// The text `wmonad log` shows for `line_at(message, minutes)`.
+fn shown_at(message: &str, minutes: u64) -> String {
+    plain_text(
+        &bare(Level::Info, message),
+        wall0()
+            .checked_add(Duration::from_secs(minutes * 60))
+            .unwrap(),
+    )
+}
+
+#[test]
+fn waits_following_reads_the_clock_once_per_session() {
+    let (runtime, dir, watch) = watched();
+    let first = FakeSession::start(
+        &dir,
+        "wayland-1",
+        [line_at("a", 0), CAUGHT_UP.to_owned()].concat().into(),
+    );
+    let listening = Arc::new(AtomicBool::new(false));
+    let tell_listening = Arc::clone(&listening);
+    let second = std::thread::spawn(move || {
+        assert_eq!(first.request(), "{\"request\":\"log\",\"follow\":true}\n");
+        let next = FakeSession::start(
+            &dir,
+            "wayland-1",
+            [line_at("b", 60), CAUGHT_UP.to_owned()].concat().into(),
+        );
+        tell_listening.store(true, Ordering::SeqCst);
+        next.request()
+    });
+    // The clock starts 30 minutes after wall0, so the hour window
+    // keeps the first session's record at wall0. After it ends it
+    // moves two hours on, so the second session's record at wall0
+    // plus an hour falls out of the window: each session is read
+    // with the clock as it stands when that session is read.
+    let clock = FakeClock::at(wall0().checked_add(Duration::from_secs(30 * 60)).unwrap());
+    let advancing = clock.clone();
+    let mut sessions = 0;
+    let Followed { out, result, notes } = followed_on_a_thread(
+        "the follower of two sessions with a moving clock",
+        Some((runtime.path().to_owned(), "wayland-1")),
+        watch,
+        |_| {},
+        move || {
+            sessions += 1;
+            if sessions == 1 {
+                advancing.advance(Duration::from_secs(2 * 3600));
+            }
+            sessions < 2
+        },
+        clock,
+        Some(SignedDuration::from_secs(3600)),
+        || listens(&listening),
+    );
+    assert_ok!("the followed sessions", result);
+    let request = finished(
+        "the second session's wait for its request",
+        move || second.join().expect("the sessions' thread ran"),
+        || listens(&listening),
+    );
+    assert_eq!(request, "{\"request\":\"log\",\"follow\":true}\n");
+    assert_eq!(out, shown_at("a", 0));
     assert_eq!(
         notes,
         [Note::Notice(
@@ -646,6 +745,8 @@ fn waits_following_with_no_session_waits_for_the_first_to_start() {
             }
         },
         || false,
+        FakeClock::at(wall0()),
+        None,
         String::new,
     );
     assert_ok!("the followed session", result);
@@ -677,6 +778,8 @@ fn waits_following_finds_a_session_that_started_before_its_watch() {
         watch,
         |_| {},
         || false,
+        FakeClock::at(wall0()),
+        None,
         String::new,
     );
     assert_ok!("the followed session", result);
