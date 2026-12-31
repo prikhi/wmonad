@@ -194,13 +194,10 @@ impl<D: 'static> FailureWake<D> {
             let mut ended = timer_streak.borrow_mut().check();
             ended.extend(timer_wake.borrow_mut().check());
             log_ended(log, &ended);
-            let first = timer_streak.borrow().next_deadline();
-            let second = timer_wake.borrow().next_deadline();
-            first
-                .zip(second)
-                .map(|(a, b)| a.min(b))
-                .or(first)
-                .or(second)
+            earliest(
+                timer_streak.borrow().next_deadline(),
+                timer_wake.borrow().next_deadline(),
+            )
         });
         Self {
             streak,
@@ -250,6 +247,15 @@ impl<D: 'static> FailureWake<D> {
         let mut ended = self.streak.borrow_mut().end_all();
         ended.extend(self.wake_streak.borrow_mut().end_all());
         log_ended(self.log, &ended);
+    }
+}
+
+/// The earlier of two deadlines, either of which may be absent: when a
+/// wake over two streaks is next due, or never when neither has a run.
+fn earliest(first: Option<Duration>, second: Option<Duration>) -> Option<Duration> {
+    match (first, second) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (one, None) | (None, one) => one,
     }
 }
 
@@ -384,7 +390,31 @@ mod tests {
     };
 
     #[test]
-    fn the_wake_fires_at_the_earliest_deadline_of_its_open_runs() {
+    fn the_earliest_deadline_is_the_earlier_of_those_there() {
+        let secs = Duration::from_secs;
+        for (first, second, earliest, case) in [
+            (
+                Some(secs(1)),
+                Some(secs(2)),
+                Some(secs(1)),
+                "the first is earlier",
+            ),
+            (
+                Some(secs(2)),
+                Some(secs(1)),
+                Some(secs(1)),
+                "the second is earlier",
+            ),
+            (Some(secs(1)), None, Some(secs(1)), "only the first"),
+            (None, Some(secs(1)), Some(secs(1)), "only the second"),
+            (None, None, None, "neither"),
+        ] {
+            assert_eq!(super::earliest(first, second), earliest, "{case}");
+        }
+    }
+
+    #[test]
+    fn each_open_run_of_a_wake_ends_on_its_own_deadline() {
         use smithay::reexports::calloop::{Error as LoopError, EventLoop};
 
         use test_assert::assert_len;
