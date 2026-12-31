@@ -45,6 +45,11 @@ fn from_wm(subject: &str) -> Diagnostic {
     }
 }
 
+/// The command that carries `diagnostic`, as a WM sends it.
+fn command(diagnostic: Diagnostic) -> Command {
+    Command::Diagnostic(Box::new(diagnostic))
+}
+
 /// Answer the WM's first cycle with `commands`, and run the compositor
 /// until it settled, so the answer applied.
 #[track_caller]
@@ -94,9 +99,9 @@ fn errors_lists_a_wms_diagnostic_whole_with_its_text_as_sent() {
         &mut fixture,
         wm,
         vec![
-            Command::Diagnostic(from_wm("a window's opening")),
-            Command::Diagnostic(from_wm("a click on a window")),
-            Command::Diagnostic(from_wm("a window's opening")),
+            command(from_wm("a window's opening")),
+            command(from_wm("a click on a window")),
+            command(from_wm("a window's opening")),
         ],
     );
     let reply = errors(&mut fixture);
@@ -130,7 +135,7 @@ fn errors_counts_what_a_full_ring_dropped() {
     let mut fixture = Fixture::with_clock(FakeClock::at(Timestamp::UNIX_EPOCH));
     let wm = FakeWm::join(&mut fixture.headless);
     let commands = (0..257)
-        .map(|n| Command::Diagnostic(from_wm(&format!("step {n}"))))
+        .map(|n| command(from_wm(&format!("step {n}"))))
         .collect();
     answer_first(&mut fixture, wm, commands);
     let reply = errors(&mut fixture);
@@ -159,7 +164,7 @@ fn errors_lists_a_warning_without_the_parts_it_lacks() {
         output: None,
         ..from_wm("")
     };
-    answer_first(&mut fixture, wm, vec![Command::Diagnostic(bare)]);
+    answer_first(&mut fixture, wm, vec![command(bare)]);
     let [entry] = assert_exactly!(
         "the diagnostics listed",
         errors(&mut fixture)["diagnostics"]
@@ -182,7 +187,7 @@ fn the_ring_outlives_the_wm_that_filled_it() {
     answer_first(
         &mut fixture,
         first,
-        vec![Command::Diagnostic(from_wm("a window's opening"))],
+        vec![command(from_wm("a window's opening"))],
     );
     // A new WM joins, as after mod+q, and the one before ends.
     let second = FakeWm::join(&mut fixture.headless);
@@ -631,7 +636,7 @@ fn a_full_ring_of_hostile_texts_at_their_caps_fits_one_reply() {
     let hostile = |n: usize| format!("{n} {}", "\u{1}".repeat(TEXT_CAP));
     let commands = (0..RING_DIAGNOSTICS.get())
         .map(|n| {
-            Command::Diagnostic(Diagnostic {
+            command(Diagnostic {
                 code: Code::StepThrew,
                 severity: Severity::Warning,
                 what: hostile(n),

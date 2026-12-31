@@ -433,3 +433,34 @@ fn a_boxed_variant_has_the_bytes_of_its_value_and_round_trips() {
     assert_eq!(bytes, expected);
     assert_eq!(Choice::from_bytes(&bytes).unwrap(), choice);
 }
+
+/// A command is no larger than its largest unboxed variant and its tag: a
+/// large, rare variant, such as a diagnostic, is boxed, so it grows no
+/// other command of a cycle. A new large variant that is not boxed fails
+/// this.
+#[test]
+fn a_command_is_no_larger_than_its_largest_unboxed_variant_and_its_tag() {
+    use std::mem::{align_of, size_of};
+
+    use crate::generated::diagnostics::Diagnostic;
+    use crate::generated::input::{Focus, WarpPointer};
+    use crate::generated::session::Command;
+    use crate::generated::windows::{Raise, SetBorder, SetGeometry};
+
+    let largest = [
+        size_of::<SetGeometry>(),
+        size_of::<SetBorder>(),
+        size_of::<Raise>(),
+        size_of::<Focus>(),
+        size_of::<WarpPointer>(),
+        size_of::<Box<Diagnostic>>(),
+    ]
+    .into_iter()
+    .max()
+    .unwrap_or_default();
+    assert!(
+        size_of::<Command>() <= largest + align_of::<Command>(),
+        "a command takes {} bytes, its largest unboxed variant {largest}",
+        size_of::<Command>()
+    );
+}

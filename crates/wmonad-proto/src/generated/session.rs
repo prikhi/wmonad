@@ -666,7 +666,8 @@ pub enum Command {
     WarpPointer(crate::generated::input::WarpPointer),
     /// Tell the user what went wrong in the WM and what to do next. The
     /// compositor keeps it in its diagnostic ring.
-    Diagnostic(crate::generated::diagnostics::Diagnostic),
+    /// Boxed, as it is large and rare, so it does not grow every command.
+    Diagnostic(Box<crate::generated::diagnostics::Diagnostic>),
 }
 
 impl Command {
@@ -727,7 +728,9 @@ impl Wire for Command {
             3 => Self::Raise(<crate::generated::windows::Raise>::read(r)?),
             4 => Self::Focus(<crate::generated::input::Focus>::read(r)?),
             5 => Self::WarpPointer(<crate::generated::input::WarpPointer>::read(r)?),
-            6 => Self::Diagnostic(<crate::generated::diagnostics::Diagnostic>::read(r)?),
+            6 => Self::Diagnostic(Box::new(<crate::generated::diagnostics::Diagnostic>::read(
+                r,
+            )?)),
             key => {
                 return Err(DecodeError::UnknownVariant {
                     message: "Command",

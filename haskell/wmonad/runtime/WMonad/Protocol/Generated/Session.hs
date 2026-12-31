@@ -432,6 +432,7 @@ data Command
       CommandWarpPointer !Input.WarpPointer
     | {- | Tell the user what went wrong in the WM and what to do next. The
       compositor keeps it in its diagnostic ring.
+      Boxed, as it is large and rare, so it does not grow every command.
       -}
       CommandDiagnostic !Diagnostics.Diagnostic
     deriving stock (Eq, Show)

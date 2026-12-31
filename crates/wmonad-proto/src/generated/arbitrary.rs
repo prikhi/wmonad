@@ -641,10 +641,9 @@ pub(crate) mod session {
                 super::input::any_warp_pointer(depth),
                 crate::generated::session::Command::WarpPointer
             ),
-            Strategy::prop_map(
-                super::diagnostics::any_diagnostic(depth),
-                crate::generated::session::Command::Diagnostic
-            ),
+            Strategy::prop_map(super::diagnostics::any_diagnostic(depth), |value| {
+                crate::generated::session::Command::Diagnostic(Box::new(value))
+            }),
         ]
         .boxed()
     }
