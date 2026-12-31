@@ -142,21 +142,28 @@ fn socket_path_too_long_counts_bytes_not_characters() {
 #[test]
 fn waits_listen_at_and_connect_at_exchange_bytes_under_a_short_folder() {
     // The accept and the read block, so the exchange runs under the
-    // test's own deadline.
+    // test's own deadline, and says which step it reached.
+    let step: Arc<std::sync::Mutex<&'static str>> = Arc::new(std::sync::Mutex::new("started"));
+    let reached = Arc::clone(&step);
     let read = finished(
         "a byte exchange over a socket under a short folder",
-        || {
+        move || {
+            let at = |name| *reached.lock().expect("the step") = name;
             let dir = short_temp_dir();
             let path = dir.path().join("wayland-test.sock");
             let listener = assert_ok!("the listening socket", listen_at(&path));
+            at("listening");
             let mut stream = assert_ok!("the connection", connect_at(&path));
+            at("connected");
             let (mut accepted, _) = assert_ok!("the accepted client", listener.accept());
+            at("accepted");
             assert_ok!("the write", stream.write_all(b"hi"));
+            at("written");
             let mut read = [0; 2];
             assert_ok!("the read", accepted.read_exact(&mut read));
             read
         },
-        || "the exchange had not ended".to_owned(),
+        || format!("the last step reached: {}", step.lock().expect("the step")),
     );
     assert_eq!(read, *b"hi");
 }
