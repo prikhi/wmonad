@@ -362,7 +362,9 @@ impl Headless {
         pace_outputs(
             &handle,
             outputs,
-            Rc::new(|session: &mut Session, output: &Output| present_output(&session.comp, output)),
+            &Rc::new(|session: &mut Session, output: &Output| {
+                present_output(&session.comp, output)
+            }),
         )?;
         info!(socket = ?served.name, "headless compositor listening");
         serve::run(&mut self.event_loop, &mut self.session)?;
@@ -375,15 +377,15 @@ impl Headless {
 /// which returns whether it is still there; a timer whose output is
 /// gone drops itself. A fast output never paces a slower one at its
 /// own rate.
-fn pace_outputs<D: 'static>(
+fn pace_outputs<D: 'static, P: Fn(&mut D, &Output) -> bool + 'static>(
     handle: &LoopHandle<'static, D>,
     outputs: Vec<Output>,
-    present: Rc<dyn Fn(&mut D, &Output) -> bool>,
+    present: &Rc<P>,
 ) -> Result<Vec<RegistrationToken>, BackendError> {
     let mut tokens = Vec::new();
     for output in outputs {
         let pacing = output.clone();
-        let present = Rc::clone(&present);
+        let present = Rc::clone(present);
         tokens.push(
             handle
                 .insert_source(
@@ -437,34 +439,26 @@ mod tests {
     use std::rc::Rc;
     use std::time::{Duration, Instant};
 
-    use smithay::output::{Mode, Output, PhysicalProperties, Subpixel};
+    use smithay::output::{Mode, Output};
     use smithay::reexports::calloop::EventLoop;
     use smithay::utils::{Physical, Size};
 
     use super::{Headless, output_period, pace_outputs, present_output};
 
-    /// An output that refreshes `refresh` times in 1000 seconds.
-    fn output_at(name: &str, refresh: i32) -> Output {
-        let output = Output::new(
-            name.to_owned(),
-            PhysicalProperties {
-                size: (0, 0).into(),
-                subpixel: Subpixel::Unknown,
-                make: "wmonad".into(),
-                model: "virtual".into(),
-                serial_number: String::new(),
-            },
-        );
-        output.change_current_state(
-            Some(Mode {
-                size: Size::<i32, Physical>::from((1920, 1080)),
-                refresh,
-            }),
-            None,
-            None,
-            None,
-        );
-        output
+    /// Outputs added at each of `refreshes`, in order, named
+    /// `headless-1` upward, cloned out of a compositor that made them.
+    fn outputs_at(refreshes: &[i32]) -> Vec<Output> {
+        let mut headless = Headless::new(0).expect("headless");
+        for refresh in refreshes {
+            headless.add_output_at(*refresh);
+        }
+        headless
+            .session
+            .comp
+            .outputs
+            .iter()
+            .map(|held| held.output.clone())
+            .collect()
     }
 
     #[test]
@@ -492,12 +486,9 @@ mod tests {
         let heard = Rc::clone(&counts);
         let tokens = pace_outputs(
             &event_loop.handle(),
-            vec![output_at("fast", 144_000), output_at("slow", 60_000)],
-            Rc::new(move |_: &mut (), output: &Output| {
-                *heard
-                    .borrow_mut()
-                    .entry(output.name().to_owned())
-                    .or_insert(0) += 1;
+            outputs_at(&[144_000, 60_000]),
+            &Rc::new(move |(): &mut (), output: &Output| {
+                *heard.borrow_mut().entry(output.name()).or_insert(0) += 1;
                 true
             }),
         )
@@ -510,8 +501,8 @@ mod tests {
                 .expect("dispatch");
         }
         let counts = counts.borrow();
-        let fast = counts.get("fast").copied().unwrap_or(0);
-        let slow = counts.get("slow").copied().unwrap_or(0);
+        let fast = counts.get("headless-1").copied().unwrap_or(0);
+        let slow = counts.get("headless-2").copied().unwrap_or(0);
         assert!(
             fast >= 7,
             "the 144 Hz output presented {fast} times in 65 ms"
@@ -535,8 +526,8 @@ mod tests {
         let counting = Rc::clone(&presented);
         pace_outputs(
             &event_loop.handle(),
-            vec![output_at("fast", 144_000)],
-            Rc::new(move |_: &mut (), _: &Output| {
+            outputs_at(&[144_000]),
+            &Rc::new(move |(): &mut (), _: &Output| {
                 if hearing.get() {
                     counting.set(counting.get() + 1);
                     true
@@ -559,8 +550,8 @@ mod tests {
         );
         still_there.set(false);
         let before = presented.get();
-        let began = Instant::now();
-        while began.elapsed() < Duration::from_millis(30) {
+        let again = Instant::now();
+        while again.elapsed() < Duration::from_millis(30) {
             event_loop
                 .dispatch(Some(Duration::from_millis(2)), &mut ())
                 .expect("dispatch");

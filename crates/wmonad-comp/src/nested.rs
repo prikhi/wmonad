@@ -200,7 +200,7 @@ impl Frames {
             self.period(),
             &self.due,
             &self.failures,
-            Rc::new(move || {
+            &Rc::new(move || {
                 backend.borrow().window().request_redraw();
             }),
         );
@@ -210,18 +210,18 @@ impl Frames {
 /// Ask for one frame `period` from now through a timer, unless a timer
 /// is asked for already. When the timer cannot be set, the frame is
 /// asked for at once and the failure is logged once, counted.
-fn schedule_next_frame<D: 'static>(
+fn schedule_next_frame<D: 'static, R: Fn() + 'static>(
     handle: &LoopHandle<'static, D>,
     period: Duration,
     due: &Rc<Cell<bool>>,
     failures: &FailureWake<D>,
-    request: Rc<dyn Fn()>,
+    request: &Rc<R>,
 ) {
     if due.replace(true) {
         return;
     }
     let timed_due = Rc::clone(due);
-    let timed = Rc::clone(&request);
+    let timed = Rc::clone(request);
     let set = handle.insert_source(Timer::from_duration(period), move |_, (), _| {
         timed_due.set(false);
         timed();
@@ -604,7 +604,7 @@ mod tests {
     #[test]
     fn finish_ends_an_open_run_at_teardown() {
         capture_info(|hub| {
-            let (_event_loop, wake, _clock) = wake();
+            let (_wake_loop, wake, _wake_clock) = wake();
             assert!(wake.failed("draw"));
             assert!(!wake.failed("draw"));
             wake.finish();
@@ -685,7 +685,7 @@ mod tests {
                 1,
                 "show warns once per run"
             );
-            let (_event_loop, wake, _clock) = wake();
+            let (_wake_loop, wake, _wake_clock) = wake();
             warn_next_frame(&wake, &smithay::reexports::calloop::Error::InvalidToken);
             warn_next_frame(&wake, &smithay::reexports::calloop::Error::InvalidToken);
             assert_eq!(
@@ -707,7 +707,7 @@ mod tests {
             Duration::from_millis(10),
             &due,
             &wake,
-            Rc::new(move || {
+            &Rc::new(move || {
                 requesting.set(requesting.get() + 1);
             }),
         );
@@ -718,7 +718,7 @@ mod tests {
             Duration::from_millis(10),
             &due,
             &wake,
-            Rc::new(move || {
+            &Rc::new(move || {
                 requesting_again.set(requesting_again.get() + 1);
             }),
         );
@@ -744,7 +744,7 @@ mod tests {
             Duration::from_millis(10),
             &due,
             &wake,
-            Rc::new(move || {}),
+            &Rc::new(move || {}),
         );
         assert!(due.get(), "a new timer is set after the first fired");
     }
@@ -752,7 +752,7 @@ mod tests {
     #[test]
     fn end_runs_at_exit_ends_open_runs_and_returns_the_run_result() {
         capture_info(|hub| {
-            let (_event_loop, wake, _clock) = wake();
+            let (_wake_loop, wake, _wake_clock) = wake();
             assert!(wake.failed("draw"));
             assert!(!wake.failed("draw"));
             assert!(
