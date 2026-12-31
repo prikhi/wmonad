@@ -64,6 +64,7 @@ impl XdgShellHandler for Comp {
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         if let Some(id) = self.windows.remove_surface(surface.wl_surface()) {
             self.window_closed(id);
+            self.pointer_left_closed();
         }
     }
 

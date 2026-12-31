@@ -457,6 +457,12 @@ pub enum Event {
     PointerEntered(crate::generated::input::Entered),
     /// The user pressed a pointer button on a window.
     PointerClicked(crate::generated::input::Clicked),
+    /// The user moved the pointer onto a part of an output where no window
+    /// is.
+    PointerEnteredOutput(crate::generated::input::OutputEntered),
+    /// The user pressed a pointer button on a part of an output where no
+    /// window is.
+    PointerClickedOutput(crate::generated::input::OutputClicked),
 }
 
 impl Event {
@@ -472,6 +478,7 @@ impl Event {
             | Self::ClockChanged(_) => 0,
             Self::WindowChanged(_) => 1,
             Self::PointerEntered(_) | Self::PointerClicked(_) => 3,
+            Self::PointerEnteredOutput(_) | Self::PointerClickedOutput(_) => 4,
         }
     }
 }
@@ -514,6 +521,16 @@ impl Wire for Event {
                 wire::key(7, w)?;
                 value.write(w)
             }
+            Self::PointerEnteredOutput(value) => {
+                wire::map_header(1, w)?;
+                wire::key(8, w)?;
+                value.write(w)
+            }
+            Self::PointerClickedOutput(value) => {
+                wire::map_header(1, w)?;
+                wire::key(9, w)?;
+                value.write(w)
+            }
         }
     }
 
@@ -527,6 +544,8 @@ impl Wire for Event {
             5 => Self::WindowChanged(<crate::generated::windows::Changed>::read(r)?),
             6 => Self::PointerEntered(<crate::generated::input::Entered>::read(r)?),
             7 => Self::PointerClicked(<crate::generated::input::Clicked>::read(r)?),
+            8 => Self::PointerEnteredOutput(<crate::generated::input::OutputEntered>::read(r)?),
+            9 => Self::PointerClickedOutput(<crate::generated::input::OutputClicked>::read(r)?),
             key => {
                 return Err(DecodeError::UnknownVariant {
                     message: "Event",

@@ -4,8 +4,11 @@
 //! A WM whose agreed version has the `Focus` command owns the keyboard
 //! focus. Each cycle it names the window that has the keyboard, and it
 //! hears each window the user moves the pointer into and each window the
-//! user clicks. A warp, or a window that moves under a still pointer, is no
-//! enter, so a WM that warps the pointer never hears its own warp. With no
+//! user clicks. A WM whose agreed version has the output's pointer events
+//! also hears each output whose empty part the user moves the pointer onto
+//! or clicks: the part where no window is. A warp, or a window that moves
+//! under a still pointer, is no enter, so a WM that warps the pointer never
+//! hears its own warp. With no
 //! such WM joined, the compositor keeps its own rule: a new window and a
 //! clicked window take the keyboard, and a click raises its window.
 
@@ -22,6 +25,16 @@ pub(crate) const FOCUS_SINCE: u32 = Command::Focus(Focus {
 })
 .since();
 
+/// What is under the pointer, as the WM hears of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Under {
+    /// The window with this id.
+    Window(u64),
+    /// The empty part of the output with this name: a part where no window
+    /// is.
+    Output(String),
+}
+
 /// What the compositor keeps of the focus and the pointer between events.
 #[derive(Debug, Default)]
 pub(crate) struct Focusing {
@@ -31,9 +44,10 @@ pub(crate) struct Focusing {
     /// Whether that command said that a click on another window only
     /// focuses.
     click_just_focuses: bool,
-    /// The window under the pointer, as the user's last move, a warp or the
-    /// last cycle's layout left it.
-    under_pointer: Option<u64>,
+    /// The window or the empty part of an output under the pointer, as the
+    /// user's last move, a warp, the last cycle's layout or a closed window
+    /// left it. None when the pointer is on no output.
+    under_pointer: Option<Under>,
     /// The buttons whose press stayed from the clients, so that their
     /// release does too.
     swallowed: Vec<u32>,
@@ -83,11 +97,11 @@ impl Focusing {
         true
     }
 
-    /// The pointer is over `window` now, or over no window. The window it
-    /// entered, if it is another window than before.
-    pub(crate) fn pointer_over(&mut self, window: Option<u64>) -> Option<u64> {
-        let before = std::mem::replace(&mut self.under_pointer, window);
-        window.filter(|_| before != window)
+    /// The pointer is over `under` now, or on no output. What it entered,
+    /// if that is another window or output part than before.
+    pub(crate) fn pointer_over(&mut self, under: Option<Under>) -> Option<Under> {
+        let before = std::mem::replace(&mut self.under_pointer, under.clone());
+        under.filter(|_| before != self.under_pointer)
     }
 }
 
@@ -170,13 +184,38 @@ mod tests {
     }
 
     #[test]
-    fn an_enter_is_a_move_into_another_window() {
+    fn an_enter_is_a_move_into_another_window_or_output_part() {
         let mut focusing = Focusing::default();
-        assert_eq!(focusing.pointer_over(Some(1)), Some(1), "the first window");
-        assert_eq!(focusing.pointer_over(Some(1)), None, "a move inside it");
-        assert_eq!(focusing.pointer_over(None), None, "a move off every window");
-        assert_eq!(focusing.pointer_over(Some(1)), Some(1), "back into it");
-        assert_eq!(focusing.pointer_over(Some(2)), Some(2), "another window");
+        let window = |id| Some(Under::Window(id));
+        let output = |name: &str| Some(Under::Output(name.to_owned()));
+        assert_eq!(
+            focusing.pointer_over(window(1)),
+            window(1),
+            "the first window"
+        );
+        assert_eq!(focusing.pointer_over(window(1)), None, "a move inside it");
+        assert_eq!(focusing.pointer_over(None), None, "a move off every output");
+        assert_eq!(focusing.pointer_over(window(1)), window(1), "back into it");
+        assert_eq!(
+            focusing.pointer_over(window(2)),
+            window(2),
+            "another window"
+        );
+        assert_eq!(
+            focusing.pointer_over(output("one")),
+            output("one"),
+            "an output's empty part"
+        );
+        assert_eq!(
+            focusing.pointer_over(output("one")),
+            None,
+            "a move inside that part"
+        );
+        assert_eq!(
+            focusing.pointer_over(output("two")),
+            output("two"),
+            "another output's empty part"
+        );
     }
 
     #[test]

@@ -63,6 +63,7 @@ import WMonad.Core.Model (
     ChangePropsError (ChangePropsUnknownWindow),
     Connection (connectionFocus),
     Departure,
+    FocusOutputError (FocusNotConnected),
     Hiding (Hiding, hidingOrder, hidingPlacing, hidingRefocus),
     Landing,
     Model,
@@ -78,6 +79,7 @@ import WMonad.Core.Model (
     defaultArrival,
     defaultConnection,
     focusNeighbor,
+    focusOutput,
     focusShown,
     focusedOutput,
     landPointed,
@@ -98,13 +100,14 @@ import WMonad.Core.Model (
     visibleIn,
  )
 import WMonad.Core.Model.Saved (SavedError (UnknownVersion, Unreadable), readSaved, restoreSaved, saveModel)
-import WMonad.Core.Model.Tag (OutputId, TagName, defaultTagNames)
+import WMonad.Core.Model.Tag (OutputId, TagName, defaultTagNames, outputIdText)
 import WMonad.Core.Model.Window (WindowId, WindowProps)
 import WMonad.Core.Pointer (
     FocusClick (ClickPasses),
     FocusStyle (focusStyleFocuses),
+    Pointed (PointedOutput, PointedWindow),
     PointerKind (Clicked, Entered),
-    Pointing (Pointing, pointingKind, pointingProps),
+    Pointing (Pointing, pointingKind, pointingOn),
     Warp (warpPick),
     Warping (Warping, warpingOutputChanged, warpingPointer, warpingTo),
     focusOnEnter,
@@ -213,6 +216,10 @@ data EventKind
       PointerEntered !WindowId
     | -- | The user pressed a pointer button on a window.
       PointerClicked !WindowId
+    | -- | The user moved the pointer onto an output's empty part: a part where no window is.
+      PointerEnteredOutput !OutputId
+    | -- | The user pressed a pointer button on an output's empty part.
+      PointerClickedOutput !OutputId
     deriving stock (Eq, Show)
 
 -- | A command for the compositor.
@@ -242,7 +249,10 @@ and a change to a window the model does not hold changes nothing, with a
 warning record under @wm.core@. A pointer enter or click gives its
 window the focus when the config's 'FocusStyle' says so; an enter or a
 click on a window the model does not show changes nothing, with a debug
-record. A step asks for no warp: 'answerWarp' gives a whole answer's. The
+record. An enter or click on an output's empty part gives that output
+the focus in the same way, unless it has the focus already; on an
+output the model does not hold, it changes nothing, with a debug record.
+A step asks for no warp: 'answerWarp' gives a whole answer's. The
 records are made under the session's log filter, and the filter never
 changes the model or the commands.
 -}
@@ -273,16 +283,27 @@ apply config kind model = case kind of
             pure model
     PointerEntered window -> pointed Entered window
     PointerClicked window -> pointed Clicked window
+    PointerEnteredOutput output -> pointedOutput Entered output
+    PointerClickedOutput output -> pointedOutput Clicked output
   where
+    focuses pointer on = focusStyleFocuses (configFocusStyle config) Pointing{pointingKind = pointer, pointingOn = on}
     pointed pointer window = case propsOf window model of
         Nothing -> unshown window
         Just props
-            | not (focusStyleFocuses (configFocusStyle config) Pointing{pointingKind = pointer, pointingProps = props}) -> pure model
+            | not (focuses pointer (PointedWindow props)) -> pure model
             | snd (focusOf config model) == Just window -> pure model
             | otherwise -> either (const (unshown window)) pure (focusShown (configViewOrder config) window model)
     unshown window = do
         logWith Debug (target "wm.core") [Field "window" (WindowValue window)] "the pointer met a window the model does not show; the focus stays"
         pure model
+    pointedOutput pointer output
+        | not (focuses pointer (PointedOutput output)) = pure model
+        | focusedOutput model == Just output = pure model
+        | otherwise = case focusOutput output model of
+            Right focused -> pure focused
+            Left (FocusNotConnected _) -> do
+                logWith Debug (target "wm.core") [Field "output" (TextValue (outputIdText output))] "the pointer met an output the model does not hold; the focus stays"
+                pure model
     -- The primary output takes the focus when it connects, whatever the connection says.
     primaryTakes output connection
         | outputOrderPrimary (configOutputOrder config) == Just output = connection{connectionFocus = True}
@@ -330,6 +351,8 @@ answerWarp config start = go (Just start) start
         Started _ -> Nothing
         PointerEntered _ -> pointerMoved
         PointerClicked _ -> pointerMoved
+        PointerEnteredOutput _ -> pointerMoved
+        PointerClickedOutput _ -> pointerMoved
         OutputConnected _ _ -> from
         WindowOpened _ _ -> from
         WindowClosed _ -> from

@@ -1,7 +1,8 @@
 //! The keyboard focus and the pointer under a WM that owns the focus: the
 //! WM's `Focus` command gives the keyboard, the user's enters and clicks
-//! reach the WM, and a warp or a layout under a still pointer is no enter
-//! (`docs/architecture.md`, section 4.1).
+//! of windows and of an output's empty part reach the WM, and a warp or a
+//! layout under a still pointer is no enter (`docs/architecture.md`,
+//! section 4.1).
 
 #![expect(
     clippy::expect_used,
@@ -11,11 +12,13 @@
 use test_assert::{assert_none, assert_some};
 use wayland_client::protocol::{wl_seat, wl_surface::WlSurface};
 use wmonad_comp::headless::Headless;
-use wmonad_proto::generated::input::{Clicked, Entered, Focus, Point, WarpPointer};
+use wmonad_proto::generated::input::{
+    Clicked, Entered, Focus, OutputClicked, OutputEntered, Point, WarpPointer,
+};
 use wmonad_proto::generated::outputs::Rect;
 use wmonad_proto::generated::session::{Command, Event, ManageFinish, ManageStart};
 use wmonad_proto::generated::version::MINOR;
-use wmonad_proto::generated::windows::SetGeometry;
+use wmonad_proto::generated::windows::{Closed, SetGeometry};
 use wmonad_test_support::client::{Client, DrawnWindow};
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::wm::FakeWm;
@@ -30,9 +33,24 @@ const FOCUS_SINCE: u32 = Command::Focus(Focus {
 })
 .since();
 
+/// The first output's name.
+const ONE: &str = "headless-1";
+
+/// The second output's name. It sits right of the first, from 1920.
+const TWO: &str = "headless-2";
+
+/// The minor version that brought the events of an output's empty part.
+fn output_since() -> u32 {
+    Event::PointerEnteredOutput(OutputEntered {
+        output: String::new(),
+    })
+    .since()
+}
+
 /// A compositor with one output, a fake WM that answered every cycle so
 /// far, and a client with two drawn windows of 100 by 100: `left` at 0, 0
-/// and `right` at 500, 0. The pointer is at 300, 300, on no window.
+/// and `right` at 500, 0. The pointer is at 300, 300, on no window, and
+/// the WM heard of that move onto the output's empty part.
 struct TwoWindows {
     headless: Headless,
     wm: FakeWm,
@@ -52,7 +70,21 @@ struct Opened {
 /// [`TwoWindows`], with the fake WM agreed on `minor`.
 #[track_caller]
 fn two_windows_at(minor: u32) -> TwoWindows {
-    let mut headless = Headless::new(1).expect("headless");
+    two_windows_on(1, minor)
+}
+
+/// [`TwoWindows`] with a second output that shows no window, right of the
+/// first, with the fake WM agreed on `minor`.
+#[track_caller]
+fn two_windows_beside_an_empty_output_at(minor: u32) -> TwoWindows {
+    two_windows_on(2, minor)
+}
+
+/// [`TwoWindows`] on `outputs` outputs side by side, with the fake WM
+/// agreed on `minor`. The windows are on the first.
+#[track_caller]
+fn two_windows_on(outputs: u32, minor: u32) -> TwoWindows {
+    let mut headless = Headless::new(outputs).expect("headless");
     let mut wm = FakeWm::join_at(
         &mut headless,
         FakeClock::at(jiff::Timestamp::UNIX_EPOCH),
@@ -74,6 +106,13 @@ fn two_windows_at(minor: u32) -> TwoWindows {
         renames: 0,
     };
     two.move_pointer(300.0, 300.0);
+    if minor >= output_since() {
+        assert_eq!(
+            two.heard(),
+            vec![output_entered(ONE)],
+            "the move off the left window onto the output's empty part"
+        );
+    }
     two
 }
 
@@ -258,6 +297,20 @@ const fn clicked(window: u64) -> Event {
     Event::PointerClicked(Clicked { window })
 }
 
+/// The event of the user's move onto the empty part of the output `name`.
+fn output_entered(name: &str) -> Event {
+    Event::PointerEnteredOutput(OutputEntered {
+        output: name.to_owned(),
+    })
+}
+
+/// The event of the user's click on the empty part of the output `name`.
+fn output_clicked(name: &str) -> Event {
+    Event::PointerClickedOutput(OutputClicked {
+        output: name.to_owned(),
+    })
+}
+
 #[test]
 fn waits_a_new_window_takes_the_keyboard_only_without_a_wm_that_owns_the_focus() {
     let owned = two_windows_at(FOCUS_SINCE);
@@ -297,7 +350,11 @@ fn waits_the_wm_hears_each_move_of_the_pointer_into_another_window_and_where_it_
     two.move_pointer(60.0, 70.0);
     assert!(two.heard_nothing(), "a move inside the window is no enter");
     two.move_pointer(300.0, 300.0);
-    assert!(two.heard_nothing(), "a move off every window is no enter");
+    assert_eq!(
+        two.heard(),
+        vec![output_entered(ONE)],
+        "a move off every window onto the output's empty part"
+    );
     two.move_pointer(550.0, 50.0);
     assert_eq!(two.heard(), vec![entered(two.right.id)]);
 }
@@ -433,6 +490,7 @@ fn waits_a_window_that_grows_under_a_still_pointer_after_the_layout_is_no_enter(
     );
     // Positive control: a move off it and back is an enter.
     two.move_pointer(300.0, 300.0);
+    assert_eq!(two.heard(), vec![output_entered(ONE)]);
     two.move_pointer(150.0, 50.0);
     assert_eq!(two.heard(), vec![entered(two.left.id)]);
 }
@@ -513,6 +571,7 @@ fn waits_a_window_that_opens_under_a_still_pointer_is_no_enter() {
     );
     // Positive control: a move off it and back is an enter.
     two.move_pointer(300.0, 300.0);
+    assert_eq!(two.heard(), vec![output_entered(ONE)]);
     two.move_pointer(300.0, 50.0);
     assert_eq!(two.heard(), vec![entered(third.id)]);
 }
@@ -555,10 +614,122 @@ fn waits_a_click_after_a_drag_whose_window_moved_away_reaches_no_window() {
     );
     let presses = two.client.seen().buttons.len();
     two.click();
-    assert!(two.heard_nothing(), "a click on no window");
+    assert_eq!(
+        two.heard(),
+        vec![output_clicked(ONE)],
+        "a click on no window, on the output's empty part"
+    );
     assert_eq!(
         two.client.seen().buttons.len(),
         presses,
         "the presses the client saw after a click on no window"
     );
+}
+
+#[test]
+fn waits_a_move_onto_another_output_s_empty_part_enters_that_output_once() {
+    let mut wide = two_windows_beside_an_empty_output_at(MINOR);
+    wide.move_pointer(50.0, 50.0);
+    assert_eq!(wide.heard(), vec![entered(wide.left.id)]);
+    wide.move_pointer(2500.0, 500.0);
+    assert_eq!(wide.heard(), vec![output_entered(TWO)]);
+    wide.move_pointer(2600.0, 600.0);
+    assert!(
+        wide.heard_nothing(),
+        "a move within that output's empty part"
+    );
+    // Positive control: the move back onto the first output's empty part is
+    // one.
+    wide.move_pointer(300.0, 300.0);
+    assert_eq!(wide.heard(), vec![output_entered(ONE)]);
+}
+
+#[test]
+fn waits_a_window_that_closes_under_a_still_pointer_enters_no_output() {
+    let mut wide = two_windows_beside_an_empty_output_at(MINOR);
+    wide.move_pointer(50.0, 50.0);
+    assert_eq!(wide.heard(), vec![entered(wide.left.id)]);
+    wide.left.window.toplevel.destroy();
+    wide.exchange();
+    // The user moves the pointer within where the window was, before the
+    // WM answers the close.
+    wide.move_pointer(51.0, 51.0);
+    assert_eq!(
+        wide.heard(),
+        vec![Event::WindowClosed(Closed {
+            window: wide.left.id
+        })]
+    );
+    assert!(
+        wide.heard_nothing(),
+        "a move over the empty part the closed window left"
+    );
+    // Positive control: a move onto the other output's empty part is one.
+    wide.move_pointer(2500.0, 500.0);
+    assert_eq!(wide.heard(), vec![output_entered(TWO)]);
+}
+
+#[test]
+fn waits_a_warp_onto_another_output_s_empty_part_is_no_enter() {
+    let mut wide = two_windows_beside_an_empty_output_at(MINOR);
+    wide.command(vec![warp(2500, 500)]);
+    assert_eq!(wide.headless.pointer(), (2500.0, 500.0));
+    assert!(
+        wide.heard_nothing(),
+        "the warp's own move onto the other output"
+    );
+    wide.move_pointer(2510.0, 510.0);
+    assert!(
+        wide.heard_nothing(),
+        "a move within the empty part the warp put it on"
+    );
+    // Positive control: a move back onto the first output's empty part is
+    // one.
+    wide.move_pointer(300.0, 300.0);
+    assert_eq!(wide.heard(), vec![output_entered(ONE)]);
+}
+
+#[test]
+fn waits_a_drag_onto_another_output_s_empty_part_is_no_enter() {
+    let mut wide = two_windows_beside_an_empty_output_at(MINOR);
+    assert_eq!(wide.press_at(50.0), vec![clicked(wide.left.id)]);
+    wide.move_pointer(2500.0, 500.0);
+    assert!(wide.heard_nothing(), "a drag onto the other output");
+    wide.release();
+    wide.move_pointer(2510.0, 510.0);
+    assert!(
+        wide.heard_nothing(),
+        "a move within the empty part the drag ended on"
+    );
+    // Positive control: with no button held, the move into the window is
+    // an enter.
+    wide.move_pointer(50.0, 50.0);
+    assert_eq!(wide.heard(), vec![entered(wide.left.id)]);
+}
+
+#[test]
+fn waits_a_click_on_an_output_s_empty_part_tells_the_wm() {
+    let mut wide = two_windows_beside_an_empty_output_at(MINOR);
+    wide.move_pointer(2500.0, 500.0);
+    assert_eq!(wide.heard(), vec![output_entered(TWO)]);
+    wide.click();
+    assert_eq!(wide.heard(), vec![output_clicked(TWO)]);
+    assert_eq!(wide.clicks_seen(), (vec![], vec![]), "no window to reach");
+    // Positive control: a click on a window tells the WM of that window.
+    assert_eq!(wide.click_at(50.0), vec![clicked(wide.left.id)]);
+}
+
+#[test]
+fn waits_an_older_wm_hears_of_no_output_s_empty_part() {
+    let mut older = two_windows_beside_an_empty_output_at(output_since() - 1);
+    older.move_pointer(2500.0, 500.0);
+    older.click();
+    assert!(
+        older.heard_nothing(),
+        "an enter and a click of an output's empty part it cannot read"
+    );
+    // Positive control: it hears the enter of a window, which its version
+    // has.
+    older.move_pointer(50.0, 50.0);
+    assert_eq!(older.heard(), vec![entered(older.left.id)]);
 }

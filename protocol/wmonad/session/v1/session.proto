@@ -157,6 +157,12 @@ message Event {
     wmonad.input.v1.Entered pointer_entered = 6 [(wmonad.since) = 3];
     // The user pressed a pointer button on a window.
     wmonad.input.v1.Clicked pointer_clicked = 7 [(wmonad.since) = 3];
+    // The user moved the pointer onto a part of an output where no window
+    // is.
+    wmonad.input.v1.OutputEntered pointer_entered_output = 8 [(wmonad.since) = 4];
+    // The user pressed a pointer button on a part of an output where no
+    // window is.
+    wmonad.input.v1.OutputClicked pointer_clicked_output = 9 [(wmonad.since) = 4];
   }
 }
 

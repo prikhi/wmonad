@@ -10,12 +10,15 @@ module WMonad.Protocol.Generated.Input (
     Point (..),
     Entered (..),
     Clicked (..),
+    OutputEntered (..),
+    OutputClicked (..),
     Focus (..),
     WarpPointer (..),
 ) where
 
 import Data.Int (Int32)
 import Data.Kind (Type)
+import Data.Text (Text)
 import Data.Word (Word64)
 import WMonad.Protocol.Wire qualified as Wire
 
@@ -103,6 +106,63 @@ type ClickedSlots :: Type
 newtype ClickedSlots
     = ClickedSlots
         (Maybe Word64)
+
+{- | The user moved the pointer onto a part of an output where no window is.
+
+A warp that puts the pointer there, a window that closes or moves away
+from under a still pointer, and a move with a button held are not an
+enter, and neither is a move within that part of the same output.
+-}
+type OutputEntered :: Type
+newtype OutputEntered = OutputEntered
+    { outputEnteredOutput :: Text
+    -- ^ The output\'s connector name, as \`Connected\` gives it.
+    }
+    deriving stock (Eq, Show)
+
+instance Wire.Wire OutputEntered where
+    encodeWire value =
+        Wire.mapHeader 1
+            <> Wire.field 1 (outputEnteredOutput value)
+    decodeWire = do
+        OutputEnteredSlots s1 <- Wire.entries (OutputEnteredSlots Nothing) $ \slots@(OutputEnteredSlots a1) key -> case key of
+            1 -> OutputEnteredSlots <$> Wire.set "OutputEntered" 1 a1 Wire.decodeWire
+            _ -> slots <$ Wire.skip
+        v1 <- Wire.required "OutputEntered" "output" 1 s1
+        pure OutputEntered{outputEnteredOutput = v1}
+
+-- | The fields of 'OutputEntered' read so far, while its map is read.
+type OutputEnteredSlots :: Type
+newtype OutputEnteredSlots
+    = OutputEnteredSlots
+        (Maybe Text)
+
+{- | The user pressed a pointer button on a part of an output where no window
+is.
+-}
+type OutputClicked :: Type
+newtype OutputClicked = OutputClicked
+    { outputClickedOutput :: Text
+    -- ^ The output\'s connector name, as \`Connected\` gives it.
+    }
+    deriving stock (Eq, Show)
+
+instance Wire.Wire OutputClicked where
+    encodeWire value =
+        Wire.mapHeader 1
+            <> Wire.field 1 (outputClickedOutput value)
+    decodeWire = do
+        OutputClickedSlots s1 <- Wire.entries (OutputClickedSlots Nothing) $ \slots@(OutputClickedSlots a1) key -> case key of
+            1 -> OutputClickedSlots <$> Wire.set "OutputClicked" 1 a1 Wire.decodeWire
+            _ -> slots <$ Wire.skip
+        v1 <- Wire.required "OutputClicked" "output" 1 s1
+        pure OutputClicked{outputClickedOutput = v1}
+
+-- | The fields of 'OutputClicked' read so far, while its map is read.
+type OutputClickedSlots :: Type
+newtype OutputClickedSlots
+    = OutputClickedSlots
+        (Maybe Text)
 
 {- | Give the keyboard to a window, or to no window, and say what a click on
 another window does.

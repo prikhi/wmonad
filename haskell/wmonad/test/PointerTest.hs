@@ -8,6 +8,7 @@ and at one too old for the focus command.
 -}
 module PointerTest (tests) where
 
+import Control.Monad (when)
 import Data.Foldable (for_)
 import Data.Int (Int32)
 import Data.List.NonEmpty (NonEmpty ((:|)))
@@ -25,7 +26,8 @@ import Test.Tasty.Hedgehog (testProperty)
 import WMonad.Core
 import WMonad.Core.ChoiceName (choiceNameText, mkChoiceName)
 import WMonad.Core.Layout (Point (Point), Rect (Rect, rectHeight, rectWidth, rectX, rectY), full)
-import WMonad.Core.Model (Connection (connectionFocus), Model, defaultConnection, emptyModel, outputIds, stampPointer, visibleIn)
+import WMonad.Core.Model (Connection (connectionFocus), Model, defaultConnection, emptyModel, focusedOutput, outputFocus, outputIds, stampPointer, visibleIn)
+import WMonad.Core.Model.Tag (OutputId)
 import WMonad.Core.Model.Window (WindowId, WindowProps (WindowProps, propsAppId))
 import WMonad.Core.Pointer
 import WMonad.Core.Random (Seed (Seed))
@@ -51,6 +53,9 @@ tests =
             , testProperty "a click focuses the window it names under both styles, and an enter under click changes nothing" clickFocusesProperty
             , testCase "a style of the config's own decides from the window's props" ownStyle
             , testCase "an enter or a click on a window the model does not hold changes nothing" unknownPointed
+            , testCase "an enter on an output's empty part focuses that output on enter, and only a click does on click" outputStyles
+            , testProperty "a pointer on an output's empty part focuses that output and moves no output's window focus" outputFocusProperty
+            , testCase "an enter or a click on an output the model does not hold changes nothing" unknownOutputPointed
             ]
         , testGroup
             "focus command"
@@ -69,6 +74,7 @@ tests =
             , testCase "a restored state and the session's start never warp" startNeverWarps
             , testCase "a later step on the output the focus moved to keeps the warp, and a move away and back has none" outputMoveStays
             , testCase "an enter that moves the focus measures the warp again from it" enterMeasuresAgain
+            , testCase "a pointer's focus of an output asks for no warp" outputFocusNeverWarps
             , testCase "the library's pointer choices are named by the name rule" builtInNames
             ]
         , localOption (mkTimeout 10_000_000) $
@@ -78,6 +84,7 @@ tests =
                 , testCase "a cycle's answer warps once, from the focus it started with to the focus at its end" warpOfWholeCycle
                 , testCase "a joining WM's first cycle never warps, whatever it replays" firstCycleNeverWarps
                 , testCase "a warp that throws is dropped with an error record, and the rest of the answer goes out" throwingWarpDropped
+                , testCase "an output's enter and click on the wire focus that output, and one with no name is dropped" outputEventsServed
                 ]
         ]
 
@@ -134,7 +141,10 @@ clickFocusesProperty = property $ do
 
 ownStyle :: Assertion
 ownStyle = do
-    let skipping = FocusStyle{focusStyleName = focusStyleName focusOnEnter, focusStyleFocuses = \pointing -> propsAppId (pointingProps pointing) /= "skip"}
+    let skipping = FocusStyle{focusStyleName = focusStyleName focusOnEnter, focusStyleFocuses = skipsApp . pointingOn}
+        skipsApp = \case
+            PointedWindow props -> propsAppId props /= "skip"
+            PointedOutput _ -> True
         config = defaultConfig{configFocusStyle = skipping}
         skipped = at [Started (Seed 1), OutputConnected (outputNamed "DP-1") screen, WindowOpened (window 1) (WindowProps "one" "skip" Nothing), WindowOpened (window 2) (plainProps "two")]
     -- Positive control: the style focuses a window whose app id is another.
@@ -149,6 +159,62 @@ unknownPointed = do
     after (PointerClicked (window 9)) @?= focusOf defaultConfig model
     -- Positive control: the same event for a window it holds moves the focus.
     after (PointerEntered (window 1)) @?= (Just (outputNamed "DP-1"), Just (window 1))
+
+-- | 'twoWindows' with a second output right of the first, which shows no window and has no focus.
+besideEmpty :: [Event]
+besideEmpty = twoWindows <> at [OutputConnected (outputNamed "DP-2") right]
+
+outputStyles :: Assertion
+outputStyles = do
+    let onEnter = defaultConfig{configFocusStyle = focusOnEnter}
+        onClick = defaultConfig{configFocusStyle = focusOnClick}
+        after config kind = focusOf config (fst (runUnlogged config emptyModel (besideEmpty <> at [kind])))
+        first = outputNamed "DP-1"
+        second = outputNamed "DP-2"
+    -- Positive control: the first output keeps the focus as the second connects.
+    focusOf onEnter (fst (runUnlogged onEnter emptyModel besideEmpty)) @?= (Just first, Just (window 2))
+    after onEnter (PointerEnteredOutput second) @?= (Just second, Nothing)
+    after onEnter (PointerClickedOutput second) @?= (Just second, Nothing)
+    after onClick (PointerEnteredOutput second) @?= (Just first, Just (window 2))
+    after onClick (PointerClickedOutput second) @?= (Just second, Nothing)
+    -- The default is on enter.
+    after defaultConfig (PointerEnteredOutput second) @?= (Just second, Nothing)
+
+{- | A model that 'genModel' built, which holds at least one output, and an
+output it holds. It does not shrink, as 'genShownWindow' does not.
+-}
+genHeldOutput :: H.Gen (Model, OutputId)
+genHeldOutput = Gen.prune . Gen.just $ do
+    model <- genModel
+    case outputIds model of
+        [] -> pure Nothing
+        held -> Just . (,) model <$> Gen.element held
+
+outputFocusProperty :: Property
+outputFocusProperty = property $ do
+    (model, output) <- forAll genHeldOutput
+    kind <- forAll (Gen.element [PointerEnteredOutput output, PointerClickedOutput output])
+    let config = defaultConfig
+        onClick = config{configFocusStyle = focusOnClick}
+        step styled event = fst (updateUnlogged styled (Event (Time 5) event) model)
+        after = step config kind
+        windowFocuses m = [outputFocus (configViewOrder config) held m | held <- outputIds m]
+    fst (focusOf config after) === Just output
+    windowFocuses after === windowFocuses model
+    -- The focused output takes no new stamp, so the saved state stays.
+    when (focusedOutput model == Just output) $ savedState config after === savedState config model
+    -- On click, an enter changes nothing, and a click focuses the output.
+    savedState onClick (step onClick (PointerEnteredOutput output)) === savedState onClick model
+    fst (focusOf onClick (step onClick (PointerClickedOutput output))) === Just output
+
+unknownOutputPointed :: Assertion
+unknownOutputPointed = do
+    let (model, _) = runUnlogged defaultConfig emptyModel besideEmpty
+        after kind = focusOf defaultConfig (fst (updateUnlogged defaultConfig (Event (Time 5) kind) model))
+    after (PointerEnteredOutput (outputNamed "DP-9")) @?= focusOf defaultConfig model
+    after (PointerClickedOutput (outputNamed "DP-9")) @?= focusOf defaultConfig model
+    -- Positive control: the same event for an output it holds moves the focus.
+    after (PointerEnteredOutput (outputNamed "DP-2")) @?= (Just (outputNamed "DP-2"), Nothing)
 
 -- | The focus command of a step's effects.
 focusCommands :: [Effect] -> [(Maybe WindowId, FocusClick)]
@@ -346,6 +412,17 @@ enterMeasuresAgain = do
     -- An enter that moves no focus, under focusOnClick, keeps the warp.
     answerAfter config{configFocusStyle = focusOnClick} twoWindows [opens, PointerEntered (window 1)] @?= [Point 330 400]
 
+outputFocusNeverWarps :: Assertion
+outputFocusNeverWarps = for_ [middle, followOutputFocus] $ \warp -> do
+    let config = defaultConfig{configWarp = warp}
+        second = outputNamed "DP-2"
+        start = stampPointer far (fst (runUnlogged config emptyModel besideEmpty))
+        entered = fst (updateUnlogged config (Event (Time 5) (PointerEnteredOutput second)) start)
+    answerFrom config start [PointerEnteredOutput second] @?= []
+    answerFrom config start [PointerClickedOutput second] @?= []
+    -- Positive control: the same move of the focus, made by no pointer, warps to the empty output's middle.
+    answerWarp config start [(WindowChanged (window 1) (plainProps "one"), entered)] @?= Just (WarpPointer (Point 1500 400))
+
 -- | The since of the focus command.
 focusSince :: Word32
 focusSince = since (S.CommandFocus (I.Focus Nothing False))
@@ -428,3 +505,24 @@ throwingWarpDropped = do
     -- Positive control: a warp that does not throw goes out with the same answer.
     (_, warped) <- servedResult <$> answers middle
     warpsIn warped @?= [(330, 400)]
+
+outputEventsServed :: Assertion
+outputEventsServed = do
+    let toRight = S.EventOutputConnected (O.Connected "DP-2" (O.Rect 1000 0 1000 800))
+        focusesIn answer = [I.focusWindow focus | S.CommandFocus focus <- answer]
+    served <- withFakeCompositor defaultConfig $ \fake -> do
+        setLogFilter fake (L.LogFilterSet 1 L.ThresholdWarn [])
+        first <- assertRight "the answer to the first cycle" =<< manageCycle fake [connected, opened 1, toRight]
+        entered <- assertRight "the answer to an enter of the second output's empty part" =<< manageCycle fake [S.EventPointerEnteredOutput (I.OutputEntered "DP-2")]
+        clicked <- assertRight "the answer to a click on the first output's empty part" =<< manageCycle fake [S.EventPointerClickedOutput (I.OutputClicked "DP-1")]
+        nameless <- assertRight "the answer to an enter of an output with no name" =<< manageCycle fake [S.EventPointerEnteredOutput (I.OutputEntered "")]
+        pure (fake, first, entered, clicked, nameless)
+    let (fake, first, entered, clicked, nameless) = servedResult served
+    -- Positive control: window 1 has the keyboard on the first output.
+    focusesIn first @?= [Just 1]
+    -- The second output shows no window, so no window has the keyboard.
+    focusesIn entered @?= [Nothing]
+    focusesIn clicked @?= [Just 1]
+    -- The event with no name is dropped with one warning: the focus stays.
+    focusesIn nameless @?= [Just 1]
+    logRecords fake >>= (@?= 1)

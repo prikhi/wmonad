@@ -634,9 +634,14 @@ drag, as xmonad-contrib's `updatePointer` skips one.
 The WM owns the keyboard focus. Each answer's `Focus` command names the
 window that gets the keyboard, or none. The compositor tells the WM of
 each window the user moves the pointer into and each window the user
-clicks. A warp is no enter. Neither is a window that a layout moves or
-opens under a still pointer, or one that its program draws at a new size
-there. A move with a button held is no enter either, also when the
+clicks. From minor 4 it also tells the WM when the user moves the
+pointer from elsewhere onto an output's empty part, and when the user
+clicks there. An output's empty part is a part where no window is. A
+move within the same output's empty part is no new enter. A warp is no
+enter. Neither is a window that a layout moves or opens under a still
+pointer, or one that its program draws at a new size there. A window
+that closes or moves away from under a still pointer is no enter of the
+part it leaves either. A move with a button held is no enter either, also when the
 click that started it only focused. The release that ends a drag gives
 the pointer to the window now under it, with no enter, so the next
 click reaches that window's program. This is fixed: the WM hears only
@@ -1166,15 +1171,22 @@ one's windows in the order it shows them. These rules are fixed:
 
 The pointer moves the focus as `configFocusStyle` says, a named choice
 (ADR 0015) given what the user did, an enter or a click, and what the
-window's program reports. The default, `focusOnEnter`, focuses the
+pointer was on: a window, with what its program reports, or an output's
+empty part. The default, `focusOnEnter`, focuses the
 window the pointer enters and a clicked one, as xmonad's
 `focusFollowsMouse = True` does (#47 comment 8085581390).
 `focusOnClick` focuses only a clicked window. The window takes the focus
 as `focusShown` gives it: its output takes the output focus and points
-at a shown tag that holds it. Whether the click that focuses a window
-reaches its program is `configFocusClick`. The default, `ClickPasses`,
-passes it, as KDE's KWin does, and `ClickJustFocuses` keeps it, as
-xmonad's default does.
+at a shown tag that holds it. The pointer's enter or click on an
+output's empty part gives that output the focus, as `focusOutput` does,
+when it does not have it, under the same style: `focusOnEnter` takes
+both, and `focusOnClick` only the click. The keyboard then goes to that
+output's focused window, or to none, and no output's own focused window
+changes. xmonad does the same for an enter or a click on its root
+window, by viewing the screen under the pointer. Whether the click that
+focuses a window reaches its program is `configFocusClick`. The
+default, `ClickPasses`, passes it, as KDE's KWin does, and
+`ClickJustFocuses` keeps it, as xmonad's default does.
 
 Where the pointer goes when the focus moves without it is `configWarp`,
 a named choice (ADR 0015). It is given where the pointer is and the
