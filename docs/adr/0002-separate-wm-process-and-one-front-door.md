@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -10,6 +10,11 @@ wmonad's config is a Haskell program, as in xmonad. Reloading it with
 mod+q must be quick, and a broken config must never cost the session or
 its windows. A Wayland compositor owns every client connection, so it
 cannot restart itself the way xmonad does.
+
+Not contentious: it waited only on spike #149, whose result ADR 0040
+records, and the owner accepted ADR 0040 in session. The M0 build and ADRs 0003,
+0007, 0008, 0019, 0035 and 0040 rest on this decision, and nothing
+contests it.
 
 ## Decision
 
@@ -43,10 +48,16 @@ process ID that the session started (`docs/architecture.md`, section 2).
   percentile was 4.0 to 7.5 µs over two runs of 20,000 round trips. The
   test ran in Python on an i9-13900K with Linux 7.2. A manage cycle has a
   budget of 100 ms.
-- Thin: the deadlines and the cost of a full cycle with many windows are
-  not measured yet. Spike #149 measures them. Tripwires: a soft deadline
-  miss in a day of nested use, a cycle above 5 ms at the 99th percentile,
-  or a WM state above half the state cap.
+- The cost of a full cycle with many windows, measured by spike #149 in
+  ADR 0040: "With 100 windows and the stock config, the slowest of
+  240000 measured cycles took 20 ms, on a crowded machine with two
+  capabilities. At the one capability the WM runs with, the slowest took
+  11.4 ms. The soft deadline leaves a margin of five to nine times that
+  worst case." And: "Idle, the median cycle through the wire takes about
+  0.11 ms, and the core's share of it is under 4 µs."
+- Tripwires: a soft deadline miss in a day of nested use, a cycle above
+  5 ms at the 99th percentile, or a WM state above half the state cap.
+  ADR 0040 reopens its deadlines on the first two.
 
 ## Alternatives
 
@@ -79,3 +90,5 @@ compositor keeps the process ID that the display manager started.
 - 2026-12-26: the tripwire names the one state cap. The WM saves one
   state with no per-window states, as the owner ruled on #49 ("one
   opaque-to-the-compositor state blob makes sense").
+- 2026-12-30: accepted. ADR 0040's measured cycle replaces the thin
+  evidence that waited on spike #149 (#651).
