@@ -47,11 +47,11 @@ impl Focusing {
     }
 
     /// Forget what the WM before said, as a new WM joins. The pointer stays
-    /// where it is.
-    pub(crate) fn wm_joined(&mut self) {
+    /// where it is, and a held button whose press stayed from the clients
+    /// keeps its release from them, since no client saw the press.
+    pub(crate) const fn wm_joined(&mut self) {
         self.named = None;
         self.click_just_focuses = false;
-        self.swallowed.clear();
     }
 
     /// Whether a press on `window` stays from its program: the WM's last
@@ -65,6 +65,12 @@ impl Focusing {
     /// stays from them too.
     pub(crate) fn swallow(&mut self, button: u32) {
         self.swallowed.push(button);
+    }
+
+    /// Whether a button whose press stayed from the clients is held, which
+    /// is a drag as a held button that reached them is.
+    pub(crate) const fn holds_swallowed(&self) -> bool {
+        !self.swallowed.is_empty()
     }
 
     /// Whether the release of `button` stays from the clients, because its
@@ -140,14 +146,14 @@ mod tests {
     }
 
     #[test]
-    fn a_new_wm_forgets_what_the_one_before_said() {
+    fn a_new_wm_forgets_what_the_one_before_said_but_not_a_held_swallowed_button() {
         let mut focusing = named(Some(1), true);
         focusing.swallow(272);
         focusing.wm_joined();
         assert!(!focusing.swallows(2), "the click passes again");
         assert!(
-            !focusing.release_swallowed(272),
-            "a release after the join reaches the client"
+            focusing.release_swallowed(272),
+            "the release of a button held through the join, whose press no client saw"
         );
     }
 

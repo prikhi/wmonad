@@ -529,6 +529,25 @@ impl Client {
         DrawnWindow { surface, toplevel }
     }
 
+    /// Show a new buffer of `width` by `height` in `window`, as a client
+    /// does once a configure asks for a new size, and let the compositor
+    /// see it.
+    ///
+    /// # Panics
+    ///
+    /// When the buffer's memory cannot be made, or either side fails to
+    /// dispatch.
+    #[track_caller]
+    pub fn draw_at_size(
+        &mut self,
+        headless: &mut Headless,
+        window: &DrawnWindow,
+        (width, height): (i32, i32),
+    ) {
+        self.show_buffer(&window.surface, width, height);
+        self.exchange(headless);
+    }
+
     /// Show a new buffer of `width` by `height` on `surface`, with a
     /// frame callback asked for, and commit it.
     #[track_caller]

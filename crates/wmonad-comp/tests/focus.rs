@@ -197,6 +197,35 @@ impl TwoWindows {
         !self.wm.has_input()
     }
 
+    /// Move the pointer into the window at `x`, 50, and press the left
+    /// button there, as the user starts a drag: what the WM heard of the
+    /// press, after the enter.
+    #[track_caller]
+    fn press_at(&mut self, x: f64) -> Vec<Event> {
+        self.move_pointer(x, 50.0);
+        self.heard();
+        self.headless.button(LEFT_BUTTON, true);
+        self.exchange();
+        self.heard()
+    }
+
+    /// Release the left button, as the user ends a drag.
+    #[track_caller]
+    fn release(&mut self) {
+        self.headless.button(LEFT_BUTTON, false);
+        self.exchange();
+    }
+
+    /// Answer a cycle with a warp to 550, 50 during a drag, then end the
+    /// drag: where the pointer was after the warp.
+    #[track_caller]
+    fn warp_then_release(&mut self) -> (f64, f64) {
+        self.command(vec![warp(550, 50)]);
+        let at = self.headless.pointer();
+        self.release();
+        at
+    }
+
     /// Move the pointer into the window at `x`, 50, and click it, as the
     /// user does: what the WM heard of the click, after the enter.
     #[track_caller]
@@ -284,15 +313,10 @@ fn waits_an_older_wm_hears_no_pointer() {
 #[test]
 fn waits_a_move_with_a_button_held_is_no_enter() {
     let mut two = two_windows_at(MINOR);
-    two.move_pointer(50.0, 50.0);
-    two.heard();
-    two.headless.button(LEFT_BUTTON, true);
-    two.exchange();
-    assert_eq!(two.heard(), vec![clicked(two.left.id)]);
+    assert_eq!(two.press_at(50.0), vec![clicked(two.left.id)]);
     two.move_pointer(550.0, 50.0);
     assert!(two.heard_nothing(), "a drag into the other window");
-    two.headless.button(LEFT_BUTTON, false);
-    two.exchange();
+    two.release();
     two.move_pointer(560.0, 60.0);
     assert!(
         two.heard_nothing(),
@@ -379,4 +403,68 @@ fn waits_without_a_wm_that_owns_the_focus_a_click_gives_its_window_the_keyboard(
     older.click();
     assert_eq!(older.keyboard(), Some(&older.left.window.surface));
     assert_eq!(older.client.seen().buttons, vec![LEFT_BUTTON]);
+}
+
+#[test]
+fn waits_a_window_that_grows_under_a_still_pointer_after_the_layout_is_no_enter() {
+    let mut two = two_windows_at(MINOR);
+    two.move_pointer(150.0, 50.0);
+    assert!(two.heard_nothing(), "a move beside the left window");
+    two.command(vec![Command::SetGeometry(SetGeometry {
+        window: two.left.id,
+        rect: Rect {
+            x: 0,
+            y: 0,
+            width: 200,
+            height: 100,
+        },
+    })]);
+    // The client draws the new size after the configure, as clients do.
+    two.client
+        .draw_at_size(&mut two.headless, &two.left.window, (200, 100));
+    assert!(
+        two.heard_nothing(),
+        "the left window grew under the pointer"
+    );
+    two.move_pointer(151.0, 51.0);
+    assert!(
+        two.heard_nothing(),
+        "a move inside the window that grew under it"
+    );
+    // Positive control: a move off it and back is an enter.
+    two.move_pointer(300.0, 300.0);
+    two.move_pointer(150.0, 50.0);
+    assert_eq!(two.heard(), vec![entered(two.left.id)]);
+}
+
+#[test]
+fn waits_a_warp_during_a_drag_is_dropped() {
+    let mut two = two_windows_at(MINOR);
+    assert_eq!(two.press_at(50.0), vec![clicked(two.left.id)]);
+    assert_eq!(
+        two.warp_then_release(),
+        (50.0, 50.0),
+        "a warp during the drag"
+    );
+    // Positive control: with no button held, the warp moves it.
+    two.command(vec![warp(550, 50)]);
+    assert_eq!(two.headless.pointer(), (550.0, 50.0));
+}
+
+#[test]
+fn waits_a_drag_from_a_click_that_only_focuses_is_a_drag() {
+    let mut two = two_windows_at(MINOR);
+    two.command(vec![focus(Some(two.left.id), true)]);
+    assert_eq!(two.press_at(550.0), vec![clicked(two.right.id)]);
+    two.move_pointer(50.0, 50.0);
+    assert!(two.heard_nothing(), "a drag into the other window");
+    assert_eq!(
+        two.warp_then_release(),
+        (50.0, 50.0),
+        "a warp during the drag"
+    );
+    assert_eq!(two.clicks_seen(), (vec![], vec![]), "the swallowed click");
+    // Positive control: with no button held, the move back is an enter.
+    two.move_pointer(550.0, 50.0);
+    assert_eq!(two.heard(), vec![entered(two.right.id)]);
 }

@@ -99,8 +99,9 @@ impl XdgShellHandler for Comp {
 
 impl Comp {
     /// After a commit of the surface tree under `root`: when `root` is a
-    /// mapped toplevel, let its window see the commit, and give the window
-    /// its id at its first one.
+    /// mapped toplevel, let its window see the commit, give the window its
+    /// id at its first one, and tell the pointer which surface is under it
+    /// now, since the commit may change the window's size.
     pub(crate) fn toplevel_committed(&mut self, root: &WlSurface) {
         let Some(window) = self.window_for(root) else {
             return;
@@ -109,6 +110,7 @@ impl Comp {
         if let Some(id) = self.windows.add(&window) {
             self.window_opened(id, names_of(&window));
         }
+        self.pointer_settled();
     }
 
     /// The mapped window whose toplevel is `surface`.

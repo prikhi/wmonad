@@ -92,14 +92,20 @@ impl Comp {
     /// a held button grabs the pointer; a WM whose version lacks the event
     /// is not told (`crate::wm::link`).
     pub(crate) fn pointer_moved(&mut self, location: Point<f64, Logical>, time: InputTime) {
-        let grabbed = self.seat.get_pointer().is_some_and(|p| p.is_grabbed());
+        let dragging = self.pointer_dragging();
         let window = self.move_pointer(location, time);
         let entered = self.focusing.pointer_over(window);
         if let Some(id) = entered
-            && !grabbed
+            && !dragging
         {
             self.pointer_entered(id);
         }
+    }
+
+    /// Whether a held button drags the pointer: a grab holds it, or a button
+    /// whose press stayed from the clients is held.
+    fn pointer_dragging(&self) -> bool {
+        self.seat.get_pointer().is_some_and(|p| p.is_grabbed()) || self.focusing.holds_swallowed()
     }
 
     /// Move the pointer to `location`, tell the surface under it, and give
@@ -136,7 +142,8 @@ impl Comp {
     }
 
     /// Put the pointer at `to`, as the WM's warp asks. A point on no output
-    /// is refused. The WM hears no enter of the window it lands in, since
+    /// is refused, and a warp during a drag is dropped, as xmonad-contrib's
+    /// `updatePointer` skips one. The WM hears no enter of the window it lands in, since
     /// only the user's moves tell it, and the cycle's `pointer_settled`
     /// then takes that window as the one under the pointer.
     pub(crate) fn warp_pointer(&mut self, to: WirePoint) {
@@ -154,12 +161,20 @@ impl Comp {
             );
             return;
         }
+        if self.pointer_dragging() {
+            debug!(
+                x = to.x,
+                y = to.y,
+                "the WM warped the pointer during a drag; it stays"
+            );
+            return;
+        }
         self.move_pointer(location, InputTime::now());
     }
 
-    /// Tell the pointer which surface is under it after the windows moved,
-    /// as a cycle's layout moves them under a still pointer. That is no
-    /// enter, so the WM is not told.
+    /// Tell the pointer which surface is under it after the windows moved or
+    /// changed size, as a cycle's layout moves them, or a client draws a new
+    /// size, under a still pointer. That is no enter, so the WM is not told.
     pub(crate) fn pointer_settled(&mut self) {
         let Some(pointer) = self.seat.get_pointer() else {
             return;
