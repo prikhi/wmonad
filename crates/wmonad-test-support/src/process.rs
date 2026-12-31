@@ -123,7 +123,8 @@ impl Running {
     /// when that thread can take it, as a sleeping thread can. While
     /// the first of two sends of one signal is pending, the second
     /// merges into it. While its handler runs, another thread can take
-    /// the second. A wait between the two sends prevents both.
+    /// the second. For a child whose main thread sleeps outside the
+    /// event loop, a wait between the two sends prevents both.
     ///
     /// A read of the child's status can find the signal clear just
     /// before the kernel blocks it for the handler. So the wait ends

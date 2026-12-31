@@ -222,16 +222,20 @@ chords. A keymap that tries fails validation (#51, M1).
 
 SIGINT, SIGTERM and SIGHUP end the session as the quit chord does:
 the event loop stops, so a running build is killed, the log sinks
-flush and the control socket is removed. The first of the three also
-arms the forced exit. Only a second SIGINT ends the process at once
-with status 130. So a session that hangs before its loop runs still
-ends on a second Ctrl-C. A second SIGTERM or SIGHUP only wakes the
-source again, so the session still ends through its teardown when
-the loop runs. In a hung start, only SIGINT or SIGKILL ends it. That
-forced exit skips the teardown: a running build keeps running, and
-the Wayland and control socket files stay. The rule is fixed, not a
-config value: each sender's escalation is its own, a person repeats
-Ctrl-C, and systemd and `timeout` escalate with SIGKILL.
+flush and the control socket is removed. Only SIGINT arms the forced
+exit: a first SIGINT arms it, and a second SIGINT ends the process at
+once with status 130. SIGTERM and SIGHUP never arm or force it,
+however many arrive, so they always end the session through its
+teardown when the loop runs. In a hung start, where the loop never
+runs, no session signal ends the session through its teardown. Among
+the three, only a second SIGINT ends a hung start at once. SIGKILL
+ends it regardless. A signal with no handler, such as SIGQUIT, ends
+it by its default action. Under an ignored SIGINT, no session signal
+ends a hung start at once. That forced exit skips the teardown: a
+running build keeps running, and the Wayland and control socket
+files stay. The rule is fixed, not a config value: each sender's
+escalation is its own, a person repeats Ctrl-C, and systemd and
+`timeout` escalate with SIGKILL.
 
 The compositor catches them with handlers, not a mask. A signal that
 the parent left ignored stays ignored, read from `SigIgn` in

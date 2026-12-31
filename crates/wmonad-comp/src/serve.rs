@@ -64,12 +64,12 @@ pub(crate) struct Served {
 /// serve it on `handle`: a new Wayland socket, its control socket and the
 /// display's client requests. `nested` says whether the session runs in a
 /// window on another one, which the WM is told. `signals` is the source
-/// for SIGINT, SIGTERM and SIGHUP: the first of them ends the session
-/// through the teardown, as the quit chord does, and arms the forced
-/// exit. Only a second SIGINT ends the process at once, with status
-/// 130, before this loop sees it. A second SIGTERM or SIGHUP only
-/// wakes the source again. A failure of the Wayland socket or the display becomes the
-/// backend's error through `wayland`.
+/// for SIGINT, SIGTERM and SIGHUP: each ends the session through the
+/// teardown, as the quit chord does. Only SIGINT arms the forced exit,
+/// and only a second SIGINT ends the process at once, with status 130,
+/// before this loop sees it. SIGTERM and SIGHUP never arm or force it
+/// (`docs/architecture.md`). A failure of the Wayland socket or the
+/// display becomes the backend's error through `wayland`.
 pub(crate) fn serve<E: From<BackendError>, S>(
     handle: &LoopHandle<'static, Session>,
     session: &mut Session,
