@@ -81,7 +81,6 @@ tests =
                 testCase "a step that loops and allocates is dropped at the config's step budget on the real clock" loopAllocating
             , localOption (mkTimeout 10_000_000) $
                 testCase "a step that loops without allocating, built with -fno-omit-yields, is dropped at the config's step budget on the real clock" loopStrict
-            , testCase "a step under the step budget on the real clock is kept" underRealBudget
             , localOption (mkTimeout 10_000_000) $
                 testCase "a step whose error text loops is dropped, its diagnostic showing the guard's text, on the real clock" loopingErrorText
             , testCase "the real step timer waits a budget's milliseconds in microseconds" realTimer
@@ -745,25 +744,19 @@ loopAllocating = loopDropped spinAllocating
 loopStrict :: Assertion
 loopStrict = loopDropped spinStrict
 
-{- | The second window's opening runs the loop, under a step budget of
-20 ms on the real clock: only a real timeout can stop a loop. The step
-is dropped with its diagnostic, and the cycle is answered.
+{- | The second window's opening runs the loop, which never ends. The step
+is dropped with its diagnostic, and the cycle is answered. The test needs
+the real timer, since only a real timeout stops a real loop: the
+stand-in runs a step whole. Its budget of 1 s is far above any step that
+does not loop, which the test keeps.
 -}
 loopDropped :: (HasCallStack) => (Bool -> Bool) -> Assertion
 loopDropped spin = do
-    let config = (loopsOnCrowd spin){configStepBudget = budgetOf 20}
+    let config = (loopsOnCrowd spin){configStepBudget = budgetOf 1000}
     (end, sent) <- withinDeadline (pure "the cycle with the loop was not answered") (servedTimed config [cycleOf 1 5 [connected, opened 1, opened 2]])
     end @?= Closed
     commands <- assertMatch "the frames sent when a step loops" (matching "one answer" (\case [Finish (S.ManageFinish 1 commands _)] -> Just commands; _ -> Nothing)) sent
-    commands @?= coreCommands config placedOne <> [S.CommandDiagnostic (stepOverBudget "a window's opening" (budgetOf 20))]
-
-underRealBudget :: Assertion
-underRealBudget = do
-    -- Positive control for the loops: the same setup with no loop, under a
-    -- budget no step of the test nears, on the real clock.
-    let config = defaultConfig{configStepBudget = budgetOf 60000}
-    (_, sent) <- servedTimed config [cycleOf 1 5 [connected, opened 1]]
-    sent @?= [Finish (S.ManageFinish 1 (coreCommands config placedOne) (coreState config placedOne))]
+    commands @?= coreCommands config placedOne <> [S.CommandDiagnostic (stepOverBudget "a window's opening" (budgetOf 1000))]
 
 pastConfigBudget :: Assertion
 pastConfigBudget = do

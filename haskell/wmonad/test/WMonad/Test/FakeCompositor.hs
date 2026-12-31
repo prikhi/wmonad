@@ -73,7 +73,7 @@ import WMonad.Runtime.Frame (Frame (frameNumber), FrameError, encodeFrame, frame
 import WMonad.Runtime.Hello (Agreed (Agreed), helloBytes)
 import WMonad.Runtime.Manage (ServeEnd, serve)
 import WMonad.Runtime.Socket (runWmSocket)
-import WMonad.Runtime.StepTimer (runStepTimer)
+import WMonad.Runtime.StepTimer (runStepsTaking)
 import WMonad.Test.Deadline (withinDeadline)
 import WMonad.Test.Session (sessionStart)
 import WMonad.Test.Socket (recvExactly)
@@ -135,7 +135,9 @@ data Served a = Served
 {- | Run 'serve' with the config in this process, on one end of a fresh
 socket pair, and the test with a fake compositor on the other end. The
 session is already agreed at the schema's version with
-"WMonad.Test.Session"'s start, so no hello passes. After the test the fake
+"WMonad.Test.Session"'s start, so no hello passes. Every step takes no
+time on the step timer's stand-in, so no step passes its budget on a
+loaded machine. After the test the fake
 reads what the WM still sends, as 'finishFake' does. A test that throws
 stops 'serve' too.
 -}
@@ -149,7 +151,7 @@ withFakeCompositorAt :: Word32 -> Config -> (FakeCompositor -> IO a) -> IO (Serv
 withFakeCompositorAt agreedMinor config test = do
     (ours, theirs) <- socketPair AF_UNIX Stream defaultProtocol
     ended <- newEmptyMVar
-    server <- forkIO ((runEff (runWmSocket theirs (runStepTimer (serve config (Agreed Version.major agreedMinor sessionStart) ""))) >>= putMVar ended) `finally` close theirs)
+    server <- forkIO ((runEff (runWmSocket theirs (runStepsTaking 0 (serve config (Agreed Version.major agreedMinor sessionStart) ""))) >>= putMVar ended) `finally` close theirs)
     fake <- fakeOn ours
     flip finally (close ours) $ do
         result <- test fake `onException` killThread server
