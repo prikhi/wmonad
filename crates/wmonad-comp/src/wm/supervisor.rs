@@ -725,7 +725,7 @@ mod tests {
 
         let event_loop: EventLoop<'static, Vec<String>> =
             EventLoop::try_new().expect("an event loop");
-        let program = OsString::from("/bin/true");
+        let program = OsString::from("true");
         let restarter = supervise(
             &event_loop.handle(),
             vec![WmCommand {
@@ -792,7 +792,7 @@ mod tests {
         let [line, _, _] = test_assert::assert_exactly!("the starts reported as failed", heard);
         test_assert::assert_contains!(
             "the failed start",
-            "/bin/true: the compositor could not watch it",
+            "true: the compositor could not watch it",
             &line
         );
     }

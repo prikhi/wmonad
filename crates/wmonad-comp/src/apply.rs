@@ -64,7 +64,7 @@ impl Comp {
                     }
                 }
                 Command::WarpPointer(warp) => self.warp_pointer(warp.to),
-                Command::Diagnostic(diagnostic) => self.diagnostics.raise(diagnostic),
+                Command::Diagnostic(diagnostic) => self.diagnostics.raise(*diagnostic),
             }
         }
         self.pointer_settled();

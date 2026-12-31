@@ -49,17 +49,17 @@ enum Code {
   // it and dropped it whole, with its effects and its records, and went on
   // from the model before it. The step guard raises it, with the step as
   // its subject.
-  CODE_STEP_OVER_BUDGET = 5 [(wmonad.value_since) = 5];
+  CODE_STEP_OVER_BUDGET = 5 [(wmonad.value_since) = 6];
   // The WM dropped as many steps of one subject as the config's fault
   // budget allows within its window, so it skips that subject's further
   // steps until the window ends. The step guard raises it once for each
   // window, with the step as its subject.
-  CODE_FAULT_BUDGET_SPENT = 6 [(wmonad.value_since) = 5];
+  CODE_FAULT_BUDGET_SPENT = 6 [(wmonad.value_since) = 6];
   // A log record's message or field threw when the WM forced it, so the
   // record went out with a stand-in text in its place, and the step it
   // belongs to kept its effects. The log guard raises it, with the
   // record's place in the source as its location, if it has one.
-  CODE_LOG_RECORD_THREW = 7 [(wmonad.value_since) = 5];
+  CODE_LOG_RECORD_THREW = 7 [(wmonad.value_since) = 6];
 }
 
 // How severe a diagnostic is.

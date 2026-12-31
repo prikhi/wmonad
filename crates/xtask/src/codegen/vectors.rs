@@ -811,6 +811,7 @@ mod tests {
                     ty: Type::U64,
                     since: 0,
                     doc: "D.".to_owned(),
+                    boxed: false,
                 },
                 Variant {
                     name: "second".to_owned(),
@@ -818,6 +819,7 @@ mod tests {
                     ty: Type::String,
                     since: 0,
                     doc: "D.".to_owned(),
+                    boxed: false,
                 },
             ],
         });

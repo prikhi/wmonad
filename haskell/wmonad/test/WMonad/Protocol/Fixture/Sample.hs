@@ -184,7 +184,7 @@ type Choice :: Type
 data Choice
     = -- | A number.
       ChoiceNumber !Word32
-    | -- | A nested record.
+    | -- | A nested record, which the Rust codec holds in a box.
       ChoiceInner !EverythingInner
     | -- | A point from another family.
       ChoicePoint !Other.Point

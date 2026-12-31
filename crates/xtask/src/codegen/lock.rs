@@ -319,6 +319,7 @@ mod tests {
                 ty: Type::Message(named("Raise")),
                 since: 0,
                 doc: "D.".to_owned(),
+                boxed: false,
             }],
         });
         family(
