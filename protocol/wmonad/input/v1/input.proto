@@ -1,0 +1,59 @@
+// The input family: the keyboard focus and the pointer
+// (docs/architecture.md section 4.1).
+//
+// Like every file under protocol/, only the IDL is used: the wire is CBOR
+// (docs/adr/0007).
+syntax = "proto3";
+
+package wmonad.input.v1;
+
+import "wmonad/options.proto";
+
+// A point in the layout of all outputs, in the pixels of an output's
+// rectangle.
+message Point {
+  option (wmonad.message_since) = 3;
+
+  // The distance from the left edge of the layout.
+  int32 x = 1 [(wmonad.since) = 3];
+  // The distance from the top edge of the layout.
+  int32 y = 2 [(wmonad.since) = 3];
+}
+
+// The user moved the pointer into a window. A warp that puts the pointer in
+// a window, or a window that moves under a still pointer, is not an enter.
+message Entered {
+  option (wmonad.message_since) = 3;
+
+  // The window's id.
+  uint64 window = 1 [(wmonad.since) = 3];
+}
+
+// The user pressed a pointer button on a window.
+message Clicked {
+  option (wmonad.message_since) = 3;
+
+  // The window's id.
+  uint64 window = 1 [(wmonad.since) = 3];
+}
+
+// Give the keyboard to a window, or to no window, and say what a click on
+// another window does.
+message Focus {
+  option (wmonad.message_since) = 3;
+
+  // The window that gets the keyboard. When it is absent, no window gets it.
+  optional uint64 window = 1 [(wmonad.since) = 3];
+  // Whether a button press on a window other than `window` stays from that
+  // window's program, and the release of that button too, so the click only
+  // reaches the WM.
+  bool click_just_focuses = 2 [(wmonad.since) = 3];
+}
+
+// Move the pointer to a point.
+message WarpPointer {
+  option (wmonad.message_since) = 3;
+
+  // Where the pointer goes.
+  Point to = 1 [(wmonad.since) = 3];
+}

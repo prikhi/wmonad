@@ -17,6 +17,7 @@ import Test.Assert (assertLeft, assertRight)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, testCase, (@?=))
 import WMonad.Core (defaultConfig)
+import WMonad.Protocol.Generated.Input qualified as I
 import WMonad.Protocol.Generated.Log qualified as L
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Protocol.Generated.Windows qualified as W
@@ -47,6 +48,7 @@ tests =
             , testCase "the log records of each batch are counted" countsRecords
             , testCase "a command for a window that never opened is refused" unknownWindow
             , testCase "a command for a window that closed is refused" closedWindow
+            , testCase "a focus on a window that never opened is refused, and a focus on none is not" unknownFocus
             , testCase "an answer to another cycle is refused" otherCycle
             , testCase "an answer between cycles is refused" betweenCycles
             , testCase "a frame of another type, a bad frame and an end in a cycle are refused" badFrames
@@ -54,10 +56,12 @@ tests =
 
 -- | The windows the commands name.
 named :: [S.Command] -> [Integer]
-named = map $ \case
-    S.CommandSetGeometry command -> toInteger (W.setGeometryWindow command)
-    S.CommandSetBorder command -> toInteger (W.setBorderWindow command)
-    S.CommandRaise command -> toInteger (W.raiseWindow command)
+named = concatMap $ \case
+    S.CommandSetGeometry command -> [toInteger (W.setGeometryWindow command)]
+    S.CommandSetBorder command -> [toInteger (W.setBorderWindow command)]
+    S.CommandRaise command -> [toInteger (W.raiseWindow command)]
+    S.CommandFocus command -> maybe [] (pure . toInteger) (I.focusWindow command)
+    S.CommandWarpPointer _ -> []
 
 drivesRuntime :: Assertion
 drivesRuntime = do
@@ -107,6 +111,16 @@ unknownWindow = do
     result <- scripted (answerWith (S.ManageFinish 1 [S.CommandSetBorder (W.SetBorder 1 True), raise] Nothing)) $ \fake ->
         manageCycle fake [connected, opened 1]
     assertLeft "the answer that raises window 99" result >>= (@?= UnknownWindow 99 raise)
+
+unknownFocus :: Assertion
+unknownFocus = do
+    let none = S.CommandFocus (I.Focus Nothing True)
+        focus = S.CommandFocus (I.Focus (Just 99) False)
+        warp = S.CommandWarpPointer (I.WarpPointer (I.Point 5 5))
+    result <- scripted (answerWith (S.ManageFinish 1 [none, warp, focus] Nothing)) $ \fake ->
+        manageCycle fake [connected, opened 1]
+    -- Positive control: the focus on no window and the warp come first and pass.
+    assertLeft "the answer that focuses window 99" result >>= (@?= UnknownWindow 99 focus)
 
 closedWindow :: Assertion
 closedWindow = do

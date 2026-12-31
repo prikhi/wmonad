@@ -46,6 +46,14 @@ impl Windows {
         self.by_id.get(&id)
     }
 
+    /// The id of the open window `window`, if it has one.
+    pub(crate) fn id_of(&self, window: &Window) -> Option<u64> {
+        self.by_id
+            .iter()
+            .find(|(_, known)| *known == window)
+            .map(|(id, _)| *id)
+    }
+
     /// The id and window of the open window whose toplevel is `surface`.
     pub(crate) fn by_surface(&self, surface: &WlSurface) -> Option<(u64, &Window)> {
         self.by_id

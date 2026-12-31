@@ -82,6 +82,7 @@ fn a_cycle_writes_its_events_and_commands_as_oneofs() {
             now: 1000,
             events: vec![Event::WindowClosed(Closed { window: 5 })],
             saved_state: None,
+            pointer: None,
         },
         "a30107021903e80381a103a10105",
     );
@@ -98,6 +99,7 @@ fn a_cycle_writes_its_events_and_commands_as_oneofs() {
                 },
             })],
             saved_state: None,
+            pointer: None,
         },
         "a30108021907d00381a104a101a2011907d0021b0000019b2dcd7c00",
     );

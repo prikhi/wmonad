@@ -97,6 +97,7 @@ library core
     WMonad.Core.Name
     WMonad.Core.NonEmptyMap
     WMonad.Core.PointedMap
+    WMonad.Core.Pointer
     WMonad.Core.Random
     WMonad.Core.Time
     WMonad.Core.View
@@ -116,6 +117,7 @@ library runtime
   hs-source-dirs: runtime
   -- cabal-gild: discover runtime
   exposed-modules:
+    WMonad.Protocol.Generated.Input
     WMonad.Protocol.Generated.Log
     WMonad.Protocol.Generated.Outputs
     WMonad.Protocol.Generated.Session
@@ -251,6 +253,7 @@ test-suite wmonad-test
     ModelOutputsTest
     ModelTagsTest
     ModelTest
+    PointerTest
     ProtocolTest
     PublicLayoutTest
     RunTest
