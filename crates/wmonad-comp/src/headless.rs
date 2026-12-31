@@ -1,7 +1,8 @@
 //! A backend with no screen: virtual outputs that tests add and remove,
 //! and input that tests inject.
 
-use crate::log::{Clock, Hub, LiveFilter, SystemClock};
+use crate::clock::{Clock, SystemClock};
+use crate::log::{Hub, LiveFilter};
 use std::ffi::OsStr;
 use std::fmt;
 use std::os::unix::net::UnixStream;
@@ -10,7 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use smithay::backend::input::{InputTime, KeyState};
+use smithay::backend::input::{ButtonState, InputTime, KeyState};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{EventLoop, EventSource};
 use smithay::reexports::wayland_server::Client;
@@ -61,7 +62,7 @@ impl Headless {
     }
 
     /// Start a compositor with `outputs` virtual outputs, timing its
-    /// recorder and its supervised WMs on `clock`.
+    /// recorder, its supervised WMs and every WM that joins on `clock`.
     ///
     /// # Errors
     ///
@@ -99,12 +100,10 @@ impl Headless {
 
     /// Run the manage cycle with a WM that joined on `agreed`: it hears
     /// every output and window, then each change, and its commands apply.
-    /// `clock` gives each cycle its `now`, on the clock the WM's session
-    /// start came from.
-    pub fn join_wm(&mut self, agreed: Agreed, clock: impl Clock + Clone) {
+    /// Each cycle's `now` reads this compositor's one clock.
+    pub fn join_wm(&mut self, agreed: Agreed) {
         let handle = self.event_loop.handle();
-        let clock: Arc<dyn Clock> = Arc::new(clock);
-        self.session.comp.join_wm(&handle, agreed, clock, None);
+        self.session.comp.join_wm(&handle, agreed, None);
     }
 
     /// Match the reserved chords of `table` from now on, in place of the
@@ -266,6 +265,40 @@ impl Headless {
             comp.act(action);
         }
         action
+    }
+
+    /// Move the pointer to `x`, `y` in the layout of the outputs, as the
+    /// user moves it.
+    pub fn pointer_to(&mut self, x: f64, y: f64) {
+        self.session
+            .comp
+            .pointer_moved((x, y).into(), InputTime::now());
+    }
+
+    /// Press or release the pointer button `button`, an evdev code such
+    /// as `BTN_LEFT`'s 272.
+    pub fn button(&mut self, button: u32, pressed: bool) {
+        let state = if pressed {
+            ButtonState::Pressed
+        } else {
+            ButtonState::Released
+        };
+        self.session
+            .comp
+            .pointer_button(button, state, InputTime::now());
+    }
+
+    /// Where the pointer is, in the layout of the outputs.
+    #[must_use]
+    pub fn pointer(&self) -> (f64, f64) {
+        self.session
+            .comp
+            .seat
+            .get_pointer()
+            .map_or((0.0, 0.0), |pointer| {
+                let at = pointer.current_location();
+                (at.x, at.y)
+            })
     }
 
     /// Act as the nested backend does when its window loses the host's

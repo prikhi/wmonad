@@ -44,7 +44,7 @@ pub struct Wiring {
 pub(crate) fn start<E: From<BackendError>>(
     chords: ReservedChords,
     wayland: fn(std::io::Error) -> E,
-    clock: Arc<dyn crate::log::Clock>,
+    clock: Arc<dyn crate::clock::Clock>,
 ) -> Result<(EventLoop<'static, Session>, Session), E> {
     let event_loop = EventLoop::try_new().map_err(BackendError::EventLoop)?;
     let display = Display::new().map_err(|e| wayland(std::io::Error::other(e)))?;

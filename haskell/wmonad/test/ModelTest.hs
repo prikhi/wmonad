@@ -419,7 +419,7 @@ builtInNames = do
 -- | The output shows @term@ and then @www@.
 opensWhereLanded :: IO ()
 opensWhereLanded = do
-    shown <- assertRight "the model that shows www beside term" (viewToggle testHiding wwwTag base)
+    let shown = baseShowingWww
     let open landing = openWindow defaultArrival landing byShownOrder (window 2) (plainProps "two") shown
         twice = Landing{landingName = valid (mkChoiceName "twice"), landingPick = \new -> newWindowViewed new <> newWindowViewed new}
     viewedOn left shown @?= [termTag, wwwTag]
@@ -441,7 +441,7 @@ A new window with the focus takes the output's focus too.
 -}
 landingPoints :: IO ()
 landingPoints = do
-    joined <- assertRight "the model that shows www beside term" (viewToggle testHiding wwwTag base)
+    let joined = baseShowingWww
     shown <- assertRight "the model after window 2 opens on www" (insertWindow defaultArrival (window 2) (plainProps "two") wwwTag joined)
     let open arrival landing = openWindow arrival landing byShownOrder (window 3) (plainProps "three")
     pointing shown @?= (Just termTag, Just (window 1))
@@ -467,8 +467,7 @@ window 2, so it shows 3, 1 and 2 in that order.
 -}
 closePassesAcrossShown :: IO ()
 closePassesAcrossShown = do
-    three <- buildThree
-    shown <- assertRight "the model that shows www beside term" (viewToggle testHiding wwwTag three)
+    shown <- buildThreeShowingWww
     visibleOn left shown @?= [window 3, window 1, window 2]
     onOne <- assertRight "the model with the focus on window 1" (focusShown byShownOrder (window 1) shown)
     pointing onOne @?= (Just termTag, Just (window 1))
@@ -492,8 +491,7 @@ a window can leave a tag.
 -}
 leavingPassesAcrossShown :: IO ()
 leavingPassesAcrossShown = do
-    three <- buildThree
-    shown <- assertRight "the model that shows www beside term" (viewToggle testHiding wwwTag three)
+    shown <- buildThreeShowingWww
     onOne <- assertRight "the model with the focus on window 1" (focusShown byShownOrder (window 1) shown)
     -- Off the view, the focus passes to the next window shown, window 2 on www, as a close passes it.
     moved <- assertRight "the model after window 1 moves to ghost" (moveToTag defaultArrival focusNeighbor byShownOrder ghostTag (window 1) onOne)
@@ -549,7 +547,7 @@ focused window takes the focus of a hidden tag it was on already.
 -}
 emptiedPointedTag :: IO ()
 emptiedPointedTag = do
-    joined <- assertRight "the model that shows www beside term" (viewToggle testHiding wwwTag base)
+    let joined = baseShowingWww
     withTwo <- assertRight "the model after window 2 opens on www" (insertWindow defaultArrival (window 2) (plainProps "two") wwwTag joined)
     onBoth <- assertRight "the model with window 1 on www too" (toggleTag (Arrival atEnd False) focusNeighbor byShownOrder wwwTag (window 1) withTwo)
     pointing onBoth @?= (Just termTag, Just (window 1))
@@ -605,8 +603,7 @@ window 2, with the focus on window 1. Window 3 comes to another tag.
 -}
 arrivingTakesFocus :: IO ()
 arrivingTakesFocus = do
-    three <- buildThree
-    shown <- assertRight "the model that shows www beside term" (viewToggle testHiding wwwTag three)
+    shown <- buildThreeShowingWww
     onOne <- assertRight "the model with the focus on window 1" (focusShown byShownOrder (window 1) shown)
     let quietly = Arrival atMaster False
     -- Moved to www with the focus, window 3 takes the output's focus there.

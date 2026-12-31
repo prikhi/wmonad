@@ -5,17 +5,19 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use jiff::Timestamp;
-use rustix::fs::{Mode, OFlags};
 use serde_json::Value;
 use test_assert::{
-    assert_contains, assert_elem, assert_len, assert_ok, assert_one, assert_some, hint,
+    assert_contains, assert_elem, assert_len, assert_matches, assert_ok, assert_one, assert_some,
+    hint,
 };
+use wmonad_proto::frame;
+use wmonad_proto::generated::session::{FRAME_CAP, ManageStart};
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::{Control, Fixture};
-use wmonad_test_support::fs::{mode, names};
+use wmonad_test_support::fs::{make_fifo, mode, names};
 use wmonad_test_support::trace::{self, field, int, text};
 use wmonad_test_support::turns::{finished, until_filled};
-use wmonad_test_support::wm::{FakeWmProgram, version};
+use wmonad_test_support::wm::{FakeWm, FakeWmProgram, version};
 
 const DUMP: &str = r#"{"request":"dump-trace"}"#;
 
@@ -36,6 +38,52 @@ fn waits_a_dump_with_no_wm_joined_writes_a_private_header_alone() {
     assert_eq!(field(header, "format"), &int(1));
     assert_eq!(field(header, "source"), &text("recorded"));
     assert_eq!(field(header, "agreed"), &trace::Value::Null);
+}
+
+#[test]
+fn waits_a_joined_wm_s_first_cycle_and_the_trace_read_the_fixture_s_clock() {
+    let clock = FakeClock::at(Timestamp::UNIX_EPOCH);
+    let (_state, _traces, mut fixture) = traced_on(Fixture::with_clock(clock.clone()));
+    let mut wm = FakeWm::join(&mut fixture.headless);
+    clock.advance(Duration::from_millis(2500));
+    fixture
+        .headless
+        .dispatch()
+        .expect("the dispatch after the WM joined");
+    let first: ManageStart = wm.read_message();
+    assert_eq!(first.now, 2500, "the first cycle's now");
+    let mut control = fixture.connect();
+    let items = trace::read(&dumped(&mut control, &mut fixture));
+    // A joined fake's socket is already past its hello, so the recorder
+    // keeps the first cycle as unframed bytes to the WM; its time is the
+    // point, and its bytes decode as the cycle the WM read.
+    let to_wm: Vec<&Vec<trace::Value>> = items[1..]
+        .iter()
+        .filter_map(|item| match item {
+            trace::Value::Array(parts) if parts.get(3) == Some(&text("to-wm")) => Some(parts),
+            _ => None,
+        })
+        .collect();
+    let parts = assert_one!("the trace's entries to the WM", &to_wm);
+    assert_eq!(parts.get(1), Some(&int(2500)), "the trace's entry time");
+    let bytes = assert_matches!(
+        "the trace's entry bytes",
+        parts.get(4),
+        Some(trace::Value::Bytes(bytes)) => bytes
+    );
+    let (frame, _) = assert_some!(
+        "the trace's entry as a whole frame",
+        assert_ok!(
+            "the trace's entry frame",
+            frame::take_frame(FRAME_CAP, bytes)
+        )
+    );
+    let recorded: ManageStart = assert_ok!("the trace's entry as a ManageStart", frame.message());
+    assert_eq!(
+        (recorded.seq, recorded.now),
+        (first.seq, first.now),
+        "the cycle the trace recorded"
+    );
 }
 
 #[test]
@@ -240,15 +288,7 @@ fn hold_first_dump(traces: &Path, taken_ms: i64) -> PathBuf {
         "trace-{taken_ms}-{}.wmtrace.part",
         std::process::id()
     ));
-    let folder = assert_ok!(
-        "open the traces folder",
-        rustix::fs::open(traces, OFlags::DIRECTORY, Mode::from_raw_mode(0o600))
-    );
-    let name = assert_some!("the part's file name", part.file_name());
-    assert_ok!(
-        "make a FIFO at the first dump's part",
-        rustix::fs::mkfifoat(&folder, name, Mode::from_raw_mode(0o600))
-    );
+    make_fifo(&part, 0o600);
     part
 }
 

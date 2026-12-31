@@ -9,7 +9,8 @@ use tracing::{debug, warn};
 use wmonad_proto::generated::log::LogBatch;
 
 use super::log;
-use crate::log::{Clock, Due, FloodGuard, FloodPolicy, Process, ResetCause};
+use crate::clock::Clock;
+use crate::log::{Due, FloodGuard, FloodPolicy, Process, ResetCause};
 use crate::state::{Comp, Session};
 
 /// The notice a log follower with a filter gets when the WM's filter is

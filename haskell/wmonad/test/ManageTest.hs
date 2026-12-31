@@ -27,9 +27,11 @@ import WMonad.Core.Model (emptyModel)
 import WMonad.Core.Random (Seed (Seed))
 import WMonad.Core.Time (Time (Time))
 import WMonad.Protocol.Fixture.Sample (Choice (..))
+import WMonad.Protocol.Generated.Input qualified as I
 import WMonad.Protocol.Generated.Log qualified as L
 import WMonad.Protocol.Generated.Outputs qualified as O
 import WMonad.Protocol.Generated.Session qualified as S
+import WMonad.Protocol.Generated.Version qualified as Version
 import WMonad.Protocol.Wire (Since (since), toBytes)
 import WMonad.Runtime.Frame (FrameError (ZeroLength), encodeFrame, takeFrame)
 import WMonad.Runtime.Hello (Agreed (Agreed))
@@ -85,7 +87,7 @@ tests =
         ]
 
 agreed :: Agreed
-agreed = Agreed 1 0 sessionStart
+agreed = Agreed Version.major Version.minor sessionStart
 
 -- | A filter that lets warnings for @wm.runtime@ through.
 warnFilter :: Filter
@@ -183,7 +185,7 @@ gateValuesKeepsInputOrder = do
     map whole made @?= [(Warn, "wm.runtime", "the compositor's protocol version lacks a value the WM made; it is not sent", [Field "since" (UIntValue 1), Field "agreed" (UIntValue 0)])]
 
 cycleOf :: Word -> Word -> [S.Event] -> ByteString
-cycleOf seq_ now events = encodeFrame (S.ManageStart (fromIntegral seq_) (fromIntegral now) events Nothing)
+cycleOf seq_ now events = encodeFrame (S.ManageStart (fromIntegral seq_) (fromIntegral now) events Nothing Nothing)
 
 -- | What 'serve' sent, as frames, and how it ended.
 served :: Config -> [ByteString] -> IO (ServeEnd, [Sent])
@@ -230,7 +232,7 @@ oneCycle = do
     (end, sent) <- served defaultConfig [cycleOf 1 5 [connected, opened 1]]
     end @?= Closed
     -- Positive control: the core places the window, so there is something to answer.
-    assertLength "the commands the core gives for one placed window" 2 (coreCommands defaultConfig placedOne)
+    assertLength "the commands the core gives for one placed window" 3 (coreCommands defaultConfig placedOne)
     sent @?= [Finish (S.ManageFinish 1 (coreCommands defaultConfig placedOne) (coreState defaultConfig placedOne))]
 
 twoCycles :: Assertion
@@ -247,7 +249,7 @@ windowChanged =
 emptyCycle :: Assertion
 emptyCycle = do
     (_, sent) <- served defaultConfig [cycleOf 4 5 []]
-    sent @?= [Finish (S.ManageFinish 4 [] (coreState defaultConfig []))]
+    sent @?= [Finish (S.ManageFinish 4 [S.CommandFocus (I.Focus Nothing False)] (coreState defaultConfig []))]
     -- After a cycle that placed a window, an empty one says where it still is.
     (_, later) <- served defaultConfig [cycleOf 1 5 [connected, opened 1], cycleOf 2 5 []]
     -- Its state is the one the cycle before sent, so it sends none.
@@ -261,9 +263,10 @@ records :: Assertion
 records = do
     -- Without a filter set, nothing is logged.
     (_, quiet) <- served defaultConfig [cycleOf 1 5 [S.EventOutputConnected (O.Connected "" screen)]]
-    quiet @?= [Finish (S.ManageFinish 1 [] (coreState defaultConfig []))]
+    -- With no output, the answer gives the keyboard to no window.
+    quiet @?= [Finish (S.ManageFinish 1 [S.CommandFocus (I.Focus Nothing False)] (coreState defaultConfig []))]
     (_, sent) <- served defaultConfig [warnings 3, cycleOf 1 5 [S.EventOutputConnected (O.Connected "" screen)]]
-    record <- assertMatch "the frames sent under a filter of warnings" (matching "the answer, then a batch of one record" (\case [Finish (S.ManageFinish 1 [] _), Batch (L.LogBatch [record] 0 3)] -> Just record; _ -> Nothing)) sent
+    record <- assertMatch "the frames sent under a filter of warnings" (matching "the answer, then a batch of one record" (\case [Finish (S.ManageFinish 1 [S.CommandFocus (I.Focus Nothing False)] _), Batch (L.LogBatch [record] 0 3)] -> Just record; _ -> Nothing)) sent
     (L.logRecordLevel record, L.logRecordTarget record) @?= (L.LevelWarn, "wm.runtime")
 
 recordEvents :: Assertion
@@ -316,7 +319,7 @@ throwing = do
     map (\r -> (L.logRecordLevel r, L.logRecordTarget r)) recs @?= [(L.LevelError, "wm.runtime")]
     -- The second window's step threw, so the answer is the step before it.
     commands @?= coreCommands config placedOne
-    assertLength "the commands of the step before the one that threw" 2 commands
+    assertLength "the commands of the step before the one that threw" 3 commands
 
 longThrow :: Assertion
 longThrow = do
@@ -441,7 +444,7 @@ tooBig = do
     -- batch holds. The warning goes out with the name cut, none dropped.
     let huge = S.EventOutputConnected (O.Connected ("\t" <> Text.replicate 20000 "x") screen)
     (_, sent) <- served defaultConfig [warnings 1, cycleOf 1 5 [huge]]
-    record <- assertMatch "the frames sent for the long name" (matching "the answer, then a batch of one record and no drop" (\case [Finish (S.ManageFinish 1 [] _), Batch (L.LogBatch [record] 0 1)] -> Just record; _ -> Nothing)) sent
+    record <- assertMatch "the frames sent for the long name" (matching "the answer, then a batch of one record and no drop" (\case [Finish (S.ManageFinish 1 [S.CommandFocus (I.Focus Nothing False)] _), Batch (L.LogBatch [record] 0 1)] -> Just record; _ -> Nothing)) sent
     L.logRecordMessage record @?= "an output's name is no name; its event is dropped"
     case [(name, value) | L.LogField name value <- L.logRecordFields record] of
         [("output", L.LogValueText name), ("output_bytes", L.LogValueUint before)] -> do

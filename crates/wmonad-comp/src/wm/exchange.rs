@@ -25,7 +25,7 @@ use wmonad_proto::generated::session::{HelloAck, HelloRefused, HelloVersion, Ses
 use super::clock_timer::ClockTimer;
 use super::hello::{Answer, HelloError, agree, answer_bytes, read_hello};
 use super::tap::{Direction, Tap};
-use crate::log::Clock;
+use crate::clock::Clock;
 use crate::nonblocking::{self, Got, Sent};
 
 /// How a hello ended.

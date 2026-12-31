@@ -5,6 +5,11 @@ Written by just gen. Do not edit: change the schema and run it again.
 -}
 module WMonad.Protocol.Gen.Generated (
     depth,
+    genInputPoint,
+    genInputEntered,
+    genInputClicked,
+    genInputFocus,
+    genInputWarpPointer,
     genLogLevel,
     genLogThreshold,
     genLogLogFilterSet,
@@ -43,6 +48,7 @@ module WMonad.Protocol.Gen.Generated (
 import Hedgehog (Gen, Property, forAll, property, tripping)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import WMonad.Protocol.Generated.Input qualified as Input
 import WMonad.Protocol.Generated.Log qualified as Log
 import WMonad.Protocol.Generated.Outputs qualified as Outputs
 import WMonad.Protocol.Generated.Session qualified as Session
@@ -54,6 +60,38 @@ empty.
 -}
 depth :: Int
 depth = 3
+
+-- | Any @Point@, with lists and maps of messages @d@ deep.
+genInputPoint :: Int -> Gen Input.Point
+genInputPoint _ =
+    Input.Point
+        <$> Gen.int32 Range.linearBounded
+        <*> Gen.int32 Range.linearBounded
+
+-- | Any @Entered@, with lists and maps of messages @d@ deep.
+genInputEntered :: Int -> Gen Input.Entered
+genInputEntered _ =
+    Input.Entered
+        <$> Gen.word64 Range.linearBounded
+
+-- | Any @Clicked@, with lists and maps of messages @d@ deep.
+genInputClicked :: Int -> Gen Input.Clicked
+genInputClicked _ =
+    Input.Clicked
+        <$> Gen.word64 Range.linearBounded
+
+-- | Any @Focus@, with lists and maps of messages @d@ deep.
+genInputFocus :: Int -> Gen Input.Focus
+genInputFocus _ =
+    Input.Focus
+        <$> Gen.maybe (Gen.word64 Range.linearBounded)
+        <*> Gen.bool
+
+-- | Any @WarpPointer@, with lists and maps of messages @d@ deep.
+genInputWarpPointer :: Int -> Gen Input.WarpPointer
+genInputWarpPointer d =
+    Input.WarpPointer
+        <$> genInputPoint d
 
 -- | Any @Level@.
 genLogLevel :: Int -> Gen Log.Level
@@ -188,6 +226,7 @@ genSessionManageStart d =
         <*> Gen.word64 Range.linearBounded
         <*> (if d == 0 then pure [] else Gen.list (Range.linear 0 4) (genSessionEvent (d - 1)))
         <*> Gen.maybe (Gen.bytes (Range.linear 0 32))
+        <*> Gen.maybe (genInputPoint d)
 
 -- | Any @Event@, with lists and maps of messages @d@ deep.
 genSessionEvent :: Int -> Gen Session.Event
@@ -198,6 +237,8 @@ genSessionEvent d =
         , Session.EventWindowClosed <$> genWindowsClosed d
         , Session.EventClockChanged <$> genSessionClockChanged d
         , Session.EventWindowChanged <$> genWindowsChanged d
+        , Session.EventPointerEntered <$> genInputEntered d
+        , Session.EventPointerClicked <$> genInputClicked d
         ]
 
 -- | Any @ManageFinish@, with lists and maps of messages @d@ deep.
@@ -215,6 +256,8 @@ genSessionCommand d =
         [ Session.CommandSetGeometry <$> genWindowsSetGeometry d
         , Session.CommandSetBorder <$> genWindowsSetBorder d
         , Session.CommandRaise <$> genWindowsRaise d
+        , Session.CommandFocus <$> genInputFocus d
+        , Session.CommandWarpPointer <$> genInputWarpPointer d
         ]
 
 -- | Any @Hello.Version@, with lists and maps of messages @d@ deep.
@@ -292,7 +335,12 @@ and name.
 -}
 roundTrips :: [(String, Property)]
 roundTrips =
-    [ ("log Level", roundTrip (genLogLevel depth))
+    [ ("input Point", roundTrip (genInputPoint depth))
+    , ("input Entered", roundTrip (genInputEntered depth))
+    , ("input Clicked", roundTrip (genInputClicked depth))
+    , ("input Focus", roundTrip (genInputFocus depth))
+    , ("input WarpPointer", roundTrip (genInputWarpPointer depth))
+    , ("log Level", roundTrip (genLogLevel depth))
     , ("log Threshold", roundTrip (genLogThreshold depth))
     , ("log LogFilterSet", roundTrip (genLogLogFilterSet depth))
     , ("log LogDirective", roundTrip (genLogLogDirective depth))

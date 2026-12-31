@@ -41,6 +41,7 @@ use thiserror::Error;
 use tracing::{debug, info_span, warn};
 use wmonad_proto::EncodeError;
 use wmonad_proto::frame::{self, FrameError};
+use wmonad_proto::generated::input::Point;
 use wmonad_proto::generated::log::{LogBatch, LogFilterSet};
 use wmonad_proto::generated::session::{Command, Event, FRAME_CAP, HelloAck, ManageFinish};
 use wmonad_proto::wire::Framed;
@@ -51,7 +52,7 @@ use super::deadline::{Deadlines, Due, Hung, Watch};
 use super::exchange::Agreed;
 use super::saved::SavedState;
 use super::tap::{Direction, Marker, Tap};
-use crate::log::Clock;
+use crate::clock::Clock;
 use crate::nonblocking::{self, Got, Sent};
 
 /// How much may wait to be written to the WM: two frames at the cap.
@@ -297,6 +298,12 @@ impl<D: 'static> WmSession<D> {
         state.cycles.push(event);
         drop(state);
         schedule_flush(&self.shared);
+    }
+
+    /// Keep where the pointer is now, for the next cycle to carry. It starts
+    /// no cycle.
+    pub fn pointer_at(&self, point: Point) {
+        self.shared.state.borrow_mut().cycles.pointer_at(point);
     }
 
     /// Send the WM its log filter: it is queued now, so it goes out ahead

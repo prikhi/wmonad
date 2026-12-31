@@ -24,6 +24,7 @@ use smithay::wayland::viewporter::ViewporterState;
 
 use crate::chords::ReservedChords;
 use crate::control::Settling;
+use crate::focus::Focusing;
 use crate::protocols::linux_dmabuf::DmabufOffer;
 use crate::protocols::output::VirtualOutput;
 use crate::protocols::windows::Windows;
@@ -61,6 +62,8 @@ pub(crate) struct Comp {
     pub(crate) log_hub: Option<Arc<Hub>>,
     /// Every open window that has an id, by its id.
     pub(crate) windows: Windows,
+    /// What the WM said of the keyboard focus, and where the pointer is.
+    pub(crate) focusing: Focusing,
     /// The WM's session and what keeps a WM running.
     pub(crate) wm: WmLink,
     /// Where `dump-trace` writes, and whether a dump is writing.
@@ -92,7 +95,7 @@ impl Comp {
         display: &Display<Self>,
         loop_signal: LoopSignal,
         chords: ReservedChords,
-        clock: Arc<dyn crate::log::Clock>,
+        clock: Arc<dyn crate::clock::Clock>,
     ) -> Result<Self, smithay::input::keyboard::Error> {
         let dh = display.handle();
         let (seat_state, seat) = seat::global(&dh)?;
@@ -121,6 +124,7 @@ impl Comp {
             log_filter: None,
             log_hub: None,
             windows: Windows::default(),
+            focusing: Focusing::default(),
             wm: WmLink::new(clock),
             trace: crate::control::trace::Traces::default(),
             settling: Settling::default(),

@@ -1,5 +1,5 @@
-//! Benchmarks of codec encode and decode (`docs/agents/testing.md`,
-//! "Measuring"): a manage cycle's two frames, the compositor's
+//! Benchmarks of codec encode and decode (`docs/agents/benchmarks.md`):
+//! a manage cycle's two frames, the compositor's
 //! `ManageStart` and the WM's `ManageFinish`, each with one window and
 //! with many, as `haskell/wmonad/bench/Main.hs` measures them. A frame is
 //! encoded whole, and decoded from its bytes into the typed message. Each
@@ -44,6 +44,7 @@ fn start(windows: u64) -> ManageStart {
             })
             .collect(),
         saved_state: None,
+        pointer: None,
     }
 }
 

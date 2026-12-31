@@ -30,7 +30,7 @@ use wmonad_proto::generated::log::LogBatch;
 use wmonad_proto::generated::session::FRAME_CAP;
 
 use super::tap::{Direction, Marker, Tap};
-use crate::log::Clock;
+use crate::clock::Clock;
 
 /// The most bytes of frames to and from the WM the ring keeps, the owner's
 /// pilot value on #61.

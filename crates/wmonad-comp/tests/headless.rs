@@ -252,7 +252,7 @@ fn waits_control_dump_state_lists_a_mapped_window() {
 /// runs the manage cycle, and the fake plays the WM.
 #[track_caller]
 fn join_fake_wm(headless: &mut Headless) -> FakeWm {
-    FakeWm::join(headless, FakeClock::at(jiff::Timestamp::UNIX_EPOCH))
+    FakeWm::join(headless)
 }
 
 /// A fake WM that joined `headless`, and the first message it read: the
@@ -286,7 +286,7 @@ fn opened_id(event: &Event) -> u64 {
 
 #[test]
 fn waits_a_joined_wm_hears_the_outputs_then_a_window_and_its_commands_apply() {
-    let mut fixture = Fixture::new();
+    let mut fixture = Fixture::with_clock(FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
     let (mut wm, first) = joined::<ManageStart>(&mut fixture.headless);
     assert_eq!(first.events, vec![first_output()]);
     wm.send_message(&ManageFinish {
@@ -330,7 +330,7 @@ fn waits_a_joined_wm_hears_the_outputs_then_a_window_and_its_commands_apply() {
 
 #[test]
 fn waits_a_wm_that_joins_late_hears_every_open_window_first() {
-    let mut fixture = Fixture::new();
+    let mut fixture = Fixture::with_clock(FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
     let mut client = Client::connect(&mut fixture.headless);
     client.open_window(&mut fixture.headless);
     let (_wm, first) = joined::<ManageStart>(&mut fixture.headless);
@@ -402,12 +402,8 @@ fn one_window_answered_at(minor: u32) -> OneWindow {
 /// [`one_window_opened`], with a fake WM agreed on the minor `minor`.
 #[track_caller]
 fn one_window_opened_at(minor: u32) -> OneWindow {
-    let mut fixture = Fixture::new();
-    let mut wm = FakeWm::join_at(
-        &mut fixture.headless,
-        FakeClock::at(jiff::Timestamp::UNIX_EPOCH),
-        minor,
-    );
+    let mut fixture = Fixture::with_clock(FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
+    let mut wm = FakeWm::join_at(&mut fixture.headless, minor);
     assert_ok!(
         "the dispatch after the WM joined",
         fixture.headless.dispatch()
@@ -543,7 +539,7 @@ const fn place_at(window: u64, x: i32, y: i32) -> Command {
 
 #[test]
 fn waits_a_window_the_wm_places_keeps_its_place_in_the_stack() {
-    let mut fixture = Fixture::new();
+    let mut fixture = Fixture::with_clock(FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
     let mut wm = join_fake_wm(&mut fixture.headless);
     fixture.headless.dispatch().expect("dispatch");
     answer(&mut wm, Vec::new());
@@ -663,7 +659,7 @@ fn left_edges(fixture: &mut Fixture) -> Vec<i64> {
 
 #[test]
 fn waits_a_modal_wm_on_time_lays_out_real_windows_in_columns() {
-    let mut fixture = Fixture::new();
+    let mut fixture = Fixture::with_clock(FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
     let mut wm = ModalWm::new(join_fake_wm(&mut fixture.headless));
     fixture.headless.dispatch().expect("dispatch");
     wm.serve(Mode::OnTime);
@@ -692,7 +688,7 @@ fn waits_a_destroyed_toplevel_leaves_the_space() {
 
 #[test]
 fn waits_a_wm_that_joins_ends_the_session_of_the_one_before() {
-    let mut fixture = Fixture::new();
+    let mut fixture = Fixture::with_clock(FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
     // The old WM reads its cycle and is replaced before it answers.
     let (mut old, unanswered) = joined::<ManageStart>(&mut fixture.headless);
     assert_eq!(unanswered.events, vec![first_output()]);
@@ -704,7 +700,7 @@ fn waits_a_wm_that_joins_ends_the_session_of_the_one_before() {
 
 #[test]
 fn waits_the_cycles_of_a_wm_that_joins_number_on_from_the_one_before() {
-    let mut fixture = Fixture::new();
+    let mut fixture = Fixture::with_clock(FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
     let (mut old, first) = joined::<ManageStart>(&mut fixture.headless);
     old.send_message(&ManageFinish {
         seq: first.seq,
@@ -804,11 +800,12 @@ fn waits_the_tap_hears_every_byte_between_the_compositor_and_its_wm() {
 /// of `directives` and a log hub, as the binary starts them.
 #[track_caller]
 fn logging_fixture(directives: &str) -> (Fixture, Arc<Hub>) {
-    let mut fixture = Fixture::new();
+    let clock = FakeClock::at(jiff::Timestamp::UNIX_EPOCH);
+    let mut fixture = Fixture::with_clock(clock.clone());
     fixture.headless.set_log_filter(LiveFilter::new(
         directives.parse().expect("the directives parse"),
     ));
-    let hub = Hub::new(FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
+    let hub = Hub::new(clock);
     fixture.headless.set_log_hub(Arc::clone(&hub));
     (fixture, hub)
 }
@@ -993,7 +990,8 @@ fn two_placed(
     apps: [Option<&str>; 2],
     commands: impl FnOnce(u64, u64) -> Vec<Command>,
 ) -> (Headless, Client) {
-    let mut headless = Headless::new(outputs).expect("headless");
+    let mut headless = Headless::with_clock(outputs, FakeClock::at(jiff::Timestamp::UNIX_EPOCH))
+        .expect("headless");
     let mut wm = join_fake_wm(&mut headless);
     headless.dispatch().expect("dispatch");
     answer(&mut wm, Vec::new());

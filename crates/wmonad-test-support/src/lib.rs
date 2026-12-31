@@ -12,7 +12,7 @@
 //! the wait for its socket, a fake clock, the log capture, a session's log
 //! file, the records and lines the log's format tests compare, a sink and a
 //! follower that report what the log hub gives them, key codes, private
-//! folders, a socket folder that does not grow with `TMPDIR` and socket
+//! folders, FIFOs, a socket folder that does not grow with `TMPDIR` and socket
 //! paths checked against the cap, a child-process guard, a command with a
 //! cleared environment, a
 //! fake WM with the session start it gets, the log records it sends and the
@@ -20,7 +20,8 @@
 //! every cycle, a compositor session on a fake WM with the window
 //! events and commands the tests build for it, a fake front door that
 //! answers the rebuild's `build --json`, the real front door on folders of
-//! the test's own, a virtual X server for the nested compositor's window,
+//! the test's own, a virtual X server for the nested compositor's window
+//! and the clipboard errors winit logs on it,
 //! and modes that answer each
 //! cycle on time, late, out of order, wrongly or never, a driver that
 //! turns an event loop until a result arrives, and a runner that gives a

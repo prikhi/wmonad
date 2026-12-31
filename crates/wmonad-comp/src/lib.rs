@@ -8,8 +8,10 @@
 
 mod apply;
 pub mod chords;
+pub mod clock;
 mod control;
 mod error;
+mod focus;
 pub mod headless;
 mod held;
 mod input;

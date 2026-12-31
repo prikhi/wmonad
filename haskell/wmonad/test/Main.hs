@@ -19,6 +19,7 @@ import LogQueueTest qualified
 import LogTest qualified
 import ManageTest qualified
 import ModelTest qualified
+import PointerTest qualified
 import ProtocolTest qualified
 import PublicLayoutTest qualified
 import RunTest qualified
@@ -54,6 +55,7 @@ main = do
                     , LayoutTest.tests
                     , LayoutCommandsTest.tests
                     , FocusTest.tests
+                    , PointerTest.tests
                     , LogTest.tests
                     , LogQueueTest.tests
                     , ManageTest.tests

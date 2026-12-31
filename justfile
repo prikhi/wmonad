@@ -171,7 +171,7 @@ _trial +CMD:
     export GHC_ENVIRONMENT=-
     exec "$@"
 
-# Run every benchmark (docs/agents/testing.md, "Measuring"): each crate's
+# Run every benchmark (docs/agents/benchmarks.md): each crate's
 # benches/ and the Haskell package's wmonad-bench. A tango binary run with
 # no command only lists its benchmarks, so the Rust ones run `solo`.
 bench:
@@ -317,7 +317,7 @@ coverage-compare BASE:
     ((base_ran && branch_ran))
 
 # The report a pull request gets against BASE, as Markdown in FILE
-# (docs/agents/testing.md, "Measuring"): `bench-compare` and
+# (docs/agents/benchmarks.md): `bench-compare` and
 # `coverage-compare`, each as it printed. Its header names BASE and HEAD,
 # the commit it reports on (CI passes the pull request's head, since it
 # measures the merge commit). A part that cannot run says so and the
@@ -367,7 +367,7 @@ _base-tree BASE:
     git worktree add --quiet --detach "$tree" "$base"
     echo "$tree"
 
-# Measure what the tests cover (docs/agents/testing.md, "Measuring"):
+# Measure what the tests cover (docs/agents/benchmarks.md):
 # llvm-cov's summary of the Rust in coverage/rust.txt, and hpc's of the
 # Haskell libraries in coverage/haskell.txt. Test code is left out.
 coverage:

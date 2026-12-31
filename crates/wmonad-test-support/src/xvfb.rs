@@ -9,6 +9,8 @@ use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use wmonad_comp::log::{Draft, Level};
+
 use crate::process::{Running, readable};
 
 /// The screen Xvfb makes: a common laptop's size, in 24-bit color.
@@ -101,4 +103,17 @@ impl Xvfb {
     pub fn display(&self) -> &str {
         &self.display
     }
+}
+
+/// Whether `draft` is winit's error for a clipboard selection that has
+/// no owner.
+///
+/// winit logs one for each selection it asks about, and on Xvfb, with no
+/// other client, no client owns one: a test of the compositor on Xvfb
+/// ignores these, and its other errors still count.
+#[must_use]
+pub fn is_clipboard_error(draft: &Draft) -> bool {
+    draft.level == Level::Error
+        && draft.target.as_str() == "smithay.winit_x11.data_transfer"
+        && draft.message.starts_with("Unable to request TARGETS for ")
 }

@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use smithay::reexports::calloop::LoopHandle;
 use tracing::{debug, info, info_span, warn};
+use wmonad_proto::generated::input::{Clicked, Entered, Point};
 use wmonad_proto::generated::outputs::{Connected, Rect};
 use wmonad_proto::generated::session::{Event, SessionStartFacts};
 use wmonad_proto::generated::windows::{Changed, Closed, Opened, Props};
@@ -34,8 +35,8 @@ use super::supervisor::{
 };
 use super::tap::{Tap, TapSlot};
 use crate::chords::BusyPolicy;
+use crate::clock::Clock;
 use crate::held::WindowNames;
-use crate::log::Clock;
 use crate::state::{Comp, Session};
 
 /// The WM's session, if one is joined, and what keeps a WM running.
@@ -128,6 +129,13 @@ impl WmLink {
             session.push(event);
         }
     }
+
+    /// Keep where the pointer is now, for the joined WM's next cycle.
+    pub(crate) fn pointer_at(&self, point: Point) {
+        if let Some(session) = &self.session {
+            session.pointer_at(point);
+        }
+    }
 }
 
 impl Comp {
@@ -147,6 +155,21 @@ impl Comp {
             window: id,
             props: props_of(names),
         }));
+    }
+
+    /// Tell the WM that the user moved the pointer into the window `id`.
+    pub(crate) fn pointer_entered(&self, id: u64) {
+        let _window = info_span!("window", win = id).entered();
+        debug!("the pointer entered a window");
+        self.wm.push(Event::PointerEntered(Entered { window: id }));
+    }
+
+    /// Tell the WM that the user pressed a pointer button on the window
+    /// `id`.
+    pub(crate) fn pointer_clicked(&self, id: u64) {
+        let _window = info_span!("window", win = id).entered();
+        debug!("a window was clicked");
+        self.wm.push(Event::PointerClicked(Clicked { window: id }));
     }
 
     /// Tell the WM that the window `id` closed.
@@ -199,16 +222,15 @@ impl Comp {
     /// Run the manage cycle with a WM that joined on `agreed`: first every
     /// output and window, then each change as it comes. A WM that was
     /// joined before is closed, and nothing of its session applies from
-    /// then on. `clock` gives each cycle its `now`, on
-    /// the clock the WM's session start came from, and times the WM's flood
-    /// guard.
+    /// then on. Each cycle's `now` and the WM's flood guard read the
+    /// compositor's one clock.
     pub(crate) fn join_wm(
         &mut self,
         handle: &LoopHandle<'static, Session>,
         agreed: Agreed,
-        clock: Arc<dyn Clock>,
         stop: Option<WmStop>,
     ) {
+        let clock = Arc::clone(&self.wm.clock);
         let open = WmSession::open(
             handle,
             agreed,
@@ -245,6 +267,11 @@ impl Comp {
             }
         };
         self.wm.restarting = false;
+        self.focusing.wm_joined();
+        if let Some(pointer) = self.seat.get_pointer() {
+            let location = pointer.current_location();
+            session.pointer_at(crate::focus::point_of(location.x, location.y));
+        }
         if let Some(old) = self.wm.session.replace(session) {
             info!("a new WM joined; the session of the one before ends");
             old.close();
@@ -322,12 +349,9 @@ impl Comp {
             random_seed,
             move |report, session: &mut Session| match report {
                 Supervised::Joined(joined) => {
-                    session.comp.join_wm(
-                        &joining,
-                        joined.agreed,
-                        Arc::clone(&clock),
-                        Some(joined.stop),
-                    );
+                    session
+                        .comp
+                        .join_wm(&joining, joined.agreed, Some(joined.stop));
                 }
                 // The supervisor logs the end of the chain. No WM is due
                 // after it.

@@ -17,8 +17,8 @@ use rustix::fs::inotify::WatchFlags;
 use serde_json::json;
 use tempfile::TempDir;
 use test_assert::{assert_contains, assert_err, assert_ok, assert_one, assert_some, hint};
+use wmonad_comp::clock::Clock as _;
 use wmonad_comp::headless::Headless;
-use wmonad_comp::log::Clock as _;
 use wmonad_proto::frame;
 use wmonad_proto::generated::log::{Level, LogDirective, LogFilterSet, LogRecord, Threshold};
 use wmonad_proto::generated::outputs::{Connected, Rect};
@@ -927,6 +927,7 @@ fn start(compositor: &mut UnixStream, seq: u64, events: Vec<Event>) {
             now: 0,
             events,
             saved_state: None,
+            pointer: None,
         },
     );
 }
