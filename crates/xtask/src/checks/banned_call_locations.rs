@@ -84,7 +84,7 @@ pub(crate) enum BannedCallLocations {
         path: PathBuf,
         /// The line of the place, from 1.
         line: usize,
-        /// The form, as an inner expect, an allow, a cfg_attr, a group.
+        /// The form, as an inner expect, an allow, a `cfg_attr`, a group.
         form: String,
     },
     /// A file listed for a ban that no longer makes an exception for
@@ -371,21 +371,21 @@ fn parse_bans(text: &str) -> Result<Vec<Ban>, BannedCallLocationsError> {
         }
         let mut files: Vec<(String, usize)> = Vec::new();
         for entry in raw.files {
-            let line = line_of(text, entry.span().start);
-            let raw = entry.into_inner();
-            let path = raw.path.into_inner();
-            let reason = raw.reason.into_inner();
+            let file_line = line_of(text, entry.span().start);
+            let entry = entry.into_inner();
+            let path = entry.path.into_inner();
+            let reason = entry.reason.into_inner();
             if path.is_empty() || reason.is_empty() {
-                return Err(BannedCallLocationsError::EmptyValue { line });
+                return Err(BannedCallLocationsError::EmptyValue { line: file_line });
             }
             if files.iter().any(|(file, _)| *file == path) {
                 return Err(BannedCallLocationsError::DuplicateFile {
                     path,
-                    ban: name.clone(),
-                    line,
+                    ban: name,
+                    line: file_line,
                 });
             }
-            files.push((path, line));
+            files.push((path, file_line));
         }
         bans.push(Ban { name, line, files });
     }
@@ -459,7 +459,7 @@ enum Exception {
     BadForm {
         /// The line of the place, from 1.
         line: usize,
-        /// The form, as an inner expect, an allow, a cfg_attr, a group.
+        /// The form, as an inner expect, an allow, a `cfg_attr`, a group.
         form: String,
     },
 }
@@ -473,12 +473,10 @@ fn exceptions(text: &str) -> Vec<Exception> {
     // every line, so a line number in the result is still `text`'s.
     let mut code = String::new();
     for line in text.lines() {
-        if line.trim_start().starts_with("//") {
-            code.push('\n');
-        } else {
+        if !line.trim_start().starts_with("//") {
             code.push_str(line.split("//").next().unwrap_or(line));
-            code.push('\n');
         }
+        code.push('\n');
     }
     let bytes = code.as_bytes();
     let mut found = Vec::new();
@@ -531,7 +529,7 @@ fn next_hash_outside_string(code: &str, from: usize) -> Option<usize> {
 /// The byte just past the `]` matching the `[` at `bracket`, or the
 /// end of the text when it never closes. Strings inside are skipped,
 /// so a `]` in a reason does not close the attribute.
-fn attribute_end(bytes: &[u8], bracket: usize) -> usize {
+const fn attribute_end(bytes: &[u8], bracket: usize) -> usize {
     let mut depth = 0;
     let mut in_string = false;
     let mut escaped = false;
@@ -585,17 +583,21 @@ fn classify(attribute: &str, inner: bool, line: usize) -> Option<Exception> {
         });
     }
     if first == "expect" && !inner {
-        return match reason_of(attribute).and_then(|reason| {
-            reason
-                .split_once(": ")
-                .and_then(|(ban, _)| (!ban.is_empty()).then(|| ban.to_owned()))
-        }) {
-            Some(ban) => Some(Exception::Known(ban, line)),
-            None => Some(Exception::BadForm {
-                line,
-                form: "expect without a reason naming a ban".to_owned(),
-            }),
-        };
+        return Some(
+            reason_of(attribute)
+                .and_then(|reason| {
+                    reason
+                        .split_once(": ")
+                        .and_then(|(ban, _)| (!ban.is_empty()).then(|| ban.to_owned()))
+                })
+                .map_or_else(
+                    || Exception::BadForm {
+                        line,
+                        form: "expect without a reason naming a ban".to_owned(),
+                    },
+                    |ban| Exception::Known(ban, line),
+                ),
+        );
     }
     let form = if inner {
         format!("inner {first}")
@@ -1086,7 +1088,7 @@ mod tests {
             refusals(&clippy(), &format!("extra = 1\n{}", data()), &[])
         );
         assert_matches!("the error", err, BannedCallLocationsError::Toml { .. });
-        let err = assert_err!(
+        let err2 = assert_err!(
             "the run with an unknown key in a ban",
             refusals(
                 &clippy(),
@@ -1094,7 +1096,7 @@ mod tests {
                 &[]
             )
         );
-        assert_matches!("the error", err, BannedCallLocationsError::Toml { .. });
+        assert_matches!("the error", err2, BannedCallLocationsError::Toml { .. });
     }
 
     #[test]

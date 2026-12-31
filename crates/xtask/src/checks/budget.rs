@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, ExitStatus};
 use std::time::{Duration, Instant};
 
 use thiserror::Error;
@@ -218,10 +218,6 @@ pub(crate) enum Outcome {
 ///
 /// Fails when the budgets file has no tiers, the units do not fit the
 /// tier, or the command cannot start.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "real time: xtask's one timing helper, which does not depend on wmonad-comp"
-)]
 pub(crate) fn run(
     budgets: &Path,
     tier: &str,
@@ -250,15 +246,7 @@ pub(crate) fn run(
     let Some((program, args)) = command.split_first() else {
         return Err(StartError::NoCommand.into());
     };
-    let start = Instant::now();
-    let status = Command::new(program)
-        .args(args)
-        .status()
-        .map_err(|source| StartError::Start {
-            command: command.join(" "),
-            source,
-        })?;
-    let took = start.elapsed();
+    let (status, took) = time_command(program, args, command)?;
     if !status.success() {
         // A command killed by signal N exits as Python's script did:
         // with 256 - N.
@@ -278,6 +266,32 @@ pub(crate) fn run(
     } else {
         Vec::new()
     }))
+}
+
+/// Run `program` with `args` and how long it took. The one place
+/// xtask reads real time, which does not depend on `wmonad-comp`.
+///
+/// # Errors
+///
+/// Fails when the command cannot start.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "real time: xtask's one timing helper, which does not depend on wmonad-comp"
+)]
+fn time_command(
+    program: &str,
+    args: &[String],
+    command: &[String],
+) -> Result<(ExitStatus, Duration), BudgetError> {
+    let start = Instant::now();
+    let status = Command::new(program)
+        .args(args)
+        .status()
+        .map_err(|source| StartError::Start {
+            command: command.join(" "),
+            source,
+        })?;
+    Ok((status, start.elapsed()))
 }
 
 /// The `[tiers]` table: each tier's budget, sorted by name, or `None`
