@@ -118,6 +118,8 @@ pub struct Seen {
     pub buttons: Vec<u32>,
     /// Each pointer button released, in order.
     pub buttons_released: Vec<u32>,
+    /// How many pointer motions its surfaces heard.
+    pub motions: usize,
 }
 
 impl Seen {
@@ -258,6 +260,9 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Seen {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if let wl_pointer::Event::Motion { .. } = event {
+            state.motions += 1;
+        }
         if let wl_pointer::Event::Button {
             button,
             state: WEnum::Value(pressed),

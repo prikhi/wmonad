@@ -175,13 +175,16 @@ impl Comp {
     /// Tell the pointer which surface is under it after the windows moved or
     /// changed size, as a cycle's layout moves them, or a client draws a new
     /// size, under a still pointer. That is no enter, so the WM is not told.
+    /// While a grab holds the pointer, as a drag does, its client hears no
+    /// motion: the grab keeps the pointer's surface, and only the record of
+    /// the window under it changes.
     pub(crate) fn pointer_settled(&mut self) {
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
         let location = pointer.current_location();
         let (window, under) = self.under(location);
-        if under.map(|(surface, _)| surface) != pointer.current_focus() {
+        if !pointer.is_grabbed() && under.map(|(surface, _)| surface) != pointer.current_focus() {
             self.move_pointer(location, InputTime::now());
         }
         self.focusing.pointer_over(window);

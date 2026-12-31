@@ -468,3 +468,51 @@ fn waits_a_drag_from_a_click_that_only_focuses_is_a_drag() {
     two.move_pointer(550.0, 50.0);
     assert_eq!(two.heard(), vec![entered(two.right.id)]);
 }
+
+#[test]
+fn waits_a_commit_during_a_drag_sends_the_dragged_client_no_motion() {
+    let mut two = two_windows_at(MINOR);
+    assert_eq!(two.press_at(50.0), vec![clicked(two.left.id)]);
+    let before = two.client.seen().motions;
+    two.move_pointer(300.0, 300.0);
+    let dragged = two.client.seen().motions;
+    // Positive control: the drag's own move reaches the dragged client.
+    assert!(dragged > before, "the drag's move sent no motion");
+    for _ in 0..10 {
+        two.client
+            .draw_at_size(&mut two.headless, &two.right.window, (100, 100));
+    }
+    assert_eq!(
+        two.client.seen().motions,
+        dragged,
+        "the motions after ten commits of the other window during the drag"
+    );
+    two.release();
+}
+
+#[test]
+fn waits_a_window_that_opens_under_a_still_pointer_is_no_enter() {
+    let mut two = two_windows_at(MINOR);
+    two.move_pointer(300.0, 50.0);
+    assert!(two.heard_nothing(), "a move between the two windows");
+    let third = open_at(
+        &mut two.client,
+        &mut two.headless,
+        &mut two.wm,
+        250,
+        "third",
+    );
+    assert!(
+        two.heard_nothing(),
+        "the third window opened under the pointer"
+    );
+    two.move_pointer(301.0, 51.0);
+    assert!(
+        two.heard_nothing(),
+        "a move inside the window that opened under it"
+    );
+    // Positive control: a move off it and back is an enter.
+    two.move_pointer(300.0, 300.0);
+    two.move_pointer(300.0, 50.0);
+    assert_eq!(two.heard(), vec![entered(third.id)]);
+}
