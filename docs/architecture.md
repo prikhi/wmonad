@@ -1062,8 +1062,9 @@ Around the core sits a small IO shell. It works like this:
    the defaults, unmeasured. A timeout stops a step only where it
    allocates or yields, so the front door builds configs with
    `-fno-omit-yields` (section 6.1). A loop built without it that does
-   not allocate passes its budget unseen: the WM stops answering until
-   the compositor's hard deadline restarts it (section 2.4).
+   not allocate, such as one in a dependency built with optimization,
+   passes its budget unseen: the WM stops answering until the
+   compositor's hard deadline restarts it (section 2.4).
 4. One writer thread sends `ManageFinish` ahead of log batches.
 
 Effects reach the compositor only as that cycle's commands.
@@ -1648,10 +1649,16 @@ The ghc and stack routes build with `-threaded` and `-fno-omit-yields`
 (ADR 0035, ADR 0044). The first lets the compositor end a WM while config
 code runs. The second keeps GHC's yield points in loops that do not
 allocate, so the step guard's time budget can stop them (section 5.1). A
-build script's own flags are its own. A script that leaves out
-`-fno-omit-yields` and builds with optimization gets a WM whose step
-may loop without allocating and pass its budget unseen: the WM then stops
-answering until the compositor's hard deadline restarts it.
+build script's own flags are its own.
+
+The flag covers only the config's own modules, the ones that `ghc --make`
+compiles. The wmonad library, local packages that stack builds, and other
+dependencies are built without it. A loop that does not allocate in such
+a package built with optimization can still pass its budget unseen. So
+can one in a config that a build script builds with optimization and
+without the flag. The WM then stops answering, and the compositor's
+hard deadline restarts it (section 2.4). That deadline is the backstop for
+every loop the step guard cannot stop.
 
 The rest of this section is planned: generations with #69 and the build
 store with #68 (both M2). Today one slot, `generations/1`, holds the WM
