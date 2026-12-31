@@ -1,25 +1,28 @@
 //! `banned-call-locations`: the files that may make an exception to a
 //! banned call, and only those.
 //!
-//! `clippy.toml` bans calls by method path, with a reason saying what
-//! to use instead. A file that must make such a call carries an
-//! `#[expect]` of clippy's disallowed-methods lint, whose reason
-//! starts with the ban's name, as `checks/banned-call-locations.toml`
-//! spells it (`reason = "real time: ..."`). This check reads the bans
-//! and their allowed files from that data file, and the method paths
-//! from `clippy.toml`, and refuses an exception in a file the data
-//! file does not list for its ban, a listed file that no longer makes
-//! the exception, a `clippy.toml` entry no ban claims and a ban that
-//! names a path `clippy.toml` does not ban, so the two never drift.
+//! `clippy.toml` bans calls by method path, with a reason naming the ban
+//! it belongs to, as `checks/banned-call-locations.toml` spells it
+//! (`reason = "real time: ..."`). That data file names each ban and the
+//! files allowed to make an exception to it, each with its reason. A file
+//! that must make such a call carries an outer `#[expect]` of clippy's
+//! disallowed-methods lint, whose reason starts with the ban's name.
+//! This check reads the bans from the data file and the banned paths
+//! from `clippy.toml`, and refuses an exception in a file the data file
+//! does not list for its ban, a listed file that no longer makes the
+//! exception, a `clippy.toml` entry whose reason names no ban, a ban no
+//! entry names, and every other form that names the lint or a group
+//! holding it, so the two files never drift and no exception escapes.
 //!
 //! It reads the whole tree, not just the files a hook staged: a stale
 //! entry is a fact about a file this run may not have been given, so a
 //! subset run must never refuse it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use check_engine::{Place, Refusal};
+use serde::Deserialize;
 use thiserror::Error;
 
 use crate::files::{self, ReadError};
@@ -33,13 +36,21 @@ const CLIPPY_FILE: &str = "clippy.toml";
 /// file does not hold it.
 const LINT: &str = concat!("clippy", "::", "disallowed_methods");
 
-/// A ban: its name, the method paths it bans and the files allowed to
-/// make an exception to it. A path or a file carries the line it
-/// stands on in [`DATA_FILE`].
+/// The clippy groups that hold the lint, spelled in pieces so this
+/// file does not hold them.
+const GROUPS: [&str; 3] = [
+    concat!("clippy", "::", "all"),
+    concat!("clippy", "::", "style"),
+    concat!("clippy", "::", "default"),
+];
+
+/// A ban: its name, the line its header stands on in [`DATA_FILE`], and
+/// the files allowed to make an exception to it, each at its own line.
 #[derive(Debug, PartialEq, Eq)]
 struct Ban {
     name: String,
-    paths: Vec<(String, usize)>,
+    line: usize,
+    /// Each allowed file's path, and the line its entry stands on.
     files: Vec<(String, usize)>,
 }
 
@@ -66,6 +77,16 @@ pub(crate) enum BannedCallLocations {
         /// The ban the reason names.
         ban: String,
     },
+    /// A place that names the lint, or a group holding it, in a form
+    /// other than an outer `#[expect]` with a reason.
+    BadForm {
+        /// The file, from the root.
+        path: PathBuf,
+        /// The line of the place, from 1.
+        line: usize,
+        /// The form, as an inner expect, an allow, a cfg_attr, a group.
+        form: String,
+    },
     /// A file listed for a ban that no longer makes an exception for
     /// it.
     Stale {
@@ -76,29 +97,21 @@ pub(crate) enum BannedCallLocations {
         /// The line of the entry in the data file, from 1.
         line: usize,
     },
-    /// A `clippy.toml` entry no ban claims.
-    Unclaimed {
+    /// A `clippy.toml` entry whose reason names a ban the data file
+    /// does not list.
+    UnnamedBan {
         /// The banned method path.
         path: String,
         /// The line of the entry in `clippy.toml`, from 1.
         line: usize,
-    },
-    /// A ban names a method path `clippy.toml` does not ban.
-    MissingInClippy {
-        /// The ban that names it.
+        /// The ban the reason names.
         ban: String,
-        /// The method path.
-        path: String,
-        /// The line of the entry in the data file, from 1.
-        line: usize,
     },
-    /// Two bans claim the same method path.
-    DuplicateClaim {
-        /// The ban that claims it second.
+    /// A ban no `clippy.toml` entry names.
+    BanWithNoEntry {
+        /// The ban.
         ban: String,
-        /// The method path.
-        path: String,
-        /// The line of the entry in the data file, from 1.
+        /// The line of the ban in the data file, from 1.
         line: usize,
     },
 }
@@ -113,14 +126,13 @@ impl BannedCallLocations {
     /// Where it is.
     fn place(&self) -> Place {
         match self {
-            Self::Unlisted { path, line, .. } | Self::UnknownBan { path, line, .. } => {
-                Place::Line(path.clone(), *line)
-            }
-            Self::Stale { line, .. } => Place::Line(PathBuf::from(DATA_FILE), *line),
-            Self::Unclaimed { line, .. } => Place::Line(PathBuf::from(CLIPPY_FILE), *line),
-            Self::MissingInClippy { line, .. } | Self::DuplicateClaim { line, .. } => {
+            Self::Unlisted { path, line, .. }
+            | Self::UnknownBan { path, line, .. }
+            | Self::BadForm { path, line, .. } => Place::Line(path.clone(), *line),
+            Self::Stale { line, .. } | Self::BanWithNoEntry { line, .. } => {
                 Place::Line(PathBuf::from(DATA_FILE), *line)
             }
+            Self::UnnamedBan { line, .. } => Place::Line(PathBuf::from(CLIPPY_FILE), *line),
         }
     }
 
@@ -135,18 +147,19 @@ impl BannedCallLocations {
                 "{} makes an exception for the {ban} ban, which {DATA_FILE} does not list.",
                 path.display()
             ),
+            Self::BadForm { path, form, .. } => format!(
+                "{} names the disallowed-methods lint as {form}, which is not an outer #[expect] with a reason.",
+                path.display()
+            ),
             Self::Stale { path, ban, .. } => format!(
                 "{path} is listed for the {ban} ban in {DATA_FILE}, but no longer makes an exception for it."
             ),
-            Self::Unclaimed { path, .. } => {
-                format!("clippy.toml bans {path}, but no ban in {DATA_FILE} claims it.")
+            Self::UnnamedBan { path, ban, .. } => format!(
+                "clippy.toml bans {path} with a reason naming the {ban} ban, which {DATA_FILE} does not list."
+            ),
+            Self::BanWithNoEntry { ban, .. } => {
+                format!("the {ban} ban in {DATA_FILE} is named by no clippy.toml entry.")
             }
-            Self::MissingInClippy { ban, path, .. } => format!(
-                "the {ban} ban in {DATA_FILE} names {path}, but clippy.toml does not ban it."
-            ),
-            Self::DuplicateClaim { ban, path, .. } => format!(
-                "the {ban} ban in {DATA_FILE} claims {path}, which another ban already claims."
-            ),
         }
     }
 
@@ -159,17 +172,17 @@ impl BannedCallLocations {
             Self::UnknownBan { .. } => {
                 format!("Name a ban {DATA_FILE} lists in the reason, or add the ban there.")
             }
+            Self::BadForm { .. } => {
+                "Use an outer #[expect] of the lint with a reason naming the ban, in a file the data file lists for that ban, or drop the attribute.".to_owned()
+            }
             Self::Stale { .. } => {
                 format!("Remove the file from {DATA_FILE}, or restore its exception.")
             }
-            Self::Unclaimed { .. } => {
-                format!("Claim the path in a ban in {DATA_FILE}, or drop it from clippy.toml.")
+            Self::UnnamedBan { .. } => {
+                format!("Name a ban {DATA_FILE} lists in the entry's reason, or add the ban there.")
             }
-            Self::MissingInClippy { .. } => {
-                format!("Ban the path in clippy.toml, or drop it from {DATA_FILE}.")
-            }
-            Self::DuplicateClaim { .. } => {
-                format!("Claim each path in one ban only, in {DATA_FILE}.")
+            Self::BanWithNoEntry { .. } => {
+                format!("Ban a path for it in clippy.toml, with its reason naming the ban, or drop the ban from {DATA_FILE}.")
             }
         }
     }
@@ -181,7 +194,7 @@ pub(crate) enum BannedCallLocationsError {
     /// A file could not be read.
     #[error(transparent)]
     Read(#[from] ReadError),
-    /// A file is not TOML.
+    /// A file is not TOML, or not in the shape this check reads.
     #[error("{path} is not TOML: {source}", path = .path.display())]
     Toml {
         /// The file.
@@ -189,40 +202,79 @@ pub(crate) enum BannedCallLocationsError {
         /// What the parser said.
         source: toml::de::Error,
     },
-    /// The data file has no `[[ban]]` table.
-    #[error("{DATA_FILE} has no [[ban]] table")]
-    NoBans,
     /// The data file holds no ban.
     #[error("{DATA_FILE} has no ban")]
     EmptyBans,
-    /// The data file has a top-level key other than `ban`.
-    #[error("{DATA_FILE} has a top-level key other than ban: {key}")]
-    UnexpectedKey {
-        /// The key.
-        key: String,
+    /// A ban's name, or a file entry's path or reason, is empty.
+    #[error("{DATA_FILE} has an empty name, path or reason, at line {line}")]
+    EmptyValue {
+        /// The line of the ban or entry, from 1.
+        line: usize,
     },
-    /// A ban's name is missing or not a non-empty string.
-    #[error("{DATA_FILE} has a ban with no name")]
-    BadName,
-    /// A ban's `paths` is missing, empty or not a list of non-empty
-    /// strings.
-    #[error("{DATA_FILE} has a ban with no paths")]
-    BadPaths,
-    /// A ban's `files` is missing or not a list of non-empty strings.
-    #[error("{DATA_FILE} has a ban with no files list")]
-    BadFiles,
     /// Two bans share a name.
     #[error("{DATA_FILE} has two bans named {name}")]
     DuplicateBan {
         /// The name.
         name: String,
     },
-    /// `clippy.toml` has no `disallowed-methods` list.
-    #[error("{CLIPPY_FILE} has no disallowed-methods list")]
-    NoDisallowed,
-    /// A `disallowed-methods` entry has no path.
-    #[error("{CLIPPY_FILE} has a disallowed-methods entry with no path")]
-    BadEntry,
+    /// One ban lists a file twice.
+    #[error("{DATA_FILE} lists {path} for the {ban} ban twice, at line {line}")]
+    DuplicateFile {
+        /// The file.
+        path: String,
+        /// The ban.
+        ban: String,
+        /// The line of the second listing, from 1.
+        line: usize,
+    },
+    /// A `clippy.toml` entry has no path or no reason.
+    #[error(
+        "{CLIPPY_FILE} has a disallowed-methods entry with no path or no reason, at line {line}"
+    )]
+    BadEntry {
+        /// The line of the entry, from 1.
+        line: usize,
+    },
+}
+
+/// The data file, as written.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DataFile {
+    ban: Vec<toml::Spanned<BanRaw>>,
+}
+
+/// One ban, as written.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BanRaw {
+    name: toml::Spanned<String>,
+    #[serde(default)]
+    files: Vec<toml::Spanned<EntryRaw>>,
+}
+
+/// One file allowed to make an exception, as written.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EntryRaw {
+    path: toml::Spanned<String>,
+    reason: toml::Spanned<String>,
+}
+
+/// `clippy.toml`, as far as this check reads it.
+#[derive(Debug, Deserialize)]
+struct ClippyFile {
+    #[serde(rename = "disallowed-methods")]
+    methods: Vec<toml::Spanned<EntryRaw>>,
+    #[serde(flatten)]
+    _other: std::collections::BTreeMap<String, toml::Value>,
+}
+
+/// One `clippy.toml` entry, with its line.
+struct ClippyBan {
+    path: String,
+    reason: String,
+    line: usize,
 }
 
 /// Check the whole tree under `root`.
@@ -233,10 +285,10 @@ pub(crate) enum BannedCallLocationsError {
 /// TOML in the shape this check reads, or a Rust file cannot be read.
 pub(crate) fn run(root: &Path) -> Result<Vec<BannedCallLocations>, BannedCallLocationsError> {
     let clippy_text = check_engine::files::read(root, Path::new(CLIPPY_FILE))?;
-    let clippy_paths = parse_clippy(&clippy_text)?;
+    let entries = parse_clippy(&clippy_text)?;
     let data_text = check_engine::files::read(root, Path::new(DATA_FILE))?;
     let bans = parse_bans(&data_text)?;
-    let mut refusals = cross_check(&bans, &clippy_paths);
+    let mut refusals = cross_check(&bans, &entries);
     let rust_files = files::under(root, Path::new("crates"), "rs")?;
     let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
     for path in &rust_files {
@@ -272,21 +324,21 @@ pub(crate) fn run(root: &Path) -> Result<Vec<BannedCallLocations>, BannedCallLoc
                         });
                     }
                 }
-                Exception::NoReason(line) => {
-                    refusals.push(BannedCallLocations::UnknownBan {
+                Exception::BadForm { line, form } => {
+                    refusals.push(BannedCallLocations::BadForm {
                         path: path.clone(),
                         line,
-                        ban: "(no reason)".to_owned(),
+                        form,
                     });
                 }
             }
         }
     }
     for ban in &bans {
-        for (file, line) in &ban.files {
-            if !seen.contains(&(ban.name.clone(), file.clone())) {
+        for (path, line) in &ban.files {
+            if !seen.contains(&(ban.name.clone(), path.clone())) {
                 refusals.push(BannedCallLocations::Stale {
-                    path: file.clone(),
+                    path: path.clone(),
                     ban: ban.name.clone(),
                     line: *line,
                 });
@@ -296,216 +348,273 @@ pub(crate) fn run(root: &Path) -> Result<Vec<BannedCallLocations>, BannedCallLoc
     Ok(refusals)
 }
 
-/// The `clippy.toml` entries and their lines, as `(path, line)`.
-fn parse_clippy(text: &str) -> Result<Vec<(String, usize)>, BannedCallLocationsError> {
-    let table: toml::Table = text
-        .parse()
-        .map_err(|source| BannedCallLocationsError::Toml {
-            path: PathBuf::from(CLIPPY_FILE),
-            source,
-        })?;
-    let entries = table
-        .get("disallowed-methods")
-        .and_then(toml::Value::as_array)
-        .ok_or(BannedCallLocationsError::NoDisallowed)?;
-    let mut raw_paths = Vec::new();
-    for entry in entries {
-        let path = entry
-            .get("path")
-            .and_then(toml::Value::as_str)
-            .filter(|path| !path.is_empty())
-            .ok_or(BannedCallLocationsError::BadEntry)?;
-        raw_paths.push(path.to_owned());
-    }
-    Ok(lined(text, &raw_paths, 0, text.len()).0)
-}
-
-/// The bans of the data file, with each path and file's line in it.
+/// The bans of the data file, with each file's line in it.
 fn parse_bans(text: &str) -> Result<Vec<Ban>, BannedCallLocationsError> {
-    let table: toml::Table = text
-        .parse()
-        .map_err(|source| BannedCallLocationsError::Toml {
+    let parsed: DataFile =
+        toml::from_str(text).map_err(|source| BannedCallLocationsError::Toml {
             path: PathBuf::from(DATA_FILE),
             source,
         })?;
-    for key in table.keys() {
-        if key != "ban" {
-            return Err(BannedCallLocationsError::UnexpectedKey { key: key.clone() });
-        }
-    }
-    let raw = table
-        .get("ban")
-        .and_then(toml::Value::as_array)
-        .ok_or(BannedCallLocationsError::NoBans)?;
-    if raw.is_empty() {
+    if parsed.ban.is_empty() {
         return Err(BannedCallLocationsError::EmptyBans);
     }
     let mut bans: Vec<Ban> = Vec::new();
-    let sections: Vec<usize> = text
-        .match_indices("[[ban]]")
-        .map(|(index, _)| index)
-        .collect();
-    for (index, entry) in raw.iter().enumerate() {
-        let name = entry
-            .get("name")
-            .and_then(toml::Value::as_str)
-            .filter(|name| !name.is_empty())
-            .ok_or(BannedCallLocationsError::BadName)?;
-        if bans.iter().any(|ban| ban.name == *name) {
-            return Err(BannedCallLocationsError::DuplicateBan {
-                name: name.to_owned(),
-            });
+    for spanned in parsed.ban {
+        let line = line_of(text, spanned.span().start);
+        let raw = spanned.into_inner();
+        let name = raw.name.into_inner();
+        if name.is_empty() {
+            return Err(BannedCallLocationsError::EmptyValue { line });
         }
-        let paths = strings(entry.get("paths")).ok_or(BannedCallLocationsError::BadPaths)?;
-        if paths.is_empty() {
-            return Err(BannedCallLocationsError::BadPaths);
+        if bans.iter().any(|ban| ban.name == name) {
+            return Err(BannedCallLocationsError::DuplicateBan { name });
         }
-        let files = strings(entry.get("files")).ok_or(BannedCallLocationsError::BadFiles)?;
-        // Each list's values are searched from this ban's own header
-        // up to the next header, past the value found before it in
-        // the same list, so a value listed for two bans gets the
-        // line of its own listing. The lists are searched on their
-        // own, so a ban that writes `files` before `paths` still
-        // finds each entry in its own place.
-        let start = sections.get(index).copied().unwrap_or(0);
-        let end = sections.get(index + 1).copied().unwrap_or(text.len());
-        let (paths, _) = lined(text, &paths, start, end);
-        let (files, _) = lined(text, &files, start, end);
-        bans.push(Ban {
-            name: name.to_owned(),
-            paths,
-            files,
-        });
+        let mut files: Vec<(String, usize)> = Vec::new();
+        for entry in raw.files {
+            let line = line_of(text, entry.span().start);
+            let raw = entry.into_inner();
+            let path = raw.path.into_inner();
+            let reason = raw.reason.into_inner();
+            if path.is_empty() || reason.is_empty() {
+                return Err(BannedCallLocationsError::EmptyValue { line });
+            }
+            if files.iter().any(|(file, _)| *file == path) {
+                return Err(BannedCallLocationsError::DuplicateFile {
+                    path,
+                    ban: name.clone(),
+                    line,
+                });
+            }
+            files.push((path, line));
+        }
+        bans.push(Ban { name, line, files });
     }
     Ok(bans)
 }
 
-/// The strings of a list value, or `None` when it is no list of
-/// non-empty strings.
-fn strings(value: Option<&toml::Value>) -> Option<Vec<String>> {
-    let list = value?.as_array()?;
-    let mut out = Vec::new();
-    for item in list {
-        out.push(item.as_str()?.to_owned());
-        if out.last().is_some_and(String::is_empty) {
-            return None;
+/// The `disallowed-methods` entries of `clippy.toml`, with each line.
+fn parse_clippy(text: &str) -> Result<Vec<ClippyBan>, BannedCallLocationsError> {
+    let parsed: ClippyFile =
+        toml::from_str(text).map_err(|source| BannedCallLocationsError::Toml {
+            path: PathBuf::from(CLIPPY_FILE),
+            source,
+        })?;
+    let mut entries = Vec::new();
+    for spanned in parsed.methods {
+        let line = line_of(text, spanned.span().start);
+        let raw = spanned.into_inner();
+        let path = raw.path.into_inner();
+        let reason = raw.reason.into_inner();
+        if path.is_empty() || reason.is_empty() {
+            return Err(BannedCallLocationsError::BadEntry { line });
         }
+        entries.push(ClippyBan { path, reason, line });
     }
-    Some(out)
+    Ok(entries)
 }
 
-/// The values' lines in `text`, searching from byte `start` up to
-/// byte `end` and past each value found, so a value listed twice
-/// gets each listing's own line. Returns the lined values and the
-/// byte just past the last one.
-fn lined(text: &str, values: &[String], start: usize, end: usize) -> (Vec<(String, usize)>, usize) {
-    let mut cursor = start;
-    let mut out = Vec::with_capacity(values.len());
-    for value in values {
-        let (line, next) = line_of_from(text, cursor, end, &format!("\"{value}\""));
-        cursor = next;
-        out.push((value.clone(), line));
-    }
-    (out, cursor)
+/// The line, from 1, of byte `byte` in `text`.
+fn line_of(text: &str, byte: usize) -> usize {
+    text.get(..byte.min(text.len())).map_or(1, |prefix| {
+        prefix.bytes().filter(|b| *b == b'\n').count() + 1
+    })
 }
 
-/// The line of `needle` at or after byte `start` and before byte
-/// `end`, from 1, and the byte just past it. A needle not found
-/// keeps `start` and reports line 1.
-fn line_of_from(text: &str, start: usize, end: usize, needle: &str) -> (usize, usize) {
-    text.get(start..end)
-        .and_then(|rest| rest.find(needle))
-        .map_or((1, start), |at| {
-            let line = text.get(..start + at).map_or(0, |prefix| {
-                prefix.bytes().filter(|byte| *byte == b'\n').count()
-            }) + 1;
-            (line, start + at + needle.len())
-        })
-}
-
-/// The drift between the bans and `clippy.toml`: a path claimed by two
-/// bans, a ban path `clippy.toml` does not ban, and a `clippy.toml`
-/// path no ban claims.
-fn cross_check(bans: &[Ban], clippy_paths: &[(String, usize)]) -> Vec<BannedCallLocations> {
+/// The drift between the bans and `clippy.toml`: an entry whose reason
+/// names no ban, and a ban no entry names.
+fn cross_check(bans: &[Ban], entries: &[ClippyBan]) -> Vec<BannedCallLocations> {
     let mut refusals = Vec::new();
-    let mut claimed: BTreeMap<String, String> = BTreeMap::new();
-    for ban in bans {
-        for (path, line) in &ban.paths {
-            if claimed.contains_key(path) {
-                refusals.push(BannedCallLocations::DuplicateClaim {
-                    ban: ban.name.clone(),
-                    path: path.clone(),
-                    line: *line,
-                });
-            } else {
-                claimed.insert(path.clone(), ban.name.clone());
-            }
+    let mut named: BTreeSet<&str> = BTreeSet::new();
+    for entry in entries {
+        let ban = entry
+            .reason
+            .split_once(": ")
+            .map_or(entry.reason.as_str(), |(ban, _)| ban);
+        named.insert(ban);
+        if !bans.iter().any(|listed| listed.name == ban) {
+            refusals.push(BannedCallLocations::UnnamedBan {
+                path: entry.path.clone(),
+                line: entry.line,
+                ban: ban.to_owned(),
+            });
         }
     }
-    let in_clippy: BTreeSet<&str> = clippy_paths.iter().map(|(path, _)| path.as_str()).collect();
     for ban in bans {
-        for (path, line) in &ban.paths {
-            if !in_clippy.contains(path.as_str()) {
-                refusals.push(BannedCallLocations::MissingInClippy {
-                    ban: ban.name.clone(),
-                    path: path.clone(),
-                    line: *line,
-                });
-            }
-        }
-    }
-    for (path, line) in clippy_paths {
-        if !claimed.contains_key(path) {
-            refusals.push(BannedCallLocations::Unclaimed {
-                path: path.clone(),
-                line: *line,
+        if !named.contains(ban.name.as_str()) {
+            refusals.push(BannedCallLocations::BanWithNoEntry {
+                ban: ban.name.clone(),
+                line: ban.line,
             });
         }
     }
     refusals
 }
 
-/// One `#[expect]` of the disallowed-methods lint in a file.
-#[derive(Debug)]
+/// One place that names the lint in a file.
+#[derive(Debug, PartialEq, Eq)]
 enum Exception {
-    /// Its reason names a ban.
+    /// An outer `#[expect]` with a reason naming a ban.
     Known(String, usize),
-    /// Its reason is missing.
-    NoReason(usize),
+    /// A place in another form, with the form named.
+    BadForm {
+        /// The line of the place, from 1.
+        line: usize,
+        /// The form, as an inner expect, an allow, a cfg_attr, a group.
+        form: String,
+    },
 }
 
-/// Each `#[expect]` of the lint in `text`, at its first line. An
-/// attribute spans lines up to its closing `)]`.
+/// Each place that names the lint or a group holding it in `text`, at
+/// its first line. Comment lines and the code after a `//` on a line
+/// are not read as attributes. An attribute spans lines up to its
+/// closing `]`.
 fn exceptions(text: &str) -> Vec<Exception> {
-    let mut found = Vec::new();
-    let mut rest = text;
-    let mut offset = 0;
-    while let Some(at) = rest.find("#[expect") {
-        let line = text.get(..offset + at).unwrap_or(text).lines().count() + 1;
-        let after = rest.get(at..).unwrap_or(rest);
-        let end = after.find(")]").map_or(after.len(), |close| close + 2);
-        let attribute = after.get(..end).unwrap_or(after);
-        if attribute.contains(LINT) {
-            found.push(reason(attribute).map_or_else(
-                || Exception::NoReason(line),
-                |ban| Exception::Known(ban, line),
-            ));
+    // Blank comment lines and drop the comment after a `//`, keeping
+    // every line, so a line number in the result is still `text`'s.
+    let mut code = String::new();
+    for line in text.lines() {
+        if line.trim_start().starts_with("//") {
+            code.push('\n');
+        } else {
+            code.push_str(line.split("//").next().unwrap_or(line));
+            code.push('\n');
         }
-        offset += at + end;
-        rest = after.get(end..).unwrap_or("");
+    }
+    let bytes = code.as_bytes();
+    let mut found = Vec::new();
+    let mut i = 0;
+    while let Some(at) = next_hash_outside_string(&code, i) {
+        if !(bytes.get(at + 1) == Some(&b'[')
+            || (bytes.get(at + 1) == Some(&b'!') && bytes.get(at + 2) == Some(&b'[')))
+        {
+            i = at + 1;
+            continue;
+        }
+        let inner = bytes.get(at + 1) == Some(&b'!');
+        let end = attribute_end(bytes, at + if inner { 2 } else { 1 });
+        let attribute = code.get(at..end).unwrap_or("");
+        if let Some(exception) = classify(attribute, inner, line_of(&code, at)) {
+            found.push(exception);
+        }
+        i = end;
     }
     found
 }
 
-/// The ban an exception's reason names: the text before its first
-/// colon, or `None` when it has no reason.
-fn reason(attribute: &str) -> Option<String> {
-    let rest = attribute.split_once("reason = \"")?.1;
-    let text = rest.split_once('"')?.0;
-    Some(
-        text.split_once(": ")
-            .map_or_else(|| text.to_owned(), |(ban, _)| ban.to_owned()),
-    )
+/// The next `#` at or after `from` that is not in a string, or `None`.
+fn next_hash_outside_string(code: &str, from: usize) -> Option<usize> {
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut i = from;
+    while i < code.len() {
+        let Some(byte) = code.as_bytes().get(i).copied() else {
+            break;
+        };
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                in_string = false;
+            }
+        } else if byte == b'"' {
+            in_string = true;
+        } else if byte == b'#' {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The byte just past the `]` matching the `[` at `bracket`, or the
+/// end of the text when it never closes. Strings inside are skipped,
+/// so a `]` in a reason does not close the attribute.
+fn attribute_end(bytes: &[u8], bracket: usize) -> usize {
+    let mut depth = 0;
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut i = bracket;
+    while i < bytes.len() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if bytes[i] == b'\\' {
+                escaped = true;
+            } else if bytes[i] == b'"' {
+                in_string = false;
+            }
+        } else if bytes[i] == b'"' {
+            in_string = true;
+        } else if bytes[i] == b'[' {
+            depth += 1;
+        } else if bytes[i] == b']' {
+            depth -= 1;
+            if depth == 0 {
+                return i + 1;
+            }
+        }
+        i += 1;
+    }
+    bytes.len()
+}
+
+/// What an attribute that names the lint or a group holding it is:
+/// an accepted outer `#[expect]` with a reason, or the form it took.
+/// `None` when it names neither.
+fn classify(attribute: &str, inner: bool, line: usize) -> Option<Exception> {
+    let names_lint = attribute.contains(LINT);
+    let group = GROUPS.iter().find(|group| attribute.contains(**group));
+    if !names_lint && group.is_none() {
+        return None;
+    }
+    let first = attribute
+        .trim_start_matches('#')
+        .trim_start_matches('!')
+        .trim_start_matches('[')
+        .trim_start()
+        .split(|c: char| c == '(' || c.is_whitespace())
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    if let Some(group) = group {
+        return Some(Exception::BadForm {
+            line,
+            form: format!("{first} naming the {group} group"),
+        });
+    }
+    if first == "expect" && !inner {
+        return match reason_of(attribute).and_then(|reason| {
+            reason
+                .split_once(": ")
+                .and_then(|(ban, _)| (!ban.is_empty()).then(|| ban.to_owned()))
+        }) {
+            Some(ban) => Some(Exception::Known(ban, line)),
+            None => Some(Exception::BadForm {
+                line,
+                form: "expect without a reason naming a ban".to_owned(),
+            }),
+        };
+    }
+    let form = if inner {
+        format!("inner {first}")
+    } else if first == "cfg_attr" {
+        "cfg_attr".to_owned()
+    } else {
+        first
+    };
+    Some(Exception::BadForm { line, form })
+}
+
+/// The value of `reason = "..."` in `attribute`, or `None` when it
+/// has none.
+fn reason_of(attribute: &str) -> Option<String> {
+    let rest = attribute.split_once("reason")?.1.trim_start();
+    let rest = rest.strip_prefix('=')?.trim_start();
+    let rest = rest.strip_prefix('"')?;
+    let end = rest.find('"')?;
+    Some(rest.get(..end)?.to_owned())
 }
 
 #[cfg(test)]
@@ -522,16 +631,14 @@ mod tests {
 
     fn clippy() -> String {
         hide(
-            "disallowed-methods = [\n    { path = \"std::io::stdout\", reason = \"r\" },\n    { path = \"std::time::Instant::now\", reason = \"r\" },\n    { path = \"{sleep}\", reason = \"r\" },\n]\n",
+            "disallowed-methods = [\n    { path = \"std::io::stdout\", reason = \"console output: r\" },\n    { path = \"std::time::Instant::now\", reason = \"real time: r\" },\n    { path = \"{sleep}\", reason = \"sleep: r\" },\n]\n",
             &[("sleep", SLEEP)],
         )
     }
 
     fn data() -> String {
-        hide(
-            "[[ban]]\nname = \"console output\"\npaths = [\"std::io::stdout\"]\nfiles = [\"crates/a/src/console.rs\"]\n\n[[ban]]\nname = \"real time\"\npaths = [\"std::time::Instant::now\"]\nfiles = [\"crates/a/src/clock.rs\"]\n\n[[ban]]\nname = \"sleep\"\npaths = [\"{sleep}\"]\nfiles = []\n",
-            &[("sleep", SLEEP)],
-        )
+        "[[ban]]\nname = \"console output\"\nfiles = [\n    { path = \"crates/a/src/console.rs\", reason = \"the console module\" },\n]\n\n[[ban]]\nname = \"real time\"\nfiles = [\n    { path = \"crates/a/src/clock.rs\", reason = \"the one home for time\" },\n]\n\n[[ban]]\nname = \"sleep\"\nfiles = []\n"
+            .to_owned()
     }
 
     /// An `expect` of the lint, built here so this file never holds
@@ -568,22 +675,38 @@ mod tests {
         run(dir.path())
     }
 
+    /// The listed files' exceptions, as a passing baseline.
+    fn baseline() -> Vec<(&'static str, String)> {
+        vec![
+            ("crates/a/src/console.rs", exception("console output", true)),
+            ("crates/a/src/clock.rs", exception("real time", false)),
+        ]
+    }
+
+    /// Run with the baseline files plus `extra` in `crates/a/src/main.rs`.
+    #[track_caller]
+    fn with_extra(extra: &str) -> Vec<BannedCallLocations> {
+        let mut files: Vec<(&str, &str)> = baseline()
+            .into_iter()
+            .map(|(name, text)| (name, &*Box::leak(text.into_boxed_str())))
+            .collect();
+        files.push(("crates/a/src/main.rs", extra));
+        assert_ok!(
+            "the run with the extra file",
+            refusals(&clippy(), &data(), &files)
+        )
+    }
+
     #[test]
     fn listed_files_with_exceptions_pass() {
+        let files: Vec<(&str, &str)> = baseline()
+            .into_iter()
+            .map(|(name, text)| (name, &*Box::leak(text.into_boxed_str())))
+            .collect();
         assert_eq!(
             assert_ok!(
                 "the run with listed exceptions",
-                refusals(
-                    &clippy(),
-                    &data(),
-                    &[
-                        (
-                            "crates/a/src/console.rs",
-                            &exception("console output", true)
-                        ),
-                        ("crates/a/src/clock.rs", &exception("real time", false)),
-                    ]
-                )
+                refusals(&clippy(), &data(), &files)
             ),
             []
         );
@@ -591,21 +714,7 @@ mod tests {
 
     #[test]
     fn an_exception_in_an_unlisted_file_is_refused() {
-        let found = assert_ok!(
-            "the run with an exception in another module",
-            refusals(
-                &clippy(),
-                &data(),
-                &[
-                    (
-                        "crates/a/src/console.rs",
-                        &exception("console output", false)
-                    ),
-                    ("crates/a/src/clock.rs", &exception("real time", false)),
-                    ("crates/a/src/main.rs", &exception("real time", true)),
-                ]
-            )
-        );
+        let found = with_extra(&exception("real time", true));
         assert_eq!(
             found,
             [BannedCallLocations::Unlisted {
@@ -629,34 +738,20 @@ mod tests {
                 )]
             )
         );
-        // The clock entry stands on line 9 of DATA.
+        // The clock entry stands on line 10 of DATA.
         assert_eq!(
             found,
             [BannedCallLocations::Stale {
                 path: "crates/a/src/clock.rs".to_owned(),
                 ban: "real time".to_owned(),
-                line: 9,
+                line: 10,
             }]
         );
     }
 
     #[test]
     fn a_sleep_exception_is_refused_wherever_it_is() {
-        let found = assert_ok!(
-            "the run with a sleep exception",
-            refusals(
-                &clippy(),
-                &data(),
-                &[
-                    (
-                        "crates/a/src/console.rs",
-                        &exception("console output", false)
-                    ),
-                    ("crates/a/src/clock.rs", &exception("real time", false)),
-                    ("crates/a/src/main.rs", &exception("sleep", false)),
-                ]
-            )
-        );
+        let found = with_extra(&exception("sleep", false));
         assert_matches!(
             "the refusal of a sleep exception",
             found.as_slice(),
@@ -665,30 +760,12 @@ mod tests {
     }
 
     #[test]
-    fn an_exception_naming_no_ban_is_refused() {
-        let text = hide(
-            "#[expect({lint}, reason = \"a reason\")]\n",
-            &[("lint", "clippy::disallowed_m\u{65}thods")],
-        );
-        let found = assert_ok!(
-            "the run with an exception naming no ban",
-            refusals(
-                &clippy(),
-                &data(),
-                &[
-                    (
-                        "crates/a/src/console.rs",
-                        &exception("console output", false)
-                    ),
-                    ("crates/a/src/clock.rs", &exception("real time", false)),
-                    ("crates/a/src/main.rs", &text),
-                ]
-            )
-        );
+    fn an_exception_for_a_ban_the_data_file_does_not_list_is_refused() {
+        let found = with_extra(&exception("made up", false));
         assert_matches!(
-            "the refusal of an exception naming no ban",
+            "the refusal of an exception for an unlisted ban",
             found.as_slice(),
-            [BannedCallLocations::UnknownBan { ban, .. }] if ban == "a reason"
+            [BannedCallLocations::UnknownBan { ban, .. }] if ban == "made up"
         );
     }
 
@@ -719,137 +796,57 @@ mod tests {
     }
 
     #[test]
-    fn a_clippy_entry_no_ban_claims_is_refused() {
+    fn a_clippy_entry_naming_no_ban_is_refused_at_its_line() {
         let data = data()
             .split("\n\n[[ban]]\nname = \"sleep\"")
             .next()
             .unwrap()
             .to_owned();
         let found = assert_ok!(
-            "the run with an unclaimed clippy entry",
-            refusals(
-                &clippy(),
-                &data,
-                &[
-                    (
-                        "crates/a/src/console.rs",
-                        &exception("console output", false)
-                    ),
-                    ("crates/a/src/clock.rs", &exception("real time", false)),
-                ]
-            )
+            "the run with a clippy entry naming no ban",
+            refusals(&clippy(), &data, &[])
+        );
+        // The sleep entry stands on line 4 of clippy.toml, and the
+        // data file lost its sleep ban, so the run also names that
+        // ban nowhere; the entry refusal comes first.
+        assert_matches!(
+            "the first refusal",
+            found.first(),
+            Some(BannedCallLocations::UnnamedBan { path, line, ban })
+                if path == SLEEP && *line == 4 && ban == "sleep"
+        );
+    }
+
+    #[test]
+    fn a_ban_no_clippy_entry_names_is_refused_at_its_line() {
+        let clippy = clippy()
+            .lines()
+            .filter(|line| !line.contains(SLEEP))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let found = assert_ok!(
+            "the run with a ban no entry names",
+            refusals(&clippy, &data(), &[])
         );
         assert_matches!(
-            "the refusal of an unclaimed clippy entry",
-            found.as_slice(),
-            [BannedCallLocations::Unclaimed { path, .. }] if path == SLEEP
+            "the first refusal, before the stale listed files",
+            found.first(),
+            Some(BannedCallLocations::BanWithNoEntry { ban, line })
+                if ban == "sleep" && *line == 13
         );
-    }
-
-    #[test]
-    fn a_ban_path_clippy_does_not_ban_is_refused() {
-        let clippy = clippy().replace(SLEEP, "std::thread::yield_now");
-        let found = assert_ok!(
-            "the run with a ban path clippy does not ban",
-            refusals(
-                &clippy,
-                &data(),
-                &[
-                    (
-                        "crates/a/src/console.rs",
-                        &exception("console output", false)
-                    ),
-                    ("crates/a/src/clock.rs", &exception("real time", false)),
-                ]
-            )
-        );
-        assert_matches!(
-            "the refusals of a ban path clippy does not ban",
-            found.as_slice(),
-            [
-                BannedCallLocations::MissingInClippy { .. },
-                BannedCallLocations::Unclaimed { .. }
-            ]
-        );
-    }
-
-    #[test]
-    fn a_ban_with_files_before_paths_stales_at_its_files_line() {
-        let data = data().replace(
-            "name = \"real time\"\npaths = [\"std::time::Instant::now\"]\nfiles = [\"crates/a/src/clock.rs\"]",
-            "name = \"real time\"\nfiles = [\"crates/a/src/clock.rs\"]\npaths = [\"std::time::Instant::now\"]",
-        );
-        let found = assert_ok!(
-            "the run with files before paths and a listed file that lost its exception",
-            refusals(
-                &clippy(),
-                &data,
-                &[(
-                    "crates/a/src/console.rs",
-                    &exception("console output", false)
-                )]
-            )
-        );
-        // The clock entry stands on line 8, not on line 1, where the
-        // file's search would fall back when it starts past it.
-        assert_eq!(
-            found,
-            [BannedCallLocations::Stale {
-                path: "crates/a/src/clock.rs".to_owned(),
-                ban: "real time".to_owned(),
-                line: 8,
-            }]
-        );
-    }
-
-    #[test]
-    fn a_ban_claimed_twice_is_refused_at_its_own_line() {
-        let data = data().replace(
-            "name = \"real time\"\npaths = [\"std::time::Instant::now\"]",
-            "name = \"real time\"\npaths = [\"std::time::Instant::now\", \"std::io::stdout\"]",
-        );
-        let found = assert_ok!(
-            "the run with a path claimed twice",
-            refusals(
-                &clippy(),
-                &data,
-                &[
-                    (
-                        "crates/a/src/console.rs",
-                        &exception("console output", false)
-                    ),
-                    ("crates/a/src/clock.rs", &exception("real time", false)),
-                ]
-            )
-        );
-        // The second claim stands on line 8, not on line 3, where the
-        // console output ban first claims the path.
-        assert_eq!(
-            found,
-            [BannedCallLocations::DuplicateClaim {
-                ban: "real time".to_owned(),
-                path: "std::io::stdout".to_owned(),
-                line: 8,
-            }]
-        );
-    }
-
-    /// `data` with `console.rs` also listed for the real time ban, on
-    /// line 11.
-    fn data_with_console_listed_twice() -> String {
-        data().replace(
-            "files = [\"crates/a/src/clock.rs\"]",
-            "files = [\n    \"crates/a/src/clock.rs\",\n    \"crates/a/src/console.rs\",\n]",
-        )
     }
 
     #[test]
     fn a_file_listed_for_two_bans_that_loses_one_exception_is_refused_at_its_second_bans_line() {
+        let data = data().replace(
+            "{ path = \"crates/a/src/clock.rs\", reason = \"the one home for time\" },",
+            "{ path = \"crates/a/src/clock.rs\", reason = \"the one home for time\" },\n    { path = \"crates/a/src/console.rs\", reason = \"also reads time\" },",
+        );
         let found = assert_ok!(
             "the run with a file listed for two bans that lost one exception",
             refusals(
                 &clippy(),
-                &data_with_console_listed_twice(),
+                &data,
                 &[
                     (
                         "crates/a/src/console.rs",
@@ -859,8 +856,7 @@ mod tests {
                 ]
             )
         );
-        // The real time entry for console.rs stands on line 11, not on
-        // line 4, where the console output ban first lists it.
+        // The real time entry for console.rs stands on line 11.
         assert_eq!(
             found,
             [BannedCallLocations::Stale {
@@ -873,6 +869,10 @@ mod tests {
 
     #[test]
     fn a_file_listed_for_two_bans_passes_when_it_makes_both_exceptions() {
+        let data = data().replace(
+            "{ path = \"crates/a/src/clock.rs\", reason = \"the one home for time\" },",
+            "{ path = \"crates/a/src/clock.rs\", reason = \"the one home for time\" },\n    { path = \"crates/a/src/console.rs\", reason = \"also reads time\" },",
+        );
         let both = format!(
             "{}{}",
             exception("console output", false),
@@ -883,7 +883,7 @@ mod tests {
                 "the run with a file making both exceptions",
                 refusals(
                     &clippy(),
-                    &data_with_console_listed_twice(),
+                    &data,
                     &[
                         ("crates/a/src/console.rs", &both),
                         ("crates/a/src/clock.rs", &exception("real time", false))
@@ -894,59 +894,123 @@ mod tests {
         );
     }
 
+    /// Each form that names the lint, other than the accepted outer
+    /// `#[expect]` with a reason, built so this file never holds the
+    /// lint's name.
+    fn bad_form(text: &str) -> String {
+        hide(
+            text,
+            &[
+                ("lint", "clippy::disallowed_m\u{65}thods"),
+                ("all", "clippy::a\u{6c}l"),
+                ("style", "clippy::st\u{79}le"),
+            ],
+        )
+    }
+
     #[test]
-    fn a_duplicate_clippy_entry_is_refused_at_each_entries_own_line() {
-        let clippy = clippy().replace(
-            "]\n",
-            &format!("    {{ path = \"{SLEEP}\", reason = \"r\" }},\n]\n"),
+    fn an_inner_expect_is_refused() {
+        let found = with_extra(&bad_form("#![expect({lint}, reason = \"real time: x\")]\n"));
+        assert_matches!(
+            "the refusal of an inner expect",
+            found.as_slice(),
+            [BannedCallLocations::BadForm { line, form, .. }] if *line == 1 && form == "inner expect"
         );
-        let data = data()
-            .split("\n\n[[ban]]\nname = \"sleep\"")
-            .next()
-            .unwrap()
-            .to_owned();
+    }
+
+    #[test]
+    fn an_inner_allow_is_refused() {
+        let found = with_extra(&bad_form("#![allow({lint})]\n"));
+        assert_matches!(
+            "the refusal of an inner allow",
+            found.as_slice(),
+            [BannedCallLocations::BadForm { form, .. }] if form == "inner allow"
+        );
+    }
+
+    #[test]
+    fn an_allow_is_refused() {
+        let found = with_extra(&bad_form("#[allow({lint}, reason = \"real time: x\")]\n"));
+        assert_matches!(
+            "the refusal of an allow",
+            found.as_slice(),
+            [BannedCallLocations::BadForm { form, .. }] if form == "allow"
+        );
+    }
+
+    #[test]
+    fn a_cfg_attr_wrapping_an_expect_is_refused() {
+        let found = with_extra(&bad_form(
+            "#[cfg_attr(all(), expect({lint}, reason = \"real time: x\"))]\n",
+        ));
+        assert_matches!(
+            "the refusal of a cfg_attr expect",
+            found.as_slice(),
+            [BannedCallLocations::BadForm { form, .. }] if form == "cfg_attr"
+        );
+    }
+
+    #[test]
+    fn an_expect_naming_a_group_is_refused() {
+        let found = with_extra(&bad_form("#[expect({all}, reason = \"real time: x\")]\n"));
+        assert_matches!(
+            "the refusal of an expect naming a group",
+            found.as_slice(),
+            [BannedCallLocations::BadForm { form, .. }] if form.contains("clippy::all")
+        );
+    }
+
+    #[test]
+    fn an_allow_naming_a_group_is_refused() {
+        let found = with_extra(&bad_form("#[allow({style})]\n"));
+        assert_matches!(
+            "the refusal of an allow naming a group",
+            found.as_slice(),
+            [BannedCallLocations::BadForm { form, .. }] if form.contains("clippy::style")
+        );
+    }
+
+    #[test]
+    fn an_expect_without_a_reason_naming_a_ban_is_refused() {
+        let found = with_extra(&bad_form("#[expect({lint})]\n"));
+        assert_matches!(
+            "the refusal of an expect without a reason",
+            found.as_slice(),
+            [BannedCallLocations::BadForm { form, .. }] if form.contains("without a reason")
+        );
+    }
+
+    #[test]
+    fn a_comment_mentioning_the_lint_is_not_read_as_an_attribute() {
+        // The comment names #[expect first; the attribute below it is
+        // the real one, and it is accepted.
+        let clock = format!(
+            "{}{}",
+            bad_form("// #[expect({lint}, reason = \"real time: not code\")]\n"),
+            exception("real time", false)
+        );
         let found = assert_ok!(
-            "the run with the sleep entry twice and no sleep ban",
+            "the run with a comment naming the lint above a real exception",
             refusals(
-                &clippy,
-                &data,
+                &clippy(),
+                &data(),
                 &[
                     (
                         "crates/a/src/console.rs",
                         &exception("console output", false)
                     ),
-                    ("crates/a/src/clock.rs", &exception("real time", false)),
+                    ("crates/a/src/clock.rs", &clock),
                 ]
             )
         );
-        assert_eq!(
-            found,
-            [
-                BannedCallLocations::Unclaimed {
-                    path: SLEEP.to_owned(),
-                    line: 4,
-                },
-                BannedCallLocations::Unclaimed {
-                    path: SLEEP.to_owned(),
-                    line: 5,
-                },
-            ]
-        );
+        assert_eq!(found, []);
     }
 
     #[test]
-    fn an_exception_without_a_reason_is_at_its_first_line() {
-        let text = hide(
-            "// first\n#[expect({lint})]\nfn f() {}\n",
-            &[("lint", "clippy::disallowed_m\u{65}thods")],
-        );
-        match exceptions(&text).as_slice() {
-            [Exception::NoReason(line)] => assert_eq!(*line, 2),
-            _ => panic!(
-                "one exception without a reason, not {:?}",
-                exceptions(&text)
-            ),
-        }
+    fn a_doc_comment_mentioning_the_lint_is_not_read_as_an_attribute() {
+        let text = bad_form("/// `#[expect({lint})]` is the only form.\nfn f() {}\n");
+        let found = with_extra(&text);
+        assert_eq!(found, []);
     }
 
     #[test]
@@ -955,20 +1019,13 @@ mod tests {
             "#[expect(\n    {lint},\n    reason = \"real time: x\"\n)]\n#[expect({lint}, reason = \"sleep: y\")]\n",
             &[("lint", "clippy::disallowed_m\u{65}thods")],
         );
-        let found = exceptions(&text);
-        assert_eq!(found.len(), 2);
-        match found.as_slice() {
+        assert_eq!(
+            exceptions(&text),
             [
-                Exception::Known(first, first_line),
-                Exception::Known(second, second_line),
-            ] => {
-                assert_eq!(first, "real time");
-                assert_eq!(*first_line, 1);
-                assert_eq!(second, "sleep");
-                assert_eq!(*second_line, 5);
-            }
-            _ => panic!("two exceptions, not {found:?}"),
-        }
+                Exception::Known("real time".to_owned(), 1),
+                Exception::Known("sleep".to_owned(), 5),
+            ]
+        );
     }
 
     #[test]
@@ -977,37 +1034,25 @@ mod tests {
             "#[expect(\n    {lint}, reason = \"real time: x\"\n",
             &[("lint", "clippy::disallowed_m\u{65}thods")],
         );
-        let found = exceptions(&text);
-        assert_eq!(found.len(), 1);
-        match found.as_slice() {
-            [Exception::Known(ban, line)] => {
-                assert_eq!(ban, "real time");
-                assert_eq!(*line, 1);
-            }
-            _ => panic!("one exception, not {found:?}"),
-        }
+        assert_eq!(
+            exceptions(&text),
+            [Exception::Known("real time".to_owned(), 1)]
+        );
+    }
+
+    #[test]
+    fn an_attribute_template_in_a_string_is_not_read_as_an_attribute() {
+        let text = hide(
+            "const TEMPLATE: &str = \"#[expect({lint}, reason = \\\"real time: x\\\")]\";\n",
+            &[("lint", "clippy::disallowed_m\u{65}thods")],
+        );
+        assert_eq!(exceptions(&text), []);
     }
 
     #[test]
     fn a_file_without_the_lint_passes() {
-        assert_eq!(
-            assert_ok!(
-                "the run with a plain file",
-                refusals(
-                    &clippy(),
-                    &data(),
-                    &[
-                        (
-                            "crates/a/src/console.rs",
-                            &exception("console output", false)
-                        ),
-                        ("crates/a/src/clock.rs", &exception("real time", false)),
-                        ("crates/a/src/main.rs", "fn main() {}\n"),
-                    ]
-                )
-            ),
-            []
-        );
+        let found = with_extra("fn main() {}\n");
+        assert_eq!(found, []);
     }
 
     #[test]
@@ -1026,12 +1071,85 @@ mod tests {
             "the run with a data file without bans",
             refusals(&clippy(), "", &[])
         );
-        assert_matches!("the error", err, BannedCallLocationsError::NoBans);
+        assert_matches!("the error", err, BannedCallLocationsError::Toml { .. });
         let empty = assert_err!(
             "the run with a data file with an empty ban list",
             refusals(&clippy(), "ban = []\n", &[])
         );
         assert_matches!("the error", empty, BannedCallLocationsError::EmptyBans);
+    }
+
+    #[test]
+    fn a_data_file_with_an_unknown_key_is_an_error() {
+        let err = assert_err!(
+            "the run with an unknown top-level key",
+            refusals(&clippy(), &format!("extra = 1\n{}", data()), &[])
+        );
+        assert_matches!("the error", err, BannedCallLocationsError::Toml { .. });
+        let err = assert_err!(
+            "the run with an unknown key in a ban",
+            refusals(
+                &clippy(),
+                &data().replace("name = \"sleep\"", "name = \"sleep\"\npaths = []"),
+                &[]
+            )
+        );
+        assert_matches!("the error", err, BannedCallLocationsError::Toml { .. });
+    }
+
+    #[test]
+    fn a_file_entry_without_a_reason_is_an_error() {
+        let err = assert_err!(
+            "the run with a file entry without a reason",
+            refusals(
+                &clippy(),
+                &data().replace(
+                    "{ path = \"crates/a/src/clock.rs\", reason = \"the one home for time\" }",
+                    "{ path = \"crates/a/src/clock.rs\" }"
+                ),
+                &[]
+            )
+        );
+        assert_matches!("the error", err, BannedCallLocationsError::Toml { .. });
+    }
+
+    #[test]
+    fn an_empty_name_or_reason_is_an_error() {
+        assert_matches!(
+            "the run with an empty ban name",
+            refusals(
+                &clippy(),
+                &data().replace("name = \"sleep\"", "name = \"\""),
+                &[]
+            ),
+            Err(BannedCallLocationsError::EmptyValue { .. })
+        );
+        assert_matches!(
+            "the run with an empty reason",
+            refusals(
+                &clippy(),
+                &data().replace("reason = \"the one home for time\"", "reason = \"\""),
+                &[]
+            ),
+            Err(BannedCallLocationsError::EmptyValue { .. })
+        );
+    }
+
+    #[test]
+    fn a_duplicate_ban_name_is_an_error() {
+        let err = assert_err!(
+            "the run with two bans of one name",
+            refusals(
+                &clippy(),
+                &data().replace("name = \"sleep\"", "name = \"real time\""),
+                &[]
+            )
+        );
+        assert_matches!(
+            "the error",
+            err,
+            BannedCallLocationsError::DuplicateBan { ref name } if name == "real time"
+        );
     }
 
     #[test]
