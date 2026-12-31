@@ -435,7 +435,7 @@ mod tests {
     use std::rc::Rc;
     use std::time::{Duration, Instant};
 
-    use smithay::output::{Mode, Output};
+    use smithay::output::{Mode, Output, PhysicalProperties, Subpixel};
     use smithay::reexports::calloop::EventLoop;
     use smithay::utils::{Physical, Size, Transform};
 
@@ -635,5 +635,24 @@ mod tests {
                 "a mode at {bad} mHz paces at a made-up rate"
             );
         }
+    }
+
+    #[test]
+    fn an_output_with_no_mode_paces_at_a_made_up_rate() {
+        let bare = Output::new(
+            "bare".to_owned(),
+            PhysicalProperties {
+                size: (0, 0).into(),
+                subpixel: Subpixel::Unknown,
+                make: "wmonad".into(),
+                model: "virtual".into(),
+                serial_number: String::new(),
+            },
+        );
+        assert_eq!(
+            output_period(&bare),
+            Duration::from_nanos(16_666_666),
+            "an output with no mode paces at a made-up rate"
+        );
     }
 }
