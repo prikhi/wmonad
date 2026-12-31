@@ -451,10 +451,10 @@ fn exceptions(text: &str) -> Vec<Exception> {
     let mut rest = text;
     let mut offset = 0;
     while let Some(at) = rest.find("#[expect") {
-        let line = text[..offset + at].lines().count() + 1;
-        let after = &rest[at..];
+        let line = text.get(..offset + at).unwrap_or(text).lines().count() + 1;
+        let after = rest.get(at..).unwrap_or(rest);
         let end = after.find(")]").map_or(after.len(), |close| close + 2);
-        let attribute = &after[..end];
+        let attribute = after.get(..end).unwrap_or(after);
         if attribute.contains(LINT) {
             found.push(reason(attribute).map_or_else(
                 || Exception::NoReason(line),
@@ -462,7 +462,7 @@ fn exceptions(text: &str) -> Vec<Exception> {
             ));
         }
         offset += at + end;
-        rest = &after[end..];
+        rest = after.get(end..).unwrap_or("");
     }
     found
 }
