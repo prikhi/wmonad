@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
 use rustix::process::Signal;
-use test_assert::{assert_that, hint};
+use test_assert::{assert_err, assert_ok, assert_that, hint};
 use wmonad_test_support::binary::Binary;
 
 /// How long the compositor may take to listen, and then to exit after a
@@ -108,6 +108,30 @@ fn a_mask_reads_the_hexadecimal_after_its_prefix() {
     let text = "SigBlk:\t0000000000004003\nSigIgn: 0000000000000000\n";
     assert_eq!(mask_of(text, "SigBlk"), Some(0x4003));
     assert_eq!(mask_of(text, "SigIgn"), Some(0));
+}
+
+#[test]
+fn a_mask_file_needs_both_lines() {
+    let dir = assert_ok!("the scratch folder", tempfile::tempdir());
+    let file = dir.path().join("masks");
+    assert_ok!(
+        "the mask file",
+        std::fs::write(&file, "SigBlk:\t0000000000000000\n")
+    );
+    assert_err!("a file with only the blocked mask", masks_from(&file));
+    assert_ok!(
+        "the mask file",
+        std::fs::write(&file, "SigIgn:\t0000000000000000\n")
+    );
+    assert_err!("a file with only the ignored mask", masks_from(&file));
+    assert_ok!(
+        "the mask file",
+        std::fs::write(
+            &file,
+            "SigBlk:\t0000000000004003\nSigIgn:\t0000000000000001\n"
+        )
+    );
+    assert_eq!(assert_ok!("both masks", masks_from(&file)), (0x4003, 1));
 }
 
 #[test]

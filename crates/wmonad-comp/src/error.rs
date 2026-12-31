@@ -244,6 +244,13 @@ mod tests {
             control.to_string(),
             "the control socket /s failed: no space left"
         );
+        // The signal source's insert failure keeps calloop's error as its cause.
+        assert_eq!(
+            reported(&BackendError::SignalSource(
+                smithay::reexports::calloop::Error::InvalidToken
+            )),
+            Some(smithay::reexports::calloop::Error::InvalidToken.to_string())
+        );
         // Positive control: an error with no cause reports none.
         assert_eq!(reported(&ControlError::NoRuntimeDir), None);
     }
