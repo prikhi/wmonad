@@ -350,9 +350,16 @@ fn waits_a_binary_signal_ends_its_child_by_that_signal() {
 }
 
 /// A watch on `dir`, for a `wait_on_watch` test.
+#[track_caller]
 fn watch_on(dir: &std::path::Path) -> rustix::fd::OwnedFd {
-    let watch = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).expect("inotify");
-    inotify::add_watch(&watch, dir, WatchFlags::CREATE).expect("watch the folder");
+    let watch = assert_ok!(
+        "inotify",
+        inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)
+    );
+    assert_ok!(
+        "watch the folder",
+        inotify::add_watch(&watch, dir, WatchFlags::CREATE)
+    );
     watch
 }
 
@@ -368,7 +375,7 @@ fn waits_a_watch_wait_stops_early_when_its_binary_exits() {
         panic::catch_unwind(panic::AssertUnwindSafe(|| {
             binary.wait_on_watch(Duration::from_secs(10), &watch, || -> Result<(), String> {
                 Err("never ready".to_owned())
-            })
+            });
         }))
     );
     let message = assert_some!(
@@ -394,7 +401,7 @@ fn waits_a_watch_wait_fails_at_its_deadline_with_its_detail_and_stderr() {
                 Duration::from_millis(200),
                 &watch,
                 || -> Result<(), String> { Err("nothing written".to_owned()) },
-            )
+            );
         }))
     );
     let message = assert_some!(
