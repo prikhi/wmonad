@@ -19,6 +19,8 @@ module WMonad.Core.Model (
     Model,
     emptyModel,
     stampTime,
+    stampPointer,
+    pointerAt,
     reseed,
 
     -- * How windows come, land and leave, and how outputs connect
@@ -42,7 +44,7 @@ module WMonad.Core.Model (
     module WMonad.Core.Model.Moves,
 ) where
 
-import WMonad.Core.Model.Base (Model, emptyModel, focusOn, pointedOn, reseed, stampTime, viewedOn, windowsOn)
+import WMonad.Core.Model.Base (Model, emptyModel, focusOn, pointedOn, pointerAt, reseed, stampPointer, stampTime, viewedOn, windowsOn)
 import WMonad.Core.Model.Choice (
     Arrival (Arrival, arrivalFocus, arrivalPlace),
     Arriving (Arriving, arrivingAfter, arrivingBefore, arrivingFocus, arrivingProps, arrivingWindow),

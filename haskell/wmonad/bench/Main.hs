@@ -31,7 +31,7 @@ import WMonad.Protocol.Generated.Session (
     Command (CommandSetBorder, CommandSetGeometry),
     Event (EventWindowOpened),
     ManageFinish (ManageFinish, manageFinishCommands, manageFinishSavedState, manageFinishSeq),
-    ManageStart (ManageStart, manageStartEvents, manageStartNow, manageStartSavedState, manageStartSeq),
+    ManageStart (ManageStart, manageStartEvents, manageStartNow, manageStartPointer, manageStartSavedState, manageStartSeq),
     frameCap,
  )
 import WMonad.Protocol.Generated.Windows (
@@ -110,6 +110,7 @@ start n =
         , manageStartNow = 120000
         , manageStartEvents = map opened [1 .. n]
         , manageStartSavedState = Nothing
+        , manageStartPointer = Nothing
         }
   where
     opened window =

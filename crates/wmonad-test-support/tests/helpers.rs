@@ -927,6 +927,7 @@ fn start(compositor: &mut UnixStream, seq: u64, events: Vec<Event>) {
             now: 0,
             events,
             saved_state: None,
+            pointer: None,
         },
     );
 }

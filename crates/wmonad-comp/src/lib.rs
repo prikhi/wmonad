@@ -10,6 +10,7 @@ mod apply;
 pub mod chords;
 mod control;
 mod error;
+mod focus;
 pub mod headless;
 mod held;
 mod input;

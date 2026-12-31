@@ -20,6 +20,7 @@ module WMonad.Test.FakeCompositor (
     FakeCompositor,
     Served (..),
     withFakeCompositor,
+    withFakeCompositorAt,
     joinFake,
     fakeOn,
 
@@ -27,6 +28,7 @@ module WMonad.Test.FakeCompositor (
     Violation (..),
     manageCycle,
     manageCycleHanding,
+    manageCyclePointer,
     setLogFilter,
     finishFake,
 
@@ -60,8 +62,10 @@ import Network.Socket (Family (AF_UNIX), ShutdownCmd (ShutdownSend), Socket, Soc
 import Network.Socket.ByteString (recv, sendAll)
 import Test.Tasty.HUnit ((@?=))
 import WMonad.Core (Config)
+import WMonad.Protocol.Generated.Input qualified as I
 import WMonad.Protocol.Generated.Log qualified as L
 import WMonad.Protocol.Generated.Session qualified as S
+import WMonad.Protocol.Generated.Version qualified as Version
 import WMonad.Protocol.Generated.Windows qualified as W
 import WMonad.Protocol.Wire (Framed (frameType))
 import WMonad.Runtime.Frame (Frame (frameNumber), FrameError, encodeFrame, frameMessage, magic, takeFrame)
@@ -128,15 +132,22 @@ data Served a = Served
 
 {- | Run 'serve' with the config in this process, on one end of a fresh
 socket pair, and the test with a fake compositor on the other end. The
-session is already agreed at 1.0 with "WMonad.Test.Session"'s start, so no
-hello passes. After the test the fake reads what the WM still sends, as
-'finishFake' does. A test that throws stops 'serve' too.
+session is already agreed at the schema's version with
+"WMonad.Test.Session"'s start, so no hello passes. After the test the fake
+reads what the WM still sends, as 'finishFake' does. A test that throws
+stops 'serve' too.
 -}
 withFakeCompositor :: Config -> (FakeCompositor -> IO a) -> IO (Served a)
-withFakeCompositor config test = do
+withFakeCompositor = withFakeCompositorAt Version.minor
+
+{- | 'withFakeCompositor', with the session agreed at this minor version of
+the schema's major, as with an older compositor.
+-}
+withFakeCompositorAt :: Word32 -> Config -> (FakeCompositor -> IO a) -> IO (Served a)
+withFakeCompositorAt agreedMinor config test = do
     (ours, theirs) <- socketPair AF_UNIX Stream defaultProtocol
     ended <- newEmptyMVar
-    server <- forkIO ((runEff (runWmSocket theirs (serve config (Agreed 1 0 sessionStart) "")) >>= putMVar ended) `finally` close theirs)
+    server <- forkIO ((runEff (runWmSocket theirs (serve config (Agreed Version.major agreedMinor sessionStart) "")) >>= putMVar ended) `finally` close theirs)
     fake <- fakeOn ours
     flip finally (close ours) $ do
         result <- test fake `onException` killThread server
@@ -144,14 +155,15 @@ withFakeCompositor config test = do
         end <- withinDeadline (pure "waiting for serve to end") (takeMVar ended)
         pure Served{servedResult = result, servedLeftover = leftover, servedEnd = end}
 
-{- | Read a WM's hello from the socket, answer it with an Ack of 1.0 and
-"WMonad.Test.Session"'s start, and give the fake compositor on it.
+{- | Read a WM's hello from the socket, answer it with an Ack of the
+schema's version and "WMonad.Test.Session"'s start, and give the fake
+compositor on it.
 -}
 joinFake :: (HasCallStack) => Socket -> IO FakeCompositor
 joinFake socket = do
     hello <- withinDeadline (pure "waiting for the hello") (recvExactly (ByteString.length helloBytes) socket)
     hello @?= helloBytes
-    sendAll socket (magic <> encodeFrame (S.HelloAck 1 0) <> encodeFrame sessionStart)
+    sendAll socket (magic <> encodeFrame (S.HelloAck Version.major Version.minor) <> encodeFrame sessionStart)
     fakeOn socket
 
 -- | The fake compositor on a socket whose session is already agreed.
@@ -171,11 +183,19 @@ manageCycle fake = manageCycleHanding fake Nothing
 compositor does in a joining WM's first cycle.
 -}
 manageCycleHanding :: FakeCompositor -> Maybe ByteString -> [S.Event] -> IO (Either Violation [S.Command])
-manageCycleHanding fake@FakeCompositor{fakeSocket, fakeSeen} handed events = do
+manageCycleHanding fake handed = sendCycle fake handed Nothing
+
+-- | 'manageCycle', saying the pointer is at this point when the cycle starts.
+manageCyclePointer :: FakeCompositor -> I.Point -> [S.Event] -> IO (Either Violation [S.Command])
+manageCyclePointer fake pointer = sendCycle fake Nothing (Just pointer)
+
+-- | Send the next cycle and read until its answer, as 'manageCycle' says.
+sendCycle :: FakeCompositor -> Maybe ByteString -> Maybe I.Point -> [S.Event] -> IO (Either Violation [S.Command])
+sendCycle fake@FakeCompositor{fakeSocket, fakeSeen} handed pointer events = do
     number <- atomicModifyIORef' fakeSeen $ \seen ->
         let next = seenLastCycle seen + 1
          in (seen{seenLastCycle = next, seenWindows = foldl track (seenWindows seen) events}, next)
-    sendAll fakeSocket (encodeFrame (S.ManageStart number (S.clockMonotonic (S.sessionStartClock sessionStart) + number) events handed))
+    sendAll fakeSocket (encodeFrame (S.ManageStart number (S.clockMonotonic (S.sessionStartClock sessionStart) + number) events handed pointer))
     withinDeadline (pure ("waiting for the answer to cycle " <> show number)) (answer number)
   where
     answer number =
@@ -190,7 +210,7 @@ manageCycleHanding fake@FakeCompositor{fakeSocket, fakeSeen} handed events = do
             Right (Just (WmBatch _)) -> answer number
     checked commands = do
         open <- seenWindows <$> readIORef fakeSeen
-        pure $ case [(named, command) | command <- commands, let named = windowOf command, named `Set.notMember` open] of
+        pure $ case [(named, command) | command <- commands, named <- windowsOf command, named `Set.notMember` open] of
             (named, command) : _ -> Left (UnknownWindow named command)
             [] -> Right commands
 
@@ -201,12 +221,14 @@ track open = \case
     S.EventWindowClosed closed -> Set.delete (W.closedWindow closed) open
     _ -> open
 
--- | The window a command names.
-windowOf :: S.Command -> Word64
-windowOf = \case
-    S.CommandSetGeometry command -> W.setGeometryWindow command
-    S.CommandSetBorder command -> W.setBorderWindow command
-    S.CommandRaise command -> W.raiseWindow command
+-- | The windows a command names: one, or none.
+windowsOf :: S.Command -> [Word64]
+windowsOf = \case
+    S.CommandSetGeometry command -> [W.setGeometryWindow command]
+    S.CommandSetBorder command -> [W.setBorderWindow command]
+    S.CommandRaise command -> [W.raiseWindow command]
+    S.CommandFocus command -> maybe [] pure (I.focusWindow command)
+    S.CommandWarpPointer _ -> []
 
 -- | Send the WM a log filter.
 setLogFilter :: FakeCompositor -> L.LogFilterSet -> IO ()

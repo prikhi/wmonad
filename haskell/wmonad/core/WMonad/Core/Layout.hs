@@ -14,6 +14,7 @@ choice and by 'noBorders' on a layout.
 module WMonad.Core.Layout (
     -- * Rectangles
     Rect (..),
+    Point (..),
     rectMiddle,
     spanHolds,
     rectHolds,
@@ -102,17 +103,27 @@ data Rect = Rect
     }
     deriving stock (Eq, Show)
 
+-- | A point in physical pixels.
+type Point :: Type
+data Point = Point
+    { pointX :: !Int
+    -- ^ How far right it is.
+    , pointY :: !Int
+    -- ^ How far down it is.
+    }
+    deriving stock (Eq, Show)
+
 -- | A rectangle's middle in whole pixels, rounded toward the top left.
-rectMiddle :: Rect -> (Int, Int)
-rectMiddle Rect{rectX, rectY, rectWidth, rectHeight} = (rectX + div rectWidth 2, rectY + div rectHeight 2)
+rectMiddle :: Rect -> Point
+rectMiddle Rect{rectX, rectY, rectWidth, rectHeight} = Point{pointX = rectX + div rectWidth 2, pointY = rectY + div rectHeight 2}
 
 -- | Whether a span that starts at @lo@ and is @size@ long holds a point, its ends included.
 spanHolds :: Int -> Int -> Int -> Bool
 spanHolds lo size at = lo <= at && at <= lo + size
 
 -- | Whether a rectangle holds a point, its edges included.
-rectHolds :: (Int, Int) -> Rect -> Bool
-rectHolds (x, y) Rect{rectX, rectY, rectWidth, rectHeight} = spanHolds rectX rectWidth x && spanHolds rectY rectHeight y
+rectHolds :: Point -> Rect -> Bool
+rectHolds Point{pointX, pointY} Rect{rectX, rectY, rectWidth, rectHeight} = spanHolds rectX rectWidth pointX && spanHolds rectY rectHeight pointY
 
 -- | The share of the screen the master windows take, above 0 and below 1.
 type MasterRatio :: Type

@@ -44,6 +44,7 @@ fn start(windows: u64) -> ManageStart {
             })
             .collect(),
         saved_state: None,
+        pointer: None,
     }
 }
 

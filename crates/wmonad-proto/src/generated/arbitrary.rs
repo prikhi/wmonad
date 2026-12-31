@@ -7,6 +7,86 @@
 /// empty.
 pub(crate) const DEPTH: u32 = 3;
 
+/// The `input` family's strategies and round trips.
+pub(crate) mod input {
+    use proptest::prelude::*;
+
+    /// Any `Point`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_point(_depth: u32) -> BoxedStrategy<crate::generated::input::Point> {
+        (any::<i32>(), any::<i32>())
+            .prop_map(|(x, y)| crate::generated::input::Point { x, y })
+            .boxed()
+    }
+
+    /// Any `Entered`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_entered(_depth: u32) -> BoxedStrategy<crate::generated::input::Entered> {
+        (any::<u64>(),)
+            .prop_map(|(window,)| crate::generated::input::Entered { window })
+            .boxed()
+    }
+
+    /// Any `Clicked`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_clicked(_depth: u32) -> BoxedStrategy<crate::generated::input::Clicked> {
+        (any::<u64>(),)
+            .prop_map(|(window,)| crate::generated::input::Clicked { window })
+            .boxed()
+    }
+
+    /// Any `Focus`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_focus(_depth: u32) -> BoxedStrategy<crate::generated::input::Focus> {
+        (prop::option::of(any::<u64>()), any::<bool>())
+            .prop_map(
+                |(window, click_just_focuses)| crate::generated::input::Focus {
+                    window,
+                    click_just_focuses,
+                },
+            )
+            .boxed()
+    }
+
+    /// Any `WarpPointer`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_warp_pointer(
+        depth: u32,
+    ) -> BoxedStrategy<crate::generated::input::WarpPointer> {
+        (any_point(depth),)
+            .prop_map(|(to,)| crate::generated::input::WarpPointer { to })
+            .boxed()
+    }
+
+    proptest! {
+        #[test]
+        fn point_round_trips(value in any_point(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::input::Point>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn entered_round_trips(value in any_entered(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::input::Entered>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn clicked_round_trips(value in any_clicked(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::input::Clicked>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn focus_round_trips(value in any_focus(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::input::Focus>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn warp_pointer_round_trips(value in any_warp_pointer(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::input::WarpPointer>(&bytes).unwrap(), value);
+        }
+
+    }
+}
+
 /// The `log` family's strategies and round trips.
 pub(crate) mod log {
     use proptest::prelude::*;
@@ -331,15 +411,17 @@ pub(crate) mod session {
                 prop::collection::vec(any_event(depth - 1), 0..4).boxed()
             }),
             prop::option::of(prop::collection::vec(any::<u8>(), 0..32)),
+            prop::option::of(super::input::any_point(depth)),
         )
-            .prop_map(
-                |(seq, now, events, saved_state)| crate::generated::session::ManageStart {
+            .prop_map(|(seq, now, events, saved_state, pointer)| {
+                crate::generated::session::ManageStart {
                     seq,
                     now,
                     events,
                     saved_state,
-                },
-            )
+                    pointer,
+                }
+            })
             .boxed()
     }
 
@@ -365,6 +447,14 @@ pub(crate) mod session {
             Strategy::prop_map(
                 super::windows::any_changed(depth),
                 crate::generated::session::Event::WindowChanged
+            ),
+            Strategy::prop_map(
+                super::input::any_entered(depth),
+                crate::generated::session::Event::PointerEntered
+            ),
+            Strategy::prop_map(
+                super::input::any_clicked(depth),
+                crate::generated::session::Event::PointerClicked
             ),
         ]
         .boxed()
@@ -407,6 +497,14 @@ pub(crate) mod session {
             Strategy::prop_map(
                 super::windows::any_raise(depth),
                 crate::generated::session::Command::Raise
+            ),
+            Strategy::prop_map(
+                super::input::any_focus(depth),
+                crate::generated::session::Command::Focus
+            ),
+            Strategy::prop_map(
+                super::input::any_warp_pointer(depth),
+                crate::generated::session::Command::WarpPointer
             ),
         ]
         .boxed()
