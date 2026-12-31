@@ -627,10 +627,10 @@ mod tests {
             ),
             (
                 Duration::ZERO,
-                Duration::from_hours(10_000_001),
-                Duration::from_hours(7_000_003),
-                Duration::from_hours(14_000_006),
-                "a period past u64::MAX nanoseconds stays on the grid",
+                Duration::from_hours(30_000_011),
+                Duration::from_hours(12_000_007),
+                Duration::from_hours(36_000_021),
+                "a clock past u64::MAX nanoseconds into its period stays on the grid",
             ),
             (
                 ms(10),
