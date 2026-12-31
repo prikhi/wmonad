@@ -728,6 +728,9 @@ typed "unsupported" result and logs once. No library call needs it yet.
 The focus and warp commands of minor 3 are no library call's result: the
 core derives them from the model each cycle. So the runtime leaves out
 of its answer each command the agreed minor lacks, and logs that once.
+A diagnostic whose code is newer than the agreed minor is left out the
+same way, since a reader refuses an enum value its schema lacks: the
+generator gives each enum value its minor in both languages (#702).
 The model still moves as if the command applied, and an older compositor
 gives the keyboard to each new and clicked window itself. The typed
 result comes with the first library call whose effect only a newer minor

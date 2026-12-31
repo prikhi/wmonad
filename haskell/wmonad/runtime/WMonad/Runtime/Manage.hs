@@ -84,7 +84,7 @@ import WMonad.Protocol.Generated.Outputs qualified as O
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Protocol.Generated.Windows qualified as W
 import WMonad.Protocol.Wire (Framed (frameType), Since (since), toBytes)
-import WMonad.Runtime.Diagnostic (Diagnostic, commandsOverBudget, commandsStep, commandsThrew, errorThrew, faultBudgetSpent, logRecordThrew, stepOverBudget, stepThrew)
+import WMonad.Runtime.Diagnostic (Diagnostic (diagnosticCode), commandsOverBudget, commandsStep, commandsThrew, errorThrew, faultBudgetSpent, logRecordThrew, stepOverBudget, stepThrew)
 import WMonad.Runtime.Faults (Counted (Counted, Spent), Faults, countDrop, noFaults, skips)
 import WMonad.Runtime.Frame (Frame (frameNumber), FrameError, encodeFrame, frameMessage, takeFrame)
 import WMonad.Runtime.Hello (Agreed (agreedMinor, agreedStart))
@@ -184,14 +184,26 @@ manage config serving cycleStart = do
     -- A state handed on counts as sent, so a restore that changes nothing sends nothing back.
     let lastSent = S.manageStartSavedState cycleStart <|> servingSaved serving
         ((toSave, saved), saving) = runLogW (servingFilter serving) (stateToSend config model lastSent)
-        (gated, gateRecords) = runLogW (servingFilter serving) (gateValues (servingAgreed serving) (servingGateLogged serving) (map wireCommand effects <> map S.CommandDiagnostic (servingPending serving <> diagnostics)))
-    sendBytes (encodeFrame (S.ManageFinish (S.manageStartSeq cycleStart) (gatedKept gated) toSave))
+        (gated, gateRecords) = runLogW (servingFilter serving) (gateValues (servingAgreed serving) (servingGateLogged serving) (map Outgoing (map wireCommand effects <> map S.CommandDiagnostic (servingPending serving <> diagnostics))))
+    sendBytes (encodeFrame (S.ManageFinish (S.manageStartSeq cycleStart) (map outgoingCommand (gatedKept gated)) toSave))
     let generation = servingGeneration serving
     -- Every record of the cycle names it, so the compositor's log can show
     -- both sides of one cycle together.
     let cycleSeq = S.manageStartSeq cycleStart
     (rest, pending) <- sendRecords generation (enqueue (map (Queued generation cycleSeq) (translated <> stepped <> saving <> gateRecords)) (servingLog serving))
     pure serving{servingModel = model, servingLog = rest, servingSaved = saved, servingGateLogged = gatedLogged gated, servingFirst = False, servingFaults = faults, servingPending = pending}
+
+{- | A command as the gate weighs it: the minor of its variant, or, for a
+diagnostic, the newer of its variant's and its code's, since a reader
+refuses a code its schema lacks.
+-}
+type Outgoing :: Type
+newtype Outgoing = Outgoing {outgoingCommand :: S.Command}
+
+instance Since Outgoing where
+    since (Outgoing command) = case command of
+        S.CommandDiagnostic diagnostic -> max (since command) (since (diagnosticCode diagnostic))
+        _ -> since command
 
 {- | The result of 'gateValues'. It holds the values kept at the
 agreed minor and whether the withholding warning was tried, even if the filter dropped it.

@@ -69,6 +69,21 @@ impl Code {
             Self::LogRecordThrew => 7,
         }
     }
+
+    /// The minor version this value arrived in. Send it only to a peer
+    /// whose agreed version has it, since a reader refuses a value its
+    /// schema lacks.
+    #[must_use]
+    pub const fn since(self) -> u32 {
+        match self {
+            Self::StepThrew
+            | Self::WmExited
+            | Self::HelloRefused
+            | Self::WmDidNotStart
+            | Self::WmEnded => 5,
+            Self::StepOverBudget | Self::FaultBudgetSpent | Self::LogRecordThrew => 6,
+        }
+    }
 }
 
 impl Wire for Code {
@@ -110,6 +125,16 @@ impl Severity {
         match self {
             Self::Error => 0,
             Self::Warning => 1,
+        }
+    }
+
+    /// The minor version this value arrived in. Send it only to a peer
+    /// whose agreed version has it, since a reader refuses a value its
+    /// schema lacks.
+    #[must_use]
+    pub const fn since(self) -> u32 {
+        match self {
+            Self::Error | Self::Warning => 5,
         }
     }
 }

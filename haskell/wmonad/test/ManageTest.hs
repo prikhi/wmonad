@@ -92,6 +92,7 @@ tests =
             , testCase "the budgets refuse zero, and default to 50 ms and 10 drops in 60 s" budgetValues
             ]
         , testCase "a log record that throws gives a warning diagnostic at the record's place" logRecordThrewShape
+        , testCase "a compositor at minor 5 gets no diagnostic of a newer code, and one warning a session" newerCodeWithheld
         , testCase "a failed spawn from the compositor reaches no step, with a debug record" spawnFailedDropped
         , testCase "frames split across reads, or sharing one, are each read" framesRead
         , testCase "serving ends on a closed socket, an unexpected frame or a bad one" ends
@@ -880,3 +881,27 @@ logRecordThrewShape = do
 
 realTimer :: Assertion
 realTimer = map (budgetMicros . budgetOf) [1, 50, 60000] @?= [1000, 50000, 60000000]
+
+-- | What 'serve' sent, as frames, at the agreed minor, with every step taking this many milliseconds.
+servedAt :: Word32 -> Word32 -> Config -> [ByteString] -> IO [Sent]
+servedAt minor took config script = do
+    (_, sent) <- runEff (runScriptedSocket script (runStepsTaking took (serve config (Agreed Version.major minor sessionStart) "")))
+    pure (map decodeSent sent)
+
+newerCodeWithheld :: Assertion
+newerCodeWithheld = do
+    -- The premise: a step budget's code is newer than minor 5, and the
+    -- command that carries it is not.
+    (since (S.CommandDiagnostic (stepOverBudget "" (budgetOf 100))), since CodeStepOverBudget) @?= (5, 6)
+    -- Every step runs past its budget in two cycles: no answer carries a
+    -- diagnostic, and the session warns once.
+    sent <- servedAt 5 101 defaultConfig{configStepBudget = budgetOf 100} [warnings 1, cycleOf 1 5 [connected, opened 1], cycleOf 2 5 [opened 2]]
+    [S.manageFinishCommands finish | Finish finish <- sent] @?= [[], []]
+    [(L.logRecordMessage r, L.logRecordFields r) | Batch b <- sent, r <- L.logBatchRecords b, L.logRecordLevel r == L.LevelWarn]
+        @?= [("the compositor's protocol version lacks a value the WM made; it is not sent", [L.LogField "since" (L.LogValueUint 6), L.LogField "agreed" (L.LogValueUint 5)])]
+    -- Positive control: at minor 5, a throw's code, which minor 5 has, goes out.
+    thrown <- servedAt 5 0 crowdThrows [cycleOf 1 5 [connected, opened 1, opened 2]]
+    [answerDiagnostics thrown] @?= [[[opening CodeStepThrew]]]
+    -- And at minor 6 the newer code goes out.
+    current <- servedAt 6 101 defaultConfig{configStepBudget = budgetOf 100} [cycleOf 1 5 [connected, opened 1]]
+    answerDiagnostics current @?= [[(CodeStepOverBudget, Just "an output's connection"), (CodeStepOverBudget, Just "a window's opening"), (CodeStepOverBudget, Just "the cycle's window commands")]]

@@ -33,6 +33,10 @@ instance Wire.Numbered SparseShade where
     number SparseShadeUnspecified = 0
     number SparseShadeDark = 1
 
+instance Wire.Since SparseShade where
+    since SparseShadeUnspecified = 0
+    since SparseShadeDark = 0
+
 instance Wire.Wire SparseShade where
     encodeWire = Wire.enumValue . Wire.number
     decodeWire = Wire.enumeration "Sparse.Shade" $ \case

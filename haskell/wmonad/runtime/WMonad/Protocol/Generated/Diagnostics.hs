@@ -87,6 +87,16 @@ instance Wire.Numbered Code where
     number CodeFaultBudgetSpent = 6
     number CodeLogRecordThrew = 7
 
+instance Wire.Since Code where
+    since CodeStepThrew = 5
+    since CodeWmExited = 5
+    since CodeHelloRefused = 5
+    since CodeWmDidNotStart = 5
+    since CodeWmEnded = 5
+    since CodeStepOverBudget = 6
+    since CodeFaultBudgetSpent = 6
+    since CodeLogRecordThrew = 6
+
 instance Wire.Wire Code where
     encodeWire = Wire.enumValue . Wire.number
     decodeWire = Wire.enumeration "Code" $ \case
@@ -112,6 +122,10 @@ data Severity
 instance Wire.Numbered Severity where
     number SeverityError = 0
     number SeverityWarning = 1
+
+instance Wire.Since Severity where
+    since SeverityError = 5
+    since SeverityWarning = 5
 
 instance Wire.Wire Severity where
     encodeWire = Wire.enumValue . Wire.number
