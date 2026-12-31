@@ -3,11 +3,6 @@
 //! receives carries that time in milliseconds, and moving the clock
 //! moves it (`crates/wmonad-comp/src/protocols/presentation.rs`).
 
-#![expect(
-    clippy::expect_used,
-    reason = "the test client's helpers are test code and should fail loudly"
-)]
-
 use std::time::Duration;
 
 use wmonad_comp::headless::Headless;
