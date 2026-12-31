@@ -4,10 +4,13 @@
 # adds the dependency.
 
 [crates]
+calloop = "the compositor's event loop and its signal source, in wmonad-backend; smithay's own loop"
 jiff = "the log sinks' wall time: local on stderr, UTC in the session file"
+nix = "unblocking the session's signals, in wmonad-backend"
 rustix = "safe system calls: sockets, peer credentials, processes, file locks"
 serde = "reading the session file back for `wmonad log` (ADR 0029)"
 serde_json = "the control socket's JSON"
+signal-hook = "the session's SIGINT, SIGTERM and SIGHUP handlers, in wmonad-backend"
 smithay = "the compositor toolkit and its stack, in `wmonad-comp` only (`deny.toml`)"
 tracing = "logging"
 tracing-log = "logging"
