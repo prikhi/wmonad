@@ -317,16 +317,25 @@ impl Ctx<'_> {
             writeln!(out, "    {},", case(&v.name)).unwrap_or_default();
         }
         writeln!(out, "}}\n").unwrap_or_default();
-        writeln!(out, "impl Wire for {name} {{").unwrap_or_default();
+        // The number lives once, in `number`, which the writer and a
+        // caller that shows the value, such as a diagnostic's code, share.
         writeln!(
             out,
-            "    fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {{\n        let raw: u32 = match self {{"
-        ).unwrap_or_default();
+            "impl {name} {{\n    /// The value's number in the schema, which the wire carries.\n    #[must_use]\n    {} const fn number(self) -> u32 {{\n        match self {{",
+            self.vis
+        )
+        .unwrap_or_default();
         for v in &e.values {
             writeln!(out, "            Self::{} => {},", case(&v.name), v.number)
                 .unwrap_or_default();
         }
-        writeln!(out, "        }};\n        raw.write(w)\n    }}\n").unwrap_or_default();
+        writeln!(out, "        }}\n    }}\n}}\n").unwrap_or_default();
+        writeln!(out, "impl Wire for {name} {{").unwrap_or_default();
+        writeln!(
+            out,
+            "    fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {{\n        self.number().write(w)\n    }}\n"
+        )
+        .unwrap_or_default();
         writeln!(
             out,
             "    fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {{\n        match u32::read(r)? {{"

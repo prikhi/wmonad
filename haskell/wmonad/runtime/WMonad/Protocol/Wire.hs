@@ -15,6 +15,7 @@ module WMonad.Protocol.Wire (
     Wire (..),
     Framed (..),
     Since (..),
+    Numbered (..),
     toBytes,
     fromBytes,
 
@@ -110,6 +111,15 @@ type Since :: Type -> Constraint
 class Since a where
     -- | The minor version the value's variant arrived in.
     since :: a -> Word32
+
+{- | An enum whose values each carry the number the schema gives them,
+which the wire carries. A caller that shows a value, such as a
+diagnostic's code, reads the number here.
+-}
+type Numbered :: Type -> Constraint
+class Numbered a where
+    -- | The value's number in the schema.
+    number :: a -> Word32
 
 {- | A message that travels alone in a frame, under its own type number
 (ADR 0034).

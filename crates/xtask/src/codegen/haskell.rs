@@ -328,16 +328,15 @@ impl Ctx<'_> {
         let constructors = e.values.iter().map(|v| (v.doc.as_str(), case(&v.name)));
         sum_type(out, &name, &e.doc, constructors);
         writeln!(out, "    deriving stock (Eq, Ord, Show, Bounded, Enum)\n").unwrap_or_default();
-        writeln!(out, "instance Wire.Wire {name} where").unwrap_or_default();
+        // The number lives once, in `number`, which the encoder and a
+        // caller that shows the value, such as a diagnostic's code, share.
+        writeln!(out, "instance Wire.Numbered {name} where").unwrap_or_default();
         for v in &e.values {
-            writeln!(
-                out,
-                "    encodeWire {} = Wire.enumValue {}",
-                case(&v.name),
-                v.number
-            )
-            .unwrap_or_default();
+            writeln!(out, "    number {} = {}", case(&v.name), v.number).unwrap_or_default();
         }
+        writeln!(out).unwrap_or_default();
+        writeln!(out, "instance Wire.Wire {name} where").unwrap_or_default();
+        writeln!(out, "    encodeWire = Wire.enumValue . Wire.number").unwrap_or_default();
         writeln!(
             out,
             "    decodeWire = Wire.enumeration {:?} $ \\case",

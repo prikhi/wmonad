@@ -40,10 +40,13 @@ data Kind
       KindDialog
     deriving stock (Eq, Ord, Show, Bounded, Enum)
 
+instance Wire.Numbered Kind where
+    number KindUnspecified = 0
+    number KindNormal = 1
+    number KindDialog = 3
+
 instance Wire.Wire Kind where
-    encodeWire KindUnspecified = Wire.enumValue 0
-    encodeWire KindNormal = Wire.enumValue 1
-    encodeWire KindDialog = Wire.enumValue 3
+    encodeWire = Wire.enumValue . Wire.number
     decodeWire = Wire.enumeration "Kind" $ \case
         0 -> Just KindUnspecified
         1 -> Just KindNormal
