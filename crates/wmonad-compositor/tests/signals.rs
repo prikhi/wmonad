@@ -313,7 +313,13 @@ fn waits_a_sighup_the_parent_ignored_stays_ignored() {
         .signal(Signal::HUP)
         .unwrap_or_else(|err| panic!("sending SIGHUP to the compositor: {err}"));
     let mut control = Control::connect(&path);
-    let state = control.ask_waiting(r#"{"request":"dump-state"}"#, WAIT);
+    let state = run.compositor.ask_waiting(
+        &mut control,
+        r#"{"request":"dump-state"}"#,
+        WAIT,
+        WAIT,
+        || String::new(),
+    );
     assert_eq!(
         state["reply"], "dump-state",
         "the reply after an ignored SIGHUP"
@@ -357,7 +363,13 @@ fn waits_on_x11_sigterm_ends_a_running_nested_session_with_its_records_last() {
 
     let path = compositor.socket(WAIT);
     let mut control = Control::connect(&path);
-    let reply = control.ask_waiting(r#"{"request":"dump-state"}"#, WAIT);
+    let reply = compositor.ask_waiting(
+        &mut control,
+        r#"{"request":"dump-state"}"#,
+        WAIT,
+        WAIT,
+        || String::new(),
+    );
     assert_eq!(reply["reply"], "dump-state", "the running session's reply");
     compositor
         .signal(Signal::TERM)
