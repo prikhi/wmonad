@@ -139,6 +139,9 @@ impl Session {
     /// End a turn of the event loop: answer the control clients that wait
     /// for the compositor to settle, then send the Wayland clients what is
     /// queued for them.
+    ///
+    /// It also looks at the cycle deadlines, as `check_deadlines` says: a
+    /// clock that moved without a timer fires them on this turn.
     pub(crate) fn turn_ended(&mut self) {
         if let Some(wm) = self.comp.wm.joined_session() {
             wm.check_deadlines(self);

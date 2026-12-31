@@ -5,6 +5,7 @@
 //! answers with.
 
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use calloop::EventLoop;
@@ -81,7 +82,7 @@ impl SessionRun {
         let session = WmSession::open(
             &event_loop.handle(),
             agreed,
-            clock.clone(),
+            Arc::new(clock.clone()),
             tap,
             Carried::default(),
             |report, reports: &mut Reports| reports.push(report),

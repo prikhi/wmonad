@@ -21,21 +21,18 @@ use std::os::fd::OwnedFd;
 use std::process::{Child, ExitStatus};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 use smithay::reexports::calloop::generic::Generic;
-use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
-use smithay::reexports::calloop::{
-    Error as LoopError, Interest, LoopHandle, Mode, PostAction, RegistrationToken,
-};
+use smithay::reexports::calloop::{Error as LoopError, Interest, LoopHandle, Mode, PostAction};
 use thiserror::Error;
 use tracing::{debug, error, info, warn};
-use wmonad_proto::generated::session::{HelloRefused, HelloVersion, SessionStart};
+use wmonad_proto::generated::session::HelloRefused;
 
-use super::exchange::{Agreed, ExchangeError, HelloEnd, HelloFailure, exchange};
+use super::clock_timer::ClockTimer;
+use super::exchange::{Agreed, ExchangeError, HelloEnd, HelloFailure, HelloSide, exchange};
 use super::supervisor::WmCommand;
-use super::tap::Tap;
 use super::{Wm, WmOutput, WmSpawnError};
 use crate::log::Clock;
 
@@ -59,17 +56,6 @@ impl Default for StartTimes {
             kill_grace: Duration::from_millis(500),
         }
     }
-}
-
-/// The compositor's side of a WM's hello.
-#[derive(Debug)]
-pub struct HelloSide {
-    /// The versions the compositor speaks.
-    pub ours: Vec<HelloVersion>,
-    /// What the WM is sent after an agreement.
-    pub start: SessionStart,
-    /// Hears every byte the hello moves.
-    pub tap: Rc<dyn Tap>,
 }
 
 /// How a start ended.
@@ -139,12 +125,12 @@ pub fn start_wm<D: 'static>(
     command: &WmCommand,
     output: &WmOutput,
     times: StartTimes,
-    clock: Arc<dyn Clock>,
+    clock: &Arc<dyn Clock>,
     hello: HelloSide,
     done: impl FnOnce(WmStart, &mut D) + 'static,
 ) -> Result<(), StartError> {
     let wm = Wm::spawn(&command.program, &command.args, output)?;
-    let deadline = Instant::now() + times.hello_deadline;
+    let deadline = clock.mono().saturating_add(times.hello_deadline);
     let (mut child, socket) = wm.into_parts();
     let pidfd = match pidfd_of(&child) {
         Ok(pidfd) => pidfd,
@@ -157,25 +143,16 @@ pub fn start_wm<D: 'static>(
         child,
         pidfd,
         grace: times.kill_grace,
-        clock,
+        clock: Arc::clone(clock),
         handle: handle.clone(),
         done: Box::new(done),
     })));
     let on_hello = Rc::clone(&shared);
-    let HelloSide { ours, start, tap } = hello;
-    let begun = exchange(
-        handle,
-        socket,
-        ours,
-        start,
-        deadline,
-        tap,
-        move |end, data| {
-            if let Some(starting) = on_hello.borrow_mut().take() {
-                starting.hello_ended(end, data);
-            }
-        },
-    );
+    let begun = exchange(handle, socket, hello, clock, deadline, move |end, data| {
+        if let Some(starting) = on_hello.borrow_mut().take() {
+            starting.hello_ended(end, data);
+        }
+    });
     if let Err(err) = begun {
         if let Some(mut starting) = shared.borrow_mut().take() {
             kill_and_reap(&mut starting.child);
@@ -362,10 +339,9 @@ pub(super) fn terminate<D: 'static>(
 
 /// A grace period's signals, due on a clock: `immediate` now, if given,
 /// then `signals` in turn. Each is due once `grace` passes on the clock
-/// after the one before was sent. The clock decides, as it does for the
-/// session's cycle deadlines. A calloop timer only wakes the loop at the
-/// next due time, and a check on each turn of the loop reads the clock.
-/// So a clock that a test moves fires them too. Without a timer, the
+/// after the one before was sent. A [`ClockTimer`] wakes the loop at
+/// the next due time, and a check on each turn reads the clock, so a
+/// clock that a test moves fires them too. Without a timer, the
 /// process gets SIGKILL now. The grace is the caller's to cancel, as
 /// [`terminate`] says.
 fn arm_grace<D: 'static>(
@@ -387,55 +363,58 @@ fn arm_grace<D: 'static>(
         signal(pidfd, Signal::KILL);
         return None;
     };
-    let shared = Rc::new(RefCell::new(GraceState {
-        handle: handle.clone(),
-        clock: Arc::clone(clock),
+    let state = Rc::new(RefCell::new(GraceState {
         pidfd: signaled,
         grace,
         signals: signals.iter().copied().collect(),
         next_due: clock.mono().saturating_add(grace),
-        timer: None,
-        active: true,
     }));
-    wake_when_due(&shared);
-    check_each_turn(&shared);
-    Some(Grace { state: shared })
+    // The check keeps the state strongly: dropping the returned grace
+    // must not end it, as `terminate` says. The calloop timer and idle
+    // hold the timer until the last signal goes, and the state holds no
+    // timer, so nothing is kept after that.
+    let held_state = Rc::clone(&state);
+    let timer = ClockTimer::new(handle, Arc::clone(clock), move |_, now| {
+        let mut held = held_state.borrow_mut();
+        if held.next_due > now {
+            return Some(held.next_due);
+        }
+        let next = held.signals.pop_front()?;
+        debug!(signal = ?next, "the WM's grace period passed; signaling it");
+        signal(&held.pidfd, next);
+        if held.signals.is_empty() {
+            return None;
+        }
+        held.next_due = now.saturating_add(held.grace);
+        Some(held.next_due)
+    });
+    let due = state.borrow().next_due;
+    if let Err(err) = timer.arm(due) {
+        warn!(err = %err, "could not time the WM's grace period; killing it");
+        signal(&state.borrow().pidfd, Signal::KILL);
+        timer.cancel();
+    }
+    Some(Grace { timer })
 }
 
 /// The grace's state: what is left to send, and when the next is due.
-struct GraceState<D: 'static> {
-    handle: LoopHandle<'static, D>,
-    clock: Arc<dyn Clock>,
+struct GraceState {
     pidfd: OwnedFd,
     grace: Duration,
     signals: VecDeque<Signal>,
     next_due: Duration,
-    timer: Option<RegistrationToken>,
-    /// False once the grace sent its last signal, was cancelled, or
-    /// could not be timed: nothing more is sent, and its checks stop.
-    active: bool,
-}
-
-impl<D: 'static> GraceState<D> {
-    /// End the grace: no signal is sent after this, and its timer goes.
-    fn finish(&mut self) {
-        self.active = false;
-        if let Some(timer) = self.timer.take() {
-            self.handle.remove(timer);
-        }
-    }
 }
 
 /// A grace period's signals, still to come on its clock. Cancelling it
 /// stops its timer and its checks. Clones share the grace.
 pub(super) struct Grace<D: 'static> {
-    state: Rc<RefCell<GraceState<D>>>,
+    timer: ClockTimer<D>,
 }
 
 impl<D: 'static> Clone for Grace<D> {
     fn clone(&self) -> Self {
         Self {
-            state: Rc::clone(&self.state),
+            timer: self.timer.clone(),
         }
     }
 }
@@ -443,79 +422,8 @@ impl<D: 'static> Clone for Grace<D> {
 impl<D: 'static> Grace<D> {
     /// Stop the grace: no signal it had left is sent.
     fn cancel(&self) {
-        self.state.borrow_mut().finish();
+        self.timer.cancel();
     }
-}
-
-/// Set the timer that wakes the loop when the next signal is due on the
-/// clock, in place of any timer set before. Without a timer the process
-/// gets SIGKILL now, and the grace ends.
-fn wake_when_due<D: 'static>(shared: &Rc<RefCell<GraceState<D>>>) {
-    let (handle, remaining) = {
-        let mut state = shared.borrow_mut();
-        if let Some(old) = state.timer.take() {
-            state.handle.remove(old);
-        }
-        let remaining = state.next_due.saturating_sub(state.clock.mono());
-        (state.handle.clone(), remaining)
-    };
-    let waking = Rc::clone(shared);
-    let timer = handle.insert_source(Timer::from_duration(remaining), move |_, (), _| {
-        waking.borrow_mut().timer = None;
-        check_grace(&waking);
-        TimeoutAction::Drop
-    });
-    let mut state = shared.borrow_mut();
-    match timer {
-        Ok(token) => state.timer = Some(token),
-        Err(err) => {
-            warn!(err = %err.error, "could not time the WM's grace period; killing it");
-            signal(&state.pidfd, Signal::KILL);
-            state.finish();
-        }
-    }
-}
-
-/// Check the grace on the loop's next turn, and on each turn after it
-/// while the grace is active.
-fn check_each_turn<D: 'static>(shared: &Rc<RefCell<GraceState<D>>>) {
-    let checking = Rc::clone(shared);
-    let handle = shared.borrow().handle.clone();
-    handle.insert_idle(move |_| {
-        check_grace(&checking);
-        if checking.borrow().active {
-            check_each_turn(&checking);
-        }
-    });
-}
-
-/// Send the next signal if its grace has passed on the clock, and date
-/// the one after it from now. Called by the timer, which wakes the loop,
-/// and on each turn of it, so a clock that moved without a timer fires
-/// too. The timer is set again when the next due time moved, or when it
-/// woke the loop before the clock reached it.
-fn check_grace<D: 'static>(shared: &Rc<RefCell<GraceState<D>>>) {
-    {
-        let mut state = shared.borrow_mut();
-        if !state.active {
-            return;
-        }
-        let now = state.clock.mono();
-        if state.next_due > now {
-            if state.timer.is_some() {
-                return;
-            }
-        } else if let Some(next) = state.signals.pop_front() {
-            debug!(signal = ?next, "the WM's grace period passed; signaling it");
-            signal(&state.pidfd, next);
-            if state.signals.is_empty() {
-                state.finish();
-                return;
-            }
-            state.next_due = now.saturating_add(state.grace);
-        }
-    }
-    wake_when_due(shared);
 }
 
 /// Send `signal` to the process. One that has exited already takes it
@@ -538,5 +446,91 @@ pub(super) fn kill_and_reap(child: &mut Child) -> Option<ExitStatus> {
             warn!(%err, "could not reap the WM");
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::process::ExitStatusExt as _;
+    use std::sync::Arc as SyncArc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use smithay::reexports::calloop::EventLoop;
+    use wmonad_test_support::process::Running;
+    use wmonad_test_support::turns::{finished_within, until_filled};
+
+    use super::*;
+    use crate::log::SystemClock;
+
+    #[test]
+    fn waits_a_dropped_grace_still_kills_a_wm_that_ignores_sigterm() {
+        // The child marks a file once SIGTERM is ignored, so the grace's
+        // SIGTERM cannot land before its trap.
+        let ready =
+            std::env::temp_dir().join(format!("wmonad-dropped-grace-{}.ready", std::process::id()));
+        std::fs::remove_file(&ready).ok();
+        // Long enough that the check queued by the arm runs before the
+        // second signal is due, so each blocking dispatch has its timer.
+        let grace = Duration::from_millis(200);
+        let script = format!(
+            "trap '' TERM; touch {}; exec tail -f /dev/null",
+            ready.display()
+        );
+        let spawned =
+            Wm::spawn("/bin/sh", ["-c", &script], &WmOutput::Inherited).expect("start the deaf WM");
+        let (child, _socket) = spawned.into_parts();
+        let pidfd = pidfd_of(&child).expect("open the pidfd");
+        // On this thread, `Running` kills and reaps the child if the test
+        // ends first, a hang at the deadline below included.
+        let mut child = Running::new(child);
+        until_filled("the deaf WM ignoring SIGTERM", &mut None, |found| {
+            if ready.exists() {
+                *found = Some(());
+            } else {
+                std::thread::yield_now();
+            }
+        });
+        let dispatches = SyncArc::new(AtomicUsize::new(0));
+        let counted = SyncArc::clone(&dispatches);
+        finished_within(
+            Duration::from_secs(2),
+            "a dropped grace sending SIGTERM and then SIGKILL",
+            move || {
+                let mut event_loop: EventLoop<'static, ()> =
+                    EventLoop::try_new().expect("make an event loop");
+                let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+                // Dropping the grace must not end it: a watcher may drop
+                // it, as the supervisor's stopper does. The grace sends
+                // SIGTERM and then SIGKILL, so the second signal needs the
+                // timer re-armed by the first check.
+                drop(arm_grace(
+                    &event_loop.handle(),
+                    &clock,
+                    &pidfd,
+                    grace,
+                    &[Signal::TERM, Signal::KILL],
+                    None,
+                ));
+                // The loop blocks with no timeout, so only the grace's
+                // timer wakes it, once for each signal.
+                for _ in 0..2 {
+                    event_loop.dispatch(None, &mut ()).expect("dispatch");
+                    counted.fetch_add(1, Ordering::SeqCst);
+                }
+            },
+            || {
+                format!(
+                    "{} of 2 dispatches with no timeout returned",
+                    dispatches.load(Ordering::SeqCst)
+                )
+            },
+        );
+        let exited = child.exited_within(Duration::from_secs(2));
+        assert_eq!(
+            exited.and_then(|status| status.signal()),
+            Some(9),
+            "the deaf WM's exit after a dropped grace: {exited:?}"
+        );
+        std::fs::remove_file(&ready).ok();
     }
 }
