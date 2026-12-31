@@ -317,7 +317,7 @@ fn parse_clippy(text: &str) -> Result<Vec<(String, usize)>, BannedCallLocationsE
             .ok_or(BannedCallLocationsError::BadEntry)?;
         raw_paths.push(path.to_owned());
     }
-    Ok(lined(text, &raw_paths, 0).0)
+    Ok(lined(text, &raw_paths, 0, text.len()).0)
 }
 
 /// The bans of the data file, with each path and file's line in it.
@@ -361,13 +361,16 @@ fn parse_bans(text: &str) -> Result<Vec<Ban>, BannedCallLocationsError> {
             return Err(BannedCallLocationsError::BadPaths);
         }
         let files = strings(entry.get("files")).ok_or(BannedCallLocationsError::BadFiles)?;
-        // Each value's line is searched from this ban's own header,
-        // past the value found before it, so a value listed for two
-        // bans gets the line of its own listing. A ban's `paths` come
-        // before its `files`, as the data file writes them.
+        // Each list's values are searched from this ban's own header
+        // up to the next header, past the value found before it in
+        // the same list, so a value listed for two bans gets the
+        // line of its own listing. The lists are searched on their
+        // own, so a ban that writes `files` before `paths` still
+        // finds each entry in its own place.
         let start = sections.get(index).copied().unwrap_or(0);
-        let (paths, cursor) = lined(text, &paths, start);
-        let (files, _) = lined(text, &files, cursor);
+        let end = sections.get(index + 1).copied().unwrap_or(text.len());
+        let (paths, _) = lined(text, &paths, start, end);
+        let (files, _) = lined(text, &files, start, end);
         bans.push(Ban {
             name: name.to_owned(),
             paths,
@@ -391,24 +394,26 @@ fn strings(value: Option<&toml::Value>) -> Option<Vec<String>> {
     Some(out)
 }
 
-/// The values' lines in `text`, searching from byte `start` and past
-/// each value found, so a value listed twice gets each listing's own
-/// line. Returns the lined values and the byte just past the last one.
-fn lined(text: &str, values: &[String], start: usize) -> (Vec<(String, usize)>, usize) {
+/// The values' lines in `text`, searching from byte `start` up to
+/// byte `end` and past each value found, so a value listed twice
+/// gets each listing's own line. Returns the lined values and the
+/// byte just past the last one.
+fn lined(text: &str, values: &[String], start: usize, end: usize) -> (Vec<(String, usize)>, usize) {
     let mut cursor = start;
     let mut out = Vec::with_capacity(values.len());
     for value in values {
-        let (line, next) = line_of_from(text, cursor, &format!("\"{value}\""));
+        let (line, next) = line_of_from(text, cursor, end, &format!("\"{value}\""));
         cursor = next;
         out.push((value.clone(), line));
     }
     (out, cursor)
 }
 
-/// The line of `needle` at or after byte `start`, from 1, and the byte
-/// just past it. A needle not found keeps `start` and reports line 1.
-fn line_of_from(text: &str, start: usize, needle: &str) -> (usize, usize) {
-    text.get(start..)
+/// The line of `needle` at or after byte `start` and before byte
+/// `end`, from 1, and the byte just past it. A needle not found
+/// keeps `start` and reports line 1.
+fn line_of_from(text: &str, start: usize, end: usize, needle: &str) -> (usize, usize) {
+    text.get(start..end)
         .and_then(|rest| rest.find(needle))
         .map_or((1, start), |at| {
             let line = text.get(..start + at).map_or(0, |prefix| {
@@ -765,6 +770,35 @@ mod tests {
                 BannedCallLocations::MissingInClippy { .. },
                 BannedCallLocations::Unclaimed { .. }
             ]
+        );
+    }
+
+    #[test]
+    fn a_ban_with_files_before_paths_stales_at_its_files_line() {
+        let data = data().replace(
+            "name = \"real time\"\npaths = [\"std::time::Instant::now\"]\nfiles = [\"crates/a/src/clock.rs\"]",
+            "name = \"real time\"\nfiles = [\"crates/a/src/clock.rs\"]\npaths = [\"std::time::Instant::now\"]",
+        );
+        let found = assert_ok!(
+            "the run with files before paths and a listed file that lost its exception",
+            refusals(
+                &clippy(),
+                &data,
+                &[(
+                    "crates/a/src/console.rs",
+                    &exception("console output", false)
+                )]
+            )
+        );
+        // The clock entry stands on line 8, not on line 1, where the
+        // file's search would fall back when it starts past it.
+        assert_eq!(
+            found,
+            [BannedCallLocations::Stale {
+                path: "crates/a/src/clock.rs".to_owned(),
+                ban: "real time".to_owned(),
+                line: 8,
+            }]
         );
     }
 
