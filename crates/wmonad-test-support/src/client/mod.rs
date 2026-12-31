@@ -34,6 +34,8 @@ use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_ba
 use wmonad_comp::headless::Headless;
 
 use crate::process::{Running, readable};
+use crate::socket::connect_at;
+use crate::turns::finished_within;
 
 mod dmabuf;
 mod output;
@@ -396,10 +398,32 @@ impl Client {
     #[must_use]
     #[track_caller]
     pub fn connect_to(path: &Path) -> Self {
-        let socket = assert_ok!("the connection to the socket", UnixStream::connect(path));
+        let socket = assert_ok!("the connection to the socket", connect_at(path));
         let mut client = Self::on(socket);
         client.roundtrip();
         client
+    }
+
+    /// [`Client::connect_to`], giving up after `wait` for the first
+    /// roundtrip. The roundtrip polls without a bound, so a compositor
+    /// that never answers hangs it; the connection runs on a thread of
+    /// its own and this waits on it.
+    ///
+    /// # Panics
+    ///
+    /// At the deadline, naming the wait, or when the connection ends in
+    /// a panic of its thread.
+    #[must_use]
+    #[track_caller]
+    pub fn connect_to_waiting(path: &Path, wait: Duration) -> Self {
+        let owned = path.to_path_buf();
+        let what = format!("the Wayland connection to {}", path.display());
+        finished_within(
+            wait,
+            &what,
+            move || Self::connect_to(&owned),
+            || "no globals yet".to_owned(),
+        )
     }
 
     /// Wait until the compositor in another process has handled what the

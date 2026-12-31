@@ -16,6 +16,7 @@ module WMonad.Test (
     unhex,
 
     -- * Running the core
+    acting,
     unlogged,
     runUnlogged,
     updateUnlogged,
@@ -44,6 +45,7 @@ import Hedgehog (Gen)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import WMonad.Core (Config, Effect, Event, run, update)
+import WMonad.Core.Act (Act, Acted (actedModel), runAct)
 import WMonad.Core.Layout
 import WMonad.Core.Log (Filter (Filter), LogW, Threshold (Off), runLogW)
 import WMonad.Core.Model (Model)
@@ -146,6 +148,10 @@ genProps = do
     appId <- Gen.element ["firefox", "foot", "mpv", "URxvt"]
     x11 <- Gen.maybe (X11Props appId (Text.toLower appId) <$> Gen.element ["", "browser"])
     pure WindowProps{propsTitle = title, propsAppId = appId, propsX11 = x11}
+
+-- | Run an action on a model under a config, with logging off, and keep the model it leaves.
+acting :: Config -> Model -> Act () -> Model
+acting config model action = actedModel (runAct config (Filter Off []) model action)
 
 -- | The result of pure code run with every record held back.
 unlogged :: LogW a -> a

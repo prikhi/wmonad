@@ -37,7 +37,7 @@ data Spot = Spot
 data Output = Output
     { outputRect :: !Rect
     , outputFocusedAt :: !Integer -- the highest has the focus
-    , outputViews :: !Views -- a rank per TagName it shows, never empty
+    , outputViews :: !Views -- a rank per TagName it shows, one pointed
     }
 
 -- end snippet

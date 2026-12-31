@@ -11,9 +11,10 @@ use wayland_protocols::wp::presentation_time::client::wp_presentation;
 use wmonad_test_support::binary::{Binary, wayland_socket};
 use wmonad_test_support::client::Client;
 
-/// How long the compositor may take to listen, and the client to see each
-/// frame. The three waits together stay below the harness's 30 s for a
-/// `waits_` test, so a stall reports itself.
+/// How long the compositor may take to listen, the client to connect, and
+/// the client to see each frame; a failed connect waits this long again
+/// for the compositor to exit. The waits together stay below the
+/// harness's 30 s for a `waits_` test, so a stall reports itself.
 const WAIT: Duration = Duration::from_secs(5);
 
 /// The compositor binary with one headless output, and a client of it,
@@ -25,7 +26,7 @@ fn headless_with_client() -> (Binary, Client) {
         command.args(["--headless", "1"]);
     });
     let socket = compositor.socket(WAIT);
-    let client = Client::connect_to(&wayland_socket(&socket));
+    let client = compositor.connect_waiting(&wayland_socket(&socket), WAIT, WAIT, String::new);
     (compositor, client)
 }
 

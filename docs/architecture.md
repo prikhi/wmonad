@@ -1055,7 +1055,7 @@ data Spot = Spot
 data Output = Output
     { outputRect :: !Rect
     , outputFocusedAt :: !Integer -- the highest has the focus
-    , outputViews :: !Views -- a rank per TagName it shows, never empty
+    , outputViews :: !Views -- a rank per TagName it shows, one pointed
     }
 
 ```
@@ -1069,6 +1069,71 @@ shows the tag its `OutputStart` picks: a named choice (ADR 0015) given
 the config's tag names and the output. The defaults, the first tag and
 no focus, are what xmonad and awesome do. It stores a rank for each tag
 it shows, in a map that is never empty, so it shows a tag at most once.
+
+One of the tags an output shows is its pointed tag, the one that holds
+its focus (ADR 0028). The map marks it, and its module's exports cannot
+leave the mark on a tag the output does not show. The output's focused
+window is the pointed tag's own focus, so the model stores no window and
+no history for it. When the pointed tag holds no window, the output's
+focused window is the focus of the first shown tag in `configViewOrder`
+that has one. So an output that shows a window always has a focused
+window. This is fixed: it is what an output's focus means. Viewing a tag
+alone points at it, and a tag that joins the view leaves the pointer
+where it is. A window the user focused keeps the focus while it is
+shown. When the pointed tag holds no window, a tag that joins or leaves,
+or a window that arrives without the focus, can change the tag that
+gives the output's focus. If that tag holds the focused window, the
+pointer stays and the window takes that tag's focus. Else the output
+points at the first shown tag in `configViewOrder` that holds it. A
+window that takes the focus points its output at its tag: the pointed
+tag if that holds the window, else the first shown tag in
+`configViewOrder` that does.
+
+One rule covers the focused window leaving the screen. While another
+shown tag holds the window, it keeps the focus. Else another shown window
+takes it, picked by the cause (#47). A window action removes one window,
+and the rest keep their order: a close, a close on one tag, a move to a
+hidden tag or a toggle of its shown tag. So `configDeparture`
+picks among the shown windows in the order the output shows them, below.
+A tag action, a shown tag leaving the view, removes a group and reflows
+the layout, so position decides: `configRefocus`, a named choice
+(ADR 0015), picks. Its pick is given where
+the focused window was and every window the output still shows, where
+each is now. The default, `refocusUnder`, takes the window now under the
+middle of where the focused one was, so the focus stays where the user
+looks. `refocusNearest` takes the window whose middle is nearest that
+point. When the pointed tag leaves and no window is shown, the output
+points at its first shown tag.
+A config cannot set `configRefocus`, `configLanding` or
+`configViewOrder` yet: the library exports the config without its
+fields until the config actions can reach them (#52).
+A focus step on an output goes through the windows it shows, in the
+order it shows them, from its focused window. The order is
+`configViewOrder`'s, and the `Stepping` the binding passes says whether
+a step wraps. The rest is fixed, because a cycling step goes
+through the windows as the output shows them (#47 comment 8240214175).
+
+Directional focus, `focusToward`, moves the focus to the nearest window
+in a heading. It starts from the output's focused window, even one only
+a second shown tag holds, which is fixed (#47 comment 8103454809).
+Which window is nearest is the `Nearness` the binding passes, a named
+choice (ADR 0015) with three built-ins, each following its strategy in xmonad-contrib's
+`Navigation2D`: `byLine`, that module's default and the owner's,
+`byCenter` and `bySide`. No key can run it until the key bindings exist
+(#51). The stock config is then to leave it unbound and cycle instead,
+as xmonad's defaults do (#47 comment 8085519107). The candidates are the
+windows every output shows, the outputs in `configOutputOrder` and each
+one's windows in the order it shows them. These rules are fixed:
+
+- A stacked output offers only its top window, because the others
+  cannot be seen.
+- The focus never goes on from one edge of the screens to the other,
+  as in `Navigation2D`.
+- With no focused window, the focus steps to the output in the heading,
+  as `Navigation2D` steps between screens, so an empty output can be
+  left by the same keys.
+- When the nearness picks nothing, nothing changes, so a key pressed at
+  an edge does no harm.
 
 Config code reads the model through `WMonad.Model`, which exports no
 lens and no constructor of a stored record (ADR 0028). A tag exists when
@@ -1150,6 +1215,7 @@ so its caller can report why.
 - Viewing a tag makes its output show that tag alone. Toggling a view
   adds the tag after the tags its output shows, or takes it away. An
   output always shows a tag, so its last view cannot be toggled off.
+  Either moves the output's pointed tag as section 5.2 says above.
 - Moving a window puts it on one tag and takes it off every other. The
   tag may be on another connected output. The window's home output then
   changes. A tag of an output that is not connected is refused, because
@@ -1173,20 +1239,34 @@ so its caller can report why.
   call them read theirs from the config, and come with issue #52.
 - Which tags a new window opens on, when no rule names them, is a config
   value, `configLanding`: a named choice (ADR 0015). Its pick is given
-  the tags the focused output shows, in the order it shows them, and its
-  type lets it return only some of them. The default, `landFirstViewed`,
-  picks the first, as xmonad puts a new window on the current workspace.
+  the tags the focused output shows, in the order it shows them, and the
+  pointed one. Its type lets it return only some of them. The default,
+  `landPointed`, picks the pointed tag, as xmonad puts a new window on
+  the current workspace. `landFirstViewed` picks the first shown tag.
   `landAllViewed` picks them all, as awesome puts a new client on its
-  screen's selected tags. A landing picks only viewed tags of the
-  focused output because it is the default for a window that no rule
-  places: a rule (#53) names any tag, on any output.
+  screen's selected tags. A new window whose arrival takes the focus
+  takes the output's focus, and the output points at its tag. So does a
+  window that a move or a toggle brings to a shown tag. On a tag the
+  output does not show, such a window takes the tag's focus, so viewing
+  the tag focuses it. An output's focused window that moves keeps the
+  focus where it lands, on another output too. A landing
+  picks only viewed tags of the focused output because it is the default
+  for a window that no rule places: a rule (#53) names any tag, on any
+  output.
 - Which window gets a tag's focus when the focused window leaves it is a
   config value, `configDeparture`: a named choice (ADR 0015). Its pick is
   given the windows that stay, in the tag's order and by recent focus,
   and its type lets it return only one of them. The default,
   `focusNeighbor`, picks the next window in the tag's order, or else the
   one before, as xmonad does. `focusRecent` picks the window that had the
-  focus most recently, as awesome does.
+  focus most recently, as awesome does. When an
+  output's focused window closes, the same choice passes that focus. It
+  picks as if one tag held every window the output shows, in their order.
+  The window it picks takes the focus, and the output points at its tag.
+  This is the window action's pick of the one rule for a focused window
+  that is no longer shown (section 5.2, above): a close, a close on one
+  tag, a move or a toggle. While another shown tag holds the window, it
+  keeps the focus, and the output points there.
 
 The actions that step through outputs, or pick one by its place, go in
 one order: `configOutputOrder`, a named choice (ADR 0015) that compares
@@ -1286,10 +1366,11 @@ them. It gives each window one rectangle. Every rectangle is inside the
 usable rectangle. Together the rectangles cover it. A layout that tiles
 lets no two rectangles overlap. A layout says whether it tiles or
 stacks: Full stacks, because every window fills the screen. In a layout
-that stacks, the focused window of the output's first viewed tag, in
-the config's view order, is on top: `update` returns a raise command
-for it after it places the output's windows. This is fixed. With any
-other window on top, the focus would be on a window that cannot be seen.
+that stacks, the output's focused window is on top: `update` returns a
+raise command for it after it places the output's windows. This is
+fixed. With any other window on top, the focus would be on a window that
+cannot be seen. An output that shows a window always has a focused
+window, so a stacked output always has one on top.
 
 What the shipped layouts and their functions do is fixed, because it is
 the meaning of their names. Another shape is another layout, and a

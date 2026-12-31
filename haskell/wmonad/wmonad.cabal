@@ -74,6 +74,7 @@ library core
     WMonad.Core
     WMonad.Core.Act
     WMonad.Core.ChoiceName
+    WMonad.Core.Focus
     WMonad.Core.IndexedMap
     WMonad.Core.Layout
     WMonad.Core.Layout.Commands
@@ -95,8 +96,10 @@ library core
     WMonad.Core.Model.Windows
     WMonad.Core.Name
     WMonad.Core.NonEmptyMap
+    WMonad.Core.PointedMap
     WMonad.Core.Random
     WMonad.Core.Time
+    WMonad.Core.View
 
   build-depends:
     base >=4.21 && <4.23,
@@ -232,6 +235,7 @@ test-suite wmonad-test
     CoreTest
     CycleTimes
     FakeCompositorTest
+    FocusTest
     FrameTest
     FrontDoorTest
     GuardTest

@@ -21,6 +21,7 @@ module WMonad.Core.Model.Base (
     putOutput,
     deleteWindow,
     onSpot,
+    focusSpot,
     stampTime,
     reseed,
 
@@ -32,6 +33,7 @@ module WMonad.Core.Model.Base (
     focusOn,
     nextFocus,
     viewedOn,
+    pointedOn,
     aboveAll,
 ) where
 
@@ -44,7 +46,7 @@ import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Model.Base.Internal (
     Model (Model, modelGen, modelLayouts, modelNow, modelStoredOutputs, modelStoredWindows, modelTags, modelViewedAt),
  )
-import WMonad.Core.Model.Spot (Spot)
+import WMonad.Core.Model.Spot (Spot (spotFocusedAt))
 import WMonad.Core.Model.Stored (
     Home (homeOutput, homeSpots),
     Output (outputViews),
@@ -55,6 +57,7 @@ import WMonad.Core.Model.Stored (
 import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput))
 import WMonad.Core.Model.Window (WindowId)
 import WMonad.Core.NonEmptyMap qualified as NonEmptyMap
+import WMonad.Core.PointedMap qualified as PointedMap
 import WMonad.Core.Random (Seed (Seed), Stream (LayoutStream), streamGen)
 import WMonad.Core.Time (Time (Time))
 
@@ -113,7 +116,13 @@ tagWindows tag = map snd . IndexedMap.group (ByRank tag) . modelWindows
 
 -- | The tags an output shows, the one with the lowest rank first.
 viewedOn :: OutputId -> Model -> [TagId]
-viewedOn output = maybe [] (map (TagId output . fst) . sortOn snd . toList . NonEmptyMap.toList . outputViews) . Map.lookup output . modelOutputs
+viewedOn output = maybe [] (map (TagId output . fst) . sortOn snd . toList . PointedMap.toList . outputViews) . Map.lookup output . modelOutputs
+
+{- | The tag an output points at: the one of the tags it shows that holds
+its focus. Nothing if the output is not connected.
+-}
+pointedOn :: OutputId -> Model -> Maybe TagId
+pointedOn output = fmap (TagId output . fst . PointedMap.pointed . outputViews) . Map.lookup output . modelOutputs
 
 -- | A sequence number above every one of these.
 aboveAll :: (Foldable f) => f Integer -> Integer
@@ -130,6 +139,10 @@ onSpot window tag change model = case IndexedMap.lookup window (modelWindows mod
         | homeOutput home == tagOutput tag ->
             putWindow window known{windowPlacement = Placed home{homeSpots = NonEmptyMap.adjust change (tagName tag) (homeSpots home)}} model
     _ -> model
+
+-- | Give a tag's focus to a window on it. A window that is not on the tag changes nothing.
+focusSpot :: WindowId -> TagId -> Model -> Model
+focusSpot window tag model = onSpot window tag (\spot -> spot{spotFocusedAt = nextFocus tag model}) model
 
 -- | Record the time of the event the model handles now.
 stampTime :: Time -> Model -> Model

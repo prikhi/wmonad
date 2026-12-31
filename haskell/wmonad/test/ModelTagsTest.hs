@@ -74,29 +74,36 @@ shareOn :: Model -> WindowId -> Maybe [Op]
 shareOn model w = do
     own :| _ <- tagsOf w model
     let other = TagId (tagOutput own) (if tagName own == ghost then term else ghost)
-    pure [Connect defaultConnection (tagName own :| []) (tagOutput own) screen, ToggleTag defaultArrival focusNeighbor other w, View own, ViewToggle other]
+    pure [Connect defaultConnection (tagName own :| []) (tagOutput own) screen, ToggleTag defaultArrival focusNeighbor other w, View own, ViewToggle byShownOrder other]
 
--- | The tags an operation may change, and the window it moves among them.
+{- | The tags an operation may change, and the window it moves among them.
+An operation that moves an output's focus may change the focus of any tag
+the output shows.
+-}
 named :: Model -> Op -> ([TagId], Maybe WindowId)
 named model op = case op of
     Connect{} -> ([], Nothing)
     FocusOutput _ -> ([], Nothing)
     FocusWindow tag _ -> ([tag], Nothing)
     View _ -> ([], Nothing)
-    ViewToggle _ -> ([], Nothing)
+    ViewToggle _ tag -> (viewedOn (tagOutput tag) model, Nothing)
+    FocusShown _ w -> (shownWith w, Nothing)
+    StepShown _ _ output -> (viewedOn output model, Nothing)
     Open _ w _ tag -> ([tag], Just w)
-    OpenLanded _ _ w _ -> (maybe [] (`viewedOn` model) (focusedOutput model), Just w)
-    Close _ w -> (tagsNow w, Just w)
-    MoveToTag _ _ tag w -> (tag : tagsNow w, Just w)
+    OpenLanded _ _ _ w _ -> (maybe [] (`viewedOn` model) (focusedOutput model), Just w)
+    Close _ _ w -> (tagsNow w <> shownWith w, Just w)
+    MoveToTag _ _ tag w -> (tag : tagsNow w <> shownWith w, Just w)
     MoveFocused _ _ tag -> ([tag], Nothing)
-    ToggleTag _ _ tag w -> ([tag], Just w)
-    CloseHere _ _ w -> (tagsNow w, Just w)
+    ToggleTag _ _ tag w -> (tag : shownWith w, Just w)
+    CloseHere _ _ w -> (tagsNow w <> shownWith w, Just w)
     -- A layout command changes no tag's windows or focus.
     StepLayout _ _ -> ([], Nothing)
     ResizeMaster _ _ -> ([], Nothing)
     AddMasters _ _ -> ([], Nothing)
   where
     tagsNow w = maybe [] toList (tagsOf w model)
+    -- The tags that the window's output shows.
+    shownWith w = maybe [] (\(tag :| _) -> viewedOn (tagOutput tag) model) (tagsOf w model)
 
 -- | One tag before and after an operation.
 type Change :: Type
@@ -147,7 +154,7 @@ toggleTwice = property $ do
     w <- forAll (Gen.choice (genWindowId : map pure (windowIds model)))
     let own = maybe [] toList (tagsOf w model)
     tag <- forAll (Gen.frequency ((1, genTagId) : concat [[(2, pure t), (2, TagId (tagOutput t) <$> genTagName)] | t <- own]))
-    let once = toggleTag defaultArrival focusNeighbor tag w model
+    let once = toggleTag defaultArrival focusNeighbor byShownOrder tag w model
     let count = maybe 0 length . tagsOf w
     classify "the tag is added first" (fmap count (accepted once) > Just (count model))
     classify "the tag is taken away first" (maybe False ((< count model) . count) (accepted once))
@@ -155,7 +162,7 @@ toggleTwice = property $ do
         Left _ -> H.success
         Right toggled -> do
             tagsOf w toggled H./== tagsOf w model
-            back <- H.evalEither (toggleTag defaultArrival focusNeighbor tag w toggled)
+            back <- H.evalEither (toggleTag defaultArrival focusNeighbor byShownOrder tag w toggled)
             tagsOf w back === tagsOf w model
             -- No other window gains or loses a tag on the way.
             snd (observe back) === snd (observe model)
@@ -168,8 +175,8 @@ noWindowLost = property $ do
     case op of
         Open _ w _ _ -> windowIds after === sort (nub (w : windowIds model))
         -- With no output there is no tag to open on, and the window waits for one.
-        OpenLanded _ _ w _ -> windowIds after === sort (nub (w : windowIds model))
-        Close _ w -> windowIds after === filter (/= w) (windowIds model)
+        OpenLanded _ _ _ w _ -> windowIds after === sort (nub (w : windowIds model))
+        Close _ _ w -> windowIds after === filter (/= w) (windowIds model)
         -- Closing a window on its last tag closes the window, and nothing else does.
         CloseHere _ tag w | fmap toList (tagsOf w model) == Just [tag] -> windowIds after === filter (/= w) (windowIds model)
         _ -> windowIds after === windowIds model
@@ -212,9 +219,9 @@ arrivalPlaces = do
     focused <- traverse (`opened` True) places
     unfocused @?= map (\(order, _) -> (order, Just (window 2))) focused
     -- A window that a move or a toggle brings lands by the same rule.
-    moved <- assertRight "the model after window 9 moves to term below the focus" (moveToTag (Arrival belowFocus False) focusNeighbor termTag (window 9) middleFocus)
+    moved <- assertRight "the model after window 9 moves to term below the focus" (moveToTag (Arrival belowFocus False) focusNeighbor byShownOrder termTag (window 9) middleFocus)
     onTerm moved @?= ([window 1, window 2, window 9, window 3], Just (window 2))
-    toggled <- assertRight "the model after window 9 joins term above the focus" (toggleTag (Arrival aboveFocus True) focusNeighbor termTag (window 9) middleFocus)
+    toggled <- assertRight "the model after window 9 joins term above the focus" (toggleTag (Arrival aboveFocus True) focusNeighbor byShownOrder termTag (window 9) middleFocus)
     onTerm toggled @?= ([window 1, window 9, window 2, window 3], Just (window 9))
     -- A second arrival finds the first one in its place.
     withFour <- assertRight "the model after window 4 arrives below the focus" (insertWindow (Arrival belowFocus False) (window 4) (plainProps "new") termTag middleFocus)
@@ -277,8 +284,8 @@ arrivalKeepsOrder = property $ do
 moveReplaces :: IO ()
 moveReplaces = do
     three <- buildThree
-    both <- assertRight "the model after window 3 joins www" (toggleTag defaultArrival focusNeighbor wwwTag (window 3) three)
-    moved <- assertRight "the model after window 1 moves to www" (moveToTag defaultArrival focusNeighbor wwwTag (window 1) three)
+    both <- assertRight "the model after window 3 joins www" (toggleTag defaultArrival focusNeighbor byShownOrder wwwTag (window 3) three)
+    moved <- assertRight "the model after window 1 moves to www" (moveToTag defaultArrival focusNeighbor byShownOrder wwwTag (window 1) three)
     -- Window 1 arrives above window 2, with the focus, and term keeps window 3.
     windowsOn wwwTag moved @?= Just [window 1, window 2]
     focusOn wwwTag moved @?= Just (window 1)
@@ -287,24 +294,25 @@ moveReplaces = do
     -- A window on two tags leaves the other one, keeps its place here, and passes the focus there.
     windowsOn wwwTag both @?= Just [window 3, window 2]
     withFour <- assertRight "the model after window 4 opens on www" (insertWindow defaultArrival (window 4) (plainProps "four") wwwTag both)
-    kept <- assertRight "the model after window 3 moves to www, where it is already" (moveToTag defaultArrival focusNeighbor wwwTag (window 3) withFour)
+    kept <- assertRight "the model after window 3 moves to www, where it is already" (moveToTag defaultArrival focusNeighbor byShownOrder wwwTag (window 3) withFour)
     windowsOn wwwTag kept @?= Just [window 4, window 3, window 2]
-    focusOn wwwTag kept @?= Just (window 4)
+    -- Window 3 had the output's focus, so it takes www's focus where it lands.
+    focusOn wwwTag kept @?= Just (window 3)
     tagsOf (window 3) kept @?= Just (wwwTag :| [])
     windowsOn termTag kept @?= Just [window 1]
     focusOn termTag kept @?= Just (window 1)
     -- Moving to the one tag a window has changes nothing.
-    threeStays <- assertRight "the model after window 3 moves to its one tag" (moveToTag defaultArrival focusNeighbor termTag (window 3) three)
+    threeStays <- assertRight "the model after window 3 moves to its one tag" (moveToTag defaultArrival focusNeighbor byShownOrder termTag (window 3) three)
     observe threeStays @?= observe three
-    oneStays <- assertRight "the model after window 1 moves to its one tag" (moveToTag defaultArrival focusNeighbor termTag (window 1) three)
+    oneStays <- assertRight "the model after window 1 moves to its one tag" (moveToTag defaultArrival focusNeighbor byShownOrder termTag (window 1) three)
     focusOn termTag oneStays @?= Just (window 3)
-    assertLeft "the move of an unknown window" (moveToTag defaultArrival focusNeighbor wwwTag (window 9) three) >>= (@?= MoveUnknownWindow (window 9))
+    assertLeft "the move of an unknown window" (moveToTag defaultArrival focusNeighbor byShownOrder wwwTag (window 9) three) >>= (@?= MoveUnknownWindow (window 9))
 
 moveAcrossOutputs :: IO ()
 moveAcrossOutputs = do
     twoOutputs <- buildTwoOutputs
-    both <- assertRight "the model after window 3 joins www" (toggleTag defaultArrival focusNeighbor wwwTag (window 3) twoOutputs)
-    moved <- assertRight "the model after window 3 moves to the right output's www" (moveToTag defaultArrival focusNeighbor (TagId right www) (window 3) both)
+    both <- assertRight "the model after window 3 joins www" (toggleTag defaultArrival focusNeighbor byShownOrder wwwTag (window 3) twoOutputs)
+    moved <- assertRight "the model after window 3 moves to the right output's www" (moveToTag defaultArrival focusNeighbor byShownOrder (TagId right www) (window 3) both)
     let away = TagId (outputNamed "portrait") term
     tagsOf (window 3) moved @?= Just (TagId right www :| [])
     windowsOn (TagId right www) moved @?= Just [window 3]
@@ -317,30 +325,30 @@ moveAcrossOutputs = do
     -- A window that was on the tag of the same name takes a new place: above window 5, with the focus.
     let target = TagId right www
     waiting <- assertRight "the model after window 5 opens on the right output's www" (insertWindow defaultArrival (window 5) (plainProps "five") target both)
-    arrived <- assertRight "the model after window 2 moves to the right output's www" (moveToTag defaultArrival focusNeighbor target (window 2) waiting)
+    arrived <- assertRight "the model after window 2 moves to the right output's www" (moveToTag defaultArrival focusNeighbor byShownOrder target (window 2) waiting)
     windowsOn target arrived @?= Just [window 2, window 5]
     focusOn target arrived @?= Just (window 2)
     -- Its new home output is where a tag can be added now.
-    assertLeft "the toggle of a tag on the output the window left" (toggleTag defaultArrival focusNeighbor termTag (window 3) moved) >>= (@?= ToggleTagOtherOutput (window 3) right)
-    retagged <- assertRight "the model after window 3 joins the right output's term" (toggleTag defaultArrival focusNeighbor (TagId right term) (window 3) moved)
+    assertLeft "the toggle of a tag on the output the window left" (toggleTag defaultArrival focusNeighbor byShownOrder termTag (window 3) moved) >>= (@?= ToggleTagOtherOutput (window 3) right)
+    retagged <- assertRight "the model after window 3 joins the right output's term" (toggleTag defaultArrival focusNeighbor byShownOrder (TagId right term) (window 3) moved)
     tagsOf (window 3) retagged @?= Just (TagId right term :| [TagId right www])
     -- A tag of an output that is not connected is refused: no output would show the window there.
-    assertLeft "the move to a tag of an output that is not connected" (moveToTag defaultArrival focusNeighbor away (window 3) both) >>= (@?= MoveNotConnected (outputNamed "portrait"))
+    assertLeft "the move to a tag of an output that is not connected" (moveToTag defaultArrival focusNeighbor byShownOrder away (window 3) both) >>= (@?= MoveNotConnected (outputNamed "portrait"))
     -- A window that is on such a tag already may shed its other tags there: it gets no harder to reach.
     there <- assertRight "the model after window 7 opens on a tag of an unconnected output" (insertWindow defaultArrival (window 7) (plainProps "seven") away both)
-    shed <- assertRight "the model after window 7 moves to the tag it is on" (moveToTag defaultArrival focusNeighbor away (window 7) there)
+    shed <- assertRight "the model after window 7 moves to the tag it is on" (moveToTag defaultArrival focusNeighbor byShownOrder away (window 7) there)
     tagsOf (window 7) shed @?= Just (away :| [])
     -- An unknown window is named first, whatever the tag.
-    assertLeft "the move of an unknown window" (moveToTag defaultArrival focusNeighbor away (window 9) both) >>= (@?= MoveUnknownWindow (window 9))
+    assertLeft "the move of an unknown window" (moveToTag defaultArrival focusNeighbor byShownOrder away (window 9) both) >>= (@?= MoveUnknownWindow (window 9))
 
 sendAndFollow :: IO ()
 sendAndFollow = do
     three <- buildThree
     twoOutputs <- buildTwoOutputs
     let target = TagId right www
-    sent <- assertRight "the model after window 1 moves to www" (moveToTag defaultArrival focusNeighbor wwwTag (window 1) three)
+    sent <- assertRight "the model after window 1 moves to www" (moveToTag defaultArrival focusNeighbor byShownOrder wwwTag (window 1) three)
     followed <- assertRight "the model after the view follows window 1 to www" (viewTag wwwTag sent)
-    sentAcross <- assertRight "the model after window 1 moves to the right output's www" (moveToTag defaultArrival focusNeighbor target (window 1) twoOutputs)
+    sentAcross <- assertRight "the model after window 1 moves to the right output's www" (moveToTag defaultArrival focusNeighbor byShownOrder target (window 1) twoOutputs)
     shownAcross <- assertRight "the model after the right output views www" (viewTag target sentAcross)
     across <- assertRight "the model after the focus follows to the right output" (focusOutput right shownAcross)
     visibleOn left sent @?= [window 3]
@@ -359,8 +367,8 @@ toggleKeepsOtherTag :: IO ()
 toggleKeepsOtherTag = do
     three <- buildThree
     four <- assertRight "the model after window 4 opens on term" (insertWindow defaultArrival (window 4) (plainProps "four") termTag three)
-    joined <- assertRight "the model after window 3 joins www" (toggleTag defaultArrival focusNeighbor wwwTag (window 3) four)
-    back <- assertRight "the model after window 3 leaves www again" (toggleTag defaultArrival focusNeighbor wwwTag (window 3) joined)
+    joined <- assertRight "the model after window 3 joins www" (toggleTag defaultArrival focusNeighbor byShownOrder wwwTag (window 3) four)
+    back <- assertRight "the model after window 3 leaves www again" (toggleTag defaultArrival focusNeighbor byShownOrder wwwTag (window 3) joined)
     windowsOn termTag four @?= Just [window 4, window 3, window 1]
     -- On the new tag it is the master and the focus. On its old tag nothing moves.
     windowsOn wwwTag joined @?= Just [window 3, window 2]
@@ -373,7 +381,7 @@ toggleKeepsOtherTag = do
     focusOn wwwTag back @?= Just (window 2)
     focusOn termTag back @?= Just (window 4)
     -- Leaving the first tag instead keeps the place on the second.
-    stayed <- assertRight "the model after window 3 leaves term and stays on www" (toggleTag defaultArrival focusNeighbor termTag (window 3) joined)
+    stayed <- assertRight "the model after window 3 leaves term and stays on www" (toggleTag defaultArrival focusNeighbor byShownOrder termTag (window 3) joined)
     tagsOf (window 3) stayed @?= Just (wwwTag :| [])
     windowsOn termTag stayed @?= Just [window 4, window 1]
     windowsOn wwwTag stayed @?= Just [window 3, window 2]
@@ -381,23 +389,23 @@ toggleKeepsOtherTag = do
 toggleRefuses :: IO ()
 toggleRefuses = do
     twoOutputs <- buildTwoOutputs
-    assertLeft "the toggle of the window's last tag" (toggleTag defaultArrival focusNeighbor termTag (window 1) twoOutputs) >>= (@?= ToggleTagLastTag (window 1) termTag)
-    assertLeft "the toggle of a tag on another output" (toggleTag defaultArrival focusNeighbor (TagId right www) (window 1) twoOutputs) >>= (@?= ToggleTagOtherOutput (window 1) left)
-    assertLeft "the toggle of a tag on an unknown window" (toggleTag defaultArrival focusNeighbor wwwTag (window 9) twoOutputs) >>= (@?= ToggleTagUnknownWindow (window 9))
+    assertLeft "the toggle of the window's last tag" (toggleTag defaultArrival focusNeighbor byShownOrder termTag (window 1) twoOutputs) >>= (@?= ToggleTagLastTag (window 1) termTag)
+    assertLeft "the toggle of a tag on another output" (toggleTag defaultArrival focusNeighbor byShownOrder (TagId right www) (window 1) twoOutputs) >>= (@?= ToggleTagOtherOutput (window 1) left)
+    assertLeft "the toggle of a tag on an unknown window" (toggleTag defaultArrival focusNeighbor byShownOrder wwwTag (window 9) twoOutputs) >>= (@?= ToggleTagUnknownWindow (window 9))
     -- The same name on the window's own output is accepted.
-    assertRight_ "the toggle of the same name on the window's own output" (toggleTag defaultArrival focusNeighbor wwwTag (window 1) twoOutputs)
+    assertRight_ "the toggle of the same name on the window's own output" (toggleTag defaultArrival focusNeighbor byShownOrder wwwTag (window 1) twoOutputs)
 
 closesHere :: IO ()
 closesHere = do
     three <- buildThree
     twoOutputs <- buildTwoOutputs
-    joined <- assertRight "the model after window 3 joins www" (toggleTag defaultArrival focusNeighbor wwwTag (window 3) three)
-    after <- assertMatch "the close of window 3 on www" staysOpen (closeHere focusNeighbor wwwTag (window 3) joined)
+    joined <- assertRight "the model after window 3 joins www" (toggleTag defaultArrival focusNeighbor byShownOrder wwwTag (window 3) three)
+    after <- assertMatch "the close of window 3 on www" staysOpen (closeHere focusNeighbor byShownOrder wwwTag (window 3) joined)
     tagsOf (window 3) after @?= Just (termTag :| [])
     windowsOn wwwTag after @?= Just [window 2]
     focusOn wwwTag after @?= Just (window 2)
     windowsOn termTag after @?= Just [window 3, window 1]
-    assertMatch_ "the close of window 1 on its only tag" (matching "a window that closes" (\case Right ClosesWindow -> Just (); _ -> Nothing)) (closeHere focusNeighbor termTag (window 1) joined)
-    assertLeft "the close of window 1 on a tag it is not on" (closeHere focusNeighbor wwwTag (window 1) joined) >>= (@?= CloseHereNotOnTag (window 1) wwwTag)
-    assertLeft "the close of window 1 on another output's tag" (closeHere focusNeighbor (TagId right term) (window 1) twoOutputs) >>= (@?= CloseHereNotOnTag (window 1) (TagId right term))
-    assertLeft "the close of an unknown window" (closeHere focusNeighbor wwwTag (window 9) joined) >>= (@?= CloseHereUnknownWindow (window 9))
+    assertMatch_ "the close of window 1 on its only tag" (matching "a window that closes" (\case Right ClosesWindow -> Just (); _ -> Nothing)) (closeHere focusNeighbor byShownOrder termTag (window 1) joined)
+    assertLeft "the close of window 1 on a tag it is not on" (closeHere focusNeighbor byShownOrder wwwTag (window 1) joined) >>= (@?= CloseHereNotOnTag (window 1) wwwTag)
+    assertLeft "the close of window 1 on another output's tag" (closeHere focusNeighbor byShownOrder (TagId right term) (window 1) twoOutputs) >>= (@?= CloseHereNotOnTag (window 1) (TagId right term))
+    assertLeft "the close of an unknown window" (closeHere focusNeighbor byShownOrder wwwTag (window 9) joined) >>= (@?= CloseHereUnknownWindow (window 9))

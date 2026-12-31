@@ -29,8 +29,8 @@ import WMonad.Core.Layout (MasterCount, MasterRatio, Rect)
 import WMonad.Core.Model.Spot (Spot (spotFocusedAt, spotRank), Spots)
 import WMonad.Core.Model.Tag (OutputId, TagId (TagId), TagName)
 import WMonad.Core.Model.Window (WindowProps)
-import WMonad.Core.NonEmptyMap (NonEmptyMap)
 import WMonad.Core.NonEmptyMap qualified as NonEmptyMap
+import WMonad.Core.PointedMap (PointedMap)
 
 -- | What the model keeps for one window.
 type Window :: Type
@@ -99,9 +99,10 @@ data Output = Output
     {- ^ When the output last got the focus, as a sequence number and not
     a time: the connected output with the highest has the focus.
     -}
-    , outputViews :: !(NonEmptyMap TagName Integer)
+    , outputViews :: !(PointedMap TagName Integer)
     {- ^ The output's own tags that it shows, each with its rank: the tag
-    with the lowest rank is shown first.
+    with the lowest rank is shown first. The pointed tag holds the
+    output's focus: its own focus is the output's focused window.
     -}
     }
     deriving stock (Eq, Show)
