@@ -9,8 +9,10 @@
 //! [`FailureStreak`] reads the compositor's one [`Clock`]. Call
 //! [`FailureStreak::check`] on each turn before
 //! [`FailureStreak::failed`], so a run that has gone quiet ends before
-//! a new failure joins it. Nothing here drops a line: a first failure
-//! always logs, and every run ends with its count.
+//! a new failure joins it. Arm a wake for [`FailureStreak::next_deadline`]
+//! on a failure, so a run with no failure after it still ends on time,
+//! and call [`FailureStreak::end_all`] at teardown. Nothing here drops a
+//! line: a first failure always logs, and every run ends with its count.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -82,6 +84,30 @@ impl FailureStreak {
             );
             true
         }
+    }
+
+    /// The time the next run goes quiet, or none when no run is open.
+    /// A caller arms a wake for it, so a run ends on time even when no
+    /// failure comes after it.
+    #[must_use]
+    pub fn next_deadline(&self) -> Option<Duration> {
+        self.runs
+            .values()
+            .map(|run| run.last.saturating_add(FAILURE_QUIET))
+            .min()
+    }
+
+    /// End every open run, quiet or not, and return them in site
+    /// order. A caller uses it at teardown, when no wake will come
+    /// after the run's last failure.
+    pub fn end_all(&mut self) -> Vec<StreakEnded> {
+        std::mem::take(&mut self.runs)
+            .into_iter()
+            .map(|(site, run)| StreakEnded {
+                site,
+                failures: run.failures,
+            })
+            .collect()
     }
 
     /// End every run quiet for [`FAILURE_QUIET`], and return them in
@@ -215,6 +241,45 @@ mod tests {
         let (mut streak, _) = streak();
         assert_eq!(streak.check(), Vec::new());
         // Positive control: a failure after an empty check still logs.
+        assert!(streak.failed("draw"));
+    }
+
+    #[test]
+    fn the_next_deadline_is_the_earliest_quiet_second() {
+        let (mut streak, clock) = streak();
+        assert_eq!(streak.next_deadline(), None, "no run has a deadline");
+        assert!(streak.failed("draw"));
+        clock.advance(Duration::from_millis(500));
+        assert!(streak.failed("bind"));
+        assert_eq!(
+            streak.next_deadline(),
+            Some(Duration::from_secs(1)),
+            "draw's quiet second ends first"
+        );
+        // Positive control: a repeat moves only its own deadline.
+        assert!(!streak.failed("draw"));
+        assert_eq!(
+            streak.next_deadline(),
+            Some(Duration::from_millis(1500)),
+            "bind's quiet second is next"
+        );
+    }
+
+    #[test]
+    fn end_all_ends_every_open_run_in_site_order() {
+        let (mut streak, clock) = streak();
+        assert_eq!(streak.end_all(), Vec::new(), "no run is open");
+        assert!(streak.failed("draw"));
+        assert!(!streak.failed("draw"));
+        clock.advance(Duration::from_millis(100));
+        assert!(streak.failed("bind"));
+        assert_eq!(
+            streak.end_all(),
+            vec![ended("bind", 1), ended("draw", 2)],
+            "every open run ends, quiet or not, in site order"
+        );
+        // Positive control: an ended run is gone, so a failure logs again.
+        assert_eq!(streak.end_all(), Vec::new(), "nothing is left open");
         assert!(streak.failed("draw"));
     }
 }
