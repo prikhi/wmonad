@@ -43,6 +43,10 @@ fn waits_a_headless_client_gets_a_frame_callback_for_each_frame_it_asks_for() {
 
 /// Now on `CLOCK_MONOTONIC`, the clock the compositor's presentation
 /// times are on.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "real time: compares with Smithay's presentation times, which move onto the compositor's clock with #56"
+)]
 fn monotonic_now() -> Duration {
     let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
     let secs = assert_ok!("the clock's seconds", u64::try_from(now.tv_sec));

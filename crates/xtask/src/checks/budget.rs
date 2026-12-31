@@ -218,6 +218,10 @@ pub(crate) enum Outcome {
 ///
 /// Fails when the budgets file has no tiers, the units do not fit the
 /// tier, or the command cannot start.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "real time: xtask's one timing helper, which does not depend on wmonad-comp"
+)]
 pub(crate) fn run(
     budgets: &Path,
     tier: &str,

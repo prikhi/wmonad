@@ -141,6 +141,82 @@ clippycase() {
     fi
 }
 
+# A stub crate of the name $1, with the one item path a clippy case
+# needs, as a path dependency the fixture can use offline. The fresh
+# CARGO_HOME cannot fetch jiff, rustix or libc, and clippy matches
+# the path on a stub of the same name.
+stubcrate() {
+    local name=$1 dir=$scratch/clippy-deps/$1
+    mkdir -p "$dir/src"
+    printf '[package]\nname = "%s"\nversion = "0.0.0"\nedition = "2024"\n' "$name" >"$dir/Cargo.toml"
+    case $name in
+        jiff) printf '%s\n' \
+            '/// A stub of jiff Timestamp.' \
+            'pub struct Timestamp;' \
+            'impl Timestamp {' \
+            '    /// A stub of `Timestamp::now`.' \
+            '    pub fn now() -> Self { Self }' \
+            '}' \
+            '/// A stub of jiff ZonedDateTime.' \
+            'pub struct ZonedDateTime;' \
+            'impl ZonedDateTime {' \
+            '    /// A stub of `ZonedDateTime::now`.' \
+            '    pub fn now() -> Self { Self }' \
+            '}' >"$dir/src/lib.rs" ;;
+        rustix) printf '%s\n' \
+            '/// A stub of rustix time module.' \
+            'pub mod time {' \
+            '    /// A stub of `ClockId`.' \
+            '    #[derive(Clone, Copy, Debug)]' \
+            '    pub enum ClockId { Monotonic }' \
+            '    /// A stub of `Timespec`.' \
+            '    #[derive(Clone, Copy, Debug)]' \
+            '    pub struct Timespec { pub tv_sec: i64, pub tv_nsec: i64 }' \
+            '    /// A stub of `clock_gettime`.' \
+            '    pub fn clock_gettime(_: ClockId) -> Timespec { Timespec { tv_sec: 0, tv_nsec: 0 } }' \
+            '}' >"$dir/src/lib.rs" ;;
+        libc) printf '%s\n' \
+            '/// A stub of `Timespec`.' \
+            'pub struct Timespec { pub tv_sec: i64, pub tv_nsec: i64 }' \
+            '/// A stub of `clock_gettime`.' \
+            'pub fn clock_gettime(_: i32, _: *mut Timespec) -> i32 { 0 }' >"$dir/src/lib.rs" ;;
+        *) printf 'FAIL stubcrate: no stub named %s\n' "$name"; failures=$((failures + 1)) ;;
+    esac
+}
+
+# As `clippycase`, with stub path dependencies for the comma list of
+# stub crate names in $3, then every lint clippy must report.
+stubclippycase() {
+    runs clippy || return 0
+    local name=$1 text=$2 stubs=$3 dir=$scratch/clippy missing="" stub
+    shift 3
+    rm -rf "$dir" "$scratch/clippy-deps" && mkdir -p "$dir/src"
+    for stub in ${stubs//,/ }; do stubcrate "$stub"; done
+    {
+        printf '[package]\nname = "fixture"\nversion = "0.0.0"\nedition = "2024"\n\n'
+        printf '[dependencies]\n'
+        for stub in ${stubs//,/ }; do printf '%s = { path = "../clippy-deps/%s" }\n' "$stub" "$stub"; done
+        printf '\n[lints]\nworkspace = true\n\n[workspace]\n\n'
+        awk '/^\[workspace\.lints/{p=1} /^\[/ && !/^\[workspace\.lints/{p=0} p' "$root/Cargo.toml"
+    } >"$dir/Cargo.toml"
+    cp "$root/clippy.toml" "$dir/clippy.toml"
+    printf '%s' "$text" >"$dir/src/lib.rs"
+    out=$(cd "$dir" && CARGO_HOME=$scratch/cargo-home CARGO_TARGET_DIR=$scratch/clippy-target \
+        cargo clippy --offline --quiet --all-targets 2>&1)
+    code=$?
+    local errors=0
+    for lint in "$@"; do
+        [[ $lint == warn:* ]] || errors=1
+        grep -Eq "#${lint#warn:}\$" <<<"$out" || missing="$missing $lint"
+    done
+    if (((code != 0) == errors)) && [[ -z $missing ]]; then
+        printf 'OK   clippy: %s\n' "$name"
+    else
+        printf 'FAIL clippy: %s: exit %s, not reported:%s\n%s\n' "$name" "$code" "$missing" "$out"
+        failures=$((failures + 1))
+    fi
+}
+
 # A workspace of one crate, checked with the real deny.toml, offline.
 # $1 pass or refusal fragment, $2 case name, then name:license:deps specs:
 # the first is the workspace's crate, the others sit outside it, as
@@ -297,6 +373,24 @@ clippycase "the print macros" $'//! Fixture.\n\n/// Doc.\npub fn a() {\n    prin
 clippycase "stdout outside a console module" $'//! Fixture.\n\nuse std::io::Write as _;\n\n/// Doc.\npub fn a() {\n    let _ = std::io::stdout().write_all(b"x");\n}\n' \
     disallowed_methods
 clippycase "stderr outside a console module" $'//! Fixture.\n\nuse std::io::Write as _;\n\n/// Doc.\npub fn a() {\n    let _ = std::io::stderr().write_all(b"x");\n}\n' \
+    disallowed_methods
+clippycase "Instant::now outside the clock" $'//! Fixture.\n\n/// Doc.\npub fn a() {\n    let _ = std::time::Instant::now();\n}\n' \
+    disallowed_methods
+clippycase "Instant::elapsed outside the clock" $'//! Fixture.\n\n/// Doc.\npub fn a(start: std::time::Instant) {\n    let _ = start.elapsed();\n}\n' \
+    disallowed_methods
+clippycase "SystemTime::now outside the clock" $'//! Fixture.\n\n/// Doc.\npub fn a() {\n    let _ = std::time::SystemTime::now();\n}\n' \
+    disallowed_methods
+clippycase "SystemTime::elapsed outside the clock" $'//! Fixture.\n\n/// Doc.\npub fn a(start: std::time::SystemTime) {\n    let _ = start.elapsed();\n}\n' \
+    disallowed_methods
+clippycase "thread::sleep anywhere" $'//! Fixture.\n\n/// Doc.\npub fn a() {\n    std::thread::sleep(std::time::Duration::ZERO);\n}\n' \
+    disallowed_methods
+stubclippycase "jiff Timestamp::now outside the clock" $'//! Fixture.\n\n/// Doc.\npub fn a() {\n    let _ = jiff::Timestamp::now();\n}\n' jiff \
+    disallowed_methods
+stubclippycase "jiff ZonedDateTime::now outside the clock" $'//! Fixture.\n\n/// Doc.\npub fn a() {\n    let _ = jiff::ZonedDateTime::now();\n}\n' jiff \
+    disallowed_methods
+stubclippycase "rustix clock_gettime outside the clock" $'//! Fixture.\n\n/// Doc.\npub fn a() {\n    let _ = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);\n}\n' rustix \
+    disallowed_methods
+stubclippycase "libc clock_gettime anywhere" $'//! Fixture.\n\n/// Doc.\npub fn a() {\n    let _ = unsafe { libc::clock_gettime(0, std::ptr::null_mut()) };\n}\n' libc \
     disallowed_methods
 clippycase "the pedantic and nursery groups warn" $'//! Fixture.\n\n/// Doc.\npub fn g() -> u8 {\n    1\n}\n' \
     warn:must_use_candidate warn:missing_const_for_fn

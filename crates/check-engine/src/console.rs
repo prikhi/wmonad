@@ -7,7 +7,7 @@ use std::io::{self, Write};
 /// itself is gone, so a failed write is dropped.
 #[expect(
     clippy::disallowed_methods,
-    reason = "a run's report is the engine's output"
+    reason = "console output: a run's report is the engine's output"
 )]
 pub(crate) fn report(text: &str) {
     io::stderr().write_all(text.as_bytes()).unwrap_or_default();

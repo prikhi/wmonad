@@ -7,10 +7,10 @@ use check_engine::{Entry, Kind, Rules, Scope, refusals};
 pub(crate) mod adr;
 pub(crate) mod agent_files;
 pub(crate) mod ast_grep;
+pub(crate) mod banned_call_locations;
 pub(crate) mod budget;
 pub(crate) mod changelog;
 pub(crate) mod commit_msg;
-pub(crate) mod console_places;
 pub(crate) mod core_reexports;
 pub(crate) mod doc_snippets;
 pub(crate) mod hlint;
@@ -121,16 +121,15 @@ pub(crate) const REGISTRY: &[Entry] = &[
         },
     },
     Entry {
-        name: "console-places",
-        description: "stdout and stderr only from console modules",
+        name: "banned-call-locations",
+        description: "banned calls only in the files the data file lists",
         rules: section("docs/agents/logging.md", "Printing"),
         options: &[],
-        kind: Kind::Files {
-            scope: Scope {
-                takes: r"^crates/.*\.rs$",
-                leaves_out: Some(r"(^|/)console\.rs$|^crates/wmonad-comp/src/log/stderr\.rs$"),
-            },
-            check: |input, files| refusals(console_places::run(input, files)),
+        kind: Kind::Tree {
+            hook: Hook::On(takes(
+                r"^crates/.*\.rs$|^clippy\.toml$|^checks/banned-call-locations\.toml$",
+            )),
+            check: |input, _| refusals(banned_call_locations::run(input.root)),
         },
     },
     Entry {
@@ -349,16 +348,22 @@ mod tests {
         ("no-sleep", "haskell/x/test/ATest.hs", true),
         ("no-sleep", "haskell/x/src/A.hs", false),
         ("no-sleep", "crates/x/benches/a.rs", false),
-        ("console-places", "crates/a/src/main.rs", true),
-        ("console-places", "crates/a/tests/t.rs", true),
-        ("console-places", "crates/a/src/console.rs", false),
+        ("banned-call-locations", "crates/a/src/main.rs", true),
+        ("banned-call-locations", "crates/a/tests/t.rs", true),
+        ("banned-call-locations", "crates/a/src/console.rs", true),
         (
-            "console-places",
+            "banned-call-locations",
             "crates/wmonad-comp/src/log/stderr.rs",
-            false,
+            true,
         ),
-        ("console-places", "crates/b/src/log/stderr.rs", true),
-        ("console-places", "crates/a/README.md", false),
+        ("banned-call-locations", "clippy.toml", true),
+        (
+            "banned-call-locations",
+            "checks/banned-call-locations.toml",
+            true,
+        ),
+        ("banned-call-locations", "crates/a/README.md", false),
+        ("banned-call-locations", "docs/architecture.md", false),
         ("log-targets", "crates/a/src/lib.rs", true),
         ("log-targets", "crates/a/tests/b.rs", true),
         ("log-targets", "docs/a.rs.md", false),
