@@ -235,14 +235,11 @@ fourWindows :: Model
 fourWindows =
     valid (focusWindow termTag (window 1) (valid (foldM (\model (n, tag) -> insertWindow (Arrival atEnd True) (window n) (plainProps "w") tag model) twoOutputs [(1, termTag), (2, termTag), (3, termTag), (4, TagId right term)])))
 
--- | The focused output, and the focus of the tag it shows first.
+-- | The focused output, and its focused window.
 focusNow :: Model -> Maybe (OutputId, WindowId)
 focusNow model = do
     output <- focusedOutput model
-    tag <- case viewedOn output model of
-        tag : _ -> Just tag
-        [] -> Nothing
-    w <- focusOn tag model
+    w <- outputFocus (configViewOrder defaultConfig) output model
     pure (output, w)
 
 movesAcross :: Assertion
