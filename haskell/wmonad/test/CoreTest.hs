@@ -23,6 +23,7 @@ import WMonad.Core.Model
 import WMonad.Core.Model.Base (Model (modelGen, modelNow))
 import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Window (WindowId, WindowProps (WindowProps, propsAppId, propsTitle, propsX11))
+import WMonad.Core.Pointer (FocusClick (ClickPasses))
 import WMonad.Core.Random (Seed (..), Stream (..), streamGen, take64)
 import WMonad.Test
 import WMonad.Test.Golden (typedGolden)
@@ -220,13 +221,15 @@ bordersFromConfig = do
     flags defaultConfig{configBorders = noBorderWhenAlone} @?= [[False], [False]]
     flags defaultConfig{configLayouts = noBorders tall :| []} @?= [[False], [False]]
     -- Every placed window gets its geometry and then its border command.
-    map (map command) (drop 4 (snd (runUnlogged defaultConfig emptyModel threeWindows))) @?= [concat [[(window n, "geometry"), (window n, "border")] | n <- [3, 2, 1]]]
+    map (concatMap command) (drop 4 (snd (runUnlogged defaultConfig emptyModel threeWindows))) @?= [concat [[(window n, "geometry"), (window n, "border")] | n <- [3, 2, 1]]]
   where
-    command :: Effect -> (WindowId, String)
+    command :: Effect -> [(WindowId, String)]
     command = \case
-        SetGeometry w _ -> (w, "geometry")
-        SetBorder w _ -> (w, "border")
-        Raise w -> (w, "raise")
+        SetGeometry w _ -> [(w, "geometry")]
+        SetBorder w _ -> [(w, "border")]
+        Raise w -> [(w, "raise")]
+        Focus _ _ -> []
+        WarpPointer _ -> []
 
 -- update -----------------------------------------------------------------
 
@@ -456,7 +459,7 @@ closedWindowGone = do
                 , WindowClosed (window 1)
                 ]
         effects = snd (runUnlogged defaultConfig emptyModel events)
-    drop 4 effects @?= [[SetGeometry (window 2) screen, SetBorder (window 2) False]]
+    drop 4 effects @?= [[Focus (Just (window 2)) ClickPasses, SetGeometry (window 2) screen, SetBorder (window 2) False]]
 
 {- | Two windows open before any output, as after a KVM switch takes every
 output away. Neither is lost: each waits, and both land, in the order
@@ -469,7 +472,8 @@ noOutput = do
         waited = fst (runUnlogged defaultConfig emptyModel (take 3 events))
     windowIds waited @?= [window 1, window 2]
     assertNothing "the tags of a window that waits for an output" (tagsOf (window 1) waited)
-    take 3 effects @?= [[], [], []]
+    -- No window is placed yet, so none gets the keyboard.
+    take 3 effects @?= replicate 3 [Focus Nothing ClickPasses]
     -- Both land on the output's first tag, as if they had opened there: the later one is the master.
     windowsOn (TagId left (tagNamed "1")) model @?= Just [window 2, window 1]
     [w | SetGeometry w _ <- concat (drop 3 effects)] @?= [window 2, window 1]

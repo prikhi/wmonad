@@ -36,8 +36,9 @@ import Control.Exception (AsyncException (StackOverflow), SomeAsyncException, So
 import Control.Monad (when)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.Int (Int32)
 import Data.Kind (Type)
-import Data.List (nub, partition)
+import Data.List (find, nub, partition)
 import Data.List.NonEmpty (nonEmpty)
 import Data.Maybe (catMaybes, fromMaybe)
 import Data.Proxy (Proxy (Proxy))
@@ -46,7 +47,7 @@ import Data.Text qualified as Text
 import Data.Word (Word32, Word64)
 import Effectful (Eff, IOE, liftIO, (:>))
 import Effectful.Exception (try)
-import WMonad.Core (Config, Effect (Raise, SetBorder, SetGeometry), Event (Event), EventKind (OutputConnected, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), commands, savedState, update)
+import WMonad.Core (Config, Effect (Focus, Raise, SetBorder, SetGeometry, WarpPointer), Event (Event), EventKind (OutputConnected, PointerClicked, PointerEntered, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), commands, focusOf, savedState, update)
 import WMonad.Core.Layout (Rect (Rect, rectHeight, rectWidth, rectX, rectY))
 import WMonad.Core.Log (
     Field (Field),
@@ -62,11 +63,13 @@ import WMonad.Core.Log (
     target,
     targetText,
  )
-import WMonad.Core.Model (Model, emptyModel)
+import WMonad.Core.Model (Model, emptyModel, stampPointer)
 import WMonad.Core.Model.Tag (mkOutputId)
 import WMonad.Core.Model.Window (WindowProps (WindowProps), X11Props (X11Props), windowIdFromWire, windowIdToWire)
+import WMonad.Core.Pointer (FocusClick (ClickJustFocuses))
 import WMonad.Core.Random (Seed (Seed))
 import WMonad.Core.Time (Time (Time))
+import WMonad.Protocol.Generated.Input qualified as I
 import WMonad.Protocol.Generated.Log qualified as L
 import WMonad.Protocol.Generated.Outputs qualified as O
 import WMonad.Protocol.Generated.Session qualified as S
@@ -152,7 +155,9 @@ manage config serving cycleStart = do
         (events, translated) = runLogW (servingFilter serving) (catMaybes <$> traverse (coreEvent now) (S.manageStartEvents cycleStart))
         -- The state the last WM saved is restored after the snapshot's events.
         restored = [Event now (StateRestored saved) | Just saved <- [S.manageStartSavedState cycleStart]]
-    (model, effects, stepped) <- steps config (servingFilter serving) (events <> restored) (servingModel serving)
+        -- Where the pointer is now holds for every step of the cycle.
+        pointed = maybe id (\(I.Point x y) -> stampPointer (fromIntegral x, fromIntegral y)) (S.manageStartPointer cycleStart) (servingModel serving)
+    (model, effects, stepped) <- steps config (servingFilter serving) (events <> restored) pointed
     -- A state handed on counts as sent, so a restore that changes nothing sends nothing back.
     let lastSent = S.manageStartSavedState cycleStart <|> servingSaved serving
         ((toSave, saved), saving) = runLogW (servingFilter serving) (stateToSend config model lastSent)
@@ -277,22 +282,33 @@ sendRecords current = go startPacking Nothing []
 that throws is dropped, with its records and an error record, and the
 next starts from the model before it. The commands are those of the
 last step that ran, or, when none ran, those of the model as it stands.
+A warp is not absolute, so it goes out only once: the answer ends with
+the warp of the last step that moved the focus, if that step asked for
+one. A later step that moves the focus without a warp, as a pointer enter
+does, drops an earlier warp.
 -}
 steps :: (IOE :> es) => Config -> Filter -> [Event] -> Model -> Eff es (Model, [Effect], [LogRecord])
-steps config logFilter = go [] Nothing
+steps config logFilter = go [] Nothing Nothing
   where
-    go records latest [] model = case latest of
-        Just effects -> pure (model, effects, reverse records)
+    go records latest warp [] model = case latest of
+        Just effects -> pure (model, filter (not . isWarp) effects <> maybe [] pure warp, reverse records)
         Nothing -> do
             current <- guarded (forceStep ((model, commands config model), []))
             pure $ case current of
                 Right ((_, effects), _) -> (model, effects, reverse records)
                 Left threw -> (model, [], reverse (threw <> records))
-    go records latest (event : rest) model = do
+    go records latest warp (event : rest) model = do
         stepped <- guarded (forceStep (runLogW logFilter (update config event model)))
         case stepped of
-            Right ((model', effects), made) -> go (reverse made <> records) (Just effects) rest model'
-            Left threw -> go (threw <> records) latest rest model
+            Right ((model', effects), made) ->
+                let warp'
+                        | focusOf config model' /= focusOf config model = find isWarp effects
+                        | otherwise = warp
+                 in go (reverse made <> records) (Just effects) warp' rest model'
+            Left threw -> go (threw <> records) latest warp rest model
+    isWarp = \case
+        WarpPointer _ -> True
+        _ -> False
     -- The step's result, or the error record of its throw, newest first.
     guarded step = do
         result <- try (liftIO step)
@@ -333,17 +349,25 @@ coreEvent now event = case event of
     S.EventClockChanged _ -> do
         logWith Debug (target "wm.runtime") [] "the clock record changed; the core reads time from each cycle"
         pure Nothing
+    S.EventPointerEntered (I.Entered window) -> pure (Just (Event now (PointerEntered (windowIdFromWire window))))
+    S.EventPointerClicked (I.Clicked window) -> pure (Just (Event now (PointerClicked (windowIdFromWire window))))
   where
     coreRect (O.Rect x y w h) = Rect{rectX = fromIntegral x, rectY = fromIntegral y, rectWidth = fromIntegral w, rectHeight = fromIntegral h}
     coreProps (W.Props title appId x11) = WindowProps title appId (fmap (\(W.PropsX11 c i r) -> X11Props c i r) x11)
 
--- | The wire command of a core effect. A negative size goes out as zero.
+{- | The wire command of a core effect. A negative size goes out as zero, and
+a warp's point past the wire's range goes out at the edge of it.
+-}
 wireCommand :: Effect -> S.Command
 wireCommand effect = case effect of
     SetGeometry window rect -> S.CommandSetGeometry (W.SetGeometry (windowIdToWire window) (wireRect rect))
     SetBorder window shown -> S.CommandSetBorder (W.SetBorder (windowIdToWire window) shown)
     Raise window -> S.CommandRaise (W.Raise (windowIdToWire window))
+    Focus window click -> S.CommandFocus (I.Focus (fmap windowIdToWire window) (click == ClickJustFocuses))
+    WarpPointer (x, y) -> S.CommandWarpPointer (I.WarpPointer (I.Point (clamped x) (clamped y)))
   where
+    clamped :: Int -> Int32
+    clamped = fromIntegral . max (toInteger (minBound :: Int32)) . min (toInteger (maxBound :: Int32)) . toInteger
     wireRect Rect{rectX, rectY, rectWidth, rectHeight} =
         O.Rect (fromIntegral rectX) (fromIntegral rectY) (fromIntegral (max 0 rectWidth)) (fromIntegral (max 0 rectHeight))
 

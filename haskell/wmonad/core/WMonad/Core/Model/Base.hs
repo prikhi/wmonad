@@ -16,6 +16,7 @@ module writes those two fields except through the three writes.
 module WMonad.Core.Model.Base (
     -- * Building and writing it
     Model (modelTags, modelLayouts, modelViewedAt, modelNow, modelGen),
+    pointerAt,
     emptyModel,
     putWindow,
     putOutput,
@@ -23,6 +24,7 @@ module WMonad.Core.Model.Base (
     onSpot,
     focusSpot,
     stampTime,
+    stampPointer,
     reseed,
 
     -- * Reading it
@@ -44,7 +46,7 @@ import Data.Maybe (isJust)
 import Data.Set qualified as Set
 import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Model.Base.Internal (
-    Model (Model, modelGen, modelLayouts, modelNow, modelStoredOutputs, modelStoredWindows, modelTags, modelViewedAt),
+    Model (Model, modelGen, modelLayouts, modelNow, modelPointer, modelStoredOutputs, modelStoredWindows, modelTags, modelViewedAt),
  )
 import WMonad.Core.Model.Spot (Spot (spotFocusedAt))
 import WMonad.Core.Model.Stored (
@@ -71,6 +73,7 @@ emptyModel =
         , modelLayouts = Map.empty
         , modelViewedAt = Map.empty
         , modelNow = Time 0
+        , modelPointer = Nothing
         , modelGen = streamGen (Seed 0) LayoutStream
         }
 
@@ -147,6 +150,14 @@ focusSpot window tag model = onSpot window tag (\spot -> spot{spotFocusedAt = ne
 -- | Record the time of the event the model handles now.
 stampTime :: Time -> Model -> Model
 stampTime now model = model{modelNow = now}
+
+-- | Record where the pointer is, as the compositor said when the cycle started.
+stampPointer :: (Int, Int) -> Model -> Model
+stampPointer at model = model{modelPointer = Just at}
+
+-- | Where the pointer is, as the compositor last said, if it said.
+pointerAt :: Model -> Maybe (Int, Int)
+pointerAt = modelPointer
 
 -- | Start the model's random streams again from a seed.
 reseed :: Seed -> Model -> Model

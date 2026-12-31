@@ -70,7 +70,8 @@ answersThenExits :: (HasCallStack) => String -> Assertion
 answersThenExits role = withStandIn role $ \socket wm -> do
     fake <- joinFake socket
     answer <- assertRight "the answer to the placing cycle" =<< manageCycle fake placing
-    assertLength "the commands of the placing cycle" 2 answer
+    -- The focus on the window, its place and its border.
+    assertLength "the commands of the placing cycle" 3 answer
     close socket
     waitExitCode wm >>= (@?= ExitSuccess)
 
@@ -78,7 +79,7 @@ exitsWhileStuck :: Assertion
 exitsWhileStuck = withStandIn "run-wm-stuck" $ \socket wm -> do
     _ <- joinFake socket
     -- Sent without waiting for the answer, which never comes.
-    sendAll socket (encodeFrame (S.ManageStart 1 5 placing Nothing))
+    sendAll socket (encodeFrame (S.ManageStart 1 5 placing Nothing Nothing))
     -- Positive control: the WM is still running, stuck in its layout.
     getExitCode wm >>= assertNothing "the exit code of a WM stuck in its layout"
     close socket

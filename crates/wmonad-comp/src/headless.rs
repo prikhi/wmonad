@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use smithay::backend::input::{InputTime, KeyState};
+use smithay::backend::input::{ButtonState, InputTime, KeyState};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{EventLoop, EventSource};
 use smithay::reexports::wayland_server::Client;
@@ -253,6 +253,40 @@ impl Headless {
             comp.act(action);
         }
         action
+    }
+
+    /// Move the pointer to `x`, `y` in the layout of the outputs, as the
+    /// user moves it.
+    pub fn pointer_to(&mut self, x: f64, y: f64) {
+        self.session
+            .comp
+            .pointer_moved((x, y).into(), InputTime::now());
+    }
+
+    /// Press or release the pointer button `button`, an evdev code such
+    /// as `BTN_LEFT`'s 272.
+    pub fn button(&mut self, button: u32, pressed: bool) {
+        let state = if pressed {
+            ButtonState::Pressed
+        } else {
+            ButtonState::Released
+        };
+        self.session
+            .comp
+            .pointer_button(button, state, InputTime::now());
+    }
+
+    /// Where the pointer is, in the layout of the outputs.
+    #[must_use]
+    pub fn pointer(&self) -> (f64, f64) {
+        self.session
+            .comp
+            .seat
+            .get_pointer()
+            .map_or((0.0, 0.0), |pointer| {
+                let at = pointer.current_location();
+                (at.x, at.y)
+            })
     }
 
     /// Act as the nested backend does when its window loses the host's

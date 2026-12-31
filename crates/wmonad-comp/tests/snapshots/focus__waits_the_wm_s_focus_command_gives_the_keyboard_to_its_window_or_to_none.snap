@@ -1,0 +1,7 @@
+---
+source: crates/wmonad-comp/tests/focus.rs
+expression: two.headless.snapshot()
+---
+output headless-1 1920x1080
+  win left#1 [0,0 100x100] focused
+  win right#2 [500,0 100x100]

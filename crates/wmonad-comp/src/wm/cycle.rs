@@ -17,6 +17,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use tracing::{debug, info_span};
+use wmonad_proto::generated::input::Point;
 use wmonad_proto::generated::session::{Command, Event, ManageFinish, ManageStart};
 
 use super::deadline::Waiting;
@@ -55,6 +56,8 @@ pub struct Cycles {
     counter: CycleCounter,
     /// The state the last WM saved, which the first cycle hands on.
     handing: Option<Vec<u8>>,
+    /// Where the pointer is, as the compositor last said.
+    pointer: Option<Point>,
 }
 
 /// What an answer from the WM means.
@@ -112,6 +115,12 @@ impl Cycles {
         self.pending.push(event);
     }
 
+    /// Keep where the pointer is now, for each cycle from the next on to
+    /// carry. It starts no cycle.
+    pub const fn pointer_at(&mut self, point: Point) {
+        self.pointer = Some(point);
+    }
+
     /// Whether events wait and no cycle is in flight, so a cycle can start.
     #[must_use]
     pub const fn ready(&self) -> bool {
@@ -134,7 +143,8 @@ impl Cycles {
     /// Start a cycle at `now`, the compositor's monotonic clock, with
     /// every pending event; `None` when a cycle is in flight or no event
     /// waits. Cycles are numbered from 1 up on their counter, and the
-    /// `ManageStart` carries `now` in whole milliseconds.
+    /// `ManageStart` carries `now` in whole milliseconds and where the
+    /// pointer was last said to be.
     pub fn start(&mut self, now: Duration) -> Option<ManageStart> {
         if !self.ready() {
             return None;
@@ -146,6 +156,7 @@ impl Cycles {
             now: u64::try_from(now.as_millis()).unwrap_or(u64::MAX),
             events: mem::take(&mut self.pending),
             saved_state: self.handing.take(),
+            pointer: self.pointer,
         })
     }
 
@@ -199,6 +210,42 @@ mod tests {
         assert_eq!(
             (start.seq, start.now, start.events),
             (1, 5, vec![closed(1), closed(2)])
+        );
+    }
+
+    #[test]
+    fn each_cycle_carries_where_the_pointer_was_last_said_to_be() {
+        let mut cycles = Cycles::new();
+        cycles.push(closed(1));
+        let before = assert_some!("the cycle before any place", cycles.start(ms(5)));
+        assert_none!("the pointer before any place", before.pointer);
+        cycles.finish(
+            ManageFinish {
+                seq: before.seq,
+                commands: Vec::new(),
+                saved_state: None,
+            },
+            ms(5),
+        );
+        cycles.pointer_at(Point { x: 3, y: 4 });
+        assert!(cycles.idle(), "a place of the pointer starts no cycle");
+        cycles.push(closed(2));
+        let first = assert_some!("the next cycle", cycles.start(ms(6)));
+        assert_eq!(first.pointer, Some(Point { x: 3, y: 4 }));
+        cycles.finish(
+            ManageFinish {
+                seq: first.seq,
+                commands: Vec::new(),
+                saved_state: None,
+            },
+            ms(6),
+        );
+        cycles.push(closed(3));
+        let again = assert_some!("the cycle after it", cycles.start(ms(7)));
+        assert_eq!(
+            again.pointer,
+            Some(Point { x: 3, y: 4 }),
+            "the place stays for later cycles"
         );
     }
 

@@ -357,12 +357,16 @@ pub struct ManageStart {
     /// (docs/architecture.md section 4.4). The WM reads it after the cycle's
     /// events. Absent in every later cycle.
     pub saved_state: Option<Vec<u8>>,
+    /// Where the pointer is when the cycle starts.
+    pub pointer: Option<crate::generated::input::Point>,
 }
 
 impl Wire for ManageStart {
     fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {
         wire::map_header(
-            2 + usize::from(!self.events.is_empty()) + usize::from(self.saved_state.is_some()),
+            2 + usize::from(!self.events.is_empty())
+                + usize::from(self.saved_state.is_some())
+                + usize::from(self.pointer.is_some()),
             w,
         )?;
         wire::key(1, w)?;
@@ -377,6 +381,10 @@ impl Wire for ManageStart {
             wire::key(4, w)?;
             value.write(w)?;
         }
+        if let Some(value) = &self.pointer {
+            wire::key(5, w)?;
+            value.write(w)?;
+        }
         Ok(())
     }
 
@@ -387,6 +395,7 @@ impl Wire for ManageStart {
             now: Option<u64>,
             events: Option<Vec<Event>>,
             saved_state: Option<Vec<u8>>,
+            pointer: Option<crate::generated::input::Point>,
         }
         let mut slots = Slots::default();
         wire::entries(r, "ManageStart", |r, key| match key {
@@ -399,6 +408,12 @@ impl Wire for ManageStart {
                 "ManageStart",
                 4,
             ),
+            5 => wire::set(
+                &mut slots.pointer,
+                <crate::generated::input::Point>::read(r)?,
+                "ManageStart",
+                5,
+            ),
             _ => wire::skip(r),
         })?;
         Ok(Self {
@@ -406,6 +421,7 @@ impl Wire for ManageStart {
             now: wire::required(slots.now, "ManageStart", "now", 2)?,
             events: slots.events.unwrap_or_default(),
             saved_state: slots.saved_state,
+            pointer: slots.pointer,
         })
     }
 }
@@ -437,6 +453,10 @@ pub enum Event {
     ClockChanged(ClockChanged),
     /// A window's title or app id changed.
     WindowChanged(crate::generated::windows::Changed),
+    /// The user moved the pointer into a window.
+    PointerEntered(crate::generated::input::Entered),
+    /// The user pressed a pointer button on a window.
+    PointerClicked(crate::generated::input::Clicked),
 }
 
 impl Event {
@@ -451,6 +471,7 @@ impl Event {
             | Self::WindowClosed(_)
             | Self::ClockChanged(_) => 0,
             Self::WindowChanged(_) => 1,
+            Self::PointerEntered(_) | Self::PointerClicked(_) => 3,
         }
     }
 }
@@ -483,6 +504,16 @@ impl Wire for Event {
                 wire::key(5, w)?;
                 value.write(w)
             }
+            Self::PointerEntered(value) => {
+                wire::map_header(1, w)?;
+                wire::key(6, w)?;
+                value.write(w)
+            }
+            Self::PointerClicked(value) => {
+                wire::map_header(1, w)?;
+                wire::key(7, w)?;
+                value.write(w)
+            }
         }
     }
 
@@ -494,6 +525,8 @@ impl Wire for Event {
             3 => Self::WindowClosed(<crate::generated::windows::Closed>::read(r)?),
             4 => Self::ClockChanged(<ClockChanged>::read(r)?),
             5 => Self::WindowChanged(<crate::generated::windows::Changed>::read(r)?),
+            6 => Self::PointerEntered(<crate::generated::input::Entered>::read(r)?),
+            7 => Self::PointerClicked(<crate::generated::input::Clicked>::read(r)?),
             key => {
                 return Err(DecodeError::UnknownVariant {
                     message: "Event",
@@ -598,6 +631,10 @@ pub enum Command {
     SetBorder(crate::generated::windows::SetBorder),
     /// Put a window above the other windows of its output.
     Raise(crate::generated::windows::Raise),
+    /// Give the keyboard to a window, or to no window.
+    Focus(crate::generated::input::Focus),
+    /// Move the pointer.
+    WarpPointer(crate::generated::input::WarpPointer),
 }
 
 impl Command {
@@ -608,6 +645,7 @@ impl Command {
     pub const fn since(&self) -> u32 {
         match self {
             Self::SetGeometry(_) | Self::SetBorder(_) | Self::Raise(_) => 0,
+            Self::Focus(_) | Self::WarpPointer(_) => 3,
         }
     }
 }
@@ -630,6 +668,16 @@ impl Wire for Command {
                 wire::key(3, w)?;
                 value.write(w)
             }
+            Self::Focus(value) => {
+                wire::map_header(1, w)?;
+                wire::key(4, w)?;
+                value.write(w)
+            }
+            Self::WarpPointer(value) => {
+                wire::map_header(1, w)?;
+                wire::key(5, w)?;
+                value.write(w)
+            }
         }
     }
 
@@ -639,6 +687,8 @@ impl Wire for Command {
             1 => Self::SetGeometry(<crate::generated::windows::SetGeometry>::read(r)?),
             2 => Self::SetBorder(<crate::generated::windows::SetBorder>::read(r)?),
             3 => Self::Raise(<crate::generated::windows::Raise>::read(r)?),
+            4 => Self::Focus(<crate::generated::input::Focus>::read(r)?),
+            5 => Self::WarpPointer(<crate::generated::input::WarpPointer>::read(r)?),
             key => {
                 return Err(DecodeError::UnknownVariant {
                     message: "Command",

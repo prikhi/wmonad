@@ -23,8 +23,8 @@ use wayland_client::DispatchError;
 use wayland_client::backend::WaylandError;
 use wayland_client::backend::protocol::ProtocolError;
 use wayland_client::protocol::{
-    wl_buffer, wl_callback, wl_compositor, wl_data_offer, wl_keyboard, wl_registry, wl_seat,
-    wl_shm, wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface,
+    wl_buffer, wl_callback, wl_compositor, wl_data_offer, wl_keyboard, wl_pointer, wl_registry,
+    wl_seat, wl_shm, wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum};
 use wayland_protocols::wp::presentation_time::client::{wp_presentation, wp_presentation_feedback};
@@ -110,6 +110,14 @@ pub struct Seen {
     pub dmabuf_formats: Vec<u32>,
     /// Each pixel format `wl_shm` said it takes, in order.
     pub shm_formats: Vec<wl_shm::Format>,
+    /// The surface that has the keyboard, as the last `enter` or `leave`
+    /// of the keyboard said.
+    pub keyboard_focus: Option<wl_surface::WlSurface>,
+    /// Each pointer button pressed on one of its surfaces, as its evdev
+    /// code, in order.
+    pub buttons: Vec<u32>,
+    /// Each pointer button released, in order.
+    pub buttons_released: Vec<u32>,
 }
 
 impl Seen {
@@ -199,9 +207,13 @@ impl Dispatch<wl_seat::WlSeat, ()> for Seen {
         if let wl_seat::Event::Capabilities {
             capabilities: WEnum::Value(caps),
         } = event
-            && caps.contains(wl_seat::Capability::Keyboard)
         {
-            proxy.get_keyboard(qhandle, ());
+            if caps.contains(wl_seat::Capability::Keyboard) {
+                proxy.get_keyboard(qhandle, ());
+            }
+            if caps.contains(wl_seat::Capability::Pointer) {
+                proxy.get_pointer(qhandle, ());
+            }
         }
     }
 }
@@ -230,7 +242,32 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Seen {
             wl_keyboard::Event::Modifiers { mods_depressed, .. } => {
                 state.mods_depressed = mods_depressed;
             }
+            wl_keyboard::Event::Enter { surface, .. } => state.keyboard_focus = Some(surface),
+            wl_keyboard::Event::Leave { .. } => state.keyboard_focus = None,
             _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_pointer::WlPointer, ()> for Seen {
+    fn event(
+        state: &mut Self,
+        _: &wl_pointer::WlPointer,
+        event: wl_pointer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_pointer::Event::Button {
+            button,
+            state: WEnum::Value(pressed),
+            ..
+        } = event
+        {
+            match pressed {
+                wl_pointer::ButtonState::Pressed => state.buttons.push(button),
+                _ => state.buttons_released.push(button),
+            }
         }
     }
 }
@@ -465,6 +502,37 @@ impl Client {
             Some(&(width, height)) if width > 0 && height > 0 => (width, height),
             _ => fallback,
         };
+        self.show_buffer(&surface, width, height);
+        self.roundtrip();
+        DrawnWindow { surface, toplevel }
+    }
+
+    /// Open one xdg toplevel of the app `app_id` on the headless
+    /// compositor, and show a buffer of `width` by `height` in it, so
+    /// that it takes up room and the pointer can be over it.
+    ///
+    /// # Panics
+    ///
+    /// When the buffer's memory cannot be made, or either side fails to
+    /// dispatch.
+    #[track_caller]
+    pub fn open_drawn_app(
+        &mut self,
+        headless: &mut Headless,
+        app_id: &str,
+        (width, height): (i32, i32),
+    ) -> DrawnWindow {
+        let (surface, toplevel) = self.create_toplevel(Some(app_id));
+        self.exchange(headless);
+        self.show_buffer(&surface, width, height);
+        self.exchange(headless);
+        DrawnWindow { surface, toplevel }
+    }
+
+    /// Show a new buffer of `width` by `height` on `surface`, with a
+    /// frame callback asked for, and commit it.
+    #[track_caller]
+    fn show_buffer(&mut self, surface: &wl_surface::WlSurface, width: i32, height: i32) {
         let stride = width * 4;
         let bytes = stride * height;
         let memory = assert_ok!(
@@ -490,8 +558,6 @@ impl Client {
         surface.frame(&queue, ());
         surface.commit();
         self.buffers.push((memory, pool, buffer));
-        self.roundtrip();
-        DrawnWindow { surface, toplevel }
     }
 
     /// Draw `window`'s next frame on the compositor in another process: its

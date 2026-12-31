@@ -3,5 +3,5 @@ source: crates/wmonad-comp/tests/headless.rs
 expression: headless.snapshot()
 ---
 output headless-1 1920x1080
-  win high#1 [500,0 100x100] focused
+  win high#1 [500,0 100x100]
   win low#2 [0,300 100x100]
