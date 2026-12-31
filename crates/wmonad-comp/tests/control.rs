@@ -253,7 +253,7 @@ fn control_version_names_the_compositor_version() {
 
 #[test]
 fn control_version_names_the_joined_wm_s_agreed_version_and_build() {
-    let mut fixture = Fixture::new();
+    let mut fixture = Fixture::with_clock(FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
     // Agreed on 1.0, below this build's newest minor, so the reply names
     // the agreed version, not this side's.
     let (mut agreed, _wm) = FakeWm::agreed_at(0, Vec::new());
@@ -268,7 +268,7 @@ fn control_version_names_the_joined_wm_s_agreed_version_and_build() {
 
 #[test]
 fn control_version_names_the_wm_that_joined_last() {
-    let mut fixture = Fixture::new();
+    let mut fixture = Fixture::with_clock(FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
     let mut built = |build: &str| {
         let (mut agreed, wm) = FakeWm::agreed(Vec::new());
         agreed.build = Some(build.to_owned());
@@ -288,7 +288,7 @@ fn control_version_names_the_wm_that_joined_last() {
 
 #[test]
 fn control_version_names_a_supervised_wm_after_its_hello() {
-    let mut fixture = Fixture::new();
+    let mut fixture = Fixture::with_clock(FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
     fixture
         .headless
         .supervise_wm(FakeWmProgram::hello(vec![version(1, 0)]).command());
@@ -676,7 +676,7 @@ fn wm_part(control: &mut Control, headless: &mut Headless) -> Option<Value> {
 /// A fixture with a fake WM joined, its hello naming no build.
 #[track_caller]
 fn with_joined_wm() -> (Fixture, FakeWm) {
-    let mut fixture = Fixture::new();
+    let mut fixture = Fixture::with_clock(FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
     let wm = FakeWm::join(&mut fixture.headless);
     (fixture, wm)
 }

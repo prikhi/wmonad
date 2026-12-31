@@ -93,8 +93,8 @@ impl Fixture {
         Self::with_clock(SystemClock::new())
     }
 
-    /// [`Fixture::new`], with the compositor timing its recorder and its
-    /// supervised WMs on `clock`.
+    /// [`Fixture::new`], with the compositor timing its recorder, its
+    /// supervised WMs and every WM that joins on `clock`.
     ///
     /// # Panics
     ///

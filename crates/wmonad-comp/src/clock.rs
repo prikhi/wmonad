@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 
-/// Where the hub reads the time.
+/// Where the compositor reads the time.
 pub trait Clock: Send + Sync + 'static {
-    /// Monotonic time since the hub started.
+    /// Monotonic time since the clock started.
     fn mono(&self) -> Duration;
     /// The wall time now.
     fn wall(&self) -> Timestamp;
