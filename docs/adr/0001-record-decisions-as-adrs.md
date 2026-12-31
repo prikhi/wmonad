@@ -58,4 +58,4 @@ nothing marks one of them as the current word on a subject.
 ## Amendments
 
 - 2026-12-30: names the check `xtask check adr`, a mode of the check
-  registry since ADR 0037 (#651).
+  registry since ADR 0037 (#726).

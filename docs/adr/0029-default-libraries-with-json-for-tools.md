@@ -120,4 +120,4 @@ reads.
   in the M0 retro. It is now the live list in `docs/agents/ref/libraries.md`,
   where a new need adds its row in a rule-file pull request (#679).
 - 2026-12-30: the Evidence names the ADR that holds each of ADR 0024's
-  rows, in place of saying that ADR 0024's Evidence holds (#651).
+  rows, in place of saying that ADR 0024's Evidence holds (#726).

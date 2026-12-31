@@ -93,4 +93,4 @@ compositor keeps the process ID that the display manager started.
   state with no per-window states, as the owner ruled on #49 ("one
   opaque-to-the-compositor state blob makes sense").
 - 2026-12-30: accepted. ADR 0040's measured cycle replaces the thin
-  evidence that waited on spike #149 (#651).
+  evidence that waited on spike #149 (#726).

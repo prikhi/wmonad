@@ -57,4 +57,4 @@ from the start.
 ## Amendments
 
 - 2026-12-30: names the check `xtask check rule-history`, a mode of the
-  check registry since ADR 0037 (#651).
+  check registry since ADR 0037 (#726).
