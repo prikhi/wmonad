@@ -45,7 +45,7 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
 import Data.Set qualified as Set
 import WMonad.Core.IndexedMap qualified as IndexedMap
-import WMonad.Core.Model.Base (Model (modelTags, modelViewedAt), aboveAll, deleteWindow, focusOn, modelOutputs, modelWindows, nextFocus, onSpot, putWindow, tagWindows, viewedOn, windowsOn)
+import WMonad.Core.Model.Base (Model (modelTags, modelViewedAt), aboveAll, deleteWindow, focusOn, focusSpot, modelOutputs, modelWindows, nextFocus, onSpot, putWindow, tagWindows, viewedOn, windowsOn)
 import WMonad.Core.Model.Choice (
     Arrival (arrivalFocus, arrivalPlace),
     Arriving (Arriving, arrivingAfter, arrivingBefore, arrivingFocus, arrivingProps, arrivingWindow),
@@ -85,7 +85,7 @@ focusWindow tag window model = case windowsOn tag model of
     Nothing -> Left (FocusNoTag tag)
     Just windows
         | window `notElem` windows -> Left (FocusNotOnTag window tag)
-        | otherwise -> Right (onSpot window tag (\spot -> spot{spotFocusedAt = nextFocus tag model}) model)
+        | otherwise -> Right (focusSpot window tag model)
 
 -- | Why a window cannot be put into the model.
 type InsertError :: Type
@@ -198,7 +198,7 @@ passFocus departure window tag model
         Just recent ->
             let (before, after) = break ((== window) . fst) (mapMaybe known (tagWindows tag model))
                 picked = departurePick departure Leaving{leavingBefore = before, leavingAfter = drop 1 after, leavingRecent = recent, leavingProps = snd}
-             in onSpot (fst picked) tag (\spot -> spot{spotFocusedAt = nextFocus tag model}) model
+             in focusSpot (fst picked) tag model
   where
     known other = (other,) . windowProps <$> IndexedMap.lookup other (modelWindows model)
 

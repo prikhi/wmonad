@@ -21,6 +21,7 @@ module WMonad.Core.Model.Base (
     putOutput,
     deleteWindow,
     onSpot,
+    focusSpot,
     stampTime,
     reseed,
 
@@ -44,7 +45,7 @@ import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Model.Base.Internal (
     Model (Model, modelGen, modelLayouts, modelNow, modelStoredOutputs, modelStoredWindows, modelTags, modelViewedAt),
  )
-import WMonad.Core.Model.Spot (Spot)
+import WMonad.Core.Model.Spot (Spot (spotFocusedAt))
 import WMonad.Core.Model.Stored (
     Home (homeOutput, homeSpots),
     Output (outputViews),
@@ -130,6 +131,10 @@ onSpot window tag change model = case IndexedMap.lookup window (modelWindows mod
         | homeOutput home == tagOutput tag ->
             putWindow window known{windowPlacement = Placed home{homeSpots = NonEmptyMap.adjust change (tagName tag) (homeSpots home)}} model
     _ -> model
+
+-- | Give a tag's focus to a window on it. A window that is not on the tag changes nothing.
+focusSpot :: WindowId -> TagId -> Model -> Model
+focusSpot window tag model = onSpot window tag (\spot -> spot{spotFocusedAt = nextFocus tag model}) model
 
 -- | Record the time of the event the model handles now.
 stampTime :: Time -> Model -> Model

@@ -14,6 +14,7 @@ choice and by 'noBorders' on a layout.
 module WMonad.Core.Layout (
     -- * Rectangles
     Rect (..),
+    rectMiddle,
 
     -- * Tiling parameters
     MasterRatio,
@@ -98,6 +99,10 @@ data Rect = Rect
     -- ^ The height, zero or more.
     }
     deriving stock (Eq, Show)
+
+-- | A rectangle's middle in whole pixels, rounded toward the top left.
+rectMiddle :: Rect -> (Int, Int)
+rectMiddle Rect{rectX, rectY, rectWidth, rectHeight} = (rectX + div rectWidth 2, rectY + div rectHeight 2)
 
 -- | The share of the screen the master windows take, above 0 and below 1.
 type MasterRatio :: Type

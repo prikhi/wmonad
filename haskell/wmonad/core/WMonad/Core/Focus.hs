@@ -36,7 +36,7 @@ import Data.Text qualified as Text
 import WMonad.Core (Config (configOutputOrder, configViewOrder), Shown (shownFrames, shownRaised), shownOn)
 import WMonad.Core.Act (Act, getConfig, getModel, putModel)
 import WMonad.Core.ChoiceName (ChoiceName, builtIn)
-import WMonad.Core.Layout (Frame (frameRect), Rect (Rect, rectHeight, rectWidth, rectX, rectY))
+import WMonad.Core.Layout (Frame (frameRect), Rect (rectHeight, rectWidth, rectX, rectY), rectMiddle)
 import WMonad.Core.Log (Field (Field), Level (Warn), Value (TextValue), logWith, target)
 import WMonad.Core.Model (
     Model,
@@ -125,7 +125,7 @@ byLine = Nearness{nearnessName = builtIn "line", nearnessPick = pick}
     score :: Toward w -> Rect -> Maybe Int
     score toward other =
         let from = towardFrom toward
-            (middleX, middleY) = middleOf from
+            (middleX, middleY) = rectMiddle from
             holds :: Int -> Int -> Int -> Bool
             holds lo size at = lo <= at && at <= lo + size
          in case towardHeading toward of
@@ -159,11 +159,11 @@ byCenter = Nearness{nearnessName = builtIn "center", nearnessPick = pick}
         (next, ordered)
             | backward = (reverse (towardBefore toward), reverse (towardBefore toward <> towardAfter toward))
             | otherwise = (towardAfter toward, towardBefore toward <> towardAfter toward)
-        same other = middleOf other == middleOf (towardFrom toward)
+        same other = rectMiddle other == rectMiddle (towardFrom toward)
         -- The middle relative to the focused one's, turned so the heading points right.
         turned other =
-            let (x, y) = middleOf other
-                (fromX, fromY) = middleOf (towardFrom toward)
+            let (x, y) = rectMiddle other
+                (fromX, fromY) = rectMiddle (towardFrom toward)
                 (dx, dy) = (x - fromX, y - fromY)
              in case heading of
                     Rightward -> (dx, dy)
@@ -241,10 +241,6 @@ nearest score = fmap snd . foldl better Nothing
         (Nothing, _) -> best
         (Just s, Just (b, _)) | b <= s -> best
         (Just s, _) -> Just (s, w)
-
--- | A rectangle's middle in whole pixels, rounded toward the top left.
-middleOf :: Rect -> (Int, Int)
-middleOf Rect{rectX, rectY, rectWidth, rectHeight} = (rectX + div rectWidth 2, rectY + div rectHeight 2)
 
 {- | Give the focus to the window that the 'Nearness' picks in the heading,
 among the windows that every output shows. In a layout that stacks, an
