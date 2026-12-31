@@ -259,28 +259,50 @@ pub fn signal_read(status: &str, signal: i32) -> Option<SignalRead> {
 /// If the poll fails.
 #[track_caller]
 pub fn readable(fd: &impl AsFd, wait: Duration) -> bool {
-    let timeout = Timespec {
-        tv_sec: i64::try_from(wait.as_secs()).unwrap_or(i64::MAX),
-        tv_nsec: i64::from(wait.subsec_nanos()),
-    };
+    let timeout = timespec(wait);
     let mut fds = [PollFd::new(fd, PollFlags::IN)];
     poll(&mut fds, Some(&timeout)).expect("poll the descriptor");
     !fds[0].revents().is_empty()
 }
 
+/// `wait` as the timeout [`readable`] polls with: all of it, its
+/// nanoseconds included. A wait past the timeout's seconds is cut to them.
+#[must_use]
+pub fn timespec(wait: Duration) -> Timespec {
+    Timespec {
+        tv_sec: i64::try_from(wait.as_secs()).unwrap_or(i64::MAX),
+        tv_nsec: i64::from(wait.subsec_nanos()),
+    }
+}
+
 /// The number of `ppoll`, the system call that [`readable`] waits in, as
 /// the kernel's `/proc` names it.
 #[cfg(target_arch = "x86_64")]
-const PPOLL: &str = "271";
+const PPOLL: u32 = 271;
 /// The number of `ppoll`, the system call that [`readable`] waits in, as
 /// the kernel's `/proc` names it.
 #[cfg(target_arch = "aarch64")]
-const PPOLL: &str = "73";
+const PPOLL: u32 = 73;
 
 /// The thread that calls this, as [`polling`] takes it.
 #[must_use]
 pub fn this_thread() -> Pid {
     rustix::thread::gettid()
+}
+
+/// The number of the system call that `thread`, of this process, is
+/// blocked in now; none while it runs, or waits outside a system call.
+///
+/// # Panics
+///
+/// When the kernel does not say what the thread is doing.
+#[must_use]
+#[track_caller]
+pub fn blocked_in(thread: Pid) -> Option<u32> {
+    let path = format!("/proc/self/task/{}/syscall", thread.as_raw_pid());
+    let call = std::fs::read_to_string(&path).expect("the thread's system call, from /proc");
+    // A number while it is blocked in a system call, else -1 or `running`.
+    call.split_whitespace().next()?.parse().ok()
 }
 
 /// Whether `thread`, of this process, is blocked in the wait of
@@ -289,12 +311,9 @@ pub fn this_thread() -> Pid {
 ///
 /// # Panics
 ///
-/// When the kernel does not say which system call the thread is in.
+/// When the kernel does not say what the thread is doing.
 #[must_use]
 #[track_caller]
 pub fn polling(thread: Pid) -> bool {
-    let path = format!("/proc/self/task/{}/syscall", thread.as_raw_pid());
-    let call = std::fs::read_to_string(&path).expect("the thread's system call, from /proc");
-    // A number while it is blocked in a system call, else -1 or `running`.
-    call.split_whitespace().next() == Some(PPOLL)
+    blocked_in(thread) == Some(PPOLL)
 }

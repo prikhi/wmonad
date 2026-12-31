@@ -12,6 +12,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use jiff::Timestamp;
+use rustix::event::Timespec;
 use rustix::fs::inotify::WatchFlags;
 use serde_json::json;
 use tempfile::TempDir;
@@ -29,7 +30,8 @@ use wmonad_test_support::control::Control;
 use wmonad_test_support::fs::{make_dir, mode, watch_folder};
 use wmonad_test_support::keys::{A, ENTER, Key, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
 use wmonad_test_support::process::{
-    Running, SignalRead, TEST_TZ, cleared_command, polling, signal_read, status_mask, this_thread,
+    Running, SignalRead, TEST_TZ, blocked_in, cleared_command, polling, signal_read, status_mask,
+    this_thread, timespec,
 };
 use wmonad_test_support::turns::{finished, finished_within, until_filled, until_filled_within};
 use wmonad_test_support::wm::FakeWm;
@@ -125,6 +127,37 @@ fn waits_a_bounded_exit_wait_ends_while_a_child_still_runs() {
         .spawn();
     let mut running = Running::new(assert_ok!("start cat", child));
     assert_eq!(running.exited_within(Duration::from_millis(200)), None);
+}
+
+#[test]
+fn a_bounded_wait_polls_for_all_of_its_time() {
+    let at = |tv_sec, tv_nsec| Timespec { tv_sec, tv_nsec };
+    assert_eq!(timespec(Duration::from_millis(200)), at(0, 200_000_000));
+    assert_eq!(timespec(Duration::new(3, 7)), at(3, 7));
+    assert_eq!(timespec(Duration::MAX), at(i64::MAX, 999_999_999));
+}
+
+#[test]
+fn waits_a_thread_blocked_outside_a_poll_is_not_polling() {
+    let (mut reader, writer) = assert_ok!("a socket pair", UnixStream::pair());
+    let (tid_tx, tid_rx) = mpsc::channel();
+    let blocked = std::thread::spawn(move || {
+        assert_ok!("send the reader's thread", tid_tx.send(this_thread()));
+        // Blocks in read until the writer closes.
+        let mut byte = [0; 1];
+        assert_ok!("the read that ends at the close", reader.read(&mut byte))
+    });
+    let thread = assert_ok!("the reader's thread", tid_rx.recv());
+    let call = until_filled("the reader blocked in a system call", &mut None, |call| {
+        *call = blocked_in(thread);
+    });
+    let polled = polling(thread);
+    drop(writer);
+    assert_eq!(assert_ok!("the reader", blocked.join()), 0);
+    assert!(
+        !polled,
+        "a thread blocked in system call {call} reads as polling"
+    );
 }
 
 #[test]
