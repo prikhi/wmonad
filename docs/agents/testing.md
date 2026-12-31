@@ -61,7 +61,9 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
 - Assert an order only where the code guarantees one. A hash map's or
   hash set's iteration, readiness order and concurrent arrivals have
   none: compare their elements (`assertSameElements`,
-  `assert_same_elements`).
+  `assert_same_elements`). An order by time holds only where the times
+  differ: advance the fake clock between the events. Sorting by times
+  that can be equal before an equality assertion gives no stable order.
 - A coverage floor (hedgehog's `cover`) never fails by the draw alone.
   Measure its rate with `--hedgehog-tests 10000`. Then pick a floor that a
   run of 100 cases misses less than once in 100,000 runs, by the binomial

@@ -12,7 +12,10 @@ use std::time::{Duration, Instant};
 
 use rustix::fs::inotify;
 
-use crate::control::WatchedRuntime;
+use serde_json::Value;
+
+use crate::client::Client;
+use crate::control::{Control, WatchedRuntime};
 use crate::process::{Running, readable};
 
 /// How long one wait on the watch lasts before the wait checks that the
@@ -164,6 +167,86 @@ impl Binary {
         self.running.wait()
     }
 
+    /// Send `line` on `control` to this compositor and return its reply,
+    /// waiting up to `wait` for it.
+    ///
+    /// # Panics
+    ///
+    /// At the deadline, or when the compositor closes the connection,
+    /// with the compositor's state and its stderr, after waiting up to
+    /// `exit_wait` for it to exit and say why. `extra` adds what the
+    /// caller knows after its stderr, such as a host's stderr; an empty
+    /// string adds nothing.
+    #[track_caller]
+    pub fn ask_waiting(
+        &mut self,
+        control: &mut Control,
+        line: &str,
+        wait: Duration,
+        exit_wait: Duration,
+        extra: impl FnOnce() -> String,
+    ) -> Value {
+        self.with_failure_report(exit_wait, extra, || control.ask_waiting(line, wait))
+    }
+
+    /// A Wayland client of this compositor whose socket is at `path`,
+    /// once it has seen the globals, waiting up to `wait` for the first
+    /// roundtrip.
+    ///
+    /// # Panics
+    ///
+    /// At the deadline, or when the connection fails, with the
+    /// compositor's state and its stderr, after waiting up to `exit_wait`
+    /// for it to exit and say why. `extra` adds what the caller knows
+    /// after its stderr; an empty string adds nothing.
+    #[must_use]
+    #[track_caller]
+    pub fn connect_waiting(
+        &mut self,
+        path: &Path,
+        wait: Duration,
+        exit_wait: Duration,
+        extra: impl FnOnce() -> String,
+    ) -> Client {
+        self.with_failure_report(exit_wait, extra, || Client::connect_to_waiting(path, wait))
+    }
+
+    /// Run `work` and, when it panics, panic with its message, then this
+    /// compositor's state and its stderr, plus `extra`.
+    #[track_caller]
+    fn with_failure_report<T>(
+        &mut self,
+        exit_wait: Duration,
+        extra: impl FnOnce() -> String,
+        work: impl FnOnce() -> T,
+    ) -> T {
+        // A match, not a closure: the panic names the test's line.
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
+            Ok(value) => value,
+            Err(payload) => {
+                let report = self.failure_report(exit_wait, extra);
+                panic!("{}\n{report}", panic_message(payload.as_ref()))
+            }
+        }
+    }
+
+    /// The report for a wait that failed: whether this compositor still
+    /// runs or went away, with its stderr, after waiting up to
+    /// `exit_wait` for it to exit and say why, plus `extra`.
+    fn failure_report(&mut self, exit_wait: Duration, extra: impl FnOnce() -> String) -> String {
+        let how = self.exited_within(exit_wait).map_or_else(
+            || "still runs".to_owned(),
+            |status| format!("went away ({status})"),
+        );
+        let mut report = format!("the compositor {how}; its stderr:\n{}", self.stderr());
+        let extra = extra();
+        if !extra.is_empty() {
+            report.push('\n');
+            report.push_str(&extra);
+        }
+        report
+    }
+
     /// What the compositor wrote to its stderr so far, for a failure's
     /// message.
     #[must_use]
@@ -255,4 +338,17 @@ fn socket_in(dir: &Path) -> Option<PathBuf> {
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .find(|path| path.extension().is_some_and(|ext| ext == "sock"))
+}
+
+/// The message a panic carried: its text, or a note that it carried none.
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| {
+            payload
+                .downcast_ref::<&str>()
+                .map(|text| (*text).to_owned())
+        })
+        .unwrap_or_else(|| "the wait panicked with no message".to_owned())
 }

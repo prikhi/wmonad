@@ -38,13 +38,16 @@ hook and in `just check-fast`.
 
 ## When a file grows
 
-1. Delete prose that a check now enforces.
-2. Merge rules that say the same thing.
-3. Move long examples and background to `docs/agents/ref/<topic>.md`,
+1. Ask whether the file still holds one task. If it holds two, split it
+   by task into a new `docs/agents/<topic>.md` and add a row to the
+   table in `AGENTS.md`. Split by what an agent is doing ("editing the
+   backend"), not by kind of rule.
+2. Delete prose that a check now enforces.
+3. Merge rules that say the same thing.
+4. Move long examples and background to `docs/agents/ref/<topic>.md`,
    leaving one line that links to it.
-4. Still too long: split it by task into a new `docs/agents/<topic>.md`
-   and add a row to the table in `AGENTS.md`. Split by what an agent is
-   doing ("editing the backend"), not by kind of rule.
+5. Still too long with one task: split that task into smaller ones the
+   same way.
 
 ## At each milestone's close
 

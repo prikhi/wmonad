@@ -71,7 +71,9 @@ pub fn run(
     chords: ReservedChords,
     signals: impl EventSource<Event = &'static str, Metadata = (), Ret = ()> + 'static,
 ) -> Result<(), NestedError> {
-    let (mut event_loop, mut session) = serve::start(chords, NestedError::Wayland)?;
+    let clock: std::sync::Arc<dyn crate::log::Clock> =
+        std::sync::Arc::new(crate::log::SystemClock::new());
+    let (mut event_loop, mut session) = serve::start(chords, NestedError::Wayland, clock)?;
     let handle = event_loop.handle();
     let served = serve(
         &handle,

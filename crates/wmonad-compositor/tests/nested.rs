@@ -18,7 +18,6 @@ use serde_json::json;
 use test_assert::{assert_ok, assert_some, assert_that, hint};
 use wmonad_comp::log::{Draft, Level, Value};
 use wmonad_test_support::binary::{Binary, wayland_socket};
-use wmonad_test_support::client::Client;
 use wmonad_test_support::control::Control;
 use wmonad_test_support::log::{field, read_session_log, session_log_file};
 use wmonad_test_support::wm::FakeWmProgram;
@@ -41,12 +40,14 @@ const WINDOWS: usize = 20;
 /// bound of 1 ms.
 const DRAWS_PER_CYCLE: u64 = 2;
 
-/// How long a start or a reply may take: far above what each takes, and
-/// all of them together below the harness's 30 s for a `waits_` test.
+/// How long a start or a reply may take: far above what each takes. A
+/// hang in one wait leaves the others their usual time, so the hung one
+/// and the exit wait after it end below the harness's 30 s for a
+/// `waits_` test.
 const WAIT: Duration = Duration::from_secs(10);
 
-/// How long a compositor that answered nothing may take to exit and say
-/// why, before the test reads its stderr anyway.
+/// How long a compositor whose wait failed may take to exit and say why,
+/// before the test reads its stderr anyway.
 const EXIT_WAIT: Duration = Duration::from_secs(5);
 
 /// The WM, when the test starts this binary as one; else nothing.
@@ -56,10 +57,29 @@ fn role_the_wm() {
     let _played = serve_as_wm();
 }
 
-/// Send `request` on `control` and return its reply.
+/// Send `request` on `control` to `compositor`, which runs on `host`,
+/// and return its reply. A wait that fails reports the compositor's
+/// state and stderr, then the host's.
 #[track_caller]
-fn ask(control: &mut Control, request: &serde_json::Value) -> serde_json::Value {
-    control.ask_waiting(&request.to_string(), WAIT)
+fn ask(
+    compositor: &mut Binary,
+    host: &Host,
+    control: &mut Control,
+    request: &serde_json::Value,
+) -> serde_json::Value {
+    compositor.ask_waiting(control, &request.to_string(), WAIT, EXIT_WAIT, || {
+        host_note(host)
+    })
+}
+
+/// What a failed wait adds about the host: its stderr, and whether
+/// `LD_LIBRARY_PATH` is set.
+fn host_note(host: &Host) -> String {
+    format!(
+        "the host's stderr:\n{}\nLD_LIBRARY_PATH set: {}",
+        host.stderr(),
+        std::env::var_os("LD_LIBRARY_PATH").is_some()
+    )
 }
 
 /// The `took_us` of each record among `records` that says `message`, in
@@ -108,7 +128,13 @@ impl Host {
     fn holds_the_nested_window(&mut self) {
         if let Self::Wayland(host) = self {
             let mut control = Control::connect(&host.socket(WAIT));
-            let state = ask(&mut control, &json!({"request": "dump-state"}));
+            let state = host.ask_waiting(
+                &mut control,
+                &json!({"request": "dump-state"}).to_string(),
+                WAIT,
+                EXIT_WAIT,
+                String::new,
+            );
             let titles: Vec<&serde_json::Value> = state["windows"]
                 .as_array()
                 .into_iter()
@@ -163,41 +189,36 @@ fn reads_the_wm_answer_between_frames(mut host: Host) {
     // The control socket listens before the window opens: a compositor
     // whose window cannot open drops the connection, and its stderr says
     // why.
-    let set = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        ask(
-            &mut control,
-            &json!({"request": "log-level", "set": "comp.wm.cycle=debug,comp.nested=trace"}),
-        )
-    }))
-    .unwrap_or_else(|_| {
-        // A compositor that hangs never exits, so the wait is bounded; one
-        // whose window cannot open closes the connection first and writes
-        // why just after. Dropping it at the panic kills it.
-        let how = compositor.exited_within(EXIT_WAIT).map_or_else(
-            || "still runs and answered nothing".to_owned(),
-            |status| format!("went away ({status})"),
-        );
-        panic!(
-            "the compositor {how}; its stderr:\n{}\nthe host's stderr:\n{}\nLD_LIBRARY_PATH set: {}",
-            compositor.stderr(),
-            host.stderr(),
-            std::env::var_os("LD_LIBRARY_PATH").is_some()
-        )
-    });
+    let set = ask(
+        &mut compositor,
+        &host,
+        &mut control,
+        &json!({"request": "log-level", "set": "comp.wm.cycle=debug,comp.nested=trace"}),
+    );
     assert_eq!(set["reply"], "log-level", "{set}");
 
-    let mut client = Client::connect_to(&wayland_socket(&socket));
+    let mut client = compositor.connect_waiting(&wayland_socket(&socket), WAIT, EXIT_WAIT, || {
+        host_note(&host)
+    });
     let settled = json!({"request": "settled"});
     for _ in 0..WINDOWS {
         client.open_drawn_window((640, 480));
-        assert_eq!(ask(&mut control, &settled), json!({"reply": "settled"}));
+        assert_eq!(
+            ask(&mut compositor, &host, &mut control, &settled),
+            json!({"reply": "settled"})
+        );
     }
     // The last window's frame comes with the next frame drawn.
     client.wait_until(WAIT, |seen| seen.frames >= WINDOWS);
     let frames = client.seen().frames;
     host.holds_the_nested_window();
     assert_eq!(
-        ask(&mut control, &json!({"request": "quit"}))["reply"],
+        ask(
+            &mut compositor,
+            &host,
+            &mut control,
+            &json!({"request": "quit"})
+        )["reply"],
         "quit"
     );
     let status = assert_ok!("the compositor's exit", compositor.wait());

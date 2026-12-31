@@ -15,6 +15,7 @@ use serde_json::Value;
 use tempfile::TempDir;
 use test_assert::{assert_ok, assert_one, hint};
 use wmonad_comp::headless::Headless;
+use wmonad_comp::log::{Clock, SystemClock};
 
 use crate::fs::{make_dir, watch_folder};
 use crate::process::readable;
@@ -88,8 +89,20 @@ impl Fixture {
     #[must_use]
     #[track_caller]
     pub fn new() -> Self {
+        Self::with_clock(SystemClock::new())
+    }
+
+    /// [`Fixture::new`], with the compositor timing its recorder and its
+    /// supervised WMs on `clock`.
+    ///
+    /// # Panics
+    ///
+    /// If the compositor or its socket cannot start.
+    #[must_use]
+    #[track_caller]
+    pub fn with_clock(clock: impl Clock) -> Self {
         let runtime = tempfile::tempdir().expect("make the runtime folder");
-        let mut headless = Headless::new(1).expect("start the headless compositor");
+        let mut headless = Headless::with_clock(1, clock).expect("start the headless compositor");
         let path = headless
             .listen_control(runtime.path(), OsStr::new("wayland-test"))
             .expect("listen on the control socket");
