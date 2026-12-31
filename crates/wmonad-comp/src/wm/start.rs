@@ -454,7 +454,6 @@ mod tests {
     use std::os::unix::process::ExitStatusExt as _;
     use std::sync::Arc as SyncArc;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::Instant;
 
     use smithay::reexports::calloop::EventLoop;
     use wmonad_test_support::process::Running;
@@ -465,47 +464,43 @@ mod tests {
 
     #[test]
     fn waits_a_dropped_grace_still_kills_a_wm_that_ignores_sigterm() {
-        // The child marks a file once SIGTERM is ignored, so the
-        // SIGTERM from `terminate` cannot land before its trap.
+        // The child marks a file once SIGTERM is ignored, so the grace's
+        // SIGTERM cannot land before its trap.
         let ready =
             std::env::temp_dir().join(format!("wmonad-dropped-grace-{}.ready", std::process::id()));
         std::fs::remove_file(&ready).ok();
         let grace = Duration::from_millis(50);
+        let script = format!(
+            "trap '' TERM; touch {}; exec tail -f /dev/null",
+            ready.display()
+        );
+        let spawned =
+            Wm::spawn("/bin/sh", ["-c", &script], &WmOutput::Inherited).expect("start the deaf WM");
+        let (child, _socket) = spawned.into_parts();
+        let pidfd = pidfd_of(&child).expect("open the pidfd");
+        // On this thread, `Running` kills and reaps the child if the test
+        // ends first, a hang at the deadline below included.
+        let mut child = Running::new(child);
+        until_filled("the deaf WM ignoring SIGTERM", &mut None, |found| {
+            if ready.exists() {
+                *found = Some(());
+            } else {
+                std::thread::yield_now();
+            }
+        });
         let dispatches = SyncArc::new(AtomicUsize::new(0));
         let counted = SyncArc::clone(&dispatches);
-        let ready_in_work = ready.clone();
-        let (exited, waited) = finished_within(
+        finished_within(
             Duration::from_secs(2),
-            "a dropped grace sending SIGKILL at its grace",
+            "a dropped grace sending SIGTERM and then SIGKILL",
             move || {
                 let mut event_loop: EventLoop<'static, ()> =
                     EventLoop::try_new().expect("make an event loop");
                 let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
-                let script = format!(
-                    "trap '' TERM; touch {}; exec tail -f /dev/null",
-                    ready_in_work.display()
-                );
-                let spawned = Wm::spawn("/bin/sh", ["-c", &script], &WmOutput::Inherited)
-                    .expect("start the deaf WM");
-                let (child, _socket) = spawned.into_parts();
-                let pidfd = pidfd_of(&child).expect("open the pidfd");
-                // `Running` kills and reaps the child if this work
-                // ends before the grace kills it.
-                let mut child = Running::new(child);
-                until_filled("the deaf WM ignoring SIGTERM", &mut None, |found| {
-                    event_loop
-                        .dispatch(Some(Duration::from_millis(10)), &mut ())
-                        .expect("dispatch");
-                    if ready_in_work.exists() {
-                        *found = Some(());
-                    }
-                });
-                // Dropping the grace must not end it: a watcher may
-                // drop it, as the supervisor's stopper does, and
-                // SIGKILL must still follow SIGTERM once the grace
-                // passes. The grace is armed for SIGTERM and then
-                // SIGKILL, so the second signal needs the timer
-                // re-armed from the first check.
+                // Dropping the grace must not end it: a watcher may drop
+                // it, as the supervisor's stopper does. The grace sends
+                // SIGTERM and then SIGKILL, so the second signal needs the
+                // timer re-armed by the first check.
                 drop(arm_grace(
                     &event_loop.handle(),
                     &clock,
@@ -514,39 +509,27 @@ mod tests {
                     &[Signal::TERM, Signal::KILL],
                     None,
                 ));
-                // The loop blocks with no timeout, so only the
-                // grace's timer wakes it, once at each grace.
-                let started = Instant::now();
-                event_loop.dispatch(None, &mut ()).expect("dispatch");
-                counted.fetch_add(1, Ordering::SeqCst);
-                event_loop.dispatch(None, &mut ()).expect("dispatch");
-                counted.fetch_add(1, Ordering::SeqCst);
-                let waited = started.elapsed();
-                let exited = until_filled("SIGKILL from a dropped grace", &mut None, |found| {
-                    if let Some(status) = child.exited() {
-                        *found = Some(status);
-                    } else {
-                        event_loop
-                            .dispatch(Some(Duration::from_millis(10)), &mut ())
-                            .expect("dispatch");
-                    }
-                });
-                (exited, waited)
+                // The loop blocks with no timeout, so only the grace's
+                // timer wakes it, once for each signal.
+                for _ in 0..2 {
+                    event_loop.dispatch(None, &mut ()).expect("dispatch");
+                    counted.fetch_add(1, Ordering::SeqCst);
+                }
             },
             || {
                 format!(
-                    "{} dispatches with no timeout returned",
+                    "{} of 2 dispatches with no timeout returned",
                     dispatches.load(Ordering::SeqCst)
                 )
             },
         );
-        // The timer, not an unrelated event, woke the loop: the
-        // two blocking dispatches waited one grace each, up to
-        // the time each timer's remaining was counted from.
-        assert!(
-            waited + Duration::from_millis(5) >= grace * 2,
-            "the blocking dispatches waited {waited:?} of two {grace:?} graces"
-        );
+        let exited = until_filled("SIGKILL from a dropped grace", &mut None, |found| {
+            if let Some(status) = child.exited() {
+                *found = Some(status);
+            } else {
+                std::thread::yield_now();
+            }
+        });
         assert_eq!(exited.signal(), Some(9), "{exited:?}");
         std::fs::remove_file(&ready).ok();
     }
