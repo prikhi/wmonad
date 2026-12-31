@@ -416,7 +416,7 @@ fn pace_outputs<D: 'static, P: Fn(&mut D, &Output) -> bool + 'static>(
             if !present(data, &pacing) {
                 return None;
             }
-            next_due = next_due.saturating_add(output_period(&pacing));
+            next_due = next_slot(next_due, now, output_period(&pacing));
             Some(next_due)
         });
         if let Err(err) = timer.arm(next_due) {
@@ -425,6 +425,20 @@ fn pace_outputs<D: 'static, P: Fn(&mut D, &Output) -> bool + 'static>(
         timers.push(timer);
     }
     Ok(timers)
+}
+
+/// The first refresh after `now` on the grid of `period`s that `due`
+/// was on: one period after `due`, or later when the loop ran late, so a
+/// stall skips the frames it missed, as a screen does, instead of
+/// presenting them all at once.
+fn next_slot(due: Duration, now: Duration, period: Duration) -> Duration {
+    let next = due.saturating_add(period);
+    if next > now || period.is_zero() {
+        return next;
+    }
+    let missed = now.saturating_sub(next).as_nanos() / period.as_nanos() + 1;
+    let skip = u32::try_from(missed).unwrap_or(u32::MAX);
+    next.saturating_add(period.saturating_mul(skip))
 }
 
 /// Present a frame on `output`, when it is still among `comp`'s
@@ -530,8 +544,8 @@ mod tests {
         assert_eq!(timers.len(), 2, "one timer per output");
         turn(&mut event_loop);
         assert!(counts.borrow().is_empty(), "no period has passed");
-        clock.advance(Duration::from_millis(65));
-        for _ in 0..20 {
+        for _ in 0..65 {
+            clock.advance(Duration::from_millis(1));
             turn(&mut event_loop);
         }
         {
@@ -549,13 +563,41 @@ mod tests {
         }
         // Positive control: the next 60 Hz period is at 66.667 ms,
         // before the fast output's next at 69.444 ms.
-        clock.advance(Duration::from_millis(2));
-        for _ in 0..10 {
+        for _ in 0..2 {
+            clock.advance(Duration::from_millis(1));
             turn(&mut event_loop);
         }
         let counts = counts.borrow();
         assert_eq!(counts.get("headless-1").copied().unwrap_or(0), 9);
         assert_eq!(counts.get("headless-2").copied().unwrap_or(0), 4);
+    }
+
+    #[test]
+    fn a_stall_presents_one_frame_and_skips_the_ones_it_missed() {
+        let presents = Rc::new(Cell::new(0_usize));
+        let heard = Rc::clone(&presents);
+        let (mut event_loop, _timers, clock) = paced(&[60_000], move |(), _| {
+            heard.set(heard.get() + 1);
+            true
+        });
+        clock.advance(Duration::from_secs(1));
+        for _ in 0..100 {
+            turn(&mut event_loop);
+        }
+        assert_eq!(
+            presents.get(),
+            1,
+            "a second's stall presents one frame, not 60"
+        );
+        // Positive control: the next frame comes at the next refresh on
+        // the output's grid, 61 periods of 16666666 ns (1016666626 ns),
+        // and not before.
+        clock.advance(Duration::from_nanos(16_666_625));
+        turn(&mut event_loop);
+        assert_eq!(presents.get(), 1, "not before the next refresh");
+        clock.advance(Duration::from_nanos(1));
+        turn(&mut event_loop);
+        assert_eq!(presents.get(), 2, "at the next refresh");
     }
 
     #[test]
@@ -597,8 +639,8 @@ mod tests {
             }
         });
         assert_eq!(timers.len(), 1, "one timer for one output");
-        clock.advance(Duration::from_millis(20));
-        for _ in 0..10 {
+        for _ in 0..20 {
+            clock.advance(Duration::from_millis(1));
             turn(&mut event_loop);
         }
         assert_eq!(
@@ -607,8 +649,8 @@ mod tests {
             "the output presents at 6.944 and 13.888 ms while it is there"
         );
         still_there.set(false);
-        clock.advance(Duration::from_millis(20));
-        for _ in 0..10 {
+        for _ in 0..20 {
+            clock.advance(Duration::from_millis(1));
             turn(&mut event_loop);
         }
         assert_eq!(presented.get(), 2, "a gone output presents no more");
