@@ -18,8 +18,9 @@ use wmonad_test_support::turns::until_filled;
 /// `docs/architecture.md` section 13's 1 MiB.
 const MAX_BACKLOG: usize = 1024 * 1024;
 use wmonad_comp::wm::supervisor::WmCommand;
+use wmonad_test_support::build::FakeBuild;
 use wmonad_test_support::clock::FakeClock;
-use wmonad_test_support::control::{Control, Fixture};
+use wmonad_test_support::control::{Control, Fixture, ROUNDS};
 use wmonad_test_support::keys::{LEFT_META, Q};
 use wmonad_test_support::socket::short_temp_dir;
 use wmonad_test_support::wm::modes::{ModalWm, Mode};
@@ -460,30 +461,56 @@ fn waits_a_wm_whose_child_holds_its_socket_after_it_exits_is_listed_as_exited_al
     );
 }
 
-#[test]
-fn waits_a_planned_restart_raises_nothing_after_the_wait_and_the_next_wm_still_tells_its_end() {
+/// A planned restart, by mod+q or, with `rebuilt`, by mod+q's rebuild,
+/// raises nothing, even once the wait after the old WM's closed
+/// connection passed before the next WM joined. The next WM's end is its
+/// own: killed from outside, it exited.
+#[track_caller]
+fn planned_restart_raises_nothing(rebuilt: bool) {
     let folder = short_temp_dir();
     let starts = folder.path().join("starts");
-    let script = format!("echo $$ >>'{}'; exec cat >/dev/null", starts.display());
-    let (mut fixture, clock, mut control) = joined_then(&script);
+    // The next start says hello only after a while, so the wait after the
+    // old WM's connection closed passes before it joins.
+    let prelude = format!("[ -s '{}' ] && sleep 0.5; ", starts.display());
+    let rest = format!("echo $$ >>'{}'; exec cat >/dev/null", starts.display());
+    let wm = FakeWmProgram::starts_then(&prelude, vec![version(MAJOR, 0)], &rest).command();
+    let clock = FakeClock::at(Timestamp::UNIX_EPOCH);
+    let mut fixture = Fixture::with_clock(clock.clone());
+    let build = rebuilt.then(|| FakeBuild::built(&wm));
+    match &build {
+        Some(build) => fixture
+            .headless
+            .supervise_wm_rebuilt_by(wm, build.program()),
+        None => fixture.headless.supervise_wm(wm),
+    }
+    let mut control = fixture.connect();
+    control.wait_joined(&mut fixture.headless);
     starts_listed(&mut control, &mut fixture, &starts, 1);
     // mod+q: the restart ends the WM, whose connection then closes.
     fixture.headless.key(LEFT_META.xkb(), true);
     fixture.headless.key(Q.xkb(), true);
     fixture.headless.key(Q.xkb(), false);
     fixture.headless.key(LEFT_META.xkb(), false);
+    until_filled("the old WM's connection to end", &mut None, |ended| {
+        let reply = control.ask(&mut fixture.headless, VERSION);
+        if reply["wm"].is_null() {
+            *ended = Some(());
+        }
+    });
+    // Past the 500 ms the compositor waits after a connection closes,
+    // with the next WM not yet joined.
+    clock.advance(Duration::from_millis(600));
+    for _ in 0..ROUNDS {
+        // The next WM never answers its cycles, so the compositor never
+        // settles: the list is read as it stands.
+        assert_eq!(
+            control.ask(&mut fixture.headless, ERRORS)["diagnostics"],
+            json!([]),
+            "the diagnostics after mod+q and the wait"
+        );
+    }
     let pids = starts_listed(&mut control, &mut fixture, &starts, 2);
     control.wait_joined(&mut fixture.headless);
-    // Past the 500 ms the compositor waits after a connection closes.
-    clock.advance(Duration::from_millis(600));
-    // The next WM never answers its cycles, so the compositor never
-    // settles: the list is read as it stands.
-    assert_eq!(
-        control.ask(&mut fixture.headless, ERRORS)["diagnostics"],
-        json!([]),
-        "the diagnostics after mod+q and the wait"
-    );
-    // The next WM's end is its own: killed from outside, it exited.
     let next: i32 = pids[1].parse().unwrap_or_default();
     assert_ok!(
         "the kill of the next WM",
@@ -494,6 +521,16 @@ fn waits_a_planned_restart_raises_nothing_after_the_wait_and_the_next_wm_still_t
     );
     let entry = first_listed(&mut control, &mut fixture);
     assert_eq!(entry["code"], "WMONAD-0001");
+}
+
+#[test]
+fn waits_mod_q_raises_nothing_after_the_wait_and_the_next_wm_still_tells_its_end() {
+    planned_restart_raises_nothing(false);
+}
+
+#[test]
+fn waits_mod_q_that_rebuilds_raises_nothing_after_the_wait() {
+    planned_restart_raises_nothing(true);
 }
 
 #[test]

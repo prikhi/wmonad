@@ -576,9 +576,17 @@ impl FakeWmProgram {
     #[must_use]
     #[track_caller]
     pub fn joins_then(versions: Vec<HelloVersion>, rest: &str) -> Self {
+        Self::starts_then("", versions, rest)
+    }
+
+    /// [`FakeWmProgram::joins_then`], running `prelude`, a shell script,
+    /// before its hello: such as a wait that makes a later start slow.
+    #[must_use]
+    #[track_caller]
+    pub fn starts_then(prelude: &str, versions: Vec<HelloVersion>, rest: &str) -> Self {
         Self {
             script: format!(
-                "printf '{}' >&0; head -c 1 >/dev/null; {rest}",
+                "{prelude}printf '{}' >&0; head -c 1 >/dev/null; {rest}",
                 octal(&FakeWm::hello_bytes(versions))
             ),
         }
