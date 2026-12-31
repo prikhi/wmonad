@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fd::AsFd;
+use rustix::process::Pid;
 
 /// The environment variables a command from [`cleared_command`] keeps.
 ///
@@ -90,7 +91,7 @@ impl Running {
             .0
             .as_ref()
             .and_then(|child| i32::try_from(child.id()).ok())
-            .and_then(rustix::process::Pid::from_raw)?;
+            .and_then(Pid::from_raw)?;
         // The process's file descriptor turns readable when it exits.
         if let Ok(fd) = rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::empty()) {
             readable(&fd, wait);
@@ -142,4 +143,35 @@ pub fn readable(fd: &impl AsFd, wait: Duration) -> bool {
     let mut fds = [PollFd::new(fd, PollFlags::IN)];
     poll(&mut fds, Some(&timeout)).expect("poll the descriptor");
     !fds[0].revents().is_empty()
+}
+
+/// The number of `ppoll`, the system call that [`readable`] waits in, as
+/// the kernel's `/proc` names it.
+#[cfg(target_arch = "x86_64")]
+const PPOLL: &str = "271";
+/// The number of `ppoll`, the system call that [`readable`] waits in, as
+/// the kernel's `/proc` names it.
+#[cfg(target_arch = "aarch64")]
+const PPOLL: &str = "73";
+
+/// The thread that calls this, as [`polling`] takes it.
+#[must_use]
+pub fn this_thread() -> Pid {
+    rustix::thread::gettid()
+}
+
+/// Whether `thread`, of this process, is blocked in the wait of
+/// [`readable`] now: a test can then make something happen only once that
+/// wait has begun.
+///
+/// # Panics
+///
+/// When the kernel does not say which system call the thread is in.
+#[must_use]
+#[track_caller]
+pub fn polling(thread: Pid) -> bool {
+    let path = format!("/proc/self/task/{}/syscall", thread.as_raw_pid());
+    let call = std::fs::read_to_string(&path).expect("the thread's system call, from /proc");
+    // A number while it is blocked in a system call, else -1 or `running`.
+    call.split_whitespace().next() == Some(PPOLL)
 }

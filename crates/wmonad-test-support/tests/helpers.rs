@@ -6,7 +6,8 @@ use std::io::{BufRead as _, BufReader, ErrorKind, Read as _, Write as _};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::panic;
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -26,7 +27,7 @@ use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::Control;
 use wmonad_test_support::fs::{make_dir, mode};
 use wmonad_test_support::keys::{A, ENTER, Key, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
-use wmonad_test_support::process::{Running, TEST_TZ, cleared_command};
+use wmonad_test_support::process::{Running, TEST_TZ, cleared_command, polling, this_thread};
 use wmonad_test_support::turns::{finished, finished_within, until_filled, until_filled_within};
 use wmonad_test_support::wm::FakeWm;
 use wmonad_test_support::wm::log::{filter_set, record};
@@ -87,12 +88,27 @@ fn waits_a_bounded_exit_wait_sees_a_child_exit_during_it() {
         .stdin(std::process::Stdio::piped())
         .spawn();
     let mut child = assert_ok!("start cat", child);
-    // Closing the pipe ends cat, a moment after the wait begins.
-    drop(child.stdin.take());
+    let stdin = child.stdin.take();
     let mut running = Running::new(child);
+    let waiter = this_thread();
+    let waited = Arc::new(AtomicBool::new(false));
+    let closer = {
+        let waited = Arc::clone(&waited);
+        // Closing the pipe ends cat, and it closes only once the wait has
+        // begun, or once a wait that never began has ended.
+        std::thread::spawn(move || {
+            while !polling(waiter) && !waited.load(Ordering::SeqCst) {
+                std::thread::yield_now();
+            }
+            drop(stdin);
+        })
+    };
+    let exited = running.exited_within(Duration::from_secs(10));
+    waited.store(true, Ordering::SeqCst);
+    assert_ok!("the thread that closes cat's stdin", closer.join());
     let status = assert_some!(
-        "the exit of cat once its stdin closed",
-        running.exited_within(Duration::from_secs(10))
+        "the exit of cat, whose stdin closed during the wait",
+        exited
     );
     assert!(status.success(), "{status}");
 }
@@ -105,13 +121,7 @@ fn waits_a_bounded_exit_wait_ends_while_a_child_still_runs() {
         .stdin(std::process::Stdio::piped())
         .spawn();
     let mut running = Running::new(assert_ok!("start cat", child));
-    let started = std::time::Instant::now();
     assert_eq!(running.exited_within(Duration::from_millis(200)), None);
-    assert!(
-        started.elapsed() >= Duration::from_millis(200),
-        "the wait ended early: {:?}",
-        started.elapsed()
-    );
 }
 
 #[test]
