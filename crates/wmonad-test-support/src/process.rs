@@ -141,6 +141,17 @@ impl Drop for Running {
     }
 }
 
+/// The hexadecimal mask on the line `name` of `status`, the text of a
+/// `/proc/<pid>/status` file, such as `SigIgn`. Signal `N` is bit
+/// `N - 1`. None when the line is missing or its value is not
+/// hexadecimal.
+#[must_use]
+pub fn status_mask(status: &str, name: &str) -> Option<u64> {
+    status.lines().find_map(|line| {
+        u64::from_str_radix(line.strip_prefix(name)?.strip_prefix(':')?.trim(), 16).ok()
+    })
+}
+
 /// Wait up to `wait` for `fd` to be ready, and say whether it is: it has
 /// something to read, its peer hung up, or it has an error, which the next
 /// read reports.

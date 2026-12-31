@@ -27,7 +27,7 @@ use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::Control;
 use wmonad_test_support::fs::{make_dir, mode, watch_folder};
 use wmonad_test_support::keys::{A, ENTER, Key, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
-use wmonad_test_support::process::{Running, TEST_TZ, cleared_command};
+use wmonad_test_support::process::{Running, TEST_TZ, cleared_command, status_mask};
 use wmonad_test_support::turns::{finished, finished_within, until_filled, until_filled_within};
 use wmonad_test_support::wm::FakeWm;
 use wmonad_test_support::wm::log::{filter_set, record};
@@ -723,4 +723,18 @@ fn waits_a_modal_wm_reads_past_a_log_filter_to_the_cycle() {
     start(&mut compositor, 7, vec![opened(1)]);
     assert_eq!(wm.serve(Mode::OnTime).events, [opened(1)]);
     assert_one(&hint!("the answers"), &answers(&mut compositor));
+}
+
+#[test]
+fn a_status_mask_reads_the_hexadecimal_after_its_name() {
+    let text = "SigBlk:\t0000000000004003\nSigIgn: 0000000000000000\n";
+    assert_eq!(status_mask(text, "SigBlk"), Some(0x4003));
+    assert_eq!(status_mask(text, "SigIgn"), Some(0));
+}
+
+#[test]
+fn a_status_mask_is_none_without_a_hexadecimal_line() {
+    assert_eq!(status_mask("", "SigBlk"), None);
+    assert_eq!(status_mask("SigBlk: not-hex\n", "SigBlk"), None);
+    assert_eq!(status_mask("SigIgn: 0000000000000000\n", "SigBlk"), None);
 }

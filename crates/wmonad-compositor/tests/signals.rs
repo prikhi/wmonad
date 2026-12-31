@@ -12,6 +12,7 @@ use rustix::process::Signal;
 use test_assert::{assert_err, assert_ok, assert_some, assert_that, hint};
 use wmonad_test_support::binary::Binary;
 use wmonad_test_support::fs::watch_folder;
+use wmonad_test_support::process::status_mask;
 
 /// How long the compositor may take to listen, and then to exit after a
 /// signal. Far above a normal start and exit, and both waits together
@@ -86,25 +87,10 @@ fn waits_a_wm_starts_with_no_session_signal_blocked_or_ignored() {
 /// only one, is the wait's deadline message.
 fn masks_from(file: &std::path::Path) -> Result<(u64, u64), String> {
     let last = std::fs::read_to_string(file).unwrap_or_default();
-    match (mask_of(&last, "SigBlk"), mask_of(&last, "SigIgn")) {
+    match (status_mask(&last, "SigBlk"), status_mask(&last, "SigIgn")) {
         (Some(blocked), Some(ignored)) => Ok((blocked, ignored)),
         _ => Err(format!("no complete mask file; last seen: {last:?}")),
     }
-}
-
-/// The mask after `prefix`, in `text`: none when the line is missing
-/// or its value is not hexadecimal.
-fn mask_of(text: &str, prefix: &str) -> Option<u64> {
-    text.lines().find_map(|line| {
-        u64::from_str_radix(line.strip_prefix(prefix)?.strip_prefix(':')?.trim(), 16).ok()
-    })
-}
-
-#[test]
-fn a_mask_reads_the_hexadecimal_after_its_prefix() {
-    let text = "SigBlk:\t0000000000004003\nSigIgn: 0000000000000000\n";
-    assert_eq!(mask_of(text, "SigBlk"), Some(0x4003));
-    assert_eq!(mask_of(text, "SigIgn"), Some(0));
 }
 
 #[test]
@@ -129,13 +115,6 @@ fn a_mask_file_needs_both_lines() {
         )
     );
     assert_eq!(assert_ok!("both masks", masks_from(&file)), (0x4003, 1));
-}
-
-#[test]
-fn a_mask_is_none_without_a_hexadecimal_line() {
-    assert_eq!(mask_of("", "SigBlk"), None);
-    assert_eq!(mask_of("SigBlk: not-hex\n", "SigBlk"), None);
-    assert_eq!(mask_of("SigIgn: 0000000000000000\n", "SigBlk"), None);
 }
 
 /// A second signal right after the first still ends the session
