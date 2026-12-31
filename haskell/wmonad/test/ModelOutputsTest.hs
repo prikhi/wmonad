@@ -284,15 +284,24 @@ leavingKeepsFocus = property $ do
 
 joiningKeepsFocus :: Property
 joiningKeepsFocus = property $ do
-    model <- pointingAtEmpty
-    let hiddenWithWindows = [t | t <- tagIds model, t `notElem` viewedOn (tagOutput t) model, not (null (tagWindowsOf t model))]
-    tag <- forAll (Gen.frequency ((1, genTagId) : [(3, Gen.element hiddenWithWindows) | not (null hiddenWithWindows)]))
+    built <- pointingAtEmpty
+    let hiddenWithWindows = [t | t <- tagIds built, t `notElem` viewedOn (tagOutput t) built, not (null (tagWindowsOf t built))]
+    tag <- forAll (Gen.frequency ((1, genTagId) : [(5, Gen.element hiddenWithWindows) | not (null hiddenWithWindows)]))
     order <- forAll genViewOrder
     let output = tagOutput tag
+    -- Now and then the joining tag holds the output's focused window too, with another window as its own focus.
+    share <- forAll (Gen.frequency [(1, pure False), (3, pure True)])
+    let model = case outputFocus order output built of
+            Just w | share, not (null (tagWindowsOf tag built)), w `notElem` tagWindowsOf tag built -> applyOp built (ToggleTag (Arrival atEnd False) focusNeighbor tag w)
+            _ -> built
     case viewToggle (hidingIn order) tag model of
         Right after | tag `notElem` viewedOn output model -> do
-            cover 10 "the pointed tag has no window, and the joining tag has one" (maybe False (null . (`tagWindowsOf` model)) (pointedOn output model) && not (null (tagWindowsOf tag model)))
+            let pointedEmpty = maybe False (null . (`tagWindowsOf` model)) (pointedOn output model)
+            cover 10 "the pointed tag has no window, and the joining tag has one" (pointedEmpty && not (null (tagWindowsOf tag model)))
+            cover 1 "the pointed tag has no window, and the joining tag holds the focused window as another's focus" (pointedEmpty && maybe False (\w -> w `elem` tagWindowsOf tag model && focusOn tag model /= Just w) (outputFocus order output model))
             for_ (outputFocus order output model) $ \w -> outputFocus order output after === Just w
+            -- No tag's own focus moves, the joining tag's included.
+            map (`focusOn` after) (viewedOn output after) === map (`focusOn` model) (viewedOn output after)
         _ -> pure ()
   where
     tagWindowsOf t m = fromMaybe [] (windowsOn t m)

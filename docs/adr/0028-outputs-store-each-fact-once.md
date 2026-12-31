@@ -63,7 +63,8 @@ pointer and the focus. Each names its source on #47.
   A window the user focused keeps the focus while it is shown. When the
   pointed tag holds no window, a tag that joins or a window that arrives
   without the focus can put another window first. The output then points
-  at the shown tag that holds the focused window.
+  at a shown tag whose own focus is the focused window, so no tag's own
+  focus moves.
 - A window that takes the focus points its output at its tag
   (8113617810, 8206903576): the pointed tag if that holds the window,
   else the first shown tag in the config's view order that does
@@ -81,7 +82,8 @@ pointer and the focus. Each names its source on #47.
   where the focused one was (8108918959, 8112983101, 8240270960,
   8240381243). When the pointed tag leaves and no window is shown, the
   output points at the first shown tag in the view order. A tag that is
-  not pointed leaves the pointer where it is (8240381243).
+  not pointed and leaves no window shown leaves the pointer where it is
+  (8240381243).
 - A new window that no rule places lands on the pointed tag by default
   (8113617810). A window that comes to a tag with an arrival that takes
   the focus takes that tag's focus, so viewing the tag focuses it. It

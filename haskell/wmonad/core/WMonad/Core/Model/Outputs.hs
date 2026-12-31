@@ -255,16 +255,24 @@ keepFocus order output window before model
 
 {- | After a change that gives no window the focus, from the model before
 to the model after: each output whose focused window it still shows
-keeps that focus, as 'keepFocus' keeps it. A change can move a focus
-that no rule moves only while the output points at an empty tag: a tag
-that comes first in the view order, or a window on the empty tag, puts
-another window first.
+keeps that focus. A change can move a focus that no rule moves only
+while the output points at an empty tag: a tag that comes first in the
+view order, or a window on the empty tag, puts another window first.
+The output then points at the first of its shown tags in the view order
+whose own focus is that window, so no tag's own focus moves. With no
+such tag, the window keeps the focus as 'keepFocus' keeps it.
 -}
 holdFocus :: ViewOrder -> Model -> Model -> Model
 holdFocus order before after = foldr hold after (outputIds after)
   where
     hold output made = case outputFocus order output before of
-        Just window | outputFocus order output made /= Just window -> keepFocus order output window before made
+        Just window
+            | outputFocus order output made /= Just window ->
+                fromMaybe (keepFocus order output window before made) $ do
+                    tag <- find ((== Just window) . (`focusOn` made)) (viewedIn order output made)
+                    known <- Map.lookup output (modelOutputs made)
+                    views <- PointedMap.point (tagName tag) (outputViews known)
+                    pure (putOutput output known{outputViews = views} made)
         _ -> made
 
 {- | Give an output's focus to a window it shows. The output keeps pointing
