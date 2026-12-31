@@ -496,7 +496,14 @@ fn started<D: 'static>(
         WmStart::Joined(joined) => {
             let stop = stopper(supervisor, &joined.pidfd);
             let ours = stopper(supervisor, &joined.pidfd);
-            if !watch(supervisor, joined.child, joined.pidfd, start.spawn) {
+            if let Err(why) = watch(supervisor, joined.child, joined.pidfd, start.spawn) {
+                // Killed and reaped already: a WM no one watches never joins.
+                let program = program_of(supervisor, link);
+                supervisor.report.borrow_mut()(
+                    Supervised::StartFailed(NotStarted { program, why }),
+                    data,
+                );
+                failed(supervisor);
                 return;
             }
             if supervisor.state.borrow().planned {
@@ -543,12 +550,7 @@ fn started<D: 'static>(
                     step_down(supervisor);
                 }
                 StartFailure::Hello(hello) => {
-                    let program = supervisor
-                        .state
-                        .borrow()
-                        .chain
-                        .get(link)
-                        .map_or_default(|command| command.program.to_string_lossy().into_owned());
+                    let program = program_of(supervisor, link);
                     let why = hello.to_string();
                     supervisor.report.borrow_mut()(
                         Supervised::StartFailed(NotStarted { program, why }),
@@ -578,15 +580,26 @@ fn stopper<D: 'static>(supervisor: &Rc<Supervisor<D>>, pidfd: &OwnedFd) -> WmSto
     }
 }
 
+/// The program of the chain's WM `link`, as its command names it.
+fn program_of<D: 'static>(supervisor: &Rc<Supervisor<D>>, link: usize) -> String {
+    supervisor
+        .state
+        .borrow()
+        .chain
+        .get(link)
+        .map_or_default(|command| command.program.to_string_lossy().into_owned())
+}
+
 /// Reap the joined WM once its pidfd says it exited, and count that as a
-/// failure, unless it ended for a restart. Whether the WM is watched: one
-/// that cannot be is killed, reaped and counted as a failure here.
+/// failure, unless it ended for a restart. A WM that cannot be watched is
+/// killed and reaped here, and the error says why, for the caller to
+/// report and count.
 fn watch<D: 'static>(
     supervisor: &Rc<Supervisor<D>>,
     child: Child,
     pidfd: OwnedFd,
     spawn: u32,
-) -> bool {
+) -> Result<(), String> {
     let handle = supervisor.state.borrow().handle.clone();
     let pid = child.id();
     let exited = Rc::clone(supervisor);
@@ -624,7 +637,7 @@ fn watch<D: 'static>(
         }
     });
     match watched {
-        Ok(()) => true,
+        Ok(()) => Ok(()),
         Err((mut running, err)) => {
             // Nothing can watch the WM, so end it here: a WM no one watches
             // could not be restarted.
@@ -636,8 +649,7 @@ fn watch<D: 'static>(
                 .settings
                 .tap
                 .marker(Marker::WmExited { spawn });
-            failed(supervisor);
-            false
+            Err(format!("the compositor could not watch it: {err}"))
         }
     }
 }
@@ -694,6 +706,88 @@ mod tests {
 
     use super::super::exchange::ExchangeError;
     use super::*;
+
+    /// A WM that joined its hello but whose pidfd cannot be watched, here a
+    /// regular file that epoll refuses, is killed and reaped, and reported
+    /// as a start that failed, with why.
+    #[test]
+    fn a_joined_wm_that_cannot_be_watched_is_reported_as_not_started() {
+        use std::os::unix::net::UnixStream;
+
+        use smithay::reexports::calloop::EventLoop;
+        use wmonad_proto::generated::session::{HelloAck, SessionStartFacts};
+
+        use super::super::exchange::Agreed;
+        use super::super::start::Joined;
+        use super::super::tap::NoTap;
+        use crate::clock::SystemClock;
+
+        let event_loop: EventLoop<'static, Vec<String>> =
+            EventLoop::try_new().expect("an event loop");
+        let program = OsString::from("/bin/true");
+        let restarter = supervise(
+            &event_loop.handle(),
+            vec![WmCommand {
+                program: program.clone(),
+                args: Vec::new(),
+            }],
+            SupervisorSettings {
+                times: StartTimes::default(),
+                restarts: RestartPolicy::default(),
+                ours: Vec::new(),
+                facts: SessionStartFacts {
+                    nested: true,
+                    xwayland: false,
+                },
+                tap: Rc::new(NoTap),
+                output: WmOutput::Inherited,
+            },
+            Arc::new(SystemClock::new()),
+            || 7,
+            |report, heard: &mut Vec<String>| {
+                if let Supervised::StartFailed(failed) = report {
+                    heard.push(format!("{}: {}", failed.program, failed.why));
+                }
+            },
+        );
+        let child = std::process::Command::new(&program)
+            .spawn()
+            .expect("a child");
+        let file = std::fs::File::open(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
+            .expect("a regular file");
+        let (socket, _peer) = UnixStream::pair().expect("a socket pair");
+        let joined = Joined {
+            child,
+            pidfd: OwnedFd::from(file),
+            agreed: Agreed {
+                ack: HelloAck { major: 1, minor: 0 },
+                build: None,
+                socket,
+                rest: Vec::new(),
+                spawn: 0,
+            },
+        };
+        let start = SessionStart {
+            rng_seed: 7,
+            spawn: 0,
+            facts: SessionStartFacts {
+                nested: true,
+                xwayland: false,
+            },
+            clock: StartClock {
+                monotonic: 0,
+                unix: 0,
+            },
+        };
+        let mut heard = Vec::new();
+        started(&restarter.0, 0, start, WmStart::Joined(joined), &mut heard);
+        let [line] = test_assert::assert_exactly!("the starts reported as failed", heard);
+        test_assert::assert_contains!(
+            "the failed start",
+            "/bin/true: the compositor could not watch it",
+            &line
+        );
+    }
 
     #[test]
     fn a_start_that_spawned_counts_whether_or_not_it_then_failed() {
