@@ -39,7 +39,7 @@ import Control.Monad (replicateM, when)
 import Data.ByteString (ByteString)
 import Data.ByteString.Lazy qualified as Lazy
 import Data.Either (fromRight)
-import Data.Foldable (toList)
+import Data.Foldable (minimumBy, toList)
 import Data.Kind (Type)
 import Data.List (elemIndex)
 import Data.List.NonEmpty (NonEmpty ((:|)))
@@ -47,6 +47,7 @@ import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust, listToMaybe)
+import Data.Ord (comparing)
 import Data.Ratio (denominator, numerator)
 import Data.Set (Set)
 import Data.Set qualified as Set
@@ -228,7 +229,7 @@ decodeSaved = do
         o <- outputId
         focusedAt <- decodeInteger
         views <- many' view >>= nonEmpty "an output's views"
-        at <- if version == 1 then pure (fst (minimumOn (\(name, rank) -> (rank, name)) views)) else tagName'
+        at <- if version == 1 then pure (fst (minimumBy (comparing (\(name, rank) -> (rank, name))) views)) else tagName'
         pointedViews <- maybe (fail "an output points at a tag it shows") pure (pointedPairs at views)
         pure (o, SavedOutput{savedFocusedAt = focusedAt, savedViews = pointedViews})
     view :: Decoder s (TagName, Integer)
@@ -292,10 +293,6 @@ nonEmpty what = \case
 -- | A map of the pairs that points at a key, the last of two with one key winning. Nothing if no pair has the key.
 pointedPairs :: (Ord k) => k -> NonEmpty (k, v) -> Maybe (PointedMap k v)
 pointedPairs at ((key, value) :| rest) = PointedMap.point at (foldl (\built (k, v) -> PointedMap.insert k v built) (PointedMap.singleton key value) rest)
-
--- | The first value with the least key.
-minimumOn :: (Ord b) => (a -> b) -> NonEmpty a -> a
-minimumOn key (first :| rest) = foldl (\best x -> if key x < key best then x else best) first rest
 
 -- | A map of the pairs, the last of two with one key winning.
 fromPairs :: (Ord k) => NonEmpty (k, v) -> NonEmptyMap k v

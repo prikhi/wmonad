@@ -30,16 +30,18 @@ module WMonad.Core.Focus (
     focusBeside,
 ) where
 
-import Data.Foldable (for_)
+import Data.Foldable (for_, minimumBy)
 import Data.Kind (Type)
 import Data.List (find, sortOn)
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (listToMaybe)
+import Data.Ord (comparing)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import WMonad.Core (Config (configOutputOrder, configViewOrder), Shown (shownFrames, shownRaised), shownOn)
 import WMonad.Core.Act (Act, getConfig, getModel, putModel)
 import WMonad.Core.ChoiceName (ChoiceName, builtIn)
-import WMonad.Core.Layout (Frame (frameRect), Rect (rectHeight, rectWidth, rectX, rectY), rectMiddle)
+import WMonad.Core.Layout (Frame (frameRect), Rect (rectHeight, rectWidth, rectX, rectY), rectMiddle, spanHolds)
 import WMonad.Core.Log (Field (Field), Level (Warn), Value (TextValue), logWith, target)
 import WMonad.Core.Model (
     Direction,
@@ -130,13 +132,11 @@ byLine = Nearness{nearnessName = builtIn "line", nearnessPick = pick}
     score toward other =
         let from = towardFrom toward
             (middleX, middleY) = rectMiddle from
-            holds :: Int -> Int -> Int -> Bool
-            holds lo size at = lo <= at && at <= lo + size
          in case towardHeading toward of
-                Rightward | rectX from + rectWidth from <= rectX other && holds (rectY other) (rectHeight other) middleY -> Just (rectX other - middleX)
-                Leftward | rectX other + rectWidth other <= rectX from && holds (rectY other) (rectHeight other) middleY -> Just (middleX - rectX other - rectWidth other)
-                Downward | rectY from + rectHeight from <= rectY other && holds (rectX other) (rectWidth other) middleX -> Just (rectY other - middleY)
-                Upward | rectY other + rectHeight other <= rectY from && holds (rectX other) (rectWidth other) middleX -> Just (middleY - rectY other - rectHeight other)
+                Rightward | rectX from + rectWidth from <= rectX other && spanHolds (rectY other) (rectHeight other) middleY -> Just (rectX other - middleX)
+                Leftward | rectX other + rectWidth other <= rectX from && spanHolds (rectY other) (rectHeight other) middleY -> Just (middleX - rectX other - rectWidth other)
+                Downward | rectY from + rectHeight from <= rectY other && spanHolds (rectX other) (rectWidth other) middleX -> Just (rectY other - middleY)
+                Upward | rectY other + rectHeight other <= rectY from && spanHolds (rectX other) (rectWidth other) middleX -> Just (middleY - rectY other - rectHeight other)
                 _ -> Nothing
 
 {- | Move to the next window whose middle is the focused window's own, in
@@ -239,12 +239,7 @@ turnedSides heading from other = turn (upward other `less` middle)
 An other that scores nothing is not a candidate.
 -}
 nearest :: (Ord s) => (Rect -> Maybe s) -> [(w, Rect)] -> Maybe w
-nearest score = fmap snd . foldl better Nothing
-  where
-    better best (w, rect) = case (score rect, best) of
-        (Nothing, _) -> best
-        (Just s, Just (b, _)) | b <= s -> best
-        (Just s, _) -> Just (s, w)
+nearest score others = snd . minimumBy (comparing fst) <$> NonEmpty.nonEmpty [(s, w) | (w, rect) <- others, Just s <- [score rect]]
 
 {- | Give the focus to the window that the 'Nearness' picks in the heading,
 among the windows that every output shows, from the focused output's

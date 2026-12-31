@@ -47,13 +47,14 @@ module WMonad.Core.Model.Choice (
     defaultConnection,
 ) where
 
-import Data.Foldable (toList)
+import Data.Foldable (minimumBy, toList)
 import Data.Kind (Type)
-import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.List.NonEmpty (NonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (listToMaybe)
+import Data.Ord (comparing)
 import WMonad.Core.ChoiceName (ChoiceName, builtIn)
-import WMonad.Core.Layout (Rect (Rect, rectHeight, rectWidth, rectX, rectY), rectMiddle)
+import WMonad.Core.Layout (Rect, rectHolds, rectMiddle)
 import WMonad.Core.Model.Tag (OutputId)
 import WMonad.Core.Model.Window (WindowProps)
 
@@ -262,10 +263,9 @@ refocusUnder = Refocus{refocusName = builtIn "under", refocusPick = pick}
     pick :: Refocusing w -> w
     pick refocusing =
         let at = rectMiddle (refocusingFrom refocusing)
-         in case NonEmpty.filter (holds at . snd) (refocusingShown refocusing) of
+         in case NonEmpty.filter (rectHolds at . snd) (refocusingShown refocusing) of
                 (w, _) : _ -> w
                 [] -> nearestMiddle at (refocusingShown refocusing)
-    holds (x, y) Rect{rectX, rectY, rectWidth, rectHeight} = rectX <= x && x <= rectX + rectWidth && rectY <= y && y <= rectY + rectHeight
 
 {- | The window whose middle is nearest to the middle of where the focused
 window was, in a straight line. Of two as near, the first in the order
@@ -276,12 +276,9 @@ refocusNearest = Refocus{refocusName = builtIn "nearest", refocusPick = \refocus
 
 -- | The window whose middle is nearest to a point, the first of those as near.
 nearestMiddle :: (Int, Int) -> NonEmpty (w, Rect) -> w
-nearestMiddle (x, y) ((first, firstRect) :| rest) = fst (foldl nearer (first, distance firstRect) rest)
+nearestMiddle (x, y) = fst . minimumBy (comparing (distance . snd))
   where
     distance rect = let (mx, my) = rectMiddle rect in (toInteger mx - toInteger x) ^ (2 :: Int) + (toInteger my - toInteger y) ^ (2 :: Int)
-    nearer (best, bestDistance) (w, rect)
-        | distance rect < bestDistance = (w, distance rect)
-        | otherwise = (best, bestDistance)
 
 {- | What an 'OutputStart' sees when an output connects for the first
 time: the config's tag names and the output. A pick returns one of the

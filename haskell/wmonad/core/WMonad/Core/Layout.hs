@@ -15,6 +15,8 @@ module WMonad.Core.Layout (
     -- * Rectangles
     Rect (..),
     rectMiddle,
+    spanHolds,
+    rectHolds,
 
     -- * Tiling parameters
     MasterRatio,
@@ -103,6 +105,14 @@ data Rect = Rect
 -- | A rectangle's middle in whole pixels, rounded toward the top left.
 rectMiddle :: Rect -> (Int, Int)
 rectMiddle Rect{rectX, rectY, rectWidth, rectHeight} = (rectX + div rectWidth 2, rectY + div rectHeight 2)
+
+-- | Whether a span that starts at @lo@ and is @size@ long holds a point, its ends included.
+spanHolds :: Int -> Int -> Int -> Bool
+spanHolds lo size at = lo <= at && at <= lo + size
+
+-- | Whether a rectangle holds a point, its edges included.
+rectHolds :: (Int, Int) -> Rect -> Bool
+rectHolds (x, y) Rect{rectX, rectY, rectWidth, rectHeight} = spanHolds rectX rectWidth x && spanHolds rectY rectHeight y
 
 -- | The share of the screen the master windows take, above 0 and below 1.
 type MasterRatio :: Type
