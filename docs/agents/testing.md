@@ -143,11 +143,14 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
   never paste one into an issue, pull request or commit. Test data comes
   from mocks, synthetic traces or the scripted test environment, and
   every committed trace says `source: synthetic` in its header.
-- A test runs `/bin/sh` or a program from the path, never another
-  absolute path, since the Nix sandbox has only `/bin/sh` there. Its scripts
-  use POSIX `sh` alone: CI's coverage runner's `/bin/sh` is not bash. Run
-  Rust tests with nextest, as `just test-rust` does: some suites rely on
-  its one process per test.
+- A test runs only what the Nix check provides: `/bin/sh`, the binaries
+  the build makes, files the test writes, and programs in the check's
+  inputs. Add a program a test needs to those inputs. Never name another
+  system path, such as `/bin/true`: the Nix sandbox has only `/bin/sh`
+  there. A script uses POSIX `sh` alone, since CI's coverage runner's
+  `/bin/sh` is not bash.
+- Run Rust tests, apart from doc examples, with nextest, as
+  `just test-rust` does: some suites rely on its one process per test.
 
 ## Stress runs
 
@@ -157,8 +160,7 @@ seconds is ended and fails its run. No new run starts once 2 minutes have passed
 the Rust and the Haskell tests. A failure names the test and its run.
 
 - `xtask changed-tests BASE` lists the tests. Which edits make a test
-  count is in `ref/changed-tests.md`: a helper that a test calls never
-  does.
+  count is in `ref/changed-tests.md`.
 - To run the loop yourself, write that list to a file and run
   `nix flake check --override-input stress-tests path:FILE`.
 

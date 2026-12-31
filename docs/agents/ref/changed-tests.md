@@ -1,8 +1,7 @@
-# Which tests the stress loop runs
+# Which edits make a test count
 
-`xtask changed-tests BASE` lists the tests that a branch adds or
-changes against `BASE`. CI's stress loop runs each of them 30 more
-times (`testing.md`, "Stress runs").
+These are the tests that `xtask changed-tests` lists for the stress
+loop (`testing.md`, "Stress runs").
 
 - A Rust test counts when the branch edits its function, its attributes
   or the comments right above it. A helper that a Rust test calls does
