@@ -34,6 +34,9 @@ use wmonad_test_support::process::{
     Running, SignalRead, TEST_TZ, blocked_in, cleared_command, polling, signal_read, status_mask,
     this_thread, timespec,
 };
+use wmonad_test_support::socket::{
+    check_socket_path, connect_at, listen_at, short_temp_dir, socket_path_too_long,
+};
 use wmonad_test_support::turns::{finished, finished_within, until_filled, until_filled_within};
 use wmonad_test_support::wm::FakeWm;
 use wmonad_test_support::wm::log::{filter_set, record};
@@ -75,6 +78,107 @@ impl Listening {
             line
         })
     }
+}
+
+#[test]
+fn short_temp_dir_is_directly_under_tmp_and_removed_with_it() {
+    let first = short_temp_dir();
+    let second = short_temp_dir();
+    assert_eq!(first.path().parent(), Some(std::path::Path::new("/tmp")));
+    assert_eq!(second.path().parent(), Some(std::path::Path::new("/tmp")));
+    assert_ne!(first.path(), second.path());
+    assert!(
+        first
+            .path()
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with("wmonad-test-")),
+        "the short folder's name: {}",
+        first.path().display()
+    );
+    assert!(first.path().exists(), "the short folder exists");
+    let path = first.path().to_owned();
+    drop(first);
+    assert!(!path.exists(), "the short folder is removed with it");
+}
+
+#[test]
+fn check_socket_path_accepts_107_bytes_and_refuses_108_with_the_cap() {
+    let at_cap = PathBuf::from(format!("/tmp/{}", "a".repeat(102)));
+    assert_eq!(at_cap.as_os_str().len(), 107);
+    assert_ok!("a path at the cap", check_socket_path(&at_cap));
+    assert!(
+        !socket_path_too_long(&at_cap),
+        "a path at the cap is not too long"
+    );
+    let past_cap = PathBuf::from(format!("/tmp/{}", "a".repeat(103)));
+    assert_eq!(past_cap.as_os_str().len(), 108);
+    let err = assert_err!("a path past the cap", check_socket_path(&past_cap));
+    assert_eq!(err.kind(), ErrorKind::InvalidInput, "{err}");
+    let message = err.to_string();
+    assert_contains!("the cap message", &past_cap.display().to_string(), &message);
+    assert_contains!("the cap message", "108 bytes", &message);
+    assert_contains!("the cap message", "107-byte", &message);
+    assert_contains!("the cap message", "sun_path holds 108 bytes", &message);
+}
+
+#[test]
+fn socket_path_too_long_counts_bytes_not_characters() {
+    // `é` is one character and two bytes. 100 `a` plus `é` is 107 bytes
+    // and fits. 101 `a` plus `é` is 107 characters and 108 bytes, so it
+    // does not fit.
+    let fits = PathBuf::from(format!("/tmp/{}é", "a".repeat(100)));
+    assert!(!socket_path_too_long(&fits), "107 bytes of path fit");
+    let past = PathBuf::from(format!("/tmp/{}é", "a".repeat(101)));
+    assert_eq!(past.as_os_str().len(), 108);
+    assert!(socket_path_too_long(&past), "108 bytes of path do not fit");
+    let err = assert_err!("a past-the-cap path in bytes", check_socket_path(&past));
+    assert_contains!(
+        "the cap message",
+        &past.display().to_string(),
+        &err.to_string()
+    );
+}
+
+#[test]
+fn listen_at_and_connect_at_exchange_bytes_under_a_short_folder() {
+    let dir = short_temp_dir();
+    let path = dir.path().join("wayland-test.sock");
+    let listener = assert_ok!("the listening socket", listen_at(&path));
+    let mut stream = assert_ok!("the connection", connect_at(&path));
+    let (mut accepted, _) = assert_ok!("the accepted client", listener.accept());
+    assert_ok!("the write", stream.write_all(b"hi"));
+    let mut read = [0; 2];
+    assert_ok!("the read", accepted.read_exact(&mut read));
+    assert_eq!(read, *b"hi");
+}
+
+#[test]
+fn listen_at_refuses_a_path_past_the_cap_before_binding() {
+    let dir = short_temp_dir();
+    let path = dir.path().join("a".repeat(120)).with_extension("sock");
+    assert!(socket_path_too_long(&path), "the test path is past the cap");
+    let err = assert_err!("listening past the cap", listen_at(&path));
+    assert_contains!(
+        "the cap message",
+        &path.display().to_string(),
+        &err.to_string()
+    );
+    assert_contains!("the cap message", "107-byte", &err.to_string());
+    assert!(!path.exists(), "no socket file is made past the cap");
+}
+
+#[test]
+fn connect_at_refuses_a_path_past_the_cap_before_connecting() {
+    let dir = short_temp_dir();
+    let path = dir.path().join("a".repeat(120)).with_extension("sock");
+    assert!(socket_path_too_long(&path), "the test path is past the cap");
+    let err = assert_err!("connecting past the cap", connect_at(&path));
+    assert_contains!(
+        "the cap message",
+        &path.display().to_string(),
+        &err.to_string()
+    );
+    assert_contains!("the cap message", "107-byte", &err.to_string());
 }
 
 #[test]
