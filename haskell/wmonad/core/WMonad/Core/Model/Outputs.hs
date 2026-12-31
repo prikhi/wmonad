@@ -23,6 +23,7 @@ module WMonad.Core.Model.Outputs (
 
     -- * An output's focus
     outputFocus,
+    focusSource,
     keepFocus,
     focusShownOn,
     FocusShownError (..),
@@ -59,7 +60,7 @@ import Data.List (elemIndex, find, nub, sortBy, sortOn)
 import Data.List.NonEmpty (NonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
+import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Ord (Down (Down), comparing)
 import Data.Set qualified as Set
 import Data.Text qualified as Text
@@ -175,9 +176,9 @@ data Hiding = Hiding
 {- | Show a tag beside the tags its output shows, or stop showing it. A
 tag that joins is shown last, so the order of the tags before it wins for
 a window on several, and the output keeps pointing where it did. A tag
-that leaves and that the output does not point at changes nothing else,
-but a focused window it took along that is still shown keeps the focus
-('keepFocus').
+that leaves and that the output does not point at keeps the output's
+focused window while the output still shows it ('keepFocus'). If it took
+that window off the screen, the 'Refocus' picks as below.
 When the tag it points at leaves, the output points at the first of the
 tags it still shows that holds its focused window, in the 'Hiding''s view
 order. If no shown tag holds that window, the window that the 'Refocus'
@@ -191,7 +192,7 @@ viewToggle hiding tag model = case Map.lookup output (modelOutputs model) of
     Just known -> case PointedMap.lookup (tagName tag) (outputViews known) of
         Nothing -> Right (markViewed tag (showing known (PointedMap.insert (tagName tag) (aboveAll (fmap snd (PointedMap.toList (outputViews known)))) (outputViews known))))
         Just _ -> case PointedMap.delete (tagName tag) (outputViews known) of
-            Just rest -> Right (maybe id (keepFocus order output) (outputFocus order output model) (showing known rest))
+            Just rest -> Right (refocused (\w -> keepFocus order output w model) (showing known rest))
             Nothing -> maybe (Left (ViewToggleLastView tag)) Right (leavePointed known)
   where
     output = tagOutput tag
@@ -204,15 +205,17 @@ viewToggle hiding tag model = case Map.lookup output (modelOutputs model) of
         let unpointed = showing known hidden
         first <- listToMaybe (viewedIn order output unpointed)
         views <- PointedMap.point (tagName first) hidden
-        let after = showing known views
-            stillShown = visibleIn order output after
-        pure $ case outputFocus order output model of
-            Just w
-                | w `elem` stillShown -> fromMaybe after (focusShownOn order output w after)
-                | Just from <- lookup w (placed model)
-                , Just shown <- NonEmpty.nonEmpty (placed after) ->
-                    fromMaybe after (focusShownOn order output (refocusPick (hidingRefocus hiding) Refocusing{refocusingFrom = from, refocusingShown = shown}) after)
-            _ -> after
+        pure (refocused (\w after -> fromMaybe after (focusShownOn order output w after)) (showing known views))
+    -- After a tag left: a focused window still shown is kept as the caller
+    -- says, and one the tag took off the screen gives way to the window the
+    -- 'Refocus' picks among those the output still shows.
+    refocused keep after = case outputFocus order output model of
+        Just w
+            | w `elem` visibleIn order output after -> keep w after
+            | Just from <- lookup w (placed model)
+            , Just shown <- NonEmpty.nonEmpty (placed after) ->
+                fromMaybe after (focusShownOn order output (refocusPick (hidingRefocus hiding) Refocusing{refocusingFrom = from, refocusingShown = shown}) after)
+        _ -> after
 
 {- | An output's focused window: the focus of the tag it points at, or,
 when that tag has no window, the focus of the first of its shown tags in
@@ -221,25 +224,33 @@ has a focused window. Nothing if the output shows no window or is not
 connected.
 -}
 outputFocus :: ViewOrder -> OutputId -> Model -> Maybe WindowId
-outputFocus order output model = case pointedOn output model >>= (`focusOn` model) of
-    Just focused -> Just focused
-    Nothing -> listToMaybe (mapMaybe (`focusOn` model) (viewedIn order output model))
+outputFocus order output model = focusSource order output model >>= (`focusOn` model)
 
-{- | Keep an output's focus on a window after a change, while the output
-still shows it. A window that the output no longer shows, or that has
-the focus already, changes nothing. When the pointed tag has no window,
-the window takes the focus of the first shown tag with a window if that
-tag holds it, so the pointer stays. Else it takes the output's focus as
-'focusShownOn' gives it.
+{- | The tag whose focus is an output's focused window ('outputFocus'): the
+tag it points at, or, when that tag has no window, the first of its shown
+tags in the view order that has one.
 -}
-keepFocus :: ViewOrder -> OutputId -> WindowId -> Model -> Model
-keepFocus order output window model
-    | outputFocus order output model == Just window || window `notElem` visibleIn order output model = model
-    | otherwise = case find (not . null . (`tagWindows` model)) (viewedIn order output model) of
-        Just tag | pointedEmpty && window `elem` tagWindows tag model -> focusSpot window tag model
-        _ -> fromMaybe model (focusShownOn order output window model)
+focusSource :: ViewOrder -> OutputId -> Model -> Maybe TagId
+focusSource order output model = case pointedOn output model of
+    Just tag | not (null (tagWindows tag model)) -> Just tag
+    _ -> find (not . null . (`tagWindows` model)) (viewedIn order output model)
+
+{- | Keep an output's focus on a window after a change, from the model
+before to the model after, while the output still shows it. A window
+that the output no longer shows changes nothing. While the pointed tag
+was already empty before, the pointer stays there, and the window takes
+the focus of the first shown tag with a window if that tag holds it.
+Else the window takes the output's focus as 'focusShownOn' gives it, so
+the output points at a tag that holds it.
+-}
+keepFocus :: ViewOrder -> OutputId -> WindowId -> Model -> Model -> Model
+keepFocus order output window before model
+    | window `notElem` visibleIn order output model = model
+    | pointedWasEmpty && outputFocus order output model == Just window = model
+    | pointedWasEmpty, Just tag <- focusSource order output model, window `elem` tagWindows tag model = focusSpot window tag model
+    | otherwise = fromMaybe model (focusShownOn order output window model)
   where
-    pointedEmpty = maybe True (null . (`tagWindows` model)) (pointedOn output model)
+    pointedWasEmpty = maybe True (null . (`tagWindows` before)) (pointedOn output before)
 
 {- | Give an output's focus to a window it shows. The output keeps pointing
 at its tag if that tag holds the window, and else points at the first of

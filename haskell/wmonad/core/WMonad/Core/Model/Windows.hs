@@ -55,7 +55,7 @@ import WMonad.Core.Model.Choice (
     NewWindow (NewWindow, newWindowPointed, newWindowProps, newWindowViewed),
     Place (placePick),
  )
-import WMonad.Core.Model.Outputs (ViewOrder, focusShownOn, focusedOutput, keepFocus, outputFocus, outputIds, visibleIn)
+import WMonad.Core.Model.Outputs (ViewOrder, focusShownOn, focusSource, focusedOutput, keepFocus, outputFocus, outputIds, visibleIn)
 import WMonad.Core.Model.Spot (Spot (Spot, spotFocusedAt, spotRank))
 import WMonad.Core.Model.Step (Direction, Stepping (steppingPick), stepsFrom)
 import WMonad.Core.Model.Stored (
@@ -217,11 +217,11 @@ passOutputFocus departure order window model changed = foldr passOutput changed 
   where
     passOutput output made
         | outputFocus order output made == Just window = made
-        | window `elem` visibleIn order output made = keepFocus order output window made
+        | window `elem` visibleIn order output made = keepFocus order output window model made
         | otherwise = fromMaybe made $ do
             let shown = visibleIn order output model
-                -- The pointed tag's windows first, by when each had the focus, then the others in the order shown.
-                history = maybe [] (\tag -> fromMaybe [] (focusHistoryOn tag model)) (pointedOn output model)
+                -- The windows of the tag that held the output's focus first, by when each had the focus, then the others in the order shown.
+                history = maybe [] (\tag -> fromMaybe [] (focusHistoryOn tag model)) (focusSource order output model)
             picked <- departing departure model window shown (history <> filter (`notElem` history) shown)
             focusShownOn order output picked made
 
@@ -319,14 +319,17 @@ moveToTag arrival departure order tag window model = case IndexedMap.lookup wind
         | otherwise ->
             let
                 -- An output's focused window keeps the focus where it lands, whatever the arrival says.
-                landing
-                    | any (\output -> outputFocus order output model == Just window) (outputIds model) = arrival{arrivalFocus = True}
-                    | otherwise = arrival
+                focused = any (\output -> outputFocus order output model == Just window) (outputIds model)
+                landing = if focused then arrival{arrivalFocus = True} else arrival
                 passed = foldr (passFocus departure window) model (filter (/= tag) (windowTagIds known))
                 (spot, made) = maybe (arrive landing (windowProps known) tag passed) (,passed) (spotOn tag known)
                 moved = passOutputFocus departure order window model (putWindow window known{windowPlacement = Placed Home{homeOutput = tagOutput tag, homeSpots = NonEmptyMap.singleton (tagName tag) spot}} made)
              in
-                Right (if isNothing (spotOn tag known) then arriveFocus landing order tag window moved else moved)
+                Right $ case spotOn tag known of
+                    Nothing -> arriveFocus landing order tag window moved
+                    -- On a tag it was on already, a focused window takes that tag's focus too.
+                    Just _ | focused -> arriveFocus landing order tag window (focusSpot window tag moved)
+                    Just _ -> moved
 
 -- | Why a tag cannot be added to a window or taken from it.
 type ToggleTagError :: Type

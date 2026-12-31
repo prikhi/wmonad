@@ -81,6 +81,8 @@ tests =
             , testCase "a closed window's output focus passes as if one tag held every shown window" closePassesAcrossShown
             , testCase "a focused window that leaves the view passes the output's focus as a close does" leavingPassesAcrossShown
             , testCase "a window that comes to a shown tag with the focus takes the output's focus" arrivingTakesFocus
+            , testCase "an output pointing at an empty tag passes its focus by the cause" emptyPointedFocus
+            , testCase "the pointer leaves a tag a window action emptied" emptiedPointedTag
             , testCase "a refocus picks the window under the old focus's middle, or the nearest middle" refocusPicks
             , testCase "a waiting window lands in its opening order, takes a place by a move, and has no tag before" waitingWindow
             , testCase "a tag's focus need not be its master" focusNotMaster
@@ -511,6 +513,54 @@ leavingPassesAcrossShown = do
     -- A window that is not the output's focus moves neither the focus nor the pointer.
     movedOther <- assertRight "the model after window 3 moves to ghost" (moveToTag defaultArrival focusNeighbor byShownOrder ghostTag (window 3) onOne)
     pointing movedOther @?= (Just termTag, Just (window 1))
+
+{- | An output that points at an empty tag takes its focus from a shown tag
+with windows. Each way the focused window can leave keeps to the rules of
+a window action and a tag action, and the pointer stays on an empty tag
+only while it was already empty.
+-}
+emptyPointedFocus :: IO ()
+emptyPointedFocus = do
+    three <- buildThree
+    withFour <- assertRight "the model after window 4 opens on www" (insertWindow defaultArrival (window 4) (plainProps "four") wwwTag three)
+    onOne <- assertRight "the model with term's own focus on window 1" (focusWindow termTag (window 1) withFour)
+    ghostAlone <- assertRight "the model that shows ghost alone" (viewTag ghostTag onOne)
+    withTerm <- assertRight "the model that shows term beside ghost" (viewToggle testHiding termTag ghostAlone)
+    shown <- assertRight "the model that shows www too" (viewToggle testHiding wwwTag withTerm)
+    pointing shown @?= (Just ghostTag, Just (window 1))
+    visibleOn left shown @?= [window 3, window 1, window 4, window 2]
+    -- A tag action: term leaves and takes window 1 off the screen, so the
+    -- window now under its middle takes the focus, window 2, not www's own
+    -- focus, window 4.
+    termGone <- assertRight "the model after term leaves the view" (viewToggle testHiding termTag shown)
+    pointing termGone @?= (Just wwwTag, Just (window 2))
+    -- A window action on an output pointing at an empty tag: the recent
+    -- focus comes from the tag that holds the output's focus.
+    withFive <- assertRight "the model after window 5 opens on term" (insertWindow defaultArrival (window 5) (plainProps "five") termTag onOne)
+    recent <- assertRight "the model with term's focus on 3, then 1" (focusWindow termTag (window 3) withFive >>= focusWindow termTag (window 1))
+    ghostAgain <- assertRight "the model that shows ghost alone again" (viewTag ghostTag recent)
+    termBeside <- assertRight "the model that shows term beside ghost again" (viewToggle testHiding termTag ghostAgain)
+    pointing termBeside @?= (Just ghostTag, Just (window 1))
+    outputFocus byShownOrder left (removeWindow focusRecent byShownOrder (window 1) termBeside) @?= Just (window 3)
+
+{- | The pointer leaves a tag that a window action just emptied, and a moved
+focused window takes the focus of a hidden tag it was on already.
+-}
+emptiedPointedTag :: IO ()
+emptiedPointedTag = do
+    joined <- assertRight "the model that shows www beside term" (viewToggle testHiding wwwTag base)
+    withTwo <- assertRight "the model after window 2 opens on www" (insertWindow defaultArrival (window 2) (plainProps "two") wwwTag joined)
+    onBoth <- assertRight "the model with window 1 on www too" (toggleTag (Arrival atEnd False) focusNeighbor byShownOrder wwwTag (window 1) withTwo)
+    pointing onBoth @?= (Just termTag, Just (window 1))
+    -- term had window 1 alone: once it leaves term, the output points at www, which still shows it.
+    offTerm <- assertRight "the model after window 1 leaves term" (toggleTag defaultArrival focusNeighbor byShownOrder termTag (window 1) onBoth)
+    pointing offTerm @?= (Just wwwTag, Just (window 1))
+    -- Window 1 is also on the hidden ghost, where window 5 has the focus.
+    onGhost <- assertRight "the model with window 1 on ghost too" (toggleTag (Arrival atEnd False) focusNeighbor byShownOrder ghostTag (window 1) base)
+    withFive <- assertRight "the model after window 5 opens on ghost" (insertWindow defaultArrival (window 5) (plainProps "five") ghostTag onGhost)
+    focusOn ghostTag withFive @?= Just (window 5)
+    moved <- assertRight "the model after window 1 moves to ghost" (moveToTag defaultArrival focusNeighbor byShownOrder ghostTag (window 1) withFive)
+    focusOn ghostTag moved @?= Just (window 1)
 
 {- | The output shows @term@, with windows 3 and 1, and then @www@, with
 window 2, with the focus on window 1. Window 3 comes to another tag.

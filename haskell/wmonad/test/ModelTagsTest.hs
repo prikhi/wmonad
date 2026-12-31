@@ -296,7 +296,8 @@ moveReplaces = do
     withFour <- assertRight "the model after window 4 opens on www" (insertWindow defaultArrival (window 4) (plainProps "four") wwwTag both)
     kept <- assertRight "the model after window 3 moves to www, where it is already" (moveToTag defaultArrival focusNeighbor byShownOrder wwwTag (window 3) withFour)
     windowsOn wwwTag kept @?= Just [window 4, window 3, window 2]
-    focusOn wwwTag kept @?= Just (window 4)
+    -- Window 3 had the output's focus, so it takes www's focus where it lands.
+    focusOn wwwTag kept @?= Just (window 3)
     tagsOf (window 3) kept @?= Just (wwwTag :| [])
     windowsOn termTag kept @?= Just [window 1]
     focusOn termTag kept @?= Just (window 1)
