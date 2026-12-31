@@ -475,6 +475,9 @@ closePassesAcrossShown = do
     focusOn termTag closedNeighbor @?= Just (window 3)
     -- The window focused most recently on the pointed tag comes first for a recent departure.
     (pointedOn left (removeWindow focusRecent byShownOrder (window 1) onOne), outputFocus left (removeWindow focusRecent byShownOrder (window 1) onOne)) @?= (Just termTag, Just (window 3))
+    -- Shown with www first, the pointed tag's history still comes first: window 3, not window 2.
+    outputFocus left (removeWindow focusRecent byLastViewed (window 1) onOne) @?= Just (window 3)
+    visibleIn byLastViewed left onOne @?= [window 2, window 3, window 1]
     -- A window that is not the output's focus moves neither the focus nor the pointer.
     let closedOther = removeWindow focusNeighbor byShownOrder (window 2) onOne
     (pointedOn left closedOther, outputFocus left closedOther) @?= (Just termTag, Just (window 1))

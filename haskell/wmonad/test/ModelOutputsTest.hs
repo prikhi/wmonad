@@ -360,8 +360,9 @@ leavingPointed = do
     onFour <- onWindow 4 withFive
     focusNow onFour @?= (Just termTag, Just (window 4))
     offWww onFour >>= (@?= (Just termTag, Just (window 4))) . focusNow
-    -- The focused window is on www too: it keeps the focus, and the output points at www.
-    onFive <- onWindow 5 withFive
+    -- The focused window is on www too: it keeps the focus, and the output points at www, though www's own focus was window 2.
+    onFive <- assertRight "the model with www's focus on window 2" (focusWindow wwwTag (window 2) withFive) >>= onWindow 5
+    focusOn wwwTag onFive @?= Just (window 2)
     afterFive <- offTerm onFive
     focusNow afterFive @?= (Just wwwTag, Just (window 5))
     -- The focused window was on term alone, on the right: window 3 is now on the right, under where it was.
@@ -380,6 +381,9 @@ leavingPointed = do
     focusNow empty @?= (Just termTag, Just (window 1))
     noneLeft <- offTerm empty
     focusNow noneLeft @?= (Just wwwTag, Nothing)
+    -- Of the tags it still shows, the first in the view order.
+    withGhost <- assertRight "the model that shows ghost as a third tag" (viewToggle testHiding ghostTag empty)
+    offTerm withGhost >>= (@?= (Just wwwTag, Nothing)) . focusNow
 
 viewKeepsFocus :: IO ()
 viewKeepsFocus = do
