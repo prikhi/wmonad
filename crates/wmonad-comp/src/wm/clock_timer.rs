@@ -51,8 +51,10 @@ struct Inner<D: 'static> {
     due: Option<Duration>,
     /// The calloop timer that wakes the loop at `due`, if it is armed.
     timer: Option<RegistrationToken>,
-    /// Whether the timer runs: a check on each turn looks at the clock.
-    active: bool,
+    /// Whether the owner cancelled the timer. A check that says no
+    /// due time stops the timer and its turns, but a later check
+    /// looks again; only a cancel stops every check.
+    stopped: bool,
     /// Whether a check on the loop's next turn is queued already.
     idle: bool,
 }
@@ -74,7 +76,7 @@ impl<D: 'static> ClockTimer<D> {
                 check: Box::new(check),
                 due: None,
                 timer: None,
-                active: true,
+                stopped: false,
                 idle: false,
             })),
         }
@@ -90,7 +92,7 @@ impl<D: 'static> ClockTimer<D> {
     pub fn arm(&self, due: Duration) -> Result<(), LoopError> {
         {
             let mut inner = self.inner.borrow_mut();
-            inner.active = true;
+            inner.stopped = false;
             inner.due = Some(due);
         }
         match self.arm_timer(due) {
@@ -100,7 +102,7 @@ impl<D: 'static> ClockTimer<D> {
             }
             Err(err) => {
                 let mut inner = self.inner.borrow_mut();
-                inner.active = false;
+                inner.stopped = true;
                 inner.due = None;
                 Err(err)
             }
@@ -113,7 +115,7 @@ impl<D: 'static> ClockTimer<D> {
     pub fn cancel(&self) {
         let (handle, timer) = {
             let mut inner = self.inner.borrow_mut();
-            inner.active = false;
+            inner.stopped = true;
             inner.due = None;
             (inner.handle.clone(), inner.timer.take())
         };
@@ -127,7 +129,7 @@ impl<D: 'static> ClockTimer<D> {
     pub fn check(&self, data: &mut D) {
         let clock = {
             let inner = self.inner.borrow();
-            if !inner.active {
+            if inner.stopped {
                 return;
             }
             Arc::clone(&inner.clock)
@@ -143,24 +145,32 @@ impl<D: 'static> ClockTimer<D> {
             inner.check = check;
         }
         match next {
-            None => self.cancel(),
+            None => {
+                let (handle, timer) = {
+                    let mut inner = self.inner.borrow_mut();
+                    inner.due = None;
+                    (inner.handle.clone(), inner.timer.take())
+                };
+                if let Some(timer) = timer {
+                    handle.remove(timer);
+                }
+            }
             Some(due) => {
                 let keep = {
                     let inner = self.inner.borrow();
-                    inner.active && inner.due == Some(due) && inner.timer.is_some()
+                    !inner.stopped && inner.due == Some(due) && inner.timer.is_some()
                 };
-                if keep {
-                    return;
-                }
-                {
-                    let mut inner = self.inner.borrow_mut();
-                    inner.due = Some(due);
-                }
-                if let Err(err) = self.arm_timer(due) {
-                    warn!(
-                        err = %err,
-                        "could not time a clock timer; the next turn looks again"
-                    );
+                if !keep {
+                    {
+                        let mut inner = self.inner.borrow_mut();
+                        inner.due = Some(due);
+                    }
+                    if let Err(err) = self.arm_timer(due) {
+                        warn!(
+                            err = %err,
+                            "could not time a clock timer; the next turn looks again"
+                        );
+                    }
                 }
                 self.queue_idle();
             }
@@ -201,7 +211,7 @@ impl<D: 'static> ClockTimer<D> {
     fn queue_idle(&self) {
         let handle = {
             let mut inner = self.inner.borrow_mut();
-            if !inner.active || inner.due.is_none() || inner.idle {
+            if inner.stopped || inner.due.is_none() || inner.idle {
                 return;
             }
             inner.idle = true;
@@ -210,8 +220,10 @@ impl<D: 'static> ClockTimer<D> {
         let checking = self.clone();
         handle.insert_idle(move |data| {
             checking.inner.borrow_mut().idle = false;
-            checking.check(data);
-            checking.queue_idle();
+            // A timer that already fired may have ended the wait.
+            if checking.inner.borrow().due.is_some() {
+                checking.check(data);
+            }
         });
     }
 }
@@ -362,6 +374,35 @@ mod tests {
         clock.advance(Duration::from_secs(9));
         turn(&mut event_loop);
         assert_eq!(fires.borrow().as_slice(), &[Duration::from_secs(10)]);
+    }
+
+    #[test]
+    fn a_check_after_no_due_looks_again() {
+        let mut event_loop = EventLoop::try_new().expect("make an event loop");
+        let clock = SyncArc::new(ManualClock::default());
+        let fires: Fires = Rc::default();
+        let armed = Rc::new(std::cell::Cell::new(true));
+        let checking = Rc::clone(&armed);
+        let heard = Rc::clone(&fires);
+        let timer = ClockTimer::new(&event_loop.handle(), arc_clock(&clock), move |(), now| {
+            if !checking.get() {
+                None
+            } else if now < Duration::from_secs(1) {
+                Some(Duration::from_secs(1))
+            } else {
+                heard.borrow_mut().push(now);
+                None
+            }
+        });
+        timer.check(&mut ());
+        clock.advance(Duration::from_secs(1));
+        armed.set(false);
+        turn(&mut event_loop);
+        assert_eq!(fires.borrow().as_slice(), &[]);
+        armed.set(true);
+        timer.check(&mut ());
+        turn(&mut event_loop);
+        assert_eq!(fires.borrow().as_slice(), &[Duration::from_secs(1)]);
     }
 
     #[test]
