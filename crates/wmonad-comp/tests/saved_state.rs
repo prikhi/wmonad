@@ -6,14 +6,13 @@ use test_assert::{assert_none, assert_ok, assert_that};
 use wmonad_comp::headless::Headless;
 use wmonad_proto::generated::session::{Event, ManageFinish, ManageStart, STATE_CAP};
 use wmonad_test_support::client::Client;
-use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::FakeWm;
 
 /// Join a fake WM to `headless` and read its first cycle.
 #[track_caller]
 fn joined(headless: &mut Headless) -> (FakeWm, ManageStart) {
-    let mut wm = FakeWm::join(headless, FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
+    let mut wm = FakeWm::join(headless);
     assert_ok!("the dispatch after the WM joined", headless.dispatch());
     let first = wm.read_message();
     (wm, first)

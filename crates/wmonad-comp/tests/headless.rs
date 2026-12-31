@@ -252,7 +252,7 @@ fn waits_control_dump_state_lists_a_mapped_window() {
 /// runs the manage cycle, and the fake plays the WM.
 #[track_caller]
 fn join_fake_wm(headless: &mut Headless) -> FakeWm {
-    FakeWm::join(headless, FakeClock::at(jiff::Timestamp::UNIX_EPOCH))
+    FakeWm::join(headless)
 }
 
 /// A fake WM that joined `headless`, and the first message it read: the
@@ -403,11 +403,7 @@ fn one_window_answered_at(minor: u32) -> OneWindow {
 #[track_caller]
 fn one_window_opened_at(minor: u32) -> OneWindow {
     let mut fixture = Fixture::new();
-    let mut wm = FakeWm::join_at(
-        &mut fixture.headless,
-        FakeClock::at(jiff::Timestamp::UNIX_EPOCH),
-        minor,
-    );
+    let mut wm = FakeWm::join_at(&mut fixture.headless, minor);
     assert_ok!(
         "the dispatch after the WM joined",
         fixture.headless.dispatch()

@@ -258,9 +258,7 @@ fn control_version_names_the_joined_wm_s_agreed_version_and_build() {
     // the agreed version, not this side's.
     let (mut agreed, _wm) = FakeWm::agreed_at(0, Vec::new());
     agreed.build = Some("wmonad 0.1.0 (abc123)".to_owned());
-    fixture
-        .headless
-        .join_wm(agreed, FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
+    fixture.headless.join_wm(agreed);
     let mut control = fixture.connect();
     assert_eq!(
         wm_part(&mut control, &mut fixture.headless),
@@ -271,11 +269,10 @@ fn control_version_names_the_joined_wm_s_agreed_version_and_build() {
 #[test]
 fn control_version_names_the_wm_that_joined_last() {
     let mut fixture = Fixture::new();
-    let clock = FakeClock::at(jiff::Timestamp::UNIX_EPOCH);
     let mut built = |build: &str| {
         let (mut agreed, wm) = FakeWm::agreed(Vec::new());
         agreed.build = Some(build.to_owned());
-        fixture.headless.join_wm(agreed, clock.clone());
+        fixture.headless.join_wm(agreed);
         wm
     };
     let first = built("first");
@@ -680,10 +677,7 @@ fn wm_part(control: &mut Control, headless: &mut Headless) -> Option<Value> {
 #[track_caller]
 fn with_joined_wm() -> (Fixture, FakeWm) {
     let mut fixture = Fixture::new();
-    let wm = FakeWm::join(
-        &mut fixture.headless,
-        FakeClock::at(jiff::Timestamp::UNIX_EPOCH),
-    );
+    let wm = FakeWm::join(&mut fixture.headless);
     (fixture, wm)
 }
 
@@ -981,10 +975,7 @@ fn following_fixture(session: &str, caps: Caps) -> (Fixture, Arc<Hub>, LiveFilte
     );
     fixture.headless.set_log_filter(live.clone());
     fixture.headless.set_log_hub(Arc::clone(&hub));
-    let mut wm = FakeWm::join(
-        &mut fixture.headless,
-        FakeClock::at(jiff::Timestamp::UNIX_EPOCH),
-    );
+    let mut wm = FakeWm::join(&mut fixture.headless);
     assert_ok!("the dispatch", fixture.headless.dispatch());
     let _filter: LogFilterSet = wm.read_message();
     let _first: ManageStart = wm.read_message();

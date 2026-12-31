@@ -45,7 +45,8 @@ const RESTORED: &str = "the WM gets the live log filter back";
 /// cycle.
 #[track_caller]
 fn flooding_fixture(live: &str) -> (Fixture, FakeWm, FakeClock) {
-    let mut fixture = Fixture::new();
+    let clock = FakeClock::at(jiff::Timestamp::UNIX_EPOCH);
+    let mut fixture = Fixture::with_clock(clock.clone());
     let filter = LiveFilter::new(assert_ok(&hint!("the live directives"), live.parse()));
     fixture.headless.set_log_hub(Hub::filtered(
         FakeClock::at(jiff::Timestamp::UNIX_EPOCH),
@@ -54,8 +55,7 @@ fn flooding_fixture(live: &str) -> (Fixture, FakeWm, FakeClock) {
     ));
     fixture.headless.set_log_filter(filter);
     fixture.headless.set_flood_policy(POLICY);
-    let clock = FakeClock::at(jiff::Timestamp::UNIX_EPOCH);
-    let wm = join(&mut fixture, &clock);
+    let wm = join(&mut fixture);
     (fixture, wm, clock)
 }
 
@@ -69,10 +69,10 @@ const LOWERED_NOTICE: &str = "log:notice the WM's log flooded, so the WM makes n
 /// What a filtered follower reads as the lowering ends.
 const RESTORED_NOTICE: &str = "log:notice the flood guard's window ended: the WM makes the records this filter asks for again";
 
-/// Join a fake WM on `clock`, and read its first filter and cycle.
+/// Join a fake WM, and read its first filter and cycle.
 #[track_caller]
-fn join(fixture: &mut Fixture, clock: &FakeClock) -> FakeWm {
-    let mut wm = FakeWm::join(&mut fixture.headless, clock.clone());
+fn join(fixture: &mut Fixture) -> FakeWm {
+    let mut wm = FakeWm::join(&mut fixture.headless);
     dispatch(fixture);
     let _filter: LogFilterSet = wm.read_message();
     let _first: ManageStart = wm.read_message();
@@ -259,10 +259,10 @@ fn waits_log_flood_a_wm_already_at_info_is_not_lowered() {
 
 #[test]
 fn waits_log_flood_a_wm_that_joins_after_a_lowering_gets_the_live_filter() {
-    let (mut fixture, mut wm, clock) = flooding_fixture(LIVE);
+    let (mut fixture, mut wm, _clock) = flooding_fixture(LIVE);
     send_batch(&mut fixture, &mut wm, FLOOD, 0);
     assert_eq!(wm.read_message::<LogFilterSet>(), lowered(2));
-    let mut next = FakeWm::join(&mut fixture.headless, clock);
+    let mut next = FakeWm::join(&mut fixture.headless);
     dispatch(&mut fixture);
     assert_eq!(next.read_message::<LogFilterSet>(), live(3));
     // Its guard is its own: a span one short of a flood sends nothing.

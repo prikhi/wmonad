@@ -16,7 +16,6 @@ use std::time::Duration;
 use crate::process::readable;
 
 use wmonad_comp::headless::Headless;
-use wmonad_comp::log::Clock as LogClock;
 use wmonad_comp::wm::exchange::Agreed;
 use wmonad_comp::wm::supervisor::WmCommand;
 use wmonad_proto::frame::{self, HELLO_CAP, MAGIC};
@@ -161,16 +160,16 @@ impl FakeWm {
     }
 
     /// A fake joined to `headless` with nothing read past its hello: the
-    /// compositor runs the manage cycle with it, with `clock` giving each
-    /// cycle its `now`.
+    /// compositor runs the manage cycle with it, each cycle's `now` on
+    /// `headless`'s one clock.
     ///
     /// # Panics
     ///
     /// When the pair cannot be made.
     #[must_use]
     #[track_caller]
-    pub fn join(headless: &mut Headless, clock: impl LogClock + Clone) -> Self {
-        Self::join_at(headless, clock, MINOR)
+    pub fn join(headless: &mut Headless) -> Self {
+        Self::join_at(headless, MINOR)
     }
 
     /// [`FakeWm::join`], agreed on the minor version `minor`.
@@ -180,9 +179,9 @@ impl FakeWm {
     /// When the pair cannot be made.
     #[must_use]
     #[track_caller]
-    pub fn join_at(headless: &mut Headless, clock: impl LogClock + Clone, minor: u32) -> Self {
+    pub fn join_at(headless: &mut Headless, minor: u32) -> Self {
         let (agreed, wm) = Self::agreed_at(minor, Vec::new());
-        headless.join_wm(agreed, clock);
+        headless.join_wm(agreed);
         wm
     }
 

@@ -259,7 +259,7 @@ fn wm_batch_through_the_compositor() -> tango_bench::Benchmark {
             per_second: u64::MAX,
             ..FloodPolicy::default()
         });
-        let mut wm = FakeWm::join(&mut headless, SystemClock::new());
+        let mut wm = FakeWm::join(&mut headless);
         let (frame, _) = full_batch_frame();
         let dispatched = hint!("the compositor's turn that reads the batch");
         bencher.iter(move || {
