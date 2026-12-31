@@ -99,6 +99,7 @@ library core
     WMonad.Core.PointedMap
     WMonad.Core.Random
     WMonad.Core.Time
+    WMonad.Core.View
 
   build-depends:
     base >=4.21 && <4.23,

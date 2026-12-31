@@ -19,12 +19,15 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
 import WMonad.Core
+import WMonad.Core.Act (Acted (actedModel, actedResult), runAct)
 import WMonad.Core.ChoiceName
 import WMonad.Core.Focus
 import WMonad.Core.Layout
+import WMonad.Core.Log (Filter (Filter), Level (Warn), Threshold (Through))
 import WMonad.Core.Model
 import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Window (WindowId)
+import WMonad.Core.View (toggleView)
 import WMonad.Test
 import WMonad.Test.Model
 
@@ -48,6 +51,9 @@ tests =
             , testCase "in a layout that stacks, only the top window can take the focus" stacksShowTop
             , testCase "with nothing ahead, nothing changes" nothingAhead
             , testProperty "the action changes no window's tags and no tag's windows" keepsWindows
+            , testCase "from a window only the second shown tag holds, the focus moves, and the output points where it lands" fromSecondTag
+            , testCase "a focus step goes through the windows the output shows, across its tags" stepsAcross
+            , testCase "a view toggle hands the focus to the window under where it was" toggleHandsOver
             ]
         ]
 
@@ -297,6 +303,46 @@ nothingAhead = do
             let after = acting config onFour (focusToward nearness heading)
             focusNow after @?= focusNow onFour
             observe after @?= observe onFour
+
+{- | The left output shows @term@, with window 1, and then @www@, with
+window 2, so the tall layout puts window 1 on the left and window 2 on
+the right.
+-}
+twoShown :: Model
+twoShown = valid (insertWindow defaultArrival (window 2) (plainProps "w") wwwTag (valid (viewToggle testHiding wwwTag (valid (insertWindow defaultArrival (window 1) (plainProps "w") termTag twoOutputs)))))
+
+-- | The left output's pointed tag and focused window.
+pointing :: Model -> (Maybe TagId, Maybe WindowId)
+pointing model = (pointedOn left model, outputFocus left model)
+
+fromSecondTag :: Assertion
+fromSecondTag = do
+    onTwo <- assertRight "the model with the focus on window 2" (focusShown byShownOrder (window 2) twoShown)
+    pointing onTwo @?= (Just wwwTag, Just (window 2))
+    -- Positive control: term's own focus is window 1, which is not where the step starts.
+    focusOn termTag onTwo @?= Just (window 1)
+    let leftOfTwo = acting config onTwo (focusToward byLine Leftward)
+    pointing leftOfTwo @?= (Just termTag, Just (window 1))
+    -- Nothing lies left of window 1, so a step from it changes nothing.
+    pointing (acting config leftOfTwo (focusToward byLine Leftward)) @?= (Just termTag, Just (window 1))
+
+stepsAcross :: Assertion
+stepsAcross = do
+    pointing twoShown @?= (Just termTag, Just (window 1))
+    let forward = acting config twoShown (focusBeside stepWrapping Forward)
+    pointing forward @?= (Just wwwTag, Just (window 2))
+    pointing (acting config forward (focusBeside stepWrapping Forward)) @?= (Just termTag, Just (window 1))
+    -- A stopping step from the last shown window stays.
+    pointing (acting config forward (focusBeside stepStopping Forward)) @?= (Just wwwTag, Just (window 2))
+
+-- | With the focus on window 1 of term, term leaves, and window 2 fills the screen.
+toggleHandsOver :: Assertion
+toggleHandsOver = do
+    let toggled = runAct config (Filter (Through Warn) []) twoShown (toggleView termTag)
+    actedResult toggled @?= Right ()
+    pointing (actedModel toggled) @?= (Just wwwTag, Just (window 2))
+    -- The last view stays, and the refusal says so.
+    actedResult (runAct config (Filter (Through Warn) []) (actedModel toggled) (toggleView wwwTag)) @?= Left (ViewToggleLastView wwwTag)
 
 keepsWindows :: Property
 keepsWindows = property $ do

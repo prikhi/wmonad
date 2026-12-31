@@ -1,7 +1,9 @@
 {-# LANGUAGE OverloadedStrings #-}
 
-{- | Directional focus: give the focus to the window that is nearest in a
-direction, from where the layouts put the windows on every output.
+{- | Focus actions. Directional focus gives the focus to the window that is
+nearest in a direction, from where the layouts put the windows on every
+output. A focus step gives it to the next window an output shows, in the
+order it shows them.
 
 Which window counts as nearest is a named choice (ADR 0015), a
 'Nearness', which the binding passes to 'focusToward'. The library's
@@ -23,8 +25,9 @@ module WMonad.Core.Focus (
     bySide,
     nearestToward,
 
-    -- * The action
+    -- * The actions
     focusToward,
+    focusBeside,
 ) where
 
 import Data.Foldable (for_)
@@ -39,17 +42,18 @@ import WMonad.Core.ChoiceName (ChoiceName, builtIn)
 import WMonad.Core.Layout (Frame (frameRect), Rect (rectHeight, rectWidth, rectX, rectY), rectMiddle)
 import WMonad.Core.Log (Field (Field), Level (Warn), Value (TextValue), logWith, target)
 import WMonad.Core.Model (
+    Direction,
     Model,
-    focusOn,
+    Stepping,
     focusOutput,
-    focusWindow,
+    focusShown,
     focusedOutput,
+    outputFocus,
     outputsInOrder,
     rectOf,
-    viewedIn,
-    windowsOn,
+    windowBesideOn,
  )
-import WMonad.Core.Model.Tag (OutputId, TagId, outputIdText)
+import WMonad.Core.Model.Tag (OutputId, outputIdText)
 import WMonad.Core.Model.Window (WindowId)
 
 -- | A direction on the screens.
@@ -243,10 +247,10 @@ nearest score = fmap snd . foldl better Nothing
         (Just s, _) -> Just (s, w)
 
 {- | Give the focus to the window that the 'Nearness' picks in the heading,
-among the windows that every output shows. In a layout that stacks, an
-output shows only its top window. The window takes the focus of the
-first of its output's viewed tags that holds it, and its output takes
-the output focus. With no window focused, the focus steps to the output
+among the windows that every output shows, from the focused output's
+focused window. In a layout that stacks, an output shows only its top
+window. The window takes the focus as 'focusShown' gives it, so its
+output points at a shown tag that holds it and takes the output focus. With no window focused, the focus steps to the output
 that the 'Nearness' picks among the outputs instead. When it picks
 nothing, nothing changes.
 -}
@@ -258,13 +262,12 @@ focusToward nearness heading = do
         let shown = [(other, rect, visible (shownOn config model other rect)) | other <- outputsInOrder (configOutputOrder config) model, Just rect <- [rectOf other model]]
             windows = [((other, w), frameRect frame) | (other, _, frames) <- shown, (w, frame) <- frames]
             focused = do
-                tag <- listToMaybe (viewedIn (configViewOrder config) output model)
-                w <- focusOn tag model
+                w <- outputFocus output model
                 find ((== (output, w)) . fst) windows
         case focused of
             Just (current, rect) ->
                 let (before, after) = drop 1 <$> break ((== current) . fst) windows
-                 in for_ (nearestToward nearness heading rect before after) (uncurry (giveFocus config model output))
+                 in for_ (nearestToward nearness heading rect before after) (giveFocus config model . snd)
             Nothing -> for_ (rectOf output model) $ \rect -> do
                 let outputs = [(other, otherRect) | (other, otherRect, _) <- shown]
                     (before, after) = drop 1 <$> break ((== output) . fst) outputs
@@ -276,17 +279,22 @@ focusToward nearness heading = do
         Nothing -> shownFrames shown
 
 -- | Give the focus to a window that an output shows, and the output focus to that output.
-giveFocus :: Config -> Model -> OutputId -> OutputId -> WindowId -> Act ()
-giveFocus config model from output w = case find holds (viewedIn (configViewOrder config) output model) of
-    Nothing -> refused output "no viewed tag of the output holds the window"
-    Just tag -> case focusWindow tag w model of
-        Left err -> refused output (Text.pack (show err))
-        Right focused
-            | output == from -> putModel focused
-            | otherwise -> onOutputs output (focusOutput output focused)
+giveFocus :: Config -> Model -> WindowId -> Act ()
+giveFocus config model w = either (refusedWindow . Text.pack . show) putModel (focusShown (configViewOrder config) w model)
   where
-    holds :: TagId -> Bool
-    holds tag = maybe False (elem w) (windowsOn tag model)
+    refusedWindow why = for_ (focusedOutput model) (`refused` why)
+
+{- | Give the focus to the window one step from the focused output's
+focused window, in the order the output shows its windows, as the
+'Stepping' picks: the cycling of xmonad's @focusDown@ and @focusUp@. The
+output points at a shown tag that holds the window. When the stepping
+picks nothing, nothing changes.
+-}
+focusBeside :: Stepping -> Direction -> Act ()
+focusBeside stepping direction = do
+    config <- getConfig
+    model <- getModel
+    for_ (focusedOutput model >>= \output -> windowBesideOn (configViewOrder config) stepping direction output model) (giveFocus config model)
 
 -- | Keep the model that an output focus gave, or log why it refused.
 onOutputs :: (Show e) => OutputId -> Either e Model -> Act ()
