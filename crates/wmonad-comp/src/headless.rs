@@ -395,8 +395,9 @@ impl Headless {
 /// Pace each output on `clock` at its own mode's period, and return
 /// one timer per output. A timer presents its output through
 /// `present`, which returns whether it is still there; a timer whose
-/// output is gone stops. A fast output never paces a slower one at
-/// its own rate.
+/// output is gone stops. Each timer presents only its own output,
+/// so a fast output's timer never sends a frame callback to a
+/// window on a slower one.
 fn pace_outputs<D: 'static, P: Fn(&mut D, &Output) -> bool + 'static>(
     handle: &LoopHandle<'static, D>,
     clock: &Arc<dyn Clock>,
