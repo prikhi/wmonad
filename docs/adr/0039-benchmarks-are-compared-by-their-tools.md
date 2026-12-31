@@ -6,7 +6,7 @@ Accepted
 
 ## Context
 
-`docs/agents/testing.md`, "Measuring", wants each pull request to show
+`docs/agents/benchmarks.md` wants each pull request to show
 how it changes the hot-path benchmarks against `master`. One run of
 each side does not show it. On the owner's machine, two runs of the
 codec benchmark on master differed by 30% to 100%. Two runs of one
@@ -178,3 +178,6 @@ kept elsewhere.
   against itself, the never-required CI job, and the report read before
   auto-merge. Corrected tango's default threshold to 1%, from its code
   (#16).
+- 2026-12-31: the Context cites `docs/agents/benchmarks.md`, where the
+  "Measuring" section of `docs/agents/testing.md` moved (this pull
+  request).
