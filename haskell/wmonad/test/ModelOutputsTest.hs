@@ -284,12 +284,8 @@ leavingKeepsFocus = property $ do
 
 joiningKeepsFocus :: Property
 joiningKeepsFocus = property $ do
-    built <- forAll genTwoShown
-    -- Most models get an output that points at an empty tag beside one with windows, where a tag that joins could put another window first.
-    let spare o = TagId o (tagNamed "spare")
-    extra <- forAll (Gen.element ([] : concatMap (replicate 3) [[View (spare o), ViewToggle byShownOrder p] | o <- outputIds built, not (null (visibleOn o built)), Just p <- [pointedOn o built]]))
-    let model = foldl applyOp built extra
-        hiddenWithWindows = [t | t <- tagIds model, t `notElem` viewedOn (tagOutput t) model, not (null (tagWindowsOf t model))]
+    model <- pointingAtEmpty
+    let hiddenWithWindows = [t | t <- tagIds model, t `notElem` viewedOn (tagOutput t) model, not (null (tagWindowsOf t model))]
     tag <- forAll (Gen.frequency ((1, genTagId) : [(3, Gen.element hiddenWithWindows) | not (null hiddenWithWindows)]))
     order <- forAll genViewOrder
     let output = tagOutput tag
@@ -301,13 +297,20 @@ joiningKeepsFocus = property $ do
   where
     tagWindowsOf t m = fromMaybe [] (windowsOn t m)
 
-shownHasFocus :: Property
-shownHasFocus = property $ do
+{- | A model from 'genTwoShown'. Few such models point at an empty tag
+beside one with windows, so most get one made, on an output that shows a
+window.
+-}
+pointingAtEmpty :: H.PropertyT IO Model
+pointingAtEmpty = do
     built <- forAll genTwoShown
-    -- Few models point at an empty tag beside one with windows: most get one made, on an output that shows a window.
     let spare o = TagId o (tagNamed "spare")
     extra <- forAll (Gen.element ([] : concatMap (replicate 3) [[View (spare o), ViewToggle byShownOrder p] | o <- outputIds built, not (null (visibleOn o built)), Just p <- [pointedOn o built]]))
-    let model = foldl applyOp built extra
+    pure (foldl applyOp built extra)
+
+shownHasFocus :: Property
+shownHasFocus = property $ do
+    model <- pointingAtEmpty
     order <- forAll genViewOrder
     cover 3 "an output's pointed tag has no window, and it shows one" (any (\o -> maybe False (null . tagWindowsOf model) (pointedOn o model) && not (null (visibleIn order o model))) (outputIds model))
     for_ (outputIds model) $ \output -> do
