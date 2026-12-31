@@ -41,7 +41,7 @@ import Data.Text qualified as Text
 import WMonad.Core (Config (configOutputOrder, configViewOrder), Shown (shownFrames, shownRaised), shownOn)
 import WMonad.Core.Act (Act, getConfig, getModel, putModel)
 import WMonad.Core.ChoiceName (ChoiceName, builtIn)
-import WMonad.Core.Layout (Frame (frameRect), Rect (rectHeight, rectWidth, rectX, rectY), rectMiddle, spanHolds)
+import WMonad.Core.Layout (Frame (frameRect), Point (Point, pointX, pointY), Rect (rectHeight, rectWidth, rectX, rectY), rectMiddle, spanHolds)
 import WMonad.Core.Log (Field (Field), Level (Warn), Value (TextValue), logWith, target)
 import WMonad.Core.Model (
     Direction,
@@ -131,7 +131,7 @@ byLine = Nearness{nearnessName = builtIn "line", nearnessPick = pick}
     score :: Toward w -> Rect -> Maybe Int
     score toward other =
         let from = towardFrom toward
-            (middleX, middleY) = rectMiddle from
+            Point{pointX = middleX, pointY = middleY} = rectMiddle from
          in case towardHeading toward of
                 Rightward | rectX from + rectWidth from <= rectX other && spanHolds (rectY other) (rectHeight other) middleY -> Just (rectX other - middleX)
                 Leftward | rectX other + rectWidth other <= rectX from && spanHolds (rectY other) (rectHeight other) middleY -> Just (middleX - rectX other - rectWidth other)
@@ -166,8 +166,8 @@ byCenter = Nearness{nearnessName = builtIn "center", nearnessPick = pick}
         same other = rectMiddle other == rectMiddle (towardFrom toward)
         -- The middle relative to the focused one's, turned so the heading points right.
         turned other =
-            let (x, y) = rectMiddle other
-                (fromX, fromY) = rectMiddle (towardFrom toward)
+            let Point{pointX = x, pointY = y} = rectMiddle other
+                Point{pointX = fromX, pointY = fromY} = rectMiddle (towardFrom toward)
                 (dx, dy) = (x - fromX, y - fromY)
              in case heading of
                     Rightward -> (dx, dy)

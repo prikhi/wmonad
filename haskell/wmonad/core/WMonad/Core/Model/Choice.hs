@@ -54,7 +54,7 @@ import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (listToMaybe)
 import Data.Ord (comparing)
 import WMonad.Core.ChoiceName (ChoiceName, builtIn)
-import WMonad.Core.Layout (Rect, rectHolds, rectMiddle)
+import WMonad.Core.Layout (Point (Point, pointX, pointY), Rect, rectHolds, rectMiddle)
 import WMonad.Core.Model.Tag (OutputId)
 import WMonad.Core.Model.Window (WindowProps)
 
@@ -275,10 +275,10 @@ refocusNearest :: Refocus
 refocusNearest = Refocus{refocusName = builtIn "nearest", refocusPick = \refocusing -> nearestMiddle (rectMiddle (refocusingFrom refocusing)) (refocusingShown refocusing)}
 
 -- | The window whose middle is nearest to a point, the first of those as near.
-nearestMiddle :: (Int, Int) -> NonEmpty (w, Rect) -> w
-nearestMiddle (x, y) = fst . minimumBy (comparing (distance . snd))
+nearestMiddle :: Point -> NonEmpty (w, Rect) -> w
+nearestMiddle Point{pointX = x, pointY = y} = fst . minimumBy (comparing (distance . snd))
   where
-    distance rect = let (mx, my) = rectMiddle rect in (toInteger mx - toInteger x) ^ (2 :: Int) + (toInteger my - toInteger y) ^ (2 :: Int)
+    distance rect = let Point{pointX = mx, pointY = my} = rectMiddle rect in (toInteger mx - toInteger x) ^ (2 :: Int) + (toInteger my - toInteger y) ^ (2 :: Int)
 
 {- | What an 'OutputStart' sees when an output connects for the first
 time: the config's tag names and the output. A pick returns one of the
