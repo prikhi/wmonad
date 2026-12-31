@@ -24,14 +24,12 @@ use wmonad_test_support::log::{field, read_session_log, session_log_file};
 use wmonad_test_support::process::status_mask;
 use wmonad_test_support::xvfb::Xvfb;
 
-/// How long the compositor may take to listen, and then to exit after a
-/// signal. Far above a normal start and exit, and both waits together
-/// below the harness's 30 s for a `waits_` test, so a stall reports
-/// itself.
-const LISTEN_DEADLINE: Duration = Duration::from_secs(10);
-const EXIT_DEADLINE: Duration = Duration::from_secs(10);
-/// How long the WM may take to write its masks: far above a normal start.
-const MASK_DEADLINE: Duration = Duration::from_secs(10);
+/// How long each wait of a test may take: a start, a reply, the WM's
+/// masks, a handler or an exit. Each takes well under a second. A test
+/// waits at most four times, 24 s in all. That is below the 30 s after
+/// which nextest ends a `waits_` test (`.config/nextest.toml`: a slow
+/// period of 10 s, ended after 3), so a stall reports its own reason.
+const WAIT: Duration = Duration::from_secs(6);
 /// The bits of `SigBlk` and `SigIgn` for SIGHUP, SIGINT and SIGTERM:
 /// signal `N` is bit `N - 1`.
 const SESSION_SIGNALS: u64 = SIGHUP_BIT | (1 << 1) | (1 << 14);
@@ -65,7 +63,7 @@ fn waits_sighup_ends_the_session_and_removes_the_socket() {
 #[test]
 fn waits_a_wm_starts_with_no_session_signal_blocked_or_ignored() {
     let mut run = MaskingWm::start(None);
-    run.compositor.socket(LISTEN_DEADLINE);
+    run.compositor.socket(WAIT);
     let (blocked, ignored) = run.masks();
     assert_that(
         &hint!("the WM's SigBlk"),
@@ -136,7 +134,7 @@ impl MaskingWm {
     fn masks(&mut self) -> (u64, u64) {
         let file = &self.file;
         self.compositor
-            .wait_on_watch(MASK_DEADLINE, &self.watch, || masks_from(file))
+            .wait_on_watch(WAIT, &self.watch, || masks_from(file))
     }
 }
 
@@ -197,16 +195,16 @@ fn waits_a_second_signal_ends_a_hung_session_at_once() {
             .env("XDG_STATE_HOME", scratch.path().join("state"));
     });
 
-    compositor.socket(LISTEN_DEADLINE);
+    compositor.socket(WAIT);
     // Two SIGTERMs sent at once would merge into one, so the second
     // goes only once the first one's handler has run.
     compositor
-        .signal_handled(Signal::TERM, EXIT_DEADLINE)
+        .signal_handled(Signal::TERM, WAIT)
         .unwrap_or_else(|err| panic!("the first SIGTERM to the compositor: {err}"));
     compositor
         .signal(Signal::TERM)
         .unwrap_or_else(|err| panic!("sending the second SIGTERM to the compositor: {err}"));
-    let exited = compositor.exited_within(EXIT_DEADLINE);
+    let exited = compositor.exited_within(WAIT);
     let status = assert_some(
         &hint!("the hung compositor's exit, within the deadline, after SIGTERM twice")
             .with(compositor.stderr()),
@@ -226,7 +224,7 @@ fn waits_a_second_signal_ends_a_hung_session_at_once() {
 #[test]
 fn waits_a_sighup_the_parent_ignored_stays_ignored() {
     let mut run = MaskingWm::start(Some("trap '' HUP"));
-    let path = run.compositor.socket(LISTEN_DEADLINE);
+    let path = run.compositor.socket(WAIT);
     let (_, ignored) = run.masks();
     assert_that(
         &hint!("the WM's SigIgn under a parent that ignored SIGHUP"),
@@ -239,7 +237,7 @@ fn waits_a_sighup_the_parent_ignored_stays_ignored() {
         .signal(Signal::HUP)
         .unwrap_or_else(|err| panic!("sending SIGHUP to the compositor: {err}"));
     let mut control = Control::connect(&path);
-    let state = control.ask_waiting(r#"{"request":"dump-state"}"#, LISTEN_DEADLINE);
+    let state = control.ask_waiting(r#"{"request":"dump-state"}"#, WAIT);
     assert_eq!(
         state["reply"], "dump-state",
         "the reply after an ignored SIGHUP"
@@ -265,7 +263,7 @@ fn waits_a_sighup_the_parent_ignored_stays_ignored() {
 /// teardown's one record, that the control socket was removed.
 #[test]
 fn waits_on_x11_sigterm_ends_the_nested_session_with_its_record_last() {
-    let xvfb = Xvfb::start(LISTEN_DEADLINE);
+    let xvfb = Xvfb::start(WAIT);
     let scratch = assert_ok!("a scratch folder", tempfile::tempdir());
     let state = scratch.path().join("state");
     let mut compositor = Binary::spawn(env!("CARGO_BIN_EXE_wmonad-compositor"), |command| {
@@ -276,7 +274,7 @@ fn waits_on_x11_sigterm_ends_the_nested_session_with_its_record_last() {
             .env("LIBGL_ALWAYS_SOFTWARE", "1");
     });
 
-    let path = compositor.socket(LISTEN_DEADLINE);
+    let path = compositor.socket(WAIT);
     compositor
         .signal(Signal::TERM)
         .unwrap_or_else(|err| panic!("sending SIGTERM to the compositor: {err}"));
@@ -312,7 +310,7 @@ fn signal_ends_the_session(name: &str, signal: Signal) {
         command.args(["--headless", "1"]);
     });
 
-    let path = compositor.socket(LISTEN_DEADLINE);
+    let path = compositor.socket(WAIT);
     compositor
         .signal(signal)
         .unwrap_or_else(|err| panic!("sending {name} to the compositor: {err}"));
@@ -323,7 +321,7 @@ fn signal_ends_the_session(name: &str, signal: Signal) {
 /// exit deadline and leaves no socket at `path`.
 #[track_caller]
 fn check_ended(name: &str, compositor: &mut Binary, path: &std::path::Path) {
-    let exited = compositor.exited_within(EXIT_DEADLINE);
+    let exited = compositor.exited_within(WAIT);
     let status = assert_some(
         &hint!("the compositor's exit, within the deadline, after")
             .with(name)
