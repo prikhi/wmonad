@@ -325,6 +325,14 @@ data Event
       EventPointerEntered !Input.Entered
     | -- | The user pressed a pointer button on a window.
       EventPointerClicked !Input.Clicked
+    | {- | The user moved the pointer onto a part of an output where no window
+      is.
+      -}
+      EventPointerEnteredOutput !Input.OutputEntered
+    | {- | The user pressed a pointer button on a part of an output where no
+      window is.
+      -}
+      EventPointerClickedOutput !Input.OutputClicked
     deriving stock (Eq, Show)
 
 instance Wire.Wire Event where
@@ -335,6 +343,8 @@ instance Wire.Wire Event where
     encodeWire (EventWindowChanged value) = Wire.variant 5 value
     encodeWire (EventPointerEntered value) = Wire.variant 6 value
     encodeWire (EventPointerClicked value) = Wire.variant 7 value
+    encodeWire (EventPointerEnteredOutput value) = Wire.variant 8 value
+    encodeWire (EventPointerClickedOutput value) = Wire.variant 9 value
     decodeWire = Wire.union "Event" $ \case
         1 -> Just (EventOutputConnected <$> Wire.decodeWire)
         2 -> Just (EventWindowOpened <$> Wire.decodeWire)
@@ -343,6 +353,8 @@ instance Wire.Wire Event where
         5 -> Just (EventWindowChanged <$> Wire.decodeWire)
         6 -> Just (EventPointerEntered <$> Wire.decodeWire)
         7 -> Just (EventPointerClicked <$> Wire.decodeWire)
+        8 -> Just (EventPointerEnteredOutput <$> Wire.decodeWire)
+        9 -> Just (EventPointerClickedOutput <$> Wire.decodeWire)
         _ -> Nothing
 
 instance Wire.Since Event where
@@ -353,6 +365,8 @@ instance Wire.Since Event where
     since (EventWindowChanged _) = 1
     since (EventPointerEntered _) = 3
     since (EventPointerClicked _) = 3
+    since (EventPointerEnteredOutput _) = 4
+    since (EventPointerClickedOutput _) = 4
 
 -- | One manage cycle\'s commands, from the WM.
 type ManageFinish :: Type

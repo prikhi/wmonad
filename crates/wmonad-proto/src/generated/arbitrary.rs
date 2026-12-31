@@ -32,6 +32,24 @@ pub(crate) mod input {
             .boxed()
     }
 
+    /// Any `OutputEntered`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_output_entered(
+        _depth: u32,
+    ) -> BoxedStrategy<crate::generated::input::OutputEntered> {
+        ("(?s).{0,32}",)
+            .prop_map(|(output,)| crate::generated::input::OutputEntered { output })
+            .boxed()
+    }
+
+    /// Any `OutputClicked`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_output_clicked(
+        _depth: u32,
+    ) -> BoxedStrategy<crate::generated::input::OutputClicked> {
+        ("(?s).{0,32}",)
+            .prop_map(|(output,)| crate::generated::input::OutputClicked { output })
+            .boxed()
+    }
+
     /// Any `Focus`, with lists and maps of messages `depth` deep.
     pub(crate) fn any_focus(_depth: u32) -> BoxedStrategy<crate::generated::input::Focus> {
         (prop::option::of(any::<u64>()), any::<bool>())
@@ -70,6 +88,18 @@ pub(crate) mod input {
         fn clicked_round_trips(value in any_clicked(super::DEPTH)) {
             let bytes = crate::wire::to_bytes(&value).unwrap();
             prop_assert_eq!(crate::wire::from_bytes::<crate::generated::input::Clicked>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn output_entered_round_trips(value in any_output_entered(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::input::OutputEntered>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn output_clicked_round_trips(value in any_output_clicked(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::input::OutputClicked>(&bytes).unwrap(), value);
         }
 
         #[test]
@@ -455,6 +485,14 @@ pub(crate) mod session {
             Strategy::prop_map(
                 super::input::any_clicked(depth),
                 crate::generated::session::Event::PointerClicked
+            ),
+            Strategy::prop_map(
+                super::input::any_output_entered(depth),
+                crate::generated::session::Event::PointerEnteredOutput
+            ),
+            Strategy::prop_map(
+                super::input::any_output_clicked(depth),
+                crate::generated::session::Event::PointerClickedOutput
             ),
         ]
         .boxed()

@@ -136,6 +136,93 @@ impl wire::Message for Clicked {
     }
 }
 
+/// The user moved the pointer onto a part of an output where no window is.
+///
+/// A warp that puts the pointer there, a window that closes or moves away
+/// from under a still pointer, and a move with a button held are not an
+/// enter, and neither is a move within that part of the same output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutputEntered {
+    /// The output's connector name, as `Connected` gives it.
+    pub output: String,
+}
+
+impl Wire for OutputEntered {
+    fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        wire::map_header(1, w)?;
+        wire::key(1, w)?;
+        self.output.write(w)?;
+        Ok(())
+    }
+
+    fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        #[derive(Default)]
+        struct Slots {
+            output: Option<String>,
+        }
+        let mut slots = Slots::default();
+        wire::entries(r, "OutputEntered", |r, key| match key {
+            1 => wire::set(&mut slots.output, <String>::read(r)?, "OutputEntered", 1),
+            _ => wire::skip(r),
+        })?;
+        Ok(Self {
+            output: wire::required(slots.output, "OutputEntered", "output", 1)?,
+        })
+    }
+}
+
+impl wire::Message for OutputEntered {
+    fn to_bytes(&self) -> Result<Vec<u8>, EncodeError> {
+        wire::to_bytes(self)
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, DecodeError> {
+        wire::from_bytes(bytes)
+    }
+}
+
+/// The user pressed a pointer button on a part of an output where no window
+/// is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutputClicked {
+    /// The output's connector name, as `Connected` gives it.
+    pub output: String,
+}
+
+impl Wire for OutputClicked {
+    fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        wire::map_header(1, w)?;
+        wire::key(1, w)?;
+        self.output.write(w)?;
+        Ok(())
+    }
+
+    fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        #[derive(Default)]
+        struct Slots {
+            output: Option<String>,
+        }
+        let mut slots = Slots::default();
+        wire::entries(r, "OutputClicked", |r, key| match key {
+            1 => wire::set(&mut slots.output, <String>::read(r)?, "OutputClicked", 1),
+            _ => wire::skip(r),
+        })?;
+        Ok(Self {
+            output: wire::required(slots.output, "OutputClicked", "output", 1)?,
+        })
+    }
+}
+
+impl wire::Message for OutputClicked {
+    fn to_bytes(&self) -> Result<Vec<u8>, EncodeError> {
+        wire::to_bytes(self)
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, DecodeError> {
+        wire::from_bytes(bytes)
+    }
+}
+
 /// Give the keyboard to a window, or to no window, and say what a click on
 /// another window does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

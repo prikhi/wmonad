@@ -21,6 +21,7 @@ use tracing::{debug, warn};
 use wmonad_proto::generated::input::Point as WirePoint;
 
 use super::{Origin, Phase, Row, Scope};
+use crate::focus::Under;
 use crate::state::Comp;
 
 /// `wl_seat`'s row. Its version is Smithay's own.
@@ -88,17 +89,21 @@ impl Comp {
     }
 
     /// Move the pointer to `location`, as the user moved it, and tell the
-    /// surface under it. The WM hears of a move into another window, unless
-    /// a held button grabs the pointer; a WM whose version lacks the event
-    /// is not told (`crate::wm::link`).
+    /// surface under it. The WM hears of a move into another window, or
+    /// onto the empty part of an output from elsewhere, unless a held
+    /// button grabs the pointer; a WM whose version lacks the event is not
+    /// told (`crate::wm::link`).
     pub(crate) fn pointer_moved(&mut self, location: Point<f64, Logical>, time: InputTime) {
         let dragging = self.pointer_dragging();
-        let window = self.move_pointer(location, time);
-        let entered = self.focusing.pointer_over(window);
-        if let Some(id) = entered
-            && !dragging
-        {
-            self.pointer_entered(id);
+        let under = self.move_pointer(location, time);
+        let entered = self.focusing.pointer_over(under);
+        if dragging {
+            return;
+        }
+        match entered {
+            Some(Under::Window(id)) => self.pointer_entered(id),
+            Some(Under::Output(name)) => self.pointer_entered_output(&name),
+            None => {}
         }
     }
 
@@ -109,8 +114,8 @@ impl Comp {
     }
 
     /// Move the pointer to `location`, tell the surface under it, and give
-    /// the id of the window under it, if it has one.
-    fn move_pointer(&mut self, location: Point<f64, Logical>, time: InputTime) -> Option<u64> {
+    /// the window or the output's empty part under it.
+    fn move_pointer(&mut self, location: Point<f64, Logical>, time: InputTime) -> Option<Under> {
         let (window, under) = self.under(location);
         if let Some(pointer) = self.seat.get_pointer() {
             let motion = MotionEvent {
@@ -126,13 +131,21 @@ impl Comp {
         window
     }
 
-    /// What is under `location`: the id of the window, if it has one, and
-    /// the surface with where it starts.
-    fn under(&self, location: Point<f64, Logical>) -> (Option<u64>, Option<SurfaceAt>) {
+    /// What is under `location`: the window, if one with an id is there,
+    /// else the empty part of the output there, if `location` is on one;
+    /// and the surface with where it starts.
+    fn under(&self, location: Point<f64, Logical>) -> (Option<Under>, Option<SurfaceAt>) {
         let found = self.space.element_under(location);
         let window = found
             .as_ref()
-            .and_then(|(element, _)| self.windows.id_of(element));
+            .and_then(|(element, _)| self.windows.id_of(element))
+            .map(Under::Window)
+            .or_else(|| {
+                self.space
+                    .output_under(location)
+                    .next()
+                    .map(|output| Under::Output(output.name()))
+            });
         let surface = found.and_then(|(element, at)| {
             element
                 .surface_under(location - at.to_f64(), WindowSurfaceType::ALL)
@@ -175,6 +188,7 @@ impl Comp {
     /// Tell the pointer which surface is under it after the windows moved or
     /// changed size, as a cycle's layout moves them, or a client draws a new
     /// size, under a still pointer. That is no enter, so the WM is not told.
+    /// A window that closed leaves the pointer over what was under it.
     /// While a grab holds the pointer, as a drag does, its client hears no
     /// motion: the grab keeps the pointer's surface, and only the record of
     /// the window under it changes.
@@ -188,6 +202,19 @@ impl Comp {
             self.move_pointer(location, InputTime::now());
         }
         self.focusing.pointer_over(window);
+    }
+
+    /// Keep what is under the still pointer once a window closed, so that
+    /// the next move over the empty part of the output it left is no enter:
+    /// the window closing, not the user, changed what is under it. The
+    /// closed window has left the space already, so the record takes the
+    /// window or the output's empty part it covered.
+    pub(crate) fn pointer_left_closed(&mut self) {
+        let Some(pointer) = self.seat.get_pointer() else {
+            return;
+        };
+        let (under, _) = self.under(pointer.current_location());
+        self.focusing.pointer_over(under);
     }
 
     /// Give the keyboard to the open window `id`, or to no window, as the
@@ -215,7 +242,8 @@ impl Comp {
 
     /// Send the press or release of `button` to the surface under the
     /// pointer. A press that no grab holds tells a WM that owns the focus
-    /// which window the user clicked, and stays from that window's program
+    /// which window the user clicked, or which output's empty part, and
+    /// stays from that window's program
     /// when the WM's last `Focus` says a click there only focuses; its
     /// release stays too. With no such WM, the press raises the window
     /// under the pointer and gives it the keyboard. The release that ends
@@ -227,20 +255,22 @@ impl Comp {
         };
         let serial = SERIAL_COUNTER.next_serial();
         if state == ButtonState::Pressed && !pointer.is_grabbed() {
-            let clicked = self
-                .space
-                .element_under(pointer.current_location())
-                .map(|(window, _)| window.clone());
+            let location = pointer.current_location();
             if self.wm_owns_focus() {
-                if let Some(id) = clicked.as_ref().and_then(|w| self.windows.id_of(w)) {
-                    self.pointer_clicked(id);
-                    if self.focusing.swallows(id) {
-                        debug!(button, "a click that only focuses stays from its window");
-                        self.focusing.swallow(button);
-                        return;
+                match self.under(location).0 {
+                    Some(Under::Window(id)) => {
+                        self.pointer_clicked(id);
+                        if self.focusing.swallows(id) {
+                            debug!(button, "a click that only focuses stays from its window");
+                            self.focusing.swallow(button);
+                            return;
+                        }
                     }
+                    Some(Under::Output(name)) => self.pointer_clicked_output(&name),
+                    None => {}
                 }
-            } else if let Some(window) = clicked {
+            } else if let Some((window, _)) = self.space.element_under(location) {
+                let window = window.clone();
                 self.space.raise_element(&window, true);
                 let surface = window.toplevel().map(|t| t.wl_surface().clone());
                 if let Some(keyboard) = self.seat.get_keyboard() {

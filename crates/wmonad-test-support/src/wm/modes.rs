@@ -231,7 +231,9 @@ impl ModalWm {
                 Event::ClockChanged(_)
                 | Event::WindowChanged(_)
                 | Event::PointerEntered(_)
-                | Event::PointerClicked(_) => {}
+                | Event::PointerClicked(_)
+                | Event::PointerEnteredOutput(_)
+                | Event::PointerClickedOutput(_) => {}
             }
         }
     }

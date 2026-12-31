@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use smithay::reexports::calloop::LoopHandle;
 use tracing::{debug, info, info_span, warn};
-use wmonad_proto::generated::input::{Clicked, Entered, Point};
+use wmonad_proto::generated::input::{Clicked, Entered, OutputClicked, OutputEntered, Point};
 use wmonad_proto::generated::outputs::{Connected, Rect};
 use wmonad_proto::generated::session::{Event, SessionStartFacts};
 use wmonad_proto::generated::windows::{Changed, Closed, Opened, Props};
@@ -170,6 +170,24 @@ impl Comp {
         let _window = info_span!("window", win = id).entered();
         debug!("a window was clicked");
         self.wm.push(Event::PointerClicked(Clicked { window: id }));
+    }
+
+    /// Tell the WM that the user moved the pointer onto the empty part of
+    /// the output called `name`: a part where no window is.
+    pub(crate) fn pointer_entered_output(&self, name: &str) {
+        debug!(output = name, "the pointer entered an output's empty part");
+        self.wm.push(Event::PointerEnteredOutput(OutputEntered {
+            output: name.to_owned(),
+        }));
+    }
+
+    /// Tell the WM that the user pressed a pointer button on the empty part
+    /// of the output called `name`.
+    pub(crate) fn pointer_clicked_output(&self, name: &str) {
+        debug!(output = name, "an output's empty part was clicked");
+        self.wm.push(Event::PointerClickedOutput(OutputClicked {
+            output: name.to_owned(),
+        }));
     }
 
     /// Tell the WM that the window `id` closed.

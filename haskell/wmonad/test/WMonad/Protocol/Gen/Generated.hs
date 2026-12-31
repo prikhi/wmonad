@@ -8,6 +8,8 @@ module WMonad.Protocol.Gen.Generated (
     genInputPoint,
     genInputEntered,
     genInputClicked,
+    genInputOutputEntered,
+    genInputOutputClicked,
     genInputFocus,
     genInputWarpPointer,
     genLogLevel,
@@ -79,6 +81,18 @@ genInputClicked :: Int -> Gen Input.Clicked
 genInputClicked _ =
     Input.Clicked
         <$> Gen.word64 Range.linearBounded
+
+-- | Any @OutputEntered@, with lists and maps of messages @d@ deep.
+genInputOutputEntered :: Int -> Gen Input.OutputEntered
+genInputOutputEntered _ =
+    Input.OutputEntered
+        <$> Gen.text (Range.linear 0 32) Gen.unicode
+
+-- | Any @OutputClicked@, with lists and maps of messages @d@ deep.
+genInputOutputClicked :: Int -> Gen Input.OutputClicked
+genInputOutputClicked _ =
+    Input.OutputClicked
+        <$> Gen.text (Range.linear 0 32) Gen.unicode
 
 -- | Any @Focus@, with lists and maps of messages @d@ deep.
 genInputFocus :: Int -> Gen Input.Focus
@@ -239,6 +253,8 @@ genSessionEvent d =
         , Session.EventWindowChanged <$> genWindowsChanged d
         , Session.EventPointerEntered <$> genInputEntered d
         , Session.EventPointerClicked <$> genInputClicked d
+        , Session.EventPointerEnteredOutput <$> genInputOutputEntered d
+        , Session.EventPointerClickedOutput <$> genInputOutputClicked d
         ]
 
 -- | Any @ManageFinish@, with lists and maps of messages @d@ deep.
@@ -338,6 +354,8 @@ roundTrips =
     [ ("input Point", roundTrip (genInputPoint depth))
     , ("input Entered", roundTrip (genInputEntered depth))
     , ("input Clicked", roundTrip (genInputClicked depth))
+    , ("input OutputEntered", roundTrip (genInputOutputEntered depth))
+    , ("input OutputClicked", roundTrip (genInputOutputClicked depth))
     , ("input Focus", roundTrip (genInputFocus depth))
     , ("input WarpPointer", roundTrip (genInputWarpPointer depth))
     , ("log Level", roundTrip (genLogLevel depth))

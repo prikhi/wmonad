@@ -47,7 +47,7 @@ import Data.Text qualified as Text
 import Data.Word (Word32, Word64)
 import Effectful (Eff, IOE, liftIO, (:>))
 import Effectful.Exception (try)
-import WMonad.Core (Config, Effect (Focus, Raise, SetBorder, SetGeometry, WarpPointer), Event (Event), EventKind (OutputConnected, PointerClicked, PointerEntered, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), answerWarp, commands, savedState, update)
+import WMonad.Core (Config, Effect (Focus, Raise, SetBorder, SetGeometry, WarpPointer), Event (Event), EventKind (OutputConnected, PointerClicked, PointerClickedOutput, PointerEntered, PointerEnteredOutput, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), answerWarp, commands, savedState, update)
 import WMonad.Core.Layout (Point (Point, pointX, pointY), Rect (Rect, rectHeight, rectWidth, rectX, rectY))
 import WMonad.Core.Log (
     Field (Field),
@@ -343,11 +343,7 @@ one the core does not take, with a record of why.
 -}
 coreEvent :: Time -> S.Event -> LogW (Maybe Event)
 coreEvent now event = case event of
-    S.EventOutputConnected (O.Connected name rect) -> case mkOutputId name of
-        Left _ -> do
-            logWith Warn (target "wm.runtime") [Field "output" (TextValue name)] "an output's name is no name; its event is dropped"
-            pure Nothing
-        Right output -> pure (Just (Event now (OutputConnected output (coreRect rect))))
+    S.EventOutputConnected (O.Connected name rect) -> onOutput name (\output -> OutputConnected output (coreRect rect))
     S.EventWindowOpened (W.Opened window props) -> pure (Just (Event now (WindowOpened (windowIdFromWire window) (coreProps props))))
     S.EventWindowClosed (W.Closed window) -> pure (Just (Event now (WindowClosed (windowIdFromWire window))))
     S.EventWindowChanged (W.Changed window props) -> pure (Just (Event now (WindowChanged (windowIdFromWire window) (coreProps props))))
@@ -356,7 +352,14 @@ coreEvent now event = case event of
         pure Nothing
     S.EventPointerEntered (I.Entered window) -> pure (Just (Event now (PointerEntered (windowIdFromWire window))))
     S.EventPointerClicked (I.Clicked window) -> pure (Just (Event now (PointerClicked (windowIdFromWire window))))
+    S.EventPointerEnteredOutput (I.OutputEntered name) -> onOutput name PointerEnteredOutput
+    S.EventPointerClickedOutput (I.OutputClicked name) -> onOutput name PointerClickedOutput
   where
+    onOutput name kind = case mkOutputId name of
+        Left _ -> do
+            logWith Warn (target "wm.runtime") [Field "output" (TextValue name)] "an output's name is no name; its event is dropped"
+            pure Nothing
+        Right output -> pure (Just (Event now (kind output)))
     coreRect (O.Rect x y w h) = Rect{rectX = fromIntegral x, rectY = fromIntegral y, rectWidth = fromIntegral w, rectHeight = fromIntegral h}
     coreProps (W.Props title appId x11) = WindowProps title appId (fmap (\(W.PropsX11 c i r) -> X11Props c i r) x11)
 

@@ -37,6 +37,27 @@ message Clicked {
   uint64 window = 1 [(wmonad.since) = 3];
 }
 
+// The user moved the pointer onto a part of an output where no window is.
+//
+// A warp that puts the pointer there, a window that closes or moves away
+// from under a still pointer, and a move with a button held are not an
+// enter, and neither is a move within that part of the same output.
+message OutputEntered {
+  option (wmonad.message_since) = 4;
+
+  // The output's connector name, as `Connected` gives it.
+  string output = 1 [(wmonad.since) = 4];
+}
+
+// The user pressed a pointer button on a part of an output where no window
+// is.
+message OutputClicked {
+  option (wmonad.message_since) = 4;
+
+  // The output's connector name, as `Connected` gives it.
+  string output = 1 [(wmonad.since) = 4];
+}
+
 // Give the keyboard to a window, or to no window, and say what a click on
 // another window does.
 message Focus {

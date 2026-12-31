@@ -10,6 +10,7 @@ None of them reads the model. Each pick sees only what its record shows.
 module WMonad.Core.Pointer (
     -- * What focuses the window under the pointer
     PointerKind (..),
+    Under (..),
     Pointing (..),
     FocusStyle (..),
     focusOnEnter,
@@ -34,9 +35,10 @@ import Data.Ratio ((%))
 import Data.Text qualified as Text
 import WMonad.Core.ChoiceName (ChoiceName, builtIn, choiceNameText)
 import WMonad.Core.Layout (Point (Point, pointX, pointY), Rect (Rect, rectHeight, rectWidth, rectX, rectY), rectHolds)
+import WMonad.Core.Model.Tag (OutputId)
 import WMonad.Core.Model.Window (WindowProps)
 
--- | What the user did with the pointer on a window.
+-- | What the user did with the pointer on a window or on an output's empty part.
 type PointerKind :: Type
 data PointerKind
     = -- | Moved the pointer into it.
@@ -45,28 +47,38 @@ data PointerKind
       Clicked
     deriving stock (Eq, Show, Enum, Bounded)
 
+-- | What was under the pointer.
+type Under :: Type
+data Under
+    = -- | A window, with what its program reports about it.
+      UnderWindow !WindowProps
+    | -- | The empty part of an output: a part where no window is.
+      UnderOutput !OutputId
+    deriving stock (Eq, Show)
+
 {- | What a 'FocusStyle' sees when the user moves the pointer into a window
-or clicks one: what the user did, and what the window's program reports
-about it.
+or onto an output's empty part, or clicks one: what the user did, and
+what was under the pointer.
 -}
 type Pointing :: Type
 data Pointing = Pointing
     { pointingKind :: !PointerKind
     -- ^ What the user did.
-    , pointingProps :: !WindowProps
-    -- ^ What the window's program reports about it.
+    , pointingUnder :: !Under
+    -- ^ What was under the pointer.
     }
     deriving stock (Eq, Show)
 
-{- | Which pointer events give their window the focus: a named choice
-(ADR 0015). Its pick says whether the event focuses its window.
+{- | Which pointer events give their window, or their output, the focus: a
+named choice (ADR 0015). Its pick says whether the event focuses what
+the pointer was on.
 -}
 type FocusStyle :: Type
 data FocusStyle = FocusStyle
     { focusStyleName :: !ChoiceName
     -- ^ What a config check and the docs call the choice.
     , focusStyleFocuses :: Pointing -> Bool
-    -- ^ Whether the event gives its window the focus.
+    -- ^ Whether the event gives its window, or its output, the focus.
     }
 
 -- | A focus style shows as its name.
@@ -75,12 +87,13 @@ instance Show FocusStyle where
 
 {- | The window the pointer enters takes the focus, and so does a window
 the user clicks: xmonad's @focusFollowsMouse = True@, and awesome's
-sloppy focus.
+sloppy focus. An output whose empty part the pointer enters, or the user
+clicks, takes the focus too, as xmonad's focus of its root window does.
 -}
 focusOnEnter :: FocusStyle
 focusOnEnter = FocusStyle{focusStyleName = builtIn "enter", focusStyleFocuses = const True}
 
--- | Only a window the user clicks takes the focus.
+-- | Only a window, or an output's empty part, that the user clicks takes the focus.
 focusOnClick :: FocusStyle
 focusOnClick = FocusStyle{focusStyleName = builtIn "click", focusStyleFocuses = (== Clicked) . pointingKind}
 
