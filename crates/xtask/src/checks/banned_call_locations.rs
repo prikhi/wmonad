@@ -462,10 +462,10 @@ fn exceptions(text: &str) -> Vec<Exception> {
             attribute.push_str(lines[index]);
         }
         if attribute.contains(LINT) {
-            found.push(match reason(&attribute) {
-                Some(ban) => Exception::Known(ban, start + 1),
-                None => Exception::NoReason(start + 1),
-            });
+            found.push(reason(&attribute).map_or_else(
+                || Exception::NoReason(start + 1),
+                |ban| Exception::Known(ban, start + 1),
+            ));
         }
         index += 1;
     }
@@ -511,6 +511,10 @@ mod tests {
 
     /// An `expect` of the lint, built here so this file never holds
     /// it, on one line or, when `multi`, over three.
+    #[expect(
+        clippy::literal_string_with_formatting_args,
+        reason = "the fixture's reason is built by hide, not by formatting"
+    )]
     fn exception(ban: &str, multi: bool) -> String {
         if multi {
             hide(
@@ -810,11 +814,11 @@ mod tests {
             refusals(&clippy(), "", &[])
         );
         assert_matches!("the error", err, BannedCallLocationsError::NoBans);
-        let err = assert_err!(
+        let empty = assert_err!(
             "the run with a data file with an empty ban list",
             refusals(&clippy(), "ban = []\n", &[])
         );
-        assert_matches!("the error", err, BannedCallLocationsError::EmptyBans);
+        assert_matches!("the error", empty, BannedCallLocationsError::EmptyBans);
     }
 
     #[test]

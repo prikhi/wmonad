@@ -267,6 +267,10 @@ fn note_zone(env: &LogEnv, note: &mut impl FnMut(Note)) {
 /// # Errors
 ///
 /// As [`show_live`], or when the wait for a session fails.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a follow reads one session at a time, and each session needs its own stream, watch, query, style, output, notes, clock and stop"
+)]
 pub fn follow_sessions(
     first: Option<UnixStream>,
     watch: &mut SessionWatch,

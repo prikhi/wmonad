@@ -492,6 +492,10 @@ struct Followed {
 /// found. `heard` sees each note as it comes. `beside` adds what the test's
 /// other threads did to a failure's message.
 #[track_caller]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a follower test names its session, its watch, its clock and its window"
+)]
 fn followed_on_a_thread(
     what: &str,
     search: Option<(std::path::PathBuf, &'static str)>,
@@ -684,7 +688,7 @@ fn waits_following_reads_the_clock_once_per_session() {
     // moves two hours on, so the second session's record at wall0
     // plus an hour falls out of the window: each session is read
     // with the clock as it stands when that session is read.
-    let clock = FakeClock::at(wall0().checked_add(Duration::from_secs(30 * 60)).unwrap());
+    let clock = FakeClock::at(wall0().checked_add(Duration::from_mins(30)).unwrap());
     let advancing = clock.clone();
     let mut sessions = 0;
     let Followed { out, result, notes } = followed_on_a_thread(
@@ -695,7 +699,7 @@ fn waits_following_reads_the_clock_once_per_session() {
         move || {
             sessions += 1;
             if sessions == 1 {
-                advancing.advance(Duration::from_secs(2 * 3600));
+                advancing.advance(Duration::from_hours(2));
             }
             sessions < 2
         },

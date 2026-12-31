@@ -369,7 +369,7 @@ fn seed_from_wall(wall: jiff::Timestamp) -> u64 {
         return 0;
     }
     let nanos = wall.duration_since(jiff::Timestamp::UNIX_EPOCH).as_nanos();
-    (nanos & i128::from(u64::MAX)) as u64
+    u64::try_from(nanos & i128::from(u64::MAX)).unwrap_or(0)
 }
 
 /// Start the current WM on the loop's next turn, or give up when the chain

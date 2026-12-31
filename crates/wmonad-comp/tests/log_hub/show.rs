@@ -212,7 +212,7 @@ fn env(state: &Path) -> LogEnv {
     }
 }
 
-/// Show the latest log at a fixed clock, wall0() plus 12 minutes, as
+/// Show the latest log at a fixed clock, `wall0()` plus 12 minutes, as
 /// `run` uses for `show`.
 #[track_caller]
 fn latest(

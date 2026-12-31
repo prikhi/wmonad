@@ -68,11 +68,12 @@ impl Clock for SystemClock {
     }
 }
 
-/// A real-time deadline for a wait that only real time can end: the log
-/// hub's and sinks' waits, the benchmarks' flood pacing and a test's
-/// deadline. It is made from real time here, so a fake clock never
-/// ends the wait it bounds. A caller asks what is [`left`](Self::left)
-/// and whether it has [`passed`](Self::passed).
+/// A real-time deadline for a wait that only real time can end.
+///
+/// The log hub's and sinks' waits, the benchmarks' flood pacing and
+/// a test's deadline take one. It is made from real time here, so a
+/// fake clock never ends the wait it bounds. A caller asks what is
+/// [`left`](Self::left) and whether it has [`passed`](Self::passed).
 #[derive(Clone, Copy, Debug)]
 pub struct RealDeadline {
     at: Instant,
