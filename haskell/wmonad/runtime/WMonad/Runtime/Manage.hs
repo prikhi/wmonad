@@ -58,6 +58,7 @@ import Data.Word (Word32, Word64)
 import Effectful (Eff, IOE, liftIO, (:>))
 import Effectful.Exception (try)
 import Effectful.State.Static.Local (State, modify, runState)
+import System.Timeout (Timeout)
 import WMonad.Core (Config (configFaultBudget, configStepBudget), Effect (Focus, Raise, SetBorder, SetGeometry, WarpPointer), Event (Event), EventKind (OutputConnected, PointerClicked, PointerClickedOutput, PointerEntered, PointerEnteredOutput, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), answerWarp, commands, savedState, update)
 import WMonad.Core.Budget (faultBudgetDrops, faultBudgetWindow, stepBudgetMillis)
 import WMonad.Core.ConfigCode (Blame (blameSubject), Blamed (Blamed, blamedBy, blamedCause), blame, subjectText)
@@ -391,6 +392,14 @@ steps config logFilter mayWarp now faults0 events start = go faults0 [] [] Nothi
             Right Nothing -> pure (faults, Left (logged (logWith Error (target "wm.runtime") [stepField, Field "budget_ms" (UIntValue (fromIntegral (stepBudgetMillis budget)))] "a step ran past its time budget; it is dropped"), [guardOver]))
             Left (err :: SomeException)
                 | Just StackOverflow <- fromException err -> unblamed err
+                {- The step's own timeout never gets here: 'timeout' inside
+                'withinBudget' takes it back. A timeout here is a stale one.
+                When a timeout stopped an earlier step inside config code's
+                'WMonad.Core.ConfigCode.call', the value that step was
+                forcing keeps the timeout, and throws it as a plain
+                exception each time it is forced again. So it is a throw
+                that blames no config code. -}
+                | Just (_ :: Timeout) <- fromException err -> unblamed err
                 | Just (_ :: SomeAsyncException) <- fromException err -> liftIO (throwIO err)
                 | Just Blamed{blamedBy, blamedCause} <- blame err -> blamed blamedBy blamedCause
                 | otherwise -> unblamed err

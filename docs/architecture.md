@@ -1090,6 +1090,11 @@ or a stack overflow, passes through unblamed. So the timeout still sees
 its own, and a loop in config code is past its budget, not a throw. The
 guard reads the blame of a throw with `blame`.
 
+A value that a timeout stopped inside `call` keeps that timeout. When a
+later step forces it again, it throws the timeout as a plain exception.
+A step's own timeout never reaches the guard, so the guard drops such a
+step as a throw that blames no config code, and the WM goes on.
+
 A subject is a layout or a named choice, by its name, and a choice also
 by its kind, since two kinds may share a name. It is a closed sum type,
 which bindings and rules join with #51 and #52. A type-level rule,

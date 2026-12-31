@@ -17,7 +17,8 @@ import Data.Word (Word32, Word64)
 import Effectful (runEff)
 import GHC.Stack (HasCallStack)
 import Numeric.Natural (Natural)
-import Test.Assert (assertAll, assertContains, assertJust, assertLength, assertMatch, assertMatch_, assertNotContains, assertNothing, assertPredicate, assertRight, matching, satisfying, throwsWhenForced, withDetail)
+import System.Timeout (Timeout, timeout)
+import Test.Assert (assertAll, assertContains, assertJust, assertLength, assertMatch, assertMatch_, assertNotContains, assertNothing, assertPredicate, assertRight, assertThrows_, matching, satisfying, throwsWhenForced, withDetail)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
 import WMonad.Core (Config (configBorders, configFaultBudget, configFocusStyle, configStepBudget), Effect, Event (Event), EventKind (OutputConnected, PointerClicked, PointerClickedOutput, PointerEntered, PointerEnteredOutput, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), defaultConfig, savedState)
@@ -85,6 +86,8 @@ tests =
                 testCase "a step that loops without allocating, built with -fno-omit-yields, is dropped at the config's step budget on the real clock" loopStrict
             , localOption (mkTimeout 10_000_000) $
                 testCase "a step whose error text loops is dropped, its diagnostic showing the guard's text, on the real clock" loopingErrorText
+            , localOption (mkTimeout 10_000_000) $
+                testCase "a step that forces a value an earlier timeout stopped is dropped as a throw, and the next step runs" staleTimeout
             , testCase "the real step timer waits a budget's milliseconds in microseconds" realTimer
             , testCase "a step at the config's step budget is kept, and one past it is dropped with an error record" pastConfigBudget
             , testCase "a step budget's diagnostic names the step and the budget" stepOverBudgetShape
@@ -1002,6 +1005,32 @@ loopingErrorText = do
     commands <- assertMatch "the frames sent when an error's text loops" (matching "one answer" (\case [Finish (S.ManageFinish 1 commands _)] -> Just commands; _ -> Nothing)) sent
     by <- crowdBlame config
     commands @?= coreCommands config placedOne <> [S.CommandDiagnostic (stepThrew "a window's opening" (Just by) errorThrew)]
+
+{- | A stale timeout. When a step budget's timeout stops config code
+inside 'WMonad.Core.ConfigCode.call', the value it was forcing keeps that
+timeout: forced again, it throws it as a plain exception. The setup
+poisons a value the borders share. It forces a call of an endless loop
+under a real timeout of 1 ms, which always fires, since the loop never
+ends. The second window's opening then forces the value: its step is
+dropped as a throw that blames no config code, and the closing after it
+runs. The steps run under the real timer, whose own timeout must let
+the stale one through: the budget of 1 s is far above any real step.
+-}
+staleTimeout :: Assertion
+staleTimeout = do
+    let looping = borders (bordersName (configBorders defaultConfig)) (spinAllocating . framingAlone)
+        poisoned = bordersPick looping Framing{framingAlone = False, framingOutputs = 1, framingFullscreen = False}
+        config = (crowdedBorders (const poisoned)){configStepBudget = budgetOf 1000}
+    assertNothing "the loop under a real timeout" =<< timeout 1000 (evaluate poisoned)
+    -- Positive control: the value is poisoned, so forcing it again throws the timeout.
+    assertThrows_ @Timeout "the value the timeout stopped, forced again" (evaluate poisoned)
+    (end, sent) <- withinDeadline (pure "the cycle with the stale timeout was not answered") (servedTimed config [cycleOf 1 5 [connected, opened 1, opened 2, closed 1]])
+    end @?= Closed
+    commands <- assertMatch "the frames sent when a step meets a stale timeout" (matching "one answer" (\case [Finish (S.ManageFinish 1 commands _)] -> Just commands; _ -> Nothing)) sent
+    let kinds = placedOne <> [WindowClosed (window 1)]
+    -- Positive control: the closing changes the commands, so they show that it ran.
+    assertPredicate "the commands after the closing" (satisfying "not those of one placed window" (/= coreCommands config placedOne)) (coreCommands config kinds)
+    commands @?= coreCommands config kinds <> [S.CommandDiagnostic (stepThrew "a window's opening" Nothing "<<timeout>>")]
 
 -- | An exception whose text loops when it is shown.
 type LoopingText :: Type
