@@ -2160,9 +2160,11 @@ typed value with a stable code from the schema's
 `wmonad.diagnostics.v1.Code`, shown as `WMONAD-` and four digits. It
 says what went wrong and what to do next. The WM sends its own in a
 cycle's answer, when the agreed minor has them. The compositor raises its
-own for a hello it refuses and for a WM that does not start or exits
-while it runs. It raises one too when it stops a WM for a fault in its
-session.
+own for a hello it refuses and for a WM that does not start or exits by
+itself while it runs. It raises one too when it stops a WM for a fault
+in its session, or after the WM's connection closed while it still ran.
+Such a stop says what the WM did in plain words, and the log record of
+the session's end keeps the detail.
 
 The compositor keeps every diagnostic in one ring of 256, beside the log
 ring, and drops the oldest when it is full, counting each drop. It cuts
