@@ -12,6 +12,7 @@ use rustix::fs::inotify::WatchFlags;
 use rustix::process::Signal;
 use test_assert::{assert_err, assert_ok, assert_some, assert_that, hint};
 use wmonad_test_support::binary::Binary;
+use wmonad_test_support::control::Control;
 use wmonad_test_support::fs::watch_folder;
 use wmonad_test_support::process::status_mask;
 
@@ -25,7 +26,13 @@ const EXIT_DEADLINE: Duration = Duration::from_secs(10);
 const MASK_DEADLINE: Duration = Duration::from_secs(10);
 /// The bits of `SigBlk` and `SigIgn` for SIGHUP, SIGINT and SIGTERM:
 /// signal `N` is bit `N - 1`.
-const SESSION_SIGNALS: u64 = (1 << 0) | (1 << 1) | (1 << 14);
+const SESSION_SIGNALS: u64 = SIGHUP_BIT | (1 << 1) | (1 << 14);
+/// The bit of `SigIgn` for SIGHUP, signal 1.
+const SIGHUP_BIT: u64 = 1 << 0;
+/// The WM script that writes its `SigBlk` and then its `SigIgn` line
+/// to the file named by its first argument.
+const WRITE_MASKS: &str =
+    "grep SigBlk /proc/self/status > \"$1\"; grep SigIgn /proc/self/status >> \"$1\"";
 
 #[test]
 fn waits_sigint_ends_the_session_and_removes_the_socket() {
@@ -45,6 +52,8 @@ fn waits_sighup_ends_the_session_and_removes_the_socket() {
 /// A WM the compositor starts inherits no mask for the signals that
 /// end a session: neither `SigBlk` nor `SigIgn` holds SIGHUP, SIGINT
 /// or SIGTERM, so the WM and its children keep the default action.
+/// This holds under a parent that ignores none of the three, as the
+/// test runner does.
 #[test]
 fn waits_a_wm_starts_with_no_session_signal_blocked_or_ignored() {
     let scratch = tempfile::tempdir().expect("a folder for the WM's masks");
@@ -61,7 +70,7 @@ fn waits_a_wm_starts_with_no_session_signal_blocked_or_ignored() {
                 "--wm",
                 "/bin/sh",
                 "-c",
-                "grep SigBlk /proc/self/status > \"$1\"; grep SigIgn /proc/self/status >> \"$1\"",
+                WRITE_MASKS,
                 "sh",
             ])
             .arg(&file);
@@ -160,6 +169,64 @@ fn waits_a_second_signal_ends_a_hung_session_at_once() {
         &status,
         |status| status.code() == Some(143),
     );
+}
+
+/// A signal the parent left ignored stays ignored: SIGHUP does not end
+/// the session, and the WM starts with SIGHUP still ignored. SIGTERM,
+/// which the parent did not ignore, still ends the session cleanly.
+#[test]
+fn waits_a_sighup_the_parent_ignored_stays_ignored() {
+    let scratch = tempfile::tempdir().expect("a folder for the WM's masks");
+    let file = scratch.path().join("masks");
+    let watch = watch_folder(
+        scratch.path(),
+        WatchFlags::CREATE | WatchFlags::MODIFY | WatchFlags::CLOSE_WRITE,
+    );
+    // The shell ignores SIGHUP, and `exec` keeps an ignored signal
+    // ignored for the compositor.
+    let mut compositor = Binary::spawn("/bin/sh", |command| {
+        command
+            .args([
+                "-c",
+                "trap '' HUP; exec \"$0\" \"$@\"",
+                env!("CARGO_BIN_EXE_wmonad-compositor"),
+                "--headless",
+                "1",
+                "--wm",
+                "/bin/sh",
+                "-c",
+                WRITE_MASKS,
+                "sh",
+            ])
+            .arg(&file);
+    });
+    let path = compositor.socket(LISTEN_DEADLINE);
+    let (_, ignored) = compositor.wait_on_watch(MASK_DEADLINE, &watch, || masks_from(&file));
+    assert_that(
+        &hint!("the WM's SigIgn under a parent that ignored SIGHUP"),
+        &hint!("the SIGHUP bit, and no SIGINT or SIGTERM bit"),
+        &ignored,
+        |mask| mask & SESSION_SIGNALS == SIGHUP_BIT,
+    );
+
+    compositor
+        .signal(Signal::HUP)
+        .unwrap_or_else(|err| panic!("sending SIGHUP to the compositor: {err}"));
+    let mut control = Control::connect(&path);
+    let state = control.ask_waiting(r#"{"request":"dump-state"}"#, LISTEN_DEADLINE);
+    assert_eq!(
+        state["reply"], "dump-state",
+        "the reply after an ignored SIGHUP"
+    );
+    assert_eq!(
+        compositor.exited_within(Duration::ZERO),
+        None,
+        "the compositor's exit after an ignored SIGHUP"
+    );
+    compositor
+        .signal(Signal::TERM)
+        .unwrap_or_else(|err| panic!("sending SIGTERM to the compositor: {err}"));
+    check_ended("SIGTERM after an ignored SIGHUP", &mut compositor, &path);
 }
 
 /// Start the headless compositor, send `signal` to it, and check it

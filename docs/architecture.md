@@ -211,10 +211,15 @@ three, ends the process at once with status 128 plus its number, such
 as 130 for SIGINT. It skips the teardown, so a session that hangs
 before its loop runs still ends on a second Ctrl-C.
 
-The compositor catches them with handlers, not a mask. Making the
-source clears a block the parent left on those three signals, so a
-child starts with none of them blocked. `exec` resets a handler to the
-default, so a child also starts with the default dispositions.
+The compositor catches them with handlers, not a mask. A signal that
+the parent left ignored stays ignored, read from `SigIgn` in
+`/proc/self/status`: it gets no handler, so the compositor and every
+child keep ignoring it. A parent ignores a signal on purpose, as
+`nohup` does with SIGHUP. Making the source clears a block the parent
+left on the three signals, so a child starts with none of them
+blocked. `exec` resets a handler to the default, so a child starts
+with the default disposition for each signal that the compositor
+handles.
 
 Decided: rollback catches a config that crashes or fails to load. It does
 not catch a config that loads fine but binds mod+q away or to nothing.

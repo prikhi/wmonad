@@ -8,9 +8,12 @@
 //! the session through its teardown. A second one ends the process at
 //! once, with status 128 plus its number, such as 143 for SIGTERM.
 //!
-//! Making the source also clears a block the parent left on those
-//! three signals, through nix's safe `sigprocmask`. A handler can then
-//! run, and a child starts with none of the three blocked.
+//! A signal that the parent left ignored stays ignored, read from
+//! `SigIgn` in `/proc/self/status`. The compositor installs no handler
+//! for it, so it stays ignored for every child too. Making the source
+//! also clears a block the parent left on the three signals, through
+//! nix's safe `sigprocmask`. A handler can then run, and a child starts
+//! with none of the three blocked.
 
 use std::fmt;
 use std::io::{self, ErrorKind, Read};
@@ -31,18 +34,28 @@ use nix::sys::signal::{SigSet, SigmaskHow, Signal, sigprocmask};
 /// the three, ends the process at once with status 128 plus its
 /// number, and skips the teardown.
 ///
-/// Making the source clears a block the parent left on these signals
-/// for the calling thread, so a child starts with none of them blocked.
-/// A child also starts with the default disposition for each, because
-/// `exec` resets a handler to the default.
+/// A signal that the parent left ignored gets no handler and no event.
+/// It stays ignored for the process and for every child. A child
+/// starts with the default disposition for each other signal, because
+/// `exec` resets a handler to the default. Making the source clears a
+/// block the parent left on the three signals for the calling thread,
+/// so a child starts with none of them blocked.
 ///
 /// The handlers stay installed until the process exits. Make the
 /// source before any other thread starts, so the handlers are
 /// installed early.
 #[derive(Debug)]
 pub struct SessionSignals {
-    sources: [Watched; 3],
+    /// The signals that the parent did not leave ignored.
+    sources: Vec<Watched>,
 }
+
+/// The signals that end a session.
+const SESSION_SIGNALS: [i32; 3] = [
+    signal_hook::consts::SIGHUP,
+    signal_hook::consts::SIGINT,
+    signal_hook::consts::SIGTERM,
+];
 
 /// One session-ending signal: its name and the socket pair's read end.
 #[derive(Debug)]
@@ -52,30 +65,68 @@ struct Watched {
 }
 
 /// Make the source for SIGINT, SIGTERM and SIGHUP, installing
-/// handlers for each. The handlers stay installed until the process
-/// exits.
+/// handlers for each signal that the parent did not leave ignored. The
+/// handlers stay installed until the process exits.
 ///
 /// The first of these signals only wakes the source. A second one, of
 /// any of the three, ends the process at once with status 128 plus its
-/// number.
+/// number. A signal that the parent left ignored gets no handler and
+/// stays ignored.
 ///
 /// Making the source clears a block the parent left on these three
 /// signals for the calling thread.
 ///
 /// # Errors
 ///
-/// Fails when a socket pair cannot be made, a handler cannot be
-/// installed, or the signals cannot be unblocked.
+/// Fails when the ignored signals cannot be read, a socket pair cannot
+/// be made, a handler cannot be installed, or the signals cannot be
+/// unblocked.
 pub fn session_signals() -> Result<SessionSignals, SignalSourceError> {
+    let ignored = ignored_signals()?;
     // One flag for all three, so the first of any arms the exit on each.
     let armed = Arc::new(AtomicBool::new(false));
-    let sources = [
-        watch(signal_hook::consts::SIGHUP, &armed)?,
-        watch(signal_hook::consts::SIGINT, &armed)?,
-        watch(signal_hook::consts::SIGTERM, &armed)?,
-    ];
+    let mut sources = Vec::with_capacity(SESSION_SIGNALS.len());
+    for signal in SESSION_SIGNALS {
+        if !in_mask(ignored, signal) {
+            sources.push(watch(signal, &armed)?);
+        }
+    }
     unblock_session_signals()?;
     Ok(SessionSignals { sources })
+}
+
+/// The process's ignored signals, as the `SigIgn` mask of
+/// `/proc/self/status`.
+///
+/// # Errors
+///
+/// Fails when the file cannot be read or holds no `SigIgn` mask.
+fn ignored_signals() -> Result<u64, SignalSourceError> {
+    let status = std::fs::read_to_string("/proc/self/status").map_err(SignalSourceError)?;
+    sig_ign(&status).ok_or_else(|| {
+        SignalSourceError(io::Error::new(
+            ErrorKind::InvalidData,
+            "/proc/self/status holds no SigIgn mask",
+        ))
+    })
+}
+
+/// The hexadecimal mask of the `SigIgn` line in `status`, the text of
+/// `/proc/self/status`. None when the line is missing or its value is
+/// not hexadecimal.
+fn sig_ign(status: &str) -> Option<u64> {
+    status.lines().find_map(|line| {
+        let value = line.strip_prefix("SigIgn:")?;
+        u64::from_str_radix(value.trim(), 16).ok()
+    })
+}
+
+/// Whether `mask` holds `signal`: signal `N` is bit `N - 1`.
+fn in_mask(mask: u64, signal: i32) -> bool {
+    u32::try_from(signal - 1)
+        .ok()
+        .and_then(|bit| 1_u64.checked_shl(bit))
+        .is_some_and(|bit| mask & bit != 0)
 }
 
 /// Clear a block the parent left on the calling thread for the
@@ -313,6 +364,35 @@ mod tests {
         raised_signal_reports_its_name_once(signal_hook::consts::SIGTERM, "SIGTERM");
     }
 
+    #[test]
+    fn sig_ign_reads_the_mask_of_its_line() {
+        let status = "Name:\tcomp\nSigBlk:\t0000000000000002\nSigIgn:\t0000000000001001\n";
+        assert_eq!(sig_ign(status), Some(0x1001));
+    }
+
+    #[test]
+    fn sig_ign_is_none_without_a_hexadecimal_line() {
+        assert_eq!(sig_ign(""), None);
+        assert_eq!(sig_ign("SigBlk:\t0000000000000001\n"), None);
+        assert_eq!(sig_ign("SigIgn:\tnot-hex\n"), None);
+    }
+
+    #[test]
+    fn the_process_status_holds_a_sig_ign_mask() {
+        assert_ok!("the process's ignored signals", ignored_signals());
+    }
+
+    #[test]
+    fn a_mask_holds_signal_n_at_bit_n_minus_one() {
+        let mask = 1 << 0 | 1 << 14;
+        assert!(in_mask(mask, signal_hook::consts::SIGHUP));
+        assert!(!in_mask(mask, signal_hook::consts::SIGINT));
+        assert!(in_mask(mask, signal_hook::consts::SIGTERM));
+        assert!(!in_mask(u64::MAX, 0));
+        assert!(!in_mask(u64::MAX, 65));
+        assert!(in_mask(u64::MAX, 64));
+    }
+
     /// One watched source whose write end is dropped, so its read end
     /// reports readiness with nothing to read: a zero-length read.
     #[track_caller]
@@ -329,7 +409,7 @@ mod tests {
     fn waits_a_readiness_with_nothing_to_read_reports_no_signal() {
         let mut event_loop = assert_ok!("a new event loop", EventLoop::try_new());
         let mut seen: Vec<&'static str> = Vec::new();
-        let sources = [
+        let sources = vec![
             watched_with_dropped_write("SIGHUP"),
             watched_with_dropped_write("SIGINT"),
             watched_with_dropped_write("SIGTERM"),
