@@ -274,10 +274,39 @@ mod tests {
             );
             assert_eq!(seen, [expected]);
         }
-        seen.clear();
+    }
+
+    /// One watched source whose write end is dropped, so its read end
+    /// reports readiness with nothing to read: a zero-length read.
+    #[track_caller]
+    fn watched_with_dropped_write(name: &'static str) -> Watched {
+        let (read, write) = assert_ok!("the socket pair", UnixStream::pair());
+        drop(write);
+        Watched {
+            name,
+            source: Generic::new(read, Interest::READ, Mode::Level),
+        }
+    }
+
+    #[test]
+    fn waits_a_readiness_with_nothing_to_read_reports_no_signal() {
+        let mut event_loop = assert_ok!("a new event loop", EventLoop::try_new());
+        let mut seen: Vec<&'static str> = Vec::new();
+        let sources = [
+            watched_with_dropped_write("SIGHUP"),
+            watched_with_dropped_write("SIGINT"),
+            watched_with_dropped_write("SIGTERM"),
+        ];
         assert_ok!(
-            "dispatching with no signal raised",
-            event_loop.dispatch(Duration::ZERO, &mut seen)
+            "inserting the signal source",
+            event_loop.handle().insert_source(
+                SessionSignals { sources },
+                |signal, (), data: &mut Vec<&'static str>| data.push(signal),
+            )
+        );
+        assert_ok!(
+            "dispatching read ends with nothing to read",
+            event_loop.dispatch(Duration::from_secs(1), &mut seen)
         );
         assert_eq!(seen, Vec::<&'static str>::new());
     }
