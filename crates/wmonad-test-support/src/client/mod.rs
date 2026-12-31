@@ -34,6 +34,7 @@ use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_ba
 use wmonad_comp::headless::Headless;
 
 use crate::process::{Running, readable};
+use crate::turns::finished_within;
 
 mod dmabuf;
 mod output;
@@ -414,22 +415,14 @@ impl Client {
     #[must_use]
     #[track_caller]
     pub fn connect_to_waiting(path: &Path, wait: Duration) -> Self {
-        let (done, finished) = std::sync::mpsc::channel();
         let owned = path.to_path_buf();
-        std::thread::spawn(move || {
-            done.send(Self::connect_to(&owned)).unwrap_or_default();
-        });
-        match finished.recv_timeout(wait) {
-            Ok(client) => client,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!(
-                "the Wayland connection to {} had not finished after {wait:?}",
-                path.display()
-            ),
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => panic!(
-                "the Wayland connection to {} ended in a panic of its thread",
-                path.display()
-            ),
-        }
+        let what = format!("the Wayland connection to {}", path.display());
+        finished_within(
+            wait,
+            &what,
+            move || Self::connect_to(&owned),
+            || "no globals yet".to_owned(),
+        )
     }
 
     /// Wait until the compositor in another process has handled what the
