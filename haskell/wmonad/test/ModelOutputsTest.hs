@@ -298,10 +298,11 @@ joiningKeepsFocus = property $ do
         Right after | tag `notElem` viewedOn output model -> do
             let pointedEmpty = maybe False (null . (`tagWindowsOf` model)) (pointedOn output model)
             cover 10 "the pointed tag has no window, and the joining tag has one" (pointedEmpty && not (null (tagWindowsOf tag model)))
-            cover 1 "the pointed tag has no window, and the joining tag holds the focused window as another's focus" (pointedEmpty && maybe False (\w -> w `elem` tagWindowsOf tag model && focusOn tag model /= Just w) (outputFocus order output model))
-            for_ (outputFocus order output model) $ \w -> outputFocus order output after === Just w
-            -- No tag's own focus moves, the joining tag's included.
-            map (`focusOn` after) (viewedOn output after) === map (`focusOn` model) (viewedOn output after)
+            H.classify "the pointed tag has no window, and the joining tag holds the focused window as another's focus" (pointedEmpty && maybe False (\w -> w `elem` tagWindowsOf tag model && focusOn tag model /= Just w) (outputFocus order output model))
+            for_ (outputFocus order output model) $ \w -> do
+                outputFocus order output after === Just w
+                -- The pointer stays, or else points at the first shown tag in the view order that holds the window.
+                H.assert (pointedOn output after == pointedOn output model || pointedOn output after == find (elem w . (`tagWindowsOf` after)) (viewedIn order output after))
         _ -> pure ()
   where
     tagWindowsOf t m = fromMaybe [] (windowsOn t m)

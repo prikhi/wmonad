@@ -1082,10 +1082,12 @@ alone points at it, and a tag that joins the view leaves the pointer
 where it is. A window the user focused keeps the focus while it is
 shown. When the pointed tag holds no window, a tag that joins or a
 window that arrives without the focus can put another window first. The
-output then points at a shown tag whose own focus is the focused window,
-so no tag's own focus moves. A window that takes the focus points its
-output at its tag: the pointed tag if that holds the window, else the
-first shown tag in `configViewOrder` that does.
+focused window then keeps the focus, as when a tag that is not pointed
+leaves. If the tag now first holds the window, the pointer stays and the
+window takes that tag's focus. Else the output points at the first shown
+tag in `configViewOrder` that holds it. A window that takes the focus
+points its output at its tag: the pointed tag if that holds the window,
+else the first shown tag in `configViewOrder` that does.
 
 One rule covers the focused window leaving the screen. While another
 shown tag holds the window, it keeps the focus. Else another shown window
