@@ -132,7 +132,7 @@ shownStepsFollowTheScreen = property $ do
 -- | The output shows @term@, with window 1, and then @www@, with window 2.
 stepCrossesTags :: IO ()
 stepCrossesTags = do
-    joined <- assertRight "the model that shows www beside term" (viewToggle testHiding wwwTag base)
+    let joined = baseShowingWww
     shown <- assertRight "the model after window 2 opens on www" (insertWindow defaultArrival (window 2) (plainProps "two") wwwTag joined)
     let stepped :: (HasCallStack) => Model -> IO Model
         stepped m = do

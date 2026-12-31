@@ -419,7 +419,7 @@ builtInNames = do
 -- | The output shows @term@ and then @www@.
 opensWhereLanded :: IO ()
 opensWhereLanded = do
-    shown <- assertRight "the model that shows www beside term" (viewToggle testHiding wwwTag base)
+    let shown = baseShowingWww
     let open landing = openWindow defaultArrival landing byShownOrder (window 2) (plainProps "two") shown
         twice = Landing{landingName = valid (mkChoiceName "twice"), landingPick = \new -> newWindowViewed new <> newWindowViewed new}
     viewedOn left shown @?= [termTag, wwwTag]
@@ -441,7 +441,7 @@ A new window with the focus takes the output's focus too.
 -}
 landingPoints :: IO ()
 landingPoints = do
-    joined <- assertRight "the model that shows www beside term" (viewToggle testHiding wwwTag base)
+    let joined = baseShowingWww
     shown <- assertRight "the model after window 2 opens on www" (insertWindow defaultArrival (window 2) (plainProps "two") wwwTag joined)
     let open arrival landing = openWindow arrival landing byShownOrder (window 3) (plainProps "three")
     pointing shown @?= (Just termTag, Just (window 1))
@@ -549,7 +549,7 @@ focused window takes the focus of a hidden tag it was on already.
 -}
 emptiedPointedTag :: IO ()
 emptiedPointedTag = do
-    joined <- assertRight "the model that shows www beside term" (viewToggle testHiding wwwTag base)
+    let joined = baseShowingWww
     withTwo <- assertRight "the model after window 2 opens on www" (insertWindow defaultArrival (window 2) (plainProps "two") wwwTag joined)
     onBoth <- assertRight "the model with window 1 on www too" (toggleTag (Arrival atEnd False) focusNeighbor byShownOrder wwwTag (window 1) withTwo)
     pointing onBoth @?= (Just termTag, Just (window 1))
