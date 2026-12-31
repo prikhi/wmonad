@@ -330,6 +330,12 @@ fn waits_binary_ask_waiting_names_a_still_running_compositor_and_its_stderr() {
             || "the host's stderr:\nHOST".to_owned(),
         )
     })));
+    // The wait's own message comes first: which request, and what came.
+    assert_contains!(
+        "the failure's message",
+        r#"no reply to {"request":"version"} after 50ms"#,
+        &message
+    );
     assert_contains!(
         "the failure's message",
         "still runs and answered nothing",
@@ -396,6 +402,16 @@ fn waits_binary_connect_waiting_names_a_still_running_compositor_and_its_stderr(
     assert_contains!(
         "the failure's message",
         "still runs and answered nothing",
+        &message
+    );
+    assert_contains!(
+        "the failure's message",
+        "the Wayland connection to",
+        &message
+    );
+    assert_contains!(
+        "the failure's message",
+        "had not finished after 200ms",
         &message
     );
     assert_contains!("the failure's message", "connect-still-here", &message);

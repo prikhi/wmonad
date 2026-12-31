@@ -211,8 +211,8 @@ impl Binary {
         self.with_failure_report(exit_wait, extra, || Client::connect_to_waiting(path, wait))
     }
 
-    /// Run `work` and, when it panics, panic with this compositor's
-    /// state and its stderr instead, plus `extra`.
+    /// Run `work` and, when it panics, panic with its message, then this
+    /// compositor's state and its stderr, plus `extra`.
     #[track_caller]
     fn with_failure_report<T>(
         &mut self,
@@ -220,8 +220,13 @@ impl Binary {
         extra: impl FnOnce() -> String,
         work: impl FnOnce() -> T,
     ) -> T {
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
-            .unwrap_or_else(|_| panic!("{}", self.failure_report(exit_wait, extra)))
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or_else(|payload| {
+            panic!(
+                "{}\n{}",
+                panic_message(payload.as_ref()),
+                self.failure_report(exit_wait, extra)
+            )
+        })
     }
 
     /// The report for a wait that failed: whether this compositor still
@@ -332,4 +337,17 @@ fn socket_in(dir: &Path) -> Option<PathBuf> {
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .find(|path| path.extension().is_some_and(|ext| ext == "sock"))
+}
+
+/// The message a panic carried: its text, or a note that it carried none.
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| {
+            payload
+                .downcast_ref::<&str>()
+                .map(|text| (*text).to_owned())
+        })
+        .unwrap_or_else(|| "the wait panicked with no message".to_owned())
 }
