@@ -23,10 +23,11 @@ use tracing::{info, trace, warn};
 
 use crate::chords::{ReservedChords, parse_mod};
 use crate::error::{BackendError, NestedError, NestedModError};
-use crate::log::FailureStreak;
+use crate::log::{FailureStreak, StreakEnded};
 use crate::outputs::{REFRESH_MHZ, frame_period};
 use crate::serve::{self, Wiring, serve};
 use crate::state::{Comp, Session};
+use crate::wm::clock_timer::ClockTimer;
 
 /// The variable that names the nested window's mod, such as `alt` or
 /// `super+alt`.
@@ -75,7 +76,7 @@ pub fn run(
     signals: impl EventSource<Event = &'static str, Metadata = (), Ret = ()> + 'static,
     clock: std::sync::Arc<dyn crate::clock::Clock>,
 ) -> Result<(), NestedError> {
-    let streak_clock = std::sync::Arc::clone(&clock);
+    let wake_clock = std::sync::Arc::clone(&clock);
     let (mut event_loop, mut session) = serve::start(chords, NestedError::Wayland, clock)?;
     let handle = event_loop.handle();
     let served = serve(
@@ -104,10 +105,11 @@ pub fn run(
         Transform::Flipped180,
         fastest_refresh(desktop_refreshes(&backend)),
     );
+    let failures = Rc::new(FailureWake::new(&handle, wake_clock));
     let mut drawing = Drawing {
         damage: OutputDamageTracker::from_output(&output),
         bound: false,
-        failures: FailureStreak::new(streak_clock),
+        failures: Rc::clone(&failures),
     };
     info!("the nested window is open; reading its renderer's dmabuf formats");
     let formats = backend.renderer().dmabuf_formats();
@@ -128,7 +130,9 @@ pub fn run(
         handle: handle.clone(),
         output: output.clone(),
         due: Rc::new(Cell::new(false)),
+        failures: Rc::clone(&failures),
     };
+    let failures_at_exit = Rc::clone(&failures);
     handle
         .insert_source(window_events, move |event, (), state| match event {
             WinitEvent::Resized { size, .. } => state.comp.resize_output(&output, size),
@@ -149,8 +153,11 @@ pub fn run(
         .map_err(|e| BackendError::EventLoop(e.error))?;
 
     info!(socket = ?served.name, "nested compositor listening; run clients with WAYLAND_DISPLAY set to it");
-    serve::run(&mut event_loop, &mut session)?;
+    let run_result = serve::run(&mut event_loop, &mut session);
+    // No wake will come after teardown, so end every open run here.
+    failures_at_exit.finish();
     drop(served);
+    run_result?;
     Ok(())
 }
 
@@ -164,6 +171,9 @@ struct Frames {
     output: Output,
     /// Whether a timer for the next frame is set already.
     due: Rc<Cell<bool>>,
+    /// The draw failures, so a frame that could not be timed logs
+    /// once, counted, as a failed draw does.
+    failures: Rc<FailureWake<Session>>,
 }
 
 impl Frames {
@@ -188,7 +198,9 @@ impl Frames {
                     TimeoutAction::Drop
                 });
         if let Err(err) = set {
-            warn!(error = %err.error, "could not time the next frame; drawing it at once");
+            if self.failures.failed("next-frame") {
+                warn!(error = %err.error, "could not time the next frame; drawing it at once");
+            }
             self.due.set(false);
             self.backend.borrow().window().request_redraw();
         }
@@ -226,10 +238,87 @@ struct Drawing {
     /// have made the surface again (smithay's swap does when it was lost),
     /// so it counts as no bind.
     bound: bool,
-    /// The draw failures since their last failure went quiet, by site:
-    /// the first of a run logs, repeats are counted, and a run quiet for
-    /// a second logs its count.
-    failures: FailureStreak,
+    /// The draw failures, by site: the first of a run logs, repeats
+    /// are counted, and a run quiet for a second logs its count.
+    failures: Rc<FailureWake<Session>>,
+}
+
+/// Draw failures at each log site, counted and ended on the clock: a
+/// failure arms a [`ClockTimer`] wake for its run's quiet deadline, so
+/// the run ends on time even when no frame comes after it, and
+/// [`FailureWake::finish`] ends every open run at teardown.
+struct FailureWake<D: 'static> {
+    streak: Rc<RefCell<FailureStreak>>,
+    timer: ClockTimer<D>,
+}
+
+impl<D: 'static> Clone for FailureWake<D> {
+    fn clone(&self) -> Self {
+        Self {
+            streak: Rc::clone(&self.streak),
+            timer: self.timer.clone(),
+        }
+    }
+}
+
+impl<D: 'static> FailureWake<D> {
+    /// A wake with no runs, timing its streaks on `clock`. The wake
+    /// reads the same clock as the streaks, so it fires at their
+    /// deadlines.
+    fn new(
+        handle: &LoopHandle<'static, D>,
+        clock: std::sync::Arc<dyn crate::clock::Clock>,
+    ) -> Self {
+        let streak = Rc::new(RefCell::new(FailureStreak::new(std::sync::Arc::clone(
+            &clock,
+        ))));
+        let timer_streak = Rc::clone(&streak);
+        let timer = ClockTimer::new(handle, clock, move |_, _| {
+            let ended = timer_streak.borrow_mut().check();
+            log_ended(ended);
+            timer_streak.borrow().next_deadline()
+        });
+        Self { streak, timer }
+    }
+
+    /// Count a failure at `site`, and return whether it is the first
+    /// of its run, so the caller logs it. Repeats return false and are
+    /// only counted. The wake is armed for the run's quiet deadline,
+    /// so a run with no failure after it still ends on time.
+    fn failed(&self, site: &'static str) -> bool {
+        let first = self.streak.borrow_mut().failed(site);
+        if let Some(due) = self.streak.borrow().next_deadline()
+            && let Err(err) = self.timer.arm(due)
+        {
+            trace!(%err, "could not wake for a run of draw failures to end");
+        }
+        first
+    }
+
+    /// End every run that has gone quiet, and log each with its count.
+    fn check(&self) {
+        let ended = self.streak.borrow_mut().check();
+        log_ended(ended);
+    }
+
+    /// End every open run and log each with its count, at teardown,
+    /// when no wake will come after the run's last failure.
+    fn finish(&self) {
+        self.timer.cancel();
+        let ended = self.streak.borrow_mut().end_all();
+        log_ended(ended);
+    }
+}
+
+/// Log each ended run once, with its count.
+fn log_ended(ended: Vec<StreakEnded>) {
+    for ended in ended {
+        info!(
+            site = %ended.site,
+            failures = ended.failures,
+            "a run of nested draw failures ended"
+        );
+    }
 }
 
 /// Draw what changed on the nested output and tell clients a frame passed.
@@ -245,13 +334,7 @@ fn redraw(
 ) {
     // End runs of failures that have gone quiet, before this frame's
     // failure, if any, joins one.
-    for ended in drawing.failures.check() {
-        info!(
-            site = %ended.site,
-            failures = ended.failures,
-            "a run of nested draw failures ended"
-        );
-    }
+    drawing.failures.check();
     let began = comp.started.elapsed();
     // The back buffer's age lets the tracker draw only what changed since
     // that buffer was shown; 0, as when it is unknown, draws everything.
@@ -316,12 +399,163 @@ fn redraw(
 mod tests {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt as _;
+    use std::sync::{Arc, Mutex, PoisonError};
     use std::time::Duration;
 
-    use super::{chords_from, fastest_refresh};
+    use jiff::Timestamp;
+    use smithay::reexports::calloop::EventLoop;
+    use tracing_subscriber::Layer as _;
+    use tracing_subscriber::layer::SubscriberExt as _;
+
+    use super::{FailureWake, chords_from, fastest_refresh};
     use crate::chords::{ModError, Mods, ReservedChords};
+    use crate::clock::Clock;
     use crate::error::NestedModError;
+    use crate::log::{Directives, Draft, Hub, HubLayer, Level, LiveFilter, Value};
     use crate::outputs::frame_period;
+
+    /// A clock tests move by hand, sharing one time through clones.
+    #[derive(Clone, Debug, Default)]
+    struct FakeClock(Arc<Mutex<Duration>>);
+
+    impl FakeClock {
+        fn advance(&self, by: Duration) {
+            *self.0.lock().unwrap_or_else(PoisonError::into_inner) += by;
+        }
+    }
+
+    impl Clock for FakeClock {
+        fn mono(&self) -> Duration {
+            *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+
+        fn wall(&self) -> Timestamp {
+            Timestamp::UNIX_EPOCH
+        }
+    }
+
+    /// An event loop, a wake on `clock`, and the clock tests move.
+    fn wake() -> (EventLoop<'static, ()>, FailureWake<()>, FakeClock) {
+        let clock = FakeClock::default();
+        let event_loop = EventLoop::try_new().expect("make an event loop");
+        let dyn_clock: Arc<dyn Clock> = Arc::new(clock.clone());
+        let wake = FailureWake::new(&event_loop.handle(), dyn_clock);
+        (event_loop, wake, clock)
+    }
+
+    #[track_caller]
+    fn turn(event_loop: &mut EventLoop<'static, ()>) {
+        event_loop
+            .dispatch(Some(Duration::ZERO), &mut ())
+            .expect("dispatch");
+    }
+
+    /// Run `body` under an `info` subscriber fed by `hub`.
+    fn capture_info(body: impl FnOnce(&Hub)) {
+        let hub = Hub::new(FakeClock::default());
+        let filter = LiveFilter::new("info".parse::<Directives>().unwrap());
+        let subscriber = tracing_subscriber::registry()
+            .with(HubLayer::new(Arc::clone(&hub)).with_filter(filter));
+        tracing::subscriber::with_default(subscriber, || body(&hub));
+    }
+
+    fn field<'a>(draft: &'a Draft, name: &str) -> Option<&'a Value> {
+        draft
+            .fields
+            .iter()
+            .find(|(known, _)| known == name)
+            .map(|(_, value)| value)
+    }
+
+    /// The drafts of the runs `hub` has logged as ended.
+    fn ended_runs(hub: &Hub) -> Vec<Draft> {
+        hub.ring()
+            .iter()
+            .map(|record| record.draft().clone())
+            .filter(|draft| draft.message == "a run of nested draw failures ended")
+            .collect()
+    }
+
+    #[test]
+    fn a_quiet_run_ends_on_the_clock_without_another_frame() {
+        capture_info(|hub| {
+            let (mut event_loop, wake, clock) = wake();
+            assert!(wake.failed("draw"), "the first failure logs");
+            assert!(!wake.failed("draw"), "a repeat is counted");
+            assert!(!wake.failed("draw"), "a third failure is counted");
+            turn(&mut event_loop);
+            assert_eq!(ended_runs(hub), Vec::new(), "no quiet second yet");
+            clock.advance(Duration::from_millis(999));
+            turn(&mut event_loop);
+            assert_eq!(ended_runs(hub), Vec::new(), "999 ms is not a second");
+            clock.advance(Duration::from_millis(1));
+            turn(&mut event_loop);
+            let ended = ended_runs(hub);
+            assert_eq!(ended.len(), 1, "the run ends once the second passes");
+            assert_eq!(ended[0].level, Level::Info);
+            assert_eq!(
+                field(&ended[0], "site"),
+                Some(&Value::Text("draw".to_owned()))
+            );
+            assert_eq!(field(&ended[0], "failures"), Some(&Value::Uint(3)));
+            // Positive control: it ends once, and a new failure logs.
+            clock.advance(Duration::from_secs(10));
+            turn(&mut event_loop);
+            assert_eq!(ended_runs(hub).len(), 1, "an ended run stays ended");
+            assert!(wake.failed("draw"), "the first failure of a new run logs");
+        });
+    }
+
+    #[test]
+    fn a_repeat_arms_the_wake_for_the_repeat() {
+        capture_info(|hub| {
+            let (mut event_loop, wake, clock) = wake();
+            assert!(wake.failed("draw"));
+            clock.advance(Duration::from_millis(900));
+            assert!(!wake.failed("draw"), "the repeat extends the run");
+            clock.advance(Duration::from_millis(900));
+            turn(&mut event_loop);
+            assert_eq!(
+                ended_runs(hub),
+                Vec::new(),
+                "900 ms since the repeat is not a second"
+            );
+            clock.advance(Duration::from_millis(100));
+            turn(&mut event_loop);
+            assert_eq!(
+                field(&ended_runs(hub)[0], "failures"),
+                Some(&Value::Uint(2))
+            );
+        });
+    }
+
+    #[test]
+    fn finish_ends_an_open_run_at_teardown() {
+        capture_info(|hub| {
+            let (_event_loop, wake, _clock) = wake();
+            assert!(wake.failed("draw"));
+            assert!(!wake.failed("draw"));
+            wake.finish();
+            let ended = ended_runs(hub);
+            assert_eq!(ended.len(), 1, "teardown ends the open run");
+            assert_eq!(field(&ended[0], "failures"), Some(&Value::Uint(2)));
+            // Positive control: a second finish ends nothing again.
+            wake.finish();
+            assert_eq!(ended_runs(hub).len(), 1, "an ended run stays ended");
+        });
+    }
+
+    #[test]
+    fn check_ends_a_quiet_run_before_a_new_failure() {
+        capture_info(|hub| {
+            let (_event_loop, wake, clock) = wake();
+            assert!(wake.failed("draw"));
+            clock.advance(Duration::from_secs(1));
+            wake.check();
+            assert_eq!(ended_runs(hub).len(), 1, "the quiet run ended");
+            assert!(wake.failed("draw"), "a new run's first failure logs");
+        });
+    }
 
     #[test]
     fn a_frame_lasts_one_refresh_of_the_output() {
