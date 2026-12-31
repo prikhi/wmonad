@@ -525,11 +525,11 @@ fn waits_banned_call_locations_reads_the_whole_tree() {
     let dir = repo.path();
     write_file(
         &dir.join("clippy.toml"),
-        "disallowed-methods = [\n    { path = \"std::io::stdout\", reason = \"r\" },\n]\n",
+        "disallowed-methods = [\n    { path = \"std::io::stdout\", reason = \"console output: r\" },\n]\n",
     );
     write_file(
         &dir.join("checks/banned-call-locations.toml"),
-        "[[ban]]\nname = \"console output\"\npaths = [\"std::io::stdout\"]\nfiles = [\"crates/a/src/console.rs\"]\n",
+        "[[ban]]\nname = \"console output\"\nfiles = [\n    { path = \"crates/a/src/console.rs\", reason = \"the console module\" },\n]\n",
     );
     let exception = hide(
         "#[expect({lint}, reason = \"console output: r\")]\nfn f() {}\n",
