@@ -8,7 +8,9 @@ use std::mem::MaybeUninit;
 use std::os::unix::io::AsFd;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use crate::clock::RealDeadline;
 
 use rustix::fs::inotify;
 
@@ -267,7 +269,7 @@ fn wait_for_watch<T>(
     stderr_file: &Path,
     mut check: impl FnMut() -> Result<T, String>,
 ) -> T {
-    let deadline = Instant::now() + wait;
+    let deadline = RealDeadline::after(wait);
     let mut last_detail;
     let mut buf = [MaybeUninit::uninit(); 4096];
     loop {
@@ -281,7 +283,7 @@ fn wait_for_watch<T>(
                 stderr_text(stderr_file)
             );
         }
-        let left = deadline.saturating_duration_since(Instant::now());
+        let left = deadline.left();
         assert!(
             !left.is_zero(),
             "the wait timed out after {wait:?}: {last_detail}; its stderr:\n{}",

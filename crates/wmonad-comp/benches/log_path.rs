@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -98,10 +98,11 @@ impl Flood {
             let hub = Arc::clone(hub);
             let stop = Arc::clone(&stop);
             move || {
+                let clock = SystemClock::new();
                 while !stop.load(Ordering::Relaxed) {
                     // A spin, not a sleep: a sleep wakes far too late.
-                    let next = Instant::now() + LINE_GAP;
-                    while Instant::now() < next {}
+                    let next = clock.mono() + LINE_GAP;
+                    while clock.mono() < next {}
                     let line = Draft::new(Level::Info, target.clone(), "a line".to_owned());
                     hub.record(Process::Wm, line);
                 }

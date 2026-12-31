@@ -7,7 +7,7 @@
 
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use wmonad_comp::log::{Draft, Level};
 
@@ -71,9 +71,9 @@ impl Xvfb {
             .expect("start Xvfb, which the dev shell and the test check provide");
         let mut running = Running::new(child);
         let stdout = running.take_stdout().expect("Xvfb's stdout");
-        let deadline = Instant::now() + wait;
+        let deadline = crate::clock::RealDeadline::after(wait);
         assert!(
-            readable(&stdout, deadline.saturating_duration_since(Instant::now())),
+            readable(&stdout, deadline.left()),
             "Xvfb named no display within {wait:?}"
         );
         let mut line = String::new();

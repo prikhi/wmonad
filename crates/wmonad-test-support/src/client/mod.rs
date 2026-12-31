@@ -15,7 +15,7 @@ use std::os::fd::{AsRawFd as _, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rustix::io::{FdFlags, fcntl_setfd};
 use test_assert::{assert_ok, assert_some, hint};
@@ -499,7 +499,7 @@ impl Client {
     /// connection fails.
     #[track_caller]
     pub fn wait_until(&mut self, wait: Duration, done: impl Fn(&Seen) -> bool) {
-        let deadline = Instant::now() + wait;
+        let deadline = crate::clock::RealDeadline::after(wait);
         loop {
             assert_ok!(
                 "the client's dispatch",
@@ -508,7 +508,7 @@ impl Client {
             if done(&self.seen) {
                 return;
             }
-            let left = deadline.saturating_duration_since(Instant::now());
+            let left = deadline.left();
             assert!(
                 !left.is_zero(),
                 "the client waited {wait:?}; frames seen: {}",

@@ -1,7 +1,9 @@
 //! A test's waits under one deadline: turning an event loop until what
 //! the test waits for arrives, and running a wait on a thread of its own.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use crate::clock::RealDeadline;
 
 /// How long a test's wait lasts before it gives up: the turns of
 /// [`until_filled`], or the work [`finished`] runs.
@@ -32,13 +34,13 @@ pub fn until_filled_within<T>(
     slot: &mut Option<T>,
     mut turn: impl FnMut(&mut Option<T>),
 ) -> T {
-    let give_up = Instant::now() + limit;
+    let give_up = RealDeadline::after(limit);
     let mut turns = 0;
     loop {
         if let Some(value) = slot.take() {
             return value;
         }
-        assert!(Instant::now() < give_up, "no {what} after {turns} turns");
+        assert!(!give_up.passed(), "no {what} after {turns} turns");
         turn(slot);
         turns += 1;
     }
