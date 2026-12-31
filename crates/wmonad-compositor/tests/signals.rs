@@ -6,12 +6,15 @@
 //! test reads as typed records. No test reads the stderr of a headless
 //! compositor, except for a failure's message.
 
+use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
 use std::process::ExitStatus;
 use std::time::Duration;
 
 use rustix::fs::inotify::WatchFlags;
 use rustix::process::Signal;
+use tempfile::TempDir;
 use test_assert::{assert_err, assert_ok, assert_some, assert_that, hint};
 use wmonad_comp::log::{Level, Value};
 use wmonad_test_support::binary::Binary;
@@ -61,27 +64,9 @@ fn waits_sighup_ends_the_session_and_removes_the_socket() {
 /// test runner does.
 #[test]
 fn waits_a_wm_starts_with_no_session_signal_blocked_or_ignored() {
-    let scratch = tempfile::tempdir().expect("a folder for the WM's masks");
-    let file = scratch.path().join("masks");
-    let watch = watch_folder(
-        scratch.path(),
-        WatchFlags::CREATE | WatchFlags::MODIFY | WatchFlags::CLOSE_WRITE,
-    );
-    let mut compositor = Binary::spawn(env!("CARGO_BIN_EXE_wmonad-compositor"), |command| {
-        command
-            .args([
-                "--headless",
-                "1",
-                "--wm",
-                "/bin/sh",
-                "-c",
-                WRITE_MASKS,
-                "sh",
-            ])
-            .arg(&file);
-    });
-    compositor.socket(LISTEN_DEADLINE);
-    let (blocked, ignored) = compositor.wait_on_watch(MASK_DEADLINE, &watch, || masks_from(&file));
+    let mut run = MaskingWm::start(None);
+    run.compositor.socket(LISTEN_DEADLINE);
+    let (blocked, ignored) = run.masks();
     assert_that(
         &hint!("the WM's SigBlk"),
         &hint!("no SIGHUP, SIGINT or SIGTERM bit"),
@@ -94,6 +79,65 @@ fn waits_a_wm_starts_with_no_session_signal_blocked_or_ignored() {
         &ignored,
         |mask| mask & SESSION_SIGNALS == 0,
     );
+}
+
+/// A headless compositor whose WM writes its `SigBlk` and `SigIgn`
+/// lines to a file, and the watch on the file's folder.
+struct MaskingWm {
+    /// The compositor.
+    compositor: Binary,
+    /// The file the WM writes.
+    file: PathBuf,
+    /// The watch on the file's folder.
+    watch: OwnedFd,
+    /// The folder of the file, removed with this.
+    _scratch: TempDir,
+}
+
+impl MaskingWm {
+    /// Start the compositor and its WM. With `trap`, a shell runs it
+    /// first and then runs the compositor with `exec`, which keeps an
+    /// ignored signal ignored.
+    #[track_caller]
+    fn start(trap: Option<&str>) -> Self {
+        let scratch = assert_ok!("a folder for the WM's masks", tempfile::tempdir());
+        let file = scratch.path().join("masks");
+        let watch = watch_folder(
+            scratch.path(),
+            WatchFlags::CREATE | WatchFlags::MODIFY | WatchFlags::CLOSE_WRITE,
+        );
+        let compositor_args = [
+            "--headless",
+            "1",
+            "--wm",
+            "/bin/sh",
+            "-c",
+            WRITE_MASKS,
+            "sh",
+        ];
+        let program = env!("CARGO_BIN_EXE_wmonad-compositor");
+        let shell = trap.map(|trap| format!("{trap}; exec \"$0\" \"$@\""));
+        let compositor = Binary::spawn(shell.as_ref().map_or(program, |_| "/bin/sh"), |command| {
+            if let Some(script) = &shell {
+                command.arg("-c").arg(script).arg(program);
+            }
+            command.args(compositor_args).arg(&file);
+        });
+        Self {
+            compositor,
+            file,
+            watch,
+            _scratch: scratch,
+        }
+    }
+
+    /// The WM's `SigBlk` and `SigIgn` masks, once it has written both.
+    #[track_caller]
+    fn masks(&mut self) -> (u64, u64) {
+        let file = &self.file;
+        self.compositor
+            .wait_on_watch(MASK_DEADLINE, &self.watch, || masks_from(file))
+    }
 }
 
 /// The `SigBlk` and `SigIgn` masks in `file`, once one read holds
@@ -181,32 +225,9 @@ fn waits_a_second_signal_ends_a_hung_session_at_once() {
 /// which the parent did not ignore, still ends the session cleanly.
 #[test]
 fn waits_a_sighup_the_parent_ignored_stays_ignored() {
-    let scratch = tempfile::tempdir().expect("a folder for the WM's masks");
-    let file = scratch.path().join("masks");
-    let watch = watch_folder(
-        scratch.path(),
-        WatchFlags::CREATE | WatchFlags::MODIFY | WatchFlags::CLOSE_WRITE,
-    );
-    // The shell ignores SIGHUP, and `exec` keeps an ignored signal
-    // ignored for the compositor.
-    let mut compositor = Binary::spawn("/bin/sh", |command| {
-        command
-            .args([
-                "-c",
-                "trap '' HUP; exec \"$0\" \"$@\"",
-                env!("CARGO_BIN_EXE_wmonad-compositor"),
-                "--headless",
-                "1",
-                "--wm",
-                "/bin/sh",
-                "-c",
-                WRITE_MASKS,
-                "sh",
-            ])
-            .arg(&file);
-    });
-    let path = compositor.socket(LISTEN_DEADLINE);
-    let (_, ignored) = compositor.wait_on_watch(MASK_DEADLINE, &watch, || masks_from(&file));
+    let mut run = MaskingWm::start(Some("trap '' HUP"));
+    let path = run.compositor.socket(LISTEN_DEADLINE);
+    let (_, ignored) = run.masks();
     assert_that(
         &hint!("the WM's SigIgn under a parent that ignored SIGHUP"),
         &hint!("the SIGHUP bit, and no SIGINT or SIGTERM bit"),
@@ -214,7 +235,7 @@ fn waits_a_sighup_the_parent_ignored_stays_ignored() {
         |mask| mask & SESSION_SIGNALS == SIGHUP_BIT,
     );
 
-    compositor
+    run.compositor
         .signal(Signal::HUP)
         .unwrap_or_else(|err| panic!("sending SIGHUP to the compositor: {err}"));
     let mut control = Control::connect(&path);
@@ -224,14 +245,18 @@ fn waits_a_sighup_the_parent_ignored_stays_ignored() {
         "the reply after an ignored SIGHUP"
     );
     assert_eq!(
-        compositor.exited_within(Duration::ZERO),
+        run.compositor.exited_within(Duration::ZERO),
         None,
         "the compositor's exit after an ignored SIGHUP"
     );
-    compositor
+    run.compositor
         .signal(Signal::TERM)
         .unwrap_or_else(|err| panic!("sending SIGTERM to the compositor: {err}"));
-    check_ended("SIGTERM after an ignored SIGHUP", &mut compositor, &path);
+    check_ended(
+        "SIGTERM after an ignored SIGHUP",
+        &mut run.compositor,
+        &path,
+    );
 }
 
 /// SIGTERM ends a nested session, in a window on Xvfb, as the quit
