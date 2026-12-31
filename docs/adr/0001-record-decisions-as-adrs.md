@@ -52,5 +52,10 @@ nothing marks one of them as the current word on a subject.
 - Each decision has one place to read it, with its evidence and its
   status.
 - Every new decision costs a short document and a pull request.
-- `checks/adr` keeps the records in one shape, so a record without
+- `xtask check adr` keeps the records in one shape, so a record without
   evidence or alternatives cannot land.
+
+## Amendments
+
+- 2026-12-30: names the check `xtask check adr`, a mode of the check
+  registry since ADR 0037 (#726).

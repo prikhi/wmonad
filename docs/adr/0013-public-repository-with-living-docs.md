@@ -24,9 +24,9 @@ History lives in commit messages, pull requests and issues.
 
 ## Evidence
 
-- `checks/rule-history` refuses dates, issue numbers, decision records and
-  quotations in the rule files, so history cannot creep into the rules
-  agents follow. It runs in the pre-commit hook and in CI.
+- `xtask check rule-history` refuses dates, issue numbers, decision
+  records and quotations in the rule files, so history cannot creep into
+  the rules agents follow. It runs in the pre-commit hook and in CI.
 - `docs/agents/testing.md` forbids committing real traces, logs or
   screenshots from the owner's sessions, and every committed trace must
   say `source: synthetic`.
@@ -53,3 +53,8 @@ from the start.
 - Evidence from private notes must be restated with public sources before
   it enters an ADR.
 - Every push from the owner's machine runs the private-term scan.
+
+## Amendments
+
+- 2026-12-30: names the check `xtask check rule-history`, a mode of the
+  check registry since ADR 0037 (#726).
