@@ -22,7 +22,6 @@ import System.Environment (unsetEnv, withArgs)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (takeDirectory, (<.>), (</>))
 import System.IO.Error (doesNotExistErrorType, mkIOError, permissionErrorType)
-import System.IO.Temp (withSystemTempDirectory)
 import System.Posix.Files (createSymbolicLink)
 import System.Posix.Files.ByteString qualified as FilesByteString
 import Test.Assert (Hint, assertContains, assertLeft_, assertLength, assertMatch, assertNotContains, assertNothing, matching, withDetail)
@@ -32,7 +31,7 @@ import WMonad.Cli.Build (Message (Message), Severity (Failure))
 import WMonad.Cli.Console (showMessage)
 import WMonad.Cli.Control
 import WMonad.Cli.Main qualified as Cli
-import WMonad.Test.Socket (listenAt, recvLine)
+import WMonad.Test.Socket (connectAt, listenAt, recvLine, withShortTempDirectory)
 import WMonad.Test.StandIn (runRole)
 
 tests :: TestTree
@@ -339,9 +338,7 @@ nonAsciiTooLongMessage = do
 with 'sendRequestOn', and close the connection.
 -}
 sendOn :: FilePath -> Request -> IO (Either ControlError Reply)
-sendOn path request = bracket (socket AF_UNIX Stream defaultProtocol) close $ \sock -> do
-    connect sock (SockAddrUnix path)
-    sendRequestOn sock request
+sendOn path request = bracket (connectAt path) close $ \sock -> sendRequestOn sock request
 
 {- | Run a fake compositor that reads one request line, hands it over, and
 answers with the given bytes, if any. Gives the body the socket's path and
@@ -436,7 +433,7 @@ the runtime folder.
 -}
 withRuntime :: (FilePath -> IO a) -> IO a
 withRuntime body =
-    withSystemTempDirectory "wmonad-control" $ \dir -> do
+    withShortTempDirectory $ \dir -> do
         createDirectory (dir </> "wmonad")
         body dir
 
@@ -537,7 +534,7 @@ nonSocketNamesIgnored =
 
 missingControlFolder :: IO ()
 missingControlFolder = do
-    withSystemTempDirectory "wmonad-control" $ \dir ->
+    withShortTempDirectory $ \dir ->
         findSession (Just dir) Nothing >>= (@?= Left (NoLiveSession (dir </> "wmonad")))
     oneLiveFound
 
@@ -552,7 +549,7 @@ oneLiveFound =
 
 unlistableControlFolder :: IO ()
 unlistableControlFolder = do
-    withSystemTempDirectory "wmonad-control" $ \dir -> do
+    withShortTempDirectory $ \dir -> do
         writeFile (dir </> "wmonad") ""
         found <- findSession (Just dir) Nothing
         assertMatch
