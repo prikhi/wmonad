@@ -436,9 +436,10 @@ fn next_slot(due: Duration, now: Duration, period: Duration) -> Duration {
     if next > now || period.is_zero() {
         return next;
     }
-    let missed = now.saturating_sub(next).as_nanos() / period.as_nanos() + 1;
-    let skip = u32::try_from(missed).unwrap_or(u32::MAX);
-    next.saturating_add(period.saturating_mul(skip))
+    let period_ns = period.as_nanos();
+    let missed = now.saturating_sub(next).as_nanos() / period_ns + 1;
+    let skip = u64::try_from(missed.saturating_mul(period_ns)).unwrap_or(u64::MAX);
+    next.saturating_add(Duration::from_nanos(skip))
 }
 
 /// Present a frame on `output`, when it is still among `comp`'s
@@ -464,7 +465,7 @@ mod tests {
     use smithay::reexports::calloop::EventLoop;
     use smithay::utils::{Physical, Size, Transform};
 
-    use super::{Headless, pace_outputs, present_output};
+    use super::{Headless, next_slot, pace_outputs, present_output};
     use crate::clock::fake::FakeClock;
     use crate::protocols::output::{output_period, virtual_output};
 
@@ -593,6 +594,45 @@ mod tests {
             _timers: timers,
             clock,
             presents,
+        }
+    }
+
+    #[test]
+    fn the_next_slot_is_the_first_refresh_after_now_on_the_grid() {
+        let ms = Duration::from_millis;
+        let ns = Duration::from_nanos;
+        for (due, now, period, next, case) in [
+            (ms(10), ms(12), ms(10), ms(20), "on time: one period on"),
+            (
+                ms(10),
+                ms(20),
+                ms(10),
+                ms(30),
+                "exactly one period late: the next one",
+            ),
+            (
+                ms(10),
+                ms(45),
+                ms(10),
+                ms(50),
+                "far behind: the first after now",
+            ),
+            (
+                ns(0),
+                ns(5_000_000_000),
+                ns(1),
+                ns(5_000_000_001),
+                "past u32::MAX periods",
+            ),
+            (
+                ms(10),
+                ms(45),
+                Duration::ZERO,
+                ms(10),
+                "no period: the due time",
+            ),
+        ] {
+            assert_eq!(next_slot(due, now, period), next, "{case}");
         }
     }
 

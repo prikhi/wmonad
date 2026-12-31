@@ -428,7 +428,7 @@ mod tests {
     use smithay::utils::Transform;
 
     use super::{
-        DRAW_FAILURES, Drawing, chords_from, end_runs_at_exit, fastest_refresh,
+        DRAW_FAILURES, Drawing, LoopError, chords_from, end_runs_at_exit, fastest_refresh,
         schedule_next_frame, warn_next_frame,
     };
     use crate::chords::{ModError, Mods, ReservedChords};
@@ -620,6 +620,23 @@ mod tests {
                 warned(hub, "could not draw the nested output").len(),
                 2,
                 "a new run's first failure warns"
+            );
+        });
+    }
+
+    #[test]
+    fn a_wake_that_cannot_be_armed_warns_under_the_nested_target() {
+        capture_info(|hub| {
+            (DRAW_FAILURES.wake_failed)(&LoopError::InvalidToken);
+            let warnings = warned(
+                hub,
+                "could not wake for a run of nested draw failures to end",
+            );
+            assert_eq!(warnings.len(), 1, "the warning logs once");
+            assert_eq!(
+                warnings[0].target.as_str(),
+                "comp.nested",
+                "it logs under the nested backend's target"
             );
         });
     }
