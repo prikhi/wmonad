@@ -15,6 +15,10 @@
 //! diagnostic, a repeat included, also writes one log record at its
 //! severity, with the rendered code in its `code` field
 //! (`docs/agents/logging.md`).
+//!
+//! The ring cuts each text of a diagnostic it keeps to [`TEXT_CAP`] bytes
+//! as JSON escapes them, ending a cut one in `...`. So the `errors` reply
+//! of a full ring always fits the control socket's backlog.
 
 mod own;
 
@@ -26,7 +30,7 @@ use std::time::Duration;
 use tracing::{error, warn};
 use wmonad_proto::generated::diagnostics::{Code, Diagnostic, Severity};
 
-pub use own::{hello_refused, wm_exited};
+pub use own::{hello_refused, restart_next, wm_did_not_start, wm_ended, wm_exited};
 
 use crate::clock::Clock;
 
@@ -36,6 +40,21 @@ pub const RING_DIAGNOSTICS: NonZeroUsize = NonZeroUsize::MIN.saturating_add(255)
 /// How long after a diagnostic first came a repeat of it bumps its count
 /// instead of adding another (ADR 0044, `docs/architecture.md` section 2.4).
 pub const REPEAT_WINDOW: Duration = Duration::from_secs(30);
+
+/// The marker that ends a cut text: `docs/agents/ui.md`'s
+/// `truncate.marker` default.
+pub const CUT_MARKER: &str = "...";
+
+/// The bytes of one kept diagnostic's `errors` entry that are not its
+/// five texts: the keys, the code, the severity, the count and the line,
+/// with room to spare.
+const ENTRY_FIXED: usize = 256;
+
+/// The most bytes each of a kept diagnostic's five texts takes once JSON
+/// escapes it: what, next, subject, output and file. A full ring's
+/// `errors` reply then fits the control socket's backlog.
+pub const TEXT_CAP: usize =
+    (crate::control::MAX_BACKLOG / RING_DIAGNOSTICS.get() - ENTRY_FIXED) / 5;
 
 /// A code as a user sees it: `WMONAD-` and its number, padded to four
 /// digits, such as `WMONAD-0002`. A number of five digits or more shows
@@ -99,7 +118,8 @@ impl DiagnosticRing {
     /// [`REPEAT_WINDOW`] of the same diagnostic's first coming bumps that
     /// one's count. Any other is kept as the newest, and a full ring drops
     /// its oldest to make room.
-    pub fn raise(&mut self, diagnostic: Diagnostic) {
+    pub fn raise(&mut self, mut diagnostic: Diagnostic) {
+        cap_texts(&mut diagnostic);
         log_record(&diagnostic);
         let now = self.clock.mono();
         let repeat = self
@@ -133,6 +153,54 @@ impl DiagnosticRing {
     pub const fn dropped(&self) -> u64 {
         self.dropped
     }
+}
+
+/// Cut each text of `diagnostic` to [`TEXT_CAP`] escaped bytes.
+fn cap_texts(diagnostic: &mut Diagnostic) {
+    cut_escaped(&mut diagnostic.what);
+    cut_escaped(&mut diagnostic.next);
+    for text in [
+        diagnostic.subject.as_mut(),
+        diagnostic.output.as_mut(),
+        diagnostic.location.as_mut().map(|at| &mut at.file),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        cut_escaped(text);
+    }
+}
+
+/// The bytes `c` takes in a JSON string: two for a quote, a backslash or
+/// a control character with a short escape, six for any other control
+/// character, and its UTF-8 bytes for the rest.
+const fn escaped_len(c: char) -> usize {
+    match c {
+        '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+        '\0'..='\u{1f}' => 6,
+        _ => c.len_utf8(),
+    }
+}
+
+/// Cut `text` to whole characters, so that it takes at most [`TEXT_CAP`]
+/// bytes once JSON escapes it, [`CUT_MARKER`] included when it is cut.
+pub fn cut_escaped(text: &mut String) {
+    if text.chars().map(escaped_len).sum::<usize>() <= TEXT_CAP {
+        return;
+    }
+    let room = TEXT_CAP - CUT_MARKER.len();
+    let mut taken = 0;
+    let mut end = 0;
+    for (at, c) in text.char_indices() {
+        let len = escaped_len(c);
+        if taken + len > room {
+            break;
+        }
+        taken += len;
+        end = at + c.len_utf8();
+    }
+    text.truncate(end);
+    text.push_str(CUT_MARKER);
 }
 
 /// Whether two diagnostics are the same one: their code, location and

@@ -131,7 +131,7 @@ fn restarted(
                 }
                 // The compositor raises a diagnostic for each; the
                 // supervisor's own tests follow its starts.
-                Supervised::Exited(_) | Supervised::Refused(_) => {}
+                Supervised::Exited(_) | Supervised::Refused(_) | Supervised::StartFailed(_) => {}
                 Supervised::GaveUp => {
                     heard.borrow_mut().push(Seen::GaveUp);
                     *gave_up += 1;

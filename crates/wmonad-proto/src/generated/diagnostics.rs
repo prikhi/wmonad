@@ -17,13 +17,24 @@ pub enum Code {
     /// and its records, and went on from the model before it. The step guard
     /// raises it, with the step as its subject.
     StepThrew,
-    /// The WM exited while it was joined, and the supervisor did not ask it
-    /// to. The compositor raises it, and the supervisor starts a WM again.
+    /// The WM exited while it was joined, and neither a restart nor the
+    /// compositor ended it. The compositor raises it, and the supervisor
+    /// counts it as a failure of the WM.
     WmExited,
     /// The compositor refused the WM's hello, because the two share no
     /// protocol major version. The compositor raises it, and the supervisor
     /// steps down to the next WM of its chain.
     HelloRefused,
+    /// The WM failed before it joined: it did not spawn, it exited or closed
+    /// its socket before or during its hello, or its hello did not come by
+    /// the deadline. The compositor raises it, and the supervisor counts it
+    /// as a failure of the WM.
+    WmDidNotStart,
+    /// The compositor ended the joined WM, because of what it saw in the WM's
+    /// session, such as a bad frame or a cycle past its hard deadline. The
+    /// compositor raises it, and the supervisor counts the WM's end as a
+    /// failure.
+    WmEnded,
 }
 
 impl Code {
@@ -34,6 +45,8 @@ impl Code {
             Self::StepThrew => 0,
             Self::WmExited => 1,
             Self::HelloRefused => 2,
+            Self::WmDidNotStart => 3,
+            Self::WmEnded => 4,
         }
     }
 }
@@ -48,6 +61,8 @@ impl Wire for Code {
             0 => Ok(Self::StepThrew),
             1 => Ok(Self::WmExited),
             2 => Ok(Self::HelloRefused),
+            3 => Ok(Self::WmDidNotStart),
+            4 => Ok(Self::WmEnded),
             value => Err(DecodeError::UnknownValue {
                 enumeration: "Code",
                 value,
@@ -107,7 +122,7 @@ pub struct Diagnostic {
     /// it.
     pub next: String,
     /// Where in the user's source it went wrong, if a place is known.
-    pub location: Option<Location>,
+    pub location: Option<crate::generated::log::LogLocation>,
     /// What it is about, such as a binding's, a rule's or a layout's name, if
     /// anything.
     pub subject: Option<String>,
@@ -154,7 +169,7 @@ impl Wire for Diagnostic {
             severity: Option<Severity>,
             what: Option<String>,
             next: Option<String>,
-            location: Option<Location>,
+            location: Option<crate::generated::log::LogLocation>,
             subject: Option<String>,
             output: Option<String>,
         }
@@ -164,7 +179,12 @@ impl Wire for Diagnostic {
             2 => wire::set(&mut slots.severity, <Severity>::read(r)?, "Diagnostic", 2),
             3 => wire::set(&mut slots.what, <String>::read(r)?, "Diagnostic", 3),
             4 => wire::set(&mut slots.next, <String>::read(r)?, "Diagnostic", 4),
-            5 => wire::set(&mut slots.location, <Location>::read(r)?, "Diagnostic", 5),
+            5 => wire::set(
+                &mut slots.location,
+                <crate::generated::log::LogLocation>::read(r)?,
+                "Diagnostic",
+                5,
+            ),
             6 => wire::set(&mut slots.subject, <String>::read(r)?, "Diagnostic", 6),
             7 => wire::set(&mut slots.output, <String>::read(r)?, "Diagnostic", 7),
             _ => wire::skip(r),
@@ -182,54 +202,6 @@ impl Wire for Diagnostic {
 }
 
 impl wire::Message for Diagnostic {
-    fn to_bytes(&self) -> Result<Vec<u8>, EncodeError> {
-        wire::to_bytes(self)
-    }
-
-    fn from_bytes(bytes: &[u8]) -> Result<Self, DecodeError> {
-        wire::from_bytes(bytes)
-    }
-}
-
-/// A place in a source file.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Location {
-    /// The file's path, as the tool that read it names it.
-    pub file: String,
-    /// The line, from 1.
-    pub line: u32,
-}
-
-impl Wire for Location {
-    fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {
-        wire::map_header(2, w)?;
-        wire::key(1, w)?;
-        self.file.write(w)?;
-        wire::key(2, w)?;
-        self.line.write(w)?;
-        Ok(())
-    }
-
-    fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
-        #[derive(Default)]
-        struct Slots {
-            file: Option<String>,
-            line: Option<u32>,
-        }
-        let mut slots = Slots::default();
-        wire::entries(r, "Location", |r, key| match key {
-            1 => wire::set(&mut slots.file, <String>::read(r)?, "Location", 1),
-            2 => wire::set(&mut slots.line, <u32>::read(r)?, "Location", 2),
-            _ => wire::skip(r),
-        })?;
-        Ok(Self {
-            file: wire::required(slots.file, "Location", "file", 1)?,
-            line: wire::required(slots.line, "Location", "line", 2)?,
-        })
-    }
-}
-
-impl wire::Message for Location {
     fn to_bytes(&self) -> Result<Vec<u8>, EncodeError> {
         wire::to_bytes(self)
     }

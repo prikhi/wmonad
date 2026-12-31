@@ -10,13 +10,12 @@ module WMonad.Protocol.Generated.Diagnostics (
     Code (..),
     Severity (..),
     Diagnostic (..),
-    Location (..),
     SpawnFailed (..),
 ) where
 
 import Data.Kind (Type)
 import Data.Text (Text)
-import Data.Word (Word32)
+import WMonad.Protocol.Generated.Log qualified as Log
 import WMonad.Protocol.Wire qualified as Wire
 
 {- | What went wrong, as a stable code.
@@ -34,8 +33,9 @@ data Code
       raises it, with the step as its subject.
       -}
       CodeStepThrew
-    | {- | The WM exited while it was joined, and the supervisor did not ask it
-      to. The compositor raises it, and the supervisor starts a WM again.
+    | {- | The WM exited while it was joined, and neither a restart nor the
+      compositor ended it. The compositor raises it, and the supervisor
+      counts it as a failure of the WM.
       -}
       CodeWmExited
     | {- | The compositor refused the WM\'s hello, because the two share no
@@ -43,12 +43,26 @@ data Code
       steps down to the next WM of its chain.
       -}
       CodeHelloRefused
+    | {- | The WM failed before it joined: it did not spawn, it exited or closed
+      its socket before or during its hello, or its hello did not come by
+      the deadline. The compositor raises it, and the supervisor counts it
+      as a failure of the WM.
+      -}
+      CodeWmDidNotStart
+    | {- | The compositor ended the joined WM, because of what it saw in the WM\'s
+      session, such as a bad frame or a cycle past its hard deadline. The
+      compositor raises it, and the supervisor counts the WM\'s end as a
+      failure.
+      -}
+      CodeWmEnded
     deriving stock (Eq, Ord, Show, Bounded, Enum)
 
 instance Wire.Numbered Code where
     number CodeStepThrew = 0
     number CodeWmExited = 1
     number CodeHelloRefused = 2
+    number CodeWmDidNotStart = 3
+    number CodeWmEnded = 4
 
 instance Wire.Wire Code where
     encodeWire = Wire.enumValue . Wire.number
@@ -56,6 +70,8 @@ instance Wire.Wire Code where
         0 -> Just CodeStepThrew
         1 -> Just CodeWmExited
         2 -> Just CodeHelloRefused
+        3 -> Just CodeWmDidNotStart
+        4 -> Just CodeWmEnded
         _ -> Nothing
 
 -- | How severe a diagnostic is.
@@ -93,7 +109,7 @@ data Diagnostic = Diagnostic
     {- ^ What to do next, as a sentence for the user. Every diagnostic says
     it.
     -}
-    , diagnosticLocation :: !(Maybe Location)
+    , diagnosticLocation :: !(Maybe Log.LogLocation)
     -- ^ Where in the user\'s source it went wrong, if a place is known.
     , diagnosticSubject :: !(Maybe Text)
     {- ^ What it is about, such as a binding\'s, a rule\'s or a layout\'s name, if
@@ -140,40 +156,9 @@ data DiagnosticSlots
         !(Maybe Severity)
         !(Maybe Text)
         !(Maybe Text)
-        !(Maybe Location)
+        !(Maybe Log.LogLocation)
         !(Maybe Text)
         !(Maybe Text)
-
--- | A place in a source file.
-type Location :: Type
-data Location = Location
-    { locationFile :: !Text
-    -- ^ The file\'s path, as the tool that read it names it.
-    , locationLine :: !Word32
-    -- ^ The line, from 1.
-    }
-    deriving stock (Eq, Show)
-
-instance Wire.Wire Location where
-    encodeWire value =
-        Wire.mapHeader 2
-            <> Wire.field 1 (locationFile value)
-            <> Wire.field 2 (locationLine value)
-    decodeWire = do
-        LocationSlots s1 s2 <- Wire.entries (LocationSlots Nothing Nothing) $ \slots@(LocationSlots a1 a2) key -> case key of
-            1 -> (\value -> LocationSlots value a2) <$> Wire.set "Location" 1 a1 Wire.decodeWire
-            2 -> LocationSlots a1 <$> Wire.set "Location" 2 a2 Wire.decodeWire
-            _ -> slots <$ Wire.skip
-        v1 <- Wire.required "Location" "file" 1 s1
-        v2 <- Wire.required "Location" "line" 2 s2
-        pure Location{locationFile = v1, locationLine = v2}
-
--- | The fields of 'Location' read so far, while its map is read.
-type LocationSlots :: Type
-data LocationSlots
-    = LocationSlots
-        !(Maybe Text)
-        !(Maybe Word32)
 
 {- | A program the WM asked the compositor to start did not start. The
 compositor starts no program for the WM yet: the spawn of \#52 sends

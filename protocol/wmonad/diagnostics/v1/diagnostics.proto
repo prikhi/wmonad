@@ -8,6 +8,7 @@ syntax = "proto3";
 
 package wmonad.diagnostics.v1;
 
+import "wmonad/log/v1/log.proto";
 import "wmonad/options.proto";
 
 // What went wrong, as a stable code.
@@ -24,13 +25,24 @@ enum Code {
   // and its records, and went on from the model before it. The step guard
   // raises it, with the step as its subject.
   CODE_STEP_THREW = 0 [(wmonad.value_since) = 5];
-  // The WM exited while it was joined, and the supervisor did not ask it
-  // to. The compositor raises it, and the supervisor starts a WM again.
+  // The WM exited while it was joined, and neither a restart nor the
+  // compositor ended it. The compositor raises it, and the supervisor
+  // counts it as a failure of the WM.
   CODE_WM_EXITED = 1 [(wmonad.value_since) = 5];
   // The compositor refused the WM's hello, because the two share no
   // protocol major version. The compositor raises it, and the supervisor
   // steps down to the next WM of its chain.
   CODE_HELLO_REFUSED = 2 [(wmonad.value_since) = 5];
+  // The WM failed before it joined: it did not spawn, it exited or closed
+  // its socket before or during its hello, or its hello did not come by
+  // the deadline. The compositor raises it, and the supervisor counts it
+  // as a failure of the WM.
+  CODE_WM_DID_NOT_START = 3 [(wmonad.value_since) = 5];
+  // The compositor ended the joined WM, because of what it saw in the WM's
+  // session, such as a bad frame or a cycle past its hard deadline. The
+  // compositor raises it, and the supervisor counts the WM's end as a
+  // failure.
+  CODE_WM_ENDED = 4 [(wmonad.value_since) = 5];
 }
 
 // How severe a diagnostic is.
@@ -58,23 +70,13 @@ message Diagnostic {
   // it.
   string next = 4 [(wmonad.since) = 5];
   // Where in the user's source it went wrong, if a place is known.
-  optional Location location = 5 [(wmonad.since) = 5];
+  optional wmonad.log.v1.LogLocation location = 5 [(wmonad.since) = 5];
   // What it is about, such as a binding's, a rule's or a layout's name, if
   // anything.
   optional string subject = 6 [(wmonad.since) = 5];
   // Another tool's output, such as GHC's, in that tool's own words, if a
   // tool said why.
   optional string output = 7 [(wmonad.since) = 5];
-}
-
-// A place in a source file.
-message Location {
-  option (wmonad.message_since) = 5;
-
-  // The file's path, as the tool that read it names it.
-  string file = 1 [(wmonad.since) = 5];
-  // The line, from 1.
-  uint32 line = 2 [(wmonad.since) = 5];
 }
 
 // A program the WM asked the compositor to start did not start. The

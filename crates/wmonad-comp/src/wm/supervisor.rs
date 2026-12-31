@@ -40,6 +40,7 @@ use wmonad_proto::generated::session::{
     Clock as StartClock, HelloRefused, HelloVersion, SessionStart, SessionStartFacts,
 };
 
+use super::WmSpawnError;
 use super::exchange::{Agreed, HelloSide};
 use super::output::WmOutput;
 use super::start::{
@@ -138,8 +139,21 @@ pub enum Supervised {
     /// The compositor refused a WM's hello, with the refusal it sent. The
     /// supervisor steps down after it.
     Refused(HelloRefused),
+    /// A WM failed before it joined: it did not spawn, it exited or closed
+    /// its socket before or during its hello, or its hello did not come by
+    /// the deadline. The supervisor counts it as a failure.
+    StartFailed(NotStarted),
     /// No WM is left to start; the session goes on without one.
     GaveUp,
+}
+
+/// A WM that failed before it joined.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotStarted {
+    /// The WM's program, as its command names it.
+    pub program: String,
+    /// Why it did not start.
+    pub why: String,
 }
 
 /// A WM that joined, for the manage cycle to run on.
@@ -433,6 +447,17 @@ fn start<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
         }
         Err(err) => {
             warn!(%err, link, "the WM could not start");
+            let why = match &err {
+                StartError::Spawn(WmSpawnError::Spawn(io)) => {
+                    format!("its program could not run: {io}")
+                }
+                other => other.to_string(),
+            };
+            let program = command.program.to_string_lossy().into_owned();
+            supervisor.report.borrow_mut()(
+                Supervised::StartFailed(NotStarted { program, why }),
+                data,
+            );
             if did_spawn {
                 // `start_wm` killed and reaped the WM, so its spawn and
                 // exit both happened.
@@ -517,7 +542,20 @@ fn started<D: 'static>(
                     supervisor.report.borrow_mut()(Supervised::Refused(refused), data);
                     step_down(supervisor);
                 }
-                StartFailure::Hello(_) => failed(supervisor),
+                StartFailure::Hello(hello) => {
+                    let program = supervisor
+                        .state
+                        .borrow()
+                        .chain
+                        .get(link)
+                        .map_or_default(|command| command.program.to_string_lossy().into_owned());
+                    let why = hello.to_string();
+                    supervisor.report.borrow_mut()(
+                        Supervised::StartFailed(NotStarted { program, why }),
+                        data,
+                    );
+                    failed(supervisor);
+                }
             }
         }
     }
@@ -654,7 +692,6 @@ fn give_up<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
 mod tests {
     use std::io;
 
-    use super::super::WmSpawnError;
     use super::super::exchange::ExchangeError;
     use super::*;
 

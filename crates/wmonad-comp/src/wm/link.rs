@@ -22,12 +22,12 @@ use super::WmOutput;
 use super::cycle::CycleCounter;
 use super::deadline::Deadlines;
 use super::exchange::Agreed;
-use super::hello::ours;
+use super::hello::{mismatch_of, ours};
 use super::log_relay::LogRelay;
 use super::rebuild::Rebuild;
 use super::recorder::{Budgets, Recorder};
 use super::saved::SavedState;
-use super::session::{Carried, SessionReport, WmSession};
+use super::session::{Carried, SessionEnd, SessionReport, WmSession};
 use super::start::StartTimes;
 use super::supervisor::{
     RestartPolicy, Restarter, Supervised, SupervisorSettings, WmCommand, WmStop, random_seed,
@@ -72,6 +72,11 @@ pub(crate) struct WmLink {
     pub(crate) log: LogRelay,
     /// The deadlines of each WM's manage cycles.
     pub(crate) deadlines: Deadlines,
+    /// When the supervisor counts a WM's failures as one too many.
+    pub(crate) restarts: RestartPolicy,
+    /// Whether the compositor ended the joined WM for a fault it saw, so
+    /// that the WM's exit raises no diagnostic of its own.
+    pub(crate) ended_here: bool,
 }
 
 impl WmLink {
@@ -94,6 +99,8 @@ impl WmLink {
             saved: SavedState::default(),
             log: LogRelay::default(),
             deadlines: Deadlines::default(),
+            restarts: RestartPolicy::default(),
+            ended_here: false,
         }
     }
 }
@@ -264,11 +271,17 @@ impl Comp {
                 SessionReport::Log(batch) => session.comp.merge_wm_log(batch),
                 // A WM whose session ended is ended too, so one that
                 // ignores its socket's end still exits, and the
-                // supervisor starts it again.
-                SessionReport::Ended(_) => {
+                // supervisor starts it again. A session that ended for a
+                // fault the compositor saw, not for the WM's socket closing
+                // or failing as a WM that dies leaves it, raises what it
+                // saw, and the WM's end then raises nothing more.
+                SessionReport::Ended(why) => {
                     session.comp.wm.session = None;
                     session.comp.wm.log.ended();
                     if let Some(ended) = session.comp.wm.stop.take() {
+                        if !matches!(why, SessionEnd::Closed | SessionEnd::Io(_)) {
+                            session.comp.wm_ended(&why.to_string());
+                        }
                         ended.stop();
                     }
                 }
@@ -279,6 +292,7 @@ impl Comp {
             Err(err) => {
                 warn!(%err, "the WM's session could not open; ending the WM");
                 if let Some(unused) = stop {
+                    self.wm_ended(&format!("its session could not open: {err}"));
                     unused.stop();
                 }
                 return;
@@ -328,6 +342,14 @@ fn props_of(names: WindowNames) -> Props {
 }
 
 impl Comp {
+    /// Raise the diagnostic of a joined WM the compositor ends because of
+    /// what it `saw`, and mark the WM's coming exit as ended here.
+    fn wm_ended(&mut self, saw: &str) {
+        self.wm.ended_here = true;
+        self.diagnostics
+            .raise(crate::diag::wm_ended(saw, self.wm.restarts));
+    }
+
     /// Keep the WM `command` runs supervised on the event loop, and run the
     /// manage cycle with each WM of it that joins (`docs/architecture.md`,
     /// section 2.4). `nested` says whether the session runs in a window on
@@ -354,7 +376,7 @@ impl Comp {
             vec![command],
             SupervisorSettings {
                 times,
-                restarts: RestartPolicy::default(),
+                restarts: self.wm.restarts,
                 ours: ours(),
                 facts: SessionStartFacts {
                     nested,
@@ -367,21 +389,33 @@ impl Comp {
             random_seed,
             move |report, session: &mut Session| match report {
                 Supervised::Joined(joined) => {
+                    session.comp.wm.ended_here = false;
                     session
                         .comp
                         .join_wm(&joining, joined.agreed, Some(joined.stop));
                 }
+                // A WM the compositor ended raised its diagnostic then.
                 Supervised::Exited(status) => {
+                    if !std::mem::take(&mut session.comp.wm.ended_here) {
+                        let policy = session.comp.wm.restarts;
+                        session
+                            .comp
+                            .diagnostics
+                            .raise(crate::diag::wm_exited(status, policy));
+                    }
+                }
+                Supervised::StartFailed(why) => {
+                    let policy = session.comp.wm.restarts;
                     session
                         .comp
                         .diagnostics
-                        .raise(crate::diag::wm_exited(status));
+                        .raise(crate::diag::wm_did_not_start(&why, policy));
                 }
                 Supervised::Refused(refused) => {
                     session
                         .comp
                         .diagnostics
-                        .raise(crate::diag::hello_refused(&refused));
+                        .raise(crate::diag::hello_refused(mismatch_of(&refused.reason)));
                 }
                 // The supervisor logs the end of the chain. No WM is due
                 // after it.

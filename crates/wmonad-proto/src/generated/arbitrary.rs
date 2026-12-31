@@ -17,6 +17,8 @@ pub(crate) mod diagnostics {
             crate::generated::diagnostics::Code::StepThrew,
             crate::generated::diagnostics::Code::WmExited,
             crate::generated::diagnostics::Code::HelloRefused,
+            crate::generated::diagnostics::Code::WmDidNotStart,
+            crate::generated::diagnostics::Code::WmEnded,
         ])
         .boxed()
     }
@@ -41,7 +43,7 @@ pub(crate) mod diagnostics {
             any_severity(depth),
             "(?s).{0,32}",
             "(?s).{0,32}",
-            prop::option::of(any_location(depth)),
+            prop::option::of(super::log::any_log_location(depth)),
             prop::option::of("(?s).{0,32}"),
             prop::option::of("(?s).{0,32}"),
         )
@@ -56,15 +58,6 @@ pub(crate) mod diagnostics {
                     output,
                 }
             })
-            .boxed()
-    }
-
-    /// Any `Location`, with lists and maps of messages `depth` deep.
-    pub(crate) fn any_location(
-        _depth: u32,
-    ) -> BoxedStrategy<crate::generated::diagnostics::Location> {
-        ("(?s).{0,32}", any::<u32>())
-            .prop_map(|(file, line)| crate::generated::diagnostics::Location { file, line })
             .boxed()
     }
 
@@ -96,12 +89,6 @@ pub(crate) mod diagnostics {
         fn diagnostic_round_trips(value in any_diagnostic(super::DEPTH)) {
             let bytes = crate::wire::to_bytes(&value).unwrap();
             prop_assert_eq!(crate::wire::from_bytes::<crate::generated::diagnostics::Diagnostic>(&bytes).unwrap(), value);
-        }
-
-        #[test]
-        fn location_round_trips(value in any_location(super::DEPTH)) {
-            let bytes = crate::wire::to_bytes(&value).unwrap();
-            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::diagnostics::Location>(&bytes).unwrap(), value);
         }
 
         #[test]

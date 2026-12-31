@@ -7,8 +7,12 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use wmonad_comp::clock::Clock;
-use wmonad_comp::diag::{DiagnosticRing, Kept, REPEAT_WINDOW, RING_DIAGNOSTICS, render_code};
-use wmonad_proto::generated::diagnostics::{Code, Diagnostic, Location, Severity};
+use wmonad_comp::diag::{
+    CUT_MARKER, DiagnosticRing, Kept, REPEAT_WINDOW, RING_DIAGNOSTICS, TEXT_CAP, cut_escaped,
+    render_code,
+};
+use wmonad_proto::generated::diagnostics::{Code, Diagnostic, Severity};
+use wmonad_proto::generated::log::LogLocation as Location;
 use wmonad_test_support::clock::FakeClock;
 
 /// A diagnostic of `code` about `subject`, at no place.
@@ -162,4 +166,83 @@ fn a_ring_starts_empty() {
     let (ring, _clock) = ring(RING_DIAGNOSTICS);
     assert_eq!(ring.kept().count(), 0, "the diagnostics kept");
     assert_eq!(ring.dropped(), 0, "the diagnostics dropped");
+}
+
+/// `text` after [`cut_escaped`].
+fn cut(text: &str) -> String {
+    let mut cut = text.to_owned();
+    cut_escaped(&mut cut);
+    cut
+}
+
+#[test]
+fn a_text_at_the_cap_once_escaped_stays_whole_and_one_past_it_is_cut() {
+    // Each quote takes two bytes once escaped.
+    let at_cap = "\"".repeat(TEXT_CAP / 2);
+    assert_eq!(cut(&at_cap), at_cap);
+    let past = format!("{at_cap}x");
+    let shorter = cut(&past);
+    assert!(
+        shorter.ends_with(CUT_MARKER),
+        "a cut text ends in the marker"
+    );
+    assert_eq!(
+        shorter,
+        format!(
+            "{}{CUT_MARKER}",
+            "\"".repeat((TEXT_CAP - CUT_MARKER.len()) / 2)
+        )
+    );
+}
+
+#[test]
+fn a_cut_keeps_whole_characters_counted_as_json_escapes_them() {
+    // A control character takes six bytes, an emoji four, a letter one.
+    let text = "\u{1}😀a".repeat(TEXT_CAP);
+    let shorter = cut(&text);
+    let body = shorter.strip_suffix(CUT_MARKER).unwrap_or_default();
+    let escaped: usize = serde_json::to_string(body).map_or(0, |json| json.len() - 2);
+    assert!(
+        escaped + CUT_MARKER.len() <= TEXT_CAP,
+        "the cut fits the cap"
+    );
+    // No room for one more whole character of the run is left.
+    assert!(
+        escaped + CUT_MARKER.len() + 6 > TEXT_CAP,
+        "the cut is not shorter than it must be"
+    );
+}
+
+#[test]
+fn the_ring_cuts_every_text_it_keeps() {
+    let (mut ring, _clock) = ring(RING_DIAGNOSTICS);
+    let long = "x".repeat(TEXT_CAP + 1);
+    ring.raise(Diagnostic {
+        code: Code::StepThrew,
+        severity: Severity::Error,
+        what: long.clone(),
+        next: long.clone(),
+        location: Some(Location {
+            file: long.clone(),
+            line: 1,
+        }),
+        subject: Some(long.clone()),
+        output: Some(long),
+    });
+    let kept: Vec<&Kept> = ring.kept().collect();
+    let d = &kept[0].diagnostic;
+    let texts = [
+        Some(&d.what),
+        Some(&d.next),
+        d.subject.as_ref(),
+        d.output.as_ref(),
+        d.location.as_ref().map(|at| &at.file),
+    ];
+    for text in texts {
+        assert_eq!(
+            text.map(String::len),
+            Some(TEXT_CAP),
+            "each text is cut to the cap"
+        );
+    }
 }

@@ -8,7 +8,8 @@ use jiff::Timestamp;
 use wmonad_comp::clock::Clock;
 use wmonad_comp::diag::DiagnosticRing;
 use wmonad_comp::log::{Level, Value};
-use wmonad_proto::generated::diagnostics::{Code, Diagnostic, Location, Severity};
+use wmonad_proto::generated::diagnostics::{Code, Diagnostic, Severity};
+use wmonad_proto::generated::log::LogLocation as Location;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::log::{capture, field, of_target};
 

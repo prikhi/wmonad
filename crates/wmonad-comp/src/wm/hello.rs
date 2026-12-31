@@ -105,6 +105,19 @@ pub fn agree(hello: &Hello, ours: &[HelloVersion]) -> Answer {
 /// below the hello cap whatever the WM lists.
 const NAMED: usize = 8;
 
+/// What a refusal's reason tells the WM to do, after the majors it names.
+const REFUSAL_ADVICE: &str =
+    "If wmonad was updated, restart the session; otherwise `wmonad doctor` names the fix.";
+
+/// What a refusal's `reason` says the two sides speak, without its advice
+/// to the WM.
+#[must_use]
+pub(crate) fn mismatch_of(reason: &str) -> &str {
+    reason
+        .strip_suffix(REFUSAL_ADVICE)
+        .map_or(reason, str::trim_end)
+}
+
 /// Why a hello was refused, naming both sides' majors and what to do next.
 fn refusal(hello: &Hello, ours: &[HelloVersion]) -> String {
     let majors = |versions: &[HelloVersion]| {
@@ -121,7 +134,7 @@ fn refusal(hello: &Hello, ours: &[HelloVersion]) -> String {
         }
     };
     format!(
-        "the WM speaks protocol major {} and this compositor speaks protocol major {}, so they share none. If wmonad was updated, restart the session; otherwise `wmonad doctor` names the fix.",
+        "the WM speaks protocol major {} and this compositor speaks protocol major {}, so they share none. {REFUSAL_ADVICE}",
         majors(&hello.versions),
         majors(ours)
     )
@@ -189,6 +202,21 @@ mod tests {
             &refused.reason
         );
         assert_contains!("the refusal's reason", "wmonad doctor", &refused.reason);
+    }
+
+    #[test]
+    fn a_refusals_mismatch_is_its_reason_without_the_advice() {
+        let refused = assert_matches!(
+            "the answer to a hello that shares no major",
+            agree(&hello(vec![version(2, 0)]), &[version(1, 0)]),
+            Answer::Refused(refused) => refused
+        );
+        assert_eq!(
+            mismatch_of(&refused.reason),
+            "the WM speaks protocol major 2 and this compositor speaks protocol major 1, so they share none."
+        );
+        // A reason without the advice is its own mismatch.
+        assert_eq!(mismatch_of("no shared major."), "no shared major.");
     }
 
     #[test]

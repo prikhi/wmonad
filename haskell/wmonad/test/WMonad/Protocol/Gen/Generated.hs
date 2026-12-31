@@ -8,7 +8,6 @@ module WMonad.Protocol.Gen.Generated (
     genDiagnosticsCode,
     genDiagnosticsSeverity,
     genDiagnosticsDiagnostic,
-    genDiagnosticsLocation,
     genDiagnosticsSpawnFailed,
     genInputPoint,
     genInputEntered,
@@ -71,7 +70,7 @@ depth = 3
 
 -- | Any @Code@.
 genDiagnosticsCode :: Int -> Gen Diagnostics.Code
-genDiagnosticsCode _ = Gen.element [Diagnostics.CodeStepThrew, Diagnostics.CodeWmExited, Diagnostics.CodeHelloRefused]
+genDiagnosticsCode _ = Gen.element [Diagnostics.CodeStepThrew, Diagnostics.CodeWmExited, Diagnostics.CodeHelloRefused, Diagnostics.CodeWmDidNotStart, Diagnostics.CodeWmEnded]
 
 -- | Any @Severity@.
 genDiagnosticsSeverity :: Int -> Gen Diagnostics.Severity
@@ -85,16 +84,9 @@ genDiagnosticsDiagnostic d =
         <*> genDiagnosticsSeverity d
         <*> Gen.text (Range.linear 0 32) Gen.unicode
         <*> Gen.text (Range.linear 0 32) Gen.unicode
-        <*> Gen.maybe (genDiagnosticsLocation d)
+        <*> Gen.maybe (genLogLogLocation d)
         <*> Gen.maybe (Gen.text (Range.linear 0 32) Gen.unicode)
         <*> Gen.maybe (Gen.text (Range.linear 0 32) Gen.unicode)
-
--- | Any @Location@, with lists and maps of messages @d@ deep.
-genDiagnosticsLocation :: Int -> Gen Diagnostics.Location
-genDiagnosticsLocation _ =
-    Diagnostics.Location
-        <$> Gen.text (Range.linear 0 32) Gen.unicode
-        <*> Gen.word32 Range.linearBounded
 
 -- | Any @SpawnFailed@, with lists and maps of messages @d@ deep.
 genDiagnosticsSpawnFailed :: Int -> Gen Diagnostics.SpawnFailed
@@ -396,7 +388,6 @@ roundTrips =
     [ ("diagnostics Code", roundTrip (genDiagnosticsCode depth))
     , ("diagnostics Severity", roundTrip (genDiagnosticsSeverity depth))
     , ("diagnostics Diagnostic", roundTrip (genDiagnosticsDiagnostic depth))
-    , ("diagnostics Location", roundTrip (genDiagnosticsLocation depth))
     , ("diagnostics SpawnFailed", roundTrip (genDiagnosticsSpawnFailed depth))
     , ("input Point", roundTrip (genInputPoint depth))
     , ("input Entered", roundTrip (genInputEntered depth))
