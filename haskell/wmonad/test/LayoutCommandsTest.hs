@@ -296,7 +296,7 @@ actionsOnShownTag = do
     heldOn' config wwwTag after @?= (0, tiling 0.6 1)
     heldOn' config termTag (acting config after (firstLayout *> expandMaster stayPut 0.2 *> addMasters countStaysPut (-1))) @?= (0, tiling 0.7 2)
     -- With www shown too and viewed last, the last-viewed order makes www the first viewed tag.
-    shown <- assertRight "the model showing term and www" (viewToggle testHiding wwwTag base)
+    let shown = baseShowingWww
     let lastFirst = config{configViewOrder = byLastViewed}
         onWww = acting lastFirst shown (stepLayout stepWrapping Forward *> addMasters countStaysPut 1)
     (heldOn' lastFirst wwwTag onWww, heldOn' lastFirst termTag onWww) @?= ((1, tiling 0.6 2), (0, tiling 0.6 1))

@@ -1,4 +1,4 @@
-//! Folders, their permission bits, and watches on them.
+//! Folders, their permission bits, FIFOs, and watches on them.
 
 use std::fs::{self, DirBuilder};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -6,6 +6,7 @@ use std::path::Path;
 
 use rustix::fd::OwnedFd;
 use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
+use rustix::fs::{CWD, Mode};
 
 /// The permission bits of `path`, such as `0o700`.
 ///
@@ -35,6 +36,18 @@ pub fn make_dir(path: &Path, mode: u32) {
         .mode(mode)
         .create(path)
         .expect("make the folder");
+}
+
+/// Make a FIFO at `path` with the permission bits `mode`, under the
+/// process's umask, for a test whose reader or writer waits until the
+/// other end opens.
+///
+/// # Panics
+///
+/// If the FIFO cannot be made, or `path` exists already.
+#[track_caller]
+pub fn make_fifo(path: &Path, mode: u32) {
+    rustix::fs::mkfifoat(CWD, path, Mode::from_raw_mode(mode)).expect("make the FIFO");
 }
 
 /// The names of the entries of `dir`, sorted.

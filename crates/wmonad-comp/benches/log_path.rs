@@ -1,4 +1,4 @@
-//! Benchmarks of the log path (`docs/agents/testing.md`, "Measuring"): a
+//! Benchmarks of the log path (`docs/agents/benchmarks.md`): a
 //! record entering the hub, alone, while another thread floods it and
 //! beside a log follower that has stopped reading, a tracing event that
 //! passes or fails the filter, both line forms, and a WM's full batch

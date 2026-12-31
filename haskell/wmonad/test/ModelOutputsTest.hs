@@ -117,7 +117,7 @@ focusByNumber = do
 
 firstOutput :: IO ()
 firstOutput = do
-    let model = connectOutput defaultConnection (term :| [www]) right (Rect 1920 0 1920 1080) (connectOutput defaultConnection (term :| [www]) left screen emptyModel)
+    let model = twoEmptyOutputs
     focusedOutput model @?= Just left
     outputIds model @?= [left, right]
     tagIds model @?= [termTag, wwwTag, TagId right term, TagId right www]
@@ -375,7 +375,7 @@ focusShownPoints = property $ do
 
 viewShowsAlone :: IO ()
 viewShowsAlone = do
-    both <- assertRight "the model that shows www beside term" (viewToggle testHiding wwwTag base)
+    let both = baseShowingWww
     pointedOn left both @?= Just termTag
     onWww <- assertRight "the model after the view of www alone" (viewTag wwwTag both)
     viewedOn left onWww @?= [wwwTag]
@@ -394,7 +394,7 @@ viewShowsAlone = do
 viewToggles :: IO ()
 viewToggles = do
     twoOutputs <- buildTwoOutputs
-    both <- assertRight "the model that shows www beside term" (viewToggle testHiding wwwTag base)
+    let both = baseShowingWww
     all3 <- assertRight "the model that shows ghost as a third tag" (viewToggle testHiding ghostTag both)
     viewedOn left both @?= [termTag, wwwTag]
     -- A tag joins after the others, whatever its name.
@@ -421,7 +421,7 @@ master is on the left and the others stack on the right.
 leavingPointed :: IO ()
 leavingPointed = do
     let open tag n = insertWindow (Arrival atEnd True) (window n) (plainProps "w") tag
-    joined <- assertRight "the model that shows www beside term" (viewToggle testHiding wwwTag base)
+    let joined = baseShowingWww
     shown <- assertRight "the model with the five windows" (open termTag 4 joined >>= open wwwTag 2 >>= open wwwTag 3)
     withFiveOnTerm <- assertRight "the model with window 5 on term" (open termTag 5 shown)
     withFive <- assertRight "the model with window 5 on both tags" (toggleTag (Arrival atEnd True) focusNeighbor byShownOrder wwwTag (window 5) withFiveOnTerm)
@@ -451,7 +451,7 @@ leavingPointed = do
     byLast <- onWindow 1 withFive >>= assertRight "the model after term leaves, with the last shown taking the focus" . viewToggle testHiding{hidingRefocus = lastShown} termTag
     pointing byLast @?= (Just wwwTag, Just (window 5))
     -- With no window left on screen, the output points at the first tag it still shows.
-    let empty = valid (viewToggle testHiding wwwTag base)
+    let empty = baseShowingWww
     pointing empty @?= (Just termTag, Just (window 1))
     noneLeft <- offTerm empty
     pointing noneLeft @?= (Just wwwTag, Nothing)
@@ -503,7 +503,7 @@ the view last, with window 2.
 -}
 viewOrders :: IO ()
 viewOrders = do
-    shown <- assertRight "the model that shows www beside term" (viewToggle testHiding wwwTag base)
+    let shown = baseShowingWww
     both <- assertRight "the model after window 2 opens on www" (insertWindow defaultArrival (window 2) (plainProps "two") wwwTag shown)
     viewedIn byShownOrder left both @?= [termTag, wwwTag]
     visibleIn byShownOrder left both @?= [window 1, window 2]
@@ -639,7 +639,7 @@ previous = do
     offGhost <- assertRight "the model after the view leaves ghost for term" (viewTag termTag onGhost)
     previousTag left offGhost @?= Just wwwTag
     -- A tag shown beside another was viewed, and a tag still shown is not previous.
-    both <- assertRight "the model that shows www beside term" (viewToggle testHiding wwwTag base)
+    let both = baseShowingWww
     onlyTerm <- assertRight "the model after www leaves the views again" (viewToggle testHiding wwwTag both)
     previousTag left onlyTerm @?= Just wwwTag
     assertNothing "the previous tag while both tags are shown" (previousTag left both)
