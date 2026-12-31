@@ -9,7 +9,7 @@ repository.workspace = true
 [dependencies]
 calloop = "0.14.5"
 nix = { version = "0.31", features = ["signal"] }
-signal-hook = "0.4"
+signal-hook = { version = "0.4", default-features = false }
 
 [dev-dependencies]
 test-assert = { path = "../test-assert" }
