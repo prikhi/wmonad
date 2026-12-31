@@ -288,6 +288,55 @@ fn an_output_s_refresh_reaches_its_mode_and_its_frames_presentation_feedback() {
     }
 }
 
+/// Two outputs present at their own rates: a frame on each gives a
+/// frame callback for each, and the presentation feedback follows
+/// the output the window sits on, at that output's period.
+#[test]
+fn each_output_presents_its_frames_at_its_own_rate() {
+    let mut headless = Headless::new(0).expect("headless");
+    headless.add_output_at(144_000);
+    headless.add_output_at(60_000);
+    let mut client = Client::connect(&mut headless);
+    let presentation: wp_presentation::WpPresentation = client.bind("wp_presentation");
+    let window = client.open_drawn_window_in(&mut headless, (640, 480));
+    let _feedback = presentation.feedback(&window.surface, &client.queue_handle(), ());
+    client.draw_next_frame(&window);
+    client.exchange(&mut headless);
+    let frames_before = client.seen().frames;
+    headless.present_frames();
+    client.exchange(&mut headless);
+    assert_eq!(
+        client.seen().frames,
+        frames_before + 2,
+        "one frame callback per output"
+    );
+    // The window sits on the first output, so its feedback is at
+    // that output's period, not the fastest one's alone.
+    let first = assert_some!(
+        "the feedback of the window on the first output",
+        client.seen().presented_frames.first()
+    );
+    assert_eq!(first.refresh, Duration::from_nanos(6_944_444));
+    // With the first output gone the window's primary is the second
+    // output, and its feedback is at that output's period.
+    assert!(headless.remove_output("headless-1"));
+    let _feedback = presentation.feedback(&window.surface, &client.queue_handle(), ());
+    client.draw_next_frame(&window);
+    client.exchange(&mut headless);
+    headless.present_frames();
+    client.exchange(&mut headless);
+    let second = assert_some!(
+        "the feedback of the window on the second output",
+        client.seen().presented_frames.get(1)
+    );
+    assert_eq!(second.refresh, Duration::from_nanos(16_666_666));
+    assert_eq!(
+        client.seen().presented,
+        2,
+        "one feedback per primary output"
+    );
+}
+
 /// `wl_shm` names the two pixel formats every compositor must take, the
 /// ones a client's buffers in memory use.
 #[test]

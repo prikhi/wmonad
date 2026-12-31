@@ -16,8 +16,3 @@ pub(crate) fn frame_period(refresh_mhz: i32) -> Duration {
         _ => frame_period(REFRESH_MHZ),
     }
 }
-
-/// One refresh period of a made-up output, such as a headless one.
-pub(crate) fn made_up_frame_period() -> Duration {
-    frame_period(REFRESH_MHZ)
-}

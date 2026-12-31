@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use smithay::backend::input::{ButtonState, InputTime, KeyState};
+use smithay::output::Output;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{EventLoop, EventSource};
 use smithay::reexports::wayland_server::Client;
@@ -22,7 +23,7 @@ use crate::chords::{ReservedAction, ReservedChords};
 use crate::control::{self, ControlError, ControlSocket};
 use crate::error::{BackendError, HeadlessError};
 use crate::log::FloodPolicy;
-use crate::outputs::{REFRESH_MHZ, frame_period, made_up_frame_period};
+use crate::outputs::{REFRESH_MHZ, frame_period};
 use crate::serve::{self, Wiring, serve};
 use crate::state::{ClientState, Comp, Session};
 use crate::wm::exchange::Agreed;
@@ -324,11 +325,12 @@ impl Headless {
     /// control socket, run until the quit chord, a quit request or a
     /// session-ending signal from `signals`, and return. The setters above
     /// are for tests that turn the loop with [`Headless::dispatch`]; a run
-    /// takes its logging and WM from `wiring` alone. Each refresh of the
-    /// virtual outputs, every client that asked for a frame callback gets
-    /// one, as from a real output's repaint, so clients that wait for it
-    /// before they draw again keep drawing, and every presentation feedback
-    /// it asked for says the frame was presented.
+    /// takes its logging and WM from `wiring` alone. Each output
+    /// refreshes at its own mode's period, and on each refresh every
+    /// client that asked for a frame callback gets one, as from a real
+    /// output's repaint, so clients that wait for it before they draw
+    /// again keep drawing, and every presentation feedback it asked
+    /// for says the frame was presented.
     ///
     /// # Errors
     ///
@@ -348,15 +350,30 @@ impl Headless {
             HeadlessError::Wayland,
         )?;
         self.control = Some(served.control);
-        handle
-            .insert_source(
-                Timer::from_duration(output_period(&self.session.comp)),
-                move |_, (), session| {
-                    present_frames(&session.comp);
-                    TimeoutAction::ToDuration(output_period(&session.comp))
-                },
-            )
-            .map_err(|e| BackendError::EventLoop(e.error))?;
+        // One timer per output, at its own mode's period, so a fast
+        // output does not pace a slower one at its own rate.
+        let outputs: Vec<Output> = self
+            .session
+            .comp
+            .outputs
+            .iter()
+            .map(|held| held.output.clone())
+            .collect();
+        for output in outputs {
+            let pacing = output.clone();
+            handle
+                .insert_source(
+                    Timer::from_duration(output_period(&output)),
+                    move |_, (), session| {
+                        if present_output(&session.comp, &pacing) {
+                            TimeoutAction::ToDuration(output_period(&pacing))
+                        } else {
+                            TimeoutAction::Drop
+                        }
+                    },
+                )
+                .map_err(|e| BackendError::EventLoop(e.error))?;
+        }
         info!(socket = ?served.name, "headless compositor listening");
         serve::run(&mut self.event_loop, &mut self.session)?;
         Ok(())
@@ -370,12 +387,77 @@ fn present_frames(comp: &Comp) {
     }
 }
 
-/// One refresh period of the fastest of `comp`'s outputs, as its mode
-/// gives it, or of a made-up output when it has none.
-fn output_period(comp: &Comp) -> Duration {
-    comp.outputs
+/// Present a frame on `output`, when it is still among `comp`'s
+/// outputs, and return whether it was presented.
+fn present_output(comp: &Comp, output: &Output) -> bool {
+    if comp
+        .outputs
         .iter()
-        .map(|output| frame_period(output.output.current_mode().map_or(0, |mode| mode.refresh)))
-        .min()
-        .unwrap_or_else(made_up_frame_period)
+        .any(|held| held.output.name() == output.name())
+    {
+        comp.send_frames(output, true);
+        true
+    } else {
+        false
+    }
+}
+
+/// One refresh period of `output`, as its mode gives it, or of a
+/// made-up output when it names no rate.
+fn output_period(output: &Output) -> Duration {
+    frame_period(output.current_mode().map_or(0, |mode| mode.refresh))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use smithay::output::{Mode, Output, PhysicalProperties, Subpixel};
+    use smithay::utils::{Physical, Size};
+
+    use super::{Headless, output_period};
+
+    #[test]
+    fn each_output_paces_at_its_own_mode() {
+        let mut headless = Headless::new(0).expect("headless");
+        headless.add_output_at(144_000);
+        headless.add_output_at(60_000);
+        let outputs = &headless.session.comp.outputs;
+        assert_eq!(
+            output_period(&outputs[0].output),
+            Duration::from_nanos(6_944_444),
+            "the 144 Hz output's period"
+        );
+        assert_eq!(
+            output_period(&outputs[1].output),
+            Duration::from_nanos(16_666_666),
+            "the 60 Hz output's period"
+        );
+    }
+
+    #[test]
+    fn an_output_with_no_usable_mode_paces_at_a_made_up_rate() {
+        let bare = Output::new(
+            "bare".to_owned(),
+            PhysicalProperties {
+                size: (0, 0).into(),
+                subpixel: Subpixel::Unknown,
+                make: "wmonad".into(),
+                model: "virtual".into(),
+                serial_number: String::new(),
+            },
+        );
+        assert_eq!(output_period(&bare), Duration::from_nanos(16_666_666));
+        // Positive control: a mode naming no rate paces the same way.
+        bare.change_current_state(
+            Some(Mode {
+                size: Size::<i32, Physical>::from((1920, 1080)),
+                refresh: 0,
+            }),
+            None,
+            None,
+            None,
+        );
+        assert_eq!(output_period(&bare), Duration::from_nanos(16_666_666));
+    }
 }

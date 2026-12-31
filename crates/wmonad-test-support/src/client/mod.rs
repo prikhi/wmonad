@@ -97,6 +97,9 @@ pub struct Seen {
     pub presented: usize,
     /// What the last feedback that said its frame was presented told.
     pub last_presented: Option<Presented>,
+    /// What each feedback that said its frame was presented told,
+    /// oldest first.
+    pub presented_frames: Vec<Presented>,
     /// How many presentation feedbacks said their frame was discarded.
     pub discarded: usize,
     /// What it heard of each output that [`Client::bind_outputs`] bound,
@@ -341,12 +344,14 @@ impl Dispatch<wp_presentation_feedback::WpPresentationFeedback, ()> for Seen {
                 ..
             } => {
                 state.presented += 1;
-                state.last_presented = Some(Presented {
+                let presented = Presented {
                     time: Duration::from_secs((u64::from(tv_sec_hi) << 32) | u64::from(tv_sec_lo))
                         + Duration::from_nanos(u64::from(tv_nsec)),
                     refresh: Duration::from_nanos(u64::from(refresh)),
                     seq: (u64::from(seq_hi) << 32) | u64::from(seq_lo),
-                });
+                };
+                state.presented_frames.push(presented);
+                state.last_presented = Some(presented);
             }
             wp_presentation_feedback::Event::Discarded => state.discarded += 1,
             _ => {}
