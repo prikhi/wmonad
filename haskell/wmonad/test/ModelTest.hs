@@ -80,6 +80,7 @@ tests =
             , testCase "a new window that takes the focus points its output at the tag it landed on" landingPoints
             , testCase "a closed window's output focus passes as if one tag held every shown window" closePassesAcrossShown
             , testCase "a focused window that leaves the view passes the output's focus as a close does" leavingPassesAcrossShown
+            , testCase "a window that comes to a shown tag with the focus takes the output's focus" arrivingTakesFocus
             , testCase "a refocus picks the window under the old focus's middle, or the nearest middle" refocusPicks
             , testCase "a waiting window lands in its opening order, takes a place by a move, and has no tag before" waitingWindow
             , testCase "a tag's focus need not be its master" focusNotMaster
@@ -512,6 +513,30 @@ leavingPassesAcrossShown = do
     -- A window that is not the output's focus moves neither the focus nor the pointer.
     movedOther <- assertRight "the model after window 3 moves to ghost" (moveToTag defaultArrival focusNeighbor byShownOrder ghostTag (window 3) onOne)
     pointing movedOther @?= (Just termTag, Just (window 1))
+
+{- | The output shows @term@, with windows 3 and 1, and then @www@, with
+window 2, with the focus on window 1. Window 3 comes to another tag.
+-}
+arrivingTakesFocus :: IO ()
+arrivingTakesFocus = do
+    three <- buildThree
+    shown <- assertRight "the model that shows www beside term" (viewToggle testHiding wwwTag three)
+    onOne <- assertRight "the model with the focus on window 1" (focusShown byShownOrder (window 1) shown)
+    let pointing model = (pointedOn left model, outputFocus left model)
+        quietly = Arrival atMaster False
+    -- Moved to www with the focus, window 3 takes the output's focus there.
+    moved <- assertRight "the model after window 3 moves to www" (moveToTag defaultArrival focusNeighbor byShownOrder wwwTag (window 3) onOne)
+    pointing moved @?= (Just wwwTag, Just (window 3))
+    movedQuietly <- assertRight "the model after window 3 moves to www without the focus" (moveToTag quietly focusNeighbor byShownOrder wwwTag (window 3) onOne)
+    pointing movedQuietly @?= (Just termTag, Just (window 1))
+    -- Joined to www, it is still on the pointed term: the pointer stays, and the focus is window 3.
+    joined <- assertRight "the model after window 3 joins www" (toggleTag defaultArrival focusNeighbor byShownOrder wwwTag (window 3) onOne)
+    pointing joined @?= (Just termTag, Just (window 3))
+    joinedQuietly <- assertRight "the model after window 3 joins www without the focus" (toggleTag quietly focusNeighbor byShownOrder wwwTag (window 3) onOne)
+    pointing joinedQuietly @?= (Just termTag, Just (window 1))
+    -- On a tag the output does not show, the output's focus stays.
+    hidden <- assertRight "the model after window 3 joins ghost" (toggleTag defaultArrival focusNeighbor byShownOrder ghostTag (window 3) onOne)
+    pointing hidden @?= (Just termTag, Just (window 1))
 
 {- | From a 100-pixel square at the origin, whose middle is (50, 50), to
 windows around it.

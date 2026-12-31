@@ -156,7 +156,17 @@ land arrival landing order window props model = do
         home = Home{homeOutput = tagOutput first, homeSpots = NonEmptyMap.singleton (tagName first) spot}
         -- Each other picked tag is a viewed tag of the same output, and the window is not on it yet.
         landed = foldl' (\changed tag -> addSpot arrival tag window changed) (putWindow window Window{windowProps = props, windowPlacement = Placed home} made) rest
-    pure (if arrivalFocus arrival then fromMaybe landed (focusShownOn order output window landed) else landed)
+    pure (arriveFocus arrival order first window landed)
+
+{- | After a window came to a tag, give it the output's focus when its
+'Arrival' takes the focus and the tag's output shows the tag, as
+'focusShownOn' gives it: the output keeps pointing at its tag if that
+holds the window. Else nothing changes.
+-}
+arriveFocus :: Arrival -> ViewOrder -> TagId -> WindowId -> Model -> Model
+arriveFocus arrival order tag window model
+    | arrivalFocus arrival && tag `elem` viewedOn (tagOutput tag) model = fromMaybe model (focusShownOn order (tagOutput tag) window model)
+    | otherwise = model
 
 {- | Put a placed window on one more tag of its home output, arriving
 there as the 'Arrival' says. Any other window stays as it is.
@@ -291,7 +301,8 @@ data MoveError
 {- | Put a window on one tag alone. It leaves its other tags, and each tag
 whose focus it had passes the focus on. Where it was an output's focused
 window, that focus passes as 'removeWindow' passes it, unless the output
-still shows the window. The tag may be on another connected output, and
+still shows the window. A window that comes to a shown tag and whose
+'Arrival' takes the focus takes its output's focus. The tag may be on another connected output, and
 the window then changes its home output. A tag of an output that is not
 connected is refused. A window that is on the tag already keeps its place
 there, whatever its output.
@@ -304,7 +315,8 @@ moveToTag arrival departure order tag window model = case IndexedMap.lookup wind
         | otherwise ->
             let passed = foldr (passFocus departure window) model (filter (/= tag) (windowTagIds known))
                 (spot, made) = maybe (arrive arrival (windowProps known) tag passed) (,passed) (spotOn tag known)
-             in Right (passOutputFocus departure order window model (putWindow window known{windowPlacement = Placed Home{homeOutput = tagOutput tag, homeSpots = NonEmptyMap.singleton (tagName tag) spot}} made))
+                moved = passOutputFocus departure order window model (putWindow window known{windowPlacement = Placed Home{homeOutput = tagOutput tag, homeSpots = NonEmptyMap.singleton (tagName tag) spot}} made)
+             in Right (if isNothing (spotOn tag known) then arriveFocus arrival order tag window moved else moved)
 
 -- | Why a tag cannot be added to a window or taken from it.
 type ToggleTagError :: Type
@@ -324,7 +336,9 @@ data ToggleTagError
 {- | Add a tag of the window's home output to the window, or take the tag
 away. The window's place on its other tags does not change. A tag the
 window leaves passes its focus on, and so does an output that no longer
-shows its focused window, as 'removeWindow' passes it. The window's last
+shows its focused window, as 'removeWindow' passes it. A window that
+joins a shown tag with an 'Arrival' that takes the focus takes its
+output's focus. The window's last
 tag stays.
 -}
 toggleTag :: Arrival -> Departure -> ViewOrder -> TagId -> WindowId -> Model -> Either ToggleTagError Model
@@ -334,7 +348,7 @@ toggleTag arrival departure order tag window model = case IndexedMap.lookup wind
     Just known@Window{windowPlacement = Placed home}
         | homeOutput home /= tagOutput tag -> Left (ToggleTagOtherOutput window (homeOutput home))
         | otherwise -> case spotOn tag known of
-            Nothing -> Right (addSpot arrival tag window model)
+            Nothing -> Right (arriveFocus arrival order tag window (addSpot arrival tag window model))
             Just _ -> maybe (Left (ToggleTagLastTag window tag)) Right (leaveTag departure order tag window known home model)
 
 -- | Why a window cannot be closed on a tag.
