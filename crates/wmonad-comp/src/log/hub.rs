@@ -120,6 +120,16 @@ impl Clock for SystemClock {
     }
 }
 
+impl Clock for Arc<dyn Clock> {
+    fn mono(&self) -> Duration {
+        (**self).mono()
+    }
+
+    fn wall(&self) -> Timestamp {
+        (**self).wall()
+    }
+}
+
 /// The ring's and the sink queues' caps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Caps {

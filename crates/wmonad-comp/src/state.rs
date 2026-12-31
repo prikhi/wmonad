@@ -92,6 +92,7 @@ impl Comp {
         display: &Display<Self>,
         loop_signal: LoopSignal,
         chords: ReservedChords,
+        clock: Arc<dyn crate::log::Clock>,
     ) -> Result<Self, smithay::input::keyboard::Error> {
         let dh = display.handle();
         let (seat_state, seat) = seat::global(&dh)?;
@@ -120,7 +121,7 @@ impl Comp {
             log_filter: None,
             log_hub: None,
             windows: Windows::default(),
-            wm: WmLink::default(),
+            wm: WmLink::new(clock),
             trace: crate::control::trace::Traces::default(),
             settling: Settling::default(),
         })

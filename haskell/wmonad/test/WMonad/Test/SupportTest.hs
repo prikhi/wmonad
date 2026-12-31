@@ -2,17 +2,20 @@
 module WMonad.Test.SupportTest (tests, standIns) where
 
 import Control.Concurrent.STM (TVar, atomically, check, newTVarIO, readTVar, readTVarIO, writeTVar)
-import Control.Exception (ErrorCall, evaluate)
+import Control.Exception (ErrorCall, IOException, evaluate)
 import Control.Monad (void, when)
 import Data.ByteString.Char8 qualified as BC
 import GHC.Stack (HasCallStack)
 import Network.Socket (Family (AF_UNIX), Socket, SocketType (Stream), close, defaultProtocol, mkSocket, socketPair)
 import Network.Socket.ByteString (sendAll)
+import System.Directory (createDirectory)
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
+import System.FilePath (takeDirectory, (</>))
+import System.IO.Error (ioeGetErrorString)
 import System.Posix.Signals (Handler (Ignore), installHandler, sigTERM)
 import System.Process.Typed (Process, getExitCode)
-import Test.Assert (assertContains, assertJust, assertNothing, assertStartsWith, assertThrows)
+import Test.Assert (assertContains, assertJust, assertNotContains, assertNothing, assertStartsWith, assertThrows)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, HUnitFailure, testCase, (@?=))
 import WMonad.Test (unhex)
@@ -20,7 +23,7 @@ import WMonad.Test.Bytes (BadHex (NotHexPair, OddDigits), hex, parseHex)
 import WMonad.Test.Console (sayLine)
 import WMonad.Test.Deadline (abandonAfter, within)
 import WMonad.Test.Golden (differs)
-import WMonad.Test.Socket (recvExactly, recvLine, recvUntil)
+import WMonad.Test.Socket (checkSocketPath, connectAt, listenAt, recvExactly, recvLine, recvUntil, withShortTempDirectory)
 import WMonad.Test.StandIn (runRoleWithin, withStandInWithin)
 
 tests :: TestTree
@@ -41,6 +44,10 @@ tests =
             , localOption (mkTimeout 15_000_000) (testCase "a test past its deadline stops a stand-in that ignores SIGTERM" standInDeadlineInTest)
             , testCase "a role past its deadline stops a stand-in that ignores SIGTERM" roleDeadline
             , testCase "a stand-in writes its coverage nowhere" standInCoverage
+            , testCase "a socket path at the cap passes and past it names the path and the cap" socketPathCap
+            , testCase "listenAt refuses a socket path past the cap with the cap, not pokeSockAddr" listenAtPastCap
+            , testCase "connectAt refuses a socket path past the cap with the cap, not pokeSockAddr" connectAtPastCap
+            , testCase "a short socket folder stays under /tmp and binds and connects" shortSocketFolder
             ]
 
 deadlinePassed :: Assertion
@@ -69,6 +76,63 @@ hexRefuses = do
     assertContains "the refusal of a pair that is not hex" "\"zz\" in \"zz0b\" is not two hexadecimal digits" (show notHex)
     oddCount <- assertThrows @ErrorCall "the bytes of a text with an odd count of digits" (evaluate (unhex "0a1"))
     assertContains "the refusal of an odd count of digits" "\"0a1\" has 3 digits" (show oddCount)
+
+{- | The cap counts bytes in the file system's encoding, not
+characters: 107 bytes passes, 108 fails, and 49 @é@ characters are
+108 bytes. The failure names the path and the 107-byte cap, not
+@pokeSockAddr@.
+-}
+socketPathCap :: Assertion
+socketPathCap = do
+    checkSocketPath ("/tmp/" <> replicate 97 'a' <> ".sock")
+    checkSocketPath ("/tmp/" <> replicate 48 'é' <> ".sock")
+    let tooLong = "/tmp/" <> replicate 98 'a' <> ".sock"
+    failure <- assertThrows @IOException "the check of a socket path of 108 bytes" (checkSocketPath tooLong)
+    assertContains "the failure of a socket path of 108 bytes" tooLong (ioeGetErrorString failure)
+    assertContains "the failure of a socket path of 108 bytes" "107" (ioeGetErrorString failure)
+    assertNotContains "the failure of a socket path of 108 bytes" "pokeSockAddr" (ioeGetErrorString failure)
+    let nonAsciiTooLong = "/tmp/" <> replicate 49 'é' <> ".sock"
+    nonAsciiFailure <- assertThrows @IOException "the check of a socket path of 59 characters and 108 bytes" (checkSocketPath nonAsciiTooLong)
+    assertContains "the failure of a non-ASCII socket path past the cap" nonAsciiTooLong (ioeGetErrorString nonAsciiFailure)
+    assertContains "the failure of a non-ASCII socket path past the cap" "108 bytes" (ioeGetErrorString nonAsciiFailure)
+    assertContains "the failure of a non-ASCII socket path past the cap" "107" (ioeGetErrorString nonAsciiFailure)
+    assertNotContains "the failure of a non-ASCII socket path past the cap" "pokeSockAddr" (ioeGetErrorString nonAsciiFailure)
+
+listenAtPastCap :: Assertion
+listenAtPastCap = do
+    let tooLong = "/tmp/" <> replicate 98 'a' <> ".sock"
+    failure <- assertThrows @IOException "a listener at a socket path of 108 bytes" (listenAt tooLong)
+    assertContains "the failure of a listener past the cap" tooLong (ioeGetErrorString failure)
+    assertContains "the failure of a listener past the cap" "107" (ioeGetErrorString failure)
+    assertNotContains "the failure of a listener past the cap" "pokeSockAddr" (ioeGetErrorString failure)
+
+{- | The same refusal from 'connectAt', before it looks for a
+listener.
+-}
+connectAtPastCap :: Assertion
+connectAtPastCap = do
+    let tooLong = "/tmp/" <> replicate 98 'a' <> ".sock"
+    failure <- assertThrows @IOException "a connection to a socket path of 108 bytes" (connectAt tooLong)
+    assertContains "the failure of a connection past the cap" tooLong (ioeGetErrorString failure)
+    assertContains "the failure of a connection past the cap" "107" (ioeGetErrorString failure)
+    assertNotContains "the failure of a connection past the cap" "pokeSockAddr" (ioeGetErrorString failure)
+
+{- | The short folder is under @\/tmp@ however long @TMPDIR@ is, so a
+socket under it binds and connects. This is the positive control
+for 'socketPathCap', 'listenAtPastCap' and 'connectAtPastCap'.
+-}
+shortSocketFolder :: Assertion
+shortSocketFolder =
+    withShortTempDirectory $ \dir -> do
+        -- Directly under /tmp, not under a TMPDIR that is itself in /tmp.
+        takeDirectory dir @?= "/tmp"
+        createDirectory (dir </> "wmonad")
+        let path = dir </> "wmonad" </> "wayland-1.sock"
+        checkSocketPath path
+        listener <- listenAt path
+        conn <- connectAt path
+        close conn
+        close listener
 
 goldenDiffers :: Assertion
 goldenDiffers = do
