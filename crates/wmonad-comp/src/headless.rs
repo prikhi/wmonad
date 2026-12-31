@@ -323,6 +323,16 @@ impl Headless {
         self.session.comp.release_held_keys(InputTime::now());
     }
 
+    /// Send a frame for each output, as [`Headless::run`]'s timer does,
+    /// so a test client hears its frame callbacks without a running
+    /// loop.
+    pub fn send_frames(&mut self) {
+        let comp = &self.session.comp;
+        for output in &comp.outputs {
+            comp.send_frames(&output.output, true);
+        }
+    }
+
     /// Serve the session that `wiring` names on a new Wayland socket and its
     /// control socket, run until the quit chord, a quit request or a
     /// session-ending signal from `signals`, and return. The setters above
