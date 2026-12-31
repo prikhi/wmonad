@@ -5,9 +5,9 @@
 //!
 //! It also holds the session's source for SIGINT, SIGTERM and SIGHUP.
 //! Handlers, not a mask, wake it. Making the source also clears a
-//! block the parent left on those three signals for the calling
-//! thread, through nix's safe `sigprocmask`, so a handler can run and
-//! a child starts with none of them blocked.
+//! block the parent left on those three signals, through nix's safe
+//! `sigprocmask`. A handler can then run, and a child starts with none
+//! of the three blocked.
 
 use std::fmt;
 use std::io::{self, ErrorKind, Read};
@@ -50,8 +50,8 @@ struct Watched {
 /// A later signal changes nothing, because the handlers stay
 /// installed and nothing reads them after the loop stops.
 ///
-/// Making the source clears any block the parent left on the
-/// calling thread for each of them.
+/// Making the source clears a block the parent left on these three
+/// signals for the calling thread.
 ///
 /// # Errors
 ///
@@ -67,7 +67,7 @@ pub fn session_signals() -> Result<SessionSignals, SignalSourceError> {
     Ok(SessionSignals { sources })
 }
 
-/// Clear any block the parent left on the calling thread for the
+/// Clear a block the parent left on the calling thread for the
 /// session's three signals, so a handler can run for each of them.
 ///
 /// # Errors
