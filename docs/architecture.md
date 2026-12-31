@@ -1178,19 +1178,23 @@ Where the pointer goes when the focus moves without it is `configWarp`,
 a named choice (ADR 0015). It is given where the pointer is and the
 focused window's rectangle, or the output's when it shows none. It is
 also told whether the focus moved to another output. The default,
-`noWarp`, never moves it, as xmonad's and awesome's defaults do. `warpInto` is xmonad-contrib's
-`updatePointer`, `onOutputChange` keeps a warp for a move to another
-output, and `followOutputFocus` is
-`onOutputChange (warpInto (0.5, 0.65) (0.25, 0.25))`. Each answer decides
-the warp once, from where the focus was when its cycle started to where
-it is at its end. So a step that moves the focus to another output is
-never undone by a later step on that output. A pointer enter or click
-that moves the focus starts that measure again, since the pointer is
-where the user put it. A restored state, the session's start and a
-joining WM's first cycle, which replays the outputs and windows the
-compositor holds, never warp. This is fixed, so that a warp can never
-start a loop of enters and a restart never moves the pointer. A config cannot
-set `configFocusStyle`, `configFocusClick` or `configWarp` yet (#52).
+`noWarp`, never moves it, as xmonad's and awesome's defaults do.
+`warpInto` is xmonad-contrib's `updatePointer`, with each pair of
+fractions a `Fractions` record of one across and one down.
+`onOutputChange` keeps a warp for a move to another output, and
+`followOutputFocus` is
+`onOutputChange (warpInto (Fractions 0.5 0.65) (Fractions 0.25 0.25))`,
+as an xmonad config's `updatePointer (0.5, 0.65) (0.25, 0.25)`.
+Each answer decides the warp once, from where the focus was when its
+cycle started to where it is at its end. So a step that moves the focus
+to another output is never undone by a later step on that output. A
+pointer enter or click that moves the focus starts that measure again,
+since the pointer is where the user put it. A restored state, the
+session's start and a joining WM's first cycle, which replays the
+outputs and windows the compositor holds, never warp. This is fixed, so
+that a warp can never start a loop of enters and a restart never moves
+the pointer. A config cannot set `configFocusStyle`, `configFocusClick`
+or `configWarp` yet (#52).
 
 Config code reads the model through `WMonad.Model`, which exports no
 lens and no constructor of a stored record (ADR 0028). A tag exists when

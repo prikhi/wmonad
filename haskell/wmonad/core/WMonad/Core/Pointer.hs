@@ -144,10 +144,10 @@ noWarp = Warp{warpName = builtIn "none", warpPick = const Nothing}
 
 {- | xmonad-contrib's @updatePointer reference bounds@. A pointer already in
 the rectangle stays. Else it moves to the nearest point of a box around
-the reference point, which @(0, 0)@ puts at the top-left corner and
-@(1, 1)@ at the bottom-right one. The bounds stretch the box from that
-point toward the edges: @(0, 0)@ is the point alone, @(1, 1)@ the whole
-rectangle.
+the reference point, which @Fractions 0 0@ puts at the top-left corner
+and @Fractions 1 1@ at the bottom-right one. The bounds stretch the box
+from that point toward the edges: @Fractions 0 0@ is the point alone,
+@Fractions 1 1@ the whole rectangle.
 -}
 warpInto :: Fractions -> Fractions -> Warp
 warpInto reference bounds = Warp{warpName = builtIn name, warpPick = pick}
@@ -187,9 +187,10 @@ onOutputChange warp =
         , warpPick = \warping -> if warpingOutputChanged warping then warpPick warp warping else Nothing
         }
 
-{- | @warpInto (0.5, 0.65) (0.25, 0.25)@ when the focus moves to another
-output, as an xmonad config does that runs @updatePointer (0.5, 0.65)
-(0.25, 0.25)@ after each key that moves to another screen.
+{- | @warpInto (Fractions 0.5 0.65) (Fractions 0.25 0.25)@ when the focus
+moves to another output, as an xmonad config does that runs
+@updatePointer (0.5, 0.65) (0.25, 0.25)@ after each key that moves to
+another screen.
 -}
 followOutputFocus :: Warp
 followOutputFocus = onOutputChange (warpInto Fractions{fractionAcross = 1 % 2, fractionDown = 13 % 20} Fractions{fractionAcross = 1 % 4, fractionDown = 1 % 4})
