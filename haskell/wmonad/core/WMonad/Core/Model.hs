@@ -52,9 +52,11 @@ import WMonad.Core.Model.Choice (
     Landing (Landing, landingName, landingPick),
     Leaving (Leaving, leavingAfter, leavingBefore, leavingProps, leavingRecent),
     NewOutput (NewOutput, newOutputId, newOutputTags),
-    NewWindow (NewWindow, newWindowProps, newWindowViewed),
+    NewWindow (NewWindow, newWindowPointed, newWindowProps, newWindowViewed),
     OutputStart (OutputStart, outputStartName, outputStartPick),
     Place (Place, placeName, placePick),
+    Refocus (Refocus, refocusName, refocusPick),
+    Refocusing (Refocusing, refocusingFrom, refocusingShown),
     aboveFocus,
     atEnd,
     atMaster,
@@ -65,6 +67,9 @@ import WMonad.Core.Model.Choice (
     focusRecent,
     landAllViewed,
     landFirstViewed,
+    landPointed,
+    refocusNearest,
+    refocusUnder,
     startOnFirst,
  )
 import WMonad.Core.Model.Layouts (
@@ -93,8 +98,11 @@ import WMonad.Core.Model.Moves (
  )
 import WMonad.Core.Model.Outputs (
     FocusOutputError (FocusNotConnected),
+    FocusShownError (FocusShownHidden),
+    Hiding (Hiding, hidingOrder, hidingPlacing, hidingRefocus),
     OutputOrder (OutputOrder, outputOrderCompare, outputOrderName, outputOrderPrimary),
     OutputPlace (OutputPlace, placeOutput, placeRect),
+    Placing (Placing, placingOn),
     ViewError (ViewNotConnected),
     ViewOrder (ViewOrder, viewOrderCompare, viewOrderName),
     ViewToggleError (ViewToggleLastView, ViewToggleNotConnected),
@@ -106,6 +114,7 @@ import WMonad.Core.Model.Outputs (
     byShownOrder,
     connectOutput,
     focusOutput,
+    focusShown,
     focusedOutput,
     outputBeside,
     outputIds,
@@ -116,6 +125,7 @@ import WMonad.Core.Model.Outputs (
     viewedIn,
     visibleIn,
     visibleOn,
+    windowBesideOn,
  )
 import WMonad.Core.Model.Step (
     Direction (Backward, Forward),

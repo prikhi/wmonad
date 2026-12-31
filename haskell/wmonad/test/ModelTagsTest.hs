@@ -74,19 +74,24 @@ shareOn :: Model -> WindowId -> Maybe [Op]
 shareOn model w = do
     own :| _ <- tagsOf w model
     let other = TagId (tagOutput own) (if tagName own == ghost then term else ghost)
-    pure [Connect defaultConnection (tagName own :| []) (tagOutput own) screen, ToggleTag defaultArrival focusNeighbor other w, View own, ViewToggle other]
+    pure [Connect defaultConnection (tagName own :| []) (tagOutput own) screen, ToggleTag defaultArrival focusNeighbor other w, View own, ViewToggle byShownOrder other]
 
--- | The tags an operation may change, and the window it moves among them.
+{- | The tags an operation may change, and the window it moves among them.
+An operation that moves an output's focus may change the focus of any tag
+the output shows.
+-}
 named :: Model -> Op -> ([TagId], Maybe WindowId)
 named model op = case op of
     Connect{} -> ([], Nothing)
     FocusOutput _ -> ([], Nothing)
     FocusWindow tag _ -> ([tag], Nothing)
     View _ -> ([], Nothing)
-    ViewToggle _ -> ([], Nothing)
+    ViewToggle _ tag -> (viewedOn (tagOutput tag) model, Nothing)
+    FocusShown _ w -> (shownWith w, Nothing)
+    StepShown _ _ output -> (viewedOn output model, Nothing)
     Open _ w _ tag -> ([tag], Just w)
-    OpenLanded _ _ w _ -> (maybe [] (`viewedOn` model) (focusedOutput model), Just w)
-    Close _ w -> (tagsNow w, Just w)
+    OpenLanded _ _ _ w _ -> (maybe [] (`viewedOn` model) (focusedOutput model), Just w)
+    Close _ _ w -> (tagsNow w <> shownWith w, Just w)
     MoveToTag _ _ tag w -> (tag : tagsNow w, Just w)
     MoveFocused _ _ tag -> ([tag], Nothing)
     ToggleTag _ _ tag w -> ([tag], Just w)
@@ -97,6 +102,8 @@ named model op = case op of
     AddMasters _ _ -> ([], Nothing)
   where
     tagsNow w = maybe [] toList (tagsOf w model)
+    -- The tags that the window's output shows.
+    shownWith w = maybe [] (\(tag :| _) -> viewedOn (tagOutput tag) model) (tagsOf w model)
 
 -- | One tag before and after an operation.
 type Change :: Type
@@ -168,8 +175,8 @@ noWindowLost = property $ do
     case op of
         Open _ w _ _ -> windowIds after === sort (nub (w : windowIds model))
         -- With no output there is no tag to open on, and the window waits for one.
-        OpenLanded _ _ w _ -> windowIds after === sort (nub (w : windowIds model))
-        Close _ w -> windowIds after === filter (/= w) (windowIds model)
+        OpenLanded _ _ _ w _ -> windowIds after === sort (nub (w : windowIds model))
+        Close _ _ w -> windowIds after === filter (/= w) (windowIds model)
         -- Closing a window on its last tag closes the window, and nothing else does.
         CloseHere _ tag w | fmap toList (tagsOf w model) == Just [tag] -> windowIds after === filter (/= w) (windowIds model)
         _ -> windowIds after === windowIds model

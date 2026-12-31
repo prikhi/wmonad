@@ -26,6 +26,7 @@ module WMonad.Test.Model (
     genOpOn,
     applyOp,
     genModel,
+    genTwoShown,
     genNames,
     genTagId,
     genArrival,
@@ -37,6 +38,10 @@ module WMonad.Test.Model (
     twoPlaces,
     moveFocused,
     genLanding,
+    genViewOrder,
+    byTagName,
+    hidingIn,
+    testHiding,
     genConnection,
     startOnLast,
     landLastViewed,
@@ -53,11 +58,13 @@ import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (listToMaybe)
+import Data.Ord (comparing)
 import GHC.Stack (HasCallStack)
 import Hedgehog (Gen)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Test.Assert (Matching, assertRight, matching)
+import WMonad.Core (Config (configLayouts, configViewOrder), defaultConfig, hidingOf)
 import WMonad.Core.ChoiceName
 import WMonad.Core.Layout
 import WMonad.Core.Model
@@ -110,12 +117,14 @@ type Op :: Type
 data Op
     = Connect Connection (NonEmpty TagName) OutputId Rect
     | Open Arrival WindowId WindowProps TagId
-    | OpenLanded Arrival Landing WindowId WindowProps
-    | Close Departure WindowId
+    | OpenLanded Arrival Landing ViewOrder WindowId WindowProps
+    | Close Departure ViewOrder WindowId
     | FocusOutput OutputId
     | FocusWindow TagId WindowId
     | View TagId
-    | ViewToggle TagId
+    | ViewToggle ViewOrder TagId
+    | FocusShown ViewOrder WindowId
+    | StepShown ViewOrder Direction OutputId
     | MoveToTag Arrival Departure TagId WindowId
     | MoveFocused Direction Move TagId
     | ToggleTag Arrival Departure TagId WindowId
@@ -131,12 +140,14 @@ genOp =
     Gen.frequency
         [ (2, Connect <$> genConnection <*> genNames <*> genOutputId <*> genRect)
         , (6, Open <$> genArrival <*> genWindowId <*> genProps <*> genTagId)
-        , (3, OpenLanded <$> genArrival <*> genLanding <*> genWindowId <*> genProps)
-        , (2, Close <$> genDeparture <*> genWindowId)
+        , (3, OpenLanded <$> genArrival <*> genLanding <*> genViewOrder <*> genWindowId <*> genProps)
+        , (2, Close <$> genDeparture <*> genViewOrder <*> genWindowId)
         , (1, FocusOutput <$> genOutputId)
         , (1, FocusWindow <$> genTagId <*> genWindowId)
         , (2, View <$> genTagId)
-        , (2, ViewToggle <$> genTagId)
+        , (2, ViewToggle <$> genViewOrder <*> genTagId)
+        , (1, FocusShown <$> genViewOrder <*> genWindowId)
+        , (1, StepShown <$> genViewOrder <*> Gen.enumBounded <*> genOutputId)
         , (2, MoveToTag <$> genArrival <*> genDeparture <*> genTagId <*> genWindowId)
         , (1, MoveFocused <$> Gen.enumBounded <*> genMove <*> genTagId)
         , (6, ToggleTag <$> genArrival <*> genDeparture <*> genTagId <*> genWindowId)
@@ -168,7 +179,7 @@ genDeparture = Gen.element [focusNeighbor, focusRecent, focusMaster]
 viewed tag.
 -}
 genLanding :: Gen Landing
-genLanding = Gen.element [landFirstViewed, landAllViewed, landLastViewed]
+genLanding = Gen.element [landPointed, landFirstViewed, landAllViewed, landLastViewed]
 
 -- | Either output start, with or without the focus.
 genConnection :: Gen Connection
@@ -225,22 +236,40 @@ applyOp :: Model -> Op -> Model
 applyOp model op = case op of
     Connect connection names output rect -> connectOutput connection names output rect model
     Open arrival w props tag -> fromRight model (insertWindow arrival w props tag model)
-    OpenLanded arrival landing w props -> fromRight model (openWindow arrival landing w props model)
-    Close departure w -> removeWindow departure w model
+    OpenLanded arrival landing order w props -> fromRight model (openWindow arrival landing order w props model)
+    Close departure order w -> removeWindow departure order w model
     FocusOutput output -> fromRight model (focusOutput output model)
     FocusWindow tag w -> fromRight model (focusWindow tag w model)
     View tag -> fromRight model (viewTag tag model)
-    ViewToggle tag -> fromRight model (viewToggle tag model)
+    ViewToggle order tag -> fromRight model (viewToggle (hidingIn order) tag model)
+    FocusShown order w -> fromRight model (focusShown order w model)
+    StepShown order direction output -> maybe model (\w -> fromRight model (focusShown order w model)) (windowBesideOn order stepWrapping direction output model)
     MoveToTag arrival departure tag w -> fromRight model (moveToTag arrival departure tag w model)
     MoveFocused direction move tag -> fromRight model (moveFocused direction move tag model)
     ToggleTag arrival departure tag w -> fromRight model (toggleTag arrival departure tag w model)
     CloseHere departure tag w -> case closeHere departure tag w model of
         Right (StaysOpen after) -> after
-        Right ClosesWindow -> removeWindow departure w model
+        Right ClosesWindow -> removeWindow departure byShownOrder w model
         Left _ -> model
     StepLayout direction tag -> fromRight model (stepTagLayout stepWrapping direction testLayouts tag model)
     ResizeMaster by tag -> fromRight model (resizeTagMaster stayPut by defaultTiling tag model)
     AddMasters by tag -> fromRight model (addTagMasters countStaysPut by defaultTiling tag model)
+
+-- | Either library view order, or one a config could write: by the tag's name.
+genViewOrder :: Gen ViewOrder
+genViewOrder = Gen.element [byShownOrder, byLastViewed, byTagName]
+
+-- | A view order a config could write: the tags by their names.
+byTagName :: ViewOrder
+byTagName = ViewOrder{viewOrderName = valid (mkChoiceName "tag name"), viewOrderCompare = comparing viewedTagId}
+
+-- | The config of the generated models' view toggles: 'testLayouts', in the given view order.
+hidingIn :: ViewOrder -> Hiding
+hidingIn order = hidingOf defaultConfig{configLayouts = testLayouts, configViewOrder = order}
+
+-- | What a view toggle needs, from the default config with 'testLayouts'.
+testHiding :: Hiding
+testHiding = hidingIn byShownOrder
 
 -- | The layout list of the generated models' layout steps: three layouts.
 testLayouts :: NonEmpty Layout
@@ -265,7 +294,9 @@ genOpOn model = case windowIds model of
             , (2, pure (MoveToTag arrival departure tag w))
             , (1, pure (CloseHere departure tag w))
             , (1, pure (View tag))
-            , (2, pure (ViewToggle tag))
+            , (2, ViewToggle <$> genViewOrder <*> pure tag)
+            , (2, FocusShown <$> genViewOrder <*> pure w)
+            , (1, StepShown <$> genViewOrder <*> Gen.enumBounded <*> pure (tagOutput tag))
             , (1, pure (FocusOutput (tagOutput tag)))
             , (2, pure (FocusWindow tag w))
             , (2, MoveFocused <$> Gen.enumBounded <*> genMove <*> pure tag)
@@ -287,6 +318,22 @@ genModel = do
     build model n
         | n <= 0 = pure model
         | otherwise = genOpOn model >>= \op -> build (applyOp model op) (n - 1)
+
+{- | A model that 'genModel' built, and then, most often, an output that
+shows a second tag beside the one it points at, with a window there, and
+now and then its focused window on both tags. Few generated models show
+two tags with windows on each, which the output focus rules are about.
+-}
+genTwoShown :: Gen Model
+genTwoShown = do
+    built <- genModel
+    extra <-
+        Gen.element $
+            [] : concat [[joins o other, sharing o other w, sharing o other w] | o <- outputIds built, Just p <- [pointedOn o built], let other = TagId o (if tagName p == ghost then term else ghost), Just w <- [outputFocus o built]]
+    pure (foldl applyOp built extra)
+  where
+    joins o other = [ViewToggle byShownOrder other, Open defaultArrival (window 99) (plainProps "joined") other, FocusOutput o]
+    sharing o other w = joins o other <> [ToggleTag defaultArrival focusNeighbor other w]
 
 -- | The tag names of a config: one to four of them.
 genNames :: Gen (NonEmpty TagName)

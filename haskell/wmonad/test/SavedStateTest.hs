@@ -70,11 +70,11 @@ snapshotOf model = foldl opening outputsOnly (windowIds model)
     connect built o = case (rectOf o model, NonEmpty.nonEmpty [tagName t | t <- tagIds model, tagOutput t == o]) of
         (Just rect, Just tagNames) -> connectOutput defaultConnection tagNames o rect built
         _ -> built
-    opening built w = maybe built (\props -> fromRight built (openWindow defaultArrival landFirstViewed w props built)) (propsOf w model)
+    opening built w = maybe built (\props -> fromRight built (openWindow defaultArrival landFirstViewed byShownOrder w props built)) (propsOf w model)
 
 -- | The model restored from its own saved state onto @snapshot@.
 restoredOnto :: Model -> Model -> Model
-restoredOnto snapshot model = restoreSaved defaultArrival landFirstViewed names (valid (readSaved (saveModel names model))) snapshot
+restoredOnto snapshot model = restoreSaved defaultArrival landFirstViewed byShownOrder names (valid (readSaved (saveModel names model))) snapshot
 
 -- | Whether a window is placed on an output that is connected.
 home :: Model -> WindowId -> Bool
@@ -123,7 +123,7 @@ crowdedRoundTrip = property $ do
     cover 10 "a window from before is on two tags" (any (\w -> maybe False ((> 1) . length) (tagsOf w model)) (windowIds model))
     when everyHome $ do
         let fresh = take 50 [w | n <- [1 ..], let w = window n, w `notElem` windowIds model]
-            crowded = foldl (\built w -> fromRight built (openWindow defaultArrival landFirstViewed w (plainProps "new") built)) (snapshotOf model) fresh
+            crowded = foldl (\built w -> fromRight built (openWindow defaultArrival landFirstViewed byShownOrder w (plainProps "new") built)) (snapshotOf model) fresh
             back = restoredOnto crowded model
             before = filter (`elem` windowIds model)
         length (windowIds back) === length (windowIds model) + 50
@@ -132,14 +132,14 @@ crowdedRoundTrip = property $ do
 
 -- | Windows 3, 1 and 2 opened in that order on @term@, each the master as it opened.
 openedOutOfOrder :: Model
-openedOutOfOrder = valid (foldM (\built n -> openWindow defaultArrival landFirstViewed (window n) (plainProps "w") built) (connectOutput defaultConnection (term :| [www]) left screen emptyModel) [3, 1, 2])
+openedOutOfOrder = valid (foldM (\built n -> openWindow defaultArrival landFirstViewed byShownOrder (window n) (plainProps "w") built) (connectOutput defaultConnection (term :| [www]) left screen emptyModel) [3, 1, 2])
 
 underLoad :: Assertion
 underLoad = do
     let before = openedOutOfOrder
     windowsOn termTag before @?= Just [window 2, window 1, window 3]
     -- The snapshot holds 50 windows more, opened while no WM ran.
-    let crowded = valid (foldM (\built n -> openWindow defaultArrival landFirstViewed (window n) (plainProps "new") built) (snapshotOf before) [100 .. 149])
+    let crowded = valid (foldM (\built n -> openWindow defaultArrival landFirstViewed byShownOrder (window n) (plainProps "new") built) (snapshotOf before) [100 .. 149])
         back = restoredOnto crowded before
         three = [window 1, window 2, window 3]
     -- Positive control: the snapshot alone orders the three by their ids.
@@ -176,7 +176,7 @@ versionTwo pointedHex = unhex ("8702" <> beforeOutputs <> "8184646c6566740082826
 pointedVersions :: Assertion
 pointedVersions = do
     let snapshot = snapshotOf base
-        restoring bytes = restoreSaved defaultArrival landFirstViewed names <$> readSaved bytes <*> pure snapshot
+        restoring bytes = restoreSaved defaultArrival landFirstViewed byShownOrder names <$> readSaved bytes <*> pure snapshot
     one <- assertRight "the state of version 1" (restoring (unhex ("8701" <> beforeOutputs <> versionOneOutputs <> afterOutputs)))
     viewedOn left one @?= [wwwTag, termTag]
     pointedOn left one @?= Just wwwTag
@@ -207,7 +207,7 @@ layoutsByName = do
     let layouts = tall :| [mirror tall, full]
         oldNames = map layoutNames (NonEmpty.toList layouts)
         onFull = valid (stepTagLayout stepWrapping Backward layouts termTag base)
-        moved newList = layoutPlaceOn termTag (restoreSaved defaultArrival landFirstViewed (map layoutNames newList) (valid (readSaved (saveModel oldNames onFull))) (snapshotOf onFull))
+        moved newList = layoutPlaceOn termTag (restoreSaved defaultArrival landFirstViewed byShownOrder (map layoutNames newList) (valid (readSaved (saveModel oldNames onFull))) (snapshotOf onFull))
     layoutPlaceOn termTag onFull @?= 2
     -- The same list keeps the place.
     moved [tall, mirror tall, full] @?= 2
@@ -220,7 +220,7 @@ layoutsByName = do
     let twice = tall :| [full, full]
         onSecondFull = valid (stepTagLayout stepWrapping Backward twice termTag base)
     layoutPlaceOn termTag onSecondFull @?= 2
-    layoutPlaceOn termTag (restoreSaved defaultArrival landFirstViewed (map layoutNames (NonEmpty.toList twice)) (valid (readSaved (saveModel (map layoutNames (NonEmpty.toList twice)) onSecondFull))) (snapshotOf onSecondFull)) @?= 2
+    layoutPlaceOn termTag (restoreSaved defaultArrival landFirstViewed byShownOrder (map layoutNames (NonEmpty.toList twice)) (valid (readSaved (saveModel (map layoutNames (NonEmpty.toList twice)) onSecondFull))) (snapshotOf onSecondFull)) @?= 2
 
 focusKept :: Assertion
 focusKept = do

@@ -57,6 +57,7 @@ import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Layout (LayoutName, MasterRatio, countValue, layoutNameText, masterCount, masterRatio, mkLayoutName, ratioValue)
 import WMonad.Core.Model.Base (Model (modelLayouts, modelTags, modelViewedAt), deleteWindow, modelOutputs, modelWindows, putOutput, putWindow, windowsOn)
 import WMonad.Core.Model.Choice (Arrival, Landing)
+import WMonad.Core.Model.Outputs (ViewOrder)
 import WMonad.Core.Model.Spot (Spot (Spot, spotFocusedAt, spotRank))
 import WMonad.Core.Model.Stored (
     Home (Home, homeOutput, homeSpots),
@@ -305,14 +306,14 @@ compositor's snapshot. A connected output gets back its focus, the tags
 it showed and the one it pointed at. A window on a connected output gets back its tags, its
 place in each tag's order and its focus there. Any other window, such as
 one that opened while no WM ran, lands again as a new one would, as the
-'Arrival' and the 'Landing' say. A tag gets back what the layout
+'Arrival', the 'Landing' and the 'ViewOrder' say. A tag gets back what the layout
 commands set on it, its layout moved by name to its place in this
 config's list (ADR 0042): it keeps its place where the name there is the
 same, takes the first place of that name otherwise, and the first layout
 when the list no longer has the name.
 -}
-restoreSaved :: Arrival -> Landing -> [NonEmpty LayoutName] -> Saved -> Model -> Model
-restoreSaved arrival landing names saved model = withLayouts relanded
+restoreSaved :: Arrival -> Landing -> ViewOrder -> [NonEmpty LayoutName] -> Saved -> Model -> Model
+restoreSaved arrival landing order names saved model = withLayouts relanded
   where
     connected o = Map.member o (modelOutputs model)
     {- The outputs, the tags and when each tag was last viewed. An output or
@@ -350,7 +351,7 @@ restoreSaved arrival landing names saved model = withLayouts relanded
             (\built (w, placement) -> maybe built (\props -> putWindow w Window{windowProps = props, windowPlacement = placement} built) (propsOf w model))
             (foldl (flip deleteWindow) withOutputs (map fst others))
             (Map.toList restored)
-    relanded = foldl (\built (w, props) -> fromRight built (openWindow arrival landing w props built)) placed others
+    relanded = foldl (\built (w, props) -> fromRight built (openWindow arrival landing order w props built)) placed others
     withLayouts built =
         built
             { modelLayouts =
