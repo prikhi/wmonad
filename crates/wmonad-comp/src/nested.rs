@@ -556,10 +556,8 @@ mod tests {
             );
             clock.advance(Duration::from_millis(100));
             turn(&mut event_loop);
-            assert_eq!(
-                field(&ended_runs(hub)[0], "failures"),
-                Some(&Value::Uint(2))
-            );
+            let ended = assert_one!("the ended run", ended_runs(hub));
+            assert_eq!(field(&ended, "failures"), Some(&Value::Uint(2)));
         });
     }
 
@@ -599,10 +597,10 @@ mod tests {
             drawing.warn_draw(&"draw broke");
             drawing.warn_draw(&"draw broke");
             drawing.warn_draw(&"draw broke");
-            assert_eq!(
-                warned(hub, "could not draw the nested output").len(),
+            assert_len!(
+                "only the first failure of a run warns",
                 1,
-                "only the first failure of a run warns"
+                &warned(hub, "could not draw the nested output")
             );
             clock.advance(Duration::from_millis(999));
             drawing.begin_frame();
@@ -612,10 +610,10 @@ mod tests {
             let ended = assert_one!("a frame ends the quiet run", ended_runs(hub));
             assert_eq!(field(&ended, "failures"), Some(&Value::Uint(3)));
             drawing.warn_draw(&"draw broke");
-            assert_eq!(
-                warned(hub, "could not draw the nested output").len(),
+            assert_len!(
+                "a new run's first failure warns",
                 2,
-                "a new run's first failure warns"
+                &warned(hub, "could not draw the nested output")
             );
         });
     }
@@ -643,32 +641,32 @@ mod tests {
             let (_event_loop, drawing, _clock) = drawing();
             drawing.warn_bind(&"bind broke");
             drawing.warn_bind(&"bind broke");
-            assert_eq!(
-                warned(hub, "could not bind the nested window").len(),
+            assert_len!(
+                "bind warns once per run",
                 1,
-                "bind warns once per run"
+                &warned(hub, "could not bind the nested window")
             );
             drawing.warn_draw(&"draw broke");
             drawing.warn_draw(&"draw broke");
-            assert_eq!(
-                warned(hub, "could not draw the nested output").len(),
+            assert_len!(
+                "draw warns once per run, its own run",
                 1,
-                "draw warns once per run, its own run"
+                &warned(hub, "could not draw the nested output")
             );
             drawing.warn_show(&"show broke");
             drawing.warn_show(&"show broke");
-            assert_eq!(
-                warned(hub, "could not show the frame").len(),
+            assert_len!(
+                "show warns once per run",
                 1,
-                "show warns once per run"
+                &warned(hub, "could not show the frame")
             );
             let (_wake_loop, wake, _wake_clock) = wake();
             warn_next_frame(&wake, &smithay::reexports::calloop::Error::InvalidToken);
             warn_next_frame(&wake, &smithay::reexports::calloop::Error::InvalidToken);
-            assert_eq!(
-                warned(hub, "could not time the next frame; drawing it at once").len(),
+            assert_len!(
+                "next-frame warns once per run",
                 1,
-                "next-frame warns once per run"
+                &warned(hub, "could not time the next frame; drawing it at once")
             );
         });
     }
@@ -749,10 +747,10 @@ mod tests {
                 )),
             );
             assert!(failed.is_err(), "the run's error still propagates");
-            assert_eq!(
-                ended_runs(hub).len(),
+            assert_len!(
+                "a failed run's open run ends before the error returns",
                 2,
-                "a failed run's open run ends before the error returns"
+                &ended_runs(hub)
             );
         });
     }
