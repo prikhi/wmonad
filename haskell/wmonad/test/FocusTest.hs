@@ -10,6 +10,7 @@ import Control.Monad (foldM)
 import Data.Foldable (for_)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Maybe (isJust)
+import GHC.Stack (HasCallStack)
 import Hedgehog (Gen, Property, annotateShow, cover, forAll, property, (===))
 import Hedgehog qualified as H
 import Hedgehog.Gen qualified as Gen
@@ -54,7 +55,7 @@ tests =
             , testCase "from a window only the second shown tag holds, the focus moves, and the output points where it lands" fromSecondTag
             , testCase "a focus step goes through the windows the output shows, across its tags" stepsAcross
             , testCase "a view toggle hands the focus to the window under where it was" toggleHandsOver
-            , testCase "a step from a focus behind an empty pointed tag goes by the view order" fromEmptyPointed
+            , testCase "a step from a focus behind an empty pointed tag starts from that focus" fromEmptyPointed
             ]
         ]
 
@@ -287,9 +288,7 @@ stacksShowTop = do
     onThree <- assertRight "the model with window 3 on top" (focusWindow termTag (window 3) four)
     focusNow (acting stacking (acting stacking onThree (focusToward byLine Rightward)) (focusToward byLine Leftward)) @?= Just (left, window 3)
     -- Pointing at the empty ghost beside term, the left output's focus is term's, window 3, which stays on top.
-    onGhost <- assertRight "the model with the left output on ghost" (viewTag ghostTag onThree)
-    ghostAndTerm <- assertRight "the model that shows term beside ghost" (viewToggle testHiding termTag onGhost)
-    pointing ghostAndTerm @?= (Just ghostTag, Just (window 3))
+    ghostAndTerm <- ghostBesideTerm onThree
     visibleOn left ghostAndTerm @?= [window 1, window 2, window 3]
     shownRaised (shownOn stacking ghostAndTerm left screen) @?= Just (window 3)
     [w | Raise w <- commands stacking ghostAndTerm] @?= [window 3, window 4]
@@ -344,22 +343,30 @@ toggleHandsOver = do
     actedResult (runAct config (Filter (Through Warn) []) (actedModel toggled) (toggleView wwwTag)) @?= Left (ViewToggleLastView wwwTag)
 
 {- | The left output points at the empty @ghost@ tag and shows @term@
-beside it, so its focus is @term@'s, found through the view order. A
-step from that focus goes on by the view order too.
+beside it, so its focus is @term@'s, found through the shown tags, and
+a step starts from that focus.
 -}
 fromEmptyPointed :: Assertion
 fromEmptyPointed = do
-    let four = fourWindows
-    onThree <- assertRight "the model with window 3 focused" (focusWindow termTag (window 3) four)
-    onGhost <- assertRight "the model with the left output on ghost" (viewTag ghostTag onThree)
-    ghostAndTerm <- assertRight "the model that shows term beside ghost" (viewToggle testHiding termTag onGhost)
+    onThree <- assertRight "the model with window 3 focused" (focusWindow termTag (window 3) fourWindows)
     -- Positive control: the output points at the empty ghost, and its
     -- focus is window 3, found through the shown tags.
-    pointing ghostAndTerm @?= (Just ghostTag, Just (window 3))
+    ghostAndTerm <- ghostBesideTerm onThree
     focusNow ghostAndTerm @?= Just (left, window 3)
-    -- From window 3 on the right column, the next window to the right is
-    -- window 4 on the right output.
-    focusNow (acting config ghostAndTerm (focusToward byLine Rightward)) @?= Just (right, window 4)
+    -- From window 3 the step left lands on window 1 on the same output.
+    -- A step that found no focus would fall back to the output to the
+    -- left, and there is none, so the focus would not move.
+    focusNow (acting config ghostAndTerm (focusToward byLine Leftward)) @?= Just (left, window 1)
+
+{- | @onThree@ with the left output pointed at the empty @ghost@ tag and
+showing @term@ beside it: the output's focus stays @term@'s, window 3.
+-}
+ghostBesideTerm :: (HasCallStack) => Model -> IO Model
+ghostBesideTerm onThree = do
+    onGhost <- assertRight "the model with the left output on ghost" (viewTag ghostTag onThree)
+    ghostAndTerm <- assertRight "the model that shows term beside ghost" (viewToggle testHiding termTag onGhost)
+    pointing ghostAndTerm @?= (Just ghostTag, Just (window 3))
+    pure ghostAndTerm
 
 keepsWindows :: Property
 keepsWindows = property $ do
