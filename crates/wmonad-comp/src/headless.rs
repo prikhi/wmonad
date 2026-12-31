@@ -559,6 +559,30 @@ mod tests {
     }
 
     #[test]
+    fn an_output_presents_at_its_due_time_and_not_before() {
+        let presents = Rc::new(Cell::new(0_usize));
+        let heard = Rc::clone(&presents);
+        let (mut event_loop, _timers, clock) = paced(&[60_000], move |(), _| {
+            heard.set(heard.get() + 1);
+            true
+        });
+        clock.advance(Duration::from_nanos(16_666_665));
+        turn(&mut event_loop);
+        assert_eq!(
+            presents.get(),
+            0,
+            "a nanosecond before its period, no frame"
+        );
+        clock.advance(Duration::from_nanos(1));
+        turn(&mut event_loop);
+        assert_eq!(
+            presents.get(),
+            1,
+            "at its period to the nanosecond, one frame"
+        );
+    }
+
+    #[test]
     fn a_pacing_timer_stops_when_its_output_is_gone() {
         let still_there = Rc::new(Cell::new(true));
         let presented = Rc::new(Cell::new(0_usize));
