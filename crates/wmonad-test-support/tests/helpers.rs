@@ -27,7 +27,9 @@ use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::Control;
 use wmonad_test_support::fs::{make_dir, mode, watch_folder};
 use wmonad_test_support::keys::{A, ENTER, Key, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
-use wmonad_test_support::process::{Running, TEST_TZ, cleared_command, status_mask};
+use wmonad_test_support::process::{
+    Running, SignalRead, TEST_TZ, cleared_command, signal_read, status_mask,
+};
 use wmonad_test_support::turns::{finished, finished_within, until_filled, until_filled_within};
 use wmonad_test_support::wm::FakeWm;
 use wmonad_test_support::wm::log::{filter_set, record};
@@ -737,4 +739,135 @@ fn a_status_mask_is_none_without_a_hexadecimal_line() {
     assert_eq!(status_mask("", "SigBlk"), None);
     assert_eq!(status_mask("SigBlk: not-hex\n", "SigBlk"), None);
     assert_eq!(status_mask("SigIgn: 0000000000000000\n", "SigBlk"), None);
+}
+
+/// A `/proc/<pid>/status` text with `state` and the three masks.
+fn status_text(state: &str, pending: u64, shared: u64, blocked: u64) -> String {
+    format!(
+        "Name:\tcomp\nState:\t{state}\nSigPnd:\t{pending:016x}\n\
+         ShdPnd:\t{shared:016x}\nSigBlk:\t{blocked:016x}\nSigIgn:\t0000000000001000\n"
+    )
+}
+
+/// SIGTERM's bit in a mask: signal 15 is bit 14.
+const TERM_BIT: u64 = 1 << 14;
+
+#[test]
+fn a_signal_read_says_whether_the_signal_is_held_and_the_thread_sleeps() {
+    let term = rustix::process::Signal::TERM.as_raw();
+    let read = |state, pending, shared, blocked| {
+        signal_read(&status_text(state, pending, shared, blocked), term)
+    };
+    let clear_asleep = SignalRead {
+        clear: true,
+        asleep: true,
+        gone: false,
+    };
+    assert_eq!(read("S (sleeping)", 0, 0, 0), Some(clear_asleep));
+    assert_eq!(
+        read("R (running)", 0, 0, 0),
+        Some(SignalRead {
+            asleep: false,
+            ..clear_asleep
+        })
+    );
+    let held = SignalRead {
+        clear: false,
+        ..clear_asleep
+    };
+    assert_eq!(read("S (sleeping)", TERM_BIT, 0, 0), Some(held));
+    assert_eq!(read("S (sleeping)", 0, TERM_BIT, 0), Some(held));
+    assert_eq!(read("S (sleeping)", 0, 0, TERM_BIT), Some(held));
+    // Positive control: another signal's bit holds nothing of SIGTERM.
+    assert_eq!(
+        read("S (sleeping)", 1, 1 << 13, 1 << 15),
+        Some(clear_asleep)
+    );
+    let gone = SignalRead {
+        asleep: false,
+        gone: true,
+        ..clear_asleep
+    };
+    assert_eq!(read("Z (zombie)", 0, 0, 0), Some(gone));
+    assert_eq!(read("X (dead)", 0, 0, 0), Some(gone));
+}
+
+#[test]
+fn a_signal_read_is_none_without_the_state_or_a_mask() {
+    let term = rustix::process::Signal::TERM.as_raw();
+    let full = status_text("S (sleeping)", 0, 0, 0);
+    for line in ["State", "SigPnd", "ShdPnd", "SigBlk"] {
+        let without = full
+            .lines()
+            .filter(|text| !text.starts_with(line))
+            .collect::<Vec<&str>>()
+            .join("\n");
+        assert_eq!(signal_read(&without, term), None, "without {line}");
+    }
+    assert_eq!(signal_read(&full, 0), None, "signal 0");
+}
+
+#[test]
+fn waits_a_handled_signal_returns_once_the_child_has_exited() {
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "exec sleep 60"]);
+    });
+    assert_ok!(
+        "SIGTERM to a child that it ends",
+        binary.signal_handled(rustix::process::Signal::TERM, Duration::from_secs(10))
+    );
+    assert_some!(
+        "the child's exit after SIGTERM",
+        binary.exited_within(Duration::from_secs(10))
+    );
+}
+
+/// A shell child that runs `script` once it ignores SIGTERM, with the
+/// wait for it to ignore SIGTERM done. The scratch folder holds the
+/// file that the shell makes then.
+#[track_caller]
+fn ignoring_term(script: &str) -> (Binary, TempDir) {
+    let scratch = assert_ok!("a scratch folder", tempfile::tempdir());
+    let file = scratch.path().join("ignoring");
+    let watch = watch_folder(scratch.path(), WatchFlags::CREATE);
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command
+            .args(["-c", &format!("trap '' TERM; : > \"$1\"; {script}"), "sh"])
+            .arg(&file);
+    });
+    binary.wait_on_watch(Duration::from_secs(10), &watch, || {
+        if file.exists() {
+            Ok(())
+        } else {
+            Err("the shell made no file yet".to_owned())
+        }
+    });
+    (binary, scratch)
+}
+
+#[test]
+fn waits_a_handled_signal_fails_at_its_deadline_while_the_thread_runs() {
+    // A busy loop never sleeps, and it ignores SIGTERM.
+    let (mut binary, _scratch) = ignoring_term("while :; do :; done");
+    let err = assert_err!(
+        "SIGTERM to a child whose main thread never sleeps",
+        binary.signal_handled(rustix::process::Signal::TERM, Duration::from_millis(200))
+    );
+    assert_eq!(err.kind(), ErrorKind::TimedOut, "{err}");
+}
+
+#[test]
+fn waits_a_handled_signal_returns_once_the_thread_sleeps_with_it_clear() {
+    // Positive control of the deadline test: the same ignored SIGTERM,
+    // but the main thread sleeps.
+    let (mut binary, _scratch) = ignoring_term("exec sleep 60");
+    assert_ok!(
+        "SIGTERM to a sleeping child that ignores it",
+        binary.signal_handled(rustix::process::Signal::TERM, Duration::from_secs(10))
+    );
+    assert_eq!(
+        binary.exited_within(Duration::ZERO),
+        None,
+        "the child's exit after an ignored SIGTERM"
+    );
 }
