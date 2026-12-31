@@ -350,10 +350,33 @@ mod tests {
         let (mut event_loop, timer, fires) = armed(Duration::from_secs(1), &clock);
         timer.cancel();
         clock.advance(Duration::from_secs(10));
-        timer.check(&mut ());
         turn(&mut event_loop);
         turn(&mut event_loop);
         assert_eq!(fires.borrow().as_slice(), &[]);
+    }
+
+    #[test]
+    fn a_check_that_cancels_itself_stays_cancelled() {
+        let event_loop = EventLoop::try_new().expect("make an event loop");
+        let clock = SyncArc::new(ManualClock::default());
+        let holder: Rc<RefCell<Option<ClockTimer<()>>>> = Rc::new(RefCell::new(None));
+        let cancelling = Rc::clone(&holder);
+        let timer = ClockTimer::new(&event_loop.handle(), arc_clock(&clock), move |(), now| {
+            if let Some(timer) = cancelling.borrow().as_ref() {
+                timer.cancel();
+            }
+            Some(now + Duration::from_secs(10))
+        });
+        *holder.borrow_mut() = Some(timer.clone());
+        timer.arm(Duration::from_secs(1)).expect("arm the timer");
+        timer.check(&mut ());
+        let inner = timer.inner.borrow();
+        assert!(
+            inner.stopped,
+            "a check that cancelled itself stops the timer"
+        );
+        assert!(inner.due.is_none(), "a cancelled check leaves no due time");
+        assert!(inner.timer.is_none(), "a cancelled check arms no timer");
     }
 
     #[test]
