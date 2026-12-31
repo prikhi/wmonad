@@ -139,7 +139,7 @@ jobs:
           done
 
   # The pull request's benchmarks and coverage against its base
-  # (`just pr-report`, docs/agents/testing.md "Measuring"), as one comment
+  # (`just pr-report`, docs/agents/benchmarks.md), as one comment
   # that each push updates. No branch rule requires this job, and each step
   # goes on when it fails, so the job ends green: the owner's agents read
   # the comment before they arm auto-merge (docs/agents/commits-and-prs.md).
