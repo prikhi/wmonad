@@ -45,23 +45,23 @@ impl From<AgentFiles> for Refusal {
 }
 
 impl AgentFiles {
-    /// What is wrong, as a sentence.
+    /// What is wrong, as one sentence.
     fn what(&self) -> String {
         match self {
             Self::TooLong { lines, limit, .. } => {
                 format!(
-                    "does this file still hold one task? It has {lines} lines, and the limit is under {limit}."
+                    "does this file, at {lines} lines against a limit under {limit}, still hold one task?"
                 )
             }
             Self::ClaudeNotImport => "it is not the one line @AGENTS.md.".to_owned(),
         }
     }
 
-    /// How to fix it, as a sentence.
+    /// How to fix it, as one sentence.
     const fn fix(&self) -> &'static str {
         match self {
             Self::TooLong { .. } => {
-                "If it holds two tasks, split it by task first. See \"When a file grows\" in docs/agents/maintaining-rules.md. If it still holds one task, delete prose a check now enforces, merge rules, or move long examples to docs/agents/ref/."
+                "Split it by task if it holds two, or else delete prose a check now enforces, merge rules that say the same thing, or move long examples to docs/agents/ref/ (docs/agents/maintaining-rules.md, \"When a file grows\")."
             }
             Self::ClaudeNotImport => {
                 "Put rules in AGENTS.md or docs/agents/, and make CLAUDE.md import AGENTS.md only."
@@ -129,7 +129,7 @@ mod tests {
 
     use std::fmt::Write as _;
 
-    use test_assert::{assert_err, assert_len, assert_that};
+    use test_assert::{assert_err, assert_len, assert_one, assert_that};
 
     use super::*;
 
@@ -178,11 +178,11 @@ mod tests {
             }]
         );
         assert_eq!(
-            Refusal::from(found.into_iter().next().unwrap()),
+            Refusal::from(assert_one!("the refusals of the tree", found)),
             Refusal::new(
                 Place::File(PathBuf::from("AGENTS.md")),
-                "does this file still hold one task? It has 150 lines, and the limit is under 150.",
-                "If it holds two tasks, split it by task first. See \"When a file grows\" in docs/agents/maintaining-rules.md. If it still holds one task, delete prose a check now enforces, merge rules, or move long examples to docs/agents/ref/."
+                "does this file, at 150 lines against a limit under 150, still hold one task?",
+                "Split it by task if it holds two, or else delete prose a check now enforces, merge rules that say the same thing, or move long examples to docs/agents/ref/ (docs/agents/maintaining-rules.md, \"When a file grows\")."
             )
         );
     }
@@ -199,11 +199,11 @@ mod tests {
             }]
         );
         assert_eq!(
-            Refusal::from(found.into_iter().next().unwrap()),
+            Refusal::from(assert_one!("the refusals of the tree", found)),
             Refusal::new(
                 Place::File(PathBuf::from("docs/agents/rust.md")),
-                "does this file still hold one task? It has 230 lines, and the limit is under 200.",
-                "If it holds two tasks, split it by task first. See \"When a file grows\" in docs/agents/maintaining-rules.md. If it still holds one task, delete prose a check now enforces, merge rules, or move long examples to docs/agents/ref/."
+                "does this file, at 230 lines against a limit under 200, still hold one task?",
+                "Split it by task if it holds two, or else delete prose a check now enforces, merge rules that say the same thing, or move long examples to docs/agents/ref/ (docs/agents/maintaining-rules.md, \"When a file grows\")."
             )
         );
     }
@@ -244,7 +244,7 @@ mod tests {
         let found = refusals(&[], Some("@AGENTS.md\nAlso log less.\n"));
         assert_eq!(found, [AgentFiles::ClaudeNotImport]);
         assert_eq!(
-            Refusal::from(found.into_iter().next().unwrap()),
+            Refusal::from(assert_one!("the refusals of the tree", found)),
             Refusal::new(
                 Place::File(PathBuf::from("CLAUDE.md")),
                 "it is not the one line @AGENTS.md.",
