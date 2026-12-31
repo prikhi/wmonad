@@ -11,8 +11,8 @@
 //! or force it, however many arrive. In a hung start, where the loop
 //! never runs, no session signal ends the session through its
 //! teardown. Among the three, only a second SIGINT ends a hung start
-//! at once. SIGKILL ends it regardless, and a signal with no handler,
-//! such as SIGQUIT, ends it by its default action. Under an ignored
+//! at once. SIGKILL ends it regardless. A SIGQUIT that is not ignored
+//! has no handler and ends it by its default action. Under an ignored
 //! SIGINT, no session signal ends a hung start at once. The rule is
 //! fixed, not a config value (`docs/architecture.md`).
 //!
@@ -41,12 +41,8 @@ use nix::sys::signal::{SigSet, SigmaskHow, Signal, sigprocmask};
 /// only wakes the source. Only SIGINT arms the forced exit: a first
 /// SIGINT arms it, and a second SIGINT ends the process at once with
 /// status 130, and skips the teardown. SIGTERM and SIGHUP never arm or
-/// force it, however many arrive. In a hung start, where the loop never
-/// runs, none of the three ends the session through its teardown.
-/// Among the three, only a second SIGINT ends a hung start at once.
-/// SIGKILL ends it regardless. A signal with no handler, such as
-/// SIGQUIT, ends it by its default action. Under an ignored SIGINT, no
-/// session signal ends a hung start at once.
+/// force it, however many arrive. In a hung start, see the
+/// crate-level documentation above.
 ///
 /// A signal that the parent left ignored gets no handler and no event.
 /// It stays ignored for the process and for every child. A child
