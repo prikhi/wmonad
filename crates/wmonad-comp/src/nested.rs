@@ -17,7 +17,7 @@ use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::winit::{self, WinitEvent, WinitGraphicsBackend};
 use smithay::desktop::space::render_output;
 use smithay::output::Output;
-use smithay::reexports::calloop::{EventSource, LoopHandle};
+use smithay::reexports::calloop::{Error as LoopError, EventSource, LoopHandle};
 use smithay::reexports::winit::dpi::LogicalSize;
 use smithay::reexports::winit::window::WindowAttributes;
 use smithay::utils::Transform;
@@ -25,7 +25,7 @@ use tracing::{info, trace, warn};
 
 use crate::chords::{ReservedChords, parse_mod};
 use crate::error::{BackendError, NestedError, NestedModError};
-use crate::log::FailureWake;
+use crate::log::{FailureWake, StreakEnded, StreakLog};
 use crate::outputs::REFRESH_MHZ;
 use crate::protocols::output::output_period;
 use crate::serve::{self, Wiring, serve};
@@ -113,6 +113,7 @@ pub fn run(
     let failures = Rc::new(FailureWake::new(
         &handle,
         std::sync::Arc::clone(&wake_clock),
+        DRAW_FAILURES,
     ));
     let mut drawing = Drawing {
         damage: OutputDamageTracker::from_output(&output),
@@ -327,6 +328,28 @@ impl Drawing {
     }
 }
 
+/// The nested backend's lines for its runs of draw failures, logged
+/// here so they carry its target beside each run's first failure.
+const DRAW_FAILURES: StreakLog = StreakLog {
+    ended: log_draw_run_ended,
+    wake_failed: warn_draw_wake_failed,
+};
+
+/// Log a run of nested draw failures that ended, with its count.
+fn log_draw_run_ended(run: &StreakEnded) {
+    info!(
+        site = %run.site,
+        failures = run.failures,
+        "a run of nested draw failures ended"
+    );
+}
+
+/// Warn that the wake for a run of draw failures to end could not be
+/// armed.
+fn warn_draw_wake_failed(err: &LoopError) {
+    warn!(error = %err, "could not wake for a run of nested draw failures to end");
+}
+
 /// Draw what changed on the nested output and tell clients a frame passed.
 /// A frame with no damage is not shown, so it does not wait for the host's
 /// vertical blank. Each frame logs, at trace, how long drawing and showing
@@ -405,8 +428,8 @@ mod tests {
     use smithay::utils::Transform;
 
     use super::{
-        Drawing, chords_from, end_runs_at_exit, fastest_refresh, schedule_next_frame,
-        warn_next_frame,
+        DRAW_FAILURES, Drawing, chords_from, end_runs_at_exit, fastest_refresh,
+        schedule_next_frame, warn_next_frame,
     };
     use crate::chords::{ModError, Mods, ReservedChords};
     use crate::clock::Clock;
@@ -423,7 +446,7 @@ mod tests {
         let clock = FakeClock::default();
         let event_loop = EventLoop::try_new().expect("make an event loop");
         let dyn_clock: Arc<dyn Clock> = Arc::new(clock.clone());
-        let wake = FailureWake::new(&event_loop.handle(), dyn_clock);
+        let wake = FailureWake::new(&event_loop.handle(), dyn_clock, DRAW_FAILURES);
         (event_loop, wake, clock)
     }
 
@@ -451,7 +474,7 @@ mod tests {
         hub.ring()
             .iter()
             .map(|record| record.draft().clone())
-            .filter(|draft| draft.message == "a run of failures ended")
+            .filter(|draft| draft.message == "a run of nested draw failures ended")
             .collect()
     }
 
@@ -474,6 +497,7 @@ mod tests {
         let failures = Rc::new(FailureWake::new(
             &event_loop.handle(),
             Arc::new(clock.clone()),
+            DRAW_FAILURES,
         ));
         let drawing = Drawing {
             damage: OutputDamageTracker::new((1920, 1080), 1.0, Transform::Normal),
@@ -500,6 +524,11 @@ mod tests {
             let ended = ended_runs(hub);
             assert_eq!(ended.len(), 1, "the run ends once the second passes");
             assert_eq!(ended[0].level, Level::Info);
+            assert_eq!(
+                ended[0].target.as_str(),
+                "comp.nested",
+                "the count logs under the nested backend's target, beside its first failure"
+            );
             assert_eq!(
                 field(&ended[0], "site"),
                 Some(&Value::Text("draw".to_owned()))

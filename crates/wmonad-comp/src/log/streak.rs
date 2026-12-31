@@ -18,7 +18,9 @@
 //! streak, arms a [`ClockTimer`] wake for the next deadline on each
 //! failure, logs each run's count when the wake, a turn's check or
 //! teardown ends it, and warns once per run when arming the wake
-//! itself fails.
+//! itself fails. The caller gives it those lines as a [`StreakLog`],
+//! so they log under the caller's own target, beside its first
+//! failure's line.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -27,15 +29,24 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use smithay::reexports::calloop::{Error as LoopError, LoopHandle};
-use tracing::warn;
-
 use crate::clock::Clock;
 use crate::wm::clock_timer::ClockTimer;
+use smithay::reexports::calloop::{Error as LoopError, LoopHandle};
 
 /// How long a run of failures at one log site stays open with no
 /// repeat: a second.
 pub const FAILURE_QUIET: Duration = Duration::from_secs(1);
+
+/// The lines a [`FailureWake`] logs, written in the caller's module so
+/// they carry its target: a filter that shows a site's first failure
+/// shows its count too.
+#[derive(Clone, Copy, Debug)]
+pub struct StreakLog {
+    /// Log one run that ended, with its site and count.
+    pub ended: fn(&StreakEnded),
+    /// Warn that the wake for a run's end could not be armed.
+    pub wake_failed: fn(&LoopError),
+}
 
 /// One run of failures at one log site, ended by [`FailureStreak::check`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,6 +165,7 @@ pub struct FailureWake<D: 'static> {
     /// warns, repeats are counted, and the run ends like any other.
     wake_streak: Rc<RefCell<FailureStreak>>,
     timer: ClockTimer<D>,
+    log: StreakLog,
 }
 
 impl<D: 'static> fmt::Debug for FailureWake<D> {
@@ -171,15 +183,20 @@ impl<D: 'static> Clone for FailureWake<D> {
             streak: Rc::clone(&self.streak),
             wake_streak: Rc::clone(&self.wake_streak),
             timer: self.timer.clone(),
+            log: self.log,
         }
     }
 }
 
 impl<D: 'static> FailureWake<D> {
-    /// A wake with no runs, timing its streaks on `clock`. The wake
-    /// reads the same clock as the streaks, so it fires at their
-    /// deadlines.
-    pub(crate) fn new(handle: &LoopHandle<'static, D>, clock: Arc<dyn Clock>) -> Self {
+    /// A wake with no runs, timing its streaks on `clock` and logging
+    /// through `log`. The wake reads the same clock as the streaks, so
+    /// it fires at their deadlines.
+    pub(crate) fn new(
+        handle: &LoopHandle<'static, D>,
+        clock: Arc<dyn Clock>,
+        log: StreakLog,
+    ) -> Self {
         let streak = Rc::new(RefCell::new(FailureStreak::new(Arc::clone(&clock))));
         let wake_streak = Rc::new(RefCell::new(FailureStreak::new(Arc::clone(&clock))));
         let timer_streak = Rc::clone(&streak);
@@ -187,7 +204,7 @@ impl<D: 'static> FailureWake<D> {
         let timer = ClockTimer::new(handle, clock, move |_, _| {
             let mut ended = timer_streak.borrow_mut().check();
             ended.extend(timer_wake.borrow_mut().check());
-            log_ended(ended);
+            log_ended(log, &ended);
             let first = timer_streak.borrow().next_deadline();
             let second = timer_wake.borrow().next_deadline();
             first
@@ -200,6 +217,7 @@ impl<D: 'static> FailureWake<D> {
             streak,
             wake_streak,
             timer,
+            log,
         }
     }
 
@@ -225,10 +243,7 @@ impl<D: 'static> FailureWake<D> {
     /// one line a frame.
     fn warn_wake(&self, err: &LoopError) {
         if self.wake_streak.borrow_mut().failed("wake") {
-            warn!(
-                error = %err,
-                "could not wake for a run of failures to end"
-            );
+            (self.log.wake_failed)(err);
         }
     }
 
@@ -236,7 +251,7 @@ impl<D: 'static> FailureWake<D> {
     pub(crate) fn check(&self) {
         let mut ended = self.streak.borrow_mut().check();
         ended.extend(self.wake_streak.borrow_mut().check());
-        log_ended(ended);
+        log_ended(self.log, &ended);
     }
 
     /// End every open run and log each with its count, at teardown,
@@ -245,18 +260,14 @@ impl<D: 'static> FailureWake<D> {
         self.timer.cancel();
         let mut ended = self.streak.borrow_mut().end_all();
         ended.extend(self.wake_streak.borrow_mut().end_all());
-        log_ended(ended);
+        log_ended(self.log, &ended);
     }
 }
 
-/// Log each ended run once, with its count.
-fn log_ended(ended: Vec<StreakEnded>) {
+/// Log each ended run once, with its count, through `log`.
+fn log_ended(log: StreakLog, ended: &[StreakEnded]) {
     for run in ended {
-        tracing::info!(
-            site = %run.site,
-            failures = run.failures,
-            "a run of failures ended"
-        );
+        (log.ended)(run);
     }
 }
 
@@ -369,6 +380,20 @@ mod tests {
         );
     }
 
+    /// The lines a test's wake logs, as a caller's module writes them.
+    const TEST_LOG: super::StreakLog = super::StreakLog {
+        ended: |run| {
+            tracing::info!(
+                site = %run.site,
+                failures = run.failures,
+                "a run of failures ended"
+            );
+        },
+        wake_failed: |err| {
+            tracing::warn!(error = %err, "could not wake for a run of failures to end");
+        },
+    };
+
     #[test]
     fn warn_wake_warns_once_per_run_of_arm_failures() {
         use smithay::reexports::calloop::{Error as LoopError, EventLoop};
@@ -381,7 +406,7 @@ mod tests {
         capturing("info", clock.clone(), |hub| {
             let event_loop: EventLoop<'static, ()> =
                 EventLoop::try_new().expect("make an event loop");
-            let wake = FailureWake::new(&event_loop.handle(), Arc::new(clock.clone()));
+            let wake = FailureWake::new(&event_loop.handle(), Arc::new(clock.clone()), TEST_LOG);
             let warned = |seen: &crate::log::Hub| {
                 seen.ring()
                     .iter()
