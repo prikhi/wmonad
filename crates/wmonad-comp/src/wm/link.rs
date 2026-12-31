@@ -10,6 +10,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use smithay::reexports::calloop::LoopHandle;
 use tracing::{debug, info, info_span, warn};
@@ -19,6 +20,7 @@ use wmonad_proto::generated::session::{Event, SessionStartFacts};
 use wmonad_proto::generated::windows::{Changed, Closed, Opened, Props};
 
 use super::WmOutput;
+use super::clock_timer::ClockTimer;
 use super::cycle::CycleCounter;
 use super::deadline::Deadlines;
 use super::exchange::Agreed;
@@ -77,10 +79,9 @@ pub(crate) struct WmLink {
     /// Whether the compositor ended the joined WM for a fault it saw, so
     /// that the WM's exit raises no diagnostic of its own.
     pub(crate) ended_here: bool,
-    /// What happened to the joined WM's connection, in the user's words,
-    /// when it closed or failed and the compositor stopped the WM: its
-    /// exit then says whether the stop ended it.
-    pub(crate) closed: Option<String>,
+    /// The joined WM whose connection closed or failed, while the
+    /// compositor waits for it to exit by itself.
+    pub(crate) closing: Option<Closing>,
 }
 
 impl WmLink {
@@ -105,7 +106,7 @@ impl WmLink {
             deadlines: Deadlines::default(),
             restarts: RestartPolicy::default(),
             ended_here: false,
-            closed: None,
+            closing: None,
         }
     }
 }
@@ -261,6 +262,7 @@ impl Comp {
         stop: Option<WmStop>,
     ) {
         let clock = Arc::clone(&self.wm.clock);
+        let closing = handle.clone();
         let open = WmSession::open(
             handle,
             agreed,
@@ -271,27 +273,26 @@ impl Comp {
                 saved: self.wm.saved.clone(),
                 deadlines: self.wm.deadlines,
             },
-            |report, session: &mut Session| match report {
+            move |report, session: &mut Session| match report {
                 SessionReport::Commands { seq, commands } => session.comp.apply(seq, commands),
                 SessionReport::Log(batch) => session.comp.merge_wm_log(batch),
                 // A WM whose session ended is ended too, so one that
                 // ignores its socket's end still exits, and the
                 // supervisor starts it again. A session that ended for a
-                // fault the compositor saw, not for the WM's socket closing
-                // or failing as a WM that dies leaves it, raises what it
-                // saw, and the WM's end then raises nothing more.
+                // fault the compositor saw raises what it saw, and the
+                // WM's end then raises nothing more. A WM that dies closes
+                // its socket too, so one whose socket closed or failed is
+                // stopped only once [`CLOSE_GRACE`] passed with it alive.
                 SessionReport::Ended(why) => {
                     session.comp.wm.session = None;
                     session.comp.wm.log.ended();
                     if let Some(ended) = session.comp.wm.stop.take() {
                         if matches!(why, SessionEnd::Closed | SessionEnd::Io(_)) {
-                            // A WM that dies closes its socket too, so
-                            // its exit says whether this stop ended it.
-                            session.comp.wm.closed = Some(why.for_user());
+                            session.comp.await_exit(&closing, why.for_user(), ended);
                         } else {
                             session.comp.wm_ended(&why.for_user());
+                            ended.stop();
                         }
-                        ended.stop();
                     }
                 }
             },
@@ -333,14 +334,17 @@ impl Comp {
     }
 }
 
-/// Whether `status` is that of a WM that the compositor's stop ended:
-/// by SIGTERM, or by SIGKILL once its grace passed.
-fn stopped_by_signal(status: std::process::ExitStatus) -> bool {
-    use std::os::unix::process::ExitStatusExt;
-    status.signal().is_some_and(|signal| {
-        signal == rustix::process::Signal::TERM.as_raw()
-            || signal == rustix::process::Signal::KILL.as_raw()
-    })
+/// How long a joined WM whose connection closed or failed has to exit by
+/// itself before the compositor stops it: ADR 0034's grace of 500 ms.
+pub(crate) const CLOSE_GRACE: Duration = Duration::from_millis(500);
+
+/// A joined WM whose connection closed or failed, waited on for
+/// [`CLOSE_GRACE`]: what happened to its connection, its stop, and the
+/// timer that stops it once the grace passes.
+pub(crate) struct Closing {
+    saw: String,
+    stop: WmStop,
+    timer: ClockTimer<Session>,
 }
 
 /// A window's opening, for the WM.
@@ -361,6 +365,35 @@ fn props_of(names: WindowNames) -> Props {
 }
 
 impl Comp {
+    /// Wait [`CLOSE_GRACE`] on the compositor's clock for the joined WM,
+    /// whose connection closed or failed as it `saw`, to exit. One that
+    /// exits by then exited by itself. Once the grace passes with the WM
+    /// alive, the compositor raises what it saw and stops it with `stop`.
+    fn await_exit(&mut self, handle: &LoopHandle<'static, Session>, saw: String, stop: WmStop) {
+        let due = self.wm.clock.mono().saturating_add(CLOSE_GRACE);
+        let timer = ClockTimer::new(
+            handle,
+            Arc::clone(&self.wm.clock),
+            move |session: &mut Session, now| {
+                if now < due {
+                    return Some(due);
+                }
+                if let Some(closing) = session.comp.wm.closing.take() {
+                    session.comp.wm_ended(&closing.saw);
+                    closing.stop.stop();
+                }
+                None
+            },
+        );
+        if let Err(err) = timer.arm(due) {
+            warn!(%err, "could not time the WM's grace after its connection ended; stopping it");
+            self.wm_ended(&saw);
+            stop.stop();
+            return;
+        }
+        self.wm.closing = Some(Closing { saw, stop, timer });
+    }
+
     /// Raise the diagnostic of a joined WM the compositor ends because of
     /// what it `saw`, and mark the WM's coming exit as ended here.
     fn wm_ended(&mut self, saw: &str) {
@@ -409,25 +442,20 @@ impl Comp {
             move |report, session: &mut Session| match report {
                 Supervised::Joined(joined) => {
                     session.comp.wm.ended_here = false;
-                    session.comp.wm.closed = None;
                     session
                         .comp
                         .join_wm(&joining, joined.agreed, Some(joined.stop));
                 }
-                // A WM the compositor ended for a fault raised its
-                // diagnostic then. One whose connection closed or failed
-                // and that the compositor's stop then ended was stopped
-                // here. Any other exited by itself.
+                // A WM the compositor stopped raised its diagnostic
+                // then. One that exits within the grace after its
+                // connection closed, or with no stop at all, exited by
+                // itself.
                 Supervised::Exited(status) => {
-                    let closed = session.comp.wm.closed.take();
-                    let policy = session.comp.wm.restarts;
-                    if std::mem::take(&mut session.comp.wm.ended_here) {
-                    } else if let Some(saw) = closed.filter(|_| stopped_by_signal(status)) {
-                        session
-                            .comp
-                            .diagnostics
-                            .raise(crate::diag::wm_ended(&saw, policy));
-                    } else {
+                    if let Some(closing) = session.comp.wm.closing.take() {
+                        closing.timer.cancel();
+                    }
+                    if !std::mem::take(&mut session.comp.wm.ended_here) {
+                        let policy = session.comp.wm.restarts;
                         session
                             .comp
                             .diagnostics

@@ -293,14 +293,59 @@ fn waits_a_wm_the_compositor_ends_for_a_bad_frame_is_listed_as_ended_not_exited(
     );
 }
 
+/// The `version` request.
+const VERSION: &str = r#"{"request":"version"}"#;
+
+/// The diagnostic of a supervised `wm` that joins, closes its connection
+/// and stays alive, raised once the compositor's grace for its exit passed
+/// on a fake clock. Nothing is raised while the grace runs. With `killed`,
+/// the WM outlives SIGTERM too, and the kill's grace is moved past. Either
+/// way the WM ends: the supervisor starts the next, which joins.
+#[track_caller]
+fn stopped_after_the_grace(wm: WmCommand, killed: bool) -> Value {
+    let clock = FakeClock::at(Timestamp::UNIX_EPOCH);
+    let mut fixture = Fixture::with_clock(clock.clone());
+    fixture.headless.supervise_wm(wm);
+    let mut control = fixture.connect();
+    control.wait_joined(&mut fixture.headless);
+    until_filled("the WM's connection to end", &mut None, |ended| {
+        let reply = control.ask(&mut fixture.headless, VERSION);
+        if reply["wm"].is_null() {
+            *ended = Some(());
+        }
+    });
+    assert_eq!(
+        control.ask(&mut fixture.headless, ERRORS)["diagnostics"],
+        json!([]),
+        "the diagnostics while the grace runs"
+    );
+    // Past the compositor's 500 ms grace for the WM's exit.
+    clock.advance(Duration::from_millis(600));
+    let entry = until_filled("the stop's diagnostic", &mut None, |got| {
+        let reply = control.ask(&mut fixture.headless, ERRORS);
+        *got = reply["diagnostics"]
+            .as_array()
+            .and_then(|listed| listed.first().cloned());
+    });
+    if killed {
+        // Past the 500 ms grace from SIGTERM to SIGKILL.
+        clock.advance(Duration::from_millis(600));
+    }
+    control.wait_joined(&mut fixture.headless);
+    entry
+}
+
 #[test]
 fn waits_a_wm_that_closes_its_socket_and_stays_is_listed_as_stopped() {
-    // None of the three starts is listed as exiting by itself.
-    let what =
-        stopped_three_times(FakeWmProgram::joins_then_closes(vec![version(MAJOR, 0)]).command());
-    let what = what.as_str();
+    let entry = stopped_after_the_grace(
+        FakeWmProgram::joins_then_closes(vec![version(MAJOR, 0)]).command(),
+        false,
+    );
+    assert_eq!(entry["code"], "WMONAD-0004");
+    assert_eq!(entry["count"], 1);
     // The compositor reads the close, or fails to write to it first:
     // either way the connection ended while the WM ran.
+    let what = entry["what"].as_str().unwrap_or_default();
     assert_contains!(
         "what the stopped diagnostic says",
         "The compositor stopped the WM, because the WM",
@@ -310,6 +355,77 @@ fn waits_a_wm_that_closes_its_socket_and_stays_is_listed_as_stopped() {
         "what the stopped diagnostic says",
         "connection to the compositor",
         what
+    );
+}
+
+#[test]
+fn waits_a_wm_that_closes_and_exits_with_a_status_on_sigterm_is_listed_as_stopped() {
+    let entry = stopped_after_the_grace(
+        FakeWmProgram::joins_then(
+            vec![version(MAJOR, 0)],
+            "trap 'kill $!; exit 7' TERM; exec 0<&-; sleep 30 & wait",
+        )
+        .command(),
+        false,
+    );
+    assert_eq!(entry["code"], "WMONAD-0004");
+    assert_eq!(entry["count"], 1);
+}
+
+#[test]
+fn waits_a_wm_that_closes_and_ignores_sigterm_is_stopped_with_sigkill() {
+    let entry = stopped_after_the_grace(
+        FakeWmProgram::joins_then(
+            vec![version(MAJOR, 0)],
+            "trap '' TERM; exec 0<&-; exec sleep 30",
+        )
+        .command(),
+        true,
+    );
+    assert_eq!(entry["code"], "WMONAD-0004");
+}
+
+/// The one diagnostic once the supervisor gave up on a WM that joins and
+/// then runs `rest`, each of its three times, on a clock that stands still.
+#[track_caller]
+fn exited_three_times(rest: &str) -> Value {
+    let mut fixture = Fixture::with_clock(FakeClock::at(Timestamp::UNIX_EPOCH));
+    fixture
+        .headless
+        .supervise_wm(FakeWmProgram::joins_then(vec![version(MAJOR, 0)], rest).command());
+    let entry = only_entry(&mut fixture);
+    assert_eq!(entry["code"], "WMONAD-0001");
+    assert_eq!(entry["count"], 3);
+    entry
+}
+
+#[test]
+fn waits_a_wm_killed_from_outside_is_listed_as_exited() {
+    let entry = exited_three_times("kill -KILL $$");
+    assert_contains!(
+        "what the exit diagnostic says",
+        "signal: 9",
+        entry["what"].as_str().unwrap_or_default()
+    );
+}
+
+#[test]
+fn waits_a_wm_terminated_from_outside_is_listed_as_exited() {
+    let entry = exited_three_times("kill -TERM $$");
+    assert_contains!(
+        "what the exit diagnostic says",
+        "signal: 15",
+        entry["what"].as_str().unwrap_or_default()
+    );
+}
+
+#[test]
+fn waits_a_wm_that_closes_and_exits_with_a_status_within_the_grace_is_listed_as_exited() {
+    let entry = exited_three_times("trap 'exit 9' TERM; exec 0<&-; exit 7");
+    assert_contains!(
+        "what the exit diagnostic says",
+        "exit status: 7",
+        entry["what"].as_str().unwrap_or_default()
     );
 }
 
