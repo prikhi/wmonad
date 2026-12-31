@@ -614,6 +614,7 @@ mod tests {
     use test_assert::assert_ok;
     use wmonad_test_support::fs::make_dir;
     use wmonad_test_support::socket::{listen_at, short_temp_dir};
+    use wmonad_test_support::turns::finished;
 
     use super::SessionWatch;
 
@@ -623,9 +624,7 @@ mod tests {
     #[track_caller]
     fn waits_after(reached: bool) -> Vec<OsString> {
         let runtime = short_temp_dir();
-        let dir = runtime.path().join("wmonad");
-        let mut watch = assert_ok!("the watch", SessionWatch::new(&dir));
-        make_dir(&dir, 0o700);
+        let (dir, mut watch) = watched_before_its_folder(runtime.path());
         let _session = assert_ok!(
             "the session's socket",
             listen_at(&dir.join("wayland-1.sock"))
@@ -655,18 +654,36 @@ mod tests {
     }
 
     #[test]
-    fn next_session_reads_two_sockets_made_after_the_watch_started() {
+    fn waits_next_session_reads_two_sockets_made_after_the_watch_started() {
         // Both sockets are made before the wait reads, so the wait's one
-        // read holds both events and reads past the first.
-        let runtime = short_temp_dir();
-        let dir = runtime.path().join("wmonad");
-        let mut watch = assert_ok!("the watch", SessionWatch::new(&dir));
+        // read holds both events and reads past the first. The wait blocks,
+        // so it runs under the test's own deadline.
+        finished(
+            "the next session after two sockets",
+            || {
+                let runtime = short_temp_dir();
+                let (dir, mut watch) = watched_before_its_folder(runtime.path());
+                assert_eq!(watch.scan_if_newly_watched(), Vec::<OsString>::new());
+                // Both listeners live until the end, so the wait finds a
+                // session that answers.
+                let _sockets: Vec<_> = ["wayland-1.sock", "wayland-2.sock"]
+                    .into_iter()
+                    .map(|name| assert_ok!("a session's socket", listen_at(&dir.join(name))))
+                    .collect();
+                let _stream = assert_ok!("the next session", watch.next_session());
+            },
+            || "the watch had found no session".to_owned(),
+        );
+    }
+
+    /// The control folder under `runtime` and a watch on it, started
+    /// before the folder existed, with the folder made after it.
+    #[track_caller]
+    fn watched_before_its_folder(runtime: &std::path::Path) -> (std::path::PathBuf, SessionWatch) {
+        let dir = runtime.join("wmonad");
+        let watch = assert_ok!("the watch", SessionWatch::new(&dir));
         make_dir(&dir, 0o700);
-        assert_eq!(watch.scan_if_newly_watched(), Vec::<OsString>::new());
-        for name in ["wayland-1.sock", "wayland-2.sock"] {
-            let _socket = assert_ok!("the session's socket", listen_at(&dir.join(name)));
-        }
-        let _stream = assert_ok!("the next session", watch.next_session());
+        (dir, watch)
     }
 
     #[test]
