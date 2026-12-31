@@ -574,14 +574,16 @@ A manage cycle is one round of these messages:
 - `ManageStart{seq, now, events}` (compositor to WM) carries every event
   since the last cycle. Events include windows opened, closed or changed,
   requests such as fullscreen, bound keys, outputs and timers. Today they
-  are windows, output connections and the clock record. Requests come
-  with #48, bound keys
-  with #51 (both M1) and timers with #404.
+  are windows, output connections, the clock record, and each window the
+  user moves the pointer into or clicks. Requests come with #48, bound
+  keys with #51 (both M1) and timers with #404. A `ManageStart` also says
+  where the pointer is.
 - `ManageFinish{seq, commands}` (WM to compositor) carries every
   decision: configure sizes, focus, close, the bind table, the saved state
-  and the status record. Today it carries sizes, borders, raises and the
-  saved state. Focus comes with #47, close with #52 and the bind table
-  with #51 (all M1), and the status record with #79 (M3). The cycle's
+  and the status record. Today it carries sizes, borders, raises, the
+  keyboard focus, pointer warps and the saved state. Close comes with #52
+  and the bind table with #51 (both M1), and the status record with #79
+  (M3). The cycle's
   log records, when there are any, follow it in up to four `LogBatch`
   frames. The WM's loop never waits
   to queue a batch: one that finds no slot left free for the next answer
@@ -624,7 +626,24 @@ The compositor is to match keys against the WM's bind table (#51, M1),
 so the WM never sees what the user types.
 
 Commands are absolute ("geometry is X"). So they are idempotent: applying
-one twice has the same result as applying it once.
+one twice has the same result as applying it once. A pointer warp is the
+one exception, so an answer carries a warp only in the cycle that moved
+the focus.
+
+The WM owns the keyboard focus. Each answer's `Focus` command names the
+window that gets the keyboard, or none. The compositor tells the WM of
+each window the user moves the pointer into and each window the user
+clicks. A warp, or a window that a layout moves under a still pointer, is
+no enter. This is fixed: the WM hears only what the user did. So a WM
+that warps the pointer never hears its own warp as an enter. In the same
+way, xmonad's `clearEvents enterWindowMask` drops the enters that its
+own layout makes. A click on a window that does not have the keyboard
+reaches its program, unless the last `Focus` says that a click only
+focuses. The
+compositor decides that as the click comes, since it cannot wait for the
+WM. With no WM joined, or one whose version lacks the command, the
+compositor keeps its own rule: a new window and a clicked window take
+the keyboard, and a click raises its window.
 
 The transport is a `SOCK_STREAM` socketpair (ADR 0034):
 
@@ -652,8 +671,9 @@ versions it speaks, and the compositor's `HelloAck` names the one they
 agree on. Messages are grouped into families by subject:
 **windows, outputs, input, status, session, log**. A family is a
 namespace in the schema. It has no version of its own. The schema holds
-windows, outputs, session and log today. Input comes with the bound
-keys of #51 (M1) and status with #79 (M3).
+windows, outputs, input, session and log today. Input holds the keyboard
+focus and the pointer, and the bound keys of #51 (M1) join it. Status
+comes with #79 (M3).
 
 A minor version adds optional fields, messages, enum values or oneof
 variants. Every element records the minor it arrived in, its `since`.
@@ -689,11 +709,14 @@ build always match. The first package update in daily use that leaves a
 mismatched compositor and WM reopens this.
 
 A library call that needs a newer minor than the one agreed returns a
-typed "unsupported" result and logs once. Today the runtime leaves out
-of its answer each command the agreed minor lacks, and logs that once. No
-library call has a result to type yet, since every command is in minor
-0. The typed result comes with the first command a later minor adds
-(#47, M1).
+typed "unsupported" result and logs once. No library call needs it yet.
+The focus and warp commands of minor 3 are no library call's result: the
+core derives them from the model each cycle. So the runtime leaves out
+of its answer each command the agreed minor lacks, and logs that once.
+The model still moves as if the command applied, and an older compositor
+gives the keyboard to each new and clicked window itself. The typed
+result comes with the first library call whose effect only a newer minor
+can carry.
 
 **Releases and versions.** Until the first Hackage upload, the major
 version is `0.0`, which marks a build as not ready for others. Each
@@ -1134,6 +1157,30 @@ one's windows in the order it shows them. These rules are fixed:
   left by the same keys.
 - When the nearness picks nothing, nothing changes, so a key pressed at
   an edge does no harm.
+
+The pointer moves the focus as `configFocusStyle` says, a named choice
+(ADR 0015) given what the user did, an enter or a click, and what the
+window's program reports. The default, `focusOnEnter`, focuses the
+window the pointer enters and a clicked one, as xmonad's
+`focusFollowsMouse = True` does (#47 comment 8085581390).
+`focusOnClick` focuses only a clicked window. The window takes the focus
+as `focusShown` gives it: its output takes the output focus and points
+at a shown tag that holds it. Whether the click that focuses a window
+reaches its program is `configFocusClick`. The default, `ClickPasses`,
+passes it, as KDE's KWin does, and `ClickJustFocuses` keeps it, as
+xmonad's default does.
+
+Where the pointer goes when the focus moves without it is `configWarp`,
+a named choice (ADR 0015). It is given where the pointer is and the
+focused window's rectangle, or the output's when it shows none. It is
+also told whether the focus moved to another output. The default,
+`noWarp`, never moves it, as xmonad's and awesome's defaults do. `warpInto` is xmonad-contrib's
+`updatePointer`, `onOutputChange` keeps a warp for a move to another
+output, and `followOutputFocus` is
+`onOutputChange (warpInto (0.5, 0.65) (0.25, 0.25))`. A pointer enter or
+click, a restored state and the session's start never warp. This is
+fixed, so that a warp can never start a loop of enters. A config cannot
+set `configFocusStyle`, `configFocusClick` or `configWarp` yet (#52).
 
 Config code reads the model through `WMonad.Model`, which exports no
 lens and no constructor of a stored record (ADR 0028). A tag exists when
