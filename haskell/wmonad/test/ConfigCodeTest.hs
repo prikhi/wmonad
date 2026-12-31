@@ -10,10 +10,8 @@ module ConfigCodeTest (tests) where
 import BadConfigs (rawField, rawInside, rawPositional)
 import Control.Exception (AsyncException (ThreadKilled), ErrorCall (ErrorCall), SomeException, TypeError (TypeError), evaluate, fromException, throw, try)
 import Data.Foldable (for_)
-import Data.Maybe (listToMaybe)
 import Data.Text qualified as Text
-import Data.Word (Word32)
-import GHC.Stack (HasCallStack, callStack, getCallStack, srcLocStartLine)
+import GHC.Stack (callStack)
 import Test.Assert (assertContains, assertEndsWith, assertJust, assertLeft, assertNothing, withDetail)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
@@ -22,7 +20,7 @@ import WMonad.Core.ChoiceName (mkChoiceName)
 import WMonad.Core.ConfigCode
 import WMonad.Core.Layout (Framing (Framing, framingAlone, framingFullscreen, framingOutputs), Rect (Rect), Shape (Tiles), arrange, borders, bordersPick, layout, mirror, mkLayoutName)
 import WMonad.Core.Log (Location (locationFile, locationLine))
-import WMonad.Test (tiling, valid)
+import WMonad.Test (madeAt, tiling, valid)
 
 tests :: TestTree
 tests =
@@ -35,12 +33,6 @@ tests =
         , testCase "a subject reads as the layout or the kind of choice, and its name" subjects
         , testCase "the config holds no raw function, and a record that holds one does not compile" rawFunctions
         ]
-
-{- | The value, and the line of the call: write the value on the line of
-the call, so the line is where the value was made.
--}
-madeAt :: (HasCallStack) => a -> (a, Word32)
-madeAt value = (value, maybe 0 (fromIntegral . srcLocStartLine . snd) (listToMaybe (getCallStack callStack)))
 
 -- | What forcing the value whole throws, as config code's blame.
 blamedOf :: a -> (a -> ()) -> IO (Maybe Blamed)
