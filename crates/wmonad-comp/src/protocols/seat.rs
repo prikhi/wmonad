@@ -218,7 +218,9 @@ impl Comp {
     /// which window the user clicked, and stays from that window's program
     /// when the WM's last `Focus` says a click there only focuses; its
     /// release stays too. With no such WM, the press raises the window
-    /// under the pointer and gives it the keyboard.
+    /// under the pointer and gives it the keyboard. The release that ends
+    /// a drag gives the pointer to the surface now under it, which tells
+    /// the WM of no enter.
     pub(crate) fn pointer_button(&mut self, button: u32, state: ButtonState, time: InputTime) {
         let Some(pointer) = self.seat.get_pointer() else {
             return;
@@ -248,6 +250,7 @@ impl Comp {
         } else if state == ButtonState::Released && self.focusing.release_swallowed(button) {
             return;
         }
+        let grabbed = pointer.is_grabbed();
         pointer.button(
             self,
             &ButtonEvent {
@@ -258,5 +261,8 @@ impl Comp {
             },
         );
         pointer.frame(self);
+        if grabbed && !pointer.is_grabbed() {
+            self.pointer_settled();
+        }
     }
 }

@@ -121,6 +121,11 @@ pub struct Seen {
     pub buttons_released: Vec<u32>,
     /// How many pointer motions its surfaces heard.
     pub motions: usize,
+    /// The surface the pointer is over, as the last `enter` or `leave`
+    /// of the pointer said.
+    pub pointer_focus: Option<wl_surface::WlSurface>,
+    /// The surface the pointer was over at each button press, in order.
+    pub pressed_on: Vec<Option<wl_surface::WlSurface>>,
 }
 
 impl Seen {
@@ -261,19 +266,22 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Seen {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_pointer::Event::Motion { .. } = event {
-            state.motions += 1;
-        }
-        if let wl_pointer::Event::Button {
-            button,
-            state: WEnum::Value(pressed),
-            ..
-        } = event
-        {
-            match pressed {
-                wl_pointer::ButtonState::Pressed => state.buttons.push(button),
+        match event {
+            wl_pointer::Event::Motion { .. } => state.motions += 1,
+            wl_pointer::Event::Enter { surface, .. } => state.pointer_focus = Some(surface),
+            wl_pointer::Event::Leave { .. } => state.pointer_focus = None,
+            wl_pointer::Event::Button {
+                button,
+                state: WEnum::Value(pressed),
+                ..
+            } => match pressed {
+                wl_pointer::ButtonState::Pressed => {
+                    state.buttons.push(button);
+                    state.pressed_on.push(state.pointer_focus.clone());
+                }
                 _ => state.buttons_released.push(button),
-            }
+            },
+            _ => {}
         }
     }
 }

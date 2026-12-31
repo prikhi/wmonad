@@ -637,7 +637,9 @@ each window the user moves the pointer into and each window the user
 clicks. A warp is no enter. Neither is a window that a layout moves or
 opens under a still pointer, or one that its program draws at a new size
 there. A move with a button held is no enter either, also when the
-click that started it only focused. This is fixed: the WM hears only
+click that started it only focused. The release that ends a drag gives
+the pointer to the window now under it, with no enter, so the next
+click reaches that window's program. This is fixed: the WM hears only
 what the user did. So a WM that warps the pointer never hears its own
 warp as an enter. In the same way, xmonad's `clearEvents
 enterWindowMask` drops the enters that its own layout makes. A click on

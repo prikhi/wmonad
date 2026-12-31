@@ -516,3 +516,49 @@ fn waits_a_window_that_opens_under_a_still_pointer_is_no_enter() {
     two.move_pointer(300.0, 50.0);
     assert_eq!(two.heard(), vec![entered(third.id)]);
 }
+
+#[test]
+fn waits_a_click_after_a_drag_reaches_the_window_the_drag_ended_over() {
+    let mut two = two_windows_at(MINOR);
+    assert_eq!(two.press_at(50.0), vec![clicked(two.left.id)]);
+    two.move_pointer(550.0, 50.0);
+    two.release();
+    assert!(
+        two.heard_nothing(),
+        "the release over the window the drag ended in"
+    );
+    assert_eq!(
+        two.client.seen().pointer_focus.as_ref(),
+        Some(&two.right.window.surface),
+        "the pointer's surface after the release"
+    );
+    two.click();
+    assert_eq!(two.heard(), vec![clicked(two.right.id)]);
+    assert_eq!(
+        two.client.seen().pressed_on.last(),
+        Some(&Some(two.right.window.surface.clone())),
+        "the surface the click after the drag reached"
+    );
+}
+
+#[test]
+fn waits_a_click_after_a_drag_whose_window_moved_away_reaches_no_window() {
+    let mut two = two_windows_at(MINOR);
+    assert_eq!(two.press_at(50.0), vec![clicked(two.left.id)]);
+    two.move_pointer(550.0, 50.0);
+    two.command(vec![place(two.right.id, 800)]);
+    two.release();
+    assert!(two.heard_nothing(), "the release over no window");
+    assert_none!(
+        "the pointer's surface after the release",
+        two.client.seen().pointer_focus.as_ref()
+    );
+    let presses = two.client.seen().buttons.len();
+    two.click();
+    assert!(two.heard_nothing(), "a click on no window");
+    assert_eq!(
+        two.client.seen().buttons.len(),
+        presses,
+        "the presses the client saw after a click on no window"
+    );
+}
