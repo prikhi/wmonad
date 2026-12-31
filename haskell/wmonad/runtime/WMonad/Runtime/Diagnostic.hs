@@ -36,6 +36,8 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word32)
 import WMonad.Core.Budget (FaultBudget, StepBudget, faultBudgetDrops, faultBudgetWindow, stepBudgetMillis)
+import WMonad.Core.ConfigCode (Blame (blameLocation, blameSubject), subjectText)
+import WMonad.Core.Log (Location (Location, locationFile, locationLine))
 import WMonad.Protocol.Generated.Diagnostics (
     Code (CodeFaultBudgetSpent, CodeHelloRefused, CodeLogRecordThrew, CodeStepOverBudget, CodeStepThrew, CodeWmExited),
     Diagnostic (Diagnostic, diagnosticCode, diagnosticLocation, diagnosticNext, diagnosticOutput, diagnosticSeverity, diagnosticSubject, diagnosticWhat),
@@ -64,18 +66,24 @@ threw when the guard forced it.
 errorThrew :: Text
 errorThrew = "<the error's own message threw>"
 
-{- | The error diagnostic for a step that threw: the step's name as its
-subject, then the error's text, cut to 'whatCap' characters. The WM went
-on from the model before the step.
+{- | The error diagnostic for a step that threw, then the error's text, cut
+to 'whatCap' characters. When config code threw, its subject is the
+diagnostic's, with the place the config made it. Otherwise the step's
+name is the subject. The WM went on from the model before the step.
 -}
-stepThrew :: Text -> Text -> Diagnostic
-stepThrew step err = threwDiagnostic step ("The WM's step for " <> step <> " threw, so the WM dropped it and went on without it: " <> cut err)
+stepThrew :: Text -> Maybe Blame -> Text -> Diagnostic
+stepThrew step by err = threwDiagnostic step by ("The WM's step for " <> step <> threwIn by <> ", so the WM dropped it and went on without it: " <> cut err)
 
 {- | The error diagnostic for the cycle's window commands that threw, in
-a cycle in which no step ran: the cycle sent no commands.
+a cycle in which no step ran: the cycle sent no commands. Its subject is
+as 'stepThrew' gives it.
 -}
-commandsThrew :: Text -> Diagnostic
-commandsThrew err = threwDiagnostic commandsStep ("The WM's step for " <> commandsStep <> " threw, so the cycle sent no commands: " <> cut err)
+commandsThrew :: Maybe Blame -> Text -> Diagnostic
+commandsThrew by err = threwDiagnostic commandsStep by ("The WM's step for " <> commandsStep <> threwIn by <> ", so the cycle sent no commands: " <> cut err)
+
+-- | Where the step threw: in the subject's code, or nowhere it names.
+threwIn :: Maybe Blame -> Text
+threwIn = maybe " threw" (\by -> " threw in the config code of " <> subjectText (blameSubject by))
 
 {- | The name of the step that gives the window commands of a cycle in
 which no other step ran.
@@ -83,18 +91,22 @@ which no other step ran.
 commandsStep :: Text
 commandsStep = "the cycle's window commands"
 
--- | A step's error diagnostic about @step@, saying @what@.
-threwDiagnostic :: Text -> Text -> Diagnostic
-threwDiagnostic step what =
+-- | A step's error diagnostic about @step@, blamed on config code or not, saying @what@.
+threwDiagnostic :: Text -> Maybe Blame -> Text -> Diagnostic
+threwDiagnostic step by what =
     Diagnostic
         { diagnosticCode = CodeStepThrew
         , diagnosticSeverity = SeverityError
         , diagnosticWhat = what
-        , diagnosticNext = "Fix the config code that threw, then press mod+q. Run wmonad log --last 300 to see the error with the records around it."
-        , diagnosticLocation = Nothing
-        , diagnosticSubject = Just step
+        , diagnosticNext = "Fix the config code " <> maybe "that threw" (\blamed -> "of " <> subjectText (blameSubject blamed)) by <> ", then press mod+q. Run wmonad log --last 300 to see the error with the records around it."
+        , diagnosticLocation = by >>= blameWireLocation
+        , diagnosticSubject = Just (maybe step (subjectText . blameSubject) by)
         , diagnosticOutput = Nothing
         }
+
+-- | Where the config made the blamed code, on the wire.
+blameWireLocation :: Blame -> Maybe LogLocation
+blameWireLocation = fmap (\Location{locationFile, locationLine} -> LogLocation locationFile locationLine) . blameLocation
 
 {- | The error diagnostic for a step that ran past its time budget: the
 step's name as its subject. The WM stopped the step and went on from the
@@ -123,22 +135,24 @@ overBudgetDiagnostic step budget followed =
         , diagnosticOutput = Nothing
         }
 
-{- | The warning diagnostic for a step whose drops spent the fault budget:
-the step's name as its subject. The WM skips the step until the window
-that the first drop started ends.
+{- | The warning diagnostic for config code whose throws spent the fault
+budget: its subject, and the place the config made it. Until the window
+that the first drop started ends, a step the code throws in is dropped
+without a diagnostic.
 -}
-faultBudgetSpent :: Text -> FaultBudget -> Diagnostic
-faultBudgetSpent step budget =
+faultBudgetSpent :: Blame -> FaultBudget -> Diagnostic
+faultBudgetSpent by budget =
     Diagnostic
         { diagnosticCode = CodeFaultBudgetSpent
         , diagnosticSeverity = SeverityWarning
-        , diagnosticWhat = "The WM dropped its step for " <> step <> " " <> Text.pack (show (faultBudgetDrops budget)) <> " times within " <> window <> ", so it skips that step until " <> window <> " have passed since the first drop."
-        , diagnosticNext = "Fix the config code of this step, then press mod+q. Until then, the WM runs the step again once the " <> window <> " have passed."
-        , diagnosticLocation = Nothing
-        , diagnosticSubject = Just step
+        , diagnosticWhat = "The config code of " <> subject <> " threw in " <> Text.pack (show (faultBudgetDrops budget)) <> " of the WM's steps within " <> window <> ", so until " <> window <> " have passed since the first, the WM drops each step it throws in without telling you."
+        , diagnosticNext = "Fix the config code of " <> subject <> ", then press mod+q. Until then, the WM tells you of its throws again once the " <> window <> " have passed."
+        , diagnosticLocation = blameWireLocation by
+        , diagnosticSubject = Just subject
         , diagnosticOutput = Nothing
         }
   where
+    subject = subjectText (blameSubject by)
     window = millisText (faultBudgetWindow budget)
 
 {- | The warning diagnostic for a log record whose message or field threw

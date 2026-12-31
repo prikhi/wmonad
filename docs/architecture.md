@@ -1054,11 +1054,16 @@ Around the core sits a small IO shell. It works like this:
 3. A guard forces each step under `try` and under the config's step
    budget, `configStepBudget`, 50 ms by default. It discards a step that
    throws or passes its budget instead of half-applying it, and sends an
-   error diagnostic that names the step in the cycle's answer. The
-   config's fault budget, `configFaultBudget`, counts the dropped steps
-   of each step's name, 10 in 60 s by default. The drop that reaches it
-   sends one warning, and the WM skips the steps of that name until 60 s
-   after the first drop. Both budgets are config values: ADR 0044 picked
+   error diagnostic that names the step in the cycle's answer. A throw in
+   config code also names its subject and where the config made it, as
+   the next paragraphs say. The config's fault budget,
+   `configFaultBudget`, counts the steps that each subject's throws
+   dropped, 10 in 60 s by default. The drop that reaches it sends one
+   warning. Until 60 s after the first drop, a step that the subject
+   throws in is dropped without a diagnostic, and every other step runs,
+   whatever its event. A throw that blames no config code, and a step
+   past its budget, are dropped alone and never counted. Both budgets are
+   config values: ADR 0044 picked
    the defaults, unmeasured. A timeout stops a step only where it
    allocates or yields, so the front door builds configs with
    `-fno-omit-yields` (section 6.1). A loop built without it that does
@@ -1068,6 +1073,29 @@ Around the core sits a small IO shell. It works like this:
 4. One writer thread sends `ManageFinish` ahead of log batches.
 
 Effects reach the compositor only as that cycle's commands.
+
+Config code is what a config gives the WM to run: where a layout places
+its windows, and what a named choice picks. The library holds it in
+`ConfigCode`, an internal type of `wmonad:core` that users never see.
+Only the constructors of layouts and named choices make it, such as
+`layout` and `borders`. Each takes a name and a plain function, and
+records where the config called it through `HasCallStack`.
+
+Pure code runs config code with `call`, which forces the result under
+`mapException`. A synchronous exception there comes out blamed on the
+code: its subject and its place. When config code calls other config
+code, as `mirror` calls the layout it turns, the innermost code keeps
+the blame. An asynchronous exception, such as the step budget's timeout
+or a stack overflow, passes through unblamed. So the timeout still sees
+its own, and a loop in config code is past its budget, not a throw. The
+guard reads the blame of a throw with `blame`.
+
+A subject is a layout or a named choice, by its name, and a choice also
+by its kind, since two kinds may share a name. It is a closed sum type,
+which bindings and rules join with #51 and #52. A type-level rule,
+`NoRawFunctions`, walks `Config`'s `Generic` shape and refuses a raw
+function anywhere in the config's types, with a compile error that names
+the field. So no config code runs without its blame.
 
 ### 5.2 Windows and tags
 
