@@ -119,7 +119,7 @@ connectAtPastCap = do
 
 {- | The short folder is under @\/tmp@ however long @TMPDIR@ is, so a
 socket under it binds and connects. This is the positive control
-for 'socketPathCap' and 'listenAtPastCap'.
+for 'socketPathCap', 'listenAtPastCap' and 'connectAtPastCap'.
 -}
 shortSocketFolder :: Assertion
 shortSocketFolder =
