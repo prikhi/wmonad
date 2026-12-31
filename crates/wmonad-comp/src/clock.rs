@@ -10,8 +10,11 @@
 //! is not a `Clock` method. This file is the only production code
 //! that reads the system's time directly, apart from xtask's one
 //! budget timer (`crates/xtask/src/checks/budget.rs`), which does
-//! not depend on this crate, and [`RealDeadline`] is its one
-//! real-time deadline type.
+//! not depend on this crate, and, until #56, Smithay's
+//! `InputTime::now` in `headless.rs`, `nested.rs` and
+//! `protocols/seat.rs` and Smithay's `Clock::now` in
+//! `protocols/presentation.rs`, which read `CLOCK_MONOTONIC`.
+//! [`RealDeadline`] is its one real-time deadline type.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
