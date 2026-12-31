@@ -30,6 +30,7 @@ use std::ffi::OsString;
 use std::os::fd::OwnedFd;
 use std::process::Child;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use smithay::reexports::calloop::LoopHandle;
@@ -193,7 +194,7 @@ struct State<D: 'static> {
     /// The WM of the chain that starts now.
     link: usize,
     settings: SupervisorSettings,
-    clock: Box<dyn Clock>,
+    clock: Arc<dyn Clock>,
     seeds: Box<dyn FnMut() -> u64>,
     /// How many WMs this supervisor started: each one that spawned.
     spawns: u32,
@@ -293,14 +294,14 @@ struct Supervisor<D: 'static> {
 /// Start the first WM of `chain` on the event loop, and keep a WM running
 /// from then on, as the module says.
 ///
-/// `seeds` gives each WM its random seed, `clock` times the failures and
-/// the session start, and `report` hears of each WM that joins, and of
-/// the end of the chain.
+/// `seeds` gives each WM its random seed. `clock` times the failures,
+/// the session start and each WM's grace periods. `report` hears of
+/// each WM that joins, and of the end of the chain.
 pub fn supervise<D: 'static>(
     handle: &LoopHandle<'static, D>,
     chain: Vec<WmCommand>,
     settings: SupervisorSettings,
-    clock: impl Clock,
+    clock: Arc<dyn Clock>,
     seeds: impl FnMut() -> u64 + 'static,
     report: impl FnMut(Supervised, &mut D) + 'static,
 ) -> Restarter<D> {
@@ -311,7 +312,7 @@ pub fn supervise<D: 'static>(
             chain,
             link: 0,
             settings,
-            clock: Box::new(clock),
+            clock,
             seeds: Box::new(seeds),
             spawns: 0,
             failures,
@@ -372,7 +373,7 @@ fn schedule<D: 'static>(supervisor: &Rc<Supervisor<D>>) {
 
 /// Start the current WM.
 fn start<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
-    let (handle, command, link, times, ours, tap, output, start) = {
+    let (handle, command, link, times, ours, tap, output, start, clock) = {
         let mut state = supervisor.state.borrow_mut();
         let Some(command) = state.chain.get(state.link).cloned() else {
             drop(state);
@@ -394,6 +395,7 @@ fn start<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
             Rc::clone(&state.settings.tap),
             state.settings.output.clone(),
             start,
+            Arc::clone(&state.clock),
         )
     };
     let ended = Rc::clone(supervisor);
@@ -401,10 +403,10 @@ fn start<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
     let spawn = start.spawn;
     let begun = start_wm(
         &handle,
-        &command.program,
-        &command.args,
+        &command,
         &output,
         times,
+        clock,
         HelloSide {
             ours,
             start,
@@ -518,9 +520,10 @@ fn stopper<D: 'static>(supervisor: &Rc<Supervisor<D>>, pidfd: &OwnedFd) -> WmSto
     let state = supervisor.state.borrow();
     let handle = state.handle.clone();
     let grace = state.settings.times.kill_grace;
+    let clock = Arc::clone(&state.clock);
     match pidfd.try_clone() {
         Ok(pidfd) => WmStop(Box::new(move || {
-            let _kill = terminate(&handle, &pidfd, grace);
+            let _kill = terminate(&handle, &clock, &pidfd, grace);
         })),
         Err(err) => {
             warn!(%err, "no second pidfd of the WM; it cannot be ended, only its socket shut");

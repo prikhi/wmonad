@@ -2,15 +2,19 @@
 //! writes, where, and its refusals (`docs/architecture.md`, section 4.6).
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use jiff::Timestamp;
+use rustix::fs::{Mode, OFlags};
 use serde_json::Value;
 use test_assert::{
     assert_contains, assert_elem, assert_len, assert_ok, assert_one, assert_some, hint,
 };
+use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::{Control, Fixture};
 use wmonad_test_support::fs::{mode, names};
 use wmonad_test_support::trace::{self, field, int, text};
-use wmonad_test_support::turns::until_filled;
+use wmonad_test_support::turns::{finished, until_filled};
 use wmonad_test_support::wm::{FakeWmProgram, version};
 
 const DUMP: &str = r#"{"request":"dump-trace"}"#;
@@ -93,7 +97,17 @@ fn waits_a_dump_asked_for_while_another_writes_waits_and_writes_its_own() {
 
 #[test]
 fn waits_dumps_that_wait_take_their_turns_in_the_order_they_came() {
-    let (_state, _traces, mut fixture) = traced();
+    // The recorder names a dump by the clock it reads, so the first
+    // dump's part is known in advance: a FIFO there holds its writer
+    // until the test reads, so the second and third dumps always wait
+    // behind it, in the order they came.
+    let taken: i64 = 1_700_000_000_000;
+    let clock = FakeClock::at(assert_ok!(
+        "a wall time for the dumps",
+        Timestamp::from_millisecond(taken)
+    ));
+    let (_state, traces, mut fixture) = traced_on(Fixture::with_clock(clock.clone()));
+    let part = hold_first_dump(&traces, taken);
     let mut first = fixture.connect();
     let mut second = fixture.connect();
     let mut third = fixture.connect();
@@ -105,7 +119,8 @@ fn waits_dumps_that_wait_take_their_turns_in_the_order_they_came() {
         .headless
         .dispatch()
         .expect("dispatch the compositor");
-    // The first writes: the second, then the third, wait behind it.
+    // The first writes, held on the FIFO: the second, then the third,
+    // wait behind it.
     second.send(&format!("{DUMP}\n"));
     fixture
         .headless
@@ -116,8 +131,13 @@ fn waits_dumps_that_wait_take_their_turns_in_the_order_they_came() {
         .headless
         .dispatch()
         .expect("dispatch the compositor");
+    // The next dump is named a millisecond later than the first, and
+    // each later one later still.
+    clock.advance(Duration::from_millis(1));
+    release_first_dump(&part);
     let mut got: [Option<Value>; 3] = [None, None, None];
     until_filled("a reply to each dump", &mut None, |done| {
+        clock.advance(Duration::from_millis(1));
         fixture
             .headless
             .dispatch()
@@ -209,6 +229,47 @@ fn waits_a_dump_whose_folder_cannot_be_made_is_refused_with_what_to_do() {
     assert_contains!("the refusal's message", "wmonad msg dump-trace", message);
 }
 
+/// Make a FIFO at the part the dump taken at `taken_ms` writes under,
+/// and return its path: the dump's writer blocks opening it until the
+/// test opens the read end, so the dump still writes when later dumps
+/// are asked for.
+#[track_caller]
+fn hold_first_dump(traces: &Path, taken_ms: i64) -> PathBuf {
+    assert_ok!("make the traces folder", std::fs::create_dir_all(traces));
+    let part = traces.join(format!(
+        "trace-{taken_ms}-{}.wmtrace.part",
+        std::process::id()
+    ));
+    let folder = assert_ok!(
+        "open the traces folder",
+        rustix::fs::open(traces, OFlags::DIRECTORY, Mode::from_raw_mode(0o600))
+    );
+    let name = assert_some!("the part's file name", part.file_name());
+    assert_ok!(
+        "make a FIFO at the first dump's part",
+        rustix::fs::mkfifoat(&folder, name, Mode::from_raw_mode(0o600))
+    );
+    part
+}
+
+/// Open the read end of the FIFO at `part` and read the dump's part to
+/// end of file, releasing its writer.
+#[track_caller]
+fn release_first_dump(part: &Path) {
+    // Reading the FIFO opens the read end, which releases the writer,
+    // and reads to end of file, when the writer closes. A writer that
+    // never opens this part would block the read: the test gives up at
+    // its own deadline instead.
+    let path = part.to_path_buf();
+    let read = finished(
+        "reading the first dump's part",
+        move || std::fs::read(path),
+        || format!("no writer had opened and closed {}", part.display()),
+    );
+    let bytes = assert_ok!("read the first dump's part", read);
+    assert!(!bytes.is_empty(), "the first dump wrote bytes");
+}
+
 /// The time in the name of the trace a `dump-trace` reply names.
 #[track_caller]
 fn taken_of(reply: &Value) -> u64 {
@@ -227,9 +288,14 @@ fn taken_of(reply: &Value) -> u64 {
 /// A fixture whose dumps go to a fresh traces folder, which the returned
 /// folder keeps alive.
 fn traced() -> (tempfile::TempDir, PathBuf, Fixture) {
+    traced_on(Fixture::new())
+}
+
+/// [`traced`], on `fixture`.
+#[track_caller]
+fn traced_on(mut fixture: Fixture) -> (tempfile::TempDir, PathBuf, Fixture) {
     let state = assert_ok!("a state folder", tempfile::tempdir());
     let traces = state.path().join("wmonad/traces");
-    let mut fixture = Fixture::new();
     fixture.headless.set_trace_dir(traces.clone());
     (state, traces, fixture)
 }
