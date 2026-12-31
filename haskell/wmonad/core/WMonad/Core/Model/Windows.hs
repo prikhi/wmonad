@@ -55,7 +55,7 @@ import WMonad.Core.Model.Choice (
     NewWindow (NewWindow, newWindowPointed, newWindowProps, newWindowViewed),
     Place (placePick),
  )
-import WMonad.Core.Model.Outputs (ViewOrder, focusShownOn, focusedOutput, outputFocus, outputIds, visibleIn)
+import WMonad.Core.Model.Outputs (ViewOrder, focusShownOn, focusedOutput, keepFocus, outputFocus, outputIds, visibleIn)
 import WMonad.Core.Model.Spot (Spot (Spot, spotFocusedAt, spotRank))
 import WMonad.Core.Model.Step (Direction, Stepping (steppingPick), stepsFrom)
 import WMonad.Core.Model.Stored (
@@ -217,7 +217,7 @@ passOutputFocus departure order window model changed = foldr passOutput changed 
   where
     passOutput output made
         | outputFocus order output made == Just window = made
-        | window `elem` visibleIn order output made = fromMaybe made (focusShownOn order output window made)
+        | window `elem` visibleIn order output made = keepFocus order output window made
         | otherwise = fromMaybe made $ do
             let shown = visibleIn order output model
                 -- The pointed tag's windows first, by when each had the focus, then the others in the order shown.
