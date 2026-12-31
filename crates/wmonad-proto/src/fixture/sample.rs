@@ -25,14 +25,21 @@ pub(crate) enum Kind {
     Dialog,
 }
 
-impl Wire for Kind {
-    fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {
-        let raw: u32 = match self {
+impl Kind {
+    /// The value's number in the schema, which the wire carries.
+    #[must_use]
+    pub(crate) const fn number(self) -> u32 {
+        match self {
             Self::Unspecified => 0,
             Self::Normal => 1,
             Self::Dialog => 3,
-        };
-        raw.write(w)
+        }
+    }
+}
+
+impl Wire for Kind {
+    fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.number().write(w)
     }
 
     fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
@@ -241,8 +248,8 @@ impl wire::Framed for Everything {
 pub(crate) enum Choice {
     /// A number.
     Number(u32),
-    /// A nested record.
-    Inner(EverythingInner),
+    /// A nested record, which the Rust codec holds in a box.
+    Inner(Box<EverythingInner>),
     /// A point from another family.
     Point(crate::fixture::other::Point),
     /// A word, from the newer minor.
@@ -292,7 +299,7 @@ impl Wire for Choice {
         let (key, end) = wire::union_start(r, "Choice")?;
         let value = match key {
             1 => Self::Number(<u32>::read(r)?),
-            2 => Self::Inner(<EverythingInner>::read(r)?),
+            2 => Self::Inner(Box::new(<EverythingInner>::read(r)?)),
             3 => Self::Point(<crate::fixture::other::Point>::read(r)?),
             4 => Self::Word(<String>::read(r)?),
             key => {

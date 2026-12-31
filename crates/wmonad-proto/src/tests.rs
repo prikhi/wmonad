@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fmt::Debug;
 
 use test_assert::bytes::{hex, unhex};
-use test_assert::{assert_err, assert_matches, assert_some};
+use test_assert::{assert_err, assert_matches, assert_ok, assert_some};
 
 use crate::fixture::other::{Empty, Point, Sparse, SparseShade};
 use crate::fixture::sample::{
@@ -417,4 +417,50 @@ fn integers_and_floats_of_another_width_are_refused() {
     refused(Everything::from_bytes(&unhex(
         &EVERYTHING_HEX.replace("07fbbfd0000000000000", "07fabe800000"),
     )));
+}
+
+/// A boxed variant goes on the wire as an unboxed one would, and reads
+/// back the same.
+#[test]
+fn a_boxed_variant_has_the_bytes_of_its_value_and_round_trips() {
+    let inner = EverythingInner {
+        name: "in".to_owned(),
+    };
+    let choice = Choice::Inner(Box::new(inner.clone()));
+    let bytes = assert_ok!("the boxed variant's bytes", choice.to_bytes());
+    let mut expected = vec![0xa1, 0x02];
+    expected.extend(assert_ok!("its value's bytes", inner.to_bytes()));
+    assert_eq!(bytes, expected);
+    assert_eq!(Choice::from_bytes(&bytes), Ok(choice));
+}
+
+/// A command is no larger than its largest unboxed variant and its tag: a
+/// large, rare variant, such as a diagnostic, is boxed, so it grows no
+/// other command of a cycle. A new large variant that is not boxed fails
+/// this.
+#[test]
+fn a_command_is_no_larger_than_its_largest_unboxed_variant_and_its_tag() {
+    use std::mem::{align_of, size_of};
+
+    use crate::generated::diagnostics::Diagnostic;
+    use crate::generated::input::{Focus, WarpPointer};
+    use crate::generated::session::Command;
+    use crate::generated::windows::{Raise, SetBorder, SetGeometry};
+
+    let largest = [
+        size_of::<SetGeometry>(),
+        size_of::<SetBorder>(),
+        size_of::<Raise>(),
+        size_of::<Focus>(),
+        size_of::<WarpPointer>(),
+        size_of::<Box<Diagnostic>>(),
+    ]
+    .into_iter()
+    .max()
+    .unwrap_or_default();
+    assert!(
+        size_of::<Command>() <= largest + align_of::<Command>(),
+        "a command takes {} bytes, its largest unboxed variant {largest}",
+        size_of::<Command>()
+    );
 }

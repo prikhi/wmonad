@@ -11,7 +11,8 @@ use std::fmt::Write as _;
 use super::File;
 use super::names::{ARBITRARY_MODULE, VERSION_MODULE, pascal, type_name, value_case};
 use super::schema::{
-    Body, Enum, Family, Field, Message, Name, Oneof, Schema, Shape, Type, Version, required,
+    Body, Enum, Family, Field, Message, Name, Oneof, Schema, Shape, Type, Variant, Version,
+    required,
 };
 use super::strategies;
 
@@ -282,7 +283,11 @@ impl Ctx<'_> {
                 Shape::Required(t) | Shape::Optional(t) => self.is_copy(t, path),
                 Shape::Repeated(_) | Shape::Map(..) => false,
             }),
-            Body::Union(oneof) => oneof.variants.iter().all(|v| self.is_copy(&v.ty, path)),
+            // A boxed variant's box is never `Copy`.
+            Body::Union(oneof) => oneof
+                .variants
+                .iter()
+                .all(|v| !v.boxed && self.is_copy(&v.ty, path)),
         });
         path.remove(name);
         copy
@@ -317,16 +322,25 @@ impl Ctx<'_> {
             writeln!(out, "    {},", case(&v.name)).unwrap_or_default();
         }
         writeln!(out, "}}\n").unwrap_or_default();
-        writeln!(out, "impl Wire for {name} {{").unwrap_or_default();
+        // The number lives once, in `number`, which the writer and a
+        // caller that shows the value, such as a diagnostic's code, share.
         writeln!(
             out,
-            "    fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {{\n        let raw: u32 = match self {{"
-        ).unwrap_or_default();
+            "impl {name} {{\n    /// The value's number in the schema, which the wire carries.\n    #[must_use]\n    {} const fn number(self) -> u32 {{\n        match self {{",
+            self.vis
+        )
+        .unwrap_or_default();
         for v in &e.values {
             writeln!(out, "            Self::{} => {},", case(&v.name), v.number)
                 .unwrap_or_default();
         }
-        writeln!(out, "        }};\n        raw.write(w)\n    }}\n").unwrap_or_default();
+        writeln!(out, "        }}\n    }}\n}}\n").unwrap_or_default();
+        writeln!(out, "impl Wire for {name} {{").unwrap_or_default();
+        writeln!(
+            out,
+            "    fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {{\n        self.number().write(w)\n    }}\n"
+        )
+        .unwrap_or_default();
         writeln!(
             out,
             "    fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {{\n        match u32::read(r)? {{"
@@ -453,6 +467,13 @@ impl Ctx<'_> {
         writeln!(out, "        }})\n    }}\n}}\n").unwrap_or_default();
     }
 
+    /// The type a variant's value takes: its own, or a box of it for a
+    /// boxed variant.
+    fn held(&self, v: &Variant) -> String {
+        let ty = self.rust_type(&v.ty);
+        if v.boxed { format!("Box<{ty}>") } else { ty }
+    }
+
     fn union(&self, out: &mut String, m: &Message, oneof: &Oneof) {
         let name = type_name(&m.name);
         let message = &m.name;
@@ -461,8 +482,7 @@ impl Ctx<'_> {
         writeln!(out, "{} enum {name} {{", self.vis).unwrap_or_default();
         for v in &oneof.variants {
             doc(out, &v.doc, "    ");
-            writeln!(out, "    {}({}),", pascal(&v.name), self.rust_type(&v.ty))
-                .unwrap_or_default();
+            writeln!(out, "    {}({}),", pascal(&v.name), self.held(v)).unwrap_or_default();
         }
         writeln!(out, "}}\n").unwrap_or_default();
         since_impl(out, &name, self.vis, oneof);
@@ -485,12 +505,17 @@ impl Ctx<'_> {
             "    fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {{\n        let (key, end) = wire::union_start(r, {message:?})?;\n        let value = match key {{"
         ).unwrap_or_default();
         for v in &oneof.variants {
+            let read = format!("<{}>::read(r)?", self.rust_type(&v.ty));
+            let held = if v.boxed {
+                format!("Box::new({read})")
+            } else {
+                read
+            };
             writeln!(
                 out,
-                "            {} => Self::{}(<{}>::read(r)?),",
+                "            {} => Self::{}({held}),",
                 v.key,
-                pascal(&v.name),
-                self.rust_type(&v.ty)
+                pascal(&v.name)
             )
             .unwrap_or_default();
         }
@@ -680,6 +705,48 @@ mod tests {
         assert_eq!(
             derive_of("sample.rs", "Scores"),
             "#[derive(Debug, Clone, PartialEq)]"
+        );
+    }
+
+    /// The derive line of a family of one union, `Pick`, of one `uint32`
+    /// variant that is `boxed` or not.
+    fn pick_derive(boxed: bool) -> String {
+        let mut pick = sample::record("Pick", &[]);
+        pick.body = Body::Union(Oneof {
+            name: "pick".to_owned(),
+            variants: vec![Variant {
+                name: "count".to_owned(),
+                key: 1,
+                ty: Type::U32,
+                since: 0,
+                doc: "D.".to_owned(),
+                boxed,
+            }],
+        });
+        let files = emit(
+            &sample::schema(vec![sample::family("sample", vec![pick], Vec::new())]),
+            "crate::fixture",
+            "pub(crate)",
+            "fixture",
+        );
+        let mut derive = "";
+        for line in files.iter().flat_map(|f| f.text.lines()) {
+            if line.starts_with("#[derive(") {
+                derive = line;
+            } else if line.contains("enum Pick") {
+                return derive.to_owned();
+            }
+        }
+        String::new()
+    }
+
+    #[test]
+    fn a_union_with_a_boxed_variant_is_never_copy() {
+        assert_eq!(pick_derive(true), "#[derive(Debug, Clone, PartialEq, Eq)]");
+        // Positive control: the same variant unboxed copies bit for bit.
+        assert_eq!(
+            pick_derive(false),
+            "#[derive(Debug, Clone, Copy, PartialEq, Eq)]"
         );
     }
 

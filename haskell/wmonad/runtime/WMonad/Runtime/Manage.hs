@@ -12,7 +12,9 @@ which no step ran answers with the commands of the model as it stands.
 The cycle's log records follow in @LogBatch@ frames, after the answer, so
 logging never delays a command, and only the answer may wait for room on
 the way to the compositor. A step that throws is dropped with an
-error record, and the cycle goes on from the model before it.
+error record and an error diagnostic that names the step, and the cycle
+goes on from the model before it. The diagnostic goes out in the
+answer, as a command, when the agreed minor has it.
 @LogFilterSet@ replaces the filter the records are made under.
 -}
 module WMonad.Runtime.Manage (
@@ -26,6 +28,7 @@ module WMonad.Runtime.Manage (
 
     -- * Translating
     coreEvent,
+    stepName,
     wireCommand,
     wireRecord,
     coreFilter,
@@ -36,6 +39,7 @@ import Control.Exception (AsyncException (StackOverflow), SomeAsyncException, So
 import Control.Monad (when)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.Either (fromRight)
 import Data.Int (Int32)
 import Data.Kind (Type)
 import Data.List (nub, partition)
@@ -75,9 +79,10 @@ import WMonad.Protocol.Generated.Outputs qualified as O
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Protocol.Generated.Windows qualified as W
 import WMonad.Protocol.Wire (Framed (frameType), Since (since), toBytes)
+import WMonad.Runtime.Diagnostic (Diagnostic (diagnosticSubject), commandsThrew, errorThrew, stepThrew)
 import WMonad.Runtime.Frame (Frame (frameNumber), FrameError, encodeFrame, frameMessage, takeFrame)
 import WMonad.Runtime.Hello (Agreed (agreedMinor, agreedStart))
-import WMonad.Runtime.Log (cutToFit, guardRecord)
+import WMonad.Runtime.Log (cutToFit, forced, guardRecord)
 import WMonad.Runtime.LogQueue (LogQueue, Packing, Placement (InBatch, InNextBatch, NextCycle, TooBig), closeBatch, countDropped, emptyQueue, enqueue, place, pop, pushFront, recordBudget, startPacking, takeDropped)
 import WMonad.Runtime.Socket (WmSocket, offerBytes, receive, sendBytes)
 
@@ -162,11 +167,11 @@ manage config serving cycleStart = do
         restored = [Event now (StateRestored saved) | Just saved <- [S.manageStartSavedState cycleStart]]
         -- Where the pointer is now holds for every step of the cycle.
         pointed = maybe id (\(I.Point x y) -> stampPointer Point{pointX = fromIntegral x, pointY = fromIntegral y}) (S.manageStartPointer cycleStart) (servingModel serving)
-    (model, effects, stepped) <- steps config (servingFilter serving) (not (servingFirst serving)) (events <> restored) pointed
+    Stepped{steppedModel = model, steppedEffects = effects, steppedRecords = stepped, steppedDiagnostics = diagnostics} <- steps config (servingFilter serving) (not (servingFirst serving)) (events <> restored) pointed
     -- A state handed on counts as sent, so a restore that changes nothing sends nothing back.
     let lastSent = S.manageStartSavedState cycleStart <|> servingSaved serving
         ((toSave, saved), saving) = runLogW (servingFilter serving) (stateToSend config model lastSent)
-        (gated, gateRecords) = runLogW (servingFilter serving) (gateValues (servingAgreed serving) (servingGateLogged serving) (map wireCommand effects))
+        (gated, gateRecords) = runLogW (servingFilter serving) (gateValues (servingAgreed serving) (servingGateLogged serving) (map wireCommand effects <> map S.CommandDiagnostic diagnostics))
     sendBytes (encodeFrame (S.ManageFinish (S.manageStartSeq cycleStart) (gatedKept gated) toSave))
     let generation = servingGeneration serving
     -- Every record of the cycle names it, so the compositor's log can show
@@ -283,49 +288,95 @@ sendRecords current = go startPacking Nothing []
                 then Right left
                 else Left (pushFront (map fst (reverse batch) <> after) queue)
 
+-- | What 'steps' gives for a cycle.
+type Stepped :: Type
+data Stepped = Stepped
+    { steppedModel :: !Model
+    -- ^ The model after the last step that ran.
+    , steppedEffects :: [Effect]
+    -- ^ The answer's commands.
+    , steppedRecords :: [LogRecord]
+    -- ^ The records of the steps that ran and of each throw, oldest first.
+    , steppedDiagnostics :: [Diagnostic]
+    -- ^ An error diagnostic for each step that threw, oldest first.
+    }
+
 {- | Run each event through 'update', in order, under the filter. A step
-that throws is dropped, with its records and an error record, and the
-next starts from the model before it. The commands are those of the
-last step that ran, or, when none ran, those of the model as it stands.
-When the answer may warp, it ends with the warp 'answerWarp' gives for
-the steps that ran. A warp that throws is dropped, with an error record,
-and the answer goes without one.
+that throws is dropped, with its records, and gives an error record and
+an error diagnostic that names it. The next step starts from the model
+before it. The commands are those of the last step that ran, or, when
+none ran, those of the model as it stands. When the answer may warp, it
+ends with the warp 'answerWarp' gives for the steps that ran. A warp
+that throws is dropped in the same way, and the answer goes without one.
 -}
-steps :: (IOE :> es) => Config -> Filter -> Bool -> [Event] -> Model -> Eff es (Model, [Effect], [LogRecord])
-steps config logFilter mayWarp events start = go [] Nothing [] events start
+steps :: (IOE :> es) => Config -> Filter -> Bool -> [Event] -> Model -> Eff es Stepped
+steps config logFilter mayWarp events start = go [] [] Nothing [] events start
   where
-    go records latest ran [] model = case latest of
+    go records diagnostics latest ran [] model = case latest of
         Just effects
             | mayWarp -> do
-                warped <- guarded "the answer's warp threw; the answer goes without it" (forceStep ((model, maybe [] pure (answerWarp config start (reverse ran))), []))
+                warped <- guarded (stepThrew "the pointer move that follows the focus") "the answer's warp threw; the answer goes without it" (forceStep ((model, maybe [] pure (answerWarp config start (reverse ran))), []))
                 pure $ case warped of
-                    Right ((_, warp), _) -> (model, effects <> warp, reverse records)
-                    Left threw -> (model, effects, reverse (threw <> records))
-            | otherwise -> pure (model, effects, reverse records)
+                    Right ((_, warp), _) -> done model (effects <> warp) records diagnostics
+                    Left (threw, diagnostic) -> done model effects (threw <> records) (diagnostic : diagnostics)
+            | otherwise -> pure (done model effects records diagnostics)
         Nothing -> do
-            current <- guarded stepThrew (forceStep ((model, commands config model), []))
+            current <- guarded commandsThrew eventThrew (forceStep ((model, commands config model), []))
             pure $ case current of
-                Right ((_, effects), _) -> (model, effects, reverse records)
-                Left threw -> (model, [], reverse (threw <> records))
-    go records latest ran (event@(Event _ kind) : rest) model = do
-        stepped <- guarded stepThrew (forceStep (runLogW logFilter (update config event model)))
+                Right ((_, effects), _) -> done model effects records diagnostics
+                Left (threw, diagnostic) -> done model [] (threw <> records) (diagnostic : diagnostics)
+    go records diagnostics latest ran (event@(Event _ kind) : rest) model = do
+        stepped <- guarded (stepThrew (stepName kind)) eventThrew (forceStep (runLogW logFilter (update config event model)))
         case stepped of
-            Right ((model', effects), made) -> go (reverse made <> records) (Just effects) ((kind, model') : ran) rest model'
-            Left threw -> go (threw <> records) latest ran rest model
-    stepThrew :: Text.Text
-    stepThrew = "an event's step threw; it is dropped"
-    -- The step's result, or the error record of its throw, with the message, newest first.
-    guarded message step = do
-        result <- try (liftIO step)
+            Right ((model', effects), made) -> go (reverse made <> records) diagnostics (Just effects) ((kind, model') : ran) rest model'
+            Left (threw, diagnostic) -> go (threw <> records) (diagnostic : diagnostics) latest ran rest model
+    done model effects records diagnostics = Stepped{steppedModel = model, steppedEffects = effects, steppedRecords = reverse records, steppedDiagnostics = reverse diagnostics}
+    eventThrew :: Text.Text
+    eventThrew = "an event's step threw; it is dropped"
+    {- The step's result, or, for its throw, the error record with the
+    message, newest first, and the diagnostic that names the step, which
+    'diagnose' makes from the error's text. -}
+    guarded diagnose message run = do
+        result <- try (liftIO run)
         case result of
             Right ok -> pure (Right ok)
             Left (err :: SomeException)
-                | Just StackOverflow <- fromException err -> pure (Left (threwRecord message err))
+                | Just StackOverflow <- fromException err -> Left <$> onThrow diagnose message err
                 | Just (_ :: SomeAsyncException) <- fromException err -> liftIO (throwIO err)
-                | otherwise -> pure (Left (threwRecord message err))
-    threwRecord message err =
-        reverse . snd . runLogW logFilter $
-            logWith Error (target "wm.runtime") [Field "error" (TextValue (Text.pack (displayException err)))] message
+                | otherwise -> Left <$> onThrow diagnose message err
+    onThrow diagnose message err = do
+        -- The error's message may throw too, so it is forced here, under a
+        -- guard of its own, and never later, in the answer's encoding.
+        shown <- liftIO (shownError err)
+        let diagnostic = diagnose shown
+        pure
+            ( reverse . snd . runLogW logFilter $
+                logWith Error (target "wm.runtime") [Field "error" (TextValue shown), Field "step" (TextValue (fromMaybe "" (diagnosticSubject diagnostic)))] message
+            , diagnostic
+            )
+
+{- | An error's message, forced whole, or 'errorThrew' when forcing it
+throws, a stack overflow included. Another asynchronous exception is
+thrown on, as 'forced' does.
+-}
+shownError :: SomeException -> IO Text.Text
+shownError err = fromRight errorThrew <$> forced (Text.pack (displayException err))
+
+{- | The name of an event's step, as a diagnostic's subject names it for
+the user.
+-}
+stepName :: EventKind -> Text.Text
+stepName = \case
+    Started _ -> "the session's start"
+    OutputConnected _ _ -> "an output's connection"
+    WindowOpened _ _ -> "a window's opening"
+    WindowClosed _ -> "a window's closing"
+    WindowChanged _ _ -> "a window's change"
+    StateRestored _ -> "the saved state's restore"
+    PointerEntered _ -> "the pointer's entry into a window"
+    PointerClicked _ -> "a click on a window"
+    PointerEnteredOutput _ -> "the pointer's entry onto an output"
+    PointerClickedOutput _ -> "a click on an output"
 
 {- | The step's model, every command and the spine of its record list
 evaluated, so a throw happens here. Each record's contents are forced
@@ -354,6 +405,9 @@ coreEvent now event = case event of
     S.EventPointerClicked (I.Clicked window) -> pure (Just (Event now (PointerClicked (windowIdFromWire window))))
     S.EventPointerEnteredOutput (I.OutputEntered name) -> onOutput name PointerEnteredOutput
     S.EventPointerClickedOutput (I.OutputClicked name) -> onOutput name PointerClickedOutput
+    S.EventSpawnFailed _ -> do
+        logWith Debug (target "wm.runtime") [] "the compositor says a program did not start; the WM asks for none yet"
+        pure Nothing
   where
     onOutput name kind = case mkOutputId name of
         Left _ -> do

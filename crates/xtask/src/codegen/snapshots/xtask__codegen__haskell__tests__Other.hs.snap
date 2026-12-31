@@ -33,9 +33,12 @@ data SparseShade
       SparseShadeDark
     deriving stock (Eq, Ord, Show, Bounded, Enum)
 
+instance Wire.Numbered SparseShade where
+    number SparseShadeUnspecified = 0
+    number SparseShadeDark = 1
+
 instance Wire.Wire SparseShade where
-    encodeWire SparseShadeUnspecified = Wire.enumValue 0
-    encodeWire SparseShadeDark = Wire.enumValue 1
+    encodeWire = Wire.enumValue . Wire.number
     decodeWire = Wire.enumeration "Sparse.Shade" $ \case
         0 -> Just SparseShadeUnspecified
         1 -> Just SparseShadeDark

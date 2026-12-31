@@ -28,6 +28,7 @@ import Data.Int (Int64)
 import Data.Kind (Type)
 import Data.Text (Text)
 import Data.Word (Word32, Word64)
+import WMonad.Protocol.Generated.Diagnostics qualified as Diagnostics
 import WMonad.Protocol.Generated.Input qualified as Input
 import WMonad.Protocol.Generated.Outputs qualified as Outputs
 import WMonad.Protocol.Generated.Windows qualified as Windows
@@ -333,6 +334,10 @@ data Event
       window is.
       -}
       EventPointerClickedOutput !Input.OutputClicked
+    | {- | A program the WM asked to start did not start. No compositor sends
+      it before the spawn of \#52.
+      -}
+      EventSpawnFailed !Diagnostics.SpawnFailed
     deriving stock (Eq, Show)
 
 instance Wire.Wire Event where
@@ -345,6 +350,7 @@ instance Wire.Wire Event where
     encodeWire (EventPointerClicked value) = Wire.variant 7 value
     encodeWire (EventPointerEnteredOutput value) = Wire.variant 8 value
     encodeWire (EventPointerClickedOutput value) = Wire.variant 9 value
+    encodeWire (EventSpawnFailed value) = Wire.variant 10 value
     decodeWire = Wire.union "Event" $ \case
         1 -> Just (EventOutputConnected <$> Wire.decodeWire)
         2 -> Just (EventWindowOpened <$> Wire.decodeWire)
@@ -355,6 +361,7 @@ instance Wire.Wire Event where
         7 -> Just (EventPointerClicked <$> Wire.decodeWire)
         8 -> Just (EventPointerEnteredOutput <$> Wire.decodeWire)
         9 -> Just (EventPointerClickedOutput <$> Wire.decodeWire)
+        10 -> Just (EventSpawnFailed <$> Wire.decodeWire)
         _ -> Nothing
 
 instance Wire.Since Event where
@@ -367,6 +374,7 @@ instance Wire.Since Event where
     since (EventPointerClicked _) = 3
     since (EventPointerEnteredOutput _) = 4
     since (EventPointerClickedOutput _) = 4
+    since (EventSpawnFailed _) = 5
 
 -- | One manage cycle\'s commands, from the WM.
 type ManageFinish :: Type
@@ -422,6 +430,10 @@ data Command
       CommandFocus !Input.Focus
     | -- | Move the pointer.
       CommandWarpPointer !Input.WarpPointer
+    | {- | Tell the user what went wrong in the WM and what to do next. The
+      compositor keeps it in its diagnostic ring.
+      -}
+      CommandDiagnostic !Diagnostics.Diagnostic
     deriving stock (Eq, Show)
 
 instance Wire.Wire Command where
@@ -430,12 +442,14 @@ instance Wire.Wire Command where
     encodeWire (CommandRaise value) = Wire.variant 3 value
     encodeWire (CommandFocus value) = Wire.variant 4 value
     encodeWire (CommandWarpPointer value) = Wire.variant 5 value
+    encodeWire (CommandDiagnostic value) = Wire.variant 6 value
     decodeWire = Wire.union "Command" $ \case
         1 -> Just (CommandSetGeometry <$> Wire.decodeWire)
         2 -> Just (CommandSetBorder <$> Wire.decodeWire)
         3 -> Just (CommandRaise <$> Wire.decodeWire)
         4 -> Just (CommandFocus <$> Wire.decodeWire)
         5 -> Just (CommandWarpPointer <$> Wire.decodeWire)
+        6 -> Just (CommandDiagnostic <$> Wire.decodeWire)
         _ -> Nothing
 
 instance Wire.Since Command where
@@ -444,6 +458,7 @@ instance Wire.Since Command where
     since (CommandRaise _) = 0
     since (CommandFocus _) = 3
     since (CommandWarpPointer _) = 3
+    since (CommandDiagnostic _) = 5
 
 -- | One major version and the highest minor of it the WM speaks.
 type HelloVersion :: Type

@@ -8,6 +8,7 @@ syntax = "proto3";
 
 package wmonad.session.v1;
 
+import "wmonad/diagnostics/v1/diagnostics.proto";
 import "wmonad/input/v1/input.proto";
 import "wmonad/options.proto";
 import "wmonad/outputs/v1/outputs.proto";
@@ -163,6 +164,9 @@ message Event {
     // The user pressed a pointer button on a part of an output where no
     // window is.
     wmonad.input.v1.OutputClicked pointer_clicked_output = 9 [(wmonad.since) = 4];
+    // A program the WM asked to start did not start. No compositor sends
+    // it before the spawn of #52.
+    wmonad.diagnostics.v1.SpawnFailed spawn_failed = 10 [(wmonad.since) = 5];
   }
 }
 
@@ -197,5 +201,8 @@ message Command {
     wmonad.input.v1.Focus focus = 4 [(wmonad.since) = 3];
     // Move the pointer.
     wmonad.input.v1.WarpPointer warp_pointer = 5 [(wmonad.since) = 3];
+    // Tell the user what went wrong in the WM and what to do next. The
+    // compositor keeps it in its diagnostic ring.
+    wmonad.diagnostics.v1.Diagnostic diagnostic = 6 [(wmonad.since) = 5, (wmonad.boxed) = true];
   }
 }

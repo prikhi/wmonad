@@ -42,6 +42,7 @@ module WMonad.Test.FakeCompositor (
     -- * The frames a WM sends
     WmFrame (..),
     wmFrame,
+    windowsOf,
 ) where
 
 import Control.Concurrent (forkIO, killThread)
@@ -229,6 +230,7 @@ windowsOf = \case
     S.CommandRaise command -> [W.raiseWindow command]
     S.CommandFocus command -> maybe [] pure (I.focusWindow command)
     S.CommandWarpPointer _ -> []
+    S.CommandDiagnostic _ -> []
 
 -- | Send the WM a log filter.
 setLogFilter :: FakeCompositor -> L.LogFilterSet -> IO ()

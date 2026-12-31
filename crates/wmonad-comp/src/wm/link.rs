@@ -10,6 +10,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use smithay::reexports::calloop::LoopHandle;
 use tracing::{debug, info, info_span, warn};
@@ -19,15 +20,17 @@ use wmonad_proto::generated::session::{Event, SessionStartFacts};
 use wmonad_proto::generated::windows::{Changed, Closed, Opened, Props};
 
 use super::WmOutput;
+use super::clock_timer::ClockTimer;
 use super::cycle::CycleCounter;
 use super::deadline::Deadlines;
+use super::ending::{Facts, Verdict, verdict};
 use super::exchange::Agreed;
-use super::hello::ours;
+use super::hello::{mismatch_of, ours};
 use super::log_relay::LogRelay;
 use super::rebuild::Rebuild;
 use super::recorder::{Budgets, Recorder};
 use super::saved::SavedState;
-use super::session::{Carried, SessionReport, WmSession};
+use super::session::{Carried, SessionEnd, SessionReport, WmSession};
 use super::start::StartTimes;
 use super::supervisor::{
     RestartPolicy, Restarter, Supervised, SupervisorSettings, WmCommand, WmStop, random_seed,
@@ -42,8 +45,6 @@ use crate::state::{Comp, Session};
 /// The WM's session, if one is joined, and what keeps a WM running.
 pub(crate) struct WmLink {
     pub(super) session: Option<WmSession<Session>>,
-    /// Ends the joined WM, when the supervisor started it.
-    stop: Option<WmStop>,
     /// A supervisor keeps a WM running, so one is due whenever none is
     /// joined. False before a supervisor starts and once it gives up.
     supervising: bool,
@@ -72,6 +73,35 @@ pub(crate) struct WmLink {
     pub(crate) log: LogRelay,
     /// The deadlines of each WM's manage cycles.
     pub(crate) deadlines: Deadlines,
+    /// When the supervisor counts a WM's failures as one too many.
+    pub(crate) restarts: RestartPolicy,
+    /// What happened to the supervised WM that joined last, which decides
+    /// the one diagnostic its end raises, if any.
+    ending: Option<Ending>,
+    /// The number the next joined WM's record takes, so the wait of one
+    /// WM never acts on the next.
+    next_ending: u64,
+    /// How long a joined WM whose connection closed or failed has to exit
+    /// by itself before the compositor stops it: the start times'
+    /// `kill_grace`, how long an ended WM gets to exit.
+    exit_wait: Duration,
+}
+
+/// One supervised WM's end, while it is told: what happened to it, whether
+/// that decided its end, how to stop it and the wait after its connection
+/// closed.
+struct Ending {
+    /// Which joined WM this is.
+    id: u64,
+    /// What happened to it.
+    facts: Facts,
+    /// Whether its end is decided: then nothing more it does raises a
+    /// diagnostic or stops it.
+    decided: bool,
+    /// Ends the WM: SIGTERM, then SIGKILL after the kill grace.
+    stop: Option<WmStop>,
+    /// The wait after its connection closed, if one runs.
+    wait: Option<ClockTimer<Session>>,
 }
 
 impl WmLink {
@@ -82,7 +112,6 @@ impl WmLink {
         let tap = TapSlot::new(Rc::<Recorder>::clone(&recorder));
         Self {
             session: None,
-            stop: None,
             supervising: false,
             restarter: None,
             restarting: false,
@@ -94,6 +123,10 @@ impl WmLink {
             saved: SavedState::default(),
             log: LogRelay::default(),
             deadlines: Deadlines::default(),
+            restarts: RestartPolicy::default(),
+            ending: None,
+            next_ending: 0,
+            exit_wait: StartTimes::default().kill_grace,
         }
     }
 }
@@ -249,6 +282,8 @@ impl Comp {
         stop: Option<WmStop>,
     ) {
         let clock = Arc::clone(&self.wm.clock);
+        let waiting = handle.clone();
+        self.begin_ending(stop);
         let open = WmSession::open(
             handle,
             agreed,
@@ -259,17 +294,22 @@ impl Comp {
                 saved: self.wm.saved.clone(),
                 deadlines: self.wm.deadlines,
             },
-            |report, session: &mut Session| match report {
+            move |report, session: &mut Session| match report {
                 SessionReport::Commands { seq, commands } => session.comp.apply(seq, commands),
                 SessionReport::Log(batch) => session.comp.merge_wm_log(batch),
                 // A WM whose session ended is ended too, so one that
                 // ignores its socket's end still exits, and the
-                // supervisor starts it again.
-                SessionReport::Ended(_) => {
+                // supervisor starts it again. A fault the compositor saw
+                // stops it now. A WM that dies closes its socket too, so
+                // one whose socket closed or failed is waited on first.
+                SessionReport::Ended(why) => {
                     session.comp.wm.session = None;
                     session.comp.wm.log.ended();
-                    if let Some(ended) = session.comp.wm.stop.take() {
-                        ended.stop();
+                    if matches!(why, SessionEnd::Closed | SessionEnd::Io(_)) {
+                        session.comp.connection_ended(&waiting, why.for_user());
+                    } else {
+                        let saw = why.for_user();
+                        session.comp.end_with(|facts| facts.fault = Some(saw));
                     }
                 }
             },
@@ -278,9 +318,9 @@ impl Comp {
             Ok(session) => session,
             Err(err) => {
                 warn!(%err, "the WM's session could not open; ending the WM");
-                if let Some(unused) = stop {
-                    unused.stop();
-                }
+                self.end_with(|facts| {
+                    facts.fault = Some("the compositor could not open the WM's session".to_owned());
+                });
                 return;
             }
         };
@@ -298,9 +338,6 @@ impl Comp {
         self.wm.log.joined(Box::new(clock), handle.clone());
         // Ahead of the first cycle, so the WM logs under it from the start.
         self.send_wm_log_filter();
-        if let Some(old) = std::mem::replace(&mut self.wm.stop, stop) {
-            old.stop();
-        }
         for name in self.output_names() {
             self.output_placed(&name);
         }
@@ -328,6 +365,118 @@ fn props_of(names: WindowNames) -> Props {
 }
 
 impl Comp {
+    /// Start the record of a WM that joins, which `stop` ends when the
+    /// supervisor started it. A WM with no stop gets no record: its end is
+    /// none of the compositor's to tell. The record of the WM before is
+    /// dropped with its wait, and a stop it still holds ends that WM.
+    fn begin_ending(&mut self, stop: Option<WmStop>) {
+        if let Some(old) = self.wm.ending.take() {
+            if let Some(wait) = old.wait {
+                wait.cancel();
+            }
+            if let Some(old_stop) = old.stop {
+                old_stop.stop();
+            }
+        }
+        self.wm.ending = stop.map(|stop| {
+            let id = self.wm.next_ending;
+            self.wm.next_ending += 1;
+            Ending {
+                id,
+                facts: Facts::default(),
+                decided: false,
+                stop: Some(stop),
+                wait: None,
+            }
+        });
+    }
+
+    /// Add to what happened to the joined WM, and act once that decides
+    /// its end, as [`verdict`] says: a planned restart raises nothing, a
+    /// stop raises WMONAD-0004 and ends the WM, and an exit by itself
+    /// raises WMONAD-0001. A decided end takes nothing more.
+    fn end_with(&mut self, change: impl FnOnce(&mut Facts)) {
+        let Some(ending) = self.wm.ending.as_mut() else {
+            return;
+        };
+        if ending.decided {
+            return;
+        }
+        change(&mut ending.facts);
+        let decided = verdict(&ending.facts);
+        if decided == Verdict::Pending {
+            return;
+        }
+        ending.decided = true;
+        if let Some(wait) = ending.wait.take() {
+            wait.cancel();
+        }
+        let stop = ending.stop.take();
+        let policy = self.wm.restarts;
+        match decided {
+            Verdict::Pending | Verdict::Planned => {}
+            Verdict::Stopped(saw) => {
+                self.diagnostics.raise(crate::diag::wm_ended(&saw, policy));
+                if let Some(stop) = stop {
+                    stop.stop();
+                }
+            }
+            Verdict::Exited(status) => {
+                self.diagnostics
+                    .raise(crate::diag::wm_exited(status, policy));
+            }
+        }
+    }
+
+    /// The joined WM's connection closed or failed, as it `saw`: wait the
+    /// exit wait on the compositor's clock for the WM to exit by itself,
+    /// and once that passes with the WM alive, stop it. When the wait
+    /// cannot be timed, it passes at once.
+    fn connection_ended(&mut self, handle: &LoopHandle<'static, Session>, saw: String) {
+        let Some(id) = self
+            .wm
+            .ending
+            .as_ref()
+            .filter(|pending| !pending.decided)
+            .map(|pending| pending.id)
+        else {
+            return;
+        };
+        let due = self.wm.clock.mono().saturating_add(self.wm.exit_wait);
+        let timer = ClockTimer::new(
+            handle,
+            Arc::clone(&self.wm.clock),
+            move |session: &mut Session, now| {
+                if now < due {
+                    return Some(due);
+                }
+                if session
+                    .comp
+                    .wm
+                    .ending
+                    .as_ref()
+                    .is_some_and(|current| current.id == id)
+                {
+                    session.comp.end_with(|facts| facts.wait_passed = true);
+                }
+                None
+            },
+        );
+        let armed = timer.arm(due);
+        self.end_with(|facts| facts.closed = Some(saw));
+        match armed {
+            Ok(()) => {
+                if let Some(current) = self.wm.ending.as_mut() {
+                    current.wait = Some(timer);
+                }
+            }
+            Err(err) => {
+                warn!(%err, "could not time the wait for the WM's exit after its connection ended; stopping it");
+                self.end_with(|facts| facts.wait_passed = true);
+            }
+        }
+    }
+
     /// Keep the WM `command` runs supervised on the event loop, and run the
     /// manage cycle with each WM of it that joins (`docs/architecture.md`,
     /// section 2.4). `nested` says whether the session runs in a window on
@@ -349,12 +498,13 @@ impl Comp {
         let clock = Arc::clone(&self.wm.clock);
         let joining = handle.clone();
         let times = StartTimes::default();
+        self.wm.exit_wait = times.kill_grace;
         let restarter = supervise(
             handle,
             vec![command],
             SupervisorSettings {
                 times,
-                restarts: RestartPolicy::default(),
+                restarts: self.wm.restarts,
                 ours: ours(),
                 facts: SessionStartFacts {
                     nested,
@@ -370,6 +520,24 @@ impl Comp {
                     session
                         .comp
                         .join_wm(&joining, joined.agreed, Some(joined.stop));
+                }
+                // An exit takes the WM's pending stop and wait, so a socket
+                // a child of the WM still holds never stops a dead WM.
+                Supervised::Exited(status) => {
+                    session.comp.end_with(|facts| facts.exit = Some(status));
+                }
+                Supervised::StartFailed(why) => {
+                    let policy = session.comp.wm.restarts;
+                    session
+                        .comp
+                        .diagnostics
+                        .raise(crate::diag::wm_did_not_start(&why, policy));
+                }
+                Supervised::Refused(refused) => {
+                    session
+                        .comp
+                        .diagnostics
+                        .raise(crate::diag::hello_refused(mismatch_of(&refused.reason)));
                 }
                 // The supervisor logs the end of the chain. No WM is due
                 // after it.
@@ -388,6 +556,7 @@ impl Comp {
                 move |wm, session: &mut Session| {
                     session.comp.wm.supervising = true;
                     session.comp.wm.restarting = true;
+                    session.comp.end_with(|facts| facts.planned = true);
                     restarts.restart(Some(wm));
                 },
             )
@@ -405,6 +574,8 @@ impl Comp {
             info!("restarting the WM; the compositor has no program that rebuilds the config");
             self.wm.supervising = true;
             self.wm.restarting = true;
+            let restarter = restarter.clone();
+            self.end_with(|facts| facts.planned = true);
             restarter.restart(None);
         } else {
             info!("restart chord pressed; no WM is supervised");

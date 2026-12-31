@@ -64,6 +64,7 @@ impl Comp {
                     }
                 }
                 Command::WarpPointer(warp) => self.warp_pointer(warp.to),
+                Command::Diagnostic(diagnostic) => self.diagnostics.raise(*diagnostic),
             }
         }
         self.pointer_settled();
@@ -77,6 +78,6 @@ const fn command_window(command: &Command) -> Option<u64> {
         Command::Raise(raise) => Some(raise.window),
         Command::SetBorder(border) => Some(border.window),
         Command::Focus(focus) => focus.window,
-        Command::WarpPointer(_) => None,
+        Command::WarpPointer(_) | Command::Diagnostic(_) => None,
     }
 }

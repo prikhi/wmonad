@@ -186,7 +186,7 @@ stays:
 - window geometry
 - the WM's saved state (section 4.4)
 - the last status record, so bars keep their data, from M3 (#79)
-- the log ring and the log filter, and the diagnostic ring from M1 (#50)
+- the log ring and the log filter, and the diagnostic ring (#50)
 - the control socket and its clients
 - every autostarted program, once autostart exists (#52, M1)
 
@@ -303,13 +303,16 @@ The chain is planned (#70, M2). Today it has one link, the WM the front
 door started, and the supervisor gives up after three failures and logs
 it. The session never ends because of the WM.
 
-**Error banner.** The banner is planned (#57, with the diagnostics of
-issue #50, both M1). The compositor draws build errors, rollbacks, mismatch
-notices and the WM's typed diagnostics. So they show even when the WM is
-dead. A repeat within 30 s bumps a counter. Up to three error notices
-show, each numbered against the total ("error 1 of 7"). One more notice
-counts the errors and warnings not shown and names `wmonad msg errors`,
-which lists them all. Their place on screen is a config value (ADR 0044).
+**Error banner.** The banner is planned (#57, M1). It is to draw the
+compositor's diagnostic ring (section 9). Today the ring holds the WM's
+typed diagnostics and the compositor's own: a WM that did not start,
+exited, or that the compositor stopped, and a refused hello. Build errors
+join it with a later part of #50, and rollbacks with #69. So they show
+even when the WM is dead. A repeat within 30 s bumps a counter. Up to
+three error notices show, each numbered against the total ("error 1 of
+7"). One more notice counts the errors and warnings not shown and names
+`wmonad msg errors`, which lists them all. Their place on screen is a
+config value (ADR 0044).
 
 ### 2.5 Autostart, once per session
 
@@ -680,10 +683,11 @@ peer's hello. A new key is optional and takes a number up to 23.
 The protocol has one version, `major.minor`. The WM's `Hello` lists the
 versions it speaks, and the compositor's `HelloAck` names the one they
 agree on. Messages are grouped into families by subject:
-**windows, outputs, input, status, session, log**. A family is a
-namespace in the schema. It has no version of its own. The schema holds
-windows, outputs, input, session and log today. Input holds the keyboard
-focus and the pointer, and the bound keys of #51 (M1) join it. Status
+**windows, outputs, input, status, session, log, diagnostics**. A family
+is a namespace in the schema. It has no version of its own. The schema
+holds windows, outputs, input, session, log and diagnostics today. Input
+holds the keyboard focus and the pointer, and the bound keys of #51 (M1)
+join it. Status
 comes with #79 (M3).
 
 A minor version adds optional fields, messages, enum values or oneof
@@ -1045,7 +1049,8 @@ Around the core sits a small IO shell. It works like this:
 1. A reader thread fills a queue.
 2. The loop folds one batch through `update`.
 3. A guard forces each step under `try`, and from #50 (M1) under a time
-   budget too. It discards a failed step instead of half-applying it.
+   budget too. It discards a failed step instead of half-applying it, and
+   sends an error diagnostic that names the step in the cycle's answer.
 4. One writer thread sends `ManageFinish` ahead of log batches.
 
 Effects reach the compositor only as that cycle's commands.
@@ -2150,11 +2155,29 @@ nondeterminism.
   and the log hub's stderr sink may make an exception, which `xtask
   check console-places` checks.
 
-Diagnostics are a separate, stronger channel, planned with #50 (M1) and
-the banner of #57. They are typed values with stable codes, kept in a
-compositor ring that survives WM restarts. They
-are shown on the banner when severe, and mirrored into the log. Logs
-never raise banners.
+Diagnostics are a separate, stronger channel (ADR 0044). Each one is a
+typed value with a stable code from the schema's
+`wmonad.diagnostics.v1.Code`, shown as `WMONAD-` and four digits. It
+says what went wrong and what to do next. The WM sends its own in a
+cycle's answer, when the agreed minor has them. The compositor raises its
+own for a hello it refuses and for a WM that does not start or exits by
+itself while it runs. It raises one too when it stops a WM for a fault
+in its session, or after the WM's connection closed while it still ran.
+Such a stop says what the WM did in plain words, and the log record of
+the session's end keeps the detail. When the connection closes or fails,
+the compositor first waits the 500 ms an ended WM gets to exit, on its
+own clock. A WM that exits within that time exited by itself.
+
+The compositor keeps every diagnostic in one ring of 256, beside the log
+ring, and drops the oldest when it is full, counting each drop. It cuts
+each text of a diagnostic to the length that lets a full ring's `errors`
+reply fit the control socket's 1 MiB backlog, ending a cut text in `...`. Two
+diagnostics are the same when their code, place and subject agree. A
+repeat within 30 s of the first one bumps that one's count instead of
+adding another. The ring survives WM restarts, and `wmonad msg errors`
+lists it, newest last. Each diagnostic also writes one log record at its
+severity, with the code in its `code` field. The banner of #57 is to
+show the severe ones. Logs never raise banners.
 
 ## 10. Session, input and outputs
 
@@ -2481,6 +2504,7 @@ allowed in the object yet:
 | `{"request":"log-level"}`, with `"set":"comp.input=debug"` or `"reset":true` | `{"reply":"log-level","directives":"info,comp.input=debug"}`, the live filter after the change |
 | `{"request":"settled"}` | `{"reply":"settled"}`, once nothing the WM decides is pending |
 | `{"request":"dump-trace"}` | `{"reply":"dump-trace","path":"$XDG_STATE_HOME/wmonad/traces/trace-….wmtrace"}`, once the flight recorder's ring is written to that file, after any dump that writes before it |
+| `{"request":"errors"}` | `{"reply":"errors","diagnostics":[{"code":"WMONAD-0001","severity":"error","count":2,"what":...,"next":...}],"dropped":0}`: each diagnostic the ring keeps, newest last, with `file` and `line`, `subject` and another tool's `output` when it has them, then how many the ring dropped |
 | `{"request":"log"}`, with `"follow":true`, and `"filter":"wm.layout=trace"` | each record the log ring holds, as the line `latest.jsonl` has; then the connection closes, or, with `follow`, `{"log":"caught-up"}` and each new record; with `filter`, only the records it lets through |
 
 Nothing the WM decides is pending when the joined WM has answered every

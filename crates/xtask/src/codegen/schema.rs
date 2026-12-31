@@ -34,6 +34,8 @@ const FRAME_CAP: &str = "wmonad.frame_cap";
 const STATE_CAP: &str = "wmonad.state_cap";
 /// The option on a message that sets the type number of its frame.
 const FRAME_TYPE: &str = "wmonad.frame_type";
+/// The option on a oneof variant that the Rust codec holds behind a box.
+const BOXED: &str = "wmonad.boxed";
 
 /// Every family in the schema, and the protocol version it defines.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,6 +184,10 @@ pub(crate) struct Variant {
     pub(crate) since: u32,
     /// Its comment in the schema: the generated code's doc comment.
     pub(crate) doc: String,
+    /// Whether the Rust codec holds its value behind a box, so a large,
+    /// rare variant does not grow every value of its union. Nothing on the
+    /// wire depends on it.
+    pub(crate) boxed: bool,
 }
 
 /// The type of one value.
@@ -515,6 +521,7 @@ struct Options {
     frame_cap: ExtensionDescriptor,
     state_cap: ExtensionDescriptor,
     frame_type: ExtensionDescriptor,
+    boxed: ExtensionDescriptor,
 }
 
 /// Load the schema whose files lie under `root`, importing from `root` and
@@ -547,6 +554,7 @@ pub(crate) fn load(root: &Path, includes: &[&Path]) -> Result<Schema, LoadError>
         frame_cap: option(&pool, FRAME_CAP)?,
         state_cap: option(&pool, STATE_CAP)?,
         frame_type: option(&pool, FRAME_TYPE)?,
+        boxed: option(&pool, BOXED)?,
     };
     let mut refusals = Vec::new();
     let mut families = Vec::new();
@@ -1062,6 +1070,9 @@ fn members(
         let Some(ty) = field_type(&f, family, &mut refuse_field) else {
             continue;
         };
+        let field_options = f.options();
+        let boxed = field_options.has_extension(&options.boxed)
+            && field_options.get_extension(&options.boxed).as_bool() == Some(true);
         if let Some(oneof) = f.containing_oneof().filter(|o| !o.is_synthetic()) {
             let variant = Variant {
                 name: f.name().to_owned(),
@@ -1069,12 +1080,21 @@ fn members(
                 ty,
                 since: field_since,
                 doc: field_doc,
+                boxed,
             };
             match oneofs.iter_mut().find(|(n, _)| n == oneof.name()) {
                 Some((_, variants)) => variants.push(variant),
                 None => oneofs.push((oneof.name().to_owned(), vec![variant])),
             }
             continue;
+        }
+        if boxed {
+            refuse_field(Wrong::Unsupported {
+                construct: format!(
+                    "the boxed option on {}, which is no oneof variant",
+                    f.full_name()
+                ),
+            });
         }
         let Some(shape) = shape(&f, ty, family, &mut refuse_field) else {
             continue;
@@ -1320,6 +1340,7 @@ mod tests {
             ty,
             since: 0,
             doc: d(),
+            boxed: false,
         };
         assert_eq!(
             family.messages,
@@ -1749,10 +1770,38 @@ mod tests {
         );
         assert_eq!(
             wrongs(
-                "import \"google/protobuf/descriptor.proto\";\nmessage M {\n  option (wmonad.message_since) = 0;\n}\nextend google.protobuf.FieldOptions {\n  uint32 mine = 50001;\n}\n",
+                "import \"google/protobuf/descriptor.proto\";\nmessage M {\n  option (wmonad.message_since) = 0;\n}\nextend google.protobuf.FieldOptions {\n  uint32 mine = 50009;\n}\n",
             ),
             [Wrong::Unsupported {
                 construct: "the extension mine".to_owned()
+            }]
+        );
+    }
+
+    #[test]
+    fn a_boxed_variant_is_read_and_a_boxed_plain_field_is_refused() {
+        let schema = load_windows(
+            "message Place {\n  option (wmonad.message_since) = 0;\n  oneof place {\n    bool hidden = 1 [(wmonad.since) = 0];\n    string name = 2 [(wmonad.since) = 0, (wmonad.boxed) = true];\n    string word = 3 [(wmonad.since) = 0, (wmonad.boxed) = false];\n  }\n}\n",
+        )
+        .unwrap();
+        let family = assert_one!("the families of the schema", &schema.families);
+        let message = assert_one!("the messages of the family", &family.messages);
+        let oneof = assert_matches!("the place's body", &message.body, Body::Union(oneof) => oneof);
+        let boxed: Vec<(&str, bool)> = oneof
+            .variants
+            .iter()
+            .map(|v| (v.name.as_str(), v.boxed))
+            .collect();
+        // An option set to false boxes nothing, as one left out does.
+        assert_eq!(boxed, [("hidden", false), ("name", true), ("word", false)]);
+        assert_eq!(
+            wrongs(
+                "message M {\n  option (wmonad.message_since) = 0;\n  string name = 1 [(wmonad.since) = 0, (wmonad.boxed) = true];\n}\n",
+            ),
+            [Wrong::Unsupported {
+                construct:
+                    "the boxed option on wmonad.windows.v1.M.name, which is no oneof variant"
+                        .to_owned()
             }]
         );
     }

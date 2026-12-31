@@ -69,7 +69,8 @@ ackOf major minor = magic <> encodeFrame (HelloAck (fromIntegral major) (fromInt
 notListed :: Assertion
 notListed = do
     readAnswer (ackOf 2 0) @?= Left (NotListed 2 0)
-    readAnswer (ackOf 1 5) @?= Left (NotListed 1 5)
+    -- A minor far past any this WM speaks.
+    readAnswer (ackOf 1 999) @?= Left (NotListed 1 999)
     -- Positive control: the version this WM offered.
     fmap (fmap fst) (readAnswer (ackOf 1 0)) @?= Right (Just (Agreed 1 0 sessionStart))
 

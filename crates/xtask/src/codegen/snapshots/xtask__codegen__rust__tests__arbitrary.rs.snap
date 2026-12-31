@@ -87,7 +87,7 @@ pub(crate) mod sample {
     pub(crate) fn any_choice(depth: u32) -> BoxedStrategy<crate::fixture::sample::Choice> {
         prop_oneof![
             Strategy::prop_map(any::<u32>(), crate::fixture::sample::Choice::Number),
-            Strategy::prop_map(any_everything_inner(depth), crate::fixture::sample::Choice::Inner),
+            Strategy::prop_map(any_everything_inner(depth), |value| crate::fixture::sample::Choice::Inner(Box::new(value))),
             Strategy::prop_map(super::other::any_point(depth), crate::fixture::sample::Choice::Point),
             Strategy::prop_map("(?s).{0,32}", crate::fixture::sample::Choice::Word),
         ]

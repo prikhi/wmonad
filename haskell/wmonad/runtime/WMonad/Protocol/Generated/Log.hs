@@ -39,12 +39,15 @@ data Level
       LevelTrace
     deriving stock (Eq, Ord, Show, Bounded, Enum)
 
+instance Wire.Numbered Level where
+    number LevelError = 0
+    number LevelWarn = 1
+    number LevelInfo = 2
+    number LevelDebug = 3
+    number LevelTrace = 4
+
 instance Wire.Wire Level where
-    encodeWire LevelError = Wire.enumValue 0
-    encodeWire LevelWarn = Wire.enumValue 1
-    encodeWire LevelInfo = Wire.enumValue 2
-    encodeWire LevelDebug = Wire.enumValue 3
-    encodeWire LevelTrace = Wire.enumValue 4
+    encodeWire = Wire.enumValue . Wire.number
     decodeWire = Wire.enumeration "Level" $ \case
         0 -> Just LevelError
         1 -> Just LevelWarn
@@ -70,13 +73,16 @@ data Threshold
       ThresholdTrace
     deriving stock (Eq, Ord, Show, Bounded, Enum)
 
+instance Wire.Numbered Threshold where
+    number ThresholdOff = 0
+    number ThresholdError = 1
+    number ThresholdWarn = 2
+    number ThresholdInfo = 3
+    number ThresholdDebug = 4
+    number ThresholdTrace = 5
+
 instance Wire.Wire Threshold where
-    encodeWire ThresholdOff = Wire.enumValue 0
-    encodeWire ThresholdError = Wire.enumValue 1
-    encodeWire ThresholdWarn = Wire.enumValue 2
-    encodeWire ThresholdInfo = Wire.enumValue 3
-    encodeWire ThresholdDebug = Wire.enumValue 4
-    encodeWire ThresholdTrace = Wire.enumValue 5
+    encodeWire = Wire.enumValue . Wire.number
     decodeWire = Wire.enumeration "Threshold" $ \case
         0 -> Just ThresholdOff
         1 -> Just ThresholdError

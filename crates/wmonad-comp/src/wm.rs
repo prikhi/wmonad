@@ -16,6 +16,7 @@
 pub mod clock_timer;
 pub mod cycle;
 pub mod deadline;
+pub(crate) mod ending;
 pub mod exchange;
 pub mod hello;
 pub(crate) mod link;

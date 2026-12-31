@@ -284,6 +284,8 @@ msgMode =
             <> " settled replies once the WM has answered every event so far."
             <> " dump-trace writes the flight recorder's ring to a trace file"
             <> " and prints its path."
+            <> " errors prints the errors and warnings the compositor kept, newest"
+            <> " last, each with its WMONAD code, and how many it dropped."
             <> " Every request gives up after five seconds."
             <> " Exits 1 when the compositor refuses it, 2 on a wrong command"
             <> " line, and 3 when the session cannot be found or no reply comes."

@@ -233,7 +233,8 @@ impl ModalWm {
                 | Event::PointerEntered(_)
                 | Event::PointerClicked(_)
                 | Event::PointerEnteredOutput(_)
-                | Event::PointerClickedOutput(_) => {}
+                | Event::PointerClickedOutput(_)
+                | Event::SpawnFailed(_) => {}
             }
         }
     }

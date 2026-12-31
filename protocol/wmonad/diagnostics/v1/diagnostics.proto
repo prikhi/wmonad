@@ -1,0 +1,94 @@
+// The diagnostics family: what went wrong, as a typed value with a stable
+// code, and what to do next (docs/adr/0044, docs/architecture.md
+// section 9).
+//
+// Like every file under protocol/, only the IDL is used: the wire is CBOR
+// (docs/adr/0007).
+syntax = "proto3";
+
+package wmonad.diagnostics.v1;
+
+import "wmonad/log/v1/log.proto";
+import "wmonad/options.proto";
+
+// What went wrong, as a stable code.
+//
+// A code shows as `WMONAD-` and its number in four digits, such as
+// `WMONAD-0002`, on the banner, in the log record's `code` field and in
+// `wmonad msg errors`. A number is never renumbered or reused: a removed
+// code's number is reserved. Each issue that raises a new failure adds its
+// code here.
+enum Code {
+  option (wmonad.enum_since) = 5;
+
+  // A step of the WM threw, so the WM dropped it whole, with its effects
+  // and its records, and went on from the model before it. The step guard
+  // raises it, with the step as its subject.
+  CODE_STEP_THREW = 0 [(wmonad.value_since) = 5];
+  // The WM exited by itself while it was joined: no restart asked it to,
+  // and no stop of the compositor's ended it. The compositor raises it, and
+  // the supervisor counts it as a failure of the WM.
+  CODE_WM_EXITED = 1 [(wmonad.value_since) = 5];
+  // The compositor refused the WM's hello, because the two share no
+  // protocol major version. The compositor raises it, and the supervisor
+  // steps down to the next WM of its chain.
+  CODE_HELLO_REFUSED = 2 [(wmonad.value_since) = 5];
+  // The WM failed before it joined: it did not spawn, it exited or closed
+  // its socket before or during its hello, its hello did not come by the
+  // deadline, or the compositor could not watch it once its hello came.
+  // The compositor raises it, and the supervisor counts it as a failure of
+  // the WM.
+  CODE_WM_DID_NOT_START = 3 [(wmonad.value_since) = 5];
+  // The compositor stopped the joined WM, because of what it saw in the
+  // WM's session: a message it could not read, a cycle the WM did not
+  // answer in time, or a connection that closed or failed while the WM
+  // still ran. The compositor raises it, and the supervisor counts the
+  // WM's end as a failure.
+  CODE_WM_ENDED = 4 [(wmonad.value_since) = 5];
+}
+
+// How severe a diagnostic is.
+enum Severity {
+  option (wmonad.enum_since) = 5;
+
+  // Something failed, and the user loses a feature.
+  SEVERITY_ERROR = 0 [(wmonad.value_since) = 5];
+  // Something failed, but wmonad recovered.
+  SEVERITY_WARNING = 1 [(wmonad.value_since) = 5];
+}
+
+// One failure a user must see: what went wrong and what to do next. Two
+// diagnostics are the same when their code, location and subject agree.
+message Diagnostic {
+  option (wmonad.message_since) = 5;
+
+  // What went wrong, as a stable code.
+  Code code = 1 [(wmonad.since) = 5];
+  // How severe it is.
+  Severity severity = 2 [(wmonad.since) = 5];
+  // What went wrong, as a sentence for the user.
+  string what = 3 [(wmonad.since) = 5];
+  // What to do next, as a sentence for the user. Every diagnostic says
+  // it.
+  string next = 4 [(wmonad.since) = 5];
+  // Where in the user's source it went wrong, if a place is known.
+  optional wmonad.log.v1.LogLocation location = 5 [(wmonad.since) = 5];
+  // What it is about, such as a binding's, a rule's or a layout's name, if
+  // anything.
+  optional string subject = 6 [(wmonad.since) = 5];
+  // Another tool's output, such as GHC's, in that tool's own words, if a
+  // tool said why.
+  optional string output = 7 [(wmonad.since) = 5];
+}
+
+// A program the WM asked the compositor to start did not start. The
+// compositor starts no program for the WM yet: the spawn of #52 sends
+// this, and no compositor sends it before then.
+message SpawnFailed {
+  option (wmonad.message_since) = 5;
+
+  // The program, as the WM named it.
+  string program = 1 [(wmonad.since) = 5];
+  // Why it did not start, in the system's own words.
+  string error = 2 [(wmonad.since) = 5];
+}

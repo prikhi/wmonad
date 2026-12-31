@@ -19,16 +19,23 @@ pub enum Level {
     Trace,
 }
 
-impl Wire for Level {
-    fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {
-        let raw: u32 = match self {
+impl Level {
+    /// The value's number in the schema, which the wire carries.
+    #[must_use]
+    pub const fn number(self) -> u32 {
+        match self {
             Self::Error => 0,
             Self::Warn => 1,
             Self::Info => 2,
             Self::Debug => 3,
             Self::Trace => 4,
-        };
-        raw.write(w)
+        }
+    }
+}
+
+impl Wire for Level {
+    fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.number().write(w)
     }
 
     fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
@@ -63,17 +70,24 @@ pub enum Threshold {
     Trace,
 }
 
-impl Wire for Threshold {
-    fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {
-        let raw: u32 = match self {
+impl Threshold {
+    /// The value's number in the schema, which the wire carries.
+    #[must_use]
+    pub const fn number(self) -> u32 {
+        match self {
             Self::Off => 0,
             Self::Error => 1,
             Self::Warn => 2,
             Self::Info => 3,
             Self::Debug => 4,
             Self::Trace => 5,
-        };
-        raw.write(w)
+        }
+    }
+}
+
+impl Wire for Threshold {
+    fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.number().write(w)
     }
 
     fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {

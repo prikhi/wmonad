@@ -556,6 +556,56 @@ impl FakeWmProgram {
         }
     }
 
+    /// Says hello as a WM that speaks `versions`, reads the first byte of
+    /// the compositor's answer, then exits with `code`: a WM that crashes
+    /// once it joined.
+    #[must_use]
+    #[track_caller]
+    pub fn joins_then_exits(versions: Vec<HelloVersion>, code: u8) -> Self {
+        Self {
+            script: format!(
+                "printf '{}' >&0; head -c 1 >/dev/null; exit {code}",
+                octal(&FakeWm::hello_bytes(versions))
+            ),
+        }
+    }
+
+    /// Says hello as a WM that speaks `versions`, reads the first byte of
+    /// the compositor's answer, then runs `rest`, a shell script: a WM
+    /// that joins and then does what `rest` says, such as signal itself.
+    #[must_use]
+    #[track_caller]
+    pub fn joins_then(versions: Vec<HelloVersion>, rest: &str) -> Self {
+        Self::starts_then("", versions, rest)
+    }
+
+    /// [`FakeWmProgram::joins_then`], running `prelude`, a shell script,
+    /// before its hello: such as a wait that makes a later start slow.
+    #[must_use]
+    #[track_caller]
+    pub fn starts_then(prelude: &str, versions: Vec<HelloVersion>, rest: &str) -> Self {
+        Self {
+            script: format!(
+                "{prelude}printf '{}' >&0; head -c 1 >/dev/null; {rest}",
+                octal(&FakeWm::hello_bytes(versions))
+            ),
+        }
+    }
+
+    /// Says hello as a WM that speaks `versions`, reads the first byte of
+    /// the compositor's answer, then closes its socket and stays alive: a
+    /// WM whose connection ends while it runs. SIGTERM ends it.
+    #[must_use]
+    #[track_caller]
+    pub fn joins_then_closes(versions: Vec<HelloVersion>) -> Self {
+        Self {
+            script: format!(
+                "printf '{}' >&0; head -c 1 >/dev/null; exec 0<&-; exec tail -f /dev/null",
+                octal(&FakeWm::hello_bytes(versions))
+            ),
+        }
+    }
+
     /// Says hello as a WM that speaks `versions`, then reads its socket
     /// until the compositor closes it.
     #[must_use]

@@ -13,13 +13,20 @@ pub(crate) enum SparseShade {
     Dark,
 }
 
-impl Wire for SparseShade {
-    fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {
-        let raw: u32 = match self {
+impl SparseShade {
+    /// The value's number in the schema, which the wire carries.
+    #[must_use]
+    pub(crate) const fn number(self) -> u32 {
+        match self {
             Self::Unspecified => 0,
             Self::Dark => 1,
-        };
-        raw.write(w)
+        }
+    }
+}
+
+impl Wire for SparseShade {
+    fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.number().write(w)
     }
 
     fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {

@@ -12,7 +12,37 @@ use super::protocol::{LogLevel, Refusal, Request};
 use super::trace::{
     Source, TraceError, TraceHeader, TraceSnapshot, Traces, refusal as trace_refusal, trace_dir,
 };
+use crate::diag::{Kept, render_code};
 use crate::state::Comp;
+use wmonad_proto::generated::diagnostics::Severity;
+
+/// One kept diagnostic in the `errors` reply: its code as a user sees it,
+/// its severity, its count, what went wrong and what to do next, then its
+/// file and line, subject and another tool's output when it has them.
+fn kept_json(kept: &Kept) -> Value {
+    let diagnostic = &kept.diagnostic;
+    let mut entry = json!({
+        "code": render_code(diagnostic.code),
+        "severity": match diagnostic.severity {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+        },
+        "count": kept.count,
+        "what": diagnostic.what,
+        "next": diagnostic.next,
+    });
+    if let Some(location) = &diagnostic.location {
+        entry["file"] = json!(location.file);
+        entry["line"] = json!(location.line);
+    }
+    if let Some(subject) = &diagnostic.subject {
+        entry["subject"] = json!(subject);
+    }
+    if let Some(output) = &diagnostic.output {
+        entry["output"] = json!(output);
+    }
+    entry
+}
 
 /// Carry out `request` and return what it comes to.
 pub(super) fn reply(request: Request, comp: &mut Comp) -> Outcome {
@@ -32,10 +62,18 @@ pub(super) fn reply(request: Request, comp: &mut Comp) -> Outcome {
         // A dump writes on a thread: `Client::answer` starts it and
         // replies once the file is written.
         Request::DumpTrace => return comp.dump_trace(),
+        Request::Errors => comp.errors(),
     })
 }
 
 impl Comp {
+    /// The `errors` reply: each diagnostic the ring keeps, newest last,
+    /// and how many it dropped.
+    fn errors(&self) -> Value {
+        let kept: Vec<Value> = self.diagnostics.kept().map(kept_json).collect();
+        json!({"reply": "errors", "diagnostics": kept, "dropped": self.diagnostics.dropped()})
+    }
+
     /// The `version` reply: the compositor's version, and the joined WM's
     /// protocol version, as its hello agreed, and its build, as its hello
     /// named it; the WM's part is `null` while no WM is joined.

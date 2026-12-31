@@ -463,6 +463,9 @@ pub enum Event {
     /// The user pressed a pointer button on a part of an output where no
     /// window is.
     PointerClickedOutput(crate::generated::input::OutputClicked),
+    /// A program the WM asked to start did not start. No compositor sends
+    /// it before the spawn of #52.
+    SpawnFailed(crate::generated::diagnostics::SpawnFailed),
 }
 
 impl Event {
@@ -479,6 +482,7 @@ impl Event {
             Self::WindowChanged(_) => 1,
             Self::PointerEntered(_) | Self::PointerClicked(_) => 3,
             Self::PointerEnteredOutput(_) | Self::PointerClickedOutput(_) => 4,
+            Self::SpawnFailed(_) => 5,
         }
     }
 }
@@ -531,6 +535,11 @@ impl Wire for Event {
                 wire::key(9, w)?;
                 value.write(w)
             }
+            Self::SpawnFailed(value) => {
+                wire::map_header(1, w)?;
+                wire::key(10, w)?;
+                value.write(w)
+            }
         }
     }
 
@@ -546,6 +555,7 @@ impl Wire for Event {
             7 => Self::PointerClicked(<crate::generated::input::Clicked>::read(r)?),
             8 => Self::PointerEnteredOutput(<crate::generated::input::OutputEntered>::read(r)?),
             9 => Self::PointerClickedOutput(<crate::generated::input::OutputClicked>::read(r)?),
+            10 => Self::SpawnFailed(<crate::generated::diagnostics::SpawnFailed>::read(r)?),
             key => {
                 return Err(DecodeError::UnknownVariant {
                     message: "Event",
@@ -642,7 +652,7 @@ impl wire::Framed for ManageFinish {
 }
 
 /// One command of a manage cycle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     /// Place a window in a rectangle.
     SetGeometry(crate::generated::windows::SetGeometry),
@@ -654,6 +664,9 @@ pub enum Command {
     Focus(crate::generated::input::Focus),
     /// Move the pointer.
     WarpPointer(crate::generated::input::WarpPointer),
+    /// Tell the user what went wrong in the WM and what to do next. The
+    /// compositor keeps it in its diagnostic ring.
+    Diagnostic(Box<crate::generated::diagnostics::Diagnostic>),
 }
 
 impl Command {
@@ -665,6 +678,7 @@ impl Command {
         match self {
             Self::SetGeometry(_) | Self::SetBorder(_) | Self::Raise(_) => 0,
             Self::Focus(_) | Self::WarpPointer(_) => 3,
+            Self::Diagnostic(_) => 5,
         }
     }
 }
@@ -697,6 +711,11 @@ impl Wire for Command {
                 wire::key(5, w)?;
                 value.write(w)
             }
+            Self::Diagnostic(value) => {
+                wire::map_header(1, w)?;
+                wire::key(6, w)?;
+                value.write(w)
+            }
         }
     }
 
@@ -708,6 +727,9 @@ impl Wire for Command {
             3 => Self::Raise(<crate::generated::windows::Raise>::read(r)?),
             4 => Self::Focus(<crate::generated::input::Focus>::read(r)?),
             5 => Self::WarpPointer(<crate::generated::input::WarpPointer>::read(r)?),
+            6 => Self::Diagnostic(Box::new(<crate::generated::diagnostics::Diagnostic>::read(
+                r,
+            )?)),
             key => {
                 return Err(DecodeError::UnknownVariant {
                     message: "Command",

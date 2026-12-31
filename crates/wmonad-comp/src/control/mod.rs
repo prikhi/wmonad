@@ -53,7 +53,7 @@ use crate::wm::log_relay::LOWERED_NOTE;
 /// The most replies, in bytes, that wait for a client to read them. A
 /// client with more than this waiting has stopped reading and is dropped,
 /// and so is one that sends more than this behind a waiting reply.
-const MAX_BACKLOG: usize = 1024 * 1024;
+pub(crate) const MAX_BACKLOG: usize = 1024 * 1024;
 
 /// The most control clients connected at once.
 const MAX_CLIENTS: usize = 128;

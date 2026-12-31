@@ -10,6 +10,7 @@ mod apply;
 pub mod chords;
 pub mod clock;
 mod control;
+pub mod diag;
 mod error;
 mod focus;
 pub mod headless;
