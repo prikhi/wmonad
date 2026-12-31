@@ -588,6 +588,35 @@ fn listens(listening: &AtomicBool) -> String {
     }
 }
 
+/// Start a successor session on a thread of its own: it waits for
+/// `first`'s request, then starts a session on `dir` with `script`
+/// and tells `listening` it is up. The thread yields its request.
+#[track_caller]
+fn successor(
+    dir: std::path::PathBuf,
+    first: FakeSession,
+    script: Vec<u8>,
+    listening: Arc<AtomicBool>,
+) -> std::thread::JoinHandle<String> {
+    std::thread::spawn(move || {
+        assert_eq!(first.request(), "{\"request\":\"log\",\"follow\":true}\n");
+        let next = FakeSession::start(&dir, "wayland-1", script);
+        listening.store(true, Ordering::SeqCst);
+        next.request()
+    })
+}
+
+/// Join a [`successor`] thread and check its request.
+#[track_caller]
+fn join_second(second: std::thread::JoinHandle<String>, listening: &Arc<AtomicBool>) {
+    let request = finished(
+        "the second session's wait for its request",
+        move || second.join().expect("the sessions' thread ran"),
+        || listens(listening),
+    );
+    assert_eq!(request, "{\"request\":\"log\",\"follow\":true}\n");
+}
+
 #[test]
 fn waits_following_goes_on_to_the_next_session() {
     let (runtime, dir, watch) = watched();
@@ -597,17 +626,12 @@ fn waits_following_goes_on_to_the_next_session() {
         [line("a"), CAUGHT_UP.to_owned(), line("b")].concat().into(),
     );
     let listening = Arc::new(AtomicBool::new(false));
-    let tell_listening = Arc::clone(&listening);
-    let second = std::thread::spawn(move || {
-        assert_eq!(first.request(), "{\"request\":\"log\",\"follow\":true}\n");
-        let next = FakeSession::start(
-            &dir,
-            "wayland-1",
-            [line("c"), CAUGHT_UP.to_owned(), line("d")].concat().into(),
-        );
-        tell_listening.store(true, Ordering::SeqCst);
-        next.request()
-    });
+    let second = successor(
+        dir.clone(),
+        first,
+        [line("c"), CAUGHT_UP.to_owned(), line("d")].concat().into(),
+        Arc::clone(&listening),
+    );
     let mut sessions = 0;
     let Followed { out, result, notes } = followed_on_a_thread(
         "the follower of two sessions",
@@ -623,12 +647,7 @@ fn waits_following_goes_on_to_the_next_session() {
         || listens(&listening),
     );
     assert_ok!("the followed sessions", result);
-    let request = finished(
-        "the second session's wait for its request",
-        move || second.join().expect("the sessions' thread ran"),
-        || listens(&listening),
-    );
-    assert_eq!(request, "{\"request\":\"log\",\"follow\":true}\n");
+    join_second(second, &listening);
     assert_eq!(
         out,
         [shown("a"), shown("b"), shown("c"), shown("d")].concat()
@@ -672,17 +691,12 @@ fn waits_following_reads_the_clock_once_per_session() {
         [line_at("a", 0), CAUGHT_UP.to_owned()].concat().into(),
     );
     let listening = Arc::new(AtomicBool::new(false));
-    let tell_listening = Arc::clone(&listening);
-    let second = std::thread::spawn(move || {
-        assert_eq!(first.request(), "{\"request\":\"log\",\"follow\":true}\n");
-        let next = FakeSession::start(
-            &dir,
-            "wayland-1",
-            [line_at("b", 60), CAUGHT_UP.to_owned()].concat().into(),
-        );
-        tell_listening.store(true, Ordering::SeqCst);
-        next.request()
-    });
+    let second = successor(
+        dir.clone(),
+        first,
+        [line_at("b", 60), CAUGHT_UP.to_owned()].concat().into(),
+        Arc::clone(&listening),
+    );
     // The clock starts 30 minutes after wall0, so the hour window
     // keeps the first session's record at wall0. After it ends it
     // moves two hours on, so the second session's record at wall0
@@ -708,12 +722,7 @@ fn waits_following_reads_the_clock_once_per_session() {
         || listens(&listening),
     );
     assert_ok!("the followed sessions", result);
-    let request = finished(
-        "the second session's wait for its request",
-        move || second.join().expect("the sessions' thread ran"),
-        || listens(&listening),
-    );
-    assert_eq!(request, "{\"request\":\"log\",\"follow\":true}\n");
+    join_second(second, &listening);
     assert_eq!(out, shown_at("a", 0));
     assert_eq!(
         notes,
