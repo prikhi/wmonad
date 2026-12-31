@@ -410,6 +410,14 @@ leavingPointed = do
     -- Of the tags it still shows, the first in the view order.
     withGhost <- assertRight "the model that shows ghost as a third tag" (viewToggle testHiding ghostTag empty)
     offTerm withGhost >>= (@?= (Just wwwTag, Nothing)) . pointing
+    -- Pointing at the empty ghost, the output's focus is term's window 1, which www holds too: when term leaves, it keeps the focus.
+    withTwo <- assertRight "the model with window 2 on www" (insertWindow defaultArrival (window 2) (plainProps "two") wwwTag base)
+    shared <- assertRight "the model with window 1 on www too" (toggleTag (Arrival atEnd False) focusNeighbor byShownOrder wwwTag (window 1) withTwo)
+    onGhost <- assertRight "the model that shows ghost alone" (viewTag ghostTag shared)
+    threeShown <- assertRight "the model that shows ghost, term and www" (viewToggle testHiding termTag onGhost >>= viewToggle testHiding wwwTag)
+    pointing threeShown @?= (Just ghostTag, Just (window 1))
+    focusOn wwwTag threeShown @?= Just (window 2)
+    offTerm threeShown >>= (@?= (Just ghostTag, Just (window 1))) . pointing
 
 viewKeepsFocus :: IO ()
 viewKeepsFocus = do
