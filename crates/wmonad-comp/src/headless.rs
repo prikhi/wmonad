@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use smithay::backend::input::{InputTime, KeyState};
-use smithay::reexports::calloop::EventLoop;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+use smithay::reexports::calloop::{EventLoop, EventSource};
 use smithay::reexports::wayland_server::Client;
 use smithay::utils::Transform;
 use tracing::info;
@@ -262,10 +262,10 @@ impl Headless {
     }
 
     /// Serve the session that `wiring` names on a new Wayland socket and its
-    /// control socket, run until the quit chord or a quit request, and
-    /// return. The setters above are for tests that turn the loop with
-    /// [`Headless::dispatch`]; a run takes its logging and WM from `wiring`
-    /// alone. Each refresh of the
+    /// control socket, run until the quit chord, a quit request or a
+    /// session-ending signal from `signals`, and return. The setters above
+    /// are for tests that turn the loop with [`Headless::dispatch`]; a run
+    /// takes its logging and WM from `wiring` alone. Each refresh of the
     /// virtual outputs, every client that asked for a frame callback gets
     /// one, as from a real output's repaint, so clients that wait for it
     /// before they draw again keep drawing, and every presentation feedback
@@ -274,12 +274,17 @@ impl Headless {
     /// # Errors
     ///
     /// Fails when a socket cannot be created or the event loop fails.
-    pub fn run(mut self, wiring: Wiring) -> Result<(), HeadlessError> {
+    pub fn run(
+        mut self,
+        wiring: Wiring,
+        signals: impl EventSource<Event = &'static str, Metadata = (), Ret = ()> + 'static,
+    ) -> Result<(), HeadlessError> {
         let handle = self.event_loop.handle();
         let served = serve(
             &handle,
             &mut self.session,
             wiring,
+            signals,
             false,
             HeadlessError::Wayland,
         )?;

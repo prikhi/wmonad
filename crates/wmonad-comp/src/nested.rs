@@ -14,8 +14,8 @@ use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::winit::{self, WinitEvent, WinitGraphicsBackend};
 use smithay::desktop::space::render_output;
 use smithay::output::Output;
-use smithay::reexports::calloop::LoopHandle;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+use smithay::reexports::calloop::{EventSource, LoopHandle};
 use smithay::reexports::winit::dpi::LogicalSize;
 use smithay::reexports::winit::window::WindowAttributes;
 use smithay::utils::Transform;
@@ -55,8 +55,10 @@ pub fn chords_from(value: Option<&OsStr>) -> Result<ReservedChords, NestedModErr
 const BACKGROUND: [f32; 4] = [0.106, 0.114, 0.118, 1.0];
 
 /// Open a window on the host session, serve the session that `wiring`
-/// names on a new Wayland socket and its control socket, and run until the
-/// window closes or the quit chord is pressed.
+/// names on a new Wayland socket and its control socket.
+///
+/// Run until the window closes, the quit chord is pressed or a
+/// session-ending signal from `signals` arrives.
 ///
 /// `chords` are its reserved chords ([`chords_from`]).
 ///
@@ -64,10 +66,21 @@ const BACKGROUND: [f32; 4] = [0.106, 0.114, 0.118, 1.0];
 ///
 /// Fails when the window, the display, the socket or the keyboard cannot
 /// be set up, or when the event loop fails.
-pub fn run(wiring: Wiring, chords: ReservedChords) -> Result<(), NestedError> {
+pub fn run(
+    wiring: Wiring,
+    chords: ReservedChords,
+    signals: impl EventSource<Event = &'static str, Metadata = (), Ret = ()> + 'static,
+) -> Result<(), NestedError> {
     let (mut event_loop, mut session) = serve::start(chords, NestedError::Wayland)?;
     let handle = event_loop.handle();
-    let served = serve(&handle, &mut session, wiring, true, NestedError::Wayland)?;
+    let served = serve(
+        &handle,
+        &mut session,
+        wiring,
+        signals,
+        true,
+        NestedError::Wayland,
+    )?;
 
     info!("opening the nested window");
     let (mut backend, window_events) = winit::init_from_attributes::<GlesRenderer>(
