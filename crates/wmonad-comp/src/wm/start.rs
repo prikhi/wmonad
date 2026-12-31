@@ -369,10 +369,13 @@ fn arm_grace<D: 'static>(
         signals: signals.iter().copied().collect(),
         next_due: clock.mono().saturating_add(grace),
     }));
-    let weak = Rc::downgrade(&state);
+    // The check keeps the state strongly: dropping the returned grace
+    // must not end it, as `terminate` says. The calloop timer and idle
+    // hold the timer until the last signal goes, and the state holds no
+    // timer, so nothing is kept after that.
+    let held_state = Rc::clone(&state);
     let timer = ClockTimer::new(handle, Arc::clone(clock), move |_, now| {
-        let held = weak.upgrade()?;
-        let mut held = held.borrow_mut();
+        let mut held = held_state.borrow_mut();
         if held.next_due > now {
             return Some(held.next_due);
         }
@@ -445,5 +448,68 @@ pub(super) fn kill_and_reap(child: &mut Child) -> Option<ExitStatus> {
             warn!(%err, "could not reap the WM");
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::process::ExitStatusExt as _;
+
+    use smithay::reexports::calloop::EventLoop;
+
+    use super::*;
+    use crate::log::SystemClock;
+
+    #[test]
+    fn waits_a_dropped_grace_still_kills_a_wm_that_ignores_sigterm() {
+        let mut event_loop: EventLoop<'static, ()> =
+            EventLoop::try_new().expect("make an event loop");
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+        // The child marks a file once SIGTERM is ignored, so the
+        // SIGTERM from `terminate` cannot land before its trap.
+        let ready =
+            std::env::temp_dir().join(format!("wmonad-dropped-grace-{}.ready", std::process::id()));
+        std::fs::remove_file(&ready).ok();
+        let script = format!(
+            "trap '' TERM; touch {}; exec tail -f /dev/null",
+            ready.display()
+        );
+        let spawned =
+            Wm::spawn("/bin/sh", ["-c", &script], &WmOutput::Inherited).expect("start the deaf WM");
+        let (mut child, _socket) = spawned.into_parts();
+        for _ in 0..100 {
+            if ready.exists() {
+                break;
+            }
+            event_loop
+                .dispatch(Some(Duration::from_millis(10)), &mut ())
+                .expect("dispatch");
+        }
+        assert!(ready.exists(), "the deaf WM ignored SIGTERM");
+        let pidfd = pidfd_of(&child).expect("open the pidfd");
+        let grace = Duration::from_millis(50);
+        // Dropping the grace must not end it: a watcher may drop it, as
+        // the supervisor's stopper does, and SIGKILL must still follow
+        // SIGTERM once the grace passes.
+        drop(terminate(&event_loop.handle(), &clock, &pidfd, grace));
+        // SIGTERM has gone, ignored. The loop blocks with no timeout,
+        // so only the grace's timer wakes it, at the grace.
+        event_loop.dispatch(None, &mut ()).expect("dispatch");
+        let mut exited = None;
+        for _ in 0..100 {
+            if let Some(status) = child.try_wait().expect("try_wait") {
+                exited = Some(status);
+                break;
+            }
+            event_loop
+                .dispatch(Some(Duration::from_millis(10)), &mut ())
+                .expect("dispatch");
+        }
+        if exited.is_none() {
+            kill_and_reap(&mut child);
+        }
+        let exited = exited.expect("a dropped grace still sends SIGKILL at the grace");
+        assert_eq!(exited.signal(), Some(9), "{exited:?}");
+        std::fs::remove_file(&ready).ok();
     }
 }
