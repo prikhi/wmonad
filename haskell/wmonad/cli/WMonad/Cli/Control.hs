@@ -85,6 +85,10 @@ data Request
       Settled
     | -- | Write the flight recorder's ring to a trace file.
       DumpTrace
+    | {- | The compositor's diagnostic ring: the errors and warnings it
+      kept, newest last, and how many it dropped.
+      -}
+      Errors
     deriving stock (Eq, Show)
 
 -- | What a @log-level@ request does to the live log filter.
@@ -102,7 +106,7 @@ data LevelChange
 request, so a new request cannot be left out of 'requestNames'.
 -}
 type RequestKind :: Type
-data RequestKind = VersionKind | QuitKind | DumpStateKind | LogLevelKind | SettledKind | DumpTraceKind
+data RequestKind = VersionKind | QuitKind | DumpStateKind | LogLevelKind | SettledKind | DumpTraceKind | ErrorsKind
     deriving stock (Eq, Show, Enum, Bounded)
 
 -- | The kind of a request.
@@ -114,6 +118,7 @@ kindOf = \case
     LogLevel _ -> LogLevelKind
     Settled -> SettledKind
     DumpTrace -> DumpTraceKind
+    Errors -> ErrorsKind
 
 -- | The name of a kind of request on the wire and on the command line.
 kindName :: RequestKind -> String
@@ -124,6 +129,7 @@ kindName = \case
     LogLevelKind -> "log-level"
     SettledKind -> "settled"
     DumpTraceKind -> "dump-trace"
+    ErrorsKind -> "errors"
 
 -- | The request a name alone asks for: a @log-level@ shows the filter.
 bare :: RequestKind -> Request
@@ -134,6 +140,7 @@ bare = \case
     LogLevelKind -> LogLevel ShowLevels
     SettledKind -> Settled
     DumpTraceKind -> DumpTrace
+    ErrorsKind -> Errors
 
 -- | The name of a request on the wire and on the command line.
 requestName :: Request -> String

@@ -104,6 +104,7 @@ tests =
                 "wmonad msg"
                 [ testCase "wmonad msg version prints the compositor's reply" msgVersionPrints
                 , testCase "wmonad msg version finds the only session with no WAYLAND_DISPLAY" msgVersionFindsOnlySession
+                , testCase "wmonad msg errors prints the ring as one line, a hostile message escaped" msgErrorsEscapes
                 , testCase "wmonad msg with no runtime dir prints one line" msgNoRuntimeDirPrintsOneLine
                 , testCase "a wrong command line prints the teaching on two lines" usageErrorPrintsTeaching
                 , testCase "wmonad msg several live sessions escape a name stderr cannot encode" msgSeveralEscapesBadName
@@ -122,6 +123,7 @@ tests =
 standIns :: [(String, IO ())]
 standIns =
     [ ("msg-version", withArgs ["msg", "version"] Cli.main)
+    , ("msg-errors", withArgs ["msg", "errors"] Cli.main)
     , ("msg-version-unset-display", msgVersionUnsetDisplay)
     , ("msg-no-runtime-dir", msgNoRuntimeDir)
     , ("usage-error", withArgs ["msg", "bogus"] Cli.main)
@@ -217,11 +219,11 @@ displayNotLiveFallsBack =
 
 namesRoundTrip :: IO ()
 namesRoundTrip = do
-    map requestNamed ["version", "quit", "dump-state", "log-level", "settled", "dump-trace"]
-        @?= map Just [Version, Quit, DumpState, LogLevel ShowLevels, Settled, DumpTrace]
-    map requestName [Version, Quit, DumpState, LogLevel ResetLevels, Settled, DumpTrace]
-        @?= ["version", "quit", "dump-state", "log-level", "settled", "dump-trace"]
-    requestNames @?= ["version", "quit", "dump-state", "log-level", "settled", "dump-trace"]
+    map requestNamed ["version", "quit", "dump-state", "log-level", "settled", "dump-trace", "errors"]
+        @?= map Just [Version, Quit, DumpState, LogLevel ShowLevels, Settled, DumpTrace, Errors]
+    map requestName [Version, Quit, DumpState, LogLevel ResetLevels, Settled, DumpTrace, Errors]
+        @?= ["version", "quit", "dump-state", "log-level", "settled", "dump-trace", "errors"]
+    requestNames @?= ["version", "quit", "dump-state", "log-level", "settled", "dump-trace", "errors"]
     assertNothing "the request of a name that is no request" (requestNamed "exec")
 
 requestLine :: IO ()
@@ -230,6 +232,7 @@ requestLine = do
     encodeRequest DumpState @?= BC.pack "{\"request\":\"dump-state\"}\n"
     encodeRequest Settled @?= BC.pack "{\"request\":\"settled\"}\n"
     encodeRequest DumpTrace @?= BC.pack "{\"request\":\"dump-trace\"}\n"
+    encodeRequest Errors @?= BC.pack "{\"request\":\"errors\"}\n"
     -- The shapes the compositor reads (docs/architecture.md, section 13).
     encodeRequest (LogLevel ShowLevels) @?= BC.pack "{\"request\":\"log-level\"}\n"
     encodeRequest (LogLevel (SetLevels (T.pack "comp.input=debug")))
@@ -712,6 +715,30 @@ msgVersionPrints = do
         assertLength "the lines wmonad msg printed" 1 (lines out)
         Aeson.decode @Aeson.Value (BLC.pack out) @?= Aeson.decode (BLC.pack reply)
 
+{- | @wmonad msg errors@ sends the request and prints the ring as one
+JSON line. A diagnostic's text that holds a newline and a terminal's
+escape comes out as JSON escapes, so it cannot style the terminal or
+break the line, and the line decodes to the reply the compositor sent.
+-}
+msgErrorsEscapes :: IO ()
+msgErrorsEscapes = do
+    let reply =
+            "{\"reply\":\"errors\",\"diagnostics\":[{\"code\":\"WMONAD-0000\",\"severity\":\"error\",\"count\":2,"
+                <> "\"what\":\"threw\\n\\u001b[2Jcleared\",\"next\":\"Fix it.\",\"subject\":\"a window's opening\"}],\"dropped\":3}"
+    withServer (Just [BC.pack (reply <> "\n")]) $ \path request -> do
+        (code, out, err) <-
+            runRole
+                "msg-errors"
+                [ ("XDG_RUNTIME_DIR", takeDirectory (takeDirectory path))
+                , ("WAYLAND_DISPLAY", "wayland-test")
+                ]
+        request >>= (@?= encodeRequest Errors)
+        (code, err) @?= (ExitSuccess, "")
+        assertLength "the lines wmonad msg printed" 1 (lines out)
+        assertNotContains "the line wmonad msg printed" "\ESC" out
+        assertContains "the line wmonad msg printed" "\\u001b[2J" out
+        Aeson.decode @Aeson.Value (BLC.pack out) @?= Aeson.decode (BLC.pack reply)
+
 {- | @wmonad msg version@ with no @WAYLAND_DISPLAY@ sends the request to
 the only session in the runtime folder and prints its reply.
 -}
@@ -746,7 +773,7 @@ usageErrorPrintsTeaching = do
     (code, out, err) <- runRole "usage-error" []
     code @?= ExitFailure 2
     out @?= ""
-    err @?= "wmonad: error: unknown request \"bogus\"; the requests are: version, quit, dump-state, log-level, settled, dump-trace.\nUsage: wmonad msg [OPTIONS] REQUEST [DIRECTIVES...]\nRun `wmonad msg --help` for more.\n"
+    err @?= "wmonad: error: unknown request \"bogus\"; the requests are: version, quit, dump-state, log-level, settled, dump-trace, errors.\nUsage: wmonad msg [OPTIONS] REQUEST [DIRECTIVES...]\nRun `wmonad msg --help` for more.\n"
 
 {- | @wmonad msg@ with live sessions named @bad\xFF.sock@ and
 @good.sock@ and no display exits 3 and shows the bad name as escapes

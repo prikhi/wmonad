@@ -9,7 +9,7 @@ import Test.Tasty.HUnit (testCase, (@?=))
 import WMonad.Cli
 import WMonad.Cli.Control (
     LevelChange (ResetLevels, SetLevels, ShowLevels),
-    Request (DumpState, DumpTrace, LogLevel, Quit, Settled, Version),
+    Request (DumpState, DumpTrace, Errors, LogLevel, Quit, Settled, Version),
  )
 
 tests :: TestTree
@@ -43,6 +43,7 @@ requestsParse = do
     parseCommand ["msg", "dump-state"] @?= Right (Send DumpState)
     parseCommand ["msg", "settled"] @?= Right (Send Settled)
     parseCommand ["msg", "dump-trace"] @?= Right (Send DumpTrace)
+    parseCommand ["msg", "errors"] @?= Right (Send Errors)
     parseCommand ["msg", "log-level"] @?= Right (Send (LogLevel ShowLevels))
     parseCommand ["msg", "log-level", "comp.input=debug"] @?= sets "comp.input=debug"
     -- Directives given as several words join into one list.
@@ -92,6 +93,7 @@ helpTexts = do
     assertContains "the help of msg" "--reset" msgHelp
     assertContains "the help of msg" "3 when the session cannot be found" msgHelp
     assertContains "the help of msg" "dump-trace writes the flight recorder's ring to a trace file" msgHelp
+    assertContains "the help of msg" "errors prints the errors and warnings the compositor kept, newest last" msgHelp
 
 bareBackend :: IO ()
 bareBackend = do
