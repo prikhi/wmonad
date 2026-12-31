@@ -75,9 +75,10 @@ fn an_enum_value_names_the_minor_it_arrived_in() {
         (
             Kind::Unspecified.since(),
             Kind::Normal.since(),
-            Kind::Dialog.since()
+            Kind::Dialog.since(),
+            SparseShade::Dark.since()
         ),
-        (0, 0, 1)
+        (0, 0, 1, 0)
     );
 }
 
