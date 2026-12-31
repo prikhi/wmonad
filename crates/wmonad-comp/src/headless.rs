@@ -572,14 +572,38 @@ mod tests {
         assert_eq!(counts.get("headless-2").copied().unwrap_or(0), 4);
     }
 
-    #[test]
-    fn a_stall_presents_one_frame_and_skips_the_ones_it_missed() {
+    /// One 60 Hz output paced on a fake clock, counting its frames.
+    struct Counted {
+        event_loop: EventLoop<'static, ()>,
+        /// Kept so the pacing timer lives as long as the test.
+        _timers: Vec<crate::wm::clock_timer::ClockTimer<()>>,
+        clock: FakeClock,
+        presents: Rc<Cell<usize>>,
+    }
+
+    fn counted_60_hz() -> Counted {
         let presents = Rc::new(Cell::new(0_usize));
         let heard = Rc::clone(&presents);
-        let (mut event_loop, _timers, clock) = paced(&[60_000], move |(), _| {
+        let (event_loop, timers, clock) = paced(&[60_000], move |(), _| {
             heard.set(heard.get() + 1);
             true
         });
+        Counted {
+            event_loop,
+            _timers: timers,
+            clock,
+            presents,
+        }
+    }
+
+    #[test]
+    fn a_stall_presents_one_frame_and_skips_the_ones_it_missed() {
+        let Counted {
+            mut event_loop,
+            _timers,
+            clock,
+            presents,
+        } = counted_60_hz();
         clock.advance(Duration::from_secs(1));
         for _ in 0..100 {
             turn(&mut event_loop);
@@ -602,12 +626,12 @@ mod tests {
 
     #[test]
     fn an_output_presents_at_its_due_time_and_not_before() {
-        let presents = Rc::new(Cell::new(0_usize));
-        let heard = Rc::clone(&presents);
-        let (mut event_loop, _timers, clock) = paced(&[60_000], move |(), _| {
-            heard.set(heard.get() + 1);
-            true
-        });
+        let Counted {
+            mut event_loop,
+            _timers,
+            clock,
+            presents,
+        } = counted_60_hz();
         clock.advance(Duration::from_nanos(16_666_665));
         turn(&mut event_loop);
         assert_eq!(
