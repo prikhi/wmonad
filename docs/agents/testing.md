@@ -58,6 +58,11 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
   (`hub::waits_x`): a name that matches no test runs nothing and exits 0.
 - No sleeps and no wall clock in tests: use the fake clock and the seeded
   generator.
+- Assert an order only where the code guarantees one. A set, a map's
+  iteration, readiness order and concurrent arrivals have none: compare
+  their elements (`assertSameElements`, `assert_same_elements`). A real
+  wait gets no upper bound and no exact duration, since a loaded machine
+  stretches it.
 - A coverage floor (hedgehog's `cover`) never fails by the draw alone.
   Measure its rate with `--hedgehog-tests 10000`. Then pick a floor that a
   run of 100 cases misses less than once in 100,000 runs, by the binomial
