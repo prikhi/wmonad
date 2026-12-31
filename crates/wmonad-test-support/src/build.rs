@@ -23,6 +23,8 @@ use tempfile::TempDir;
 use test_assert::{assert_matches, assert_ok, assert_some, hint};
 use wmonad_comp::wm::supervisor::WmCommand;
 
+use crate::fs::make_fifo;
+
 /// A fake front door in a folder of its own, which goes with it.
 #[derive(Debug)]
 pub struct FakeBuild {
@@ -109,11 +111,7 @@ impl FakeBuild {
         }
         fs::write(fake.path("answer"), answer).expect("write the fake's answer");
         if gate != Gate::Open {
-            let made = Command::new("mkfifo")
-                .arg(fake.path("gate"))
-                .status()
-                .expect("run mkfifo");
-            assert!(made.success(), "mkfifo failed: {made}");
+            make_fifo(&fake.path("gate"), 0o666);
         }
         let wait = match gate {
             Gate::Open => "",
