@@ -655,6 +655,26 @@ mod tests {
     }
 
     #[test]
+    fn next_session_reads_two_sockets_made_after_the_watch_started() {
+        // Both sockets are made before the wait reads, so the wait's one
+        // read holds both events and reads past the first.
+        let runtime = short_temp_dir();
+        let dir = runtime.path().join("wmonad");
+        let mut watch = assert_ok!("the watch", SessionWatch::new(&dir));
+        make_dir(&dir, 0o700);
+        assert_eq!(watch.scan_if_newly_watched(), Vec::<OsString>::new());
+        let _first = assert_ok!(
+            "the first session's socket",
+            listen_at(&dir.join("wayland-1.sock"))
+        );
+        let _second = assert_ok!(
+            "the second session's socket",
+            listen_at(&dir.join("wayland-2.sock"))
+        );
+        let _stream = assert_ok!("the next session", watch.next_session());
+    }
+
+    #[test]
     fn a_session_reached_before_its_folder_was_watched_is_no_new_one() {
         // The positive control: a socket made before the folder's watch has
         // no event, so the first wait looks for it.
