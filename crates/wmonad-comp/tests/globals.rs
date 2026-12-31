@@ -254,17 +254,21 @@ fn a_popup_lands_where_its_positioner_says_and_moves_when_repositioned() {
 }
 
 /// Ask `window` for presentation feedback, draw its next frame, and
-/// present it once, handing the client what came back.
+/// present it on `output`, handing the client what came back.
 fn present_once(
     headless: &mut Headless,
     client: &mut Client,
     presentation: &wp_presentation::WpPresentation,
     window: &DrawnWindow,
+    output: &str,
 ) {
     let _feedback = presentation.feedback(&window.surface, &client.queue_handle(), ());
     client.draw_next_frame(window);
     client.exchange(headless);
-    headless.present_frames();
+    assert!(
+        headless.present_output(output),
+        "present a frame on {output}"
+    );
     client.exchange(headless);
 }
 
@@ -280,7 +284,13 @@ fn an_output_s_refresh_reaches_its_mode_and_its_frames_presentation_feedback() {
         let _outputs = client.bind_outputs();
         let presentation: wp_presentation::WpPresentation = client.bind("wp_presentation");
         let window = client.open_drawn_window_in(&mut headless, (640, 480));
-        present_once(&mut headless, &mut client, &presentation, &window);
+        present_once(
+            &mut headless,
+            &mut client,
+            &presentation,
+            &window,
+            "headless-1",
+        );
         let heard = assert_one!(
             "the output the client heard of",
             &client.seen().outputs_heard
@@ -299,9 +309,11 @@ fn an_output_s_refresh_reaches_its_mode_and_its_frames_presentation_feedback() {
     }
 }
 
-/// Two outputs present at their own rates: a frame on each gives a
-/// frame callback for each, and the presentation feedback follows
-/// the output the window sits on, at that output's period.
+/// A frame of an output sends a frame callback only to the windows
+/// on that output: a frame on the second output sends the window on
+/// the first none, and a frame on the first sends it one. The
+/// presentation feedback follows the output the window sits on, at
+/// that output's period.
 #[test]
 fn each_output_presents_its_frames_at_its_own_rate() {
     let mut headless = Headless::new(0).expect("headless");
@@ -310,33 +322,73 @@ fn each_output_presents_its_frames_at_its_own_rate() {
     let mut client = Client::connect(&mut headless);
     let presentation: wp_presentation::WpPresentation = client.bind("wp_presentation");
     let window = client.open_drawn_window_in(&mut headless, (640, 480));
+    // Drain the first buffer's frame callback, so the presents below
+    // send only the one callback each asks for.
+    assert!(headless.present_output("headless-1"), "present headless-1");
+    client.exchange(&mut headless);
     let frames_before = client.seen().frames;
-    present_once(&mut headless, &mut client, &presentation, &window);
+    let presented_before = client.seen().presented;
+    // Ask for feedback and draw one frame. Presenting only the
+    // second output sends neither: the window sits on the first.
+    let _feedback = presentation.feedback(&window.surface, &client.queue_handle(), ());
+    client.draw_next_frame(&window);
+    client.exchange(&mut headless);
+    assert!(headless.present_output("headless-2"), "present headless-2");
+    client.exchange(&mut headless);
     assert_eq!(
         client.seen().frames,
-        frames_before + 2,
-        "one frame callback per output"
+        frames_before,
+        "a frame on the second output sends the window on the first no callback"
     );
-    // The window sits on the first output, so its feedback is at
-    // that output's period.
+    assert_eq!(
+        client.seen().presented,
+        presented_before,
+        "a frame on the second output sends the window on the first no feedback"
+    );
+    // A frame on the first output sends it that one callback, and
+    // its feedback is at that output's period.
+    assert!(headless.present_output("headless-1"), "present headless-1");
+    client.exchange(&mut headless);
+    assert_eq!(
+        client.seen().frames,
+        frames_before + 1,
+        "a frame on the first output sends the window on the first one callback"
+    );
+    assert_eq!(
+        client.seen().presented,
+        presented_before + 1,
+        "a frame on the first output sends the window one feedback"
+    );
     let first = assert_some!(
         "the feedback of the window on the first output",
-        client.seen().presented_frames.first()
+        client.seen().presented_frames.get(presented_before)
     );
     assert_eq!(first.refresh, Duration::from_nanos(6_944_444));
     // With the first output gone the window's primary is the second
-    // output, and its feedback is at that output's period.
+    // output, and a frame on the second sends it one callback, with
+    // feedback at that output's period.
     assert!(headless.remove_output("headless-1"));
-    present_once(&mut headless, &mut client, &presentation, &window);
+    present_once(
+        &mut headless,
+        &mut client,
+        &presentation,
+        &window,
+        "headless-2",
+    );
+    assert_eq!(
+        client.seen().frames,
+        frames_before + 2,
+        "a frame on the second output sends the window one callback once it is its primary"
+    );
     let second = assert_some!(
         "the feedback of the window on the second output",
-        client.seen().presented_frames.get(1)
+        client.seen().presented_frames.get(presented_before + 1)
     );
     assert_eq!(second.refresh, Duration::from_nanos(16_666_666));
     assert_eq!(
         client.seen().presented,
-        2,
-        "one feedback per primary output"
+        presented_before + 2,
+        "one feedback per frame on the window's primary output"
     );
 }
 

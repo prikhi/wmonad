@@ -181,11 +181,22 @@ impl Headless {
         removed
     }
 
-    /// Present a frame on every output, as [`Headless::run`] does once a
-    /// refresh: each window's frame callbacks and presentation feedback
-    /// go out.
-    pub fn present_frames(&self) {
-        present_frames(&self.session.comp);
+    /// Present a frame on the output called `name`, as its pacing timer
+    /// in [`Headless::run`] does when it fires. Returns false when no
+    /// output by that name is plugged in. Tests that turn the loop with
+    /// [`Headless::dispatch`] present through this; a run paces each
+    /// output on its own timer and never calls it.
+    pub fn present_output(&self, name: &str) -> bool {
+        let Some(held) = self
+            .session
+            .comp
+            .outputs
+            .iter()
+            .find(|held| held.output.name() == name)
+        else {
+            return false;
+        };
+        present_output(&self.session.comp, &held.output)
     }
 
     /// The names of the outputs, in the order they were added.
@@ -402,13 +413,6 @@ fn pace_outputs<D: 'static, P: Fn(&mut D, &Output) -> bool + 'static>(
         );
     }
     Ok(tokens)
-}
-
-/// Present a frame on each of `comp`'s outputs.
-fn present_frames(comp: &Comp) {
-    for output in &comp.outputs {
-        comp.send_frames(&output.output, true);
-    }
 }
 
 /// Present a frame on `output`, when it is still among `comp`'s
