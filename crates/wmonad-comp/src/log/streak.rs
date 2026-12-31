@@ -177,17 +177,6 @@ impl<D: 'static> fmt::Debug for FailureWake<D> {
     }
 }
 
-impl<D: 'static> Clone for FailureWake<D> {
-    fn clone(&self) -> Self {
-        Self {
-            streak: Rc::clone(&self.streak),
-            wake_streak: Rc::clone(&self.wake_streak),
-            timer: self.timer.clone(),
-            log: self.log,
-        }
-    }
-}
-
 impl<D: 'static> FailureWake<D> {
     /// A wake with no runs, timing its streaks on `clock` and logging
     /// through `log`. The wake reads the same clock as the streaks, so
@@ -393,6 +382,65 @@ mod tests {
             tracing::warn!(error = %err, "could not wake for a run of failures to end");
         },
     };
+
+    #[test]
+    fn the_wake_fires_at_the_earliest_deadline_of_its_open_runs() {
+        use smithay::reexports::calloop::{Error as LoopError, EventLoop};
+
+        use test_assert::assert_len;
+
+        use super::FailureWake;
+        use crate::clock::fake::FakeClock;
+        use crate::log::capture::capturing;
+        use crate::log::{Hub, Value};
+        let clock = FakeClock::default();
+        capturing("info", clock.clone(), |hub| {
+            let mut event_loop: EventLoop<'static, ()> =
+                EventLoop::try_new().expect("make an event loop");
+            let wake = FailureWake::new(&event_loop.handle(), Arc::new(clock.clone()), TEST_LOG);
+            let ended_sites = |seen: &Hub| -> Vec<Value> {
+                seen.ring()
+                    .iter()
+                    .map(|record| record.draft().clone())
+                    .filter(|draft| draft.message == "a run of failures ended")
+                    .filter_map(|draft| {
+                        draft
+                            .fields
+                            .iter()
+                            .find_map(|(name, value)| (name == "site").then(|| value.clone()))
+                    })
+                    .collect()
+            };
+            let mut at = |millis: u64| {
+                clock.advance(Duration::from_millis(millis));
+                event_loop
+                    .dispatch(Some(Duration::ZERO), &mut ())
+                    .expect("dispatch");
+            };
+            // A draw run due at 1 s, an arm failure's run due at 1.5 s,
+            // and a bind run due at 1.6 s are open at once.
+            assert!(wake.failed("draw"));
+            at(500);
+            wake.warn_wake(&LoopError::InvalidToken);
+            at(100);
+            assert!(wake.failed("bind"));
+            at(400);
+            assert_eq!(ended_sites(hub), [Value::Text("draw".to_owned())], "at 1 s");
+            at(499);
+            assert_len!("nothing more before 1.5 s", 1, &ended_sites(hub));
+            at(1);
+            assert_eq!(
+                ended_sites(hub),
+                [
+                    Value::Text("draw".to_owned()),
+                    Value::Text("wake".to_owned())
+                ],
+                "the arm failure's run ends at 1.5 s, before the bind run"
+            );
+            at(100);
+            assert_len!("the bind run ends at 1.6 s", 3, &ended_sites(hub));
+        });
+    }
 
     #[test]
     fn warn_wake_warns_once_per_run_of_arm_failures() {
