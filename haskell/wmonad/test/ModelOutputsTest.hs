@@ -51,6 +51,7 @@ tests =
             , testProperty "every view order shows the same windows, each once" viewOrdersShowAll
             , testProperty "an output points at a tag it shows: the one it views alone, or where it was when a tag joins" pointsAtShown
             , testProperty "a tag that leaves the view keeps the focus on a window still shown" leavingKeepsFocus
+            , testProperty "a tag that joins the view keeps the output's focus" joiningKeepsFocus
             , testProperty "a window that takes the focus points its output at a shown tag that holds it" focusShownPoints
             , testProperty "an output that shows a window has a focused window among those it shows" shownHasFocus
             ]
@@ -266,18 +267,37 @@ leavingKeepsFocus = property $ do
                 for_ (pointedOn output after) (assertElem "the tags the output still shows" `flip` viewedOn output after)
                 snd (observe after) === snd (observe model)
                 if not pointed
-                    then do
-                        pointedOn output after === pointedOn output model
-                        -- A focus still shown stays, and one that left goes to a window still shown, if any.
+                    then -- A focus still shown stays, and so does the pointer. A focus that left goes to a window still shown, if any, and the pointer follows it there.
                         if maybe False (`elem` stillShown) focused
-                            then outputFocus order output after === focused
-                            else for_ (outputFocus order output after) (assertElem "the windows the output still shows" `flip` stillShown)
+                            then (pointedOn output after, outputFocus order output after) === (pointedOn output model, focused)
+                            else for_ (outputFocus order output after) $ \w -> do
+                                assertElem "the windows the output still shows" w stillShown
+                                H.assert (pointedOn output after == pointedOn output model || maybe False (elem w . (`tagWindowsOf` after)) (pointedOn output after))
                     else case focused of
                         Just w | w `elem` stillShown -> do
                             outputFocus order output after === Just w
                             pointedOn output after === find (elem w . (`tagWindowsOf` after)) (viewedIn order output after)
                         _ -> for_ (outputFocus order output after) (assertElem "the windows the output still shows" `flip` stillShown)
             | otherwise -> pure ()
+  where
+    tagWindowsOf t m = fromMaybe [] (windowsOn t m)
+
+joiningKeepsFocus :: Property
+joiningKeepsFocus = property $ do
+    built <- forAll genTwoShown
+    -- Most models get an output that points at an empty tag beside one with windows, where a tag that joins could put another window first.
+    let spare o = TagId o (tagNamed "spare")
+    extra <- forAll (Gen.element ([] : concatMap (replicate 3) [[View (spare o), ViewToggle byShownOrder p] | o <- outputIds built, not (null (visibleOn o built)), Just p <- [pointedOn o built]]))
+    let model = foldl applyOp built extra
+        hiddenWithWindows = [t | t <- tagIds model, t `notElem` viewedOn (tagOutput t) model, not (null (tagWindowsOf t model))]
+    tag <- forAll (Gen.frequency ((1, genTagId) : [(3, Gen.element hiddenWithWindows) | not (null hiddenWithWindows)]))
+    order <- forAll genViewOrder
+    let output = tagOutput tag
+    case viewToggle (hidingIn order) tag model of
+        Right after | tag `notElem` viewedOn output model -> do
+            cover 10 "the pointed tag has no window, and the joining tag has one" (maybe False (null . (`tagWindowsOf` model)) (pointedOn output model) && not (null (tagWindowsOf tag model)))
+            for_ (outputFocus order output model) $ \w -> outputFocus order output after === Just w
+        _ -> pure ()
   where
     tagWindowsOf t m = fromMaybe [] (windowsOn t m)
 

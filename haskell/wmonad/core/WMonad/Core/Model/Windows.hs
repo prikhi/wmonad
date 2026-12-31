@@ -55,7 +55,7 @@ import WMonad.Core.Model.Choice (
     NewWindow (NewWindow, newWindowPointed, newWindowProps, newWindowViewed),
     Place (placePick),
  )
-import WMonad.Core.Model.Outputs (ViewOrder, focusShownOn, focusSource, focusedOutput, keepFocus, outputFocus, outputIds, visibleIn)
+import WMonad.Core.Model.Outputs (ViewOrder, focusShownOn, focusSource, focusedOutput, holdFocus, keepFocus, outputFocus, outputIds, visibleIn)
 import WMonad.Core.Model.Spot (Spot (Spot, spotFocusedAt, spotRank))
 import WMonad.Core.Model.Step (Direction, Stepping (steppingPick), stepsFrom)
 import WMonad.Core.Model.Stored (
@@ -156,17 +156,18 @@ land arrival landing order window props model = do
         home = Home{homeOutput = tagOutput first, homeSpots = NonEmptyMap.singleton (tagName first) spot}
         -- Each other picked tag is a viewed tag of the same output, and the window is not on it yet.
         landed = foldl' (\changed tag -> addSpot arrival tag window changed) (putWindow window Window{windowProps = props, windowPlacement = Placed home} made) rest
-    pure (arriveFocus arrival order first window landed)
+    pure (arriveFocus arrival order first window model landed)
 
 {- | After a window came to a tag, give it the output's focus when its
 'Arrival' takes the focus and the tag's output shows the tag, as
 'focusShownOn' gives it: the output keeps pointing at its tag if that
-holds the window. Else nothing changes.
+holds the window. Else each output keeps its focus as it had it in the
+model before, as 'holdFocus' keeps it.
 -}
-arriveFocus :: Arrival -> ViewOrder -> TagId -> WindowId -> Model -> Model
-arriveFocus arrival order tag window model
+arriveFocus :: Arrival -> ViewOrder -> TagId -> WindowId -> Model -> Model -> Model
+arriveFocus arrival order tag window before model
     | arrivalFocus arrival && tag `elem` viewedOn (tagOutput tag) model = fromMaybe model (focusShownOn order (tagOutput tag) window model)
-    | otherwise = model
+    | otherwise = holdFocus order before model
 
 {- | Put a placed window on one more tag of its home output, arriving
 there as the 'Arrival' says. Any other window stays as it is.
@@ -216,7 +217,6 @@ passOutputFocus :: Departure -> ViewOrder -> WindowId -> Model -> Model -> Model
 passOutputFocus departure order window model changed = foldr passOutput changed (filter (\output -> outputFocus order output model == Just window) (outputIds model))
   where
     passOutput output made
-        | outputFocus order output made == Just window = made
         | window `elem` visibleIn order output made = keepFocus order output window model made
         | otherwise = fromMaybe made $ do
             let shown = visibleIn order output model
@@ -326,9 +326,9 @@ moveToTag arrival departure order tag window model = case IndexedMap.lookup wind
                 moved = passOutputFocus departure order window model (putWindow window known{windowPlacement = Placed Home{homeOutput = tagOutput tag, homeSpots = NonEmptyMap.singleton (tagName tag) spot}} made)
              in
                 Right $ case spotOn tag known of
-                    Nothing -> arriveFocus landing order tag window moved
+                    Nothing -> arriveFocus landing order tag window model moved
                     -- On a tag it was on already, a focused window takes that tag's focus too.
-                    Just _ | focused -> arriveFocus landing order tag window (focusSpot window tag moved)
+                    Just _ | focused -> arriveFocus landing order tag window model (focusSpot window tag moved)
                     Just _ -> moved
 
 -- | Why a tag cannot be added to a window or taken from it.
@@ -361,7 +361,7 @@ toggleTag arrival departure order tag window model = case IndexedMap.lookup wind
     Just known@Window{windowPlacement = Placed home}
         | homeOutput home /= tagOutput tag -> Left (ToggleTagOtherOutput window (homeOutput home))
         | otherwise -> case spotOn tag known of
-            Nothing -> Right (arriveFocus arrival order tag window (addSpot arrival tag window model))
+            Nothing -> Right (arriveFocus arrival order tag window model (addSpot arrival tag window model))
             Just _ -> maybe (Left (ToggleTagLastTag window tag)) Right (leaveTag departure order tag window known home model)
 
 -- | Why a window cannot be closed on a tag.

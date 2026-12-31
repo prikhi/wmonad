@@ -1079,7 +1079,11 @@ focused window is the focus of the first shown tag in `configViewOrder`
 that has one. So an output that shows a window always has a focused
 window. This is fixed: it is what an output's focus means. Viewing a tag
 alone points at it, and a tag that
-joins the view leaves the pointer where it is. A window that takes the
+joins the view leaves the pointer where it is. A window the user
+focused keeps the focus while it is shown. When the pointed tag holds no
+window, a tag that joins or a window that arrives without the focus can
+put another window first. The output then points at the shown tag that
+holds the focused window instead. A window that takes the
 focus points its output at its tag: the pointed tag if that holds the
 window, else the first shown tag in `configViewOrder` that does.
 
@@ -1096,7 +1100,8 @@ the focused window was and every window the output still shows, where
 each is now. The default, `refocusUnder`, takes the window now under the
 middle of where the focused one was, so the focus stays where the user
 looks. `refocusNearest` takes the window whose middle is nearest that
-point. With no window shown, the output points at its first shown tag.
+point. When the pointed tag leaves and no window is shown, the output
+points at its first shown tag.
 A config cannot set `configRefocus`, `configLanding` or
 `configViewOrder` yet: the library exports the config without its
 fields until the config actions can reach them (#52).

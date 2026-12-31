@@ -25,6 +25,7 @@ module WMonad.Core.Model.Outputs (
     outputFocus,
     focusSource,
     keepFocus,
+    holdFocus,
     focusShownOn,
     FocusShownError (..),
     focusShown,
@@ -190,7 +191,7 @@ viewToggle :: Hiding -> TagId -> Model -> Either ViewToggleError Model
 viewToggle hiding tag model = case Map.lookup output (modelOutputs model) of
     Nothing -> Left (ViewToggleNotConnected output)
     Just known -> case PointedMap.lookup (tagName tag) (outputViews known) of
-        Nothing -> Right (markViewed tag (showing known (PointedMap.insert (tagName tag) (aboveAll (fmap snd (PointedMap.toList (outputViews known)))) (outputViews known))))
+        Nothing -> Right (holdFocus order model (markViewed tag (showing known (PointedMap.insert (tagName tag) (aboveAll (fmap snd (PointedMap.toList (outputViews known)))) (outputViews known)))))
         Just _ -> case PointedMap.delete (tagName tag) (outputViews known) of
             Just rest -> Right (refocused (\w -> keepFocus order output w model) (showing known rest))
             Nothing -> maybe (Left (ViewToggleLastView tag)) Right (leavePointed known)
@@ -251,6 +252,20 @@ keepFocus order output window before model
     | otherwise = fromMaybe model (focusShownOn order output window model)
   where
     pointedWasEmpty = maybe True (null . (`tagWindows` before)) (pointedOn output before)
+
+{- | After a change that gives no window the focus, from the model before
+to the model after: each output whose focused window it still shows
+keeps that focus, as 'keepFocus' keeps it. A change can move a focus
+that no rule moves only while the output points at an empty tag: a tag
+that comes first in the view order, or a window on the empty tag, puts
+another window first.
+-}
+holdFocus :: ViewOrder -> Model -> Model -> Model
+holdFocus order before after = foldr hold after (outputIds after)
+  where
+    hold output made = case outputFocus order output before of
+        Just window | outputFocus order output made /= Just window -> keepFocus order output window before made
+        _ -> made
 
 {- | Give an output's focus to a window it shows. The output keeps pointing
 at its tag if that tag holds the window, and else points at the first of

@@ -60,6 +60,10 @@ pointer and the focus. Each names its source on #47.
 
 - Viewing a tag alone points at that tag, the one the output shows. A
   tag that joins the view leaves the pointer where it is (8113567071).
+  A window the user focused keeps the focus while it is shown. When the
+  pointed tag holds no window, a tag that joins or a window that arrives
+  without the focus can put another window first. The output then points
+  at the shown tag that holds the focused window.
 - A window that takes the focus points its output at its tag
   (8113617810, 8206903576): the pointed tag if that holds the window,
   else the first shown tag in the config's view order that does
@@ -75,8 +79,9 @@ pointer and the focus. Each names its source on #47.
   the view, removes a group and reflows the layout, so position decides.
   The refocus choice picks: by default the window now under the middle of
   where the focused one was (8108918959, 8112983101, 8240270960,
-  8240381243). With no window shown, the output points at the first shown
-  tag in the view order.
+  8240381243). When the pointed tag leaves and no window is shown, the
+  output points at the first shown tag in the view order. A tag that is
+  not pointed leaves the pointer where it is (8240381243).
 - A new window that no rule places lands on the pointed tag by default
   (8113617810). A window that comes to a tag with an arrival that takes
   the focus takes that tag's focus, so viewing the tag focuses it. It
@@ -89,13 +94,14 @@ pointer and the focus. Each names its source on #47.
   architecture's stacking rule says. Any other window there would leave
   the focus on a window nobody sees.
 
-The landing, the refocus choice and the view order are config values
-(ADR 0015). The rest is fixed, because it is what an output's focus
-means. The focus is the pointed tag's focus, so a window that takes the
-focus must point the output at its tag. A window the user focused keeps
-the focus while it is on screen. A tag that joins moves no focus, as a
-view moves none, and a binding that wants it focused adds a focus action.
-The saved state carries the pointer across `mod+q`.
+The landing, the departure and refocus choices, whether an arrival takes
+the focus, and the view order are config values (ADR 0015). The rest is
+fixed, because it is what an output's focus means. The focus is the
+pointed tag's focus, so a window that takes the focus must point the
+output at its tag. A window the user focused keeps the focus while it is
+on screen. A tag that joins moves no focus, as a view moves none, and a
+binding that wants it focused adds a focus action. The saved state
+carries the pointer across `mod+q`.
 
 **The model stores when each tag was last viewed**, as a sequence number
 one above every other tag's in the model. Reads use the numbers of tags
@@ -219,8 +225,9 @@ from the numbers in use.
   directional focus from the output's focused window. A reader of
   version 1 points each output at the first tag it shows.
 - The model keeps no focus history across an output's shown tags. So a
-  close that passes the output's focus lists the pointed tag's windows
-  first, by their history there, and then the other shown windows.
+  close that passes the output's focus lists first the windows of the
+  tag whose focus is the output's, by their history there, and then the
+  other shown windows.
 - Each guarantee about outputs is a property of its own in the tests.
 - On an unplug, the focus falls to the output that got it last. Issue
   #91 makes that a config value, and its policy gives the chosen output
@@ -245,6 +252,6 @@ from the numbers in use.
   connects (#359).
 - 2026-12-24: the build failure lives in `nix/haskell.nix`, since #492
   split the flake's Nix code into `nix/` (#511).
-- 2026-12-30: an output points at one of the tags it shows, which holds
+- 2026-12-31: an output points at one of the tags it shows, which holds
   its focus, by the rules the owner gave on #47. The tag that stands for
   a window is each asker's choice, as #295 ruled (#738).
