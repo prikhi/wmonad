@@ -64,17 +64,19 @@ pointer and the focus. Each names its source on #47.
   (8113617810, 8206903576): the pointed tag if that holds the window,
   else the first shown tag in the config's view order that does
   (8206746956).
-- One rule covers the focused window leaving the screen, whichever way:
-  a close, a move, a toggle or a tag leaving the view. While another
+- One rule covers the focused window leaving the screen. While another
   shown tag holds the window, it keeps the focus. Else another shown
-  window takes it. After a close, a move or a toggle, the departure
-  choice picks as if one tag held every window the output shows, in the
-  order it shows them (8206903576, 8240214175). After a tag leaves, the
-  config's refocus choice picks: by default, the window now under the
-  middle of where the focused one was (8108918959, 8112983101,
-  8240270960, 8240381243). With no window shown, the output points at
-  the first shown tag in the view order. The owner confirmed this one
-  rule on 2026-12-31.
+  window takes it, picked by the cause, as the owner ruled on #47. A
+  window action removes one window, and the rest keep their order: a
+  close, a close on one tag, a move to a hidden tag or a toggle of its
+  shown tag. So the departure choice picks among the shown windows in
+  the order the output shows them: by default the neighbor, where the
+  user looks (8206903576, 8240214175). A tag action, a shown tag leaving
+  the view, removes a group and reflows the layout, so position decides.
+  The refocus choice picks: by default the window now under the middle of
+  where the focused one was (8108918959, 8112983101, 8240270960,
+  8240381243). With no window shown, the output points at the first shown
+  tag in the view order.
 - A new window that no rule places lands on the pointed tag by default
   (8113617810). A window that comes to a tag with an arrival that takes
   the focus takes that tag's focus, so viewing the tag focuses it. It

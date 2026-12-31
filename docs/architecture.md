@@ -1074,11 +1074,15 @@ joins the view leaves the pointer where it is. A window that takes the
 focus points its output at its tag: the pointed tag if that holds the
 window, else the first shown tag in `configViewOrder` that does.
 
-One rule covers the focused window leaving the screen, whichever way: a
-close, a move, a toggle or a tag leaving the view. While another shown
-tag holds the window, it keeps the focus. Else another shown window takes
-it. After a tag leaves, the config's `configRefocus`, a named choice
-(ADR 0015), picks that window. Its pick is given where
+One rule covers the focused window leaving the screen. While another
+shown tag holds the window, it keeps the focus. Else another shown window
+takes it, picked by the cause (#47). A window action removes one window,
+and the rest keep their order: a close, a close on one tag, a move to a
+hidden tag or a toggle of its shown tag. So `configDeparture`
+picks among the shown windows in the order the output shows them, below.
+A tag action, a shown tag leaving the view, removes a group and reflows
+the layout, so position decides: `configRefocus`, a named choice
+(ADR 0015), picks. Its pick is given where
 the focused window was and every window the output still shows, where
 each is now. The default, `refocusUnder`, takes the window now under the
 middle of where the focused one was, so the focus stays where the user
@@ -1243,10 +1247,10 @@ so its caller can report why.
   output's focused window closes, the same choice passes that focus. It
   picks as if one tag held every window the output shows, in their order.
   The window it picks takes the focus, and the output points at its tag.
-  After a close, a move or a toggle, the same choice picks the window that
-  takes the focus when the focused window is no longer shown. While
-  another shown tag holds it, it keeps the focus, and the output points
-  there.
+  This is the window action's pick of the one rule for a focused window
+  that is no longer shown (section 5.2, above): a close, a close on one
+  tag, a move or a toggle. While another shown tag holds the window, it
+  keeps the focus, and the output points there.
 
 The actions that step through outputs, or pick one by its place, go in
 one order: `configOutputOrder`, a named choice (ADR 0015) that compares
