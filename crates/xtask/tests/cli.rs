@@ -579,7 +579,7 @@ fn waits_check_runs_every_check_and_goes_on_after_one_cannot_run() {
     );
     assert_contains!(
         "the checks that could not run",
-        "property-caps, agent-files",
+        "property-caps, banned-call-locations, agent-files",
         &text
     );
 }
