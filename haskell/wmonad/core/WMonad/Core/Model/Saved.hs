@@ -5,14 +5,17 @@ window snapshot does not, which the compositor keeps across mod+q and
 hands to the next WM (@docs\/architecture.md@, section 4.4).
 
 The state holds each window's tags, its place in each tag's order and its
-focus there, the tags that exist, each output's focus and the tags it
-shows, what the layout commands set on each tag, when each tag was last
-viewed, and the names of the config's layouts. It does not hold what the
+focus there, the tags that exist, each output's focus, the tags it shows
+and the one of them it points at, what the layout commands set on each
+tag, when each tag was last viewed, and the names of the config's layouts. It does not hold what the
 snapshot brings again: each window's props and each output's rectangle.
 
 The state is CBOR, and its first value is its version, so a later WM can
 tell a state it cannot read. Encoding the same model gives the same
-bytes, so a WM can send its state only when it changed.
+bytes, so a WM can send its state only when it changed. This WM saves
+version 2 and reads versions 1 and 2. Version 1 has no pointed tag, so
+each output points at the first of the tags it shows, the one with the
+lowest rank.
 -}
 module WMonad.Core.Model.Saved (
     -- * The state
@@ -36,7 +39,7 @@ import Control.Monad (replicateM, when)
 import Data.ByteString (ByteString)
 import Data.ByteString.Lazy qualified as Lazy
 import Data.Either (fromRight)
-import Data.Foldable (toList)
+import Data.Foldable (minimumBy, toList)
 import Data.Kind (Type)
 import Data.List (elemIndex)
 import Data.List.NonEmpty (NonEmpty ((:|)))
@@ -44,6 +47,7 @@ import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust, listToMaybe)
+import Data.Ord (comparing)
 import Data.Ratio (denominator, numerator)
 import Data.Set (Set)
 import Data.Set qualified as Set
@@ -54,6 +58,7 @@ import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Layout (LayoutName, MasterRatio, countValue, layoutNameText, masterCount, masterRatio, mkLayoutName, ratioValue)
 import WMonad.Core.Model.Base (Model (modelLayouts, modelTags, modelViewedAt), deleteWindow, modelOutputs, modelWindows, putOutput, putWindow, windowsOn)
 import WMonad.Core.Model.Choice (Arrival, Landing)
+import WMonad.Core.Model.Outputs (ViewOrder)
 import WMonad.Core.Model.Spot (Spot (Spot, spotFocusedAt, spotRank))
 import WMonad.Core.Model.Stored (
     Home (Home, homeOutput, homeSpots),
@@ -69,6 +74,8 @@ import WMonad.Core.Model.Window (WindowId, windowIdFromWire, windowIdToWire)
 import WMonad.Core.Model.Windows (openWindow, propsOf, windowIds)
 import WMonad.Core.NonEmptyMap (NonEmptyMap)
 import WMonad.Core.NonEmptyMap qualified as NonEmptyMap
+import WMonad.Core.PointedMap (PointedMap)
+import WMonad.Core.PointedMap qualified as PointedMap
 
 -- | A state a WM saved, read back.
 type Saved :: Type
@@ -93,8 +100,8 @@ type SavedOutput :: Type
 data SavedOutput = SavedOutput
     { savedFocusedAt :: !Integer
     -- ^ When the output last got the focus.
-    , savedViews :: !(NonEmptyMap TagName Integer)
-    -- ^ The tags it showed, each with its rank.
+    , savedViews :: !(PointedMap TagName Integer)
+    -- ^ The tags it showed, each with its rank, and the one it pointed at.
     }
     deriving stock (Eq, Show)
 
@@ -109,7 +116,7 @@ data SavedError
 
 -- | The version of the state this WM saves.
 savedVersion :: Word
-savedVersion = 1
+savedVersion = 2
 
 {- | The model's state, for the config whose layouts have these names in
 their list's order.
@@ -132,7 +139,12 @@ saveModel names model =
         Placed home -> encodeListLen 3 <> encodeWord 1 <> encodeString (outputIdText (homeOutput home)) <> list spot (toList (NonEmptyMap.toList (homeSpots home)))
     spot (name, Spot{spotRank, spotFocusedAt}) = encodeListLen 3 <> encodeString (tagNameText name) <> encodeInteger spotRank <> encodeInteger spotFocusedAt
     tag t = encodeListLen 2 <> encodeString (outputIdText (tagOutput t)) <> encodeString (tagNameText (tagName t))
-    output (o, known) = encodeListLen 3 <> encodeString (outputIdText o) <> encodeInteger (outputFocusedAt known) <> list view (toList (NonEmptyMap.toList (outputViews known)))
+    output (o, known) =
+        encodeListLen 4
+            <> encodeString (outputIdText o)
+            <> encodeInteger (outputFocusedAt known)
+            <> list view (toList (PointedMap.toList (outputViews known)))
+            <> encodeString (tagNameText (fst (PointedMap.pointed (outputViews known))))
     view (name, rank) = encodeListLen 2 <> encodeString (tagNameText name) <> encodeInteger rank
     layout (t, TagLayout{tagLayoutPlace, tagLayoutRatio, tagLayoutMasters}) =
         encodeListLen 4 <> tag t <> encodeInteger (toInteger tagLayoutPlace) <> optional ownRatio' tagLayoutRatio <> optional (encodeInteger . toInteger . countValue) tagLayoutMasters
@@ -163,13 +175,13 @@ decodeSaved :: forall s. Decoder s (Either SavedError Saved)
 decodeSaved = do
     size <- decodeListLen
     version <- decodeWord
-    if version /= savedVersion
+    if version `notElem` [1, savedVersion]
         then pure (Left (UnknownVersion version))
         else do
-            when (size /= 7) (fail "a state of version 1 holds 7 values")
+            when (size /= 7) (fail "a state of version 1 or 2 holds 7 values")
             windows <- many' window
             tags <- many' tag
-            outputs <- many' output
+            outputs <- many' (output version)
             layouts <- many' layout
             viewed <- many' viewedAt
             names <- many' (many' (decodeString >>= named mkLayoutName) >>= nonEmpty "a layout's names")
@@ -210,13 +222,16 @@ decodeSaved = do
     tag = do
         decodeListLenOf 2
         TagId <$> outputId <*> tagName'
-    output :: Decoder s (OutputId, SavedOutput)
-    output = do
-        decodeListLenOf 3
+    -- Version 1 holds no pointed tag: the output points at its first shown tag.
+    output :: Word -> Decoder s (OutputId, SavedOutput)
+    output version = do
+        decodeListLenOf (if version == 1 then 3 else 4)
         o <- outputId
         focusedAt <- decodeInteger
         views <- many' view >>= nonEmpty "an output's views"
-        pure (o, SavedOutput{savedFocusedAt = focusedAt, savedViews = fromPairs views})
+        at <- if version == 1 then pure (fst (minimumBy (comparing (\(name, rank) -> (rank, name))) views)) else tagName'
+        pointedViews <- maybe (fail "an output points at a tag it shows") pure (pointedPairs at views)
+        pure (o, SavedOutput{savedFocusedAt = focusedAt, savedViews = pointedViews})
     view :: Decoder s (TagName, Integer)
     view = do
         decodeListLenOf 2
@@ -275,23 +290,27 @@ nonEmpty what = \case
     first : rest -> pure (first :| rest)
     [] -> fail (what <> " are never empty")
 
+-- | A map of the pairs that points at a key, the last of two with one key winning. Nothing if no pair has the key.
+pointedPairs :: (Ord k) => k -> NonEmpty (k, v) -> Maybe (PointedMap k v)
+pointedPairs at ((key, value) :| rest) = PointedMap.point at (foldl (\built (k, v) -> PointedMap.insert k v built) (PointedMap.singleton key value) rest)
+
 -- | A map of the pairs, the last of two with one key winning.
 fromPairs :: (Ord k) => NonEmpty (k, v) -> NonEmptyMap k v
 fromPairs ((key, value) :| rest) = foldl (\built (k, v) -> NonEmptyMap.insert k v built) (NonEmptyMap.singleton key value) rest
 
 {- | Restore a saved state onto the model that the next WM built from the
-compositor's snapshot. A connected output gets back its focus and the
-tags it showed. A window on a connected output gets back its tags, its
+compositor's snapshot. A connected output gets back its focus, the tags
+it showed and the one it pointed at. A window on a connected output gets back its tags, its
 place in each tag's order and its focus there. Any other window, such as
 one that opened while no WM ran, lands again as a new one would, as the
-'Arrival' and the 'Landing' say. A tag gets back what the layout
+'Arrival', the 'Landing' and the 'ViewOrder' say. A tag gets back what the layout
 commands set on it, its layout moved by name to its place in this
 config's list (ADR 0042): it keeps its place where the name there is the
 same, takes the first place of that name otherwise, and the first layout
 when the list no longer has the name.
 -}
-restoreSaved :: Arrival -> Landing -> [NonEmpty LayoutName] -> Saved -> Model -> Model
-restoreSaved arrival landing names saved model = withLayouts relanded
+restoreSaved :: Arrival -> Landing -> ViewOrder -> [NonEmpty LayoutName] -> Saved -> Model -> Model
+restoreSaved arrival landing order names saved model = withLayouts relanded
   where
     connected o = Map.member o (modelOutputs model)
     {- The outputs, the tags and when each tag was last viewed. An output or
@@ -329,7 +348,7 @@ restoreSaved arrival landing names saved model = withLayouts relanded
             (\built (w, placement) -> maybe built (\props -> putWindow w Window{windowProps = props, windowPlacement = placement} built) (propsOf w model))
             (foldl (flip deleteWindow) withOutputs (map fst others))
             (Map.toList restored)
-    relanded = foldl (\built (w, props) -> fromRight built (openWindow arrival landing w props built)) placed others
+    relanded = foldl (\built (w, props) -> fromRight built (openWindow arrival landing order w props built)) placed others
     withLayouts built =
         built
             { modelLayouts =

@@ -1,8 +1,9 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 {- | The named choices (ADR 0015) of how a window comes to a tag, which
-tags a new window opens on, how a window leaves a tag, and how an output
-connects, with their built-in values.
+tags a new window opens on, how a window leaves a tag, which window takes
+an output's focus when its focused window leaves the screen, and how an
+output connects, with their built-in values.
 
 Each pick sees only what its record shows, and its type lets it return
 only one of the values it was given. None of them reads the model.
@@ -22,6 +23,7 @@ module WMonad.Core.Model.Choice (
     -- * Which tags a new window opens on
     NewWindow (..),
     Landing (..),
+    landPointed,
     landFirstViewed,
     landAllViewed,
 
@@ -31,6 +33,12 @@ module WMonad.Core.Model.Choice (
     focusNeighbor,
     focusRecent,
 
+    -- * Which window takes the focus when the focused one leaves the screen
+    Refocusing (..),
+    Refocus (..),
+    refocusUnder,
+    refocusNearest,
+
     -- * How an output connects
     NewOutput (..),
     OutputStart (..),
@@ -39,12 +47,14 @@ module WMonad.Core.Model.Choice (
     defaultConnection,
 ) where
 
-import Data.Foldable (toList)
+import Data.Foldable (minimumBy, toList)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (listToMaybe)
+import Data.Ord (comparing)
 import WMonad.Core.ChoiceName (ChoiceName, builtIn)
+import WMonad.Core.Layout (Rect, rectHolds, rectMiddle)
 import WMonad.Core.Model.Tag (OutputId)
 import WMonad.Core.Model.Window (WindowProps)
 
@@ -118,8 +128,8 @@ defaultArrival :: Arrival
 defaultArrival = Arrival{arrivalPlace = atMaster, arrivalFocus = True}
 
 {- | What a 'Landing' sees when a window opens: the tags that the focused
-output shows, at least one. A pick returns some of them, and its type
-lets it return no other tag.
+output shows, at least one, and the one of them it points at. A pick
+returns some of them, and its type lets it return no other tag.
 -}
 type NewWindow :: Type -> Type
 
@@ -127,6 +137,8 @@ type role NewWindow representational
 data NewWindow t = NewWindow
     { newWindowViewed :: NonEmpty t
     -- ^ The tags the focused output shows, in the order it shows them.
+    , newWindowPointed :: t
+    -- ^ The tag the focused output points at: the one of them that holds its focus.
     , newWindowProps :: WindowProps
     -- ^ What the new window's program reports about it.
     }
@@ -147,9 +159,14 @@ data Landing = Landing
 instance Show Landing where
     showsPrec d landing = showParen (d > 10) (showString "Landing " . showsPrec 11 (landingName landing))
 
-{- | The first tag the focused output shows. With one tag shown, that is
-the one, as xmonad puts a new window on the current workspace.
+{- | The tag the focused output points at, which holds its focus. With one
+tag shown, that is the one, as xmonad puts a new window on the current
+workspace.
 -}
+landPointed :: Landing
+landPointed = Landing{landingName = builtIn "pointed", landingPick = pure . newWindowPointed}
+
+-- | The first tag the focused output shows.
 landFirstViewed :: Landing
 landFirstViewed = Landing{landingName = builtIn "first viewed", landingPick = pure . NonEmpty.head . newWindowViewed}
 
@@ -202,6 +219,66 @@ focusNeighbor = Departure{departureName = builtIn "neighbor", departurePick = pi
 -- | The window that had the focus most recently before the leaving one, as awesome's history does.
 focusRecent :: Departure
 focusRecent = Departure{departureName = builtIn "recent", departurePick = NonEmpty.head . leavingRecent}
+
+{- | What a 'Refocus' sees when the tag an output points at leaves its view
+and takes the output's focused window off the screen: where that window
+was, and the windows the output still shows, at least one, where they
+are now. A pick returns one of them, and its type lets it return no
+other.
+-}
+type Refocusing :: Type -> Type
+
+type role Refocusing representational
+data Refocusing w = Refocusing
+    { refocusingFrom :: Rect
+    -- ^ Where the focused window was before its tag left the view.
+    , refocusingShown :: NonEmpty (w, Rect)
+    -- ^ The windows the output still shows, in the order it shows them, each with its rectangle now.
+    }
+
+{- | Which window takes an output's focus when the tag it points at leaves
+the view and takes the focused window off the screen: a named choice
+(ADR 0015).
+-}
+type Refocus :: Type
+data Refocus = Refocus
+    { refocusName :: !ChoiceName
+    -- ^ What a config check and the docs call the choice.
+    , refocusPick :: forall w. Refocusing w -> w
+    -- ^ The shown window that takes the focus.
+    }
+
+-- | A refocus shows as its name.
+instance Show Refocus where
+    showsPrec d refocus = showParen (d > 10) (showString "Refocus " . showsPrec 11 (refocusName refocus))
+
+{- | The window whose rectangle now holds the middle of where the focused
+window was, edges included, so the focus stays where the user looks.
+Else the window whose middle is nearest to that point. Of two, the first
+in the order the output shows them.
+-}
+refocusUnder :: Refocus
+refocusUnder = Refocus{refocusName = builtIn "under", refocusPick = pick}
+  where
+    pick :: Refocusing w -> w
+    pick refocusing =
+        let at = rectMiddle (refocusingFrom refocusing)
+         in case NonEmpty.filter (rectHolds at . snd) (refocusingShown refocusing) of
+                (w, _) : _ -> w
+                [] -> nearestMiddle at (refocusingShown refocusing)
+
+{- | The window whose middle is nearest to the middle of where the focused
+window was, in a straight line. Of two as near, the first in the order
+the output shows them.
+-}
+refocusNearest :: Refocus
+refocusNearest = Refocus{refocusName = builtIn "nearest", refocusPick = \refocusing -> nearestMiddle (rectMiddle (refocusingFrom refocusing)) (refocusingShown refocusing)}
+
+-- | The window whose middle is nearest to a point, the first of those as near.
+nearestMiddle :: (Int, Int) -> NonEmpty (w, Rect) -> w
+nearestMiddle (x, y) = fst . minimumBy (comparing (distance . snd))
+  where
+    distance rect = let (mx, my) = rectMiddle rect in (toInteger mx - toInteger x) ^ (2 :: Int) + (toInteger my - toInteger y) ^ (2 :: Int)
 
 {- | What an 'OutputStart' sees when an output connects for the first
 time: the config's tag names and the output. A pick returns one of the

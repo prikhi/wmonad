@@ -17,7 +17,19 @@ module WMonad.Core.Model.Outputs (
     ViewError (..),
     viewTag,
     ViewToggleError (..),
+    Placing (..),
+    Hiding (..),
     viewToggle,
+
+    -- * An output's focus
+    outputFocus,
+    focusSource,
+    keepFocus,
+    holdFocus,
+    focusShownOn,
+    FocusShownError (..),
+    focusShown,
+    windowBesideOn,
 
     -- * Reading them
     outputIds,
@@ -45,7 +57,7 @@ module WMonad.Core.Model.Outputs (
 
 import Data.Foldable (toList)
 import Data.Kind (Type)
-import Data.List (elemIndex, nub, sortBy, sortOn)
+import Data.List (elemIndex, find, nub, sortBy, sortOn)
 import Data.List.NonEmpty (NonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
@@ -55,11 +67,13 @@ import Data.Set qualified as Set
 import Data.Text qualified as Text
 import WMonad.Core.ChoiceName (ChoiceName, builtIn)
 import WMonad.Core.Layout (Rect (rectX, rectY))
-import WMonad.Core.Model.Base (Model (modelTags, modelViewedAt), aboveAll, modelOutputs, putOutput, tagWindows, viewedOn)
+import WMonad.Core.Model.Base (Model (modelTags, modelViewedAt), aboveAll, focusOn, focusSpot, modelOutputs, pointedOn, putOutput, tagWindows, viewedOn)
 import WMonad.Core.Model.Choice (
     Connection (connectionFocus, connectionStart),
     NewOutput (NewOutput, newOutputId, newOutputTags),
     OutputStart (outputStartPick),
+    Refocus (refocusPick),
+    Refocusing (Refocusing, refocusingFrom, refocusingShown),
  )
 import WMonad.Core.Model.Step (Direction, Stepping (steppingPick), stepsFrom)
 import WMonad.Core.Model.Stored (
@@ -67,7 +81,7 @@ import WMonad.Core.Model.Stored (
  )
 import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput), TagName, outputIdText)
 import WMonad.Core.Model.Window (WindowId)
-import WMonad.Core.NonEmptyMap qualified as NonEmptyMap
+import WMonad.Core.PointedMap qualified as PointedMap
 
 {- | Connect an output, or change a connected output's rectangle. The
 output gets a tag for each name it does not have yet. An output that
@@ -83,7 +97,7 @@ connectOutput connection names output rect model = case Map.lookup output (model
   where
     start = outputStartPick (connectionStart connection) NewOutput{newOutputTags = NonEmpty.nub names, newOutputId = output}
     withTags changed = changed{modelTags = modelTags changed <> Set.fromList (map (TagId output) (toList names))}
-    new = Output{outputRect = rect, outputFocusedAt = focusedAt, outputViews = NonEmptyMap.singleton start 0}
+    new = Output{outputRect = rect, outputFocusedAt = focusedAt, outputViews = PointedMap.singleton start 0}
     others = map outputFocusedAt (Map.elems (modelOutputs model))
     focusedAt
         | connectionFocus connection = aboveAll others
@@ -98,9 +112,15 @@ newtype FocusOutputError
 
 -- | Give an output the focus. What it shows does not change.
 focusOutput :: OutputId -> Model -> Either FocusOutputError Model
-focusOutput output model = case Map.lookup output (modelOutputs model) of
-    Nothing -> Left (FocusNotConnected output)
-    Just known -> Right (putOutput output known{outputFocusedAt = aboveAll (fmap outputFocusedAt (modelOutputs model))} model)
+focusOutput output model
+    | Map.member output (modelOutputs model) = Right (takeOutputFocus output model)
+    | otherwise = Left (FocusNotConnected output)
+
+-- | Give a connected output the focus. An output that is not connected changes nothing.
+takeOutputFocus :: OutputId -> Model -> Model
+takeOutputFocus output model = case Map.lookup output (modelOutputs model) of
+    Nothing -> model
+    Just known -> putOutput output known{outputFocusedAt = aboveAll (fmap outputFocusedAt (modelOutputs model))} model
 
 -- | Record that a tag is viewed now: its number goes above every other tag's.
 markViewed :: TagId -> Model -> Model
@@ -113,14 +133,14 @@ newtype ViewError
       ViewNotConnected OutputId
     deriving stock (Eq, Show)
 
-{- | Make a tag's output show this tag alone. A tag that did not exist
-exists from now on, for as long as the output shows it. The focus of the
-outputs does not move.
+{- | Make a tag's output show this tag alone, and point at it. A tag that
+did not exist exists from now on, for as long as the output shows it.
+The focus of the outputs does not move.
 -}
 viewTag :: TagId -> Model -> Either ViewError Model
 viewTag tag model = case Map.lookup (tagOutput tag) (modelOutputs model) of
     Nothing -> Left (ViewNotConnected (tagOutput tag))
-    Just known -> Right (markViewed tag (putOutput (tagOutput tag) known{outputViews = NonEmptyMap.singleton (tagName tag) 0} model))
+    Just known -> Right (markViewed tag (putOutput (tagOutput tag) known{outputViews = PointedMap.singleton (tagName tag) 0} model))
 
 -- | Why an output cannot start or stop showing a tag beside its others.
 type ViewToggleError :: Type
@@ -131,18 +151,162 @@ data ViewToggleError
       ViewToggleLastView !TagId
     deriving stock (Eq, Show)
 
+{- | Where an output places each window it shows in a model, in the order
+it shows them: the layouts' answer, which the model cannot work out
+itself.
+-}
+type Placing :: Type
+newtype Placing = Placing
+    { placingOn :: OutputId -> Model -> [(WindowId, Rect)]
+    -- ^ Each window the output shows, with its rectangle.
+    }
+
+{- | What a view toggle needs to move an output's focus when the tag the
+output points at leaves the view.
+-}
+type Hiding :: Type
+data Hiding = Hiding
+    { hidingOrder :: !ViewOrder
+    -- ^ The order of the output's shown tags, which picks the tag to point at.
+    , hidingRefocus :: !Refocus
+    -- ^ Which window takes the focus when the focused window leaves the screen.
+    , hidingPlacing :: !Placing
+    -- ^ Where the output places its windows, before the tag leaves and after.
+    }
+
 {- | Show a tag beside the tags its output shows, or stop showing it. A
 tag that joins is shown last, so the order of the tags before it wins for
-a window on several. The tag that an output shows alone stays.
+a window on several, and the output keeps pointing where it did. A tag
+that leaves and that the output does not point at keeps the output's
+focused window while the output still shows it ('keepFocus'). If it took
+that window off the screen, the 'Refocus' picks as below.
+When the tag it points at leaves, the output points at the first of the
+tags it still shows that holds its focused window, in the 'Hiding''s view
+order. If no shown tag holds that window, the window that the 'Refocus'
+picks among those the output still shows takes the focus, as
+'focusShown' gives it. With no window shown, the output points at the
+first of its shown tags. The tag that an output shows alone stays.
 -}
-viewToggle :: TagId -> Model -> Either ViewToggleError Model
-viewToggle tag model = case Map.lookup (tagOutput tag) (modelOutputs model) of
-    Nothing -> Left (ViewToggleNotConnected (tagOutput tag))
-    Just known -> case NonEmptyMap.lookup (tagName tag) (outputViews known) of
-        Nothing -> Right (markViewed tag (showing known (NonEmptyMap.insert (tagName tag) (aboveAll (fmap snd (NonEmptyMap.toList (outputViews known)))) (outputViews known))))
-        Just _ -> maybe (Left (ViewToggleLastView tag)) (Right . showing known) (NonEmptyMap.delete (tagName tag) (outputViews known))
+viewToggle :: Hiding -> TagId -> Model -> Either ViewToggleError Model
+viewToggle hiding tag model = case Map.lookup output (modelOutputs model) of
+    Nothing -> Left (ViewToggleNotConnected output)
+    Just known -> case PointedMap.lookup (tagName tag) (outputViews known) of
+        Nothing -> Right (holdFocus order model (markViewed tag (showing known (PointedMap.insert (tagName tag) (aboveAll (fmap snd (PointedMap.toList (outputViews known)))) (outputViews known)))))
+        Just _ -> case PointedMap.delete (tagName tag) (outputViews known) of
+            Just rest -> Right (refocused (\w -> keepFocus order output w model) (showing known rest))
+            Nothing -> maybe (Left (ViewToggleLastView tag)) Right (leavePointed known)
   where
-    showing known views = putOutput (tagOutput tag) known{outputViews = views} model
+    output = tagOutput tag
+    order = hidingOrder hiding
+    placed = placingOn (hidingPlacing hiding) output
+    showing known views = putOutput output known{outputViews = views} model
+    leavePointed known = do
+        other <- listToMaybe [name | (name, _) <- toList (PointedMap.toList (outputViews known)), name /= tagName tag]
+        hidden <- PointedMap.point other (outputViews known) >>= PointedMap.delete (tagName tag)
+        let unpointed = showing known hidden
+        first <- listToMaybe (viewedIn order output unpointed)
+        views <- PointedMap.point (tagName first) hidden
+        pure (refocused (\w after -> fromMaybe after (focusShownOn order output w after)) (showing known views))
+    -- After a tag left: a focused window still shown is kept as the caller
+    -- says, and one the tag took off the screen gives way to the window the
+    -- 'Refocus' picks among those the output still shows.
+    refocused keep after = case outputFocus order output model of
+        Just w
+            | w `elem` visibleIn order output after -> keep w after
+            | Just from <- lookup w (placed model)
+            , Just shown <- NonEmpty.nonEmpty (placed after) ->
+                fromMaybe after (focusShownOn order output (refocusPick (hidingRefocus hiding) Refocusing{refocusingFrom = from, refocusingShown = shown}) after)
+        _ -> after
+
+{- | An output's focused window: the focus of the tag it points at, or,
+when that tag has no window, the focus of the first of its shown tags in
+the view order that has one. So an output that shows a window always
+has a focused window. Nothing if the output shows no window or is not
+connected.
+-}
+outputFocus :: ViewOrder -> OutputId -> Model -> Maybe WindowId
+outputFocus order output model = focusSource order output model >>= (`focusOn` model)
+
+{- | The tag whose focus is an output's focused window ('outputFocus'): the
+tag it points at, or, when that tag has no window, the first of its shown
+tags in the view order that has one.
+-}
+focusSource :: ViewOrder -> OutputId -> Model -> Maybe TagId
+focusSource order output model = case pointedOn output model of
+    Just tag | not (null (tagWindows tag model)) -> Just tag
+    _ -> find (not . null . (`tagWindows` model)) (viewedIn order output model)
+
+{- | Keep an output's focus on a window after a change, from the model
+before to the model after, while the output still shows it. A window
+that the output no longer shows changes nothing. While the pointed tag
+was already empty before, the pointer stays there, and the window takes
+the focus of the first shown tag with a window if that tag holds it.
+Else the window takes the output's focus as 'focusShownOn' gives it, so
+the output points at a tag that holds it.
+-}
+keepFocus :: ViewOrder -> OutputId -> WindowId -> Model -> Model -> Model
+keepFocus order output window before model
+    | window `notElem` visibleIn order output model = model
+    | pointedWasEmpty && outputFocus order output model == Just window = model
+    | pointedWasEmpty, Just tag <- focusSource order output model, window `elem` tagWindows tag model = focusSpot window tag model
+    | otherwise = fromMaybe model (focusShownOn order output window model)
+  where
+    pointedWasEmpty = maybe True (null . (`tagWindows` before)) (pointedOn output before)
+
+{- | After a change that gives no window the focus, from the model before
+to the model after: each output whose focused window it still shows
+keeps that focus, as 'keepFocus' keeps it. A change can move a focus
+that no rule moves only while the output points at an empty tag: a tag
+that comes first in the view order, or a window on the empty tag, puts
+another window first.
+-}
+holdFocus :: ViewOrder -> Model -> Model -> Model
+holdFocus order before after = foldr hold after (outputIds after)
+  where
+    hold output made = case outputFocus order output before of
+        Just window
+            | outputFocus order output made /= Just window -> keepFocus order output window before made
+        _ -> made
+
+{- | Give an output's focus to a window it shows. The output keeps pointing
+at its tag if that tag holds the window, and else points at the first of
+its shown tags in the view order that holds it. That tag's focus goes to
+the window. Nothing if the output is not connected, or no tag it shows
+holds the window. The focus of the outputs does not move.
+-}
+focusShownOn :: ViewOrder -> OutputId -> WindowId -> Model -> Maybe Model
+focusShownOn order output window model = do
+    known <- Map.lookup output (modelOutputs model)
+    tag <- find (elem window . (`tagWindows` model)) (maybe id (:) (pointedOn output model) (viewedIn order output model))
+    views <- PointedMap.point (tagName tag) (outputViews known)
+    pure (focusSpot window tag (putOutput output known{outputViews = views} model))
+
+-- | Why a window cannot take the focus of an output that shows it.
+type FocusShownError :: Type
+newtype FocusShownError
+    = -- | No output shows the window.
+      FocusShownHidden WindowId
+    deriving stock (Eq, Show)
+
+{- | Give the focus to a window that an output shows, and to that output,
+as 'focusShownOn' gives an output's focus.
+-}
+focusShown :: ViewOrder -> WindowId -> Model -> Either FocusShownError Model
+focusShown order window model = case [o | o <- outputIds model, window `elem` visibleIn order o model] of
+    output : _ | Just focused <- focusShownOn order output window model -> Right (takeOutputFocus output focused)
+    _ -> Left (FocusShownHidden window)
+
+{- | The window one step from an output's focused window ('outputFocus'),
+in the order the output shows its windows, as the 'Stepping' picks;
+every window counts as having a window. Nothing if the output shows no
+window, or if the stepping picks no window. A step never lands on the
+focused window.
+-}
+windowBesideOn :: ViewOrder -> Stepping -> Direction -> OutputId -> Model -> Maybe WindowId
+windowBesideOn order stepping direction output model = do
+    focused <- outputFocus order output model
+    let (before, after) = drop 1 <$> break (== focused) (visibleIn order output model)
+    steppingPick stepping (stepsFrom direction (const True) before after)
 
 -- | The connected outputs, in the order of the ids.
 outputIds :: Model -> [OutputId]

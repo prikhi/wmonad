@@ -23,10 +23,8 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
 import WMonad.Core
-import WMonad.Core.Act (Act, Acted (actedModel), runAct)
 import WMonad.Core.Layout
 import WMonad.Core.Layout.Commands
-import WMonad.Core.Log (Filter (Filter), Threshold (Off))
 import WMonad.Core.Model
 import WMonad.Core.Model.Base (Model (modelLayouts))
 import WMonad.Core.Model.Tag
@@ -274,7 +272,7 @@ firstViewedTiles = do
     let layouts = tall :| [full]
         config = defaultConfig{configLayouts = layouts}
     twoTags <- assertRight "the model with window 2 on www" (insertWindow defaultArrival (window 2) (plainProps "two") wwwTag base)
-    shown <- assertRight "the model showing term and www" (viewToggle wwwTag twoTags)
+    shown <- assertRight "the model showing term and www" (viewToggle testHiding wwwTag twoTags)
     -- www stacks, term tiles with 0.5 for its master.
     wwwFull <- assertRight "www on its second layout" (stepTagLayout stepWrapping Forward layouts wwwTag shown)
     termHalf <- assertRight "term at half the screen" (resizeTagMaster stayPut (-0.16) (configTiling config) termTag wwwFull)
@@ -283,13 +281,12 @@ firstViewedTiles = do
     -- With www first, the output stacks both windows and has the default ratio for none.
     viewedIn byLastViewed left termHalf @?= [wwwTag, termTag]
     placed config{configViewOrder = byLastViewed} termHalf @?= [(window 2, screen), (window 1, screen)]
-    -- The first viewed tag's layout decides the raise too: www stacks, so its focused window goes on top; term tiles.
-    [w | Raise w <- commands config{configViewOrder = byLastViewed} termHalf] @?= [window 2]
+    -- The first viewed tag's layout decides whether one window goes on top: www stacks, and term tiles.
+    -- The one on top is the output's focused window, the focus of term, which the output points at.
+    [w | Raise w <- commands config{configViewOrder = byLastViewed} termHalf] @?= [window 1]
     [w | Raise w <- commands config termHalf] @?= []
-
--- | Run an action on a model under a config, with logging off.
-acting :: Config -> Model -> Act () -> Model
-acting config model action = actedModel (runAct config (Filter Off []) model action)
+    onWww <- assertRight "the model after window 2 takes the output's focus" (focusShown byLastViewed (window 2) termHalf)
+    [w | Raise w <- commands config{configViewOrder = byLastViewed} onWww] @?= [window 2]
 
 actionsOnShownTag :: Assertion
 actionsOnShownTag = do
@@ -299,7 +296,7 @@ actionsOnShownTag = do
     heldOn' config wwwTag after @?= (0, tiling 0.6 1)
     heldOn' config termTag (acting config after (firstLayout *> expandMaster stayPut 0.2 *> addMasters countStaysPut (-1))) @?= (0, tiling 0.7 2)
     -- With www shown too and viewed last, the last-viewed order makes www the first viewed tag.
-    shown <- assertRight "the model showing term and www" (viewToggle wwwTag base)
+    shown <- assertRight "the model showing term and www" (viewToggle testHiding wwwTag base)
     let lastFirst = config{configViewOrder = byLastViewed}
         onWww = acting lastFirst shown (stepLayout stepWrapping Forward *> addMasters countStaysPut 1)
     (heldOn' lastFirst wwwTag onWww, heldOn' lastFirst termTag onWww) @?= ((1, tiling 0.6 2), (0, tiling 0.6 1))
@@ -364,15 +361,15 @@ goneStartsOver = do
     back <- assertRight "the model showing ghost again" (viewTag ghostTag away)
     layoutPlaceOn ghostTag back @?= 0
     -- A tag that only a window kept, and that the window leaves, is gone too.
-    onGhost <- assertRight "window 1 on ghost too" (toggleTag defaultArrival focusNeighbor ghostTag (window 1) base)
+    onGhost <- assertRight "window 1 on ghost too" (toggleTag defaultArrival focusNeighbor byShownOrder ghostTag (window 1) base)
     ghostStepped <- assertRight "ghost on its second layout" (stepTagLayout stepWrapping Forward testLayouts ghostTag onGhost)
-    offGhost <- assertRight "window 1 off ghost" (toggleTag defaultArrival focusNeighbor ghostTag (window 1) ghostStepped)
+    offGhost <- assertRight "window 1 off ghost" (toggleTag defaultArrival focusNeighbor byShownOrder ghostTag (window 1) ghostStepped)
     assertNotElem "the tags after window 1 leaves ghost" ghostTag (tagIds offGhost)
     Map.keys (modelLayouts offGhost) @?= []
     -- And so is one whose only window closes.
-    moved <- assertRight "window 1 on ghost alone" (moveToTag defaultArrival focusNeighbor ghostTag (window 1) base)
+    moved <- assertRight "window 1 on ghost alone" (moveToTag defaultArrival focusNeighbor byShownOrder ghostTag (window 1) base)
     closed <- assertRight "ghost on its second layout" (stepTagLayout stepWrapping Forward testLayouts ghostTag moved)
-    Map.keys (modelLayouts (removeWindow focusNeighbor (window 1) closed)) @?= []
+    Map.keys (modelLayouts (removeWindow focusNeighbor byShownOrder (window 1) closed)) @?= []
     -- Positive control: a spec tag that is no longer shown still exists, and keeps its layout.
     termStepped <- assertRight "term on its second layout" (stepTagLayout stepWrapping Forward testLayouts termTag base)
     leftTerm <- assertRight "the model showing www" (viewTag wwwTag termStepped)

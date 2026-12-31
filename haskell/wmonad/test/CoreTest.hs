@@ -338,18 +338,25 @@ opensOnFocusedTag = do
     propsOf (window 2) model @?= Just (plainProps "two")
     visibleOn right model @?= []
 
-{- | The output shows tags 1 and 2. By default a new window opens on tag 1
-alone; with 'landAllViewed' it opens on both.
+{- | The output shows tags 1 and 2. By default a new window opens on the
+tag the output points at alone, tag 1 and then tag 2; with
+'landAllViewed' it opens on both.
 -}
 landingFromConfig :: IO ()
 landingFromConfig = do
     let one = TagId left (tagNamed "1")
         two = TagId left (tagNamed "2")
-    shown <- assertRight "the model that shows tag 2 beside tag 1" (viewToggle two (fst (runUnlogged defaultConfig emptyModel (at [OutputConnected left (Rect 0 0 1000 800)]))))
+    shown <- assertRight "the model that shows tag 2 beside tag 1" (viewToggle (hidingOf defaultConfig) two (fst (runUnlogged defaultConfig emptyModel (at [OutputConnected left (Rect 0 0 1000 800)]))))
     let opened config = fst (updateUnlogged config (Event (Time 99) (WindowOpened (window 1) (plainProps "one"))) shown)
     viewedOn left shown @?= [one, two]
     tagsOf (window 1) (opened defaultConfig) @?= Just (one :| [])
     tagsOf (window 1) (opened defaultConfig{configLanding = landAllViewed}) @?= Just (one :| [two])
+    withFive <- assertRight "the model with window 5 on tag 2" (insertWindow defaultArrival (window 5) (plainProps "five") two shown)
+    onTwo <- assertRight "the model with the focus on window 5" (focusShown byShownOrder (window 5) withFive)
+    let openedOnTwo config = fst (updateUnlogged config (Event (Time 99) (WindowOpened (window 1) (plainProps "one"))) onTwo)
+    pointedOn left onTwo @?= Just two
+    tagsOf (window 1) (openedOnTwo defaultConfig) @?= Just (two :| [])
+    tagsOf (window 1) (openedOnTwo defaultConfig{configLanding = landFirstViewed}) @?= Just (one :| [])
 
 -- | By default the outputs are in order of their places, as a config that names none lists them.
 outputOrderFromConfig :: IO ()
@@ -365,15 +372,19 @@ viewOrderFromConfig :: IO ()
 viewOrderFromConfig = do
     let two = TagId left (tagNamed "2")
         started = fst (runUnlogged defaultConfig emptyModel (at [OutputConnected left (Rect 0 0 1000 800), WindowOpened (window 1) (plainProps "one")]))
-    bothViewed <- assertRight "the model that shows tag 2 beside tag 1" (viewToggle two started)
+    bothViewed <- assertRight "the model that shows tag 2 beside tag 1" (viewToggle (hidingOf defaultConfig) two started)
     shown <- assertRight "the model after window 2 opens on tag 2" (insertWindow defaultArrival (window 2) (plainProps "two") two bothViewed)
     let master config = take 1 [w | SetGeometry w _ <- snd (updateUnlogged config (Event (Time 99) (WindowClosed (window 9))) shown)]
     master defaultConfig @?= [window 1]
     master defaultConfig{configViewOrder = byLastViewed} @?= [window 2]
-    -- In a layout that stacks, the focus of the tag that comes first goes on top.
-    let raised config = [w | Raise w <- snd (updateUnlogged config{configLayouts = full :| []} (Event (Time 99) (WindowClosed (window 9))) shown)]
-    raised defaultConfig @?= [window 1]
-    raised defaultConfig{configViewOrder = byLastViewed} @?= [window 2]
+    -- In a layout that stacks, the output's focused window goes on top, whichever tag comes first.
+    let raised config model = [w | Raise w <- snd (updateUnlogged config{configLayouts = full :| []} (Event (Time 99) (WindowClosed (window 9))) model)]
+    pointedOn left shown @?= Just (TagId left (tagNamed "1"))
+    raised defaultConfig shown @?= [window 1]
+    raised defaultConfig{configViewOrder = byLastViewed} shown @?= [window 1]
+    onTwo <- assertRight "the model after window 2 takes the output's focus" (focusShown byShownOrder (window 2) shown)
+    raised defaultConfig onTwo @?= [window 2]
+    raised defaultConfig{configViewOrder = byLastViewed} onTwo @?= [window 2]
 
 primaryFromConfig :: IO ()
 primaryFromConfig = do
