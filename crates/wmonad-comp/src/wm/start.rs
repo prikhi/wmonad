@@ -469,7 +469,9 @@ mod tests {
         let ready =
             std::env::temp_dir().join(format!("wmonad-dropped-grace-{}.ready", std::process::id()));
         std::fs::remove_file(&ready).ok();
-        let grace = Duration::from_millis(50);
+        // Long enough that the check queued by the arm runs before the
+        // second signal is due, so each blocking dispatch has its timer.
+        let grace = Duration::from_millis(200);
         let script = format!(
             "trap '' TERM; touch {}; exec tail -f /dev/null",
             ready.display()
@@ -523,14 +525,12 @@ mod tests {
                 )
             },
         );
-        let exited = until_filled("SIGKILL from a dropped grace", &mut None, |found| {
-            if let Some(status) = child.exited() {
-                *found = Some(status);
-            } else {
-                std::thread::yield_now();
-            }
-        });
-        assert_eq!(exited.signal(), Some(9), "{exited:?}");
+        let exited = child.exited_within(Duration::from_secs(2));
+        assert_eq!(
+            exited.and_then(|status| status.signal()),
+            Some(9),
+            "the deaf WM's exit after a dropped grace: {exited:?}"
+        );
         std::fs::remove_file(&ready).ok();
     }
 }
