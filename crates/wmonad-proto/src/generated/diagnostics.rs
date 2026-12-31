@@ -47,6 +47,11 @@ pub enum Code {
     /// steps until the window ends. The step guard raises it once for each
     /// window, with the step as its subject.
     FaultBudgetSpent,
+    /// A log record's message or field threw when the WM forced it, so the
+    /// record went out with a stand-in text in its place, and the step it
+    /// belongs to kept its effects. The log guard raises it, with the
+    /// record's place in the source as its location, if it has one.
+    LogRecordThrew,
 }
 
 impl Code {
@@ -61,6 +66,7 @@ impl Code {
             Self::WmEnded => 4,
             Self::StepOverBudget => 5,
             Self::FaultBudgetSpent => 6,
+            Self::LogRecordThrew => 7,
         }
     }
 }
@@ -79,6 +85,7 @@ impl Wire for Code {
             4 => Ok(Self::WmEnded),
             5 => Ok(Self::StepOverBudget),
             6 => Ok(Self::FaultBudgetSpent),
+            7 => Ok(Self::LogRecordThrew),
             value => Err(DecodeError::UnknownValue {
                 enumeration: "Code",
                 value,

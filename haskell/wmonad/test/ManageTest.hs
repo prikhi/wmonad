@@ -36,7 +36,7 @@ import WMonad.Protocol.Generated.Outputs qualified as O
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Protocol.Generated.Version qualified as Version
 import WMonad.Protocol.Wire (Since (since), toBytes)
-import WMonad.Runtime.Diagnostic (Code (CodeFaultBudgetSpent, CodeHelloRefused, CodeStepOverBudget, CodeStepThrew, CodeWmExited), Diagnostic (diagnosticWhat), commandsOverBudget, commandsThrew, errorThrew, faultBudgetSpent, renderCode, stepOverBudget, stepThrew, whatCap)
+import WMonad.Runtime.Diagnostic (Code (CodeFaultBudgetSpent, CodeHelloRefused, CodeLogRecordThrew, CodeStepOverBudget, CodeStepThrew, CodeWmExited), Diagnostic (diagnosticWhat), commandsOverBudget, commandsThrew, errorThrew, faultBudgetSpent, logRecordThrew, renderCode, stepOverBudget, stepThrew, whatCap)
 import WMonad.Runtime.Frame (FrameError (ZeroLength), encodeFrame, takeFrame)
 import WMonad.Runtime.Hello (Agreed (Agreed))
 import WMonad.Runtime.LogQueue (Placement (InBatch), batchCap, place, recordBudget, startPacking)
@@ -91,6 +91,7 @@ tests =
             , testCase "a fault budget's diagnostic is a warning naming the step, the drops and the window" faultBudgetSpentShape
             , testCase "the budgets refuse zero, and default to 50 ms and 10 drops in 60 s" budgetValues
             ]
+        , testCase "a log record that throws gives a warning diagnostic at the record's place" logRecordThrewShape
         , testCase "a failed spawn from the compositor reaches no step, with a debug record" spawnFailedDropped
         , testCase "frames split across reads, or sharing one, are each read" framesRead
         , testCase "serving ends on a closed socket, an unexpected frame or a bad one" ends
@@ -864,6 +865,18 @@ budgetValues = do
     fmap (faultBudgetDrops &&& faultBudgetWindow) (faultBudget 1 1) @?= Right (1, 1)
     (faultBudgetDrops &&& faultBudgetWindow) defaultFaultBudget @?= (10, 60000)
     (configStepBudget defaultConfig, configFaultBudget defaultConfig) @?= (defaultStepBudget, defaultFaultBudget)
+
+logRecordThrewShape :: Assertion
+logRecordThrewShape = do
+    let source = L.LogLocation "wmonad.hs" 12
+        d = logRecordThrew (Just source)
+    (D.diagnosticCode d, D.diagnosticSeverity d, D.diagnosticSubject d, D.diagnosticLocation d, D.diagnosticOutput d)
+        @?= (CodeLogRecordThrew, D.SeverityWarning, Nothing, Just source, Nothing)
+    assertNothing "the place of a record that has none" (D.diagnosticLocation (logRecordThrew Nothing))
+    assertPredicate "the next step" (satisfying "says to press mod+q" ("press mod+q" `Text.isInfixOf`)) (D.diagnosticNext d)
+    -- The codes of the guards' budgets and of the log guard follow the
+    -- compositor's own, in the order they were added.
+    map renderCode [CodeStepOverBudget, CodeFaultBudgetSpent, CodeLogRecordThrew] @?= ["WMONAD-0005", "WMONAD-0006", "WMONAD-0007"]
 
 realTimer :: Assertion
 realTimer = map (budgetMicros . budgetOf) [1, 50, 60000] @?= [1000, 50000, 60000000]

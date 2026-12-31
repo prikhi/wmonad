@@ -55,6 +55,11 @@ enum Code {
   // steps until the window ends. The step guard raises it once for each
   // window, with the step as its subject.
   CODE_FAULT_BUDGET_SPENT = 6 [(wmonad.value_since) = 5];
+  // A log record's message or field threw when the WM forced it, so the
+  // record went out with a stand-in text in its place, and the step it
+  // belongs to kept its effects. The log guard raises it, with the
+  // record's place in the source as its location, if it has one.
+  CODE_LOG_RECORD_THREW = 7 [(wmonad.value_since) = 5];
 }
 
 // How severe a diagnostic is.

@@ -2180,7 +2180,10 @@ typed value with a stable code from the schema's
 says what went wrong and what to do next. The WM sends its own in a
 cycle's answer, when the agreed minor has them. The step guard of
 section 5.1 raises an error for a step that throws or passes its budget,
-and a warning for a fault budget it spends. The compositor raises
+and a warning for a fault budget it spends. The log guard raises a
+warning for a log record that throws when the WM forces it, at the
+record's place in the source. That record goes out after its cycle's
+answer, so its warning rides in the next answer. The compositor raises
 its own for a hello it refuses and for a WM that does not start or exits
 by itself while it runs. It raises one too when it stops a WM for a fault
 in its session, or after the WM's connection closed while it still ran.

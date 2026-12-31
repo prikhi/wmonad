@@ -29,6 +29,7 @@ module WMonad.Runtime.Diagnostic (
     stepOverBudget,
     commandsOverBudget,
     faultBudgetSpent,
+    logRecordThrew,
 ) where
 
 import Data.Text (Text)
@@ -36,7 +37,7 @@ import Data.Text qualified as Text
 import Data.Word (Word32)
 import WMonad.Core.Budget (FaultBudget, StepBudget, faultBudgetDrops, faultBudgetWindow, stepBudgetMillis)
 import WMonad.Protocol.Generated.Diagnostics (
-    Code (CodeFaultBudgetSpent, CodeHelloRefused, CodeStepOverBudget, CodeStepThrew, CodeWmExited),
+    Code (CodeFaultBudgetSpent, CodeHelloRefused, CodeLogRecordThrew, CodeStepOverBudget, CodeStepThrew, CodeWmExited),
     Diagnostic (Diagnostic, diagnosticCode, diagnosticLocation, diagnosticNext, diagnosticOutput, diagnosticSeverity, diagnosticSubject, diagnosticWhat),
     Severity (SeverityError, SeverityWarning),
  )
@@ -139,6 +140,22 @@ faultBudgetSpent step budget =
         }
   where
     window = millisText (faultBudgetWindow budget)
+
+{- | The warning diagnostic for a log record whose message or field threw
+when the WM forced it, at the record's place in the source, if it has one.
+The record went out with a stand-in text, and its step kept its effects.
+-}
+logRecordThrew :: Maybe LogLocation -> Diagnostic
+logRecordThrew location =
+    Diagnostic
+        { diagnosticCode = CodeLogRecordThrew
+        , diagnosticSeverity = SeverityWarning
+        , diagnosticWhat = "A log record's text threw when the WM forced it, so the record went out with a stand-in text in its place. The WM kept the step's other effects."
+        , diagnosticNext = "Fix the config code that makes the record's text, then press mod+q. Run wmonad log --last 300 to see the record."
+        , diagnosticLocation = location
+        , diagnosticSubject = Nothing
+        , diagnosticOutput = Nothing
+        }
 
 -- | Milliseconds as a person reads them: whole seconds as @s@, any other time as @ms@.
 millisText :: Word32 -> Text

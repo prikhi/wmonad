@@ -69,6 +69,12 @@ data Code
       window, with the step as its subject.
       -}
       CodeFaultBudgetSpent
+    | {- | A log record\'s message or field threw when the WM forced it, so the
+      record went out with a stand-in text in its place, and the step it
+      belongs to kept its effects. The log guard raises it, with the
+      record\'s place in the source as its location, if it has one.
+      -}
+      CodeLogRecordThrew
     deriving stock (Eq, Ord, Show, Bounded, Enum)
 
 instance Wire.Numbered Code where
@@ -79,6 +85,7 @@ instance Wire.Numbered Code where
     number CodeWmEnded = 4
     number CodeStepOverBudget = 5
     number CodeFaultBudgetSpent = 6
+    number CodeLogRecordThrew = 7
 
 instance Wire.Wire Code where
     encodeWire = Wire.enumValue . Wire.number
@@ -90,6 +97,7 @@ instance Wire.Wire Code where
         4 -> Just CodeWmEnded
         5 -> Just CodeStepOverBudget
         6 -> Just CodeFaultBudgetSpent
+        7 -> Just CodeLogRecordThrew
         _ -> Nothing
 
 -- | How severe a diagnostic is.

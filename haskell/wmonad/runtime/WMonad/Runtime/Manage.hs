@@ -47,13 +47,14 @@ import Data.Int (Int32)
 import Data.Kind (Type)
 import Data.List (nub, partition)
 import Data.List.NonEmpty (nonEmpty)
-import Data.Maybe (catMaybes, fromMaybe)
+import Data.Maybe (catMaybes, fromMaybe, isJust)
 import Data.Proxy (Proxy (Proxy))
 import Data.Semigroup (Max (Max, getMax), sconcat)
 import Data.Text qualified as Text
 import Data.Word (Word32, Word64)
 import Effectful (Eff, IOE, liftIO, (:>))
 import Effectful.Exception (try)
+import Effectful.State.Static.Local (State, modify, runState)
 import WMonad.Core (Config (configFaultBudget, configStepBudget), Effect (Focus, Raise, SetBorder, SetGeometry, WarpPointer), Event (Event), EventKind (OutputConnected, PointerClicked, PointerClickedOutput, PointerEntered, PointerEnteredOutput, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), answerWarp, commands, savedState, update)
 import WMonad.Core.Budget (faultBudgetDrops, faultBudgetWindow, stepBudgetMillis)
 import WMonad.Core.Layout (Point (Point, pointX, pointY), Rect (Rect, rectHeight, rectWidth, rectX, rectY))
@@ -83,7 +84,7 @@ import WMonad.Protocol.Generated.Outputs qualified as O
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Protocol.Generated.Windows qualified as W
 import WMonad.Protocol.Wire (Framed (frameType), Since (since), toBytes)
-import WMonad.Runtime.Diagnostic (Diagnostic, commandsOverBudget, commandsStep, commandsThrew, errorThrew, faultBudgetSpent, stepOverBudget, stepThrew)
+import WMonad.Runtime.Diagnostic (Diagnostic, commandsOverBudget, commandsStep, commandsThrew, errorThrew, faultBudgetSpent, logRecordThrew, stepOverBudget, stepThrew)
 import WMonad.Runtime.Faults (Counted (Counted, Spent), Faults, countDrop, noFaults, skips)
 import WMonad.Runtime.Frame (Frame (frameNumber), FrameError, encodeFrame, frameMessage, takeFrame)
 import WMonad.Runtime.Hello (Agreed (agreedMinor, agreedStart))
@@ -125,6 +126,10 @@ data Serving = Serving
     -}
     , servingFaults :: !Faults
     -- ^ The drops of each step's subject, for the fault budget.
+    , servingPending :: [Diagnostic]
+    {- ^ The log guard's diagnostics from the records the last cycle sent,
+    oldest first, for the next answer.
+    -}
     }
 
 {- | A record that waits to go out: the filter generation it was made
@@ -143,7 +148,7 @@ the answer, until the compositor closes its end or sends a frame that is
 not one. The model starts from the session's seed and clock.
 -}
 serve :: (IOE :> es, StepTimer :> es, WmSocket :> es) => Config -> Agreed -> ByteString -> Eff es ServeEnd
-serve config agreed = go (Serving started quiet (agreedMinor agreed) 0 emptyQueue Nothing False True noFaults)
+serve config agreed = go (Serving started quiet (agreedMinor agreed) 0 emptyQueue Nothing False True noFaults [])
   where
     start = agreedStart agreed
     -- No record can pass the filter before the compositor sends one.
@@ -179,14 +184,14 @@ manage config serving cycleStart = do
     -- A state handed on counts as sent, so a restore that changes nothing sends nothing back.
     let lastSent = S.manageStartSavedState cycleStart <|> servingSaved serving
         ((toSave, saved), saving) = runLogW (servingFilter serving) (stateToSend config model lastSent)
-        (gated, gateRecords) = runLogW (servingFilter serving) (gateValues (servingAgreed serving) (servingGateLogged serving) (map wireCommand effects <> map S.CommandDiagnostic diagnostics))
+        (gated, gateRecords) = runLogW (servingFilter serving) (gateValues (servingAgreed serving) (servingGateLogged serving) (map wireCommand effects <> map S.CommandDiagnostic (servingPending serving <> diagnostics)))
     sendBytes (encodeFrame (S.ManageFinish (S.manageStartSeq cycleStart) (gatedKept gated) toSave))
     let generation = servingGeneration serving
     -- Every record of the cycle names it, so the compositor's log can show
     -- both sides of one cycle together.
     let cycleSeq = S.manageStartSeq cycleStart
-    rest <- sendRecords generation (enqueue (map (Queued generation cycleSeq) (translated <> stepped <> saving <> gateRecords)) (servingLog serving))
-    pure serving{servingModel = model, servingLog = rest, servingSaved = saved, servingGateLogged = gatedLogged gated, servingFirst = False, servingFaults = faults}
+    (rest, pending) <- sendRecords generation (enqueue (map (Queued generation cycleSeq) (translated <> stepped <> saving <> gateRecords)) (servingLog serving))
+    pure serving{servingModel = model, servingLog = rest, servingSaved = saved, servingGateLogged = gatedLogged gated, servingFirst = False, servingFaults = faults, servingPending = pending}
 
 {- | The result of 'gateValues'. It holds the values kept at the
 agreed minor and whether the withholding warning was tried, even if the filter dropped it.
@@ -248,20 +253,23 @@ goes in a batch of its own, under the @current@ generation. Each batch is
 offered, never sent: one that finds no room goes back to the front of the
 queue with its count, none of it dropped, and the cycle sends no more.
 Each record names the cycle it was made in as its event id, even when it
-goes out in a later one.
+goes out in a later one. Each record that throws when forced gives a
+warning diagnostic at its place in the source, one for each place, oldest
+first, for the next answer: this answer has gone already.
 -}
-sendRecords :: forall es. (IOE :> es, WmSocket :> es) => Word64 -> LogQueue Queued -> Eff es (LogQueue Queued)
-sendRecords current = go startPacking Nothing []
+sendRecords :: forall es. (IOE :> es, WmSocket :> es) => Word64 -> LogQueue Queued -> Eff es (LogQueue Queued, [Diagnostic])
+sendRecords current waiting = fmap (nub . reverse) <$> runState [] (go startPacking Nothing [] waiting)
   where
     -- A batch is newest first, each record with its wire form.
-    go :: Packing -> Maybe Word64 -> [(Queued, L.LogRecord)] -> LogQueue Queued -> Eff es (LogQueue Queued)
+    go :: Packing -> Maybe Word64 -> [(Queued, L.LogRecord)] -> LogQueue Queued -> Eff (State [Diagnostic] ': es) (LogQueue Queued)
     go packing generation batch queue = case pop queue of
         Nothing -> finish generation batch queue
         Just (queued, rest) -> do
             (guarded, warning) <- liftIO (guardRecord (queuedRecord queued))
+            when (isJust warning) $ modify (logRecordThrew (wireLocation guarded) :)
             fit packing generation batch rest (\record -> queued{queuedRecord = record}) (guarded : maybe [] pure warning)
     -- The records of one queued record, each to be queued as `queued` says.
-    fit :: Packing -> Maybe Word64 -> [(Queued, L.LogRecord)] -> LogQueue Queued -> (LogRecord -> Queued) -> [LogRecord] -> Eff es (LogQueue Queued)
+    fit :: Packing -> Maybe Word64 -> [(Queued, L.LogRecord)] -> LogQueue Queued -> (LogRecord -> Queued) -> [LogRecord] -> Eff (State [Diagnostic] ': es) (LogQueue Queued)
     fit packing generation batch queue queued = \case
         [] -> go packing generation batch queue
         records@(record : more)
@@ -279,14 +287,14 @@ sendRecords current = go startPacking Nothing []
                             Nothing -> fit packing generation batch (countDropped 1 queue) queued more
           where
             made = queuedGeneration (queued record)
-    finish :: Maybe Word64 -> [(Queued, L.LogRecord)] -> LogQueue Queued -> Eff es (LogQueue Queued)
+    finish :: Maybe Word64 -> [(Queued, L.LogRecord)] -> LogQueue Queued -> Eff (State [Diagnostic] ': es) (LogQueue Queued)
     finish generation batch queue
         | null batch, fst (takeDropped queue) == 0 = pure queue
         | otherwise = either id id <$> flush generation batch [] queue
     -- The queue after the batch went, or, when it found no room, the queue
     -- with the batch back in front, followed by @after@, the records
     -- taken out of the queue behind it.
-    flush :: Maybe Word64 -> [(Queued, L.LogRecord)] -> [Queued] -> LogQueue Queued -> Eff es (Either (LogQueue Queued) (LogQueue Queued))
+    flush :: Maybe Word64 -> [(Queued, L.LogRecord)] -> [Queued] -> LogQueue Queued -> Eff (State [Diagnostic] ': es) (Either (LogQueue Queued) (LogQueue Queued))
     flush generation batch after queue = do
         let (dropped, left) = takeDropped queue
             made = fromMaybe current generation
@@ -490,7 +498,7 @@ wireRecord event record =
         , L.logRecordFields = [L.LogField name (wireValue value) | Field name value <- recordFields record]
         , L.logRecordEvent = Just event
         , L.logRecordWindows = nub [windowIdToWire window | Field _ (WindowValue window) <- recordFields record]
-        , L.logRecordLocation = fmap (\Location{locationFile, locationLine} -> L.LogLocation locationFile locationLine) (recordLocation record)
+        , L.logRecordLocation = wireLocation record
         }
   where
     wireValue value = case value of
@@ -499,6 +507,10 @@ wireRecord event record =
         UIntValue n -> L.LogValueUint n
         FlagValue b -> L.LogValueFlag b
         WindowValue window -> L.LogValueUint (windowIdToWire window)
+
+-- | A record's place in the source, on the wire.
+wireLocation :: LogRecord -> Maybe L.LogLocation
+wireLocation = fmap (\Location{locationFile, locationLine} -> L.LogLocation locationFile locationLine) . recordLocation
 
 wireLevel :: Level -> L.Level
 wireLevel level = case level of
