@@ -611,7 +611,7 @@ fn successor(
 fn join_second(second: std::thread::JoinHandle<String>, listening: &Arc<AtomicBool>) {
     let request = finished(
         "the second session's wait for its request",
-        move || second.join().expect("the sessions' thread ran"),
+        move || assert_ok!("the sessions' thread", second.join()),
         || listens(listening),
     );
     assert_eq!(request, "{\"request\":\"log\",\"follow\":true}\n");
@@ -627,7 +627,7 @@ fn waits_following_goes_on_to_the_next_session() {
     );
     let listening = Arc::new(AtomicBool::new(false));
     let second = successor(
-        dir.clone(),
+        dir,
         first,
         [line("c"), CAUGHT_UP.to_owned(), line("d")].concat().into(),
         Arc::clone(&listening),
@@ -692,7 +692,7 @@ fn waits_following_reads_the_clock_once_per_session() {
     );
     let listening = Arc::new(AtomicBool::new(false));
     let second = successor(
-        dir.clone(),
+        dir,
         first,
         [line_at("b", 60), CAUGHT_UP.to_owned()].concat().into(),
         Arc::clone(&listening),
