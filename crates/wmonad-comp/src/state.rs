@@ -139,6 +139,11 @@ impl Session {
     /// End a turn of the event loop: answer the control clients that wait
     /// for the compositor to settle, then send the Wayland clients what is
     /// queued for them.
+    ///
+    /// The cycle deadlines are looked at here as well as by the timer's
+    /// idle chain, because the idle chain stops when a check finds no
+    /// due time, while this looks on every turn and re-arms it when a
+    /// cycle is waiting again.
     pub(crate) fn turn_ended(&mut self) {
         if let Some(wm) = self.comp.wm.joined_session() {
             wm.check_deadlines(self);
