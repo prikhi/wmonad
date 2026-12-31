@@ -1,5 +1,5 @@
-{- | Benchmarks of the WM's hot paths (@docs/agents/testing.md@,
-"Measuring"): codec encode and decode of a manage cycle's two frames, the
+{- | Benchmarks of the WM's hot paths (@docs/agents/benchmarks.md@):
+codec encode and decode of a manage cycle's two frames, the
 compositor's @ManageStart@ and the WM's @ManageFinish@, each with one
 window and with many, as the Rust benchmarks in
 @crates/wmonad-proto/benches/codec.rs@ measure them; the tall layout over

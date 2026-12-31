@@ -5,14 +5,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use jiff::Timestamp;
-use rustix::fs::{Mode, OFlags};
 use serde_json::Value;
 use test_assert::{
     assert_contains, assert_elem, assert_len, assert_ok, assert_one, assert_some, hint,
 };
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::{Control, Fixture};
-use wmonad_test_support::fs::{mode, names};
+use wmonad_test_support::fs::{make_fifo, mode, names};
 use wmonad_test_support::trace::{self, field, int, text};
 use wmonad_test_support::turns::{finished, until_filled};
 use wmonad_test_support::wm::{FakeWmProgram, version};
@@ -240,15 +239,7 @@ fn hold_first_dump(traces: &Path, taken_ms: i64) -> PathBuf {
         "trace-{taken_ms}-{}.wmtrace.part",
         std::process::id()
     ));
-    let folder = assert_ok!(
-        "open the traces folder",
-        rustix::fs::open(traces, OFlags::DIRECTORY, Mode::from_raw_mode(0o600))
-    );
-    let name = assert_some!("the part's file name", part.file_name());
-    assert_ok!(
-        "make a FIFO at the first dump's part",
-        rustix::fs::mkfifoat(&folder, name, Mode::from_raw_mode(0o600))
-    );
+    make_fifo(&part, 0o600);
     part
 }
 

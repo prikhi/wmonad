@@ -22,7 +22,7 @@ use wmonad_test_support::control::Control;
 use wmonad_test_support::log::{field, read_session_log, session_log_file};
 use wmonad_test_support::wm::FakeWmProgram;
 use wmonad_test_support::wm::modes::serve_as_wm;
-use wmonad_test_support::xvfb::Xvfb;
+use wmonad_test_support::xvfb::{Xvfb, is_clipboard_error};
 
 /// The role test's path, as libtest's `--exact` takes it.
 const ROLE: &str = "role_the_wm";
@@ -236,16 +236,11 @@ fn reads_the_wm_answer_between_frames(mut host: Host) {
         |frames| *frames >= WINDOWS,
     );
     let records = read_session_log(&session_log_file(&state));
-    // winit's clipboard code logs an error for each selection that has no
-    // owner, and Xvfb, with no other client, owns none. Its other errors
-    // still count.
+    // winit's clipboard errors on Xvfb are no fault of the compositor's.
+    // Its other errors still count.
     let errors: Vec<(&str, &str)> = records
         .iter()
-        .filter(|draft| draft.level == Level::Error)
-        .filter(|draft| {
-            draft.target.as_str() != "smithay.winit_x11.data_transfer"
-                || !draft.message.starts_with("Unable to request TARGETS for ")
-        })
+        .filter(|draft| draft.level == Level::Error && !is_clipboard_error(draft))
         .map(|draft| (draft.target.as_str(), draft.message.as_str()))
         .collect();
     assert_eq!(errors, Vec::new(), "the session's error records");

@@ -24,7 +24,7 @@ use wmonad_test_support::fs::watch_folder;
 use wmonad_test_support::log::{field, read_session_log, session_log_file};
 use wmonad_test_support::process::status_mask;
 use wmonad_test_support::socket::{listen_at, short_temp_dir};
-use wmonad_test_support::xvfb::Xvfb;
+use wmonad_test_support::xvfb::{Xvfb, is_clipboard_error};
 
 /// How long each wait of a test may take: a start, a reply, the WM's
 /// masks, a handler or an exit. Each takes well under a second. A test
@@ -418,14 +418,6 @@ fn waits_on_x11_sigterm_ends_a_running_nested_session_with_its_records_last() {
 fn summary(draft: &Draft) -> (Level, &str, Option<&Value>) {
     let value = field(draft, "signal").or_else(|| field(draft, "path"));
     (draft.level, draft.message.as_str(), value)
-}
-
-/// Whether `draft` is winit's error for a clipboard selection that has
-/// no owner, which it logs on Xvfb, where no client owns one.
-fn is_clipboard_error(draft: &Draft) -> bool {
-    draft.level == Level::Error
-        && draft.target.as_str() == "smithay.winit_x11.data_transfer"
-        && draft.message.starts_with("Unable to request TARGETS for ")
 }
 
 /// Start the headless compositor, send `signal` to it, and check it
