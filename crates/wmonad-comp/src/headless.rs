@@ -14,7 +14,7 @@ use std::time::Duration;
 use smithay::backend::input::{ButtonState, InputTime, KeyState};
 use smithay::output::Output;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
-use smithay::reexports::calloop::{EventLoop, EventSource};
+use smithay::reexports::calloop::{EventLoop, EventSource, LoopHandle, RegistrationToken};
 use smithay::reexports::wayland_server::Client;
 use smithay::utils::Transform;
 use tracing::info;
@@ -359,25 +359,47 @@ impl Headless {
             .iter()
             .map(|held| held.output.clone())
             .collect();
-        for output in outputs {
-            let pacing = output.clone();
+        pace_outputs(
+            &handle,
+            outputs,
+            Rc::new(|session: &mut Session, output: &Output| present_output(&session.comp, output)),
+        )?;
+        info!(socket = ?served.name, "headless compositor listening");
+        serve::run(&mut self.event_loop, &mut self.session)?;
+        Ok(())
+    }
+}
+
+/// Insert one pacing timer per output, at its own mode's period, and
+/// return their tokens. A timer presents its output through `present`,
+/// which returns whether it is still there; a timer whose output is
+/// gone drops itself. A fast output never paces a slower one at its
+/// own rate.
+fn pace_outputs<D: 'static>(
+    handle: &LoopHandle<'static, D>,
+    outputs: Vec<Output>,
+    present: Rc<dyn Fn(&mut D, &Output) -> bool>,
+) -> Result<Vec<RegistrationToken>, BackendError> {
+    let mut tokens = Vec::new();
+    for output in outputs {
+        let pacing = output.clone();
+        let present = Rc::clone(&present);
+        tokens.push(
             handle
                 .insert_source(
                     Timer::from_duration(output_period(&output)),
-                    move |_, (), session| {
-                        if present_output(&session.comp, &pacing) {
+                    move |_, (), data| {
+                        if present(data, &pacing) {
                             TimeoutAction::ToDuration(output_period(&pacing))
                         } else {
                             TimeoutAction::Drop
                         }
                     },
                 )
-                .map_err(|e| BackendError::EventLoop(e.error))?;
-        }
-        info!(socket = ?served.name, "headless compositor listening");
-        serve::run(&mut self.event_loop, &mut self.session)?;
-        Ok(())
+                .map_err(|e| BackendError::EventLoop(e.error))?,
+        );
     }
+    Ok(tokens)
 }
 
 /// Present a frame on each of `comp`'s outputs.
@@ -410,12 +432,40 @@ fn output_period(output: &Output) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::cell::{Cell, RefCell};
+    use std::collections::BTreeMap;
+    use std::rc::Rc;
+    use std::time::{Duration, Instant};
 
-    use smithay::output::Mode;
+    use smithay::output::{Mode, Output, PhysicalProperties, Subpixel};
+    use smithay::reexports::calloop::EventLoop;
     use smithay::utils::{Physical, Size};
 
-    use super::{Headless, output_period};
+    use super::{Headless, output_period, pace_outputs, present_output};
+
+    /// An output that refreshes `refresh` times in 1000 seconds.
+    fn output_at(name: &str, refresh: i32) -> Output {
+        let output = Output::new(
+            name.to_owned(),
+            PhysicalProperties {
+                size: (0, 0).into(),
+                subpixel: Subpixel::Unknown,
+                make: "wmonad".into(),
+                model: "virtual".into(),
+                serial_number: String::new(),
+            },
+        );
+        output.change_current_state(
+            Some(Mode {
+                size: Size::<i32, Physical>::from((1920, 1080)),
+                refresh,
+            }),
+            None,
+            None,
+            None,
+        );
+        output
+    }
 
     #[test]
     fn each_output_paces_at_its_own_mode() {
@@ -432,6 +482,120 @@ mod tests {
             output_period(&outputs[1].output),
             Duration::from_nanos(16_666_666),
             "the 60 Hz output's period"
+        );
+    }
+
+    #[test]
+    fn waits_each_output_paces_at_its_own_mode() {
+        let mut event_loop = EventLoop::try_new().expect("make an event loop");
+        let counts: Rc<RefCell<BTreeMap<String, usize>>> = Rc::new(RefCell::new(BTreeMap::new()));
+        let heard = Rc::clone(&counts);
+        let tokens = pace_outputs(
+            &event_loop.handle(),
+            vec![output_at("fast", 144_000), output_at("slow", 60_000)],
+            Rc::new(move |_: &mut (), output: &Output| {
+                *heard
+                    .borrow_mut()
+                    .entry(output.name().to_owned())
+                    .or_insert(0) += 1;
+                true
+            }),
+        )
+        .expect("pace the outputs");
+        assert_eq!(tokens.len(), 2, "one timer per output");
+        let began = Instant::now();
+        while began.elapsed() < Duration::from_millis(65) {
+            event_loop
+                .dispatch(Some(Duration::from_millis(2)), &mut ())
+                .expect("dispatch");
+        }
+        let counts = counts.borrow();
+        let fast = counts.get("fast").copied().unwrap_or(0);
+        let slow = counts.get("slow").copied().unwrap_or(0);
+        assert!(
+            fast >= 7,
+            "the 144 Hz output presented {fast} times in 65 ms"
+        );
+        assert!(
+            (1..=4).contains(&slow),
+            "the 60 Hz output presented {slow} times in 65 ms"
+        );
+        assert!(
+            fast > slow + 3,
+            "the fast output outpaced the slow one: {fast} against {slow}"
+        );
+    }
+
+    #[test]
+    fn waits_a_pacing_timer_drops_when_its_output_is_gone() {
+        let mut event_loop = EventLoop::try_new().expect("make an event loop");
+        let still_there = Rc::new(Cell::new(true));
+        let presented = Rc::new(Cell::new(0_usize));
+        let hearing = Rc::clone(&still_there);
+        let counting = Rc::clone(&presented);
+        pace_outputs(
+            &event_loop.handle(),
+            vec![output_at("fast", 144_000)],
+            Rc::new(move |_: &mut (), _: &Output| {
+                if hearing.get() {
+                    counting.set(counting.get() + 1);
+                    true
+                } else {
+                    false
+                }
+            }),
+        )
+        .expect("pace the output");
+        let began = Instant::now();
+        while began.elapsed() < Duration::from_millis(25) {
+            event_loop
+                .dispatch(Some(Duration::from_millis(2)), &mut ())
+                .expect("dispatch");
+        }
+        assert!(
+            presented.get() >= 2,
+            "the output presented {} times while it was there",
+            presented.get()
+        );
+        still_there.set(false);
+        let before = presented.get();
+        let began = Instant::now();
+        while began.elapsed() < Duration::from_millis(30) {
+            event_loop
+                .dispatch(Some(Duration::from_millis(2)), &mut ())
+                .expect("dispatch");
+        }
+        assert_eq!(presented.get(), before, "a gone output presents no more");
+    }
+
+    #[test]
+    fn present_output_only_presents_an_output_still_there() {
+        let mut headless = Headless::new(0).expect("headless");
+        headless.add_output_at(144_000);
+        headless.add_output_at(60_000);
+        let outputs: Vec<Output> = headless
+            .session
+            .comp
+            .outputs
+            .iter()
+            .map(|held| held.output.clone())
+            .collect();
+        assert!(
+            present_output(&headless.session.comp, &outputs[0]),
+            "a present output presents"
+        );
+        assert!(
+            present_output(&headless.session.comp, &outputs[1]),
+            "the second output presents"
+        );
+        assert!(headless.remove_output("headless-1"));
+        assert!(
+            !present_output(&headless.session.comp, &outputs[0]),
+            "a removed output does not present"
+        );
+        assert!(
+            present_output(&headless.session.comp, &outputs[1]),
+            "the other output still presents"
         );
     }
 
