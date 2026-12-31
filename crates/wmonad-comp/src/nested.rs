@@ -154,12 +154,20 @@ pub fn run(
         .map_err(|e| BackendError::EventLoop(e.error))?;
 
     info!(socket = ?served.name, "nested compositor listening; run clients with WAYLAND_DISPLAY set to it");
-    let run_result = serve::run(&mut event_loop, &mut session);
-    // No wake will come after teardown, so end every open run here.
-    failures_at_exit.finish();
+    let run_result = end_runs_at_exit(&failures_at_exit, serve::run(&mut event_loop, &mut session));
     drop(served);
     run_result?;
     Ok(())
+}
+
+/// End every open run of draw failures, then return the run's result,
+/// so a run's count is logged at teardown even when the run failed.
+fn end_runs_at_exit<D: 'static>(
+    failures: &FailureWake<D>,
+    run_result: Result<(), BackendError>,
+) -> Result<(), BackendError> {
+    failures.finish();
+    run_result
 }
 
 /// What paces the nested window's frames: the next one is drawn one
@@ -459,12 +467,13 @@ mod tests {
     use tracing_subscriber::layer::SubscriberExt as _;
 
     use super::{
-        Drawing, FailureWake, chords_from, fastest_refresh, schedule_next_frame, warn_next_frame,
+        Drawing, FailureWake, chords_from, end_runs_at_exit, fastest_refresh, schedule_next_frame,
+        warn_next_frame,
     };
     use crate::chords::{ModError, Mods, ReservedChords};
     use crate::clock::Clock;
     use crate::clock::fake::FakeClock;
-    use crate::error::{NestedError, NestedModError};
+    use crate::error::{BackendError, NestedError, NestedModError};
     use crate::log::{Directives, Draft, Hub, HubLayer, Level, LiveFilter, Value};
     use crate::outputs::frame_period;
     use crate::serve;
@@ -738,6 +747,33 @@ mod tests {
             Rc::new(move || {}),
         );
         assert!(due.get(), "a new timer is set after the first fired");
+    }
+
+    #[test]
+    fn end_runs_at_exit_ends_open_runs_and_returns_the_run_result() {
+        capture_info(|hub| {
+            let (_event_loop, wake, _clock) = wake();
+            assert!(wake.failed("draw"));
+            assert!(!wake.failed("draw"));
+            assert!(
+                end_runs_at_exit(&wake, Ok(())).is_ok(),
+                "a good run stays good"
+            );
+            assert_eq!(ended_runs(hub).len(), 1, "teardown ends the open run");
+            assert!(wake.failed("bind"));
+            let failed = end_runs_at_exit(
+                &wake,
+                Err(BackendError::EventLoop(
+                    smithay::reexports::calloop::Error::InvalidToken,
+                )),
+            );
+            assert!(failed.is_err(), "the run's error still propagates");
+            assert_eq!(
+                ended_runs(hub).len(),
+                2,
+                "a failed run's open run ends before the error returns"
+            );
+        });
     }
 
     #[test]
