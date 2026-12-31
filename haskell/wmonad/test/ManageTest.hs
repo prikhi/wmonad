@@ -22,7 +22,7 @@ import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
 import WMonad.Core (Config (configBorders, configFaultBudget, configStepBudget), Effect, Event (Event), EventKind (OutputConnected, PointerClicked, PointerClickedOutput, PointerEntered, PointerEnteredOutput, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), defaultConfig, savedState)
 import WMonad.Core.Budget (FaultBudgetError (FaultBudgetNoDrops, FaultBudgetNoWindow), StepBudget, StepBudgetError (StepBudgetZero), defaultFaultBudget, defaultStepBudget, faultBudget, faultBudgetDrops, faultBudgetWindow, stepBudget, stepBudgetMillis)
-import WMonad.Core.Layout (Borders (Borders, bordersName, bordersPick), Framing (framingAlone), Rect (Rect))
+import WMonad.Core.Layout (Borders (Borders, bordersName, bordersPick), Framing, Rect (Rect), framingAlone)
 import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Debug, Warn), LogRecord (LogRecord, recordFields, recordLevel, recordMessage, recordTarget), Threshold (Off, Through), Value (TextValue, UIntValue, WindowValue), runLogW, targetText)
 import WMonad.Core.Log qualified as CoreLog
 import WMonad.Core.Model (emptyModel)
@@ -318,7 +318,13 @@ recordEvents = do
 
 -- | Borders that throw once a second window shares the screen.
 crowdThrows :: Config
-crowdThrows = defaultConfig{configBorders = Borders{bordersName = bordersName (configBorders defaultConfig), bordersPick = \framing -> framingAlone framing || throwsWhenForced}}
+crowdThrows = crowdedBorders (const throwsWhenForced)
+
+{- | The default config with the default borders' names, whose border
+pick runs @crowded@ once a second window shares the screen.
+-}
+crowdedBorders :: (Framing -> Bool) -> Config
+crowdedBorders crowded = defaultConfig{configBorders = Borders{bordersName = bordersName (configBorders defaultConfig), bordersPick = \framing -> framingAlone framing || crowded framing}}
 
 coreRecords :: Assertion
 coreRecords = do
@@ -366,7 +372,7 @@ longThrow :: Assertion
 longThrow = do
     -- The second window's step throws twenty thousand characters: more
     -- than a batch holds, so the error record goes out cut, none dropped.
-    let config = defaultConfig{configBorders = Borders{bordersName = bordersName (configBorders defaultConfig), bordersPick = \framing -> framingAlone framing || error (replicate 20000 'x')}}
+    let config = crowdedBorders (const (error (replicate 20000 'x')))
     (_, sent) <- served config [warnings 1, cycleOf 1 5 [connected, opened 1, opened 2]]
     record <- assertMatch "the frames sent when a step throws a long error" (matching "the answer, then a batch of one record and no drop" (\case [Finish _, Batch (L.LogBatch [record] 0 1)] -> Just record; _ -> Nothing)) sent
     (L.logRecordLevel record, L.logRecordTarget record, L.logRecordMessage record) @?= (L.LevelError, "wm.runtime", "an event's step threw; it is dropped")
@@ -385,7 +391,7 @@ longThrow = do
 
 overflowing :: Assertion
 overflowing = do
-    let config = defaultConfig{configBorders = Borders{bordersName = bordersName (configBorders defaultConfig), bordersPick = \framing -> framingAlone framing || throw StackOverflow}}
+    let config = crowdedBorders (const (throw StackOverflow))
     (end, sent) <- served config [cycleOf 1 5 [connected, opened 1, opened 2]]
     (end, sent) @?= (Closed, [Finish (S.ManageFinish 1 (coreCommands config placedOne <> [S.CommandDiagnostic (stepThrew "a window's opening" "stack overflow")]) (coreState config placedOne))])
 
@@ -429,7 +435,7 @@ messageThrowsToo :: Assertion
 messageThrowsToo =
     mapM_
         ( \(name, inner) -> withDetail name $ do
-            let config = defaultConfig{configBorders = Borders{bordersName = bordersName (configBorders defaultConfig), bordersPick = \framing -> framingAlone framing || inner}}
+            let config = crowdedBorders (const inner)
             (end, sent) <- served config [warnings 1, cycleOf 1 5 [connected, opened 1, opened 2]]
             end @?= Closed
             commands <- assertMatch "the frames sent when a step's error message throws" (matching "the answer, then a batch of records" (\case [Finish (S.ManageFinish 1 commands _), Batch _] -> Just commands; _ -> Nothing)) sent
@@ -729,7 +735,7 @@ budgetOf = either (error . show) id . stepBudget
 
 -- | Borders that run the loop once a second window shares the screen.
 loopsOnCrowd :: (Bool -> Bool) -> Config
-loopsOnCrowd spin = defaultConfig{configBorders = Borders{bordersName = bordersName (configBorders defaultConfig), bordersPick = \framing -> framingAlone framing || spin (framingAlone framing)}}
+loopsOnCrowd spin = crowdedBorders (spin . framingAlone)
 
 loopAllocating :: Assertion
 loopAllocating = loopDropped spinAllocating
