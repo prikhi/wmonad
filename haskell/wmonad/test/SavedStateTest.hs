@@ -16,7 +16,7 @@ import Data.List.NonEmpty qualified as NonEmpty
 import GHC.Stack (HasCallStack)
 import Hedgehog (Property, cover, forAll, property, (===))
 import Numeric.Natural (Natural)
-import Test.Assert (assertJust, assertLeft, assertLength, assertMatch_, assertRight, assertRight_, matching)
+import Test.Assert (Matching, assertJust, assertLeft, assertLength, assertMatch_, assertRight, assertRight_, matching)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
@@ -43,6 +43,7 @@ tests =
         , testCase "with 50 windows opening during the restart, the others keep their tags and order" underLoad
         , testProperty "with 50 windows opening during the restart, every window from before keeps its tags and order" crowdedRoundTrip
         , testCase "a state of another version, or of no version, is refused" refused
+        , testCase "version 1 points each output at its first shown tag, and version 2 where it pointed" pointedVersions
         , testCase "a state the WM cannot read leaves the model the snapshot built, with a warning" unreadableRebuilds
         , testCase "a tag's layout moves by its name to its place in the new list" layoutsByName
         , testCase "the output the state focused keeps the focus over one that connected during the restart" focusKept
@@ -80,10 +81,10 @@ home :: Model -> WindowId -> Bool
 home model w = maybe False (all ((`elem` outputIds model) . tagOutput)) (tagsOf w model)
 
 -- | What a restored model must give back on the connected outputs.
-kept :: Model -> ([(TagId, Maybe [WindowId], Maybe WindowId, Natural, Tiling)], [(OutputId, [TagId])], Maybe OutputId)
+kept :: Model -> ([(TagId, Maybe [WindowId], Maybe WindowId, Natural, Tiling)], [(OutputId, [TagId], Maybe TagId)], Maybe OutputId)
 kept model =
     ( [(t, windowsOn t model, focusOn t model, layoutPlaceOn t model, tilingOn defaultTiling t model) | t <- tagIds model, tagOutput t `elem` outputIds model]
-    , [(o, viewedOn o model) | o <- outputIds model]
+    , [(o, viewedOn o model, pointedOn o model) | o <- outputIds model]
     , focusedOutput model
     )
 
@@ -148,19 +149,48 @@ underLoad = do
 
 refused :: Assertion
 refused = do
-    -- In CBOR, an array of one value, 2: a state whose version is 2.
-    assertLeft "a state of version 2" (readSaved (ByteString.pack [0x81, 0x02])) >>= (@?= UnknownVersion 2)
+    -- In CBOR, an array of one value, 3: a state whose version is 3.
+    assertLeft "a state of version 3" (readSaved (ByteString.pack [0x81, 0x03])) >>= (@?= UnknownVersion 3)
     -- One with more values after its version, as a real later state has, is of that version too.
-    assertLeft "a longer state of version 2" (readSaved (ByteString.pack [0x83, 0x02, 0x00, 0x00])) >>= (@?= UnknownVersion 2)
+    assertLeft "a longer state of version 3" (readSaved (ByteString.pack [0x83, 0x03, 0x00, 0x00])) >>= (@?= UnknownVersion 3)
     assertLeft "bytes that are no state" (readSaved "not a state") >>= assertMatch_ "an unreadable state" unreadable
     let whole = saveModel names base
     assertLeft "a state cut short" (readSaved (ByteString.take (ByteString.length whole - 1) whole)) >>= assertMatch_ "an unreadable state" unreadable
     -- Positive control: the whole state reads.
     assertRight_ "the whole state" (readSaved whole)
-  where
-    unreadable = matching "Unreadable" $ \case
-        Unreadable _ -> Just ()
-        _ -> Nothing
+
+{- | The state that the WM of version 1 saved for the fixed model after it
+viewed @www@ and then showed @term@ beside it, in CBOR: @www@ has rank 0
+and @term@ rank 1, so @www@ is shown first though @term@ comes first by
+name. The parts before and after the outputs are the same in version 2.
+-}
+beforeOutputs, versionOneOutputs, afterOutputs :: String
+beforeOutputs = "8182018301646c6566748183647465726d00008282646c656674647465726d82646c65667463777777"
+versionOneOutputs = "8183646c656674008282647465726d01826377777700"
+afterOutputs = "80828282646c656674647465726d028282646c656674637777770183816474616c6c816b6d6972726f722074616c6c816466756c6c"
+
+-- | The same state in version 2, pointing at the tag of this name, written in CBOR.
+versionTwo :: String -> ByteString.ByteString
+versionTwo pointedHex = unhex ("8702" <> beforeOutputs <> "8184646c656674008282647465726d01826377777700" <> pointedHex <> afterOutputs)
+
+pointedVersions :: Assertion
+pointedVersions = do
+    let snapshot = snapshotOf base
+        restoring bytes = restoreSaved defaultArrival landFirstViewed names <$> readSaved bytes <*> pure snapshot
+    one <- assertRight "the state of version 1" (restoring (unhex ("8701" <> beforeOutputs <> versionOneOutputs <> afterOutputs)))
+    viewedOn left one @?= [wwwTag, termTag]
+    pointedOn left one @?= Just wwwTag
+    -- In CBOR, "term" is 647465726d and "ghost" 6567686f7374.
+    two <- assertRight "the state of version 2 that points at term" (restoring (versionTwo "647465726d"))
+    viewedOn left two @?= [wwwTag, termTag]
+    pointedOn left two @?= Just termTag
+    assertLeft "a state of version 2 that points at a tag the output does not show" (readSaved (versionTwo "6567686f7374")) >>= assertMatch_ "an unreadable state" unreadable
+
+-- | A state that cannot be read.
+unreadable :: Matching SavedError ()
+unreadable = matching "Unreadable" $ \case
+    Unreadable _ -> Just ()
+    _ -> Nothing
 
 unreadableRebuilds :: Assertion
 unreadableRebuilds = do

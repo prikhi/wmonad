@@ -33,6 +33,8 @@ module WMonad.Core.Model.Base (
     focusOn,
     nextFocus,
     viewedOn,
+    pointedOn,
+    outputFocus,
     aboveAll,
 ) where
 
@@ -56,6 +58,7 @@ import WMonad.Core.Model.Stored (
 import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput))
 import WMonad.Core.Model.Window (WindowId)
 import WMonad.Core.NonEmptyMap qualified as NonEmptyMap
+import WMonad.Core.PointedMap qualified as PointedMap
 import WMonad.Core.Random (Seed (Seed), Stream (LayoutStream), streamGen)
 import WMonad.Core.Time (Time (Time))
 
@@ -114,7 +117,19 @@ tagWindows tag = map snd . IndexedMap.group (ByRank tag) . modelWindows
 
 -- | The tags an output shows, the one with the lowest rank first.
 viewedOn :: OutputId -> Model -> [TagId]
-viewedOn output = maybe [] (map (TagId output . fst) . sortOn snd . toList . NonEmptyMap.toList . outputViews) . Map.lookup output . modelOutputs
+viewedOn output = maybe [] (map (TagId output . fst) . sortOn snd . toList . PointedMap.toList . outputViews) . Map.lookup output . modelOutputs
+
+{- | The tag an output points at: the one of the tags it shows that holds
+its focus. Nothing if the output is not connected.
+-}
+pointedOn :: OutputId -> Model -> Maybe TagId
+pointedOn output = fmap (TagId output . fst . PointedMap.pointed . outputViews) . Map.lookup output . modelOutputs
+
+{- | An output's focused window: the focus of the tag it points at. Nothing
+if the output is not connected or that tag has no window.
+-}
+outputFocus :: OutputId -> Model -> Maybe WindowId
+outputFocus output model = pointedOn output model >>= (`focusOn` model)
 
 -- | A sequence number above every one of these.
 aboveAll :: (Foldable f) => f Integer -> Integer

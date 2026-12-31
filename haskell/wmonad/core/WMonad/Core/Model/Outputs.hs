@@ -67,7 +67,7 @@ import WMonad.Core.Model.Stored (
  )
 import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput), TagName, outputIdText)
 import WMonad.Core.Model.Window (WindowId)
-import WMonad.Core.NonEmptyMap qualified as NonEmptyMap
+import WMonad.Core.PointedMap qualified as PointedMap
 
 {- | Connect an output, or change a connected output's rectangle. The
 output gets a tag for each name it does not have yet. An output that
@@ -83,7 +83,7 @@ connectOutput connection names output rect model = case Map.lookup output (model
   where
     start = outputStartPick (connectionStart connection) NewOutput{newOutputTags = NonEmpty.nub names, newOutputId = output}
     withTags changed = changed{modelTags = modelTags changed <> Set.fromList (map (TagId output) (toList names))}
-    new = Output{outputRect = rect, outputFocusedAt = focusedAt, outputViews = NonEmptyMap.singleton start 0}
+    new = Output{outputRect = rect, outputFocusedAt = focusedAt, outputViews = PointedMap.singleton start 0}
     others = map outputFocusedAt (Map.elems (modelOutputs model))
     focusedAt
         | connectionFocus connection = aboveAll others
@@ -113,14 +113,14 @@ newtype ViewError
       ViewNotConnected OutputId
     deriving stock (Eq, Show)
 
-{- | Make a tag's output show this tag alone. A tag that did not exist
-exists from now on, for as long as the output shows it. The focus of the
-outputs does not move.
+{- | Make a tag's output show this tag alone, and point at it. A tag that
+did not exist exists from now on, for as long as the output shows it.
+The focus of the outputs does not move.
 -}
 viewTag :: TagId -> Model -> Either ViewError Model
 viewTag tag model = case Map.lookup (tagOutput tag) (modelOutputs model) of
     Nothing -> Left (ViewNotConnected (tagOutput tag))
-    Just known -> Right (markViewed tag (putOutput (tagOutput tag) known{outputViews = NonEmptyMap.singleton (tagName tag) 0} model))
+    Just known -> Right (markViewed tag (putOutput (tagOutput tag) known{outputViews = PointedMap.singleton (tagName tag) 0} model))
 
 -- | Why an output cannot start or stop showing a tag beside its others.
 type ViewToggleError :: Type
@@ -133,16 +133,24 @@ data ViewToggleError
 
 {- | Show a tag beside the tags its output shows, or stop showing it. A
 tag that joins is shown last, so the order of the tags before it wins for
-a window on several. The tag that an output shows alone stays.
+a window on several, and the output keeps pointing where it did. When the
+tag it points at leaves, it points at the first of the tags it still
+shows. The tag that an output shows alone stays.
 -}
 viewToggle :: TagId -> Model -> Either ViewToggleError Model
 viewToggle tag model = case Map.lookup (tagOutput tag) (modelOutputs model) of
     Nothing -> Left (ViewToggleNotConnected (tagOutput tag))
-    Just known -> case NonEmptyMap.lookup (tagName tag) (outputViews known) of
-        Nothing -> Right (markViewed tag (showing known (NonEmptyMap.insert (tagName tag) (aboveAll (fmap snd (NonEmptyMap.toList (outputViews known)))) (outputViews known))))
-        Just _ -> maybe (Left (ViewToggleLastView tag)) (Right . showing known) (NonEmptyMap.delete (tagName tag) (outputViews known))
+    Just known -> case PointedMap.lookup (tagName tag) (outputViews known) of
+        Nothing -> Right (markViewed tag (showing known (PointedMap.insert (tagName tag) (aboveAll (fmap snd (PointedMap.toList (outputViews known)))) (outputViews known))))
+        Just _ -> maybe (Left (ViewToggleLastView tag)) (Right . showing known) (leaving (outputViews known))
   where
     showing known views = putOutput (tagOutput tag) known{outputViews = views} model
+    -- A tag that is not pointed at leaves alone. The pointed one first hands the pointer on.
+    leaving views = case PointedMap.delete (tagName tag) views of
+        Just rest -> Just rest
+        Nothing -> do
+            next <- listToMaybe [name | (name, _) <- sortOn snd (toList (PointedMap.toList views)), name /= tagName tag]
+            PointedMap.point next views >>= PointedMap.delete (tagName tag)
 
 -- | The connected outputs, in the order of the ids.
 outputIds :: Model -> [OutputId]

@@ -35,6 +35,7 @@ import WMonad.Core.Model.Stored
 import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Window
 import WMonad.Core.NonEmptyMap qualified as NonEmptyMap
+import WMonad.Core.PointedMap qualified as PointedMap
 import WMonad.Test
 import WMonad.Test.Model
 
@@ -55,6 +56,11 @@ tests =
             [ testProperty "spots hold each tag once, in the order of the names" spotsSorted
             , testProperty "spots give the last spot stored for each tag" spotsLookup
             , testCase "the last tag cannot be taken away" lastSpotStays
+            ]
+        , testGroup
+            "Views"
+            [ testProperty "a pointed map holds what a plain map does, and points at one of its keys" pointedFollowsPlain
+            , testCase "the pointed key cannot be taken away, and a pointer goes only to a key the map has" pointedKeyStays
             ]
         , testGroup
             "operations"
@@ -151,6 +157,52 @@ lastSpotStays = do
     fmap (toList . NonEmptyMap.toList) (NonEmptyMap.delete term two) @?= Just [(www, Spot 1 1)]
     fmap (toList . NonEmptyMap.toList) (NonEmptyMap.delete www two) @?= Just [(term, Spot 0 0)]
     toList (NonEmptyMap.toList (NonEmptyMap.insert term (Spot 7 7) two)) @?= [(term, Spot 7 7), (www, Spot 1 1)]
+
+-- Views ------------------------------------------------------------------
+
+type ViewOp :: Type
+data ViewOp = PutView TagName Integer | PointAt TagName | TakeView TagName
+    deriving stock (Show)
+
+genViewOps :: Gen [ViewOp]
+genViewOps = Gen.list (Range.linear 0 30) (Gen.choice [PutView <$> genTagName <*> Gen.integral (Range.linear 0 9), PointAt <$> genTagName, TakeView <$> genTagName])
+
+{- | The changes applied to an output's views, and to a plain map with the
+key it points at, which is the reference: a pointer moves only to a key
+the map holds, and the pointed key stays.
+-}
+appliedViews :: TagName -> [ViewOp] -> (PointedMap.PointedMap TagName Integer, (Map.Map TagName Integer, TagName))
+appliedViews name = foldl change (PointedMap.singleton name 0, (Map.singleton name 0, name))
+  where
+    change (views, (plain, at)) op = case op of
+        PutView n rank -> (PointedMap.insert n rank views, (Map.insert n rank plain, at))
+        PointAt n -> case PointedMap.point n views of
+            Just moved -> (moved, (plain, n))
+            Nothing -> (views, (plain, at))
+        TakeView n -> case PointedMap.delete n views of
+            Just rest -> (rest, (Map.delete n plain, at))
+            Nothing -> (views, (plain, at))
+
+pointedFollowsPlain :: Property
+pointedFollowsPlain = property $ do
+    (views, (plain, at)) <- appliedViews <$> forAll genTagName <*> forAll genViewOps
+    name <- forAll genTagName
+    toList (PointedMap.toList views) === Map.toAscList plain
+    PointedMap.pointed views === (at, Map.findWithDefault (-1) at plain)
+    PointedMap.lookup name views === Map.lookup name plain
+
+pointedKeyStays :: IO ()
+pointedKeyStays = do
+    let one = PointedMap.singleton term (0 :: Integer)
+        two = PointedMap.insert www 1 one
+    assertNothing "the map left after its pointed key goes" (PointedMap.delete term two)
+    fmap (toList . PointedMap.toList) (PointedMap.delete www two) @?= Just [(term, 0)]
+    assertNothing "a pointer to a key the map lacks" (PointedMap.point ghost two)
+    onWww <- assertJust "the map pointing at www" (PointedMap.point www two)
+    PointedMap.pointed onWww @?= (www, 1)
+    fmap (toList . PointedMap.toList) (PointedMap.delete term onWww) @?= Just [(www, 1)]
+    -- A new value for the pointed key keeps the pointer.
+    PointedMap.pointed (PointedMap.insert www 7 onWww) @?= (www, 7)
 
 -- Operations -------------------------------------------------------------
 

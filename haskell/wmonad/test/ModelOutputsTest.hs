@@ -5,6 +5,7 @@ and stepping through tags and outputs.
 -}
 module ModelOutputsTest (tests) where
 
+import Control.Monad (when)
 import Data.Either (fromRight)
 import Data.Foldable (for_, toList)
 import Data.List.NonEmpty (NonEmpty ((:|)))
@@ -46,6 +47,7 @@ tests =
             , testProperty "stepping forward and then backward returns to the tag" cycleThereAndBack
             , testProperty "the previous tag is the one viewed before" previousIsLastViewed
             , testProperty "every view order shows the same windows, each once" viewOrdersShowAll
+            , testProperty "an output points at a tag it shows: the one it views alone, or where it was when a tag joins" pointsAtShown
             ]
         , testGroup
             "views"
@@ -216,13 +218,28 @@ viewOrdersShowAll = property $ do
         assertDistinct "the windows shown in their order" shown
         assertSameElements "the tags viewed by last viewed" (viewedOn output model) (viewedIn byLastViewed output model)
 
+pointsAtShown :: Property
+pointsAtShown = property $ do
+    model <- forAll genModel
+    tag <- forAll genTagId
+    let output = tagOutput tag
+        joins = output `elem` outputIds model && tag `notElem` viewedOn output model
+    cover 10 "a tag joins an output's views" joins
+    for_ (outputIds model) $ \o -> for_ (pointedOn o model) (assertElem "the tags the output shows" `flip` viewedOn o model)
+    for_ (accepted (viewTag tag model)) $ \viewed -> pointedOn output viewed === Just tag
+    when joins $ do
+        joined <- H.evalEither (viewToggle tag model)
+        pointedOn output joined === pointedOn output model
+
 -- Views ------------------------------------------------------------------
 
 viewShowsAlone :: IO ()
 viewShowsAlone = do
     both <- assertRight "the model that shows www beside term" (viewToggle wwwTag base)
+    pointedOn left both @?= Just termTag
     onWww <- assertRight "the model after the view of www alone" (viewTag wwwTag both)
     viewedOn left onWww @?= [wwwTag]
+    pointedOn left onWww @?= Just wwwTag
     backOnTerm <- assertRight "the model after the view of term alone" (viewTag termTag both)
     viewedOn left backOnTerm @?= [termTag]
     -- A tag that nothing named before exists while the output shows it.

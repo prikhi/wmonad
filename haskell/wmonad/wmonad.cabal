@@ -96,6 +96,7 @@ library core
     WMonad.Core.Model.Windows
     WMonad.Core.Name
     WMonad.Core.NonEmptyMap
+    WMonad.Core.PointedMap
     WMonad.Core.Random
     WMonad.Core.Time
 
