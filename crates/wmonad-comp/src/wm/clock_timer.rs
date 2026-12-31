@@ -236,11 +236,13 @@ impl<D: 'static> ClockTimer<D> {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc as SyncArc, Mutex};
 
     use crate::log::SystemClock;
     use jiff::Timestamp;
     use smithay::reexports::calloop::EventLoop;
+    use wmonad_test_support::turns::finished_within;
 
     use super::*;
 
@@ -329,19 +331,91 @@ mod tests {
 
     #[test]
     fn waits_a_timer_wakes_a_loop_that_blocks_with_no_timeout() {
-        let mut event_loop = EventLoop::try_new().expect("make an event loop");
-        let clock = Arc::new(SystemClock::new());
-        let fires: Fires = Rc::default();
-        let due = clock.mono() + Duration::from_millis(50);
-        let clock: Arc<dyn Clock> = clock;
-        let timer = ClockTimer::new(
-            &event_loop.handle(),
-            Arc::clone(&clock),
-            firing(due, Rc::clone(&fires)),
+        let dispatches = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&dispatches);
+        let fires = finished_within(
+            Duration::from_secs(2),
+            "a timer waking a loop that blocks with no timeout",
+            move || {
+                let mut event_loop = EventLoop::try_new().expect("make an event loop");
+                let clock = Arc::new(SystemClock::new());
+                let fires = Arc::new(AtomicUsize::new(0));
+                let heard = Arc::clone(&fires);
+                let due = clock.mono() + Duration::from_millis(50);
+                let clock: Arc<dyn Clock> = clock;
+                let timer =
+                    ClockTimer::new(&event_loop.handle(), Arc::clone(&clock), move |(), now| {
+                        if now < due {
+                            Some(due)
+                        } else {
+                            heard.fetch_add(1, Ordering::SeqCst);
+                            None
+                        }
+                    });
+                timer.arm(due).expect("arm the timer");
+                event_loop.dispatch(None, &mut ()).expect("dispatch");
+                counted.fetch_add(1, Ordering::SeqCst);
+                fires.load(Ordering::SeqCst)
+            },
+            || {
+                format!(
+                    "{} dispatches with no timeout returned",
+                    dispatches.load(Ordering::SeqCst)
+                )
+            },
         );
-        timer.arm(due).expect("arm the timer");
-        event_loop.dispatch(None, &mut ()).expect("dispatch");
-        assert_eq!(fires.borrow().len(), 1);
+        assert_eq!(fires, 1, "fires of a timer that woke a blocking loop");
+    }
+
+    #[test]
+    fn waits_a_blocking_loop_wakes_for_a_second_due_a_check_returns() {
+        let dispatches = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&dispatches);
+        let fires = Arc::new(AtomicUsize::new(0));
+        let heard = Arc::clone(&fires);
+        let fires = finished_within(
+            Duration::from_secs(2),
+            "a blocking loop waking for a second due time",
+            move || {
+                let mut event_loop = EventLoop::try_new().expect("make an event loop");
+                let clock = Arc::new(SystemClock::new());
+                let first = clock.mono() + Duration::from_millis(50);
+                let second = first + Duration::from_millis(50);
+                let clock: Arc<dyn Clock> = clock;
+                let hearing = Arc::clone(&heard);
+                let mut stage = 0;
+                let timer =
+                    ClockTimer::new(&event_loop.handle(), Arc::clone(&clock), move |(), now| {
+                        match stage {
+                            0 if now < first => Some(first),
+                            0 => {
+                                stage = 1;
+                                heard.fetch_add(1, Ordering::SeqCst);
+                                Some(second)
+                            }
+                            _ if now < second => Some(second),
+                            _ => {
+                                heard.fetch_add(1, Ordering::SeqCst);
+                                None
+                            }
+                        }
+                    });
+                timer.arm(first).expect("arm the timer");
+                while hearing.load(Ordering::SeqCst) < 2 {
+                    event_loop.dispatch(None, &mut ()).expect("dispatch");
+                    counted.fetch_add(1, Ordering::SeqCst);
+                }
+                hearing.load(Ordering::SeqCst)
+            },
+            || {
+                format!(
+                    "{} dispatches, {} fires",
+                    dispatches.load(Ordering::SeqCst),
+                    fires.load(Ordering::SeqCst)
+                )
+            },
+        );
+        assert_eq!(fires, 2, "fires of a timer re-armed for a second due time");
     }
 
     #[test]
