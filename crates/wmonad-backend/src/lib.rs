@@ -36,10 +36,11 @@ use nix::sys::signal::{SigSet, SigmaskHow, Signal, sigprocmask};
 ///
 /// A signal that the parent left ignored gets no handler and no event.
 /// It stays ignored for the process and for every child. A child
-/// starts with the default disposition for each other signal, because
-/// `exec` resets a handler to the default. Making the source clears a
-/// block the parent left on the three signals for the calling thread,
-/// so a child starts with none of them blocked.
+/// starts with the default disposition for each signal that the
+/// compositor handles, because `exec` resets a handler to the default.
+/// Making the source clears a block the parent left on the three
+/// signals for the calling thread, so a child starts with none of them
+/// blocked.
 ///
 /// The handlers stay installed until the process exits. Make the
 /// source before any other thread starts, so the handlers are

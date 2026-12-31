@@ -208,8 +208,9 @@ SIGINT, SIGTERM and SIGHUP end the session as the quit chord does:
 the event loop stops, so a running build is killed, the log sinks
 flush and the control socket is removed. A second one, of any of the
 three, ends the process at once with status 128 plus its number, such
-as 130 for SIGINT. It skips the teardown, so a session that hangs
-before its loop runs still ends on a second Ctrl-C.
+as 130 for SIGINT. So a session that hangs before its loop runs still
+ends on a second Ctrl-C. That exit skips the teardown: a running build
+keeps running, and the Wayland and control socket files stay.
 
 The compositor catches them with handlers, not a mask. A signal that
 the parent left ignored stays ignored, read from `SigIgn` in
@@ -1435,8 +1436,10 @@ build, `Abort` ends the running build and builds again, and `Ignore`
 does nothing. mod+q uses `Queue`. A config will bind other chords to
 the other choices once chords are configurable (#51). An aborted build
 gets SIGTERM with its process group, then SIGKILL after the 500 ms grace
-period. A build that still runs when the session ends is killed, so it
-never writes a WM where the next session builds. A planned restart is no
+period. A build that still runs when the session's teardown runs is
+killed, so it never writes a WM where the next session builds. A
+second session-ending signal skips the teardown, and then the build
+keeps running. A planned restart is no
 failure of the fallback chain, and it starts a WM again after the
 supervisor gave up.
 
