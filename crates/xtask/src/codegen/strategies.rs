@@ -168,10 +168,14 @@ impl Ctx<'_> {
             .iter()
             .map(|v| {
                 // The function form, as a float range takes no method call.
+                let variant = if v.boxed {
+                    format!("|value| {ty}::{}(Box::new(value))", pascal(&v.name))
+                } else {
+                    format!("{ty}::{}", pascal(&v.name))
+                };
                 format!(
-                    "Strategy::prop_map({}, {ty}::{})",
-                    Self::scalar(here, &v.ty, "depth"),
-                    pascal(&v.name)
+                    "Strategy::prop_map({}, {variant})",
+                    Self::scalar(here, &v.ty, "depth")
                 )
             })
             .collect();

@@ -418,3 +418,18 @@ fn integers_and_floats_of_another_width_are_refused() {
         &EVERYTHING_HEX.replace("07fbbfd0000000000000", "07fabe800000"),
     )));
 }
+
+/// A boxed variant goes on the wire as an unboxed one would, and reads
+/// back the same.
+#[test]
+fn a_boxed_variant_has_the_bytes_of_its_value_and_round_trips() {
+    let inner = EverythingInner {
+        name: "in".to_owned(),
+    };
+    let choice = Choice::Inner(Box::new(inner.clone()));
+    let bytes = choice.to_bytes().unwrap();
+    let mut expected = vec![0xa1, 0x02];
+    expected.extend(inner.to_bytes().unwrap());
+    assert_eq!(bytes, expected);
+    assert_eq!(Choice::from_bytes(&bytes).unwrap(), choice);
+}

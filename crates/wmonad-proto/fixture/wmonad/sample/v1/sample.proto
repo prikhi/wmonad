@@ -84,8 +84,8 @@ message Choice {
   oneof choice {
     // A number.
     uint32 number = 1 [(wmonad.since) = 0];
-    // A nested record.
-    Everything.Inner inner = 2 [(wmonad.since) = 0];
+    // A nested record, which the Rust codec holds in a box.
+    Everything.Inner inner = 2 [(wmonad.since) = 0, (wmonad.boxed) = true];
     // A point from another family.
     wmonad.other.v1.Point point = 3 [(wmonad.since) = 0];
     // A word, from the newer minor.

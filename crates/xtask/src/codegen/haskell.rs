@@ -648,6 +648,7 @@ mod tests {
                     ty: Type::String,
                     since: 1,
                     doc: "D.".to_owned(),
+                    boxed: false,
                 },
                 Variant {
                     name: "thing".to_owned(),
@@ -658,6 +659,7 @@ mod tests {
                     }),
                     since: 0,
                     doc: "D.".to_owned(),
+                    boxed: false,
                 },
             ],
         });
