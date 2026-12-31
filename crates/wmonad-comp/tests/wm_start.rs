@@ -27,6 +27,7 @@ use wmonad_comp::wm::start::{
 use wmonad_comp::wm::tap::{Direction, NoTap, Tap};
 use wmonad_proto::generated::session::HelloAck;
 use wmonad_test_support::clock::FakeClock;
+use wmonad_test_support::log::{capture, of_target};
 use wmonad_test_support::tap::RecordingTap;
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::{FakeWmProgram, session_start, version as v};
@@ -205,6 +206,32 @@ fn waits_a_refused_wm_exits_on_its_own_unsignaled() {
 }
 
 #[test]
+fn waits_a_refused_wm_that_exits_on_its_own_is_never_signaled_after() {
+    let records = capture("comp.wm.start=debug", || {
+        let grace = Duration::from_millis(200);
+        let (mut event_loop, clock, mut end) = refused(&FakeWmProgram::hello(vec![v(2, 0)]), grace);
+        let failed = failed(end.take().unwrap_or_else(|| ended(&mut event_loop)));
+        assert_that!(
+            "the exit status of a refused WM that exits on end of file",
+            "a success",
+            &failed.status,
+            ExitStatus::success
+        );
+        // Both graces pass after the WM was reaped: its grace was
+        // cancelled, so no turn signals it.
+        clock.advance(grace * 3);
+        turn(&mut event_loop, &mut end);
+        turn(&mut event_loop, &mut end);
+    });
+    let signaled: Vec<&str> = of_target(&records, "comp.wm.start")
+        .into_iter()
+        .map(|draft| draft.message.as_str())
+        .filter(|message| message.contains("signaling it"))
+        .collect();
+    assert_eq!(signaled, Vec::<&str>::new(), "the start's signal records");
+}
+
+#[test]
 fn waits_a_refused_wm_that_stays_gets_sigterm_after_its_grace_period() {
     let grace = Duration::from_millis(500);
     let (mut event_loop, clock, mut end) = refused(&FakeWmProgram::stays(vec![v(2, 0)]), grace);
@@ -259,6 +286,29 @@ fn waits_a_refused_wm_that_ignores_sigterm_gets_sigkill_a_grace_period_later() {
             ..
         }
     );
+    assert_eq!(failed.status.signal(), Some(9), "{failed:?}");
+}
+
+#[test]
+fn waits_a_refused_wm_that_ignores_a_late_sigterm_gets_sigkill_a_whole_grace_after_it() {
+    let grace = Duration::from_millis(200);
+    let (mut event_loop, clock, mut end) = refused(&FakeWmProgram::deaf(vec![v(2, 0)]), grace);
+    // The loop looks at the clock only once two graces passed, as after a
+    // stall: SIGTERM goes now, and SIGKILL still waits a grace after it.
+    clock.advance(grace * 2);
+    turn(&mut event_loop, &mut end);
+    turn(&mut event_loop, &mut end);
+    assert_matches!("the end after a late SIGTERM", &end, None);
+    clock.advance(short_of(grace));
+    turn(&mut event_loop, &mut end);
+    turn(&mut event_loop, &mut end);
+    assert_matches!(
+        "the end a millisecond short of a grace after the late SIGTERM",
+        &end,
+        None
+    );
+    clock.advance(Duration::from_millis(1));
+    let failed = failed(ended(&mut event_loop));
     assert_eq!(failed.status.signal(), Some(9), "{failed:?}");
 }
 
