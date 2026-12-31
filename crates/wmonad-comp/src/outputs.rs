@@ -11,10 +11,7 @@ pub(crate) const REFRESH_MHZ: i32 = 60_000;
 /// 1000 seconds, or of a made-up output when it names no rate.
 pub(crate) fn frame_period(refresh_mhz: i32) -> Duration {
     const NANOS_MHZ: u64 = 1_000_000_000_000;
-    match u64::try_from(refresh_mhz) {
-        Ok(mhz) if mhz > 0 => Duration::from_nanos(NANOS_MHZ / mhz),
-        _ => frame_period(REFRESH_MHZ),
-    }
+    Duration::from_nanos(NANOS_MHZ / u64::from(usable_refresh(refresh_mhz).unsigned_abs()))
 }
 
 /// `refresh_mhz` when it names a rate, or a made-up output's rate when
