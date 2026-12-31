@@ -431,7 +431,7 @@ mod tests {
         DRAW_FAILURES, Drawing, LoopError, chords_from, end_runs_at_exit, fastest_refresh,
         schedule_next_frame, warn_next_frame,
     };
-    use test_assert::{assert_len, assert_one};
+    use test_assert::{assert_err, assert_len, assert_ok, assert_one};
 
     use crate::chords::{ModError, Mods, ReservedChords};
     use crate::clock::Clock;
@@ -734,10 +734,7 @@ mod tests {
             let (_wake_loop, wake, _wake_clock) = wake();
             assert!(wake.failed("draw"));
             assert!(!wake.failed("draw"));
-            assert!(
-                end_runs_at_exit(&wake, Ok(())).is_ok(),
-                "a good run stays good"
-            );
+            assert_ok!("a good run stays good", end_runs_at_exit(&wake, Ok(())));
             assert_len!("teardown ends the open run", 1, &ended_runs(hub));
             assert!(wake.failed("bind"));
             let failed = end_runs_at_exit(
@@ -746,7 +743,7 @@ mod tests {
                     smithay::reexports::calloop::Error::InvalidToken,
                 )),
             );
-            assert!(failed.is_err(), "the run's error still propagates");
+            assert_err!("the run's error still propagates", failed);
             assert_len!(
                 "a failed run's open run ends before the error returns",
                 2,

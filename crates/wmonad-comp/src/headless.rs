@@ -468,6 +468,7 @@ mod tests {
     use smithay::output::{Mode, Output};
     use smithay::reexports::calloop::EventLoop;
     use smithay::utils::{Physical, Size, Transform};
+    use test_assert::assert_len;
 
     use super::{Headless, next_slot, pace_outputs, present_output};
     use crate::clock::fake::FakeClock;
@@ -546,7 +547,7 @@ mod tests {
             *heard.borrow_mut().entry(output.name()).or_insert(0) += 1;
             true
         });
-        assert_eq!(timers.len(), 2, "one timer per output");
+        assert_len!("one timer per output", 2, &timers);
         turn(&mut event_loop);
         assert!(counts.borrow().is_empty(), "no period has passed");
         for _ in 0..65 {
@@ -734,7 +735,7 @@ mod tests {
                 false
             }
         });
-        assert_eq!(timers.len(), 1, "one timer for one output");
+        assert_len!("one timer for one output", 1, &timers);
         for _ in 0..20 {
             clock.advance(Duration::from_millis(1));
             turn(&mut event_loop);

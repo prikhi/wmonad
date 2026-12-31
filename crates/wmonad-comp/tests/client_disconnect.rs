@@ -2,7 +2,7 @@
 //! the client broke, and a connection it closed at debug. A test binary of
 //! its own, since it captures the log (`wmonad_test_support::log::capture`).
 
-use test_assert::{assert_matches, assert_none, assert_one, assert_some};
+use test_assert::{assert_err, assert_len, assert_matches, assert_none, assert_one, assert_some};
 use wayland_client::protocol::wl_compositor;
 use wayland_protocols::wp::viewporter::client::wp_viewporter;
 use wmonad_comp::headless::Headless;
@@ -30,7 +30,7 @@ fn a_client_that_breaks_the_protocol_is_logged_at_warn_with_what_it_broke() {
         // The client's dispatch fails with the error it was sent; that is
         // the point here.
         let refused = client.try_exchange(&mut headless);
-        assert!(refused.is_err(), "the bad destination was refused");
+        assert_err!("the bad destination was refused", refused);
         received = client.protocol_error();
         drop(client);
         headless
@@ -84,14 +84,11 @@ fn a_client_that_closes_its_connection_is_logged_at_debug_only() {
             .expect("the dispatch after the client left");
     });
     // Positive control for the warning above: a clean close warns of nothing.
-    assert_eq!(
-        records
-            .iter()
-            .filter(|record| record.draft().level == Level::Warn)
-            .count(),
-        0,
-        "the warnings of a clean close"
-    );
+    let warnings: Vec<_> = records
+        .iter()
+        .filter(|record| record.draft().level == Level::Warn)
+        .collect();
+    assert_len!("the warnings of a clean close", 0, &warnings);
     let closed: Vec<_> = records
         .iter()
         .map(|record| record.draft())
