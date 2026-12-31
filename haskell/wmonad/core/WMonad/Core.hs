@@ -30,6 +30,7 @@ module WMonad.Core (
     run,
 ) where
 
+import Control.Applicative ((<|>))
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
@@ -252,8 +253,9 @@ data Shown = Shown
     -- ^ Each window it shows, with its frame, in the order of its viewed tags.
     , shownRaised :: Maybe WindowId
     {- ^ In a layout that stacks, the output's focused window, which goes on
-    top, so it is the only window that shows. Nothing in a layout that
-    tiles.
+    top, so it is the only window that shows. An output with no focused
+    window puts its first shown window on top, the one a focus step
+    forward would take. Nothing in a layout that tiles, or with no window.
     -}
     }
     deriving stock (Eq, Show)
@@ -265,10 +267,11 @@ the layout and the tiling of its first viewed tag in the config's
 shownOn :: Config -> Model -> OutputId -> Rect -> Shown
 shownOn config model output rect =
     Shown
-        { shownFrames = arrangeFramed bordering layout tiling rect (visibleIn (configViewOrder config) output model)
-        , shownRaised = if activeShape rect layout == Stacks then outputFocus output model else Nothing
+        { shownFrames = arrangeFramed bordering layout tiling rect visible
+        , shownRaised = if activeShape rect layout == Stacks then outputFocus output model <|> listToMaybe visible else Nothing
         }
   where
+    visible = visibleIn (configViewOrder config) output model
     -- No window can be fullscreen until the model has that state.
     bordering = Bordering{borderingChoice = configBorders config, borderingOutputs = length (outputIds model), borderingFullscreen = const False}
     firstViewed = listToMaybe (viewedIn (configViewOrder config) output model)

@@ -292,6 +292,15 @@ stacksShowTop = do
     focusNow (acting stacking onFour (focusToward byCenter Leftward)) @?= Just (left, window 1)
     onThree <- assertRight "the model with window 3 on top" (focusWindow termTag (window 3) four)
     focusNow (acting stacking (acting stacking onThree (focusToward byLine Rightward)) (focusToward byLine Leftward)) @?= Just (left, window 3)
+    -- Pointing at the empty ghost beside term, the left output has no focus: its first shown window goes on top.
+    onGhost <- assertRight "the model with the left output on ghost" (viewTag ghostTag onThree)
+    ghostAndTerm <- assertRight "the model that shows term beside ghost" (viewToggle testHiding termTag onGhost)
+    pointing ghostAndTerm @?= (Just ghostTag, Nothing)
+    visibleOn left ghostAndTerm @?= [window 1, window 2, window 3]
+    shownRaised (shownOn stacking ghostAndTerm left screen) @?= Just (window 1)
+    [w | Raise w <- commands stacking ghostAndTerm] @?= [window 1, window 4]
+    -- In a layout that tiles, no window goes on top.
+    assertNothing "the window on top of an output that tiles" (shownRaised (shownOn config ghostAndTerm left screen))
 
 nothingAhead :: Assertion
 nothingAhead = do
