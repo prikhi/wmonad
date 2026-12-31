@@ -123,7 +123,7 @@ pub(crate) const REGISTRY: &[Entry] = &[
     Entry {
         name: "banned-call-locations",
         description: "banned calls only in the files the data file lists",
-        rules: section("docs/agents/logging.md", "Printing"),
+        rules: section("docs/architecture.md", "9. Logging and diagnostics"),
         options: &[],
         kind: Kind::Tree {
             hook: Hook::On(takes(
