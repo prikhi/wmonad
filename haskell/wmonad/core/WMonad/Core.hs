@@ -30,7 +30,6 @@ module WMonad.Core (
     run,
 ) where
 
-import Control.Applicative ((<|>))
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
@@ -253,9 +252,8 @@ data Shown = Shown
     -- ^ Each window it shows, with its frame, in the order of its viewed tags.
     , shownRaised :: Maybe WindowId
     {- ^ In a layout that stacks, the output's focused window, which goes on
-    top, so it is the only window that shows. An output with no focused
-    window puts its first shown window on top, the one a focus step
-    forward would take. Nothing in a layout that tiles, or with no window.
+    top, so it is the only window that shows. Nothing in a layout that
+    tiles, or with no window.
     -}
     }
     deriving stock (Eq, Show)
@@ -268,7 +266,7 @@ shownOn :: Config -> Model -> OutputId -> Rect -> Shown
 shownOn config model output rect =
     Shown
         { shownFrames = arrangeFramed bordering layout tiling rect visible
-        , shownRaised = if activeShape rect layout == Stacks then outputFocus output model <|> listToMaybe visible else Nothing
+        , shownRaised = if activeShape rect layout == Stacks then outputFocus (configViewOrder config) output model else Nothing
         }
   where
     visible = visibleIn (configViewOrder config) output model

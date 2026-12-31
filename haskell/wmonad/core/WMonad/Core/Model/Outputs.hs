@@ -22,6 +22,7 @@ module WMonad.Core.Model.Outputs (
     viewToggle,
 
     -- * An output's focus
+    outputFocus,
     focusShownOn,
     FocusShownError (..),
     focusShown,
@@ -57,13 +58,13 @@ import Data.List (elemIndex, find, nub, sortBy, sortOn)
 import Data.List.NonEmpty (NonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, listToMaybe)
+import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
 import Data.Ord (Down (Down), comparing)
 import Data.Set qualified as Set
 import Data.Text qualified as Text
 import WMonad.Core.ChoiceName (ChoiceName, builtIn)
 import WMonad.Core.Layout (Rect (rectX, rectY))
-import WMonad.Core.Model.Base (Model (modelTags, modelViewedAt), aboveAll, focusOn, focusSpot, modelOutputs, outputFocus, pointedOn, putOutput, tagWindows, viewedOn)
+import WMonad.Core.Model.Base (Model (modelTags, modelViewedAt), aboveAll, focusOn, focusSpot, modelOutputs, pointedOn, putOutput, tagWindows, viewedOn)
 import WMonad.Core.Model.Choice (
     Connection (connectionFocus, connectionStart),
     NewOutput (NewOutput, newOutputId, newOutputTags),
@@ -71,7 +72,7 @@ import WMonad.Core.Model.Choice (
     Refocus (refocusPick),
     Refocusing (Refocusing, refocusingFrom, refocusingShown),
  )
-import WMonad.Core.Model.Step (Direction (Backward, Forward), Stepping (steppingPick), stepsFrom)
+import WMonad.Core.Model.Step (Direction, Stepping (steppingPick), stepsFrom)
 import WMonad.Core.Model.Stored (
     Output (Output, outputFocusedAt, outputRect, outputViews),
  )
@@ -202,13 +203,24 @@ viewToggle hiding tag model = case Map.lookup output (modelOutputs model) of
         views <- PointedMap.point (tagName first) hidden
         let after = showing known views
             stillShown = visibleIn order output after
-        pure $ case focusOn tag model of
+        pure $ case outputFocus order output model of
             Just w
                 | w `elem` stillShown -> fromMaybe after (focusShownOn order output w after)
                 | Just from <- lookup w (placed model)
                 , Just shown <- NonEmpty.nonEmpty (placed after) ->
                     fromMaybe after (focusShownOn order output (refocusPick (hidingRefocus hiding) Refocusing{refocusingFrom = from, refocusingShown = shown}) after)
             _ -> after
+
+{- | An output's focused window: the focus of the tag it points at, or,
+when that tag has no window, the focus of the first of its shown tags in
+the view order that has one. So an output that shows a window always
+has a focused window. Nothing if the output shows no window or is not
+connected.
+-}
+outputFocus :: ViewOrder -> OutputId -> Model -> Maybe WindowId
+outputFocus order output model = case pointedOn output model >>= (`focusOn` model) of
+    Just focused -> Just focused
+    Nothing -> listToMaybe (mapMaybe (`focusOn` model) (viewedIn order output model))
 
 {- | Give an output's focus to a window it shows. The output keeps pointing
 at its tag if that tag holds the window, and else points at the first of
@@ -238,24 +250,17 @@ focusShown order window model = case [o | o <- outputIds model, window `elem` vi
     output : _ | Just focused <- focusShownOn order output window model -> Right (takeOutputFocus output focused)
     _ -> Left (FocusShownHidden window)
 
-{- | The window one step from an output's focused window, in the order the
-output shows its windows, as the 'Stepping' picks; every window counts as
-having a window. A step never lands on the focused window. An output that
-shows windows but has no focused window, such as one that points at an
-empty tag beside a tag with windows, steps to its first window going
-forward and its last going backward. Nothing if the output shows no
-window, or if the stepping picks no window.
+{- | The window one step from an output's focused window ('outputFocus'),
+in the order the output shows its windows, as the 'Stepping' picks;
+every window counts as having a window. Nothing if the output shows no
+window, or if the stepping picks no window. A step never lands on the
+focused window.
 -}
 windowBesideOn :: ViewOrder -> Stepping -> Direction -> OutputId -> Model -> Maybe WindowId
-windowBesideOn order stepping direction output model = case outputFocus output model of
-    Just focused ->
-        let (before, after) = drop 1 <$> break (== focused) shown
-         in steppingPick stepping (stepsFrom direction (const True) before after)
-    Nothing -> case direction of
-        Forward -> listToMaybe shown
-        Backward -> listToMaybe (reverse shown)
-  where
-    shown = visibleIn order output model
+windowBesideOn order stepping direction output model = do
+    focused <- outputFocus order output model
+    let (before, after) = drop 1 <$> break (== focused) (visibleIn order output model)
+    steppingPick stepping (stepsFrom direction (const True) before after)
 
 -- | The connected outputs, in the order of the ids.
 outputIds :: Model -> [OutputId]

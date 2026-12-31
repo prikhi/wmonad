@@ -115,11 +115,11 @@ shownStepsFollowTheScreen = property $ do
     for_ (outputIds model) $ \output -> do
         annotateShow output
         let ws = visibleIn order output model
-        case outputFocus output model of
-            -- With no focused window, a step goes to the first shown window, or back to the last.
-            Nothing -> for_ [stepWrapping, stepStopping] $ \stepping -> do
-                windowBesideOn order stepping Forward output model === listToMaybe ws
-                windowBesideOn order stepping Backward output model === listToMaybe (reverse ws)
+        case outputFocus order output model of
+            -- An output that shows a window always has a focused window.
+            Nothing -> do
+                ws === []
+                for_ [Forward, Backward] $ \direction -> windowBesideOn order stepWrapping direction output model === Nothing
             Just focused -> do
                 at <- assertJust "the focused window's place among the shown windows" (elemIndex focused ws)
                 let after = drop (at + 1) ws
@@ -144,17 +144,17 @@ stepCrossesTags = do
     pointing backOnOne @?= (Just termTag, Just (window 1))
     -- The tag's own step has nowhere to go: term holds one window.
     assertNothing "a step within term" (windowBeside stepWrapping Forward termTag shown)
-    -- Pointing at the empty ghost beside term, the output has no focused window: a step takes the first shown one.
+    -- Pointing at the empty ghost beside term, the output's focus is term's: an output that shows a window has a focused one.
     onGhost <- assertRight "the model that shows ghost alone" (viewTag ghostTag base)
     emptyFirst <- assertRight "the model that shows term beside ghost" (viewToggle testHiding termTag onGhost)
-    pointing emptyFirst @?= (Just ghostTag, Nothing)
-    fromNone <- stepped emptyFirst
-    pointing fromNone @?= (Just termTag, Just (window 1))
-    -- With two windows shown, a step back from no focus takes the last of them.
+    pointing emptyFirst @?= (Just ghostTag, Just (window 1))
+    -- With two windows shown, a step goes on from term's focus either way, and the pointer follows.
     twoShown <- assertRight "the model with window 4 on term too" (insertWindow (Arrival atEnd False) (window 4) (plainProps "four") termTag emptyFirst)
     visibleOn left twoShown @?= [window 1, window 4]
     windowBesideOn byShownOrder stepWrapping Backward left twoShown @?= Just (window 4)
-    windowBesideOn byShownOrder stepWrapping Forward left twoShown @?= Just (window 1)
+    windowBesideOn byShownOrder stepWrapping Forward left twoShown @?= Just (window 4)
+    fromTerm <- stepped twoShown
+    pointing fromTerm @?= (Just termTag, Just (window 4))
 
 threeWindows :: IO ()
 threeWindows = do

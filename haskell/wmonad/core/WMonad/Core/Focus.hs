@@ -257,7 +257,7 @@ focusToward nearness heading = do
         let shown = [(other, rect, visible (shownOn config model other rect)) | other <- outputsInOrder (configOutputOrder config) model, Just rect <- [rectOf other model]]
             windows = [((other, w), frameRect frame) | (other, _, frames) <- shown, (w, frame) <- frames]
             focused = do
-                w <- outputFocus output model
+                w <- outputFocus (configViewOrder config) output model
                 find ((== (output, w)) . fst) windows
         case focused of
             Just (current, rect) ->

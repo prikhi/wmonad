@@ -11,7 +11,7 @@ import Data.Foldable (for_, toList)
 import Data.List (find)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
-import Data.Maybe (fromMaybe, listToMaybe)
+import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
 import Data.Ord (comparing)
 import Data.Word (Word64)
 import GHC.Stack (HasCallStack)
@@ -52,6 +52,7 @@ tests =
             , testProperty "an output points at a tag it shows: the one it views alone, or where it was when a tag joins" pointsAtShown
             , testProperty "a tag that leaves the view keeps the focus on a window still shown" leavingKeepsFocus
             , testProperty "a window that takes the focus points its output at a shown tag that holds it" focusShownPoints
+            , testProperty "an output that shows a window has a focused window among those it shows" shownHasFocus
             ]
         , testGroup
             "views"
@@ -253,7 +254,7 @@ leavingKeepsFocus = property $ do
     (model, tag) <- leaving
     order <- forAll genViewOrder
     let output = tagOutput tag
-        focused = outputFocus output model
+        focused = outputFocus order output model
     case viewToggle (hidingIn order) tag model of
         Left _ -> pure ()
         Right after
@@ -265,15 +266,41 @@ leavingKeepsFocus = property $ do
                 for_ (pointedOn output after) (assertElem "the tags the output still shows" `flip` viewedOn output after)
                 snd (observe after) === snd (observe model)
                 if not pointed
-                    then (pointedOn output after, focused) === (pointedOn output model, outputFocus output after)
+                    then do
+                        pointedOn output after === pointedOn output model
+                        -- A focus still shown stays, and one that left goes to a window still shown, if any.
+                        if maybe False (`elem` stillShown) focused
+                            then outputFocus order output after === focused
+                            else for_ (outputFocus order output after) (assertElem "the windows the output still shows" `flip` stillShown)
                     else case focused of
                         Just w | w `elem` stillShown -> do
-                            outputFocus output after === Just w
+                            outputFocus order output after === Just w
                             pointedOn output after === find (elem w . (`tagWindowsOf` after)) (viewedIn order output after)
-                        _ -> for_ (outputFocus output after) (assertElem "the windows the output still shows" `flip` stillShown)
+                        _ -> for_ (outputFocus order output after) (assertElem "the windows the output still shows" `flip` stillShown)
             | otherwise -> pure ()
   where
     tagWindowsOf t m = fromMaybe [] (windowsOn t m)
+
+shownHasFocus :: Property
+shownHasFocus = property $ do
+    built <- forAll genTwoShown
+    -- Few models point at an empty tag beside one with windows: most get one made, on an output that shows a window.
+    let spare o = TagId o (tagNamed "spare")
+    extra <- forAll (Gen.element ([] : concatMap (replicate 3) [[View (spare o), ViewToggle byShownOrder p] | o <- outputIds built, not (null (visibleOn o built)), Just p <- [pointedOn o built]]))
+    let model = foldl applyOp built extra
+    order <- forAll genViewOrder
+    cover 3 "an output's pointed tag has no window, and it shows one" (any (\o -> maybe False (null . tagWindowsOf model) (pointedOn o model) && not (null (visibleIn order o model))) (outputIds model))
+    for_ (outputIds model) $ \output -> do
+        annotateShow output
+        let shown = visibleIn order output model
+        case outputFocus order output model of
+            Nothing -> shown === []
+            Just focused -> do
+                assertElem "the windows the output shows" focused shown
+                -- The pointed tag's own focus wins; else the first shown tag's with a window.
+                outputFocus order output model === listToMaybe (mapMaybe (`focusOn` model) (maybe id (:) (pointedOn output model) (viewedIn order output model)))
+  where
+    tagWindowsOf m t = fromMaybe [] (windowsOn t m)
 
 focusShownPoints :: Property
 focusShownPoints = property $ do
@@ -292,9 +319,9 @@ focusShownPoints = property $ do
                     Just pointed | holds pointed -> Just pointed
                     _ -> find holds (viewedIn order output model)
             cover 5 "the pointed tag does not hold the window" (fmap holds (pointedOn output model) == Just False)
-            (pointedOn output after, outputFocus output after, focusedOutput after) === (expected, Just w, Just output)
+            (pointedOn output after, outputFocus order output after, focusedOutput after) === (expected, Just w, Just output)
             observe after === observe model
-            for_ (filter (/= output) (outputIds model)) $ \other -> (pointedOn other after, outputFocus other after) === (pointedOn other model, outputFocus other model)
+            for_ (filter (/= output) (outputIds model)) $ \other -> (pointedOn other after, outputFocus order other after) === (pointedOn other model, outputFocus order other model)
 
 -- Views ------------------------------------------------------------------
 

@@ -45,7 +45,7 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
 import Data.Set qualified as Set
 import WMonad.Core.IndexedMap qualified as IndexedMap
-import WMonad.Core.Model.Base (Model (modelTags, modelViewedAt), aboveAll, deleteWindow, focusOn, focusSpot, modelOutputs, modelWindows, nextFocus, onSpot, outputFocus, pointedOn, putWindow, tagWindows, viewedOn, windowsOn)
+import WMonad.Core.Model.Base (Model (modelTags, modelViewedAt), aboveAll, deleteWindow, focusOn, focusSpot, modelOutputs, modelWindows, nextFocus, onSpot, pointedOn, putWindow, tagWindows, viewedOn, windowsOn)
 import WMonad.Core.Model.Choice (
     Arrival (arrivalFocus, arrivalPlace),
     Arriving (Arriving, arrivingAfter, arrivingBefore, arrivingFocus, arrivingProps, arrivingWindow),
@@ -55,7 +55,7 @@ import WMonad.Core.Model.Choice (
     NewWindow (NewWindow, newWindowPointed, newWindowProps, newWindowViewed),
     Place (placePick),
  )
-import WMonad.Core.Model.Outputs (ViewOrder, focusShownOn, focusedOutput, outputIds, visibleIn)
+import WMonad.Core.Model.Outputs (ViewOrder, focusShownOn, focusedOutput, outputFocus, outputIds, visibleIn)
 import WMonad.Core.Model.Spot (Spot (Spot, spotFocusedAt, spotRank))
 import WMonad.Core.Model.Step (Direction, Stepping (steppingPick), stepsFrom)
 import WMonad.Core.Model.Stored (
@@ -213,10 +213,10 @@ them in the order the output showed them, and the window it picks takes
 the output's focus, as 'focusShownOn' gives it.
 -}
 passOutputFocus :: Departure -> ViewOrder -> WindowId -> Model -> Model -> Model
-passOutputFocus departure order window model changed = foldr passOutput changed (filter ((== Just window) . (`outputFocus` model)) (outputIds model))
+passOutputFocus departure order window model changed = foldr passOutput changed (filter (\output -> outputFocus order output model == Just window) (outputIds model))
   where
     passOutput output made
-        | outputFocus output made == Just window = made
+        | outputFocus order output made == Just window = made
         | window `elem` visibleIn order output made = fromMaybe made (focusShownOn order output window made)
         | otherwise = fromMaybe made $ do
             let shown = visibleIn order output model
@@ -304,7 +304,9 @@ data MoveError
 whose focus it had passes the focus on. Where it was an output's focused
 window, that focus passes as 'removeWindow' passes it, unless the output
 still shows the window. A window that comes to a shown tag and whose
-'Arrival' takes the focus takes its output's focus. The tag may be on another connected output, and
+'Arrival' takes the focus takes its output's focus. An output's focused
+window takes the focus where it lands, whatever its 'Arrival' says: the
+tag's, and the output's if the output shows the tag. The tag may be on another connected output, and
 the window then changes its home output. A tag of an output that is not
 connected is refused. A window that is on the tag already keeps its place
 there, whatever its output.
@@ -315,10 +317,16 @@ moveToTag arrival departure order tag window model = case IndexedMap.lookup wind
     Just known
         | isNothing (spotOn tag known) && tagOutput tag `Map.notMember` modelOutputs model -> Left (MoveNotConnected (tagOutput tag))
         | otherwise ->
-            let passed = foldr (passFocus departure window) model (filter (/= tag) (windowTagIds known))
-                (spot, made) = maybe (arrive arrival (windowProps known) tag passed) (,passed) (spotOn tag known)
+            let
+                -- An output's focused window keeps the focus where it lands, whatever the arrival says.
+                landing
+                    | any (\output -> outputFocus order output model == Just window) (outputIds model) = arrival{arrivalFocus = True}
+                    | otherwise = arrival
+                passed = foldr (passFocus departure window) model (filter (/= tag) (windowTagIds known))
+                (spot, made) = maybe (arrive landing (windowProps known) tag passed) (,passed) (spotOn tag known)
                 moved = passOutputFocus departure order window model (putWindow window known{windowPlacement = Placed Home{homeOutput = tagOutput tag, homeSpots = NonEmptyMap.singleton (tagName tag) spot}} made)
-             in Right (if isNothing (spotOn tag known) then arriveFocus arrival order tag window moved else moved)
+             in
+                Right (if isNothing (spotOn tag known) then arriveFocus landing order tag window moved else moved)
 
 -- | Why a tag cannot be added to a window or taken from it.
 type ToggleTagError :: Type

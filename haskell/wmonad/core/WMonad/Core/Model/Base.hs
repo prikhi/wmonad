@@ -34,7 +34,6 @@ module WMonad.Core.Model.Base (
     nextFocus,
     viewedOn,
     pointedOn,
-    outputFocus,
     aboveAll,
 ) where
 
@@ -124,12 +123,6 @@ its focus. Nothing if the output is not connected.
 -}
 pointedOn :: OutputId -> Model -> Maybe TagId
 pointedOn output = fmap (TagId output . fst . PointedMap.pointed . outputViews) . Map.lookup output . modelOutputs
-
-{- | An output's focused window: the focus of the tag it points at. Nothing
-if the output is not connected or that tag has no window.
--}
-outputFocus :: OutputId -> Model -> Maybe WindowId
-outputFocus output model = pointedOn output model >>= (`focusOn` model)
 
 -- | A sequence number above every one of these.
 aboveAll :: (Foldable f) => f Integer -> Integer

@@ -330,7 +330,7 @@ genTwoShown = do
     built <- genModel
     extra <-
         Gen.element $
-            [] : concat [[joins o other, sharing o other w, sharing o other w] | o <- outputIds built, Just p <- [pointedOn o built], let other = TagId o (if tagName p == ghost then term else ghost), Just w <- [outputFocus o built]]
+            [] : concat [[joins o other, sharing o other w, sharing o other w] | o <- outputIds built, Just p <- [pointedOn o built], let other = TagId o (if tagName p == ghost then term else ghost), Just w <- [outputFocus byShownOrder o built]]
     pure (foldl applyOp built extra)
   where
     joins o other = [ViewToggle byShownOrder other, Open defaultArrival (window 99) (plainProps "joined") other, FocusOutput o]
@@ -347,9 +347,9 @@ observe model =
     , [(w, tagsOf w model) | w <- windowIds model]
     )
 
--- | The left output's pointed tag and its focused window.
+-- | The left output's pointed tag and its focused window, by the shown order.
 pointing :: Model -> (Maybe TagId, Maybe WindowId)
-pointing model = (pointedOn left model, outputFocus left model)
+pointing model = (pointedOn left model, outputFocus byShownOrder left model)
 
 -- | The model after a close that left the window open on another tag.
 staysOpen :: Matching (Either CloseHereError CloseHere) Model

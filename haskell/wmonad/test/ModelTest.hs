@@ -475,9 +475,9 @@ closePassesAcrossShown = do
     -- term still passes its own focus as its departure says.
     focusOn termTag closedNeighbor @?= Just (window 3)
     -- The window focused most recently on the pointed tag comes first for a recent departure.
-    (pointedOn left (removeWindow focusRecent byShownOrder (window 1) onOne), outputFocus left (removeWindow focusRecent byShownOrder (window 1) onOne)) @?= (Just termTag, Just (window 3))
+    pointing (removeWindow focusRecent byShownOrder (window 1) onOne) @?= (Just termTag, Just (window 3))
     -- Shown with www first, the pointed tag's history still comes first: window 3, not window 2.
-    outputFocus left (removeWindow focusRecent byLastViewed (window 1) onOne) @?= Just (window 3)
+    outputFocus byLastViewed left (removeWindow focusRecent byLastViewed (window 1) onOne) @?= Just (window 3)
     visibleIn byLastViewed left onOne @?= [window 2, window 3, window 1]
     -- A window that is not the output's focus moves neither the focus nor the pointer.
     let closedOther = removeWindow focusNeighbor byShownOrder (window 2) onOne
@@ -534,6 +534,20 @@ arrivingTakesFocus = do
     -- On a tag the output does not show, the output's focus stays.
     hidden <- assertRight "the model after window 3 joins ghost" (toggleTag defaultArrival focusNeighbor byShownOrder ghostTag (window 3) onOne)
     pointing hidden @?= (Just termTag, Just (window 1))
+    -- On the hidden tag it took that tag's focus, so viewing the tag focuses it.
+    focusOn ghostTag hidden @?= Just (window 3)
+    assertRight "the model after the view of ghost" (viewTag ghostTag hidden) >>= (@?= (Just ghostTag, Just (window 3))) . pointing
+    -- The output's focused window keeps the focus where it lands, whatever the arrival says.
+    withFive <- assertRight "the model with window 5 on ghost" (insertWindow defaultArrival (window 5) (plainProps "five") ghostTag shown)
+    onThree <- assertRight "the model with the focus on window 3" (focusShown byShownOrder (window 3) withFive)
+    focusOn ghostTag onThree @?= Just (window 5)
+    away <- assertRight "the model after window 3 moves to ghost without the arrival's focus" (moveToTag quietly focusNeighbor byShownOrder ghostTag (window 3) onThree)
+    focusOn ghostTag away @?= Just (window 3)
+    withSix <- assertRight "the model with window 6 on the right output's term" (insertWindow defaultArrival (window 6) (plainProps "six") (TagId right term) (connectOutput defaultConnection spec right screen shown))
+    twoOutputs <- assertRight "the model with the focus on window 3 and a second output" (focusShown byShownOrder (window 3) withSix)
+    outputFocus byShownOrder right twoOutputs @?= Just (window 6)
+    across <- assertRight "the model after window 3 moves to the right output's term" (moveToTag quietly focusNeighbor byShownOrder (TagId right term) (window 3) twoOutputs)
+    (pointedOn right across, outputFocus byShownOrder right across) @?= (Just (TagId right term), Just (window 3))
 
 {- | From a 100-pixel square at the origin, whose middle is (50, 50), to
 windows around it.

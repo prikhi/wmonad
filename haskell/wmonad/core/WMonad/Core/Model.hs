@@ -33,7 +33,6 @@ module WMonad.Core.Model (
     module WMonad.Core.Model.Outputs,
     viewedOn,
     pointedOn,
-    outputFocus,
 
     -- * A tag's layout and tiling
     module WMonad.Core.Model.Layouts,
@@ -43,7 +42,7 @@ module WMonad.Core.Model (
     module WMonad.Core.Model.Moves,
 ) where
 
-import WMonad.Core.Model.Base (Model, emptyModel, focusOn, outputFocus, pointedOn, reseed, stampTime, viewedOn, windowsOn)
+import WMonad.Core.Model.Base (Model, emptyModel, focusOn, pointedOn, reseed, stampTime, viewedOn, windowsOn)
 import WMonad.Core.Model.Choice (
     Arrival (Arrival, arrivalFocus, arrivalPlace),
     Arriving (Arriving, arrivingAfter, arrivingBefore, arrivingFocus, arrivingProps, arrivingWindow),
@@ -117,6 +116,7 @@ import WMonad.Core.Model.Outputs (
     focusShown,
     focusedOutput,
     outputBeside,
+    outputFocus,
     outputIds,
     outputsInOrder,
     rectOf,
