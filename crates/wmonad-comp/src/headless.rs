@@ -1,7 +1,7 @@
 //! A backend with no screen: virtual outputs that tests add and remove,
 //! and input that tests inject.
 
-use crate::log::{Hub, LiveFilter};
+use crate::log::{Clock, Hub, LiveFilter, SystemClock};
 use std::ffi::OsStr;
 use std::fmt;
 use std::os::unix::net::UnixStream;
@@ -20,7 +20,7 @@ use tracing::info;
 use crate::chords::{ReservedAction, ReservedChords};
 use crate::control::{self, ControlError, ControlSocket};
 use crate::error::{BackendError, HeadlessError};
-use crate::log::{Clock, FloodPolicy};
+use crate::log::FloodPolicy;
 use crate::outputs::made_up_frame_period;
 use crate::serve::{self, Wiring, serve};
 use crate::state::{ClientState, Session};
@@ -57,8 +57,20 @@ impl Headless {
     /// Fails when the event loop, the display or the keyboard cannot be set
     /// up.
     pub fn new(outputs: u32) -> Result<Self, HeadlessError> {
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+        Self::with_clock(outputs, clock)
+    }
+
+    /// Start a compositor with `outputs` virtual outputs, timing its
+    /// recorder and its supervised WMs on `clock`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the event loop, the display or the keyboard cannot be set
+    /// up.
+    pub fn with_clock(outputs: u32, clock: Arc<dyn Clock>) -> Result<Self, HeadlessError> {
         let (event_loop, session) =
-            serve::start(ReservedChords::default(), HeadlessError::Wayland)?;
+            serve::start(ReservedChords::default(), HeadlessError::Wayland, clock)?;
         let mut headless = Self {
             event_loop,
             session,
@@ -91,7 +103,16 @@ impl Headless {
     /// start came from.
     pub fn join_wm(&mut self, agreed: Agreed, clock: impl Clock + Clone) {
         let handle = self.event_loop.handle();
+        let clock: Arc<dyn Clock> = Arc::new(clock);
         self.session.comp.join_wm(&handle, agreed, clock, None);
+    }
+
+    /// Time the recorder and the supervised WMs on `clock` from now on,
+    /// in place of the system clock. Set it before a WM joins or a
+    /// supervisor starts, so nothing keeps the clock before.
+    pub fn set_clock(&mut self, clock: impl Clock) {
+        let clock: Arc<dyn Clock> = Arc::new(clock);
+        self.session.comp.wm.set_clock(clock);
     }
 
     /// Match the reserved chords of `table` from now on, in place of the

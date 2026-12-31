@@ -13,6 +13,7 @@
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -108,7 +109,10 @@ fn restarted(
             tap,
             output: WmOutput::Inherited,
         },
-        clock,
+        {
+            let clock: Arc<dyn wmonad_comp::log::Clock> = Arc::new(clock);
+            clock
+        },
         move || seeds.next().expect("seeds"),
         move |report, gave_up: &mut usize| {
             let restarts_now = restarts.borrow().clone().expect("the restarter");

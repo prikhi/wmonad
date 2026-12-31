@@ -9,6 +9,7 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use smithay::reexports::calloop::LoopHandle;
 use tracing::{debug, info, info_span, warn};
@@ -34,7 +35,7 @@ use super::supervisor::{
 use super::tap::{Tap, TapSlot};
 use crate::chords::BusyPolicy;
 use crate::held::WindowNames;
-use crate::log::{Clock, SystemClock};
+use crate::log::Clock;
 use crate::state::{Comp, Session};
 
 /// The WM's session, if one is joined, and what keeps a WM running.
@@ -59,7 +60,7 @@ pub(crate) struct WmLink {
     /// The compositor's clock: it times the recorder's entries, the
     /// supervised WMs' session starts and their cycles, so a trace's times
     /// read against the cycles' `now`.
-    clock: SystemClock,
+    clock: Arc<dyn Clock>,
     /// Numbers the cycles of every WM that joins, so a cycle's number is
     /// unique in the compositor's session.
     cycles: CycleCounter,
@@ -72,10 +73,11 @@ pub(crate) struct WmLink {
     pub(crate) deadlines: Deadlines,
 }
 
-impl Default for WmLink {
-    fn default() -> Self {
-        let clock = SystemClock::new();
-        let recorder = Rc::new(Recorder::new(Budgets::default(), clock));
+impl WmLink {
+    /// A link with no WM joined, timing its recorder and its supervised
+    /// WMs on `clock`, the compositor's one clock.
+    pub(crate) fn new(clock: Arc<dyn Clock>) -> Self {
+        let recorder = Rc::new(Recorder::new(Budgets::default(), Arc::clone(&clock)));
         let tap = TapSlot::new(Rc::<Recorder>::clone(&recorder));
         Self {
             session: None,
@@ -92,6 +94,16 @@ impl Default for WmLink {
             log: LogRelay::default(),
             deadlines: Deadlines::default(),
         }
+    }
+
+    /// Time the recorder and the supervised WMs on `clock` from now on,
+    /// in place of the clock the link was made with. Set it before a WM
+    /// joins or a supervisor starts, so nothing keeps the clock before.
+    pub(crate) fn set_clock(&mut self, clock: Arc<dyn Clock>) {
+        let recorder = Rc::new(Recorder::new(Budgets::default(), Arc::clone(&clock)));
+        self.tap.set(Rc::<Recorder>::clone(&recorder));
+        self.recorder = recorder;
+        self.clock = clock;
     }
 }
 
@@ -204,13 +216,13 @@ impl Comp {
         &mut self,
         handle: &LoopHandle<'static, Session>,
         agreed: Agreed,
-        clock: impl Clock + Clone,
+        clock: Arc<dyn Clock>,
         stop: Option<WmStop>,
     ) {
         let open = WmSession::open(
             handle,
             agreed,
-            clock.clone(),
+            Arc::clone(&clock),
             Rc::<TapSlot>::clone(&self.wm.tap),
             Carried {
                 cycles: self.wm.cycles.clone(),
@@ -299,7 +311,7 @@ impl Comp {
         let tap: Rc<dyn Tap> = Rc::<TapSlot>::clone(&self.wm.tap);
         let output = WmOutput::of(self.log_hub.as_ref(), self.log_filter.as_ref());
         self.wm.supervising = true;
-        let clock = self.wm.clock;
+        let clock = Arc::clone(&self.wm.clock);
         let joining = handle.clone();
         let times = StartTimes::default();
         let restarter = supervise(
@@ -316,13 +328,16 @@ impl Comp {
                 tap,
                 output,
             },
-            clock,
+            Arc::clone(&clock),
             random_seed,
             move |report, session: &mut Session| match report {
                 Supervised::Joined(joined) => {
-                    session
-                        .comp
-                        .join_wm(&joining, joined.agreed, clock, Some(joined.stop));
+                    session.comp.join_wm(
+                        &joining,
+                        joined.agreed,
+                        Arc::clone(&clock),
+                        Some(joined.stop),
+                    );
                 }
                 // The supervisor logs the end of the chain. No WM is due
                 // after it.

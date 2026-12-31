@@ -11,11 +11,13 @@
 use std::os::unix::process::ExitStatusExt as _;
 use std::process::ExitStatus;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 
-use rustix::process::{Pid, Signal, kill_process};
+use jiff::Timestamp;
 use smithay::reexports::calloop::EventLoop;
 use test_assert::{assert_matches, assert_none, assert_that};
+use wmonad_comp::log::Clock;
 use wmonad_comp::wm::WmOutput;
 use wmonad_comp::wm::exchange::HelloFailure;
 use wmonad_comp::wm::hello::ours;
@@ -24,6 +26,7 @@ use wmonad_comp::wm::start::{
 };
 use wmonad_comp::wm::tap::{Direction, NoTap, Tap};
 use wmonad_proto::generated::session::HelloAck;
+use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::tap::RecordingTap;
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::{FakeWmProgram, session_start, version as v};
@@ -41,15 +44,22 @@ type StartLoop = EventLoop<'static, Option<WmStart>>;
 /// Start `program` as the WM, with `tap` hearing its bytes, on an event
 /// loop of its own.
 #[track_caller]
-fn begin(program: &FakeWmProgram, times: StartTimes, tap: Rc<dyn Tap>) -> StartLoop {
+fn begin(
+    program: &FakeWmProgram,
+    times: StartTimes,
+    tap: Rc<dyn Tap>,
+    clock: FakeClock,
+) -> StartLoop {
     let event_loop: StartLoop = EventLoop::try_new().expect("make an event loop");
     let command = program.command();
+    let clock: Arc<dyn Clock> = Arc::new(clock);
     start_wm(
         &event_loop.handle(),
         &command.program,
         &command.args,
         &WmOutput::Inherited,
         times,
+        clock,
         HelloSide {
             ours: ours(),
             start: session_start(),
@@ -79,7 +89,32 @@ fn ended(event_loop: &mut StartLoop) -> WmStart {
 /// ends.
 #[track_caller]
 fn run(program: &FakeWmProgram, times: StartTimes) -> WmStart {
-    ended(&mut begin(program, times, Rc::new(NoTap)))
+    ended(&mut begin(
+        program,
+        times,
+        Rc::new(NoTap),
+        FakeClock::at(Timestamp::UNIX_EPOCH),
+    ))
+}
+
+/// Drive `event_loop` until the refusal was written to the WM, which is
+/// the turn that starts the refused WM's grace period.
+#[track_caller]
+fn until_refusal(event_loop: &mut StartLoop, end: &mut Option<WmStart>, tap: &RecordingTap) {
+    until_filled("the refusal", &mut None, |refused| {
+        turn(event_loop, end);
+        if !tap.moved(Direction::ToWm).is_empty() {
+            *refused = Some(());
+        }
+    });
+}
+
+/// A millisecond short of `grace`, which every grace test sets over a
+/// millisecond.
+const fn short_of(grace: Duration) -> Duration {
+    grace
+        .checked_sub(Duration::from_millis(1))
+        .expect("grace is over a millisecond")
 }
 
 /// The failure of a start that failed.
@@ -154,39 +189,53 @@ fn waits_a_refused_wm_that_stays_gets_sigterm_after_its_grace_period() {
         kill_grace: grace,
         ..PATIENT
     };
-    let failed = failed(run(&FakeWmProgram::stays(vec![v(2, 0)]), times));
+    let clock = FakeClock::at(Timestamp::UNIX_EPOCH);
+    let tap = Rc::new(RecordingTap::default());
+    let mut event_loop = begin(
+        &FakeWmProgram::stays(vec![v(2, 0)]),
+        times,
+        Rc::<RecordingTap>::clone(&tap),
+        clock.clone(),
+    );
+    let mut end = None;
+    until_refusal(&mut event_loop, &mut end, &tap);
+    // A millisecond short of the grace, the WM still runs: two turns,
+    // so a SIGTERM sent early would have its exit reported too.
+    clock.advance(short_of(grace));
+    turn(&mut event_loop, &mut end);
+    turn(&mut event_loop, &mut end);
+    assert_matches!("the end a millisecond short of the grace", &end, None);
+    // At the grace, SIGTERM ends it.
+    clock.advance(Duration::from_millis(1));
+    let failed = failed(ended(&mut event_loop));
     assert_eq!(failed.status.signal(), Some(15), "{failed:?}");
 }
 
 #[test]
 fn waits_a_refused_wm_that_stays_gets_no_sigterm_before_its_grace_period() {
-    let folder = tempfile::tempdir().expect("a folder for the pid");
-    let pid_file = folder.path().join("pid");
-    let program = FakeWmProgram::stays(vec![v(2, 0)]).noting_pid(&pid_file);
+    let grace = Duration::from_millis(500);
+    let times = StartTimes {
+        kill_grace: grace,
+        ..PATIENT
+    };
+    let clock = FakeClock::at(Timestamp::UNIX_EPOCH);
     let tap = Rc::new(RecordingTap::default());
-    let mut event_loop = begin(&program, PATIENT, Rc::<RecordingTap>::clone(&tap));
+    let mut event_loop = begin(
+        &FakeWmProgram::stays(vec![v(2, 0)]),
+        times,
+        Rc::<RecordingTap>::clone(&tap),
+        clock.clone(),
+    );
     let mut end = None;
-    // The turn that writes the refusal, a few bytes on an empty socket,
-    // writes all of it and then starts the grace period.
-    until_filled("the refusal", &mut None, |refused| {
-        turn(&mut event_loop, &mut end);
-        if !tap.moved(Direction::ToWm).is_empty() {
-            *refused = Some(());
-        }
-    });
-    // One turn more: a grace period up to the turn's 100 ms would end in
-    // it and send SIGTERM.
+    until_refusal(&mut event_loop, &mut end, &tap);
+    // Turns of the loop with the clock unmoved do not signal it: only
+    // the grace passing on the clock does.
     turn(&mut event_loop, &mut end);
-    let pid = std::fs::read_to_string(&pid_file).expect("the refused WM's pid");
-    let pid = Pid::from_raw(pid.trim().parse().expect("a pid")).expect("a pid above 0");
-    // While the start has not ended, nothing has reaped the WM, so the
-    // pid is still its own. A SIGTERM sent by now has ended it already,
-    // and its exit says so.
-    if end.is_none() {
-        kill_process(pid, Signal::KILL).expect("SIGKILL the refused WM");
-    }
-    let failed = failed(end.unwrap_or_else(|| ended(&mut event_loop)));
-    assert_eq!(failed.status.signal(), Some(9), "{failed:?}");
+    turn(&mut event_loop, &mut end);
+    assert_matches!("the end before the clock moves", &end, None);
+    clock.advance(grace);
+    let failed = failed(ended(&mut event_loop));
+    assert_eq!(failed.status.signal(), Some(15), "{failed:?}");
 }
 
 #[test]
@@ -196,13 +245,47 @@ fn waits_a_refused_wm_that_ignores_sigterm_gets_sigkill_a_grace_period_later() {
         kill_grace: grace,
         ..PATIENT
     };
-    let begun = Instant::now();
-    let failed = failed(run(&FakeWmProgram::deaf(vec![v(2, 0)]), times));
-    let took = begun.elapsed();
+    let clock = FakeClock::at(Timestamp::UNIX_EPOCH);
+    let tap = Rc::new(RecordingTap::default());
+    let mut event_loop = begin(
+        &FakeWmProgram::deaf(vec![v(2, 0)]),
+        times,
+        Rc::<RecordingTap>::clone(&tap),
+        clock.clone(),
+    );
+    let mut end = None;
+    until_refusal(&mut event_loop, &mut end, &tap);
+    // A millisecond short of the first grace, nothing is sent.
+    clock.advance(short_of(grace));
+    turn(&mut event_loop, &mut end);
+    turn(&mut event_loop, &mut end);
+    assert_matches!("the end a millisecond short of the first grace", &end, None);
+    // SIGTERM at the first grace: the deaf WM ignores it, so it runs on.
+    clock.advance(Duration::from_millis(1));
+    turn(&mut event_loop, &mut end);
+    turn(&mut event_loop, &mut end);
+    assert_matches!("the end after SIGTERM", &end, None);
+    // A millisecond short of the second grace, SIGKILL is not sent yet.
+    clock.advance(short_of(grace));
+    turn(&mut event_loop, &mut end);
+    turn(&mut event_loop, &mut end);
+    assert_matches!(
+        "the end a millisecond short of the second grace",
+        &end,
+        None
+    );
+    // One grace after SIGTERM, SIGKILL ends it.
+    clock.advance(Duration::from_millis(1));
+    let failed = failed(ended(&mut event_loop));
+    assert_matches!(
+        "the failed start of a deaf refused WM",
+        &failed,
+        FailedStart {
+            why: StartFailure::Refused(_),
+            ..
+        }
+    );
     assert_eq!(failed.status.signal(), Some(9), "{failed:?}");
-    // One grace period to exit on its own, then SIGTERM, then one more
-    // before SIGKILL.
-    assert!(took >= grace * 2, "the refused WM was ended after {took:?}");
 }
 
 #[test]
