@@ -370,7 +370,8 @@ wmonad/
     wmonad-comp/            compositor policy, compat::smithay once a
                             Smithay gap needs it (safe)
     wmonad-compositor/      the binary; links comp and backend (safe)
-    wmonad-backend/         DRM/KMS, EGL, libseat, libc (unsafe allowed)
+    wmonad-backend/         the session's signal source; DRM/KMS, EGL and
+                            libseat from M4a, #89 and #90 (unsafe allowed)
     wmonad-proto/           codecs generated from protocol/
     wmonad-text/            text drawing: bitmap fonts pixel-exact, outline fonts (from M1)
     wmonad-test-support/    the compositor tests' shared support (dev only)
@@ -391,7 +392,8 @@ wmonad/
                             sublibraries wmonad:core (pure),
                             wmonad:runtime (IO shell) and wmonad:cli
                             (command line), executable `wmonad`
-                            (front door, build store, stock WM),
+                            (front door, stock WM, and the build store
+                            from M2, #68),
                             wmonad:test-assert (test assertions that
                             depend on nothing of wmonad's),
                             generated WMonad/Protocol/Generated/ (committed)
@@ -410,9 +412,11 @@ wmonad/
 ```
 
 **Split by safety.** Code that needs `unsafe` lives in its own small
-crate, `wmonad-backend`. That code covers FFI (calls into C libraries)
-and EGL and DRM setup. Each `unsafe` block carries a safety comment.
-Every other crate has `#![forbid(unsafe_code)]`. Child processes start
+crate, `wmonad-backend`. That code is to cover FFI (calls into C
+libraries) and EGL and DRM setup, from M4a (#89, #90). Today the crate
+holds the session's source for SIGINT, SIGTERM and SIGHUP. Each
+`unsafe` block carries a safety comment. Every other crate has
+`#![forbid(unsafe_code)]`. Child processes start
 through std's safe API (ADR 0019, ADR 0022).
 
 The policy crate `wmonad-comp` never imports the unsafe crate. The
@@ -494,7 +498,8 @@ to them:
 
 - Stable `WMonad.*` follows the PVP, the Haskell Package Versioning
   Policy.
-- `WMonad.Unstable.*` sits behind a warning category.
+- `WMonad.Unstable.*` is to sit behind a warning category. Neither
+  exists yet, and both are not scheduled.
 - Configs never import `Internal` modules.
 
 Later packages (proposal):
@@ -525,7 +530,7 @@ to have. When these lanes start to block is decided later.
 The front door builds a config with Stack when its folder has a
 `stack.yaml` (ADR 0035). Publishing the library to Hackage comes
 later (#131, M8). Distro GHCs are older, so native packages will ship
-Haskell binaries built in CI (#93, M4a, and #132, M8). `wmonad init` will
+Haskell binaries built in CI (#132, M8). `wmonad init` will
 scaffold a config project (#135, M8). Until the library is on Hackage
 (M8), a config gets it from git or Nix (section 6.4).
 
@@ -619,7 +624,9 @@ The protocol has one version, `major.minor`. The WM's `Hello` lists the
 versions it speaks, and the compositor's `HelloAck` names the one they
 agree on. Messages are grouped into families by subject:
 **windows, outputs, input, status, session, log**. A family is a
-namespace in the schema. It has no version of its own.
+namespace in the schema. It has no version of its own. The schema holds
+windows, outputs, session and log today. Input comes with the bound
+keys of #51 (M1) and status with #79 (M3).
 
 A minor version adds optional fields, messages, enum values or oneof
 variants. Every element records the minor it arrived in, its `since`.
@@ -656,7 +663,7 @@ mismatched compositor and WM reopens this.
 
 A library call that needs a newer minor than the one agreed returns a
 typed "unsupported" result and logs once. Today the runtime leaves out
-of its answer each value the agreed minor lacks, and logs that once. No
+of its answer each command the agreed minor lacks, and logs that once. No
 library call has a result to type yet, since every command is in minor
 0. The typed result comes with the first command a later minor adds
 (#47, M1).
@@ -1217,9 +1224,9 @@ layouts = ifWider 1050 tall (mirror tall) :| [mirror tall, noBorders full]
 
 Two of the five parts are built: the name and `arrange`. The three
 shipped layouts keep no state of their own, and answer no command of
-their own. A layout's own state and command handler come with the first
-layout that needs them, such as a config's own layout (#361), and its
-codec with the locked codecs (#71).
+their own. A layout's own state and its codec come with the locked
+codecs (#71, M2). A layout's own command handler is not scheduled: it
+comes with the first layout that needs one.
 
 The master ratio and the master count are the tiling parameters. They
 belong to the tag and not to a layout, so a change of layout keeps them.
@@ -1312,19 +1319,18 @@ number of outputs and the fullscreen state beside it, and `noBorders`
 turns borders off for a layout.
 
 `update` returns a border command, on or off, after each placed
-window's geometry. The command has no wire form yet, and the compositor
-draws no border until issue #58, which also brings the width and the
-colors.
+window's geometry. The compositor draws no border until issue #58,
+which also brings the width and the colors.
 
 Struts (space kept free for bars) come from layer-shell exclusive zones
 (#78, M3).
 
 A layout's own commands are to be a closed `StdCmd` plus named `Custom`
-commands it declares, with the first layout that needs them (#361, M8).
-The layout commands above change the tag, not its layout, so no layout
-handles them. Handlers return `Handled` or
-`Unhandled reason`. An unhandled
-command is logged and linted, never silently dropped.
+commands it declares. They are not scheduled, as its command handler is
+not. The layout commands above change the tag, not its layout, so no
+layout handles them. Handlers are to return `Handled` or `Unhandled
+reason`, and an unhandled command is to be logged and linted, never
+silently dropped.
 
 Layout state is to be saved per name and version, with the locked codecs
 (#71, M2). So a config edit resets only the layout that no longer
@@ -1970,7 +1976,7 @@ window properties with their X11 branch. The rest is planned:
 
 - login, the seat, VT switching, `SessionPaused` and `SessionResumed`,
   and the pointer settings (#90, M4a)
-- suspend on the 4090 (#92, M4a), and `doctor`'s NVIDIA checks (#74, M2)
+- suspend on the 4090, and `doctor`'s NVIDIA checks (#92, M4a)
 - the `dm-tool lock` lock key (#94, M4a), and ext-session-lock with its
   invariants (#122, M7)
 - output names, output config, the unplug policy, `reconcile`, idle
