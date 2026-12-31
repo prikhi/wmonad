@@ -41,8 +41,8 @@ use nix::sys::signal::{SigSet, SigmaskHow, Signal, sigprocmask};
 /// only wakes the source. Only SIGINT arms the forced exit: a first
 /// SIGINT arms it, and a second SIGINT ends the process at once with
 /// status 130, and skips the teardown. SIGTERM and SIGHUP never arm or
-/// force it, however many arrive. In a hung start, see the
-/// crate-level documentation above.
+/// force it, however many arrive. [The crate documentation](crate)
+/// says what ends a hung start.
 ///
 /// A signal that the parent left ignored gets no handler and no event.
 /// It stays ignored for the process and for every child. A child
