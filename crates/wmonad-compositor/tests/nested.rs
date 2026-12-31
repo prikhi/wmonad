@@ -163,27 +163,20 @@ fn reads_the_wm_answer_between_frames(mut host: Host) {
     // The control socket listens before the window opens: a compositor
     // whose window cannot open drops the connection, and its stderr says
     // why.
-    let set = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        ask(
-            &mut control,
-            &json!({"request": "log-level", "set": "comp.wm.cycle=debug,comp.nested=trace"}),
-        )
-    }))
-    .unwrap_or_else(|_| {
-        // A compositor that hangs never exits, so the wait is bounded; one
-        // whose window cannot open closes the connection first and writes
-        // why just after. Dropping it at the panic kills it.
-        let how = compositor.exited_within(EXIT_WAIT).map_or_else(
-            || "still runs and answered nothing".to_owned(),
-            |status| format!("went away ({status})"),
-        );
-        panic!(
-            "the compositor {how}; its stderr:\n{}\nthe host's stderr:\n{}\nLD_LIBRARY_PATH set: {}",
-            compositor.stderr(),
-            host.stderr(),
-            std::env::var_os("LD_LIBRARY_PATH").is_some()
-        )
-    });
+    let set = compositor.ask_waiting(
+        &mut control,
+        &json!({"request": "log-level", "set": "comp.wm.cycle=debug,comp.nested=trace"})
+            .to_string(),
+        WAIT,
+        EXIT_WAIT,
+        || {
+            format!(
+                "the host's stderr:\n{}\nLD_LIBRARY_PATH set: {}",
+                host.stderr(),
+                std::env::var_os("LD_LIBRARY_PATH").is_some()
+            )
+        },
+    );
     assert_eq!(set["reply"], "log-level", "{set}");
 
     let mut client = Client::connect_to(&wayland_socket(&socket));
