@@ -151,8 +151,8 @@ fn log_targets_runs_on_the_files_it_is_given() {
 fn waits_unsafe_crates_reads_the_reports_its_option_names() {
     let dir = tree(&[
         (
-            "docs/agents/rust.md",
-            "## Third-party crates with `unsafe`\n\n| Crate | Used for |\n| --- | --- |\n| `rustix` | calls |\n",
+            "checks/unsafe-crates.toml",
+            "[crates]\nrustix = \"calls\"\n",
         ),
         ("crates/wmonad-text/Cargo.toml", ""),
     ]);
@@ -453,6 +453,31 @@ fn waits_lint_settings_changed_answers_on_stdout() {
     assert_starts_with!(
         "what the run printed as errors",
         "lint-settings-changed: could not run: could not list the changes since nope: ",
+        &String::from_utf8_lossy(&broken.stderr)
+    );
+}
+
+#[test]
+fn waits_changed_tests_lists_the_branch_s_tests_or_says_why_it_cannot() {
+    let repo = Repo::init();
+    repo.commit(&[("src/lib.rs", "fn helper() {}\n")], "base");
+    repo.git(&["checkout", "-q", "-b", "topic"]);
+    repo.commit(
+        &[("src/lib.rs", "fn helper() {}\n\n#[test]\nfn added() {}\n")],
+        "test",
+    );
+    let listed = xtask_in(Some(repo.path()), &["changed-tests", "master"]);
+    assert_exit!("the run on a branch that adds a test", 0, &listed);
+    assert_eq!(
+        String::from_utf8_lossy(&listed.stdout),
+        "# The tests the branch adds or changes (xtask changed-tests).\nrust added\n"
+    );
+    let broken = xtask_in(Some(repo.path()), &["changed-tests", "nope"]);
+    assert_exit!("the run against a base that is not there", 2, &broken);
+    assert_eq!(String::from_utf8_lossy(&broken.stdout), "");
+    assert_starts_with!(
+        "what the run printed as errors",
+        "changed-tests: could not run: ",
         &String::from_utf8_lossy(&broken.stderr)
     );
 }

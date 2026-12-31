@@ -10,6 +10,10 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use clap::builder::NonEmptyStringValueParser;
+use clap::error::ErrorKind;
+use clap::{ArgGroup, Args, CommandFactory as _, Parser, Subcommand};
+use jiff::SignedDuration;
 use tracing::error;
 use wmonad_backend as _;
 use wmonad_comp::Wiring;
@@ -44,128 +48,175 @@ enum Command {
     Version,
     /// Show the log, for `wmonad log`.
     Log(Query),
-    /// Print the usage of `wmonad log`.
-    LogHelp,
 }
 
-/// The usage line.
-const USAGE: &str = "usage: wmonad-compositor (--nested | --headless N) [--build PROGRAM] [--wm PROGRAM [ARG...]] | --version | log [FLAGS]";
-
-/// The usage of `wmonad log`, which runs `wmonad-compositor log`.
-const LOG_USAGE: &str =
-    "usage: wmonad log [--follow] [--filter DIRECTIVES] [--json] [--last N] [--since SPAN]
-                  [--event N] [--since-event N] [--window N]
-
-Show the running session's log, as the compositor's stderr shows it. With
-no session running, show the last session's,
-$XDG_STATE_HOME/wmonad/logs/latest.jsonl.
-
-  --follow      then show each new record; wait for a session when none
-                runs, and for the next when one ends, until stopped
-  --filter DIRECTIVES
-                only the records these directives let through, such as
-                wm.layout=trace; while following, the session also makes
-                the new ones, and its file and other readers keep what
-                they did
-  --json        print each record as the JSON line the file holds
-  --last N      only the newest N records so far
-  --since SPAN  only records written in the last SPAN, such as 5m, 1h30m or 2d
-  --event N     only the records of manage cycle N, the ev= of a line, from
-                both the compositor and the WM
-  --since-event N
-                every record from cycle N's first one on, whatever
-                its cycle
-  --window N    only the records about window N, the win= of a line";
-
-/// The exit code of a wrong `wmonad log` command line, as the front door's.
-const LOG_USAGE_EXIT: u8 = 2;
-
-/// Read the command line after the program name.
-fn parse(args: &[String]) -> Result<Command, String> {
-    if let [flag] = args
-        && flag == "--version"
-    {
-        return Ok(Command::Version);
-    }
-    if let [word, rest @ ..] = args
-        && word == "log"
-    {
-        return parse_log(rest);
-    }
-    let (backend, rest) = match args {
-        [flag, rest @ ..] if flag == "--nested" => (Backend::Nested, rest),
-        [flag, count, rest @ ..] if flag == "--headless" => (
-            count.parse().map(Backend::Headless).map_err(|err| {
-                format!("--headless takes a number of outputs, not '{count}': {err}")
-            })?,
-            rest,
-        ),
-        _ => return Err(USAGE.to_owned()),
-    };
-    let (build, rest) = match rest {
-        [flag, program, ..] if flag == "--build" && program.is_empty() => {
-            return Err("--build takes a program, not an empty word".to_owned());
-        }
-        [flag, program, rest @ ..] if flag == "--build" => (Some(PathBuf::from(program)), rest),
-        _ => (None, rest),
-    };
-    let wm = match rest {
-        [] => None,
-        [flag, program, ..] if flag == "--wm" && program.is_empty() => {
-            return Err("--wm takes a program, not an empty word".to_owned());
-        }
-        [flag, program, wm_args @ ..] if flag == "--wm" => Some(WmCommand {
-            program: OsString::from(program),
-            args: wm_args.iter().map(OsString::from).collect(),
-        }),
-        _ => return Err(USAGE.to_owned()),
-    };
-    Ok(Command::Run(Run { backend, build, wm }))
+/// The wmonad compositor. Users start a session with wmonad, which runs
+/// it with these flags.
+#[derive(Parser)]
+#[command(
+    name = "wmonad-compositor",
+    args_conflicts_with_subcommands = true,
+    subcommand_negates_reqs = true,
+    disable_help_subcommand = true,
+    max_term_width = 100,
+    group = ArgGroup::new("mode").required(true).args(["nested", "headless", "version"]),
+)]
+struct Cli {
+    #[command(subcommand)]
+    log: Option<Sub>,
+    /// Run in a window on the host session
+    #[arg(long)]
+    nested: bool,
+    /// Run with N virtual outputs and no screen
+    #[arg(long, value_name = "N", allow_negative_numbers = true)]
+    headless: Option<u32>,
+    /// Print the compositor's version and the protocol version it speaks
+    #[arg(long, exclusive = true)]
+    version: bool,
+    /// The front door whose build --json mod+q runs to rebuild the config
+    #[arg(long, value_name = "PROGRAM", value_parser = NonEmptyStringValueParser::new())]
+    build: Option<String>,
+    /// The WM to start and supervise; every word after it is the WM's
+    #[arg(
+        long,
+        value_name = "PROGRAM",
+        num_args = 1..,
+        allow_hyphen_values = true,
+        trailing_var_arg = true
+    )]
+    wm: Option<Vec<OsString>>,
 }
 
-/// Read `wmonad log`'s flags. A flag given twice keeps its last value.
-fn parse_log(args: &[String]) -> Result<Command, String> {
-    let mut query = Query::default();
-    let mut rest = args.iter();
-    while let Some(flag) = rest.next() {
-        match flag.as_str() {
-            "--help" | "-h" => return Ok(Command::LogHelp),
-            "--json" => query.json = true,
-            "--follow" => query.follow = true,
-            "--filter" => {
-                let text = rest
-                    .next()
-                    .ok_or("--filter takes directives, such as wm.layout=trace")?;
-                let change: Change = text.parse().map_err(|err| format!("--filter: {err}"))?;
-                query.filter = Some(change.interest());
-            }
-            "--last" => {
-                let count = rest.next().ok_or("--last takes a number of records")?;
-                query.last = Some(count.parse().map_err(|err| {
-                    format!("--last takes a number of records, not '{count}': {err}")
-                })?);
-            }
-            "--since" => {
-                let span = rest.next().ok_or("--since takes a span, such as 5m")?;
-                query.since = Some(parse_since(span).map_err(|err| format!("--since: {err}"))?);
-            }
-            "--event" => query.event = Some(id_after(flag, rest.next(), "an event id")?),
-            "--since-event" => {
-                query.since_event = Some(id_after(flag, rest.next(), "an event id")?);
-            }
-            "--window" => query.window = Some(id_after(flag, rest.next(), "a window id")?),
-            _ => return Err(format!("wmonad log has no flag '{flag}'")),
-        }
-    }
-    Ok(Command::Log(query))
+/// The one subcommand.
+#[derive(Subcommand)]
+#[expect(
+    clippy::doc_markdown,
+    reason = "the doc comment is the help text clap prints, where backticks would show"
+)]
+enum Sub {
+    /// Show the running session's log, as the compositor's stderr shows it
+    ///
+    /// With no session running, show the last session's,
+    /// $XDG_STATE_HOME/wmonad/logs/latest.jsonl.
+    // `wmonad log` runs this command, so its usage names that one.
+    #[command(override_usage = "wmonad log [OPTIONS]", args_override_self = true)]
+    Log(LogFlags),
 }
 
-/// The id that `word`, the word after `flag`, is: what the log shows as
-/// `ev=` or `win=`. `what` names it in the refusal.
-fn id_after(flag: &str, word: Option<&String>, what: &str) -> Result<u64, String> {
-    let word = word.ok_or_else(|| format!("{flag} takes {what}, such as 1234"))?;
-    word.parse()
-        .map_err(|err| format!("{flag} takes {what}, such as 1234, not '{word}': {err}"))
+/// The flags of `wmonad log`. A flag given twice keeps its last value.
+#[derive(Args)]
+struct LogFlags {
+    /// Then show each new record; wait for a session when none runs, and
+    /// for the next when one ends, until stopped
+    #[arg(long)]
+    follow: bool,
+    /// Only the records these directives let through, such as
+    /// wm.layout=trace; while following, the session also makes the new
+    /// ones, and its file and other readers keep what they did
+    #[arg(long, value_name = "DIRECTIVES", allow_hyphen_values = true)]
+    filter: Option<Change>,
+    /// Print each record as the JSON line the file holds
+    #[arg(long)]
+    json: bool,
+    /// Only the newest N records so far
+    #[arg(long, value_name = "N", allow_negative_numbers = true)]
+    last: Option<usize>,
+    /// Only records written in the last SPAN, such as 5m, 1h30m or 2d
+    #[arg(long, value_name = "SPAN", value_parser = parse_since, allow_hyphen_values = true)]
+    since: Option<SignedDuration>,
+    /// Only the records of manage cycle N, the ev= of a line, from both
+    /// the compositor and the WM
+    #[arg(long, value_name = "N", allow_negative_numbers = true)]
+    event: Option<u64>,
+    /// Every record from cycle N's first one on, whatever its cycle
+    #[arg(long, value_name = "N", allow_negative_numbers = true)]
+    since_event: Option<u64>,
+    /// Only the records about window N, the win= of a line
+    #[arg(long, value_name = "N", allow_negative_numbers = true)]
+    window: Option<u64>,
+}
+
+impl LogFlags {
+    fn into_query(self) -> Query {
+        Query {
+            json: self.json,
+            last: self.last,
+            since: self.since,
+            follow: self.follow,
+            filter: self.filter.map(Change::interest),
+            event: self.event,
+            since_event: self.since_event,
+            window: self.window,
+        }
+    }
+}
+
+impl Cli {
+    /// What the parsed command line asks for. Refuses what clap cannot
+    /// say: a WM with an empty program.
+    fn into_command(self) -> Result<Command, clap::Error> {
+        if let Some(Sub::Log(flags)) = self.log {
+            return Ok(Command::Log(flags.into_query()));
+        }
+        if self.version {
+            return Ok(Command::Version);
+        }
+        let backend = match self.headless {
+            Some(outputs) => Backend::Headless(outputs),
+            None if self.nested => Backend::Nested,
+            None => {
+                return Err(refusal(
+                    ErrorKind::MissingRequiredArgument,
+                    "a run takes --nested or --headless N",
+                ));
+            }
+        };
+        let wm = match self.wm.as_deref() {
+            None => None,
+            Some([program, args @ ..]) if !program.is_empty() => Some(WmCommand {
+                program: program.clone(),
+                args: args.to_vec(),
+            }),
+            Some(_) => {
+                return Err(refusal(
+                    ErrorKind::InvalidValue,
+                    "--wm takes a program, not an empty word",
+                ));
+            }
+        };
+        Ok(Command::Run(Run {
+            backend,
+            build: self.build.map(PathBuf::from),
+            wm,
+        }))
+    }
+}
+
+/// A refusal of the command line, with clap's usage after it.
+fn refusal(kind: ErrorKind, message: &str) -> clap::Error {
+    Cli::command().error(kind, message)
+}
+
+/// Read the command line, the program's name first.
+fn parse<I, T>(args: I) -> Result<Command, clap::Error>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    Cli::try_parse_from(args)?.into_command()
+}
+
+/// Show what clap says instead of running: help on stdout and exit 0, a
+/// usage error on stderr and exit 2.
+fn show_refusal(refusal: &clap::Error) -> ExitCode {
+    let rendered = refusal.render().to_string();
+    let text = rendered.trim_end();
+    if refusal.use_stderr() {
+        console::show_error(text);
+    } else if console::show_line(text).is_err() {
+        return ExitCode::FAILURE;
+    }
+    ExitCode::from(u8::try_from(refusal.exit_code()).unwrap_or(u8::MAX))
 }
 
 /// Show the log on stdout, as `query` asks, and its notes on stderr as
@@ -187,54 +238,28 @@ fn show_log_command(query: &Query) -> ExitCode {
     }
 }
 
-fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let run = match parse(&args) {
-        Ok(Command::Version) => {
-            return match console::show_line(&wmonad_comp::version::line()) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(_) => ExitCode::FAILURE,
-            };
-        }
-        Ok(Command::Log(query)) => return show_log_command(&query),
-        Ok(Command::LogHelp) => {
-            return match console::show_line(LOG_USAGE) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(_) => ExitCode::FAILURE,
-            };
-        }
-        Err(usage) if args.first().is_some_and(|word| word == "log") => {
-            console::show_error(&format!("wmonad log: error: {usage}.\n{LOG_USAGE}"));
-            return ExitCode::from(LOG_USAGE_EXIT);
-        }
-        Ok(Command::Run(run)) => Ok(run),
-        Err(usage) => Err(usage),
+/// Run a session until it ends, with its log.
+fn run_session(Run { backend, build, wm }: Run) -> ExitCode {
+    let logging = start_logging(match backend {
+        Backend::Nested => LogTo::StderrAndFile,
+        Backend::Headless(_) => LogTo::Stderr,
+    });
+    let wiring = Wiring {
+        log_filter: logging.filter().clone(),
+        log_hub: std::sync::Arc::clone(logging.hub()),
+        wm,
+        build,
     };
-    let logging = start_logging(match run {
-        Ok(Run {
-            backend: Backend::Nested,
-            ..
-        }) => LogTo::StderrAndFile,
-        Ok(_) | Err(_) => LogTo::Stderr,
-    });
-    let result = run.and_then(|Run { backend, build, wm }| {
-        let wiring = Wiring {
-            log_filter: logging.filter().clone(),
-            log_hub: std::sync::Arc::clone(logging.hub()),
-            wm,
-            build,
-        };
-        match backend {
-            Backend::Nested => wmonad_comp::nested::chords_from(
-                std::env::var_os(wmonad_comp::nested::MOD_VARIABLE).as_deref(),
-            )
-            .map_err(|e| e.to_string())
-            .and_then(|chords| wmonad_comp::nested::run(wiring, chords).map_err(|e| e.to_string())),
-            Backend::Headless(outputs) => Headless::new(outputs)
-                .and_then(|headless| headless.run(wiring))
-                .map_err(|e| e.to_string()),
-        }
-    });
+    let result = match backend {
+        Backend::Nested => wmonad_comp::nested::chords_from(
+            std::env::var_os(wmonad_comp::nested::MOD_VARIABLE).as_deref(),
+        )
+        .map_err(|e| e.to_string())
+        .and_then(|chords| wmonad_comp::nested::run(wiring, chords).map_err(|e| e.to_string())),
+        Backend::Headless(outputs) => Headless::new(outputs)
+            .and_then(|headless| headless.run(wiring))
+            .map_err(|e| e.to_string()),
+    };
     let code = match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
@@ -246,14 +271,36 @@ fn main() -> ExitCode {
     code
 }
 
+fn main() -> ExitCode {
+    match parse(std::env::args_os()) {
+        Ok(Command::Version) => match console::show_line(&wmonad_comp::version::line()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        },
+        Ok(Command::Log(query)) => show_log_command(&query),
+        Ok(Command::Run(run)) => run_session(run),
+        Err(refusal) => show_refusal(&refusal),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use test_assert::{assert_err, assert_matches};
+    use test_assert::{assert_err, assert_matches, assert_ok};
 
     use super::*;
 
+    /// The command line `list`, after the program's name.
     fn args(list: &[&str]) -> Vec<String> {
-        list.iter().map(|s| (*s).to_owned()).collect()
+        std::iter::once("wmonad-compositor")
+            .chain(list.iter().copied())
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// What `list` asks for, which must be a command.
+    #[track_caller]
+    fn command(list: &[&str]) -> Command {
+        assert_ok!("the command read from the command line", parse(args(list)))
     }
 
     const fn alone(backend: Backend) -> Command {
@@ -266,69 +313,60 @@ mod tests {
 
     #[test]
     fn version_flag() {
-        assert_eq!(parse(&args(&["--version"])), Ok(Command::Version));
+        assert_eq!(command(&["--version"]), Command::Version);
     }
 
     #[test]
     fn version_flag_with_more() {
         assert_err!(
             "the command read from a version flag with a backend",
-            parse(&args(&["--version", "--nested"]))
+            parse(args(&["--version", "--nested"]))
         );
     }
 
     #[test]
     fn nested_flag() {
-        assert_eq!(parse(&args(&["--nested"])), Ok(alone(Backend::Nested)));
+        assert_eq!(command(&["--nested"]), alone(Backend::Nested));
     }
 
     #[test]
     fn headless_with_a_count() {
-        assert_eq!(
-            parse(&args(&["--headless", "3"])),
-            Ok(alone(Backend::Headless(3)))
-        );
+        assert_eq!(command(&["--headless", "3"]), alone(Backend::Headless(3)));
     }
 
     #[test]
     fn a_wm_and_its_arguments_follow_the_backend() {
         assert_eq!(
-            parse(&args(&["--nested", "--wm", "/bin/wm", "-v", "--wm"])),
-            Ok(Command::Run(Run {
+            command(&["--nested", "--wm", "/bin/wm", "-v", "--wm"]),
+            Command::Run(Run {
                 backend: Backend::Nested,
                 build: None,
                 wm: Some(WmCommand {
                     program: OsString::from("/bin/wm"),
                     args: vec![OsString::from("-v"), OsString::from("--wm")],
                 }),
-            }))
+            })
         );
     }
 
     #[test]
     fn the_front_door_that_rebuilds_comes_before_the_wm() {
         assert_eq!(
-            parse(&args(&[
-                "--nested",
-                "--build",
-                "/bin/wmonad",
-                "--wm",
-                "/bin/wm"
-            ])),
-            Ok(Command::Run(Run {
+            command(&["--nested", "--build", "/bin/wmonad", "--wm", "/bin/wm"]),
+            Command::Run(Run {
                 backend: Backend::Nested,
                 build: Some(PathBuf::from("/bin/wmonad")),
                 wm: Some(WmCommand {
                     program: OsString::from("/bin/wm"),
                     args: Vec::new(),
                 }),
-            }))
+            })
         );
     }
 
     #[test]
     fn a_build_flag_after_the_wm_is_the_wm_s_argument() {
-        let Ok(Command::Run(run)) = parse(&args(&[
+        let Ok(Command::Run(run)) = parse(args(&[
             "--headless",
             "1",
             "--wm",
@@ -345,11 +383,11 @@ mod tests {
     fn a_build_flag_without_a_program() {
         assert_err!(
             "the run read from a build flag with an empty program",
-            parse(&args(&["--nested", "--build", ""]))
+            parse(args(&["--nested", "--build", ""]))
         );
         assert_err!(
             "the run read from a build flag with no program",
-            parse(&args(&["--nested", "--build"]))
+            parse(args(&["--nested", "--build"]))
         );
     }
 
@@ -357,7 +395,7 @@ mod tests {
     fn a_wm_flag_without_a_program() {
         assert_err!(
             "the run read from a WM flag with no program",
-            parse(&args(&["--headless", "1", "--wm"]))
+            parse(args(&["--headless", "1", "--wm"]))
         );
     }
 
@@ -365,7 +403,7 @@ mod tests {
     fn a_wm_flag_with_an_empty_program() {
         assert_err!(
             "the run read from a WM flag with an empty program",
-            parse(&args(&["--nested", "--wm", ""]))
+            parse(args(&["--nested", "--wm", ""]))
         );
     }
 
@@ -373,7 +411,7 @@ mod tests {
     fn something_else_after_the_backend() {
         assert_err!(
             "the run read from an unknown flag after the backend",
-            parse(&args(&["--nested", "--verbose"]))
+            parse(args(&["--nested", "--verbose"]))
         );
     }
 
@@ -381,18 +419,18 @@ mod tests {
     fn headless_without_a_number() {
         assert_err!(
             "the backend read from a count that is no number",
-            parse(&args(&["--headless", "two"]))
+            parse(args(&["--headless", "two"]))
         );
     }
 
     #[test]
     fn log_alone_shows_everything_as_text() {
-        assert_eq!(parse(&args(&["log"])), Ok(Command::Log(Query::default())));
+        assert_eq!(command(&["log"]), Command::Log(Query::default()));
     }
 
     #[test]
     fn log_reads_its_flags() {
-        let Ok(Command::Log(query)) = parse(&args(&[
+        let Ok(Command::Log(query)) = parse(args(&[
             "log", "--json", "--last", "3", "--since", "5m", "--follow",
         ])) else {
             panic!("log with every flag did not read as a log command");
@@ -406,7 +444,7 @@ mod tests {
 
     #[test]
     fn log_reads_its_id_flags() {
-        let Ok(Command::Log(query)) = parse(&args(&[
+        let Ok(Command::Log(query)) = parse(args(&[
             "log",
             "--event",
             "12",
@@ -430,7 +468,7 @@ mod tests {
             (&["log", "--follow", "--filter", "wm.layout=trace"], true),
             (&["log", "--filter", "wm.layout=trace", "--follow"], true),
         ] {
-            let parsed = parse(&args(line));
+            let parsed = parse(args(line));
             let (filter, follow) = assert_matches!(
                 "the log command read with a filter",
                 parsed,
@@ -447,10 +485,47 @@ mod tests {
 
     #[test]
     fn log_help() {
-        assert_eq!(
-            parse(&args(&["log", "--json", "--help"])),
-            Ok(Command::LogHelp)
+        let refusal = assert_err!(
+            "the command read from a log help flag",
+            parse(args(&["log", "--json", "--help"]))
         );
+        assert_eq!(refusal.kind(), ErrorKind::DisplayHelp);
+    }
+
+    #[test]
+    fn a_log_flag_given_twice_keeps_its_last_value() {
+        let query = assert_matches!(
+            "the log command read with a flag twice",
+            command(&["log", "--last", "1", "--json", "--last", "3", "--json"]),
+            Command::Log(query) => query
+        );
+        assert_eq!(query.last, Some(3));
+        assert!(query.json);
+    }
+
+    #[test]
+    fn two_backends() {
+        assert_err!(
+            "the run read from two backends",
+            parse(args(&["--nested", "--headless", "2"]))
+        );
+    }
+
+    #[test]
+    fn a_run_flag_with_the_log_command() {
+        assert_err!(
+            "the command read from a backend with the log command",
+            parse(args(&["--nested", "log"]))
+        );
+    }
+
+    #[test]
+    fn help_is_no_command() {
+        let refusal = assert_err!(
+            "the command read from the help flag",
+            parse(args(&["--help"]))
+        );
+        assert_eq!(refusal.kind(), ErrorKind::DisplayHelp);
     }
 
     #[test]
@@ -468,12 +543,12 @@ mod tests {
             &["log", "--since-event", "-1"],
             &["log", "--window", "forty"],
         ] {
-            assert_err!("a wrong log command line", parse(&args(wrong)));
+            assert_err!("a wrong log command line", parse(args(wrong)));
         }
     }
 
     #[test]
     fn no_flag() {
-        assert_err!("the backend read from no arguments", parse(&args(&[])));
+        assert_err!("the backend read from no arguments", parse(args(&[])));
     }
 }

@@ -19,8 +19,8 @@ under that account, you are one of the owner's agents. If not, you are an
 outside contributor.
 
 - **The owner's agents** commit as the owner and use `gh` logged in as the
-  owner. They work on one issue at a time, which they claim
-  (`docs/agents/planning.md`). They push a branch,
+  owner. They work on one issue, or a batch of small ones, at a time,
+  which they claim (`docs/agents/planning.md`). They push a branch,
   open a pull request, read CI's report on it and set it to merge when CI
   passes (`docs/agents/commits-and-prs.md`). They ask the owner questions in their
   session. They never push to a repository outside the owner's account.
@@ -51,9 +51,8 @@ When you commit, the formatters and linters run on the staged files, and
 a hook checks the commit message. When you push, `just check-fast` runs.
 
 Some recipes run code that does not exist yet: `docs` and `hw-test` (the
-manual hardware checklist).
-Each of them fails with a message that says so. A task that needs one of
-them waits for the issue that builds it.
+manual hardware checklist). Each of them fails with a message that says
+so. A task that needs one of them waits for the issue that builds it.
 
 ## Before you finish
 
@@ -65,7 +64,8 @@ them waits for the issue that builds it.
 5. Report the commands you ran and their results, what you left out, and
    the issues you filed.
 6. If something surprised you, a rule was wrong, or you found follow-up
-   work, file the issue yourself (`docs/agents/planning.md`).
+   work too big for this pull request, file the issue yourself
+   (`docs/agents/planning.md`).
 7. A wrong rule file is prose: fix it in its own pull request
    (`docs/agents/maintaining-rules.md`). A wrong check is code: file a
    `friction` issue and stop.
@@ -91,9 +91,9 @@ them waits for the issue that builds it.
   (`docs/agents/commits-and-prs.md`).
 - Commit real traces, logs or screenshots from the owner's sessions
   (`docs/agents/testing.md`).
-- Say that you dogfooded a build. Dogfooding is the owner using a build
-  for their own daily work (`docs/agents/milestones.md`).
-- Tick a dogfooding item, or an item that needs the owner's hardware.
+- Say that you dogfooded a build. Dogfooding is the owner trying a build's
+  new features (`docs/agents/milestones.md`).
+- Tick a dogfooding or hardware item without the owner's quoted sign-off.
 
 ## Ask first
 
@@ -115,8 +115,8 @@ everywhere. Ask before you:
 - Adapt code from another project for the first time.
 - Change the CI workflows, the hooks or the checks themselves.
 - Drop or loosen a rule that no check enforces.
-- Widen an issue's scope. File a follow-up issue instead. A fix to a wrong
-  rule file in its own pull request does not widen the scope.
+- Widen an issue's scope past small follow-up work: file an issue instead
+  (`docs/agents/planning.md`). A rule-file fix of its own is no widening.
 
 Code from niri, Pinnacle, Smithay's examples, xmonad, xmonad-contrib and
 tyrannical may be adapted. Keep its copyright notice in the file, and add
@@ -134,7 +134,8 @@ wmonad GPL-3.0-only (`docs/adr/0006-gpl-3-or-later-for-everything.md`).
 | editing Rust under `crates/`, or a Smithay bug | `docs/agents/rust.md`              |
 | editing Haskell under `haskell/`               | `docs/agents/haskell.md`           |
 | changing the protocol between the two halves   | `docs/agents/protocol.md`          |
-| writing or fixing tests or benchmarks          | `docs/agents/testing.md`           |
+| writing or fixing tests                        | `docs/agents/testing.md`           |
+| writing a benchmark, or reading CI's report    | `docs/agents/benchmarks.md`        |
 | adding log lines or debugging a running build  | `docs/agents/logging.md`           |
 | writing docs, doc comments or any Markdown     | `docs/agents/docs-style.md`        |
 | drawing anything on screen, or writing a user message | `docs/agents/ui.md`         |

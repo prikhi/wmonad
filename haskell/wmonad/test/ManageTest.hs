@@ -12,27 +12,29 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Kind (Type)
 import Data.Text qualified as Text
-import Data.Word (Word64)
+import Data.Word (Word32, Word64)
 import Effectful (runEff)
 import GHC.Stack (HasCallStack)
 import Numeric.Natural (Natural)
 import Test.Assert (assertAll, assertLength, assertMatch, assertMatch_, assertPredicate, matching, satisfying, throwsWhenForced, withDetail)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
-import Test.Tasty.HUnit (Assertion, testCase, (@?=))
-import WMonad.Core (Config (configBorders), Effect, Event (Event), EventKind (OutputConnected, Started, WindowChanged, WindowOpened), defaultConfig)
+import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
+import WMonad.Core (Config (configBorders), Effect, Event (Event), EventKind (OutputConnected, Started, WindowChanged, WindowOpened), defaultConfig, savedState)
 import WMonad.Core.Layout (Borders (Borders, bordersName, bordersPick), Framing (framingAlone), Rect (Rect))
-import WMonad.Core.Log (Filter (Filter), Threshold (Off), runLogW)
+import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Warn), LogRecord (LogRecord, recordFields, recordLevel, recordMessage, recordTarget), Threshold (Off, Through), Value (TextValue, UIntValue, WindowValue), runLogW, targetText)
+import WMonad.Core.Log qualified as CoreLog
 import WMonad.Core.Model (emptyModel)
 import WMonad.Core.Random (Seed (Seed))
 import WMonad.Core.Time (Time (Time))
+import WMonad.Protocol.Fixture.Sample (Choice (..))
 import WMonad.Protocol.Generated.Log qualified as L
 import WMonad.Protocol.Generated.Outputs qualified as O
 import WMonad.Protocol.Generated.Session qualified as S
-import WMonad.Protocol.Wire (toBytes)
+import WMonad.Protocol.Wire (Since (since), toBytes)
 import WMonad.Runtime.Frame (FrameError (ZeroLength), encodeFrame, takeFrame)
 import WMonad.Runtime.Hello (Agreed (Agreed))
 import WMonad.Runtime.LogQueue (Placement (InBatch), batchCap, place, recordBudget, startPacking)
-import WMonad.Runtime.Manage (ServeEnd (BadFrame, Closed, UnexpectedFrame), coreEvent, serve, wireCommand)
+import WMonad.Runtime.Manage (Gated (gatedKept, gatedLogged), ServeEnd (BadFrame, Closed, UnexpectedFrame), coreEvent, gateValues, serve, wireCommand, wireRecord)
 import WMonad.Runtime.Run (chunkBudget, replySlots)
 import WMonad.Runtime.Socket (Chunks, newChunks, newReplies, offerChunk, repliesQueue, runQueuedSocket, runScriptedSocket, runScriptedSocketWithRoom)
 import WMonad.Test (outputNamed, plainProps, runUnlogged, window)
@@ -51,15 +53,18 @@ tests =
         , testCase "records follow the answer, under the filter the compositor set" records
         , testCase "each record names the cycle it was made in" recordEvents
         , testCase "a step's own records go in the cycle's batch" coreRecords
+        , testCase "a duplicate-open warning carries its window in windows, and a record with no window carries none" duplicateOpenWindow
+        , testCase "wireRecord lists each window once, in field order, and sends each as an unsigned number" wireRecordWindows
         , testCase "a step that throws is dropped with an error record, and the cycle is answered" throwing
         , testCase "a step that overflows the stack is dropped like any other" overflowing
+        , testCase "a step that throws a long error sends its record cut, with the length it had" longThrow
         , testCase "the steps after a dropped one start from the model before it" afterDropped
         , testCase "a cycle whose every step throws answers with the model as it stands" allThrow
         , testCase "frames split across reads, or sharing one, are each read" framesRead
         , testCase "serving ends on a closed socket, an unexpected frame or a bad one" ends
         , testCase "a flood of records is capped per batch and per cycle, and its drops are counted" flood
         , testCase "records a cycle could not send go out in the next" leftovers
-        , testCase "a record no batch can hold is dropped, and its count still goes out" tooBig
+        , testCase "a record no batch can hold goes out cut, with the length it had" tooBig
         , testCase "records keep the filter generation they were made under" generations
         , testCase "a full batch with the widest count and generation stays under its cap" widest
         , localOption (mkTimeout 10_000_000) $
@@ -67,13 +72,117 @@ tests =
         , testCase "a batch with no room at a change of filter generation goes back whole" refusedAtGeneration
         , localOption (mkTimeout 10_000_000) $
             testCase "the reply queue holds a cycle's answer and four batches with a slot to spare" replyRoom
+        , testCase "gateValues withholds a newer variant and logs one record" gateValuesLogsOnce
+        , testCase "gateValues logs no second record once it has logged" gateValuesLogsNoSecond
+        , testCase "gateValues keeps every variant at the agreed minor" gateValuesAtAgreed
+        , testCase "gateValues logs nothing when nothing is withheld" gateValuesNothingWithheld
+        , testCase "gateValues keeps nothing and logs nothing when given no values" gateValuesNoValues
+        , testCase "gateValues logs one record for a single withheld value" gateValuesSingleWithheld
+        , testCase "gateValues keeps a logged flag when nothing is withheld" gateValuesKeepsLogged
+        , testCase "gateValues logs the highest since among the withheld values" gateValuesHighestSince
+        , testCase "gateValues keeps several values in their input order" gateValuesKeepsInputOrder
         ]
 
 agreed :: Agreed
 agreed = Agreed 1 0 sessionStart
 
+-- | A filter that lets warnings for @wm.runtime@ through.
+warnFilter :: Filter
+warnFilter = Filter Off [("wm.runtime", Through Warn)]
+
+-- | The fixture's since-1 variant.
+word :: Choice
+word = ChoiceWord "w"
+
+-- | The fixture's since-0 variant.
+number :: Choice
+number = ChoiceNumber 4
+
+{- | A value with the minor it arrived in, for the gate tests.
+The fixture's values arrive only in minors 0 and 1.
+-}
+type Dated :: Type
+newtype Dated = Dated
+    { datedSince :: Word32
+    }
+    deriving stock (Eq, Show)
+
+instance Since Dated where
+    since = datedSince
+
+-- | A log record as its level, target, message and fields.
+whole :: LogRecord -> (Level, Text.Text, Text.Text, [Field])
+whole record = (recordLevel record, targetText (recordTarget record), recordMessage record, recordFields record)
+
+gateValuesLogsOnce :: Assertion
+gateValuesLogsOnce = do
+    let (gated, made) = runLogW warnFilter (gateValues 0 False [word, number, word])
+    gatedKept gated @?= [number]
+    gatedLogged gated @?= True
+    map whole made @?= [(Warn, "wm.runtime", "the compositor's protocol version lacks a value the WM made; it is not sent", [Field "since" (UIntValue 1), Field "agreed" (UIntValue 0)])]
+
+gateValuesLogsNoSecond :: Assertion
+gateValuesLogsNoSecond = do
+    let (gated, made) = runLogW warnFilter (gateValues 0 True [word, number, word])
+    gatedKept gated @?= [number]
+    gatedLogged gated @?= True
+    made @?= []
+
+gateValuesAtAgreed :: Assertion
+gateValuesAtAgreed = do
+    let (gated, made) = runLogW warnFilter (gateValues 1 False [word, number, word])
+    gatedKept gated @?= [word, number, word]
+    gatedLogged gated @?= False
+    made @?= []
+
+gateValuesNothingWithheld :: Assertion
+gateValuesNothingWithheld = do
+    let (gated, made) = runLogW warnFilter (gateValues 0 False [number])
+    gatedKept gated @?= [number]
+    gatedLogged gated @?= False
+    made @?= []
+
+gateValuesNoValues :: Assertion
+gateValuesNoValues = do
+    let (gated, made) = runLogW warnFilter (gateValues 0 False ([] :: [Choice]))
+    gatedKept gated @?= []
+    gatedLogged gated @?= False
+    made @?= []
+
+gateValuesSingleWithheld :: Assertion
+gateValuesSingleWithheld = do
+    let (gated, made) = runLogW warnFilter (gateValues 0 False [word])
+    gatedKept gated @?= []
+    gatedLogged gated @?= True
+    map whole made @?= [(Warn, "wm.runtime", "the compositor's protocol version lacks a value the WM made; it is not sent", [Field "since" (UIntValue 1), Field "agreed" (UIntValue 0)])]
+
+gateValuesKeepsLogged :: Assertion
+gateValuesKeepsLogged = do
+    let (gated, made) = runLogW warnFilter (gateValues 0 True [number])
+    gatedKept gated @?= [number]
+    gatedLogged gated @?= True
+    made @?= []
+
+gateValuesHighestSince :: Assertion
+gateValuesHighestSince = do
+    -- The withheld values arrive in minors 2, 5 and 3, in that order,
+    -- so the highest is neither the first nor the last of them.
+    let (gated, made) = runLogW warnFilter (gateValues 1 False [Dated 2, Dated 0, Dated 5, Dated 3])
+    gatedKept gated @?= [Dated 0]
+    gatedLogged gated @?= True
+    map whole made @?= [(Warn, "wm.runtime", "the compositor's protocol version lacks a value the WM made; it is not sent", [Field "since" (UIntValue 5), Field "agreed" (UIntValue 1)])]
+
+gateValuesKeepsInputOrder :: Assertion
+gateValuesKeepsInputOrder = do
+    -- The kept numbers come in as 3, 1 and 2, with a withheld word
+    -- between each pair, so reversing or sorting them changes the list.
+    let (gated, made) = runLogW warnFilter (gateValues 0 False [ChoiceNumber 3, word, ChoiceNumber 1, word, ChoiceNumber 2])
+    gatedKept gated @?= [ChoiceNumber 3, ChoiceNumber 1, ChoiceNumber 2]
+    gatedLogged gated @?= True
+    map whole made @?= [(Warn, "wm.runtime", "the compositor's protocol version lacks a value the WM made; it is not sent", [Field "since" (UIntValue 1), Field "agreed" (UIntValue 0)])]
+
 cycleOf :: Word -> Word -> [S.Event] -> ByteString
-cycleOf seq_ now events = encodeFrame (S.ManageStart (fromIntegral seq_) (fromIntegral now) events)
+cycleOf seq_ now events = encodeFrame (S.ManageStart (fromIntegral seq_) (fromIntegral now) events Nothing)
 
 -- | What 'serve' sent, as frames, and how it ended.
 served :: Config -> [ByteString] -> IO (ServeEnd, [Sent])
@@ -103,6 +212,14 @@ coreCommands config kinds =
     lastOf :: [[Effect]] -> [Effect]
     lastOf = foldl (\_ x -> x) []
 
+{- | The state the core's model saves after these events, from the
+session's start: what the WM's first answer carries.
+-}
+coreState :: Config -> [EventKind] -> Maybe ByteString
+coreState config kinds =
+    let (model, _) = runUnlogged config emptyModel (Event (Time 2000) (Started (Seed 7)) : [Event (Time 5) kind | kind <- kinds])
+     in Just (savedState config model)
+
 -- | The core's events for 'connected' and @opened 1@.
 placedOne :: [EventKind]
 placedOne = [OutputConnected (outputNamed "DP-1") (Rect 0 0 1000 800), WindowOpened (window 1) (plainProps "w1")]
@@ -113,12 +230,12 @@ oneCycle = do
     end @?= Closed
     -- Positive control: the core places the window, so there is something to answer.
     assertLength "the commands the core gives for one placed window" 2 (coreCommands defaultConfig placedOne)
-    sent @?= [Finish (S.ManageFinish 1 (coreCommands defaultConfig placedOne))]
+    sent @?= [Finish (S.ManageFinish 1 (coreCommands defaultConfig placedOne) (coreState defaultConfig placedOne))]
 
 twoCycles :: Assertion
 twoCycles = do
     (_, sent) <- served defaultConfig [cycleOf 1 5 [connected, opened 1], cycleOf 2 5 [opened 2]]
-    commands <- assertMatch "the frames sent for two cycles" (matching "two answers, the second to cycle 2" (\case [_, Finish (S.ManageFinish 2 commands)] -> Just commands; _ -> Nothing)) sent
+    commands <- assertMatch "the frames sent for two cycles" (matching "two answers, the second to cycle 2" (\case [_, Finish (S.ManageFinish 2 commands _)] -> Just commands; _ -> Nothing)) sent
     commands @?= coreCommands defaultConfig (placedOne <> [WindowOpened (window 2) (plainProps "w2")])
 
 windowChanged :: Assertion
@@ -129,10 +246,11 @@ windowChanged =
 emptyCycle :: Assertion
 emptyCycle = do
     (_, sent) <- served defaultConfig [cycleOf 4 5 []]
-    sent @?= [Finish (S.ManageFinish 4 [])]
+    sent @?= [Finish (S.ManageFinish 4 [] (coreState defaultConfig []))]
     -- After a cycle that placed a window, an empty one says where it still is.
     (_, later) <- served defaultConfig [cycleOf 1 5 [connected, opened 1], cycleOf 2 5 []]
-    drop 1 later @?= [Finish (S.ManageFinish 2 (coreCommands defaultConfig placedOne))]
+    -- Its state is the one the cycle before sent, so it sends none.
+    drop 1 later @?= [Finish (S.ManageFinish 2 (coreCommands defaultConfig placedOne) Nothing)]
 
 -- | A filter set that lets warnings and more through, of this generation.
 warnings :: Word -> ByteString
@@ -142,9 +260,9 @@ records :: Assertion
 records = do
     -- Without a filter set, nothing is logged.
     (_, quiet) <- served defaultConfig [cycleOf 1 5 [S.EventOutputConnected (O.Connected "" screen)]]
-    quiet @?= [Finish (S.ManageFinish 1 [])]
+    quiet @?= [Finish (S.ManageFinish 1 [] (coreState defaultConfig []))]
     (_, sent) <- served defaultConfig [warnings 3, cycleOf 1 5 [S.EventOutputConnected (O.Connected "" screen)]]
-    record <- assertMatch "the frames sent under a filter of warnings" (matching "the answer, then a batch of one record" (\case [Finish (S.ManageFinish 1 []), Batch (L.LogBatch [record] 0 3)] -> Just record; _ -> Nothing)) sent
+    record <- assertMatch "the frames sent under a filter of warnings" (matching "the answer, then a batch of one record" (\case [Finish (S.ManageFinish 1 [] _), Batch (L.LogBatch [record] 0 3)] -> Just record; _ -> Nothing)) sent
     (L.logRecordLevel record, L.logRecordTarget record) @?= (L.LevelWarn, "wm.runtime")
 
 recordEvents :: Assertion
@@ -163,35 +281,82 @@ coreRecords = do
     recs <- assertMatch "the frames sent when a window id opens twice" (matching "the answer, then a batch of records" (\case [Finish _, Batch (L.LogBatch recs 0 1)] -> Just recs; _ -> Nothing)) sent
     map (\r -> (L.logRecordLevel r, L.logRecordTarget r)) recs @?= [(L.LevelWarn, "wm.core")]
 
+duplicateOpenWindow :: Assertion
+duplicateOpenWindow = do
+    (_, sent) <- served defaultConfig [warnings 1, cycleOf 1 5 [connected, opened 1, opened 1]]
+    record <- assertMatch "the frames sent when a window id opens twice" (matching "the answer, then a batch of one record" (\case [Finish _, Batch (L.LogBatch [record] 0 1)] -> Just record; _ -> Nothing)) sent
+    L.logRecordWindows record @?= [1]
+    L.logRecordFields record @?= [L.LogField "window" (L.LogValueUint 1)]
+    -- Positive control: a warning about an output names no window.
+    (_, quiet) <- served defaultConfig [warnings 1, cycleOf 1 5 [S.EventOutputConnected (O.Connected "" screen)]]
+    control <- assertMatch "the frames sent for a bad output name" (matching "the answer, then a batch of one record" (\case [Finish _, Batch (L.LogBatch [control] 0 1)] -> Just control; _ -> Nothing)) quiet
+    L.logRecordWindows control @?= []
+
+wireRecordWindows :: Assertion
+wireRecordWindows = do
+    let record =
+            LogRecord
+                Warn
+                (CoreLog.target "wm.core")
+                "about two windows"
+                [Field "first" (WindowValue (window 2)), Field "note" (TextValue "x"), Field "count" (UIntValue 42), Field "again" (WindowValue (window 2)), Field "second" (WindowValue (window 1))]
+                Nothing
+        wire = wireRecord 9 record
+    L.logRecordWindows wire @?= [2, 1]
+    L.logRecordFields wire
+        @?= [L.LogField "first" (L.LogValueUint 2), L.LogField "note" (L.LogValueText "x"), L.LogField "count" (L.LogValueUint 42), L.LogField "again" (L.LogValueUint 2), L.LogField "second" (L.LogValueUint 1)]
+
 throwing :: Assertion
 throwing = do
     let config = crowdThrows
     (end, sent) <- served config [warnings 1, cycleOf 1 5 [connected, opened 1, opened 2]]
     end @?= Closed
-    (commands, recs) <- assertMatch "the frames sent when a step throws" (matching "the answer, then a batch of records" (\case [Finish (S.ManageFinish 1 commands), Batch (L.LogBatch recs 0 1)] -> Just (commands, recs); _ -> Nothing)) sent
+    (commands, recs) <- assertMatch "the frames sent when a step throws" (matching "the answer, then a batch of records" (\case [Finish (S.ManageFinish 1 commands _), Batch (L.LogBatch recs 0 1)] -> Just (commands, recs); _ -> Nothing)) sent
     map (\r -> (L.logRecordLevel r, L.logRecordTarget r)) recs @?= [(L.LevelError, "wm.runtime")]
     -- The second window's step threw, so the answer is the step before it.
     commands @?= coreCommands config placedOne
     assertLength "the commands of the step before the one that threw" 2 commands
 
+longThrow :: Assertion
+longThrow = do
+    -- The second window's step throws twenty thousand characters: more
+    -- than a batch holds, so the error record goes out cut, none dropped.
+    let config = defaultConfig{configBorders = Borders{bordersName = bordersName (configBorders defaultConfig), bordersPick = \framing -> framingAlone framing || error (replicate 20000 'x')}}
+    (_, sent) <- served config [warnings 1, cycleOf 1 5 [connected, opened 1, opened 2]]
+    record <- assertMatch "the frames sent when a step throws a long error" (matching "the answer, then a batch of one record and no drop" (\case [Finish _, Batch (L.LogBatch [record] 0 1)] -> Just record; _ -> Nothing)) sent
+    (L.logRecordLevel record, L.logRecordTarget record, L.logRecordMessage record) @?= (L.LevelError, "wm.runtime", "an event's step threw; it is dropped")
+    cut <- assertMatch "the record's error field" (matching "a text" (\case L.LogValueText text -> Just text; _ -> Nothing)) (fieldNamed "error" record)
+    assertPredicate "the cut error" (satisfying "a nonempty run of x, shorter than the error" (\text -> not (Text.null text) && Text.all (== 'x') text && Text.length text < 20000)) cut
+    before <- assertMatch "the record's error_bytes field" (matching "a count" (\case L.LogValueUint n -> Just n; _ -> Nothing)) (fieldNamed "error_bytes" record)
+    -- The error's text is the twenty thousand x.
+    before @?= 20000
+    assertPredicate "the cut record's size" (satisfying "within a batch's budget for records" (<= recordBudget)) (ByteString.length (toBytes record))
+    -- The message fits, so it is neither cut nor marked.
+    [name | L.LogField name _ <- L.logRecordFields record] @?= ["error", "error_bytes"]
+  where
+    fieldNamed name record = case [value | L.LogField field value <- L.logRecordFields record, field == name] of
+        [value] -> value
+        _ -> L.LogValueFlag False
+
 overflowing :: Assertion
 overflowing = do
     let config = defaultConfig{configBorders = Borders{bordersName = bordersName (configBorders defaultConfig), bordersPick = \framing -> framingAlone framing || throw StackOverflow}}
     (end, sent) <- served config [cycleOf 1 5 [connected, opened 1, opened 2]]
-    (end, sent) @?= (Closed, [Finish (S.ManageFinish 1 (coreCommands config placedOne))])
+    (end, sent) @?= (Closed, [Finish (S.ManageFinish 1 (coreCommands config placedOne) (coreState config placedOne))])
 
 afterDropped :: Assertion
 afterDropped = do
     -- The second window's step throws; closing it then finds the model
     -- without it, which places the first alone, as before.
     (_, sent) <- served crowdThrows [cycleOf 1 5 [connected, opened 1, opened 2, closed 2, opened 3]]
-    commands <- assertMatch "the frames sent after a dropped step" (matching "one answer" (\case [Finish (S.ManageFinish 1 commands)] -> Just commands; _ -> Nothing)) sent
+    commands <- assertMatch "the frames sent after a dropped step" (matching "one answer" (\case [Finish (S.ManageFinish 1 commands _)] -> Just commands; _ -> Nothing)) sent
     commands @?= coreCommands crowdThrows placedOne
 
 allThrow :: Assertion
 allThrow = do
     (_, sent) <- served crowdThrows [cycleOf 1 5 [connected, opened 1], cycleOf 2 5 [opened 2]]
-    drop 1 sent @?= [Finish (S.ManageFinish 2 (coreCommands crowdThrows placedOne))]
+    -- The step threw, so the model and its state are those of the cycle before.
+    drop 1 sent @?= [Finish (S.ManageFinish 2 (coreCommands crowdThrows placedOne) Nothing)]
 
 framesRead :: Assertion
 framesRead = do
@@ -200,7 +365,7 @@ framesRead = do
         (front, back) = ByteString.splitAt 7 one
     (_, split) <- served defaultConfig [front, back <> two]
     (_, joined) <- served defaultConfig [one <> two]
-    let expected = [Finish (S.ManageFinish 1 (coreCommands defaultConfig placedOne)), Finish (S.ManageFinish 2 (coreCommands defaultConfig placedOne))]
+    let expected = [Finish (S.ManageFinish 1 (coreCommands defaultConfig placedOne) (coreState defaultConfig placedOne)), Finish (S.ManageFinish 2 (coreCommands defaultConfig placedOne) Nothing)]
     (split, joined) @?= (expected, expected)
 
 ends :: Assertion
@@ -255,10 +420,18 @@ leftovers = do
 tooBig :: Assertion
 tooBig = do
     -- A name with a control character is no name, and its warning carries
-    -- the whole name: twenty thousand characters, more than a batch holds.
+    -- the whole name: twenty thousand and one characters, more than a
+    -- batch holds. The warning goes out with the name cut, none dropped.
     let huge = S.EventOutputConnected (O.Connected ("\t" <> Text.replicate 20000 "x") screen)
     (_, sent) <- served defaultConfig [warnings 1, cycleOf 1 5 [huge]]
-    sent @?= [Finish (S.ManageFinish 1 []), Batch (L.LogBatch [] 1 1)]
+    record <- assertMatch "the frames sent for the long name" (matching "the answer, then a batch of one record and no drop" (\case [Finish (S.ManageFinish 1 [] _), Batch (L.LogBatch [record] 0 1)] -> Just record; _ -> Nothing)) sent
+    L.logRecordMessage record @?= "an output's name is no name; its event is dropped"
+    case [(name, value) | L.LogField name value <- L.logRecordFields record] of
+        [("output", L.LogValueText name), ("output_bytes", L.LogValueUint before)] -> do
+            assertPredicate "the cut name" (satisfying "the tab and a run of x, shorter than the name" (\text -> Text.isPrefixOf "\tx" text && Text.length text < 20001)) name
+            before @?= 20001
+        fields -> assertFailure ("the warning's fields: " <> take 200 (show fields))
+    assertPredicate "the cut record's size" (satisfying "within a batch's budget for records" (<= recordBudget)) (ByteString.length (toBytes record))
 
 generations :: Assertion
 generations = do

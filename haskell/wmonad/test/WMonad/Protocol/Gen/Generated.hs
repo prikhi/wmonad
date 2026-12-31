@@ -187,6 +187,7 @@ genSessionManageStart d =
         <$> Gen.word64 Range.linearBounded
         <*> Gen.word64 Range.linearBounded
         <*> (if d == 0 then pure [] else Gen.list (Range.linear 0 4) (genSessionEvent (d - 1)))
+        <*> Gen.maybe (Gen.bytes (Range.linear 0 32))
 
 -- | Any @Event@, with lists and maps of messages @d@ deep.
 genSessionEvent :: Int -> Gen Session.Event
@@ -205,6 +206,7 @@ genSessionManageFinish d =
     Session.ManageFinish
         <$> Gen.word64 Range.linearBounded
         <*> (if d == 0 then pure [] else Gen.list (Range.linear 0 4) (genSessionCommand (d - 1)))
+        <*> Gen.maybe (Gen.bytes (Range.linear 0 32))
 
 -- | Any @Command@, with lists and maps of messages @d@ deep.
 genSessionCommand :: Int -> Gen Session.Command

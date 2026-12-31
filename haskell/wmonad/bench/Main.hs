@@ -24,14 +24,14 @@ import Test.Tasty.HUnit (testCase, (@?=))
 import WMonad.Core.Layout (arrange, defaultTiling, stayPut, tall)
 import WMonad.Core.Layout qualified as Layout
 import WMonad.Core.Model (Model, resizeTagMaster, tagIds)
-import WMonad.Core.Model.Stored (modelLayouts)
+import WMonad.Core.Model.Base (modelLayouts)
 import WMonad.Core.Model.Tag (NameError)
 import WMonad.Protocol.Generated.Outputs (Rect (Rect, rectHeight, rectWidth, rectX, rectY))
 import WMonad.Protocol.Generated.Session (
     Command (CommandSetBorder, CommandSetGeometry),
     Event (EventWindowOpened),
-    ManageFinish (ManageFinish, manageFinishCommands, manageFinishSeq),
-    ManageStart (ManageStart, manageStartEvents, manageStartNow, manageStartSeq),
+    ManageFinish (ManageFinish, manageFinishCommands, manageFinishSavedState, manageFinishSeq),
+    ManageStart (ManageStart, manageStartEvents, manageStartNow, manageStartSavedState, manageStartSeq),
     frameCap,
  )
 import WMonad.Protocol.Generated.Windows (
@@ -109,6 +109,7 @@ start n =
         { manageStartSeq = 9
         , manageStartNow = 120000
         , manageStartEvents = map opened [1 .. n]
+        , manageStartSavedState = Nothing
         }
   where
     opened window =
@@ -129,6 +130,7 @@ finish n =
     ManageFinish
         { manageFinishSeq = 9
         , manageFinishCommands = concatMap commands [1 .. n]
+        , manageFinishSavedState = Nothing
         }
   where
     commands window =

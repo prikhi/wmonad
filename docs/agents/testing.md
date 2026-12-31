@@ -1,6 +1,6 @@
 # Testing
 
-Read this before you write, fix or speed up a test or a benchmark. Paths and
+Read this before you write, fix or speed up a test. Paths and
 tools here are the design. Where the code differs, the code and `just` are the
 truth.
 
@@ -58,6 +58,10 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
   (`hub::waits_x`): a name that matches no test runs nothing and exits 0.
 - No sleeps and no wall clock in tests: use the fake clock and the seeded
   generator.
+- A coverage floor (hedgehog's `cover`) never fails by the draw alone.
+  Measure its rate with `--hedgehog-tests 10000`. Then pick a floor that a
+  run of 100 cases misses less than once in 100,000 runs, by the binomial
+  odds: a rate of 17% takes a floor of 3%.
 - A test with Wayland clients of its own waits for the compositor in two
   steps. First a Wayland round trip, so the compositor has read the
   client's requests. Then the control socket's `settled`, so the WM has
@@ -113,14 +117,13 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
 - The checks' shared test support is the `check-engine-test-support`
   crate: the scripted runner, the scratch tree and a run of one entry.
   xtask's `tests/support` adds only what xtask's own tests share.
-- A test of `wmonad-comp` or `wmonad-compositor` starts a fake WM only
-  from `wmonad-test-support`'s `FakeWmProgram::command`. A fake that a
-  compositor binary starts comes from `FakeWmProgram::command_under_child`,
-  and the test starts that compositor through `Binary`. The kernel kills
+- A fake WM that a compositor binary starts comes from
+  `FakeWmProgram::command_under_child`, and the test starts that
+  compositor through `Binary`. The kernel kills
   a fake when the thread that started it ends. It kills `Binary`'s
   compositor, with its fakes, when the test's thread that started it ends.
-  Start a `command` fake from the test's own thread or the event loop's,
-  and `Binary` from the test's own thread.
+  Start a `FakeWmProgram::command` fake from the test's own thread or the
+  event loop's, and `Binary` from the test's own thread.
 - Tests read logs and diagnostics as typed records through the shared
   capture, never by parsing rendered output.
 - A test that can time out reports how far it got. It records its progress,
@@ -135,15 +138,34 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
   from mocks, synthetic traces or the scripted test environment, and
   every committed trace says `source: synthetic` in its header.
 
+## Stress runs
+
+CI on a pull request runs each test that the pull request adds or changes
+30 more times, inside the Nix test builds. A test still running after 30
+seconds is ended and fails its run. No new run starts once 2 minutes have passed, counted apart for
+the Rust and the Haskell tests. A failure names the test and its run.
+
+- `xtask changed-tests BASE` lists the tests. A Rust test counts when the
+  branch edits its function, its attributes or the comments right above
+  it. A helper that a Rust test calls does not count. An ignored Rust test
+  is not run.
+- A tasty test counts when the branch edits its entry, or a top-level
+  binding named on the line of its label. The entry applies a function to
+  the label, such as `testCase`. That function's name starts with `test`
+  or `golden`, or ends in `Golden`, `Test` or `Property`, or the test
+  does not count. Neither does a tasty test whose label is built at run
+  time.
+- To run the loop yourself, write that list to a file and run
+  `nix flake check --override-input stress-tests path:FILE`.
+
 ## Time budgets
 
-- `checks/test-budgets.toml` gives each tier a time budget.
-  `just check-fast`, `just test-rust` and `just test-hs` fail when a run
-  takes more than 150% of it. Fix the slow tests, or move them to a later
-  tier. Raise a budget only in a pull request that says why.
+- Raise a budget in `checks/test-budgets.toml` only in a pull request that
+  says why.
 - A property sets at most `max-cases` cases in its source
-  (`xtask check property-caps`). Raise the count for a long run from outside:
-  `PROPTEST_CASES` or `--hedgehog-tests`.
+  (`xtask check property-caps`), a number in `checks/test-budgets.toml`.
+  Raise the count for a long run from outside: `PROPTEST_CASES` or
+  `--hedgehog-tests`.
 - CI caches the Nix store in the GitHub Actions cache, which holds 10 GB.
   Only master saves it, once per commit, and keeps only its newest.
   An eviction or cache-size error in a CI log is the signal to file an
@@ -151,40 +173,8 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
 
 ## Measuring
 
-Coverage and benchmarks are measured, and neither is a target: a number
-is a signal for the reviewer, and nobody reshapes code to move it. A
-target, if one is ever set, comes after the numbers have been watched for
-a while.
-
-- Coverage: hpc for Haskell and `cargo llvm-cov` for Rust, with the
-  change against `master` reported on each pull request. `just coverage`
-  measures it, and `just coverage-compare BASE` shows the totals of
-  `BASE` and of the branch.
-- Benchmarks: every hot path has one. The hot paths are a manage cycle, layouts
-  over many windows, codec encode and decode, and the log path. A manage cycle
-  is the compositor sending a batch of events and the WM answering with
-  commands. Use `tasty-bench` in Haskell and `tango-bench` in Rust, with
-  the change against `master` reported on each pull request. `just bench`
-  runs every benchmark, and `just bench-compare BASE` compares them with
-  those of `BASE`.
-- The report: on each pull request that changes code or its build, CI's
-  `report` job writes `just pr-report` against the base. It posts it as
-  one comment, which each push updates, and on a fork's pull request it
-  shows it only in the job summary. Nothing in it fails CI. When to read
-  it: `commits-and-prs.md`, "The owner's agents".
-- Noise: each benchmark comparison first compares the base with itself,
-  on the same machine. A change no larger than that noise is no change.
-- A benchmark that cannot run fails the run. In Haskell, a `testCase`
-  before the benchmarks in the same `defaultMain` checks what they measure.
-  In Rust, check the setup and each measured call that can fail through the
-  assertion library (above). Make the hint of a measured call before the
-  measuring starts, so the call allocates nothing for it. A tango bench
-  binary cannot run under the test runner: a Rust bench target sets `test =
-  false` in its `Cargo.toml`, and the Rust flake check runs each benchmark
-  once.
-- tango may build a benchmark more than once. Make its state inside the
-  function that `benchmark_fn` takes, and stop any thread it starts when
-  that state is dropped.
+Writing a benchmark and reading CI's report on a pull request are in
+`benchmarks.md`.
 
 ## Turning a bug into a test
 

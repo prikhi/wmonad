@@ -12,8 +12,11 @@
 
 mod follower;
 mod protocol;
+mod replies;
+pub(crate) mod trace;
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, Permissions};
 use std::io::{self, Read, Write};
@@ -28,7 +31,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::net::sockopt::socket_peercred;
 use serde_json::{Value, json};
+use smithay::reexports::calloop::channel;
 use smithay::reexports::calloop::generic::Generic;
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{
     Interest, LoopHandle, Mode, PostAction, Readiness, RegistrationToken,
 };
@@ -36,11 +41,13 @@ use thiserror::Error;
 use tracing::{debug, info, warn};
 
 use self::follower::SocketFollower;
-use self::protocol::{LogLevel, MAX_LINE, Refusal, Request};
+use self::protocol::{MAX_LINE, Refusal, Request};
+use self::replies::reply;
+use self::trace::{TraceError, TraceSnapshot, refusal as trace_refusal, write_trace_file};
 use crate::log::{Directives, Follow, FollowError, FollowerId};
 use crate::nonblocking::{self, Got, Sent};
 use crate::private_dir::{Existing, Parents, PrivateDirError, private_dir};
-use crate::state::{Comp, Session};
+use crate::state::Session;
 use crate::wm::log_relay::LOWERED_NOTE;
 
 /// The most replies, in bytes, that wait for a client to read them. A
@@ -50,6 +57,11 @@ const MAX_BACKLOG: usize = 1024 * 1024;
 
 /// The most control clients connected at once.
 const MAX_CLIENTS: usize = 128;
+
+/// The most reads of a client's socket in one dispatch of the event loop,
+/// so a client that never stops writing cannot hold the loop. The rest is
+/// read in a later dispatch.
+const READS_PER_DISPATCH: usize = 64;
 
 /// Why the control socket could not start.
 #[derive(Debug, Error)]
@@ -242,8 +254,10 @@ fn admit(
         input: Vec::new(),
         output: Vec::new(),
         closing: false,
-        waiting: false,
+        pending: None,
         slot: Some(Slot::take(clients)),
+        token: None,
+        resuming: false,
     }));
     let served = Rc::clone(&client);
     let added = handle.insert_source(
@@ -254,7 +268,10 @@ fn admit(
         },
     );
     match added {
-        Ok(_) => debug!("control client connected"),
+        Ok(token) => {
+            client.borrow_mut().token = Some(token);
+            debug!("control client connected");
+        }
         Err(err) => warn!(err = %err.error, "could not serve a control client"),
     }
 }
@@ -289,6 +306,16 @@ impl Drop for Slot {
     }
 }
 
+/// Why a client's reply waits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pending {
+    /// A `settled` request waits for the compositor to settle.
+    Settled,
+    /// A `dump-trace` request writes its file on a thread, or waits for
+    /// the dump before it to be written.
+    Dump,
+}
+
 /// A connected client: what it sent that has no newline yet, and the
 /// replies it has not read.
 struct Client {
@@ -300,12 +327,18 @@ struct Client {
     output: Vec<u8>,
     /// The client hung up or was refused. Close once the replies are out.
     closing: bool,
-    /// A `settled` request waits for its reply. The lines after it wait
-    /// too, so the replies keep the order of the requests.
-    waiting: bool,
+    /// A reply waits for the compositor to settle or for a dump's
+    /// file, or the one before it, to be written. The lines after it wait too, so the replies
+    /// keep the order of the requests.
+    pending: Option<Pending>,
     /// The client's place among the connected ones, until a log follower
     /// takes the connection over.
     slot: Option<Slot>,
+    /// The client's event source, which a later dispatch's read removes
+    /// when the client is done.
+    token: Option<RegistrationToken>,
+    /// A later dispatch reads on, since this one read as much as it may.
+    resuming: bool,
 }
 
 impl Drop for Client {
@@ -316,17 +349,40 @@ impl Drop for Client {
     }
 }
 
-/// What a request comes to: a reply, or a log follower that takes the
-/// connection over.
+/// What a request comes to: a reply, a log follower that takes the
+/// connection over, a trace dump that writes on a thread, or a dump that
+/// waits for the one writing.
 enum Outcome {
     Reply(Value),
     Follow(Follow, Option<Directives>),
+    Dump(TraceSnapshot, PathBuf),
+    DumpWaits,
 }
 
 /// The control clients whose `settled` request waits for the compositor to
 /// settle.
 #[derive(Default)]
 pub(crate) struct Settling(Vec<Weak<RefCell<Client>>>);
+
+/// The control clients whose `dump-trace` waits for the dump writing,
+/// oldest first. Each has at most one, since its later lines wait behind
+/// it, so the queue is bounded by the clients.
+#[derive(Debug, Default)]
+pub(crate) struct DumpQueue(VecDeque<Weak<RefCell<Client>>>);
+
+/// Start the dump of the oldest waiting client, once no dump writes. A
+/// client that hung up is skipped, and so is one whose dump is answered
+/// at once, as one that finds no folder is.
+fn start_waiting_dump(session: &mut Session) {
+    while !session.comp.trace.writing {
+        let Some(waiter) = session.comp.trace.waiting.0.pop_front() else {
+            return;
+        };
+        if let Some(client) = waiter.upgrade() {
+            client.borrow_mut().take_turn(&waiter, session);
+        }
+    }
+}
 
 /// Answer each control client whose `settled` request waits, once the
 /// compositor has settled. The event loop calls this after each turn.
@@ -355,7 +411,7 @@ impl Client {
         }
         // A reply that waits for a client gone for good would hold its
         // place among the clients for as long as the WM takes.
-        if self.waiting && self.closing && hung_up(&stream) {
+        if self.pending.is_some() && self.closing && hung_up(&stream) {
             debug!("dropped a control client that hung up while its reply waited");
             return PostAction::Remove;
         }
@@ -379,7 +435,7 @@ impl Client {
 
     /// Whether the client hung up or was refused, and every reply is out.
     const fn done(&self) -> bool {
-        self.closing && !self.waiting && self.output.is_empty()
+        self.closing && self.pending.is_none() && self.output.is_empty()
     }
 
     /// Answer the `settled` request that waits, now that the compositor
@@ -387,10 +443,10 @@ impl Client {
     /// the client can take. A client that is done closes on its next event,
     /// which its read of the reply brings, as that frees room to write.
     fn settle(&mut self, me: &Weak<RefCell<Self>>, session: &mut Session) {
-        if !self.waiting {
+        if self.pending != Some(Pending::Settled) {
             return;
         }
-        self.waiting = false;
+        self.pending = None;
         self.queue(&json!({"reply": "settled"}));
         self.answer_input(me, session);
         let stream = Rc::clone(&self.stream);
@@ -399,7 +455,11 @@ impl Client {
         self.flush(&stream).ok();
     }
 
-    /// Read until the socket is empty, answering each whole line.
+    /// Read until the socket is empty, answering each whole line, but at
+    /// most [`READS_PER_DISPATCH`] times: then a later dispatch reads on,
+    /// since the edge-triggered source would not fire again for what is
+    /// left. Stop early once the unread replies pass [`MAX_BACKLOG`]: the
+    /// caller flushes them, and drops the client if they still pass it.
     fn read(
         &mut self,
         stream: &UnixStream,
@@ -407,7 +467,10 @@ impl Client {
         session: &mut Session,
     ) -> io::Result<()> {
         let mut buf = [0; 4096];
-        while !self.closing {
+        for _ in 0..READS_PER_DISPATCH {
+            if self.closing || self.output.len() > MAX_BACKLOG {
+                break;
+            }
             match nonblocking::read(stream, &mut buf) {
                 Ok(Got::End) => {
                     self.closing = true;
@@ -431,7 +494,51 @@ impl Client {
                 }
             }
         }
+        if !self.closing {
+            self.read_on(me);
+        }
         Ok(())
+    }
+
+    /// Read on in a later dispatch of the event loop, as if the socket
+    /// were readable again, and remove the client's source if that read
+    /// finds it done. An immediate timer wakes the loop for it, as an idle
+    /// callback would not.
+    fn read_on(&mut self, me: &Weak<RefCell<Self>>) {
+        if std::mem::replace(&mut self.resuming, true) {
+            return;
+        }
+        let me = Weak::clone(me);
+        let handle = self.handle.clone();
+        let added = self
+            .handle
+            .insert_source(Timer::immediate(), move |_, (), session| {
+                let Some(client) = me.upgrade() else {
+                    return TimeoutAction::Drop;
+                };
+                let readable = Readiness {
+                    readable: true,
+                    writable: true,
+                    error: false,
+                };
+                let action = {
+                    let mut client = client.borrow_mut();
+                    client.resuming = false;
+                    client.ready(&me, readable, session)
+                };
+                if matches!(action, PostAction::Remove) {
+                    let token = client.borrow_mut().token.take();
+                    if let Some(token) = token {
+                        handle.remove(token);
+                    }
+                }
+                TimeoutAction::Drop
+            });
+        if let Err(err) = added {
+            // The rest waits for the client's next write.
+            warn!(err = %err.error, "could not read on from a control client later");
+            self.resuming = false;
+        }
     }
 
     /// Answer every whole line in the input, then, once the client hung
@@ -439,13 +546,23 @@ impl Client {
     /// unfinished line is too long. A reply that waits holds the lines
     /// after it.
     fn answer_input(&mut self, me: &Weak<RefCell<Self>>, session: &mut Session) {
-        while !self.waiting
-            && let Some(end) = self.input.iter().position(|byte| *byte == b'\n')
+        // Lines are read by a cursor and drained once, so a read of many
+        // short lines costs its length, not its length squared.
+        let mut start = 0;
+        while self.pending.is_none()
+            && let Some(len) = self.input[start..].iter().position(|byte| *byte == b'\n')
         {
-            let line: Vec<u8> = self.input.drain(..=end).collect();
-            self.answer(&line[..end], me, session);
+            let line = self.input[start..start + len].to_vec();
+            start += len + 1;
+            self.answer(&line, me, session);
+            // A refusal or a follower clears what is left.
+            if self.input.is_empty() {
+                start = 0;
+                break;
+            }
         }
-        if self.waiting {
+        self.input.drain(..start);
+        if self.pending.is_some() {
             return;
         }
         if self.input.len() > MAX_LINE || (self.closing && !self.input.is_empty()) {
@@ -463,7 +580,7 @@ impl Client {
         let reply = match Request::decode(line) {
             Ok(Request::Settled) if !session.comp.settled() => {
                 debug!("control request: settled, which waits for the WM");
-                self.waiting = true;
+                self.pending = Some(Pending::Settled);
                 session.comp.settling.0.push(Weak::clone(me));
                 return;
             }
@@ -478,6 +595,26 @@ impl Client {
                             refusal.reply()
                         }
                     },
+                    Outcome::Dump(snapshot, dir) => {
+                        match self.start_dump(me, snapshot, dir, session) {
+                            Ok(()) => return,
+                            Err(refusal) => refusal,
+                        }
+                    }
+                    Outcome::DumpWaits => {
+                        debug!("control request: dump-trace, which waits for the dump writing");
+                        self.pending = Some(Pending::Dump);
+                        // A waiter that hung up leaves its place: drop it,
+                        // so the queue stays bounded by the clients.
+                        session
+                            .comp
+                            .trace
+                            .waiting
+                            .0
+                            .retain(|waiter| waiter.strong_count() > 0);
+                        session.comp.trace.waiting.0.push_back(Weak::clone(me));
+                        return;
+                    }
                 }
             }
             Err(refusal) => {
@@ -540,6 +677,100 @@ impl Client {
         }
         self.closing = true;
         self.input.clear();
+        Ok(())
+    }
+
+    /// Start the dump that waited for another, now that its turn has
+    /// come: its snapshot is of the ring as it stands now. A dump that
+    /// cannot start is answered at once, then the lines behind it.
+    fn take_turn(&mut self, me: &Weak<RefCell<Self>>, session: &mut Session) {
+        if self.pending != Some(Pending::Dump) {
+            return;
+        }
+        let refusal = match session.comp.begin_dump() {
+            Ok((snapshot, dir)) => match self.start_dump(me, snapshot, dir, session) {
+                Ok(()) => return,
+                Err(refusal) => refusal,
+            },
+            Err(err) => trace_refusal(&err),
+        };
+        self.pending = None;
+        self.queue(&refusal);
+        self.answer_input(me, session);
+        let stream = Rc::clone(&self.stream);
+        // A failed write shows again on the client's next event, which
+        // ends it.
+        self.flush(&stream).ok();
+    }
+
+    /// Write `snapshot` to `dir` on a thread, then reply with the file's
+    /// path. The event loop never waits on the file: recording goes on
+    /// while the thread writes, and the reply comes on a later turn. The
+    /// replies to the lines after the request wait for it, so they keep
+    /// the order of the requests. Once it replies, the oldest dump that
+    /// waits for it starts. A dump that cannot start returns its refusal.
+    fn start_dump(
+        &mut self,
+        me: &Weak<RefCell<Self>>,
+        snapshot: TraceSnapshot,
+        dir: PathBuf,
+        session: &mut Session,
+    ) -> Result<(), Value> {
+        let (sender, receiver) = channel::sync_channel(1);
+        let me = Weak::clone(me);
+        let mut answered = false;
+        let inserted = self.handle.insert_source(
+            receiver,
+            move |event: channel::Event<Result<PathBuf, TraceError>>, (), later: &mut Session| {
+                let Some(written) = dump_answer(event, &mut answered) else {
+                    return;
+                };
+                later.comp.trace.writing = false;
+                // The next dump starts before this client's later lines
+                // are read, so a dump they ask for waits behind it.
+                start_waiting_dump(later);
+                let reply = match written {
+                    Ok(path) => {
+                        info!(path = %path.display(), "wrote a flight-recorder trace");
+                        json!({"reply": "dump-trace", "path": path.to_string_lossy()})
+                    }
+                    Err(err) => {
+                        warn!(%err, "could not write a flight-recorder trace");
+                        trace_refusal(&err)
+                    }
+                };
+                let Some(client) = me.upgrade() else {
+                    return;
+                };
+                let mut client = client.borrow_mut();
+                client.pending = None;
+                client.queue(&reply);
+                client.answer_input(&me, later);
+                // This source runs apart from the client's own, so flush
+                // what was queued instead of waiting for its next event.
+                let stream = Rc::clone(&client.stream);
+                client.flush(&stream).ok();
+            },
+        );
+        if let Err(err) = inserted {
+            session.comp.trace.writing = false;
+            return Err(trace_refusal(&TraceError::Write {
+                path: dir,
+                source: io::Error::other(err.error.to_string()),
+            }));
+        }
+        self.pending = Some(Pending::Dump);
+        let writer = std::thread::Builder::new()
+            .name("wmonad-trace".to_owned())
+            .spawn(move || {
+                // The reply's source is gone only when the compositor is.
+                let _sent = sender.send(write_trace_file(&dir, &snapshot));
+            });
+        // A writer that never started drops its sender, and the reply's
+        // source answers the dump as stopped.
+        if let Err(err) = writer {
+            warn!(%err, "could not start the flight-recorder trace's writer");
+        }
         Ok(())
     }
 
@@ -637,100 +868,20 @@ fn discard_input(mut stream: &UnixStream) {
     }
 }
 
-/// Carry out `request` and return what it comes to.
-fn reply(request: Request, comp: &mut Comp) -> Outcome {
-    Outcome::Reply(match request {
-        Request::Version => comp.version(),
-        Request::Quit => {
-            info!("quit requested on the control socket, ending the session");
-            comp.loop_signal.stop();
-            json!({"reply": "quit"})
-        }
-        Request::DumpState => comp.dump_state(),
-        // Only a compositor that has settled gets here: one that has not
-        // holds the request until it has.
-        Request::Settled => json!({"reply": "settled"}),
-        Request::LogLevel(change) => comp.log_level(&change),
-        Request::Log(how, filter) => return Outcome::Follow(how, filter),
-    })
-}
-
-impl Comp {
-    /// The `version` reply: the compositor's version, and the joined WM's
-    /// protocol version, as its hello agreed, and its build, as its hello
-    /// named it; the WM's part is `null` while no WM is joined.
-    fn version(&self) -> Value {
-        let wm = self.joined_wm().map(|session| {
-            let ack = session.ack();
-            json!({
-                "protocol": format!("{}.{}", ack.major, ack.minor),
-                "build": session.build(),
-            })
-        });
-        json!({"reply": "version", "compositor": env!("CARGO_PKG_VERSION"), "wm": wm})
-    }
-
-    /// The `log-level` reply: the live filter after the change.
-    fn log_level(&mut self, change: &LogLevel) -> Value {
-        let Some(filter) = &self.log_filter else {
-            return json!({
-                "error": "no-log-filter",
-                "message": "this compositor did not start the process's logging, so it has no live filter",
-            });
-        };
-        let now = match change {
-            LogLevel::Show => filter.current(),
-            LogLevel::Set(directives) => match filter.change(directives) {
-                Ok(now) => {
-                    info!(directives = %now, "log filter changed on the control socket");
-                    self.reset_flood();
-                    self.send_wm_log_filter();
-                    now
-                }
-                Err(err) => return Refusal::Directive(err).reply(),
-            },
-            LogLevel::Reset => {
-                let now = filter.reset();
-                info!(directives = %now, "log filter reset on the control socket");
-                self.reset_flood();
-                self.send_wm_log_filter();
-                now
-            }
-        };
-        json!({"reply": "log-level", "directives": now.to_string()})
-    }
-
-    /// The `dump-state` reply: each output and each window with its place
-    /// and size in the global space.
-    fn dump_state(&self) -> Value {
-        let outputs: Vec<Value> = self
-            .held_outputs()
-            .into_iter()
-            .map(|output| json!({"name": output.name, "geometry": output.place.map(rectangle)}))
-            .collect();
-        let windows: Vec<Value> = self
-            .held_windows()
-            .into_iter()
-            .map(|window| {
-                json!({
-                    "app_id": window.app_id,
-                    "title": window.title,
-                    "geometry": window.place.map(rectangle),
-                })
-            })
-            .collect();
-        json!({"reply": "dump-state", "outputs": outputs, "windows": windows})
-    }
-}
-
-/// A rectangle as `{"x","y","width","height"}`.
-fn rectangle<K>(rect: smithay::utils::Rectangle<i32, K>) -> Value {
-    json!({
-        "x": rect.loc.x,
-        "y": rect.loc.y,
-        "width": rect.size.w,
-        "height": rect.size.h,
-    })
+/// What a dump's reply source answers for `event`, once: the writer's
+/// result, or a refusal when the writer ended with none, as one that never
+/// started or that panicked leaves. `answered` says a reply went out.
+fn dump_answer(
+    event: channel::Event<Result<PathBuf, TraceError>>,
+    answered: &mut bool,
+) -> Option<Result<PathBuf, TraceError>> {
+    let written = match event {
+        channel::Event::Msg(written) => written,
+        channel::Event::Closed if !*answered => Err(TraceError::Stopped),
+        channel::Event::Closed => return None,
+    };
+    *answered = true;
+    Some(written)
 }
 
 #[cfg(test)]
@@ -738,6 +889,31 @@ mod tests {
     use super::*;
     use smithay::reexports::calloop::EventLoop;
     use test_assert::{assert_matches, assert_ok};
+
+    #[test]
+    fn a_dump_whose_writer_ends_with_no_result_is_answered_once() {
+        let mut answered = false;
+        let first = dump_answer(channel::Event::Closed, &mut answered);
+        test_assert::assert_matches!(
+            "the answer to a writer that never sent",
+            first,
+            Some(Err(TraceError::Stopped))
+        );
+        assert_eq!(
+            dump_answer(channel::Event::Closed, &mut answered).map(|_| ()),
+            None
+        );
+        // The positive control: a writer that sent is answered with what it
+        // sent, and its end after that answers nothing.
+        let mut sent = false;
+        let path = PathBuf::from("/traces/trace-1.wmtrace");
+        let reply = dump_answer(channel::Event::Msg(Ok(path.clone())), &mut sent);
+        assert_eq!(reply.map(Result::ok), Some(Some(path)));
+        assert_eq!(
+            dump_answer(channel::Event::Closed, &mut sent).map(|_| ()),
+            None
+        );
+    }
 
     /// A connected client end, with the server end admitted for `uid`.
     /// Returns the client end and the client count.

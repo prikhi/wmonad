@@ -172,7 +172,7 @@ data LogBatch = LogBatch
     -- ^ The records, oldest first.
     , logBatchDropped :: !Word64
     {- ^ How many records the WM dropped since its last batch, because its
-    queue was full.
+    queue was full or a record was too big to send even cut.
     -}
     , logBatchFilterGeneration :: !Word64
     -- ^ The generation of the filter the records were made under.
@@ -322,6 +322,12 @@ instance Wire.Wire LogValue where
         3 -> Just (LogValueUint <$> Wire.decodeWire)
         4 -> Just (LogValueFlag <$> Wire.decodeWire)
         _ -> Nothing
+
+instance Wire.Since LogValue where
+    since (LogValueText _) = 0
+    since (LogValueInt _) = 0
+    since (LogValueUint _) = 0
+    since (LogValueFlag _) = 0
 
 -- | Where in the source a record was made.
 type LogLocation :: Type

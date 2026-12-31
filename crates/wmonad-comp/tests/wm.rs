@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use test_assert::{assert_elem, assert_exit, assert_not_elem, assert_starts_with, assert_that};
 use wmonad_comp::wm::{Wm, WmOutput};
+use wmonad_test_support::process::stdout_text;
 use wmonad_test_support::wm::{FakeWmProgram, version};
 
 /// How long a read on the WM's socket may wait for the shell child.
@@ -46,11 +47,7 @@ fn child_fd_links(stdin: Stdio) -> Vec<String> {
         .output()
         .expect("run the listing child");
     assert_exit!("the listing child", 0, &output);
-    String::from_utf8(output.stdout)
-        .expect("utf-8 listing")
-        .lines()
-        .map(str::to_owned)
-        .collect()
+    stdout_text(&output).lines().map(str::to_owned).collect()
 }
 
 /// Start the fake as the compositor starts a WM, with its output the
@@ -183,8 +180,5 @@ fn waits_a_fake_wm_whose_parent_is_not_the_test_exits_at_once() {
         .output()
         .expect("run the fake under a shell");
     assert_exit!("the shell that started the fake", 0, &output);
-    assert_eq!(
-        String::from_utf8(output.stdout).expect("utf-8 output"),
-        "fake exited 0\n"
-    );
+    assert_eq!(stdout_text(&output), "fake exited 0\n");
 }

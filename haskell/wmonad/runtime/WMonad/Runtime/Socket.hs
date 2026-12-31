@@ -1,3 +1,4 @@
+{-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RoleAnnotations #-}
 {-# LANGUAGE TypeFamilies #-}
 
@@ -16,6 +17,7 @@ the design.
 module WMonad.Runtime.Socket (
     -- * Taking the socket over
     AdoptError (..),
+    adoptMessage,
     adoptSocket,
 
     -- * The socket as an effect
@@ -42,10 +44,13 @@ import Control.Concurrent (ThreadId)
 import Control.Concurrent.STM (TBQueue, TQueue, TVar, atomically, lengthTBQueue, modifyTVar', newTBQueueIO, newTQueueIO, newTVarIO, readTQueue, readTVar, writeTBQueue, writeTQueue, writeTVar)
 import Control.Exception (IOException, SomeException)
 import Control.Exception qualified as Exception
+import Control.Monad ((<=<))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.Functor (($>))
 import Data.Kind (Type)
+import Data.Text (Text)
+import Data.Text qualified as Text
 import Effectful (Dispatch (Dynamic), DispatchOf, Eff, Effect, IOE, liftIO, (:>))
 import Effectful.Concurrent (Concurrent, forkIO)
 import Effectful.Dispatch.Dynamic (interpret_, reinterpret_, send)
@@ -70,6 +75,7 @@ import System.Posix.IO (
  )
 import System.Posix.Process (exitImmediately)
 import System.Posix.Types (Fd (Fd))
+import WMonad.Runtime.Console (sayWhyItExits)
 
 -- | Why the WM could not take over its socket.
 type AdoptError :: Type
@@ -83,6 +89,18 @@ data AdoptError
     | -- | The socket could not be moved off standard input.
       CannotMove IOException
     deriving stock (Show)
+
+{- | What a WM that could not take its socket over reports before it exits:
+the fact, and what to do next.
+-}
+adoptMessage :: AdoptError -> Text
+adoptMessage err = case err of
+    StdinNotASocket -> "standard input is not the compositor's socket: this program is a wmonad WM, which the compositor starts. Start a session with `wmonad --nested` on X11, and it starts this WM."
+    CannotInspect why -> "standard input could not be inspected: " <> exception why <> ". Restart the session if it happens again."
+    CannotMove why -> "the compositor's socket could not be moved off standard input: " <> exception why <> ". Restart the session if it happens again."
+  where
+    exception :: IOException -> Text
+    exception = Text.pack . Exception.displayException
 
 {- | Take over the compositor's socket from standard input. Call it once,
 at the start of @main@, before any other code reads standard input or
@@ -250,18 +268,19 @@ the handler, in order.
 
 When the compositor closes its end, or exits, the thread ends the whole
 WM process at once, even while other threads still run. The exit code is
-0 on end of file, and 1 when the read fails or the handler throws, so the
-WM never keeps running without its reader.
+0 on end of file, and 1 when the read fails or the handler throws, after
+one stderr line that says why, so the WM never keeps running without its
+reader.
 -}
 forkReader ::
     (Concurrent :> es, IOE :> es, WmSocket :> es) =>
     (ByteString -> Eff es ()) ->
     Eff es ThreadId
 forkReader handle =
-    forkIO (try loop >>= liftIO . exitImmediately . either failed id)
+    forkIO (try loop >>= liftIO . (exitImmediately <=< either failed pure))
   where
-    failed :: SomeException -> ExitCode
-    failed _ = ExitFailure 1
+    failed :: SomeException -> IO ExitCode
+    failed err = sayWhyItExits ("reading the compositor's socket failed: " <> Text.pack (Exception.displayException err) <> ". `wmonad log` shows what the compositor did next.") $> ExitFailure 1
     loop = receive >>= maybe (pure ExitSuccess) (\bytes -> handle bytes *> loop)
 
 -- | The most bytes one read takes from the socket.

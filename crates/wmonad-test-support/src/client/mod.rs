@@ -19,26 +19,30 @@ use std::time::{Duration, Instant};
 
 use rustix::io::{FdFlags, fcntl_setfd};
 use test_assert::{assert_ok, assert_some, hint};
+use wayland_client::DispatchError;
 use wayland_client::backend::WaylandError;
 use wayland_client::backend::protocol::ProtocolError;
 use wayland_client::protocol::{
-    wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_registry, wl_seat, wl_shm, wl_shm_pool,
-    wl_surface,
+    wl_buffer, wl_callback, wl_compositor, wl_data_offer, wl_keyboard, wl_registry, wl_seat,
+    wl_shm, wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum};
-use wayland_client::{DispatchError, event_created_child};
 use wayland_protocols::wp::presentation_time::client::{wp_presentation, wp_presentation_feedback};
-use wayland_protocols::wp::primary_selection::zv1::client::{
-    zwp_primary_selection_device_manager_v1 as primary_manager,
-    zwp_primary_selection_device_v1 as primary_device,
-    zwp_primary_selection_offer_v1 as primary_offer,
-    zwp_primary_selection_source_v1 as primary_source,
-};
+use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1;
 use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use wmonad_comp::headless::Headless;
 
 use crate::process::{Running, readable};
+
+mod dmabuf;
+mod output;
+mod popup;
+mod selection;
+
+pub use output::HeardOutput;
+pub use popup::OpenPopup;
+pub use selection::{Clipboard, Primary, Selection, SelectionSeen};
 
 /// A window that [`Client::open_drawn_window`] opened and drew.
 #[derive(Debug)]
@@ -80,15 +84,10 @@ pub struct Seen {
     /// How many frame callbacks came: each says the compositor drew a
     /// frame after the commit that asked for it.
     pub frames: usize,
-    /// Each primary selection offer the compositor made, with the MIME
-    /// types it offered.
-    pub primary_offers: Vec<(primary_offer::ZwpPrimarySelectionOfferV1, Vec<String>)>,
-    /// The primary selection's offer, as the last `selection` event named
-    /// it: None when there is none.
-    pub primary_selection: Option<primary_offer::ZwpPrimarySelectionOfferV1>,
-    /// Each request to send this client's primary selection: the MIME type
-    /// and the end of a pipe to write it to, oldest first.
-    pub primary_sends: Vec<(String, OwnedFd)>,
+    /// What it has seen of the primary selection.
+    pub primary: SelectionSeen<ZwpPrimarySelectionOfferV1>,
+    /// What it has seen of the clipboard.
+    pub clipboard: SelectionSeen<wl_data_offer::WlDataOffer>,
     /// The clock the compositor's presentation times are on, as its
     /// `wp_presentation` global named it.
     pub presentation_clock: Option<u32>,
@@ -98,20 +97,22 @@ pub struct Seen {
     pub last_presented: Option<Presented>,
     /// How many presentation feedbacks said their frame was discarded.
     pub discarded: usize,
+    /// What it heard of each output that [`Client::bind_outputs`] bound,
+    /// in the order of the binding.
+    pub outputs_heard: Vec<HeardOutput>,
+    /// The place each popup configure gave, relative to the popup's
+    /// parent: x, y, width and height, in order.
+    pub popup_places: Vec<(i32, i32, i32, i32)>,
+    /// The token of each reposition the compositor answered, in order.
+    pub popup_repositions: Vec<u32>,
+    /// Each buffer format the compositor said it imports as a dmabuf, as a
+    /// fourcc code, once for each `format` or `modifier` event.
+    pub dmabuf_formats: Vec<u32>,
+    /// Each pixel format `wl_shm` said it takes, in order.
+    pub shm_formats: Vec<wl_shm::Format>,
 }
 
 impl Seen {
-    /// The MIME types of the primary selection's offer: None when there is
-    /// no primary selection.
-    #[must_use]
-    pub fn primary_selection_types(&self) -> Option<&[String]> {
-        let selection = self.primary_selection.as_ref()?;
-        self.primary_offers
-            .iter()
-            .find(|(offer, _)| offer == selection)
-            .map(|(_, mimes)| mimes.as_slice())
-    }
-
     /// How many outputs it sees.
     #[must_use]
     pub fn outputs(&self) -> usize {
@@ -249,8 +250,9 @@ impl Dispatch<wl_callback::WlCallback, ()> for Seen {
     }
 }
 
-wayland_client::delegate_noop!(Seen: ignore primary_manager::ZwpPrimarySelectionDeviceManagerV1);
 wayland_client::delegate_noop!(Seen: ignore wp_viewporter::WpViewporter);
+wayland_client::delegate_noop!(Seen: ignore wl_subcompositor::WlSubcompositor);
+wayland_client::delegate_noop!(Seen: ignore wl_subsurface::WlSubsurface);
 
 impl Dispatch<wp_presentation::WpPresentation, ()> for Seen {
     fn event(
@@ -301,65 +303,23 @@ impl Dispatch<wp_presentation_feedback::WpPresentationFeedback, ()> for Seen {
 }
 wayland_client::delegate_noop!(Seen: ignore wp_viewport::WpViewport);
 
-impl Dispatch<primary_device::ZwpPrimarySelectionDeviceV1, ()> for Seen {
+impl Dispatch<wl_shm::WlShm, ()> for Seen {
     fn event(
         state: &mut Self,
-        _: &primary_device::ZwpPrimarySelectionDeviceV1,
-        event: primary_device::Event,
+        _: &wl_shm::WlShm,
+        event: wl_shm::Event,
         (): &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        match event {
-            primary_device::Event::DataOffer { offer } => {
-                state.primary_offers.push((offer, Vec::new()));
-            }
-            primary_device::Event::Selection { id } => state.primary_selection = id,
-            _ => {}
-        }
-    }
-
-    event_created_child!(Seen, primary_device::ZwpPrimarySelectionDeviceV1, [
-        primary_device::EVT_DATA_OFFER_OPCODE => (primary_offer::ZwpPrimarySelectionOfferV1, ()),
-    ]);
-}
-
-impl Dispatch<primary_offer::ZwpPrimarySelectionOfferV1, ()> for Seen {
-    fn event(
-        state: &mut Self,
-        proxy: &primary_offer::ZwpPrimarySelectionOfferV1,
-        event: primary_offer::Event,
-        (): &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let primary_offer::Event::Offer { mime_type } = event
-            && let Some((_, mimes)) = state
-                .primary_offers
-                .iter_mut()
-                .find(|(known, _)| known == proxy)
+        if let wl_shm::Event::Format {
+            format: WEnum::Value(format),
+        } = event
         {
-            mimes.push(mime_type);
+            state.shm_formats.push(format);
         }
     }
 }
-
-impl Dispatch<primary_source::ZwpPrimarySelectionSourceV1, ()> for Seen {
-    fn event(
-        state: &mut Self,
-        _: &primary_source::ZwpPrimarySelectionSourceV1,
-        event: primary_source::Event,
-        (): &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let primary_source::Event::Send { mime_type, fd } = event {
-            state.primary_sends.push((mime_type, fd));
-        }
-    }
-}
-
-wayland_client::delegate_noop!(Seen: ignore wl_shm::WlShm);
 wayland_client::delegate_noop!(Seen: ignore wl_shm_pool::WlShmPool);
 wayland_client::delegate_noop!(Seen: ignore wl_buffer::WlBuffer);
 wayland_client::delegate_noop!(Seen: ignore wl_compositor::WlCompositor);
@@ -593,12 +553,6 @@ impl Client {
         Ok(())
     }
 
-    /// Take the requests to send this client's primary selection that came
-    /// so far, oldest first, each with the end of a pipe to write it to.
-    pub fn take_primary_sends(&mut self) -> Vec<(String, OwnedFd)> {
-        std::mem::take(&mut self.seen.primary_sends)
-    }
-
     /// The handle that a request which makes an object, such as
     /// `create_surface`, takes, so that the object's events reach this
     /// client's [`Seen`].
@@ -667,17 +621,38 @@ impl Client {
         &self,
         app_id: Option<&str>,
     ) -> (wl_surface::WlSurface, xdg_toplevel::XdgToplevel) {
+        let (surface, _, toplevel) = self.create_xdg_toplevel(app_id);
+        (surface, toplevel)
+    }
+
+    /// [`Client::create_toplevel`], with the toplevel's xdg surface too.
+    #[track_caller]
+    fn create_xdg_toplevel(
+        &self,
+        app_id: Option<&str>,
+    ) -> (
+        wl_surface::WlSurface,
+        xdg_surface::XdgSurface,
+        xdg_toplevel::XdgToplevel,
+    ) {
+        let (surface, xdg) = self.create_xdg_surface();
+        let toplevel = xdg.get_toplevel(&self.queue.handle(), ());
+        if let Some(app_id) = app_id {
+            toplevel.set_app_id(app_id.to_owned());
+        }
+        surface.commit();
+        (surface, xdg, toplevel)
+    }
+
+    /// A new surface and its xdg surface, with no role yet.
+    #[track_caller]
+    fn create_xdg_surface(&self) -> (wl_surface::WlSurface, xdg_surface::XdgSurface) {
         let compositor: wl_compositor::WlCompositor = self.bind("wl_compositor");
         let base: xdg_wm_base::XdgWmBase = self.bind("xdg_wm_base");
         let queue = self.queue.handle();
         let surface = compositor.create_surface(&queue, ());
         let xdg = base.get_xdg_surface(&surface, &queue, ());
-        let toplevel = xdg.get_toplevel(&queue, ());
-        if let Some(app_id) = app_id {
-            toplevel.set_app_id(app_id.to_owned());
-        }
-        surface.commit();
-        (surface, toplevel)
+        (surface, xdg)
     }
 }
 

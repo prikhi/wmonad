@@ -2,7 +2,7 @@
 
 use std::ffi::OsStr;
 use std::io;
-use std::process::{Child, Command, ExitStatus};
+use std::process::{Child, Command, ExitStatus, Output};
 use std::time::Duration;
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -40,6 +40,28 @@ pub fn cleared_command(program: impl AsRef<OsStr>) -> Command {
     command
 }
 
+/// What a finished command wrote on stdout, as text.
+///
+/// # Panics
+///
+/// Panics when the stdout is not UTF-8.
+#[must_use]
+#[track_caller]
+pub fn stdout_text(output: &Output) -> String {
+    String::from_utf8(output.stdout.clone()).expect("the command's stdout is UTF-8")
+}
+
+/// What a finished command wrote on stderr, as text.
+///
+/// # Panics
+///
+/// Panics when the stderr is not UTF-8.
+#[must_use]
+#[track_caller]
+pub fn stderr_text(output: &Output) -> String {
+    String::from_utf8(output.stderr.clone()).expect("the command's stderr is UTF-8")
+}
+
 /// A child process, killed and reaped if the test ends before it exits.
 #[derive(Debug)]
 pub struct Running(Option<Child>);
@@ -56,6 +78,24 @@ impl Running {
         self.0
             .as_mut()
             .and_then(|child| child.try_wait().ok().flatten())
+    }
+
+    /// The exit status once the child exits, waiting up to `wait` for it;
+    /// none while it still runs then.
+    pub fn exited_within(&mut self, wait: Duration) -> Option<ExitStatus> {
+        if let Some(status) = self.exited() {
+            return Some(status);
+        }
+        let pid = self
+            .0
+            .as_ref()
+            .and_then(|child| i32::try_from(child.id()).ok())
+            .and_then(rustix::process::Pid::from_raw)?;
+        // The process's file descriptor turns readable when it exits.
+        if let Ok(fd) = rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::empty()) {
+            readable(&fd, wait);
+        }
+        self.exited()
     }
 
     /// The child's stdout, if it was piped and not taken already.

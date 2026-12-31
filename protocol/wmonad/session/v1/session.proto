@@ -13,6 +13,9 @@ import "wmonad/outputs/v1/outputs.proto";
 import "wmonad/windows/v1/windows.proto";
 
 option (wmonad.frame_cap) = 16777216;
+// A quarter of the frame cap, so the WM's saved state and the window
+// snapshot fit the next WM's first frame (docs/architecture.md section 4.4).
+option (wmonad.state_cap) = 4194304;
 
 // The WM's first frame: the protocol versions it speaks.
 message Hello {
@@ -124,6 +127,11 @@ message ManageStart {
   uint64 now = 2 [(wmonad.since) = 0];
   // Every event since the last cycle, in the order they happened.
   repeated Event events = 3 [(wmonad.since) = 0];
+  // The state the last WM saved, in the first cycle of a WM that joins
+  // after one saved some: opaque bytes the compositor kept for it
+  // (docs/architecture.md section 4.4). The WM reads it after the cycle's
+  // events. Absent in every later cycle.
+  optional bytes saved_state = 4 [(wmonad.since) = 2];
 }
 
 // One event of a manage cycle.
@@ -154,6 +162,10 @@ message ManageFinish {
   uint64 seq = 1 [(wmonad.since) = 0];
   // Every command, applied together in one frame.
   repeated Command commands = 2 [(wmonad.since) = 0];
+  // The WM's state after the cycle, for the next WM to read, when it
+  // differs from the state it last sent: opaque bytes the compositor keeps
+  // and never reads, at most the state cap.
+  optional bytes saved_state = 3 [(wmonad.since) = 2];
 }
 
 // One command of a manage cycle.

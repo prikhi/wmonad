@@ -1,13 +1,10 @@
 //! Input from a backend: reserved chords first, then the focused client.
+//! The pointer's surfaces are the seat's adapter's
+//! (`crate::protocols::seat`).
 
 use smithay::backend::input::InputTime;
-use smithay::backend::input::{
-    AbsolutePositionEvent, ButtonState, Event, InputBackend, InputEvent, KeyState,
-    KeyboardKeyEvent, PointerButtonEvent,
-};
-use smithay::desktop::WindowSurfaceType;
+use smithay::backend::input::{Event, InputBackend, InputEvent, KeyState, KeyboardKeyEvent};
 use smithay::input::keyboard::{FilterResult, Keycode};
-use smithay::input::pointer::{ButtonEvent, MotionEvent};
 use smithay::utils::SERIAL_COUNTER;
 use tracing::{debug, info};
 
@@ -97,60 +94,5 @@ impl Comp {
             }
             ReservedAction::RestartWm(busy) => self.restart_wm(busy),
         }
-    }
-
-    fn pointer_to<B: InputBackend, E: AbsolutePositionEvent<B>>(&mut self, event: &E) {
-        let Some(geometry) = self
-            .space
-            .outputs()
-            .next()
-            .and_then(|o| self.space.output_geometry(o))
-        else {
-            return;
-        };
-        let location = event.position_transformed(geometry.size) + geometry.loc.to_f64();
-        let under = self.space.element_under(location).and_then(|(window, at)| {
-            window
-                .surface_under(location - at.to_f64(), WindowSurfaceType::ALL)
-                .map(|(surface, offset)| (surface, (offset + at).to_f64()))
-        });
-        if let Some(pointer) = self.seat.get_pointer() {
-            let motion = MotionEvent {
-                location,
-                serial: SERIAL_COUNTER.next_serial(),
-                time: Event::time(event),
-            };
-            pointer.motion(self, under, &motion);
-            pointer.frame(self);
-        }
-    }
-
-    fn button<B: InputBackend, E: PointerButtonEvent<B>>(&mut self, event: &E) {
-        let (Some(pointer), Some(keyboard)) = (self.seat.get_pointer(), self.seat.get_keyboard())
-        else {
-            return;
-        };
-        let serial = SERIAL_COUNTER.next_serial();
-        if event.state() == ButtonState::Pressed && !pointer.is_grabbed() {
-            let clicked = self
-                .space
-                .element_under(pointer.current_location())
-                .map(|(window, _)| window.clone());
-            if let Some(window) = clicked {
-                self.space.raise_element(&window, true);
-                let surface = window.toplevel().map(|t| t.wl_surface().clone());
-                keyboard.set_focus(self, surface, serial);
-            }
-        }
-        pointer.button(
-            self,
-            &ButtonEvent {
-                button: event.button_code(),
-                state: event.state(),
-                serial,
-                time: Event::time(event),
-            },
-        );
-        pointer.frame(self);
     }
 }

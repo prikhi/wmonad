@@ -24,10 +24,9 @@ module WMonad.Core.Model.Moves (
 import Data.Kind (Type)
 import Data.Maybe (listToMaybe)
 import WMonad.Core.ChoiceName (ChoiceName, builtIn)
-import WMonad.Core.Model.Base (focusOn, onSpot, windowsOn)
+import WMonad.Core.Model.Base (Model, focusOn, onSpot, windowsOn)
 import WMonad.Core.Model.Spot (Spot (spotRank))
 import WMonad.Core.Model.Step (Direction (Backward, Forward), Steps (stepsAhead, stepsAround), stepsFrom)
-import WMonad.Core.Model.Stored (Model)
 import WMonad.Core.Model.Tag (TagId)
 import WMonad.Core.Model.Window (WindowId)
 

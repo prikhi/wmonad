@@ -7,6 +7,7 @@
       pkgs,
       lib,
       wmonad-trial,
+      stressTests,
       ...
     }:
     let
@@ -46,6 +47,8 @@
         ../Cargo.lock
         ../clippy.toml
         ../crates
+        # The unsafe-crates check's tests read the real allow list.
+        ../checks/unsafe-crates.toml
         ../.config/nextest.toml
         # The codec generator's tests read the protocol schema.
         ../protocol
@@ -75,6 +78,36 @@
         doInstallCargoArtifacts = false;
       };
 
+      # The stress list's Rust tests, run again and again in the same build
+      # after the normal run (nix/stress.nix): up to the set number of runs,
+      # and no new run once the cap has passed. Each run uses nextest's
+      # stress profile, which ends a test after 30 s, so a test that hangs
+      # fails there. A listed test that is ignored runs nowhere and is
+      # skipped.
+      stressRust = lib.optionalString (stressTests.rust != [ ]) ''
+        echo "stress: ${toString (lib.length stressTests.rust)} Rust tests, ${toString stressTests.runs} runs each, a ${toString stressTests.capSeconds} s cap"
+        filter=${
+          lib.escapeShellArg (lib.concatMapStringsSep " | " (name: "test(/(^|::)${name}$/)") stressTests.rust)
+        }
+        nextest_args=(''${CARGO_PROFILE:+--cargo-profile "$CARGO_PROFILE"} --workspace --locked -E "$filter")
+        count=$(cargo nextest list "''${nextest_args[@]}" --message-format oneline | wc -l)
+        if [ "$count" -eq 0 ]; then
+          echo "stress: none of the listed Rust tests runs here"
+        else
+          run=0
+          start=$SECONDS
+          while [ "$run" -lt ${toString stressTests.runs} ] && [ $((SECONDS - start)) -lt ${toString stressTests.capSeconds} ]; do
+            run=$((run + 1))
+            if ! cargo nextest run "''${nextest_args[@]}" --profile stress --no-tests=fail >stress.log 2>&1; then
+              cat stress.log
+              echo "stress: Rust run $run of ${toString stressTests.runs} failed"
+              exit 1
+            fi
+          done
+          echo "stress: $count Rust tests ran $run times, every run passed"
+        fi
+      '';
+
       # The workspace's tests, with the committed lock file. A run that
       # finds no test fails.
       wmonad-crates = craneLib.cargoNextest (
@@ -98,7 +131,7 @@
           # tango's benchmarks cannot run under nextest (ADR 0039), so
           # each bench binary runs once here (`solo -s 1`), and one that
           # cannot run fails the check. A run that finds no binary fails.
-          postCheck = ''
+          postCheck = stressRust + ''
             cargo test --workspace --locked --benches --no-run 2>&1 |
               sed -n 's|^ *Executable benches/.*\.rs (\(.*\))$|\1|p' >bench-binaries
             test -s bench-binaries

@@ -31,6 +31,7 @@ import Numeric.Natural (Natural)
 import System.Exit (ExitCode (ExitFailure), exitWith)
 import System.Posix.Process (exitImmediately)
 import WMonad.Core (Config)
+import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Runtime.Manage (serve)
 import WMonad.Runtime.Socket (Replies, WmSocket, forkReader, newChunks, newReplies, offerChunk, repliesQueue, runQueuedSocket, runWmSocket, sendBytes)
 import WMonad.Runtime.Start (Session (Session, sessionAgreed, sessionRest, sessionSocket), startSession)
@@ -71,10 +72,11 @@ writer replies = forever $ do
         Right () -> pure ()
 
 {- | How many bytes the chunk queue holds: the compositor's buffer toward
-the WM, past which it counts the WM as hung (architecture section 4.7).
+the WM, twice the frame cap, past which it counts the WM as hung
+(architecture section 4.7).
 -}
 chunkBudget :: Int
-chunkBudget = 32 * 1024 * 1024
+chunkBudget = 2 * fromIntegral S.frameCap
 
 {- | How many frames the reply queue holds: one cycle is in flight at a
 time (architecture section 4.7), and it sends its answer and up to four

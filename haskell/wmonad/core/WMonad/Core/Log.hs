@@ -60,6 +60,7 @@ import Data.Text qualified as Text
 import Data.Word (Word32, Word64)
 import GHC.Stack (CallStack, HasCallStack, SrcLoc (srcLocFile, srcLocStartLine), callStack, getCallStack, withFrozenCallStack)
 import WMonad.Core.Log.Internal (Target (Target), maxTargetBytes, target, targetText)
+import WMonad.Core.Model.Window (WindowId)
 
 -- | How severe a record is, from the most severe to the most detailed.
 type Level :: Type
@@ -193,6 +194,8 @@ data Value
       UIntValue Word64
     | -- | A boolean.
       FlagValue Bool
+    | -- | A window, by its id.
+      WindowValue WindowId
     deriving stock (Eq, Show)
 
 -- | Where in the source a record was made.

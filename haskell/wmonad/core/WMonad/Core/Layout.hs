@@ -54,6 +54,7 @@ module WMonad.Core.Layout (
     arrange,
     activeName,
     activeShape,
+    layoutNames,
 
     -- * Combining layouts
     named,
@@ -466,6 +467,14 @@ arrangeFramed bordering layout tiling screen windows =
 -- | The name of the layout that places the windows in this rectangle.
 activeName :: Rect -> Layout -> LayoutName
 activeName screen = leafName . active screen
+
+{- | Every name the layout can show, for each width it splits at the wider
+screen's first: one name for a layout that does not split.
+-}
+layoutNames :: Layout -> NonEmpty LayoutName
+layoutNames = \case
+    Single leaf -> pure (leafName leaf)
+    ByWidth split -> layoutNames (splitWider split) <> layoutNames (splitNarrower split)
 
 -- | Whether the layout that places the windows in this rectangle lets them overlap.
 activeShape :: Rect -> Layout -> Shape

@@ -172,13 +172,13 @@ stays:
 
 - every Wayland and XWayland client
 - window geometry
-- the WM's state blobs (section 4.4)
+- the WM's saved state (section 4.4)
 - the last status record, so bars keep their data
 - the log and diagnostic rings, and the log filter
 - the control socket and its clients
 - every autostarted program
 
-The new WM rebuilds its model from the first snapshot plus its blobs. So
+The new WM rebuilds its model from the first snapshot plus that state. So
 planned reloads and crash restarts share one code path, and every mod+q
 tests the crash path.
 
@@ -255,8 +255,10 @@ The session never ends because of the WM.
 
 **Error banner.** The compositor draws build errors, rollbacks, mismatch
 notices and the WM's typed diagnostics. So they show even when the WM is
-dead. A repeat within 30 s bumps a counter. At most three banners show.
-Warnings only count in the status feed.
+dead. A repeat within 30 s bumps a counter. Up to three error notices
+show, each numbered against the total ("error 1 of 7"). One more notice
+counts the errors and warnings not shown and names `wmonad msg errors`,
+which lists them all. Their place on screen is a config value (ADR 0044).
 
 ### 2.5 Autostart, once per session
 
@@ -293,6 +295,8 @@ packaged.
 | `wmonad msg dump-state` | compositor: its outputs and windows, with their places and sizes, as JSON | M0 |
 | `wmonad msg log-level [DIRECTIVES...] [--reset]` | compositor: prints, changes or resets the live log filter | M0 |
 | `wmonad msg settled` | compositor: replies once nothing the WM decides is pending | M0 |
+| `wmonad msg dump-trace` | compositor: writes the flight recorder's ring to a trace file and replies with its path | M1 |
+| `wmonad msg errors` | compositor: lists the diagnostic ring, errors and warnings, newest last | M1 |
 | `wmonad log [--follow] [--filter DIRECTIVES] [--json] [--last N] [--since SPAN] [--event N] [--since-event N] [--window N]` | front door: `execve`s `wmonad-compositor log`, which shows the running session's log through the control socket, or the last session's file. The journal comes with M4b | M0 |
 | `wmonad build [--json]` | front door. The compositor runs it on mod+q | M0 (store M2) |
 | `wmonad generations ...` | front door | M2 |
@@ -375,13 +379,31 @@ through std's safe API (ADR 0019, ADR 0022).
 The policy crate `wmonad-comp` never imports the unsafe crate. The
 `wmonad-compositor` binary crate links it.
 
+**Wayland protocols.** Each protocol the compositor serves is one
+adapter, `wmonad-comp/src/protocols/<name>.rs`, the only module that
+names its Smithay types (ADR 0043). The adapter declares the protocol's
+row. A row holds the interface and version, and whether the session has
+one global or each output has one. It also says where the protocol is
+published, its phase, its privilege class, who serves it and the
+backends that offer it. `protocols/mod.rs` holds the
+one list of rows, and the globals test checks it against what a client
+sees. The window registry, the one map between Smithay's windows and
+window ids, lives there too. The rest of the compositor names a window
+by its id and an output by its name. A protocol that needs a renderer,
+such as linux-dmabuf, is offered only by a backend that draws. That
+backend gives the adapter its renderer's formats and its import. The check `ast-grep-smithay-boundary`
+refuses Smithay's protocol paths outside `protocols/`, the backends with
+their shared session setup and `state.rs`, which keeps Smithay's state
+structs.
+
 Third-party crates that hide `unsafe` behind a safe API come from an
-allow list in `docs/agents/rust.md`, which names each one and what it is
-for.
+allow list in `checks/unsafe-crates.toml`, which names each one and what
+it is for.
 
 **`compat::smithay`.** A Smithay bug or gap gets a tested wrapper in our
-own crate, linked to the upstream issue. The wrapper goes in the backend
-crate if it needs FFI. Coding agents may draft upstream fixes, but
+own crate, linked to the upstream issue. A workaround for one protocol
+lives in that protocol's adapter. The wrapper goes in the backend crate
+if it needs FFI. Coding agents may draft upstream fixes, but
 nothing waits on them.
 
 Known Smithay gaps:
@@ -480,7 +502,7 @@ A manage cycle is one round of these messages:
   since the last cycle. Events include windows opened, closed or changed,
   requests such as fullscreen, bound keys, outputs and timers.
 - `ManageFinish{seq, commands}` (WM to compositor) carries every
-  decision: configure sizes, focus, close, the bind table, state blobs and
+  decision: configure sizes, focus, close, the bind table, the saved state and
   the status record. The cycle's log records, when there are any,
   follow it in up to four `LogBatch` frames. The WM's loop never waits
   to queue a batch: one that finds no slot left free for the next answer
@@ -646,7 +668,7 @@ Checks:
   generated generators
 - a cross-version CI matrix
 
-### 4.4 Snapshot, who owns which facts, state blobs
+### 4.4 Snapshot, who owns which facts, the saved state
 
 The compositor owns facts: windows, outputs, seats, geometry and lock
 state. The WM owns policy: tags, layouts and focus history.
@@ -655,9 +677,21 @@ The compositor tracks what it last sent for each object and sends only
 the differences. For a new WM it resets that record. So the first
 `ManageStart` is a full snapshot, sent through the same code.
 
-The WM stores opaque bytes with the compositor: per window about 4 KiB,
-and one global blob of about 256 KiB. The compositor returns them in the
-snapshot. So state survives mod+q and crashes with no state file.
+The WM saves one state with the compositor: its model's tags, orders,
+focus, views and per-tag layouts, as opaque bytes the compositor never
+reads. It sends the state with a `ManageFinish` when the state changes.
+The compositor keeps the newest one and hands it to the next WM in its
+first `ManageStart`, after the snapshot's events. So state survives mod+q
+and crashes with no state file. There are no per-window states: the WM
+drops a closed window from its own state.
+
+The state is at most the schema's state cap, a per-major option beside
+the frame cap: 4 MiB, a quarter of the frame cap, so the state and the
+window snapshot share the next WM's first frame. The WM does not send a
+state over the cap, and the compositor refuses one, keeping the one
+before it. Each side logs a warning past half the cap, which the next look
+at the cap reads. The state's first value is its version. A WM that cannot
+read it rebuilds its model from the windows, with a warning.
 
 Unknown windows are adopted and run through the rules with
 `adopted = true`.
@@ -689,42 +723,141 @@ File reads and command output also come back as events. All of these
 ship in M0, because adding them later breaks every config that reads time
 through `IO`.
 
-Recording happens in the compositor's framing module. Both directions
-pass through it, the magic and the hello frames included, and it
-survives a WM crash. It has two modes:
+Recording happens in the compositor's tap, the one point every byte
+between the compositor and its WMs passes. Both directions go through
+it, the magic and the hello frames included. The tap outlives every WM,
+so the recorder hears a WM's exit and the next WM. Each run of bytes
+comes with the spawn number of its WM, the one its `SessionStart` sends
+it: how many WMs the compositor started before it, counting one that
+spawned and then failed to start. Each WM's bytes so frame in a stream
+of their own. A WM's last bytes can still be read after the compositor
+marks its exit, and a part of a frame it left never garbles the next
+WM's. The WM's stdout and stderr are not recorded: the log hub has them.
 
-- a **flight recorder**: a ring buffer, dumped on a crash, deadline miss,
-  invariant failure or request
-- a **full record** mode
+The flight recorder is on in every session, from its start, with no
+switch: a trace must already hold the cycles before a bug that nobody
+saw coming. It is a ring with two byte budgets, fixed pilot values the
+owner set on #61:
 
-Trace files are CBOR sequences of:
+- 16 MiB of frames to and from the WM, the magic included
+- 4 MiB of the WM's `LogBatch` frames, under their own budget, so a
+  log flood cannot push the cycles out
 
-- a header: versions, the agreed protocol version, config hash, GHC and RTS
-  flags, `rng_seed`, outputs
-- frames stored verbatim with timestamps
-- markers: WM spawn and exit, fallbacks, deadline misses
+Within each budget the oldest entries go first. Each entry counts its
+bytes and the ring's bookkeeping for it, so many small frames hold no
+more memory than the budget. `LogFilterSet` is an input and counts with
+the frames. A frame bigger than its budget keeps no bytes: a note names
+its type number and its length, since a cut frame cannot be replayed.
+Bytes that do not frame, such as a bad magic or a length over the cap,
+end the WM's session. The recorder keeps their first 4 KiB and nothing
+more of that stream. Every entry carries its time on the compositor's
+clock, the one that times the cycles' `now`. Markers record what the
+compositor knows that is not bytes on the socket: a WM's spawn and exit,
+a fallback step and a deadline miss. Notes and markers hold no bytes.
+They count against the frames' budget at the size of their bookkeeping,
+so they cover the same span as the frames around them. These values, and
+the five traces below, are fixed, not config values: the recorder runs
+from the session's start, before a WM and its config are there to set
+them. A dump that no longer holds what went wrong raises the budgets, or
+adds debug environment variables for them and the traces kept (the
+tripwire below).
 
-Verbatim bytes keep old traces readable with the codec of their recorded
-version.
+A trace holds window titles and the WM's log records, so it stays on
+your machine. The request `wmonad msg dump-trace` writes the ring to a
+`.wmtrace` file in `$XDG_STATE_HOME/wmonad/traces/`, beside the session
+logs, and under `$HOME/.local/state` when `XDG_STATE_HOME` is unset or
+relative, as the logs are. The folder and each trace are readable by you
+alone. It replies with the file's path. It works with no WM joined: an
+empty ring writes the header alone. The dump takes a snapshot on the
+event loop, which shares the ring's bytes, and writes it on a thread. So
+recording never stops for a dump, and the event loop never waits on the
+file. The snapshot ends with the start of each frame that has not all
+come, up to 4 KiB of it, timed by its first byte. A WM that hangs
+part-way through a frame leaves one. One dump writes at a time. A
+request while one writes waits for it, and the waiting requests take
+their turns in the order they came. Each takes its own snapshot when its
+turn comes. The file is written under a `.part` name that holds the
+compositor's process id, and linked to its name when whole. So a failed
+write leaves no trace, and two compositors that share the folder never
+overwrite each other's, on a file system with hard links. One with none
+takes a free name by a rename, which two dumps in the same millisecond
+could race for. A failure replies with a refusal that says what to do.
+The folder, the names and one dump at a time are fixed as well. The
+protocol carries no setting of the compositor's own yet, so the folder
+and its newest five stand as the owner ruled them. The names sort by
+when each snapshot was taken, and dumps one at a time never prune each
+other's files.
+
+The file is named `trace-MS.wmtrace`, MS being when the snapshot was
+taken, in milliseconds since the Unix epoch. The folder keeps the
+newest five of the traces the compositor named, as the owner ruled on
+issue #61. A trace you rename stays, and a part that a stopped compositor
+left is removed. Only a request dumps for now: a dump on a crash, a
+deadline miss or an invariant failure, and a full record mode, are not
+built yet (#711).
+
+A trace file is a CBOR sequence. Its first item is the header, a map:
+
+| Key | Value |
+| --- | --- |
+| `format` | the trace format version, 1 |
+| `source` | `recorded` for a dump, `synthetic` for a trace a test or tool made (`docs/agents/testing.md`) |
+| `compositor` | the compositor's build |
+| `protocol` | the protocol version the compositor speaks, `major.minor` |
+| `agreed` | the version agreed with the joined WM, or null with none |
+| `taken` | when the snapshot was taken, in milliseconds since the Unix epoch |
+
+The config hash, GHC and RTS flags are not in the header: the WM sends
+none of them yet (#711). The `rng_seed` and the outputs come in each
+WM's `SessionStart` and first `ManageStart`, which the ring holds until
+its budget drops them. A long session's trace so starts part-way, and
+how a replay starts from one is #62's to decide. Each item after the header
+is an entry, an array of its kind, its time in milliseconds on the
+compositor's clock, then what the kind carries:
+
+| Entry | Its items |
+| --- | --- |
+| `magic`, `frame`, `unframed`, `partial` | the spawn number, `to-wm` or `from-wm`, the bytes verbatim |
+| `oversized` | the spawn number, the direction, the type number, the body's length |
+| `spawned`, `exited` | the spawn number |
+| `fallback` | nothing more |
+| `deadline-miss` | the spawn number, the cycle's number, `soft` or `hard` |
+
+Verbatim bytes keep old traces readable with the codec of their
+recorded version.
+
+Tripwire (#146): if, by the M3 close, no bug was diagnosed from a
+recorded trace, stop extending the recorder. Tripwire for the budgets: a
+dumped trace that no longer holds the cycle that went wrong raises them.
+It may instead add debug environment variables for the ring's budgets
+and the traces kept, beside the compositor's other `WMONAD_*` variables.
 
 ### 4.7 Backpressure
 
 Every queue is bounded, and nothing blocks the compositor's event loop.
 No log source gets a share of the ring or of a sink's queue: a source
 that obeys a filter is bounded where it listens, and any other only by
-the caps below (ADR 0038).
+the caps below (ADR 0038). The flight recorder's log budget is the
+owner's ruling on #61, not a share of the log ring: ADR 0038's rule is
+about the log ring, and the recorder keeps log frames apart so a log
+flood cannot push the cycles out.
 
 | Where | Bound | On overflow |
 | --- | --- | --- |
 | Cycles in flight | 1 | events coalesce into the next `ManageStart` |
 | Bound keys during a cycle | 64-entry inbox | input held until the cycle ends, released at the soft deadline |
 | Compositor to WM buffer | 32 MiB, two frames at the 16 MiB cap | WM treated as hung |
-| WM log output | 16 KiB per batch, 64 KiB per cycle, 4096-record queue | drop oldest, count in `dropped` |
+| WM log output | 16 KiB per batch, 64 KiB per cycle, 4096-record queue | drop oldest, count in `dropped`; a record bigger than a batch is cut to fit, its longest texts first, each marked by a `NAME_bytes` field; one that cannot fit even cut is dropped and counted |
 | Log hub ring | 10000 records or 4 MiB | drop oldest |
 | Each log record's message | 16 KiB | cut at a character boundary, `message_bytes` gives its length |
 | Each log sink's queue, one thread per sink | 8192 records or 4 MiB | drop oldest, then a `comp.log` warning with the count |
 | Control socket clients | per-client buffer | drop the client |
 | Log followers | per-follower queue that holds the whole ring | drop oldest, then a `{"log":"dropped","count":N}` line |
+| Flight recorder frames | 16 MiB | drop oldest frame or note |
+| Flight recorder log frames (`LogBatch`) | 4 MiB | drop oldest log frame |
+| Flight recorder notes, markers and oversized frames | the frames' 16 MiB, each at the size of its bookkeeping | drop oldest frame or note |
+| Trace dumps writing | one, then a queue of at most one waiting dump per control client | the dump waits its turn, then snapshots the ring as it stands |
+| Flight recorder frames being reassembled | one frame per direction for each of the two newest WMs, each at most the frame cap | the oldest WM's stream is forgotten |
 
 ## 5. The Haskell model
 
@@ -1225,13 +1358,13 @@ its `Hello` sends, without starting it.
 ### 6.2 mod+q: build, switch, probation
 
 1. The compositor runs `wmonad build --json` as its own child. The old WM
-   keeps running. A compile or lint failure keeps the old WM and puts the
-   first error on the banner.
+   keeps running. A compile or lint failure keeps the old WM and puts its
+   errors on the banner.
 2. On success, the compositor checks the new generation's probed
    version list. With no shared major it does not switch: the old WM
    keeps running, the banner shows the restart notice of section 6.4, and
    the new generation stays `current` for the next login. Otherwise the
-   compositor snapshots the WM blobs and sends the old WM
+   compositor keeps the WM's saved state and sends the old WM
    `Bye`. It starts generation N with `StartReason = Reload` and marks N
    `trial`.
 3. **No prompt.** The switch is immediate. Probation follows: a trial
@@ -1249,7 +1382,7 @@ sequenceDiagram
     You->>C: mod+q
     Note over C,New: build your config while the old WM keeps running
     alt the build fails
-        C-->>You: banner with the first error
+        C-->>You: banner with the errors
     else the build works
         C->>Old: stop
         C->>New: start, with the saved state
@@ -1561,14 +1694,30 @@ stderr sink's renderer, so both escape a record the same way. A line that
 is not a record, such as the half-written last line of a crash, is left
 out, and stderr says how many were.
 
-The running session is the one whose control socket `WAYLAND_DISPLAY`
-names, as for `wmonad msg`. With no such socket, it is the only control
-socket in `$XDG_RUNTIME_DIR/wmonad`, so a terminal outside a nested
-session finds it too. With a running session, `wmonad log` shows the
-records its ring holds. A socket left by a session that crashed is no
-session. With none, it shows the last session's file, `latest.jsonl`, and
-with two or more and no match, the file and how to pick one. `--last`
-and `--since` cut either.
+Every command that talks to the control socket finds the session the
+same way. The lookup is fixed, not a config value. It runs in the
+command line before any config is loaded, so no config value can
+change it. `WAYLAND_DISPLAY` names its socket, at
+`$XDG_RUNTIME_DIR/wmonad/<display>.sock`. An empty, path or dot
+`WAYLAND_DISPLAY` counts as unset. With it unset, or with that socket
+refusing a connection or missing, the session is the only socket in
+`$XDG_RUNTIME_DIR/wmonad` that accepts a connection. Any other failure
+to connect to a socket, named or found by the scan, is an error naming
+that socket. A terminal outside a nested session finds it too. A socket
+that refuses a connection does not count, such as one left by a session
+that crashed. With no socket that accepts a connection, the command
+names the folder it searched and says to start one with
+`wmonad --nested`. With several, it names the displays of the live
+sessions found and says to set `WAYLAND_DISPLAY` to one of them.
+`wmonad log` is the exception. It shows the last session's file
+instead, with a warning when several run. When `WAYLAND_DISPLAY` is
+unset or its socket refuses a connection or is missing, and the control
+folder cannot be listed, `wmonad msg` reports the folder and the
+reason. `wmonad log` treats that as no session and shows the last
+session's file. With a running session,
+`wmonad log` shows the records its ring holds. With none, it shows the
+last session's file, `latest.jsonl`, and with two or more and no match,
+the file and how to pick one. `--last` and `--since` cut either.
 
 `--follow` then shows each new record. With no session running, it waits
 for one to start. When the session ends, it says so on stderr and waits
@@ -1866,8 +2015,10 @@ model. They cover:
   tag is the one viewed before
 - codec round trips
 
-**Replay.** Flight-recorder traces replay into the WM alone, exactly. A
-replay reports the first point where it diverges. A shrinker turns a
+**Replay.** A flight-recorder trace that holds the WM's session from its
+start replays into the WM alone, exactly. How a trace that starts
+part-way replays is #62's to decide. A replay reports the first point
+where it diverges. A shrinker turns a
 failing trace into a regression test under `test/traces/`.
 
 Committed traces come from synthetic or scripted sessions only. Traces,
@@ -1982,6 +2133,7 @@ allowed in the object yet:
 | `{"request":"dump-state"}` | `{"reply":"dump-state","outputs":[...],"windows":[...]}` |
 | `{"request":"log-level"}`, with `"set":"comp.input=debug"` or `"reset":true` | `{"reply":"log-level","directives":"info,comp.input=debug"}`, the live filter after the change |
 | `{"request":"settled"}` | `{"reply":"settled"}`, once nothing the WM decides is pending |
+| `{"request":"dump-trace"}` | `{"reply":"dump-trace","path":"$XDG_STATE_HOME/wmonad/traces/trace-….wmtrace"}`, once the flight recorder's ring is written to that file, after any dump that writes before it |
 | `{"request":"log"}`, with `"follow":true`, and `"filter":"wm.layout=trace"` | each record the log ring holds, as the line `latest.jsonl` has; then the connection closes, or, with `follow`, `{"log":"caught-up"}` and each new record; with `filter`, only the records it lets through |
 
 Nothing the WM decides is pending when the joined WM has answered every
@@ -2032,21 +2184,28 @@ KIND is one of these:
   it was.
 - `no-log-filter`: the compositor did not start the process's logging, so
   it has no live filter. Only a test builds one so.
+- `dump-trace`: no state folder was found, the traces folder could not
+  be made, the trace file could not be written, or the dump's writer
+  stopped. The reply says what to do. A dump asked for while another
+  writes is no refusal: it waits for its turn.
 
-Blank lines get no reply. A client with more than 1 MiB of unread replies
-has stopped reading, and the compositor drops it. It also drops a client
-that sends more than 1 MiB behind a waiting `settled`, and one that hangs
-up for good while its `settled` waits.
+Blank lines get no reply. A client with more than 1 MiB of unread
+replies has stopped reading, and the compositor drops it. It also drops
+a client that sends more than 1 MiB behind a waiting `settled` or
+`dump-trace`, and one that hangs up for good while either waits. A dump
+that has started still writes its trace then. One that waits for another
+dump is dropped with its client. The replies to the lines after a
+waiting request wait too, so they keep the order of the requests.
 
-`wmonad msg <request>` is the command-line client. It finds the socket
-from `XDG_RUNTIME_DIR` and `WAYLAND_DISPLAY`, sends one request, and
-prints the reply as one JSON line. It exits with one of these codes:
+`wmonad msg <request>` is the command-line client. It finds the session
+as section 9 describes, sends one request, and prints the reply as one
+JSON line. `wmonad msg` exits with one of these codes:
 
 - 0: the compositor answered.
 - 1: the compositor refused the request.
 - 2: the command line is wrong.
-- 3: no reply came within five seconds, for example because no session
-  runs, or, for `settled`, because the WM has not answered yet.
+- 3: the session could not be found, or no reply came within five
+  seconds, for example, for `settled`, because the WM has not answered yet.
 
 It has two roles. `observer` covers queries and events, for bars.
 `controller` covers commands. M0 has only the controller role, for
@@ -2058,6 +2217,15 @@ actions.
 The compositor answers its own queries while the WM is hung, and forwards
 WM-level ones with request ids.
 
+**Text on stderr.** In the errors and messages it writes on stderr
+itself, `wmonad` shows a control character other than a newline or a tab, and a
+character stderr cannot encode, as `\u{XXXX}`. A build log,
+with the lines that frame it, prints byte for byte. The line the WM
+writes to say why it exits shows the same escape for a character stderr
+cannot encode, and a space for each control character. This escaping is
+fixed, not a config value, so that a character in foreign text never
+stops a line from printing.
+
 **Privileged Wayland protocols.**
 
 - They are allowed for unsandboxed clients.
@@ -2066,7 +2234,8 @@ WM-level ones with request ids.
 - `xwayland_shell_v1` is only for XWayland.
 - Direct screen capture is denied to sandboxed clients.
 
-One filter function decides, with a unit test per global. A global is a
+One filter function decides from each protocol's privilege class, which
+its row declares (section 3), with a unit test per row. A global is a
 protocol interface the compositor advertises to clients.
 
 **Untrusted strings.** Titles and app ids never reach a shell. Processes

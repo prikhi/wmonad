@@ -17,21 +17,9 @@ use wmonad_comp::log::{
 };
 
 use wmonad_test_support::clock::FakeClock;
-use wmonad_test_support::fs::mode;
+use wmonad_test_support::fs::{mode, names};
 
 use crate::{draft, wall0};
-
-/// The names of the entries of `dir`, sorted.
-#[track_caller]
-fn names(dir: &Path) -> Vec<String> {
-    let mut names = Vec::new();
-    // A loop, not a `map`: a closure does not track its caller.
-    for entry in fs::read_dir(dir).unwrap() {
-        names.push(entry.unwrap().file_name().into_string().unwrap());
-    }
-    names.sort();
-    names
-}
 
 /// Write one record with `message` through `sink`.
 #[track_caller]

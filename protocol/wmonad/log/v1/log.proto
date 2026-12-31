@@ -79,7 +79,7 @@ message LogBatch {
   // The records, oldest first.
   repeated LogRecord records = 1 [(wmonad.since) = 0];
   // How many records the WM dropped since its last batch, because its
-  // queue was full.
+  // queue was full or a record was too big to send even cut.
   uint64 dropped = 2 [(wmonad.since) = 0];
   // The generation of the filter the records were made under.
   uint64 filter_generation = 3 [(wmonad.since) = 0];

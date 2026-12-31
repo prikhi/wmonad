@@ -18,9 +18,13 @@ An open issue is ready for work, except in these cases:
 
 If the owner names an issue, work on that issue. If not, pick the ready
 issue in the earliest open milestone with the highest Priority. Between
-equal issues, pick the lowest issue number.
+equal issues, pick the lowest issue number. The earliest open milestone is
+the active milestone.
 
-One issue, one branch, one worktree.
+Take small product fixes as a batch: pull the ready small issues of one
+area together, work them as one change and open one pull request.
+
+One issue, or one batch of small issues, per branch and worktree.
 
 ## Claim
 
@@ -64,13 +68,21 @@ Outside contributors claim an issue with a draft pull request that has
   that function with a checked name beside it. A choice that needs a
   private read shows a missing public one: make it public.
 - Stay inside the issue's acceptance criteria and its out-of-scope list.
-  Anything else you find becomes a new issue. File it, and name it in
-  your report.
+  The owner's agents fix small follow-up work they find on the way in the
+  same pull request. The issue's out-of-scope list still holds. Small work
+  keeps the pull request's topic and is size S at most. Work too big for
+  the pull request becomes a new issue. File it, and name it in your
+  report.
 - **Fix the debt you find right away.** Debt is a copy of a shared
-  helper, a stale line or a wrong shape. Fix it in a pull request of its
-  own, root cause first, before new work. File an issue only for debt you
-  cannot fix now, and take that issue next. Debt left waiting is copied by
-  the next change that reads it.
+  helper, a stale line or a wrong shape. Fix it in the pull request that
+  found it, root cause first. File an issue only for debt you cannot fix
+  now, and take that issue next. Debt left waiting is copied by the next
+  change that reads it. A stale line in a rule file goes in the session's
+  rule-file pull request instead.
+- **Design a kind of thing at its second instance.** A second check or a
+  second protocol adapter are examples. When you add the second thing of
+  one kind, propose how that kind is organized before a third one is
+  built. Propose it in an ADR or a design issue.
 - **Blocked:** comment on the issue with what blocks you and what you
   tried. Add the blocked-by link, and stop. Never widen the scope to get
   unblocked.
@@ -115,6 +127,13 @@ Agents file and tidy the issues they find, so the owner never has to.
   - a place in the wmonad Project, with Status, Priority and, for a task,
     Size
 - An issue you add to a milestone also blocks the milestone's close issue.
+- An issue that joins the active milestone after work on it began names
+  its gate in one line of its body. An issue with no gate goes to a later
+  milestone whose goal needs it, or to none. The gates:
+  - The milestone's goal or demo needs it.
+  - It blocks work in flight.
+  - It sets the shape of a kind of thing that has appeared twice.
+  - It fixes a pattern that agents would copy.
 - Triage an issue that someone else filed in the same way.
 - Close an exact duplicate with a comment that names the issue you keep.
 - Close an issue that an agent filed when its cause is gone. Say why in a

@@ -1,11 +1,14 @@
-//! `ast-grep-call-stack` and `ast-grep-fake-wm`: ast-grep with a rule
-//! that holds a line of `docs/agents/testing.md`, "Rules".
+//! `ast-grep-call-stack`, `ast-grep-fake-wm` and
+//! `ast-grep-smithay-boundary`: ast-grep with a rule that holds a line of
+//! `docs/agents/testing.md`, "Rules", or a decision of ADR 0043.
 //!
 //! `checks/ast-grep-call-stack.yaml` finds a Haskell function of the
-//! tests that can fail an assertion but has no `HasCallStack`, and
+//! tests that can fail an assertion but has no `HasCallStack`,
 //! `checks/ast-grep-fake-wm.yaml` a compositor test that writes the WM it
-//! starts by hand. Each check runs ast-grep with its rule on the files in
-//! its scope, as [`outside::run`] does.
+//! starts by hand, and `checks/ast-grep-smithay-boundary.yaml` a path into
+//! Smithay's protocol code outside the protocols' adapters. Each check
+//! runs ast-grep with its rule on the files in its scope, as
+//! [`outside::run`] does.
 
 use std::path::PathBuf;
 
@@ -17,6 +20,8 @@ use super::outside::{self, Found, Tool, ToolError};
 const CALL_STACK: &str = "checks/ast-grep-call-stack.yaml";
 /// The rule of `ast-grep-fake-wm`, from the root.
 const FAKE_WM: &str = "checks/ast-grep-fake-wm.yaml";
+/// The rule of `ast-grep-smithay-boundary`, from the root.
+const SMITHAY_BOUNDARY: &str = "checks/ast-grep-smithay-boundary.yaml";
 
 /// ast-grep's `scan`, given one rule file with `--rule`. ast-grep exits 1
 /// when a rule of severity error matches, 6 when it cannot read the rule
@@ -60,6 +65,18 @@ pub(crate) fn fake_wm(input: &Input<'_>, paths: &[PathBuf]) -> Result<Vec<Found>
     outside::run(input, paths, &AST_GREP, FAKE_WM)
 }
 
+/// `ast-grep-smithay-boundary` over `paths`, from the root.
+///
+/// # Errors
+///
+/// As [`outside::run`].
+pub(crate) fn smithay_boundary(
+    input: &Input<'_>,
+    paths: &[PathBuf],
+) -> Result<Vec<Found>, ToolError> {
+    outside::run(input, paths, &AST_GREP, SMITHAY_BOUNDARY)
+}
+
 #[cfg(test)]
 mod tests {
     use check_engine::{Detail, Place, Program, Ran, Refusal};
@@ -81,7 +98,11 @@ mod tests {
     #[test]
     fn each_check_runs_ast_grep_with_its_rule_on_its_files_at_the_root() {
         type Check = fn(&Input<'_>, &[PathBuf]) -> Result<Vec<Found>, ToolError>;
-        let checks: [(Check, &str); 2] = [(call_stack, CALL_STACK), (fake_wm, FAKE_WM)];
+        let checks: [(Check, &str); 3] = [
+            (call_stack, CALL_STACK),
+            (fake_wm, FAKE_WM),
+            (smithay_boundary, SMITHAY_BOUNDARY),
+        ];
         for (check, rule) in checks {
             let runner = Scripted::new().exits(0, "");
             assert_eq!(

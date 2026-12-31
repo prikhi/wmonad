@@ -6,13 +6,14 @@ use crate::log::{Hub, LiveFilter};
 use std::time::Instant;
 
 use smithay::desktop::{PopupManager, Space, Window};
-use smithay::input::keyboard::{Keycode, XkbConfig};
+use smithay::input::keyboard::Keycode;
 use smithay::input::{Seat, SeatState};
 use smithay::reexports::calloop::LoopSignal;
 use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
 use smithay::reexports::wayland_server::{Display, DisplayHandle};
-use smithay::utils::{Clock, ClockSource as _, Monotonic};
+use smithay::utils::{Clock, Monotonic};
 use smithay::wayland::compositor::{CompositorClientState, CompositorState};
+use smithay::wayland::dmabuf::DmabufState;
 use smithay::wayland::output::OutputManagerState;
 use smithay::wayland::presentation::PresentationState;
 use smithay::wayland::selection::data_device::DataDeviceState;
@@ -23,13 +24,14 @@ use smithay::wayland::viewporter::ViewporterState;
 
 use crate::chords::ReservedChords;
 use crate::control::Settling;
-use crate::outputs::VirtualOutput;
-use crate::windows::Windows;
+use crate::protocols::linux_dmabuf::DmabufOffer;
+use crate::protocols::output::VirtualOutput;
+use crate::protocols::windows::Windows;
+use crate::protocols::{
+    compositor, data_device, linux_dmabuf, output, presentation, primary_selection, seat, shm,
+    viewporter, xdg_shell,
+};
 use crate::wm::link::WmLink;
-
-/// Key repeat delay and rate sent to clients.
-const REPEAT_DELAY_MS: i32 = 200;
-const REPEAT_RATE: i32 = 25;
 
 /// The compositor state that Wayland requests and input act on.
 pub(crate) struct Comp {
@@ -61,6 +63,8 @@ pub(crate) struct Comp {
     pub(crate) windows: Windows,
     /// The WM's session and what keeps a WM running.
     pub(crate) wm: WmLink,
+    /// Where `dump-trace` writes, and whether a dump is writing.
+    pub(crate) trace: crate::control::trace::Traces,
     /// The control clients waiting for the compositor to settle.
     pub(crate) settling: Settling,
     /// Kept alive for the `wl_output` and `xdg_output` globals.
@@ -73,31 +77,36 @@ pub(crate) struct Comp {
     _presentation_state: PresentationState,
     /// The monotonic clock that presentation times are read from.
     pub(crate) clock: Clock<Monotonic>,
+    /// The `zwp_linux_dmabuf_v1` state, with no global until a backend
+    /// that draws offers one.
+    pub(crate) dmabuf_state: DmabufState,
+    /// The global a backend that draws offers, with its import.
+    pub(crate) dmabuf: Option<DmabufOffer>,
 }
 
 impl Comp {
-    /// The state for a new session on `display`, with one seat that has a
-    /// keyboard and a pointer, matching the reserved chords of `chords`.
+    /// The state for a new session on `display`, with every protocol's
+    /// global and one seat that has a keyboard and a pointer, matching the
+    /// reserved chords of `chords`.
     pub(crate) fn new(
         display: &Display<Self>,
         loop_signal: LoopSignal,
         chords: ReservedChords,
     ) -> Result<Self, smithay::input::keyboard::Error> {
         let dh = display.handle();
-        let mut seat_state = SeatState::new();
-        let mut seat = seat_state.new_wl_seat(&dh, "seat0");
-        seat.add_keyboard(XkbConfig::default(), REPEAT_DELAY_MS, REPEAT_RATE)?;
-        seat.add_pointer();
+        let (seat_state, seat) = seat::global(&dh)?;
         Ok(Self {
-            compositor_state: CompositorState::new::<Self>(&dh),
-            xdg_shell_state: XdgShellState::new::<Self>(&dh),
-            shm_state: ShmState::new::<Self>(&dh, vec![]),
-            data_device_state: DataDeviceState::new::<Self>(&dh),
-            primary_selection_state: PrimarySelectionState::new::<Self>(&dh),
-            _output_manager_state: OutputManagerState::new_with_xdg_output::<Self>(&dh),
-            _viewporter_state: ViewporterState::new::<Self>(&dh),
-            _presentation_state: PresentationState::new::<Self>(&dh, Monotonic::ID as u32),
+            compositor_state: compositor::global(&dh),
+            xdg_shell_state: xdg_shell::global(&dh),
+            shm_state: shm::global(&dh),
+            data_device_state: data_device::global(&dh),
+            primary_selection_state: primary_selection::global(&dh),
+            _output_manager_state: output::global(&dh),
+            _viewporter_state: viewporter::global(&dh),
+            _presentation_state: presentation::global(&dh),
             clock: Clock::new(),
+            dmabuf_state: linux_dmabuf::state(),
+            dmabuf: None,
             display_handle: dh,
             loop_signal,
             started: Instant::now(),
@@ -112,6 +121,7 @@ impl Comp {
             log_hub: None,
             windows: Windows::default(),
             wm: WmLink::default(),
+            trace: crate::control::trace::Traces::default(),
             settling: Settling::default(),
         })
     }
@@ -129,6 +139,9 @@ impl Session {
     /// for the compositor to settle, then send the Wayland clients what is
     /// queued for them.
     pub(crate) fn turn_ended(&mut self) {
+        if let Some(wm) = self.comp.wm.joined_session() {
+            wm.check_deadlines(self);
+        }
         crate::control::wake_settled(self);
         if let Err(err) = self.display.flush_clients() {
             tracing::warn!(%err, "could not flush clients");

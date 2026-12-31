@@ -20,7 +20,7 @@ use thiserror::Error;
 use super::format::json_line;
 use super::record::LogRecord;
 use super::sink::Sink;
-use crate::private_dir::{Existing, Parents, PrivateDirError, private_dir};
+use crate::private_dir::{Existing, Parents, make_private_dir};
 
 /// A file is rotated before it would pass this many bytes.
 pub const ROTATE_BYTES: u64 = 20 * 1024 * 1024;
@@ -71,18 +71,26 @@ pub enum JsonlError {
     },
 }
 
-/// The log directory: `$XDG_STATE_HOME/wmonad/logs`, else
-/// `$HOME/.local/state/wmonad/logs`. Relative paths are ignored, as the
-/// XDG base directory spec says. `None` when neither is usable.
+/// The state directory: `$XDG_STATE_HOME/wmonad`, else
+/// `$HOME/.local/state/wmonad`. Relative paths are ignored, as the XDG
+/// base directory spec says. `None` when neither is usable.
 #[must_use]
-pub fn log_dir(xdg_state_home: Option<&OsStr>, home: Option<&OsStr>) -> Option<PathBuf> {
+pub(crate) fn state_dir(xdg_state_home: Option<&OsStr>, home: Option<&OsStr>) -> Option<PathBuf> {
     fn absolute(dir: Option<&OsStr>) -> Option<&Path> {
         dir.map(Path::new).filter(|p| p.is_absolute())
     }
     absolute(xdg_state_home)
         .map(Path::to_path_buf)
         .or_else(|| absolute(home).map(|h| h.join(".local/state")))
-        .map(|state| state.join("wmonad/logs"))
+        .map(|state| state.join("wmonad"))
+}
+
+/// The log directory: `$XDG_STATE_HOME/wmonad/logs`, else
+/// `$HOME/.local/state/wmonad/logs`. Relative paths are ignored, as the
+/// XDG base directory spec says. `None` when neither is usable.
+#[must_use]
+pub fn log_dir(xdg_state_home: Option<&OsStr>, home: Option<&OsStr>) -> Option<PathBuf> {
+    state_dir(xdg_state_home, home).map(|state| state.join("logs"))
 }
 
 /// Writes JSON lines to the run's numbered file.
@@ -114,12 +122,7 @@ impl JsonlSink {
             path: dir.to_path_buf(),
             source,
         };
-        private_dir(dir, Parents::Make, Existing::Followed).map_err(|err| match err {
-            PrivateDirError::Io(err) => dir_error(err),
-            // A folder that is followed has no owner to check, so only
-            // something other than a folder is refused.
-            PrivateDirError::NotOurs => dir_error(io::ErrorKind::NotADirectory.into()),
-        })?;
+        make_private_dir(dir, Parents::Make, Existing::Followed).map_err(dir_error)?;
         let (number, file) = create_next(dir)?;
         Ok(Self {
             dir: dir.to_path_buf(),

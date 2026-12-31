@@ -26,8 +26,8 @@ use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::Control;
 use wmonad_test_support::fs::{make_dir, mode};
 use wmonad_test_support::keys::{A, ENTER, Key, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
-use wmonad_test_support::process::{TEST_TZ, cleared_command};
-use wmonad_test_support::turns::{until_filled, until_filled_within};
+use wmonad_test_support::process::{Running, TEST_TZ, cleared_command};
+use wmonad_test_support::turns::{finished, finished_within, until_filled, until_filled_within};
 use wmonad_test_support::wm::FakeWm;
 use wmonad_test_support::wm::log::{filter_set, record};
 use wmonad_test_support::wm::modes::{ModalWm, Mode, UNKNOWN_WINDOW};
@@ -68,6 +68,50 @@ impl Listening {
             line
         })
     }
+}
+
+#[test]
+fn waits_a_bounded_exit_wait_returns_the_status_of_a_child_that_exits() {
+    let child = std::process::Command::new("true").spawn();
+    let mut running = Running::new(assert_ok!("start true", child));
+    let status = assert_some!(
+        "the exit of a child that exits at once",
+        running.exited_within(Duration::from_secs(10))
+    );
+    assert!(status.success(), "{status}");
+}
+
+#[test]
+fn waits_a_bounded_exit_wait_sees_a_child_exit_during_it() {
+    let child = std::process::Command::new("cat")
+        .stdin(std::process::Stdio::piped())
+        .spawn();
+    let mut child = assert_ok!("start cat", child);
+    // Closing the pipe ends cat, a moment after the wait begins.
+    drop(child.stdin.take());
+    let mut running = Running::new(child);
+    let status = assert_some!(
+        "the exit of cat once its stdin closed",
+        running.exited_within(Duration::from_secs(10))
+    );
+    assert!(status.success(), "{status}");
+}
+
+#[test]
+fn waits_a_bounded_exit_wait_ends_while_a_child_still_runs() {
+    // cat with an open stdin pipe runs until the pipe closes, which this
+    // test does only after the wait.
+    let child = std::process::Command::new("cat")
+        .stdin(std::process::Stdio::piped())
+        .spawn();
+    let mut running = Running::new(assert_ok!("start cat", child));
+    let started = std::time::Instant::now();
+    assert_eq!(running.exited_within(Duration::from_millis(200)), None);
+    assert!(
+        started.elapsed() >= Duration::from_millis(200),
+        "the wait ended early: {:?}",
+        started.elapsed()
+    );
 }
 
 #[test]
@@ -313,6 +357,59 @@ fn until_filled_gives_up_naming_what_it_waited_for_and_its_turns() {
     assert_contains!("the failure's message", "no start after 0 turns", message);
 }
 
+#[test]
+fn waits_finished_takes_what_the_work_returned() {
+    assert_eq!(finished("the sum", || 2 + 2, String::new), 4);
+}
+
+#[test]
+fn waits_finished_gives_up_naming_the_work_and_how_far_it_got() {
+    let (_hold, held) = mpsc::channel::<()>();
+    let failed = assert_err!(
+        "the wait for work that never returns",
+        panic::catch_unwind(move || {
+            let _never = finished_within(
+                Duration::from_millis(10),
+                "the wait",
+                move || held.recv(),
+                || "one step".to_owned(),
+            );
+        })
+    );
+    let message = assert_some!(
+        "the failure's message, as a text",
+        failed.downcast_ref::<String>()
+    );
+    assert_contains!(
+        "the failure's message",
+        "the wait had not finished after 10ms; so far: one step",
+        message
+    );
+}
+
+#[test]
+fn waits_finished_names_work_whose_thread_panicked() {
+    let failed = assert_err!(
+        "the wait for work that panics",
+        panic::catch_unwind(|| {
+            finished(
+                "the parse",
+                || -> () { panic!("bad input") },
+                || "two lines".to_owned(),
+            );
+        })
+    );
+    let message = assert_some!(
+        "the failure's message, as a text",
+        failed.downcast_ref::<String>()
+    );
+    assert_contains!(
+        "the failure's message",
+        "the parse ended in a panic of its thread; so far: two lines",
+        message
+    );
+}
+
 /// A fake WM in modes, and the compositor's end of its socket, which never
 /// waits to read.
 #[track_caller]
@@ -341,6 +438,7 @@ fn start(compositor: &mut UnixStream, seq: u64, events: Vec<Event>) {
             seq,
             now: 0,
             events,
+            saved_state: None,
         },
     );
 }
@@ -400,6 +498,7 @@ fn two_columns(seq: u64) -> ManageFinish {
     ManageFinish {
         seq,
         commands: vec![column(1, 100, 500), column(2, 600, 500)],
+        saved_state: None,
     }
 }
 
@@ -444,6 +543,7 @@ fn waits_a_modal_wm_on_time_lays_out_the_windows_it_knows_in_columns() {
                 column(2, 433, 333),
                 column(3, 766, 334)
             ],
+            saved_state: None,
         }]
     );
 
@@ -460,6 +560,7 @@ fn waits_a_modal_wm_on_time_lays_out_the_windows_it_knows_in_columns() {
         [ManageFinish {
             seq: 2,
             commands: vec![column(1, 0, 300), column(3, 300, 300)],
+            saved_state: None,
         }]
     );
 }
@@ -474,6 +575,7 @@ fn waits_a_modal_wm_lays_out_nothing_before_it_hears_of_an_output() {
         [ManageFinish {
             seq: 1,
             commands: Vec::new(),
+            saved_state: None,
         }]
     );
 }

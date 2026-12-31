@@ -37,7 +37,7 @@ tests =
             "parameters"
             [ testCase "a ratio must lie between 0 and 1" ratioBounds
             , testCase "a master count must not be negative" countBounds
-            , testCase "a layout name follows the rule for names" layoutNames
+            , testCase "a layout name follows the rule for names" layoutNameRule
             ]
         , testGroup
             "shipped"
@@ -139,8 +139,8 @@ countBounds = do
     map (fmap countValue . masterCount) [-1, 0, 3] @?= [Nothing, Just 0, Just 3]
     (ratioValue (tilingRatio defaultTiling), countValue (tilingMasters defaultTiling)) @?= (0.66, 1)
 
-layoutNames :: IO ()
-layoutNames = do
+layoutNameRule :: IO ()
+layoutNameRule = do
     fmap layoutNameText (mkLayoutName "grid") @?= Right "grid"
     mkLayoutName "" @?= Left EmptyName
     mkLayoutName "a\nb" @?= Left (ControlCharacter '\n')

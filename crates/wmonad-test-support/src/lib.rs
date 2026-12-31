@@ -20,8 +20,9 @@
 //! answers the rebuild's `build --json`, the real front door on folders of
 //! the test's own, a virtual X server for the nested compositor's window,
 //! and modes that answer each
-//! cycle on time, late, out of order, wrongly or never, and a driver that
-//! turns an event loop until a result arrives. A helper about one module's
+//! cycle on time, late, out of order, wrongly or never, a driver that
+//! turns an event loop until a result arrives, and a runner that gives a
+//! wait a thread and a deadline of its own. A helper about one module's
 //! own logic stays in that module's tests (`docs/agents/testing.md`).
 
 #![forbid(unsafe_code)]
@@ -41,6 +42,7 @@ pub mod keys;
 pub mod log;
 pub mod process;
 pub mod tap;
+pub mod trace;
 pub mod turns;
 pub mod wm;
 pub mod xvfb;

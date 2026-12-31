@@ -19,6 +19,8 @@ use std::time::Duration;
 use tracing::{debug, info_span};
 use wmonad_proto::generated::session::{Command, Event, ManageFinish, ManageStart};
 
+use super::deadline::Waiting;
+
 /// The number of the last cycle started in the compositor's session.
 ///
 /// It is 0 before the first. Each WM's [`Cycles`] count on one counter, so
@@ -48,18 +50,11 @@ pub struct Cycles {
     /// The events no cycle has carried yet, oldest first.
     pending: Vec<Event>,
     /// The cycle in flight.
-    in_flight: Option<InFlight>,
+    in_flight: Option<Waiting>,
     /// Numbers the cycles.
     counter: CycleCounter,
-}
-
-/// A cycle that waits for its answer.
-#[derive(Debug, Clone, Copy)]
-struct InFlight {
-    /// Its number.
-    seq: u64,
-    /// When it started, on the session's clock.
-    started: Duration,
+    /// The state the last WM saved, which the first cycle hands on.
+    handing: Option<Vec<u8>>,
 }
 
 /// What an answer from the WM means.
@@ -92,6 +87,15 @@ impl Cycles {
         }
     }
 
+    /// These cycles, with `state` for the first one to hand to the WM.
+    #[must_use]
+    pub fn handing(self, state: Option<Vec<u8>>) -> Self {
+        Self {
+            handing: state,
+            ..self
+        }
+    }
+
     /// Keep an event for the next cycle. A window's change replaces one
     /// for the same window that waits already, since a change carries the
     /// window's whole props: the waiting events stay bounded however often
@@ -114,6 +118,12 @@ impl Cycles {
         self.in_flight.is_none() && !self.pending.is_empty()
     }
 
+    /// The cycle in flight, which waits for its answer.
+    #[must_use]
+    pub const fn waiting(&self) -> Option<Waiting> {
+        self.in_flight
+    }
+
     /// Whether no cycle is in flight and no event waits for one, so the WM
     /// has nothing left to decide.
     #[must_use]
@@ -130,11 +140,12 @@ impl Cycles {
             return None;
         }
         let seq = self.counter.next();
-        self.in_flight = Some(InFlight { seq, started: now });
+        self.in_flight = Some(Waiting { seq, started: now });
         Some(ManageStart {
             seq,
             now: u64::try_from(now.as_millis()).unwrap_or(u64::MAX),
             events: mem::take(&mut self.pending),
+            saved_state: self.handing.take(),
         })
     }
 
@@ -216,6 +227,7 @@ mod tests {
             ManageFinish {
                 seq: first.seq,
                 commands: vec![raise(1)],
+                saved_state: None,
             },
             ms(6),
         );
@@ -232,6 +244,7 @@ mod tests {
         let late = ManageFinish {
             seq: first.seq + 1,
             commands: vec![raise(1)],
+            saved_state: None,
         };
         assert_eq!(
             cycles.finish(late, ms(6)),
@@ -241,6 +254,7 @@ mod tests {
         let own = ManageFinish {
             seq: first.seq,
             commands: Vec::new(),
+            saved_state: None,
         };
         assert_eq!(cycles.finish(own.clone(), ms(6)), Answer::Apply(Vec::new()));
         assert_eq!(cycles.finish(own, ms(7)), Answer::Late { seq: first.seq });
@@ -257,6 +271,7 @@ mod tests {
         let late = ManageFinish {
             seq: first.seq + 1,
             commands: Vec::new(),
+            saved_state: None,
         };
         cycles.finish(late, ms(6));
         assert!(!cycles.idle(), "a late answer leaves the cycle in flight");
@@ -264,6 +279,7 @@ mod tests {
             ManageFinish {
                 seq: first.seq,
                 commands: Vec::new(),
+                saved_state: None,
             },
             ms(7),
         );

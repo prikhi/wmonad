@@ -16,6 +16,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use test_assert::{
     assert_contains, assert_elem, assert_exactly, assert_matches, assert_not_elem, assert_ok,
     assert_one, assert_some, assert_that, hint,
@@ -294,9 +295,7 @@ fn control_version_names_a_supervised_wm_after_its_hello() {
         .headless
         .supervise_wm(FakeWmProgram::hello(vec![version(1, 0)]).command());
     let mut control = fixture.connect();
-    let joined = until_filled("a version reply with a WM part", &mut None, |got| {
-        *got = wm_part(&mut control, &mut fixture.headless).filter(Value::is_object);
-    });
+    let joined = control.wait_joined(&mut fixture.headless);
     assert_eq!(joined, json!({"protocol": "1.0", "build": null}));
 }
 
@@ -486,6 +485,157 @@ fn control_drops_a_client_that_stops_reading() {
     // Over 1 MiB of replies with nobody reading.
     let (_, dropped) = flood(false, 64 * 1024);
     assert!(dropped, "a client that stops reading is dropped");
+}
+
+/// How a client that writes without pause and never reads came to stop.
+#[derive(Debug, PartialEq, Eq)]
+enum Stopped {
+    /// The compositor dropped it, so a write failed.
+    Dropped,
+    /// It wrote until its own deadline: nothing dropped it.
+    Deadline,
+    /// A write waited past its timeout: the compositor stopped reading and
+    /// did not drop it.
+    Stuck,
+}
+
+/// A client on its own thread writes version requests without pause and
+/// never reads its replies. The compositor must still turn its loop, so it
+/// sees the client's unread replies pass 1 MiB and drops it, long before
+/// the client's own deadline.
+#[test]
+fn waits_a_client_that_writes_without_pause_cannot_hold_the_loop() {
+    let mut fixture = Fixture::new();
+    let mut stream = UnixStream::connect(&fixture.path).expect("connect");
+    stream
+        .set_write_timeout(Some(std::time::Duration::from_secs(2)))
+        .expect("a write timeout");
+    let writer = std::thread::spawn(move || {
+        let batch = "{\"request\":\"version\"}\n".repeat(256);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::time::Instant::now() < deadline {
+            match stream.write_all(batch.as_bytes()) {
+                Ok(()) => {}
+                Err(err)
+                    if matches!(
+                        err.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    return Stopped::Stuck;
+                }
+                Err(_) => return Stopped::Dropped,
+            }
+        }
+        Stopped::Deadline
+    });
+    while !writer.is_finished() {
+        fixture.headless.dispatch().expect("dispatch");
+    }
+    assert_eq!(writer.join().expect("the writer"), Stopped::Dropped);
+    // Positive control: the loop still serves another client.
+    let mut control = fixture.connect();
+    let reply = control.ask(&mut fixture.headless, r#"{"request":"version"}"#);
+    assert_eq!(reply["reply"], "version");
+}
+
+/// A client's threads write blank lines, which get no reply, until the
+/// compositor has finished ten dispatches, then the client sends a version
+/// request and reads its reply. No reply ever passes the backlog, so only
+/// the read budget lets the compositor finish dispatches while the client
+/// writes: without it, one dispatch reads until the writers' deadline. The
+/// client stays, and its request is answered.
+#[test]
+fn waits_a_client_that_writes_blank_lines_without_pause_lets_the_loop_turn() {
+    let mut fixture = Fixture::new();
+    let stream = UnixStream::connect(&fixture.path).expect("connect");
+    // A compositor that stops reading fails a write here, not the harness.
+    // Four writers share the socket, so one may wait while the others
+    // write: the timeout is far above any one dispatch.
+    stream
+        .set_write_timeout(Some(std::time::Duration::from_secs(10)))
+        .expect("a write timeout");
+    // The writers stop once the loop has turned, or at the test's own
+    // deadline, after which the count below fails.
+    let stop = Arc::new(AtomicBool::new(false));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    // Several writers keep the socket full, so a read never finds it empty.
+    let blank_writers: Vec<_> = (0..4)
+        .map(|_| {
+            let mut writer = stream.try_clone().expect("clone the client's socket");
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || {
+                let blanks = "\n".repeat(64 * 1024);
+                while !stop.load(Ordering::Relaxed) && std::time::Instant::now() < deadline {
+                    writer
+                        .write_all(blanks.as_bytes())
+                        .expect("write blank lines");
+                }
+            })
+        })
+        .collect();
+    // Dispatches go on after the stop, so a writer blocked on a full
+    // socket finishes its write; only those before it count.
+    let mut finished = 0;
+    while !blank_writers
+        .iter()
+        .all(std::thread::JoinHandle::is_finished)
+    {
+        fixture.headless.dispatch().expect("dispatch");
+        if !stop.load(Ordering::Relaxed) {
+            finished += 1;
+            if finished == 10 {
+                stop.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+    for writer in blank_writers {
+        writer.join().expect("a writer");
+    }
+    // The writers may leave the socket full, so the request goes out
+    // between dispatches, as the compositor drains it.
+    let mut client = stream;
+    client.set_nonblocking(true).expect("non-blocking");
+    let mut request: &[u8] = b"{\"request\":\"version\"}\n";
+    for _ in 0..ROUNDS * 64 {
+        if request.is_empty() {
+            break;
+        }
+        fixture.headless.dispatch().expect("dispatch");
+        match client.write(request) {
+            Ok(written) => request = &request[written..],
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
+            Err(err) => panic!("write the request: {err}"),
+        }
+    }
+    assert_that!(
+        "what is left of the request",
+        "nothing",
+        &request.len(),
+        |left| *left == 0
+    );
+    assert_that!(
+        "the dispatches finished while the client wrote",
+        "at least 10",
+        &finished,
+        |n| *n >= 10
+    );
+    let mut reply = Vec::new();
+    for _ in 0..ROUNDS * 64 {
+        fixture.headless.dispatch().expect("dispatch");
+        let mut buf = [0; 4096];
+        match io::Read::read(&mut client, &mut buf) {
+            Ok(0) => break,
+            Ok(read) => reply.extend_from_slice(&buf[..read]),
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
+            Err(err) => panic!("read the reply: {err}"),
+        }
+        if reply.ends_with(b"\n") {
+            break;
+        }
+    }
+    let reply: Value = serde_json::from_slice(&reply).expect("one JSON reply");
+    assert_eq!(reply["reply"], "version");
 }
 
 #[test]
@@ -1003,7 +1153,9 @@ fn waits_the_warnings_about_a_wm_batch_are_kept_under_any_filter() {
     assert_ok!("the dispatch", fixture.headless.dispatch());
     assert_eq!(
         ring_messages(&hub),
-        ["the WM dropped log records: its queue was full"]
+        [
+            "the WM dropped log records: its queue was full, or a record was too big to send even cut"
+        ]
     );
 }
 

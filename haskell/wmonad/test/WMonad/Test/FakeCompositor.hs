@@ -26,8 +26,12 @@ module WMonad.Test.FakeCompositor (
     -- * Driving the WM
     Violation (..),
     manageCycle,
+    manageCycleHanding,
     setLogFilter,
     finishFake,
+
+    -- * What the WM saved
+    wmSavedState,
 
     -- * What the WM logged
     logRecords,
@@ -43,6 +47,7 @@ import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (finally, onException)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.Foldable (for_)
 import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef)
 import Data.Kind (Type)
 import Data.Proxy (Proxy (Proxy))
@@ -87,6 +92,8 @@ data Seen = Seen
     -- ^ How many log records the WM sent.
     , seenDropped :: !Word64
     -- ^ How many records the WM said it dropped.
+    , seenSaved :: !(Maybe ByteString)
+    -- ^ The newest state the WM saved, as a compositor keeps it.
     }
 
 -- | What the WM sent that the compositor would refuse.
@@ -149,7 +156,7 @@ joinFake socket = do
 
 -- | The fake compositor on a socket whose session is already agreed.
 fakeOn :: Socket -> IO FakeCompositor
-fakeOn socket = FakeCompositor socket <$> newIORef (Seen Set.empty 0 "" 0 0)
+fakeOn socket = FakeCompositor socket <$> newIORef (Seen Set.empty 0 "" 0 0 Nothing)
 
 {- | Send the next cycle with the events, and read until its answer: the
 answer's commands, or what the WM sent that it may not. Log batches on the
@@ -158,11 +165,17 @@ and one an event closes no longer. The cycle's clock reading counts on
 from the session start's, a millisecond a cycle.
 -}
 manageCycle :: FakeCompositor -> [S.Event] -> IO (Either Violation [S.Command])
-manageCycle fake@FakeCompositor{fakeSocket, fakeSeen} events = do
+manageCycle fake = manageCycleHanding fake Nothing
+
+{- | 'manageCycle', handing the WM the state a WM before it saved, as a
+compositor does in a joining WM's first cycle.
+-}
+manageCycleHanding :: FakeCompositor -> Maybe ByteString -> [S.Event] -> IO (Either Violation [S.Command])
+manageCycleHanding fake@FakeCompositor{fakeSocket, fakeSeen} handed events = do
     number <- atomicModifyIORef' fakeSeen $ \seen ->
         let next = seenLastCycle seen + 1
          in (seen{seenLastCycle = next, seenWindows = foldl track (seenWindows seen) events}, next)
-    sendAll fakeSocket (encodeFrame (S.ManageStart number (S.clockMonotonic (S.sessionStartClock sessionStart) + number) events))
+    sendAll fakeSocket (encodeFrame (S.ManageStart number (S.clockMonotonic (S.sessionStartClock sessionStart) + number) events handed))
     withinDeadline (pure ("waiting for the answer to cycle " <> show number)) (answer number)
   where
     answer number =
@@ -171,7 +184,9 @@ manageCycle fake@FakeCompositor{fakeSocket, fakeSeen} events = do
             Right Nothing -> pure (Left ClosedInCycle)
             Right (Just (WmFinish finish))
                 | S.manageFinishSeq finish /= number -> pure (Left (AnswerOutsideCycle (S.manageFinishSeq finish)))
-                | otherwise -> checked (S.manageFinishCommands finish)
+                | otherwise -> do
+                    for_ (S.manageFinishSavedState finish) $ \saved -> modifyIORef' fakeSeen (\seen -> seen{seenSaved = Just saved})
+                    checked (S.manageFinishCommands finish)
             Right (Just (WmBatch _)) -> answer number
     checked commands = do
         open <- seenWindows <$> readIORef fakeSeen
@@ -213,6 +228,10 @@ finishFake fake@FakeCompositor{fakeSocket} = do
                 Right (Just (WmFinish finish)) -> pure (Left (AnswerOutsideCycle (S.manageFinishSeq finish)))
                 Right (Just (WmBatch _)) -> drain
     withinDeadline (pure "waiting for the WM to close its socket") drain
+
+-- | The newest state the WM saved, if it saved one.
+wmSavedState :: FakeCompositor -> IO (Maybe ByteString)
+wmSavedState FakeCompositor{fakeSeen} = seenSaved <$> readIORef fakeSeen
 
 {- | How many log records the batches read so far hold. A cycle's batches
 follow its answer, so they are read with the next cycle's answer, or by

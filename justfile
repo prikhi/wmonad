@@ -145,8 +145,9 @@ log *ARGS:
     exec "$target/debug/wmonad-compositor" log "$@"
 
 # The front door sends the request, so this builds the trial as `just
-# nested` does. From a terminal outside the session, set WAYLAND_DISPLAY
-# to the session's display, which the compositor logs.
+# nested` does. From a terminal outside the session, `wmonad msg` finds
+# the only running session, or set WAYLAND_DISPLAY to its display, which
+# the compositor logs.
 #
 # Send a request to the session `just nested` runs, such as `log-level`.
 [positional-arguments]

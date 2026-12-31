@@ -7,6 +7,10 @@ only a reason. Each record fits on one page.
 
 ## Propose a decision
 
+Write an ADR only for a decision that other code builds on and that is
+costly to reverse. A smaller choice goes in the pull request body that
+makes it.
+
 1. Copy the template below to `docs/adr/NNNN-kebab-title.md`, with the
    next free number.
 2. Set the status to Proposed. The next section says who accepts it.

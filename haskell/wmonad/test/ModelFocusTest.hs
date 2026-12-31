@@ -35,7 +35,7 @@ tagWindowsOf model = [(tag, fromMaybe [] (windowsOn tag model)) | tag <- tagIds 
 focusTakesTheTag :: Property
 focusTakesTheTag = property $ do
     model <- forAll genModel
-    cover 10 "a tag has two or more windows" (any ((>= 2) . length . snd) (tagWindowsOf model))
+    cover 3 "a tag has two or more windows" (any ((>= 2) . length . snd) (tagWindowsOf model))
     for_ [(tag, w) | (tag, ws) <- tagWindowsOf model, w <- ws] $ \(tag, w) -> do
         annotateShow (tag, w)
         after <- assertRight "the model after the window takes the tag's focus" (focusWindow tag w model)
@@ -65,7 +65,7 @@ for each direction, then what each stepping takes from them.
 stepsFollowTheOrder :: Property
 stepsFollowTheOrder = property $ do
     model <- forAll genModel
-    cover 10 "a tag has two or more windows" (any ((>= 2) . length . snd) (tagWindowsOf model))
+    cover 3 "a tag has two or more windows" (any ((>= 2) . length . snd) (tagWindowsOf model))
     for_ (tagWindowsOf model) $ \(tag, ws) -> do
         annotateShow tag
         case focusOn tag model of

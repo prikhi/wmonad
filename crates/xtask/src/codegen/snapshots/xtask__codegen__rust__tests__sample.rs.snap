@@ -14,6 +14,10 @@ use crate::wire::{self, DecodeError, EncodeError, Reader, Wire, Writer};
 /// both directions (ADR 0034).
 pub(crate) const FRAME_CAP: u32 = 1_048_576;
 
+/// The most bytes the WM's saved state may hold under this protocol
+/// major (docs/architecture.md section 4.4).
+pub(crate) const STATE_CAP: u32 = 262_144;
+
 /// What kind of window a record is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Kind {

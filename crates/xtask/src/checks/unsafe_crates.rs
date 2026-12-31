@@ -1,31 +1,26 @@
 //! `unsafe-crates`: a shipped crate depends directly only on third-party
-//! crates that contain no `unsafe`, or on one the allow list names
-//! (`docs/agents/rust.md`, "Third-party crates with `unsafe`").
+//! crates that contain no `unsafe`, or on one the allow list names in
+//! `checks/unsafe-crates.toml`.
 //!
 //! cargo-geiger counts the `unsafe` in every crate a workspace crate builds
 //! with. This check runs it once per shipped crate and reads its JSON
 //! report. A listed crate brings its own dependencies with it, so only
 //! direct dependencies count.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 use std::thread;
 
 use check_engine::registry::Opt;
 use check_engine::{Input, Place, Program, Refusal};
-use regex::Regex;
 use serde::Deserialize;
 use thiserror::Error;
 
 use crate::files::{self, ReadError};
-use crate::regexes::pattern;
 
-/// The rule file that holds the allow list.
-const RULES_FILE: &str = "docs/agents/rust.md";
-/// The heading of the allow list's section.
-const SECTION: &str = "## Third-party crates with `unsafe`";
+/// The data file that holds the allow list, from the root.
+const ALLOW_FILE: &str = "checks/unsafe-crates.toml";
 /// Workspace crates that never ship: the repository's tool and its check
 /// engine, and the test support and the assertions that only tests depend
 /// on.
@@ -43,8 +38,6 @@ pub(crate) const REPORTS: Opt = Opt {
     value: "DIR",
     help: "Read <crate>.json reports from this folder, made beforehand, instead of running cargo-geiger",
 };
-
-static NAME: LazyLock<Regex> = LazyLock::new(|| pattern("`([^`]+)`"));
 
 /// A direct dependency that brings `unsafe` the allow list does not name.
 #[derive(Debug, PartialEq, Eq)]
@@ -68,7 +61,7 @@ pub(crate) enum UnsafeCrates {
 }
 
 /// How to fix an unsafe dependency.
-const FIX: &str = "Use a crate without `unsafe`, or add a row for this one to the allow list in the pull request that adds it.";
+const FIX: &str = "Remove the dependency, use a crate without `unsafe`, or add an entry for this one, with its reason, to `checks/unsafe-crates.toml` in the pull request that adds it.";
 
 impl From<UnsafeCrates> for Refusal {
     fn from(found: UnsafeCrates) -> Self {
@@ -109,9 +102,36 @@ pub(crate) enum UnsafeCratesError {
     /// A file or folder could not be read.
     #[error(transparent)]
     Read(#[from] ReadError),
-    /// The rule file has no allow list where the check looks.
-    #[error("{RULES_FILE} has no table under {SECTION:?}")]
-    NoAllowList,
+    /// The allow list could not be read, or is not TOML.
+    #[error(transparent)]
+    Toml(#[from] files::TomlError),
+    /// The allow list has no `[crates]` table.
+    #[error("{ALLOW_FILE} has no [crates] table")]
+    NoCrates,
+    /// The allow list's `[crates]` table holds no entry.
+    #[error("{ALLOW_FILE} has no entry in [crates]")]
+    EmptyCrates,
+    /// A top-level key other than `[crates]`.
+    #[error("{ALLOW_FILE} has a top-level key other than [crates]: {key}")]
+    UnexpectedKey {
+        /// The key.
+        key: String,
+    },
+    /// An entry with an empty crate name.
+    #[error("{ALLOW_FILE} has an entry with an empty crate name")]
+    EmptyName,
+    /// An entry whose value is not a reason string.
+    #[error("{ALLOW_FILE}: {krate} has no reason string")]
+    NotString {
+        /// The crate.
+        krate: String,
+    },
+    /// An entry with an empty or whitespace-only reason.
+    #[error("{ALLOW_FILE}: {krate} has an empty reason")]
+    EmptyReason {
+        /// The crate.
+        krate: String,
+    },
     /// Git could not list what changed since the base.
     #[error(transparent)]
     Changed(#[from] files::ChangedError),
@@ -232,7 +252,7 @@ fn touches(path: &str) -> bool {
     path == "Cargo.lock"
         || path == "Cargo.toml"
         || path.ends_with("/Cargo.toml")
-        || path == RULES_FILE
+        || path == ALLOW_FILE
         || path == "crates/xtask/src/checks/unsafe_crates.rs"
         || path == "flake.lock"
 }
@@ -262,7 +282,7 @@ pub(crate) fn run(
     {
         return Ok(Vec::new());
     }
-    let allowed = allow_list(&files::read(&root.join(RULES_FILE))?)?;
+    let allowed = allow_list(&root.join(ALLOW_FILE))?;
     let crates = shipped(root)?;
     let reports = input.options.get(REPORTS.name).map_or_else(
         || scan_all(input, &crates),
@@ -313,25 +333,45 @@ fn scan_all(input: &Input<'_>, crates: &[String]) -> Vec<Result<String, UnsafeCr
     })
 }
 
-/// The crate names in the allow list's table: every name in backticks in
-/// each row's first cell.
-fn allow_list(rules: &str) -> Result<BTreeSet<String>, UnsafeCratesError> {
-    let section = rules
-        .split_once(SECTION)
-        .map(|(_, rest)| rest.split("\n## ").next().unwrap_or_default())
-        .ok_or(UnsafeCratesError::NoAllowList)?;
-    let names: BTreeSet<String> = section
-        .lines()
-        .filter(|line| line.starts_with('|'))
-        .skip(2)
-        .filter_map(|row| row.split('|').nth(1))
-        .flat_map(|cell| NAME.captures_iter(cell).filter_map(|c| c.get(1)))
-        .map(|name| name.as_str().to_owned())
-        .collect();
-    if names.is_empty() {
-        return Err(UnsafeCratesError::NoAllowList);
+/// Each allowed crate and its reason, from `[crates]` in the allow list
+/// at `path`.
+///
+/// # Errors
+///
+/// Fails when the file cannot be read or is not TOML, or when its only
+/// table is not a `[crates]` table with entries. Fails also when an
+/// entry has an empty name, a value that is not a string, or an empty
+/// reason.
+fn allow_list(path: &Path) -> Result<BTreeMap<String, String>, UnsafeCratesError> {
+    let table = files::read_toml(path)?;
+    for key in table.keys() {
+        if key != "crates" {
+            return Err(UnsafeCratesError::UnexpectedKey { key: key.clone() });
+        }
     }
-    Ok(names)
+    let crates = table
+        .get("crates")
+        .and_then(toml::Value::as_table)
+        .ok_or(UnsafeCratesError::NoCrates)?;
+    if crates.is_empty() {
+        return Err(UnsafeCratesError::EmptyCrates);
+    }
+    let mut allowed = BTreeMap::new();
+    for (name, value) in crates {
+        if name.is_empty() {
+            return Err(UnsafeCratesError::EmptyName);
+        }
+        let reason = value.as_str().ok_or_else(|| UnsafeCratesError::NotString {
+            krate: name.clone(),
+        })?;
+        if reason.trim().is_empty() {
+            return Err(UnsafeCratesError::EmptyReason {
+                krate: name.clone(),
+            });
+        }
+        allowed.insert(name.clone(), reason.to_owned());
+    }
+    Ok(allowed)
 }
 
 /// The workspace crates under `root/crates` that ship: every folder with a
@@ -374,7 +414,7 @@ fn geiger_report(
 fn check(
     krate: &str,
     report: &str,
-    allowed: &BTreeSet<String>,
+    allowed: &BTreeMap<String, String>,
 ) -> Result<Vec<UnsafeCrates>, UnsafeCratesError> {
     let report: Report = serde_json::from_str(report).map_err(|e| UnsafeCratesError::Report {
         krate: krate.to_owned(),
@@ -395,7 +435,7 @@ fn check(
         .iter()
         .chain(&root.package.build_dependencies);
     for dependency in direct {
-        if dependency.in_workspace() || allowed.contains(&dependency.name) {
+        if dependency.in_workspace() || allowed.contains_key(&dependency.name) {
             continue;
         }
         let scanned = report
@@ -435,7 +475,15 @@ mod tests {
     use super::*;
     use crate::support::{Repo, write_file};
 
-    const RULES_TEXT: &str = "# Rust\n\n## Third-party crates with `unsafe`\n\nText.\n\n| Crate | Used for |\n| --- | --- |\n| `rustix` | system calls |\n| `tracing`, `tracing-log` | logging |\n\n## Rules\n\n| `later` | not the list |\n";
+    const ALLOW_TOML: &str =
+        "[crates]\nrustix = \"system calls\"\ntracing = \"logging\"\ntracing-log = \"logging\"\n";
+
+    /// The allow list of an allow-list file holding `text`.
+    #[track_caller]
+    fn allow_list_of(text: &str) -> Result<BTreeMap<String, String>, UnsafeCratesError> {
+        let dir = crate::support::tree(&[(ALLOW_FILE, text)]);
+        allow_list(&dir.path().join(ALLOW_FILE))
+    }
 
     /// A crate's id in a report: in the workspace when `path` is true.
     fn id(name: &str, version: &str, path: bool) -> String {
@@ -469,10 +517,10 @@ mod tests {
         )
     }
 
-    /// The allow-list of the test's rule file.
+    /// The allow list of the test's data file.
     #[track_caller]
-    fn allowed() -> BTreeSet<String> {
-        allow_list(RULES_TEXT).unwrap()
+    fn allowed() -> BTreeMap<String, String> {
+        assert_ok!("the test's allow list", allow_list_of(ALLOW_TOML))
     }
 
     /// The report for `wmonad-text` depending on `deps`, each scanned with
@@ -487,33 +535,176 @@ mod tests {
     }
 
     #[test]
-    fn the_allow_list_is_every_name_in_the_tables_first_column() {
+    fn the_allow_list_is_every_entry_of_the_crates_table() {
         assert_eq!(
-            allowed().into_iter().collect::<Vec<_>>(),
-            ["rustix", "tracing", "tracing-log"]
+            allowed(),
+            BTreeMap::from([
+                ("rustix".to_owned(), "system calls".to_owned()),
+                ("tracing".to_owned(), "logging".to_owned()),
+                ("tracing-log".to_owned(), "logging".to_owned()),
+            ])
         );
     }
 
     #[test]
-    fn a_rule_file_without_the_table_is_an_error() {
-        let no_section = RULES_TEXT.replace("Third-party crates", "Other crates");
-        assert_matches!(
-            "the allow-list of a rule file without the section",
-            allow_list(&no_section),
-            Err(UnsafeCratesError::NoAllowList)
+    fn the_real_allow_list_is_one_the_check_reads() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../")
+            .join(ALLOW_FILE);
+        assert_ok!("the real allow list", allow_list(&path));
+    }
+
+    #[test]
+    fn a_missing_allow_list_is_an_error_naming_the_file() {
+        let dir = crate::support::tree(&[]);
+        let err = assert_err!(
+            "the allow list of a root without the data file",
+            allow_list(&dir.path().join(ALLOW_FILE))
         );
-        let no_rows =
-            "## Third-party crates with `unsafe`\n\n| Crate | Used for |\n| --- | --- |\n";
+        assert_matches!("the error", err, UnsafeCratesError::Toml(_));
+        assert_contains!(
+            "what the error of a missing allow list says",
+            "checks/unsafe-crates.toml",
+            &err.to_string()
+        );
+    }
+
+    #[test]
+    fn an_allow_list_that_is_not_toml_is_an_error_naming_the_file() {
+        let err = assert_err!(
+            "the allow list of a file that is not TOML",
+            allow_list_of("[crates\n")
+        );
+        assert_matches!("the error", err, UnsafeCratesError::Toml(_));
+        assert_contains!(
+            "what the error of a file that is not TOML says",
+            "checks/unsafe-crates.toml",
+            &err.to_string()
+        );
+    }
+
+    #[test]
+    fn a_file_without_a_crates_table_is_an_error() {
+        for text in ["", "crates = \"rustix\"\n"] {
+            let err = assert_err!(
+                "the allow list of a file without a [crates] table",
+                allow_list_of(text)
+            );
+            assert_matches!("the error", err, UnsafeCratesError::NoCrates);
+            assert_contains!(
+                "what the error of a file without a [crates] table says",
+                "checks/unsafe-crates.toml",
+                &err.to_string()
+            );
+        }
+    }
+
+    #[test]
+    fn an_empty_crates_table_is_an_error() {
+        let err = assert_err!(
+            "the allow list of an empty [crates] table",
+            allow_list_of("[crates]\n")
+        );
+        assert_matches!("the error", err, UnsafeCratesError::EmptyCrates);
+        assert_contains!(
+            "what the error of an empty [crates] table says",
+            "checks/unsafe-crates.toml",
+            &err.to_string()
+        );
+    }
+
+    #[test]
+    fn a_top_level_key_other_than_crates_is_an_error() {
+        let err = assert_err!(
+            "the allow list with a top-level key other than [crates]",
+            allow_list_of("extra = 1\n[crates]\nrustix = \"calls\"\n")
+        );
         assert_matches!(
-            "the allow-list of a table without rows",
-            allow_list(no_rows),
-            Err(UnsafeCratesError::NoAllowList)
+            "the error",
+            err,
+            UnsafeCratesError::UnexpectedKey { ref key } if key == "extra"
+        );
+        assert_contains!(
+            "what the error of a top-level key other than [crates] says",
+            "checks/unsafe-crates.toml",
+            &err.to_string()
+        );
+    }
+
+    #[test]
+    fn an_entry_with_no_reason_string_is_an_error_naming_the_crate() {
+        let err = assert_err!(
+            "the allow list with a non-string reason",
+            allow_list_of("[crates]\nrustix = 3\n")
+        );
+        assert_matches!(
+            "the error",
+            err,
+            UnsafeCratesError::NotString { ref krate } if krate == "rustix"
+        );
+        assert_contains!(
+            "what the error of a non-string reason says",
+            "checks/unsafe-crates.toml",
+            &err.to_string()
+        );
+    }
+
+    #[test]
+    fn an_empty_reason_is_an_error_naming_the_crate() {
+        let err = assert_err!(
+            "the allow list with an empty reason",
+            allow_list_of("[crates]\nrustix = \"\"\n")
+        );
+        assert_matches!(
+            "the error",
+            err,
+            UnsafeCratesError::EmptyReason { ref krate } if krate == "rustix"
+        );
+        assert_contains!(
+            "what the error of an empty reason says",
+            "checks/unsafe-crates.toml",
+            &err.to_string()
+        );
+    }
+
+    #[test]
+    fn a_whitespace_only_reason_is_an_error_naming_the_crate() {
+        let err = assert_err!(
+            "the allow list with a reason of only spaces",
+            allow_list_of("[crates]\nrustix = \"   \"\n")
+        );
+        assert_matches!(
+            "the error",
+            err,
+            UnsafeCratesError::EmptyReason { ref krate } if krate == "rustix"
+        );
+        assert_contains!(
+            "what the error of a whitespace-only reason says",
+            "checks/unsafe-crates.toml",
+            &err.to_string()
+        );
+    }
+
+    #[test]
+    fn an_entry_with_an_empty_name_is_an_error() {
+        let err = assert_err!(
+            "the allow list with an empty crate name",
+            allow_list_of("[crates]\n\"\" = \"x\"\n")
+        );
+        assert_matches!("the error", err, UnsafeCratesError::EmptyName);
+        assert_contains!(
+            "what the error of an empty crate name says",
+            "checks/unsafe-crates.toml",
+            &err.to_string()
         );
     }
 
     #[test]
     fn an_unlisted_dependency_with_unsafe_is_refused() {
-        let found = check("wmonad-text", &text_with(&[("memchr", 3, 4)]), &allowed()).unwrap();
+        let found = assert_ok!(
+            "the check's refusals",
+            check("wmonad-text", &text_with(&[("memchr", 3, 4)]), &allowed())
+        );
         assert_eq!(
             found,
             [UnsafeCrates::NotListed {
@@ -526,7 +717,10 @@ mod tests {
 
     #[test]
     fn unsafe_in_code_that_is_not_built_counts() {
-        let found = check("wmonad-text", &text_with(&[("memchr", 0, 1)]), &allowed()).unwrap();
+        let found = assert_ok!(
+            "the check's refusals",
+            check("wmonad-text", &text_with(&[("memchr", 0, 1)]), &allowed())
+        );
         assert_len!("the refusals of a dependency with unbuilt code", 1, &found);
     }
 
@@ -534,15 +728,22 @@ mod tests {
     fn a_listed_or_safe_dependency_passes() {
         let deps = [("rustix", 9, 0), ("tracing-log", 2, 0), ("thiserror", 0, 0)];
         assert_eq!(
-            check("wmonad-text", &text_with(&deps), &allowed()).unwrap(),
+            assert_ok!(
+                "the check's refusals",
+                check("wmonad-text", &text_with(&deps), &allowed())
+            ),
             []
         );
         // Positive control: the same report refuses rustix off the list.
-        let fewer: BTreeSet<String> = ["tracing-log".to_owned()].into();
+        let fewer: BTreeMap<String, String> =
+            [("tracing-log".to_owned(), "logging".to_owned())].into();
         assert_len!(
             "the refusals of the same report with rustix off the list",
             1,
-            &check("wmonad-text", &text_with(&deps), &fewer).unwrap()
+            &assert_ok!(
+                "the check's refusals",
+                check("wmonad-text", &text_with(&deps), &fewer)
+            )
         );
     }
 
@@ -558,7 +759,13 @@ mod tests {
             ),
             scanned(&comp, &[], 5, 0),
         ]);
-        assert_eq!(check("wmonad-compositor", &text, &allowed()).unwrap(), []);
+        assert_eq!(
+            assert_ok!(
+                "the check's refusals",
+                check("wmonad-compositor", &text, &allowed())
+            ),
+            []
+        );
     }
 
     #[test]
@@ -575,7 +782,10 @@ mod tests {
             scanned(&old, &[], 0, 0),
             scanned(&new, &[], 6, 0),
         ]);
-        let found = check("wmonad-text", &text, &allowed()).unwrap();
+        let found = assert_ok!(
+            "the check's refusals",
+            check("wmonad-text", &text, &allowed())
+        );
         assert_matches!(
             "the refusals of a crate that depends on the newer version",
             found.as_slice(),
@@ -588,7 +798,10 @@ mod tests {
         let missing = id("memchr", "1.0.0", false);
         let text = report(&[scanned(&id("wmonad-text", "0.0.0", true), &[missing], 0, 0)]);
         assert_eq!(
-            check("wmonad-text", &text, &allowed()).unwrap(),
+            assert_ok!(
+                "the check's refusals",
+                check("wmonad-text", &text, &allowed())
+            ),
             [UnsafeCrates::NotCounted {
                 krate: "wmonad-text".to_owned(),
                 dependency: "memchr".to_owned(),
@@ -618,7 +831,7 @@ mod tests {
     }
 
     #[test]
-    fn the_refusal_names_the_manifest_and_the_rule() {
+    fn the_refusal_names_the_manifest_and_the_data_file() {
         let refusal = UnsafeCrates::NotListed {
             krate: "wmonad-text".to_owned(),
             dependency: "memchr".to_owned(),
@@ -636,7 +849,7 @@ mod tests {
         let place = refusal.place();
         assert_eq!(
             Refusal::from(refusal).fix(),
-            "Use a crate without `unsafe`, or add a row for this one to the allow list in the pull request that adds it."
+            "Remove the dependency, use a crate without `unsafe`, or add an entry for this one, with its reason, to `checks/unsafe-crates.toml` in the pull request that adds it."
         );
         let uncounted = UnsafeCrates::NotCounted {
             krate: "wmonad-text".to_owned(),
@@ -660,10 +873,13 @@ mod tests {
             ("crates/wmonad-test-support/Cargo.toml", ""),
             ("crates/xtask/Cargo.toml", ""),
         ]);
-        assert_eq!(shipped(dir.path()).unwrap(), ["wmonad-comp"]);
+        assert_eq!(
+            assert_ok!("the shipped crates", shipped(dir.path())),
+            ["wmonad-comp"]
+        );
     }
 
-    /// A repository root with the rule file, two shipped crates, the xtask
+    /// A repository root with the data file, two shipped crates, the xtask
     /// tool and a folder that is no crate, and each shipped crate's saved
     /// report. Its wmonad-text depends on memchr with `memchr` unsafe items.
     #[track_caller]
@@ -686,7 +902,7 @@ mod tests {
     #[track_caller]
     fn fake_root(root: &Path, memchr: u64) {
         for (path, text) in [
-            (RULES_FILE, RULES_TEXT),
+            (ALLOW_FILE, ALLOW_TOML),
             ("crates/wmonad-text/Cargo.toml", ""),
             ("crates/wmonad-proto/Cargo.toml", ""),
             ("crates/xtask/Cargo.toml", ""),
@@ -809,7 +1025,7 @@ mod tests {
             "Cargo.lock",
             "Cargo.toml",
             "crates/wmonad-text/Cargo.toml",
-            "docs/agents/rust.md",
+            "checks/unsafe-crates.toml",
             "crates/xtask/src/checks/unsafe_crates.rs",
             "flake.lock",
         ] {
@@ -818,6 +1034,7 @@ mod tests {
         for path in [
             "crates/wmonad-text/src/lib.rs",
             "Cargo.toml.orig",
+            "docs/agents/rust.md",
             "docs/agents/haskell.md",
         ] {
             assert!(!touches(path), "{path}");
@@ -845,7 +1062,7 @@ mod tests {
         assert_len!(
             "the refusals since a base once a manifest changed",
             1,
-            &run(&input(dir, &geiger(5)), Some("master")).unwrap()
+            &assert_ok!("the run", run(&input(dir, &geiger(5)), Some("master")))
         );
         assert_err!(
             "the run since a base that is not there",
@@ -887,7 +1104,10 @@ mod tests {
             &format!(r#""build_dependencies": [{dep}]"#),
         );
         let text = report(&[root, scanned(&dep, &[], 2, 0)]);
-        let found = check("wmonad-text", &text, &allowed()).unwrap();
+        let found = assert_ok!(
+            "the check's refusals",
+            check("wmonad-text", &text, &allowed())
+        );
         assert_matches!(
             "the refusals of a build dependency with the word",
             found.as_slice(),

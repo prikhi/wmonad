@@ -95,7 +95,7 @@ pub fn warnings(dropped: u64, bad: usize) -> Vec<Draft> {
         let mut draft = Draft::new(
             Level::Warn,
             comp_target(),
-            "the WM dropped log records: its queue was full".to_owned(),
+            "the WM dropped log records: its queue was full, or a record was too big to send even cut".to_owned(),
         );
         draft
             .fields

@@ -78,9 +78,7 @@ it and can use it.
 ## Markdown
 
 `markdownlint-cli2` checks every Markdown file in `just check-fast`. Its
-message names the rule and the fix. Pages for people wrap prose at 80
-columns and give every code fence a language. Agent files under
-`docs/agents/` skip both rules, because agents read the raw text.
+message names the rule and the fix.
 
 - A Haskell block in a doc for people is a copy of a marked region in a
   file under `docs/snippets/`. The region starts at `-- snippet: NAME`

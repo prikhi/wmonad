@@ -27,11 +27,12 @@ mod stderr;
 pub use filter::{Change, DirectiveError, Directives, LIVE_TARGETS, LiveFilter};
 pub use flood::{Due, FloodGuard, FloodPolicy, ResetCause};
 pub use follow::{Follow, Follower};
-pub use format::{TextStyle, json_line, text_line};
+pub use format::{TextStyle, json_line, push_escape, text_line};
 pub use hub::{
     AttachError, Caps, Clock, FlushTicket, FlushTimedOut, FollowError, FollowerId, Hub, PANIC_WAIT,
     QUEUE_BYTES, QUEUE_RECORDS, RING_BYTES, RING_RECORDS, SystemClock, flush_on_panic,
 };
+pub(crate) use jsonl::state_dir;
 pub use jsonl::{JsonlCaps, JsonlError, JsonlSink, KEEP_FILES, LATEST, ROTATE_BYTES, log_dir};
 pub use layer::HubLayer;
 pub use live::{

@@ -20,6 +20,10 @@ module WMonad.Runtime.Manage (
     serve,
     ServeEnd (..),
 
+    -- * The agreed minor's gate
+    Gated (gatedKept, gatedLogged),
+    gateValues,
+
     -- * Translating
     coreEvent,
     wireCommand,
@@ -27,17 +31,22 @@ module WMonad.Runtime.Manage (
     coreFilter,
 ) where
 
+import Control.Applicative ((<|>))
 import Control.Exception (AsyncException (StackOverflow), SomeAsyncException, SomeException, displayException, evaluate, fromException, throwIO)
+import Control.Monad (when)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Kind (Type)
+import Data.List (nub, partition)
+import Data.List.NonEmpty (nonEmpty)
 import Data.Maybe (catMaybes, fromMaybe)
 import Data.Proxy (Proxy (Proxy))
+import Data.Semigroup (Max (Max, getMax), sconcat)
 import Data.Text qualified as Text
-import Data.Word (Word64)
+import Data.Word (Word32, Word64)
 import Effectful (Eff, IOE, liftIO, (:>))
 import Effectful.Exception (try)
-import WMonad.Core (Config, Effect (Raise, SetBorder, SetGeometry), Event (Event), EventKind (OutputConnected, Started, WindowChanged, WindowClosed, WindowOpened), commands, update)
+import WMonad.Core (Config, Effect (Raise, SetBorder, SetGeometry), Event (Event), EventKind (OutputConnected, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), commands, savedState, update)
 import WMonad.Core.Layout (Rect (Rect, rectHeight, rectWidth, rectX, rectY))
 import WMonad.Core.Log (
     Field (Field),
@@ -47,7 +56,7 @@ import WMonad.Core.Log (
     LogRecord (recordFields, recordLevel, recordLocation, recordMessage, recordTarget),
     LogW,
     Threshold (Off, Through),
-    Value (FlagValue, IntValue, TextValue, UIntValue),
+    Value (FlagValue, IntValue, TextValue, UIntValue, WindowValue),
     logWith,
     runLogW,
     target,
@@ -62,11 +71,11 @@ import WMonad.Protocol.Generated.Log qualified as L
 import WMonad.Protocol.Generated.Outputs qualified as O
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Protocol.Generated.Windows qualified as W
-import WMonad.Protocol.Wire (Framed (frameType), toBytes)
+import WMonad.Protocol.Wire (Framed (frameType), Since (since), toBytes)
 import WMonad.Runtime.Frame (Frame (frameNumber), FrameError, encodeFrame, frameMessage, takeFrame)
-import WMonad.Runtime.Hello (Agreed (agreedStart))
-import WMonad.Runtime.Log (guardRecord)
-import WMonad.Runtime.LogQueue (LogQueue, Packing, Placement (InBatch, InNextBatch, NextCycle, TooBig), closeBatch, countDropped, emptyQueue, enqueue, place, pop, pushFront, startPacking, takeDropped)
+import WMonad.Runtime.Hello (Agreed (agreedMinor, agreedStart))
+import WMonad.Runtime.Log (cutToFit, guardRecord)
+import WMonad.Runtime.LogQueue (LogQueue, Packing, Placement (InBatch, InNextBatch, NextCycle, TooBig), closeBatch, countDropped, emptyQueue, enqueue, place, pop, pushFront, recordBudget, startPacking, takeDropped)
 import WMonad.Runtime.Socket (WmSocket, offerBytes, receive, sendBytes)
 
 -- | Why serving the session ended.
@@ -85,8 +94,16 @@ type Serving :: Type
 data Serving = Serving
     { servingModel :: !Model
     , servingFilter :: !Filter
+    , servingAgreed :: !Word32
+    -- ^ The minor version agreed in the hello.
     , servingGeneration :: !Word64
     , servingLog :: !(LogQueue Queued)
+    , servingSaved :: !(Maybe ByteString)
+    {- ^ The state last sent, or last found over the cap, so the WM sends a
+    state only when it changes and warns once for each one too big.
+    -}
+    , servingGateLogged :: !Bool
+    -- ^ Whether the withholding warning was tried in this session, even if the filter dropped it.
     }
 
 {- | A record that waits to go out: the filter generation it was made
@@ -105,7 +122,7 @@ the answer, until the compositor closes its end or sends a frame that is
 not one. The model starts from the session's seed and clock.
 -}
 serve :: (IOE :> es, WmSocket :> es) => Config -> Agreed -> ByteString -> Eff es ServeEnd
-serve config agreed = go (Serving started quiet 0 emptyQueue)
+serve config agreed = go (Serving started quiet (agreedMinor agreed) 0 emptyQueue Nothing False)
   where
     start = agreedStart agreed
     -- No record can pass the filter before the compositor sends one.
@@ -133,14 +150,70 @@ manage :: (IOE :> es, WmSocket :> es) => Config -> Serving -> S.ManageStart -> E
 manage config serving cycleStart = do
     let now = Time (S.manageStartNow cycleStart)
         (events, translated) = runLogW (servingFilter serving) (catMaybes <$> traverse (coreEvent now) (S.manageStartEvents cycleStart))
-    (model, effects, stepped) <- steps config (servingFilter serving) events (servingModel serving)
-    sendBytes (encodeFrame (S.ManageFinish (S.manageStartSeq cycleStart) (map wireCommand effects)))
+        -- The state the last WM saved is restored after the snapshot's events.
+        restored = [Event now (StateRestored saved) | Just saved <- [S.manageStartSavedState cycleStart]]
+    (model, effects, stepped) <- steps config (servingFilter serving) (events <> restored) (servingModel serving)
+    -- A state handed on counts as sent, so a restore that changes nothing sends nothing back.
+    let lastSent = S.manageStartSavedState cycleStart <|> servingSaved serving
+        ((toSave, saved), saving) = runLogW (servingFilter serving) (stateToSend config model lastSent)
+        (gated, gateRecords) = runLogW (servingFilter serving) (gateValues (servingAgreed serving) (servingGateLogged serving) (map wireCommand effects))
+    sendBytes (encodeFrame (S.ManageFinish (S.manageStartSeq cycleStart) (gatedKept gated) toSave))
     let generation = servingGeneration serving
     -- Every record of the cycle names it, so the compositor's log can show
     -- both sides of one cycle together.
     let cycleSeq = S.manageStartSeq cycleStart
-    rest <- sendRecords generation (enqueue (map (Queued generation cycleSeq) (translated <> stepped)) (servingLog serving))
-    pure serving{servingModel = model, servingLog = rest}
+    rest <- sendRecords generation (enqueue (map (Queued generation cycleSeq) (translated <> stepped <> saving <> gateRecords)) (servingLog serving))
+    pure serving{servingModel = model, servingLog = rest, servingSaved = saved, servingGateLogged = gatedLogged gated}
+
+{- | The result of 'gateValues'. It holds the values kept at the
+agreed minor and whether the withholding warning was tried, even if the filter dropped it.
+-}
+type Gated :: Type -> Type
+
+type role Gated representational
+data Gated a = Gated
+    { gatedKept :: [a]
+    -- ^ The values at or below the agreed minor, in order.
+    , gatedLogged :: Bool
+    -- ^ Whether the withholding warning was tried in this session, even if the filter dropped it.
+    }
+    deriving stock (Eq, Show)
+
+{- | The values that stay at the agreed minor, in order, and whether the
+withholding warning was tried, even if the filter dropped it. The first
+withholding tries one warning. A withholding after that tries none.
+-}
+gateValues :: (Since a) => Word32 -> Bool -> [a] -> LogW (Gated a)
+gateValues agreed alreadyLogged values = case nonEmpty withheld of
+    Nothing -> pure Gated{gatedKept = kept, gatedLogged = alreadyLogged}
+    Just ws
+        | alreadyLogged -> pure Gated{gatedKept = kept, gatedLogged = alreadyLogged}
+        | otherwise -> do
+            logWith Warn (target "wm.runtime") [Field "since" (UIntValue (fromIntegral (getMax (sconcat (fmap (Max . since) ws))))), Field "agreed" (UIntValue (fromIntegral agreed))] "the compositor's protocol version lacks a value the WM made; it is not sent"
+            pure Gated{gatedKept = kept, gatedLogged = True}
+  where
+    (kept, withheld) = partition ((<= agreed) . since) values
+
+{- | The model's state to send with a cycle's answer, if it differs from
+the state last sent, and the state to remember as sent. A state over the
+schema's state cap is not sent: it is logged once, and the compositor
+keeps the one before it. A state past half the cap is sent and logged.
+-}
+stateToSend :: Config -> Model -> Maybe ByteString -> LogW (Maybe ByteString, Maybe ByteString)
+stateToSend config model lastSent
+    | Just state == lastSent = pure (Nothing, lastSent)
+    | size > cap = do
+        logWith Warn (target "wm.runtime") sizes "the WM's state is over the state cap, so it is not saved; the compositor keeps the one before it"
+        pure (Nothing, Just state)
+    | otherwise = do
+        when (size > cap `div` 2) $
+            logWith Warn (target "wm.runtime") sizes "the WM's state is past half the state cap"
+        pure (Just state, Just state)
+  where
+    state = savedState config model
+    size = fromIntegral (ByteString.length state) :: Word64
+    cap = fromIntegral S.stateCap :: Word64
+    sizes = [Field "bytes" (UIntValue size), Field "cap" (UIntValue cap)]
 
 {- | Send what the queue holds, oldest first, in batches under the caps of
 "WMonad.Runtime.LogQueue", and give what is left for the next cycle. Each
@@ -178,7 +251,9 @@ sendRecords current = go startPacking Nothing []
                         InBatch packed -> fit packed (Just made) ((queued record, wire) : batch) queue queued more
                         InNextBatch packed -> flush generation batch (map queued records) queue >>= either pure (\left -> fit packed (Just made) [(queued record, wire)] left queued more)
                         NextCycle -> finish generation batch (pushFront (map queued records) queue)
-                        TooBig -> fit packing generation batch (countDropped 1 queue) queued more
+                        TooBig -> case cutToFit (ByteString.length . toBytes . wireRecord (queuedEvent (queued record))) recordBudget record of
+                            Just cut -> fit packing generation batch queue queued (cut : more)
+                            Nothing -> fit packing generation batch (countDropped 1 queue) queued more
           where
             made = queuedGeneration (queued record)
     finish :: Maybe Word64 -> [(Queued, L.LogRecord)] -> LogQueue Queued -> Eff es (LogQueue Queued)
@@ -281,7 +356,7 @@ wireRecord event record =
         , L.logRecordMessage = recordMessage record
         , L.logRecordFields = [L.LogField name (wireValue value) | Field name value <- recordFields record]
         , L.logRecordEvent = Just event
-        , L.logRecordWindows = []
+        , L.logRecordWindows = nub [windowIdToWire window | Field _ (WindowValue window) <- recordFields record]
         , L.logRecordLocation = fmap (\Location{locationFile, locationLine} -> L.LogLocation locationFile locationLine) (recordLocation record)
         }
   where
@@ -290,6 +365,7 @@ wireRecord event record =
         IntValue n -> L.LogValueInt n
         UIntValue n -> L.LogValueUint n
         FlagValue b -> L.LogValueFlag b
+        WindowValue window -> L.LogValueUint (windowIdToWire window)
 
 wireLevel :: Level -> L.Level
 wireLevel level = case level of

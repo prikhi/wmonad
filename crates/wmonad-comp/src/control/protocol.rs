@@ -23,6 +23,8 @@ pub(crate) enum Request {
     LogLevel(LogLevel),
     /// Answer once nothing the WM decides is pending.
     Settled,
+    /// Write the flight recorder's ring to a trace file.
+    DumpTrace,
     /// The records the log ring holds, and with `Follow::Live` each new
     /// one: `{"request":"log"}`, `{"request":"log","follow":true}`. A
     /// `filter`, such as `{"request":"log","follow":true,"filter":"wm.layout=trace"}`,
@@ -43,15 +45,58 @@ pub(crate) enum LogLevel {
     Reset,
 }
 
-/// Every request, by the name a client sends in its `request` field.
-const REQUESTS: [&str; 6] = [
-    "version",
-    "quit",
-    "dump-state",
-    "log-level",
-    "settled",
-    "log",
-];
+/// The kinds of request, each with the name a client sends in its
+/// `request` field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Version,
+    Quit,
+    DumpState,
+    LogLevel,
+    Settled,
+    Log,
+    DumpTrace,
+}
+
+impl Kind {
+    /// Every kind, in the order the unknown-request reply lists them.
+    const ALL: [Self; 7] = [
+        Self::Version,
+        Self::Quit,
+        Self::DumpState,
+        Self::LogLevel,
+        Self::Settled,
+        Self::Log,
+        Self::DumpTrace,
+    ];
+
+    /// The name a client sends.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Version => "version",
+            Self::Quit => "quit",
+            Self::DumpState => "dump-state",
+            Self::LogLevel => "log-level",
+            Self::Settled => "settled",
+            Self::Log => "log",
+            Self::DumpTrace => "dump-trace",
+        }
+    }
+
+    /// The fields the request takes beside `request`.
+    const fn takes(self) -> &'static [&'static str] {
+        match self {
+            Self::LogLevel => &["set", "reset"],
+            Self::Log => &["follow", "filter"],
+            Self::Version | Self::Quit | Self::DumpState | Self::Settled | Self::DumpTrace => &[],
+        }
+    }
+
+    /// The kind a client names, if any.
+    fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.name() == name)
+    }
+}
 
 /// Why the compositor refused a request line or a connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,30 +134,26 @@ impl Request {
             Some(_) => return Err(malformed("the request field is a string")),
             None => return Err(malformed("a request has a request field")),
         };
-        let takes: &[&str] = match name.as_str() {
-            "log-level" => &["set", "reset"],
-            "log" => &["follow", "filter"],
-            known if REQUESTS.contains(&known) => &[],
-            _ => return Err(Refusal::Unknown(name.clone())),
-        };
+        let kind = Kind::named(name).ok_or_else(|| Refusal::Unknown(name.clone()))?;
         if let Some(extra) = fields
             .keys()
-            .find(|key| *key != "request" && !takes.contains(&key.as_str()))
+            .find(|key| *key != "request" && !kind.takes().contains(&key.as_str()))
         {
             return Err(Refusal::Malformed(format!(
                 "{name} takes no field named {extra}"
             )));
         }
-        Ok(match name.as_str() {
-            "version" => Self::Version,
-            "quit" => Self::Quit,
-            "dump-state" => Self::DumpState,
-            "settled" => Self::Settled,
-            "log" => {
+        Ok(match kind {
+            Kind::Version => Self::Version,
+            Kind::Quit => Self::Quit,
+            Kind::DumpState => Self::DumpState,
+            Kind::Settled => Self::Settled,
+            Kind::DumpTrace => Self::DumpTrace,
+            Kind::Log => {
                 let (how, filter) = follow(&fields)?;
                 Self::Log(how, filter)
             }
-            _ => Self::LogLevel(log_level(&fields)?),
+            Kind::LogLevel => Self::LogLevel(log_level(&fields)?),
         })
     }
 }
@@ -169,7 +210,7 @@ impl Refusal {
                 json!({
                     "error": "unknown-request",
                     "request": name,
-                    "message": format!("the requests are: {}", REQUESTS.join(", ")),
+                    "message": format!("the requests are: {}", Kind::ALL.map(Kind::name).join(", ")),
                 })
             }
             Self::Directive(err) => json!({"error": "directive", "message": err.to_string()}),
@@ -218,6 +259,33 @@ mod tests {
     }
 
     #[test]
+    fn each_kind_is_found_by_its_own_name_and_no_two_share_one() {
+        for kind in Kind::ALL {
+            assert_eq!(Kind::named(kind.name()), Some(kind));
+        }
+        let mut names = Kind::ALL.map(Kind::name).to_vec();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), Kind::ALL.len());
+    }
+
+    #[test]
+    fn all_holds_every_kind() {
+        // A new kind does not compile here until this match names it, and
+        // then the count it gives must grow with ALL.
+        let kinds = |kind: Kind| match kind {
+            Kind::Version
+            | Kind::Quit
+            | Kind::DumpState
+            | Kind::LogLevel
+            | Kind::Settled
+            | Kind::Log
+            | Kind::DumpTrace => 7,
+        };
+        assert_eq!(Kind::ALL.len(), kinds(Kind::Version));
+    }
+
+    #[test]
     fn every_request_decodes_by_its_name() {
         assert_eq!(decode(r#"{"request":"version"}"#), Ok(Request::Version));
         assert_eq!(decode(r#"{"request":"quit"}"#), Ok(Request::Quit));
@@ -226,6 +294,10 @@ mod tests {
             Ok(Request::DumpState)
         );
         assert_eq!(decode(r#"{"request":"settled"}"#), Ok(Request::Settled));
+        assert_eq!(
+            decode(r#"{"request":"dump-trace"}"#),
+            Ok(Request::DumpTrace)
+        );
         assert_eq!(
             decode(r#"{"request":"log"}"#),
             Ok(Request::Log(Follow::Ring, None))

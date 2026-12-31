@@ -31,7 +31,7 @@ import System.Console.CmdArgs.Explicit (
     toGroup,
  )
 import System.Console.CmdArgs.Text (TextFormat (Wrap), showText)
-import WMonad.Runtime.Control (
+import WMonad.Cli.Control (
     LevelChange (ResetLevels, SetLevels, ShowLevels),
     Request (LogLevel),
     requestNamed,
@@ -282,9 +282,11 @@ msgMode =
             <> " such as comp.input=debug wm=trace, it changes the filter, and"
             <> " with --reset it restores the filter the session started with."
             <> " settled replies once the WM has answered every event so far."
+            <> " dump-trace writes the flight recorder's ring to a trace file"
+            <> " and prints its path."
             <> " Every request gives up after five seconds."
             <> " Exits 1 when the compositor refuses it, 2 on a wrong command"
-            <> " line, and 3 when no reply comes."
+            <> " line, and 3 when the session cannot be found or no reply comes."
         )
         (flagArg setArgument "REQUEST [DIRECTIVES...]")
         [ flagNone ["reset"] setReset "log-level: restore the filter the session started with"

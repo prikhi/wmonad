@@ -8,7 +8,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use test_assert::assert_matches;
+use test_assert::{assert_all, assert_matches};
 use wmonad_comp::wm::session::{SessionEnd, SessionReport};
 use wmonad_comp::wm::tap::Direction;
 use wmonad_proto::frame::{self, FrameError};
@@ -20,7 +20,7 @@ use wmonad_proto::wire::Framed as _;
 use wmonad_test_support::tap::RecordingTap;
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::log::{filter_set, record};
-use wmonad_test_support::wm::session::{Reports, SessionRun, closed, opened_titled, raise};
+use wmonad_test_support::wm::session::{Reports, SPAWN, SessionRun, closed, opened_titled, raise};
 use wmonad_test_support::wm::session_start;
 
 /// A session that told its WM of one closed window, and that
@@ -65,6 +65,7 @@ fn waits_events_go_out_in_one_manage_start_and_the_answer_comes_back() {
     run.wm.send_message(&ManageFinish {
         seq: 1,
         commands: vec![raise(1)],
+        saved_state: None,
     });
     run.until_reports(1);
     assert_eq!(commands(&run.reports), [vec![raise(1)]]);
@@ -78,11 +79,7 @@ fn waits_events_during_a_cycle_go_out_together_after_its_answer() {
     run.turn();
     run.session.push(closed(3));
     run.turn();
-    run.wm.send_message(&ManageFinish {
-        seq: first.seq,
-        commands: Vec::new(),
-    });
-    run.until_reports(1);
+    run.answer_empty(&first);
     run.turn();
     let second: ManageStart = run.wm.read_message();
     assert_eq!((second.seq, second.events), (2, vec![closed(2), closed(3)]));
@@ -94,10 +91,12 @@ fn waits_a_late_answer_is_dropped() {
     run.wm.send_message(&ManageFinish {
         seq: start.seq + 6,
         commands: vec![raise(7)],
+        saved_state: None,
     });
     run.wm.send_message(&ManageFinish {
         seq: start.seq,
         commands: vec![raise(1)],
+        saved_state: None,
     });
     run.until_reports(1);
     run.turn();
@@ -119,6 +118,7 @@ fn waits_a_log_batch_is_reported_and_the_session_goes_on() {
     run.wm.send_message(&ManageFinish {
         seq: start.seq,
         commands: Vec::new(),
+        saved_state: None,
     });
     run.until_reports(2);
     let reported =
@@ -239,6 +239,7 @@ fn waits_a_wm_that_reads_too_slowly_is_hung() {
         run.wm.send_message(&ManageFinish {
             seq,
             commands: Vec::new(),
+            saved_state: None,
         });
         run.until_reports(usize::try_from(seq).expect("a small number"));
     }
@@ -257,6 +258,7 @@ fn waits_the_tap_hears_the_session_both_ways_and_not_the_bytes_of_the_hello() {
     let late = ManageFinish {
         seq: 9,
         commands: Vec::new(),
+        saved_state: None,
     };
     let mut run = SessionRun::tapped(
         frame::encode_frame(&late).expect("encode a frame"),
@@ -268,6 +270,7 @@ fn waits_the_tap_hears_the_session_both_ways_and_not_the_bytes_of_the_hello() {
     let finish = ManageFinish {
         seq: start.seq,
         commands: vec![raise(1)],
+        saved_state: None,
     };
     run.wm.send_message(&finish);
     run.until_reports(1);
@@ -277,5 +280,11 @@ fn waits_the_tap_hears_the_session_both_ways_and_not_the_bytes_of_the_hello() {
             frame::encode_frame(&start).expect("encode a frame"),
             frame::encode_frame(&finish).expect("encode a frame")
         )
+    );
+    assert_all!(
+        "the spawns the session's bytes moved under",
+        "the session's spawn number",
+        &tap.spawns(),
+        |spawn: &u32| *spawn == SPAWN
     );
 }

@@ -10,10 +10,9 @@ use std::time::Duration;
 use calloop::EventLoop;
 use jiff::Timestamp;
 use test_assert::assert_matches;
-use wmonad_comp::wm::cycle::CycleCounter;
-use wmonad_comp::wm::session::{SessionEnd, SessionReport, WmSession};
+use wmonad_comp::wm::session::{Carried, SessionEnd, SessionReport, WmSession};
 use wmonad_comp::wm::tap::{NoTap, Tap};
-use wmonad_proto::generated::session::{Command, Event};
+use wmonad_proto::generated::session::{Command, Event, ManageFinish, ManageStart};
 use wmonad_proto::generated::windows::{Closed, Opened, Props, Raise};
 
 use super::FakeWm;
@@ -22,6 +21,10 @@ use crate::turns::until_filled;
 
 /// What a session reported, in order.
 pub type Reports = Vec<SessionReport>;
+
+/// The spawn number of a [`SessionRun`]'s WM: not the first WM's 0, so
+/// a test sees the number reach what the session tells its tap.
+pub const SPAWN: u32 = 7;
 
 /// A session whose hello is done, its fake WM, and what it reported.
 ///
@@ -72,14 +75,15 @@ impl SessionRun {
     #[track_caller]
     pub fn tapped(rest: Vec<u8>, tap: Rc<dyn Tap>) -> Self {
         let event_loop = EventLoop::try_new().expect("make an event loop");
-        let (agreed, wm) = FakeWm::agreed(rest);
+        let (mut agreed, wm) = FakeWm::agreed(rest);
+        agreed.spawn = SPAWN;
         let clock = FakeClock::at(Timestamp::UNIX_EPOCH);
         let session = WmSession::open(
             &event_loop.handle(),
             agreed,
             clock.clone(),
             tap,
-            CycleCounter::default(),
+            Carried::default(),
             |report, reports: &mut Reports| reports.push(report),
         )
         .expect("open the session");
@@ -90,6 +94,23 @@ impl SessionRun {
             reports: Vec::new(),
             clock,
         }
+    }
+
+    /// Answer `start` with no command, and wait until the session reported
+    /// the answer.
+    ///
+    /// # Panics
+    ///
+    /// When the answer cannot be sent, or no report comes in time.
+    #[track_caller]
+    pub fn answer_empty(&mut self, start: &ManageStart) {
+        let before = self.reports.len();
+        self.wm.send_message(&ManageFinish {
+            seq: start.seq,
+            commands: Vec::new(),
+            saved_state: None,
+        });
+        self.until_reports(before + 1);
     }
 
     /// Dispatch once, without waiting.

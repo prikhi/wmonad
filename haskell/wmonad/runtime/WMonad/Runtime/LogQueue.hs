@@ -4,7 +4,8 @@
 ones it drops. After each cycle's answer, its records go out in batches
 of at most 'batchCap' bytes, and at most 'cycleCap' bytes in all; what
 does not fit waits for the next cycle. A record that no batch could hold
-is dropped and counted.
+is cut to fit ("WMonad.Runtime.Log"), and dropped and counted only when
+it cannot fit even cut.
 
 Nothing here does IO: "WMonad.Runtime.Manage" forces and encodes each
 record and asks 'place' where it goes.
@@ -124,7 +125,7 @@ data Placement
       InNextBatch Packing
     | -- | Nowhere this cycle: it waits for the next.
       NextCycle
-    | -- | Nowhere ever: it is bigger than a batch may hold, and is dropped.
+    | -- | Nowhere as it is: it is bigger than a batch may hold, so it is cut or dropped.
       TooBig
     deriving stock (Eq, Show)
 

@@ -131,5 +131,12 @@
     "kind": "files",
     "files": "^crates/wmonad-(comp|compositor)/tests/.*\\.rs$",
     "exclude": null
+  },
+  {
+    "name": "ast-grep-smithay-boundary",
+    "description": "ast-grep: only a protocol's adapter names Smithay's protocol code",
+    "kind": "files",
+    "files": "^crates/wmonad-comp/src/.*\\.rs$",
+    "exclude": "^crates/wmonad-comp/src/(protocols/.*|state\\.rs|headless\\.rs|nested\\.rs|serve\\.rs)$"
   }
 ]

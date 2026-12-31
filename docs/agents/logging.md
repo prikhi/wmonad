@@ -19,8 +19,8 @@ are the truth.
   or restores the filter (`docs/architecture.md`, section 9).
 - **The filter replays.** The WM treats the level table as input. So the
   flight recorder keeps it, and a replay sees the same filter. The flight
-  recorder is the compositor's recording of everything it sends to the
-  WM, kept for replay.
+  recorder is the compositor's recording of every byte between it and
+  its WMs, both ways, kept for replay.
 - **Pure code logs by returning records**, like any other effect. So a
   replay makes the WM's log lines again. A diff against the recorded lines
   finds nondeterminism.
@@ -75,12 +75,13 @@ console-places` refuse printing anywhere else.
   `smithay.c`. A target over 64 bytes drops its last segments until it
   fits.
 - Put values in fields, not in the message text:
-  `debug!(win = %id, "mapped")`.
+  `debug!(output = %name, "added")`. Never name a field `message`:
+  `tracing` takes it as the record's message.
 - Work for one manage cycle runs inside the `manage` span
   (`event = seq`). Work for one window runs inside the `window` span
-  (`win = id`).
+  (`win = id`). Give both ids as numbers: `win = %id` fills no id.
 - The hub fills `event` and `windows` from those spans, so do not repeat
-  those ids by hand. Replay and `explain` use the same ids.
+  those ids by hand. A `win` or `event` field on a log line fills no id. Replay and `explain` use the same ids.
 - Nothing above `trace` on a per-frame path. `trace!` may be compiled out
   of release builds. `debug!` must not be.
 
@@ -98,9 +99,11 @@ The levels:
   actions run in. The actions are `logError`, `logWarn`, `logInfo`,
   `logDebug`, `logTrace` and `logWith level target fields msg`. They come
   from `WMonad.Log`. `HasCallStack` adds the source location.
-- Pure library code outside `Act`, such as layouts and rules, logs
-  through `LogW`, a pure writer of log records.
-- Runtime code in `IO` logs through a `Logger` (`logIO`).
+- Pure library code outside `Act`, such as layouts and rules, logs through
+  `LogW`, a pure writer of log records. WM code names the window a record
+  is about with a `WindowValue` field, which the runtime sends as a number and lists in `windows`.
+- Runtime code makes records through the pure writer `LogW`, and
+  `WMonad.Runtime.LogQueue` queues them for sending.
 - Never write to the WM's `stdout` or `stderr` handles. The compositor
   owns them. A blocked or closed pipe must never stall or kill the WM.
   The one exception is a socket that cannot carry a log record: before

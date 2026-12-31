@@ -8,6 +8,10 @@ use crate::wire::{self, DecodeError, EncodeError, Reader, Wire, Writer};
 /// both directions (ADR 0034).
 pub const FRAME_CAP: u32 = 16_777_216;
 
+/// The most bytes the WM's saved state may hold under this protocol
+/// major (docs/architecture.md section 4.4).
+pub const STATE_CAP: u32 = 4_194_304;
+
 /// The WM's first frame: the protocol versions it speaks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hello {
@@ -348,11 +352,19 @@ pub struct ManageStart {
     pub now: u64,
     /// Every event since the last cycle, in the order they happened.
     pub events: Vec<Event>,
+    /// The state the last WM saved, in the first cycle of a WM that joins
+    /// after one saved some: opaque bytes the compositor kept for it
+    /// (docs/architecture.md section 4.4). The WM reads it after the cycle's
+    /// events. Absent in every later cycle.
+    pub saved_state: Option<Vec<u8>>,
 }
 
 impl Wire for ManageStart {
     fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {
-        wire::map_header(2 + usize::from(!self.events.is_empty()), w)?;
+        wire::map_header(
+            2 + usize::from(!self.events.is_empty()) + usize::from(self.saved_state.is_some()),
+            w,
+        )?;
         wire::key(1, w)?;
         self.seq.write(w)?;
         wire::key(2, w)?;
@@ -360,6 +372,10 @@ impl Wire for ManageStart {
         if !self.events.is_empty() {
             wire::key(3, w)?;
             wire::write_list(&self.events, w)?;
+        }
+        if let Some(value) = &self.saved_state {
+            wire::key(4, w)?;
+            value.write(w)?;
         }
         Ok(())
     }
@@ -370,18 +386,26 @@ impl Wire for ManageStart {
             seq: Option<u64>,
             now: Option<u64>,
             events: Option<Vec<Event>>,
+            saved_state: Option<Vec<u8>>,
         }
         let mut slots = Slots::default();
         wire::entries(r, "ManageStart", |r, key| match key {
             1 => wire::set(&mut slots.seq, <u64>::read(r)?, "ManageStart", 1),
             2 => wire::set(&mut slots.now, <u64>::read(r)?, "ManageStart", 2),
             3 => wire::set(&mut slots.events, wire::read_list(r)?, "ManageStart", 3),
+            4 => wire::set(
+                &mut slots.saved_state,
+                <Vec<u8>>::read(r)?,
+                "ManageStart",
+                4,
+            ),
             _ => wire::skip(r),
         })?;
         Ok(Self {
             seq: wire::required(slots.seq, "ManageStart", "seq", 1)?,
             now: wire::required(slots.now, "ManageStart", "now", 2)?,
             events: slots.events.unwrap_or_default(),
+            saved_state: slots.saved_state,
         })
     }
 }
@@ -499,16 +523,27 @@ pub struct ManageFinish {
     pub seq: u64,
     /// Every command, applied together in one frame.
     pub commands: Vec<Command>,
+    /// The WM's state after the cycle, for the next WM to read, when it
+    /// differs from the state it last sent: opaque bytes the compositor keeps
+    /// and never reads, at most the state cap.
+    pub saved_state: Option<Vec<u8>>,
 }
 
 impl Wire for ManageFinish {
     fn write(&self, w: &mut Writer) -> Result<(), EncodeError> {
-        wire::map_header(1 + usize::from(!self.commands.is_empty()), w)?;
+        wire::map_header(
+            1 + usize::from(!self.commands.is_empty()) + usize::from(self.saved_state.is_some()),
+            w,
+        )?;
         wire::key(1, w)?;
         self.seq.write(w)?;
         if !self.commands.is_empty() {
             wire::key(2, w)?;
             wire::write_list(&self.commands, w)?;
+        }
+        if let Some(value) = &self.saved_state {
+            wire::key(3, w)?;
+            value.write(w)?;
         }
         Ok(())
     }
@@ -518,16 +553,24 @@ impl Wire for ManageFinish {
         struct Slots {
             seq: Option<u64>,
             commands: Option<Vec<Command>>,
+            saved_state: Option<Vec<u8>>,
         }
         let mut slots = Slots::default();
         wire::entries(r, "ManageFinish", |r, key| match key {
             1 => wire::set(&mut slots.seq, <u64>::read(r)?, "ManageFinish", 1),
             2 => wire::set(&mut slots.commands, wire::read_list(r)?, "ManageFinish", 2),
+            3 => wire::set(
+                &mut slots.saved_state,
+                <Vec<u8>>::read(r)?,
+                "ManageFinish",
+                3,
+            ),
             _ => wire::skip(r),
         })?;
         Ok(Self {
             seq: wire::required(slots.seq, "ManageFinish", "seq", 1)?,
             commands: slots.commands.unwrap_or_default(),
+            saved_state: slots.saved_state,
         })
     }
 }

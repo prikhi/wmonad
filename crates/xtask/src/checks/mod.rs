@@ -285,6 +285,23 @@ pub(crate) const REGISTRY: &[Entry] = &[
             check: |input, files| refusals(ast_grep::fake_wm(input, files)),
         },
     },
+    Entry {
+        name: "ast-grep-smithay-boundary",
+        description: "ast-grep: only a protocol's adapter names Smithay's protocol code",
+        rules: whole("docs/adr/0043-each-wayland-protocol-is-one-adapter-that-declares-its-row.md"),
+        options: &[],
+        kind: Kind::Files {
+            scope: Scope {
+                takes: r"^crates/wmonad-comp/src/.*\.rs$",
+                // The adapters, the backends with their shared session
+                // setup, and the state that keeps Smithay's state structs.
+                leaves_out: Some(
+                    r"^crates/wmonad-comp/src/(protocols/.*|state\.rs|headless\.rs|nested\.rs|serve\.rs)$",
+                ),
+            },
+            check: |input, files| refusals(ast_grep::smithay_boundary(input, files)),
+        },
+    },
 ];
 
 // A mode's option that clashes stops the build here (ADR 0037).
@@ -409,6 +426,51 @@ mod tests {
             false,
         ),
         ("ast-grep-fake-wm", "crates/wmonad-proto/tests/a.rs", false),
+        (
+            "ast-grep-smithay-boundary",
+            "crates/wmonad-comp/src/apply.rs",
+            true,
+        ),
+        (
+            "ast-grep-smithay-boundary",
+            "crates/wmonad-comp/src/wm/link.rs",
+            true,
+        ),
+        (
+            "ast-grep-smithay-boundary",
+            "crates/wmonad-comp/src/protocols/seat.rs",
+            false,
+        ),
+        (
+            "ast-grep-smithay-boundary",
+            "crates/wmonad-comp/src/state.rs",
+            false,
+        ),
+        (
+            "ast-grep-smithay-boundary",
+            "crates/wmonad-comp/src/headless.rs",
+            false,
+        ),
+        (
+            "ast-grep-smithay-boundary",
+            "crates/wmonad-comp/src/nested.rs",
+            false,
+        ),
+        (
+            "ast-grep-smithay-boundary",
+            "crates/wmonad-comp/src/serve.rs",
+            false,
+        ),
+        (
+            "ast-grep-smithay-boundary",
+            "crates/wmonad-comp/tests/globals.rs",
+            false,
+        ),
+        (
+            "ast-grep-smithay-boundary",
+            "crates/wmonad-compositor/src/main.rs",
+            false,
+        ),
         ("agent-files", "AGENTS.md", true),
         ("agent-files", "CLAUDE.md", true),
         ("agent-files", "docs/agents/ref/a.md", true),

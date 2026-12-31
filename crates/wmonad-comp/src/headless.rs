@@ -106,9 +106,16 @@ impl Headless {
         self.session.comp.wm.log.flood_policy = policy;
     }
 
+    /// Write `dump-trace` files to `dir` instead of resolving the
+    /// traces folder from the environment, as a test that cannot set
+    /// the environment needs.
+    pub fn set_trace_dir(&mut self, dir: PathBuf) {
+        self.session.comp.trace.dir = Some(dir);
+    }
+
     /// Let `tap` hear every byte between the compositor and its WMs from
     /// now on, for every WM, whether its supervisor started before or
-    /// after, as the flight recorder will.
+    /// after, in place of the flight recorder, which hears nothing more.
     pub fn set_wm_tap(&mut self, tap: Rc<dyn Tap>) {
         self.session.comp.wm.tap.set(tap);
     }
@@ -177,7 +184,7 @@ impl Headless {
     /// How many client windows are mapped.
     #[must_use]
     pub fn windows(&self) -> usize {
-        self.session.comp.space.elements().count()
+        self.session.comp.mapped_windows()
     }
 
     /// Connect a client over one end of a socket pair.

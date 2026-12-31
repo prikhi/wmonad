@@ -187,13 +187,23 @@ impl Ctx<'_> {
                 .unwrap_or_default();
             }
         }
-        if let Some(cap) = family.frame_cap {
-            exports.push("frameCap".to_owned());
-            writeln!(
-                body,
-                "{{- | The most bytes a frame's body may hold under this protocol major, in\nboth directions (ADR 0034).\n-}}\nframeCap :: Word32\nframeCap = {cap}\n"
-            )
-            .unwrap_or_default();
+        for (cap, name, doc) in [
+            (
+                family.frame_cap,
+                "frameCap",
+                "The most bytes a frame's body may hold under this protocol major, in\nboth directions (ADR 0034).",
+            ),
+            (
+                family.state_cap,
+                "stateCap",
+                "The most bytes the WM's saved state may hold under this protocol\nmajor (docs/architecture.md section 4.4).",
+            ),
+        ] {
+            if let Some(cap) = cap {
+                exports.push(name.to_owned());
+                writeln!(body, "{{- | {doc}\n-}}\n{name} :: Word32\n{name} = {cap}\n")
+                    .unwrap_or_default();
+            }
         }
         let mut out = String::new();
         if !exports.is_empty() {
@@ -265,7 +275,7 @@ impl Ctx<'_> {
             })
             .collect();
         let mut words = words;
-        if family.frame_cap.is_some() {
+        if family.frame_cap.is_some() || family.state_cap.is_some() {
             words.insert("Word32");
         }
         if !words.is_empty() {
@@ -523,6 +533,11 @@ impl Ctx<'_> {
             .unwrap_or_default();
         }
         writeln!(out, "        _ -> Nothing\n").unwrap_or_default();
+        writeln!(out, "instance Wire.Since {name} where").unwrap_or_default();
+        for v in &oneof.variants {
+            writeln!(out, "    since ({} _) = {}", case(&v.name), v.since).unwrap_or_default();
+        }
+        out.push('\n');
     }
 }
 
@@ -532,6 +547,7 @@ mod tests {
 
     use super::*;
     use crate::codegen::sample;
+    use crate::codegen::schema::Variant;
 
     /// The fixture schema's Haskell, before fourmolu lays it out.
     #[track_caller]
@@ -553,11 +569,12 @@ mod tests {
     }
 
     /// The module of a family with one empty message, and the frame cap
-    /// `cap` when it holds one.
+    /// `frame` and the state cap `state`, each when it holds one.
     #[track_caller]
-    fn capped(cap: Option<u32>) -> String {
+    fn capped(frame: Option<u32>, state: Option<u32>) -> String {
         let mut family = sample::family("session", vec![sample::record("Bye", &[])], Vec::new());
-        family.frame_cap = cap;
+        family.frame_cap = frame;
+        family.state_cap = state;
         emit(
             &sample::schema(vec![family]),
             "WMonad.Protocol.Generated",
@@ -568,8 +585,29 @@ mod tests {
     }
 
     #[test]
+    fn a_family_with_the_state_cap_exports_it_beside_the_frame_cap() {
+        let with = capped(Some(64), Some(32));
+        assert_contains!(
+            "the module of a family with both caps",
+            "    frameCap,\n    stateCap,\n",
+            &with
+        );
+        assert_contains!(
+            "the module of a family with both caps",
+            "stateCap :: Word32\nstateCap = 32\n",
+            &with
+        );
+        // Positive control: with the frame cap alone, no state cap appears.
+        assert_not_contains!(
+            "the module of a family with the frame cap alone",
+            "stateCap",
+            &capped(Some(64), None)
+        );
+    }
+
+    #[test]
     fn a_family_with_the_frame_cap_exports_it_and_imports_its_type() {
-        let with = capped(Some(64));
+        let with = capped(Some(64), None);
         assert_contains!(
             "the module of a family with the frame cap",
             "    frameCap,\n",
@@ -586,7 +624,7 @@ mod tests {
             &with
         );
         // Positive control: without the cap, neither appears.
-        let without = capped(None);
+        let without = capped(None, None);
         assert_not_contains!(
             "the module of a family without the frame cap",
             "frameCap",
@@ -596,6 +634,77 @@ mod tests {
             "the module of a family without the frame cap",
             "Data.Word",
             &without
+        );
+    }
+
+    #[test]
+    fn a_union_with_only_string_and_message_variants_imports_no_word32_and_gives_each_since() {
+        let mut choice = sample::record("Choice", &[]);
+        choice.body = Body::Union(Oneof {
+            name: "choice".to_owned(),
+            variants: vec![
+                Variant {
+                    name: "word".to_owned(),
+                    key: 1,
+                    ty: Type::String,
+                    since: 1,
+                    doc: "D.".to_owned(),
+                },
+                Variant {
+                    name: "thing".to_owned(),
+                    key: 2,
+                    ty: Type::Message(Name {
+                        family: "sample".to_owned(),
+                        name: "Thing".to_owned(),
+                    }),
+                    since: 0,
+                    doc: "D.".to_owned(),
+                },
+            ],
+        });
+        let text = emit(
+            &sample::schema(vec![sample::family(
+                "sample",
+                vec![choice.clone()],
+                Vec::new(),
+            )]),
+            "WMonad.Protocol.Generated",
+            "protocol",
+        )
+        .remove(0)
+        .text;
+        assert_not_contains!(
+            "the module of a family whose one union has only string and message variants",
+            "Data.Word",
+            &text
+        );
+        assert_contains!(
+            "the module of a family whose one union has only string and message variants",
+            "instance Wire.Since Choice where\n    since (ChoiceWord _) = 1\n    since (ChoiceThing _) = 0\n",
+            &text
+        );
+        // Positive control: the same union with a `Word32` variant imports
+        // `Data.Word`, so the import follows a variant that needs it.
+        let mut with_word = choice;
+        if let Body::Union(oneof) = &mut with_word.body {
+            oneof.variants[0].ty = Type::U32;
+        }
+        let with_word = emit(
+            &sample::schema(vec![sample::family("sample", vec![with_word], Vec::new())]),
+            "WMonad.Protocol.Generated",
+            "protocol",
+        )
+        .remove(0)
+        .text;
+        assert_contains!(
+            "the module of a family whose one union has a Word32 variant",
+            "import Data.Word (Word32)\n",
+            &with_word
+        );
+        assert_contains!(
+            "the module of a family whose one union has a Word32 variant",
+            "instance Wire.Since Choice where\n    since (ChoiceWord _) = 1\n    since (ChoiceThing _) = 0\n",
+            &with_word
         );
     }
 

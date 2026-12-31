@@ -50,6 +50,8 @@ pub struct Agreed {
     pub socket: UnixStream,
     /// What the WM sent after its hello, for the session to read first.
     pub rest: Vec<u8>,
+    /// The WM's spawn number, the one its session start sent it.
+    pub spawn: u32,
 }
 
 /// Why a hello is a failed WM start.
@@ -194,7 +196,7 @@ impl<D: 'static> Exchange<D> {
         let end = match std::mem::replace(&mut self.stage, Stage::Ended) {
             Stage::Reading { input } => self.read(socket, input),
             Stage::Answering { output, then } => {
-                Self::answer(socket, self.tap.as_ref(), output, then)
+                Self::answer(socket, self.tap.as_ref(), self.start.spawn, output, then)
             }
             Stage::Ended => return PostAction::Remove,
         };
@@ -231,14 +233,15 @@ impl<D: 'static> Exchange<D> {
                         },
                         Answer::Refused(refused) => Then::Refuse(refused),
                     };
-                    return Self::answer(socket, self.tap.as_ref(), output, then);
+                    return Self::answer(socket, self.tap.as_ref(), self.start.spawn, output, then);
                 }
                 Ok(None) => {}
             }
             match nonblocking::read(socket, &mut buf) {
                 Ok(Got::End) => return Step::End(HelloEnd::Failed(HelloFailure::Closed)),
                 Ok(Got::Bytes(read)) => {
-                    self.tap.bytes(Direction::FromWm, &buf[..read]);
+                    self.tap
+                        .bytes(self.start.spawn, Direction::FromWm, &buf[..read]);
                     input.extend_from_slice(&buf[..read]);
                 }
                 Ok(Got::Nothing) => return Step::Wait(Stage::Reading { input }),
@@ -249,11 +252,17 @@ impl<D: 'static> Exchange<D> {
 
     /// Write what the socket takes of the answer; once all of it is out,
     /// the hello ends as `then` says.
-    fn answer(socket: &UnixStream, tap: &dyn Tap, mut output: Vec<u8>, then: Then) -> Step {
+    fn answer(
+        socket: &UnixStream,
+        tap: &dyn Tap,
+        spawn: u32,
+        mut output: Vec<u8>,
+        then: Then,
+    ) -> Step {
         while !output.is_empty() {
             match nonblocking::write(socket, &output) {
                 Ok(Sent::Bytes(written)) => {
-                    tap.bytes(Direction::ToWm, &output[..written]);
+                    tap.bytes(spawn, Direction::ToWm, &output[..written]);
                     output.drain(..written);
                 }
                 Ok(Sent::Nothing) => return Step::Wait(Stage::Answering { output, then }),
@@ -267,6 +276,7 @@ impl<D: 'static> Exchange<D> {
                     build,
                     socket,
                     rest,
+                    spawn,
                 }),
                 Err(err) => HelloEnd::Failed(HelloFailure::Io(err)),
             },

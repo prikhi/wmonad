@@ -6,9 +6,16 @@ Every change of a window's tags or of what an output shows goes through
 'putWindow', 'putOutput' or 'deleteWindow'. Each of them forgets what the
 layout commands set on a tag that no longer exists (ADR 0042), so no
 operation has to remember it. No public module shows the three writes.
+
+The `Model` constructor and its windows and outputs fields live in
+`WMonad.Core.Model.Base.Internal`, which only this module imports. This
+module exports the type without its constructor, the other fields, and
+'modelWindows' and 'modelOutputs' to read the two fenced fields. No other
+module writes those two fields except through the three writes.
 -}
 module WMonad.Core.Model.Base (
     -- * Building and writing it
+    Model (modelTags, modelLayouts, modelViewedAt, modelNow, modelGen),
     emptyModel,
     putWindow,
     putOutput,
@@ -18,6 +25,8 @@ module WMonad.Core.Model.Base (
     reseed,
 
     -- * Reading it
+    modelWindows,
+    modelOutputs,
     windowsOn,
     tagWindows,
     focusOn,
@@ -32,10 +41,12 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (isJust)
 import Data.Set qualified as Set
 import WMonad.Core.IndexedMap qualified as IndexedMap
+import WMonad.Core.Model.Base.Internal (
+    Model (Model, modelGen, modelLayouts, modelNow, modelStoredOutputs, modelStoredWindows, modelTags, modelViewedAt),
+ )
 import WMonad.Core.Model.Spot (Spot)
 import WMonad.Core.Model.Stored (
     Home (homeOutput, homeSpots),
-    Model (Model, modelGen, modelLayouts, modelNow, modelOutputs, modelTags, modelViewedAt, modelWindows),
     Output (outputViews),
     Placement (Placed),
     Window (Window, windowPlacement),
@@ -51,9 +62,9 @@ import WMonad.Core.Time (Time (Time))
 emptyModel :: Model
 emptyModel =
     Model
-        { modelWindows = IndexedMap.empty
+        { modelStoredWindows = IndexedMap.empty
         , modelTags = Set.empty
-        , modelOutputs = Map.empty
+        , modelStoredOutputs = Map.empty
         , modelLayouts = Map.empty
         , modelViewedAt = Map.empty
         , modelNow = Time 0
@@ -62,15 +73,23 @@ emptyModel =
 
 -- | Store a window, new or changed.
 putWindow :: WindowId -> Window -> Model -> Model
-putWindow window known model = settleLayouts model{modelWindows = IndexedMap.insert window known (modelWindows model)}
+putWindow window known model = settleLayouts model{modelStoredWindows = IndexedMap.insert window known (modelStoredWindows model)}
 
 -- | Store an output, new or changed.
 putOutput :: OutputId -> Output -> Model -> Model
-putOutput output known model = settleLayouts model{modelOutputs = Map.insert output known (modelOutputs model)}
+putOutput output known model = settleLayouts model{modelStoredOutputs = Map.insert output known (modelStoredOutputs model)}
 
 -- | Take a window out. An unknown window changes nothing.
 deleteWindow :: WindowId -> Model -> Model
-deleteWindow window model = settleLayouts model{modelWindows = IndexedMap.delete window (modelWindows model)}
+deleteWindow window model = settleLayouts model{modelStoredWindows = IndexedMap.delete window (modelStoredWindows model)}
+
+-- | Every window. Only a window says which tags it is on.
+modelWindows :: Model -> IndexedMap.IndexedMap WindowId Window
+modelWindows = modelStoredWindows
+
+-- | The connected outputs. The one that got the focus last has it.
+modelOutputs :: Model -> Map.Map OutputId Output
+modelOutputs = modelStoredOutputs
 
 {- | Forget what the layout commands set on the tags that no longer exist,
 so a tag that is made again starts with the first layout and the

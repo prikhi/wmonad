@@ -30,6 +30,14 @@
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.crane.follows = "crane";
     };
+    # The tests the test builds run many times over (nix/stress.nix). It is
+    # a file in this repository that lists none, so a build that does not
+    # override it runs each test once. CI overrides it on a pull request
+    # with the pull request's own list (--override-input stress-tests).
+    stress-tests = {
+      url = "path:./nix/stress-tests";
+      flake = false;
+    };
   };
 
   outputs =
@@ -40,6 +48,7 @@
       imports = [
         inputs.treefmt-nix.flakeModule
         inputs.git-hooks.flakeModule
+        ./nix/stress.nix
         ./nix/rust.nix
         ./nix/haskell.nix
         ./nix/repo-checks.nix

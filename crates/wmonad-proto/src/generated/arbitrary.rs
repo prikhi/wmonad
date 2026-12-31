@@ -330,9 +330,15 @@ pub(crate) mod session {
             } else {
                 prop::collection::vec(any_event(depth - 1), 0..4).boxed()
             }),
+            prop::option::of(prop::collection::vec(any::<u8>(), 0..32)),
         )
             .prop_map(
-                |(seq, now, events)| crate::generated::session::ManageStart { seq, now, events },
+                |(seq, now, events, saved_state)| crate::generated::session::ManageStart {
+                    seq,
+                    now,
+                    events,
+                    saved_state,
+                },
             )
             .boxed()
     }
@@ -375,8 +381,15 @@ pub(crate) mod session {
             } else {
                 prop::collection::vec(any_command(depth - 1), 0..4).boxed()
             }),
+            prop::option::of(prop::collection::vec(any::<u8>(), 0..32)),
         )
-            .prop_map(|(seq, commands)| crate::generated::session::ManageFinish { seq, commands })
+            .prop_map(
+                |(seq, commands, saved_state)| crate::generated::session::ManageFinish {
+                    seq,
+                    commands,
+                    saved_state,
+                },
+            )
             .boxed()
     }
 

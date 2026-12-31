@@ -29,6 +29,9 @@ const ENUM_SINCE: &str = "wmonad.enum_since";
 const VALUE_SINCE: &str = "wmonad.value_since";
 /// The option on a file that sets the most bytes a frame's body may hold.
 const FRAME_CAP: &str = "wmonad.frame_cap";
+/// The option on a file that sets the most bytes the WM's saved state may
+/// hold.
+const STATE_CAP: &str = "wmonad.state_cap";
 /// The option on a message that sets the type number of its frame.
 const FRAME_TYPE: &str = "wmonad.frame_type";
 
@@ -70,6 +73,9 @@ pub(crate) struct Family {
     /// The most bytes a frame's body may hold, when this file sets the
     /// schema's frame cap.
     pub(crate) frame_cap: Option<u32>,
+    /// The most bytes the WM's saved state may hold, when this file sets
+    /// the schema's state cap.
+    pub(crate) state_cap: Option<u32>,
 }
 
 /// A message: a CBOR map with integer keys.
@@ -329,6 +335,8 @@ pub(crate) enum Wrong {
         /// The full name of the message that has it first.
         first: String,
     },
+    /// A state cap that the schema cannot hold.
+    StateCap(StateCapWrong),
     /// A message with a frame type in a schema that sets no frame cap.
     NoFrameCap {
         /// The message's full name.
@@ -420,6 +428,7 @@ impl fmt::Display for Refusal {
                 f,
                 "({FRAME_CAP}) is set here and in {first}; one file of the schema sets it"
             ),
+            Wrong::StateCap(why) => write!(f, "{why}"),
             Wrong::BadFrameType { message } => write!(
                 f,
                 "{message} has a ({FRAME_TYPE}) that is zero or on a nested message; only a top-level message gets one, from 1"
@@ -446,6 +455,30 @@ impl fmt::Display for Refusal {
             ),
         }
     }
+}
+
+/// What is wrong with a state cap.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub(crate) enum StateCapWrong {
+    /// A state cap of zero, which no saved state could meet.
+    #[error(
+        "({STATE_CAP}) is zero, so the WM could save no state; set the most bytes its saved state may hold"
+    )]
+    Zero,
+    /// A state cap in a file that does not set the frame cap.
+    #[error(
+        "({STATE_CAP}) is set in a file that does not set ({FRAME_CAP}); set both in the file of the hello"
+    )]
+    WithoutFrameCap,
+    /// A state cap that is not below the frame cap, so the saved state and
+    /// the window snapshot could not share the next WM's first frame.
+    #[error(
+        "({STATE_CAP}) is not below ({FRAME_CAP}) {frame_cap}, so the saved state and the window snapshot could not share a frame; set it lower"
+    )]
+    NotBelowFrameCap {
+        /// The frame cap.
+        frame_cap: u32,
+    },
 }
 
 /// Why the schema could not be loaded.
@@ -480,6 +513,7 @@ struct Options {
     enumeration: ExtensionDescriptor,
     value: ExtensionDescriptor,
     frame_cap: ExtensionDescriptor,
+    state_cap: ExtensionDescriptor,
     frame_type: ExtensionDescriptor,
 }
 
@@ -511,6 +545,7 @@ pub(crate) fn load(root: &Path, includes: &[&Path]) -> Result<Schema, LoadError>
         enumeration: option(&pool, ENUM_SINCE)?,
         value: option(&pool, VALUE_SINCE)?,
         frame_cap: option(&pool, FRAME_CAP)?,
+        state_cap: option(&pool, STATE_CAP)?,
         frame_type: option(&pool, FRAME_TYPE)?,
     };
     let mut refusals = Vec::new();
@@ -663,9 +698,38 @@ const PACKAGE_PATH: [i32; 1] = [2];
 /// file descriptor), then the extension's number.
 const CAP_PATH: [i32; 2] = [8, 50000];
 
-/// Refuse a zero or second frame cap, a frame type two messages share, and
-/// a frame type in a schema without a cap.
+/// The source path of the state cap in a file, as for the frame cap.
+const STATE_CAP_PATH: [i32; 2] = [8, 50001];
+
+/// Refuse a zero or second frame cap, a frame type two messages share, a
+/// frame type in a schema without a cap, and a state cap that is zero, is
+/// not beside the frame cap, or is not below it.
 fn frames(schema: &Schema, pool: &DescriptorPool, refusals: &mut Vec<Refusal>) {
+    for family in &schema.families {
+        let Some(bytes) = family.state_cap else {
+            continue;
+        };
+        let line = pool
+            .get_file_by_name(&family.file)
+            .map_or(0, |file| line_of(&file, &STATE_CAP_PATH));
+        let at = |what| Refusal {
+            file: family.file.clone(),
+            line,
+            what,
+        };
+        if bytes == 0 {
+            refusals.push(at(Wrong::StateCap(StateCapWrong::Zero)));
+        }
+        match family.frame_cap {
+            None => refusals.push(at(Wrong::StateCap(StateCapWrong::WithoutFrameCap))),
+            Some(frame_cap) if bytes >= frame_cap => {
+                refusals.push(at(Wrong::StateCap(StateCapWrong::NotBelowFrameCap {
+                    frame_cap,
+                })));
+            }
+            Some(_) => {}
+        }
+    }
     let mut cap: Option<&str> = None;
     for family in &schema.families {
         let Some(bytes) = family.frame_cap else {
@@ -880,12 +944,16 @@ fn family(file: &FileDescriptor, options: &Options, refusals: &mut Vec<Refusal>)
         .map(|e| enumeration(&e, options, &mut refuse_at))
         .collect();
     let file_options = file.options();
-    let frame_cap = file_options.has_extension(&options.frame_cap).then(|| {
-        file_options
-            .get_extension(&options.frame_cap)
-            .as_u32()
-            .unwrap_or_default()
-    });
+    let file_cap = |extension: &ExtensionDescriptor| {
+        file_options.has_extension(extension).then(|| {
+            file_options
+                .get_extension(extension)
+                .as_u32()
+                .unwrap_or_default()
+        })
+    };
+    let frame_cap = file_cap(&options.frame_cap);
+    let state_cap = file_cap(&options.state_cap);
     Some(Family {
         name: family_name.to_owned(),
         major,
@@ -893,6 +961,7 @@ fn family(file: &FileDescriptor, options: &Options, refusals: &mut Vec<Refusal>)
         messages,
         enums,
         frame_cap,
+        state_cap,
     })
 }
 
@@ -1147,7 +1216,8 @@ mod tests {
     use std::fmt::Write as _;
 
     use test_assert::{
-        assert_contains, assert_err, assert_matches, assert_one, assert_some, assert_starts_with,
+        assert_contains, assert_err, assert_matches, assert_ok, assert_one, assert_some,
+        assert_starts_with,
     };
 
     use super::*;
@@ -1418,6 +1488,57 @@ mod tests {
         assert_eq!(
             placed(load_windows(&framed(Some(0), &[]))),
             [(4, Wrong::ZeroFrameCap)]
+        );
+    }
+
+    /// A family file that sets the frame cap `frame` and the state cap
+    /// `state`, each when it holds one, with no message.
+    fn capped(frame: Option<u32>, state: Option<u32>) -> String {
+        let mut body = framed(frame, &[]);
+        if let Some(state) = state {
+            writeln!(body, "option (wmonad.state_cap) = {state};").unwrap_or_default();
+        }
+        body
+    }
+
+    #[test]
+    fn the_state_cap_is_read_beside_the_frame_cap() {
+        let caps = |schema: &Schema| (schema.families[0].frame_cap, schema.families[0].state_cap);
+        assert_eq!(
+            caps(&load_windows(&capped(Some(1024), Some(256))).unwrap()),
+            (Some(1024), Some(256))
+        );
+        // Positive control: a file that sets neither has neither.
+        assert_eq!(
+            caps(&load_windows(&capped(None, None)).unwrap()),
+            (None, None)
+        );
+    }
+
+    #[test]
+    fn a_state_cap_that_is_zero_alone_or_not_below_the_frame_cap_is_refused_with_its_line() {
+        assert_eq!(
+            placed(load_windows(&capped(Some(1024), Some(0)))),
+            [(5, Wrong::StateCap(StateCapWrong::Zero))]
+        );
+        assert_eq!(
+            placed(load_windows(&capped(None, Some(256)))),
+            [(4, Wrong::StateCap(StateCapWrong::WithoutFrameCap))]
+        );
+        for state in [1024, 2048] {
+            assert_eq!(
+                placed(load_windows(&capped(Some(1024), Some(state)))),
+                [(
+                    5,
+                    Wrong::StateCap(StateCapWrong::NotBelowFrameCap { frame_cap: 1024 })
+                )],
+                "a state cap of {state}"
+            );
+        }
+        // Positive control: one byte below the frame cap is taken.
+        assert_ok!(
+            "a state cap just below the frame cap",
+            load_windows(&capped(Some(1024), Some(1023)))
         );
     }
 
