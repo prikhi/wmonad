@@ -13,9 +13,13 @@ use wmonad_test_support::binary::Binary;
 use wmonad_test_support::control::Control;
 
 /// How long the compositor may take to listen, and then to answer. Far
-/// above a normal start, and both waits together below the harness's 30 s
-/// for a `waits_` test, so a stall reports itself.
+/// above a normal start, and both waits and the exit wait together below
+/// the harness's 30 s for a `waits_` test, so a stall reports itself.
 const LISTEN_DEADLINE: Duration = Duration::from_secs(10);
+
+/// How long a compositor whose wait failed may take to exit and say why,
+/// before the test reads its stderr anyway.
+const EXIT_WAIT: Duration = Duration::from_secs(5);
 
 #[test]
 fn waits_control_quit_ends_the_session_and_removes_the_socket() {
@@ -25,7 +29,13 @@ fn waits_control_quit_ends_the_session_and_removes_the_socket() {
 
     let path = compositor.socket(LISTEN_DEADLINE);
     let mut control = Control::connect(&path);
-    let reply = control.ask_waiting(r#"{"request":"quit"}"#, LISTEN_DEADLINE);
+    let reply = compositor.ask_waiting(
+        &mut control,
+        r#"{"request":"quit"}"#,
+        LISTEN_DEADLINE,
+        EXIT_WAIT,
+        String::new,
+    );
     assert_eq!(reply, json!({"reply": "quit"}));
 
     let status = compositor.wait().expect("wait for the compositor");
