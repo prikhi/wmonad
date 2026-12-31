@@ -476,6 +476,30 @@ mod tests {
             .collect()
     }
 
+    /// An event loop pacing `refreshes` on a fake clock, through
+    /// `present`, and the clock tests move.
+    #[track_caller]
+    fn paced(
+        refreshes: &[i32],
+        present: impl Fn(&mut (), &Output) -> bool + 'static,
+    ) -> (
+        EventLoop<'static, ()>,
+        Vec<crate::wm::clock_timer::ClockTimer<()>>,
+        FakeClock,
+    ) {
+        let clock = FakeClock::default();
+        let clock_arc: Arc<dyn crate::clock::Clock> = Arc::new(clock.clone());
+        let event_loop: EventLoop<'static, ()> = EventLoop::try_new().expect("make an event loop");
+        let timers = pace_outputs(
+            &event_loop.handle(),
+            &clock_arc,
+            outputs_at(refreshes),
+            &Rc::new(present),
+        )
+        .expect("pace the outputs");
+        (event_loop, timers, clock)
+    }
+
     #[test]
     fn each_output_paces_at_its_own_mode() {
         let mut headless = Headless::new(0).expect("headless");
@@ -496,22 +520,12 @@ mod tests {
 
     #[test]
     fn each_output_paces_at_its_own_mode_on_the_clock() {
-        let clock = FakeClock::default();
-        let clock_arc: Arc<dyn crate::clock::Clock> = Arc::new(clock.clone());
-        let mut event_loop: EventLoop<'static, ()> =
-            EventLoop::try_new().expect("make an event loop");
         let counts: Rc<RefCell<BTreeMap<String, usize>>> = Rc::new(RefCell::new(BTreeMap::new()));
         let heard = Rc::clone(&counts);
-        let timers = pace_outputs(
-            &event_loop.handle(),
-            &clock_arc,
-            outputs_at(&[144_000, 60_000]),
-            &Rc::new(move |(): &mut (), output: &Output| {
-                *heard.borrow_mut().entry(output.name()).or_insert(0) += 1;
-                true
-            }),
-        )
-        .expect("pace the outputs");
+        let (mut event_loop, timers, clock) = paced(&[144_000, 60_000], move |(), output| {
+            *heard.borrow_mut().entry(output.name()).or_insert(0) += 1;
+            true
+        });
         assert_eq!(timers.len(), 2, "one timer per output");
         turn(&mut event_loop);
         assert!(counts.borrow().is_empty(), "no period has passed");
@@ -545,28 +559,18 @@ mod tests {
 
     #[test]
     fn a_pacing_timer_stops_when_its_output_is_gone() {
-        let clock = FakeClock::default();
-        let clock_arc: Arc<dyn crate::clock::Clock> = Arc::new(clock.clone());
-        let mut event_loop: EventLoop<'static, ()> =
-            EventLoop::try_new().expect("make an event loop");
         let still_there = Rc::new(Cell::new(true));
         let presented = Rc::new(Cell::new(0_usize));
         let hearing = Rc::clone(&still_there);
         let counting = Rc::clone(&presented);
-        let timers = pace_outputs(
-            &event_loop.handle(),
-            &clock_arc,
-            outputs_at(&[144_000]),
-            &Rc::new(move |(): &mut (), _: &Output| {
-                if hearing.get() {
-                    counting.set(counting.get() + 1);
-                    true
-                } else {
-                    false
-                }
-            }),
-        )
-        .expect("pace the output");
+        let (mut event_loop, timers, clock) = paced(&[144_000], move |(), _| {
+            if hearing.get() {
+                counting.set(counting.get() + 1);
+                true
+            } else {
+                false
+            }
+        });
         assert_eq!(timers.len(), 1, "one timer for one output");
         clock.advance(Duration::from_millis(20));
         for _ in 0..10 {
