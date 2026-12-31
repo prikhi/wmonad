@@ -36,10 +36,10 @@ module WMonad.Runtime.Manage (
 
 import Control.Applicative ((<|>))
 import Control.Exception (AsyncException (StackOverflow), SomeAsyncException, SomeException, displayException, evaluate, fromException, throwIO)
-import Control.Exception qualified as Exception
 import Control.Monad (when)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.Either (fromRight)
 import Data.Int (Int32)
 import Data.Kind (Type)
 import Data.List (nub, partition)
@@ -82,7 +82,7 @@ import WMonad.Protocol.Wire (Framed (frameType), Since (since), toBytes)
 import WMonad.Runtime.Diagnostic (Diagnostic (diagnosticSubject), commandsThrew, errorThrew, stepThrew)
 import WMonad.Runtime.Frame (Frame (frameNumber), FrameError, encodeFrame, frameMessage, takeFrame)
 import WMonad.Runtime.Hello (Agreed (agreedMinor, agreedStart))
-import WMonad.Runtime.Log (cutToFit, guardRecord)
+import WMonad.Runtime.Log (cutToFit, forced, guardRecord)
 import WMonad.Runtime.LogQueue (LogQueue, Packing, Placement (InBatch, InNextBatch, NextCycle, TooBig), closeBatch, countDropped, emptyQueue, enqueue, place, pop, pushFront, recordBudget, startPacking, takeDropped)
 import WMonad.Runtime.Socket (WmSocket, offerBytes, receive, sendBytes)
 
@@ -356,16 +356,11 @@ steps config logFilter mayWarp events start = go [] [] Nothing [] events start
             )
 
 {- | An error's message, forced whole, or 'errorThrew' when forcing it
-throws. An asynchronous exception is thrown on.
+throws, a stack overflow included. Another asynchronous exception is
+thrown on, as 'forced' does.
 -}
 shownError :: SomeException -> IO Text.Text
-shownError err = do
-    forced <- Exception.try (evaluate (Text.pack (displayException err)))
-    case forced of
-        Right shown -> pure shown
-        Left (inner :: SomeException)
-            | Just (_ :: SomeAsyncException) <- fromException inner -> throwIO inner
-            | otherwise -> pure errorThrew
+shownError err = fromRight errorThrew <$> forced (Text.pack (displayException err))
 
 {- | The name of an event's step, as a diagnostic's subject names it for
 the user.

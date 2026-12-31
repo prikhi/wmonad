@@ -13,6 +13,7 @@ is cut to fit by 'cutToFit'.
 module WMonad.Runtime.Log (
     guardRecord,
     messageThrew,
+    forced,
     cutToFit,
 ) where
 

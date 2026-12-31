@@ -406,6 +406,7 @@ messageThrowsToo =
         )
         [ ("an error whose message is partial", error ("no tag " <> error "inner"))
         , ("an ErrorCall whose message throws", throw (toException (ErrorCall (error "inner"))))
+        , ("an error whose message overflows the stack", error ("no tag " <> throw StackOverflow))
         ]
 
 commandsThrewShape :: Assertion
