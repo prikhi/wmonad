@@ -159,6 +159,12 @@ Fields are named for what they record: `spotFocusedAt` and
 - The owner's example for the tag that stands for a window:
   <https://github.com/prikhi/wmonad/issues/295#issuecomment-7938510496>,
   written 2026-12-22.
+- The owner's rulings of 2026-12-31 on #47. The invariant and the two
+  confirmations:
+  <https://github.com/prikhi/wmonad/issues/47#issuecomment-8248531093>.
+  The pick by the cause:
+  <https://github.com/prikhi/wmonad/issues/47#issuecomment-8248844551>.
+  Both read 2026-12-31.
 - `nonempty-containers` 0.3.6.0 in the flake's package set depends on
   `aeson`, `comonad`, `indexed-traversable`, `invariant`,
   `nonempty-vector`, `semigroupoids`, `these` and `vector`
@@ -241,4 +247,4 @@ from the numbers in use.
   split the flake's Nix code into `nix/` (#511).
 - 2026-12-30: an output points at one of the tags it shows, which holds
   its focus, by the rules the owner gave on #47. The tag that stands for
-  a window is each asker's choice, as #295 ruled (#PRNUMBER).
+  a window is each asker's choice, as #295 ruled (#738).
