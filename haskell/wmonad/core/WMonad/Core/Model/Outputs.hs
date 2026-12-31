@@ -71,7 +71,7 @@ import WMonad.Core.Model.Choice (
     Refocus (refocusPick),
     Refocusing (Refocusing, refocusingFrom, refocusingShown),
  )
-import WMonad.Core.Model.Step (Direction, Stepping (steppingPick), stepsFrom)
+import WMonad.Core.Model.Step (Direction (Backward, Forward), Stepping (steppingPick), stepsFrom)
 import WMonad.Core.Model.Stored (
     Output (Output, outputFocusedAt, outputRect, outputViews),
  )
@@ -240,14 +240,22 @@ focusShown order window model = case [o | o <- outputIds model, window `elem` vi
 
 {- | The window one step from an output's focused window, in the order the
 output shows its windows, as the 'Stepping' picks; every window counts as
-having a window. Nothing if the output has no focused window, or if the
-stepping picks no window. A step never lands on the focused window.
+having a window. A step never lands on the focused window. An output that
+shows windows but has no focused window, such as one that points at an
+empty tag beside a tag with windows, steps to its first window going
+forward and its last going backward. Nothing if the output shows no
+window, or if the stepping picks no window.
 -}
 windowBesideOn :: ViewOrder -> Stepping -> Direction -> OutputId -> Model -> Maybe WindowId
-windowBesideOn order stepping direction output model = do
-    focused <- outputFocus output model
-    let (before, after) = drop 1 <$> break (== focused) (visibleIn order output model)
-    steppingPick stepping (stepsFrom direction (const True) before after)
+windowBesideOn order stepping direction output model = case outputFocus output model of
+    Just focused ->
+        let (before, after) = drop 1 <$> break (== focused) shown
+         in steppingPick stepping (stepsFrom direction (const True) before after)
+    Nothing -> case direction of
+        Forward -> listToMaybe shown
+        Backward -> listToMaybe (reverse shown)
+  where
+    shown = visibleIn order output model
 
 -- | The connected outputs, in the order of the ids.
 outputIds :: Model -> [OutputId]

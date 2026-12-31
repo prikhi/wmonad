@@ -262,7 +262,7 @@ focusToward nearness heading = do
         case focused of
             Just (current, rect) ->
                 let (before, after) = drop 1 <$> break ((== current) . fst) windows
-                 in for_ (nearestToward nearness heading rect before after) (giveFocus config model . snd)
+                 in for_ (nearestToward nearness heading rect before after) (giveFocus "focusToward" config model . snd)
             Nothing -> for_ (rectOf output model) $ \rect -> do
                 let outputs = [(other, otherRect) | (other, otherRect, _) <- shown]
                     (before, after) = drop 1 <$> break ((== output) . fst) outputs
@@ -273,31 +273,35 @@ focusToward nearness heading = do
         Just top -> filter ((== top) . fst) (shownFrames shown)
         Nothing -> shownFrames shown
 
--- | Give the focus to a window that an output shows, and the output focus to that output.
-giveFocus :: Config -> Model -> WindowId -> Act ()
-giveFocus config model w = either (refusedWindow . Text.pack . show) putModel (focusShown (configViewOrder config) w model)
+{- | Give the focus to a window that an output shows, and the output focus
+to that output. The text names the action, for the log.
+-}
+giveFocus :: Text -> Config -> Model -> WindowId -> Act ()
+giveFocus action config model w = either (refusedWindow . Text.pack . show) putModel (focusShown (configViewOrder config) w model)
   where
-    refusedWindow why = for_ (focusedOutput model) (`refused` why)
+    refusedWindow why = for_ (focusedOutput model) (\output -> refused action output why)
 
 {- | Give the focus to the window one step from the focused output's
 focused window, in the order the output shows its windows, as the
 'Stepping' picks: the cycling of xmonad's @focusDown@ and @focusUp@. The
-output points at a shown tag that holds the window. When the stepping
-picks nothing, nothing changes.
+output points at a shown tag that holds the window. An output with no
+focused window steps to its first or last shown window, as
+'windowBesideOn' says. When the stepping picks nothing, nothing changes.
 -}
 focusBeside :: Stepping -> Direction -> Act ()
 focusBeside stepping direction = do
     config <- getConfig
     model <- getModel
-    for_ (focusedOutput model >>= \output -> windowBesideOn (configViewOrder config) stepping direction output model) (giveFocus config model)
+    for_ (focusedOutput model >>= \output -> windowBesideOn (configViewOrder config) stepping direction output model) (giveFocus "focusBeside" config model)
 
 -- | Keep the model that an output focus gave, or log why it refused.
 onOutputs :: (Show e) => OutputId -> Either e Model -> Act ()
-onOutputs output = either (refused output . Text.pack . show) putModel
+onOutputs output = either (refused "focusToward" output . Text.pack . show) putModel
 
 {- | Log a refusal that cannot happen, since the focus moves only to what an
-output shows. The model stays as it is.
+output shows, under the name of the action that refused. The model stays
+as it is.
 -}
-refused :: OutputId -> Text -> Act ()
-refused output why =
-    logWith Warn (target "wm.core") [Field "output" (TextValue (outputIdText output)), Field "why" (TextValue why)] "directional focus found a window or output the model would not focus; the model is unchanged"
+refused :: Text -> OutputId -> Text -> Act ()
+refused action output why =
+    logWith Warn (target "wm.core") [Field "action" (TextValue action), Field "output" (TextValue (outputIdText output)), Field "why" (TextValue why)] "a focus action found a window or output the model would not focus; the model is unchanged"

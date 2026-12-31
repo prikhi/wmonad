@@ -116,7 +116,10 @@ shownStepsFollowTheScreen = property $ do
         annotateShow output
         let ws = visibleIn order output model
         case outputFocus output model of
-            Nothing -> for_ [Forward, Backward] $ \direction -> windowBesideOn order stepWrapping direction output model === Nothing
+            -- With no focused window, a step goes to the first shown window, or back to the last.
+            Nothing -> for_ [stepWrapping, stepStopping] $ \stepping -> do
+                windowBesideOn order stepping Forward output model === listToMaybe ws
+                windowBesideOn order stepping Backward output model === listToMaybe (reverse ws)
             Just focused -> do
                 at <- assertJust "the focused window's place among the shown windows" (elemIndex focused ws)
                 let after = drop (at + 1) ws
@@ -141,6 +144,12 @@ stepCrossesTags = do
     (pointedOn left backOnOne, outputFocus left backOnOne) @?= (Just termTag, Just (window 1))
     -- The tag's own step has nowhere to go: term holds one window.
     assertNothing "a step within term" (windowBeside stepWrapping Forward termTag shown)
+    -- Pointing at the empty ghost beside term, the output has no focused window: a step takes the first shown one.
+    onGhost <- assertRight "the model that shows ghost alone" (viewTag ghostTag base)
+    emptyFirst <- assertRight "the model that shows term beside ghost" (viewToggle testHiding termTag onGhost)
+    (pointedOn left emptyFirst, outputFocus left emptyFirst) @?= (Just ghostTag, Nothing)
+    fromNone <- stepped emptyFirst
+    (pointedOn left fromNone, outputFocus left fromNone) @?= (Just termTag, Just (window 1))
 
 threeWindows :: IO ()
 threeWindows = do
