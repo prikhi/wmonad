@@ -11,6 +11,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use jiff::Timestamp;
+use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
 use serde_json::json;
 use tempfile::TempDir;
 use test_assert::{assert_contains, assert_err, assert_ok, assert_one, assert_some, hint};
@@ -346,6 +347,68 @@ fn waits_a_binary_signal_ends_its_child_by_that_signal() {
         binary.exited_within(Duration::from_secs(10))
     );
     assert_eq!(status.signal(), Some(15), "{status}");
+}
+
+/// A watch on `dir`, for a `wait_on_watch` test.
+fn watch_on(dir: &std::path::Path) -> rustix::fd::OwnedFd {
+    let watch = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).expect("inotify");
+    inotify::add_watch(&watch, dir, WatchFlags::CREATE).expect("watch the folder");
+    watch
+}
+
+#[test]
+fn waits_a_watch_wait_stops_early_when_its_binary_exits() {
+    let scratch = tempfile::tempdir().expect("a folder for the watch");
+    let watch = watch_on(scratch.path());
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "echo no-display >&2; exit 3"]);
+    });
+    let failed = assert_err!(
+        "the outcome of a watch wait whose binary exits",
+        panic::catch_unwind(panic::AssertUnwindSafe(|| {
+            binary.wait_on_watch(Duration::from_secs(10), &watch, || -> Result<(), String> {
+                Err("never ready".to_owned())
+            })
+        }))
+    );
+    let message = assert_some!(
+        "the failure's message, as a text",
+        failed.downcast_ref::<String>()
+    )
+    .clone();
+    assert_contains!("the failure's message", "exit status: 3", &message);
+    assert_contains!("the failure's message", "no-display", &message);
+}
+
+#[test]
+fn waits_a_watch_wait_fails_at_its_deadline_with_its_detail_and_stderr() {
+    let scratch = tempfile::tempdir().expect("a folder for the watch");
+    let watch = watch_on(scratch.path());
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "echo still running >&2; exec sleep 60"]);
+    });
+    let failed = assert_err!(
+        "the outcome of a watch wait that never succeeds",
+        panic::catch_unwind(panic::AssertUnwindSafe(|| {
+            binary.wait_on_watch(
+                Duration::from_millis(200),
+                &watch,
+                || -> Result<(), String> { Err("nothing written".to_owned()) },
+            )
+        }))
+    );
+    let message = assert_some!(
+        "the failure's message, as a text",
+        failed.downcast_ref::<String>()
+    )
+    .clone();
+    assert_contains!(
+        "the failure's message",
+        "the wait timed out after 200ms",
+        &message
+    );
+    assert_contains!("the failure's message", "nothing written", &message);
+    assert_contains!("the failure's message", "still running", &message);
 }
 
 #[test]
