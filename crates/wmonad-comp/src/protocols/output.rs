@@ -135,3 +135,99 @@ impl Comp {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use smithay::output::Mode;
+    use smithay::utils::{Physical, Size, Transform};
+
+    use crate::chords::ReservedChords;
+    use crate::clock::{Clock, SystemClock};
+    use crate::error::HeadlessError;
+    use crate::serve;
+    use crate::state::Session;
+
+    fn session() -> Session {
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+        let (_event_loop, session) =
+            serve::start(ReservedChords::default(), HeadlessError::Wayland, clock)
+                .expect("start a session");
+        session
+    }
+
+    fn refresh_of(output: &smithay::output::Output) -> i32 {
+        output.current_mode().map_or(0, |mode| mode.refresh)
+    }
+
+    #[test]
+    fn add_output_keeps_a_positive_rate_and_falls_back_for_zero_or_less() {
+        let mut session = session();
+        for (index, (given, expected)) in [
+            (144_000, 144_000),
+            (60_000, 60_000),
+            (0, 60_000),
+            (-1, 60_000),
+            (-120_000, 60_000),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let output = session.comp.add_output(
+                &format!("output-{index}"),
+                Size::<i32, Physical>::from((1920, 1080)),
+                Transform::Normal,
+                given,
+            );
+            assert_eq!(refresh_of(&output), expected, "rate {given} mHz");
+        }
+    }
+
+    #[test]
+    fn resize_output_keeps_the_refresh_and_changes_the_size() {
+        let mut session = session();
+        let output = session.comp.add_output(
+            "fast",
+            Size::<i32, Physical>::from((1920, 1080)),
+            Transform::Normal,
+            144_000,
+        );
+        session
+            .comp
+            .resize_output(&output, Size::<i32, Physical>::from((800, 600)));
+        let mode = output.current_mode().expect("a mode after the resize");
+        assert_eq!(mode.size, Size::<i32, Physical>::from((800, 600)));
+        assert_eq!(mode.refresh, 144_000, "a resize keeps the refresh");
+    }
+
+    #[test]
+    fn resize_output_falls_back_when_the_mode_names_no_rate() {
+        let mut session = session();
+        let output = session.comp.add_output(
+            "unrated",
+            Size::<i32, Physical>::from((1920, 1080)),
+            Transform::Normal,
+            144_000,
+        );
+        for bad in [0, -5_000] {
+            output.change_current_state(
+                Some(Mode {
+                    size: Size::<i32, Physical>::from((1920, 1080)),
+                    refresh: bad,
+                }),
+                None,
+                None,
+                None,
+            );
+            session
+                .comp
+                .resize_output(&output, Size::<i32, Physical>::from((800, 600)));
+            assert_eq!(
+                refresh_of(&output),
+                60_000,
+                "a mode at {bad} mHz falls back"
+            );
+        }
+    }
+}
