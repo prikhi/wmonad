@@ -21,6 +21,7 @@ module WMonad.Core.Pointer (
     -- * Where the pointer goes when the focus moves without it
     Warping (..),
     Warp (..),
+    Fractions (..),
     noWarp,
     warpInto,
     onOutputChange,
@@ -31,7 +32,7 @@ import Data.Kind (Type)
 import Data.Ratio ((%))
 import Data.Text qualified as Text
 import WMonad.Core.ChoiceName (ChoiceName, builtIn, choiceNameText)
-import WMonad.Core.Layout (Rect (Rect, rectHeight, rectWidth, rectX, rectY))
+import WMonad.Core.Layout (Point (Point, pointX, pointY), Rect (Rect, rectHeight, rectWidth, rectX, rectY))
 import WMonad.Core.Model.Window (WindowProps)
 
 -- | What the user did with the pointer on a window.
@@ -100,7 +101,7 @@ whether the focus moved to another output.
 -}
 type Warping :: Type
 data Warping = Warping
-    { warpingPointer :: !(Int, Int)
+    { warpingPointer :: !Point
     -- ^ Where the pointer is, in the layout of the outputs.
     , warpingTo :: !Rect
     -- ^ The focused window's rectangle, or the focused output's when it shows no window.
@@ -117,13 +118,25 @@ type Warp :: Type
 data Warp = Warp
     { warpName :: !ChoiceName
     -- ^ What a config check and the docs call the choice.
-    , warpPick :: Warping -> Maybe (Int, Int)
+    , warpPick :: Warping -> Maybe Point
     -- ^ Where the pointer goes, if anywhere.
     }
 
 -- | A warp shows as its name.
 instance Show Warp where
     showsPrec d warp = showParen (d > 10) (showString "Warp " . showsPrec 11 (warpName warp))
+
+{- | A part of a rectangle's width and a part of its height, each from 0
+to 1.
+-}
+type Fractions :: Type
+data Fractions = Fractions
+    { fractionAcross :: !Rational
+    -- ^ The part of the width.
+    , fractionDown :: !Rational
+    -- ^ The part of the height.
+    }
+    deriving stock (Eq, Show)
 
 -- | The pointer never moves: xmonad's and awesome's default.
 noWarp :: Warp
@@ -136,30 +149,35 @@ the reference point, which @(0, 0)@ puts at the top-left corner and
 point toward the edges: @(0, 0)@ is the point alone, @(1, 1)@ the whole
 rectangle.
 -}
-warpInto :: (Rational, Rational) -> (Rational, Rational) -> Warp
-warpInto (referenceX, referenceY) (boundsX, boundsY) = Warp{warpName = builtIn name, warpPick = pick}
+warpInto :: Fractions -> Fractions -> Warp
+warpInto reference bounds = Warp{warpName = builtIn name, warpPick = pick}
   where
-    name = "into " <> pair (referenceX, referenceY) <> " within " <> pair (boundsX, boundsY)
-    pair (x, y) = "(" <> decimal x <> ", " <> decimal y <> ")"
+    name = "into " <> pair reference <> " within " <> pair bounds
+    pair Fractions{fractionAcross, fractionDown} = "(" <> decimal fractionAcross <> ", " <> decimal fractionDown <> ")"
     decimal r = Text.pack (show (fromRational r :: Double))
-    pick Warping{warpingPointer = (x, y), warpingTo = rect@Rect{rectX, rectY, rectWidth, rectHeight}}
-        | within (x, y) rect = Nothing
-        | otherwise = Just (along referenceX boundsX rectX rectWidth x, along referenceY boundsY rectY rectHeight y)
+    pick Warping{warpingPointer = pointer@Point{pointX, pointY}, warpingTo = rect@Rect{rectX, rectY, rectWidth, rectHeight}}
+        | within pointer rect = Nothing
+        | otherwise =
+            Just
+                Point
+                    { pointX = along (fractionAcross reference) (fractionAcross bounds) rectX rectWidth pointX
+                    , pointY = along (fractionDown reference) (fractionDown bounds) rectY rectHeight pointY
+                    }
     -- The pointer's place along one axis: clipped to the box, then rounded.
     along :: Rational -> Rational -> Int -> Int -> Int -> Int
-    along reference bounds start size at =
+    along toward bound start size at =
         let far = start + size
-            point = lerp reference (toRational start) (toRational far)
-         in round (clip (lerp bounds point (toRational start), lerp bounds point (toRational far)) (toRational at))
+            point = lerp toward (toRational start) (toRational far)
+         in round (clip (lerp bound point (toRational start)) (lerp bound point (toRational far)) (toRational at))
     lerp :: Rational -> Rational -> Rational -> Rational
     lerp r a b = (1 - r) * a + r * b
-    clip :: (Rational, Rational) -> Rational -> Rational
-    clip (lower, upper) at
+    clip :: Rational -> Rational -> Rational -> Rational
+    clip lower upper at
         | at < lower = lower
         | at > upper = upper
         | otherwise = at
     -- As xmonad's pointWithin: the far edges are outside.
-    within (x, y) Rect{rectX, rectY, rectWidth, rectHeight} = rectX <= x && x < rectX + rectWidth && rectY <= y && y < rectY + rectHeight
+    within Point{pointX = x, pointY = y} Rect{rectX, rectY, rectWidth, rectHeight} = rectX <= x && x < rectX + rectWidth && rectY <= y && y < rectY + rectHeight
 
 -- | The warp, only when the focus moves to another output.
 onOutputChange :: Warp -> Warp
@@ -174,4 +192,4 @@ output, as an xmonad config does that runs @updatePointer (0.5, 0.65)
 (0.25, 0.25)@ after each key that moves to another screen.
 -}
 followOutputFocus :: Warp
-followOutputFocus = onOutputChange (warpInto (1 % 2, 13 % 20) (1 % 4, 1 % 4))
+followOutputFocus = onOutputChange (warpInto Fractions{fractionAcross = 1 % 2, fractionDown = 13 % 20} Fractions{fractionAcross = 1 % 4, fractionDown = 1 % 4})

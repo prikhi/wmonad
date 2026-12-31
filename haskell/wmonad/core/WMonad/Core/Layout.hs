@@ -14,6 +14,7 @@ choice and by 'noBorders' on a layout.
 module WMonad.Core.Layout (
     -- * Rectangles
     Rect (..),
+    Point (..),
     rectMiddle,
     spanHolds,
     rectHolds,
@@ -99,6 +100,16 @@ data Rect = Rect
     -- ^ The width, zero or more.
     , rectHeight :: !Int
     -- ^ The height, zero or more.
+    }
+    deriving stock (Eq, Show)
+
+-- | A point in physical pixels.
+type Point :: Type
+data Point = Point
+    { pointX :: !Int
+    -- ^ How far right it is.
+    , pointY :: !Int
+    -- ^ How far down it is.
     }
     deriving stock (Eq, Show)
 

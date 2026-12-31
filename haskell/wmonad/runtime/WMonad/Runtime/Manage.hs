@@ -38,7 +38,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Int (Int32)
 import Data.Kind (Type)
-import Data.List (find, nub, partition)
+import Data.List (nub, partition)
 import Data.List.NonEmpty (nonEmpty)
 import Data.Maybe (catMaybes, fromMaybe)
 import Data.Proxy (Proxy (Proxy))
@@ -47,8 +47,8 @@ import Data.Text qualified as Text
 import Data.Word (Word32, Word64)
 import Effectful (Eff, IOE, liftIO, (:>))
 import Effectful.Exception (try)
-import WMonad.Core (Config, Effect (Focus, Raise, SetBorder, SetGeometry, WarpPointer), Event (Event), EventKind (OutputConnected, PointerClicked, PointerEntered, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), commands, focusOf, savedState, update)
-import WMonad.Core.Layout (Rect (Rect, rectHeight, rectWidth, rectX, rectY))
+import WMonad.Core (Config, Effect (Focus, Raise, SetBorder, SetGeometry, WarpPointer), Event (Event), EventKind (OutputConnected, PointerClicked, PointerEntered, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), answerWarp, commands, savedState, update)
+import WMonad.Core.Layout (Point (Point, pointX, pointY), Rect (Rect, rectHeight, rectWidth, rectX, rectY))
 import WMonad.Core.Log (
     Field (Field),
     Filter (Filter),
@@ -107,6 +107,11 @@ data Serving = Serving
     -}
     , servingGateLogged :: !Bool
     -- ^ Whether the withholding warning was tried in this session, even if the filter dropped it.
+    , servingFirst :: !Bool
+    {- ^ Whether no cycle came yet in this session. The first cycle replays
+    what the compositor holds and hands on the saved state, so its answer
+    never warps.
+    -}
     }
 
 {- | A record that waits to go out: the filter generation it was made
@@ -125,7 +130,7 @@ the answer, until the compositor closes its end or sends a frame that is
 not one. The model starts from the session's seed and clock.
 -}
 serve :: (IOE :> es, WmSocket :> es) => Config -> Agreed -> ByteString -> Eff es ServeEnd
-serve config agreed = go (Serving started quiet (agreedMinor agreed) 0 emptyQueue Nothing False)
+serve config agreed = go (Serving started quiet (agreedMinor agreed) 0 emptyQueue Nothing False True)
   where
     start = agreedStart agreed
     -- No record can pass the filter before the compositor sends one.
@@ -156,8 +161,8 @@ manage config serving cycleStart = do
         -- The state the last WM saved is restored after the snapshot's events.
         restored = [Event now (StateRestored saved) | Just saved <- [S.manageStartSavedState cycleStart]]
         -- Where the pointer is now holds for every step of the cycle.
-        pointed = maybe id (\(I.Point x y) -> stampPointer (fromIntegral x, fromIntegral y)) (S.manageStartPointer cycleStart) (servingModel serving)
-    (model, effects, stepped) <- steps config (servingFilter serving) (events <> restored) pointed
+        pointed = maybe id (\(I.Point x y) -> stampPointer Point{pointX = fromIntegral x, pointY = fromIntegral y}) (S.manageStartPointer cycleStart) (servingModel serving)
+    (model, effects, stepped) <- steps config (servingFilter serving) (not (servingFirst serving)) (events <> restored) pointed
     -- A state handed on counts as sent, so a restore that changes nothing sends nothing back.
     let lastSent = S.manageStartSavedState cycleStart <|> servingSaved serving
         ((toSave, saved), saving) = runLogW (servingFilter serving) (stateToSend config model lastSent)
@@ -168,7 +173,7 @@ manage config serving cycleStart = do
     -- both sides of one cycle together.
     let cycleSeq = S.manageStartSeq cycleStart
     rest <- sendRecords generation (enqueue (map (Queued generation cycleSeq) (translated <> stepped <> saving <> gateRecords)) (servingLog serving))
-    pure serving{servingModel = model, servingLog = rest, servingSaved = saved, servingGateLogged = gatedLogged gated}
+    pure serving{servingModel = model, servingLog = rest, servingSaved = saved, servingGateLogged = gatedLogged gated, servingFirst = False}
 
 {- | The result of 'gateValues'. It holds the values kept at the
 agreed minor and whether the withholding warning was tried, even if the filter dropped it.
@@ -282,33 +287,24 @@ sendRecords current = go startPacking Nothing []
 that throws is dropped, with its records and an error record, and the
 next starts from the model before it. The commands are those of the
 last step that ran, or, when none ran, those of the model as it stands.
-A warp is not absolute, so it goes out only once: the answer ends with
-the warp of the last step that moved the focus, if that step asked for
-one. A later step that moves the focus without a warp, as a pointer enter
-does, drops an earlier warp.
+When the answer may warp, it ends with the warp 'answerWarp' gives for
+the steps that ran.
 -}
-steps :: (IOE :> es) => Config -> Filter -> [Event] -> Model -> Eff es (Model, [Effect], [LogRecord])
-steps config logFilter = go [] Nothing Nothing
+steps :: (IOE :> es) => Config -> Filter -> Bool -> [Event] -> Model -> Eff es (Model, [Effect], [LogRecord])
+steps config logFilter mayWarp events start = go [] Nothing [] events start
   where
-    go records latest warp [] model = case latest of
-        Just effects -> pure (model, filter (not . isWarp) effects <> maybe [] pure warp, reverse records)
+    go records latest ran [] model = case latest of
+        Just effects -> pure (model, effects <> [warp | mayWarp, Just warp <- [answerWarp config start (reverse ran)]], reverse records)
         Nothing -> do
             current <- guarded (forceStep ((model, commands config model), []))
             pure $ case current of
                 Right ((_, effects), _) -> (model, effects, reverse records)
                 Left threw -> (model, [], reverse (threw <> records))
-    go records latest warp (event : rest) model = do
+    go records latest ran (event@(Event _ kind) : rest) model = do
         stepped <- guarded (forceStep (runLogW logFilter (update config event model)))
         case stepped of
-            Right ((model', effects), made) ->
-                let warp'
-                        | focusOf config model' /= focusOf config model = find isWarp effects
-                        | otherwise = warp
-                 in go (reverse made <> records) (Just effects) warp' rest model'
-            Left threw -> go (threw <> records) latest warp rest model
-    isWarp = \case
-        WarpPointer _ -> True
-        _ -> False
+            Right ((model', effects), made) -> go (reverse made <> records) (Just effects) ((kind, model') : ran) rest model'
+            Left threw -> go (threw <> records) latest ran rest model
     -- The step's result, or the error record of its throw, newest first.
     guarded step = do
         result <- try (liftIO step)
@@ -364,7 +360,7 @@ wireCommand effect = case effect of
     SetBorder window shown -> S.CommandSetBorder (W.SetBorder (windowIdToWire window) shown)
     Raise window -> S.CommandRaise (W.Raise (windowIdToWire window))
     Focus window click -> S.CommandFocus (I.Focus (fmap windowIdToWire window) (click == ClickJustFocuses))
-    WarpPointer (x, y) -> S.CommandWarpPointer (I.WarpPointer (I.Point (clamped x) (clamped y)))
+    WarpPointer Point{pointX, pointY} -> S.CommandWarpPointer (I.WarpPointer (I.Point (clamped pointX) (clamped pointY)))
   where
     clamped :: Int -> Int32
     clamped = fromIntegral . max (toInteger (minBound :: Int32)) . min (toInteger (maxBound :: Int32)) . toInteger

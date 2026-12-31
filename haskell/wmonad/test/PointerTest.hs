@@ -9,6 +9,7 @@ and at one too old for the focus command.
 module PointerTest (tests) where
 
 import Data.Foldable (for_)
+import Data.Int (Int32)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Maybe (isNothing, mapMaybe)
 import Data.Ratio ((%))
@@ -17,18 +18,20 @@ import Hedgehog (Property, assert, forAll, property, (===))
 import Hedgehog qualified as H
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import Test.Assert (assertNothing, assertRight)
+import Test.Assert (assertLength, assertNothing, assertRight)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
 import WMonad.Core
-import WMonad.Core.Layout (Rect (Rect, rectHeight, rectWidth, rectX, rectY), full)
+import WMonad.Core.ChoiceName (choiceNameText, mkChoiceName)
+import WMonad.Core.Layout (Point (Point), Rect (Rect, rectHeight, rectWidth, rectX, rectY), full)
 import WMonad.Core.Model (Connection (connectionFocus), Model, defaultConnection, emptyModel, outputIds, stampPointer, visibleIn)
 import WMonad.Core.Model.Window (WindowId, WindowProps (WindowProps, propsAppId))
 import WMonad.Core.Pointer
 import WMonad.Core.Random (Seed (Seed))
 import WMonad.Protocol.Generated.Input qualified as I
 import WMonad.Protocol.Generated.Log qualified as L
+import WMonad.Protocol.Generated.Outputs qualified as O
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Protocol.Generated.Windows qualified as W
 import WMonad.Protocol.Wire (since)
@@ -63,12 +66,17 @@ tests =
             , testCase "a focus that moves without the pointer warps, and a pointer's focus does not" warpOnlyWithoutPointer
             , testProperty "no pointer enter or click asks for a warp, whatever the config's warp" pointerNeverWarpsProperty
             , testCase "followOutputFocus warps only when the focus moves to another output" followsOutput
+            , testCase "a restored state and the session's start never warp" startNeverWarps
+            , testCase "a later step on the output the focus moved to keeps the warp, and a move away and back has none" outputMoveStays
+            , testCase "an enter that moves the focus measures the warp again from it" enterMeasuresAgain
+            , testCase "the library's pointer choices are named by the name rule" builtInNames
             ]
         , localOption (mkTimeout 10_000_000) $
             testGroup
                 "runtime"
                 [ testCase "a compositor too old for the focus command gets none, once logged, and the model still moves" focusWithheld
-                , testCase "a cycle's answer warps once, as its last step that moved the focus says" warpOfLastFocusMove
+                , testCase "a cycle's answer warps once, from the focus it started with to the focus at its end" warpOfWholeCycle
+                , testCase "a joining WM's first cycle never warps, whatever it replays" firstCycleNeverWarps
                 ]
         ]
 
@@ -176,34 +184,46 @@ focusClickCarried = do
 
 -- | xmonad-contrib's documented use, and the one of an xmonad config: (0.5, 0.65) within (0.25, 0.25).
 owners :: Warp
-owners = warpInto (1 % 2, 13 % 20) (1 % 4, 1 % 4)
+owners = warpInto (fractions (1 % 2) (13 % 20)) (fractions (1 % 4) (1 % 4))
 
-warpingFrom :: (Int, Int) -> Warping
+-- | A warp to the middle of the rectangle.
+middle :: Warp
+middle = warpInto (fractions (1 % 2) (1 % 2)) (fractions 0 0)
+
+-- | The fractions across and down.
+fractions :: Rational -> Rational -> Fractions
+fractions across down = Fractions{fractionAcross = across, fractionDown = down}
+
+warpingFrom :: Point -> Warping
 warpingFrom pointer = Warping{warpingPointer = pointer, warpingTo = screen, warpingOutputChanged = True}
 
 warpIntoCases :: Assertion
 warpIntoCases = do
     -- The reference point is 500, 520, and the box runs 375 to 625 across and 390 to 590 down.
-    warpPick owners (warpingFrom (1500, 100)) @?= Just (625, 390)
-    warpPick owners (warpingFrom (-10, 1000)) @?= Just (375, 590)
-    warpPick owners (warpingFrom (500, 900)) @?= Just (500, 590)
+    warpPick owners (warpingFrom (Point 1500 100)) @?= Just (Point 625 390)
+    warpPick owners (warpingFrom (Point (-10) 1000)) @?= Just (Point 375 590)
+    warpPick owners (warpingFrom (Point 500 900)) @?= Just (Point 500 590)
     -- The far edges are outside, as in xmonad's pointWithin.
-    warpPick owners (warpingFrom (1000, 100)) @?= Just (625, 390)
-    assertNothing "the warp of a pointer inside, by the far corner" (warpPick owners (warpingFrom (999, 799)))
-    assertNothing "the warp of a pointer on the near corner" (warpPick owners (warpingFrom (0, 0)))
+    warpPick owners (warpingFrom (Point 1000 100)) @?= Just (Point 625 390)
+    assertNothing "the warp of a pointer inside, by the far corner" (warpPick owners (warpingFrom (Point 999 799)))
+    assertNothing "the warp of a pointer on the near corner" (warpPick owners (warpingFrom (Point 0 0)))
     -- Bounds of nothing put the pointer on the reference point.
-    warpPick (warpInto (1 % 2, 1 % 2) (0, 0)) (warpingFrom (1500, 100)) @?= Just (500, 400)
+    warpPick middle (warpingFrom (Point 1500 100)) @?= Just (Point 500 400)
+
+-- | A point within 3000 of the origin each way.
+genPoint :: H.Gen Point
+genPoint = Point <$> Gen.int (Range.linear (-3000) 3000) <*> Gen.int (Range.linear (-3000) 3000)
 
 warpIntoProperty :: Property
 warpIntoProperty = property $ do
     rect <- forAll genRect
-    pointer <- forAll ((,) <$> Gen.int (Range.linear (-3000) 3000) <*> Gen.int (Range.linear (-3000) 3000))
+    pointer <- forAll genPoint
     let fraction :: H.Gen Rational
         fraction = (% 100) <$> Gen.integral (Range.linear 0 100)
-    reference <- forAll ((,) <$> fraction <*> fraction)
-    bounds <- forAll ((,) <$> fraction <*> fraction)
-    let inside (x, y) = rectX rect <= x && x < rectX rect + rectWidth rect && rectY rect <= y && y < rectY rect + rectHeight rect
-        holds (x, y) = rectX rect <= x && x <= rectX rect + rectWidth rect && rectY rect <= y && y <= rectY rect + rectHeight rect
+    reference <- forAll (fractions <$> fraction <*> fraction)
+    bounds <- forAll (fractions <$> fraction <*> fraction)
+    let inside (Point x y) = rectX rect <= x && x < rectX rect + rectWidth rect && rectY rect <= y && y < rectY rect + rectHeight rect
+        holds (Point x y) = rectX rect <= x && x <= rectX rect + rectWidth rect && rectY rect <= y && y <= rectY rect + rectHeight rect
     case warpPick (warpInto reference bounds) Warping{warpingPointer = pointer, warpingTo = rect, warpingOutputChanged = False} of
         Nothing -> assert (inside pointer)
         Just to -> do
@@ -212,58 +232,107 @@ warpIntoProperty = property $ do
 
 onOutputChangeProperty :: Property
 onOutputChangeProperty = property $ do
-    pointer <- forAll ((,) <$> Gen.int (Range.linear (-3000) 3000) <*> Gen.int (Range.linear (-3000) 3000))
+    pointer <- forAll genPoint
     moved <- forAll Gen.bool
     let warping = (warpingFrom pointer){warpingOutputChanged = moved}
     warpPick (onOutputChange owners) warping === (if moved then warpPick owners warping else Nothing)
 
 noWarpNever :: Assertion
 noWarpNever = do
-    assertNothing "the warp of no warp" (warpPick noWarp (warpingFrom (1500, 100)))
+    assertNothing "the warp of no warp" (warpPick noWarp (warpingFrom (Point 1500 100)))
     -- Positive control: the same warping moves a pointer under a warp.
-    warpPick owners (warpingFrom (1500, 100)) @?= Just (625, 390)
+    warpPick owners (warpingFrom (Point 1500 100)) @?= Just (Point 625 390)
 
--- | Every warp a step's effects ask for.
-warps :: [Effect] -> [(Int, Int)]
-warps effects = [to | WarpPointer to <- effects]
+builtInNames :: Assertion
+builtInNames = do
+    for_ [focusOnEnter, focusOnClick] $ \style ->
+        mkChoiceName (choiceNameText (focusStyleName style)) @?= Right (focusStyleName style)
+    for_ [noWarp, middle, owners, onOutputChange middle, followOutputFocus] $ \warp ->
+        mkChoiceName (choiceNameText (warpName warp)) @?= Right (warpName warp)
 
--- | The step's effects for an event, from the model after the events, with the pointer far off.
-stepAfter :: Config -> [Event] -> EventKind -> [Effect]
-stepAfter config events kind = snd (updateUnlogged config (Event (Time 5) kind) (stampPointer (5000, 5000) (fst (runUnlogged config emptyModel events))))
+-- | The pointer's place far off every output.
+far :: Point
+far = Point 5000 5000
+
+-- | The warp an answer asks for, if any, after a cycle of these events from the model.
+answerFrom :: Config -> Model -> [EventKind] -> [Point]
+answerFrom config start kinds = [to | Just (WarpPointer to) <- [answerWarp config start ran]]
+  where
+    ran = zip kinds (drop 1 (scanl (\model kind -> fst (updateUnlogged config (Event (Time 5) kind) model)) start kinds))
+
+-- | 'answerFrom' the model after the events, with the pointer far off.
+answerAfter :: Config -> [Event] -> [EventKind] -> [Point]
+answerAfter config events = answerFrom config (stampPointer far (fst (runUnlogged config emptyModel events)))
 
 warpOnlyWithoutPointer :: Assertion
 warpOnlyWithoutPointer = do
-    let config = defaultConfig{configWarp = warpInto (1 % 2, 1 % 2) (0, 0)}
+    let config = defaultConfig{configWarp = middle}
         oneWindow = take 3 twoWindows
     -- Window 2 opens and takes the focus: the pointer goes to its middle.
     -- Tall gives window 2, the master, the left 660 of the 1000.
-    warps (stepAfter config oneWindow (WindowOpened (window 2) (plainProps "two"))) @?= [(330, 400)]
+    answerAfter config oneWindow [WindowOpened (window 2) (plainProps "two")] @?= [Point 330 400]
     -- An enter that moves the focus asks for none, so the warp makes no loop.
-    warps (stepAfter config twoWindows (PointerEntered (window 1))) @?= []
-    warps (stepAfter config twoWindows (PointerClicked (window 1))) @?= []
+    answerAfter config twoWindows [PointerEntered (window 1)] @?= []
+    answerAfter config twoWindows [PointerClicked (window 1)] @?= []
     -- An event that leaves the focus where it is asks for none.
-    warps (stepAfter config twoWindows (WindowChanged (window 1) (plainProps "renamed"))) @?= []
+    answerAfter config twoWindows [WindowChanged (window 1) (plainProps "renamed")] @?= []
     -- With no pointer place, there is nowhere to warp from.
-    warps (snd (updateUnlogged config (Event (Time 5) (WindowOpened (window 2) (plainProps "two"))) (fst (runUnlogged config emptyModel oneWindow)))) @?= []
+    answerFrom config (fst (runUnlogged config emptyModel oneWindow)) [WindowOpened (window 2) (plainProps "two")] @?= []
     -- The default never warps.
-    warps (stepAfter defaultConfig oneWindow (WindowOpened (window 2) (plainProps "two"))) @?= []
+    answerAfter defaultConfig oneWindow [WindowOpened (window 2) (plainProps "two")] @?= []
 
 pointerNeverWarpsProperty :: Property
 pointerNeverWarpsProperty = property $ do
     (built, w) <- forAll genShownWindow
-    let model = stampPointer (5000, 5000) built
-        config = defaultConfig{configWarp = warpInto (1 % 2, 1 % 2) (0, 0)}
+    warp <- forAll (Gen.element [middle, followOutputFocus])
     kind <- forAll (Gen.element [PointerEntered w, PointerClicked w])
-    warps (snd (updateUnlogged config (Event (Time 5) kind) model)) === []
+    answerFrom defaultConfig{configWarp = warp} (stampPointer far built) [kind] === []
+
+-- | A config that warps with the warp, and gives each output that connects the focus.
+warpingWith :: Warp -> Config
+warpingWith warp = defaultConfig{configWarp = warp, configConnection = defaultConnection{connectionFocus = True}}
+
+-- | The rectangle of a second output, right of 'screen'.
+right :: Rect
+right = Rect 1000 0 1000 800
 
 followsOutput :: Assertion
 followsOutput = do
-    let config = defaultConfig{configWarp = followOutputFocus, configConnection = defaultConnection{connectionFocus = True}}
-        right = Rect 1000 0 1000 800
+    let config = warpingWith followOutputFocus
     -- The second output takes the focus when it connects, and shows no window.
-    warps (stepAfter config twoWindows (OutputConnected (outputNamed "DP-2") right)) @?= [(1625, 590)]
+    answerAfter config twoWindows [OutputConnected (outputNamed "DP-2") right] @?= [Point 1625 590]
     -- A window that takes the focus on the same output asks for none.
-    warps (stepAfter config twoWindows (WindowOpened (window 3) (plainProps "three"))) @?= []
+    answerAfter config twoWindows [WindowOpened (window 3) (plainProps "three")] @?= []
+
+startNeverWarps :: Assertion
+startNeverWarps = for_ [middle, followOutputFocus] $ \warp -> do
+    let config = warpingWith warp
+        toRight = OutputConnected (outputNamed "DP-2") right
+    -- Positive control: the focus moves to the second output, and the warp follows it.
+    assertLength "the warps of a cycle that moves the focus to another output" 1 (answerAfter config twoWindows [toRight])
+    answerAfter config twoWindows [toRight, StateRestored "not a saved state"] @?= []
+    answerAfter config twoWindows [StateRestored "not a saved state", toRight] @?= []
+    answerAfter config twoWindows [Started (Seed 2), toRight] @?= []
+
+outputMoveStays :: Assertion
+outputMoveStays = do
+    let config = warpingWith followOutputFocus
+    -- The second output takes the focus, then window 3 opens on it and takes
+    -- it: the answer warps into window 3, which fills the second output.
+    answerAfter config twoWindows [OutputConnected (outputNamed "DP-2") right, WindowOpened (window 3) (plainProps "three")] @?= [Point 1625 590]
+    -- A cycle that moves the focus away and back asks for none.
+    answerAfter (warpingWith middle) twoWindows [WindowOpened (window 3) (plainProps "three"), WindowClosed (window 3)] @?= []
+
+enterMeasuresAgain :: Assertion
+enterMeasuresAgain = do
+    let config = warpingWith middle
+        opens = WindowOpened (window 3) (plainProps "three")
+    -- An enter that moves the focus drops the warp of the step before it.
+    answerAfter config twoWindows [opens, PointerEntered (window 1)] @?= []
+    -- A step after the enter that moves the focus warps.
+    answerAfter config twoWindows [PointerEntered (window 1), opens] @?= [Point 330 400]
+    -- An enter that moves no focus, under focusOnClick, keeps the warp.
+    answerAfter config{configFocusStyle = focusOnClick} twoWindows [opens, PointerEntered (window 1)] @?= [Point 330 400]
 
 -- | The since of the focus command.
 focusSince :: Word32
@@ -291,24 +360,42 @@ focusWithheld = do
         assertRight "the second answer" =<< manageCycle fake' [opened 2]
     focusesIn (servedResult current) @?= [Just 2]
 
-warpOfLastFocusMove :: Assertion
-warpOfLastFocusMove = do
-    let config = defaultConfig{configWarp = warpInto (1 % 2, 1 % 2) (0, 0)}
-        far = I.Point 5000 5000
-        warpsIn = mapMaybe (\case S.CommandWarpPointer (I.WarpPointer (I.Point x y)) -> Just (x, y); _ -> Nothing)
-        entered w = S.EventPointerEntered (I.Entered w)
-    served <- withFakeCompositor config $ \fake -> do
-        placed <- assertRight "the answer that places window 1" =<< manageCyclePointer fake far [connected, opened 1]
+-- | The warps among the wire commands, as points.
+warpsIn :: [S.Command] -> [(Int32, Int32)]
+warpsIn = mapMaybe (\case S.CommandWarpPointer (I.WarpPointer (I.Point x y)) -> Just (x, y); _ -> Nothing)
+
+-- | The pointer's place far off every output, on the wire.
+farOnWire :: I.Point
+farOnWire = I.Point 5000 5000
+
+warpOfWholeCycle :: Assertion
+warpOfWholeCycle = do
+    let entered w = S.EventPointerEntered (I.Entered w)
+    served <- withFakeCompositor defaultConfig{configWarp = middle} $ \fake -> do
+        placed <- assertRight "the answer that places window 1" =<< manageCyclePointer fake farOnWire [connected, opened 1]
         -- Window 2 takes the focus, then the user's enter moves it to 1.
-        entering <- assertRight "the answer to an open, then an enter" =<< manageCyclePointer fake far [opened 2, entered 1]
+        entering <- assertRight "the answer to an open, then an enter" =<< manageCyclePointer fake farOnWire [opened 2, entered 1]
         -- The enter moves the focus to 2, then window 3 takes it.
-        opening <- assertRight "the answer to an enter, then an open" =<< manageCyclePointer fake far [entered 2, opened 3]
-        quiet <- assertRight "the answer to a cycle that moves no focus" =<< manageCyclePointer fake far [changed 3 "renamed"]
+        opening <- assertRight "the answer to an enter, then an open" =<< manageCyclePointer fake farOnWire [entered 2, opened 3]
+        quiet <- assertRight "the answer to a cycle that moves no focus" =<< manageCyclePointer fake farOnWire [changed 3 "renamed"]
         pure (placed, entering, opening, quiet)
     let (placed, entering, opening, quiet) = servedResult served
-    -- Window 1 alone fills the output.
-    warpsIn placed @?= [(500, 400)]
+    -- The first cycle of a session never warps.
+    warpsIn placed @?= []
     warpsIn entering @?= []
     -- Window 3 is the master now, on the left 660 of the 1000.
     warpsIn opening @?= [(330, 400)]
     warpsIn quiet @?= []
+
+firstCycleNeverWarps :: Assertion
+firstCycleNeverWarps = for_ [middle, followOutputFocus] $ \warp -> do
+    let toRight = S.EventOutputConnected (O.Connected "DP-2" (O.Rect 1000 0 1000 800))
+    served <- withFakeCompositor (warpingWith warp) $ \fake -> do
+        -- A joining WM's first cycle replays the outputs and windows.
+        first <- assertRight "the answer to the first cycle" =<< manageCyclePointer fake farOnWire [connected, opened 1, opened 2]
+        later <- assertRight "the answer to a later cycle" =<< manageCyclePointer fake farOnWire [toRight]
+        pure (first, later)
+    let (first, later) = servedResult served
+    warpsIn first @?= []
+    -- Positive control: a later cycle that moves the focus to another output warps.
+    assertLength "the warps of a later cycle that moves the focus to another output" 1 (warpsIn later)

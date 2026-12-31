@@ -24,6 +24,7 @@ module WMonad.Core (
     update,
     commands,
     focusOf,
+    answerWarp,
     Shown (..),
     shownOn,
     hidingOf,
@@ -45,6 +46,7 @@ import WMonad.Core.Layout (
     Frame (frameBorder, frameRect),
     Layout,
     LayoutName,
+    Point,
     Rect,
     Shape (Stacks),
     Tiling,
@@ -227,7 +229,7 @@ data Effect
       -}
       Focus !(Maybe WindowId) !FocusClick
     | -- | Move the pointer to a point in the layout of the outputs.
-      WarpPointer !(Int, Int)
+      WarpPointer !Point
     deriving stock (Eq, Show)
 
 {- | Apply one event. A new window opens on the focused output's viewed
@@ -240,16 +242,14 @@ and a change to a window the model does not hold changes nothing, with a
 warning record under @wm.core@. A pointer enter or click gives its
 window the focus when the config's 'FocusStyle' says so; an enter or a
 click on a window the model does not show changes nothing, with a debug
-record. When an event other than the pointer's, a restored state or the
-session's start moves the focus, the step's commands end with the warp
-the config's 'Warp' picks, if any. The records are made under the
-session's log filter, and the filter never changes the model or the
-commands.
+record. A step asks for no warp: 'answerWarp' gives a whole answer's. The
+records are made under the session's log filter, and the filter never
+changes the model or the commands.
 -}
 update :: Config -> Event -> Model -> LogW (Model, [Effect])
 update config (Event now kind) model = do
     model' <- apply config kind (stampTime now model)
-    pure (model', commands config model' <> warped config kind model model')
+    pure (model', commands config model')
 
 apply :: Config -> EventKind -> Model -> LogW Model
 apply config kind model = case kind of
@@ -306,32 +306,50 @@ focusOf config model = (output, output >>= \focused -> outputFocus (configViewOr
   where
     output = focusedOutput model
 
-{- | The warp the config's 'Warp' picks after an event moved the focus from
-the model before to the model after, if the event was not the pointer's,
-a restored state or the session's start. It sees the focused window's
-rectangle, or the focused output's when that shows no window.
+{- | The warp of a cycle's answer, if the config's 'Warp' picks one: from
+the model the cycle started with, and each step that ran, in order, with
+its event and the model after it. A warp is not absolute, so an answer
+carries one at most.
+
+The focus is measured from where it was when the cycle started to where
+it is at its end, so a step that moves the focus to another output is
+never undone by a later step on that output. A pointer enter or click
+that moved the focus left the pointer where the user put it, so the
+measure starts again after it. A cycle with a restored state, or with
+the session's start, never warps. The warp sees where the pointer is,
+the focused window's rectangle, or the focused output's when that shows
+no window, and whether the focused output changed.
 -}
-warped :: Config -> EventKind -> Model -> Model -> [Effect]
-warped config kind before after
-    | not warps || focusOf config before == focusOf config after = []
-    | otherwise =
-        [ WarpPointer at
-        | Just pointer <- [pointerAt after]
-        , (Just output, focused) <- [focusOf config after]
-        , Just outputRect <- [rectOf output after]
-        , let to = maybe outputRect (windowRect output outputRect) focused
-        , Just at <- [warpPick (configWarp config) Warping{warpingPointer = pointer, warpingTo = to, warpingOutputChanged = fst (focusOf config before) /= Just output}]
-        ]
+answerWarp :: Config -> Model -> [(EventKind, Model)] -> Maybe Effect
+answerWarp config start = go (Just start) start
   where
-    warps = case kind of
-        PointerEntered _ -> False
-        PointerClicked _ -> False
-        StateRestored _ -> False
-        Started _ -> False
-        OutputConnected _ _ -> True
-        WindowOpened _ _ -> True
-        WindowClosed _ -> True
-        WindowChanged _ _ -> True
+    go from end [] = from >>= \before -> warpOf config before end
+    go from current ((kind, after) : rest) = go (measured kind current after from) after rest
+    measured kind before after from = case kind of
+        StateRestored _ -> Nothing
+        Started _ -> Nothing
+        PointerEntered _ -> pointerMoved
+        PointerClicked _ -> pointerMoved
+        OutputConnected _ _ -> from
+        WindowOpened _ _ -> from
+        WindowClosed _ -> from
+        WindowChanged _ _ -> from
+      where
+        pointerMoved
+            | focusOf config before /= focusOf config after = after <$ from
+            | otherwise = from
+
+-- | The warp the config's 'Warp' picks for a focus that moved from the model before to the model after, if it moved.
+warpOf :: Config -> Model -> Model -> Maybe Effect
+warpOf config before after
+    | focusOf config before == focusOf config after = Nothing
+    | otherwise = do
+        pointer <- pointerAt after
+        output <- fst (focusOf config after)
+        outputRect <- rectOf output after
+        let to = maybe outputRect (windowRect output outputRect) (snd (focusOf config after))
+        WarpPointer <$> warpPick (configWarp config) Warping{warpingPointer = pointer, warpingTo = to, warpingOutputChanged = fst (focusOf config before) /= Just output}
+  where
     windowRect output outputRect window = maybe outputRect frameRect (lookup window (shownFrames (shownOn config after output outputRect)))
 
 -- | What an output shows: where it places each window, and which one is on top.
