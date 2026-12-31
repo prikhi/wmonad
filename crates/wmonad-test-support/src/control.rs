@@ -14,8 +14,8 @@ use rustix::fs::inotify::WatchFlags;
 use serde_json::Value;
 use tempfile::TempDir;
 use test_assert::{assert_ok, assert_one, hint};
+use wmonad_comp::clock::{Clock, SystemClock};
 use wmonad_comp::headless::Headless;
-use wmonad_comp::log::{Clock, SystemClock};
 
 use crate::fs::{make_dir, watch_folder};
 use crate::process::readable;
@@ -93,8 +93,8 @@ impl Fixture {
         Self::with_clock(SystemClock::new())
     }
 
-    /// [`Fixture::new`], with the compositor timing its recorder and its
-    /// supervised WMs on `clock`.
+    /// [`Fixture::new`], with the compositor timing its recorder, its
+    /// supervised WMs and every WM that joins on `clock`.
     ///
     /// # Panics
     ///

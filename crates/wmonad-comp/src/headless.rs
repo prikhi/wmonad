@@ -1,7 +1,8 @@
 //! A backend with no screen: virtual outputs that tests add and remove,
 //! and input that tests inject.
 
-use crate::log::{Clock, Hub, LiveFilter, SystemClock};
+use crate::clock::{Clock, SystemClock};
+use crate::log::{Hub, LiveFilter};
 use std::ffi::OsStr;
 use std::fmt;
 use std::os::unix::net::UnixStream;
@@ -61,7 +62,7 @@ impl Headless {
     }
 
     /// Start a compositor with `outputs` virtual outputs, timing its
-    /// recorder and its supervised WMs on `clock`.
+    /// recorder, its supervised WMs and every WM that joins on `clock`.
     ///
     /// # Errors
     ///
@@ -99,12 +100,10 @@ impl Headless {
 
     /// Run the manage cycle with a WM that joined on `agreed`: it hears
     /// every output and window, then each change, and its commands apply.
-    /// `clock` gives each cycle its `now`, on the clock the WM's session
-    /// start came from.
-    pub fn join_wm(&mut self, agreed: Agreed, clock: impl Clock + Clone) {
+    /// Each cycle's `now` reads this compositor's one clock.
+    pub fn join_wm(&mut self, agreed: Agreed) {
         let handle = self.event_loop.handle();
-        let clock: Arc<dyn Clock> = Arc::new(clock);
-        self.session.comp.join_wm(&handle, agreed, clock, None);
+        self.session.comp.join_wm(&handle, agreed, None);
     }
 
     /// Match the reserved chords of `table` from now on, in place of the

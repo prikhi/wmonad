@@ -10,10 +10,20 @@ use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::FakeWm;
 
+/// A headless compositor with one output, on a fake clock that no test
+/// moves, so no cycle deadline passes while a WM's answer waits.
+#[track_caller]
+fn compositor() -> Headless {
+    assert_ok!(
+        "a headless compositor",
+        Headless::with_clock(1, FakeClock::at(jiff::Timestamp::UNIX_EPOCH))
+    )
+}
+
 /// Join a fake WM to `headless` and read its first cycle.
 #[track_caller]
 fn joined(headless: &mut Headless) -> (FakeWm, ManageStart) {
-    let mut wm = FakeWm::join(headless, FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
+    let mut wm = FakeWm::join(headless);
     assert_ok!("the dispatch after the WM joined", headless.dispatch());
     let first = wm.read_message();
     (wm, first)
@@ -32,7 +42,7 @@ fn answer(headless: &mut Headless, wm: &mut FakeWm, start: &ManageStart, state: 
 
 #[test]
 fn waits_the_first_wm_gets_no_state_and_the_next_gets_the_newest_it_saved() {
-    let mut headless = assert_ok!("a headless compositor", Headless::new(1));
+    let mut headless = compositor();
     let (mut first_wm, first) = joined(&mut headless);
     assert_none!(
         "the state of the first WM's first cycle",
@@ -60,7 +70,7 @@ fn waits_the_first_wm_gets_no_state_and_the_next_gets_the_newest_it_saved() {
 
 #[test]
 fn waits_a_state_over_the_cap_is_refused_and_the_one_before_reaches_the_next_wm() {
-    let mut headless = assert_ok!("a headless compositor", Headless::new(1));
+    let mut headless = compositor();
     let (mut first_wm, first) = joined(&mut headless);
     answer(&mut headless, &mut first_wm, &first, Some(vec![7]));
     let mut client = Client::connect(&mut headless);
@@ -124,7 +134,7 @@ fn mapping(headless: &mut Headless, count: usize) -> Vec<Client> {
 /// the state; its second names the other 25, with none.
 #[test]
 fn waits_windows_that_map_during_a_restart_reach_the_next_wm_beside_the_state() {
-    let mut headless = assert_ok!("a headless compositor", Headless::new(1));
+    let mut headless = compositor();
     let (mut first_wm, first) = joined(&mut headless);
     answer(&mut headless, &mut first_wm, &first, None);
     let _before = mapping(&mut headless, 1);

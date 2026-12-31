@@ -188,9 +188,9 @@ fn waits_the_third_soft_miss_within_ten_seconds_marks_each_miss() {
 #[test]
 fn waits_a_headless_compositor_s_loop_ends_a_hung_wm_s_session_when_its_clock_moves() {
     capturing("warn", |_| {
-        let mut fixture = Fixture::new();
         let clock = FakeClock::at(jiff::Timestamp::UNIX_EPOCH);
-        let mut wm = FakeWm::join(&mut fixture.headless, clock.clone());
+        let mut fixture = Fixture::with_clock(clock.clone());
+        let mut wm = FakeWm::join(&mut fixture.headless);
         fixture
             .headless
             .dispatch()

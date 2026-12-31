@@ -95,7 +95,7 @@ impl Comp {
         display: &Display<Self>,
         loop_signal: LoopSignal,
         chords: ReservedChords,
-        clock: Arc<dyn crate::log::Clock>,
+        clock: Arc<dyn crate::clock::Clock>,
     ) -> Result<Self, smithay::input::keyboard::Error> {
         let dh = display.handle();
         let (seat_state, seat) = seat::global(&dh)?;

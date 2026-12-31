@@ -60,7 +60,9 @@ const BACKGROUND: [f32; 4] = [0.106, 0.114, 0.118, 1.0];
 /// Run until the window closes, the quit chord is pressed or a
 /// session-ending signal from `signals` arrives.
 ///
-/// `chords` are its reserved chords ([`chords_from`]).
+/// `chords` are its reserved chords ([`chords_from`]). `clock` times the
+/// recorder and the WMs, as the log hub in `wiring` does: the process's
+/// one clock.
 ///
 /// # Errors
 ///
@@ -70,9 +72,8 @@ pub fn run(
     wiring: Wiring,
     chords: ReservedChords,
     signals: impl EventSource<Event = &'static str, Metadata = (), Ret = ()> + 'static,
+    clock: std::sync::Arc<dyn crate::clock::Clock>,
 ) -> Result<(), NestedError> {
-    let clock: std::sync::Arc<dyn crate::log::Clock> =
-        std::sync::Arc::new(crate::log::SystemClock::new());
     let (mut event_loop, mut session) = serve::start(chords, NestedError::Wayland, clock)?;
     let handle = event_loop.handle();
     let served = serve(

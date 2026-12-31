@@ -52,12 +52,9 @@ struct Opened {
 /// [`TwoWindows`], with the fake WM agreed on `minor`.
 #[track_caller]
 fn two_windows_at(minor: u32) -> TwoWindows {
-    let mut headless = Headless::new(1).expect("headless");
-    let mut wm = FakeWm::join_at(
-        &mut headless,
-        FakeClock::at(jiff::Timestamp::UNIX_EPOCH),
-        minor,
-    );
+    let mut headless =
+        Headless::with_clock(1, FakeClock::at(jiff::Timestamp::UNIX_EPOCH)).expect("headless");
+    let mut wm = FakeWm::join_at(&mut headless, minor);
     headless.dispatch().expect("dispatch");
     answer(&mut wm, Vec::new());
     let mut client = Client::connect(&mut headless);

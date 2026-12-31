@@ -13,9 +13,8 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use test_assert::{assert_err, assert_ok, assert_some};
-use wmonad_comp::log::{
-    Caps, Clock, Hub, Level, LiveFilter, LogRecord, Process, Sink, flush_on_panic,
-};
+use wmonad_comp::clock::Clock;
+use wmonad_comp::log::{Caps, Hub, Level, LiveFilter, LogRecord, Process, Sink, flush_on_panic};
 
 use wmonad_test_support::clock::{FakeClock, lock};
 

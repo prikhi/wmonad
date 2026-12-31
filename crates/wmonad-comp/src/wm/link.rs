@@ -35,8 +35,8 @@ use super::supervisor::{
 };
 use super::tap::{Tap, TapSlot};
 use crate::chords::BusyPolicy;
+use crate::clock::Clock;
 use crate::held::WindowNames;
-use crate::log::Clock;
 use crate::state::{Comp, Session};
 
 /// The WM's session, if one is joined, and what keeps a WM running.
@@ -222,16 +222,15 @@ impl Comp {
     /// Run the manage cycle with a WM that joined on `agreed`: first every
     /// output and window, then each change as it comes. A WM that was
     /// joined before is closed, and nothing of its session applies from
-    /// then on. `clock` gives each cycle its `now`, on
-    /// the clock the WM's session start came from, and times the WM's flood
-    /// guard.
+    /// then on. Each cycle's `now` and the WM's flood guard read the
+    /// compositor's one clock.
     pub(crate) fn join_wm(
         &mut self,
         handle: &LoopHandle<'static, Session>,
         agreed: Agreed,
-        clock: Arc<dyn Clock>,
         stop: Option<WmStop>,
     ) {
+        let clock = Arc::clone(&self.wm.clock);
         let open = WmSession::open(
             handle,
             agreed,
@@ -350,12 +349,9 @@ impl Comp {
             random_seed,
             move |report, session: &mut Session| match report {
                 Supervised::Joined(joined) => {
-                    session.comp.join_wm(
-                        &joining,
-                        joined.agreed,
-                        Arc::clone(&clock),
-                        Some(joined.stop),
-                    );
+                    session
+                        .comp
+                        .join_wm(&joining, joined.agreed, Some(joined.stop));
                 }
                 // The supervisor logs the end of the chain. No WM is due
                 // after it.
