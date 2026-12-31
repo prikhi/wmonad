@@ -206,8 +206,9 @@ impl Comp {
 
     /// Keep what is under the still pointer once a window closed, so that
     /// the next move over the empty part of the output it left is no enter:
-    /// the window closing, not the user, changed what is under it. A closed
-    /// window has no id, so the pointer is over what is beneath it now.
+    /// the window closing, not the user, changed what is under it. The
+    /// closed window has left the space already, so the record takes the
+    /// window or the output's empty part it covered.
     pub(crate) fn pointer_left_closed(&mut self) {
         let Some(pointer) = self.seat.get_pointer() else {
             return;

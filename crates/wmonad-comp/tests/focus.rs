@@ -733,3 +733,32 @@ fn waits_an_older_wm_hears_of_no_output_s_empty_part() {
     older.move_pointer(50.0, 50.0);
     assert_eq!(older.heard(), vec![entered(older.left.id)]);
 }
+
+#[test]
+fn waits_a_window_that_closes_over_another_under_a_still_pointer_is_no_enter_of_it() {
+    let mut two = two_windows_at(MINOR);
+    // The right window, mapped last, goes over the left one.
+    two.command(vec![place(two.right.id, 0)]);
+    two.move_pointer(50.0, 50.0);
+    assert_eq!(two.heard(), vec![entered(two.right.id)]);
+    two.right.window.toplevel.destroy();
+    two.exchange();
+    // The user moves the pointer within where the window was, before the
+    // WM answers the close.
+    two.move_pointer(51.0, 51.0);
+    assert_eq!(
+        two.heard(),
+        vec![Event::WindowClosed(Closed {
+            window: two.right.id
+        })]
+    );
+    assert!(
+        two.heard_nothing(),
+        "a move over the window the closed one covered"
+    );
+    // Positive control: a move off it and back is an enter.
+    two.move_pointer(300.0, 300.0);
+    assert_eq!(two.heard(), vec![output_entered(ONE)]);
+    two.move_pointer(50.0, 50.0);
+    assert_eq!(two.heard(), vec![entered(two.left.id)]);
+}

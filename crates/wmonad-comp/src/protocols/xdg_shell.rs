@@ -62,6 +62,11 @@ impl XdgShellHandler for Comp {
     }
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
+        // The window leaves the space now, not at the next refresh, so the
+        // pointer's record sees the window or the empty part it covered.
+        if let Some(window) = self.window_for(surface.wl_surface()) {
+            self.space.unmap_elem(&window);
+        }
         if let Some(id) = self.windows.remove_surface(surface.wl_surface()) {
             self.window_closed(id);
             self.pointer_left_closed();
