@@ -1048,9 +1048,15 @@ Around the core sits a small IO shell. It works like this:
 
 1. A reader thread fills a queue.
 2. The loop folds one batch through `update`.
-3. A guard forces each step under `try`, and from #50 (M1) under a time
-   budget too. It discards a failed step instead of half-applying it, and
-   sends an error diagnostic that names the step in the cycle's answer.
+3. A guard forces each step under `try` and under the config's step
+   budget, `configStepBudget`, 50 ms by default. It discards a step that
+   throws or passes its budget instead of half-applying it, and sends an
+   error diagnostic that names the step in the cycle's answer. The
+   config's fault budget, `configFaultBudget`, counts the dropped steps
+   of each step's name, 10 in 60 s by default. The drop that reaches it
+   sends one warning, and the WM skips the steps of that name until 60 s
+   after the first drop. Both budgets are config values: ADR 0044 picked
+   the defaults, unmeasured.
 4. One writer thread sends `ManageFinish` ahead of log batches.
 
 Effects reach the compositor only as that cycle's commands.
@@ -2159,9 +2165,11 @@ Diagnostics are a separate, stronger channel (ADR 0044). Each one is a
 typed value with a stable code from the schema's
 `wmonad.diagnostics.v1.Code`, shown as `WMONAD-` and four digits. It
 says what went wrong and what to do next. The WM sends its own in a
-cycle's answer, when the agreed minor has them. The compositor raises its
-own for a hello it refuses and for a WM that does not start or exits by
-itself while it runs. It raises one too when it stops a WM for a fault
+cycle's answer, when the agreed minor has them. The step guard of
+section 5.1 raises an error for a step that throws or passes its budget,
+and a warning for a fault budget it spends. The compositor raises
+its own for a hello it refuses and for a WM that does not start or exits
+by itself while it runs. It raises one too when it stops a WM for a fault
 in its session, or after the WM's connection closed while it still ran.
 Such a stop says what the WM did in plain words, and the log record of
 the session's end keeps the detail. When the connection closes or fails,

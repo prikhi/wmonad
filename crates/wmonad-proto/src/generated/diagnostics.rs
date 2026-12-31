@@ -37,6 +37,16 @@ pub enum Code {
     /// still ran. The compositor raises it, and the supervisor counts the
     /// WM's end as a failure.
     WmEnded,
+    /// A step of the WM ran past the config's step budget, so the WM stopped
+    /// it and dropped it whole, with its effects and its records, and went on
+    /// from the model before it. The step guard raises it, with the step as
+    /// its subject.
+    StepOverBudget,
+    /// The WM dropped as many steps of one subject as the config's fault
+    /// budget allows within its window, so it skips that subject's further
+    /// steps until the window ends. The step guard raises it once for each
+    /// window, with the step as its subject.
+    FaultBudgetSpent,
 }
 
 impl Code {
@@ -49,6 +59,8 @@ impl Code {
             Self::HelloRefused => 2,
             Self::WmDidNotStart => 3,
             Self::WmEnded => 4,
+            Self::StepOverBudget => 5,
+            Self::FaultBudgetSpent => 6,
         }
     }
 }
@@ -65,6 +77,8 @@ impl Wire for Code {
             2 => Ok(Self::HelloRefused),
             3 => Ok(Self::WmDidNotStart),
             4 => Ok(Self::WmEnded),
+            5 => Ok(Self::StepOverBudget),
+            6 => Ok(Self::FaultBudgetSpent),
             value => Err(DecodeError::UnknownValue {
                 enumeration: "Code",
                 value,

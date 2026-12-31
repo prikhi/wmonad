@@ -19,6 +19,8 @@ pub(crate) mod diagnostics {
             crate::generated::diagnostics::Code::HelloRefused,
             crate::generated::diagnostics::Code::WmDidNotStart,
             crate::generated::diagnostics::Code::WmEnded,
+            crate::generated::diagnostics::Code::StepOverBudget,
+            crate::generated::diagnostics::Code::FaultBudgetSpent,
         ])
         .boxed()
     }

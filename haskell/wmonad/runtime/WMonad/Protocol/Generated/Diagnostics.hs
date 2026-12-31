@@ -57,6 +57,18 @@ data Code
       WM\'s end as a failure.
       -}
       CodeWmEnded
+    | {- | A step of the WM ran past the config\'s step budget, so the WM stopped
+      it and dropped it whole, with its effects and its records, and went on
+      from the model before it. The step guard raises it, with the step as
+      its subject.
+      -}
+      CodeStepOverBudget
+    | {- | The WM dropped as many steps of one subject as the config\'s fault
+      budget allows within its window, so it skips that subject\'s further
+      steps until the window ends. The step guard raises it once for each
+      window, with the step as its subject.
+      -}
+      CodeFaultBudgetSpent
     deriving stock (Eq, Ord, Show, Bounded, Enum)
 
 instance Wire.Numbered Code where
@@ -65,6 +77,8 @@ instance Wire.Numbered Code where
     number CodeHelloRefused = 2
     number CodeWmDidNotStart = 3
     number CodeWmEnded = 4
+    number CodeStepOverBudget = 5
+    number CodeFaultBudgetSpent = 6
 
 instance Wire.Wire Code where
     encodeWire = Wire.enumValue . Wire.number
@@ -74,6 +88,8 @@ instance Wire.Wire Code where
         2 -> Just CodeHelloRefused
         3 -> Just CodeWmDidNotStart
         4 -> Just CodeWmEnded
+        5 -> Just CodeStepOverBudget
+        6 -> Just CodeFaultBudgetSpent
         _ -> Nothing
 
 -- | How severe a diagnostic is.

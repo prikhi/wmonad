@@ -40,6 +40,7 @@ import Data.Maybe (listToMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Traversable (mapAccumM)
+import WMonad.Core.Budget (FaultBudget, StepBudget, defaultFaultBudget, defaultStepBudget)
 import WMonad.Core.Layout (
     Bordering (Bordering, borderingChoice, borderingFullscreen, borderingOutputs),
     Borders,
@@ -156,6 +157,12 @@ data Config = Config
     -- ^ Whether a click on a window that does not have the focus reaches its program.
     , configWarp :: !Warp
     -- ^ Where the pointer goes when the focus moves without it.
+    , configStepBudget :: !StepBudget
+    -- ^ The longest one step of the WM may run before the WM stops it and drops it.
+    , configFaultBudget :: !FaultBudget
+    {- ^ How many steps of one subject the WM may drop within a window of
+    time before it skips that subject's steps until the window ends.
+    -}
     }
     deriving stock (Show)
 
@@ -164,7 +171,8 @@ to @9@, a new window on the tag that holds the output's focus, a leaving
 window's focus passed to its neighbor, the focus that leaves the
 screen with its tag passed to the window now where it was, the focus
 on the window the pointer enters or the user clicks, the click that
-focuses a window passed to its program, and no pointer warp.
+focuses a window passed to its program, no pointer warp, a step budget
+of 50 ms, and a fault budget of 10 drops of one subject in 60 s.
 -}
 defaultConfig :: Config
 defaultConfig =
@@ -183,6 +191,8 @@ defaultConfig =
         , configFocusStyle = focusOnEnter
         , configFocusClick = ClickPasses
         , configWarp = noWarp
+        , configStepBudget = defaultStepBudget
+        , configFaultBudget = defaultFaultBudget
         }
 
 -- | One event from the compositor, with the time it happened.

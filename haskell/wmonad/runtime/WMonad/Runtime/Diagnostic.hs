@@ -23,14 +23,20 @@ module WMonad.Runtime.Diagnostic (
     -- * The runtime's own
     stepThrew,
     commandsThrew,
+    commandsStep,
     whatCap,
     errorThrew,
+    stepOverBudget,
+    commandsOverBudget,
+    faultBudgetSpent,
 ) where
 
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Word (Word32)
+import WMonad.Core.Budget (FaultBudget, StepBudget, faultBudgetDrops, faultBudgetWindow, stepBudgetMillis)
 import WMonad.Protocol.Generated.Diagnostics (
-    Code (CodeHelloRefused, CodeStepThrew, CodeWmExited),
+    Code (CodeFaultBudgetSpent, CodeHelloRefused, CodeStepOverBudget, CodeStepThrew, CodeWmExited),
     Diagnostic (Diagnostic, diagnosticCode, diagnosticLocation, diagnosticNext, diagnosticOutput, diagnosticSeverity, diagnosticSubject, diagnosticWhat),
     Severity (SeverityError, SeverityWarning),
  )
@@ -68,10 +74,13 @@ stepThrew step err = threwDiagnostic step ("The WM's step for " <> step <> " thr
 a cycle in which no step ran: the cycle sent no commands.
 -}
 commandsThrew :: Text -> Diagnostic
-commandsThrew err = threwDiagnostic step ("The WM's step for " <> step <> " threw, so the cycle sent no commands: " <> cut err)
-  where
-    step :: Text
-    step = "the cycle's window commands"
+commandsThrew err = threwDiagnostic commandsStep ("The WM's step for " <> commandsStep <> " threw, so the cycle sent no commands: " <> cut err)
+
+{- | The name of the step that gives the window commands of a cycle in
+which no other step ran.
+-}
+commandsStep :: Text
+commandsStep = "the cycle's window commands"
 
 -- | A step's error diagnostic about @step@, saying @what@.
 threwDiagnostic :: Text -> Text -> Diagnostic
@@ -85,6 +94,57 @@ threwDiagnostic step what =
         , diagnosticSubject = Just step
         , diagnosticOutput = Nothing
         }
+
+{- | The error diagnostic for a step that ran past its time budget: the
+step's name as its subject. The WM stopped the step and went on from the
+model before it.
+-}
+stepOverBudget :: Text -> StepBudget -> Diagnostic
+stepOverBudget step budget = overBudgetDiagnostic step budget "so the WM stopped it and went on without it."
+
+{- | The error diagnostic for the cycle's window commands that ran past
+their time budget, in a cycle in which no step ran: the cycle sent no
+commands.
+-}
+commandsOverBudget :: StepBudget -> Diagnostic
+commandsOverBudget budget = overBudgetDiagnostic commandsStep budget "so the WM stopped it, and the cycle sent no commands."
+
+-- | The error diagnostic for @step@ past the budget, saying what followed.
+overBudgetDiagnostic :: Text -> StepBudget -> Text -> Diagnostic
+overBudgetDiagnostic step budget followed =
+    Diagnostic
+        { diagnosticCode = CodeStepOverBudget
+        , diagnosticSeverity = SeverityError
+        , diagnosticWhat = "The WM's step for " <> step <> " ran past its time budget of " <> millisText (stepBudgetMillis budget) <> ", " <> followed
+        , diagnosticNext = "Make the config code of this step faster, or give the config a larger step budget, then press mod+q. Run wmonad log --last 300 to see the records around it."
+        , diagnosticLocation = Nothing
+        , diagnosticSubject = Just step
+        , diagnosticOutput = Nothing
+        }
+
+{- | The warning diagnostic for a step whose drops spent the fault budget:
+the step's name as its subject. The WM skips the step until the window
+that the first drop started ends.
+-}
+faultBudgetSpent :: Text -> FaultBudget -> Diagnostic
+faultBudgetSpent step budget =
+    Diagnostic
+        { diagnosticCode = CodeFaultBudgetSpent
+        , diagnosticSeverity = SeverityWarning
+        , diagnosticWhat = "The WM dropped its step for " <> step <> " " <> Text.pack (show (faultBudgetDrops budget)) <> " times within " <> window <> ", so it skips that step until " <> window <> " have passed since the first drop."
+        , diagnosticNext = "Fix the config code of this step, then press mod+q. Until then, the WM runs the step again once the " <> window <> " have passed."
+        , diagnosticLocation = Nothing
+        , diagnosticSubject = Just step
+        , diagnosticOutput = Nothing
+        }
+  where
+    window = millisText (faultBudgetWindow budget)
+
+-- | Milliseconds as a person reads them: whole seconds as @s@, any other time as @ms@.
+millisText :: Word32 -> Text
+millisText millis
+    | millis `mod` 1000 == 0 = Text.pack (show (millis `div` 1000)) <> " s"
+    | otherwise = Text.pack (show millis) <> " ms"
 
 -- | An error's text, cut to 'whatCap' characters with @...@.
 cut :: Text -> Text

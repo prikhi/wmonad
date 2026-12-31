@@ -73,6 +73,7 @@ import WMonad.Runtime.Frame (Frame (frameNumber), FrameError, encodeFrame, frame
 import WMonad.Runtime.Hello (Agreed (Agreed), helloBytes)
 import WMonad.Runtime.Manage (ServeEnd, serve)
 import WMonad.Runtime.Socket (runWmSocket)
+import WMonad.Runtime.StepTimer (runStepTimer)
 import WMonad.Test.Deadline (withinDeadline)
 import WMonad.Test.Session (sessionStart)
 import WMonad.Test.Socket (recvExactly)
@@ -148,7 +149,7 @@ withFakeCompositorAt :: Word32 -> Config -> (FakeCompositor -> IO a) -> IO (Serv
 withFakeCompositorAt agreedMinor config test = do
     (ours, theirs) <- socketPair AF_UNIX Stream defaultProtocol
     ended <- newEmptyMVar
-    server <- forkIO ((runEff (runWmSocket theirs (serve config (Agreed Version.major agreedMinor sessionStart) "")) >>= putMVar ended) `finally` close theirs)
+    server <- forkIO ((runEff (runWmSocket theirs (runStepTimer (serve config (Agreed Version.major agreedMinor sessionStart) ""))) >>= putMVar ended) `finally` close theirs)
     fake <- fakeOn ours
     flip finally (close ours) $ do
         result <- test fake `onException` killThread server

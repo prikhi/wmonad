@@ -5,6 +5,7 @@ core, and its records and commands go back, against the scripted socket.
 -}
 module ManageTest (tests) where
 
+import Control.Arrow ((&&&))
 import Control.Concurrent (forkIO)
 import Control.Concurrent.STM (TBQueue, TMVar, atomically, flushTBQueue, lengthTBQueue, newEmptyTMVarIO, putTMVar, readTBQueue, retry, takeTMVar)
 import Control.Exception (AsyncException (StackOverflow), ErrorCall (ErrorCall), throw, toException)
@@ -16,10 +17,11 @@ import Data.Word (Word32, Word64)
 import Effectful (runEff)
 import GHC.Stack (HasCallStack)
 import Numeric.Natural (Natural)
-import Test.Assert (assertAll, assertLength, assertMatch, assertMatch_, assertNothing, assertPredicate, matching, satisfying, throwsWhenForced, withDetail)
+import Test.Assert (assertAll, assertLength, assertMatch, assertMatch_, assertNothing, assertPredicate, assertRight, matching, satisfying, throwsWhenForced, withDetail)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
-import WMonad.Core (Config (configBorders), Effect, Event (Event), EventKind (OutputConnected, PointerClicked, PointerClickedOutput, PointerEntered, PointerEnteredOutput, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), defaultConfig, savedState)
+import WMonad.Core (Config (configBorders, configFaultBudget, configStepBudget), Effect, Event (Event), EventKind (OutputConnected, PointerClicked, PointerClickedOutput, PointerEntered, PointerEnteredOutput, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), defaultConfig, savedState)
+import WMonad.Core.Budget (FaultBudgetError (FaultBudgetNoDrops, FaultBudgetNoWindow), StepBudget, StepBudgetError (StepBudgetZero), defaultFaultBudget, defaultStepBudget, faultBudget, faultBudgetDrops, faultBudgetWindow, stepBudget, stepBudgetMillis)
 import WMonad.Core.Layout (Borders (Borders, bordersName, bordersPick), Framing (framingAlone), Rect (Rect))
 import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Debug, Warn), LogRecord (LogRecord, recordFields, recordLevel, recordMessage, recordTarget), Threshold (Off, Through), Value (TextValue, UIntValue, WindowValue), runLogW, targetText)
 import WMonad.Core.Log qualified as CoreLog
@@ -34,17 +36,19 @@ import WMonad.Protocol.Generated.Outputs qualified as O
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Protocol.Generated.Version qualified as Version
 import WMonad.Protocol.Wire (Since (since), toBytes)
-import WMonad.Runtime.Diagnostic (Code (CodeHelloRefused, CodeStepThrew, CodeWmExited), Diagnostic (diagnosticWhat), commandsThrew, errorThrew, renderCode, stepThrew, whatCap)
+import WMonad.Runtime.Diagnostic (Code (CodeFaultBudgetSpent, CodeHelloRefused, CodeStepOverBudget, CodeStepThrew, CodeWmExited), Diagnostic (diagnosticWhat), commandsOverBudget, commandsThrew, errorThrew, faultBudgetSpent, renderCode, stepOverBudget, stepThrew, whatCap)
 import WMonad.Runtime.Frame (FrameError (ZeroLength), encodeFrame, takeFrame)
 import WMonad.Runtime.Hello (Agreed (Agreed))
 import WMonad.Runtime.LogQueue (Placement (InBatch), batchCap, place, recordBudget, startPacking)
 import WMonad.Runtime.Manage (Gated (gatedKept, gatedLogged), ServeEnd (BadFrame, Closed, UnexpectedFrame), coreEvent, gateValues, serve, stepName, wireCommand, wireRecord)
 import WMonad.Runtime.Run (chunkBudget, replySlots)
 import WMonad.Runtime.Socket (Chunks, newChunks, newReplies, offerChunk, repliesQueue, runQueuedSocket, runScriptedSocket, runScriptedSocketWithRoom)
+import WMonad.Runtime.StepTimer (budgetMicros, runStepTimer, runStepsTaking)
 import WMonad.Test (outputNamed, plainProps, runUnlogged, window)
 import WMonad.Test.Deadline (withinDeadline)
 import WMonad.Test.FakeCompositor (WmFrame (WmBatch, WmFinish), wmFrame)
 import WMonad.Test.Session (changed, closed, connected, opened, screen, sessionStart)
+import WMonad.Test.Spin (spinAllocating, spinStrict)
 
 tests :: TestTree
 tests =
@@ -71,6 +75,22 @@ tests =
         , testCase "a step's diagnostic is an error with the guard's code, naming the step and its error" stepThrewShape
         , testCase "a step whose error message throws too is answered, its diagnostic saying the message threw" messageThrowsToo
         , testCase "a throw in the cycle's window commands says the cycle sent no commands" commandsThrewShape
+        , testGroup
+            "budgets"
+            [ localOption (mkTimeout 10_000_000) $
+                testCase "a step that loops and allocates is dropped at the config's step budget on the real clock" loopAllocating
+            , localOption (mkTimeout 10_000_000) $
+                testCase "a step that loops without allocating, built with -fno-omit-yields, is dropped at the config's step budget on the real clock" loopStrict
+            , testCase "a step under the step budget on the real clock is kept" underRealBudget
+            , testCase "the real step timer waits a budget's milliseconds in microseconds" realTimer
+            , testCase "a step at the config's step budget is kept, and one past it is dropped with an error record" pastConfigBudget
+            , testCase "a step budget's diagnostic names the step and the budget" stepOverBudgetShape
+            , testCase "the fault budget skips a subject from its tenth drop within the window, with one warning" faultBudgetTrips
+            , testCase "a spent fault budget skips only its own subject" faultBudgetPerSubject
+            , testCase "a subject's steps run again once the window of its first drop ends" faultBudgetWindowEnds
+            , testCase "a fault budget's diagnostic is a warning naming the step, the drops and the window" faultBudgetSpentShape
+            , testCase "the budgets refuse zero, and default to 50 ms and 10 drops in 60 s" budgetValues
+            ]
         , testCase "a failed spawn from the compositor reaches no step, with a debug record" spawnFailedDropped
         , testCase "frames split across reads, or sharing one, are each read" framesRead
         , testCase "serving ends on a closed socket, an unexpected frame or a bad one" ends
@@ -196,10 +216,20 @@ gateValuesKeepsInputOrder = do
 cycleOf :: Word -> Word -> [S.Event] -> ByteString
 cycleOf seq_ now events = encodeFrame (S.ManageStart (fromIntegral seq_) (fromIntegral now) events Nothing Nothing)
 
--- | What 'serve' sent, as frames, and how it ended.
+-- | What 'serve' sent, as frames, and how it ended, with every step taking no time.
 served :: Config -> [ByteString] -> IO (ServeEnd, [Sent])
-served config script = do
-    (end, sent) <- runEff (runScriptedSocket script (serve config agreed ""))
+served = servedTaking 0
+
+-- | What 'serve' sent, as frames, and how it ended, with every step taking this many milliseconds.
+servedTaking :: Word32 -> Config -> [ByteString] -> IO (ServeEnd, [Sent])
+servedTaking took config script = do
+    (end, sent) <- runEff (runScriptedSocket script (runStepsTaking took (serve config agreed "")))
+    pure (end, map decodeSent sent)
+
+-- | What 'serve' sent, as frames, and how it ended, with each step under a real timeout.
+servedTimed :: Config -> [ByteString] -> IO (ServeEnd, [Sent])
+servedTimed config script = do
+    (end, sent) <- runEff (runScriptedSocket script (runStepTimer (serve config agreed "")))
     pure (end, map decodeSent sent)
 
 -- | One frame the WM sent.
@@ -375,7 +405,7 @@ allThrow = do
 olderCompositor :: Assertion
 olderCompositor = do
     let older = Agreed Version.major (since (S.CommandDiagnostic (stepThrew "" "")) - 1) sessionStart
-    (_, raw) <- runEff (runScriptedSocket [warnings 1, cycleOf 1 5 [connected, opened 1, opened 2]] (serve crowdThrows older ""))
+    (_, raw) <- runEff (runScriptedSocket [warnings 1, cycleOf 1 5 [connected, opened 1, opened 2]] (runStepsTaking 0 (serve crowdThrows older "")))
     (commands, recs) <- assertMatch "the frames sent to an older compositor when a step throws" (matching "the answer, then a batch of records" (\case [Finish (S.ManageFinish 1 commands _), Batch (L.LogBatch recs 0 1)] -> Just (commands, recs); _ -> Nothing)) (map decodeSent raw)
     -- The answer holds the step before the throw, and no diagnostic.
     commands @?= coreCommands crowdThrows placedOne
@@ -582,7 +612,7 @@ queuedServe slots = do
     chunks <- newChunks chunkBudget
     replies <- newReplies slots
     ended <- newEmptyTMVarIO
-    _ <- forkIO (runEff (runQueuedSocket chunks replies (serve defaultConfig agreed "")) >>= atomically . putTMVar ended)
+    _ <- forkIO (runEff (runQueuedSocket chunks replies (runStepsTaking 0 (serve defaultConfig agreed ""))) >>= atomically . putTMVar ended)
     pure (chunks, repliesQueue replies, ended)
 
 -- | Every frame in the queue, once it holds @count@; nothing reads it before.
@@ -636,12 +666,12 @@ refusedAtGeneration = do
     -- the leftovers of generation 1, and finds no room either. The third
     -- cycle sends both.
     let script = [warnings 1, cycleOf 1 5 (numbered 0 3), warnings 2, cycleOf 2 6 (numbered 3 3), cycleOf 3 7 []]
-    (_, raw) <- runEff (runScriptedSocketWithRoom [False, False] script (serve defaultConfig agreed ""))
+    (_, raw) <- runEff (runScriptedSocketWithRoom [False, False] script (runStepsTaking 0 (serve defaultConfig agreed "")))
     let sent = map decodeSent raw
     map shape sent @?= ["answer 1", "answer 2", "answer 3", "batch", "batch"]
     numbersSent sent @?= [(1, 0), (1, 1), (1, 2), (2, 3), (2, 4), (2, 5)]
     -- Positive control: with room for every offer, each cycle sends its own.
-    (_, roomy) <- runEff (runScriptedSocketWithRoom [] script (serve defaultConfig agreed ""))
+    (_, roomy) <- runEff (runScriptedSocketWithRoom [] script (runStepsTaking 0 (serve defaultConfig agreed "")))
     let roomySent = map decodeSent roomy
     map shape roomySent @?= ["answer 1", "batch", "answer 2", "batch", "answer 3"]
     numbersSent roomySent @?= numbersSent sent
@@ -690,3 +720,150 @@ framesUntil queue n = go []
         case frame of
             Finish f | S.manageFinishSeq f == fromIntegral n -> pure (reverse (frame : taken))
             _ -> go (frame : taken)
+
+-- | A step budget of this many milliseconds, one or more.
+budgetOf :: Word32 -> StepBudget
+budgetOf = either (error . show) id . stepBudget
+
+-- | Borders that run the loop once a second window shares the screen.
+loopsOnCrowd :: (Bool -> Bool) -> Config
+loopsOnCrowd spin = defaultConfig{configBorders = Borders{bordersName = bordersName (configBorders defaultConfig), bordersPick = \framing -> framingAlone framing || spin (framingAlone framing)}}
+
+loopAllocating :: Assertion
+loopAllocating = loopDropped spinAllocating
+
+loopStrict :: Assertion
+loopStrict = loopDropped spinStrict
+
+{- | The second window's opening runs the loop, under a step budget of
+20 ms on the real clock: only a real timeout can stop a loop. The step
+is dropped with its diagnostic, and the cycle is answered.
+-}
+loopDropped :: (HasCallStack) => (Bool -> Bool) -> Assertion
+loopDropped spin = do
+    let config = (loopsOnCrowd spin){configStepBudget = budgetOf 20}
+    (end, sent) <- withinDeadline (pure "the cycle with the loop was not answered") (servedTimed config [cycleOf 1 5 [connected, opened 1, opened 2]])
+    end @?= Closed
+    commands <- assertMatch "the frames sent when a step loops" (matching "one answer" (\case [Finish (S.ManageFinish 1 commands _)] -> Just commands; _ -> Nothing)) sent
+    commands @?= coreCommands config placedOne <> [S.CommandDiagnostic (stepOverBudget "a window's opening" (budgetOf 20))]
+
+underRealBudget :: Assertion
+underRealBudget = do
+    -- Positive control for the loops: the same setup with no loop, under a
+    -- budget no step of the test nears, on the real clock.
+    let config = defaultConfig{configStepBudget = budgetOf 60000}
+    (_, sent) <- servedTimed config [cycleOf 1 5 [connected, opened 1]]
+    sent @?= [Finish (S.ManageFinish 1 (coreCommands config placedOne) (coreState config placedOne))]
+
+pastConfigBudget :: Assertion
+pastConfigBudget = do
+    let atBudget = defaultConfig{configStepBudget = budgetOf 100}
+        script = [warnings 1, cycleOf 1 5 [connected, opened 1]]
+    -- At the budget, every step is kept: the default's 50 ms would drop them.
+    (_, kept) <- servedTaking 100 atBudget script
+    kept @?= [Finish (S.ManageFinish 1 (coreCommands atBudget placedOne) (coreState atBudget placedOne))]
+    -- Past it, every step is dropped, the window commands too.
+    (_, past) <- servedTaking 101 atBudget script
+    (commands, recs) <- assertMatch "the frames sent when every step runs past its budget" (matching "the answer, then a batch of records" (\case [Finish (S.ManageFinish 1 commands _), Batch (L.LogBatch recs 0 1)] -> Just (commands, recs); _ -> Nothing)) past
+    commands
+        @?= map
+            S.CommandDiagnostic
+            [ stepOverBudget "an output's connection" (budgetOf 100)
+            , stepOverBudget "a window's opening" (budgetOf 100)
+            , commandsOverBudget (budgetOf 100)
+            ]
+    [(L.logRecordLevel r, L.logRecordMessage r, L.logRecordFields r) | r <- recs]
+        @?= [ (L.LevelError, "a step ran past its time budget; it is dropped", [L.LogField "step" (L.LogValueText step), L.LogField "budget_ms" (L.LogValueUint 100)])
+            | step <- ["an output's connection", "a window's opening", "the cycle's window commands"]
+            ]
+    -- The default budget is 50 ms: a step of 50 ms is kept, one of 51 dropped.
+    (_, defaultKept) <- servedTaking 50 defaultConfig [cycleOf 1 5 [connected, opened 1]]
+    defaultKept @?= [Finish (S.ManageFinish 1 (coreCommands defaultConfig placedOne) (coreState defaultConfig placedOne))]
+    (_, defaultPast) <- servedTaking 51 defaultConfig [cycleOf 1 5 [connected, opened 1]]
+    [map (D.diagnosticCode &&& D.diagnosticSubject) (diagnosticsIn finish) | Finish finish <- defaultPast]
+        @?= [[(CodeStepOverBudget, Just "an output's connection"), (CodeStepOverBudget, Just "a window's opening"), (CodeStepOverBudget, Just "the cycle's window commands")]]
+
+stepOverBudgetShape :: Assertion
+stepOverBudgetShape = do
+    let d = stepOverBudget "a window's opening" (budgetOf 50)
+    (D.diagnosticCode d, D.diagnosticSeverity d, D.diagnosticSubject d, D.diagnosticLocation d, D.diagnosticOutput d)
+        @?= (CodeStepOverBudget, D.SeverityError, Just "a window's opening", Nothing, Nothing)
+    D.diagnosticWhat d @?= "The WM's step for a window's opening ran past its time budget of 50 ms, so the WM stopped it and went on without it."
+    D.diagnosticWhat (stepOverBudget "a window's opening" (budgetOf 2000)) @?= "The WM's step for a window's opening ran past its time budget of 2 s, so the WM stopped it and went on without it."
+    assertPredicate "the next step" (satisfying "says to press mod+q" ("press mod+q" `Text.isInfixOf`)) (D.diagnosticNext d)
+    let c = commandsOverBudget (budgetOf 50)
+    (D.diagnosticCode c, D.diagnosticSeverity c, D.diagnosticSubject c) @?= (CodeStepOverBudget, D.SeverityError, Just "the cycle's window commands")
+    D.diagnosticWhat c @?= "The WM's step for the cycle's window commands ran past its time budget of 50 ms, so the WM stopped it, and the cycle sent no commands."
+
+-- | The diagnostics an answer carries, in order.
+diagnosticsIn :: S.ManageFinish -> [Diagnostic]
+diagnosticsIn finish = [d | S.CommandDiagnostic d <- S.manageFinishCommands finish]
+
+-- | The code and subject of each answer's diagnostics, an answer at a time.
+answerDiagnostics :: [Sent] -> [[(D.Code, Maybe Text.Text)]]
+answerDiagnostics sent = [map (D.diagnosticCode &&& D.diagnosticSubject) (diagnosticsIn finish) | Finish finish <- sent]
+
+{- | Ten throws of a window's opening under the default fault budget, at
+5 ms and at 30005 ms, the first window's drops: five in each cycle.
+-}
+tenDrops :: [ByteString]
+tenDrops = [warnings 1, cycleOf 1 5 (connected : map opened [1 .. 6]), cycleOf 2 30005 (map opened [7 .. 11])]
+
+-- | A diagnostic of a window's opening with this code.
+opening :: D.Code -> (D.Code, Maybe Text.Text)
+opening code = (code, Just "a window's opening")
+
+faultBudgetTrips :: Assertion
+faultBudgetTrips = do
+    -- Nine drops leave the budget unspent: the tenth opening runs and throws.
+    (_, nine) <- served crowdThrows [cycleOf 1 5 (connected : map opened [1 .. 10]), cycleOf 2 30005 [opened 11]]
+    answerDiagnostics nine @?= [replicate 9 (opening CodeStepThrew), [opening CodeStepThrew, opening CodeFaultBudgetSpent]]
+    -- The tenth drop spends it, and the openings after it are skipped until
+    -- 60 s after the first drop, with no diagnostic.
+    (_, sent) <- served crowdThrows (tenDrops <> [cycleOf 3 30005 [opened 12], cycleOf 4 60004 [opened 13]])
+    answerDiagnostics sent @?= [replicate 5 (opening CodeStepThrew), replicate 5 (opening CodeStepThrew) <> [opening CodeFaultBudgetSpent], [], []]
+    spent <- assertMatch "the second answer's diagnostics" (matching "six" (\case [_, _, _, _, _, d] -> Just d; _ -> Nothing)) [d | Finish finish <- take 1 (drop 2 sent), d <- diagnosticsIn finish]
+    spent @?= faultBudgetSpent "a window's opening" defaultFaultBudget
+    -- One warning record says so, beside the five error records of the throws.
+    warned <- assertMatch "the second cycle's records" (matching "one batch" (\case [recs] -> Just recs; _ -> Nothing)) [L.logBatchRecords b | Batch b <- sent, all ((== Just 2) . L.logRecordEvent) (L.logBatchRecords b)]
+    [(L.logRecordMessage r, L.logRecordFields r) | r <- warned, L.logRecordLevel r == L.LevelWarn]
+        @?= [("a step was dropped as often as the fault budget allows; it is skipped until its window ends", [L.LogField "step" (L.LogValueText "a window's opening"), L.LogField "drops" (L.LogValueUint 10), L.LogField "window_ms" (L.LogValueUint 60000)])]
+    assertLength "the second cycle's error records" 5 [r | r <- warned, L.logRecordLevel r == L.LevelError]
+
+faultBudgetPerSubject :: Assertion
+faultBudgetPerSubject = do
+    -- With the openings' budget spent, a window's closing still runs.
+    (_, sent) <- served crowdThrows (tenDrops <> [cycleOf 3 30005 [opened 12, closed 1]])
+    last sent @?= Finish (S.ManageFinish 3 (coreCommands crowdThrows (placedOne <> [WindowClosed (window 1)])) (coreState crowdThrows (placedOne <> [WindowClosed (window 1)])))
+
+faultBudgetWindowEnds :: Assertion
+faultBudgetWindowEnds = do
+    -- 60 s after the first drop, the openings run again and start a new
+    -- window, whose tenth drop spends the budget again and skips the one
+    -- after it.
+    (_, sent) <- served crowdThrows (tenDrops <> [cycleOf 3 60005 (map opened [12 .. 22])])
+    drop 2 (answerDiagnostics sent) @?= [replicate 10 (opening CodeStepThrew) <> [opening CodeFaultBudgetSpent]]
+
+faultBudgetSpentShape :: Assertion
+faultBudgetSpentShape = do
+    let d = faultBudgetSpent "a window's opening" defaultFaultBudget
+    (D.diagnosticCode d, D.diagnosticSeverity d, D.diagnosticSubject d, D.diagnosticLocation d, D.diagnosticOutput d)
+        @?= (CodeFaultBudgetSpent, D.SeverityWarning, Just "a window's opening", Nothing, Nothing)
+    D.diagnosticWhat d @?= "The WM dropped its step for a window's opening 10 times within 60 s, so it skips that step until 60 s have passed since the first drop."
+    D.diagnosticNext d @?= "Fix the config code of this step, then press mod+q. Until then, the WM runs the step again once the 60 s have passed."
+    budget <- assertRight "a fault budget of 3 drops in 1500 ms" (faultBudget 3 1500)
+    D.diagnosticWhat (faultBudgetSpent "a click on a window" budget) @?= "The WM dropped its step for a click on a window 3 times within 1500 ms, so it skips that step until 1500 ms have passed since the first drop."
+
+budgetValues :: Assertion
+budgetValues = do
+    stepBudget 0 @?= Left StepBudgetZero
+    fmap stepBudgetMillis (stepBudget 1) @?= Right 1
+    stepBudgetMillis defaultStepBudget @?= 50
+    faultBudget 0 60000 @?= Left FaultBudgetNoDrops
+    faultBudget 10 0 @?= Left FaultBudgetNoWindow
+    fmap (faultBudgetDrops &&& faultBudgetWindow) (faultBudget 1 1) @?= Right (1, 1)
+    (faultBudgetDrops &&& faultBudgetWindow) defaultFaultBudget @?= (10, 60000)
+    (configStepBudget defaultConfig, configFaultBudget defaultConfig) @?= (defaultStepBudget, defaultFaultBudget)
+
+realTimer :: Assertion
+realTimer = map (budgetMicros . budgetOf) [1, 50, 60000] @?= [1000, 50000, 60000000]
