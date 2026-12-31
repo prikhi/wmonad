@@ -31,5 +31,7 @@ disallowed-methods = [
     { path = "jiff::ZonedDateTime::now", reason = "real time: read wall time only through the Clock you are handed" },
     { path = "rustix::time::clock_gettime", reason = "real time: read time only through the Clock you are handed; the input and presentation clocks move with #56" },
     { path = "libc::clock_gettime", reason = "real time: read time only through the Clock you are handed" },
+    { path = "smithay::backend::input::InputTime::now", reason = "real time: Smithay's input time is CLOCK_MONOTONIC; it moves onto the compositor's clock with #56" },
+    { path = "smithay::utils::Clock::now", reason = "real time: Smithay's monotonic clock moves onto the compositor's clock with #56" },
     { path = "std::thread::sleep", reason = "sleep: wait on the event itself, which in the compositor is a calloop timer or source" },
 ]

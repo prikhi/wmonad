@@ -20,6 +20,10 @@ files = [
 name = "real time"
 files = [
     { path = "crates/wmonad-comp/src/clock.rs", reason = "the one home for real time: the real read happens here" },
+    { path = "crates/wmonad-comp/src/headless.rs", reason = "Smithay's InputTime::now, which moves onto the compositor's clock with #56" },
+    { path = "crates/wmonad-comp/src/nested.rs", reason = "Smithay's InputTime::now, which moves onto the compositor's clock with #56" },
+    { path = "crates/wmonad-comp/src/protocols/presentation.rs", reason = "Smithay's Clock::now, which moves onto the compositor's clock with #56" },
+    { path = "crates/wmonad-comp/src/protocols/seat.rs", reason = "Smithay's InputTime::now, which moves onto the compositor's clock with #56" },
     { path = "crates/wmonad-compositor/tests/frames.rs", reason = "until #56, compares with Smithay's presentation times on CLOCK_MONOTONIC" },
     { path = "crates/xtask/src/checks/budget.rs", reason = "xtask's one budget timer, which does not depend on wmonad-comp" },
 ]

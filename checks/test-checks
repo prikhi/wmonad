@@ -143,8 +143,8 @@ clippycase() {
 
 # A stub crate of the name $1, with the one item path a clippy case
 # needs, as a path dependency the fixture can use offline. The fresh
-# CARGO_HOME cannot fetch jiff, rustix or libc, and clippy matches
-# the path on a stub of the same name.
+# CARGO_HOME cannot fetch jiff, rustix, libc or smithay, and clippy
+# matches the path on a stub of the same name.
 stubcrate() {
     local name=$1 dir=$scratch/clippy-deps/$1
     mkdir -p "$dir/src"
@@ -180,6 +180,31 @@ stubcrate() {
             'pub struct Timespec { pub tv_sec: i64, pub tv_nsec: i64 }' \
             '/// A stub of `clock_gettime`.' \
             'pub fn clock_gettime(_: i32, _: *mut Timespec) -> i32 { 0 }' >"$dir/src/lib.rs" ;;
+        smithay) printf '%s\n' \
+            '/// A stub of the smithay backend.' \
+            'pub mod backend {' \
+            '    /// A stub of the smithay input backend.' \
+            '    pub mod input {' \
+            '        /// A stub of `InputTime`.' \
+            '        pub struct InputTime;' \
+            '        impl InputTime {' \
+            '            /// A stub of `InputTime::now`.' \
+            '            pub fn now() -> Self { Self }' \
+            '        }' \
+            '    }' \
+            '}' \
+            '/// A stub of the smithay utils.' \
+            'pub mod utils {' \
+            '    use std::marker::PhantomData;' \
+            '    /// A stub of `Clock`.' \
+            '    pub struct Clock<Kind>(PhantomData<Kind>);' \
+            '    impl<Kind> Clock<Kind> {' \
+            '        /// A stub of `Clock::new`.' \
+            '        pub fn new() -> Self { Self(PhantomData) }' \
+            '        /// A stub of `Clock::now`.' \
+            '        pub fn now(&self) {}' \
+            '    }' \
+            '}' >"$dir/src/lib.rs" ;;
         *) printf 'FAIL stubcrate: no stub named %s\n' "$name"; failures=$((failures + 1)) ;;
     esac
 }
@@ -391,6 +416,10 @@ stubclippycase "jiff ZonedDateTime::now outside the clock" $'//! Fixture.\n\n///
 stubclippycase "rustix clock_gettime outside the clock" $'//! Fixture.\n\n/// Doc.\npub fn a() {\n    let _ = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);\n}\n' rustix \
     disallowed_methods
 stubclippycase "libc clock_gettime anywhere" $'//! Fixture.\n\n/// Doc.\npub fn a() {\n    let _ = unsafe { libc::clock_gettime(0, std::ptr::null_mut()) };\n}\n' libc \
+    disallowed_methods
+stubclippycase "smithay InputTime::now outside the clock" $'//! Fixture.\n\n/// Doc.\npub fn a() {\n    let _ = smithay::backend::input::InputTime::now();\n}\n' smithay \
+    disallowed_methods
+stubclippycase "smithay Clock::now outside the clock" $'//! Fixture.\n\n/// Doc.\npub fn a() {\n    let clock: smithay::utils::Clock<()> = smithay::utils::Clock::new();\n    clock.now();\n}\n' smithay \
     disallowed_methods
 clippycase "the pedantic and nursery groups warn" $'//! Fixture.\n\n/// Doc.\npub fn g() -> u8 {\n    1\n}\n' \
     warn:must_use_candidate warn:missing_const_for_fn

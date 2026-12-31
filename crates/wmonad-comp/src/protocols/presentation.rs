@@ -38,6 +38,10 @@ impl Comp {
     /// waits for it before its next frame goes on drawing. A window on no
     /// output counts as on the first. The caller says whether the frame
     /// counts as presented, such as a frame with nothing new to draw.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "real time: Smithay's Clock::now, which moves onto the compositor's clock with #56"
+    )]
     pub(crate) fn send_frames(&self, output: &Output, presented: bool) {
         let mut feedback = OutputPresentationFeedback::new(output);
         for window in self.space.elements() {

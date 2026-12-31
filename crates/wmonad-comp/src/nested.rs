@@ -138,7 +138,7 @@ pub fn run(
                 frames.next();
             }
             WinitEvent::CloseRequested => state.comp.loop_signal.stop(),
-            WinitEvent::Focus(false) => state.comp.release_held_keys(InputTime::now()),
+            WinitEvent::Focus(false) => state.comp.release_held_keys(focus_lost_time()),
             WinitEvent::Focus(true) => {}
         })
         .map_err(|e| BackendError::EventLoop(e.error))?;
@@ -147,6 +147,16 @@ pub fn run(
     serve::run(&mut event_loop, &mut session)?;
     drop(served);
     Ok(())
+}
+
+/// The time of a focus loss, as Smithay's input time, until it
+/// moves onto the compositor's clock with #56.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "real time: Smithay's InputTime::now, which moves onto the compositor's clock with #56"
+)]
+fn focus_lost_time() -> InputTime {
+    InputTime::now()
 }
 
 /// What paces the nested window's frames: the next one is drawn one

@@ -253,6 +253,10 @@ impl Headless {
     /// Press or release the key with this xkb keycode (the evdev code
     /// plus 8). Returns the reserved chord's action when the press is one;
     /// that key then never reaches a client.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "real time: Smithay's InputTime::now, which moves onto the compositor's clock with #56"
+    )]
     pub fn key(&mut self, keycode: u32, pressed: bool) -> Option<ReservedAction> {
         let state = if pressed {
             KeyState::Pressed
@@ -269,6 +273,10 @@ impl Headless {
 
     /// Move the pointer to `x`, `y` in the layout of the outputs, as the
     /// user moves it.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "real time: Smithay's InputTime::now, which moves onto the compositor's clock with #56"
+    )]
     pub fn pointer_to(&mut self, x: f64, y: f64) {
         self.session
             .comp
@@ -277,6 +285,10 @@ impl Headless {
 
     /// Press or release the pointer button `button`, an evdev code such
     /// as `BTN_LEFT`'s 272.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "real time: Smithay's InputTime::now, which moves onto the compositor's clock with #56"
+    )]
     pub fn button(&mut self, button: u32, pressed: bool) {
         let state = if pressed {
             ButtonState::Pressed
@@ -303,6 +315,10 @@ impl Headless {
 
     /// Act as the nested backend does when its window loses the host's
     /// focus: release every key the keyboard holds.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "real time: Smithay's InputTime::now, which moves onto the compositor's clock with #56"
+    )]
     pub fn focus_lost(&mut self) {
         self.session.comp.release_held_keys(InputTime::now());
     }

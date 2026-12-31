@@ -2155,15 +2155,19 @@ nondeterminism.
   and the log hub's stderr sink may make an exception to that ban.
 - clippy disallows reading real time: `Instant::now` and `Instant::elapsed`,
   `SystemTime::now` and `SystemTime::elapsed`, jiff's `Timestamp::now`
-  and `ZonedDateTime::now`, and rustix's and libc's `clock_gettime`.
-  Code reads time only through the `Clock` it is handed. The real read
-  happens in `crates/wmonad-comp/src/clock.rs`, which also makes the
-  real-time deadlines that waits only real time can end take. The one
-  exception is xtask's budget timer in
+  and `ZonedDateTime::now`, rustix's and libc's `clock_gettime`, and
+  Smithay's `InputTime::now` and `Clock::now`, which both read
+  `CLOCK_MONOTONIC`. Code reads time only through the `Clock` it is
+  handed. The real read happens in `crates/wmonad-comp/src/clock.rs`,
+  which also makes the real-time deadlines that waits only real time
+  can end take. The one exception is xtask's budget timer in
   `crates/xtask/src/checks/budget.rs`, which does not depend on
-  `wmonad-comp`. Until #56, `crates/wmonad-compositor/tests/frames.rs`
-  also reads `CLOCK_MONOTONIC` to compare with Smithay's
-  presentation times. It disallows `std::thread::sleep` everywhere.
+  `wmonad-comp`. Until #56, `crates/wmonad-comp/src/headless.rs`,
+  `nested.rs` and `protocols/seat.rs` read Smithay's `InputTime::now`,
+  `protocols/presentation.rs` reads Smithay's `Clock::now`, and
+  `crates/wmonad-compositor/tests/frames.rs` reads `CLOCK_MONOTONIC`
+  to compare with Smithay's presentation times. It disallows
+  `std::thread::sleep` everywhere.
 - An exception to any of these bans is an `#[expect]` of the
   disallowed-methods lint whose reason starts with the ban's name.
   `xtask check banned-call-locations` checks that each exception is
