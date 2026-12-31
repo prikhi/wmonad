@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fmt::Debug;
 
 use test_assert::bytes::{hex, unhex};
-use test_assert::{assert_err, assert_matches, assert_some};
+use test_assert::{assert_err, assert_matches, assert_ok, assert_some};
 
 use crate::fixture::other::{Empty, Point, Sparse, SparseShade};
 use crate::fixture::sample::{
@@ -427,11 +427,11 @@ fn a_boxed_variant_has_the_bytes_of_its_value_and_round_trips() {
         name: "in".to_owned(),
     };
     let choice = Choice::Inner(Box::new(inner.clone()));
-    let bytes = choice.to_bytes().unwrap();
+    let bytes = assert_ok!("the boxed variant's bytes", choice.to_bytes());
     let mut expected = vec![0xa1, 0x02];
-    expected.extend(inner.to_bytes().unwrap());
+    expected.extend(assert_ok!("its value's bytes", inner.to_bytes()));
     assert_eq!(bytes, expected);
-    assert_eq!(Choice::from_bytes(&bytes).unwrap(), choice);
+    assert_eq!(Choice::from_bytes(&bytes), Ok(choice));
 }
 
 /// A command is no larger than its largest unboxed variant and its tag: a

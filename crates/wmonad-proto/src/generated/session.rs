@@ -666,7 +666,6 @@ pub enum Command {
     WarpPointer(crate::generated::input::WarpPointer),
     /// Tell the user what went wrong in the WM and what to do next. The
     /// compositor keeps it in its diagnostic ring.
-    /// Boxed, as it is large and rare, so it does not grow every command.
     Diagnostic(Box<crate::generated::diagnostics::Diagnostic>),
 }
 

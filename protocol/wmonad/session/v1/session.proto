@@ -203,7 +203,6 @@ message Command {
     wmonad.input.v1.WarpPointer warp_pointer = 5 [(wmonad.since) = 3];
     // Tell the user what went wrong in the WM and what to do next. The
     // compositor keeps it in its diagnostic ring.
-    // Boxed, as it is large and rare, so it does not grow every command.
     wmonad.diagnostics.v1.Diagnostic diagnostic = 6 [(wmonad.since) = 5, (wmonad.boxed) = true];
   }
 }
