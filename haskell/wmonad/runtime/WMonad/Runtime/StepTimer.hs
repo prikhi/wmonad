@@ -36,7 +36,8 @@ withinBudget :: (StepTimer :> es) => StepBudget -> IO a -> Eff es (Maybe a)
 withinBudget budget = send . WithinBudget budget
 
 {- | Run each step under a real timeout of its budget. A step stops only
-where it allocates or yields.
+where it allocates or yields, so the front door builds configs with
+@-fno-omit-yields@.
 -}
 runStepTimer :: (IOE :> es) => Eff (StepTimer ': es) a -> Eff es a
 runStepTimer = interpret_ $ \case

@@ -47,7 +47,7 @@ tests =
         [ testCase "wmonad --nested asks for a nested start" parses
         , testCase "a build script wins, then stack.yaml, then ghc" routes
         , testCase "a folder with nothing to build has no route" noRoute
-        , testCase "each route's steps build into the fresh folder with -threaded" routeSteps
+        , testCase "each route's steps build into the fresh folder with -threaded and -fno-omit-yields, and a build script gets no flags" routeSteps
         , testCase "paths under the home folder show as ~" homePaths
         , -- These run fake tools as child processes.
           localOption (mkTimeout 10_000_000) $
@@ -122,7 +122,7 @@ sample = layoutFor "/c" "/s"
 routeSteps :: Assertion
 routeSteps = do
     let ghcFlags =
-            ["--make", "wmonad.hs", "-threaded", "-outputdir", "/s/generations/new/build", "-o", "/s/generations/new/wmonad"]
+            ["--make", "wmonad.hs", "-threaded", "-fno-omit-yields", "-outputdir", "/s/generations/new/build", "-o", "/s/generations/new/wmonad"]
     steps GhcRoute sample @?= Step GhcTool ghcFlags :| []
     steps StackRoute sample
         @?= Step StackTool ["build", "--stack-yaml", "stack.yaml"]
@@ -188,7 +188,7 @@ ghcBuild = withScratch $ \(env, bin) -> do
     calls @?= map (Call (envConfig env) . stepArgs) (NonEmpty.toList (steps GhcRoute layout))
     let step = NonEmpty.head (steps GhcRoute layout)
     withoutTimes events @?= [Building GhcRoute, StepStarted step, StepSucceeded step 0]
-    readFile (buildLog slot) >>= assertContains "the slot's build log" "$ ghc --make wmonad.hs -threaded"
+    readFile (buildLog slot) >>= assertContains "the slot's build log" "$ ghc --make wmonad.hs -threaded -fno-omit-yields"
     doesDirectoryExist (layoutFresh layout) >>= (@?= False)
 
 stackBuild :: Assertion

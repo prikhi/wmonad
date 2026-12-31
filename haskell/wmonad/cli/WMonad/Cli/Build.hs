@@ -154,7 +154,10 @@ data Step = Step
 
 {- | The commands of a route that builds into the fresh folder. Every
 step that the front door writes itself links the threaded runtime, so
-the WM ends while config code runs.
+the WM ends while config code runs, and keeps GHC's yield points in
+loops that do not allocate (@-fno-omit-yields@), so the step guard's
+time budget can stop such a loop. A build script's own flags are its
+own.
 -}
 steps :: Route -> Layout -> NonEmpty Step
 steps route layout = case route of
@@ -166,7 +169,7 @@ steps route layout = case route of
   where
     fresh = layoutFresh layout
     ghcFlags =
-        ["--make", "wmonad.hs", "-threaded", "-outputdir", fresh </> "build", "-o", slotBinary fresh]
+        ["--make", "wmonad.hs", "-threaded", "-fno-omit-yields", "-outputdir", fresh </> "build", "-o", slotBinary fresh]
 
 -- | The step as a person would type it.
 stepLine :: Step -> String

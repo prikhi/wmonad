@@ -1056,7 +1056,11 @@ Around the core sits a small IO shell. It works like this:
    of each step's name, 10 in 60 s by default. The drop that reaches it
    sends one warning, and the WM skips the steps of that name until 60 s
    after the first drop. Both budgets are config values: ADR 0044 picked
-   the defaults, unmeasured.
+   the defaults, unmeasured. A timeout stops a step only where it
+   allocates or yields, so the front door builds configs with
+   `-fno-omit-yields` (section 6.1). A loop built without it that does
+   not allocate passes its budget unseen: the WM stops answering until
+   the compositor's hard deadline restarts it (section 2.4).
 4. One writer thread sends `ManageFinish` ahead of log batches.
 
 Effects reach the compositor only as that cycle's commands.
@@ -1636,6 +1640,15 @@ The front door owns builds. It is to keep GHC's build folder and binary
 between builds, so GHC's own recompilation check decides what to
 rebuild (ADR 0041, #591, M2). Today each build starts from a fresh
 folder.
+
+The ghc and stack routes build with `-threaded` and `-fno-omit-yields`
+(ADR 0035, ADR 0044). The first lets the compositor end a WM while config
+code runs. The second keeps GHC's yield points in loops that do not
+allocate, so the step guard's time budget can stop them (section 5.1). A
+build script's own flags are its own. A script that leaves out
+`-fno-omit-yields` and builds with optimization gets a WM whose step
+may loop without allocating and pass its budget unseen: the WM then stops
+answering until the compositor's hard deadline restarts it.
 
 The rest of this section is planned: generations with #69 and the build
 store with #68 (both M2). Today one slot, `generations/1`, holds the WM
