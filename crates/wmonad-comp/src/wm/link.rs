@@ -34,8 +34,8 @@ use super::supervisor::{
 };
 use super::tap::{Tap, TapSlot};
 use crate::chords::BusyPolicy;
+use crate::clock::Clock;
 use crate::held::WindowNames;
-use crate::log::Clock;
 use crate::state::{Comp, Session};
 
 /// The WM's session, if one is joined, and what keeps a WM running.

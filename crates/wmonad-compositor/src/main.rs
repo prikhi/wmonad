@@ -16,10 +16,9 @@ use clap::{ArgGroup, Args, CommandFactory as _, Parser, Subcommand};
 use jiff::SignedDuration;
 use tracing::error;
 use wmonad_comp::Wiring;
+use wmonad_comp::clock::{Clock, SystemClock};
 use wmonad_comp::headless::Headless;
-use wmonad_comp::log::{
-    Change, Clock, LogEnv, LogTo, Note, Query, SystemClock, parse_since, show_log, start_logging,
-};
+use wmonad_comp::log::{Change, LogEnv, LogTo, Note, Query, parse_since, show_log, start_logging};
 use wmonad_comp::wm::supervisor::WmCommand;
 
 /// How the compositor runs, from its command line.

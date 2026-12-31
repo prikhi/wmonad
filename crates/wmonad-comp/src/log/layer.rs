@@ -183,7 +183,8 @@ mod tests {
     use tracing_subscriber::layer::SubscriberExt as _;
 
     use super::HubLayer;
-    use crate::log::{Clock, Directives, Hub, LiveFilter};
+    use crate::clock::Clock;
+    use crate::log::{Directives, Hub, LiveFilter};
 
     /// A clock that stands still.
     #[derive(Debug)]

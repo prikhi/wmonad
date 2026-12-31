@@ -1,7 +1,8 @@
 //! A backend with no screen: virtual outputs that tests add and remove,
 //! and input that tests inject.
 
-use crate::log::{Clock, Hub, LiveFilter, SystemClock};
+use crate::clock::{Clock, SystemClock};
+use crate::log::{Hub, LiveFilter};
 use std::ffi::OsStr;
 use std::fmt;
 use std::os::unix::net::UnixStream;

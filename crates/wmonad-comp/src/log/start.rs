@@ -10,8 +10,9 @@ use tracing::warn;
 use tracing_subscriber::layer::{Layer as _, SubscriberExt};
 use tracing_subscriber::util::SubscriberInitExt;
 
+use super::super::clock::Clock;
 use super::filter::{Directives, LiveFilter};
-use super::hub::{Caps, Clock, Hub, flush_on_panic};
+use super::hub::{Caps, Hub, flush_on_panic};
 use super::jsonl::{JsonlCaps, JsonlSink, log_dir};
 use super::layer::HubLayer;
 use super::sink::Sink;

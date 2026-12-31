@@ -51,7 +51,7 @@ use super::deadline::{Deadlines, Due, Hung, Watch};
 use super::exchange::Agreed;
 use super::saved::SavedState;
 use super::tap::{Direction, Marker, Tap};
-use crate::log::Clock;
+use crate::clock::Clock;
 use crate::nonblocking::{self, Got, Sent};
 
 /// How much may wait to be written to the WM: two frames at the cap.

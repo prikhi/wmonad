@@ -16,7 +16,7 @@ use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{Error as LoopError, LoopHandle, RegistrationToken};
 use tracing::warn;
 
-use crate::log::Clock;
+use crate::clock::Clock;
 
 /// The check a [`ClockTimer`] runs on each turn: given the clock's
 /// monotonic time, what it did and when the next time comes, or none
@@ -239,7 +239,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc as SyncArc, Mutex};
 
-    use crate::log::SystemClock;
+    use crate::clock::SystemClock;
     use jiff::Timestamp;
     use smithay::reexports::calloop::EventLoop;
     use wmonad_test_support::turns::finished_within;

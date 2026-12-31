@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use tango_bench::{IntoBenchmarks, benchmark_fn, tango_benchmarks};
 use test_assert::{Hint, assert_len, assert_ok, assert_some, hint};
-use wmonad_comp::log::SystemClock;
+use wmonad_comp::clock::SystemClock;
 use wmonad_comp::wm::recorder::{Budgets, Recorder};
 use wmonad_comp::wm::session::SessionReport;
 use wmonad_comp::wm::tap::{NoTap, Tap};

@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use jiff::Timestamp;
-use wmonad_comp::log::Clock;
+use wmonad_comp::clock::Clock;
 
 /// The two times a [`FakeClock`] reads.
 #[derive(Clone, Copy, Debug)]

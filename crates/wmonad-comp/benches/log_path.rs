@@ -27,11 +27,11 @@ use test_assert::{assert_ok, hint};
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::Layer as _;
 use tracing_subscriber::layer::SubscriberExt;
+use wmonad_comp::clock::{Clock, SystemClock};
 use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{
-    Caps, Change, Clock, Directives, Draft, FloodPolicy, Follow, Follower, FollowerId, Hub,
-    HubLayer, Level, LiveFilter, LogRecord, Process, Sink, SystemClock, Target, TextStyle, Value,
-    json_line, text_line,
+    Caps, Change, Directives, Draft, FloodPolicy, Follow, Follower, FollowerId, Hub, HubLayer,
+    Level, LiveFilter, LogRecord, Process, Sink, Target, TextStyle, Value, json_line, text_line,
 };
 use wmonad_proto::frame;
 use wmonad_proto::generated::log::{

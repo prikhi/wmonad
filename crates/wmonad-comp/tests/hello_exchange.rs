@@ -45,7 +45,7 @@ impl Run {
     #[track_caller]
     fn start(socket: UnixStream, clock: FakeClock, deadline: Duration) -> Self {
         let event_loop = EventLoop::try_new().expect("make an event loop");
-        let clock: Arc<dyn wmonad_comp::log::Clock> = Arc::new(clock);
+        let clock: Arc<dyn wmonad_comp::clock::Clock> = Arc::new(clock);
         exchange(
             &event_loop.handle(),
             socket,

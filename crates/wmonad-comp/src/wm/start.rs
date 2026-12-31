@@ -34,7 +34,7 @@ use super::clock_timer::ClockTimer;
 use super::exchange::{Agreed, ExchangeError, HelloEnd, HelloFailure, HelloSide, exchange};
 use super::supervisor::WmCommand;
 use super::{Wm, WmOutput, WmSpawnError};
-use crate::log::Clock;
+use crate::clock::Clock;
 
 /// How long a start may take, and how long an ended WM gets to exit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -460,7 +460,7 @@ mod tests {
     use wmonad_test_support::turns::{finished_within, until_filled};
 
     use super::*;
-    use crate::log::SystemClock;
+    use crate::clock::SystemClock;
 
     #[test]
     fn waits_a_dropped_grace_still_kills_a_wm_that_ignores_sigterm() {

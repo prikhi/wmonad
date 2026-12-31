@@ -11,8 +11,9 @@ use tracing_subscriber::Layer as _;
 use tracing_subscriber::layer::SubscriberExt;
 
 use super::{
-    Clock, Directives, Draft, Hub, HubLayer, Level, LiveFilter, Process, Target, Value, json_line,
+    Directives, Draft, Hub, HubLayer, Level, LiveFilter, Process, Target, Value, json_line,
 };
+use crate::clock::Clock;
 
 /// A clock that moves 1 ms each time it is read.
 #[derive(Debug, Default)]
