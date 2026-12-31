@@ -97,6 +97,9 @@ fn waits_dumps_that_wait_take_their_turns_in_the_order_they_came() {
     let mut first = fixture.connect();
     let mut second = fixture.connect();
     let mut third = fixture.connect();
+    // Each send gets a dispatch of its own, so only one socket is ready
+    // in a turn: the order the queue takes is the order the sends came,
+    // not the order epoll reports ready sockets in one turn.
     first.send(&format!("{DUMP}\n"));
     fixture
         .headless
@@ -104,7 +107,15 @@ fn waits_dumps_that_wait_take_their_turns_in_the_order_they_came() {
         .expect("dispatch the compositor");
     // The first writes: the second, then the third, wait behind it.
     second.send(&format!("{DUMP}\n"));
+    fixture
+        .headless
+        .dispatch()
+        .expect("dispatch the compositor");
     third.send(&format!("{DUMP}\n"));
+    fixture
+        .headless
+        .dispatch()
+        .expect("dispatch the compositor");
     let mut got: [Option<Value>; 3] = [None, None, None];
     until_filled("a reply to each dump", &mut None, |done| {
         fixture
