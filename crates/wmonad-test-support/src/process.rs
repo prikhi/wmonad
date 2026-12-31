@@ -139,17 +139,26 @@ impl Running {
         self.signal(signal)?;
         let deadline = Instant::now() + wait;
         let mut cleared = false;
+        let mut last_status = String::new();
         loop {
-            // A child that the test reaped has no status at all.
-            let Ok(status) = std::fs::read_to_string(&path) else {
-                return Ok(true);
+            let read = match std::fs::read_to_string(&path) {
+                Ok(status) => {
+                    let read = signal_read(&status, signal.as_raw()).ok_or_else(|| {
+                        io::Error::new(
+                            ErrorKind::InvalidData,
+                            format!("no state or mask in {status:?}"),
+                        )
+                    })?;
+                    last_status = status;
+                    read
+                }
+                // A child that the test reaped has no status at all.
+                Err(_) => SignalRead {
+                    clear: false,
+                    asleep: false,
+                    gone: true,
+                },
             };
-            let read = signal_read(&status, signal.as_raw()).ok_or_else(|| {
-                io::Error::new(
-                    ErrorKind::InvalidData,
-                    format!("no state or mask in {status:?}"),
-                )
-            })?;
             if read.gone {
                 return Ok(true);
             }
@@ -160,7 +169,9 @@ impl Running {
             if Instant::now() >= deadline {
                 return Err(io::Error::new(
                     ErrorKind::TimedOut,
-                    format!("the handler had not run after {wait:?}; the last status: {status:?}"),
+                    format!(
+                        "the handler had not run after {wait:?}; the last status: {last_status:?}"
+                    ),
                 ));
             }
             std::thread::yield_now();
