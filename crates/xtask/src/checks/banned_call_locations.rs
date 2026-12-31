@@ -504,22 +504,48 @@ fn exceptions(text: &str) -> Vec<Exception> {
     found
 }
 
+/// Whether a byte walk is inside a string, and whether the last
+/// byte was an escape in one.
+struct StringState {
+    in_string: bool,
+    escaped: bool,
+}
+
+impl StringState {
+    const fn new() -> Self {
+        Self {
+            in_string: false,
+            escaped: false,
+        }
+    }
+
+    /// Advance over `byte`: true when it is in a string, its
+    /// opening and closing quotes included.
+    const fn step(&mut self, byte: u8) -> bool {
+        if self.in_string {
+            if self.escaped {
+                self.escaped = false;
+            } else if byte == b'\\' {
+                self.escaped = true;
+            } else if byte == b'"' {
+                self.in_string = false;
+            }
+            true
+        } else {
+            self.in_string = byte == b'"';
+            byte == b'"'
+        }
+    }
+}
+
 /// The next `#` at or after `from` that is not in a string, or `None`.
 fn next_hash_outside_string(code: &str, from: usize) -> Option<usize> {
-    let mut in_string = false;
-    let mut escaped = false;
+    let mut state = StringState::new();
     for (i, &byte) in code.as_bytes().iter().enumerate().skip(from) {
-        if in_string {
-            if escaped {
-                escaped = false;
-            } else if byte == b'\\' {
-                escaped = true;
-            } else if byte == b'"' {
-                in_string = false;
-            }
-        } else if byte == b'"' {
-            in_string = true;
-        } else if byte == b'#' {
+        if state.step(byte) {
+            continue;
+        }
+        if byte == b'#' {
             return Some(i);
         }
     }
@@ -535,20 +561,12 @@ fn attribute_end(bytes: &[u8], bracket: usize) -> usize {
         return bracket;
     }
     let mut depth = 0;
-    let mut in_string = false;
-    let mut escaped = false;
+    let mut state = StringState::new();
     for (i, &byte) in bytes.iter().enumerate().skip(bracket) {
-        if in_string {
-            if escaped {
-                escaped = false;
-            } else if byte == b'\\' {
-                escaped = true;
-            } else if byte == b'"' {
-                in_string = false;
-            }
-        } else if byte == b'"' {
-            in_string = true;
-        } else if byte == b'[' {
+        if state.step(byte) {
+            continue;
+        }
+        if byte == b'[' {
             depth += 1;
         } else if byte == b']' {
             depth -= 1;
