@@ -35,6 +35,7 @@ use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::{Control, Fixture, ROUNDS, WatchedRuntime, follower_lines};
 use wmonad_test_support::fs::{make_dir, mode};
 use wmonad_test_support::keys::{LEFT_META, Q};
+use wmonad_test_support::socket::{connect_at, short_temp_dir};
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::log::{filter_set, record};
 use wmonad_test_support::wm::modes::{ModalWm, Mode};
@@ -93,12 +94,12 @@ fn control_socket_appears_only_once_it_listens() {
         &seen
     );
     // Positive control: it accepts at once.
-    UnixStream::connect(&path).expect("connect");
+    connect_at(&path).expect("connect");
 }
 
 #[test]
 fn control_tightens_a_loose_directory() {
-    let runtime = tempfile::tempdir().expect("runtime dir");
+    let runtime = short_temp_dir();
     let dir = runtime.path().join("wmonad");
     make_dir(&dir, 0o755);
     let mut headless = Headless::new(1).expect("headless");
@@ -110,7 +111,7 @@ fn control_tightens_a_loose_directory() {
 
 #[test]
 fn control_refuses_a_file_in_place_of_its_directory() {
-    let runtime = tempfile::tempdir().expect("runtime dir");
+    let runtime = short_temp_dir();
     fs::write(runtime.path().join("wmonad"), "").expect("file");
     let mut headless = Headless::new(1).expect("headless");
     assert_matches!(
@@ -122,7 +123,7 @@ fn control_refuses_a_file_in_place_of_its_directory() {
 
 #[test]
 fn control_refuses_a_directory_symlink() {
-    let runtime = tempfile::tempdir().expect("runtime dir");
+    let runtime = short_temp_dir();
     let elsewhere = tempfile::tempdir().expect("elsewhere");
     std::os::unix::fs::symlink(elsewhere.path(), runtime.path().join("wmonad")).expect("link");
     let mut headless = Headless::new(1).expect("headless");
@@ -135,7 +136,7 @@ fn control_refuses_a_directory_symlink() {
 
 #[test]
 fn control_needs_an_absolute_runtime_dir_and_a_plain_display_name() {
-    let runtime = tempfile::tempdir().expect("runtime dir");
+    let runtime = short_temp_dir();
     let mut headless = Headless::new(1).expect("headless");
     assert_matches!(
         "the listening in a relative runtime folder",
@@ -153,7 +154,7 @@ fn control_needs_an_absolute_runtime_dir_and_a_plain_display_name() {
 
 #[test]
 fn control_replaces_a_stale_socket_file() {
-    let runtime = tempfile::tempdir().expect("runtime dir");
+    let runtime = short_temp_dir();
     let dir = runtime.path().join("wmonad");
     make_dir(&dir, 0o700);
     fs::write(dir.join("wayland-test.sock"), "stale").expect("stale file");
@@ -161,7 +162,7 @@ fn control_replaces_a_stale_socket_file() {
     let path = headless
         .listen_control(runtime.path(), OsStr::new("wayland-test"))
         .expect("control socket");
-    UnixStream::connect(path).expect("the new socket answers");
+    connect_at(&path).expect("the new socket answers");
 }
 
 #[test]
@@ -506,7 +507,7 @@ enum Stopped {
 #[test]
 fn waits_a_client_that_writes_without_pause_cannot_hold_the_loop() {
     let mut fixture = Fixture::new();
-    let mut stream = UnixStream::connect(&fixture.path).expect("connect");
+    let mut stream = connect_at(&fixture.path).expect("connect");
     stream
         .set_write_timeout(Some(std::time::Duration::from_secs(2)))
         .expect("a write timeout");
@@ -548,7 +549,7 @@ fn waits_a_client_that_writes_without_pause_cannot_hold_the_loop() {
 #[test]
 fn waits_a_client_that_writes_blank_lines_without_pause_lets_the_loop_turn() {
     let mut fixture = Fixture::new();
-    let stream = UnixStream::connect(&fixture.path).expect("connect");
+    let stream = connect_at(&fixture.path).expect("connect");
     // A compositor that stops reading fails a write here, not the harness.
     // Four writers share the socket, so one may wait while the others
     // write: the timeout is far above any one dispatch.

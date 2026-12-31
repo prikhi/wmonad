@@ -53,9 +53,9 @@ struct Listening {
 
 impl Listening {
     fn start() -> Self {
-        let dir = assert_ok!("the scratch folder", tempfile::tempdir());
+        let dir = short_temp_dir();
         let path = dir.path().join("control.sock");
-        let listener = assert_ok!("the listening socket", UnixListener::bind(&path));
+        let listener = assert_ok!("the listening socket", listen_at(&path));
         Self {
             _dir: dir,
             path,
@@ -153,32 +153,27 @@ fn listen_at_and_connect_at_exchange_bytes_under_a_short_folder() {
 }
 
 #[test]
-fn listen_at_refuses_a_path_past_the_cap_before_binding() {
+fn listen_at_and_connect_at_refuse_a_path_past_the_cap_before_the_kernel() {
     let dir = short_temp_dir();
     let path = dir.path().join("a".repeat(120)).with_extension("sock");
     assert!(socket_path_too_long(&path), "the test path is past the cap");
-    let err = assert_err!("listening past the cap", listen_at(&path));
+    let listened = assert_err!("listening past the cap", listen_at(&path));
     assert_contains!(
         "the cap message",
         &path.display().to_string(),
-        &err.to_string()
+        &listened.to_string()
     );
-    assert_contains!("the cap message", "107-byte", &err.to_string());
+    assert_contains!("the cap message", "107-byte", &listened.to_string());
     assert!(!path.exists(), "no socket file is made past the cap");
-}
-
-#[test]
-fn connect_at_refuses_a_path_past_the_cap_before_connecting() {
-    let dir = short_temp_dir();
-    let path = dir.path().join("a".repeat(120)).with_extension("sock");
-    assert!(socket_path_too_long(&path), "the test path is past the cap");
-    let err = assert_err!("connecting past the cap", connect_at(&path));
+    // A connect to a socket that was never bound would fail on the
+    // missing file, so the cap message proves the check came first.
+    let connected = assert_err!("connecting past the cap", connect_at(&path));
     assert_contains!(
         "the cap message",
         &path.display().to_string(),
-        &err.to_string()
+        &connected.to_string()
     );
-    assert_contains!("the cap message", "107-byte", &err.to_string());
+    assert_contains!("the cap message", "107-byte", &connected.to_string());
 }
 
 #[test]
@@ -486,9 +481,9 @@ fn waits_binary_ask_waiting_names_a_compositor_that_went_away_and_its_stderr() {
 /// the binary to exit.
 #[track_caller]
 fn connect_waiting_failure(binary: &mut Binary, wait: Duration, exit_wait: Duration) -> String {
-    let dir = assert_ok!("the scratch folder", tempfile::tempdir());
+    let dir = short_temp_dir();
     let path = dir.path().join("wayland.sock");
-    let _listener = assert_ok!("the listening socket", UnixListener::bind(&path));
+    let _listener = assert_ok!("the listening socket", listen_at(&path));
     panic_text(panic::catch_unwind(panic::AssertUnwindSafe(|| {
         binary.connect_waiting(&path, wait, exit_wait, String::new)
     })))
@@ -499,9 +494,9 @@ fn waits_binary_connect_waiting_returns_a_client_of_a_compositor_that_answers() 
     let mut binary = Binary::spawn("/bin/sh", |command| {
         command.args(["-c", "exec sleep 60"]);
     });
-    let dir = assert_ok!("the scratch folder", tempfile::tempdir());
+    let dir = short_temp_dir();
     let path = dir.path().join("wayland.sock");
-    let listener = assert_ok!("the listening socket", UnixListener::bind(&path));
+    let listener = assert_ok!("the listening socket", listen_at(&path));
     let stop = Arc::new(AtomicBool::new(false));
     let serving = Arc::clone(&stop);
     // A headless compositor on a thread of its own answers the one client

@@ -23,6 +23,7 @@ use wmonad_test_support::control::Control;
 use wmonad_test_support::fs::watch_folder;
 use wmonad_test_support::log::{field, read_session_log, session_log_file};
 use wmonad_test_support::process::status_mask;
+use wmonad_test_support::socket::{listen_at, short_temp_dir};
 use wmonad_test_support::xvfb::Xvfb;
 
 /// How long each wait of a test may take: a start, a reply, the WM's
@@ -182,11 +183,11 @@ fn a_mask_file_needs_both_lines() {
 /// handler and never reaches the teardown.
 #[track_caller]
 fn hung_compositor() -> (Binary, TempDir, UnixListener) {
-    let scratch = assert_ok!("a folder for the silent host", tempfile::tempdir());
+    let scratch = short_temp_dir();
     let host = scratch.path().join("silent-host");
     // The kernel takes a connection into the backlog without an
     // accept, and nothing ever reads or writes on it.
-    let listener = assert_ok!("the silent host's socket", UnixListener::bind(&host));
+    let listener = assert_ok!("the silent host's socket", listen_at(&host));
     let compositor = Binary::spawn(env!("CARGO_BIN_EXE_wmonad-compositor"), |command| {
         command
             .arg("--nested")
