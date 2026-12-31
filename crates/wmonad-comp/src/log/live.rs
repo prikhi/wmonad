@@ -663,14 +663,9 @@ mod tests {
         let mut watch = assert_ok!("the watch", SessionWatch::new(&dir));
         make_dir(&dir, 0o700);
         assert_eq!(watch.scan_if_newly_watched(), Vec::<OsString>::new());
-        let _first = assert_ok!(
-            "the first session's socket",
-            listen_at(&dir.join("wayland-1.sock"))
-        );
-        let _second = assert_ok!(
-            "the second session's socket",
-            listen_at(&dir.join("wayland-2.sock"))
-        );
+        for name in ["wayland-1.sock", "wayland-2.sock"] {
+            let _socket = assert_ok!("the session's socket", listen_at(&dir.join(name)));
+        }
         let _stream = assert_ok!("the next session", watch.next_session());
     }
 
