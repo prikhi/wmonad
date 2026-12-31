@@ -223,17 +223,13 @@ nearnessNames = for_ [byLine, byCenter, bySide] $ \nearness ->
 config :: Config
 config = defaultConfig{configLayouts = tall :| [full], configTiling = tiling 0.5 1}
 
--- | The left output at the origin and the right one beside it, both showing @term@, with the left one focused.
-twoOutputs :: Model
-twoOutputs = connectOutput defaultConnection (term :| [www]) right (Rect 1920 0 1920 1080) (connectOutput defaultConnection (term :| [www]) left screen emptyModel)
-
 {- | Windows 1, 2 and 3 on the left output's @term@, in that order, so that
 1 is the master and 2 and 3 stack on the right half; window 4 alone on
 the right output. The focus is on window 1 and on the left output.
 -}
 fourWindows :: Model
 fourWindows =
-    valid (focusWindow termTag (window 1) (valid (foldM (\model (n, tag) -> insertWindow (Arrival atEnd True) (window n) (plainProps "w") tag model) twoOutputs [(1, termTag), (2, termTag), (3, termTag), (4, TagId right term)])))
+    valid (focusWindow termTag (window 1) (valid (foldM (\model (n, tag) -> insertWindow (Arrival atEnd True) (window n) (plainProps "w") tag model) twoEmptyOutputs [(1, termTag), (2, termTag), (3, termTag), (4, TagId right term)])))
 
 -- | The focused output, and its focused window.
 focusNow :: Model -> Maybe (OutputId, WindowId)
@@ -266,15 +262,15 @@ movesAcross = do
 
 emptyStepsOutputs :: Assertion
 emptyStepsOutputs = do
-    focusedOutput twoOutputs @?= Just left
-    focusedOutput (acting config twoOutputs (focusToward byLine Rightward)) @?= Just right
+    focusedOutput twoEmptyOutputs @?= Just left
+    focusedOutput (acting config twoEmptyOutputs (focusToward byLine Rightward)) @?= Just right
     -- Nothing lies left of the left output.
-    focusedOutput (acting config twoOutputs (focusToward byLine Leftward)) @?= Just left
+    focusedOutput (acting config twoEmptyOutputs (focusToward byLine Leftward)) @?= Just left
     -- With a window on the right output but none focused on the left, the step still goes to the output.
-    withFour <- assertRight "the model with window 4 on the right" (insertWindow defaultArrival (window 4) (plainProps "w") (TagId right term) twoOutputs)
+    withFour <- assertRight "the model with window 4 on the right" (insertWindow defaultArrival (window 4) (plainProps "w") (TagId right term) twoEmptyOutputs)
     focusNow (acting config withFour (focusToward bySide Rightward)) @?= Just (right, window 4)
     -- An output in the same place as the focused one is not ahead of it, so the step passes over it.
-    let mirrored = connectOutput defaultConnection (term :| []) (outputNamed "mirror") screen twoOutputs
+    let mirrored = connectOutput defaultConnection (term :| []) (outputNamed "mirror") screen twoEmptyOutputs
     focusedOutput (acting config mirrored (focusToward byLine Rightward)) @?= Just right
 
 stacksShowTop :: Assertion
@@ -315,7 +311,7 @@ window 2, so the tall layout puts window 1 on the left and window 2 on
 the right.
 -}
 twoShown :: Model
-twoShown = valid (insertWindow defaultArrival (window 2) (plainProps "w") wwwTag (valid (viewToggle testHiding wwwTag (valid (insertWindow defaultArrival (window 1) (plainProps "w") termTag twoOutputs)))))
+twoShown = valid (insertWindow defaultArrival (window 2) (plainProps "w") wwwTag (valid (viewToggle testHiding wwwTag (valid (insertWindow defaultArrival (window 1) (plainProps "w") termTag twoEmptyOutputs)))))
 
 fromSecondTag :: Assertion
 fromSecondTag = do

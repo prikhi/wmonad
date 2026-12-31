@@ -1,5 +1,5 @@
 //! Benchmark of the compositor's side of a manage cycle
-//! (`docs/agents/testing.md`, "Measuring"): one window opens or closes, the
+//! (`docs/agents/benchmarks.md`): one window opens or closes, the
 //! session sends its `ManageStart`, a fake WM answers at once with the
 //! places of 100 windows, and the session reads the answer and reports it.
 //! The fake WM's own decoding and encoding count in the time, as the

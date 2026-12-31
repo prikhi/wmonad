@@ -14,8 +14,11 @@ module WMonad.Test.Model (
     ghostTag,
     screen,
     base,
+    baseShowingWww,
+    twoEmptyOutputs,
     spec,
     buildThree,
+    buildThreeShowingWww,
     buildTwoOutputs,
     accepted,
 
@@ -95,6 +98,16 @@ base =
     valid $
         insertWindow defaultArrival (window 1) (plainProps "one") termTag (connectOutput defaultConnection (term :| [www]) left screen emptyModel)
 
+-- | The fixed model with @www@ shown beside @term@, which its output still points at.
+baseShowingWww :: Model
+baseShowingWww = valid (viewToggle testHiding wwwTag base)
+
+{- | Two outputs with no windows, each with @term@ and @www@ and showing
+@term@: the left one at the origin, focused, and the right one beside it.
+-}
+twoEmptyOutputs :: Model
+twoEmptyOutputs = connectOutput defaultConnection spec right (Rect 1920 0 1920 1080) (connectOutput defaultConnection spec left screen emptyModel)
+
 -- | The fixed model's tag names, in the config's order.
 spec :: NonEmpty TagName
 spec = term :| [www]
@@ -108,6 +121,10 @@ buildThree :: (HasCallStack) => IO Model
 buildThree = do
     withTwo <- assertRight "the fixed model after window 2 opens on www" (insertWindow defaultArrival (window 2) (plainProps "two") wwwTag base)
     assertRight "the fixed model after window 3 opens on term" (insertWindow defaultArrival (window 3) (plainProps "three") termTag withTwo)
+
+-- | The model of @buildThree@ with @www@ shown beside @term@, which its output still points at.
+buildThreeShowingWww :: (HasCallStack) => IO Model
+buildThreeShowingWww = buildThree >>= assertRight "the model that shows www beside term" . viewToggle testHiding wwwTag
 
 -- | The fixed model with a second output that has the same tags.
 buildTwoOutputs :: (HasCallStack) => IO Model
