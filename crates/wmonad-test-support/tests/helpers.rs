@@ -353,7 +353,7 @@ fn waits_a_binary_signal_ends_its_child_by_that_signal() {
 /// `script` in it. The folder stays while the watch does.
 #[track_caller]
 fn watched_binary(script: &str) -> (TempDir, rustix::fd::OwnedFd, Binary) {
-    let scratch = tempfile::tempdir().expect("a folder for the watch");
+    let scratch = assert_ok!("a folder for the watch", tempfile::tempdir());
     let watch = assert_ok!(
         "inotify",
         inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)
