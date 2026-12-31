@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fd::AsFd;
-use rustix::process::Signal;
+use rustix::process::{Pid, Signal};
 
 /// The environment variables a command from [`cleared_command`] keeps.
 ///
@@ -91,7 +91,7 @@ impl Running {
             .0
             .as_ref()
             .and_then(|child| i32::try_from(child.id()).ok())
-            .and_then(rustix::process::Pid::from_raw)?;
+            .and_then(Pid::from_raw)?;
         // The process's file descriptor turns readable when it exits.
         if let Ok(fd) = rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::empty()) {
             readable(&fd, wait);
@@ -184,12 +184,12 @@ impl Running {
     /// # Errors
     ///
     /// If the child was already waited for.
-    fn pid(&self) -> io::Result<rustix::process::Pid> {
+    fn pid(&self) -> io::Result<Pid> {
         let Some(child) = self.0.as_ref() else {
             return Err(io::Error::other("already waited for"));
         };
         let pid = i32::try_from(child.id()).map_err(io::Error::other)?;
-        rustix::process::Pid::from_raw(pid).ok_or_else(|| io::Error::other("the child has no pid"))
+        Pid::from_raw(pid).ok_or_else(|| io::Error::other("the child has no pid"))
     }
 
     /// The child's stdout, if it was piped and not taken already.
@@ -280,11 +280,61 @@ pub fn signal_read(status: &str, signal: i32) -> Option<SignalRead> {
 /// If the poll fails.
 #[track_caller]
 pub fn readable(fd: &impl AsFd, wait: Duration) -> bool {
-    let timeout = Timespec {
-        tv_sec: i64::try_from(wait.as_secs()).unwrap_or(i64::MAX),
-        tv_nsec: i64::from(wait.subsec_nanos()),
-    };
+    let timeout = timespec(wait);
     let mut fds = [PollFd::new(fd, PollFlags::IN)];
     poll(&mut fds, Some(&timeout)).expect("poll the descriptor");
     !fds[0].revents().is_empty()
+}
+
+/// `wait` as the timeout [`readable`] polls with: all of it, its
+/// nanoseconds included. A wait past the timeout's seconds is cut to them.
+#[must_use]
+pub fn timespec(wait: Duration) -> Timespec {
+    Timespec {
+        tv_sec: i64::try_from(wait.as_secs()).unwrap_or(i64::MAX),
+        tv_nsec: i64::from(wait.subsec_nanos()),
+    }
+}
+
+/// The number of `ppoll`, the system call that [`readable`] waits in, as
+/// the kernel's `/proc` names it.
+#[cfg(target_arch = "x86_64")]
+const PPOLL: u32 = 271;
+/// The number of `ppoll`, the system call that [`readable`] waits in, as
+/// the kernel's `/proc` names it.
+#[cfg(target_arch = "aarch64")]
+const PPOLL: u32 = 73;
+
+/// The thread that calls this, as [`polling`] takes it.
+#[must_use]
+pub fn this_thread() -> Pid {
+    rustix::thread::gettid()
+}
+
+/// The number of the system call that `thread`, of this process, is
+/// blocked in now; none while it runs, or waits outside a system call.
+///
+/// # Panics
+///
+/// When the kernel does not say what the thread is doing.
+#[must_use]
+#[track_caller]
+pub fn blocked_in(thread: Pid) -> Option<u32> {
+    let path = format!("/proc/self/task/{}/syscall", thread.as_raw_pid());
+    let call = std::fs::read_to_string(&path).expect("the thread's system call, from /proc");
+    // A number while it is blocked in a system call, else -1 or `running`.
+    call.split_whitespace().next()?.parse().ok()
+}
+
+/// Whether `thread`, of this process, is blocked in the wait of
+/// [`readable`] now: a test can then make something happen only once that
+/// wait has begun.
+///
+/// # Panics
+///
+/// When the kernel does not say what the thread is doing.
+#[must_use]
+#[track_caller]
+pub fn polling(thread: Pid) -> bool {
+    blocked_in(thread) == Some(PPOLL)
 }
