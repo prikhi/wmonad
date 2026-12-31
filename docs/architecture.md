@@ -627,19 +627,23 @@ so the WM never sees what the user types.
 
 Commands are absolute ("geometry is X"). So they are idempotent: applying
 one twice has the same result as applying it once. A pointer warp is the
-one exception, so an answer carries a warp only in the cycle that moved
-the focus.
+one exception, so an answer carries one warp at most, and only when its
+cycle moved the focus. The compositor drops a warp that comes during a
+drag, as xmonad-contrib's `updatePointer` skips one.
 
 The WM owns the keyboard focus. Each answer's `Focus` command names the
 window that gets the keyboard, or none. The compositor tells the WM of
 each window the user moves the pointer into and each window the user
-clicks. A warp, or a window that a layout moves under a still pointer, is
-no enter. This is fixed: the WM hears only what the user did. So a WM
-that warps the pointer never hears its own warp as an enter. In the same
-way, xmonad's `clearEvents enterWindowMask` drops the enters that its
-own layout makes. A click on a window that does not have the keyboard
-reaches its program, unless the last `Focus` says that a click only
-focuses. The
+clicks. A warp is no enter. Neither is a window that a layout moves or
+opens under a still pointer, or one that its program draws at a new size
+there. A move with a button held is no enter either, also when the
+click that started it only focused. This is fixed: the WM hears only
+what the user did. So a WM that warps the pointer never hears its own
+warp as an enter. In the same way, xmonad's `clearEvents
+enterWindowMask` drops the enters that its own layout makes. A click on
+a window that does not have the keyboard reaches its program, unless the
+last `Focus` says that a click only focuses. Then its release stays from
+the program too, even when a new WM joins while the button is held. The
 compositor decides that as the click comes, since it cannot wait for the
 WM. With no WM joined, or one whose version lacks the command, the
 compositor keeps its own rule: a new window and a clicked window take
@@ -1177,9 +1181,15 @@ also told whether the focus moved to another output. The default,
 `noWarp`, never moves it, as xmonad's and awesome's defaults do. `warpInto` is xmonad-contrib's
 `updatePointer`, `onOutputChange` keeps a warp for a move to another
 output, and `followOutputFocus` is
-`onOutputChange (warpInto (0.5, 0.65) (0.25, 0.25))`. A pointer enter or
-click, a restored state and the session's start never warp. This is
-fixed, so that a warp can never start a loop of enters. A config cannot
+`onOutputChange (warpInto (0.5, 0.65) (0.25, 0.25))`. Each answer decides
+the warp once, from where the focus was when its cycle started to where
+it is at its end. So a step that moves the focus to another output is
+never undone by a later step on that output. A pointer enter or click
+that moves the focus starts that measure again, since the pointer is
+where the user put it. A restored state, the session's start and a
+joining WM's first cycle, which replays the outputs and windows the
+compositor holds, never warp. This is fixed, so that a warp can never
+start a loop of enters and a restart never moves the pointer. A config cannot
 set `configFocusStyle`, `configFocusClick` or `configWarp` yet (#52).
 
 Config code reads the model through `WMonad.Model`, which exports no
