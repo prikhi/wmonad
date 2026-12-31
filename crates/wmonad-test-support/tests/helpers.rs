@@ -349,66 +349,66 @@ fn waits_a_binary_signal_ends_its_child_by_that_signal() {
     assert_eq!(status.signal(), Some(15), "{status}");
 }
 
-/// A watch on `dir`, for a `wait_on_watch` test.
+/// A scratch folder with a watch on it, and a binary running
+/// `script` in it. The folder stays while the watch does.
 #[track_caller]
-fn watch_on(dir: &std::path::Path) -> rustix::fd::OwnedFd {
+fn watched_binary(script: &str) -> (TempDir, rustix::fd::OwnedFd, Binary) {
+    let scratch = tempfile::tempdir().expect("a folder for the watch");
     let watch = assert_ok!(
         "inotify",
         inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)
     );
     assert_ok!(
         "watch the folder",
-        inotify::add_watch(&watch, dir, WatchFlags::CREATE)
+        inotify::add_watch(&watch, scratch.path(), WatchFlags::CREATE)
     );
-    watch
+    let binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", script]);
+    });
+    (scratch, watch, binary)
+}
+
+/// What a `wait_on_watch` of `binary` that never succeeds, with
+/// `detail` as its last word, failed with.
+#[track_caller]
+fn watch_wait_failure(
+    binary: &mut Binary,
+    wait: Duration,
+    watch: &rustix::fd::OwnedFd,
+    detail: &'static str,
+) -> String {
+    let failed = assert_err!(
+        "the outcome of a watch wait that never succeeds",
+        panic::catch_unwind(panic::AssertUnwindSafe(|| {
+            binary.wait_on_watch(wait, watch, || -> Result<(), String> {
+                Err(detail.to_owned())
+            });
+        }))
+    );
+    assert_some!(
+        "the failure's message, as a text",
+        failed.downcast_ref::<String>()
+    )
+    .clone()
 }
 
 #[test]
 fn waits_a_watch_wait_stops_early_when_its_binary_exits() {
-    let scratch = tempfile::tempdir().expect("a folder for the watch");
-    let watch = watch_on(scratch.path());
-    let mut binary = Binary::spawn("/bin/sh", |command| {
-        command.args(["-c", "echo no-display >&2; exit 3"]);
-    });
-    let failed = assert_err!(
-        "the outcome of a watch wait whose binary exits",
-        panic::catch_unwind(panic::AssertUnwindSafe(|| {
-            binary.wait_on_watch(Duration::from_secs(10), &watch, || -> Result<(), String> {
-                Err("never ready".to_owned())
-            });
-        }))
-    );
-    let message = assert_some!(
-        "the failure's message, as a text",
-        failed.downcast_ref::<String>()
-    )
-    .clone();
+    let (_scratch, watch, mut binary) = watched_binary("echo no-display >&2; exit 3");
+    let message = watch_wait_failure(&mut binary, Duration::from_secs(10), &watch, "never ready");
     assert_contains!("the failure's message", "exit status: 3", &message);
     assert_contains!("the failure's message", "no-display", &message);
 }
 
 #[test]
 fn waits_a_watch_wait_fails_at_its_deadline_with_its_detail_and_stderr() {
-    let scratch = tempfile::tempdir().expect("a folder for the watch");
-    let watch = watch_on(scratch.path());
-    let mut binary = Binary::spawn("/bin/sh", |command| {
-        command.args(["-c", "echo still running >&2; exec sleep 60"]);
-    });
-    let failed = assert_err!(
-        "the outcome of a watch wait that never succeeds",
-        panic::catch_unwind(panic::AssertUnwindSafe(|| {
-            binary.wait_on_watch(
-                Duration::from_millis(200),
-                &watch,
-                || -> Result<(), String> { Err("nothing written".to_owned()) },
-            );
-        }))
+    let (_scratch, watch, mut binary) = watched_binary("echo still running >&2; exec sleep 60");
+    let message = watch_wait_failure(
+        &mut binary,
+        Duration::from_millis(200),
+        &watch,
+        "nothing written",
     );
-    let message = assert_some!(
-        "the failure's message, as a text",
-        failed.downcast_ref::<String>()
-    )
-    .clone();
     assert_contains!(
         "the failure's message",
         "the wait timed out after 200ms",
