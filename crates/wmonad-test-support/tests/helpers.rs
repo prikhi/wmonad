@@ -855,10 +855,11 @@ fn waits_a_handled_signal_returns_once_the_child_has_exited() {
     let mut binary = Binary::spawn("/bin/sh", |command| {
         command.args(["-c", "exec sleep 60"]);
     });
-    assert_ok!(
+    let exited = assert_ok!(
         "SIGTERM to a child that it ends",
         binary.signal_handled(rustix::process::Signal::TERM, Duration::from_secs(10))
     );
+    assert!(exited, "the handled signal's report that the child exited");
     assert_some!(
         "the child's exit after SIGTERM",
         binary.exited_within(Duration::from_secs(10))
@@ -904,9 +905,13 @@ fn waits_a_handled_signal_returns_once_the_thread_sleeps_with_it_clear() {
     // Positive control of the deadline test: the same ignored SIGTERM,
     // but the main thread sleeps.
     let (mut binary, _scratch) = ignoring_term("exec sleep 60");
-    assert_ok!(
+    let exited = assert_ok!(
         "SIGTERM to a sleeping child that ignores it",
         binary.signal_handled(rustix::process::Signal::TERM, Duration::from_secs(10))
+    );
+    assert!(
+        !exited,
+        "the handled signal's report that the child still runs"
     );
     assert_eq!(
         binary.exited_within(Duration::ZERO),

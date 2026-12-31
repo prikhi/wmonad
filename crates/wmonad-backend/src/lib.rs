@@ -4,9 +4,17 @@
 //! carries a `// SAFETY:` comment that says why it is sound.
 //!
 //! It also holds the session's source for SIGINT, SIGTERM and SIGHUP.
-//! Handlers, not a mask, wake it. The first of the three signals ends
-//! the session through its teardown. A second one ends the process at
-//! once, with status 128 plus its number, such as 143 for SIGTERM.
+//! Handlers, not a mask, wake it. Each of the three ends the session
+//! through its teardown when the event loop runs. Only SIGINT arms
+//! the forced exit: a first SIGINT arms it, and a second SIGINT ends
+//! the process at once, with status 130. SIGTERM and SIGHUP never arm
+//! or force it, however many arrive. In a hung start, where the loop
+//! never runs, no session signal ends the session through its
+//! teardown. Among the three, only a second SIGINT ends a hung start
+//! at once. SIGKILL ends it regardless. A SIGQUIT that is not ignored
+//! has no handler and ends it by its default action. Under an ignored
+//! SIGINT, no session signal ends a hung start at once. The rule is
+//! fixed, not a config value (`docs/architecture.md`).
 //!
 //! A signal that the parent left ignored stays ignored, read from
 //! `SigIgn` in `/proc/self/status`. The compositor installs no handler
@@ -29,10 +37,12 @@ use nix::sys::signal::{SigSet, SigmaskHow, Signal, sigprocmask};
 /// and SIGHUP. Each event is the signal's name, such as `"SIGTERM"`.
 ///
 /// Each signal has handlers of its own. One of them writes to one end
-/// of a socket pair, and the source watches the other end. The first
-/// of the three signals only wakes the source. A second one, of any of
-/// the three, ends the process at once with status 128 plus its
-/// number, and skips the teardown.
+/// of a socket pair, and the source watches the other end. Each signal
+/// only wakes the source. Only SIGINT arms the forced exit: a first
+/// SIGINT arms it, and a second SIGINT ends the process at once with
+/// status 130, and skips the teardown. SIGTERM and SIGHUP never arm or
+/// force it, however many arrive. [The crate documentation](crate)
+/// says what ends a hung start.
 ///
 /// A signal that the parent left ignored gets no handler and no event.
 /// It stays ignored for the process and for every child. A child
@@ -69,10 +79,11 @@ struct Watched {
 /// handlers for each signal that the parent did not leave ignored. The
 /// handlers stay installed until the process exits.
 ///
-/// The first of these signals only wakes the source. A second one, of
-/// any of the three, ends the process at once with status 128 plus its
-/// number. A signal that the parent left ignored gets no handler and
-/// stays ignored.
+/// Each of these signals only wakes the source. Only SIGINT arms the
+/// forced exit, and only a second SIGINT ends the process at once with
+/// status 130. SIGTERM and SIGHUP never arm or force it. A signal that
+/// the parent left ignored gets no handler and stays ignored, so under
+/// an ignored SIGINT no session signal ends a hung start at once.
 ///
 /// Making the source clears a block the parent left on these three
 /// signals for the calling thread.
@@ -84,7 +95,7 @@ struct Watched {
 /// unblocked.
 pub fn session_signals() -> Result<SessionSignals, SignalSourceError> {
     let ignored = ignored_signals()?;
-    // One flag for all three, so the first of any arms the exit on each.
+    // One flag for SIGINT only, so its first signal arms the forced exit.
     let armed = Arc::new(AtomicBool::new(false));
     let mut sources = Vec::with_capacity(SESSION_SIGNALS.len());
     for signal in SESSION_SIGNALS {
@@ -162,10 +173,12 @@ impl std::error::Error for SignalSourceError {
     }
 }
 
-/// Watch `signal` with three handlers, run in this order. The first
-/// ends the process with status 128 plus `signal` when `armed` is
-/// set. The second sets `armed`. The third writes to the pair's write
-/// end, and the read end, nonblocking, becomes a `Generic` source.
+/// Watch `signal` with handlers, run in this order. For SIGINT, the
+/// first handler ends the process with status 130 when `armed` is
+/// set, the next handler sets `armed`, and the last writes to the
+/// pair's write end, and the read end, nonblocking, becomes a
+/// `Generic` source. SIGTERM and SIGHUP get only the last handler,
+/// so they only wake the source, however many arrive.
 ///
 /// The handlers' ids are dropped, never unregistered, so the handlers
 /// stay installed until the process exits.
@@ -178,13 +191,19 @@ fn watch(signal: i32, armed: &Arc<AtomicBool>) -> Result<Watched, SignalSourceEr
     let (read, write) = UnixStream::pair().map_err(SignalSourceError)?;
     read.set_nonblocking(true).map_err(SignalSourceError)?;
     // signal-hook runs a signal's handlers in the order they were
-    // installed. The exit goes first, so the first signal finds it
-    // unarmed and then arms it. The ids are dropped, not unregistered:
-    // the handlers stay.
-    let _ =
-        signal_hook::flag::register_conditional_shutdown(signal, 128 + signal, Arc::clone(armed))
-            .map_err(SignalSourceError)?;
-    let _ = signal_hook::flag::register(signal, Arc::clone(armed)).map_err(SignalSourceError)?;
+    // installed. SIGINT's exit goes first, so its first signal finds
+    // it unarmed and then arms it. The ids are dropped, not
+    // unregistered: the handlers stay.
+    if signal == signal_hook::consts::SIGINT {
+        let _ = signal_hook::flag::register_conditional_shutdown(
+            signal,
+            128 + signal,
+            Arc::clone(armed),
+        )
+        .map_err(SignalSourceError)?;
+        let _ =
+            signal_hook::flag::register(signal, Arc::clone(armed)).map_err(SignalSourceError)?;
+    }
     let _ = signal_hook::low_level::pipe::register(signal, write).map_err(SignalSourceError)?;
     Ok(Watched {
         name: name(signal),
@@ -328,11 +347,18 @@ mod tests {
     }
 
     /// Make the source, raise `signal` once, and check that one
-    /// dispatch reports `expected` once. Only one signal is raised in a
-    /// test's process: a second one would end it with 128 plus that
-    /// signal's number.
+    /// dispatch reports `expected` once.
     #[track_caller]
     fn raised_signal_reports_its_name_once(signal: i32, expected: &'static str) {
+        raised_signals_report_their_names(&[(signal, expected)]);
+    }
+
+    /// Make the source, raise each signal in `signals` in turn, and
+    /// dispatch after each raise, checking that the callback reports
+    /// each name in turn. Each sequence is one test, one process
+    /// under nextest: a second SIGINT would end the process.
+    #[track_caller]
+    fn raised_signals_report_their_names(signals: &[(i32, &'static str)]) {
         let mut event_loop = assert_ok!("a new event loop", EventLoop::try_new());
         let mut seen: Vec<&'static str> = Vec::new();
         assert_ok!(
@@ -342,12 +368,16 @@ mod tests {
                 |name, (), data: &mut Vec<&'static str>| data.push(name),
             )
         );
-        assert_ok!("raising the signal", signal_hook::low_level::raise(signal));
-        assert_ok!(
-            "dispatching the raised signal",
-            event_loop.dispatch(Duration::from_secs(1), &mut seen)
-        );
-        assert_eq!(seen, [expected]);
+        let mut expected: Vec<&'static str> = Vec::new();
+        for (signal, name) in signals {
+            assert_ok!("raising the signal", signal_hook::low_level::raise(*signal));
+            assert_ok!(
+                "dispatching the raised signal",
+                event_loop.dispatch(Duration::from_secs(1), &mut seen)
+            );
+            expected.push(name);
+            assert_eq!(seen, expected);
+        }
     }
 
     #[test]
@@ -363,6 +393,54 @@ mod tests {
     #[test]
     fn waits_sigterm_reports_its_name_once() {
         raised_signal_reports_its_name_once(signal_hook::consts::SIGTERM, "SIGTERM");
+    }
+
+    #[test]
+    fn waits_two_sigterms_report_its_name_each_time() {
+        raised_signals_report_their_names(&[
+            (signal_hook::consts::SIGTERM, "SIGTERM"),
+            (signal_hook::consts::SIGTERM, "SIGTERM"),
+        ]);
+    }
+
+    #[test]
+    fn waits_two_sighups_report_its_name_each_time() {
+        raised_signals_report_their_names(&[
+            (signal_hook::consts::SIGHUP, "SIGHUP"),
+            (signal_hook::consts::SIGHUP, "SIGHUP"),
+        ]);
+    }
+
+    #[test]
+    fn waits_sigint_then_sigterm_report_their_names() {
+        raised_signals_report_their_names(&[
+            (signal_hook::consts::SIGINT, "SIGINT"),
+            (signal_hook::consts::SIGTERM, "SIGTERM"),
+        ]);
+    }
+
+    #[test]
+    fn waits_sigint_then_sighup_report_their_names() {
+        raised_signals_report_their_names(&[
+            (signal_hook::consts::SIGINT, "SIGINT"),
+            (signal_hook::consts::SIGHUP, "SIGHUP"),
+        ]);
+    }
+
+    #[test]
+    fn waits_sigterm_then_sigint_report_their_names() {
+        raised_signals_report_their_names(&[
+            (signal_hook::consts::SIGTERM, "SIGTERM"),
+            (signal_hook::consts::SIGINT, "SIGINT"),
+        ]);
+    }
+
+    #[test]
+    fn waits_sighup_then_sigint_report_their_names() {
+        raised_signals_report_their_names(&[
+            (signal_hook::consts::SIGHUP, "SIGHUP"),
+            (signal_hook::consts::SIGINT, "SIGINT"),
+        ]);
     }
 
     #[test]

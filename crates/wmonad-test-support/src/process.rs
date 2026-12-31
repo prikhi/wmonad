@@ -111,13 +111,20 @@ impl Running {
 
     /// Send `signal` to the child, and wait up to `wait` until the
     /// child's main thread has run the signal's handler and sleeps
-    /// again, or the child has exited.
+    /// again, or the child has exited. The result says which: true
+    /// when the child has exited, false when the handler returned
+    /// and the main thread sleeps again. This holds only for a child
+    /// whose main thread sleeps outside the event loop, as a hung
+    /// start does. A running session's main thread sleeps in epoll
+    /// inside its loop, so the wait does not hold there: a second
+    /// send can merge into the first or find the process gone.
     ///
     /// The kernel gives a signal sent to a process to its main thread
     /// when that thread can take it, as a sleeping thread can. While
     /// the first of two sends of one signal is pending, the second
     /// merges into it. While its handler runs, another thread can take
-    /// the second. A wait between the two sends prevents both.
+    /// the second. For a child whose main thread sleeps outside the
+    /// event loop, a wait between the two sends prevents both.
     ///
     /// A read of the child's status can find the signal clear just
     /// before the kernel blocks it for the handler. So the wait ends
@@ -128,30 +135,44 @@ impl Running {
     ///
     /// If sending the signal fails, the status has no state or mask, or
     /// the deadline passes, with the last status read.
-    pub fn signal_handled(&mut self, signal: Signal, wait: Duration) -> io::Result<()> {
+    pub fn signal_handled(&mut self, signal: Signal, wait: Duration) -> io::Result<bool> {
         let path = format!("/proc/{}/status", self.pid()?.as_raw_nonzero());
         self.signal(signal)?;
         let deadline = Instant::now() + wait;
         let mut cleared = false;
+        let mut last_status = String::new();
         loop {
-            // A child that the test reaped has no status at all.
-            let Ok(status) = std::fs::read_to_string(&path) else {
-                return Ok(());
+            let read = match std::fs::read_to_string(&path) {
+                Ok(status) => {
+                    let read = signal_read(&status, signal.as_raw()).ok_or_else(|| {
+                        io::Error::new(
+                            ErrorKind::InvalidData,
+                            format!("no state or mask in {status:?}"),
+                        )
+                    })?;
+                    last_status = status;
+                    read
+                }
+                // A child that the test reaped has no status at all.
+                Err(_) => SignalRead {
+                    clear: false,
+                    asleep: false,
+                    gone: true,
+                },
             };
-            let read = signal_read(&status, signal.as_raw()).ok_or_else(|| {
-                io::Error::new(
-                    ErrorKind::InvalidData,
-                    format!("no state or mask in {status:?}"),
-                )
-            })?;
-            if read.gone || (cleared && read.clear && read.asleep) {
-                return Ok(());
+            if read.gone {
+                return Ok(true);
+            }
+            if cleared && read.clear && read.asleep {
+                return Ok(false);
             }
             cleared |= read.clear;
             if Instant::now() >= deadline {
                 return Err(io::Error::new(
                     ErrorKind::TimedOut,
-                    format!("the handler had not run after {wait:?}; the last status: {status:?}"),
+                    format!(
+                        "the handler had not run after {wait:?}; the last status: {last_status:?}"
+                    ),
                 ));
             }
             std::thread::yield_now();
