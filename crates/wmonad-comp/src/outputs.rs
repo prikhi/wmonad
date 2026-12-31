@@ -19,7 +19,7 @@ pub(crate) fn frame_period(refresh_mhz: i32) -> Duration {
 
 /// `refresh_mhz` when it names a rate, or a made-up output's rate when
 /// it names none.
-pub(crate) fn usable_refresh(refresh_mhz: i32) -> i32 {
+pub(crate) const fn usable_refresh(refresh_mhz: i32) -> i32 {
     if refresh_mhz > 0 {
         refresh_mhz
     } else {

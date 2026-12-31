@@ -143,8 +143,9 @@ impl FailureStreak {
     }
 }
 
-/// A [`FailureStreak`] with a wake that ends each run on time: a
-/// failure arms a [`ClockTimer`] wake for the run's quiet deadline,
+/// A [`FailureStreak`] with a wake that ends each run on time.
+///
+/// A failure arms a [`ClockTimer`] wake for the run's quiet deadline,
 /// so the run ends even when no failure comes after it, and
 /// [`FailureWake::finish`] ends every open run at teardown.
 pub struct FailureWake<D: 'static> {
@@ -381,8 +382,8 @@ mod tests {
             let event_loop: EventLoop<'static, ()> =
                 EventLoop::try_new().expect("make an event loop");
             let wake = FailureWake::new(&event_loop.handle(), Arc::new(clock.clone()));
-            let warned = |hub: &crate::log::Hub| {
-                hub.ring()
+            let warned = |seen: &crate::log::Hub| {
+                seen.ring()
                     .iter()
                     .filter(|record| {
                         let draft = record.draft();

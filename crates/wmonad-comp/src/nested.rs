@@ -15,7 +15,6 @@ use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::winit::{self, WinitEvent, WinitGraphicsBackend};
 use smithay::desktop::space::render_output;
 use smithay::output::Output;
-use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{EventSource, LoopHandle};
 use smithay::reexports::winit::dpi::LogicalSize;
 use smithay::reexports::winit::window::WindowAttributes;
@@ -29,6 +28,7 @@ use crate::outputs::REFRESH_MHZ;
 use crate::protocols::output::output_period;
 use crate::serve::{self, Wiring, serve};
 use crate::state::{Comp, Session};
+use crate::wm::clock_timer::ClockTimer;
 
 /// The variable that names the nested window's mod, such as `alt` or
 /// `super+alt`.
@@ -106,7 +106,10 @@ pub fn run(
         Transform::Flipped180,
         fastest_refresh(desktop_refreshes(&backend)),
     );
-    let failures = Rc::new(FailureWake::new(&handle, wake_clock));
+    let failures = Rc::new(FailureWake::new(
+        &handle,
+        std::sync::Arc::clone(&wake_clock),
+    ));
     let mut drawing = Drawing {
         damage: OutputDamageTracker::from_output(&output),
         bound: false,
@@ -130,6 +133,7 @@ pub fn run(
         backend,
         handle: handle.clone(),
         output: output.clone(),
+        clock: wake_clock,
         due: Rc::new(Cell::new(false)),
         failures: Rc::clone(&failures),
     };
@@ -178,6 +182,8 @@ struct Frames {
     handle: LoopHandle<'static, Session>,
     /// The nested output, whose mode's refresh paces the frames.
     output: Output,
+    /// The clock the next frame is timed on.
+    clock: std::sync::Arc<dyn crate::clock::Clock>,
     /// Whether a timer for the next frame is set already.
     due: Rc<Cell<bool>>,
     /// The draw failures, so a frame that could not be timed logs
@@ -197,6 +203,7 @@ impl Frames {
         let backend = Rc::clone(&self.backend);
         schedule_next_frame(
             &self.handle,
+            &self.clock,
             self.period(),
             &self.due,
             &self.failures,
@@ -207,11 +214,12 @@ impl Frames {
     }
 }
 
-/// Ask for one frame `period` from now through a timer, unless a timer
-/// is asked for already. When the timer cannot be set, the frame is
+/// Ask for one frame `period` from now on `clock`, unless one is
+/// asked for already. When the timer cannot be armed, the frame is
 /// asked for at once and the failure is logged once, counted.
 fn schedule_next_frame<D: 'static, R: Fn() + 'static>(
     handle: &LoopHandle<'static, D>,
+    clock: &std::sync::Arc<dyn crate::clock::Clock>,
     period: Duration,
     due: &Rc<Cell<bool>>,
     failures: &FailureWake<D>,
@@ -222,16 +230,22 @@ fn schedule_next_frame<D: 'static, R: Fn() + 'static>(
     }
     let timed_due = Rc::clone(due);
     let timed = Rc::clone(request);
-    let set = handle.insert_source(Timer::from_duration(period), move |_, (), _| {
+    let due_at = clock.mono().saturating_add(period);
+    let clock_timer = ClockTimer::new(handle, std::sync::Arc::clone(clock), move |_, now| {
+        if now < due_at {
+            return Some(due_at);
+        }
         timed_due.set(false);
         timed();
-        TimeoutAction::Drop
+        None
     });
-    if let Err(err) = set {
-        warn_next_frame(failures, &err.error);
+    if let Err(err) = clock_timer.arm(due_at) {
+        warn_next_frame(failures, &err);
         due.set(false);
         request();
     }
+    // Dropping `clock_timer` keeps the wake: its timer and idle
+    // closures hold the timer's inner state until the check fires.
 }
 
 /// Log a frame that could not be timed, once per run, counted.
@@ -380,7 +394,7 @@ mod tests {
     use std::os::unix::ffi::OsStrExt as _;
     use std::rc::Rc;
     use std::sync::Arc;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use smithay::backend::renderer::damage::OutputDamageTracker;
     use smithay::reexports::calloop::EventLoop;
@@ -614,13 +628,15 @@ mod tests {
     }
 
     #[test]
-    fn waits_a_second_next_frame_ask_waits_for_the_first_timer() {
-        let (mut event_loop, wake, _clock) = wake();
+    fn a_second_next_frame_ask_waits_for_the_first_timer() {
+        let (mut event_loop, wake, clock) = wake();
+        let clock_arc: Arc<dyn Clock> = Arc::new(clock.clone());
         let due = Rc::new(Cell::new(false));
         let requests = Rc::new(Cell::new(0_usize));
         let requesting = Rc::clone(&requests);
         schedule_next_frame(
             &event_loop.handle(),
+            &clock_arc,
             Duration::from_millis(10),
             &due,
             &wake,
@@ -632,6 +648,7 @@ mod tests {
         let requesting_again = Rc::clone(&requests);
         schedule_next_frame(
             &event_loop.handle(),
+            &clock_arc,
             Duration::from_millis(10),
             &due,
             &wake,
@@ -640,16 +657,13 @@ mod tests {
             }),
         );
         assert_eq!(requests.get(), 0, "no frame before its period");
-        event_loop
-            .dispatch(Some(Duration::ZERO), &mut ())
-            .expect("dispatch without waiting");
+        turn(&mut event_loop);
         assert_eq!(requests.get(), 0, "the second ask added no timer");
-        let began = Instant::now();
-        while began.elapsed() < Duration::from_millis(50) {
-            event_loop
-                .dispatch(Some(Duration::from_millis(2)), &mut ())
-                .expect("dispatch until the period passes");
-        }
+        clock.advance(Duration::from_millis(9));
+        turn(&mut event_loop);
+        assert_eq!(requests.get(), 0, "9 ms is not the 10 ms period");
+        clock.advance(Duration::from_millis(1));
+        turn(&mut event_loop);
         assert_eq!(
             requests.get(),
             1,
@@ -658,12 +672,16 @@ mod tests {
         assert!(!due.get(), "the timer cleared the due flag");
         schedule_next_frame(
             &event_loop.handle(),
+            &clock_arc,
             Duration::from_millis(10),
             &due,
             &wake,
             &Rc::new(move || {}),
         );
         assert!(due.get(), "a new timer is set after the first fired");
+        clock.advance(Duration::from_millis(10));
+        turn(&mut event_loop);
+        assert!(!due.get(), "the new timer fired too");
     }
 
     #[test]

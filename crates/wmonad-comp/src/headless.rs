@@ -13,8 +13,7 @@ use std::time::Duration;
 
 use smithay::backend::input::{ButtonState, InputTime, KeyState};
 use smithay::output::Output;
-use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
-use smithay::reexports::calloop::{EventLoop, EventSource, LoopHandle, RegistrationToken};
+use smithay::reexports::calloop::{EventLoop, EventSource, LoopHandle};
 use smithay::reexports::wayland_server::Client;
 use smithay::utils::Transform;
 use tracing::info;
@@ -27,6 +26,7 @@ use crate::outputs::REFRESH_MHZ;
 use crate::protocols::output::output_period;
 use crate::serve::{self, Wiring, serve};
 use crate::state::{ClientState, Comp, Session};
+use crate::wm::clock_timer::ClockTimer;
 use crate::wm::exchange::Agreed;
 use crate::wm::supervisor::WmCommand;
 use crate::wm::tap::Tap;
@@ -38,6 +38,8 @@ const OUTPUT_SIZE: (i32, i32) = (1920, 1080);
 pub struct Headless {
     event_loop: EventLoop<'static, Session>,
     session: Session,
+    /// The clock `run` paces its outputs on.
+    clock: Arc<dyn Clock>,
     next_output: u32,
     control: Option<ControlSocket>,
 }
@@ -72,11 +74,15 @@ impl Headless {
     /// up.
     pub fn with_clock(outputs: u32, clock: impl Clock) -> Result<Self, HeadlessError> {
         let clock: Arc<dyn Clock> = Arc::new(clock);
-        let (event_loop, session) =
-            serve::start(ReservedChords::default(), HeadlessError::Wayland, clock)?;
+        let (event_loop, session) = serve::start(
+            ReservedChords::default(),
+            HeadlessError::Wayland,
+            Arc::clone(&clock),
+        )?;
         let mut headless = Self {
             event_loop,
             session,
+            clock,
             next_output: 1,
             control: None,
         };
@@ -187,6 +193,7 @@ impl Headless {
     /// output by that name is plugged in. Tests that turn the loop with
     /// [`Headless::dispatch`] present through this; a run paces each
     /// output on its own timer and never calls it.
+    #[must_use]
     pub fn present_output(&self, name: &str) -> bool {
         let Some(held) = self
             .session
@@ -373,6 +380,7 @@ impl Headless {
             .collect();
         pace_outputs(
             &handle,
+            &self.clock,
             outputs,
             &Rc::new(|session: &mut Session, output: &Output| {
                 present_output(&session.comp, output)
@@ -384,36 +392,38 @@ impl Headless {
     }
 }
 
-/// Insert one pacing timer per output, at its own mode's period, and
-/// return their tokens. A timer presents its output through `present`,
-/// which returns whether it is still there; a timer whose output is
-/// gone drops itself. A fast output never paces a slower one at its
-/// own rate.
+/// Pace each output on `clock` at its own mode's period, and return
+/// one timer per output. A timer presents its output through
+/// `present`, which returns whether it is still there; a timer whose
+/// output is gone stops. A fast output never paces a slower one at
+/// its own rate.
 fn pace_outputs<D: 'static, P: Fn(&mut D, &Output) -> bool + 'static>(
     handle: &LoopHandle<'static, D>,
+    clock: &Arc<dyn Clock>,
     outputs: Vec<Output>,
     present: &Rc<P>,
-) -> Result<Vec<RegistrationToken>, BackendError> {
-    let mut tokens = Vec::new();
+) -> Result<Vec<ClockTimer<D>>, BackendError> {
+    let mut timers = Vec::new();
     for output in outputs {
         let pacing = output.clone();
         let present = Rc::clone(present);
-        tokens.push(
-            handle
-                .insert_source(
-                    Timer::from_duration(output_period(&output)),
-                    move |_, (), data| {
-                        if present(data, &pacing) {
-                            TimeoutAction::ToDuration(output_period(&pacing))
-                        } else {
-                            TimeoutAction::Drop
-                        }
-                    },
-                )
-                .map_err(|e| BackendError::EventLoop(e.error))?,
-        );
+        let mut next_due = clock.mono().saturating_add(output_period(&output));
+        let timer = ClockTimer::new(handle, Arc::clone(clock), move |data, now| {
+            if now < next_due {
+                return Some(next_due);
+            }
+            if !present(data, &pacing) {
+                return None;
+            }
+            next_due = next_due.saturating_add(output_period(&pacing));
+            Some(next_due)
+        });
+        if let Err(err) = timer.arm(next_due) {
+            return Err(BackendError::EventLoop(err));
+        }
+        timers.push(timer);
     }
-    Ok(tokens)
+    Ok(timers)
 }
 
 /// Present a frame on `output`, when it is still among `comp`'s
@@ -432,14 +442,23 @@ mod tests {
     use std::cell::{Cell, RefCell};
     use std::collections::BTreeMap;
     use std::rc::Rc;
-    use std::time::{Duration, Instant};
+    use std::sync::Arc;
+    use std::time::Duration;
 
     use smithay::output::{Mode, Output};
     use smithay::reexports::calloop::EventLoop;
     use smithay::utils::{Physical, Size, Transform};
 
     use super::{Headless, pace_outputs, present_output};
+    use crate::clock::fake::FakeClock;
     use crate::protocols::output::{output_period, virtual_output};
+
+    #[track_caller]
+    fn turn(event_loop: &mut EventLoop<'static, ()>) {
+        event_loop
+            .dispatch(Some(Duration::ZERO), &mut ())
+            .expect("dispatch");
+    }
 
     /// Outputs added at each of `refreshes`, in order, named
     /// `headless-1` upward, cloned out of a compositor that made them.
@@ -476,12 +495,16 @@ mod tests {
     }
 
     #[test]
-    fn waits_each_output_paces_at_its_own_mode() {
-        let mut event_loop = EventLoop::try_new().expect("make an event loop");
+    fn each_output_paces_at_its_own_mode_on_the_clock() {
+        let clock = FakeClock::default();
+        let clock_arc: Arc<dyn crate::clock::Clock> = Arc::new(clock.clone());
+        let mut event_loop: EventLoop<'static, ()> =
+            EventLoop::try_new().expect("make an event loop");
         let counts: Rc<RefCell<BTreeMap<String, usize>>> = Rc::new(RefCell::new(BTreeMap::new()));
         let heard = Rc::clone(&counts);
-        let tokens = pace_outputs(
+        let timers = pace_outputs(
             &event_loop.handle(),
+            &clock_arc,
             outputs_at(&[144_000, 60_000]),
             &Rc::new(move |(): &mut (), output: &Output| {
                 *heard.borrow_mut().entry(output.name()).or_insert(0) += 1;
@@ -489,39 +512,50 @@ mod tests {
             }),
         )
         .expect("pace the outputs");
-        assert_eq!(tokens.len(), 2, "one timer per output");
-        let began = Instant::now();
-        while began.elapsed() < Duration::from_millis(65) {
-            event_loop
-                .dispatch(Some(Duration::from_millis(2)), &mut ())
-                .expect("dispatch");
+        assert_eq!(timers.len(), 2, "one timer per output");
+        turn(&mut event_loop);
+        assert!(counts.borrow().is_empty(), "no period has passed");
+        clock.advance(Duration::from_millis(65));
+        for _ in 0..20 {
+            turn(&mut event_loop);
+        }
+        {
+            let counts = counts.borrow();
+            assert_eq!(
+                counts.get("headless-1").copied().unwrap_or(0),
+                9,
+                "the 144 Hz output presents at 6.944, 13.888, ..., 62.5 ms"
+            );
+            assert_eq!(
+                counts.get("headless-2").copied().unwrap_or(0),
+                3,
+                "the 60 Hz output presents at 16.667, 33.333 and 50 ms"
+            );
+        }
+        // Positive control: the next 60 Hz period is at 66.667 ms,
+        // before the fast output's next at 69.444 ms.
+        clock.advance(Duration::from_millis(2));
+        for _ in 0..10 {
+            turn(&mut event_loop);
         }
         let counts = counts.borrow();
-        let fast = counts.get("headless-1").copied().unwrap_or(0);
-        let slow = counts.get("headless-2").copied().unwrap_or(0);
-        assert!(
-            fast >= 7,
-            "the 144 Hz output presented {fast} times in 65 ms"
-        );
-        assert!(
-            (1..=4).contains(&slow),
-            "the 60 Hz output presented {slow} times in 65 ms"
-        );
-        assert!(
-            fast > slow + 3,
-            "the fast output outpaced the slow one: {fast} against {slow}"
-        );
+        assert_eq!(counts.get("headless-1").copied().unwrap_or(0), 9);
+        assert_eq!(counts.get("headless-2").copied().unwrap_or(0), 4);
     }
 
     #[test]
-    fn waits_a_pacing_timer_drops_when_its_output_is_gone() {
-        let mut event_loop = EventLoop::try_new().expect("make an event loop");
+    fn a_pacing_timer_stops_when_its_output_is_gone() {
+        let clock = FakeClock::default();
+        let clock_arc: Arc<dyn crate::clock::Clock> = Arc::new(clock.clone());
+        let mut event_loop: EventLoop<'static, ()> =
+            EventLoop::try_new().expect("make an event loop");
         let still_there = Rc::new(Cell::new(true));
         let presented = Rc::new(Cell::new(0_usize));
         let hearing = Rc::clone(&still_there);
         let counting = Rc::clone(&presented);
-        pace_outputs(
+        let timers = pace_outputs(
             &event_loop.handle(),
+            &clock_arc,
             outputs_at(&[144_000]),
             &Rc::new(move |(): &mut (), _: &Output| {
                 if hearing.get() {
@@ -533,26 +567,22 @@ mod tests {
             }),
         )
         .expect("pace the output");
-        let began = Instant::now();
-        while began.elapsed() < Duration::from_millis(25) {
-            event_loop
-                .dispatch(Some(Duration::from_millis(2)), &mut ())
-                .expect("dispatch");
+        assert_eq!(timers.len(), 1, "one timer for one output");
+        clock.advance(Duration::from_millis(20));
+        for _ in 0..10 {
+            turn(&mut event_loop);
         }
-        assert!(
-            presented.get() >= 2,
-            "the output presented {} times while it was there",
-            presented.get()
+        assert_eq!(
+            presented.get(),
+            2,
+            "the output presents at 6.944 and 13.888 ms while it is there"
         );
         still_there.set(false);
-        let before = presented.get();
-        let again = Instant::now();
-        while again.elapsed() < Duration::from_millis(30) {
-            event_loop
-                .dispatch(Some(Duration::from_millis(2)), &mut ())
-                .expect("dispatch");
+        clock.advance(Duration::from_millis(20));
+        for _ in 0..10 {
+            turn(&mut event_loop);
         }
-        assert_eq!(presented.get(), before, "a gone output presents no more");
+        assert_eq!(presented.get(), 2, "a gone output presents no more");
     }
 
     #[test]
