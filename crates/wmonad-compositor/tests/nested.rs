@@ -40,12 +40,14 @@ const WINDOWS: usize = 20;
 /// bound of 1 ms.
 const DRAWS_PER_CYCLE: u64 = 2;
 
-/// How long a start or a reply may take: far above what each takes, and
-/// all of them together below the harness's 30 s for a `waits_` test.
+/// How long a start or a reply may take: far above what each takes. A
+/// hang in one wait leaves the others their usual time, so the hung one
+/// and the exit wait after it end below the harness's 30 s for a
+/// `waits_` test.
 const WAIT: Duration = Duration::from_secs(10);
 
-/// How long a compositor that answered nothing may take to exit and say
-/// why, before the test reads its stderr anyway.
+/// How long a compositor whose wait failed may take to exit and say why,
+/// before the test reads its stderr anyway.
 const EXIT_WAIT: Duration = Duration::from_secs(5);
 
 /// The WM, when the test starts this binary as one; else nothing.

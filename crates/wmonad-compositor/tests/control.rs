@@ -17,8 +17,8 @@ use wmonad_test_support::control::Control;
 /// the harness's 30 s for a `waits_` test, so a stall reports itself.
 const LISTEN_DEADLINE: Duration = Duration::from_secs(10);
 
-/// How long a compositor that answered nothing may take to exit and say
-/// why, before the test reads its stderr anyway.
+/// How long a compositor whose wait failed may take to exit and say why,
+/// before the test reads its stderr anyway.
 const EXIT_WAIT: Duration = Duration::from_secs(5);
 
 #[test]

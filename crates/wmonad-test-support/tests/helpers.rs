@@ -17,6 +17,7 @@ use rustix::fs::inotify::WatchFlags;
 use serde_json::json;
 use tempfile::TempDir;
 use test_assert::{assert_contains, assert_err, assert_ok, assert_one, assert_some, hint};
+use wmonad_comp::headless::Headless;
 use wmonad_comp::log::Clock as _;
 use wmonad_proto::frame;
 use wmonad_proto::generated::log::{Level, LogDirective, LogFilterSet, LogRecord, Threshold};
@@ -387,6 +388,77 @@ fn connect_waiting_failure(binary: &mut Binary, wait: Duration, exit_wait: Durat
     panic_text(panic::catch_unwind(panic::AssertUnwindSafe(|| {
         binary.connect_waiting(&path, wait, exit_wait, String::new)
     })))
+}
+
+#[test]
+fn waits_binary_connect_waiting_returns_a_client_of_a_compositor_that_answers() {
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "exec sleep 60"]);
+    });
+    let dir = assert_ok!("the scratch folder", tempfile::tempdir());
+    let path = dir.path().join("wayland.sock");
+    let listener = assert_ok!("the listening socket", UnixListener::bind(&path));
+    let stop = Arc::new(AtomicBool::new(false));
+    let serving = Arc::clone(&stop);
+    // A headless compositor on a thread of its own answers the one client
+    // the socket takes, until the test is done with it.
+    let server = std::thread::spawn(move || {
+        let mut headless = Headless::new(1).expect("a headless compositor");
+        let (stream, _) = listener.accept().expect("the client's connection");
+        let _inserted = headless.insert_client(stream).expect("the client taken");
+        while !serving.load(Ordering::SeqCst) {
+            headless.dispatch().expect("the compositor's dispatch");
+        }
+    });
+    let client = binary.connect_waiting(
+        &path,
+        Duration::from_secs(10),
+        Duration::from_secs(1),
+        String::new,
+    );
+    let (_, version) = client.seen().global("wl_compositor");
+    stop.store(true, Ordering::SeqCst);
+    drop(client);
+    server.join().expect("the server ran");
+    assert!(version > 0, "the wl_compositor global's version: {version}");
+}
+
+#[test]
+fn waits_binary_ask_waiting_fails_at_the_test_s_line() {
+    // nextest runs each test in a process of its own, so the hook is this
+    // test's alone.
+    let places: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+    let heard = Arc::clone(&places);
+    panic::set_hook(Box::new(move |info| {
+        if let Some(at) = info.location() {
+            heard.lock().expect("the places").push(at.file().to_owned());
+        }
+    }));
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "exec sleep 60"]);
+    });
+    let socket = Listening::start();
+    let mut control = Control::connect(&socket.path);
+    let _held = socket.listener.accept().expect("accept");
+    let outcome = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        binary.ask_waiting(
+            &mut control,
+            r#"{"request":"version"}"#,
+            Duration::from_millis(50),
+            Duration::from_millis(50),
+            String::new,
+        )
+    }));
+    let _hook = panic::take_hook();
+    let _failed = assert_err!("the ask that timed out", outcome);
+    // The wait's own panic, caught, names the helper; the report's names
+    // this file.
+    let places = places.lock().expect("the places").clone();
+    assert_eq!(
+        places.last().map(String::as_str),
+        Some(file!()),
+        "where each panic was, last the report's: {places:?}"
+    );
 }
 
 #[test]
