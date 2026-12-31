@@ -126,7 +126,7 @@ pub enum StartError {
     Exchange(#[from] ExchangeError),
 }
 
-/// Spawn `program` with `args` as the WM, its stdout and stderr where
+/// Spawn `command` as the WM, its stdout and stderr where
 /// `output` says, run its hello as `hello` says, and call `done` once with
 /// how the start ended.
 ///
@@ -342,8 +342,8 @@ pub(super) fn pidfd_of(child: &Child) -> io::Result<OwnedFd> {
 
 /// End the process: SIGTERM now, and SIGKILL once `grace` passes on
 /// `clock`. Whoever watches the process reaps it. A watcher that keeps
-/// the grace cancels it once the process exits; one that drops it lets
-/// a SIGKILL reach the exited process, which takes it without effect.
+/// the grace cancels it once the process exits. A watcher that drops
+/// it lets the SIGKILL reach the exited process, without effect.
 pub(super) fn terminate<D: 'static>(
     handle: &LoopHandle<'static, D>,
     clock: &Arc<dyn Clock>,
@@ -361,13 +361,13 @@ pub(super) fn terminate<D: 'static>(
 }
 
 /// A grace period's signals, due on a clock: `immediate` now, if given,
-/// then `signals` in turn, each once `grace` passes on the clock since
-/// the one before was sent. The clock decides, as it does for the
-/// session's cycle deadlines: a calloop timer only wakes the loop at the
-/// next due time, and a check on each turn of the loop looks at the
-/// clock, so a clock that a test moves fires them too. Without a timer
-/// the process gets SIGKILL now. Whoever watches the process reaps it,
-/// and cancels the grace once it exits.
+/// then `signals` in turn. Each is due once `grace` passes on the clock
+/// after the one before was sent. The clock decides, as it does for the
+/// session's cycle deadlines. A calloop timer only wakes the loop at the
+/// next due time, and a check on each turn of the loop reads the clock.
+/// So a clock that a test moves fires them too. Without a timer, the
+/// process gets SIGKILL now. The grace is the caller's to cancel, as
+/// [`terminate`] says.
 fn arm_grace<D: 'static>(
     handle: &LoopHandle<'static, D>,
     clock: &Arc<dyn Clock>,

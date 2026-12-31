@@ -12,6 +12,7 @@ use std::os::unix::process::ExitStatusExt as _;
 use std::process::ExitStatus;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -336,12 +337,15 @@ fn waits_a_refused_wm_that_ignores_a_late_sigterm_gets_sigkill_a_whole_grace_aft
 
 #[test]
 fn waits_a_refused_wm_that_stays_is_signaled_on_a_loop_only_its_grace_timer_wakes() {
-    // The loop blocks with no timeout, so only the grace's timer can wake
-    // it once the refusal is written: a grace that only a turn of the
-    // loop looked at would never end the start. It runs on the system
-    // clock, as the compositor does.
+    // The loop blocks with no timeout, so once the refusal is written
+    // only the grace's timer can wake it. A grace that only a turn of
+    // the loop looked at would never end the start. A fake clock cannot
+    // move while the loop blocks, so this start runs on the system
+    // clock, as the compositor does, and the test asserts no time.
     let grace = Duration::from_millis(50);
-    let signal = finished(
+    let dispatches = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&dispatches);
+    let failed = finished(
         "the start of a refused WM that stays, on a loop only timers wake",
         move || {
             let times = StartTimes {
@@ -357,12 +361,30 @@ fn waits_a_refused_wm_that_stays_is_signaled_on_a_loop_only_its_grace_timer_wake
             let mut end = None;
             while end.is_none() {
                 event_loop.dispatch(None, &mut end).expect("dispatch");
+                counted.fetch_add(1, Ordering::SeqCst);
             }
-            failed(end.expect("the start ended")).status.signal()
+            failed(end.expect("the start ended"))
         },
-        || "the loop was still asleep, so no timer woke it".to_owned(),
+        || {
+            format!(
+                "{} dispatches with no timeout returned, the start not ended",
+                dispatches.load(Ordering::SeqCst)
+            )
+        },
     );
-    assert_eq!(signal, Some(15), "the signal that ended the refused WM");
+    assert_matches!(
+        "the failed start of a refused WM that stays",
+        &failed,
+        FailedStart {
+            why: StartFailure::Refused(_),
+            ..
+        }
+    );
+    assert_eq!(
+        failed.status.signal(),
+        Some(15),
+        "the signal that ended the refused WM"
+    );
 }
 
 #[test]

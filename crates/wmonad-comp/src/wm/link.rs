@@ -57,9 +57,9 @@ pub(crate) struct WmLink {
     pub(crate) tap: Rc<TapSlot>,
     /// The flight recorder the tap fills, on from the session's start.
     pub(crate) recorder: Rc<Recorder>,
-    /// The compositor's clock: it times the recorder's entries, the
-    /// supervised WMs' session starts, their grace periods and their
-    /// cycles, so a trace's times read against the cycles' `now`.
+    /// The compositor's clock. It times the recorder's entries and the
+    /// supervised WMs' session starts, grace periods and cycles. So a
+    /// trace's times read against the cycles' `now`.
     clock: Arc<dyn Clock>,
     /// Numbers the cycles of every WM that joins, so a cycle's number is
     /// unique in the compositor's session.
