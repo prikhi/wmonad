@@ -21,6 +21,7 @@ use smithay::wayland::selection::primary_selection::PrimarySelectionState;
 use smithay::wayland::shell::xdg::XdgShellState;
 use smithay::wayland::shm::ShmState;
 use smithay::wayland::viewporter::ViewporterState;
+use tracing::{debug, warn};
 
 use crate::chords::ReservedChords;
 use crate::control::Settling;
@@ -178,5 +179,19 @@ pub(crate) struct ClientState {
 
 impl ClientData for ClientState {
     fn initialized(&self, _client_id: ClientId) {}
-    fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {}
+    fn disconnected(&self, client_id: ClientId, reason: DisconnectReason) {
+        match reason {
+            DisconnectReason::ProtocolError(err) => warn!(
+                client = ?client_id,
+                interface = %err.object_interface,
+                object = err.object_id,
+                code = err.code,
+                error = %err.message,
+                "a client broke the protocol and was disconnected"
+            ),
+            DisconnectReason::ConnectionClosed => {
+                debug!(client = ?client_id, "a client disconnected");
+            }
+        }
+    }
 }
