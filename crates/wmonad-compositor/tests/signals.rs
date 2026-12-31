@@ -1,8 +1,10 @@
-//! The real compositor binary, headless, ended by a signal. The test
-//! reads no log: it waits for the socket where the code puts it,
+//! The real compositor binary ended by a signal, headless or nested.
+//! Each test waits for the control socket where the code puts it,
 //! `$XDG_RUNTIME_DIR/wmonad/<display>.sock`, in a runtime directory it
 //! owns, sends a signal, and checks the exit status and the socket's
-//! path.
+//! path. Only the nested session on Xvfb has a session file, which its
+//! test reads as typed records. No test reads the stderr of a headless
+//! compositor, except for a failure's message.
 
 use std::os::unix::net::UnixListener;
 use std::process::ExitStatus;
@@ -11,10 +13,13 @@ use std::time::Duration;
 use rustix::fs::inotify::WatchFlags;
 use rustix::process::Signal;
 use test_assert::{assert_err, assert_ok, assert_some, assert_that, hint};
+use wmonad_comp::log::{Level, Value};
 use wmonad_test_support::binary::Binary;
 use wmonad_test_support::control::Control;
 use wmonad_test_support::fs::watch_folder;
+use wmonad_test_support::log::{field, read_session_log, session_log_file};
 use wmonad_test_support::process::status_mask;
+use wmonad_test_support::xvfb::Xvfb;
 
 /// How long the compositor may take to listen, and then to exit after a
 /// signal. Far above a normal start and exit, and both waits together
@@ -227,6 +232,51 @@ fn waits_a_sighup_the_parent_ignored_stays_ignored() {
         .signal(Signal::TERM)
         .unwrap_or_else(|err| panic!("sending SIGTERM to the compositor: {err}"));
     check_ended("SIGTERM after an ignored SIGHUP", &mut compositor, &path);
+}
+
+/// SIGTERM ends a nested session, in a window on Xvfb, as the quit
+/// chord does: it exits 0, and its control socket is gone. Its session
+/// file ends with the record that it ends on SIGTERM, and then the
+/// teardown's one record, that the control socket was removed.
+#[test]
+fn waits_on_x11_sigterm_ends_the_nested_session_with_its_record_last() {
+    let xvfb = Xvfb::start(LISTEN_DEADLINE);
+    let scratch = assert_ok!("a scratch folder", tempfile::tempdir());
+    let state = scratch.path().join("state");
+    let mut compositor = Binary::spawn(env!("CARGO_BIN_EXE_wmonad-compositor"), |command| {
+        command
+            .arg("--nested")
+            .env("DISPLAY", xvfb.display())
+            .env("XDG_STATE_HOME", &state)
+            .env("LIBGL_ALWAYS_SOFTWARE", "1");
+    });
+
+    let path = compositor.socket(LISTEN_DEADLINE);
+    compositor
+        .signal(Signal::TERM)
+        .unwrap_or_else(|err| panic!("sending SIGTERM to the compositor: {err}"));
+    check_ended("SIGTERM, nested on Xvfb", &mut compositor, &path);
+    let records = read_session_log(&session_log_file(&state));
+    let tail: Vec<(Level, &str, Option<&Value>)> = records
+        .iter()
+        .rev()
+        .take(2)
+        .rev()
+        .map(|draft| {
+            let value = field(draft, "signal").or_else(|| field(draft, "path"));
+            (draft.level, draft.message.as_str(), value)
+        })
+        .collect();
+    let signal = Value::Text("SIGTERM".to_owned());
+    let socket = Value::Text(path.display().to_string());
+    assert_eq!(
+        tail,
+        [
+            (Level::Info, "ending the session on a signal", Some(&signal)),
+            (Level::Info, "control socket removed", Some(&socket)),
+        ],
+        "the session file's last two records, of {records:?}"
+    );
 }
 
 /// Start the headless compositor, send `signal` to it, and check it
