@@ -46,7 +46,18 @@ live list of defaults is `docs/agents/ref/libraries.md`.
 
 ## Evidence
 
-- ADR 0024's Evidence holds for every row it had.
+- Each row ADR 0024 had keeps its evidence in the ADR that added it:
+  - Command line: ADR 0020
+  - Error helpers: ADR 0020
+  - JSON for the control socket: ADR 0020
+  - Child processes in tools: ADR 0020
+  - Unix sockets and system calls: ADR 0020
+  - Regular expressions in tools: ADR 0024
+  - TOML in tools: ADR 0024
+  - Wall time and time zones: ADR 0023
+  - Tests: ADR 0020
+  - Temporary files in tests: ADR 0020
+  - Benchmarks: ADR 0020 for tasty-bench, ADR 0039 for tango-bench
 - serde_json: "Serde provides a powerful way of mapping JSON data into
   Rust data structures largely automatically", for "any structs or enums
   annotated with `#[derive(Deserialize)]`". Of the untyped `Value`: "The
@@ -108,3 +119,5 @@ reads.
 - 2026-12-26: the table of defaults left the ADRs on the owner's ruling
   in the M0 retro. It is now the live list in `docs/agents/ref/libraries.md`,
   where a new need adds its row in a rule-file pull request (#679).
+- 2026-12-30: the Evidence names the ADR that holds each of ADR 0024's
+  rows, in place of saying that ADR 0024's Evidence holds (#726).
