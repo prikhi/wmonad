@@ -318,7 +318,7 @@ fn waits_a_sighup_the_parent_ignored_stays_ignored() {
         r#"{"request":"dump-state"}"#,
         WAIT,
         WAIT,
-        || String::new(),
+        String::new,
     );
     assert_eq!(
         state["reply"], "dump-state",
@@ -368,7 +368,7 @@ fn waits_on_x11_sigterm_ends_a_running_nested_session_with_its_records_last() {
         r#"{"request":"dump-state"}"#,
         WAIT,
         WAIT,
-        || String::new(),
+        String::new,
     );
     assert_eq!(reply["reply"], "dump-state", "the running session's reply");
     compositor

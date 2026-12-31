@@ -25,8 +25,7 @@ fn waits_the_nested_compositor_offers_dmabufs_in_its_renderer_s_formats() {
             .env("LIBGL_ALWAYS_SOFTWARE", "1");
     });
     let socket = compositor.socket(WAIT);
-    let mut client =
-        compositor.connect_waiting(&wayland_socket(&socket), WAIT, WAIT, || String::new());
+    let mut client = compositor.connect_waiting(&wayland_socket(&socket), WAIT, WAIT, String::new);
     let row = ROWS
         .iter()
         .find(|row| row.interface == "zwp_linux_dmabuf_v1")

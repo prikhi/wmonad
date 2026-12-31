@@ -220,10 +220,8 @@ impl Binary {
         extra: impl FnOnce() -> String,
         work: impl FnOnce() -> T,
     ) -> T {
-        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
-            Ok(value) => value,
-            Err(_) => panic!("{}", self.failure_report(exit_wait, extra)),
-        }
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+            .unwrap_or_else(|_| panic!("{}", self.failure_report(exit_wait, extra)))
     }
 
     /// The report for a wait that failed: whether this compositor still

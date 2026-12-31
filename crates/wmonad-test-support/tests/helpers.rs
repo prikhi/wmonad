@@ -303,7 +303,7 @@ fn waits_binary_ask_waiting_returns_the_reply_of_another_thread() {
         r#"{"request":"version"}"#,
         Duration::from_secs(10),
         Duration::from_secs(10),
-        || String::new(),
+        String::new,
     );
     assert_eq!(reply, json!({"reply": "version"}));
     assert_eq!(
@@ -358,7 +358,7 @@ fn waits_binary_ask_waiting_names_a_compositor_that_went_away_and_its_stderr() {
             r#"{"request":"version"}"#,
             Duration::from_secs(10),
             Duration::from_secs(10),
-            || String::new(),
+            String::new,
         )
     })));
     server.join().expect("the server ran");
@@ -383,7 +383,7 @@ fn waits_binary_connect_waiting_names_a_still_running_compositor_and_its_stderr(
             &path,
             Duration::from_millis(200),
             Duration::from_millis(200),
-            || String::new(),
+            String::new,
         )
     })));
     assert_contains!(
@@ -407,7 +407,7 @@ fn waits_binary_connect_waiting_names_a_compositor_that_went_away_and_its_stderr
             &path,
             Duration::from_millis(200),
             Duration::from_secs(10),
-            || String::new(),
+            String::new,
         )
     })));
     assert_contains!(
