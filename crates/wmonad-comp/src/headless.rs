@@ -412,7 +412,7 @@ fn output_period(output: &Output) -> Duration {
 mod tests {
     use std::time::Duration;
 
-    use smithay::output::{Mode, Output, PhysicalProperties, Subpixel};
+    use smithay::output::Mode;
     use smithay::utils::{Physical, Size};
 
     use super::{Headless, output_period};
@@ -436,28 +436,25 @@ mod tests {
     }
 
     #[test]
-    fn an_output_with_no_usable_mode_paces_at_a_made_up_rate() {
-        let bare = Output::new(
-            "bare".to_owned(),
-            PhysicalProperties {
-                size: (0, 0).into(),
-                subpixel: Subpixel::Unknown,
-                make: "wmonad".into(),
-                model: "virtual".into(),
-                serial_number: String::new(),
-            },
-        );
-        assert_eq!(output_period(&bare), Duration::from_nanos(16_666_666));
-        // Positive control: a mode naming no rate paces the same way.
-        bare.change_current_state(
-            Some(Mode {
-                size: Size::<i32, Physical>::from((1920, 1080)),
-                refresh: 0,
-            }),
-            None,
-            None,
-            None,
-        );
-        assert_eq!(output_period(&bare), Duration::from_nanos(16_666_666));
+    fn an_output_with_no_usable_rate_paces_at_a_made_up_rate() {
+        let mut headless = Headless::new(0).expect("headless");
+        headless.add_output_at(144_000);
+        let output = headless.session.comp.outputs[0].output.clone();
+        for bad in [0, -120_000] {
+            output.change_current_state(
+                Some(Mode {
+                    size: Size::<i32, Physical>::from((1920, 1080)),
+                    refresh: bad,
+                }),
+                None,
+                None,
+                None,
+            );
+            assert_eq!(
+                output_period(&output),
+                Duration::from_nanos(16_666_666),
+                "a mode at {bad} mHz paces at a made-up rate"
+            );
+        }
     }
 }

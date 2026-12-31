@@ -11,7 +11,7 @@ use wayland_protocols::wp::presentation_time::client::wp_presentation;
 use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wmonad_comp::headless::Headless;
 use wmonad_comp::protocols::{Backends, ROWS, Row, Scope};
-use wmonad_test_support::client::{Client, Clipboard, Primary, Selection};
+use wmonad_test_support::client::{Client, Clipboard, DrawnWindow, Primary, Selection};
 
 /// The MIME type the tests' selections offer.
 const TEXT: &str = "text/plain;charset=utf-8";
@@ -253,6 +253,21 @@ fn a_popup_lands_where_its_positioner_says_and_moves_when_repositioned() {
     assert_eq!(client.seen().popup_repositions, [7]);
 }
 
+/// Ask `window` for presentation feedback, draw its next frame, and
+/// present it once, handing the client what came back.
+fn present_once(
+    headless: &mut Headless,
+    client: &mut Client,
+    presentation: &wp_presentation::WpPresentation,
+    window: &DrawnWindow,
+) {
+    let _feedback = presentation.feedback(&window.surface, &client.queue_handle(), ());
+    client.draw_next_frame(window);
+    client.exchange(headless);
+    headless.present_frames();
+    client.exchange(headless);
+}
+
 /// An output's refresh reaches clients twice: in its `wl_output` mode,
 /// and as the refresh period of the presentation feedback of a frame on it.
 #[test]
@@ -265,11 +280,7 @@ fn an_output_s_refresh_reaches_its_mode_and_its_frames_presentation_feedback() {
         let _outputs = client.bind_outputs();
         let presentation: wp_presentation::WpPresentation = client.bind("wp_presentation");
         let window = client.open_drawn_window_in(&mut headless, (640, 480));
-        let _feedback = presentation.feedback(&window.surface, &client.queue_handle(), ());
-        client.draw_next_frame(&window);
-        client.exchange(&mut headless);
-        headless.present_frames();
-        client.exchange(&mut headless);
+        present_once(&mut headless, &mut client, &presentation, &window);
         let heard = assert_one!(
             "the output the client heard of",
             &client.seen().outputs_heard
@@ -299,12 +310,8 @@ fn each_output_presents_its_frames_at_its_own_rate() {
     let mut client = Client::connect(&mut headless);
     let presentation: wp_presentation::WpPresentation = client.bind("wp_presentation");
     let window = client.open_drawn_window_in(&mut headless, (640, 480));
-    let _feedback = presentation.feedback(&window.surface, &client.queue_handle(), ());
-    client.draw_next_frame(&window);
-    client.exchange(&mut headless);
     let frames_before = client.seen().frames;
-    headless.present_frames();
-    client.exchange(&mut headless);
+    present_once(&mut headless, &mut client, &presentation, &window);
     assert_eq!(
         client.seen().frames,
         frames_before + 2,
@@ -320,11 +327,7 @@ fn each_output_presents_its_frames_at_its_own_rate() {
     // With the first output gone the window's primary is the second
     // output, and its feedback is at that output's period.
     assert!(headless.remove_output("headless-1"));
-    let _second_feedback = presentation.feedback(&window.surface, &client.queue_handle(), ());
-    client.draw_next_frame(&window);
-    client.exchange(&mut headless);
-    headless.present_frames();
-    client.exchange(&mut headless);
+    present_once(&mut headless, &mut client, &presentation, &window);
     let second = assert_some!(
         "the feedback of the window on the second output",
         client.seen().presented_frames.get(1)

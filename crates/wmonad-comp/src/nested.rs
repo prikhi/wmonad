@@ -399,10 +399,9 @@ fn redraw(
 mod tests {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt as _;
-    use std::sync::{Arc, Mutex, PoisonError};
+    use std::sync::Arc;
     use std::time::Duration;
 
-    use jiff::Timestamp;
     use smithay::reexports::calloop::EventLoop;
     use tracing_subscriber::Layer as _;
     use tracing_subscriber::layer::SubscriberExt as _;
@@ -410,29 +409,10 @@ mod tests {
     use super::{FailureWake, chords_from, fastest_refresh};
     use crate::chords::{ModError, Mods, ReservedChords};
     use crate::clock::Clock;
+    use crate::clock::fake::FakeClock;
     use crate::error::NestedModError;
     use crate::log::{Directives, Draft, Hub, HubLayer, Level, LiveFilter, Value};
     use crate::outputs::frame_period;
-
-    /// A clock tests move by hand, sharing one time through clones.
-    #[derive(Clone, Debug, Default)]
-    struct FakeClock(Arc<Mutex<Duration>>);
-
-    impl FakeClock {
-        fn advance(&self, by: Duration) {
-            *self.0.lock().unwrap_or_else(PoisonError::into_inner) += by;
-        }
-    }
-
-    impl Clock for FakeClock {
-        fn mono(&self) -> Duration {
-            *self.0.lock().unwrap_or_else(PoisonError::into_inner)
-        }
-
-        fn wall(&self) -> Timestamp {
-            Timestamp::UNIX_EPOCH
-        }
-    }
 
     /// An event loop, a wake on `clock`, and the clock tests move.
     fn wake() -> (EventLoop<'static, ()>, FailureWake<()>, FakeClock) {
@@ -463,8 +443,7 @@ mod tests {
         draft
             .fields
             .iter()
-            .find(|(known, _)| known == name)
-            .map(|(_, value)| value)
+            .find_map(|(known, value)| (known == name).then_some(value))
     }
 
     /// The drafts of the runs `hub` has logged as ended.

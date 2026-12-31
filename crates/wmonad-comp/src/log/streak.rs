@@ -133,36 +133,11 @@ impl FailureStreak {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex, PoisonError};
+    use std::sync::Arc;
     use std::time::Duration;
 
-    use jiff::Timestamp;
-
     use super::{FailureStreak, StreakEnded};
-    use crate::clock::Clock;
-
-    /// A clock tests move by hand, sharing one time through clones. A
-    /// local one, not test-support's: a unit test in this crate sees a
-    /// second copy of the crate under test, so test-support's clock
-    /// implements the other copy's `Clock`.
-    #[derive(Clone, Debug, Default)]
-    struct FakeClock(Arc<Mutex<Duration>>);
-
-    impl FakeClock {
-        fn advance(&self, by: Duration) {
-            *self.0.lock().unwrap_or_else(PoisonError::into_inner) += by;
-        }
-    }
-
-    impl Clock for FakeClock {
-        fn mono(&self) -> Duration {
-            *self.0.lock().unwrap_or_else(PoisonError::into_inner)
-        }
-
-        fn wall(&self) -> Timestamp {
-            Timestamp::UNIX_EPOCH
-        }
-    }
+    use crate::clock::fake::FakeClock;
 
     fn streak() -> (FailureStreak, FakeClock) {
         let clock = FakeClock::default();

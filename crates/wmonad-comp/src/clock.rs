@@ -59,3 +59,35 @@ impl Clock for Arc<dyn Clock> {
         (**self).wall()
     }
 }
+
+/// A clock tests move by hand, shared through clones. Unit tests in
+/// this crate use it instead of a second copy of test-support's.
+#[cfg(test)]
+pub(crate) mod fake {
+    use std::sync::{Arc, Mutex, PoisonError};
+    use std::time::Duration;
+
+    use jiff::Timestamp;
+
+    use super::Clock;
+
+    /// A clock tests move by hand, sharing one time through clones.
+    #[derive(Clone, Debug, Default)]
+    pub(crate) struct FakeClock(Arc<Mutex<Duration>>);
+
+    impl FakeClock {
+        pub(crate) fn advance(&self, by: Duration) {
+            *self.0.lock().unwrap_or_else(PoisonError::into_inner) += by;
+        }
+    }
+
+    impl Clock for FakeClock {
+        fn mono(&self) -> Duration {
+            *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+
+        fn wall(&self) -> Timestamp {
+            Timestamp::UNIX_EPOCH
+        }
+    }
+}
