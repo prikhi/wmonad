@@ -52,9 +52,11 @@ spec leave an output out decides what an output with no tag shows.
 holds its focus. The pointer is the one marked entry of the output's
 views, behind a module whose exports cannot leave it on a tag the output
 does not show. The model stores no window and no history for it. The
-output's focused window is the pointed tag's own focus. These rules move
-it. Each names its source: an owner's comment on #47, the architecture,
-or a ruling it follows from.
+output's focused window is the pointed tag's own focus. When that tag
+holds no window, it is the focus of the first shown tag in the view
+order that has one. So an output that shows a window always has a focused window,
+an invariant the owner ruled on 2026-12-31. These rules move the
+pointer and the focus. Each names its source on #47.
 
 - Viewing a tag alone points at that tag, the one the output shows. A
   tag that joins the view leaves the pointer where it is (8113567071).
@@ -62,31 +64,28 @@ or a ruling it follows from.
   (8113617810, 8206903576): the pointed tag if that holds the window,
   else the first shown tag in the config's view order that does
   (8206746956).
-- A tag that leaves the view and is not pointed changes nothing else.
-  When the pointed tag leaves and the focused window is still shown, the
-  window keeps the focus. Else the config's refocus choice picks the
-  shown window that takes it: by default, the one now under the middle
-  of where the focused window was. With no window shown, the output
-  points at the first shown tag in the view order (8108918959,
-  8112983101, 8240270960, 8240381243).
+- One rule covers the focused window leaving the screen, whichever way:
+  a close, a move, a toggle or a tag leaving the view. While another
+  shown tag holds the window, it keeps the focus. Else another shown
+  window takes it. After a close, a move or a toggle, the departure
+  choice picks as if one tag held every window the output shows, in the
+  order it shows them (8206903576, 8240214175). After a tag leaves, the
+  config's refocus choice picks: by default, the window now under the
+  middle of where the focused one was (8108918959, 8112983101,
+  8240270960, 8240381243). With no window shown, the output points at
+  the first shown tag in the view order. The owner confirmed this one
+  rule on 2026-12-31.
 - A new window that no rule places lands on the pointed tag by default
-  (8113617810). A window that a move or a toggle brings to a shown tag,
-  with an arrival that takes the focus, takes the output's focus as a new
-  one does. That follows from the rule for a window that takes the focus.
-- A close passes the output's focus as if one tag held every window the
-  output shows, in the order it shows them (8206903576, 8240214175). A
-  focused window that leaves the view by a move, a toggle or a close on
-  one tag passes the focus as a close does. While another shown tag holds
-  it, it keeps the focus. That follows from the close rule and from
-  8240381243.
-- A focus step goes through the shown windows in the same order
-  (8240214175). From no focused window it takes the first shown window
-  going forward and the last going backward, which follows from that
-  ruling.
+  (8113617810). A window that comes to a tag with an arrival that takes
+  the focus takes that tag's focus, so viewing the tag focuses it. It
+  takes the output's focus too when the output shows the tag. An output's focused
+  window that moves takes the focus where it lands, on another output
+  too. The owner confirmed both on 2026-12-31.
+- A focus step goes through the shown windows in the order the output
+  shows them (8240214175).
 - In a layout that stacks, the output's focused window is on top, as the
   architecture's stacking rule says. Any other window there would leave
-  the focus on a window nobody sees. With no focused window, the first
-  shown window is on top, the one a step forward would take.
+  the focus on a window nobody sees.
 
 The landing, the refocus choice and the view order are config values
 (ADR 0015). The rest is fixed, because it is what an output's focus
