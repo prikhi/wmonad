@@ -110,8 +110,8 @@ impl<D: 'static> ClockTimer<D> {
     }
 
     /// Stop the timer: no check runs, and no timer wakes the loop. A
-    /// check already queued for the loop's next turn runs once more
-    /// and stops there.
+    /// check already queued for the loop's next turn does not run
+    /// after a cancel.
     pub fn cancel(&self) {
         let (handle, timer) = {
             let mut inner = self.inner.borrow_mut();
@@ -342,6 +342,22 @@ mod tests {
         timer.arm(due).expect("arm the timer");
         event_loop.dispatch(None, &mut ()).expect("dispatch");
         assert_eq!(fires.borrow().len(), 1);
+    }
+
+    #[test]
+    fn a_check_after_cancel_runs_nothing() {
+        let event_loop = EventLoop::try_new().expect("make an event loop");
+        let clock = SyncArc::new(ManualClock::default());
+        let calls = Rc::new(std::cell::Cell::new(0_usize));
+        let counting = Rc::clone(&calls);
+        let timer = ClockTimer::new(&event_loop.handle(), arc_clock(&clock), move |(), _| {
+            counting.set(counting.get() + 1);
+            Some(Duration::from_secs(1))
+        });
+        timer.arm(Duration::from_secs(1)).expect("arm the timer");
+        timer.cancel();
+        timer.check(&mut ());
+        assert_eq!(calls.get(), 0, "checks after a cancel");
     }
 
     #[test]
