@@ -28,6 +28,7 @@ import Data.Int (Int64)
 import Data.Kind (Type)
 import Data.Text (Text)
 import Data.Word (Word32, Word64)
+import WMonad.Protocol.Generated.Input qualified as Input
 import WMonad.Protocol.Generated.Outputs qualified as Outputs
 import WMonad.Protocol.Generated.Windows qualified as Windows
 import WMonad.Protocol.Wire qualified as Wire
@@ -269,26 +270,30 @@ data ManageStart = ManageStart
     (docs\/architecture.md section 4.4). The WM reads it after the cycle\'s
     events. Absent in every later cycle.
     -}
+    , manageStartPointer :: !(Maybe Input.Point)
+    -- ^ Where the pointer is when the cycle starts.
     }
     deriving stock (Eq, Show)
 
 instance Wire.Wire ManageStart where
     encodeWire value =
-        Wire.mapHeader (2 + Wire.present (manageStartEvents value) + Wire.present (manageStartSavedState value))
+        Wire.mapHeader (2 + Wire.present (manageStartEvents value) + Wire.present (manageStartSavedState value) + Wire.present (manageStartPointer value))
             <> Wire.field 1 (manageStartSeq value)
             <> Wire.field 2 (manageStartNow value)
             <> Wire.nonEmptyField 3 (manageStartEvents value)
             <> Wire.optionalField 4 (manageStartSavedState value)
+            <> Wire.optionalField 5 (manageStartPointer value)
     decodeWire = do
-        ManageStartSlots s1 s2 s3 s4 <- Wire.entries (ManageStartSlots Nothing Nothing Nothing Nothing) $ \slots@(ManageStartSlots a1 a2 a3 a4) key -> case key of
-            1 -> (\value -> ManageStartSlots value a2 a3 a4) <$> Wire.set "ManageStart" 1 a1 Wire.decodeWire
-            2 -> (\value -> ManageStartSlots a1 value a3 a4) <$> Wire.set "ManageStart" 2 a2 Wire.decodeWire
-            3 -> (\value -> ManageStartSlots a1 a2 value a4) <$> Wire.set "ManageStart" 3 a3 Wire.decodeWire
-            4 -> ManageStartSlots a1 a2 a3 <$> Wire.set "ManageStart" 4 a4 Wire.decodeWire
+        ManageStartSlots s1 s2 s3 s4 s5 <- Wire.entries (ManageStartSlots Nothing Nothing Nothing Nothing Nothing) $ \slots@(ManageStartSlots a1 a2 a3 a4 a5) key -> case key of
+            1 -> (\value -> ManageStartSlots value a2 a3 a4 a5) <$> Wire.set "ManageStart" 1 a1 Wire.decodeWire
+            2 -> (\value -> ManageStartSlots a1 value a3 a4 a5) <$> Wire.set "ManageStart" 2 a2 Wire.decodeWire
+            3 -> (\value -> ManageStartSlots a1 a2 value a4 a5) <$> Wire.set "ManageStart" 3 a3 Wire.decodeWire
+            4 -> (\value -> ManageStartSlots a1 a2 a3 value a5) <$> Wire.set "ManageStart" 4 a4 Wire.decodeWire
+            5 -> ManageStartSlots a1 a2 a3 a4 <$> Wire.set "ManageStart" 5 a5 Wire.decodeWire
             _ -> slots <$ Wire.skip
         v1 <- Wire.required "ManageStart" "seq" 1 s1
         v2 <- Wire.required "ManageStart" "now" 2 s2
-        pure ManageStart{manageStartSeq = v1, manageStartNow = v2, manageStartEvents = Wire.orEmpty s3, manageStartSavedState = s4}
+        pure ManageStart{manageStartSeq = v1, manageStartNow = v2, manageStartEvents = Wire.orEmpty s3, manageStartSavedState = s4, manageStartPointer = s5}
 
 -- | The fields of 'ManageStart' read so far, while its map is read.
 type ManageStartSlots :: Type
@@ -298,6 +303,7 @@ data ManageStartSlots
         !(Maybe Word64)
         !(Maybe [Event])
         !(Maybe ByteString)
+        !(Maybe Input.Point)
 
 instance Wire.Framed ManageStart where
     frameType _ = 5
@@ -315,6 +321,10 @@ data Event
       EventClockChanged !ClockChanged
     | -- | A window\'s title or app id changed.
       EventWindowChanged !Windows.Changed
+    | -- | The user moved the pointer into a window.
+      EventPointerEntered !Input.Entered
+    | -- | The user pressed a pointer button on a window.
+      EventPointerClicked !Input.Clicked
     deriving stock (Eq, Show)
 
 instance Wire.Wire Event where
@@ -323,12 +333,16 @@ instance Wire.Wire Event where
     encodeWire (EventWindowClosed value) = Wire.variant 3 value
     encodeWire (EventClockChanged value) = Wire.variant 4 value
     encodeWire (EventWindowChanged value) = Wire.variant 5 value
+    encodeWire (EventPointerEntered value) = Wire.variant 6 value
+    encodeWire (EventPointerClicked value) = Wire.variant 7 value
     decodeWire = Wire.union "Event" $ \case
         1 -> Just (EventOutputConnected <$> Wire.decodeWire)
         2 -> Just (EventWindowOpened <$> Wire.decodeWire)
         3 -> Just (EventWindowClosed <$> Wire.decodeWire)
         4 -> Just (EventClockChanged <$> Wire.decodeWire)
         5 -> Just (EventWindowChanged <$> Wire.decodeWire)
+        6 -> Just (EventPointerEntered <$> Wire.decodeWire)
+        7 -> Just (EventPointerClicked <$> Wire.decodeWire)
         _ -> Nothing
 
 instance Wire.Since Event where
@@ -337,6 +351,8 @@ instance Wire.Since Event where
     since (EventWindowClosed _) = 0
     since (EventClockChanged _) = 0
     since (EventWindowChanged _) = 1
+    since (EventPointerEntered _) = 3
+    since (EventPointerClicked _) = 3
 
 -- | One manage cycle\'s commands, from the WM.
 type ManageFinish :: Type
@@ -388,22 +404,32 @@ data Command
       CommandSetBorder !Windows.SetBorder
     | -- | Put a window above the other windows of its output.
       CommandRaise !Windows.Raise
+    | -- | Give the keyboard to a window, or to no window.
+      CommandFocus !Input.Focus
+    | -- | Move the pointer.
+      CommandWarpPointer !Input.WarpPointer
     deriving stock (Eq, Show)
 
 instance Wire.Wire Command where
     encodeWire (CommandSetGeometry value) = Wire.variant 1 value
     encodeWire (CommandSetBorder value) = Wire.variant 2 value
     encodeWire (CommandRaise value) = Wire.variant 3 value
+    encodeWire (CommandFocus value) = Wire.variant 4 value
+    encodeWire (CommandWarpPointer value) = Wire.variant 5 value
     decodeWire = Wire.union "Command" $ \case
         1 -> Just (CommandSetGeometry <$> Wire.decodeWire)
         2 -> Just (CommandSetBorder <$> Wire.decodeWire)
         3 -> Just (CommandRaise <$> Wire.decodeWire)
+        4 -> Just (CommandFocus <$> Wire.decodeWire)
+        5 -> Just (CommandWarpPointer <$> Wire.decodeWire)
         _ -> Nothing
 
 instance Wire.Since Command where
     since (CommandSetGeometry _) = 0
     since (CommandSetBorder _) = 0
     since (CommandRaise _) = 0
+    since (CommandFocus _) = 3
+    since (CommandWarpPointer _) = 3
 
 -- | One major version and the highest minor of it the WM speaks.
 type HelloVersion :: Type

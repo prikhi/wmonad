@@ -23,6 +23,8 @@ module WMonad.Core (
     -- * Running
     update,
     commands,
+    focusOf,
+    answerWarp,
     Shown (..),
     shownOn,
     hidingOf,
@@ -44,6 +46,7 @@ import WMonad.Core.Layout (
     Frame (frameBorder, frameRect),
     Layout,
     LayoutName,
+    Point,
     Rect,
     Shape (Stacks),
     Tiling,
@@ -54,7 +57,7 @@ import WMonad.Core.Layout (
     smartBorders,
     tall,
  )
-import WMonad.Core.Log (Field (Field), Level (Warn), LogW, Value (TextValue, WindowValue), logWith, target)
+import WMonad.Core.Log (Field (Field), Level (Debug, Warn), LogW, Value (TextValue, WindowValue), logWith, target)
 import WMonad.Core.Model (
     Arrival,
     ChangePropsError (ChangePropsUnknownWindow),
@@ -75,12 +78,16 @@ import WMonad.Core.Model (
     defaultArrival,
     defaultConnection,
     focusNeighbor,
+    focusShown,
+    focusedOutput,
     landPointed,
     layoutOn,
     openWindow,
     outputFocus,
     outputIds,
     placeWaiting,
+    pointerAt,
+    propsOf,
     rectOf,
     refocusUnder,
     removeWindow,
@@ -93,6 +100,16 @@ import WMonad.Core.Model (
 import WMonad.Core.Model.Saved (SavedError (UnknownVersion, Unreadable), readSaved, restoreSaved, saveModel)
 import WMonad.Core.Model.Tag (OutputId, TagName, defaultTagNames)
 import WMonad.Core.Model.Window (WindowId, WindowProps)
+import WMonad.Core.Pointer (
+    FocusClick (ClickPasses),
+    FocusStyle (focusStyleFocuses),
+    PointerKind (Clicked, Entered),
+    Pointing (Pointing, pointingKind, pointingProps),
+    Warp (warpPick),
+    Warping (Warping, warpingOutputChanged, warpingPointer, warpingTo),
+    focusOnEnter,
+    noWarp,
+ )
 import WMonad.Core.Random (Seed)
 import WMonad.Core.Time (Time (Time))
 
@@ -130,13 +147,21 @@ data Config = Config
     -- ^ Whose order comes first when an output shows several tags.
     , configTags :: !(NonEmpty TagName)
     -- ^ The tags every output gets, in the order the bar shows them.
+    , configFocusStyle :: !FocusStyle
+    -- ^ Which of the user's pointer moves and clicks give their window the focus.
+    , configFocusClick :: !FocusClick
+    -- ^ Whether a click on a window that does not have the focus reaches its program.
+    , configWarp :: !Warp
+    -- ^ Where the pointer goes when the focus moves without it.
     }
     deriving stock (Show)
 
 {- | The settings with no changes: the tall layout, smart borders, tags @1@
 to @9@, a new window on the tag that holds the output's focus, a leaving
-window's focus passed to its neighbor, and the focus that leaves the
-screen with its tag passed to the window now where it was.
+window's focus passed to its neighbor, the focus that leaves the
+screen with its tag passed to the window now where it was, the focus
+on the window the pointer enters or the user clicks, the click that
+focuses a window passed to its program, and no pointer warp.
 -}
 defaultConfig :: Config
 defaultConfig =
@@ -152,6 +177,9 @@ defaultConfig =
         , configOutputOrder = byListed []
         , configViewOrder = byShownOrder
         , configTags = defaultTagNames
+        , configFocusStyle = focusOnEnter
+        , configFocusClick = ClickPasses
+        , configWarp = noWarp
         }
 
 -- | One event from the compositor, with the time it happened.
@@ -181,6 +209,10 @@ data EventKind
       this WM's first cycle, after the cycle's other events.
       -}
       StateRestored !ByteString
+    | -- | The user moved the pointer into a window.
+      PointerEntered !WindowId
+    | -- | The user pressed a pointer button on a window.
+      PointerClicked !WindowId
     deriving stock (Eq, Show)
 
 -- | A command for the compositor.
@@ -192,6 +224,12 @@ data Effect
       SetBorder !WindowId !Bool
     | -- | Put a window above the other windows of its output.
       Raise !WindowId
+    | {- | Give the keyboard to a window, or to no window, and say what a
+      click on another window does.
+      -}
+      Focus !(Maybe WindowId) !FocusClick
+    | -- | Move the pointer to a point in the layout of the outputs.
+      WarpPointer !Point
     deriving stock (Eq, Show)
 
 {- | Apply one event. A new window opens on the focused output's viewed
@@ -201,8 +239,12 @@ and lands the same way once an output connects (ADR 0033). A window that
 opens with the id of one the model holds changes nothing, and makes a
 warning record under @wm.core@. A window's new props replace its old ones,
 and a change to a window the model does not hold changes nothing, with a
-warning record under @wm.core@. The records are made under the session's
-log filter, and the filter never changes the model or the commands.
+warning record under @wm.core@. A pointer enter or click gives its
+window the focus when the config's 'FocusStyle' says so; an enter or a
+click on a window the model does not show changes nothing, with a debug
+record. A step asks for no warp: 'answerWarp' gives a whole answer's. The
+records are made under the session's log filter, and the filter never
+changes the model or the commands.
 -}
 update :: Config -> Event -> Model -> LogW (Model, [Effect])
 update config (Event now kind) model = do
@@ -229,7 +271,18 @@ apply config kind model = case kind of
         Left (ChangePropsUnknownWindow unknown) -> do
             logWith Warn (target "wm.core") [Field "window" (WindowValue unknown)] "a window the model does not hold changed its props; the model is unchanged"
             pure model
+    PointerEntered window -> pointed Entered window
+    PointerClicked window -> pointed Clicked window
   where
+    pointed pointer window = case propsOf window model of
+        Nothing -> unshown window
+        Just props
+            | not (focusStyleFocuses (configFocusStyle config) Pointing{pointingKind = pointer, pointingProps = props}) -> pure model
+            | snd (focusOf config model) == Just window -> pure model
+            | otherwise -> either (const (unshown window)) pure (focusShown (configViewOrder config) window model)
+    unshown window = do
+        logWith Debug (target "wm.core") [Field "window" (WindowValue window)] "the pointer met a window the model does not show; the focus stays"
+        pure model
     -- The primary output takes the focus when it connects, whatever the connection says.
     primaryTakes output connection
         | outputOrderPrimary (configOutputOrder config) == Just output = connection{connectionFocus = True}
@@ -239,11 +292,65 @@ apply config kind model = case kind of
 answer gives them: absolute, so they say where everything is.
 -}
 commands :: Config -> Model -> [Effect]
-commands config model = concat [onOutput (shownOn config model output rect) | output <- outputIds model, Just rect <- [rectOf output model]]
+commands config model = Focus (snd (focusOf config model)) (configFocusClick config) : concat [onOutput (shownOn config model output rect) | output <- outputIds model, Just rect <- [rectOf output model]]
   where
     onOutput shown =
         concat [[SetGeometry window (frameRect frame), SetBorder window (frameBorder frame)] | (window, frame) <- shownFrames shown]
             <> [Raise top | Just top <- [shownRaised shown]]
+
+{- | The focused output, if an output is connected, and its focused window,
+if it shows one.
+-}
+focusOf :: Config -> Model -> (Maybe OutputId, Maybe WindowId)
+focusOf config model = (output, output >>= \focused -> outputFocus (configViewOrder config) focused model)
+  where
+    output = focusedOutput model
+
+{- | The warp of a cycle's answer, if the config's 'Warp' picks one: from
+the model the cycle started with, and each step that ran, in order, with
+its event and the model after it. A warp is not absolute, so an answer
+carries one at most.
+
+The focus is measured from where it was when the cycle started to where
+it is at its end, so a step that moves the focus to another output is
+never undone by a later step on that output. A pointer enter or click
+that moved the focus left the pointer where the user put it, so the
+measure starts again after it. A cycle with a restored state, or with
+the session's start, never warps. The warp sees where the pointer is,
+the focused window's rectangle, or the focused output's when that shows
+no window, and whether the focused output changed.
+-}
+answerWarp :: Config -> Model -> [(EventKind, Model)] -> Maybe Effect
+answerWarp config start = go (Just start) start
+  where
+    go from end [] = from >>= \before -> warpOf config before end
+    go from current ((kind, after) : rest) = go (measured kind current after from) after rest
+    measured kind before after from = case kind of
+        StateRestored _ -> Nothing
+        Started _ -> Nothing
+        PointerEntered _ -> pointerMoved
+        PointerClicked _ -> pointerMoved
+        OutputConnected _ _ -> from
+        WindowOpened _ _ -> from
+        WindowClosed _ -> from
+        WindowChanged _ _ -> from
+      where
+        pointerMoved
+            | focusOf config before /= focusOf config after = after <$ from
+            | otherwise = from
+
+-- | The warp the config's 'Warp' picks for a focus that moved from the model before to the model after, if it moved.
+warpOf :: Config -> Model -> Model -> Maybe Effect
+warpOf config before after
+    | focusOf config before == focusOf config after = Nothing
+    | otherwise = do
+        pointer <- pointerAt after
+        output <- fst (focusOf config after)
+        outputRect <- rectOf output after
+        let to = maybe outputRect (windowRect output outputRect) (snd (focusOf config after))
+        WarpPointer <$> warpPick (configWarp config) Warping{warpingPointer = pointer, warpingTo = to, warpingOutputChanged = fst (focusOf config before) /= Just output}
+  where
+    windowRect output outputRect window = maybe outputRect frameRect (lookup window (shownFrames (shownOn config after output outputRect)))
 
 -- | What an output shows: where it places each window, and which one is on top.
 type Shown :: Type

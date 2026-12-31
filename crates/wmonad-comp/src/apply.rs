@@ -10,11 +10,13 @@ use crate::state::Comp;
 
 impl Comp {
     /// Apply one cycle's commands together, in the `manage` span of the
-    /// cycle `seq`.
+    /// cycle `seq`. The pointer then learns which surface the new places
+    /// put under it, which tells the WM of no enter.
     pub(crate) fn apply(&mut self, seq: u64, commands: Vec<Command>) {
         let _cycle = info_span!("manage", event = seq).entered();
         for command in commands {
-            let _window = info_span!("window", win = command_window(&command)).entered();
+            let _window =
+                command_window(&command).map(|win| info_span!("window", win = win).entered());
             match command {
                 Command::SetGeometry(set) => {
                     let width = i32::try_from(set.rect.width).unwrap_or(i32::MAX);
@@ -50,16 +52,31 @@ impl Comp {
                         "drew no border: the compositor draws none yet"
                     );
                 }
+                Command::Focus(focus) => {
+                    self.focusing.named_by(&focus);
+                    if self.give_keyboard(focus.window) {
+                        continue;
+                    }
+                    if focus.window.is_some_and(|id| self.windows.gave_out(id)) {
+                        debug!("the WM focused a window that closed before its answer");
+                    } else {
+                        warn!("the WM focused a window the compositor never had");
+                    }
+                }
+                Command::WarpPointer(warp) => self.warp_pointer(warp.to),
             }
         }
+        self.pointer_settled();
     }
 }
 
-/// The window a command is about.
-const fn command_window(command: &Command) -> u64 {
+/// The window a command is about, if it names one.
+const fn command_window(command: &Command) -> Option<u64> {
     match command {
-        Command::SetGeometry(set) => set.window,
-        Command::Raise(raise) => raise.window,
-        Command::SetBorder(border) => border.window,
+        Command::SetGeometry(set) => Some(set.window),
+        Command::Raise(raise) => Some(raise.window),
+        Command::SetBorder(border) => Some(border.window),
+        Command::Focus(focus) => focus.window,
+        Command::WarpPointer(_) => None,
     }
 }

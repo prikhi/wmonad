@@ -7,13 +7,14 @@ with 'WMonad.Core.Model.Base.emptyModel' and changes its windows and its
 outputs only through `putWindow`, `putOutput` and `deleteWindow`.
 -}
 module WMonad.Core.Model.Base.Internal (
-    Model (Model, modelStoredWindows, modelTags, modelStoredOutputs, modelLayouts, modelViewedAt, modelNow, modelGen),
+    Model (Model, modelStoredWindows, modelTags, modelStoredOutputs, modelLayouts, modelViewedAt, modelNow, modelPointer, modelGen),
 ) where
 
 import Data.Kind (Type)
 import Data.Map.Strict (Map)
 import Data.Set (Set)
 import WMonad.Core.IndexedMap (IndexedMap)
+import WMonad.Core.Layout (Point)
 import WMonad.Core.Model.Stored (Output, TagLayout, Window)
 import WMonad.Core.Model.Tag (OutputId, TagId)
 import WMonad.Core.Model.Window (WindowId)
@@ -41,6 +42,10 @@ data Model = Model
     -}
     , modelNow :: !Time
     -- ^ The time of the last event.
+    , modelPointer :: !(Maybe Point)
+    {- ^ Where the pointer is, as the compositor said when the cycle started.
+    No saved state holds it, since each cycle says it again.
+    -}
     , modelGen :: !Gen
     -- ^ The generator for layouts.
     }
