@@ -105,9 +105,9 @@ import WMonad.Core.Model.Window (WindowId, WindowProps)
 import WMonad.Core.Pointer (
     FocusClick (ClickPasses),
     FocusStyle (focusStyleFocuses),
-    Pointed (PointedOutput, PointedWindow),
     PointerKind (Clicked, Entered),
-    Pointing (Pointing, pointingKind, pointingOn),
+    Pointing (Pointing, pointingKind, pointingUnder),
+    Under (UnderOutput, UnderWindow),
     Warp (warpPick),
     Warping (Warping, warpingOutputChanged, warpingPointer, warpingTo),
     focusOnEnter,
@@ -286,18 +286,18 @@ apply config kind model = case kind of
     PointerEnteredOutput output -> pointedOutput Entered output
     PointerClickedOutput output -> pointedOutput Clicked output
   where
-    focuses pointer on = focusStyleFocuses (configFocusStyle config) Pointing{pointingKind = pointer, pointingOn = on}
+    focuses pointer under = focusStyleFocuses (configFocusStyle config) Pointing{pointingKind = pointer, pointingUnder = under}
     pointed pointer window = case propsOf window model of
         Nothing -> unshown window
         Just props
-            | not (focuses pointer (PointedWindow props)) -> pure model
+            | not (focuses pointer (UnderWindow props)) -> pure model
             | snd (focusOf config model) == Just window -> pure model
             | otherwise -> either (const (unshown window)) pure (focusShown (configViewOrder config) window model)
     unshown window = do
         logWith Debug (target "wm.core") [Field "window" (WindowValue window)] "the pointer met a window the model does not show; the focus stays"
         pure model
     pointedOutput pointer output
-        | not (focuses pointer (PointedOutput output)) = pure model
+        | not (focuses pointer (UnderOutput output)) = pure model
         | focusedOutput model == Just output = pure model
         | otherwise = case focusOutput output model of
             Right focused -> pure focused

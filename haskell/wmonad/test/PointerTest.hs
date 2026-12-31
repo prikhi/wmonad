@@ -141,10 +141,10 @@ clickFocusesProperty = property $ do
 
 ownStyle :: Assertion
 ownStyle = do
-    let skipping = FocusStyle{focusStyleName = focusStyleName focusOnEnter, focusStyleFocuses = skipsApp . pointingOn}
+    let skipping = FocusStyle{focusStyleName = focusStyleName focusOnEnter, focusStyleFocuses = skipsApp . pointingUnder}
         skipsApp = \case
-            PointedWindow props -> propsAppId props /= "skip"
-            PointedOutput _ -> True
+            UnderWindow props -> propsAppId props /= "skip"
+            UnderOutput _ -> True
         config = defaultConfig{configFocusStyle = skipping}
         skipped = at [Started (Seed 1), OutputConnected (outputNamed "DP-1") screen, WindowOpened (window 1) (WindowProps "one" "skip" Nothing), WindowOpened (window 2) (plainProps "two")]
     -- Positive control: the style focuses a window whose app id is another.

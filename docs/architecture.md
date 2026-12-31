@@ -1170,9 +1170,9 @@ one's windows in the order it shows them. These rules are fixed:
   an edge does no harm.
 
 The pointer moves the focus as `configFocusStyle` says, a named choice
-(ADR 0015) given what the user did, an enter or a click, and what the
-pointer was on: a window, with what its program reports, or an output's
-empty part. The default, `focusOnEnter`, focuses the
+(ADR 0015) given what the user did, an enter or a click, and what
+was under the pointer: a window, with what its program reports, or an
+output's empty part. The default, `focusOnEnter`, focuses the
 window the pointer enters and a clicked one, as xmonad's
 `focusFollowsMouse = True` does (#47 comment 8085581390).
 `focusOnClick` focuses only a clicked window. The window takes the focus

@@ -10,7 +10,7 @@ None of them reads the model. Each pick sees only what its record shows.
 module WMonad.Core.Pointer (
     -- * What focuses the window under the pointer
     PointerKind (..),
-    Pointed (..),
+    Under (..),
     Pointing (..),
     FocusStyle (..),
     focusOnEnter,
@@ -47,25 +47,25 @@ data PointerKind
       Clicked
     deriving stock (Eq, Show, Enum, Bounded)
 
--- | What the pointer was on.
-type Pointed :: Type
-data Pointed
+-- | What was under the pointer.
+type Under :: Type
+data Under
     = -- | A window, with what its program reports about it.
-      PointedWindow !WindowProps
+      UnderWindow !WindowProps
     | -- | The empty part of an output: a part where no window is.
-      PointedOutput !OutputId
+      UnderOutput !OutputId
     deriving stock (Eq, Show)
 
 {- | What a 'FocusStyle' sees when the user moves the pointer into a window
 or onto an output's empty part, or clicks one: what the user did, and
-what the pointer was on.
+what was under the pointer.
 -}
 type Pointing :: Type
 data Pointing = Pointing
     { pointingKind :: !PointerKind
     -- ^ What the user did.
-    , pointingOn :: !Pointed
-    -- ^ What the pointer was on.
+    , pointingUnder :: !Under
+    -- ^ What was under the pointer.
     }
     deriving stock (Eq, Show)
 
