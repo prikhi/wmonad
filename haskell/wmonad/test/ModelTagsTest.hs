@@ -207,9 +207,9 @@ arrivalPlaces = do
     onTerm middleFocus @?= ([window 1, window 2, window 3], Just (window 2))
     let places = [atMaster, aboveFocus, belowFocus, atEnd]
         opened :: (HasCallStack) => Place -> Bool -> IO ([WindowId], Maybe WindowId)
-        opened place focus =
-            withDetail (show (choiceNameText (placeName place), focus)) $
-                onTerm <$> assertRight "the model after window 4 arrives on term" (insertWindow (Arrival place focus) (window 4) (plainProps "new") termTag middleFocus)
+        opened choice focus =
+            withDetail (show (choiceNameText (placeName choice), focus)) $
+                onTerm <$> assertRight "the model after window 4 arrives on term" (insertWindow (Arrival choice focus) (window 4) (plainProps "new") termTag middleFocus)
     opened atMaster True >>= (@?= ([window 4, window 1, window 2, window 3], Just (window 4)))
     opened aboveFocus True >>= (@?= ([window 1, window 4, window 2, window 3], Just (window 4)))
     opened belowFocus True >>= (@?= ([window 1, window 2, window 4, window 3], Just (window 4)))
@@ -231,15 +231,15 @@ arrivalPlaces = do
     (placeName (arrivalPlace defaultArrival), arrivalFocus defaultArrival) @?= (placeName atMaster, True)
     -- Above a focus that is first, and below one that is last.
     let ends :: (HasCallStack) => Place -> IO [WindowId]
-        ends place = withDetail (show (choiceNameText (placeName place))) $ do
-            withFive <- assertRight "the model after window 5 arrives with the focus" (insertWindow (Arrival place True) (window 5) (plainProps "new") termTag middleFocus)
-            fst . onTerm <$> assertRight "the model after window 4 arrives with the focus" (insertWindow (Arrival place True) (window 4) (plainProps "new") termTag withFive)
+        ends choice = withDetail (show (choiceNameText (placeName choice))) $ do
+            withFive <- assertRight "the model after window 5 arrives with the focus" (insertWindow (Arrival choice True) (window 5) (plainProps "new") termTag middleFocus)
+            fst . onTerm <$> assertRight "the model after window 4 arrives with the focus" (insertWindow (Arrival choice True) (window 4) (plainProps "new") termTag withFive)
     ends atMaster >>= (@?= [window 4, window 5, window 1, window 2, window 3])
     ends aboveFocus >>= (@?= [window 1, window 4, window 5, window 2, window 3])
     ends atEnd >>= (@?= [window 1, window 2, window 3, window 5, window 4])
     ends belowFocus >>= (@?= [window 1, window 2, window 5, window 4, window 3])
     -- A config's own place: just before the tag's first window titled as the arriving one, else last.
-    let beside = Place{placeName = valid (mkChoiceName "beside its kin"), placePick = \arriving -> find ((== propsTitle (arrivingWindow arriving)) . propsTitle . arrivingProps arriving) (arrivingBefore arriving <> toList (arrivingFocus arriving) <> arrivingAfter arriving)}
+    let beside = place (valid (mkChoiceName "beside its kin")) (\arriving -> find ((== propsTitle (arrivingWindow arriving)) . propsTitle . arrivingProps arriving) (arrivingBefore arriving <> toList (arrivingFocus arriving) <> arrivingAfter arriving))
     titled <- assertRight "the model after window 7, titled kin, arrives at the end" (insertWindow (Arrival atEnd False) (window 7) (plainProps "kin") termTag middleFocus)
     withKin <- assertRight "the model after window 8, titled kin, arrives beside its kin" (insertWindow (Arrival beside False) (window 8) (plainProps "kin") termTag titled)
     fst (onTerm withKin) @?= [window 1, window 2, window 3, window 8, window 7]
@@ -249,7 +249,7 @@ arrivalPlaces = do
 arrivalOnEmptyTag :: IO ()
 arrivalOnEmptyTag = do
     let empty = connectOutput defaultConnection spec left screen emptyModel
-    for_ [Arrival place focus | place <- [atMaster, aboveFocus, belowFocus, atEnd], focus <- [False, True]] $ \arrival -> do
+    for_ [Arrival choice focus | choice <- [atMaster, aboveFocus, belowFocus, atEnd], focus <- [False, True]] $ \arrival -> do
         opened <- withDetail (show arrival) (assertRight "the model after window 4 arrives on the empty tag" (insertWindow arrival (window 4) (plainProps "new") termTag empty))
         onTerm opened @?= ([window 4], Just (window 4))
 

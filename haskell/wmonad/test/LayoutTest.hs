@@ -17,7 +17,7 @@ import Test.Tasty.HUnit (testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
 import Text.Read (readMaybe)
 import WMonad.Core.ChoiceName
-import WMonad.Core.Layout
+import WMonad.Core.Layout hiding (layout)
 import WMonad.Core.Name
 import WMonad.Test
 import WMonad.Test.Golden (typedGolden)
@@ -246,10 +246,10 @@ parseEntries = fmap reverse . foldl line (Just []) . lines
 1, and the listed ones are fullscreen.
 -}
 borderFlags :: Borders -> Int -> [Int] -> Layout -> Int -> [Bool]
-borderFlags borders outputs fullscreen layout n =
+borderFlags choice outputs fullscreen layout n =
     map (frameBorder . snd) (arrangeFramed bordering layout half screen [1 .. n])
   where
-    bordering = Bordering{borderingChoice = borders, borderingOutputs = outputs, borderingFullscreen = (`elem` fullscreen)}
+    bordering = Bordering{borderingChoice = choice, borderingOutputs = outputs, borderingFullscreen = (`elem` fullscreen)}
 
 bordersAlways :: IO ()
 bordersAlways = do
@@ -306,7 +306,7 @@ others, on two or more outputs, and fullscreen ones keep theirs.
 -}
 bordersOwn :: IO ()
 bordersOwn = do
-    let own = Borders{bordersName = valid (mkChoiceName "among others on two"), bordersPick = \framing -> not (framingAlone framing) && framingOutputs framing > 1}
+    let own = borders (valid (mkChoiceName "among others on two")) (\framing -> not (framingAlone framing) && framingOutputs framing > 1)
     borderFlags own 1 [] tall 2 @?= [False, False]
     borderFlags own 2 [] tall 1 @?= [False]
     borderFlags own 2 [1] tall 2 @?= [True, True]
@@ -321,19 +321,19 @@ bordersKeepPlaces = property $ do
     layout <- forAll genLayout
     params <- forAll genTiling
     output <- forAll genRect
-    borders <- forAll (Gen.element [alwaysBorders, smartBorders, noBorderWhenAlone])
+    choice <- forAll (Gen.element [alwaysBorders, smartBorders, noBorderWhenAlone])
     outputs <- forAll (Gen.int (Range.linear 1 3))
     n <- forAll (Gen.int (Range.linear 0 12))
     fullscreen <- forAll (Gen.subsequence [1 .. n])
-    let bordering = Bordering{borderingChoice = borders, borderingOutputs = outputs, borderingFullscreen = (`elem` fullscreen)}
+    let bordering = Bordering{borderingChoice = choice, borderingOutputs = outputs, borderingFullscreen = (`elem` fullscreen)}
         framed = arrangeFramed bordering layout params output [1 .. n]
         plain = arrangeFramed bordering{borderingChoice = alwaysBorders} (ifWider 0 layout layout) params output [1 .. n]
     let amongOthers = n > 1 && activeShape output layout == Tiles && all (frameBorder . snd) plain
     cover 3 "several windows in a layout that tiles and has borders" amongOthers
     map (fmap frameRect) framed === arrange layout params output [1 .. n]
-    -- Among other windows of a layout that tiles and has borders, a window that is not fullscreen has one.
+    -- Among other windows of a layout that tiles and has choice, a window that is not fullscreen has one.
     if amongOthers
-        then [w | (w, frame) <- framed, not (frameBorder frame)] === (if bordersName borders == bordersName alwaysBorders then [] else fullscreen)
+        then [w | (w, frame) <- framed, not (frameBorder frame)] === (if bordersName choice == bordersName alwaysBorders then [] else fullscreen)
         else H.success
 
 -- Combining --------------------------------------------------------------

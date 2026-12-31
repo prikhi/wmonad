@@ -30,6 +30,7 @@ module WMonad.Core.Log (
     Field (..),
     Value (..),
     Location (..),
+    locationOf,
 
     -- * Filters
     Filter (..),

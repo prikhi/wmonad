@@ -7,19 +7,20 @@ and plays the compositor on the other end.
 -}
 module RunTest (tests, standIns) where
 
-import Control.Exception (IOException, evaluate, throw)
+import Control.Exception (IOException, evaluate, fromException, throw)
 import Effectful (runEff)
 import GHC.Stack (HasCallStack)
 import Network.Socket (close)
 import Network.Socket.ByteString (sendAll)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.Process.Typed (getExitCode, waitExitCode)
-import Test.Assert (assertLength, assertNothing, assertRight, assertThrows_)
+import Test.Assert (assertJust_, assertLength, assertNothing, assertRight, assertThrows)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad qualified
 import WMonad.Core (Config (configBorders), Event (Event), EventKind (OutputConnected, WindowOpened), commands, defaultConfig)
-import WMonad.Core.Layout (Borders (Borders, bordersName, bordersPick), Rect (Rect))
+import WMonad.Core.ConfigCode (Blamed (blamedCause))
+import WMonad.Core.Layout (Rect (Rect), borders, bordersName)
 import WMonad.Core.Model (emptyModel)
 import WMonad.Core.Time (Time (Time))
 import WMonad.Protocol.Generated.Session qualified as S
@@ -56,7 +57,7 @@ standIns =
 
 -- | A config whose layout never finishes once a window shows.
 stuck :: Config
-stuck = defaultConfig{configBorders = Borders{bordersName = bordersName (configBorders defaultConfig), bordersPick = \_ -> sum [0 :: Integer ..] > 0}}
+stuck = defaultConfig{configBorders = borders (bordersName (configBorders defaultConfig)) (\_ -> sum [0 :: Integer ..] > 0)}
 
 -- | The events of one cycle that connects an output and opens a window.
 placing :: [S.Event]
@@ -108,9 +109,11 @@ would not be stuck, and 'exitsWhileStuck' would prove nothing.
 -}
 reachesBorders :: Assertion
 reachesBorders = do
-    let asks = defaultConfig{configBorders = Borders{bordersName = bordersName (configBorders defaultConfig), bordersPick = \_ -> throw (userError "asked")}}
+    let asks = defaultConfig{configBorders = borders (bordersName (configBorders defaultConfig)) (\_ -> throw (userError "asked"))}
         output = outputNamed "DP-1"
         events = [Event (Time 5) (OutputConnected output (Rect 0 0 1000 800)), Event (Time 5) (WindowOpened (window 1) (plainProps "one"))]
         (model, _) = runUnlogged asks emptyModel events
-    -- Each command forced, as the loop forces a step's commands.
-    assertThrows_ @IOException "the commands of a layout whose border choice throws" (mapM_ evaluate (commands asks model))
+    -- Each command forced, as the loop forces a step's commands. The
+    -- borders' throw comes blamed on them.
+    blamed <- assertThrows @Blamed "the commands of a layout whose border choice throws" (mapM_ evaluate (commands asks model))
+    assertJust_ "the borders' own exception" (fromException @IOException (blamedCause blamed))

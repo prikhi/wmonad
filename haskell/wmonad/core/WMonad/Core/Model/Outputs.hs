@@ -39,7 +39,10 @@ module WMonad.Core.Model.Outputs (
 
     -- * The order of an output's viewed tags
     ViewedTag (..),
-    ViewOrder (..),
+    ViewOrder,
+    viewOrder,
+    viewOrderName,
+    viewOrderCompare,
     byShownOrder,
     byLastViewed,
     viewedIn,
@@ -47,7 +50,11 @@ module WMonad.Core.Model.Outputs (
 
     -- * The order of the outputs
     OutputPlace (..),
-    OutputOrder (..),
+    OutputOrder,
+    outputOrder,
+    outputOrderName,
+    outputOrderCompare,
+    outputOrderPrimary,
     byPosition,
     byLeftEdge,
     byListed,
@@ -65,17 +72,21 @@ import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Ord (Down (Down), comparing)
 import Data.Set qualified as Set
 import Data.Text qualified as Text
+import GHC.Generics (Generic)
+import GHC.Stack (HasCallStack, callStack, withFrozenCallStack)
 import WMonad.Core.ChoiceName (ChoiceName, builtIn)
+import WMonad.Core.ConfigCode (ChoiceKind (OutputOrderChoice, ViewOrderChoice), ConfigCode, Subject (ChoiceSubject), call, configCode, forcedEach)
 import WMonad.Core.Layout (Rect (rectX, rectY))
 import WMonad.Core.Model.Base (Model (modelTags, modelViewedAt), aboveAll, focusOn, focusSpot, modelOutputs, pointedOn, putOutput, tagWindows, viewedOn)
 import WMonad.Core.Model.Choice (
     Connection (connectionFocus, connectionStart),
     NewOutput (NewOutput, newOutputId, newOutputTags),
-    OutputStart (outputStartPick),
-    Refocus (refocusPick),
+    Refocus,
     Refocusing (Refocusing, refocusingFrom, refocusingShown),
+    outputStartPick,
+    refocusPick,
  )
-import WMonad.Core.Model.Step (Direction, Stepping (steppingPick), stepsFrom)
+import WMonad.Core.Model.Step (Direction, Stepping, steppingPick, stepsFrom)
 import WMonad.Core.Model.Stored (
     Output (Output, outputFocusedAt, outputRect, outputViews),
  )
@@ -330,8 +341,7 @@ type OutputOrder :: Type
 data OutputOrder = OutputOrder
     { outputOrderName :: !ChoiceName
     -- ^ What a config check and the docs call the choice.
-    , outputOrderCompare :: OutputPlace -> OutputPlace -> Ordering
-    -- ^ Which of two outputs comes first.
+    , outputOrderCode :: !(ConfigCode (OutputPlace -> OutputPlace -> Ordering))
     , outputOrderPrimary :: !(Maybe OutputId)
     {- ^ The primary output, if the order names one: it takes the focus
     when it connects for the first time, whatever the config's connection
@@ -339,6 +349,17 @@ data OutputOrder = OutputOrder
     returning output gets is #91's.
     -}
     }
+    deriving stock (Generic)
+
+{- | The output order of this name, with its primary output, if any, whose
+function says which of two outputs comes first.
+-}
+outputOrder :: (HasCallStack) => ChoiceName -> Maybe OutputId -> (OutputPlace -> OutputPlace -> Ordering) -> OutputOrder
+outputOrder name primary compareOutputs = OutputOrder{outputOrderName = name, outputOrderCode = configCode callStack (ChoiceSubject OutputOrderChoice name) compareOutputs, outputOrderPrimary = primary}
+
+-- | Which of two outputs comes first, as the order says.
+outputOrderCompare :: OutputOrder -> OutputPlace -> OutputPlace -> Ordering
+outputOrderCompare order first second = call (outputOrderCode order) (\compareOutputs -> compareOutputs first second)
 
 -- | An output order shows as its name.
 instance Show OutputOrder where
@@ -348,21 +369,21 @@ instance Show OutputOrder where
 xmonad-contrib's @PhysicalScreens@ orders screens by default.
 -}
 byPosition :: OutputOrder
-byPosition = OutputOrder{outputOrderName = builtIn "position", outputOrderPrimary = Nothing, outputOrderCompare = comparing (\place -> (rectY (placeRect place), rectX (placeRect place)))}
+byPosition = outputOrder (builtIn "position") Nothing (comparing (\place -> (rectY (placeRect place), rectX (placeRect place))))
 
 {- | By the left edge first, then the top edge, as xmonad-contrib's
 @horizontalScreenOrderer@ does: a row of outputs of different heights
 still goes from left to right.
 -}
 byLeftEdge :: OutputOrder
-byLeftEdge = OutputOrder{outputOrderName = builtIn "left edge", outputOrderPrimary = Nothing, outputOrderCompare = comparing (\place -> (rectX (placeRect place), rectY (placeRect place)))}
+byLeftEdge = outputOrder (builtIn "left edge") Nothing (comparing (\place -> (rectX (placeRect place), rectY (placeRect place))))
 
 {- | The listed outputs first, in the list's order, then the others by
 position. The first listed output is the primary one. Its name holds
 the list.
 -}
-byListed :: [OutputId] -> OutputOrder
-byListed listed = OutputOrder{outputOrderName = builtIn (Text.unwords ("listed" : map outputIdText listed)), outputOrderPrimary = listToMaybe listed, outputOrderCompare = comparing rank <> outputOrderCompare byPosition}
+byListed :: (HasCallStack) => [OutputId] -> OutputOrder
+byListed listed = withFrozenCallStack outputOrder (builtIn (Text.unwords ("listed" : map outputIdText listed))) (listToMaybe listed) (comparing rank <> outputOrderCompare byPosition)
   where
     -- An output not in the list ranks after every listed one.
     rank place = fromMaybe (length listed) (elemIndex (placeOutput place) listed)
@@ -371,7 +392,7 @@ byListed listed = OutputOrder{outputOrderName = builtIn (Text.unwords ("listed" 
 puts level keep the order of their ids.
 -}
 outputsInOrder :: OutputOrder -> Model -> [OutputId]
-outputsInOrder order model = map placeOutput (sortBy (outputOrderCompare order) [OutputPlace{placeOutput = output, placeRect = outputRect known} | (output, known) <- Map.toList (modelOutputs model)])
+outputsInOrder order model = call (outputOrderCode order) (\compareOutputs -> forcedEach (map placeOutput (sortBy compareOutputs [OutputPlace{placeOutput = output, placeRect = outputRect known} | (output, known) <- Map.toList (modelOutputs model)])))
 
 {- | The output one step from this one in the order, as the 'Stepping'
 picks, as a step between tags does. An output has a window when it shows
@@ -418,9 +439,17 @@ type ViewOrder :: Type
 data ViewOrder = ViewOrder
     { viewOrderName :: !ChoiceName
     -- ^ What a config check and the docs call the choice.
-    , viewOrderCompare :: ViewedTag -> ViewedTag -> Ordering
-    -- ^ Which of two viewed tags comes first.
+    , viewOrderCode :: !(ConfigCode (ViewedTag -> ViewedTag -> Ordering))
     }
+    deriving stock (Generic)
+
+-- | The view order of this name, whose function says which of two viewed tags comes first.
+viewOrder :: (HasCallStack) => ChoiceName -> (ViewedTag -> ViewedTag -> Ordering) -> ViewOrder
+viewOrder name compareTags = ViewOrder{viewOrderName = name, viewOrderCode = configCode callStack (ChoiceSubject ViewOrderChoice name) compareTags}
+
+-- | Which of two viewed tags comes first, as the order says.
+viewOrderCompare :: ViewOrder -> ViewedTag -> ViewedTag -> Ordering
+viewOrderCompare order first second = call (viewOrderCode order) (\compareTags -> compareTags first second)
 
 -- | A view order shows as its name.
 instance Show ViewOrder where
@@ -428,15 +457,15 @@ instance Show ViewOrder where
 
 -- | In the order the output shows the tags: a tag that joins comes last.
 byShownOrder :: ViewOrder
-byShownOrder = ViewOrder{viewOrderName = builtIn "shown order", viewOrderCompare = comparing viewedShownAt}
+byShownOrder = viewOrder (builtIn "shown order") (comparing viewedShownAt)
 
 -- | The tag viewed last first: a tag that joins the view puts its windows first.
 byLastViewed :: ViewOrder
-byLastViewed = ViewOrder{viewOrderName = builtIn "last viewed", viewOrderCompare = comparing viewedRecency <> comparing viewedShownAt}
+byLastViewed = viewOrder (builtIn "last viewed") (comparing viewedRecency <> comparing viewedShownAt)
 
 -- | The tags an output shows, in a 'ViewOrder'.
 viewedIn :: ViewOrder -> OutputId -> Model -> [TagId]
-viewedIn order output model = map viewedTagId (sortBy (viewOrderCompare order) (zipWith seen [0 ..] shown))
+viewedIn order output model = call (viewOrderCode order) (\compareTags -> forcedEach (map viewedTagId (sortBy compareTags (zipWith seen [0 ..] shown))))
   where
     shown = viewedOn output model
     byRecency = map snd (sortOn (Down . fst) [(Map.findWithDefault 0 tag (modelViewedAt model), tag) | tag <- shown])

@@ -29,7 +29,8 @@ import WMonad.Core.Layout (Point (Point), Rect (Rect, rectHeight, rectWidth, rec
 import WMonad.Core.Model (Connection (connectionFocus), Model, defaultConnection, emptyModel, focusedOutput, outputFocus, outputIds, stampPointer, visibleIn)
 import WMonad.Core.Model.Tag (OutputId)
 import WMonad.Core.Model.Window (WindowId, WindowProps (WindowProps, propsAppId))
-import WMonad.Core.Pointer
+import WMonad.Core.Pointer hiding (warp)
+import WMonad.Core.Pointer qualified as Pointer
 import WMonad.Core.Random (Seed (Seed))
 import WMonad.Protocol.Generated.Diagnostics qualified as D
 import WMonad.Protocol.Generated.Input qualified as I
@@ -142,7 +143,7 @@ clickFocusesProperty = property $ do
 
 ownStyle :: Assertion
 ownStyle = do
-    let skipping = FocusStyle{focusStyleName = focusStyleName focusOnEnter, focusStyleFocuses = skipsApp . pointingUnder}
+    let skipping = focusStyle (focusStyleName focusOnEnter) (skipsApp . pointingUnder)
         skipsApp = \case
             UnderWindow props -> propsAppId props /= "skip"
             UnderOutput _ -> True
@@ -492,7 +493,7 @@ firstCycleNeverWarps = for_ [middle, followOutputFocus] $ \warp -> do
 
 throwingWarpDropped :: Assertion
 throwingWarpDropped = do
-    let throwing = Warp{warpName = warpName middle, warpPick = \_ -> error "the warp throws"}
+    let throwing = Pointer.warp (warpName middle) (\_ -> error "the warp throws")
         answers warp = withFakeCompositor defaultConfig{configWarp = warp} $ \fake -> do
             setLogFilter fake (L.LogFilterSet 1 L.ThresholdError [])
             _ <- assertRight "the first answer" =<< manageCyclePointer fake farOnWire [connected, opened 1]

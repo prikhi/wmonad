@@ -22,7 +22,7 @@ import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
 import WMonad.Core (Config (configBorders, configFaultBudget, configStepBudget), Effect, Event (Event), EventKind (OutputConnected, PointerClicked, PointerClickedOutput, PointerEntered, PointerEnteredOutput, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), defaultConfig, savedState)
 import WMonad.Core.Budget (FaultBudgetError (FaultBudgetNoDrops, FaultBudgetNoWindow), StepBudget, StepBudgetError (StepBudgetZero), defaultFaultBudget, defaultStepBudget, faultBudget, faultBudgetDrops, faultBudgetWindow, stepBudget, stepBudgetMillis)
-import WMonad.Core.Layout (Borders (Borders, bordersName, bordersPick), Framing, Rect (Rect), framingAlone)
+import WMonad.Core.Layout (Framing, Rect (Rect), borders, bordersName, framingAlone)
 import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Debug, Warn), LogRecord (LogRecord, recordFields, recordLevel, recordMessage, recordTarget), Threshold (Off, Through), Value (TextValue, UIntValue, WindowValue), runLogW, targetText)
 import WMonad.Core.Log qualified as CoreLog
 import WMonad.Core.Model (emptyModel)
@@ -325,7 +325,7 @@ crowdThrows = crowdedBorders (const throwsWhenForced)
 pick runs @crowded@ once a second window shares the screen.
 -}
 crowdedBorders :: (Framing -> Bool) -> Config
-crowdedBorders crowded = defaultConfig{configBorders = Borders{bordersName = bordersName (configBorders defaultConfig), bordersPick = \framing -> framingAlone framing || crowded framing}}
+crowdedBorders crowded = defaultConfig{configBorders = borders (bordersName (configBorders defaultConfig)) (\framing -> framingAlone framing || crowded framing)}
 
 coreRecords :: Assertion
 coreRecords = do

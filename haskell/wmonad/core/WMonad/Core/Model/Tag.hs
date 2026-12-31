@@ -24,12 +24,13 @@ import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Text (Text)
 import Data.Text qualified as Text
+import GHC.Generics (Generic)
 import WMonad.Core.Name (NameError (ControlCharacter, EmptyName), checkName)
 
 -- | A tag's name, such as @www@. It is not empty and has no control character.
 type TagName :: Type
 newtype TagName = TagName Text
-    deriving stock (Eq, Ord, Show)
+    deriving stock (Eq, Ord, Show, Generic)
 
 -- | A tag name, or the reason the text cannot be one.
 mkTagName :: Text -> Either NameError TagName
@@ -49,7 +50,7 @@ and has no control character.
 -}
 type OutputId :: Type
 newtype OutputId = OutputId Text
-    deriving stock (Eq, Ord, Show)
+    deriving stock (Eq, Ord, Show, Generic)
 
 -- | An output's key, or the reason the text cannot be one.
 mkOutputId :: Text -> Either NameError OutputId

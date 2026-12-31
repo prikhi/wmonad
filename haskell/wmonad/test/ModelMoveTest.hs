@@ -103,20 +103,20 @@ movesFollowTheReference = property $ do
     cover 10 "a tag has three or more windows" (any ((>= 3) . length . snd) (tagWindowsOf model))
     for_ (tagWindowsOf model) $ \(tag, ws) -> for_ (focusOn tag model) $ \focused -> do
         at <- assertJust "the focused window's place in the tag's order" (elemIndex focused ws)
-        for_ references $ \(move, reference) -> for_ [Forward, Backward] $ \direction -> do
-            annotateShow (tag, move, direction)
-            moved <- assertRight "the model after the move" (moveFocused direction move tag model)
+        for_ references $ \(moving, reference) -> for_ [Forward, Backward] $ \direction -> do
+            annotateShow (tag, moving, direction)
+            moved <- assertRight "the model after the move" (moveFocused direction moving tag model)
             windowsOn tag moved === Just (reference direction at ws)
             focusOn tag moved === Just focused
 
 movesTouchOnlyTheirTag :: Property
 movesTouchOnlyTheirTag = property $ do
     model <- forAll genModel
-    move <- forAll genMove
+    moving <- forAll genMove
     direction <- forAll Gen.enumBounded
     for_ (tagWindowsOf model) $ \(tag, ws) -> for_ (focusOn tag model) $ \_ -> do
         annotateShow tag
-        moved <- assertRight "the model after the move" (moveFocused direction move tag model)
+        moved <- assertRight "the model after the move" (moveFocused direction moving tag model)
         assertSameElements "the tag's windows after the move" ws (fromMaybe [] (windowsOn tag moved))
         for_ (filter (/= tag) (tagIds model)) $ \other -> do
             windowsOn other moved === windowsOn other model
@@ -162,7 +162,7 @@ threeWindows = do
     orderAfter (moveUp stopping) masterFocused @?= Right (Just [a, b, c])
     orderAfter pushDown masterFocused @?= Right (Just [b, a, c])
     -- A config's own move: one that never moves.
-    let staying = Move{moveName = valid (mkChoiceName "never"), movePick = const Stay}
+    let staying = move (valid (mkChoiceName "never")) (const Stay)
     orderAfter (moveDown staying) masterFocused @?= Right (Just [a, b, c])
   where
     three :: [WindowId] -> Maybe (WindowId, WindowId, WindowId)

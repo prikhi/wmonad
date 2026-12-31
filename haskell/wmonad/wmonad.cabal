@@ -75,10 +75,12 @@ library core
     WMonad.Core.Act
     WMonad.Core.Budget
     WMonad.Core.ChoiceName
+    WMonad.Core.ConfigCode
     WMonad.Core.Focus
     WMonad.Core.IndexedMap
     WMonad.Core.Layout
     WMonad.Core.Layout.Commands
+    WMonad.Core.LayoutName
     WMonad.Core.Log
     WMonad.Core.Log.Internal
     WMonad.Core.Model
@@ -97,6 +99,7 @@ library core
     WMonad.Core.Model.Windows
     WMonad.Core.Name
     WMonad.Core.NonEmptyMap
+    WMonad.Core.NoRawFunctions
     WMonad.Core.PointedMap
     WMonad.Core.Pointer
     WMonad.Core.Random
@@ -237,7 +240,9 @@ test-suite wmonad-test
   -- cabal-gild: discover test --exclude=test/Main.hs
   other-modules:
     ActTest
+    BadConfigs
     CliTest
+    ConfigCodeTest
     ControlTest
     CoreTest
     CycleTimes

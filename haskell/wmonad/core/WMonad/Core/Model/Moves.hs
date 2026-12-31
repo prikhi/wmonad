@@ -8,7 +8,10 @@ the tag's other windows from the focused one, as a step does ('Steps').
 -}
 module WMonad.Core.Model.Moves (
     MoveTo (..),
-    Move (..),
+    Move,
+    move,
+    moveName,
+    movePick,
     pushing,
     swapping,
     stopping,
@@ -23,7 +26,9 @@ module WMonad.Core.Model.Moves (
 
 import Data.Kind (Type)
 import Data.Maybe (listToMaybe)
+import GHC.Stack (HasCallStack, callStack)
 import WMonad.Core.ChoiceName (ChoiceName, builtIn)
+import WMonad.Core.ConfigCode (ChoiceKind (MoveChoice), ConfigCode, Subject (ChoiceSubject), call, configCode)
 import WMonad.Core.Model.Base (Model, focusOn, onSpot, windowsOn)
 import WMonad.Core.Model.Spot (Spot (spotRank))
 import WMonad.Core.Model.Step (Direction (Backward, Forward), Steps (stepsAhead, stepsAround), stepsFrom)
@@ -58,30 +63,47 @@ type Move :: Type
 data Move = Move
     { moveName :: !ChoiceName
     -- ^ What a config check and the docs call the choice.
-    , movePick :: forall w. Steps w -> MoveTo w
-    -- ^ Where the focused window goes.
+    , moveCode :: !(ConfigCode MovePick)
     }
+
+-- | A move's pick, as its config code holds it.
+type MovePick :: Type
+newtype MovePick = MovePick (forall w. Steps w -> MoveTo w)
 
 -- | A move shows as its name.
 instance Show Move where
-    showsPrec d move = showParen (d > 10) (showString "Move " . showsPrec 11 (moveName move))
+    showsPrec d choice = showParen (d > 10) (showString "Move " . showsPrec 11 (moveName choice))
+
+-- | The move of this name, whose pick gives where the focused window goes.
+move :: (HasCallStack) => ChoiceName -> (forall w. Steps w -> MoveTo w) -> Move
+move name pick = Move{moveName = name, moveCode = configCode callStack (ChoiceSubject MoveChoice name) (MovePick pick)}
+
+-- | Where the focused window goes, as the move picks.
+movePick :: Move -> Steps w -> MoveTo w
+movePick choice steps = call (moveCode choice) (\(MovePick pick) -> forcedTo (pick steps))
+  where
+    forcedTo :: MoveTo w -> MoveTo w
+    forcedTo to = case to of
+        LandBefore w -> w `seq` to
+        TradeWith w -> w `seq` to
+        Stay -> to
 
 {- | Trade places with the next window, and from the end go around to
 the other end, the others moving one place, as xmonad's @swapDown@ and
 @swapUp@ do.
 -}
 pushing :: Move
-pushing = Move{moveName = builtIn "pushing", movePick = \steps -> maybe (maybe Stay LandBefore (listToMaybe (stepsAround steps))) TradeWith (listToMaybe (stepsAhead steps))}
+pushing = move (builtIn "pushing") (\steps -> maybe (maybe Stay LandBefore (listToMaybe (stepsAround steps))) TradeWith (listToMaybe (stepsAhead steps)))
 
 {- | Trade places with the next window, and at the end with the window
 at the other end.
 -}
 swapping :: Move
-swapping = Move{moveName = builtIn "swapping", movePick = \steps -> maybe Stay TradeWith (listToMaybe (stepsAhead steps <> stepsAround steps))}
+swapping = move (builtIn "swapping") (\steps -> maybe Stay TradeWith (listToMaybe (stepsAhead steps <> stepsAround steps)))
 
 -- | Trade places with the next window, and stay at the end.
 stopping :: Move
-stopping = Move{moveName = builtIn "stopping", movePick = maybe Stay TradeWith . listToMaybe . stepsAhead}
+stopping = move (builtIn "stopping") (maybe Stay TradeWith . listToMaybe . stepsAhead)
 
 {- | Put @moving@ into @order@ next to @other@, on the side a move in the
 direction comes from.
@@ -131,12 +153,12 @@ swapUp = moveUp swapping
 
 -- | Move a tag's focused window one place in the direction, as the 'Move' picks.
 moveFocused :: Direction -> Move -> TagId -> Model -> Either MoveFocusedError Model
-moveFocused direction move tag model = case (windowsOn tag model, focusOn tag model) of
+moveFocused direction choice tag model = case (windowsOn tag model, focusOn tag model) of
     (Nothing, _) -> Left (MoveNoTag tag)
     (Just _, Nothing) -> Left (MoveNoFocus tag)
     (Just windows, Just focused) ->
         let (before, after) = drop 1 <$> break (== focused) windows
-         in Right $ case movePick move (stepsFrom direction (const True) before after) of
+         in Right $ case movePick choice (stepsFrom direction (const True) before after) of
                 Stay -> model
                 TradeWith other -> reorder tag (map (\w -> if w == focused then other else if w == other then focused else w) windows) model
                 LandBefore other -> reorder tag (landNextTo direction other focused (filter (/= focused) windows)) model

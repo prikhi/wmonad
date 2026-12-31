@@ -12,7 +12,10 @@ module WMonad.Core.Pointer (
     PointerKind (..),
     Under (..),
     Pointing (..),
-    FocusStyle (..),
+    FocusStyle,
+    focusStyle,
+    focusStyleName,
+    focusStyleFocuses,
     focusOnEnter,
     focusOnClick,
 
@@ -21,7 +24,10 @@ module WMonad.Core.Pointer (
 
     -- * Where the pointer goes when the focus moves without it
     Warping (..),
-    Warp (..),
+    Warp,
+    warp,
+    warpName,
+    warpPick,
     Fractions (..),
     noWarp,
     warpInto,
@@ -33,7 +39,10 @@ import Data.Kind (Type)
 import Data.Ord (clamp)
 import Data.Ratio ((%))
 import Data.Text qualified as Text
+import GHC.Generics (Generic)
+import GHC.Stack (HasCallStack, callStack, withFrozenCallStack)
 import WMonad.Core.ChoiceName (ChoiceName, builtIn, choiceNameText)
+import WMonad.Core.ConfigCode (ChoiceKind (FocusStyleChoice, WarpChoice), ConfigCode, Subject (ChoiceSubject), call, configCode, forcedEach)
 import WMonad.Core.Layout (Point (Point, pointX, pointY), Rect (Rect, rectHeight, rectWidth, rectX, rectY), rectHolds)
 import WMonad.Core.Model.Tag (OutputId)
 import WMonad.Core.Model.Window (WindowProps)
@@ -77,13 +86,23 @@ type FocusStyle :: Type
 data FocusStyle = FocusStyle
     { focusStyleName :: !ChoiceName
     -- ^ What a config check and the docs call the choice.
-    , focusStyleFocuses :: Pointing -> Bool
-    -- ^ Whether the event gives its window, or its output, the focus.
+    , focusStyleCode :: !(ConfigCode (Pointing -> Bool))
     }
+    deriving stock (Generic)
 
 -- | A focus style shows as its name.
 instance Show FocusStyle where
     showsPrec d style = showParen (d > 10) (showString "FocusStyle " . showsPrec 11 (focusStyleName style))
+
+{- | The focus style of this name, whose function says whether an event
+gives its window, or its output, the focus.
+-}
+focusStyle :: (HasCallStack) => ChoiceName -> (Pointing -> Bool) -> FocusStyle
+focusStyle name focuses = FocusStyle{focusStyleName = name, focusStyleCode = configCode callStack (ChoiceSubject FocusStyleChoice name) focuses}
+
+-- | Whether the event gives its window, or its output, the focus, as the style says.
+focusStyleFocuses :: FocusStyle -> Pointing -> Bool
+focusStyleFocuses style pointing = call (focusStyleCode style) (\focuses -> focuses pointing)
 
 {- | The window the pointer enters takes the focus, and so does a window
 the user clicks: xmonad's @focusFollowsMouse = True@, and awesome's
@@ -91,11 +110,11 @@ sloppy focus. An output whose empty part the pointer enters, or the user
 clicks, takes the focus too, as xmonad's focus of its root window does.
 -}
 focusOnEnter :: FocusStyle
-focusOnEnter = FocusStyle{focusStyleName = builtIn "enter", focusStyleFocuses = const True}
+focusOnEnter = focusStyle (builtIn "enter") (const True)
 
 -- | Only a window, or an output's empty part, that the user clicks takes the focus.
 focusOnClick :: FocusStyle
-focusOnClick = FocusStyle{focusStyleName = builtIn "click", focusStyleFocuses = (== Clicked) . pointingKind}
+focusOnClick = focusStyle (builtIn "click") ((== Clicked) . pointingKind)
 
 {- | What a click on a window that does not have the focus does, besides
 telling the WM. The compositor decides it as the click comes, so it is
@@ -107,7 +126,7 @@ data FocusClick
       ClickPasses
     | -- | The click stays from the window's program, as xmonad's @clickJustFocuses = True@ does.
       ClickJustFocuses
-    deriving stock (Eq, Show, Enum, Bounded)
+    deriving stock (Eq, Show, Enum, Bounded, Generic)
 
 {- | What a 'Warp' sees when the focus moves without the pointer: where the
 pointer is, the rectangle of the window that has the focus now, and
@@ -132,13 +151,21 @@ type Warp :: Type
 data Warp = Warp
     { warpName :: !ChoiceName
     -- ^ What a config check and the docs call the choice.
-    , warpPick :: Warping -> Maybe Point
-    -- ^ Where the pointer goes, if anywhere.
+    , warpCode :: !(ConfigCode (Warping -> Maybe Point))
     }
+    deriving stock (Generic)
 
 -- | A warp shows as its name.
 instance Show Warp where
-    showsPrec d warp = showParen (d > 10) (showString "Warp " . showsPrec 11 (warpName warp))
+    showsPrec d choice = showParen (d > 10) (showString "Warp " . showsPrec 11 (warpName choice))
+
+-- | The warp of this name, whose function gives where the pointer goes, if anywhere.
+warp :: (HasCallStack) => ChoiceName -> (Warping -> Maybe Point) -> Warp
+warp name pick = Warp{warpName = name, warpCode = configCode callStack (ChoiceSubject WarpChoice name) pick}
+
+-- | Where the pointer goes, if anywhere, as the warp says.
+warpPick :: Warp -> Warping -> Maybe Point
+warpPick choice warping = call (warpCode choice) (\pick -> forcedEach (pick warping))
 
 {- | A part of a rectangle's width and a part of its height, each from 0
 to 1.
@@ -154,7 +181,7 @@ data Fractions = Fractions
 
 -- | The pointer never moves: xmonad's and awesome's default.
 noWarp :: Warp
-noWarp = Warp{warpName = builtIn "none", warpPick = const Nothing}
+noWarp = warp (builtIn "none") (const Nothing)
 
 {- | A pointer already in the rectangle, its edges included, stays. Else it
 moves to the nearest point of a box around a reference point, as
@@ -164,8 +191,8 @@ its bottom-right one. The bounds say how far the box reaches from the
 point toward each edge, as a part of the way there: @Fractions 0 0@ is
 the point alone and @Fractions 1 1@ the whole rectangle.
 -}
-warpInto :: Fractions -> Fractions -> Warp
-warpInto reference bounds = Warp{warpName = builtIn name, warpPick = pick}
+warpInto :: (HasCallStack) => Fractions -> Fractions -> Warp
+warpInto reference bounds = withFrozenCallStack warp (builtIn name) pick
   where
     name = "into " <> pair reference <> " within " <> pair bounds
     pair Fractions{fractionAcross, fractionDown} = "(" <> decimal fractionAcross <> ", " <> decimal fractionDown <> ")"
@@ -193,12 +220,10 @@ partWay toward bound start size at =
      in round (clamp (spot - bound * (spot - low), spot + bound * (high - spot)) (toRational at))
 
 -- | The warp, only when the focus moves to another output.
-onOutputChange :: Warp -> Warp
-onOutputChange warp =
-    Warp
-        { warpName = builtIn (choiceNameText (warpName warp) <> " on output change")
-        , warpPick = \warping -> if warpingOutputChanged warping then warpPick warp warping else Nothing
-        }
+onOutputChange :: (HasCallStack) => Warp -> Warp
+onOutputChange inner =
+    withFrozenCallStack warp (builtIn (choiceNameText (warpName inner) <> " on output change")) $ \warping ->
+        if warpingOutputChanged warping then warpPick inner warping else Nothing
 
 {- | When the focus moves to another output, the pointer goes to the middle
 of the window that has the focus now, or of the output when it shows no

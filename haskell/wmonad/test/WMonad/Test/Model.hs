@@ -185,7 +185,7 @@ genLibraryArrival = Arrival <$> Gen.element [atMaster, aboveFocus, belowFocus, a
 
 -- | A place a config could write: just after the tag's first window.
 placeAfterFirst :: Place
-placeAfterFirst = Place{placeName = valid (mkChoiceName "after first"), placePick = \arriving -> listToMaybe (drop 1 (arrivingBefore arriving <> toList (arrivingFocus arriving) <> arrivingAfter arriving))}
+placeAfterFirst = place (valid (mkChoiceName "after first")) (\arriving -> listToMaybe (drop 1 (arrivingBefore arriving <> toList (arrivingFocus arriving) <> arrivingAfter arriving)))
 
 {- | One of the library's departures, or one a config could write: the
 master, the first staying window in the tag's order.
@@ -205,19 +205,15 @@ genConnection = Connection <$> Gen.element [startOnFirst, startOnLast] <*> Gen.b
 
 -- | An output start a config could write: the config's last tag.
 startOnLast :: OutputStart
-startOnLast = OutputStart{outputStartName = valid (mkChoiceName "last"), outputStartPick = NonEmpty.last . newOutputTags}
+startOnLast = outputStart (valid (mkChoiceName "last")) (NonEmpty.last . newOutputTags)
 
 -- | A landing a config could write: the tag the focused output shows last.
 landLastViewed :: Landing
-landLastViewed = Landing{landingName = valid (mkChoiceName "last viewed"), landingPick = pure . NonEmpty.last . newWindowViewed}
+landLastViewed = landing (valid (mkChoiceName "last viewed")) (pure . NonEmpty.last . newWindowViewed)
 
 -- | A departure a config could write: the first staying window in the tag's order.
 focusMaster :: Departure
-focusMaster =
-    Departure
-        { departureName = valid (mkChoiceName "master")
-        , departurePick = \leaving -> NonEmpty.head (NonEmpty.prependList (leavingBefore leaving <> leavingAfter leaving) (leavingRecent leaving))
-        }
+focusMaster = departure (valid (mkChoiceName "master")) (\leaving -> NonEmpty.head (NonEmpty.prependList (leavingBefore leaving <> leavingAfter leaving) (leavingRecent leaving)))
 
 -- | One of the library's moves, or one a config could write.
 genMove :: Gen Move
@@ -227,14 +223,14 @@ genMove = Gen.element [pushing, swapping, stopping, tradeFarthest, twoPlaces]
 from the focus in the move's direction, wrapping around.
 -}
 tradeFarthest :: Move
-tradeFarthest = Move{moveName = valid (mkChoiceName "trade farthest"), movePick = \steps -> maybe Stay TradeWith (listToMaybe (reverse (stepsAhead steps <> stepsAround steps)))}
+tradeFarthest = move (valid (mkChoiceName "trade farthest")) (\steps -> maybe Stay TradeWith (listToMaybe (reverse (stepsAhead steps <> stepsAround steps))))
 
 {- | A move a config could write: land just past the second window ahead,
 two places along, when the tag has three or more windows ahead of the
 focus in the move's direction; else stay.
 -}
 twoPlaces :: Move
-twoPlaces = Move{moveName = valid (mkChoiceName "two places"), movePick = maybe Stay LandBefore . listToMaybe . drop 2 . stepsAhead}
+twoPlaces = move (valid (mkChoiceName "two places")) (maybe Stay LandBefore . listToMaybe . drop 2 . stepsAhead)
 
 -- | 'moveDown' or 'moveUp', as the direction says.
 moveFocused :: Direction -> Move -> TagId -> Model -> Either MoveFocusedError Model
@@ -254,20 +250,20 @@ applyOp :: Model -> Op -> Model
 applyOp model op = case op of
     Connect connection names output rect -> connectOutput connection names output rect model
     Open arrival w props tag -> fromRight model (insertWindow arrival w props tag model)
-    OpenLanded arrival landing order w props -> fromRight model (openWindow arrival landing order w props model)
-    Close departure order w -> removeWindow departure order w model
+    OpenLanded arrival lands order w props -> fromRight model (openWindow arrival lands order w props model)
+    Close leaving order w -> removeWindow leaving order w model
     FocusOutput output -> fromRight model (focusOutput output model)
     FocusWindow tag w -> fromRight model (focusWindow tag w model)
     View tag -> fromRight model (viewTag tag model)
     ViewToggle order tag -> fromRight model (viewToggle (hidingIn order) tag model)
     FocusShown order w -> fromRight model (focusShown order w model)
     StepShown order direction output -> maybe model (\w -> fromRight model (focusShown order w model)) (windowBesideOn order stepWrapping direction output model)
-    MoveToTag arrival departure tag w -> fromRight model (moveToTag arrival departure byShownOrder tag w model)
-    MoveFocused direction move tag -> fromRight model (moveFocused direction move tag model)
-    ToggleTag arrival departure tag w -> fromRight model (toggleTag arrival departure byShownOrder tag w model)
-    CloseHere departure tag w -> case closeHere departure byShownOrder tag w model of
+    MoveToTag arrival leaving tag w -> fromRight model (moveToTag arrival leaving byShownOrder tag w model)
+    MoveFocused direction moving tag -> fromRight model (moveFocused direction moving tag model)
+    ToggleTag arrival leaving tag w -> fromRight model (toggleTag arrival leaving byShownOrder tag w model)
+    CloseHere leaving tag w -> case closeHere leaving byShownOrder tag w model of
         Right (StaysOpen after) -> after
-        Right ClosesWindow -> removeWindow departure byShownOrder w model
+        Right ClosesWindow -> removeWindow leaving byShownOrder w model
         Left _ -> model
     StepLayout direction tag -> fromRight model (stepTagLayout stepWrapping direction testLayouts tag model)
     ResizeMaster by tag -> fromRight model (resizeTagMaster stayPut by defaultTiling tag model)
@@ -279,7 +275,7 @@ genViewOrder = Gen.element [byShownOrder, byLastViewed, byTagName]
 
 -- | A view order a config could write: the tags by their names.
 byTagName :: ViewOrder
-byTagName = ViewOrder{viewOrderName = valid (mkChoiceName "tag name"), viewOrderCompare = comparing viewedTagId}
+byTagName = viewOrder (valid (mkChoiceName "tag name")) (comparing viewedTagId)
 
 -- | The config of the generated models' view toggles: 'testLayouts', in the given view order.
 hidingIn :: ViewOrder -> Hiding
@@ -306,11 +302,11 @@ genOpOn model = case windowIds model of
         let own = maybe [] toList (tagsOf w model)
         tag <- Gen.frequency ((1, genTagId) : concat [[(1, pure tag), (3, TagId (tagOutput tag) <$> genTagName)] | tag <- own])
         arrival <- genArrival
-        departure <- genDeparture
+        leaving <- genDeparture
         Gen.frequency
-            [ (6, pure (ToggleTag arrival departure tag w))
-            , (2, pure (MoveToTag arrival departure tag w))
-            , (1, pure (CloseHere departure tag w))
+            [ (6, pure (ToggleTag arrival leaving tag w))
+            , (2, pure (MoveToTag arrival leaving tag w))
+            , (1, pure (CloseHere leaving tag w))
             , (1, pure (View tag))
             , (2, ViewToggle <$> genViewOrder <*> pure tag)
             , (2, FocusShown <$> genViewOrder <*> pure w)

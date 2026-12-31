@@ -24,16 +24,18 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isNothing, listToMaybe)
 import Numeric.Natural (Natural)
 import WMonad.Core.Layout (
-    CountEdge (countEdgeStep),
+    CountEdge,
     CountStep (CountStep, countStepBy, countStepFrom),
     Layout,
-    RatioEdge (ratioEdgeStep),
+    RatioEdge,
     RatioStep (RatioStep, ratioStepBy, ratioStepFrom, ratioStepHeld),
     Resized (Resized),
     Tiling (Tiling, tilingMasters, tilingRatio),
+    countEdgeStep,
+    ratioEdgeStep,
  )
 import WMonad.Core.Model.Base (Model (modelLayouts), windowsOn)
-import WMonad.Core.Model.Step (Direction, Stepping (steppingPick), stepsFrom)
+import WMonad.Core.Model.Step (Direction, Stepping, steppingPick, stepsFrom)
 import WMonad.Core.Model.Stored (
     OwnRatio (OwnRatio, ownHeld, ownRatio),
     TagLayout (tagLayoutMasters, tagLayoutPlace, tagLayoutRatio),

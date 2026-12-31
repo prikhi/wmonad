@@ -1,6 +1,7 @@
 {- | The step guard's budgets (@docs\/adr\/0044@): how long one step may
-run, and how many steps of one subject the WM may drop in a window of
-time before it skips that subject's steps until the window ends.
+run, and how many steps one subject's config code may drop by throwing
+in a window of time before the WM drops the steps it throws in without
+a diagnostic until the window ends.
 -}
 module WMonad.Core.Budget (
     -- * The time budget
@@ -21,13 +22,14 @@ module WMonad.Core.Budget (
 
 import Data.Kind (Type)
 import Data.Word (Word32)
+import GHC.Generics (Generic)
 
 {- | The longest one step may run, in milliseconds. A step that runs
 longer is stopped and dropped whole.
 -}
 type StepBudget :: Type
 newtype StepBudget = StepBudget Word32
-    deriving stock (Eq, Show)
+    deriving stock (Eq, Show, Generic)
 
 -- | Why a number is no step budget.
 type StepBudgetError :: Type
@@ -50,17 +52,18 @@ stepBudgetMillis (StepBudget millis) = millis
 defaultStepBudget :: StepBudget
 defaultStepBudget = StepBudget 50
 
-{- | How many steps of one subject the WM may drop within a window of
-time. The window starts at the first drop. At the last drop the budget
-allows, the WM skips that subject's steps until the window ends. The
-first drop after the window starts a new one.
+{- | How many steps one subject's config code may drop by throwing within
+a window of time. The window starts at the first drop. From the last
+drop the budget allows until the window ends, the WM drops each step the
+subject throws in without a diagnostic. The first drop after the window
+starts a new one.
 -}
 type FaultBudget :: Type
 data FaultBudget = FaultBudget
     { budgetDrops :: !Word32
     , budgetWindow :: !Word32
     }
-    deriving stock (Eq, Show)
+    deriving stock (Eq, Show, Generic)
 
 -- | Why two numbers are no fault budget.
 type FaultBudgetError :: Type

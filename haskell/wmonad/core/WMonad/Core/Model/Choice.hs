@@ -12,7 +12,10 @@ only one of the values it was given. None of them reads the model.
 module WMonad.Core.Model.Choice (
     -- * How a window comes to a tag
     Arriving (..),
-    Place (..),
+    Place,
+    place,
+    placeName,
+    placePick,
     atMaster,
     aboveFocus,
     belowFocus,
@@ -22,26 +25,38 @@ module WMonad.Core.Model.Choice (
 
     -- * Which tags a new window opens on
     NewWindow (..),
-    Landing (..),
+    Landing,
+    landing,
+    landingName,
+    landingPick,
     landPointed,
     landFirstViewed,
     landAllViewed,
 
     -- * How a window leaves a tag
     Leaving (..),
-    Departure (..),
+    Departure,
+    departure,
+    departureName,
+    departurePick,
     focusNeighbor,
     focusRecent,
 
     -- * Which window takes the focus when the focused one leaves the screen
     Refocusing (..),
-    Refocus (..),
+    Refocus,
+    refocus,
+    refocusName,
+    refocusPick,
     refocusUnder,
     refocusNearest,
 
     -- * How an output connects
     NewOutput (..),
-    OutputStart (..),
+    OutputStart,
+    outputStart,
+    outputStartName,
+    outputStartPick,
     startOnFirst,
     Connection (..),
     defaultConnection,
@@ -53,7 +68,10 @@ import Data.List.NonEmpty (NonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (listToMaybe)
 import Data.Ord (comparing)
+import GHC.Generics (Generic)
+import GHC.Stack (HasCallStack, callStack)
 import WMonad.Core.ChoiceName (ChoiceName, builtIn)
+import WMonad.Core.ConfigCode (ChoiceKind (DepartureChoice, LandingChoice, OutputStartChoice, PlaceChoice, RefocusChoice), ConfigCode, Subject (ChoiceSubject), call, configCode, forcedEach)
 import WMonad.Core.Layout (Point (Point, pointX, pointY), Rect, rectHolds, rectMiddle)
 import WMonad.Core.Model.Tag (OutputId)
 import WMonad.Core.Model.Window (WindowProps)
@@ -87,29 +105,41 @@ type Place :: Type
 data Place = Place
     { placeName :: !ChoiceName
     -- ^ What a config check and the docs call the choice.
-    , placePick :: forall w. Arriving w -> Maybe w
-    -- ^ The window to land just before, or none for the end.
+    , placeCode :: !(ConfigCode PlacePick)
     }
+    deriving stock (Generic)
+
+-- | A place's pick, as its config code holds it.
+type PlacePick :: Type
+newtype PlacePick = PlacePick (forall w. Arriving w -> Maybe w)
 
 -- | A place shows as its name.
 instance Show Place where
-    showsPrec d place = showParen (d > 10) (showString "Place " . showsPrec 11 (placeName place))
+    showsPrec d choice = showParen (d > 10) (showString "Place " . showsPrec 11 (placeName choice))
+
+-- | The place of this name, whose pick gives the window to land just before, or none for the end.
+place :: (HasCallStack) => ChoiceName -> (forall w. Arriving w -> Maybe w) -> Place
+place name pick = Place{placeName = name, placeCode = configCode callStack (ChoiceSubject PlaceChoice name) (PlacePick pick)}
+
+-- | The window to land just before, or none for the end, as the place picks.
+placePick :: Place -> Arriving w -> Maybe w
+placePick choice arriving = call (placeCode choice) (\(PlacePick pick) -> forcedEach (pick arriving))
 
 -- | First: the master place.
 atMaster :: Place
-atMaster = Place{placeName = builtIn "master", placePick = \arriving -> listToMaybe (arrivingBefore arriving <> toList (arrivingFocus arriving) <> arrivingAfter arriving)}
+atMaster = place (builtIn "master") (\arriving -> listToMaybe (arrivingBefore arriving <> toList (arrivingFocus arriving) <> arrivingAfter arriving))
 
 -- | Just before the tag's focused window, as xmonad places a window.
 aboveFocus :: Place
-aboveFocus = Place{placeName = builtIn "above focus", placePick = arrivingFocus}
+aboveFocus = place (builtIn "above focus") arrivingFocus
 
 -- | Just after the tag's focused window.
 belowFocus :: Place
-belowFocus = Place{placeName = builtIn "below focus", placePick = listToMaybe . arrivingAfter}
+belowFocus = place (builtIn "below focus") (listToMaybe . arrivingAfter)
 
 -- | Last, as awesome's @setslave@ places a window.
 atEnd :: Place
-atEnd = Place{placeName = builtIn "end", placePick = const Nothing}
+atEnd = place (builtIn "end") (const Nothing)
 
 -- | How a window comes to a tag.
 type Arrival :: Type
@@ -121,7 +151,7 @@ data Arrival = Arrival
     tag has the focus either way.
     -}
     }
-    deriving stock (Show)
+    deriving stock (Show, Generic)
 
 -- | The master place, with the tag's focus.
 defaultArrival :: Arrival
@@ -151,28 +181,40 @@ type Landing :: Type
 data Landing = Landing
     { landingName :: !ChoiceName
     -- ^ What a config check and the docs call the choice.
-    , landingPick :: forall t. NewWindow t -> NonEmpty t
-    -- ^ The tags the window opens on.
+    , landingCode :: !(ConfigCode LandingPick)
     }
+    deriving stock (Generic)
+
+-- | A landing's pick, as its config code holds it.
+type LandingPick :: Type
+newtype LandingPick = LandingPick (forall t. NewWindow t -> NonEmpty t)
 
 -- | A landing shows as its name.
 instance Show Landing where
-    showsPrec d landing = showParen (d > 10) (showString "Landing " . showsPrec 11 (landingName landing))
+    showsPrec d choice = showParen (d > 10) (showString "Landing " . showsPrec 11 (landingName choice))
+
+-- | The landing of this name, whose pick gives the tags a new window opens on.
+landing :: (HasCallStack) => ChoiceName -> (forall t. NewWindow t -> NonEmpty t) -> Landing
+landing name pick = Landing{landingName = name, landingCode = configCode callStack (ChoiceSubject LandingChoice name) (LandingPick pick)}
+
+-- | The tags the window opens on, as the landing picks.
+landingPick :: Landing -> NewWindow t -> NonEmpty t
+landingPick choice new = call (landingCode choice) (\(LandingPick pick) -> forcedEach (pick new))
 
 {- | The tag the focused output points at, which holds its focus. With one
 tag shown, that is the one, as xmonad puts a new window on the current
 workspace.
 -}
 landPointed :: Landing
-landPointed = Landing{landingName = builtIn "pointed", landingPick = pure . newWindowPointed}
+landPointed = landing (builtIn "pointed") (pure . newWindowPointed)
 
 -- | The first tag the focused output shows.
 landFirstViewed :: Landing
-landFirstViewed = Landing{landingName = builtIn "first viewed", landingPick = pure . NonEmpty.head . newWindowViewed}
+landFirstViewed = landing (builtIn "first viewed") (pure . NonEmpty.head . newWindowViewed)
 
 -- | Every tag the focused output shows, as awesome puts a new client on its screen's selected tags.
 landAllViewed :: Landing
-landAllViewed = Landing{landingName = builtIn "all viewed", landingPick = newWindowViewed}
+landAllViewed = landing (builtIn "all viewed") newWindowViewed
 
 {- | What a 'Departure' sees when the focused window leaves a tag: the
 windows that stay on it, at least one. A pick returns one of them, and
@@ -199,26 +241,38 @@ type Departure :: Type
 data Departure = Departure
     { departureName :: !ChoiceName
     -- ^ What a config check and the docs call the choice.
-    , departurePick :: forall w. Leaving w -> w
-    -- ^ The staying window that gets the focus.
+    , departureCode :: !(ConfigCode DeparturePick)
     }
+    deriving stock (Generic)
+
+-- | A departure's pick, as its config code holds it.
+type DeparturePick :: Type
+newtype DeparturePick = DeparturePick (forall w. Leaving w -> w)
 
 -- | A departure shows as its name.
 instance Show Departure where
-    showsPrec d departure = showParen (d > 10) (showString "Departure " . showsPrec 11 (departureName departure))
+    showsPrec d choice = showParen (d > 10) (showString "Departure " . showsPrec 11 (departureName choice))
+
+-- | The departure of this name, whose pick gives the staying window that gets the focus.
+departure :: (HasCallStack) => ChoiceName -> (forall w. Leaving w -> w) -> Departure
+departure name pick = Departure{departureName = name, departureCode = configCode callStack (ChoiceSubject DepartureChoice name) (DeparturePick pick)}
+
+-- | The staying window that gets the focus, as the departure picks.
+departurePick :: Departure -> Leaving w -> w
+departurePick choice leaving = call (departureCode choice) (\(DeparturePick pick) -> pick leaving)
 
 {- | The window after the leaving one in the tag's order, or else the one
 just before it, as xmonad's @delete@ does.
 -}
 focusNeighbor :: Departure
-focusNeighbor = Departure{departureName = builtIn "neighbor", departurePick = pick}
+focusNeighbor = departure (builtIn "neighbor") pick
   where
     pick :: Leaving w -> w
     pick leaving = NonEmpty.head (NonEmpty.prependList (leavingAfter leaving <> reverse (leavingBefore leaving)) (leavingRecent leaving))
 
 -- | The window that had the focus most recently before the leaving one, as awesome's history does.
 focusRecent :: Departure
-focusRecent = Departure{departureName = builtIn "recent", departurePick = NonEmpty.head . leavingRecent}
+focusRecent = departure (builtIn "recent") (NonEmpty.head . leavingRecent)
 
 {- | What a 'Refocus' sees when the tag an output points at leaves its view
 and takes the output's focused window off the screen: where that window
@@ -244,13 +298,25 @@ type Refocus :: Type
 data Refocus = Refocus
     { refocusName :: !ChoiceName
     -- ^ What a config check and the docs call the choice.
-    , refocusPick :: forall w. Refocusing w -> w
-    -- ^ The shown window that takes the focus.
+    , refocusCode :: !(ConfigCode RefocusPick)
     }
+    deriving stock (Generic)
+
+-- | A refocus's pick, as its config code holds it.
+type RefocusPick :: Type
+newtype RefocusPick = RefocusPick (forall w. Refocusing w -> w)
 
 -- | A refocus shows as its name.
 instance Show Refocus where
-    showsPrec d refocus = showParen (d > 10) (showString "Refocus " . showsPrec 11 (refocusName refocus))
+    showsPrec d choice = showParen (d > 10) (showString "Refocus " . showsPrec 11 (refocusName choice))
+
+-- | The refocus of this name, whose pick gives the shown window that takes the focus.
+refocus :: (HasCallStack) => ChoiceName -> (forall w. Refocusing w -> w) -> Refocus
+refocus name pick = Refocus{refocusName = name, refocusCode = configCode callStack (ChoiceSubject RefocusChoice name) (RefocusPick pick)}
+
+-- | The shown window that takes the focus, as the refocus picks.
+refocusPick :: Refocus -> Refocusing w -> w
+refocusPick choice refocusing = call (refocusCode choice) (\(RefocusPick pick) -> pick refocusing)
 
 {- | The window whose rectangle now holds the middle of where the focused
 window was, edges included, so the focus stays where the user looks.
@@ -258,7 +324,7 @@ Else the window whose middle is nearest to that point. Of two, the first
 in the order the output shows them.
 -}
 refocusUnder :: Refocus
-refocusUnder = Refocus{refocusName = builtIn "under", refocusPick = pick}
+refocusUnder = refocus (builtIn "under") pick
   where
     pick :: Refocusing w -> w
     pick refocusing =
@@ -272,7 +338,7 @@ window was, in a straight line. Of two as near, the first in the order
 the output shows them.
 -}
 refocusNearest :: Refocus
-refocusNearest = Refocus{refocusName = builtIn "nearest", refocusPick = \refocusing -> nearestMiddle (rectMiddle (refocusingFrom refocusing)) (refocusingShown refocusing)}
+refocusNearest = refocus (builtIn "nearest") (\refocusing -> nearestMiddle (rectMiddle (refocusingFrom refocusing)) (refocusingShown refocusing))
 
 -- | The window whose middle is nearest to a point, the first of those as near.
 nearestMiddle :: Point -> NonEmpty (w, Rect) -> w
@@ -301,19 +367,31 @@ type OutputStart :: Type
 data OutputStart = OutputStart
     { outputStartName :: !ChoiceName
     -- ^ What a config check and the docs call the choice.
-    , outputStartPick :: forall t. NewOutput t -> t
-    -- ^ The tag the output shows first.
+    , outputStartCode :: !(ConfigCode OutputStartPick)
     }
+    deriving stock (Generic)
+
+-- | An output start's pick, as its config code holds it.
+type OutputStartPick :: Type
+newtype OutputStartPick = OutputStartPick (forall t. NewOutput t -> t)
 
 -- | An output start shows as its name.
 instance Show OutputStart where
     showsPrec d start = showParen (d > 10) (showString "OutputStart " . showsPrec 11 (outputStartName start))
 
+-- | The output start of this name, whose pick gives the tag an output shows first.
+outputStart :: (HasCallStack) => ChoiceName -> (forall t. NewOutput t -> t) -> OutputStart
+outputStart name pick = OutputStart{outputStartName = name, outputStartCode = configCode callStack (ChoiceSubject OutputStartChoice name) (OutputStartPick pick)}
+
+-- | The tag the output shows first, as the output start picks.
+outputStartPick :: OutputStart -> NewOutput t -> t
+outputStartPick start new = call (outputStartCode start) (\(OutputStartPick pick) -> pick new)
+
 {- | The config's first tag, as xmonad gives a new screen the first
 workspace it has free and the owner's awesome tags select @term@.
 -}
 startOnFirst :: OutputStart
-startOnFirst = OutputStart{outputStartName = builtIn "first", outputStartPick = NonEmpty.head . newOutputTags}
+startOnFirst = outputStart (builtIn "first") (NonEmpty.head . newOutputTags)
 
 -- | How an output connects for the first time.
 type Connection :: Type
@@ -325,7 +403,7 @@ data Connection = Connection
     output of all has the focus either way.
     -}
     }
-    deriving stock (Show)
+    deriving stock (Show, Generic)
 
 -- | The first tag, without the focus: what xmonad and awesome do.
 defaultConnection :: Connection
