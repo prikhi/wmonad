@@ -416,7 +416,7 @@ fn waits_a_wm_that_closes_its_socket_and_stays_is_listed_as_stopped() {
 #[test]
 fn waits_a_wm_that_closes_and_exits_with_a_status_on_sigterm_is_listed_as_stopped() {
     let entry = stopped_after_the_grace(
-        "trap 'exit 7' TERM; exec 0<&-; exec 3<>\"$fifo\"; read -r -u 3 _",
+        "trap 'exit 7' TERM; exec 0<&-; exec 3<>\"$fifo\"; read -r _ <&3",
         false,
     );
     assert_eq!(entry["code"], "WMONAD-0004");
