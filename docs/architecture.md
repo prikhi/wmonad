@@ -1098,6 +1098,9 @@ so its caller can report why.
   output's focused window closes, the same choice passes that focus. It
   picks as if one tag held every window the output shows, in their order.
   The window it picks takes the focus, and the output points at its tag.
+  A focused window that a move or a toggle takes off the view, or that
+  closes on one tag only, passes the focus the same way. While another
+  shown tag holds it, it keeps the focus, and the output points there.
 
 The actions that step through outputs, or pick one by its place, go in
 one order: `configOutputOrder`, a named choice (ADR 0015) that compares

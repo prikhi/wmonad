@@ -70,8 +70,10 @@ it, each one the owner's on #47:
   When its arrival takes the focus, it takes the output's focus as any
   window does.
 - A close passes the output's focus as if one tag held every window the
-  output shows, in the order it shows them. A focus step goes through
-  them in that order too.
+  output shows, in the order it shows them. A focused window that leaves
+  the view by a move or a tag it leaves passes the focus as a close does.
+  While another shown tag holds it, it keeps the focus instead. A focus
+  step goes through the shown windows in the same order.
 - In a layout that stacks, the output's focused window is on top. Any
   other window there would leave the focus on a window nobody sees.
 
@@ -131,8 +133,8 @@ Fields are named for what they record: `spotFocusedAt` and
 - The owner's rules for an output's pointed tag are comments 8108918959,
   8112983101, 8113567071, 8113617810, 8206746956 and 8206903576 on #47,
   written 2026-12-26 to 2026-12-29. The rules for a focus step, the
-  refocus default and a pointed tag that leaves were ruled in session
-  on 2026-12-30.
+  refocus default and a pointed tag that leaves are comments 8240214175,
+  8240270960 and 8240381243 on #47, written 2026-12-30.
 - The owner's example for the tag that stands for a window:
   <https://github.com/prikhi/wmonad/issues/295#issuecomment-7938510496>,
   written 2026-12-22.
