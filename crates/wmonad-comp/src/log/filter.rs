@@ -715,41 +715,37 @@ mod tests {
     /// module's own log lines have the target `comp.log.filter.tests`.
     #[test]
     fn a_live_change_reaches_a_running_subscriber() {
-        use tracing_subscriber::layer::{Layer as _, SubscriberExt};
-
-        use super::super::hub::Hub;
-        use super::super::layer::HubLayer;
         use crate::clock::SystemClock;
+        use crate::log::capture::capturing_live;
 
-        let hub = Hub::new(SystemClock::new());
-        let live = LiveFilter::new(parsed("warn,comp.log.filter.tests=info"));
-        let subscriber = tracing_subscriber::registry()
-            .with(HubLayer::new(Arc::clone(&hub)).with_filter(live.clone()));
-        let emit = |n: u64| {
-            tracing::debug!(n, "debug line");
-            tracing::info!(n, "info line");
-        };
-        tracing::subscriber::with_default(subscriber, || {
-            emit(1);
-            live.change(&change("comp.log.filter=debug,comp.log.filter.tests=debug"))
-                .unwrap();
-            emit(2);
-            live.reset();
-            emit(3);
-        });
-        let seen: Vec<(String, String)> = hub
-            .ring()
-            .iter()
-            .map(|r| {
-                let n = r
-                    .draft()
-                    .fields
+        let seen: Vec<(String, String)> = capturing_live(
+            "warn,comp.log.filter.tests=info",
+            SystemClock::new(),
+            |hub, live| {
+                let emit = |n: u64| {
+                    tracing::debug!(n, "debug line");
+                    tracing::info!(n, "info line");
+                };
+                emit(1);
+                live.change(&change("comp.log.filter=debug,comp.log.filter.tests=debug"))
+                    .unwrap();
+                emit(2);
+                live.reset();
+                emit(3);
+                hub.ring()
                     .iter()
-                    .find(|(k, _)| k == "n")
-                    .map_or_else(String::new, |(_, v)| format!("{v:?}"));
-                (r.draft().message.clone(), n)
-            })
-            .collect();
+                    .map(|r| {
+                        let n = r
+                            .draft()
+                            .fields
+                            .iter()
+                            .find(|(k, _)| k == "n")
+                            .map_or_else(String::new, |(_, v)| format!("{v:?}"));
+                        (r.draft().message.clone(), n)
+                    })
+                    .collect()
+            },
+        );
         let at = |m: &str, n: u64| {
             (
                 m.to_owned(),
@@ -772,41 +768,34 @@ mod tests {
     /// bridge's own `log` target.
     #[test]
     fn a_log_crate_line_is_filtered_by_its_origin() {
-        use tracing_subscriber::layer::{Layer as _, SubscriberExt};
-
-        use super::super::hub::Hub;
-        use super::super::layer::HubLayer;
         use crate::clock::SystemClock;
+        use crate::log::capture::capturing;
 
-        let hub = Hub::new(SystemClock::new());
-        let live = LiveFilter::new(parsed("warn,smithay.calloop=debug"));
-        let subscriber =
-            tracing_subscriber::registry().with(HubLayer::new(Arc::clone(&hub)).with_filter(live));
-        let log_line = |module: &'static str, text: &str| {
-            tracing_log::format_trace(
-                &log::Record::builder()
-                    .level(log::Level::Debug)
-                    .target(module)
-                    .module_path_static(Some(module))
-                    .args(format_args!("{text}"))
-                    .build(),
-            )
-            .unwrap();
-        };
-        tracing::subscriber::with_default(subscriber, || {
-            log_line("calloop::sources", "kept");
-            log_line("other::thing", "dropped");
-        });
-        let seen: Vec<(String, String)> = hub
-            .ring()
-            .iter()
-            .map(|r| {
-                (
-                    r.draft().target.as_str().to_owned(),
-                    r.draft().message.clone(),
-                )
-            })
-            .collect();
+        let seen: Vec<(String, String)> =
+            capturing("warn,smithay.calloop=debug", SystemClock::new(), |hub| {
+                let log_line = |module: &'static str, text: &str| {
+                    tracing_log::format_trace(
+                        &log::Record::builder()
+                            .level(log::Level::Debug)
+                            .target(module)
+                            .module_path_static(Some(module))
+                            .args(format_args!("{text}"))
+                            .build(),
+                    )
+                    .unwrap();
+                };
+                log_line("calloop::sources", "kept");
+                log_line("other::thing", "dropped");
+                hub.ring()
+                    .iter()
+                    .map(|r| {
+                        (
+                            r.draft().target.as_str().to_owned(),
+                            r.draft().message.clone(),
+                        )
+                    })
+                    .collect()
+            });
         assert_eq!(
             seen,
             [("smithay.calloop.sources".to_owned(), "kept".to_owned())]

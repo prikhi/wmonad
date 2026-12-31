@@ -4,6 +4,7 @@
 
 use std::time::Duration;
 
+use smithay::desktop::Window;
 use smithay::desktop::utils::OutputPresentationFeedback;
 use smithay::output::Output;
 use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
@@ -11,8 +12,8 @@ use smithay::reexports::wayland_server::DisplayHandle;
 use smithay::utils::{ClockSource as _, Monotonic};
 use smithay::wayland::presentation::{PresentationState, Refresh};
 
+use super::output::output_period;
 use super::{Origin, Phase, Row, Scope};
-use crate::outputs::frame_period;
 use crate::state::Comp;
 
 /// `wp_presentation`'s row.
@@ -41,12 +42,7 @@ impl Comp {
     pub(crate) fn send_frames(&self, output: &Output, presented: bool) {
         let mut feedback = OutputPresentationFeedback::new(output);
         for window in self.space.elements() {
-            let primary = self
-                .space
-                .outputs_for_element(window)
-                .into_iter()
-                .next()
-                .or_else(|| self.outputs.first().map(|first| first.output.clone()));
+            let primary = self.primary_output(window);
             let primary = &primary;
             window.take_presentation_feedback(
                 &mut feedback,
@@ -55,7 +51,7 @@ impl Comp {
             );
         }
         if presented {
-            let period = frame_period(output.current_mode().map_or(0, |mode| mode.refresh));
+            let period = output_period(output);
             let now = self.clock.now();
             // Not counted from a screen: the refreshes the clock's time
             // holds, which never go down.
@@ -71,9 +67,22 @@ impl Comp {
         }
         let now = self.started.elapsed();
         for window in self.space.elements() {
-            window.send_frame(output, now, Some(Duration::ZERO), |_, _| {
-                Some(output.clone())
-            });
+            let primary = self.primary_output(window);
+            let primary = &primary;
+            // No throttle: a callback goes only to a window whose
+            // primary output is the one presenting, never because
+            // the frame is overdue on another output.
+            window.send_frame(output, now, None, move |_, _| primary.clone());
         }
+    }
+
+    /// The output a window counts as on: its first output, or the
+    /// first output when it is on none.
+    fn primary_output(&self, window: &Window) -> Option<Output> {
+        self.space
+            .outputs_for_element(window)
+            .into_iter()
+            .next()
+            .or_else(|| self.outputs.first().map(|first| first.output.clone()))
     }
 }

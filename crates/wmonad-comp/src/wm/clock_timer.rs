@@ -237,42 +237,19 @@ impl<D: 'static> ClockTimer<D> {
 mod tests {
     use std::cell::RefCell;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc as SyncArc, Mutex};
 
     use crate::clock::SystemClock;
-    use jiff::Timestamp;
+    use crate::clock::fake::FakeClock;
     use smithay::reexports::calloop::EventLoop;
     use wmonad_test_support::turns::finished_within;
 
     use super::*;
 
-    /// A clock that tests move by hand.
-    #[derive(Debug, Default)]
-    struct ManualClock {
-        mono: Mutex<Duration>,
-    }
-
-    impl ManualClock {
-        fn advance(&self, by: Duration) {
-            *self.mono.lock().expect("the manual clock's lock") += by;
-        }
-    }
-
-    impl Clock for ManualClock {
-        fn mono(&self) -> Duration {
-            *self.mono.lock().expect("the manual clock's lock")
-        }
-
-        fn wall(&self) -> Timestamp {
-            Timestamp::UNIX_EPOCH
-        }
-    }
-
     type Fires = Rc<RefCell<Vec<Duration>>>;
 
     /// The clock as the timer takes it.
-    fn arc_clock(clock: &SyncArc<ManualClock>) -> Arc<dyn Clock> {
-        SyncArc::<ManualClock>::clone(clock)
+    fn arc_clock(clock: &FakeClock) -> Arc<dyn Clock> {
+        Arc::new(clock.clone())
     }
 
     /// A check that fires when `now` reaches `due`, then stops.
@@ -297,10 +274,7 @@ mod tests {
     /// An event loop and a timer armed for `due` on `clock`, and
     /// what the timer fired.
     #[track_caller]
-    fn armed(
-        due: Duration,
-        clock: &SyncArc<ManualClock>,
-    ) -> (EventLoop<'static, ()>, ClockTimer<()>, Fires) {
+    fn armed(due: Duration, clock: &FakeClock) -> (EventLoop<'static, ()>, ClockTimer<()>, Fires) {
         let event_loop = EventLoop::try_new().expect("make an event loop");
         let fires: Fires = Rc::default();
         let timer = ClockTimer::new(
@@ -314,7 +288,7 @@ mod tests {
 
     #[test]
     fn a_clock_moved_past_the_due_fires_on_the_next_turn() {
-        let clock = SyncArc::new(ManualClock::default());
+        let clock = FakeClock::default();
         let (mut event_loop, _timer, fires) = armed(Duration::from_secs(1), &clock);
         turn(&mut event_loop);
         assert_eq!(fires.borrow().as_slice(), &[]);
@@ -447,7 +421,7 @@ mod tests {
     #[test]
     fn a_check_after_cancel_runs_nothing() {
         let event_loop = EventLoop::try_new().expect("make an event loop");
-        let clock = SyncArc::new(ManualClock::default());
+        let clock = FakeClock::default();
         let calls = Rc::new(std::cell::Cell::new(0_usize));
         let counting = Rc::clone(&calls);
         let timer = ClockTimer::new(&event_loop.handle(), arc_clock(&clock), move |(), _| {
@@ -462,7 +436,7 @@ mod tests {
 
     #[test]
     fn cancel_stops_the_timer() {
-        let clock = SyncArc::new(ManualClock::default());
+        let clock = FakeClock::default();
         let (mut event_loop, timer, fires) = armed(Duration::from_secs(1), &clock);
         timer.cancel();
         clock.advance(Duration::from_secs(10));
@@ -474,7 +448,7 @@ mod tests {
     #[test]
     fn a_check_that_cancels_itself_stays_cancelled() {
         let event_loop = EventLoop::try_new().expect("make an event loop");
-        let clock = SyncArc::new(ManualClock::default());
+        let clock = FakeClock::default();
         let holder: Rc<RefCell<Option<ClockTimer<()>>>> = Rc::new(RefCell::new(None));
         let cancelling = Rc::clone(&holder);
         let timer = ClockTimer::new(&event_loop.handle(), arc_clock(&clock), move |(), now| {
@@ -528,7 +502,7 @@ mod tests {
     #[test]
     fn a_check_after_no_due_looks_again() {
         let mut event_loop = EventLoop::try_new().expect("make an event loop");
-        let clock = SyncArc::new(ManualClock::default());
+        let clock = FakeClock::default();
         let fires: Fires = Rc::default();
         let armed = Rc::new(std::cell::Cell::new(true));
         let checking = Rc::clone(&armed);
@@ -557,7 +531,7 @@ mod tests {
     #[test]
     fn a_check_that_returns_a_new_due_arms_the_timer_again() {
         let mut event_loop = EventLoop::try_new().expect("make an event loop");
-        let clock = SyncArc::new(ManualClock::default());
+        let clock = FakeClock::default();
         let fires: Fires = Rc::default();
         let mut second_due: Option<Duration> = None;
         let heard = Rc::clone(&fires);

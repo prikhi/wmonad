@@ -18,6 +18,8 @@ pub struct HeardOutput {
     pub name: Option<String>,
     /// The size of its current mode, in physical pixels.
     pub mode: Option<(i32, i32)>,
+    /// The refresh of its current mode, in millihertz.
+    pub refresh: Option<i32>,
     /// How many times its `done` came, each closing a batch of its state.
     pub done: usize,
     /// Its place in the global space, as its xdg output gave it.
@@ -48,6 +50,7 @@ impl Client {
                 ),
                 name: None,
                 mode: None,
+                refresh: None,
                 done: 0,
                 logical_position: None,
                 logical_size: None,
@@ -87,8 +90,11 @@ impl Dispatch<wl_output::WlOutput, usize> for Seen {
                 flags: WEnum::Value(flags),
                 width,
                 height,
-                ..
-            } if flags.contains(wl_output::Mode::Current) => heard.mode = Some((width, height)),
+                refresh,
+            } if flags.contains(wl_output::Mode::Current) => {
+                heard.mode = Some((width, height));
+                heard.refresh = Some(refresh);
+            }
             wl_output::Event::Done => heard.done += 1,
             _ => {}
         }

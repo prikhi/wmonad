@@ -1,7 +1,10 @@
 //! The nested backend: wmonad runs in a window on the host session.
+//! Its output refreshes at the fastest rate the host display server
+//! offers, read once at start and fixed, not a config value.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::OsStr;
+use std::fmt::{Debug, Display};
 use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::time::Duration;
@@ -14,8 +17,7 @@ use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::winit::{self, WinitEvent, WinitGraphicsBackend};
 use smithay::desktop::space::render_output;
 use smithay::output::Output;
-use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
-use smithay::reexports::calloop::{EventSource, LoopHandle};
+use smithay::reexports::calloop::{Error as LoopError, EventSource, LoopHandle};
 use smithay::reexports::winit::dpi::LogicalSize;
 use smithay::reexports::winit::window::WindowAttributes;
 use smithay::utils::Transform;
@@ -23,9 +25,12 @@ use tracing::{info, trace, warn};
 
 use crate::chords::{ReservedChords, parse_mod};
 use crate::error::{BackendError, NestedError, NestedModError};
-use crate::outputs::frame_period;
+use crate::log::{FailureWake, StreakEnded, StreakLog};
+use crate::outputs::REFRESH_MHZ;
+use crate::protocols::output::output_period;
 use crate::serve::{self, Wiring, serve};
 use crate::state::{Comp, Session};
+use crate::wm::clock_timer::ClockTimer;
 
 /// The variable that names the nested window's mod, such as `alt` or
 /// `super+alt`.
@@ -74,6 +79,7 @@ pub fn run(
     signals: impl EventSource<Event = &'static str, Metadata = (), Ret = ()> + 'static,
     clock: std::sync::Arc<dyn crate::clock::Clock>,
 ) -> Result<(), NestedError> {
+    let wake_clock = std::sync::Arc::clone(&clock);
     let (mut event_loop, mut session) = serve::start(chords, NestedError::Wayland, clock)?;
     let handle = event_loop.handle();
     let served = serve(
@@ -93,17 +99,27 @@ pub fn run(
             .with_visible(true),
     )
     .map_err(NestedError::Window)?;
-    let output = session
-        .comp
-        .add_output("winit", backend.window_size(), Transform::Flipped180);
+    // The fastest monitor's rate, read once: the window may sit on any of
+    // them, and on a slower one the extra frames with nothing new are not
+    // shown. Fixed, not a config value: nested runs for dogfooding and
+    // demos, and exact per-output pacing belongs to the hardware session
+    // (#60).
+    let output = session.comp.add_output(
+        "winit",
+        backend.window_size(),
+        Transform::Flipped180,
+        fastest_refresh(desktop_refreshes(&backend)),
+    );
+    let failures = Rc::new(FailureWake::new(
+        &handle,
+        std::sync::Arc::clone(&wake_clock),
+        DRAW_FAILURES,
+    ));
     let mut drawing = Drawing {
         damage: OutputDamageTracker::from_output(&output),
         bound: false,
+        failures: Rc::clone(&failures),
     };
-    // The fastest monitor's rate, read once: the window may sit on any of
-    // them, and on a slower one the extra frames with nothing new are not
-    // shown.
-    let period = frame_period(fastest_refresh(desktop_refreshes(&backend)));
     info!("the nested window is open; reading its renderer's dmabuf formats");
     let formats = backend.renderer().dmabuf_formats();
     let backend = Rc::new(RefCell::new(backend));
@@ -121,9 +137,12 @@ pub fn run(
     let frames = Frames {
         backend,
         handle: handle.clone(),
-        period,
+        output: output.clone(),
+        clock: wake_clock,
         due: Rc::new(Cell::new(false)),
+        failures: Rc::clone(&failures),
     };
+    let failures_at_exit = Rc::clone(&failures);
     handle
         .insert_source(window_events, move |event, (), state| match event {
             WinitEvent::Resized { size, .. } => state.comp.resize_output(&output, size),
@@ -144,9 +163,20 @@ pub fn run(
         .map_err(|e| BackendError::EventLoop(e.error))?;
 
     info!(socket = ?served.name, "nested compositor listening; run clients with WAYLAND_DISPLAY set to it");
-    serve::run(&mut event_loop, &mut session)?;
+    let run_result = end_runs_at_exit(&failures_at_exit, serve::run(&mut event_loop, &mut session));
     drop(served);
+    run_result?;
     Ok(())
+}
+
+/// End every open run of draw failures, then return the run's result,
+/// so a run's count is logged at teardown even when the run failed.
+fn end_runs_at_exit<D: 'static>(
+    failures: &FailureWake<D>,
+    run_result: Result<(), BackendError>,
+) -> Result<(), BackendError> {
+    failures.finish();
+    run_result
 }
 
 /// What paces the nested window's frames: the next one is drawn one
@@ -155,33 +185,81 @@ pub fn run(
 struct Frames {
     backend: Rc<RefCell<WinitGraphicsBackend<GlesRenderer>>>,
     handle: LoopHandle<'static, Session>,
-    /// One refresh of the nested output.
-    period: Duration,
+    /// The nested output, whose mode's refresh paces the frames.
+    output: Output,
+    /// The clock the next frame is timed on.
+    clock: std::sync::Arc<dyn crate::clock::Clock>,
     /// Whether a timer for the next frame is set already.
     due: Rc<Cell<bool>>,
+    /// The draw failures, so a frame that could not be timed logs
+    /// once, counted, as a failed draw does.
+    failures: Rc<FailureWake<Session>>,
 }
 
 impl Frames {
+    /// One refresh of the nested output, as its current mode gives it.
+    fn period(&self) -> Duration {
+        output_period(&self.output)
+    }
+
     /// Ask for the next frame one period from now, unless it is asked for
     /// already.
     fn next(&self) {
-        if self.due.replace(true) {
-            return;
-        }
         let backend = Rc::clone(&self.backend);
-        let due = Rc::clone(&self.due);
-        let set = self
-            .handle
-            .insert_source(Timer::from_duration(self.period), move |_, (), _| {
-                due.set(false);
+        schedule_next_frame(
+            &self.handle,
+            &self.clock,
+            self.period(),
+            &self.due,
+            &self.failures,
+            &Rc::new(move || {
                 backend.borrow().window().request_redraw();
-                TimeoutAction::Drop
-            });
-        if let Err(err) = set {
-            warn!(error = %err.error, "could not time the next frame; drawing it at once");
-            self.due.set(false);
-            self.backend.borrow().window().request_redraw();
+            }),
+        );
+    }
+}
+
+/// Ask for one frame `period` from now on `clock`, unless one is
+/// asked for already. When the timer cannot be armed, the frame is
+/// asked for at once and the failure is logged once, counted.
+fn schedule_next_frame<D: 'static, R: Fn() + 'static>(
+    handle: &LoopHandle<'static, D>,
+    clock: &std::sync::Arc<dyn crate::clock::Clock>,
+    period: Duration,
+    due: &Rc<Cell<bool>>,
+    failures: &FailureWake<D>,
+    request: &Rc<R>,
+) {
+    if due.replace(true) {
+        return;
+    }
+    let timed_due = Rc::clone(due);
+    let timed = Rc::clone(request);
+    let due_at = clock.mono().saturating_add(period);
+    let clock_timer = ClockTimer::new(handle, std::sync::Arc::clone(clock), move |_, now| {
+        if now < due_at {
+            return Some(due_at);
         }
+        timed_due.set(false);
+        timed();
+        None
+    });
+    if let Err(err) = clock_timer.arm(due_at) {
+        warn_next_frame(failures, &err);
+        due.set(false);
+        request();
+    }
+    // Dropping `clock_timer` keeps the wake: its timer and idle
+    // closures hold the timer's inner state until the check fires.
+}
+
+/// Log a frame that could not be timed, once per run, counted.
+fn warn_next_frame<D: 'static>(
+    failures: &FailureWake<D>,
+    err: &smithay::reexports::calloop::Error,
+) {
+    if failures.failed("next-frame") {
+        warn!(error = %err, "could not time the next frame; drawing it at once");
     }
 }
 
@@ -197,12 +275,13 @@ fn desktop_refreshes(backend: &WinitGraphicsBackend<GlesRenderer>) -> Vec<u32> {
         .collect()
 }
 
-/// The fastest of `rates`, in millihertz, or 0 when there are none.
+/// The fastest of `rates`, in millihertz, or a made-up output's rate when
+/// there are none.
 fn fastest_refresh(rates: Vec<u32>) -> i32 {
     rates
         .into_iter()
         .max()
-        .map_or(0, |mhz| i32::try_from(mhz).unwrap_or(i32::MAX))
+        .map_or(REFRESH_MHZ, |mhz| i32::try_from(mhz).unwrap_or(i32::MAX))
 }
 
 /// What drawing the nested output keeps from one frame to the next.
@@ -215,6 +294,60 @@ struct Drawing {
     /// have made the surface again (smithay's swap does when it was lost),
     /// so it counts as no bind.
     bound: bool,
+    /// The draw failures, by site: the first of a run logs, repeats
+    /// are counted, and a run quiet for a second logs its count.
+    failures: Rc<FailureWake<Session>>,
+}
+
+impl Drawing {
+    /// End runs of failures that have gone quiet, before this frame's
+    /// failure, if any, joins one.
+    fn begin_frame(&self) {
+        self.failures.check();
+    }
+
+    /// Log a frame that could not bind, once per run, counted.
+    fn warn_bind(&self, err: &impl Display) {
+        if self.failures.failed("bind") {
+            warn!(%err, "could not bind the nested window");
+        }
+    }
+
+    /// Log a frame that could not draw, once per run, counted.
+    fn warn_draw(&self, err: &impl Debug) {
+        if self.failures.failed("draw") {
+            warn!(?err, "could not draw the nested output");
+        }
+    }
+
+    /// Log a frame that could not be shown, once per run, counted.
+    fn warn_show(&self, err: &impl Display) {
+        if self.failures.failed("show") {
+            warn!(%err, "could not show the frame");
+        }
+    }
+}
+
+/// The nested backend's lines for its runs of draw failures, logged
+/// here so they carry its target beside each run's first failure.
+const DRAW_FAILURES: StreakLog = StreakLog {
+    ended: log_draw_run_ended,
+    wake_failed: warn_draw_wake_failed,
+};
+
+/// Log a run of nested draw failures that ended, with its count.
+fn log_draw_run_ended(run: &StreakEnded) {
+    info!(
+        site = %run.site,
+        failures = run.failures,
+        "a run of nested draw failures ended"
+    );
+}
+
+/// Warn that the wake for a run of draw failures to end could not be
+/// armed.
+fn warn_draw_wake_failed(err: &LoopError) {
+    warn!(error = %err, "could not wake for a run of nested draw failures to end");
 }
 
 /// Draw what changed on the nested output and tell clients a frame passed.
@@ -228,6 +361,7 @@ fn redraw(
     drawing: &mut Drawing,
     comp: &mut Comp,
 ) {
+    drawing.begin_frame();
     let began = comp.started.elapsed();
     // The back buffer's age lets the tracker draw only what changed since
     // that buffer was shown; 0, as when it is unknown, draws everything.
@@ -251,10 +385,10 @@ fn redraw(
                 BACKGROUND,
             )
             .map(|result| result.damage.cloned())
-            .map_err(|err| warn!(?err, "could not draw the nested output"))
+            .map_err(|err| drawing.warn_draw(&err))
         }
         Err(err) => {
-            warn!(%err, "could not bind the nested window");
+            drawing.warn_bind(&err);
             Err(())
         }
     };
@@ -263,7 +397,7 @@ fn redraw(
             .submit(Some(changed))
             .map_err(|err| {
                 drawing.bound = false;
-                warn!(%err, "could not show the frame");
+                drawing.warn_show(&err);
             })
             .is_ok(),
         _ => false,
@@ -282,14 +416,341 @@ fn redraw(
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt as _;
+    use std::rc::Rc;
+    use std::sync::Arc;
     use std::time::Duration;
 
-    use super::{chords_from, fastest_refresh};
+    use smithay::backend::renderer::damage::OutputDamageTracker;
+    use smithay::reexports::calloop::EventLoop;
+    use smithay::utils::Transform;
+
+    use super::{
+        DRAW_FAILURES, Drawing, LoopError, chords_from, end_runs_at_exit, fastest_refresh,
+        schedule_next_frame, warn_next_frame,
+    };
+    use test_assert::{assert_err, assert_len, assert_ok, assert_one};
+
     use crate::chords::{ModError, Mods, ReservedChords};
-    use crate::error::NestedModError;
+    use crate::clock::Clock;
+    use crate::clock::fake::FakeClock;
+    use crate::error::{BackendError, NestedError, NestedModError};
+    use crate::log::capture::capturing;
+    use crate::log::{Draft, FailureWake, Hub, Level, Value};
     use crate::outputs::frame_period;
+    use crate::serve;
+    use crate::state::Session;
+
+    /// An event loop, a wake on `clock`, and the clock tests move.
+    fn wake() -> (EventLoop<'static, ()>, FailureWake<()>, FakeClock) {
+        let clock = FakeClock::default();
+        let event_loop = EventLoop::try_new().expect("make an event loop");
+        let dyn_clock: Arc<dyn Clock> = Arc::new(clock.clone());
+        let wake = FailureWake::new(&event_loop.handle(), dyn_clock, DRAW_FAILURES);
+        (event_loop, wake, clock)
+    }
+
+    #[track_caller]
+    fn turn(event_loop: &mut EventLoop<'static, ()>) {
+        event_loop
+            .dispatch(Some(Duration::ZERO), &mut ())
+            .expect("dispatch");
+    }
+
+    /// Run `body` under an `info` capture.
+    fn capture_info(body: impl FnOnce(&Hub)) {
+        capturing("info", FakeClock::default(), body);
+    }
+
+    fn field<'a>(draft: &'a Draft, name: &str) -> Option<&'a Value> {
+        draft
+            .fields
+            .iter()
+            .find_map(|(known, value)| (known == name).then_some(value))
+    }
+
+    /// The drafts of the runs `hub` has logged as ended.
+    fn ended_runs(hub: &Hub) -> Vec<Draft> {
+        hub.ring()
+            .iter()
+            .map(|record| record.draft().clone())
+            .filter(|draft| draft.message == "a run of nested draw failures ended")
+            .collect()
+    }
+
+    /// The drafts of `hub` logged at warn with `message`.
+    fn warned(hub: &Hub, message: &str) -> Vec<Draft> {
+        hub.ring()
+            .iter()
+            .map(|record| record.draft().clone())
+            .filter(|draft| draft.level == Level::Warn && draft.message == message)
+            .collect()
+    }
+
+    /// Drawing on a session's event loop, with its failures on `clock`.
+    fn drawing() -> (EventLoop<'static, Session>, Drawing, FakeClock) {
+        let clock = FakeClock::default();
+        let dyn_clock: Arc<dyn Clock> = Arc::new(clock.clone());
+        let (event_loop, _session) =
+            serve::start(ReservedChords::default(), NestedError::Wayland, dyn_clock)
+                .expect("start a session");
+        let failures = Rc::new(FailureWake::new(
+            &event_loop.handle(),
+            Arc::new(clock.clone()),
+            DRAW_FAILURES,
+        ));
+        let drawing = Drawing {
+            damage: OutputDamageTracker::new((1920, 1080), 1.0, Transform::Normal),
+            bound: false,
+            failures,
+        };
+        (event_loop, drawing, clock)
+    }
+
+    #[test]
+    fn a_quiet_run_ends_on_the_clock_without_another_frame() {
+        capture_info(|hub| {
+            let (mut event_loop, wake, clock) = wake();
+            assert!(wake.failed("draw"), "the first failure logs");
+            assert!(!wake.failed("draw"), "a repeat is counted");
+            assert!(!wake.failed("draw"), "a third failure is counted");
+            turn(&mut event_loop);
+            assert_eq!(ended_runs(hub), Vec::new(), "no quiet second yet");
+            clock.advance(Duration::from_millis(999));
+            turn(&mut event_loop);
+            assert_eq!(ended_runs(hub), Vec::new(), "999 ms is not a second");
+            clock.advance(Duration::from_millis(1));
+            turn(&mut event_loop);
+            let ended = assert_one!("the run ends once the second passes", ended_runs(hub));
+            assert_eq!(ended.level, Level::Info);
+            assert_eq!(
+                ended.target.as_str(),
+                "comp.nested",
+                "the count logs under the nested backend's target, beside its first failure"
+            );
+            assert_eq!(field(&ended, "site"), Some(&Value::Text("draw".to_owned())));
+            assert_eq!(field(&ended, "failures"), Some(&Value::Uint(3)));
+            // Positive control: it ends once, and a new failure logs.
+            clock.advance(Duration::from_secs(10));
+            turn(&mut event_loop);
+            assert_len!("an ended run stays ended", 1, &ended_runs(hub));
+            assert!(wake.failed("draw"), "the first failure of a new run logs");
+        });
+    }
+
+    #[test]
+    fn a_repeat_arms_the_wake_for_the_repeat() {
+        capture_info(|hub| {
+            let (mut event_loop, wake, clock) = wake();
+            assert!(wake.failed("draw"));
+            clock.advance(Duration::from_millis(900));
+            assert!(!wake.failed("draw"), "the repeat extends the run");
+            clock.advance(Duration::from_millis(900));
+            turn(&mut event_loop);
+            assert_eq!(
+                ended_runs(hub),
+                Vec::new(),
+                "900 ms since the repeat is not a second"
+            );
+            clock.advance(Duration::from_millis(100));
+            turn(&mut event_loop);
+            let ended = assert_one!("the ended run", ended_runs(hub));
+            assert_eq!(field(&ended, "failures"), Some(&Value::Uint(2)));
+        });
+    }
+
+    #[test]
+    fn finish_ends_an_open_run_at_teardown() {
+        capture_info(|hub| {
+            let (_wake_loop, wake, _wake_clock) = wake();
+            assert!(wake.failed("draw"));
+            assert!(!wake.failed("draw"));
+            wake.finish();
+            let ended = assert_one!("teardown ends the open run", ended_runs(hub));
+            assert_eq!(field(&ended, "failures"), Some(&Value::Uint(2)));
+            // Positive control: a second finish ends nothing again.
+            wake.finish();
+            assert_len!("an ended run stays ended", 1, &ended_runs(hub));
+        });
+    }
+
+    #[test]
+    fn check_ends_a_quiet_run_before_a_new_failure() {
+        capture_info(|hub| {
+            let (_event_loop, wake, clock) = wake();
+            assert!(wake.failed("draw"));
+            clock.advance(Duration::from_secs(1));
+            wake.check();
+            assert_len!("the quiet run ended", 1, &ended_runs(hub));
+            assert!(wake.failed("draw"), "a new run's first failure logs");
+        });
+    }
+
+    #[test]
+    fn a_frame_ends_a_quiet_draw_run_before_its_next_failure() {
+        capture_info(|hub| {
+            let (_event_loop, drawing, clock) = drawing();
+            drawing.begin_frame();
+            assert_eq!(ended_runs(hub), Vec::new(), "no run yet");
+            drawing.warn_draw(&"draw broke");
+            drawing.warn_draw(&"draw broke");
+            drawing.warn_draw(&"draw broke");
+            assert_len!(
+                "only the first failure of a run warns",
+                1,
+                &warned(hub, "could not draw the nested output")
+            );
+            clock.advance(Duration::from_millis(999));
+            drawing.begin_frame();
+            assert_eq!(ended_runs(hub), Vec::new(), "999 ms is not a second");
+            clock.advance(Duration::from_millis(1));
+            drawing.begin_frame();
+            let ended = assert_one!("a frame ends the quiet run", ended_runs(hub));
+            assert_eq!(field(&ended, "failures"), Some(&Value::Uint(3)));
+            drawing.warn_draw(&"draw broke");
+            assert_len!(
+                "a new run's first failure warns",
+                2,
+                &warned(hub, "could not draw the nested output")
+            );
+        });
+    }
+
+    #[test]
+    fn a_wake_that_cannot_be_armed_warns_under_the_nested_target() {
+        capture_info(|hub| {
+            (DRAW_FAILURES.wake_failed)(&LoopError::InvalidToken);
+            let warnings = warned(
+                hub,
+                "could not wake for a run of nested draw failures to end",
+            );
+            let warning = assert_one!("the warning logs once", warnings);
+            assert_eq!(
+                warning.target.as_str(),
+                "comp.nested",
+                "it logs under the nested backend's target"
+            );
+        });
+    }
+
+    #[test]
+    fn each_draw_failure_site_warns_once_per_run() {
+        capture_info(|hub| {
+            let (_event_loop, drawing, _clock) = drawing();
+            drawing.warn_bind(&"bind broke");
+            drawing.warn_bind(&"bind broke");
+            assert_len!(
+                "bind warns once per run",
+                1,
+                &warned(hub, "could not bind the nested window")
+            );
+            drawing.warn_draw(&"draw broke");
+            drawing.warn_draw(&"draw broke");
+            assert_len!(
+                "draw warns once per run, its own run",
+                1,
+                &warned(hub, "could not draw the nested output")
+            );
+            drawing.warn_show(&"show broke");
+            drawing.warn_show(&"show broke");
+            assert_len!(
+                "show warns once per run",
+                1,
+                &warned(hub, "could not show the frame")
+            );
+            let (_wake_loop, wake, _wake_clock) = wake();
+            warn_next_frame(&wake, &smithay::reexports::calloop::Error::InvalidToken);
+            warn_next_frame(&wake, &smithay::reexports::calloop::Error::InvalidToken);
+            assert_len!(
+                "next-frame warns once per run",
+                1,
+                &warned(hub, "could not time the next frame; drawing it at once")
+            );
+        });
+    }
+
+    #[test]
+    fn a_second_next_frame_ask_waits_for_the_first_timer() {
+        let (mut event_loop, wake, clock) = wake();
+        let clock_arc: Arc<dyn Clock> = Arc::new(clock.clone());
+        let due = Rc::new(Cell::new(false));
+        let requests = Rc::new(Cell::new(0_usize));
+        let requesting = Rc::clone(&requests);
+        schedule_next_frame(
+            &event_loop.handle(),
+            &clock_arc,
+            Duration::from_millis(10),
+            &due,
+            &wake,
+            &Rc::new(move || {
+                requesting.set(requesting.get() + 1);
+            }),
+        );
+        assert!(due.get(), "a timer is set for the next frame");
+        let requesting_again = Rc::clone(&requests);
+        schedule_next_frame(
+            &event_loop.handle(),
+            &clock_arc,
+            Duration::from_millis(10),
+            &due,
+            &wake,
+            &Rc::new(move || {
+                requesting_again.set(requesting_again.get() + 1);
+            }),
+        );
+        assert_eq!(requests.get(), 0, "no frame before its period");
+        turn(&mut event_loop);
+        assert_eq!(requests.get(), 0, "the second ask added no timer");
+        clock.advance(Duration::from_millis(9));
+        turn(&mut event_loop);
+        assert_eq!(requests.get(), 0, "9 ms is not the 10 ms period");
+        clock.advance(Duration::from_millis(1));
+        turn(&mut event_loop);
+        assert_eq!(
+            requests.get(),
+            1,
+            "one timer asks for one frame, not one per ask"
+        );
+        assert!(!due.get(), "the timer cleared the due flag");
+        schedule_next_frame(
+            &event_loop.handle(),
+            &clock_arc,
+            Duration::from_millis(10),
+            &due,
+            &wake,
+            &Rc::new(move || {}),
+        );
+        assert!(due.get(), "a new timer is set after the first fired");
+        clock.advance(Duration::from_millis(10));
+        turn(&mut event_loop);
+        assert!(!due.get(), "the new timer fired too");
+    }
+
+    #[test]
+    fn end_runs_at_exit_ends_open_runs_and_returns_the_run_result() {
+        capture_info(|hub| {
+            let (_wake_loop, wake, _wake_clock) = wake();
+            assert!(wake.failed("draw"));
+            assert!(!wake.failed("draw"));
+            assert_ok!("a good run stays good", end_runs_at_exit(&wake, Ok(())));
+            assert_len!("teardown ends the open run", 1, &ended_runs(hub));
+            assert!(wake.failed("bind"));
+            let failed = end_runs_at_exit(
+                &wake,
+                Err(BackendError::EventLoop(
+                    smithay::reexports::calloop::Error::InvalidToken,
+                )),
+            );
+            assert_err!("the run's error still propagates", failed);
+            assert_len!(
+                "a failed run's open run ends before the error returns",
+                2,
+                &ended_runs(hub)
+            );
+        });
+    }
 
     #[test]
     fn a_frame_lasts_one_refresh_of_the_output() {
@@ -302,11 +763,8 @@ mod tests {
         assert_eq!(fastest_refresh(vec![59_960, 120_000, 60_000]), 120_000);
         // Positive control: one monitor alone sets it.
         assert_eq!(fastest_refresh(vec![59_960]), 59_960);
-        assert_eq!(fastest_refresh(Vec::new()), 0);
-        assert_eq!(
-            frame_period(fastest_refresh(Vec::new())),
-            frame_period(60_000)
-        );
+        // No monitor names a rate: a made-up output's 60 Hz.
+        assert_eq!(fastest_refresh(Vec::new()), 60_000);
     }
 
     #[test]
