@@ -1,8 +1,11 @@
-//! Folders and their permission bits.
+//! Folders, their permission bits, and watches on them.
 
 use std::fs::{self, DirBuilder};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::Path;
+
+use rustix::fd::OwnedFd;
+use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
 
 /// The permission bits of `path`, such as `0o700`.
 ///
@@ -50,4 +53,18 @@ pub fn names(dir: &Path) -> Vec<String> {
     }
     names.sort();
     names
+}
+
+/// A nonblocking inotify watch on `dir` for the `events` named, for a
+/// test that waits on what appears there.
+///
+/// # Panics
+///
+/// If the watch cannot be made.
+#[must_use]
+#[track_caller]
+pub fn watch_folder(dir: &Path, events: WatchFlags) -> OwnedFd {
+    let watch = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).expect("inotify");
+    inotify::add_watch(&watch, dir, events).expect("watch the folder");
+    watch
 }

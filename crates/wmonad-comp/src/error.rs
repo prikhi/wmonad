@@ -18,6 +18,9 @@ pub enum BackendError {
     /// The control socket could not start.
     #[error(transparent)]
     Control(ControlError),
+    /// The signal source could not be inserted in the event loop.
+    #[error("the signal source could not be inserted: {0}")]
+    SignalSource(#[source] smithay::reexports::calloop::Error),
 }
 
 /// Why `WMONAD_NESTED_MOD` names no mod for the nested window.
@@ -106,6 +109,8 @@ mod tests {
     use std::io;
     use std::path::PathBuf;
 
+    use test_assert::assert_starts_with;
+
     use super::*;
 
     #[test]
@@ -118,6 +123,16 @@ mod tests {
         assert_eq!(
             HeadlessError::Wayland(cause()).to_string(),
             "the Wayland display failed: no space left"
+        );
+    }
+
+    #[test]
+    fn a_signal_source_failure_names_the_signal_source() {
+        assert_starts_with!(
+            "the insert failure's message",
+            "the signal source could not be inserted: ",
+            &BackendError::SignalSource(smithay::reexports::calloop::Error::InvalidToken)
+                .to_string()
         );
     }
 
@@ -228,6 +243,13 @@ mod tests {
         assert_eq!(
             control.to_string(),
             "the control socket /s failed: no space left"
+        );
+        // The signal source's insert failure keeps calloop's error as its cause.
+        assert_eq!(
+            reported(&BackendError::SignalSource(
+                smithay::reexports::calloop::Error::InvalidToken
+            )),
+            Some(smithay::reexports::calloop::Error::InvalidToken.to_string())
         );
         // Positive control: an error with no cause reports none.
         assert_eq!(reported(&ControlError::NoRuntimeDir), None);
