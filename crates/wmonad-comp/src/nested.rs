@@ -25,7 +25,8 @@ use tracing::{info, trace, warn};
 use crate::chords::{ReservedChords, parse_mod};
 use crate::error::{BackendError, NestedError, NestedModError};
 use crate::log::{FailureStreak, StreakEnded};
-use crate::outputs::{REFRESH_MHZ, frame_period};
+use crate::outputs::REFRESH_MHZ;
+use crate::protocols::output::output_period;
 use crate::serve::{self, Wiring, serve};
 use crate::state::{Comp, Session};
 use crate::wm::clock_timer::ClockTimer;
@@ -188,7 +189,7 @@ struct Frames {
 impl Frames {
     /// One refresh of the nested output, as its current mode gives it.
     fn period(&self) -> Duration {
-        frame_period(self.output.current_mode().map_or(0, |mode| mode.refresh))
+        output_period(&self.output)
     }
 
     /// Ask for the next frame one period from now, unless it is asked for

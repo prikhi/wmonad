@@ -12,8 +12,8 @@ use smithay::reexports::wayland_server::DisplayHandle;
 use smithay::utils::{ClockSource as _, Monotonic};
 use smithay::wayland::presentation::{PresentationState, Refresh};
 
+use super::output::output_period;
 use super::{Origin, Phase, Row, Scope};
-use crate::outputs::frame_period;
 use crate::state::Comp;
 
 /// `wp_presentation`'s row.
@@ -51,7 +51,7 @@ impl Comp {
             );
         }
         if presented {
-            let period = frame_period(output.current_mode().map_or(0, |mode| mode.refresh));
+            let period = output_period(output);
             let now = self.clock.now();
             // Not counted from a screen: the refreshes the clock's time
             // holds, which never go down.

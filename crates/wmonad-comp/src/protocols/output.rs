@@ -9,9 +9,11 @@ use smithay::reexports::wayland_server::backend::GlobalId;
 use smithay::utils::{Logical, Physical, Rectangle, Size, Transform};
 use smithay::wayland::output::{OutputHandler, OutputManagerState};
 
+use std::time::Duration;
+
 use super::{Origin, Phase, Row, Scope};
 use crate::held::HeldOutput;
-use crate::outputs::REFRESH_MHZ;
+use crate::outputs::{frame_period, usable_refresh};
 use crate::state::Comp;
 
 /// `wl_output`'s row.
@@ -35,6 +37,18 @@ impl OutputHandler for Comp {}
 pub(crate) struct VirtualOutput {
     pub(crate) output: Output,
     global: GlobalId,
+}
+
+/// The refresh rate of `output`'s current mode, in millihertz, or a
+/// made-up output's rate when it has no mode or its mode names none.
+pub(crate) fn current_refresh(output: &Output) -> i32 {
+    usable_refresh(output.current_mode().map_or(0, |mode| mode.refresh))
+}
+
+/// One refresh period of `output`, as its current mode gives it, or
+/// of a made-up output when it has no mode or its mode names no rate.
+pub(crate) fn output_period(output: &Output) -> Duration {
+    frame_period(current_refresh(output))
 }
 
 /// An output named `name` with no mode yet, made up by wmonad rather than
@@ -74,11 +88,7 @@ impl Comp {
             .unwrap_or(0);
         let mode = Mode {
             size,
-            refresh: if refresh_mhz > 0 {
-                refresh_mhz
-            } else {
-                REFRESH_MHZ
-            },
+            refresh: usable_refresh(refresh_mhz),
         };
         output.change_current_state(Some(mode), Some(transform), None, Some((x, 0).into()));
         output.set_preferred(mode);
@@ -106,12 +116,15 @@ impl Comp {
     /// Change the size of an existing output, keeping its refresh rate,
     /// and tell the WM.
     pub(crate) fn resize_output(&self, output: &Output, size: Size<i32, Physical>) {
-        // A mode without a rate is not a refresh a client can pace by.
-        let refresh = match output.current_mode().map(|mode| mode.refresh) {
-            Some(refresh) if refresh > 0 => refresh,
-            _ => REFRESH_MHZ,
-        };
-        output.change_current_state(Some(Mode { size, refresh }), None, None, None);
+        output.change_current_state(
+            Some(Mode {
+                size,
+                refresh: current_refresh(output),
+            }),
+            None,
+            None,
+            None,
+        );
         self.output_placed(&output.name());
     }
 
@@ -165,7 +178,34 @@ mod tests {
     }
 
     fn refresh_of(output: &smithay::output::Output) -> i32 {
-        output.current_mode().map_or(0, |mode| mode.refresh)
+        output.current_mode().expect("a mode").refresh
+    }
+
+    #[test]
+    fn current_refresh_and_output_period_read_the_mode_and_make_up_the_rest() {
+        use std::time::Duration;
+
+        use super::{current_refresh, output_period, virtual_output};
+        let bare = virtual_output("bare");
+        assert_eq!(current_refresh(&bare), 60_000, "no mode");
+        assert_eq!(output_period(&bare), Duration::from_nanos(16_666_666));
+        for (refresh, expected, period) in [
+            (144_000, 144_000, 6_944_444),
+            (0, 60_000, 16_666_666),
+            (-5_000, 60_000, 16_666_666),
+        ] {
+            bare.change_current_state(
+                Some(Mode {
+                    size: Size::<i32, Physical>::from((1920, 1080)),
+                    refresh,
+                }),
+                None,
+                None,
+                None,
+            );
+            assert_eq!(current_refresh(&bare), expected, "a mode at {refresh} mHz");
+            assert_eq!(output_period(&bare), Duration::from_nanos(period));
+        }
     }
 
     #[test]

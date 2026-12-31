@@ -23,7 +23,8 @@ use crate::chords::{ReservedAction, ReservedChords};
 use crate::control::{self, ControlError, ControlSocket};
 use crate::error::{BackendError, HeadlessError};
 use crate::log::FloodPolicy;
-use crate::outputs::{REFRESH_MHZ, frame_period};
+use crate::outputs::REFRESH_MHZ;
+use crate::protocols::output::output_period;
 use crate::serve::{self, Wiring, serve};
 use crate::state::{ClientState, Comp, Session};
 use crate::wm::exchange::Agreed;
@@ -426,12 +427,6 @@ fn present_output(comp: &Comp, output: &Output) -> bool {
     }
 }
 
-/// One refresh period of `output`, as its mode gives it, or of a
-/// made-up output when it names no rate.
-fn output_period(output: &Output) -> Duration {
-    frame_period(output.current_mode().map_or(0, |mode| mode.refresh))
-}
-
 #[cfg(test)]
 mod tests {
     use std::cell::{Cell, RefCell};
@@ -443,8 +438,8 @@ mod tests {
     use smithay::reexports::calloop::EventLoop;
     use smithay::utils::{Physical, Size, Transform};
 
-    use super::{Headless, output_period, pace_outputs, present_output};
-    use crate::protocols::output::virtual_output;
+    use super::{Headless, pace_outputs, present_output};
+    use crate::protocols::output::{output_period, virtual_output};
 
     /// Outputs added at each of `refreshes`, in order, named
     /// `headless-1` upward, cloned out of a compositor that made them.

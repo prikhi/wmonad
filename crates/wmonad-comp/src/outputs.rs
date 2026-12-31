@@ -16,3 +16,36 @@ pub(crate) fn frame_period(refresh_mhz: i32) -> Duration {
         _ => frame_period(REFRESH_MHZ),
     }
 }
+
+/// `refresh_mhz` when it names a rate, or a made-up output's rate when
+/// it names none.
+pub(crate) fn usable_refresh(refresh_mhz: i32) -> i32 {
+    if refresh_mhz > 0 {
+        refresh_mhz
+    } else {
+        REFRESH_MHZ
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::{frame_period, usable_refresh};
+
+    #[test]
+    fn usable_refresh_keeps_a_positive_rate_and_makes_up_the_rest() {
+        assert_eq!(usable_refresh(144_000), 144_000);
+        assert_eq!(usable_refresh(1), 1);
+        assert_eq!(usable_refresh(0), 60_000);
+        assert_eq!(usable_refresh(-120_000), 60_000);
+    }
+
+    #[test]
+    fn frame_period_makes_up_a_rate_that_names_none() {
+        assert_eq!(frame_period(144_000), Duration::from_nanos(6_944_444));
+        assert_eq!(frame_period(60_000), Duration::from_nanos(16_666_666));
+        assert_eq!(frame_period(0), Duration::from_nanos(16_666_666));
+        assert_eq!(frame_period(-1), Duration::from_nanos(16_666_666));
+    }
+}
