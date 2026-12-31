@@ -42,6 +42,7 @@ module WMonad.Test.FakeCompositor (
     -- * The frames a WM sends
     WmFrame (..),
     wmFrame,
+    windowsOf,
 ) where
 
 import Control.Concurrent (forkIO, killThread)

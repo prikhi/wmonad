@@ -33,6 +33,7 @@ import WMonad.Test.FakeCompositor (
     logRecords,
     manageCycle,
     setLogFilter,
+    windowsOf,
     withFakeCompositor,
  )
 import WMonad.Test.Session (closed, connected, opened)
@@ -56,13 +57,7 @@ tests =
 
 -- | The windows the commands name.
 named :: [S.Command] -> [Integer]
-named = concatMap $ \case
-    S.CommandSetGeometry command -> [toInteger (W.setGeometryWindow command)]
-    S.CommandSetBorder command -> [toInteger (W.setBorderWindow command)]
-    S.CommandRaise command -> [toInteger (W.raiseWindow command)]
-    S.CommandFocus command -> maybe [] (pure . toInteger) (I.focusWindow command)
-    S.CommandWarpPointer _ -> []
-    S.CommandDiagnostic _ -> []
+named = map toInteger . concatMap windowsOf
 
 drivesRuntime :: Assertion
 drivesRuntime = do
