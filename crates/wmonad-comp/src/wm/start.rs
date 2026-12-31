@@ -25,14 +25,12 @@ use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 use smithay::reexports::calloop::generic::Generic;
-use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
-use smithay::reexports::calloop::{
-    Error as LoopError, Interest, LoopHandle, Mode, PostAction, RegistrationToken,
-};
+use smithay::reexports::calloop::{Error as LoopError, Interest, LoopHandle, Mode, PostAction};
 use thiserror::Error;
 use tracing::{debug, error, info, warn};
 use wmonad_proto::generated::session::{HelloRefused, HelloVersion, SessionStart};
 
+use super::clock_timer::ClockTimer;
 use super::exchange::{Agreed, ExchangeError, HelloEnd, HelloFailure, exchange};
 use super::supervisor::WmCommand;
 use super::tap::Tap;
@@ -362,10 +360,9 @@ pub(super) fn terminate<D: 'static>(
 
 /// A grace period's signals, due on a clock: `immediate` now, if given,
 /// then `signals` in turn. Each is due once `grace` passes on the clock
-/// after the one before was sent. The clock decides, as it does for the
-/// session's cycle deadlines. A calloop timer only wakes the loop at the
-/// next due time, and a check on each turn of the loop reads the clock.
-/// So a clock that a test moves fires them too. Without a timer, the
+/// after the one before was sent. A [`ClockTimer`] wakes the loop at
+/// the next due time, and a check on each turn reads the clock, so a
+/// clock that a test moves fires them too. Without a timer, the
 /// process gets SIGKILL now. The grace is the caller's to cancel, as
 /// [`terminate`] says.
 fn arm_grace<D: 'static>(
@@ -387,55 +384,57 @@ fn arm_grace<D: 'static>(
         signal(pidfd, Signal::KILL);
         return None;
     };
-    let shared = Rc::new(RefCell::new(GraceState {
-        handle: handle.clone(),
-        clock: Arc::clone(clock),
+    let state = Rc::new(RefCell::new(GraceState {
         pidfd: signaled,
         grace,
         signals: signals.iter().copied().collect(),
         next_due: clock.mono().saturating_add(grace),
-        timer: None,
-        active: true,
     }));
-    wake_when_due(&shared);
-    check_each_turn(&shared);
-    Some(Grace { state: shared })
+    let weak = Rc::downgrade(&state);
+    let timer = ClockTimer::new(handle, Arc::clone(clock), move |_, now| {
+        let held = weak.upgrade()?;
+        let mut held = held.borrow_mut();
+        if held.next_due > now {
+            return Some(held.next_due);
+        }
+        let next = held.signals.pop_front()?;
+        debug!(signal = ?next, "the WM's grace period passed; signaling it");
+        signal(&held.pidfd, next);
+        if held.signals.is_empty() {
+            return None;
+        }
+        held.next_due = now.saturating_add(held.grace);
+        Some(held.next_due)
+    });
+    let due = state.borrow().next_due;
+    if let Err(err) = timer.arm(due) {
+        warn!(err = %err, "could not time the WM's grace period; killing it");
+        signal(&state.borrow().pidfd, Signal::KILL);
+        timer.cancel();
+    }
+    Some(Grace { state, timer })
 }
 
 /// The grace's state: what is left to send, and when the next is due.
-struct GraceState<D: 'static> {
-    handle: LoopHandle<'static, D>,
-    clock: Arc<dyn Clock>,
+struct GraceState {
     pidfd: OwnedFd,
     grace: Duration,
     signals: VecDeque<Signal>,
     next_due: Duration,
-    timer: Option<RegistrationToken>,
-    /// False once the grace sent its last signal, was cancelled, or
-    /// could not be timed: nothing more is sent, and its checks stop.
-    active: bool,
-}
-
-impl<D: 'static> GraceState<D> {
-    /// End the grace: no signal is sent after this, and its timer goes.
-    fn finish(&mut self) {
-        self.active = false;
-        if let Some(timer) = self.timer.take() {
-            self.handle.remove(timer);
-        }
-    }
 }
 
 /// A grace period's signals, still to come on its clock. Cancelling it
 /// stops its timer and its checks. Clones share the grace.
 pub(super) struct Grace<D: 'static> {
-    state: Rc<RefCell<GraceState<D>>>,
+    state: Rc<RefCell<GraceState>>,
+    timer: ClockTimer<D>,
 }
 
 impl<D: 'static> Clone for Grace<D> {
     fn clone(&self) -> Self {
         Self {
             state: Rc::clone(&self.state),
+            timer: self.timer.clone(),
         }
     }
 }
@@ -443,79 +442,8 @@ impl<D: 'static> Clone for Grace<D> {
 impl<D: 'static> Grace<D> {
     /// Stop the grace: no signal it had left is sent.
     fn cancel(&self) {
-        self.state.borrow_mut().finish();
+        self.timer.cancel();
     }
-}
-
-/// Set the timer that wakes the loop when the next signal is due on the
-/// clock, in place of any timer set before. Without a timer the process
-/// gets SIGKILL now, and the grace ends.
-fn wake_when_due<D: 'static>(shared: &Rc<RefCell<GraceState<D>>>) {
-    let (handle, remaining) = {
-        let mut state = shared.borrow_mut();
-        if let Some(old) = state.timer.take() {
-            state.handle.remove(old);
-        }
-        let remaining = state.next_due.saturating_sub(state.clock.mono());
-        (state.handle.clone(), remaining)
-    };
-    let waking = Rc::clone(shared);
-    let timer = handle.insert_source(Timer::from_duration(remaining), move |_, (), _| {
-        waking.borrow_mut().timer = None;
-        check_grace(&waking);
-        TimeoutAction::Drop
-    });
-    let mut state = shared.borrow_mut();
-    match timer {
-        Ok(token) => state.timer = Some(token),
-        Err(err) => {
-            warn!(err = %err.error, "could not time the WM's grace period; killing it");
-            signal(&state.pidfd, Signal::KILL);
-            state.finish();
-        }
-    }
-}
-
-/// Check the grace on the loop's next turn, and on each turn after it
-/// while the grace is active.
-fn check_each_turn<D: 'static>(shared: &Rc<RefCell<GraceState<D>>>) {
-    let checking = Rc::clone(shared);
-    let handle = shared.borrow().handle.clone();
-    handle.insert_idle(move |_| {
-        check_grace(&checking);
-        if checking.borrow().active {
-            check_each_turn(&checking);
-        }
-    });
-}
-
-/// Send the next signal if its grace has passed on the clock, and date
-/// the one after it from now. Called by the timer, which wakes the loop,
-/// and on each turn of it, so a clock that moved without a timer fires
-/// too. The timer is set again when the next due time moved, or when it
-/// woke the loop before the clock reached it.
-fn check_grace<D: 'static>(shared: &Rc<RefCell<GraceState<D>>>) {
-    {
-        let mut state = shared.borrow_mut();
-        if !state.active {
-            return;
-        }
-        let now = state.clock.mono();
-        if state.next_due > now {
-            if state.timer.is_some() {
-                return;
-            }
-        } else if let Some(next) = state.signals.pop_front() {
-            debug!(signal = ?next, "the WM's grace period passed; signaling it");
-            signal(&state.pidfd, next);
-            if state.signals.is_empty() {
-                state.finish();
-                return;
-            }
-            state.next_due = now.saturating_add(state.grace);
-        }
-    }
-    wake_when_due(shared);
 }
 
 /// Send `signal` to the process. One that has exited already takes it
