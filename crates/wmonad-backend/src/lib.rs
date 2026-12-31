@@ -4,13 +4,17 @@
 //! carries a `// SAFETY:` comment that says why it is sound.
 //!
 //! It also holds the session's source for SIGINT, SIGTERM and SIGHUP.
-//! Handlers, not a mask, wake it. The first of the three signals ends
-//! the session through its teardown. Only a second SIGINT ends the
-//! process at once, with status 130. A second SIGTERM or SIGHUP only
-//! wakes the source again, so the session still ends through its
-//! teardown. The rule is fixed, not a config value: each sender's
-//! escalation is its own, a person repeats Ctrl-C, and systemd and
-//! `timeout` escalate with SIGKILL.
+//! Handlers, not a mask, wake it. Each of the three ends the session
+//! through its teardown when the event loop runs. Only SIGINT arms
+//! the forced exit: a first SIGINT arms it, and a second SIGINT ends
+//! the process at once, with status 130. SIGTERM and SIGHUP never arm
+//! or force it, however many arrive. In a hung start, where the loop
+//! never runs, no session signal ends the session through its
+//! teardown. Among the three, only a second SIGINT ends a hung start
+//! at once. SIGKILL ends it regardless, and a signal with no handler,
+//! such as SIGQUIT, ends it by its default action. Under an ignored
+//! SIGINT, no session signal ends a hung start at once. The rule is
+//! fixed, not a config value (`docs/architecture.md`).
 //!
 //! A signal that the parent left ignored stays ignored, read from
 //! `SigIgn` in `/proc/self/status`. The compositor installs no handler
@@ -33,13 +37,16 @@ use nix::sys::signal::{SigSet, SigmaskHow, Signal, sigprocmask};
 /// and SIGHUP. Each event is the signal's name, such as `"SIGTERM"`.
 ///
 /// Each signal has handlers of its own. One of them writes to one end
-/// of a socket pair, and the source watches the other end. The first
-/// of the three signals only wakes the source, and arms the forced
-/// exit. Only a second SIGINT ends the process at once with status
-/// 130, and skips the teardown. A second SIGTERM or SIGHUP only wakes
-/// the source again, so the event loop ends the session through its
-/// teardown. In a hung start, where the loop never runs, only SIGINT
-/// or SIGKILL ends the process.
+/// of a socket pair, and the source watches the other end. Each signal
+/// only wakes the source. Only SIGINT arms the forced exit: a first
+/// SIGINT arms it, and a second SIGINT ends the process at once with
+/// status 130, and skips the teardown. SIGTERM and SIGHUP never arm or
+/// force it, however many arrive. In a hung start, where the loop never
+/// runs, none of the three ends the session through its teardown.
+/// Among the three, only a second SIGINT ends a hung start at once.
+/// SIGKILL ends it regardless. A signal with no handler, such as
+/// SIGQUIT, ends it by its default action. Under an ignored SIGINT, no
+/// session signal ends a hung start at once.
 ///
 /// A signal that the parent left ignored gets no handler and no event.
 /// It stays ignored for the process and for every child. A child
@@ -76,12 +83,11 @@ struct Watched {
 /// handlers for each signal that the parent did not leave ignored. The
 /// handlers stay installed until the process exits.
 ///
-/// The first of these signals only wakes the source, and arms the
-/// forced exit. Only a second SIGINT ends the process at once with
-/// status 130. A second SIGTERM or SIGHUP only wakes the source again.
-/// A signal that the parent left ignored gets no handler and stays
-/// ignored, so under an ignored SIGINT a hung start ends only by
-/// SIGKILL.
+/// Each of these signals only wakes the source. Only SIGINT arms the
+/// forced exit, and only a second SIGINT ends the process at once with
+/// status 130. SIGTERM and SIGHUP never arm or force it. A signal that
+/// the parent left ignored gets no handler and stays ignored, so under
+/// an ignored SIGINT no session signal ends a hung start at once.
 ///
 /// Making the source clears a block the parent left on these three
 /// signals for the calling thread.
@@ -93,7 +99,7 @@ struct Watched {
 /// unblocked.
 pub fn session_signals() -> Result<SessionSignals, SignalSourceError> {
     let ignored = ignored_signals()?;
-    // One flag for all three, so the first of any arms the forced exit.
+    // One flag for SIGINT only, so its first signal arms the forced exit.
     let armed = Arc::new(AtomicBool::new(false));
     let mut sources = Vec::with_capacity(SESSION_SIGNALS.len());
     for signal in SESSION_SIGNALS {
@@ -171,12 +177,12 @@ impl std::error::Error for SignalSourceError {
     }
 }
 
-/// Watch `signal` with handlers, run in this order. SIGINT also gets
-/// a first handler that ends the process with status 130 when `armed`
-/// is set. The next handler sets `armed`. The last writes to the
+/// Watch `signal` with handlers, run in this order. For SIGINT, the
+/// first handler ends the process with status 130 when `armed` is
+/// set, the next handler sets `armed`, and the last writes to the
 /// pair's write end, and the read end, nonblocking, becomes a
-/// `Generic` source. SIGTERM and SIGHUP get no exit handler, so
-/// they only arm and wake, however many arrive.
+/// `Generic` source. SIGTERM and SIGHUP get only the last handler,
+/// so they only wake the source, however many arrive.
 ///
 /// The handlers' ids are dropped, never unregistered, so the handlers
 /// stay installed until the process exits.
@@ -199,8 +205,9 @@ fn watch(signal: i32, armed: &Arc<AtomicBool>) -> Result<Watched, SignalSourceEr
             Arc::clone(armed),
         )
         .map_err(SignalSourceError)?;
+        let _ =
+            signal_hook::flag::register(signal, Arc::clone(armed)).map_err(SignalSourceError)?;
     }
-    let _ = signal_hook::flag::register(signal, Arc::clone(armed)).map_err(SignalSourceError)?;
     let _ = signal_hook::low_level::pipe::register(signal, write).map_err(SignalSourceError)?;
     Ok(Watched {
         name: name(signal),
@@ -352,9 +359,8 @@ mod tests {
 
     /// Make the source, raise each signal in `signals` in turn, and
     /// dispatch after each raise, checking that the callback reports
-    /// each name in turn. Only one test raises signals in its
-    /// process: a second SIGINT would end it, so each sequence is
-    /// one test, one process under nextest.
+    /// each name in turn. Each sequence is one test, one process
+    /// under nextest: a second SIGINT would end the process.
     #[track_caller]
     fn raised_signals_report_their_names(signals: &[(i32, &'static str)]) {
         let mut event_loop = assert_ok!("a new event loop", EventLoop::try_new());
