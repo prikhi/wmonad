@@ -308,16 +308,16 @@ fn parse_clippy(text: &str) -> Result<Vec<(String, usize)>, BannedCallLocationsE
         .get("disallowed-methods")
         .and_then(toml::Value::as_array)
         .ok_or(BannedCallLocationsError::NoDisallowed)?;
-    let mut paths = Vec::new();
+    let mut raw_paths = Vec::new();
     for entry in entries {
         let path = entry
             .get("path")
             .and_then(toml::Value::as_str)
             .filter(|path| !path.is_empty())
             .ok_or(BannedCallLocationsError::BadEntry)?;
-        paths.push((path.to_owned(), line_of(text, &format!("\"{path}\""))));
+        raw_paths.push(path.to_owned());
     }
-    Ok(paths)
+    Ok(lined(text, &raw_paths, 0).0)
 }
 
 /// The bans of the data file, with each path and file's line in it.
@@ -341,7 +341,8 @@ fn parse_bans(text: &str) -> Result<Vec<Ban>, BannedCallLocationsError> {
         return Err(BannedCallLocationsError::EmptyBans);
     }
     let mut bans: Vec<Ban> = Vec::new();
-    for entry in raw {
+    let sections = ban_sections(text);
+    for (index, entry) in raw.iter().enumerate() {
         let name = entry
             .get("name")
             .and_then(toml::Value::as_str)
@@ -357,16 +358,33 @@ fn parse_bans(text: &str) -> Result<Vec<Ban>, BannedCallLocationsError> {
             return Err(BannedCallLocationsError::BadPaths);
         }
         let files = strings(entry.get("files")).ok_or(BannedCallLocationsError::BadFiles)?;
+        // Each value's line is searched inside this ban's own section,
+        // past the value found before it, so a value listed for two
+        // bans gets the line of its own listing.
+        let start = sections.get(index).copied().unwrap_or(0);
+        let end = sections.get(index + 1).copied().unwrap_or(text.len());
+        let section = text.get(start..end).unwrap_or("");
+        let paths_first = match (section.find("\npaths"), section.find("\nfiles")) {
+            (Some(paths_at), Some(files_at)) => paths_at < files_at,
+            (None, Some(_)) => false,
+            _ => true,
+        };
+        let mut cursor = start;
+        let (paths, files) = if paths_first {
+            let (paths, next) = lined(text, &paths, cursor);
+            cursor = next;
+            let (files, _) = lined(text, &files, cursor);
+            (paths, files)
+        } else {
+            let (files, next) = lined(text, &files, cursor);
+            cursor = next;
+            let (paths, _) = lined(text, &paths, cursor);
+            (paths, files)
+        };
         bans.push(Ban {
             name: name.to_owned(),
-            paths: paths
-                .iter()
-                .map(|path| (path.clone(), line_of(text, &format!("\"{path}\""))))
-                .collect(),
-            files: files
-                .iter()
-                .map(|file| (file.clone(), line_of(text, &format!("\"{file}\""))))
-                .collect(),
+            paths,
+            files,
         });
     }
     Ok(bans)
@@ -386,11 +404,44 @@ fn strings(value: Option<&toml::Value>) -> Option<Vec<String>> {
     Some(out)
 }
 
-/// The first line of `text` that holds `needle`, from 1.
-fn line_of(text: &str, needle: &str) -> usize {
-    text.lines()
-        .position(|line| line.contains(needle))
-        .map_or(1, |index| index + 1)
+/// The byte offsets of each `[[ban]]` header, in order.
+fn ban_sections(text: &str) -> Vec<usize> {
+    let mut sections = Vec::new();
+    let mut rest = text;
+    let mut offset = 0;
+    while let Some(at) = rest.find("[[ban]]") {
+        sections.push(offset + at);
+        offset += at + "[[ban]]".len();
+        rest = rest.get(offset..).unwrap_or("");
+    }
+    sections
+}
+
+/// The values' lines in `text`, searching from byte `start` and past
+/// each value found, so a value listed twice gets each listing's own
+/// line. Returns the lined values and the byte just past the last one.
+fn lined(text: &str, values: &[String], start: usize) -> (Vec<(String, usize)>, usize) {
+    let mut cursor = start;
+    let mut out = Vec::with_capacity(values.len());
+    for value in values {
+        let (line, next) = line_of_from(text, cursor, &format!("\"{value}\""));
+        cursor = next;
+        out.push((value.clone(), line));
+    }
+    (out, cursor)
+}
+
+/// The line of `needle` at or after byte `start`, from 1, and the byte
+/// just past it. A needle not found keeps `start` and reports line 1.
+fn line_of_from(text: &str, start: usize, needle: &str) -> (usize, usize) {
+    text.get(start..)
+        .and_then(|rest| rest.find(needle))
+        .map_or((1, start), |at| {
+            let line = text.get(..start + at).map_or(0, |prefix| {
+                prefix.bytes().filter(|byte| *byte == b'\n').count()
+            }) + 1;
+            (line, start + at + needle.len())
+        })
 }
 
 /// The drift between the bans and `clippy.toml`: a path claimed by two
@@ -744,7 +795,7 @@ mod tests {
     }
 
     #[test]
-    fn a_ban_claimed_twice_is_refused() {
+    fn a_ban_claimed_twice_is_refused_at_its_own_line() {
         let data = data().replace(
             "name = \"real time\"\npaths = [\"std::time::Instant::now\"]",
             "name = \"real time\"\npaths = [\"std::time::Instant::now\", \"std::io::stdout\"]",
@@ -763,10 +814,115 @@ mod tests {
                 ]
             )
         );
-        assert_matches!(
-            "the refusal of a path claimed twice",
-            found.as_slice(),
-            [BannedCallLocations::DuplicateClaim { .. }]
+        // The second claim stands on line 8, not on line 3, where the
+        // console output ban first claims the path.
+        assert_eq!(
+            found,
+            [BannedCallLocations::DuplicateClaim {
+                ban: "real time".to_owned(),
+                path: "std::io::stdout".to_owned(),
+                line: 8,
+            }]
+        );
+    }
+
+    /// `data` with `console.rs` also listed for the real time ban, on
+    /// line 11.
+    fn data_with_console_listed_twice() -> String {
+        data().replace(
+            "files = [\"crates/a/src/clock.rs\"]",
+            "files = [\n    \"crates/a/src/clock.rs\",\n    \"crates/a/src/console.rs\",\n]",
+        )
+    }
+
+    #[test]
+    fn a_file_listed_for_two_bans_that_loses_one_exception_is_refused_at_its_second_bans_line() {
+        let found = assert_ok!(
+            "the run with a file listed for two bans that lost one exception",
+            refusals(
+                &clippy(),
+                &data_with_console_listed_twice(),
+                &[
+                    (
+                        "crates/a/src/console.rs",
+                        &exception("console output", false)
+                    ),
+                    ("crates/a/src/clock.rs", &exception("real time", false)),
+                ]
+            )
+        );
+        // The real time entry for console.rs stands on line 11, not on
+        // line 4, where the console output ban first lists it.
+        assert_eq!(
+            found,
+            [BannedCallLocations::Stale {
+                path: "crates/a/src/console.rs".to_owned(),
+                ban: "real time".to_owned(),
+                line: 11,
+            }]
+        );
+    }
+
+    #[test]
+    fn a_file_listed_for_two_bans_passes_when_it_makes_both_exceptions() {
+        let both = format!(
+            "{}{}",
+            exception("console output", false),
+            exception("real time", false)
+        );
+        assert_eq!(
+            assert_ok!(
+                "the run with a file making both exceptions",
+                refusals(
+                    &clippy(),
+                    &data_with_console_listed_twice(),
+                    &[
+                        ("crates/a/src/console.rs", &both),
+                        ("crates/a/src/clock.rs", &exception("real time", false))
+                    ]
+                )
+            ),
+            []
+        );
+    }
+
+    #[test]
+    fn a_duplicate_clippy_entry_is_refused_at_each_entries_own_line() {
+        let clippy = clippy().replace(
+            "]\n",
+            &format!("    {{ path = \"{SLEEP}\", reason = \"r\" }},\n]\n"),
+        );
+        let data = data()
+            .split("\n\n[[ban]]\nname = \"sleep\"")
+            .next()
+            .unwrap()
+            .to_owned();
+        let found = assert_ok!(
+            "the run with the sleep entry twice and no sleep ban",
+            refusals(
+                &clippy,
+                &data,
+                &[
+                    (
+                        "crates/a/src/console.rs",
+                        &exception("console output", false)
+                    ),
+                    ("crates/a/src/clock.rs", &exception("real time", false)),
+                ]
+            )
+        );
+        assert_eq!(
+            found,
+            [
+                BannedCallLocations::Unclaimed {
+                    path: SLEEP.to_owned(),
+                    line: 4,
+                },
+                BannedCallLocations::Unclaimed {
+                    path: SLEEP.to_owned(),
+                    line: 5,
+                },
+            ]
         );
     }
 
