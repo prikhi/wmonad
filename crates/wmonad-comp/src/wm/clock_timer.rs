@@ -470,33 +470,48 @@ mod tests {
     }
 
     #[test]
-    fn arm_sets_a_new_due_time() {
-        let mut event_loop = EventLoop::try_new().expect("make an event loop");
-        let clock = SyncArc::new(ManualClock::default());
-        let current_due = Rc::new(RefCell::new(Duration::from_secs(1)));
-        let fires: Fires = Rc::default();
-        let checking = Rc::clone(&current_due);
-        let heard = Rc::clone(&fires);
-        let timer = ClockTimer::new(&event_loop.handle(), arc_clock(&clock), move |(), now| {
-            let current = *checking.borrow();
-            if now < current {
-                Some(current)
-            } else {
-                heard.borrow_mut().push(now);
-                None
-            }
-        });
-        timer.arm(Duration::from_secs(1)).expect("arm the timer");
-        *current_due.borrow_mut() = Duration::from_secs(10);
-        timer
-            .arm(Duration::from_secs(10))
-            .expect("re-arm the timer");
-        clock.advance(Duration::from_secs(1));
-        turn(&mut event_loop);
-        assert_eq!(fires.borrow().as_slice(), &[]);
-        clock.advance(Duration::from_secs(9));
-        turn(&mut event_loop);
-        assert_eq!(fires.borrow().as_slice(), &[Duration::from_secs(10)]);
+    fn waits_arm_sets_a_new_due_time() {
+        // The check holds only the second due time. One blocking
+        // dispatch must return at it: if the second `arm` left the
+        // first timer armed, the dispatch returns at the first due
+        // time and the check has not fired, so the test fails at
+        // once instead of a later turn re-arming the timer.
+        let dispatches = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&dispatches);
+        let fires = finished_within(
+            Duration::from_secs(2),
+            "a re-armed timer waking at its new due time",
+            move || {
+                let mut event_loop = EventLoop::try_new().expect("make an event loop");
+                let clock = Arc::new(SystemClock::new());
+                let first = clock.mono() + Duration::from_millis(50);
+                let second = clock.mono() + Duration::from_millis(250);
+                let fires = Arc::new(AtomicUsize::new(0));
+                let heard = Arc::clone(&fires);
+                let clock: Arc<dyn Clock> = clock;
+                let timer =
+                    ClockTimer::new(&event_loop.handle(), Arc::clone(&clock), move |(), now| {
+                        if now < second {
+                            Some(second)
+                        } else {
+                            heard.fetch_add(1, Ordering::SeqCst);
+                            None
+                        }
+                    });
+                timer.arm(first).expect("arm the timer");
+                timer.arm(second).expect("re-arm the timer");
+                event_loop.dispatch(None, &mut ()).expect("dispatch");
+                counted.fetch_add(1, Ordering::SeqCst);
+                fires.load(Ordering::SeqCst)
+            },
+            || {
+                format!(
+                    "{} dispatches with no timeout returned",
+                    dispatches.load(Ordering::SeqCst)
+                )
+            },
+        );
+        assert_eq!(fires, 1, "fires at the re-armed due time");
     }
 
     #[test]
