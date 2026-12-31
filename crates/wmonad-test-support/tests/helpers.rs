@@ -91,20 +91,20 @@ fn waits_a_bounded_exit_wait_sees_a_child_exit_during_it() {
     let stdin = child.stdin.take();
     let mut running = Running::new(child);
     let waiter = this_thread();
-    let waited = Arc::new(AtomicBool::new(false));
+    let wait_over = Arc::new(AtomicBool::new(false));
     let closer = {
-        let waited = Arc::clone(&waited);
+        let wait_over = Arc::clone(&wait_over);
         // Closing the pipe ends cat, and it closes only once the wait has
         // begun, or once a wait that never began has ended.
         std::thread::spawn(move || {
-            while !polling(waiter) && !waited.load(Ordering::SeqCst) {
+            while !polling(waiter) && !wait_over.load(Ordering::SeqCst) {
                 std::thread::yield_now();
             }
             drop(stdin);
         })
     };
     let exited = running.exited_within(Duration::from_secs(10));
-    waited.store(true, Ordering::SeqCst);
+    wait_over.store(true, Ordering::SeqCst);
     assert_ok!("the thread that closes cat's stdin", closer.join());
     let status = assert_some!(
         "the exit of cat, whose stdin closed during the wait",
