@@ -14,7 +14,7 @@ use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::{Control, Fixture};
 use wmonad_test_support::fs::{mode, names};
 use wmonad_test_support::trace::{self, field, int, text};
-use wmonad_test_support::turns::until_filled;
+use wmonad_test_support::turns::{finished, until_filled};
 use wmonad_test_support::wm::{FakeWmProgram, version};
 
 const DUMP: &str = r#"{"request":"dump-trace"}"#;
@@ -257,8 +257,16 @@ fn hold_first_dump(traces: &Path, taken_ms: i64) -> PathBuf {
 #[track_caller]
 fn release_first_dump(part: &Path) {
     // Reading the FIFO opens the read end, which releases the writer,
-    // and reads to end of file, when the writer closes.
-    let bytes = assert_ok!("read the first dump's part", std::fs::read(part));
+    // and reads to end of file, when the writer closes. A writer that
+    // never opens this part would block the read: the test gives up at
+    // its own deadline instead.
+    let path = part.to_path_buf();
+    let read = finished(
+        "reading the first dump's part",
+        move || std::fs::read(path),
+        || format!("no writer had opened and closed {}", part.display()),
+    );
+    let bytes = assert_ok!("read the first dump's part", read);
     assert!(!bytes.is_empty(), "the first dump wrote bytes");
 }
 

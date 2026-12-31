@@ -17,7 +17,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use smithay::reexports::calloop::EventLoop;
 use test_assert::{assert_matches, assert_none, assert_that};
-use wmonad_comp::log::Clock;
+use wmonad_comp::log::{Clock, LogRecord, SystemClock};
 use wmonad_comp::wm::WmOutput;
 use wmonad_comp::wm::exchange::HelloFailure;
 use wmonad_comp::wm::hello::ours;
@@ -29,7 +29,7 @@ use wmonad_proto::generated::session::HelloAck;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::log::{capture, of_target};
 use wmonad_test_support::tap::RecordingTap;
-use wmonad_test_support::turns::until_filled;
+use wmonad_test_support::turns::{finished, until_filled};
 use wmonad_test_support::wm::{FakeWmProgram, session_start, version as v};
 
 /// A deadline and a grace period that no test reaches.
@@ -49,15 +49,14 @@ fn begin(
     program: &FakeWmProgram,
     times: StartTimes,
     tap: Rc<dyn Tap>,
-    clock: FakeClock,
+    clock: impl Clock,
 ) -> StartLoop {
     let event_loop: StartLoop = EventLoop::try_new().expect("make an event loop");
     let command = program.command();
     let clock: Arc<dyn Clock> = Arc::new(clock);
     start_wm(
         &event_loop.handle(),
-        &command.program,
-        &command.args,
+        &command,
         &WmOutput::Inherited,
         times,
         clock,
@@ -140,6 +139,19 @@ const fn short_of(grace: Duration) -> Duration {
         .expect("grace is over a millisecond")
 }
 
+/// A grace far past any test's give-up, so no real timer fires it: only
+/// the fake clock moving does, on the loop's next turn.
+const UNREACHED_GRACE: Duration = Duration::from_secs(3600);
+
+/// The messages of the start's records that say it signaled the WM.
+fn signal_records(records: &[Arc<LogRecord>]) -> Vec<String> {
+    of_target(records, "comp.wm.start")
+        .into_iter()
+        .map(|draft| draft.message.clone())
+        .filter(|message| message.contains("signaling it"))
+        .collect()
+}
+
 /// The failure of a start that failed.
 #[track_caller]
 fn failed(end: WmStart) -> FailedStart {
@@ -208,7 +220,7 @@ fn waits_a_refused_wm_exits_on_its_own_unsignaled() {
 #[test]
 fn waits_a_refused_wm_that_exits_on_its_own_is_never_signaled_after() {
     let records = capture("comp.wm.start=debug", || {
-        let grace = Duration::from_millis(200);
+        let grace = UNREACHED_GRACE;
         let (mut event_loop, clock, mut end) = refused(&FakeWmProgram::hello(vec![v(2, 0)]), grace);
         let failed = failed(end.take().unwrap_or_else(|| ended(&mut event_loop)));
         assert_that!(
@@ -223,38 +235,48 @@ fn waits_a_refused_wm_that_exits_on_its_own_is_never_signaled_after() {
         turn(&mut event_loop, &mut end);
         turn(&mut event_loop, &mut end);
     });
-    let signaled: Vec<&str> = of_target(&records, "comp.wm.start")
-        .into_iter()
-        .map(|draft| draft.message.as_str())
-        .filter(|message| message.contains("signaling it"))
-        .collect();
-    assert_eq!(signaled, Vec::<&str>::new(), "the start's signal records");
+    // The positive control is the test below: the same records name the
+    // SIGTERM a WM that stays gets.
+    assert_eq!(
+        signal_records(&records),
+        Vec::<String>::new(),
+        "the start's signal records"
+    );
 }
 
 #[test]
 fn waits_a_refused_wm_that_stays_gets_sigterm_after_its_grace_period() {
-    let grace = Duration::from_millis(500);
-    let (mut event_loop, clock, mut end) = refused(&FakeWmProgram::stays(vec![v(2, 0)]), grace);
-    // Turns of the loop with the clock unmoved do not signal it: only
-    // the grace passing on the clock does. Two turns, so a SIGTERM
-    // sent early would have its exit reported too.
-    turn(&mut event_loop, &mut end);
-    turn(&mut event_loop, &mut end);
-    assert_matches!("the end before the clock moves", &end, None);
-    // A millisecond short of the grace, the WM still runs.
-    clock.advance(short_of(grace));
-    turn(&mut event_loop, &mut end);
-    turn(&mut event_loop, &mut end);
-    assert_matches!("the end a millisecond short of the grace", &end, None);
-    // At the grace, SIGTERM ends it.
-    clock.advance(Duration::from_millis(1));
-    let failed = failed(ended(&mut event_loop));
+    let grace = UNREACHED_GRACE;
+    let mut sigtermed = None;
+    let records = capture("comp.wm.start=debug", || {
+        let (mut event_loop, clock, mut end) = refused(&FakeWmProgram::stays(vec![v(2, 0)]), grace);
+        // Turns of the loop with the clock unmoved do not signal it: only
+        // the grace passing on the clock does. Two turns, so a SIGTERM
+        // sent early would have its exit reported too.
+        turn(&mut event_loop, &mut end);
+        turn(&mut event_loop, &mut end);
+        assert_matches!("the end before the clock moves", &end, None);
+        // A millisecond short of the grace, the WM still runs.
+        clock.advance(short_of(grace));
+        turn(&mut event_loop, &mut end);
+        turn(&mut event_loop, &mut end);
+        assert_matches!("the end a millisecond short of the grace", &end, None);
+        // At the grace, SIGTERM ends it.
+        clock.advance(Duration::from_millis(1));
+        sigtermed = Some(failed(ended(&mut event_loop)));
+    });
+    let failed = sigtermed.expect("the start ended");
     assert_eq!(failed.status.signal(), Some(15), "{failed:?}");
+    assert_eq!(
+        signal_records(&records),
+        ["the WM's grace period passed; signaling it"],
+        "the start's signal records"
+    );
 }
 
 #[test]
 fn waits_a_refused_wm_that_ignores_sigterm_gets_sigkill_a_grace_period_later() {
-    let grace = Duration::from_millis(200);
+    let grace = UNREACHED_GRACE;
     let (mut event_loop, clock, mut end) = refused(&FakeWmProgram::deaf(vec![v(2, 0)]), grace);
     // A millisecond short of the first grace, nothing is sent.
     clock.advance(short_of(grace));
@@ -291,7 +313,7 @@ fn waits_a_refused_wm_that_ignores_sigterm_gets_sigkill_a_grace_period_later() {
 
 #[test]
 fn waits_a_refused_wm_that_ignores_a_late_sigterm_gets_sigkill_a_whole_grace_after_it() {
-    let grace = Duration::from_millis(200);
+    let grace = UNREACHED_GRACE;
     let (mut event_loop, clock, mut end) = refused(&FakeWmProgram::deaf(vec![v(2, 0)]), grace);
     // The loop looks at the clock only once two graces passed, as after a
     // stall: SIGTERM goes now, and SIGKILL still waits a grace after it.
@@ -310,6 +332,37 @@ fn waits_a_refused_wm_that_ignores_a_late_sigterm_gets_sigkill_a_whole_grace_aft
     clock.advance(Duration::from_millis(1));
     let failed = failed(ended(&mut event_loop));
     assert_eq!(failed.status.signal(), Some(9), "{failed:?}");
+}
+
+#[test]
+fn waits_a_refused_wm_that_stays_is_signaled_on_a_loop_only_its_grace_timer_wakes() {
+    // The loop blocks with no timeout, so only the grace's timer can wake
+    // it once the refusal is written: a grace that only a turn of the
+    // loop looked at would never end the start. It runs on the system
+    // clock, as the compositor does.
+    let grace = Duration::from_millis(50);
+    let signal = finished(
+        "the start of a refused WM that stays, on a loop only timers wake",
+        move || {
+            let times = StartTimes {
+                kill_grace: grace,
+                ..PATIENT
+            };
+            let mut event_loop = begin(
+                &FakeWmProgram::stays(vec![v(2, 0)]),
+                times,
+                Rc::new(NoTap),
+                SystemClock::new(),
+            );
+            let mut end = None;
+            while end.is_none() {
+                event_loop.dispatch(None, &mut end).expect("dispatch");
+            }
+            failed(end.expect("the start ended")).status.signal()
+        },
+        || "the loop was still asleep, so no timer woke it".to_owned(),
+    );
+    assert_eq!(signal, Some(15), "the signal that ended the refused WM");
 }
 
 #[test]

@@ -16,7 +16,6 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::ffi::OsStr;
 use std::io;
 use std::os::fd::OwnedFd;
 use std::process::{Child, ExitStatus};
@@ -35,6 +34,7 @@ use tracing::{debug, error, info, warn};
 use wmonad_proto::generated::session::{HelloRefused, HelloVersion, SessionStart};
 
 use super::exchange::{Agreed, ExchangeError, HelloEnd, HelloFailure, exchange};
+use super::supervisor::WmCommand;
 use super::tap::Tap;
 use super::{Wm, WmOutput, WmSpawnError};
 use crate::log::Clock;
@@ -134,25 +134,16 @@ pub enum StartError {
 ///
 /// When the WM does not spawn, or the start cannot be watched. A WM that
 /// spawned is then killed and reaped, and `done` is never called.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "each argument is one input of a start: its loop, program, output, times, clock, hello and report"
-)]
-pub fn start_wm<D: 'static, I, S>(
+pub fn start_wm<D: 'static>(
     handle: &LoopHandle<'static, D>,
-    program: impl AsRef<OsStr>,
-    args: I,
+    command: &WmCommand,
     output: &WmOutput,
     times: StartTimes,
     clock: Arc<dyn Clock>,
     hello: HelloSide,
     done: impl FnOnce(WmStart, &mut D) + 'static,
-) -> Result<(), StartError>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<OsStr>,
-{
-    let wm = Wm::spawn(program, args, output)?;
+) -> Result<(), StartError> {
+    let wm = Wm::spawn(&command.program, &command.args, output)?;
     let deadline = Instant::now() + times.hello_deadline;
     let (mut child, socket) = wm.into_parts();
     let pidfd = match pidfd_of(&child) {
@@ -350,8 +341,9 @@ pub(super) fn pidfd_of(child: &Child) -> io::Result<OwnedFd> {
 }
 
 /// End the process: SIGTERM now, and SIGKILL once `grace` passes on
-/// `clock`. Whoever watches the process reaps it, and cancels the grace
-/// once it exits.
+/// `clock`. Whoever watches the process reaps it. A watcher that keeps
+/// the grace cancels it once the process exits; one that drops it lets
+/// a SIGKILL reach the exited process, which takes it without effect.
 pub(super) fn terminate<D: 'static>(
     handle: &LoopHandle<'static, D>,
     clock: &Arc<dyn Clock>,

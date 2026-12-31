@@ -294,8 +294,8 @@ struct Supervisor<D: 'static> {
 /// Start the first WM of `chain` on the event loop, and keep a WM running
 /// from then on, as the module says.
 ///
-/// `seeds` gives each WM its random seed, `clock` times the failures and
-/// the session start, and `report` hears of each WM that joins, and of
+/// `seeds` gives each WM its random seed, `clock` times the failures,
+/// the session start and each WM's grace periods, and `report` hears of each WM that joins, and of
 /// the end of the chain.
 pub fn supervise<D: 'static>(
     handle: &LoopHandle<'static, D>,
@@ -403,8 +403,7 @@ fn start<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
     let spawn = start.spawn;
     let begun = start_wm(
         &handle,
-        &command.program,
-        &command.args,
+        &command,
         &output,
         times,
         clock,
