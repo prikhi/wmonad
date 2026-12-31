@@ -397,6 +397,7 @@ mod tests {
     #[test]
     fn warn_wake_warns_once_per_run_of_arm_failures() {
         use smithay::reexports::calloop::{Error as LoopError, EventLoop};
+        use test_assert::assert_one;
 
         use super::FailureWake;
         use crate::clock::fake::FakeClock;
@@ -422,19 +423,19 @@ mod tests {
             assert_eq!(warned(hub), 1, "a run of arm failures warns once");
             clock.advance(Duration::from_secs(1));
             wake.check();
-            let ended: Vec<_> = hub
-                .ring()
-                .iter()
-                .map(|record| record.draft().clone())
-                .filter(|draft| draft.message == "a run of failures ended")
-                .collect();
-            assert_eq!(ended.len(), 1, "the wake run ends after a quiet second");
-            assert_eq!(ended[0].fields[0].0, "site");
+            let ended = assert_one!(
+                "the wake run ends after a quiet second",
+                hub.ring()
+                    .iter()
+                    .map(|record| record.draft().clone())
+                    .filter(|draft| draft.message == "a run of failures ended")
+            );
+            assert_eq!(ended.fields[0].0, "site");
             assert_eq!(
-                ended[0].fields[0].1,
+                ended.fields[0].1,
                 crate::log::Value::Text("wake".to_owned())
             );
-            assert_eq!(ended[0].fields[1].1, crate::log::Value::Uint(2));
+            assert_eq!(ended.fields[1].1, crate::log::Value::Uint(2));
             // Positive control: a new arm failure after the run ends warns again.
             wake.warn_wake(&LoopError::InvalidToken);
             assert_eq!(warned(hub), 2, "a new run of arm failures warns");

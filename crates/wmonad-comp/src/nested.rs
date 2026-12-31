@@ -431,6 +431,8 @@ mod tests {
         DRAW_FAILURES, Drawing, LoopError, chords_from, end_runs_at_exit, fastest_refresh,
         schedule_next_frame, warn_next_frame,
     };
+    use test_assert::{assert_len, assert_one};
+
     use crate::chords::{ModError, Mods, ReservedChords};
     use crate::clock::Clock;
     use crate::clock::fake::FakeClock;
@@ -521,23 +523,19 @@ mod tests {
             assert_eq!(ended_runs(hub), Vec::new(), "999 ms is not a second");
             clock.advance(Duration::from_millis(1));
             turn(&mut event_loop);
-            let ended = ended_runs(hub);
-            assert_eq!(ended.len(), 1, "the run ends once the second passes");
-            assert_eq!(ended[0].level, Level::Info);
+            let ended = assert_one!("the run ends once the second passes", ended_runs(hub));
+            assert_eq!(ended.level, Level::Info);
             assert_eq!(
-                ended[0].target.as_str(),
+                ended.target.as_str(),
                 "comp.nested",
                 "the count logs under the nested backend's target, beside its first failure"
             );
-            assert_eq!(
-                field(&ended[0], "site"),
-                Some(&Value::Text("draw".to_owned()))
-            );
-            assert_eq!(field(&ended[0], "failures"), Some(&Value::Uint(3)));
+            assert_eq!(field(&ended, "site"), Some(&Value::Text("draw".to_owned())));
+            assert_eq!(field(&ended, "failures"), Some(&Value::Uint(3)));
             // Positive control: it ends once, and a new failure logs.
             clock.advance(Duration::from_secs(10));
             turn(&mut event_loop);
-            assert_eq!(ended_runs(hub).len(), 1, "an ended run stays ended");
+            assert_len!("an ended run stays ended", 1, &ended_runs(hub));
             assert!(wake.failed("draw"), "the first failure of a new run logs");
         });
     }
@@ -572,12 +570,11 @@ mod tests {
             assert!(wake.failed("draw"));
             assert!(!wake.failed("draw"));
             wake.finish();
-            let ended = ended_runs(hub);
-            assert_eq!(ended.len(), 1, "teardown ends the open run");
-            assert_eq!(field(&ended[0], "failures"), Some(&Value::Uint(2)));
+            let ended = assert_one!("teardown ends the open run", ended_runs(hub));
+            assert_eq!(field(&ended, "failures"), Some(&Value::Uint(2)));
             // Positive control: a second finish ends nothing again.
             wake.finish();
-            assert_eq!(ended_runs(hub).len(), 1, "an ended run stays ended");
+            assert_len!("an ended run stays ended", 1, &ended_runs(hub));
         });
     }
 
@@ -588,7 +585,7 @@ mod tests {
             assert!(wake.failed("draw"));
             clock.advance(Duration::from_secs(1));
             wake.check();
-            assert_eq!(ended_runs(hub).len(), 1, "the quiet run ended");
+            assert_len!("the quiet run ended", 1, &ended_runs(hub));
             assert!(wake.failed("draw"), "a new run's first failure logs");
         });
     }
@@ -612,9 +609,8 @@ mod tests {
             assert_eq!(ended_runs(hub), Vec::new(), "999 ms is not a second");
             clock.advance(Duration::from_millis(1));
             drawing.begin_frame();
-            let ended = ended_runs(hub);
-            assert_eq!(ended.len(), 1, "a frame ends the quiet run");
-            assert_eq!(field(&ended[0], "failures"), Some(&Value::Uint(3)));
+            let ended = assert_one!("a frame ends the quiet run", ended_runs(hub));
+            assert_eq!(field(&ended, "failures"), Some(&Value::Uint(3)));
             drawing.warn_draw(&"draw broke");
             assert_eq!(
                 warned(hub, "could not draw the nested output").len(),
@@ -632,9 +628,9 @@ mod tests {
                 hub,
                 "could not wake for a run of nested draw failures to end",
             );
-            assert_eq!(warnings.len(), 1, "the warning logs once");
+            let warning = assert_one!("the warning logs once", warnings);
             assert_eq!(
-                warnings[0].target.as_str(),
+                warning.target.as_str(),
                 "comp.nested",
                 "it logs under the nested backend's target"
             );
@@ -744,7 +740,7 @@ mod tests {
                 end_runs_at_exit(&wake, Ok(())).is_ok(),
                 "a good run stays good"
             );
-            assert_eq!(ended_runs(hub).len(), 1, "teardown ends the open run");
+            assert_len!("teardown ends the open run", 1, &ended_runs(hub));
             assert!(wake.failed("bind"));
             let failed = end_runs_at_exit(
                 &wake,
