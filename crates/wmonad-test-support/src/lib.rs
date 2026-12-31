@@ -12,7 +12,9 @@
 //! the wait for its socket, a fake clock, the log capture, a session's log
 //! file, the records and lines the log's format tests compare, a sink and a
 //! follower that report what the log hub gives them, key codes, private
-//! folders, a child-process guard, a command with a cleared environment, a
+//! folders, a socket folder that does not grow with `TMPDIR` and socket
+//! paths checked against the cap, a child-process guard, a command with a
+//! cleared environment, a
 //! fake WM with the session start it gets, the log records it sends and the
 //! filters it is sent, a test binary started again as a WM that answers
 //! every cycle, a compositor session on a fake WM with the window
@@ -41,6 +43,7 @@ pub mod fs;
 pub mod keys;
 pub mod log;
 pub mod process;
+pub mod socket;
 pub mod tap;
 pub mod trace;
 pub mod turns;

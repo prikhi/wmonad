@@ -610,10 +610,10 @@ fn unreadable(count: usize) -> String {
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
-    use std::os::unix::net::UnixListener;
 
     use test_assert::assert_ok;
     use wmonad_test_support::fs::make_dir;
+    use wmonad_test_support::socket::{listen_at, short_temp_dir};
 
     use super::SessionWatch;
 
@@ -622,13 +622,13 @@ mod tests {
     /// before it waits.
     #[track_caller]
     fn waits_after(reached: bool) -> Vec<OsString> {
-        let runtime = assert_ok!("the runtime folder", tempfile::tempdir());
+        let runtime = short_temp_dir();
         let dir = runtime.path().join("wmonad");
         let mut watch = assert_ok!("the watch", SessionWatch::new(&dir));
         make_dir(&dir, 0o700);
         let _session = assert_ok!(
             "the session's socket",
-            UnixListener::bind(dir.join("wayland-1.sock"))
+            listen_at(&dir.join("wayland-1.sock"))
         );
         if reached {
             watch.forget_pending();
@@ -638,14 +638,14 @@ mod tests {
 
     #[test]
     fn a_session_in_the_folder_before_its_watch_is_found_by_the_first_wait() {
-        let runtime = assert_ok!("the runtime folder", tempfile::tempdir());
+        let runtime = short_temp_dir();
         let dir = runtime.path().join("wmonad");
         make_dir(&dir, 0o700);
         // A session that started after the search for one, but before the
         // watch.
         let _session = assert_ok!(
             "the session's socket",
-            UnixListener::bind(dir.join("wayland-1.sock"))
+            listen_at(&dir.join("wayland-1.sock"))
         );
         let mut watch = assert_ok!("the watch", SessionWatch::new(&dir));
         assert_eq!(
