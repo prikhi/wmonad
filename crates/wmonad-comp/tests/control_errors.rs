@@ -297,7 +297,8 @@ fn waits_a_wm_the_compositor_ends_for_a_bad_frame_is_listed_as_ended_not_exited(
 const VERSION: &str = r#"{"request":"version"}"#;
 
 /// The diagnostic of a supervised WM that joins, then runs `rest`, which
-/// closes its connection and keeps it alive, raised once the compositor's
+/// closes its connection and keeps it alive (it may wait on `$fifo`, a
+/// FIFO no one writes), raised once the compositor's
 /// grace for its exit passed on a fake clock. Nothing is raised while the
 /// grace runs. With `killed`, the WM outlives SIGTERM too, and the kill's
 /// grace is moved past. Either way the WM ends: the supervisor starts the
@@ -306,7 +307,13 @@ const VERSION: &str = r#"{"request":"version"}"#;
 fn stopped_after_the_grace(rest: &str, killed: bool) -> Value {
     let folder = short_temp_dir();
     let starts = folder.path().join("starts");
-    let script = format!("echo started >>'{}'; {rest}", starts.display());
+    // A WM that waits reads a FIFO no one writes: a wait with no child
+    // process, which would outlive the test.
+    let script = format!(
+        "echo started >>'{}'; fifo='{}'; mkfifo \"$fifo\" 2>/dev/null; {rest}",
+        starts.display(),
+        folder.path().join("hold").display()
+    );
     let clock = FakeClock::at(Timestamp::UNIX_EPOCH);
     let mut fixture = Fixture::with_clock(clock.clone());
     fixture
@@ -370,7 +377,7 @@ fn waits_a_wm_that_closes_its_socket_and_stays_is_listed_as_stopped() {
 #[test]
 fn waits_a_wm_that_closes_and_exits_with_a_status_on_sigterm_is_listed_as_stopped() {
     let entry = stopped_after_the_grace(
-        "trap 'kill $!; exit 7' TERM; exec 0<&-; sleep 30 & wait",
+        "trap 'exit 7' TERM; exec 0<&-; exec 3<>\"$fifo\"; read -r -u 3 _",
         false,
     );
     assert_eq!(entry["code"], "WMONAD-0004");
