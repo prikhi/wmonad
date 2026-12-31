@@ -4,10 +4,10 @@
 //! carries a `// SAFETY:` comment that says why it is sound.
 //!
 //! It also holds the session's source for SIGINT, SIGTERM and SIGHUP.
-//! Handlers, not a mask, wake it. Making the source also clears any
-//! block the parent left on the calling thread, through nix's safe
-//! `sigprocmask`, so a handler can run and a child starts with none
-//! of those signals blocked.
+//! Handlers, not a mask, wake it. Making the source also clears a
+//! block the parent left on those three signals for the calling
+//! thread, through nix's safe `sigprocmask`, so a handler can run and
+//! a child starts with none of them blocked.
 
 use std::fmt;
 use std::io::{self, ErrorKind, Read};
@@ -22,8 +22,8 @@ use nix::sys::signal::{SigSet, SigmaskHow, Signal, sigprocmask};
 ///
 /// Each signal has a handler of its own. The handler writes to one end
 /// of a socket pair, and the source watches the other end. Making the
-/// source clears any block the parent left on the calling thread, so
-/// a child starts with none of them blocked. A child also starts with
+/// source clears a block the parent left on these signals for the
+/// calling thread, so a child starts with none of them blocked. A child also starts with
 /// the default disposition for each, because `exec` resets a handler
 /// to the default.
 ///
