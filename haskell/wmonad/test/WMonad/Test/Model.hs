@@ -18,6 +18,7 @@ module WMonad.Test.Model (
     twoEmptyOutputs,
     spec,
     buildThree,
+    buildThreeShowingWww,
     buildTwoOutputs,
     accepted,
 
@@ -120,6 +121,10 @@ buildThree :: (HasCallStack) => IO Model
 buildThree = do
     withTwo <- assertRight "the fixed model after window 2 opens on www" (insertWindow defaultArrival (window 2) (plainProps "two") wwwTag base)
     assertRight "the fixed model after window 3 opens on term" (insertWindow defaultArrival (window 3) (plainProps "three") termTag withTwo)
+
+-- | The model of @buildThree@ with @www@ shown beside @term@, which its output still points at.
+buildThreeShowingWww :: (HasCallStack) => IO Model
+buildThreeShowingWww = buildThree >>= assertRight "the model that shows www beside term" . viewToggle testHiding wwwTag
 
 -- | The fixed model with a second output that has the same tags.
 buildTwoOutputs :: (HasCallStack) => IO Model

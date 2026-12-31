@@ -467,8 +467,7 @@ window 2, so it shows 3, 1 and 2 in that order.
 -}
 closePassesAcrossShown :: IO ()
 closePassesAcrossShown = do
-    three <- buildThree
-    shown <- assertRight "the model that shows www beside term" (viewToggle testHiding wwwTag three)
+    shown <- buildThreeShowingWww
     visibleOn left shown @?= [window 3, window 1, window 2]
     onOne <- assertRight "the model with the focus on window 1" (focusShown byShownOrder (window 1) shown)
     pointing onOne @?= (Just termTag, Just (window 1))
@@ -492,8 +491,7 @@ a window can leave a tag.
 -}
 leavingPassesAcrossShown :: IO ()
 leavingPassesAcrossShown = do
-    three <- buildThree
-    shown <- assertRight "the model that shows www beside term" (viewToggle testHiding wwwTag three)
+    shown <- buildThreeShowingWww
     onOne <- assertRight "the model with the focus on window 1" (focusShown byShownOrder (window 1) shown)
     -- Off the view, the focus passes to the next window shown, window 2 on www, as a close passes it.
     moved <- assertRight "the model after window 1 moves to ghost" (moveToTag defaultArrival focusNeighbor byShownOrder ghostTag (window 1) onOne)
@@ -605,8 +603,7 @@ window 2, with the focus on window 1. Window 3 comes to another tag.
 -}
 arrivingTakesFocus :: IO ()
 arrivingTakesFocus = do
-    three <- buildThree
-    shown <- assertRight "the model that shows www beside term" (viewToggle testHiding wwwTag three)
+    shown <- buildThreeShowingWww
     onOne <- assertRight "the model with the focus on window 1" (focusShown byShownOrder (window 1) shown)
     let quietly = Arrival atMaster False
     -- Moved to www with the focus, window 3 takes the output's focus there.
