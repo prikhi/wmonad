@@ -29,9 +29,9 @@ use tracing_subscriber::Layer as _;
 use tracing_subscriber::layer::SubscriberExt;
 use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{
-    Caps, Change, Directives, Draft, FloodPolicy, Follow, Follower, FollowerId, Hub, HubLayer,
-    Level, LiveFilter, LogRecord, Process, Sink, SystemClock, Target, TextStyle, Value, json_line,
-    text_line,
+    Caps, Change, Clock, Directives, Draft, FloodPolicy, Follow, Follower, FollowerId, Hub,
+    HubLayer, Level, LiveFilter, LogRecord, Process, Sink, SystemClock, Target, TextStyle, Value,
+    json_line, text_line,
 };
 use wmonad_proto::frame;
 use wmonad_proto::generated::log::{
@@ -68,9 +68,9 @@ fn draft() -> Draft {
 
 /// A hub that keeps to a `debug` filter, as the compositor's keeps to
 /// its live filter, so a record of [`draft`] passes it.
-fn hub() -> Arc<Hub> {
+fn hub(clock: impl Clock) -> Arc<Hub> {
     let debug = LiveFilter::new(Directives::new(LevelFilter::DEBUG));
-    let hub = Hub::filtered(SystemClock::new(), Caps::default(), debug);
+    let hub = Hub::filtered(clock, Caps::default(), debug);
     assert_ok!(
         "the discarding sink's attach",
         hub.attach(vec![Box::new(Discard)])
@@ -188,8 +188,8 @@ impl Follower for Holding {
 fn with_subscriber(name: &str, run: fn()) -> tango_bench::Benchmark {
     benchmark_fn(name, move |bencher| {
         let info = LiveFilter::new(Directives::new(LevelFilter::INFO));
-        let subscriber =
-            tracing_subscriber::registry().with(HubLayer::new(hub()).with_filter(info));
+        let subscriber = tracing_subscriber::registry()
+            .with(HubLayer::new(hub(SystemClock::new())).with_filter(info));
         let default = tracing::subscriber::set_default(subscriber);
         bencher.iter(move || {
             let _default = &default;
@@ -247,14 +247,15 @@ fn wm_batch() -> LogBatch {
 /// so each batch takes its counting path.
 fn wm_batch_through_the_compositor() -> tango_bench::Benchmark {
     benchmark_fn("wm_batch_through_the_compositor", |bencher| {
-        let mut headless = assert_ok!("the headless compositor", Headless::new(1));
+        let clock = SystemClock::new();
+        let mut headless = assert_ok!("the headless compositor", Headless::with_clock(1, clock));
         let targets: Vec<String> = (0..64).map(|n| format!("comp.t{n}=debug")).collect();
         let directives = assert_ok!(
             "the live filter's directives",
             format!("info,wm=debug,{}", targets.join(",")).parse::<Directives>()
         );
         headless.set_log_filter(LiveFilter::new(directives));
-        headless.set_log_hub(hub());
+        headless.set_log_hub(hub(clock));
         headless.set_flood_policy(FloodPolicy {
             per_second: u64::MAX,
             ..FloodPolicy::default()
@@ -273,11 +274,11 @@ fn wm_batch_through_the_compositor() -> tango_bench::Benchmark {
 fn benchmarks() -> impl IntoBenchmarks {
     [
         benchmark_fn("hub_record", |bencher| {
-            let hub = hub();
+            let hub = hub(SystemClock::new());
             bencher.iter(move || hub.record(Process::Wm, black_box(draft())))
         }),
         benchmark_fn("hub_record_beside_a_flood", |bencher| {
-            let hub = hub();
+            let hub = hub(SystemClock::new());
             let flood = Flood::start(&hub);
             bencher.iter(move || {
                 let _flood = &flood;
@@ -285,7 +286,7 @@ fn benchmarks() -> impl IntoBenchmarks {
             })
         }),
         benchmark_fn("hub_record_beside_a_stuck_follower", |bencher| {
-            let hub = hub();
+            let hub = hub(SystemClock::new());
             let stuck = Stuck::start(&hub);
             bencher.iter(move || {
                 let _stuck = &stuck;
@@ -293,7 +294,7 @@ fn benchmarks() -> impl IntoBenchmarks {
             })
         }),
         benchmark_fn("hub_record_one_at_a_time", |bencher| {
-            let hub = hub();
+            let hub = hub(SystemClock::new());
             bencher.iter(move || hub.record(Process::Comp, black_box(draft())))
         }),
         with_subscriber("tracing_event_on", || {

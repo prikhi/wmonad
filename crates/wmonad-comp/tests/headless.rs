@@ -800,11 +800,12 @@ fn waits_the_tap_hears_every_byte_between_the_compositor_and_its_wm() {
 /// of `directives` and a log hub, as the binary starts them.
 #[track_caller]
 fn logging_fixture(directives: &str) -> (Fixture, Arc<Hub>) {
-    let mut fixture = Fixture::new();
+    let clock = FakeClock::at(jiff::Timestamp::UNIX_EPOCH);
+    let mut fixture = Fixture::with_clock(clock.clone());
     fixture.headless.set_log_filter(LiveFilter::new(
         directives.parse().expect("the directives parse"),
     ));
-    let hub = Hub::new(FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
+    let hub = Hub::new(clock);
     fixture.headless.set_log_hub(Arc::clone(&hub));
     (fixture, hub)
 }

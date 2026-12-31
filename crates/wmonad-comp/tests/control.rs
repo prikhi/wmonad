@@ -902,8 +902,9 @@ fn control_settled_holds_a_last_line_without_a_newline_until_it_settles() {
 
 /// A fixture whose compositor keeps a log ring, with the records `messages`.
 fn with_log(messages: &[&str]) -> (Fixture, Arc<Hub>) {
-    let mut fixture = Fixture::new();
-    let hub = Hub::new(FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
+    let clock = FakeClock::at(jiff::Timestamp::UNIX_EPOCH);
+    let mut fixture = Fixture::with_clock(clock.clone());
+    let hub = Hub::new(clock);
     for message in messages {
         log(&hub, message);
     }
@@ -966,13 +967,10 @@ fn waits_control_log_follow_sends_the_ring_then_each_new_record() {
 /// first filter and its first cycle.
 #[track_caller]
 fn following_fixture(session: &str, caps: Caps) -> (Fixture, Arc<Hub>, LiveFilter, FakeWm) {
-    let mut fixture = Fixture::new();
+    let clock = FakeClock::at(jiff::Timestamp::UNIX_EPOCH);
+    let mut fixture = Fixture::with_clock(clock.clone());
     let live = LiveFilter::new(assert_ok!("the session's directives", session.parse()));
-    let hub = Hub::filtered(
-        FakeClock::at(jiff::Timestamp::UNIX_EPOCH),
-        caps,
-        live.clone(),
-    );
+    let hub = Hub::filtered(clock, caps, live.clone());
     fixture.headless.set_log_filter(live.clone());
     fixture.headless.set_log_hub(Arc::clone(&hub));
     let mut wm = FakeWm::join(&mut fixture.headless);

@@ -11,7 +11,7 @@ use tracing_subscriber::layer::{Layer as _, SubscriberExt};
 use tracing_subscriber::util::SubscriberInitExt;
 
 use super::filter::{Directives, LiveFilter};
-use super::hub::{Caps, Hub, SystemClock, flush_on_panic};
+use super::hub::{Caps, Clock, Hub, flush_on_panic};
 use super::jsonl::{JsonlCaps, JsonlSink, log_dir};
 use super::layer::HubLayer;
 use super::sink::Sink;
@@ -164,13 +164,16 @@ impl Drop for Logging {
 
 /// Start logging for the whole process: the filter from `WMONAD_LOG`, the
 /// subscriber with the hub's layer, the `log` crate bridge, the sinks and
-/// the panic hook. Call it once, first thing.
+/// the panic hook.
+///
+/// Call it once, first thing, with the process's one `clock`, which the
+/// compositor started after it also reads.
 #[must_use]
-pub fn start_logging(to: LogTo) -> Logging {
+pub fn start_logging(to: LogTo, clock: Arc<dyn Clock>) -> Logging {
     let env = LogEnv::from_process();
     let (directives, bad_filter) = filter(env.wmonad_log.as_ref());
     let live = LiveFilter::new(directives);
-    let hub = Hub::filtered(SystemClock::new(), Caps::default(), live.clone());
+    let hub = Hub::filtered(clock, Caps::default(), live.clone());
     let installed = tracing_subscriber::registry()
         .with(HubLayer::new(Arc::clone(&hub)).with_filter(live.clone()))
         .try_init();

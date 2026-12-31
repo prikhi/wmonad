@@ -49,7 +49,7 @@ fn flooding_fixture(live: &str) -> (Fixture, FakeWm, FakeClock) {
     let mut fixture = Fixture::with_clock(clock.clone());
     let filter = LiveFilter::new(assert_ok(&hint!("the live directives"), live.parse()));
     fixture.headless.set_log_hub(Hub::filtered(
-        FakeClock::at(jiff::Timestamp::UNIX_EPOCH),
+        clock.clone(),
         Caps::default(),
         filter.clone(),
     ));

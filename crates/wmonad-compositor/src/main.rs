@@ -17,7 +17,9 @@ use jiff::SignedDuration;
 use tracing::error;
 use wmonad_comp::Wiring;
 use wmonad_comp::headless::Headless;
-use wmonad_comp::log::{Change, LogEnv, LogTo, Note, Query, parse_since, show_log, start_logging};
+use wmonad_comp::log::{
+    Change, Clock, LogEnv, LogTo, Note, Query, SystemClock, parse_since, show_log, start_logging,
+};
 use wmonad_comp::wm::supervisor::WmCommand;
 
 /// How the compositor runs, from its command line.
@@ -243,10 +245,15 @@ fn run_session(Run { backend, build, wm }: Run) -> ExitCode {
     // for SIGINT, SIGTERM and SIGHUP are installed, and a block the
     // parent left on those three is cleared, before the loop runs.
     let signals = wmonad_backend::session_signals();
-    let logging = start_logging(match backend {
-        Backend::Nested => LogTo::StderrAndFile,
-        Backend::Headless(_) => LogTo::Stderr,
-    });
+    // The process's one clock: the log hub and the compositor both read it.
+    let clock: std::sync::Arc<dyn Clock> = std::sync::Arc::new(SystemClock::new());
+    let logging = start_logging(
+        match backend {
+            Backend::Nested => LogTo::StderrAndFile,
+            Backend::Headless(_) => LogTo::Stderr,
+        },
+        std::sync::Arc::clone(&clock),
+    );
     let wiring = Wiring {
         log_filter: logging.filter().clone(),
         log_hub: std::sync::Arc::clone(logging.hub()),
@@ -261,11 +268,14 @@ fn run_session(Run { backend, build, wm }: Run) -> ExitCode {
             )
             .map_err(|e| e.to_string())
             .and_then(|chords| {
-                wmonad_comp::nested::run(wiring, chords, signals).map_err(|e| e.to_string())
+                wmonad_comp::nested::run(wiring, chords, signals, std::sync::Arc::clone(&clock))
+                    .map_err(|e| e.to_string())
             }),
-            Backend::Headless(outputs) => Headless::new(outputs)
-                .and_then(|headless| headless.run(wiring, signals))
-                .map_err(|e| e.to_string()),
+            Backend::Headless(outputs) => {
+                Headless::with_clock(outputs, std::sync::Arc::clone(&clock))
+                    .and_then(|headless| headless.run(wiring, signals))
+                    .map_err(|e| e.to_string())
+            }
         },
     };
     let code = match result {
