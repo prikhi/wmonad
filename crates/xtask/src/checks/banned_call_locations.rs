@@ -341,7 +341,10 @@ fn parse_bans(text: &str) -> Result<Vec<Ban>, BannedCallLocationsError> {
         return Err(BannedCallLocationsError::EmptyBans);
     }
     let mut bans: Vec<Ban> = Vec::new();
-    let sections = ban_sections(text);
+    let sections: Vec<usize> = text
+        .match_indices("[[ban]]")
+        .map(|(index, _)| index)
+        .collect();
     for (index, entry) in raw.iter().enumerate() {
         let name = entry
             .get("name")
@@ -358,29 +361,13 @@ fn parse_bans(text: &str) -> Result<Vec<Ban>, BannedCallLocationsError> {
             return Err(BannedCallLocationsError::BadPaths);
         }
         let files = strings(entry.get("files")).ok_or(BannedCallLocationsError::BadFiles)?;
-        // Each value's line is searched inside this ban's own section,
+        // Each value's line is searched from this ban's own header,
         // past the value found before it, so a value listed for two
-        // bans gets the line of its own listing.
+        // bans gets the line of its own listing. A ban's `paths` come
+        // before its `files`, as the data file writes them.
         let start = sections.get(index).copied().unwrap_or(0);
-        let end = sections.get(index + 1).copied().unwrap_or(text.len());
-        let section = text.get(start..end).unwrap_or("");
-        let paths_first = match (section.find("\npaths"), section.find("\nfiles")) {
-            (Some(paths_at), Some(files_at)) => paths_at < files_at,
-            (None, Some(_)) => false,
-            _ => true,
-        };
-        let mut cursor = start;
-        let (paths, files) = if paths_first {
-            let (paths, next) = lined(text, &paths, cursor);
-            cursor = next;
-            let (files, _) = lined(text, &files, cursor);
-            (paths, files)
-        } else {
-            let (files, next) = lined(text, &files, cursor);
-            cursor = next;
-            let (paths, _) = lined(text, &paths, cursor);
-            (paths, files)
-        };
+        let (paths, cursor) = lined(text, &paths, start);
+        let (files, _) = lined(text, &files, cursor);
         bans.push(Ban {
             name: name.to_owned(),
             paths,
@@ -402,19 +389,6 @@ fn strings(value: Option<&toml::Value>) -> Option<Vec<String>> {
         }
     }
     Some(out)
-}
-
-/// The byte offsets of each `[[ban]]` header, in order.
-fn ban_sections(text: &str) -> Vec<usize> {
-    let mut sections = Vec::new();
-    let mut rest = text;
-    let mut offset = 0;
-    while let Some(at) = rest.find("[[ban]]") {
-        sections.push(offset + at);
-        offset += at + "[[ban]]".len();
-        rest = rest.get(offset..).unwrap_or("");
-    }
-    sections
 }
 
 /// The values' lines in `text`, searching from byte `start` and past
