@@ -3,10 +3,11 @@
 //! The one crate that may hold `unsafe` code. Every `unsafe` block
 //! carries a `// SAFETY:` comment that says why it is sound.
 //!
-//! It also holds the session's signal source. Handlers, not a mask,
-//! wake it. Making the source also clears any block the parent left
-//! on the calling thread, through nix's safe `sigprocmask`, so a
-//! handler can run and a child starts with none of them blocked.
+//! It also holds the session's source for SIGINT, SIGTERM and SIGHUP.
+//! Handlers, not a mask, wake it. Making the source also clears any
+//! block the parent left on the calling thread, through nix's safe
+//! `sigprocmask`, so a handler can run and a child starts with none
+//! of those signals blocked.
 
 use std::fmt;
 use std::io::{self, ErrorKind, Read};
