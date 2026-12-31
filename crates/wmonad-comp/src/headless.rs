@@ -431,6 +431,9 @@ fn pace_outputs<D: 'static, P: Fn(&mut D, &Output) -> bool + 'static>(
 /// was on: one period after `due`, or later when the loop ran late, so a
 /// stall skips the frames it missed, as a screen does, instead of
 /// presenting them all at once.
+/// The caller passes a `now` at or after `due`. A zero period has no
+/// grid: it gives `due` back. Near `Duration::MAX`, where no later
+/// refresh fits, it gives `MAX`.
 fn next_slot(due: Duration, now: Duration, period: Duration) -> Duration {
     let next = due.saturating_add(period);
     if next > now || period.is_zero() {
@@ -617,6 +620,27 @@ mod tests {
                 ms(10),
                 ms(50),
                 "far behind: the first after now",
+            ),
+            (
+                ms(13),
+                ms(45),
+                ms(10),
+                ms(53),
+                "a grid off the period's multiples",
+            ),
+            (
+                Duration::ZERO,
+                Duration::MAX,
+                ms(10),
+                Duration::MAX,
+                "a clock at MAX",
+            ),
+            (
+                Duration::MAX,
+                Duration::MAX,
+                ms(10),
+                Duration::MAX,
+                "a due time at MAX",
             ),
             (
                 ns(0),
