@@ -504,7 +504,7 @@ throwingWarpDropped = do
     [focus | S.CommandFocus focus <- second] @?= [I.Focus (Just 2) False]
     logRecords fake >>= (@?= 1)
     -- An error diagnostic names the warp as what threw.
-    [(D.diagnosticCode d, D.diagnosticSubject d) | S.CommandDiagnostic d <- second] @?= [(D.CodeStepThrew, Just "the answer's warp")]
+    [(D.diagnosticCode d, D.diagnosticSubject d) | S.CommandDiagnostic d <- second] @?= [(D.CodeStepThrew, Just "the pointer move that follows the focus")]
     -- Positive control: a warp that does not throw goes out with the same
     -- answer, and no diagnostic.
     (_, warped) <- servedResult <$> answers middle

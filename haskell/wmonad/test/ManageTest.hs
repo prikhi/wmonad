@@ -7,7 +7,7 @@ module ManageTest (tests) where
 
 import Control.Concurrent (forkIO)
 import Control.Concurrent.STM (TBQueue, TMVar, atomically, flushTBQueue, lengthTBQueue, newEmptyTMVarIO, putTMVar, readTBQueue, retry, takeTMVar)
-import Control.Exception (AsyncException (StackOverflow), throw)
+import Control.Exception (AsyncException (StackOverflow), ErrorCall (ErrorCall), throw, toException)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Kind (Type)
@@ -34,7 +34,7 @@ import WMonad.Protocol.Generated.Outputs qualified as O
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Protocol.Generated.Version qualified as Version
 import WMonad.Protocol.Wire (Since (since), toBytes)
-import WMonad.Runtime.Diagnostic (Code (CodeHelloRefused, CodeStepThrew, CodeWmExited), Diagnostic (diagnosticWhat), renderCode, stepThrew, whatCap)
+import WMonad.Runtime.Diagnostic (Code (CodeHelloRefused, CodeStepThrew, CodeWmExited), Diagnostic (diagnosticWhat), commandsThrew, errorThrew, renderCode, stepThrew, whatCap)
 import WMonad.Runtime.Frame (FrameError (ZeroLength), encodeFrame, takeFrame)
 import WMonad.Runtime.Hello (Agreed (Agreed))
 import WMonad.Runtime.LogQueue (Placement (InBatch), batchCap, place, recordBudget, startPacking)
@@ -69,6 +69,8 @@ tests =
         , testCase "a step's diagnostic carries its error cut to the cap" stepThrewCut
         , testCase "each kind of step has a name of its own" stepNames
         , testCase "a step's diagnostic is an error with the guard's code, naming the step and its error" stepThrewShape
+        , testCase "a step whose error message throws too is answered, its diagnostic saying the message threw" messageThrowsToo
+        , testCase "a throw in the cycle's window commands says the cycle sent no commands" commandsThrewShape
         , testCase "a failed spawn from the compositor reaches no step, with a debug record" spawnFailedDropped
         , testCase "frames split across reads, or sharing one, are each read" framesRead
         , testCase "serving ends on a closed socket, an unexpected frame or a bad one" ends
@@ -390,6 +392,29 @@ stepThrewShape = do
         @?= (CodeStepThrew, D.SeverityError, Just "a window's opening", Nothing, Nothing)
     D.diagnosticWhat d @?= "The WM's step for a window's opening threw, so the WM dropped it and went on without it: boom"
     assertPredicate "the next step" (satisfying "says to press mod+q" ("press mod+q" `Text.isInfixOf`)) (D.diagnosticNext d)
+
+messageThrowsToo :: Assertion
+messageThrowsToo =
+    mapM_
+        ( \(name, inner) -> withDetail name $ do
+            let config = defaultConfig{configBorders = Borders{bordersName = bordersName (configBorders defaultConfig), bordersPick = \framing -> framingAlone framing || inner}}
+            (end, sent) <- served config [warnings 1, cycleOf 1 5 [connected, opened 1, opened 2]]
+            end @?= Closed
+            commands <- assertMatch "the frames sent when a step's error message throws" (matching "the answer, then a batch of records" (\case [Finish (S.ManageFinish 1 commands _), Batch _] -> Just commands; _ -> Nothing)) sent
+            -- The answer goes out, its diagnostic carrying the replacement text.
+            commands @?= coreCommands config placedOne <> [S.CommandDiagnostic (stepThrew "a window's opening" errorThrew)]
+        )
+        [ ("an error whose message is partial", error ("no tag " <> error "inner"))
+        , ("an ErrorCall whose message throws", throw (toException (ErrorCall (error "inner"))))
+        ]
+
+commandsThrewShape :: Assertion
+commandsThrewShape = do
+    let d = commandsThrew "boom"
+    (D.diagnosticCode d, D.diagnosticSeverity d, D.diagnosticSubject d) @?= (CodeStepThrew, D.SeverityError, Just "the cycle's window commands")
+    D.diagnosticWhat d @?= "The WM's step for the cycle's window commands threw, so the cycle sent no commands: boom"
+    -- The error's text is cut like a step's.
+    Text.takeEnd 3 (D.diagnosticWhat (commandsThrew (Text.replicate (whatCap + 1) "x"))) @?= "..."
 
 spawnFailedDropped :: Assertion
 spawnFailedDropped = do

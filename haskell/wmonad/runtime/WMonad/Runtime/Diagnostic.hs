@@ -15,14 +15,16 @@ module WMonad.Runtime.Diagnostic (
     Diagnostic (..),
     Code (..),
     Severity (..),
-    Location (..),
+    LogLocation (..),
 
     -- * Showing a code
     renderCode,
 
     -- * The runtime's own
     stepThrew,
+    commandsThrew,
     whatCap,
+    errorThrew,
 ) where
 
 import Data.Text (Text)
@@ -30,9 +32,9 @@ import Data.Text qualified as Text
 import WMonad.Protocol.Generated.Diagnostics (
     Code (CodeHelloRefused, CodeStepThrew, CodeWmExited),
     Diagnostic (Diagnostic, diagnosticCode, diagnosticLocation, diagnosticNext, diagnosticOutput, diagnosticSeverity, diagnosticSubject, diagnosticWhat),
-    Location (Location, locationFile, locationLine),
     Severity (SeverityError, SeverityWarning),
  )
+import WMonad.Protocol.Generated.Log (LogLocation (LogLocation, logLocationFile, logLocationLine))
 import WMonad.Protocol.Wire (Numbered (number))
 
 {- | A code as a user sees it: @WMONAD-@ and its number, padded to four
@@ -49,21 +51,43 @@ one diagnostic stays small in its cycle's answer.
 whatCap :: Int
 whatCap = 1000
 
+{- | The text a diagnostic shows in place of an error's message that
+threw when the guard forced it.
+-}
+errorThrew :: Text
+errorThrew = "<the error's own message threw>"
+
 {- | The error diagnostic for a step that threw: the step's name as its
-subject, then the error's text, cut to 'whatCap' characters.
+subject, then the error's text, cut to 'whatCap' characters. The WM went
+on from the model before the step.
 -}
 stepThrew :: Text -> Text -> Diagnostic
-stepThrew step err =
+stepThrew step err = threwDiagnostic step ("The WM's step for " <> step <> " threw, so the WM dropped it and went on without it: " <> cut err)
+
+{- | The error diagnostic for the cycle's window commands that threw, in
+a cycle in which no step ran: the cycle sent no commands.
+-}
+commandsThrew :: Text -> Diagnostic
+commandsThrew err = threwDiagnostic step ("The WM's step for " <> step <> " threw, so the cycle sent no commands: " <> cut err)
+  where
+    step :: Text
+    step = "the cycle's window commands"
+
+-- | A step's error diagnostic about @step@, saying @what@.
+threwDiagnostic :: Text -> Text -> Diagnostic
+threwDiagnostic step what =
     Diagnostic
         { diagnosticCode = CodeStepThrew
         , diagnosticSeverity = SeverityError
-        , diagnosticWhat = "The WM's step for " <> step <> " threw, so the WM dropped it and went on without it: " <> cut err
+        , diagnosticWhat = what
         , diagnosticNext = "Fix the config code that threw, then press mod+q. Run wmonad log --last 300 to see the error with the records around it."
         , diagnosticLocation = Nothing
         , diagnosticSubject = Just step
         , diagnosticOutput = Nothing
         }
-  where
-    cut text
-        | Text.length text > whatCap = Text.take whatCap text <> "..."
-        | otherwise = text
+
+-- | An error's text, cut to 'whatCap' characters with @...@.
+cut :: Text -> Text
+cut text
+    | Text.length text > whatCap = Text.take whatCap text <> "..."
+    | otherwise = text

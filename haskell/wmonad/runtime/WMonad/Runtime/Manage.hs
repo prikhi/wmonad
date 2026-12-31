@@ -36,6 +36,7 @@ module WMonad.Runtime.Manage (
 
 import Control.Applicative ((<|>))
 import Control.Exception (AsyncException (StackOverflow), SomeAsyncException, SomeException, displayException, evaluate, fromException, throwIO)
+import Control.Exception qualified as Exception
 import Control.Monad (when)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
@@ -78,7 +79,7 @@ import WMonad.Protocol.Generated.Outputs qualified as O
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Protocol.Generated.Windows qualified as W
 import WMonad.Protocol.Wire (Framed (frameType), Since (since), toBytes)
-import WMonad.Runtime.Diagnostic (Diagnostic, stepThrew)
+import WMonad.Runtime.Diagnostic (Diagnostic (diagnosticSubject), commandsThrew, errorThrew, stepThrew)
 import WMonad.Runtime.Frame (Frame (frameNumber), FrameError, encodeFrame, frameMessage, takeFrame)
 import WMonad.Runtime.Hello (Agreed (agreedMinor, agreedStart))
 import WMonad.Runtime.Log (cutToFit, guardRecord)
@@ -314,18 +315,18 @@ steps config logFilter mayWarp events start = go [] [] Nothing [] events start
     go records diagnostics latest ran [] model = case latest of
         Just effects
             | mayWarp -> do
-                warped <- guarded "the answer's warp" "the answer's warp threw; the answer goes without it" (forceStep ((model, maybe [] pure (answerWarp config start (reverse ran))), []))
+                warped <- guarded (stepThrew "the pointer move that follows the focus") "the answer's warp threw; the answer goes without it" (forceStep ((model, maybe [] pure (answerWarp config start (reverse ran))), []))
                 pure $ case warped of
                     Right ((_, warp), _) -> done model (effects <> warp) records diagnostics
                     Left (threw, diagnostic) -> done model effects (threw <> records) (diagnostic : diagnostics)
             | otherwise -> pure (done model effects records diagnostics)
         Nothing -> do
-            current <- guarded "the answer's commands" eventThrew (forceStep ((model, commands config model), []))
+            current <- guarded commandsThrew eventThrew (forceStep ((model, commands config model), []))
             pure $ case current of
                 Right ((_, effects), _) -> done model effects records diagnostics
                 Left (threw, diagnostic) -> done model [] (threw <> records) (diagnostic : diagnostics)
     go records diagnostics latest ran (event@(Event _ kind) : rest) model = do
-        stepped <- guarded (stepName kind) eventThrew (forceStep (runLogW logFilter (update config event model)))
+        stepped <- guarded (stepThrew (stepName kind)) eventThrew (forceStep (runLogW logFilter (update config event model)))
         case stepped of
             Right ((model', effects), made) -> go (reverse made <> records) diagnostics (Just effects) ((kind, model') : ran) rest model'
             Left (threw, diagnostic) -> go (threw <> records) (diagnostic : diagnostics) latest ran rest model
@@ -333,21 +334,38 @@ steps config logFilter mayWarp events start = go [] [] Nothing [] events start
     eventThrew :: Text.Text
     eventThrew = "an event's step threw; it is dropped"
     {- The step's result, or, for its throw, the error record with the
-    message, newest first, and the diagnostic that names the step. -}
-    guarded step message run = do
+    message, newest first, and the diagnostic that names the step, which
+    'diagnose' makes from the error's text. -}
+    guarded diagnose message run = do
         result <- try (liftIO run)
         case result of
             Right ok -> pure (Right ok)
             Left (err :: SomeException)
-                | Just StackOverflow <- fromException err -> pure (Left (onThrow step message err))
+                | Just StackOverflow <- fromException err -> Left <$> onThrow diagnose message err
                 | Just (_ :: SomeAsyncException) <- fromException err -> liftIO (throwIO err)
-                | otherwise -> pure (Left (onThrow step message err))
-    onThrow step message err =
-        let shown = Text.pack (displayException err)
-         in ( reverse . snd . runLogW logFilter $
-                logWith Error (target "wm.runtime") [Field "error" (TextValue shown), Field "step" (TextValue step)] message
-            , stepThrew step shown
+                | otherwise -> Left <$> onThrow diagnose message err
+    onThrow diagnose message err = do
+        -- The error's message may throw too, so it is forced here, under a
+        -- guard of its own, and never later, in the answer's encoding.
+        shown <- liftIO (shownError err)
+        let diagnostic = diagnose shown
+        pure
+            ( reverse . snd . runLogW logFilter $
+                logWith Error (target "wm.runtime") [Field "error" (TextValue shown), Field "step" (TextValue (fromMaybe "" (diagnosticSubject diagnostic)))] message
+            , diagnostic
             )
+
+{- | An error's message, forced whole, or 'errorThrew' when forcing it
+throws. An asynchronous exception is thrown on.
+-}
+shownError :: SomeException -> IO Text.Text
+shownError err = do
+    forced <- Exception.try (evaluate (Text.pack (displayException err)))
+    case forced of
+        Right shown -> pure shown
+        Left (inner :: SomeException)
+            | Just (_ :: SomeAsyncException) <- fromException inner -> throwIO inner
+            | otherwise -> pure errorThrew
 
 {- | The name of an event's step, as a diagnostic's subject names it for
 the user.
