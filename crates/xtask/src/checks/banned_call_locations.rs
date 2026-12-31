@@ -436,6 +436,7 @@ fn cross_check(bans: &[Ban], clippy_paths: &[(String, usize)]) -> Vec<BannedCall
 }
 
 /// One `#[expect]` of the disallowed-methods lint in a file.
+#[derive(Debug)]
 enum Exception {
     /// Its reason names a ban.
     Known(String, usize),
@@ -447,27 +448,21 @@ enum Exception {
 /// attribute spans lines up to its closing `)]`.
 fn exceptions(text: &str) -> Vec<Exception> {
     let mut found = Vec::new();
-    let lines: Vec<&str> = text.lines().collect();
-    let mut index = 0;
-    while index < lines.len() {
-        if !lines[index].contains("#[expect") {
-            index += 1;
-            continue;
-        }
-        let start = index;
-        let mut attribute = String::from(lines[index]);
-        while !attribute.contains(")]") && index + 1 < lines.len() {
-            index += 1;
-            attribute.push('\n');
-            attribute.push_str(lines[index]);
-        }
+    let mut rest = text;
+    let mut offset = 0;
+    while let Some(at) = rest.find("#[expect") {
+        let line = text[..offset + at].lines().count() + 1;
+        let after = &rest[at..];
+        let end = after.find(")]").map_or(after.len(), |close| close + 2);
+        let attribute = &after[..end];
         if attribute.contains(LINT) {
-            found.push(reason(&attribute).map_or_else(
-                || Exception::NoReason(start + 1),
-                |ban| Exception::Known(ban, start + 1),
+            found.push(reason(attribute).map_or_else(
+                || Exception::NoReason(line),
+                |ban| Exception::Known(ban, line),
             ));
         }
-        index += 1;
+        offset += at + end;
+        rest = &after[end..];
     }
     found
 }
@@ -773,6 +768,60 @@ mod tests {
             found.as_slice(),
             [BannedCallLocations::DuplicateClaim { .. }]
         );
+    }
+
+    #[test]
+    fn an_exception_without_a_reason_is_at_its_first_line() {
+        let text = hide(
+            "// first\n#[expect({lint})]\nfn f() {}\n",
+            &[("lint", "clippy::disallowed_m\u{65}thods")],
+        );
+        match exceptions(&text).as_slice() {
+            [Exception::NoReason(line)] => assert_eq!(*line, 2),
+            _ => panic!(
+                "one exception without a reason, not {:?}",
+                exceptions(&text)
+            ),
+        }
+    }
+
+    #[test]
+    fn a_multi_line_exception_does_not_swallow_the_next_one() {
+        let text = hide(
+            "#[expect(\n    {lint},\n    reason = \"real time: x\"\n)]\n#[expect({lint}, reason = \"sleep: y\")]\n",
+            &[("lint", "clippy::disallowed_m\u{65}thods")],
+        );
+        let found = exceptions(&text);
+        assert_eq!(found.len(), 2);
+        match found.as_slice() {
+            [
+                Exception::Known(first, first_line),
+                Exception::Known(second, second_line),
+            ] => {
+                assert_eq!(first, "real time");
+                assert_eq!(*first_line, 1);
+                assert_eq!(second, "sleep");
+                assert_eq!(*second_line, 5);
+            }
+            _ => panic!("two exceptions, not {found:?}"),
+        }
+    }
+
+    #[test]
+    fn an_exception_at_the_end_without_its_close_still_counts() {
+        let text = hide(
+            "#[expect(\n    {lint}, reason = \"real time: x\"\n",
+            &[("lint", "clippy::disallowed_m\u{65}thods")],
+        );
+        let found = exceptions(&text);
+        assert_eq!(found.len(), 1);
+        match found.as_slice() {
+            [Exception::Known(ban, line)] => {
+                assert_eq!(ban, "real time");
+                assert_eq!(*line, 1);
+            }
+            _ => panic!("one exception, not {found:?}"),
+        }
     }
 
     #[test]
