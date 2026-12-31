@@ -4,16 +4,20 @@
 
 use jiff::Timestamp;
 use serde_json::{Value, json};
-use test_assert::{assert_contains, assert_exactly, assert_ok};
+use std::time::Duration;
+
+use test_assert::{assert_contains, assert_exactly, assert_not_contains, assert_ok};
 use wmonad_comp::diag::{CUT_MARKER, RING_DIAGNOSTICS, TEXT_CAP};
 use wmonad_proto::generated::diagnostics::{Code, Diagnostic, Severity};
 use wmonad_proto::generated::log::LogLocation as Location;
 use wmonad_proto::generated::session::{Command, ManageFinish};
 use wmonad_proto::generated::version::MAJOR;
+use wmonad_test_support::turns::until_filled;
 
 /// The control socket's backlog, past which a client is dropped:
 /// `docs/architecture.md` section 13's 1 MiB.
 const MAX_BACKLOG: usize = 1024 * 1024;
+use wmonad_comp::wm::supervisor::WmCommand;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::Fixture;
 use wmonad_test_support::socket::short_temp_dir;
@@ -263,25 +267,79 @@ fn waits_a_wm_that_does_not_spawn_did_not_start() {
     );
 }
 
-#[test]
-fn waits_a_wm_the_compositor_ends_for_a_bad_frame_is_listed_as_ended_not_exited() {
-    let folder = short_temp_dir();
+/// What the one diagnostic says once the supervisor gave up on `wm`, which
+/// the compositor stopped at each of its three starts: WMONAD-0004 three
+/// times, with no exit listed beside it.
+#[track_caller]
+fn stopped_three_times(wm: WmCommand) -> String {
     let mut fixture = Fixture::with_clock(FakeClock::at(Timestamp::UNIX_EPOCH));
-    fixture.headless.supervise_wm(
-        FakeWmProgram::hello_then_garbage(vec![version(MAJOR, 0)], &folder.path().join("log"))
-            .command(),
-    );
-    // Each of the three starts joins, sends a bad frame and is ended; no
-    // exit is listed beside it.
+    fixture.headless.supervise_wm(wm);
     let entry = only_entry(&mut fixture);
     assert_eq!(entry["code"], "WMONAD-0004");
     assert_eq!(entry["count"], 3);
-    let what = entry["what"].as_str().unwrap_or_default();
+    entry["what"].as_str().unwrap_or_default().to_owned()
+}
+
+#[test]
+fn waits_a_wm_the_compositor_ends_for_a_bad_frame_is_listed_as_ended_not_exited() {
+    let folder = short_temp_dir();
+    let what = stopped_three_times(
+        FakeWmProgram::hello_then_garbage(vec![version(MAJOR, 0)], &folder.path().join("log"))
+            .command(),
+    );
+    assert_eq!(
+        what.as_str(),
+        "The compositor stopped the WM, because the WM sent a message the compositor could not read."
+    );
+}
+
+#[test]
+fn waits_a_wm_that_closes_its_socket_and_stays_is_listed_as_stopped() {
+    // None of the three starts is listed as exiting by itself.
+    let what =
+        stopped_three_times(FakeWmProgram::joins_then_closes(vec![version(MAJOR, 0)]).command());
+    let what = what.as_str();
+    // The compositor reads the close, or fails to write to it first:
+    // either way the connection ended while the WM ran.
     assert_contains!(
-        "what the ended diagnostic says",
-        "The compositor stopped the WM, because the WM sent a bad frame",
+        "what the stopped diagnostic says",
+        "The compositor stopped the WM, because the WM",
         what
     );
+    assert_contains!(
+        "what the stopped diagnostic says",
+        "connection to the compositor",
+        what
+    );
+}
+
+#[test]
+fn waits_a_wm_that_never_answers_is_listed_as_stopped_in_plain_words() {
+    let clock = FakeClock::at(Timestamp::UNIX_EPOCH);
+    let mut fixture = Fixture::with_clock(clock.clone());
+    fixture
+        .headless
+        .supervise_wm(FakeWmProgram::hello(vec![version(MAJOR, 0)]).command());
+    let mut control = fixture.connect();
+    control.wait_joined(&mut fixture.headless);
+    // Past the hard deadline of the WM's first cycle, which it reads and
+    // never answers.
+    let entry = until_filled("a diagnostic for the hung WM", &mut None, |got| {
+        clock.advance(Duration::from_secs(3));
+        let reply = control.ask(&mut fixture.headless, ERRORS);
+        *got = reply["diagnostics"]
+            .as_array()
+            .and_then(|listed| listed.first().cloned());
+    });
+    assert_eq!(entry["code"], "WMONAD-0004");
+    let what = entry["what"].as_str().unwrap_or_default();
+    assert_contains!(
+        "what the hung diagnostic says",
+        "The compositor stopped the WM, because the WM did not answer for ",
+        what
+    );
+    // No cycle number, the protocol's own word for it, reaches the user.
+    assert_not_contains!("what the hung diagnostic says", "cycle", what);
 }
 
 #[test]

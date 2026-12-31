@@ -77,6 +77,10 @@ pub(crate) struct WmLink {
     /// Whether the compositor ended the joined WM for a fault it saw, so
     /// that the WM's exit raises no diagnostic of its own.
     pub(crate) ended_here: bool,
+    /// What happened to the joined WM's connection, in the user's words,
+    /// when it closed or failed and the compositor stopped the WM: its
+    /// exit then says whether the stop ended it.
+    pub(crate) closed: Option<String>,
 }
 
 impl WmLink {
@@ -101,6 +105,7 @@ impl WmLink {
             deadlines: Deadlines::default(),
             restarts: RestartPolicy::default(),
             ended_here: false,
+            closed: None,
         }
     }
 }
@@ -279,8 +284,12 @@ impl Comp {
                     session.comp.wm.session = None;
                     session.comp.wm.log.ended();
                     if let Some(ended) = session.comp.wm.stop.take() {
-                        if !matches!(why, SessionEnd::Closed | SessionEnd::Io(_)) {
-                            session.comp.wm_ended(&why.to_string());
+                        if matches!(why, SessionEnd::Closed | SessionEnd::Io(_)) {
+                            // A WM that dies closes its socket too, so
+                            // its exit says whether this stop ended it.
+                            session.comp.wm.closed = Some(why.for_user());
+                        } else {
+                            session.comp.wm_ended(&why.for_user());
                         }
                         ended.stop();
                     }
@@ -292,7 +301,7 @@ impl Comp {
             Err(err) => {
                 warn!(%err, "the WM's session could not open; ending the WM");
                 if let Some(unused) = stop {
-                    self.wm_ended(&format!("its session could not open: {err}"));
+                    self.wm_ended("the compositor could not open the WM's session");
                     unused.stop();
                 }
                 return;
@@ -322,6 +331,16 @@ impl Comp {
             self.wm.push(opened(id, names));
         }
     }
+}
+
+/// Whether `status` is that of a WM that the compositor's stop ended:
+/// by SIGTERM, or by SIGKILL once its grace passed.
+fn stopped_by_signal(status: std::process::ExitStatus) -> bool {
+    use std::os::unix::process::ExitStatusExt;
+    status.signal().is_some_and(|signal| {
+        signal == rustix::process::Signal::TERM.as_raw()
+            || signal == rustix::process::Signal::KILL.as_raw()
+    })
 }
 
 /// A window's opening, for the WM.
@@ -390,14 +409,25 @@ impl Comp {
             move |report, session: &mut Session| match report {
                 Supervised::Joined(joined) => {
                     session.comp.wm.ended_here = false;
+                    session.comp.wm.closed = None;
                     session
                         .comp
                         .join_wm(&joining, joined.agreed, Some(joined.stop));
                 }
-                // A WM the compositor ended raised its diagnostic then.
+                // A WM the compositor ended for a fault raised its
+                // diagnostic then. One whose connection closed or failed
+                // and that the compositor's stop then ended was stopped
+                // here. Any other exited by itself.
                 Supervised::Exited(status) => {
-                    if !std::mem::take(&mut session.comp.wm.ended_here) {
-                        let policy = session.comp.wm.restarts;
+                    let closed = session.comp.wm.closed.take();
+                    let policy = session.comp.wm.restarts;
+                    if std::mem::take(&mut session.comp.wm.ended_here) {
+                    } else if let Some(saw) = closed.filter(|_| stopped_by_signal(status)) {
+                        session
+                            .comp
+                            .diagnostics
+                            .raise(crate::diag::wm_ended(&saw, policy));
+                    } else {
                         session
                             .comp
                             .diagnostics

@@ -17,9 +17,9 @@ pub enum Code {
     /// and its records, and went on from the model before it. The step guard
     /// raises it, with the step as its subject.
     StepThrew,
-    /// The WM exited while it was joined, and neither a restart nor the
-    /// compositor ended it. The compositor raises it, and the supervisor
-    /// counts it as a failure of the WM.
+    /// The WM exited by itself while it was joined: no restart asked it to,
+    /// and no stop of the compositor's ended it. The compositor raises it, and
+    /// the supervisor counts it as a failure of the WM.
     WmExited,
     /// The compositor refused the WM's hello, because the two share no
     /// protocol major version. The compositor raises it, and the supervisor
@@ -30,10 +30,11 @@ pub enum Code {
     /// the deadline. The compositor raises it, and the supervisor counts it
     /// as a failure of the WM.
     WmDidNotStart,
-    /// The compositor ended the joined WM, because of what it saw in the WM's
-    /// session, such as a bad frame or a cycle past its hard deadline. The
-    /// compositor raises it, and the supervisor counts the WM's end as a
-    /// failure.
+    /// The compositor stopped the joined WM, because of what it saw in the
+    /// WM's session: a message it could not read, a cycle the WM did not
+    /// answer in time, or a connection that closed or failed while the WM
+    /// still ran. The compositor raises it, and the supervisor counts the
+    /// WM's end as a failure.
     WmEnded,
 }
 

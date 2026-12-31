@@ -109,6 +109,35 @@ pub enum SessionEnd {
     Deadline(#[source] Hung),
 }
 
+impl SessionEnd {
+    /// What went wrong, in words for the user: what the WM did, or what
+    /// the compositor could not do, with no cycle number, frame type or
+    /// message name. The log record of the session's end keeps those.
+    #[must_use]
+    pub fn for_user(&self) -> String {
+        match self {
+            Self::Closed => "the WM closed its connection to the compositor".to_owned(),
+            Self::Frame(_) => "the WM sent a message the compositor could not read".to_owned(),
+            Self::Unexpected(_) => "the WM sent a message that a WM may not send".to_owned(),
+            Self::Hung => "the WM stopped reading what the compositor sent it".to_owned(),
+            Self::Io(_) => "the WM's connection to the compositor failed".to_owned(),
+            Self::StartOverCap { .. } => {
+                "the compositor had more to tell the WM than one message can carry".to_owned()
+            }
+            Self::Encode(_) | Self::EncodeFilter(_) => {
+                "the compositor could not write a message to the WM".to_owned()
+            }
+            Self::Deadline(Hung::Unanswered { waited, .. }) => {
+                format!("the WM did not answer for {:.1} s", waited.as_secs_f64())
+            }
+            Self::Deadline(Hung::Misses { count, within }) => format!(
+                "the WM answered late {count} times within {} s",
+                within.as_secs()
+            ),
+        }
+    }
+}
+
 /// Why a session could not open.
 #[derive(Debug, Error)]
 pub enum SessionError {
