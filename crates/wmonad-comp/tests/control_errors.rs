@@ -296,16 +296,22 @@ fn waits_a_wm_the_compositor_ends_for_a_bad_frame_is_listed_as_ended_not_exited(
 /// The `version` request.
 const VERSION: &str = r#"{"request":"version"}"#;
 
-/// The diagnostic of a supervised `wm` that joins, closes its connection
-/// and stays alive, raised once the compositor's grace for its exit passed
-/// on a fake clock. Nothing is raised while the grace runs. With `killed`,
-/// the WM outlives SIGTERM too, and the kill's grace is moved past. Either
-/// way the WM ends: the supervisor starts the next, which joins.
+/// The diagnostic of a supervised WM that joins, then runs `rest`, which
+/// closes its connection and keeps it alive, raised once the compositor's
+/// grace for its exit passed on a fake clock. Nothing is raised while the
+/// grace runs. With `killed`, the WM outlives SIGTERM too, and the kill's
+/// grace is moved past. Either way the WM ends: the supervisor starts the
+/// next one, which only starts once the first was reaped.
 #[track_caller]
-fn stopped_after_the_grace(wm: WmCommand, killed: bool) -> Value {
+fn stopped_after_the_grace(rest: &str, killed: bool) -> Value {
+    let folder = short_temp_dir();
+    let starts = folder.path().join("starts");
+    let script = format!("echo started >>'{}'; {rest}", starts.display());
     let clock = FakeClock::at(Timestamp::UNIX_EPOCH);
     let mut fixture = Fixture::with_clock(clock.clone());
-    fixture.headless.supervise_wm(wm);
+    fixture
+        .headless
+        .supervise_wm(FakeWmProgram::joins_then(vec![version(MAJOR, 0)], &script).command());
     let mut control = fixture.connect();
     control.wait_joined(&mut fixture.headless);
     until_filled("the WM's connection to end", &mut None, |ended| {
@@ -331,16 +337,19 @@ fn stopped_after_the_grace(wm: WmCommand, killed: bool) -> Value {
         // Past the 500 ms grace from SIGTERM to SIGKILL.
         clock.advance(Duration::from_millis(600));
     }
-    control.wait_joined(&mut fixture.headless);
+    until_filled("the next WM's start", &mut None, |next| {
+        control.ask(&mut fixture.headless, VERSION);
+        let started = std::fs::read_to_string(&starts).unwrap_or_default();
+        if started.lines().count() >= 2 {
+            *next = Some(());
+        }
+    });
     entry
 }
 
 #[test]
 fn waits_a_wm_that_closes_its_socket_and_stays_is_listed_as_stopped() {
-    let entry = stopped_after_the_grace(
-        FakeWmProgram::joins_then_closes(vec![version(MAJOR, 0)]).command(),
-        false,
-    );
+    let entry = stopped_after_the_grace("exec 0<&-; exec tail -f /dev/null", false);
     assert_eq!(entry["code"], "WMONAD-0004");
     assert_eq!(entry["count"], 1);
     // The compositor reads the close, or fails to write to it first:
@@ -361,11 +370,7 @@ fn waits_a_wm_that_closes_its_socket_and_stays_is_listed_as_stopped() {
 #[test]
 fn waits_a_wm_that_closes_and_exits_with_a_status_on_sigterm_is_listed_as_stopped() {
     let entry = stopped_after_the_grace(
-        FakeWmProgram::joins_then(
-            vec![version(MAJOR, 0)],
-            "trap 'kill $!; exit 7' TERM; exec 0<&-; sleep 30 & wait",
-        )
-        .command(),
+        "trap 'kill $!; exit 7' TERM; exec 0<&-; sleep 30 & wait",
         false,
     );
     assert_eq!(entry["code"], "WMONAD-0004");
@@ -374,14 +379,7 @@ fn waits_a_wm_that_closes_and_exits_with_a_status_on_sigterm_is_listed_as_stoppe
 
 #[test]
 fn waits_a_wm_that_closes_and_ignores_sigterm_is_stopped_with_sigkill() {
-    let entry = stopped_after_the_grace(
-        FakeWmProgram::joins_then(
-            vec![version(MAJOR, 0)],
-            "trap '' TERM; exec 0<&-; exec sleep 30",
-        )
-        .command(),
-        true,
-    );
+    let entry = stopped_after_the_grace("trap '' TERM; exec 0<&-; exec sleep 30", true);
     assert_eq!(entry["code"], "WMONAD-0004");
 }
 
