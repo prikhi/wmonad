@@ -76,6 +76,7 @@ pub(crate) mod fake {
     pub(crate) struct FakeClock(Arc<Mutex<Duration>>);
 
     impl FakeClock {
+        /// Move the clock forward by `by`.
         pub(crate) fn advance(&self, by: Duration) {
             *self.0.lock().unwrap_or_else(PoisonError::into_inner) += by;
         }

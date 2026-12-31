@@ -144,13 +144,14 @@ mod tests {
     use smithay::utils::{Physical, Size, Transform};
 
     use crate::chords::ReservedChords;
-    use crate::clock::{Clock, SystemClock};
+    use crate::clock::Clock;
+    use crate::clock::fake::FakeClock;
     use crate::error::HeadlessError;
     use crate::serve;
     use crate::state::Session;
 
     fn session() -> Session {
-        let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+        let clock: Arc<dyn Clock> = Arc::new(FakeClock::default());
         let (_event_loop, session) =
             serve::start(ReservedChords::default(), HeadlessError::Wayland, clock)
                 .expect("start a session");
