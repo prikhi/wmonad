@@ -59,13 +59,13 @@ tests =
             ]
         , testGroup
             "warp"
-            [ testCase "warpInto leaves a pointer inside and moves one outside into the box" warpIntoCases
-            , testProperty "warpInto moves a pointer only from outside, and only to a point of the rectangle" warpIntoProperty
+            [ testCase "warpInto leaves a pointer inside, edges included, and moves one outside into the box" warpIntoCases
+            , testProperty "warpInto moves a pointer only from outside the rectangle and its edges, and only to a point of it" warpIntoProperty
             , testProperty "onOutputChange warps only when the focus moved to another output" onOutputChangeProperty
             , testCase "noWarp never moves the pointer" noWarpNever
             , testCase "a focus that moves without the pointer warps, and a pointer's focus does not" warpOnlyWithoutPointer
             , testProperty "no pointer enter or click asks for a warp, whatever the config's warp" pointerNeverWarpsProperty
-            , testCase "followOutputFocus warps only when the focus moves to another output" followsOutput
+            , testCase "followOutputFocus warps to the middle of the focus, only when it moves to another output" followsOutput
             , testCase "a restored state and the session's start never warp" startNeverWarps
             , testCase "a later step on the output the focus moved to keeps the warp, and a move away and back has none" outputMoveStays
             , testCase "an enter that moves the focus measures the warp again from it" enterMeasuresAgain
@@ -183,7 +183,7 @@ focusClickCarried = do
     wireCommand (Focus (Just (window 1)) ClickJustFocuses) @?= S.CommandFocus (I.Focus (Just 1) True)
     wireCommand (Focus Nothing ClickPasses) @?= S.CommandFocus (I.Focus Nothing False)
 
--- | xmonad-contrib's documented use, and the one of an xmonad config: (0.5, 0.65) within (0.25, 0.25).
+-- | A box a little below the middle: (0.5, 0.65) within (0.25, 0.25), as an xmonad config's @updatePointer@ takes them.
 owners :: Warp
 owners = warpInto (fractions (1 % 2) (13 % 20)) (fractions (1 % 4) (1 % 4))
 
@@ -204,8 +204,10 @@ warpIntoCases = do
     warpPick owners (warpingFrom (Point 1500 100)) @?= Just (Point 625 390)
     warpPick owners (warpingFrom (Point (-10) 1000)) @?= Just (Point 375 590)
     warpPick owners (warpingFrom (Point 500 900)) @?= Just (Point 500 590)
-    -- The far edges are outside, as in xmonad's pointWithin.
-    warpPick owners (warpingFrom (Point 1000 100)) @?= Just (Point 625 390)
+    -- A pointer on the far edges stays, as one on the near edges does.
+    assertNothing "the warp of a pointer on the far edge" (warpPick owners (warpingFrom (Point 1000 100)))
+    assertNothing "the warp of a pointer on the far corner" (warpPick owners (warpingFrom (Point 1000 800)))
+    warpPick owners (warpingFrom (Point 1001 100)) @?= Just (Point 625 390)
     assertNothing "the warp of a pointer inside, by the far corner" (warpPick owners (warpingFrom (Point 999 799)))
     assertNothing "the warp of a pointer on the near corner" (warpPick owners (warpingFrom (Point 0 0)))
     -- Bounds of nothing put the pointer on the reference point.
@@ -215,20 +217,28 @@ warpIntoCases = do
 genPoint :: H.Gen Point
 genPoint = Point <$> Gen.int (Range.linear (-3000) 3000) <*> Gen.int (Range.linear (-3000) 3000)
 
+-- | A point on one of the rectangle's edges, the far ones included.
+genEdgePoint :: Rect -> H.Gen Point
+genEdgePoint rect = do
+    let far' = rectX rect + rectWidth rect
+        bottom = rectY rect + rectHeight rect
+    x <- Gen.int (Range.linear (rectX rect) far')
+    y <- Gen.int (Range.linear (rectY rect) bottom)
+    Gen.element [Point (rectX rect) y, Point far' y, Point x (rectY rect), Point x bottom]
+
 warpIntoProperty :: Property
 warpIntoProperty = property $ do
     rect <- forAll genRect
-    pointer <- forAll genPoint
+    pointer <- forAll (Gen.choice [genPoint, genEdgePoint rect])
     let fraction :: H.Gen Rational
         fraction = (% 100) <$> Gen.integral (Range.linear 0 100)
     reference <- forAll (fractions <$> fraction <*> fraction)
     bounds <- forAll (fractions <$> fraction <*> fraction)
-    let inside (Point x y) = rectX rect <= x && x < rectX rect + rectWidth rect && rectY rect <= y && y < rectY rect + rectHeight rect
-        holds (Point x y) = rectX rect <= x && x <= rectX rect + rectWidth rect && rectY rect <= y && y <= rectY rect + rectHeight rect
+    let holds (Point x y) = rectX rect <= x && x <= rectX rect + rectWidth rect && rectY rect <= y && y <= rectY rect + rectHeight rect
     case warpPick (warpInto reference bounds) Warping{warpingPointer = pointer, warpingTo = rect, warpingOutputChanged = False} of
-        Nothing -> assert (inside pointer)
+        Nothing -> assert (holds pointer)
         Just to -> do
-            assert (not (inside pointer))
+            assert (not (holds pointer))
             assert (holds to)
 
 onOutputChangeProperty :: Property
@@ -300,8 +310,9 @@ right = Rect 1000 0 1000 800
 followsOutput :: Assertion
 followsOutput = do
     let config = warpingWith followOutputFocus
-    -- The second output takes the focus when it connects, and shows no window.
-    answerAfter config twoWindows [OutputConnected (outputNamed "DP-2") right] @?= [Point 1625 590]
+    -- The second output takes the focus when it connects, and shows no
+    -- window: the pointer goes to the output's middle.
+    answerAfter config twoWindows [OutputConnected (outputNamed "DP-2") right] @?= [Point 1500 400]
     -- A window that takes the focus on the same output asks for none.
     answerAfter config twoWindows [WindowOpened (window 3) (plainProps "three")] @?= []
 
@@ -319,8 +330,8 @@ outputMoveStays :: Assertion
 outputMoveStays = do
     let config = warpingWith followOutputFocus
     -- The second output takes the focus, then window 3 opens on it and takes
-    -- it: the answer warps into window 3, which fills the second output.
-    answerAfter config twoWindows [OutputConnected (outputNamed "DP-2") right, WindowOpened (window 3) (plainProps "three")] @?= [Point 1625 590]
+    -- it: the answer warps to the middle of window 3, which fills the second output.
+    answerAfter config twoWindows [OutputConnected (outputNamed "DP-2") right, WindowOpened (window 3) (plainProps "three")] @?= [Point 1500 400]
     -- A cycle that moves the focus away and back asks for none.
     answerAfter (warpingWith middle) twoWindows [WindowOpened (window 3) (plainProps "three"), WindowClosed (window 3)] @?= []
 

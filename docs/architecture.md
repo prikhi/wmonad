@@ -1181,12 +1181,13 @@ a named choice (ADR 0015). It is given where the pointer is and the
 focused window's rectangle, or the output's when it shows none. It is
 also told whether the focus moved to another output. The default,
 `noWarp`, never moves it, as xmonad's and awesome's defaults do.
-`warpInto` is xmonad-contrib's `updatePointer`, with each pair of
-fractions a `Fractions` record of one across and one down.
-`onOutputChange` keeps a warp for a move to another output, and
-`followOutputFocus` is
-`onOutputChange (warpInto (Fractions 0.5 0.65) (Fractions 0.25 0.25))`,
-as an xmonad config's `updatePointer (0.5, 0.65) (0.25, 0.25)`.
+`warpInto` leaves a pointer that is already in the rectangle, its edges
+included. Else it moves the pointer into a box around a point of the
+rectangle, as xmonad-contrib's `updatePointer` does. Its two pairs of
+fractions, the point and the box's reach, are each a `Fractions` record
+of one across and one down. `onOutputChange` keeps a warp for a move to
+another output. `followOutputFocus` moves the pointer to the middle of
+the newly focused window when the focus moves to another output.
 Each answer decides the warp once, from where the focus was when its
 cycle started to where it is at its end. So a step that moves the focus
 to another output is never undone by a later step on that output. A

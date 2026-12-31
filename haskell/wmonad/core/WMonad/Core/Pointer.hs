@@ -29,10 +29,11 @@ module WMonad.Core.Pointer (
 ) where
 
 import Data.Kind (Type)
+import Data.Ord (clamp)
 import Data.Ratio ((%))
 import Data.Text qualified as Text
 import WMonad.Core.ChoiceName (ChoiceName, builtIn, choiceNameText)
-import WMonad.Core.Layout (Point (Point, pointX, pointY), Rect (Rect, rectHeight, rectWidth, rectX, rectY))
+import WMonad.Core.Layout (Point (Point, pointX, pointY), Rect (Rect, rectHeight, rectWidth, rectX, rectY), rectHolds)
 import WMonad.Core.Model.Window (WindowProps)
 
 -- | What the user did with the pointer on a window.
@@ -142,12 +143,13 @@ data Fractions = Fractions
 noWarp :: Warp
 noWarp = Warp{warpName = builtIn "none", warpPick = const Nothing}
 
-{- | xmonad-contrib's @updatePointer reference bounds@. A pointer already in
-the rectangle stays. Else it moves to the nearest point of a box around
-the reference point, which @Fractions 0 0@ puts at the top-left corner
-and @Fractions 1 1@ at the bottom-right one. The bounds stretch the box
-from that point toward the edges: @Fractions 0 0@ is the point alone,
-@Fractions 1 1@ the whole rectangle.
+{- | A pointer already in the rectangle, its edges included, stays. Else it
+moves to the nearest point of a box around a reference point, as
+xmonad-contrib's @updatePointer@ does. The reference places that point:
+@Fractions 0 0@ is the rectangle's top-left corner and @Fractions 1 1@
+its bottom-right one. The bounds say how far the box reaches from the
+point toward each edge, as a part of the way there: @Fractions 0 0@ is
+the point alone and @Fractions 1 1@ the whole rectangle.
 -}
 warpInto :: Fractions -> Fractions -> Warp
 warpInto reference bounds = Warp{warpName = builtIn name, warpPick = pick}
@@ -156,28 +158,26 @@ warpInto reference bounds = Warp{warpName = builtIn name, warpPick = pick}
     pair Fractions{fractionAcross, fractionDown} = "(" <> decimal fractionAcross <> ", " <> decimal fractionDown <> ")"
     decimal r = Text.pack (show (fromRational r :: Double))
     pick Warping{warpingPointer = pointer@Point{pointX, pointY}, warpingTo = rect@Rect{rectX, rectY, rectWidth, rectHeight}}
-        | within pointer rect = Nothing
+        | rectHolds pointer rect = Nothing
         | otherwise =
             Just
                 Point
-                    { pointX = along (fractionAcross reference) (fractionAcross bounds) rectX rectWidth pointX
-                    , pointY = along (fractionDown reference) (fractionDown bounds) rectY rectHeight pointY
+                    { pointX = partWay (fractionAcross reference) (fractionAcross bounds) rectX rectWidth pointX
+                    , pointY = partWay (fractionDown reference) (fractionDown bounds) rectY rectHeight pointY
                     }
-    -- The pointer's place along one axis: clipped to the box, then rounded.
-    along :: Rational -> Rational -> Int -> Int -> Int -> Int
-    along toward bound start size at =
-        let far = start + size
-            point = lerp toward (toRational start) (toRational far)
-         in round (clip (lerp bound point (toRational start)) (lerp bound point (toRational far)) (toRational at))
-    lerp :: Rational -> Rational -> Rational -> Rational
-    lerp r a b = (1 - r) * a + r * b
-    clip :: Rational -> Rational -> Rational -> Rational
-    clip lower upper at
-        | at < lower = lower
-        | at > upper = upper
-        | otherwise = at
-    -- As xmonad's pointWithin: the far edges are outside.
-    within Point{pointX = x, pointY = y} Rect{rectX, rectY, rectWidth, rectHeight} = rectX <= x && x < rectX + rectWidth && rectY <= y && y < rectY + rectHeight
+
+{- | The warp along one side of the rectangle, which starts at @start@ and
+is @size@ long. The reference point is @toward@ of the way along it, and
+the box reaches @bound@ of the way from that point to each end. The
+pointer at @at@ goes to the nearest place in the box, rounded to a whole
+pixel.
+-}
+partWay :: Rational -> Rational -> Int -> Int -> Int -> Int
+partWay toward bound start size at =
+    let low = toRational start
+        high = toRational (start + size)
+        spot = low + toward * (high - low)
+     in round (clamp (spot - bound * (spot - low), spot + bound * (high - spot)) (toRational at))
 
 -- | The warp, only when the focus moves to another output.
 onOutputChange :: Warp -> Warp
@@ -187,10 +187,9 @@ onOutputChange warp =
         , warpPick = \warping -> if warpingOutputChanged warping then warpPick warp warping else Nothing
         }
 
-{- | @warpInto (Fractions 0.5 0.65) (Fractions 0.25 0.25)@ when the focus
-moves to another output, as an xmonad config does that runs
-@updatePointer (0.5, 0.65) (0.25, 0.25)@ after each key that moves to
-another screen.
+{- | When the focus moves to another output, the pointer goes to the middle
+of the window that has the focus now, or of the output when it shows no
+window. A pointer already in that rectangle stays.
 -}
 followOutputFocus :: Warp
-followOutputFocus = onOutputChange (warpInto Fractions{fractionAcross = 1 % 2, fractionDown = 13 % 20} Fractions{fractionAcross = 1 % 4, fractionDown = 1 % 4})
+followOutputFocus = onOutputChange (warpInto Fractions{fractionAcross = 1 % 2, fractionDown = 1 % 2} Fractions{fractionAcross = 0, fractionDown = 0})
