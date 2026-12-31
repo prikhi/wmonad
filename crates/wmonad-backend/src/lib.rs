@@ -424,6 +424,14 @@ mod tests {
     }
 
     #[test]
+    fn waits_sigint_then_sighup_report_their_names() {
+        raised_signals_report_their_names(&[
+            (signal_hook::consts::SIGINT, "SIGINT"),
+            (signal_hook::consts::SIGHUP, "SIGHUP"),
+        ]);
+    }
+
+    #[test]
     fn waits_sigterm_then_sigint_report_their_names() {
         raised_signals_report_their_names(&[
             (signal_hook::consts::SIGTERM, "SIGTERM"),
