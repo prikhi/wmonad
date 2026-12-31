@@ -482,19 +482,24 @@ fn exceptions(text: &str) -> Vec<Exception> {
     let mut found = Vec::new();
     let mut i = 0;
     while let Some(at) = next_hash_outside_string(&code, i) {
-        if !(bytes.get(at + 1) == Some(&b'[')
-            || (bytes.get(at + 1) == Some(&b'!') && bytes.get(at + 2) == Some(&b'[')))
-        {
-            i = at + 1;
-            continue;
+        // A helper that hands back a place already passed makes no
+        // progress; stop instead of rescanning it.
+        if at < i {
+            break;
         }
         let inner = bytes.get(at + 1) == Some(&b'!');
-        let end = attribute_end(bytes, at + if inner { 2 } else { 1 });
+        let bracket = if inner { at + 2 } else { at + 1 };
+        if bytes.get(bracket) != Some(&b'[') {
+            i = at.checked_add(1).unwrap_or(at);
+            continue;
+        }
+        let end = attribute_end(bytes, bracket);
         let attribute = code.get(at..end).unwrap_or("");
         if let Some(exception) = classify(attribute, inner, line_of(&code, at)) {
             found.push(exception);
         }
-        i = end;
+        // Past the attribute, and past `at` when it gave no end.
+        i = end.max(at.checked_add(1).unwrap_or(at));
     }
     found
 }
@@ -503,11 +508,7 @@ fn exceptions(text: &str) -> Vec<Exception> {
 fn next_hash_outside_string(code: &str, from: usize) -> Option<usize> {
     let mut in_string = false;
     let mut escaped = false;
-    let mut i = from;
-    while i < code.len() {
-        let Some(byte) = code.as_bytes().get(i).copied() else {
-            break;
-        };
+    for (i, &byte) in code.as_bytes().iter().enumerate().skip(from) {
         if in_string {
             if escaped {
                 escaped = false;
@@ -521,39 +522,40 @@ fn next_hash_outside_string(code: &str, from: usize) -> Option<usize> {
         } else if byte == b'#' {
             return Some(i);
         }
-        i += 1;
     }
     None
 }
 
 /// The byte just past the `]` matching the `[` at `bracket`, or the
 /// end of the text when it never closes. Strings inside are skipped,
-/// so a `]` in a reason does not close the attribute.
-const fn attribute_end(bytes: &[u8], bracket: usize) -> usize {
+/// so a `]` in a reason does not close the attribute. A `bracket`
+/// that is no `[` gives `bracket` back.
+fn attribute_end(bytes: &[u8], bracket: usize) -> usize {
+    if bytes.get(bracket) != Some(&b'[') {
+        return bracket;
+    }
     let mut depth = 0;
     let mut in_string = false;
     let mut escaped = false;
-    let mut i = bracket;
-    while i < bytes.len() {
+    for (i, &byte) in bytes.iter().enumerate().skip(bracket) {
         if in_string {
             if escaped {
                 escaped = false;
-            } else if bytes[i] == b'\\' {
+            } else if byte == b'\\' {
                 escaped = true;
-            } else if bytes[i] == b'"' {
+            } else if byte == b'"' {
                 in_string = false;
             }
-        } else if bytes[i] == b'"' {
+        } else if byte == b'"' {
             in_string = true;
-        } else if bytes[i] == b'[' {
+        } else if byte == b'[' {
             depth += 1;
-        } else if bytes[i] == b']' {
+        } else if byte == b']' {
             depth -= 1;
             if depth == 0 {
-                return i + 1;
+                return i.checked_add(1).unwrap_or(bytes.len());
             }
         }
-        i += 1;
     }
     bytes.len()
 }
@@ -685,13 +687,18 @@ mod tests {
         ]
     }
 
+    /// The baseline files, as borrowed text.
+    fn leaked_baseline() -> Vec<(&'static str, &'static str)> {
+        baseline()
+            .into_iter()
+            .map(|(name, text)| (name, &*Box::leak(text.into_boxed_str())))
+            .collect()
+    }
+
     /// Run with the baseline files plus `extra` in `crates/a/src/main.rs`.
     #[track_caller]
     fn with_extra(extra: &str) -> Vec<BannedCallLocations> {
-        let mut files: Vec<(&str, &str)> = baseline()
-            .into_iter()
-            .map(|(name, text)| (name, &*Box::leak(text.into_boxed_str())))
-            .collect();
+        let mut files = leaked_baseline();
         files.push(("crates/a/src/main.rs", extra));
         assert_ok!(
             "the run with the extra file",
@@ -701,10 +708,7 @@ mod tests {
 
     #[test]
     fn listed_files_with_exceptions_pass() {
-        let files: Vec<(&str, &str)> = baseline()
-            .into_iter()
-            .map(|(name, text)| (name, &*Box::leak(text.into_boxed_str())))
-            .collect();
+        let files = leaked_baseline();
         assert_eq!(
             assert_ok!(
                 "the run with listed exceptions",
@@ -1040,6 +1044,56 @@ mod tests {
             exceptions(&text),
             [Exception::Known("real time".to_owned(), 1)]
         );
+    }
+
+    #[test]
+    fn a_hash_bang_that_is_no_attribute_does_not_hide_the_next_one() {
+        let text = hide(
+            "#!not an attribute\n#[expect({lint}, reason = \"real time: x\")]\n",
+            &[("lint", "clippy::disallowed_m\u{65}thods")],
+        );
+        assert_eq!(
+            exceptions(&text),
+            [Exception::Known("real time".to_owned(), 2)]
+        );
+    }
+
+    #[test]
+    fn an_escaped_quote_keeps_the_next_hash_in_its_string() {
+        let text = hide(
+            "const S: &str = \"a\\\" #[expect({lint})]\";\n#[expect({lint}, reason = \"real time: x\")]\n",
+            &[("lint", "clippy::disallowed_m\u{65}thods")],
+        );
+        assert_eq!(
+            exceptions(&text),
+            [Exception::Known("real time".to_owned(), 2)]
+        );
+    }
+
+    #[test]
+    fn a_bracket_in_a_reason_does_not_close_the_attribute() {
+        let text = hide(
+            "#[expect({lint}, reason = \"real time: a ] b\")]\n",
+            &[("lint", "clippy::disallowed_m\u{65}thods")],
+        );
+        assert_eq!(
+            exceptions(&text),
+            [Exception::Known("real time".to_owned(), 1)]
+        );
+    }
+
+    #[test]
+    fn a_clippy_entry_with_no_path_or_no_reason_is_an_error() {
+        for clippy in [
+            "disallowed-methods = [\n    { path = \"\", reason = \"console output: r\" },\n]\n",
+            "disallowed-methods = [\n    { path = \"std::io::stdout\", reason = \"\" },\n]\n",
+        ] {
+            assert_matches!(
+                "the run with a clippy entry with no path or no reason",
+                refusals(clippy, &data(), &[]),
+                Err(BannedCallLocationsError::BadEntry { .. })
+            );
+        }
     }
 
     #[test]
