@@ -2,17 +2,13 @@
 //! layer and WM records through the hub, in one numbered stream. The JSON
 //! leaves out wall time, so the golden is the same on every run.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use jiff::Timestamp;
-use tracing::level_filters::LevelFilter;
-use tracing_subscriber::Layer as _;
-use tracing_subscriber::layer::SubscriberExt;
 
-use super::{
-    Directives, Draft, Hub, HubLayer, Level, LiveFilter, Process, Target, Value, json_line,
-};
+use super::capture::capturing;
+use super::{Draft, Hub, Level, Process, Target, Value, json_line};
 use crate::clock::Clock;
 
 /// A clock that moves 1 ms each time it is read.
@@ -39,7 +35,7 @@ fn wm(level: Level, target: &'static str, message: &str) -> Draft {
     draft
 }
 
-fn scenario(hub: &Arc<Hub>) {
+fn scenario(hub: &Hub) {
     tracing::info!(output = "headless-1", "output added");
     let mut layout = wm(Level::Debug, "wm.layout", "laid out");
     layout.windows = vec![3, 4];
@@ -55,14 +51,13 @@ fn scenario(hub: &Arc<Hub>) {
 
 #[test]
 fn merged_stream_golden() {
-    let hub = Hub::new(Ticks::default());
-    let debug = LiveFilter::new(Directives::new(LevelFilter::DEBUG));
-    let subscriber =
-        tracing_subscriber::registry().with(HubLayer::new(Arc::clone(&hub)).with_filter(debug));
-    tracing::subscriber::with_default(subscriber, || scenario(&hub));
-    let mut stream = String::new();
-    for record in hub.ring() {
-        json_line(&mut stream, &record, None);
-    }
+    let stream = capturing("debug", Ticks::default(), |hub| {
+        scenario(hub);
+        let mut stream = String::new();
+        for record in hub.ring() {
+            json_line(&mut stream, &record, None);
+        }
+        stream
+    });
     insta::assert_snapshot!(stream);
 }

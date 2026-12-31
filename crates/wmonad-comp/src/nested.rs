@@ -24,12 +24,11 @@ use tracing::{info, trace, warn};
 
 use crate::chords::{ReservedChords, parse_mod};
 use crate::error::{BackendError, NestedError, NestedModError};
-use crate::log::{FailureStreak, StreakEnded};
+use crate::log::FailureWake;
 use crate::outputs::REFRESH_MHZ;
 use crate::protocols::output::output_period;
 use crate::serve::{self, Wiring, serve};
 use crate::state::{Comp, Session};
-use crate::wm::clock_timer::ClockTimer;
 
 /// The variable that names the nested window's mod, such as `alt` or
 /// `super+alt`.
@@ -310,84 +309,6 @@ impl Drawing {
     }
 }
 
-/// Draw failures at each log site, counted and ended on the clock: a
-/// failure arms a [`ClockTimer`] wake for its run's quiet deadline, so
-/// the run ends on time even when no frame comes after it, and
-/// [`FailureWake::finish`] ends every open run at teardown.
-struct FailureWake<D: 'static> {
-    streak: Rc<RefCell<FailureStreak>>,
-    timer: ClockTimer<D>,
-}
-
-impl<D: 'static> Clone for FailureWake<D> {
-    fn clone(&self) -> Self {
-        Self {
-            streak: Rc::clone(&self.streak),
-            timer: self.timer.clone(),
-        }
-    }
-}
-
-impl<D: 'static> FailureWake<D> {
-    /// A wake with no runs, timing its streaks on `clock`. The wake
-    /// reads the same clock as the streaks, so it fires at their
-    /// deadlines.
-    fn new(
-        handle: &LoopHandle<'static, D>,
-        clock: std::sync::Arc<dyn crate::clock::Clock>,
-    ) -> Self {
-        let streak = Rc::new(RefCell::new(FailureStreak::new(std::sync::Arc::clone(
-            &clock,
-        ))));
-        let timer_streak = Rc::clone(&streak);
-        let timer = ClockTimer::new(handle, clock, move |_, _| {
-            let ended = timer_streak.borrow_mut().check();
-            log_ended(ended);
-            timer_streak.borrow().next_deadline()
-        });
-        Self { streak, timer }
-    }
-
-    /// Count a failure at `site`, and return whether it is the first
-    /// of its run, so the caller logs it. Repeats return false and are
-    /// only counted. The wake is armed for the run's quiet deadline,
-    /// so a run with no failure after it still ends on time.
-    fn failed(&self, site: &'static str) -> bool {
-        let first = self.streak.borrow_mut().failed(site);
-        if let Some(due) = self.streak.borrow().next_deadline()
-            && let Err(err) = self.timer.arm(due)
-        {
-            trace!(%err, "could not wake for a run of draw failures to end");
-        }
-        first
-    }
-
-    /// End every run that has gone quiet, and log each with its count.
-    fn check(&self) {
-        let ended = self.streak.borrow_mut().check();
-        log_ended(ended);
-    }
-
-    /// End every open run and log each with its count, at teardown,
-    /// when no wake will come after the run's last failure.
-    fn finish(&self) {
-        self.timer.cancel();
-        let ended = self.streak.borrow_mut().end_all();
-        log_ended(ended);
-    }
-}
-
-/// Log each ended run once, with its count.
-fn log_ended(ended: Vec<StreakEnded>) {
-    for run in ended {
-        info!(
-            site = %run.site,
-            failures = run.failures,
-            "a run of nested draw failures ended"
-        );
-    }
-}
-
 /// Draw what changed on the nested output and tell clients a frame passed.
 /// A frame with no damage is not shown, so it does not wait for the host's
 /// vertical blank. Each frame logs, at trace, how long drawing and showing
@@ -464,18 +385,17 @@ mod tests {
     use smithay::backend::renderer::damage::OutputDamageTracker;
     use smithay::reexports::calloop::EventLoop;
     use smithay::utils::Transform;
-    use tracing_subscriber::Layer as _;
-    use tracing_subscriber::layer::SubscriberExt as _;
 
     use super::{
-        Drawing, FailureWake, chords_from, end_runs_at_exit, fastest_refresh, schedule_next_frame,
+        Drawing, chords_from, end_runs_at_exit, fastest_refresh, schedule_next_frame,
         warn_next_frame,
     };
     use crate::chords::{ModError, Mods, ReservedChords};
     use crate::clock::Clock;
     use crate::clock::fake::FakeClock;
     use crate::error::{BackendError, NestedError, NestedModError};
-    use crate::log::{Directives, Draft, Hub, HubLayer, Level, LiveFilter, Value};
+    use crate::log::capture::capturing;
+    use crate::log::{Draft, FailureWake, Hub, Level, Value};
     use crate::outputs::frame_period;
     use crate::serve;
     use crate::state::Session;
@@ -496,13 +416,9 @@ mod tests {
             .expect("dispatch");
     }
 
-    /// Run `body` under an `info` subscriber fed by `hub`.
+    /// Run `body` under an `info` capture.
     fn capture_info(body: impl FnOnce(&Hub)) {
-        let hub = Hub::new(FakeClock::default());
-        let filter = LiveFilter::new("info".parse::<Directives>().unwrap());
-        let subscriber = tracing_subscriber::registry()
-            .with(HubLayer::new(Arc::clone(&hub)).with_filter(filter));
-        tracing::subscriber::with_default(subscriber, || body(&hub));
+        capturing("info", FakeClock::default(), body);
     }
 
     fn field<'a>(draft: &'a Draft, name: &str) -> Option<&'a Value> {
@@ -517,7 +433,7 @@ mod tests {
         hub.ring()
             .iter()
             .map(|record| record.draft().clone())
-            .filter(|draft| draft.message == "a run of nested draw failures ended")
+            .filter(|draft| draft.message == "a run of failures ended")
             .collect()
     }
 
