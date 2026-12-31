@@ -26,6 +26,8 @@ use super::follow::{self, Follow, Follower};
 use super::record::{Draft, Level, Location, LogRecord, Process, Target, Value};
 use super::sink::{Item, Mailbox, QueueCaps, Shared, Sink, SinkThread, lock};
 
+use crate::clock::Clock;
+
 /// The ring keeps at most this many records.
 pub const RING_RECORDS: usize = 10_000;
 /// The ring keeps at most this many bytes of records.
@@ -77,56 +79,6 @@ impl Deref for Held<'_> {
 impl DerefMut for Held<'_> {
     fn deref_mut(&mut self) -> &mut State {
         &mut self.guard
-    }
-}
-
-/// Where the hub reads the time.
-pub trait Clock: Send + Sync + 'static {
-    /// Monotonic time since the hub started.
-    fn mono(&self) -> Duration;
-    /// The wall time now.
-    fn wall(&self) -> Timestamp;
-}
-
-/// The real clocks.
-#[derive(Clone, Copy, Debug)]
-pub struct SystemClock {
-    start: Instant,
-}
-
-impl SystemClock {
-    /// A clock whose monotonic time starts now.
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            start: Instant::now(),
-        }
-    }
-}
-
-impl Default for SystemClock {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Clock for SystemClock {
-    fn mono(&self) -> Duration {
-        self.start.elapsed()
-    }
-
-    fn wall(&self) -> Timestamp {
-        Timestamp::now()
-    }
-}
-
-impl Clock for Arc<dyn Clock> {
-    fn mono(&self) -> Duration {
-        (**self).mono()
-    }
-
-    fn wall(&self) -> Timestamp {
-        (**self).wall()
     }
 }
 

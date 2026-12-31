@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use jiff::Timestamp;
-use wmonad_comp::log::Clock;
+use wmonad_comp::clock::Clock;
 
 /// The two times a [`FakeClock`] reads.
 #[derive(Clone, Copy, Debug)]
@@ -14,7 +14,7 @@ struct Now {
 }
 
 /// A clock that tests set by hand. Its clones share one time, so a test
-/// keeps a clone to move the clock it gave the hub.
+/// keeps a clone to move the clock it gave the compositor or the hub.
 #[derive(Clone, Debug)]
 pub struct FakeClock {
     now: Arc<Mutex<Now>>,

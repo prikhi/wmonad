@@ -46,7 +46,7 @@ use super::start::{
     StartError, StartFailure, StartTimes, WmStart, kill_and_reap, start_wm, terminate, when_exited,
 };
 use super::tap::{Marker, Tap};
-use crate::log::Clock;
+use crate::clock::Clock;
 
 /// A WM program and its arguments: one link of the fallback chain.
 #[derive(Debug, Clone, PartialEq, Eq)]

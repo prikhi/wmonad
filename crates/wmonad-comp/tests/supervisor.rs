@@ -110,7 +110,7 @@ fn restarted(
             output: WmOutput::Inherited,
         },
         {
-            let clock: Arc<dyn wmonad_comp::log::Clock> = Arc::new(clock);
+            let clock: Arc<dyn wmonad_comp::clock::Clock> = Arc::new(clock);
             clock
         },
         move || seeds.next().expect("seeds"),

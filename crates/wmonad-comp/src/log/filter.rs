@@ -717,8 +717,9 @@ mod tests {
     fn a_live_change_reaches_a_running_subscriber() {
         use tracing_subscriber::layer::{Layer as _, SubscriberExt};
 
-        use super::super::hub::{Hub, SystemClock};
+        use super::super::hub::Hub;
         use super::super::layer::HubLayer;
+        use crate::clock::SystemClock;
 
         let hub = Hub::new(SystemClock::new());
         let live = LiveFilter::new(parsed("warn,comp.log.filter.tests=info"));
@@ -773,8 +774,9 @@ mod tests {
     fn a_log_crate_line_is_filtered_by_its_origin() {
         use tracing_subscriber::layer::{Layer as _, SubscriberExt};
 
-        use super::super::hub::{Hub, SystemClock};
+        use super::super::hub::Hub;
         use super::super::layer::HubLayer;
+        use crate::clock::SystemClock;
 
         let hub = Hub::new(SystemClock::new());
         let live = LiveFilter::new(parsed("warn,smithay.calloop=debug"));

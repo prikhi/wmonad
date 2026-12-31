@@ -253,14 +253,12 @@ fn control_version_names_the_compositor_version() {
 
 #[test]
 fn control_version_names_the_joined_wm_s_agreed_version_and_build() {
-    let mut fixture = Fixture::new();
+    let mut fixture = Fixture::with_clock(FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
     // Agreed on 1.0, below this build's newest minor, so the reply names
     // the agreed version, not this side's.
     let (mut agreed, _wm) = FakeWm::agreed_at(0, Vec::new());
     agreed.build = Some("wmonad 0.1.0 (abc123)".to_owned());
-    fixture
-        .headless
-        .join_wm(agreed, FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
+    fixture.headless.join_wm(agreed);
     let mut control = fixture.connect();
     assert_eq!(
         wm_part(&mut control, &mut fixture.headless),
@@ -270,12 +268,11 @@ fn control_version_names_the_joined_wm_s_agreed_version_and_build() {
 
 #[test]
 fn control_version_names_the_wm_that_joined_last() {
-    let mut fixture = Fixture::new();
-    let clock = FakeClock::at(jiff::Timestamp::UNIX_EPOCH);
+    let mut fixture = Fixture::with_clock(FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
     let mut built = |build: &str| {
         let (mut agreed, wm) = FakeWm::agreed(Vec::new());
         agreed.build = Some(build.to_owned());
-        fixture.headless.join_wm(agreed, clock.clone());
+        fixture.headless.join_wm(agreed);
         wm
     };
     let first = built("first");
@@ -291,7 +288,7 @@ fn control_version_names_the_wm_that_joined_last() {
 
 #[test]
 fn control_version_names_a_supervised_wm_after_its_hello() {
-    let mut fixture = Fixture::new();
+    let mut fixture = Fixture::with_clock(FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
     fixture
         .headless
         .supervise_wm(FakeWmProgram::hello(vec![version(1, 0)]).command());
@@ -679,11 +676,8 @@ fn wm_part(control: &mut Control, headless: &mut Headless) -> Option<Value> {
 /// A fixture with a fake WM joined, its hello naming no build.
 #[track_caller]
 fn with_joined_wm() -> (Fixture, FakeWm) {
-    let mut fixture = Fixture::new();
-    let wm = FakeWm::join(
-        &mut fixture.headless,
-        FakeClock::at(jiff::Timestamp::UNIX_EPOCH),
-    );
+    let mut fixture = Fixture::with_clock(FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
+    let wm = FakeWm::join(&mut fixture.headless);
     (fixture, wm)
 }
 
@@ -908,8 +902,9 @@ fn control_settled_holds_a_last_line_without_a_newline_until_it_settles() {
 
 /// A fixture whose compositor keeps a log ring, with the records `messages`.
 fn with_log(messages: &[&str]) -> (Fixture, Arc<Hub>) {
-    let mut fixture = Fixture::new();
-    let hub = Hub::new(FakeClock::at(jiff::Timestamp::UNIX_EPOCH));
+    let clock = FakeClock::at(jiff::Timestamp::UNIX_EPOCH);
+    let mut fixture = Fixture::with_clock(clock.clone());
+    let hub = Hub::new(clock);
     for message in messages {
         log(&hub, message);
     }
@@ -972,19 +967,13 @@ fn waits_control_log_follow_sends_the_ring_then_each_new_record() {
 /// first filter and its first cycle.
 #[track_caller]
 fn following_fixture(session: &str, caps: Caps) -> (Fixture, Arc<Hub>, LiveFilter, FakeWm) {
-    let mut fixture = Fixture::new();
+    let clock = FakeClock::at(jiff::Timestamp::UNIX_EPOCH);
+    let mut fixture = Fixture::with_clock(clock.clone());
     let live = LiveFilter::new(assert_ok!("the session's directives", session.parse()));
-    let hub = Hub::filtered(
-        FakeClock::at(jiff::Timestamp::UNIX_EPOCH),
-        caps,
-        live.clone(),
-    );
+    let hub = Hub::filtered(clock, caps, live.clone());
     fixture.headless.set_log_filter(live.clone());
     fixture.headless.set_log_hub(Arc::clone(&hub));
-    let mut wm = FakeWm::join(
-        &mut fixture.headless,
-        FakeClock::at(jiff::Timestamp::UNIX_EPOCH),
-    );
+    let mut wm = FakeWm::join(&mut fixture.headless);
     assert_ok!("the dispatch", fixture.headless.dispatch());
     let _filter: LogFilterSet = wm.read_message();
     let _first: ManageStart = wm.read_message();

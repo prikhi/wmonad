@@ -84,12 +84,9 @@ fn two_windows_beside_an_empty_output_at(minor: u32) -> TwoWindows {
 /// agreed on `minor`. The windows are on the first.
 #[track_caller]
 fn two_windows_on(outputs: u32, minor: u32) -> TwoWindows {
-    let mut headless = Headless::new(outputs).expect("headless");
-    let mut wm = FakeWm::join_at(
-        &mut headless,
-        FakeClock::at(jiff::Timestamp::UNIX_EPOCH),
-        minor,
-    );
+    let mut headless = Headless::with_clock(outputs, FakeClock::at(jiff::Timestamp::UNIX_EPOCH))
+        .expect("headless");
+    let mut wm = FakeWm::join_at(&mut headless, minor);
     headless.dispatch().expect("dispatch");
     answer(&mut wm, Vec::new());
     let mut client = Client::connect(&mut headless);
