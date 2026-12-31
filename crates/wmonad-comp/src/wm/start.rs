@@ -394,7 +394,7 @@ fn arm_grace<D: 'static>(
         signal(&state.borrow().pidfd, Signal::KILL);
         timer.cancel();
     }
-    Some(Grace { state, timer })
+    Some(Grace { timer })
 }
 
 /// The grace's state: what is left to send, and when the next is due.
@@ -408,14 +408,12 @@ struct GraceState {
 /// A grace period's signals, still to come on its clock. Cancelling it
 /// stops its timer and its checks. Clones share the grace.
 pub(super) struct Grace<D: 'static> {
-    state: Rc<RefCell<GraceState>>,
     timer: ClockTimer<D>,
 }
 
 impl<D: 'static> Clone for Grace<D> {
     fn clone(&self) -> Self {
         Self {
-            state: Rc::clone(&self.state),
             timer: self.timer.clone(),
         }
     }
