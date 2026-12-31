@@ -55,9 +55,11 @@ process ID that the session started (`docs/architecture.md`, section 2).
   11.4 ms. The soft deadline leaves a margin of five to nine times that
   worst case." And: "Idle, the median cycle through the wire takes about
   0.11 ms, and the core's share of it is under 4 µs."
-- Tripwires: a soft deadline miss in a day of nested use, a cycle above
-  5 ms at the 99th percentile, or a WM state above half the state cap.
-  ADR 0040 reopens its deadlines on the first two.
+- Tripwires: a soft deadline miss in a day of nested use, or a WM state
+  above half the state cap. ADR 0040 names one more, "a cycle above 5 ms
+  at the 99th percentile in `just cycle-times wire` on an idle machine,
+  the line of ADR 0002". ADR 0040 reopens its deadlines on that one and
+  on the soft miss.
 
 ## Alternatives
 
