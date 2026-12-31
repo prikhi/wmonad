@@ -3,8 +3,6 @@
 use std::sync::Arc;
 
 use crate::log::{Hub, LiveFilter};
-use std::time::Instant;
-
 use smithay::desktop::{PopupManager, Space, Window};
 use smithay::input::keyboard::Keycode;
 use smithay::input::{Seat, SeatState};
@@ -39,7 +37,9 @@ use crate::wm::link::WmLink;
 pub(crate) struct Comp {
     pub(crate) display_handle: DisplayHandle,
     pub(crate) loop_signal: LoopSignal,
-    pub(crate) started: Instant,
+    /// The swappable clock, for the frame start and its readers. Smithay's
+    /// presentation clock is `clock`, on its own base, and moves with #56.
+    pub(crate) time_clock: Arc<dyn crate::clock::Clock>,
     pub(crate) space: Space<Window>,
     pub(crate) popups: PopupManager,
     pub(crate) compositor_state: CompositorState,
@@ -117,7 +117,6 @@ impl Comp {
             dmabuf: None,
             display_handle: dh,
             loop_signal,
-            started: Instant::now(),
             space: Space::default(),
             popups: PopupManager::default(),
             seat_state,
@@ -127,6 +126,7 @@ impl Comp {
             outputs: Vec::new(),
             log_filter: None,
             log_hub: None,
+            time_clock: Arc::clone(&clock),
             diagnostics: DiagnosticRing::new(Arc::clone(&clock)),
             windows: Windows::default(),
             focusing: Focusing::default(),

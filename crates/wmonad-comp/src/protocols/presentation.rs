@@ -69,7 +69,7 @@ impl Comp {
         } else {
             feedback.discarded();
         }
-        let now = self.started.elapsed();
+        let now = self.time_clock.mono();
         for window in self.space.elements() {
             window.send_frame(output, now, Some(Duration::ZERO), |_, _| {
                 Some(output.clone())

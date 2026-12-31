@@ -228,7 +228,7 @@ fn redraw(
     drawing: &mut Drawing,
     comp: &mut Comp,
 ) {
-    let began = comp.started.elapsed();
+    let began = comp.time_clock.mono();
     // The back buffer's age lets the tracker draw only what changed since
     // that buffer was shown; 0, as when it is unknown, draws everything.
     let age = if drawing.bound {
@@ -270,7 +270,7 @@ fn redraw(
     };
     // A frame with nothing new shows what is already on screen.
     let presented = shown || matches!(drawn, Ok(None));
-    let elapsed = comp.started.elapsed();
+    let elapsed = comp.time_clock.mono();
     trace!(
         took_us = u64::try_from(elapsed.saturating_sub(began).as_micros()).unwrap_or(u64::MAX),
         shown, "drew the nested output"
