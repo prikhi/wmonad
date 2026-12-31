@@ -5,6 +5,11 @@ Written by just gen. Do not edit: change the schema and run it again.
 -}
 module WMonad.Protocol.Gen.Generated (
     depth,
+    genDiagnosticsCode,
+    genDiagnosticsSeverity,
+    genDiagnosticsDiagnostic,
+    genDiagnosticsLocation,
+    genDiagnosticsSpawnFailed,
     genInputPoint,
     genInputEntered,
     genInputClicked,
@@ -50,6 +55,7 @@ module WMonad.Protocol.Gen.Generated (
 import Hedgehog (Gen, Property, forAll, property, tripping)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import WMonad.Protocol.Generated.Diagnostics qualified as Diagnostics
 import WMonad.Protocol.Generated.Input qualified as Input
 import WMonad.Protocol.Generated.Log qualified as Log
 import WMonad.Protocol.Generated.Outputs qualified as Outputs
@@ -62,6 +68,40 @@ empty.
 -}
 depth :: Int
 depth = 3
+
+-- | Any @Code@.
+genDiagnosticsCode :: Int -> Gen Diagnostics.Code
+genDiagnosticsCode _ = Gen.element [Diagnostics.CodeStepThrew, Diagnostics.CodeWmExited, Diagnostics.CodeHelloRefused]
+
+-- | Any @Severity@.
+genDiagnosticsSeverity :: Int -> Gen Diagnostics.Severity
+genDiagnosticsSeverity _ = Gen.element [Diagnostics.SeverityError, Diagnostics.SeverityWarning]
+
+-- | Any @Diagnostic@, with lists and maps of messages @d@ deep.
+genDiagnosticsDiagnostic :: Int -> Gen Diagnostics.Diagnostic
+genDiagnosticsDiagnostic d =
+    Diagnostics.Diagnostic
+        <$> genDiagnosticsCode d
+        <*> genDiagnosticsSeverity d
+        <*> Gen.text (Range.linear 0 32) Gen.unicode
+        <*> Gen.text (Range.linear 0 32) Gen.unicode
+        <*> Gen.maybe (genDiagnosticsLocation d)
+        <*> Gen.maybe (Gen.text (Range.linear 0 32) Gen.unicode)
+        <*> Gen.maybe (Gen.text (Range.linear 0 32) Gen.unicode)
+
+-- | Any @Location@, with lists and maps of messages @d@ deep.
+genDiagnosticsLocation :: Int -> Gen Diagnostics.Location
+genDiagnosticsLocation _ =
+    Diagnostics.Location
+        <$> Gen.text (Range.linear 0 32) Gen.unicode
+        <*> Gen.word32 Range.linearBounded
+
+-- | Any @SpawnFailed@, with lists and maps of messages @d@ deep.
+genDiagnosticsSpawnFailed :: Int -> Gen Diagnostics.SpawnFailed
+genDiagnosticsSpawnFailed _ =
+    Diagnostics.SpawnFailed
+        <$> Gen.text (Range.linear 0 32) Gen.unicode
+        <*> Gen.text (Range.linear 0 32) Gen.unicode
 
 -- | Any @Point@, with lists and maps of messages @d@ deep.
 genInputPoint :: Int -> Gen Input.Point
@@ -255,6 +295,7 @@ genSessionEvent d =
         , Session.EventPointerClicked <$> genInputClicked d
         , Session.EventPointerEnteredOutput <$> genInputOutputEntered d
         , Session.EventPointerClickedOutput <$> genInputOutputClicked d
+        , Session.EventSpawnFailed <$> genDiagnosticsSpawnFailed d
         ]
 
 -- | Any @ManageFinish@, with lists and maps of messages @d@ deep.
@@ -274,6 +315,7 @@ genSessionCommand d =
         , Session.CommandRaise <$> genWindowsRaise d
         , Session.CommandFocus <$> genInputFocus d
         , Session.CommandWarpPointer <$> genInputWarpPointer d
+        , Session.CommandDiagnostic <$> genDiagnosticsDiagnostic d
         ]
 
 -- | Any @Hello.Version@, with lists and maps of messages @d@ deep.
@@ -351,7 +393,12 @@ and name.
 -}
 roundTrips :: [(String, Property)]
 roundTrips =
-    [ ("input Point", roundTrip (genInputPoint depth))
+    [ ("diagnostics Code", roundTrip (genDiagnosticsCode depth))
+    , ("diagnostics Severity", roundTrip (genDiagnosticsSeverity depth))
+    , ("diagnostics Diagnostic", roundTrip (genDiagnosticsDiagnostic depth))
+    , ("diagnostics Location", roundTrip (genDiagnosticsLocation depth))
+    , ("diagnostics SpawnFailed", roundTrip (genDiagnosticsSpawnFailed depth))
+    , ("input Point", roundTrip (genInputPoint depth))
     , ("input Entered", roundTrip (genInputEntered depth))
     , ("input Clicked", roundTrip (genInputClicked depth))
     , ("input OutputEntered", roundTrip (genInputOutputEntered depth))

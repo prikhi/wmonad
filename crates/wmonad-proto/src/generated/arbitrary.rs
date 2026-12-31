@@ -7,6 +7,112 @@
 /// empty.
 pub(crate) const DEPTH: u32 = 3;
 
+/// The `diagnostics` family's strategies and round trips.
+pub(crate) mod diagnostics {
+    use proptest::prelude::*;
+
+    /// Any `Code`.
+    pub(crate) fn any_code(_depth: u32) -> BoxedStrategy<crate::generated::diagnostics::Code> {
+        prop::sample::select(vec![
+            crate::generated::diagnostics::Code::StepThrew,
+            crate::generated::diagnostics::Code::WmExited,
+            crate::generated::diagnostics::Code::HelloRefused,
+        ])
+        .boxed()
+    }
+
+    /// Any `Severity`.
+    pub(crate) fn any_severity(
+        _depth: u32,
+    ) -> BoxedStrategy<crate::generated::diagnostics::Severity> {
+        prop::sample::select(vec![
+            crate::generated::diagnostics::Severity::Error,
+            crate::generated::diagnostics::Severity::Warning,
+        ])
+        .boxed()
+    }
+
+    /// Any `Diagnostic`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_diagnostic(
+        depth: u32,
+    ) -> BoxedStrategy<crate::generated::diagnostics::Diagnostic> {
+        (
+            any_code(depth),
+            any_severity(depth),
+            "(?s).{0,32}",
+            "(?s).{0,32}",
+            prop::option::of(any_location(depth)),
+            prop::option::of("(?s).{0,32}"),
+            prop::option::of("(?s).{0,32}"),
+        )
+            .prop_map(|(code, severity, what, next, location, subject, output)| {
+                crate::generated::diagnostics::Diagnostic {
+                    code,
+                    severity,
+                    what,
+                    next,
+                    location,
+                    subject,
+                    output,
+                }
+            })
+            .boxed()
+    }
+
+    /// Any `Location`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_location(
+        _depth: u32,
+    ) -> BoxedStrategy<crate::generated::diagnostics::Location> {
+        ("(?s).{0,32}", any::<u32>())
+            .prop_map(|(file, line)| crate::generated::diagnostics::Location { file, line })
+            .boxed()
+    }
+
+    /// Any `SpawnFailed`, with lists and maps of messages `depth` deep.
+    pub(crate) fn any_spawn_failed(
+        _depth: u32,
+    ) -> BoxedStrategy<crate::generated::diagnostics::SpawnFailed> {
+        ("(?s).{0,32}", "(?s).{0,32}")
+            .prop_map(
+                |(program, error)| crate::generated::diagnostics::SpawnFailed { program, error },
+            )
+            .boxed()
+    }
+
+    proptest! {
+        #[test]
+        fn code_round_trips(value in any_code(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::diagnostics::Code>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn severity_round_trips(value in any_severity(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::diagnostics::Severity>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn diagnostic_round_trips(value in any_diagnostic(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::diagnostics::Diagnostic>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn location_round_trips(value in any_location(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::diagnostics::Location>(&bytes).unwrap(), value);
+        }
+
+        #[test]
+        fn spawn_failed_round_trips(value in any_spawn_failed(super::DEPTH)) {
+            let bytes = crate::wire::to_bytes(&value).unwrap();
+            prop_assert_eq!(crate::wire::from_bytes::<crate::generated::diagnostics::SpawnFailed>(&bytes).unwrap(), value);
+        }
+
+    }
+}
+
 /// The `input` family's strategies and round trips.
 pub(crate) mod input {
     use proptest::prelude::*;
@@ -494,6 +600,10 @@ pub(crate) mod session {
                 super::input::any_output_clicked(depth),
                 crate::generated::session::Event::PointerClickedOutput
             ),
+            Strategy::prop_map(
+                super::diagnostics::any_spawn_failed(depth),
+                crate::generated::session::Event::SpawnFailed
+            ),
         ]
         .boxed()
     }
@@ -543,6 +653,10 @@ pub(crate) mod session {
             Strategy::prop_map(
                 super::input::any_warp_pointer(depth),
                 crate::generated::session::Command::WarpPointer
+            ),
+            Strategy::prop_map(
+                super::diagnostics::any_diagnostic(depth),
+                crate::generated::session::Command::Diagnostic
             ),
         ]
         .boxed()

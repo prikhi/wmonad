@@ -24,6 +24,7 @@ use smithay::wayland::viewporter::ViewporterState;
 
 use crate::chords::ReservedChords;
 use crate::control::Settling;
+use crate::diag::DiagnosticRing;
 use crate::focus::Focusing;
 use crate::protocols::linux_dmabuf::DmabufOffer;
 use crate::protocols::output::VirtualOutput;
@@ -60,6 +61,9 @@ pub(crate) struct Comp {
     /// The process's log hub, which the WM's records join. None in a
     /// compositor whose logging the binary did not start, as in tests.
     pub(crate) log_hub: Option<Arc<Hub>>,
+    /// The diagnostics the WM sent and the compositor raised, kept beside
+    /// the log ring and across WM restarts.
+    pub(crate) diagnostics: DiagnosticRing,
     /// Every open window that has an id, by its id.
     pub(crate) windows: Windows,
     /// What the WM said of the keyboard focus, and where the pointer is.
@@ -123,6 +127,7 @@ impl Comp {
             outputs: Vec::new(),
             log_filter: None,
             log_hub: None,
+            diagnostics: DiagnosticRing::new(Arc::clone(&clock)),
             windows: Windows::default(),
             focusing: Focusing::default(),
             wm: WmLink::new(clock),

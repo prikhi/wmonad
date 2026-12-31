@@ -62,6 +62,7 @@ named = concatMap $ \case
     S.CommandRaise command -> [toInteger (W.raiseWindow command)]
     S.CommandFocus command -> maybe [] (pure . toInteger) (I.focusWindow command)
     S.CommandWarpPointer _ -> []
+    S.CommandDiagnostic _ -> []
 
 drivesRuntime :: Assertion
 drivesRuntime = do

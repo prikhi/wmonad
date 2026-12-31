@@ -4,6 +4,7 @@
 
 #[cfg(test)]
 pub(crate) mod arbitrary;
+pub mod diagnostics;
 pub mod input;
 pub mod log;
 pub mod outputs;

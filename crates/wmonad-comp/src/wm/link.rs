@@ -371,6 +371,18 @@ impl Comp {
                         .comp
                         .join_wm(&joining, joined.agreed, Some(joined.stop));
                 }
+                Supervised::Exited(status) => {
+                    session
+                        .comp
+                        .diagnostics
+                        .raise(crate::diag::wm_exited(status));
+                }
+                Supervised::Refused(refused) => {
+                    session
+                        .comp
+                        .diagnostics
+                        .raise(crate::diag::hello_refused(&refused));
+                }
                 // The supervisor logs the end of the chain. No WM is due
                 // after it.
                 Supervised::GaveUp => {

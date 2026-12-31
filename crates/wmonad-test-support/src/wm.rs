@@ -556,6 +556,20 @@ impl FakeWmProgram {
         }
     }
 
+    /// Says hello as a WM that speaks `versions`, reads the first byte of
+    /// the compositor's answer, then exits with `code`: a WM that crashes
+    /// once it joined.
+    #[must_use]
+    #[track_caller]
+    pub fn joins_then_exits(versions: Vec<HelloVersion>, code: u8) -> Self {
+        Self {
+            script: format!(
+                "printf '{}' >&0; head -c 1 >/dev/null; exit {code}",
+                octal(&FakeWm::hello_bytes(versions))
+            ),
+        }
+    }
+
     /// Says hello as a WM that speaks `versions`, then reads its socket
     /// until the compositor closes it.
     #[must_use]

@@ -354,6 +354,9 @@ coreEvent now event = case event of
     S.EventPointerClicked (I.Clicked window) -> pure (Just (Event now (PointerClicked (windowIdFromWire window))))
     S.EventPointerEnteredOutput (I.OutputEntered name) -> onOutput name PointerEnteredOutput
     S.EventPointerClickedOutput (I.OutputClicked name) -> onOutput name PointerClickedOutput
+    S.EventSpawnFailed _ -> do
+        logWith Debug (target "wm.runtime") [] "the compositor says a program did not start; the WM asks for none yet"
+        pure Nothing
   where
     onOutput name kind = case mkOutputId name of
         Left _ -> do

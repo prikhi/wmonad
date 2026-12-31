@@ -28,7 +28,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::os::fd::OwnedFd;
-use std::process::Child;
+use std::process::{Child, ExitStatus};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -37,7 +37,7 @@ use smithay::reexports::calloop::LoopHandle;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use tracing::{error, info, warn};
 use wmonad_proto::generated::session::{
-    Clock as StartClock, HelloVersion, SessionStart, SessionStartFacts,
+    Clock as StartClock, HelloRefused, HelloVersion, SessionStart, SessionStartFacts,
 };
 
 use super::exchange::{Agreed, HelloSide};
@@ -132,6 +132,12 @@ impl Failures {
 pub enum Supervised {
     /// A WM joined its session.
     Joined(JoinedWm),
+    /// The joined WM exited, and no restart asked it to, with how it
+    /// exited. The supervisor starts a WM again or steps down after it.
+    Exited(ExitStatus),
+    /// The compositor refused a WM's hello, with the refusal it sent. The
+    /// supervisor steps down after it.
+    Refused(HelloRefused),
     /// No WM is left to start; the session goes on without one.
     GaveUp,
 }
@@ -507,7 +513,10 @@ fn started<D: 'static>(
                 .tap
                 .marker(Marker::WmExited { spawn: start.spawn });
             match failure.why {
-                StartFailure::Refused(_) => step_down(supervisor),
+                StartFailure::Refused(refused) => {
+                    supervisor.report.borrow_mut()(Supervised::Refused(refused), data);
+                    step_down(supervisor);
+                }
                 StartFailure::Hello(_) => failed(supervisor),
             }
         }
@@ -543,7 +552,7 @@ fn watch<D: 'static>(
     let handle = supervisor.state.borrow().handle.clone();
     let pid = child.id();
     let exited = Rc::clone(supervisor);
-    let watched = when_exited(&handle, child, pidfd, move |reaped, _| match reaped {
+    let watched = when_exited(&handle, child, pidfd, move |reaped, data| match reaped {
         Ok(status) if take_planned(&exited) => {
             exited
                 .state
@@ -562,6 +571,7 @@ fn watch<D: 'static>(
                 .tap
                 .marker(Marker::WmExited { spawn });
             warn!(pid, %status, "the WM exited");
+            exited.report.borrow_mut()(Supervised::Exited(status), data);
             failed(&exited);
         }
         Err(err) => {

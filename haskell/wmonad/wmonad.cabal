@@ -117,6 +117,7 @@ library runtime
   hs-source-dirs: runtime
   -- cabal-gild: discover runtime
   exposed-modules:
+    WMonad.Protocol.Generated.Diagnostics
     WMonad.Protocol.Generated.Input
     WMonad.Protocol.Generated.Log
     WMonad.Protocol.Generated.Outputs
