@@ -21,19 +21,18 @@ use std::os::fd::OwnedFd;
 use std::process::{Child, ExitStatus};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{Error as LoopError, Interest, LoopHandle, Mode, PostAction};
 use thiserror::Error;
 use tracing::{debug, error, info, warn};
-use wmonad_proto::generated::session::{HelloRefused, HelloVersion, SessionStart};
+use wmonad_proto::generated::session::HelloRefused;
 
 use super::clock_timer::ClockTimer;
-use super::exchange::{Agreed, ExchangeError, HelloEnd, HelloFailure, exchange};
+use super::exchange::{Agreed, ExchangeError, HelloEnd, HelloFailure, HelloSide, exchange};
 use super::supervisor::WmCommand;
-use super::tap::Tap;
 use super::{Wm, WmOutput, WmSpawnError};
 use crate::log::Clock;
 
@@ -57,17 +56,6 @@ impl Default for StartTimes {
             kill_grace: Duration::from_millis(500),
         }
     }
-}
-
-/// The compositor's side of a WM's hello.
-#[derive(Debug)]
-pub struct HelloSide {
-    /// The versions the compositor speaks.
-    pub ours: Vec<HelloVersion>,
-    /// What the WM is sent after an agreement.
-    pub start: SessionStart,
-    /// Hears every byte the hello moves.
-    pub tap: Rc<dyn Tap>,
 }
 
 /// How a start ended.
@@ -137,12 +125,12 @@ pub fn start_wm<D: 'static>(
     command: &WmCommand,
     output: &WmOutput,
     times: StartTimes,
-    clock: Arc<dyn Clock>,
+    clock: &Arc<dyn Clock>,
     hello: HelloSide,
     done: impl FnOnce(WmStart, &mut D) + 'static,
 ) -> Result<(), StartError> {
     let wm = Wm::spawn(&command.program, &command.args, output)?;
-    let deadline = Instant::now() + times.hello_deadline;
+    let deadline = clock.mono().saturating_add(times.hello_deadline);
     let (mut child, socket) = wm.into_parts();
     let pidfd = match pidfd_of(&child) {
         Ok(pidfd) => pidfd,
@@ -155,25 +143,16 @@ pub fn start_wm<D: 'static>(
         child,
         pidfd,
         grace: times.kill_grace,
-        clock,
+        clock: Arc::clone(clock),
         handle: handle.clone(),
         done: Box::new(done),
     })));
     let on_hello = Rc::clone(&shared);
-    let HelloSide { ours, start, tap } = hello;
-    let begun = exchange(
-        handle,
-        socket,
-        ours,
-        start,
-        deadline,
-        tap,
-        move |end, data| {
-            if let Some(starting) = on_hello.borrow_mut().take() {
-                starting.hello_ended(end, data);
-            }
-        },
-    );
+    let begun = exchange(handle, socket, hello, clock, deadline, move |end, data| {
+        if let Some(starting) = on_hello.borrow_mut().take() {
+            starting.hello_ended(end, data);
+        }
+    });
     if let Err(err) = begun {
         if let Some(mut starting) = shared.borrow_mut().take() {
             kill_and_reap(&mut starting.child);

@@ -12,18 +12,20 @@ use std::cell::RefCell;
 use std::io;
 use std::os::unix::net::UnixStream;
 use std::rc::Rc;
-use std::time::Instant;
+use std::sync::Arc;
+use std::time::Duration;
 
 use smithay::reexports::calloop::generic::Generic;
-use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
 use thiserror::Error;
 use tracing::{info, warn};
 use wmonad_proto::EncodeError;
 use wmonad_proto::generated::session::{HelloAck, HelloRefused, HelloVersion, SessionStart};
 
+use super::clock_timer::ClockTimer;
 use super::hello::{Answer, HelloError, agree, answer_bytes, read_hello};
 use super::tap::{Direction, Tap};
+use crate::log::Clock;
 use crate::nonblocking::{self, Got, Sent};
 
 /// How a hello ended.
@@ -89,6 +91,17 @@ pub enum ExchangeError {
     EventLoop(#[source] smithay::reexports::calloop::Error),
 }
 
+/// The compositor's side of a WM's hello.
+#[derive(Debug)]
+pub struct HelloSide {
+    /// The versions the compositor speaks.
+    pub ours: Vec<HelloVersion>,
+    /// What the WM is sent after an agreement.
+    pub start: SessionStart,
+    /// Hears every byte the hello moves.
+    pub tap: Rc<dyn Tap>,
+}
+
 /// The most bytes one read takes from the socket.
 const CHUNK: usize = 4096;
 
@@ -96,8 +109,9 @@ const CHUNK: usize = 4096;
 /// how it ended.
 ///
 /// The compositor speaks `ours`, and sends `start` after an agreement. A
-/// hello that has not come whole by `deadline` is late, and an answer not
-/// yet written by then is unread.
+/// hello that has not come whole by `deadline` on `clock` is late, and an
+/// answer not yet written by then is unread. A [`ClockTimer`] wakes the
+/// loop at the deadline, and a check on each turn reads the clock.
 ///
 /// # Errors
 ///
@@ -106,24 +120,38 @@ const CHUNK: usize = 4096;
 pub fn exchange<D: 'static>(
     handle: &LoopHandle<'static, D>,
     socket: UnixStream,
-    ours: Vec<HelloVersion>,
-    start: SessionStart,
-    deadline: Instant,
-    tap: Rc<dyn Tap>,
+    side: HelloSide,
+    clock: &Arc<dyn Clock>,
+    deadline: Duration,
     done: impl FnOnce(HelloEnd, &mut D) + 'static,
 ) -> Result<(), ExchangeError> {
     socket
         .set_nonblocking(true)
         .map_err(ExchangeError::NonBlocking)?;
-    let shared = Rc::new(RefCell::new(Exchange {
-        stage: Stage::Reading { input: Vec::new() },
-        ours,
-        start,
-        tap,
-        done: Some(Box::new(done)),
-        handle: handle.clone(),
-        timer: None,
-    }));
+    let HelloSide { ours, start, tap } = side;
+    let shared = Rc::new_cyclic(|weak: &std::rc::Weak<RefCell<Exchange<D>>>| {
+        let weak = std::rc::Weak::clone(weak);
+        let timer = ClockTimer::new(handle, Arc::clone(clock), move |data, now| {
+            let shared = weak.upgrade()?;
+            let mut shared = shared.borrow_mut();
+            if shared.deadline > now {
+                return Some(shared.deadline);
+            }
+            shared.late(data);
+            None
+        });
+        RefCell::new(Exchange {
+            stage: Stage::Reading { input: Vec::new() },
+            ours,
+            start,
+            tap,
+            done: Some(Box::new(done)),
+            handle: handle.clone(),
+            timer,
+            deadline,
+            socket: None,
+        })
+    });
     let on_ready = Rc::clone(&shared);
     let socket_token = handle
         .insert_source(
@@ -131,19 +159,14 @@ pub fn exchange<D: 'static>(
             move |_, socket, data| Ok(on_ready.borrow_mut().ready(socket, data)),
         )
         .map_err(|err| ExchangeError::EventLoop(err.error))?;
-    let on_deadline = Rc::clone(&shared);
-    let timer = handle.insert_source(Timer::from_deadline(deadline), move |_, (), data| {
-        on_deadline.borrow_mut().late(socket_token, data);
-        TimeoutAction::Drop
-    });
-    match timer {
-        Ok(token) => {
-            shared.borrow_mut().timer = Some(token);
-            Ok(())
-        }
+    shared.borrow_mut().socket = Some(socket_token);
+    let timer = shared.borrow().timer.clone();
+    match timer.arm(deadline) {
+        Ok(()) => Ok(()),
         Err(err) => {
+            timer.cancel();
             handle.remove(socket_token);
-            Err(ExchangeError::EventLoop(err.error))
+            Err(ExchangeError::EventLoop(err))
         }
     }
 }
@@ -161,8 +184,11 @@ struct Exchange<D: 'static> {
     /// Taken when the hello ends, so it runs once.
     done: Option<Done<D>>,
     handle: LoopHandle<'static, D>,
-    /// The deadline, removed when the hello ends first.
-    timer: Option<RegistrationToken>,
+    /// The deadline, on the clock the hello runs on.
+    timer: ClockTimer<D>,
+    deadline: Duration,
+    /// The socket's source, removed when the deadline ends the hello.
+    socket: Option<RegistrationToken>,
 }
 
 /// Where a hello stands.
@@ -286,20 +312,19 @@ impl<D: 'static> Exchange<D> {
 
     /// The deadline passed: a hello still in flight is late, and an
     /// answer still unwritten is unread.
-    fn late(&mut self, socket: RegistrationToken, data: &mut D) {
-        self.timer = None;
+    fn late(&mut self, data: &mut D) {
         let Some(failure) = overdue(&std::mem::replace(&mut self.stage, Stage::Ended)) else {
             return;
         };
-        self.handle.remove(socket);
+        if let Some(socket) = self.socket.take() {
+            self.handle.remove(socket);
+        }
         self.end(HelloEnd::Failed(failure), data);
     }
 
     /// End the hello: drop the deadline, log, and report.
     fn end(&mut self, end: HelloEnd, data: &mut D) {
-        if let Some(timer) = self.timer.take() {
-            self.handle.remove(timer);
-        }
+        self.timer.cancel();
         match &end {
             HelloEnd::Agreed(agreed) => info!(
                 major = agreed.ack.major,

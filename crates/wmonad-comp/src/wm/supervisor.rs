@@ -40,11 +40,10 @@ use wmonad_proto::generated::session::{
     Clock as StartClock, HelloVersion, SessionStart, SessionStartFacts,
 };
 
-use super::exchange::Agreed;
+use super::exchange::{Agreed, HelloSide};
 use super::output::WmOutput;
 use super::start::{
-    HelloSide, StartError, StartFailure, StartTimes, WmStart, kill_and_reap, start_wm, terminate,
-    when_exited,
+    StartError, StartFailure, StartTimes, WmStart, kill_and_reap, start_wm, terminate, when_exited,
 };
 use super::tap::{Marker, Tap};
 use crate::log::Clock;
@@ -406,7 +405,7 @@ fn start<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
         &command,
         &output,
         times,
-        clock,
+        &clock,
         HelloSide {
             ours,
             start,
