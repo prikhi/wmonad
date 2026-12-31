@@ -6,7 +6,7 @@
 //! It also holds the session's signal source. Handlers, not a mask,
 //! wake it. Making the source also clears any block the parent left
 //! on the calling thread, through nix's safe `sigprocmask`, so a
-//! handler can run and a child starts with the default dispositions.
+//! handler can run and a child starts with none of them blocked.
 
 use std::fmt;
 use std::io::{self, ErrorKind, Read};
@@ -22,8 +22,9 @@ use nix::sys::signal::{SigSet, SigmaskHow, Signal, sigprocmask};
 /// Each signal has a handler of its own. The handler writes to one end
 /// of a socket pair, and the source watches the other end. Making the
 /// source clears any block the parent left on the calling thread, so
-/// a child starts with the default disposition for each of them. A
-/// handler is reset to the default on `exec`.
+/// a child starts with none of them blocked. A child also starts with
+/// the default disposition for each, because `exec` resets a handler
+/// to the default.
 ///
 /// The handlers stay installed until the process exits. A later
 /// signal changes nothing, because the handlers stay installed and

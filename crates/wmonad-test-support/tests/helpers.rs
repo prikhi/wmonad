@@ -11,7 +11,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use jiff::Timestamp;
-use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
+use rustix::fs::inotify::WatchFlags;
 use serde_json::json;
 use tempfile::TempDir;
 use test_assert::{assert_contains, assert_err, assert_ok, assert_one, assert_some, hint};
@@ -25,7 +25,7 @@ use wmonad_proto::wire::Framed;
 use wmonad_test_support::binary::Binary;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::Control;
-use wmonad_test_support::fs::{make_dir, mode};
+use wmonad_test_support::fs::{make_dir, mode, watch_folder};
 use wmonad_test_support::keys::{A, ENTER, Key, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
 use wmonad_test_support::process::{Running, TEST_TZ, cleared_command};
 use wmonad_test_support::turns::{finished, finished_within, until_filled, until_filled_within};
@@ -354,14 +354,7 @@ fn waits_a_binary_signal_ends_its_child_by_that_signal() {
 #[track_caller]
 fn watched_binary(script: &str) -> (TempDir, rustix::fd::OwnedFd, Binary) {
     let scratch = assert_ok!("a folder for the watch", tempfile::tempdir());
-    let watch = assert_ok!(
-        "inotify",
-        inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)
-    );
-    assert_ok!(
-        "watch the folder",
-        inotify::add_watch(&watch, scratch.path(), WatchFlags::CREATE)
-    );
+    let watch = watch_folder(scratch.path(), WatchFlags::CREATE);
     let binary = Binary::spawn("/bin/sh", |command| {
         command.args(["-c", script]);
     });

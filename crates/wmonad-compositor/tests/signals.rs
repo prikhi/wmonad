@@ -7,10 +7,11 @@
 use std::process::ExitStatus;
 use std::time::Duration;
 
-use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
+use rustix::fs::inotify::WatchFlags;
 use rustix::process::Signal;
-use test_assert::{assert_err, assert_ok, assert_that, hint};
+use test_assert::{assert_err, assert_ok, assert_some, assert_that, hint};
 use wmonad_test_support::binary::Binary;
+use wmonad_test_support::fs::watch_folder;
 
 /// How long the compositor may take to listen, and then to exit after a
 /// signal. Far above a normal start and exit, and both waits together
@@ -46,14 +47,10 @@ fn waits_sighup_ends_the_session_and_removes_the_socket() {
 fn waits_a_wm_starts_with_no_session_signal_blocked_or_ignored() {
     let scratch = tempfile::tempdir().expect("a folder for the WM's masks");
     let file = scratch.path().join("masks");
-    let watch = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)
-        .expect("watch the masks folder");
-    inotify::add_watch(
-        &watch,
+    let watch = watch_folder(
         scratch.path(),
         WatchFlags::CREATE | WatchFlags::MODIFY | WatchFlags::CLOSE_WRITE,
-    )
-    .expect("watch the masks folder");
+    );
     let mut compositor = Binary::spawn(env!("CARGO_BIN_EXE_wmonad-compositor"), |command| {
         command
             .args([
@@ -179,12 +176,13 @@ fn signal_ends_the_session(name: &str, signal: Signal) {
 /// exit deadline and leaves no socket at `path`.
 #[track_caller]
 fn check_ended(name: &str, compositor: &mut Binary, path: &std::path::Path) {
-    let Some(status) = compositor.exited_within(EXIT_DEADLINE) else {
-        panic!(
-            "{name}: the compositor had not exited after {EXIT_DEADLINE:?}; its stderr:\n{}",
-            compositor.stderr()
-        );
-    };
+    let exited = compositor.exited_within(EXIT_DEADLINE);
+    let status = assert_some(
+        &hint!("the compositor's exit, within the deadline, after")
+            .with(name)
+            .with(compositor.stderr()),
+        exited,
+    );
     assert_that(
         &hint!("the compositor's exit status after").with(name),
         &hint!("a success"),

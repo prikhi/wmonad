@@ -208,8 +208,10 @@ SIGINT, SIGTERM and SIGHUP end the session as the quit chord does:
 the event loop stops, so a running build is killed, the log sinks
 flush and the control socket is removed. The compositor catches
 them with handlers, not a mask. Making the source clears any block
-the parent left on the calling thread, so a child starts with the
-default dispositions. A later signal changes nothing, because the
+the parent left on the calling thread, so a child starts with none
+of them blocked. `exec` resets a handler to the default, so a child
+also starts with the default dispositions. A later signal changes
+nothing, because the
 handlers stay installed and nothing reads them after the loop stops.
 
 Decided: rollback catches a config that crashes or fails to load. It does
