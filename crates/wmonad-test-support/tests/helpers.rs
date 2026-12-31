@@ -27,7 +27,7 @@ use wmonad_proto::generated::windows::SetGeometry;
 use wmonad_proto::wire::Framed;
 use wmonad_test_support::binary::Binary;
 use wmonad_test_support::clock::FakeClock;
-use wmonad_test_support::control::Control;
+use wmonad_test_support::control::{Control, Fixture, WatchedRuntime};
 use wmonad_test_support::fs::{make_dir, mode, watch_folder};
 use wmonad_test_support::keys::{A, ENTER, Key, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
 use wmonad_test_support::process::{
@@ -140,16 +140,44 @@ fn socket_path_too_long_counts_bytes_not_characters() {
 }
 
 #[test]
-fn listen_at_and_connect_at_exchange_bytes_under_a_short_folder() {
-    let dir = short_temp_dir();
-    let path = dir.path().join("wayland-test.sock");
-    let listener = assert_ok!("the listening socket", listen_at(&path));
-    let mut stream = assert_ok!("the connection", connect_at(&path));
-    let (mut accepted, _) = assert_ok!("the accepted client", listener.accept());
-    assert_ok!("the write", stream.write_all(b"hi"));
-    let mut read = [0; 2];
-    assert_ok!("the read", accepted.read_exact(&mut read));
+fn waits_listen_at_and_connect_at_exchange_bytes_under_a_short_folder() {
+    // The accept and the read block, so the exchange runs under the
+    // test's own deadline.
+    let read = finished(
+        "a byte exchange over a socket under a short folder",
+        || {
+            let dir = short_temp_dir();
+            let path = dir.path().join("wayland-test.sock");
+            let listener = assert_ok!("the listening socket", listen_at(&path));
+            let mut stream = assert_ok!("the connection", connect_at(&path));
+            let (mut accepted, _) = assert_ok!("the accepted client", listener.accept());
+            assert_ok!("the write", stream.write_all(b"hi"));
+            let mut read = [0; 2];
+            assert_ok!("the read", accepted.read_exact(&mut read));
+            read
+        },
+        || "the exchange had not ended".to_owned(),
+    );
     assert_eq!(read, *b"hi");
+}
+
+#[test]
+fn a_fixture_s_and_a_watched_runtime_s_folders_are_directly_under_tmp() {
+    // Every spawned or headless compositor's sockets live in one of these.
+    let fixture = Fixture::new();
+    assert_eq!(
+        fixture.runtime.path().parent(),
+        Some(std::path::Path::new("/tmp")),
+        "the fixture's runtime folder: {}",
+        fixture.runtime.path().display()
+    );
+    let watched = WatchedRuntime::new();
+    assert_eq!(
+        watched.runtime.path().parent(),
+        Some(std::path::Path::new("/tmp")),
+        "the watched runtime folder: {}",
+        watched.runtime.path().display()
+    );
 }
 
 #[test]
