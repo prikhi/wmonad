@@ -1,12 +1,13 @@
 //! Child processes and waits on file descriptors.
 
 use std::ffi::OsStr;
-use std::io;
+use std::io::{self, ErrorKind};
 use std::process::{Child, Command, ExitStatus, Output};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fd::AsFd;
+use rustix::process::Signal;
 
 /// The environment variables a command from [`cleared_command`] keeps.
 ///
@@ -98,6 +99,78 @@ impl Running {
         self.exited()
     }
 
+    /// Send `signal` to the child.
+    ///
+    /// # Errors
+    ///
+    /// If the child was already waited for, or sending the signal fails.
+    pub fn signal(&mut self, signal: Signal) -> io::Result<()> {
+        let pid = self.pid()?;
+        rustix::process::kill_process(pid, signal).map_err(io::Error::from)
+    }
+
+    /// Send `signal` to the child, and wait up to `wait` until the
+    /// child's main thread has run the signal's handler and sleeps
+    /// again, or the child has exited.
+    ///
+    /// The kernel gives a signal sent to a process to its main thread
+    /// when that thread can take it, as a sleeping thread can. While
+    /// the first of two sends of one signal is pending, the second
+    /// merges into it. While its handler runs, another thread can take
+    /// the second. A wait between the two sends prevents both.
+    ///
+    /// A read of the child's status can find the signal clear just
+    /// before the kernel blocks it for the handler. So the wait ends
+    /// only at a later read that finds it clear with the main thread
+    /// asleep, which it is only once the handler has returned.
+    ///
+    /// # Errors
+    ///
+    /// If sending the signal fails, the status has no state or mask, or
+    /// the deadline passes, with the last status read.
+    pub fn signal_handled(&mut self, signal: Signal, wait: Duration) -> io::Result<()> {
+        let path = format!("/proc/{}/status", self.pid()?.as_raw_nonzero());
+        self.signal(signal)?;
+        let deadline = Instant::now() + wait;
+        let mut cleared = false;
+        loop {
+            // A child that the test reaped has no status at all.
+            let Ok(status) = std::fs::read_to_string(&path) else {
+                return Ok(());
+            };
+            let read = signal_read(&status, signal.as_raw()).ok_or_else(|| {
+                io::Error::new(
+                    ErrorKind::InvalidData,
+                    format!("no state or mask in {status:?}"),
+                )
+            })?;
+            if read.gone || (cleared && read.clear && read.asleep) {
+                return Ok(());
+            }
+            cleared |= read.clear;
+            if Instant::now() >= deadline {
+                return Err(io::Error::new(
+                    ErrorKind::TimedOut,
+                    format!("the handler had not run after {wait:?}; the last status: {status:?}"),
+                ));
+            }
+            std::thread::yield_now();
+        }
+    }
+
+    /// The child's pid.
+    ///
+    /// # Errors
+    ///
+    /// If the child was already waited for.
+    fn pid(&self) -> io::Result<rustix::process::Pid> {
+        let Some(child) = self.0.as_ref() else {
+            return Err(io::Error::other("already waited for"));
+        };
+        let pid = i32::try_from(child.id()).map_err(io::Error::other)?;
+        rustix::process::Pid::from_raw(pid).ok_or_else(|| io::Error::other("the child has no pid"))
+    }
+
     /// The child's stdout, if it was piped and not taken already.
     pub fn take_stdout(&mut self) -> Option<std::process::ChildStdout> {
         self.0.as_mut().and_then(|child| child.stdout.take())
@@ -124,6 +197,57 @@ impl Drop for Running {
             child.wait().ok();
         }
     }
+}
+
+/// The hexadecimal mask on the line `name` of `status`, the text of a
+/// `/proc/<pid>/status` file, such as `SigIgn`. Signal `N` is bit
+/// `N - 1`. None when the line is missing or its value is not
+/// hexadecimal.
+#[must_use]
+pub fn status_mask(status: &str, name: &str) -> Option<u64> {
+    status.lines().find_map(|line| {
+        u64::from_str_radix(line.strip_prefix(name)?.strip_prefix(':')?.trim(), 16).ok()
+    })
+}
+
+/// What one read of a `/proc/<pid>/status` file says about one signal
+/// and the process's main thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SignalRead {
+    /// The signal is neither pending, for the main thread or for the
+    /// process, nor blocked by the main thread, as it is while the main
+    /// thread runs its handler.
+    pub clear: bool,
+    /// The main thread sleeps: its state is `S`.
+    pub asleep: bool,
+    /// The process has exited: its state is `Z` or `X`.
+    pub gone: bool,
+}
+
+/// What `status`, the text of a `/proc/<pid>/status` file, says about
+/// `signal`. None when the state or a mask is missing.
+#[must_use]
+pub fn signal_read(status: &str, signal: i32) -> Option<SignalRead> {
+    let state = status
+        .lines()
+        .find_map(|line| line.strip_prefix("State:"))?
+        .trim_start()
+        .chars()
+        .next()?;
+    let bit = u32::try_from(signal - 1)
+        .ok()
+        .and_then(|shift| 1_u64.checked_shl(shift))?;
+    let held = ["SigPnd", "ShdPnd", "SigBlk"]
+        .into_iter()
+        .map(|name| status_mask(status, name))
+        .collect::<Option<Vec<u64>>>()?
+        .into_iter()
+        .any(|mask| mask & bit != 0);
+    Some(SignalRead {
+        clear: !held,
+        asleep: state == 'S',
+        gone: matches!(state, 'Z' | 'X'),
+    })
 }
 
 /// Wait up to `wait` for `fd` to be ready, and say whether it is: it has

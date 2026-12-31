@@ -10,13 +10,13 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use rustix::fd::OwnedFd;
-use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
+use rustix::fs::inotify::WatchFlags;
 use serde_json::Value;
 use tempfile::TempDir;
 use test_assert::{assert_ok, assert_one, hint};
 use wmonad_comp::headless::Headless;
 
-use crate::fs::make_dir;
+use crate::fs::{make_dir, watch_folder};
 use crate::process::readable;
 use crate::turns::until_filled;
 
@@ -52,9 +52,7 @@ impl WatchedRuntime {
         let runtime = tempfile::tempdir().expect("make the runtime folder");
         let dir = runtime.path().join("wmonad");
         make_dir(&dir, 0o700);
-        let watch = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).expect("inotify");
-        inotify::add_watch(&watch, &dir, WatchFlags::CREATE | WatchFlags::MOVED_TO)
-            .expect("watch the control folder");
+        let watch = watch_folder(&dir, WatchFlags::CREATE | WatchFlags::MOVED_TO);
         Self {
             runtime,
             dir,

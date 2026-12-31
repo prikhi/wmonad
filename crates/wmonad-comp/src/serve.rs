@@ -9,10 +9,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use smithay::reexports::calloop::generic::Generic;
-use smithay::reexports::calloop::{EventLoop, Interest, LoopHandle, Mode, PostAction};
+use smithay::reexports::calloop::{EventLoop, EventSource, Interest, LoopHandle, Mode, PostAction};
 use smithay::reexports::wayland_server::Display;
 use smithay::wayland::socket::ListeningSocketSource;
-use tracing::warn;
+use tracing::{info, warn};
 
 use crate::chords::ReservedChords;
 use crate::control::{self, ControlSocket};
@@ -63,15 +63,29 @@ pub(crate) struct Served {
 /// Give `session` the process's logging, start and supervise its WM, and
 /// serve it on `handle`: a new Wayland socket, its control socket and the
 /// display's client requests. `nested` says whether the session runs in a
-/// window on another one, which the WM is told. A failure of the Wayland
-/// socket or the display becomes the backend's error through `wayland`.
-pub(crate) fn serve<E: From<BackendError>>(
+/// window on another one, which the WM is told. `signals` is the source
+/// for SIGINT, SIGTERM and SIGHUP: the first of them ends the session
+/// through the teardown, as the quit chord does. A second one ends the
+/// process at once, with status 128 plus its number, before this loop
+/// sees it. A failure of the Wayland socket or the display becomes the
+/// backend's error through `wayland`.
+pub(crate) fn serve<E: From<BackendError>, S>(
     handle: &LoopHandle<'static, Session>,
     session: &mut Session,
     wiring: Wiring,
+    signals: S,
     nested: bool,
     wayland: fn(std::io::Error) -> E,
-) -> Result<Served, E> {
+) -> Result<Served, E>
+where
+    S: EventSource<Event = &'static str, Metadata = (), Ret = ()> + 'static,
+{
+    handle
+        .insert_source(signals, move |signal, (), state| {
+            info!(signal = %signal, "ending the session on a signal");
+            state.comp.loop_signal.stop();
+        })
+        .map_err(|e| BackendError::SignalSource(e.error))?;
     session.comp.log_filter = Some(wiring.log_filter);
     session.comp.log_hub = Some(wiring.log_hub);
     let socket =
@@ -110,7 +124,7 @@ pub(crate) fn serve<E: From<BackendError>>(
 }
 
 /// Run `session` on `event_loop` until the loop is stopped, by the quit
-/// chord, a quit request or the backend.
+/// chord, a quit request, a session-ending signal or the backend.
 pub(crate) fn run(
     event_loop: &mut EventLoop<'static, Session>,
     session: &mut Session,
