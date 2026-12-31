@@ -31,6 +31,7 @@ import WMonad.Core.Model.Tag (OutputId)
 import WMonad.Core.Model.Window (WindowId, WindowProps (WindowProps, propsAppId))
 import WMonad.Core.Pointer
 import WMonad.Core.Random (Seed (Seed))
+import WMonad.Protocol.Generated.Diagnostics qualified as D
 import WMonad.Protocol.Generated.Input qualified as I
 import WMonad.Protocol.Generated.Log qualified as L
 import WMonad.Protocol.Generated.Outputs qualified as O
@@ -502,9 +503,13 @@ throwingWarpDropped = do
     -- The rest of the answer goes out: the keyboard goes to window 2.
     [focus | S.CommandFocus focus <- second] @?= [I.Focus (Just 2) False]
     logRecords fake >>= (@?= 1)
-    -- Positive control: a warp that does not throw goes out with the same answer.
+    -- An error diagnostic names the warp as what threw.
+    [(D.diagnosticCode d, D.diagnosticSubject d) | S.CommandDiagnostic d <- second] @?= [(D.CodeStepThrew, Just "the answer's warp")]
+    -- Positive control: a warp that does not throw goes out with the same
+    -- answer, and no diagnostic.
     (_, warped) <- servedResult <$> answers middle
     warpsIn warped @?= [(330, 400)]
+    [d | S.CommandDiagnostic d <- warped] @?= []
 
 outputEventsServed :: Assertion
 outputEventsServed = do

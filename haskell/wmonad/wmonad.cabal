@@ -126,6 +126,7 @@ library runtime
     WMonad.Protocol.Generated.Windows
     WMonad.Protocol.Wire
     WMonad.Runtime.Console
+    WMonad.Runtime.Diagnostic
     WMonad.Runtime.Frame
     WMonad.Runtime.Hello
     WMonad.Runtime.Log

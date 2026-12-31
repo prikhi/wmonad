@@ -16,27 +16,29 @@ import Data.Word (Word32, Word64)
 import Effectful (runEff)
 import GHC.Stack (HasCallStack)
 import Numeric.Natural (Natural)
-import Test.Assert (assertAll, assertLength, assertMatch, assertMatch_, assertPredicate, matching, satisfying, throwsWhenForced, withDetail)
+import Test.Assert (assertAll, assertLength, assertMatch, assertMatch_, assertNothing, assertPredicate, matching, satisfying, throwsWhenForced, withDetail)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
-import WMonad.Core (Config (configBorders), Effect, Event (Event), EventKind (OutputConnected, Started, WindowChanged, WindowOpened), defaultConfig, savedState)
+import WMonad.Core (Config (configBorders), Effect, Event (Event), EventKind (OutputConnected, PointerClicked, PointerClickedOutput, PointerEntered, PointerEnteredOutput, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), defaultConfig, savedState)
 import WMonad.Core.Layout (Borders (Borders, bordersName, bordersPick), Framing (framingAlone), Rect (Rect))
-import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Warn), LogRecord (LogRecord, recordFields, recordLevel, recordMessage, recordTarget), Threshold (Off, Through), Value (TextValue, UIntValue, WindowValue), runLogW, targetText)
+import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Debug, Warn), LogRecord (LogRecord, recordFields, recordLevel, recordMessage, recordTarget), Threshold (Off, Through), Value (TextValue, UIntValue, WindowValue), runLogW, targetText)
 import WMonad.Core.Log qualified as CoreLog
 import WMonad.Core.Model (emptyModel)
 import WMonad.Core.Random (Seed (Seed))
 import WMonad.Core.Time (Time (Time))
 import WMonad.Protocol.Fixture.Sample (Choice (..))
+import WMonad.Protocol.Generated.Diagnostics qualified as D
 import WMonad.Protocol.Generated.Input qualified as I
 import WMonad.Protocol.Generated.Log qualified as L
 import WMonad.Protocol.Generated.Outputs qualified as O
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Protocol.Generated.Version qualified as Version
 import WMonad.Protocol.Wire (Since (since), toBytes)
+import WMonad.Runtime.Diagnostic (Code (CodeHelloRefused, CodeStepThrew, CodeWmExited), Diagnostic (diagnosticWhat), renderCode, stepThrew, whatCap)
 import WMonad.Runtime.Frame (FrameError (ZeroLength), encodeFrame, takeFrame)
 import WMonad.Runtime.Hello (Agreed (Agreed))
 import WMonad.Runtime.LogQueue (Placement (InBatch), batchCap, place, recordBudget, startPacking)
-import WMonad.Runtime.Manage (Gated (gatedKept, gatedLogged), ServeEnd (BadFrame, Closed, UnexpectedFrame), coreEvent, gateValues, serve, wireCommand, wireRecord)
+import WMonad.Runtime.Manage (Gated (gatedKept, gatedLogged), ServeEnd (BadFrame, Closed, UnexpectedFrame), coreEvent, gateValues, serve, stepName, wireCommand, wireRecord)
 import WMonad.Runtime.Run (chunkBudget, replySlots)
 import WMonad.Runtime.Socket (Chunks, newChunks, newReplies, offerChunk, repliesQueue, runQueuedSocket, runScriptedSocket, runScriptedSocketWithRoom)
 import WMonad.Test (outputNamed, plainProps, runUnlogged, window)
@@ -62,6 +64,12 @@ tests =
         , testCase "a step that throws a long error sends its record cut, with the length it had" longThrow
         , testCase "the steps after a dropped one start from the model before it" afterDropped
         , testCase "a cycle whose every step throws answers with the model as it stands" allThrow
+        , testCase "a compositor whose minor lacks diagnostics gets none, and one warning" olderCompositor
+        , testCase "a code shows as WMONAD and its number in four digits" codesRender
+        , testCase "a step's diagnostic carries its error cut to the cap" stepThrewCut
+        , testCase "each kind of step has a name of its own" stepNames
+        , testCase "a step's diagnostic is an error with the guard's code, naming the step and its error" stepThrewShape
+        , testCase "a failed spawn from the compositor reaches no step, with a debug record" spawnFailedDropped
         , testCase "frames split across reads, or sharing one, are each read" framesRead
         , testCase "serving ends on a closed socket, an unexpected frame or a bad one" ends
         , testCase "a flood of records is capped per batch and per cycle, and its drops are counted" flood
@@ -316,9 +324,9 @@ throwing = do
     end @?= Closed
     (commands, recs) <- assertMatch "the frames sent when a step throws" (matching "the answer, then a batch of records" (\case [Finish (S.ManageFinish 1 commands _), Batch (L.LogBatch recs 0 1)] -> Just (commands, recs); _ -> Nothing)) sent
     map (\r -> (L.logRecordLevel r, L.logRecordTarget r)) recs @?= [(L.LevelError, "wm.runtime")]
-    -- The second window's step threw, so the answer is the step before it.
-    commands @?= coreCommands config placedOne
-    assertLength "the commands of the step before the one that threw" 3 commands
+    -- The second window's step threw, so the answer is the step before
+    -- it, and an error diagnostic that names the step.
+    commands @?= coreCommands config placedOne <> [S.CommandDiagnostic (stepThrew "a window's opening" "ThrownWhenForced")]
 
 longThrow :: Assertion
 longThrow = do
@@ -335,7 +343,7 @@ longThrow = do
     before @?= 20000
     assertPredicate "the cut record's size" (satisfying "within a batch's budget for records" (<= recordBudget)) (ByteString.length (toBytes record))
     -- The message fits, so it is neither cut nor marked.
-    [name | L.LogField name _ <- L.logRecordFields record] @?= ["error", "error_bytes"]
+    [name | L.LogField name _ <- L.logRecordFields record] @?= ["error", "step", "error_bytes"]
   where
     fieldNamed name record = case [value | L.LogField field value <- L.logRecordFields record, field == name] of
         [value] -> value
@@ -345,7 +353,7 @@ overflowing :: Assertion
 overflowing = do
     let config = defaultConfig{configBorders = Borders{bordersName = bordersName (configBorders defaultConfig), bordersPick = \framing -> framingAlone framing || throw StackOverflow}}
     (end, sent) <- served config [cycleOf 1 5 [connected, opened 1, opened 2]]
-    (end, sent) @?= (Closed, [Finish (S.ManageFinish 1 (coreCommands config placedOne) (coreState config placedOne))])
+    (end, sent) @?= (Closed, [Finish (S.ManageFinish 1 (coreCommands config placedOne <> [S.CommandDiagnostic (stepThrew "a window's opening" "stack overflow")]) (coreState config placedOne))])
 
 afterDropped :: Assertion
 afterDropped = do
@@ -353,13 +361,83 @@ afterDropped = do
     -- without it, which places the first alone, as before.
     (_, sent) <- served crowdThrows [cycleOf 1 5 [connected, opened 1, opened 2, closed 2, opened 3]]
     commands <- assertMatch "the frames sent after a dropped step" (matching "one answer" (\case [Finish (S.ManageFinish 1 commands _)] -> Just commands; _ -> Nothing)) sent
-    commands @?= coreCommands crowdThrows placedOne
+    -- Both openings of a second window threw: one diagnostic each, oldest first.
+    commands @?= coreCommands crowdThrows placedOne <> replicate 2 (S.CommandDiagnostic (stepThrew "a window's opening" "ThrownWhenForced"))
 
 allThrow :: Assertion
 allThrow = do
     (_, sent) <- served crowdThrows [cycleOf 1 5 [connected, opened 1], cycleOf 2 5 [opened 2]]
     -- The step threw, so the model and its state are those of the cycle before.
-    drop 1 sent @?= [Finish (S.ManageFinish 2 (coreCommands crowdThrows placedOne) Nothing)]
+    drop 1 sent @?= [Finish (S.ManageFinish 2 (coreCommands crowdThrows placedOne <> [S.CommandDiagnostic (stepThrew "a window's opening" "ThrownWhenForced")]) Nothing)]
+
+olderCompositor :: Assertion
+olderCompositor = do
+    let older = Agreed Version.major (since (S.CommandDiagnostic (stepThrew "" "")) - 1) sessionStart
+    (_, raw) <- runEff (runScriptedSocket [warnings 1, cycleOf 1 5 [connected, opened 1, opened 2]] (serve crowdThrows older ""))
+    (commands, recs) <- assertMatch "the frames sent to an older compositor when a step throws" (matching "the answer, then a batch of records" (\case [Finish (S.ManageFinish 1 commands _), Batch (L.LogBatch recs 0 1)] -> Just (commands, recs); _ -> Nothing)) (map decodeSent raw)
+    -- The answer holds the step before the throw, and no diagnostic.
+    commands @?= coreCommands crowdThrows placedOne
+    -- The throw's error record, then the gate's one warning.
+    map L.logRecordMessage recs @?= ["an event's step threw; it is dropped", "the compositor's protocol version lacks a value the WM made; it is not sent"]
+    -- Positive control: at the minor that has diagnostics, the answer carries one.
+    (_, current) <- served crowdThrows [warnings 1, cycleOf 1 5 [connected, opened 1, opened 2]]
+    assertMatch_ "the answer at the current minor" (matching "an answer that ends in a diagnostic" (\case Finish (S.ManageFinish 1 cs _) : _ | S.CommandDiagnostic _ <- last cs -> Just (); _ -> Nothing)) current
+
+stepThrewShape :: Assertion
+stepThrewShape = do
+    let d = stepThrew "a window's opening" "boom"
+    (D.diagnosticCode d, D.diagnosticSeverity d, D.diagnosticSubject d, D.diagnosticLocation d, D.diagnosticOutput d)
+        @?= (CodeStepThrew, D.SeverityError, Just "a window's opening", Nothing, Nothing)
+    D.diagnosticWhat d @?= "The WM's step for a window's opening threw, so the WM dropped it and went on without it: boom"
+    assertPredicate "the next step" (satisfying "says to press mod+q" ("press mod+q" `Text.isInfixOf`)) (D.diagnosticNext d)
+
+spawnFailedDropped :: Assertion
+spawnFailedDropped = do
+    let (event, made) = runLogW (Filter (Through Debug) []) (coreEvent (Time 5) (S.EventSpawnFailed (D.SpawnFailed "foot" "No such file")))
+    assertNothing "the core event of a failed spawn" event
+    map (\r -> (recordLevel r, targetText (recordTarget r))) made @?= [(Debug, "wm.runtime")]
+
+stepNames :: Assertion
+stepNames =
+    map stepName kinds
+        @?= [ "the session's start"
+            , "an output's connection"
+            , "a window's opening"
+            , "a window's closing"
+            , "a window's change"
+            , "the saved state's restore"
+            , "the pointer's entry into a window"
+            , "a click on a window"
+            , "the pointer's entry onto an output"
+            , "a click on an output"
+            ]
+  where
+    output = outputNamed "DP-1"
+    kinds =
+        [ Started (Seed 1)
+        , OutputConnected output (Rect 0 0 1 1)
+        , WindowOpened (window 1) (plainProps "w")
+        , WindowClosed (window 1)
+        , WindowChanged (window 1) (plainProps "w")
+        , StateRestored ""
+        , PointerEntered (window 1)
+        , PointerClicked (window 1)
+        , PointerEnteredOutput output
+        , PointerClickedOutput output
+        ]
+
+codesRender :: Assertion
+codesRender =
+    map renderCode [CodeStepThrew, CodeWmExited, CodeHelloRefused] @?= ["WMONAD-0000", "WMONAD-0001", "WMONAD-0002"]
+
+stepThrewCut :: Assertion
+stepThrewCut = do
+    let what = diagnosticWhat (stepThrew "a window's opening" (Text.replicate 20000 "x"))
+    -- The error's first whatCap characters, then the marker.
+    Text.takeEnd (whatCap + 3) what @?= Text.replicate whatCap "x" <> "..."
+    assertPredicate "the cut description" (satisfying "shorter than the error" ((< 20000) . Text.length)) what
+    -- Positive control: an error at the cap stays whole.
+    Text.takeEnd whatCap (diagnosticWhat (stepThrew "s" (Text.replicate whatCap "y"))) @?= Text.replicate whatCap "y"
 
 framesRead :: Assertion
 framesRead = do
