@@ -135,7 +135,7 @@ supported protocols is drawn from the rows once the docs site exists
 wmonad advertises the newest version Smithay implements. Where that
 version needs something a backend cannot give, the backend offers the
 newest version it can give and logs why. For linux-dmabuf that version
-is 3, since versions 4 to 6 need a default feedback. Smithay fixes most
+is 3. Smithay fixes most
 versions in its code, so wmonad can lower one only where a constructor
 takes a version. It can never offer more than Smithay implements.
 
