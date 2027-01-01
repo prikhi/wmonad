@@ -30,6 +30,7 @@ use wmonad_proto::generated::session::{Command, Event, FRAME_CAP, ManageFinish, 
 use wmonad_proto::generated::windows::SetGeometry;
 use wmonad_proto::wire::Framed;
 use wmonad_test_support::binary::Binary;
+use wmonad_test_support::client::Client;
 use wmonad_test_support::clock::{Budget, EXIT_RESERVE, FakeClock, WAITS_BUDGET};
 use wmonad_test_support::control::{Control, Fixture, WatchedRuntime};
 use wmonad_test_support::fs::{held_fifo, make_dir, make_fifo, mode, watch_folder};
@@ -666,6 +667,30 @@ fn waits_binary_connect_waiting_returns_a_client_of_a_compositor_that_answers() 
     drop(client);
     server.join().expect("the server ran");
     assert!(version > 0, "the wl_compositor global's version: {version}");
+}
+
+#[test]
+fn waits_a_client_from_a_socket_has_seen_no_frames() {
+    let mut headless = Headless::new(1).expect("a headless compositor");
+    let (server, client_end) = UnixStream::pair().expect("a socket pair");
+    headless.insert_client(server).expect("the client taken");
+    let client = Client::from_socket(client_end, || {
+        headless
+            .dispatch()
+            .map_err(|err| std::io::Error::other(err.to_string()))
+    });
+    // The sync round trip brought the globals, but no frame was drawn.
+    assert!(
+        !client.seen().globals.is_empty(),
+        "the globals the sync round trip brought: {:?}",
+        client.seen().globals
+    );
+    assert_eq!(client.seen().frames, 0, "frames seen after from_socket");
+    assert!(
+        client.seen().frame_times.is_empty(),
+        "frame times seen after from_socket: {:?}",
+        client.seen().frame_times
+    );
 }
 
 #[test]
