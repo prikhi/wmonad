@@ -35,6 +35,7 @@ use wmonad_test_support::clock::{Budget, EXIT_RESERVE, FakeClock, WAITS_BUDGET};
 use wmonad_test_support::control::{Control, Fixture, WatchedRuntime};
 use wmonad_test_support::fs::{held_fifo, make_dir, make_fifo, mode, watch_folder};
 use wmonad_test_support::keys::{A, ENTER, Key, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
+use wmonad_test_support::panic::catching_place;
 use wmonad_test_support::process::{
     Running, SignalRead, TEST_TZ, blocked_in, cleared_command, polling, signal_read, status_mask,
     this_thread, timespec,
@@ -695,25 +696,15 @@ fn waits_a_client_from_a_socket_has_seen_no_frames() {
 
 #[test]
 fn a_client_from_a_socket_names_its_pump_failure_at_the_test_s_line() {
-    // nextest runs each test in a process of its own, so the hook is this
-    // test's alone.
-    let places: Arc<std::sync::Mutex<Option<(String, u32)>>> = Arc::default();
-    let heard = Arc::clone(&places);
-    panic::set_hook(Box::new(move |info| {
-        if let Some(at) = info.location() {
-            *heard.lock().expect("the places") = Some((at.file().to_owned(), at.line()));
-        }
-    }));
     let mut headless = Headless::new(1).expect("a headless compositor");
     let (server, client_end) = UnixStream::pair().expect("a socket pair");
     headless.insert_client(server).expect("the client taken");
     let here = line!();
-    let outcome = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+    let (outcome, place) = catching_place(|| {
         Client::from_socket(client_end, || {
             Err::<(), _>(std::io::Error::other("pump failed"))
         })
-    }));
-    let _hook = panic::take_hook();
+    });
     let end = line!();
     let message = panic_text(outcome);
     assert_contains!(
@@ -721,7 +712,6 @@ fn a_client_from_a_socket_names_its_pump_failure_at_the_test_s_line() {
         "the compositor's dispatch",
         &message
     );
-    let place = places.lock().expect("the places").clone();
     let (file, line) = assert_some!("the pump failure's place", place);
     assert_eq!(file, file!(), "where the pump failure was");
     assert_that!(

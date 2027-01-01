@@ -195,9 +195,8 @@ impl DmabufHandler for Comp {
 mod tests {
     use std::os::unix::ffi::OsStrExt as _;
     use std::os::unix::net::UnixStream;
-    use std::panic;
     use std::path::PathBuf;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     use rustix::fs::{FileType, makedev, stat};
     use smithay::backend::allocator::{Fourcc, Modifier};
@@ -206,6 +205,7 @@ mod tests {
         assert_that,
     };
     use wmonad_test_support::client::Client;
+    use wmonad_test_support::panic::catching_place;
 
     use super::{FallbackReason, ROW, default_feedback};
     use crate::clock::fake::FakeClock;
@@ -360,25 +360,14 @@ mod tests {
 
     #[test]
     fn warning_for_names_the_calling_test_when_no_warning_came() {
-        // nextest runs each test in a process of its own, so the hook is
-        // this test's alone.
-        let places: Arc<Mutex<Option<(String, u32)>>> = Arc::default();
-        let heard = Arc::clone(&places);
-        panic::set_hook(Box::new(move |info| {
-            if let Some(at) = info.location() {
-                *heard.lock().expect("the places") = Some((at.file().to_owned(), at.line()));
-            }
-        }));
         let here = line!();
-        let outcome = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        let (outcome, place) = catching_place(|| {
             // A render node builds the default feedback, so no warning
             // is logged and warning_for's assertion must fail.
             drop(warning_for(Ok(PathBuf::from("/dev/null"))));
-        }));
-        let _hook = panic::take_hook();
+        });
         let end = line!();
         assert_err!("warning_for with no warning to take", outcome);
-        let place = places.lock().expect("the places").clone();
         let (file, line) = assert_some!("the warning_for failure's place", place);
         assert_eq!(file, file!(), "where the warning_for failure was");
         assert_that!(
