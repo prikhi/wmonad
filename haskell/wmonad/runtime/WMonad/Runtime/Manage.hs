@@ -20,9 +20,11 @@ the code's slot, throws and runs past the budget apart. A slot whose
 failures of one kind reach the config's fault budget gets one warning
 diagnostic, and is quarantined: each step after it runs the stand-in in
 its place without running its code, after throws until the WM restarts,
-and after runs past the budget until the budget's window ends too. Any
-other step that throws or runs past the budget, and a step whose run with
-the stand-in fails too, is dropped with an error record and an error
+and after runs past the budget until the budget's window ends too. A run
+with a stand-in that fails in another slot's code counts for that slot,
+and runs again with that slot's stand-in added too. Any other step that
+throws or runs past the budget, and a step whose run fails in a
+stand-in's own code, is dropped with an error record and an error
 diagnostic that names it, and the cycle goes on from the model before
 it. A throw that blames no config code, or a step that the budget
 stopped outside config code, is dropped alone and never counts. The
