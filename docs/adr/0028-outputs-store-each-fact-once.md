@@ -258,5 +258,4 @@ from the numbers in use.
   its focus, by the rules the owner gave on #47. The tag that stands for
   a window is each asker's choice, as #295 ruled (#742).
 - 2026-12-31: the Consequences say the rule files' fix and ADR 0026's
-  rejection are done, each in a pull request of its own (this pull
-  request).
+  rejection are done, each in a pull request of its own (#763).

@@ -179,5 +179,4 @@ kept elsewhere.
   auto-merge. Corrected tango's default threshold to 1%, from its code
   (#16).
 - 2026-12-31: the Context cites `docs/agents/benchmarks.md`, where the
-  "Measuring" section of `docs/agents/testing.md` moved (this pull
-  request).
+  "Measuring" section of `docs/agents/testing.md` moved (#763).
