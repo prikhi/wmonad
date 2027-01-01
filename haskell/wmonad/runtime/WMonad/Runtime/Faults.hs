@@ -31,7 +31,7 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Word (Word32)
 import Numeric.Natural (Natural)
-import WMonad.Core (StandIn, standInFor)
+import WMonad.Core (StandIn, StandIns, standInFor, standsIn)
 import WMonad.Core.Budget (FaultBudget, faultBudgetFailures, faultBudgetWindow)
 import WMonad.Core.ConfigCode (Blame (blameSlot), Slot (LayoutSlot))
 import WMonad.Core.Model.Tag (TagId)
@@ -123,15 +123,15 @@ data Verdict
       Slotted !Blame !Slot !StandIn
     deriving stock (Show)
 
-{- | What a failure with this blame, if any, blames in a run of a step
-with these slots' stand-ins in place. A failure in one of those slots
-is its stand-in's own, so it blames none.
+{- | What a failure with this blame, if any, blames in an attempt at a
+step with the stock code in these places. A failure in one of those
+places is the stock code's own, so it blames none.
 -}
-verdict :: [Slot] -> Maybe Blame -> Verdict
+verdict :: StandIns -> Maybe Blame -> Verdict
 verdict standing = \case
     Nothing -> Unblamed
     Just by -> case blameSlot by of
         Just slot
-            | slot `elem` standing -> Unblamed
+            | standsIn standing slot -> Unblamed
             | Just standIn <- standInFor slot -> Slotted by slot standIn
         _ -> Uncounted by

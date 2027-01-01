@@ -25,8 +25,9 @@ import Data.Word (Word32)
 import GHC.Generics (Generic)
 
 {- | The longest one step may run, in milliseconds. A step that runs
-longer is stopped: it runs again with a stand-in in the place of the
-config code it was stopped in, or is dropped whole.
+longer is stopped. When it was stopped in the code of a layout or choice,
+it runs once more with the stock config in the place of all config code.
+Otherwise it is dropped whole.
 -}
 type StepBudget :: Type
 newtype StepBudget = StepBudget Word32

@@ -167,13 +167,13 @@ stoodInThrew step by slot standIn err =
     threwDiagnostic step (Just by) (slotText slot) ("The WM's step for " <> step <> " threw in the config code of " <> subjectText (blameSubject by) <> slotText slot <> ", so the WM ran the step again with " <> subjectText standIn <> " in its place: " <> cut err)
 
 {- | The error diagnostic for a step that ran past its time budget in the
-config code of a slot: the WM stopped it and ran it again with the slot's
-stand-in in its place. The code's subject and where it runs are the
-diagnostic's subject, as 'stoodInThrew' gives it, with the place the
-config made it.
+config code of a slot: the WM stopped it and tried it once more with the
+stock config in the place of all config code. The code's subject and
+where it runs are the diagnostic's subject, as 'stoodInThrew' gives it,
+with the place the config made it.
 -}
-stoodInOverBudget :: Text -> Blame -> Slot -> Subject -> StepBudget -> Diagnostic
-stoodInOverBudget step by slot standIn budget = overBudgetIn step (Just by) (slotText slot) budget ("so the WM stopped it and ran it again with " <> subjectText standIn <> " in its place.")
+stoodInOverBudget :: Text -> Blame -> Slot -> StepBudget -> Diagnostic
+stoodInOverBudget step by slot budget = overBudgetIn step (Just by) (slotText slot) budget "so the WM stopped it and tried the step once more with the stock config in the place of all config code: the stock tall layout for each layout, and the default choice of its kind for each choice."
 
 {- | Where a slot's code runs, as a user reads it after the code's
 subject: a layout's place in the config's list and its tag. A choice's

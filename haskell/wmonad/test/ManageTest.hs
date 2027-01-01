@@ -24,7 +24,7 @@ import Numeric.Natural (Natural)
 import Test.Assert (assertAll, assertContains, assertDistinct, assertElem, assertJust, assertLeft, assertLength, assertMatch, assertMatch_, assertNotContains, assertNothing, assertPredicate, assertRight, matching, satisfying, throwsWhenForced, withDetail)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
-import WMonad.Core (Config (configBorders, configFaultBudget, configFocusStyle, configLayouts, configStepBudget, configTags, configWarp), Effect, Event (Event), EventKind (OutputConnected, PointerClicked, PointerClickedOutput, PointerEntered, PointerEnteredOutput, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), defaultConfig, savedState, withStandIns)
+import WMonad.Core (Config (configBorders, configFaultBudget, configFocusStyle, configLayouts, configStepBudget, configTags, configWarp), Effect, Event (Event), EventKind (OutputConnected, PointerClicked, PointerClickedOutput, PointerEntered, PointerEnteredOutput, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), StandIns (EveryStandIn), defaultConfig, placeStandIns, savedState, withStandIns)
 import WMonad.Core.Budget (FaultBudgetError (FaultBudgetNoFailures, FaultBudgetNoWindow), StepBudget, StepBudgetError (StepBudgetZero), defaultFaultBudget, defaultStepBudget, faultBudget, faultBudgetFailures, faultBudgetWindow, stepBudget, stepBudgetMillis)
 import WMonad.Core.ChoiceName (mkChoiceName)
 import WMonad.Core.ConfigCode (Blame (Blame, blameLocation, blameSlot, blameSubject), Blamed (blamedBy), ChoiceKind (BordersChoice, FocusStyleChoice), Slot (ChoiceSlot, LayoutSlot), StepTimeout (StepTimeout), Subject (ChoiceSubject, LayoutSubject), timedOut)
@@ -53,7 +53,7 @@ import WMonad.Runtime.LogQueue (Placement (InBatch), batchCap, place, recordBudg
 import WMonad.Runtime.Manage (Gated (gatedKept, gatedLogged), ServeEnd (BadFrame, Closed, UnexpectedFrame), coreEvent, gateValues, serve, stepName, wireCommand, wireRecord)
 import WMonad.Runtime.Run (chunkBudget, replySlots)
 import WMonad.Runtime.Socket (Chunks, newChunks, newReplies, offerChunk, repliesQueue, runQueuedSocket, runScriptedSocket, runScriptedSocketWithRoom)
-import WMonad.Runtime.StepTimer (Budgeted (Ended, PastBudget), budgetMicros, runStepsAs, runStepsTaking, withinBudget)
+import WMonad.Runtime.StepTimer (Budgeted (Ended, PastBudget), budgetMicros, runStepsAs, runStepsScripted, runStepsTaking, withinBudget)
 import WMonad.Test (blamedOf, firstTagOf, madeAt, outputNamed, plainProps, runUnlogged, tagNamed, tiling, valid, window)
 import WMonad.Test.Deadline (withinDeadline)
 import WMonad.Test.FakeCompositor (WmFrame (WmBatch, WmFinish), wmFrame)
@@ -96,6 +96,8 @@ tests =
             [ testCase "a step that passes its budget in a choice runs again with its stand-in, naming the choice and the place the config made it" choicePastBudget
             , testCase "a step that passes its budget in a layout runs again with tall, naming the layout and the place the config made it" layoutPastBudget
             , testCase "a step whose layout throws runs again with tall, naming the layout by the name named gives it and the place the config made it" layoutThrows
+            , testCase "a step past its budget in a layout runs once more with the stock config: a choice that would throw runs no code, and only the layout counts" pastBudgetStocksAll
+            , testCase "a step whose attempt with the stock config passes its budget too is dropped, with no attempt after it" stockAttemptPastBudget
             , testCase "a choice's steps past the budget count toward its fault budget, and its tenth spends it" pastBudgetSpendsFaultBudget
             , testCase "a slot quarantined for steps past the budget runs its code again once the window of the first ends" overrunQuarantineEnds
             , testCase "a step past its budget outside config code is dropped, blaming none and never counted" pastBudgetOutsideConfigCode
@@ -250,6 +252,14 @@ cycleOf seq_ now events = encodeFrame (S.ManageStart (fromIntegral seq_) (fromIn
 -- | What 'serve' sent, as frames, and how it ended, with every step taking no time.
 served :: Config -> [ByteString] -> IO (ServeEnd, [Sent])
 served = servedTaking 0
+
+{- | What 'serve' sent, as frames, and how it ended, with each step given
+the next outcome of the script ('runStepsScripted').
+-}
+servedScripted :: [Budgeted ()] -> Config -> [ByteString] -> IO (ServeEnd, [Sent])
+servedScripted script config bytes = do
+    (end, sent) <- runEff (runScriptedSocket bytes (runStepsScripted script (serve config agreed "")))
+    pure (end, map decodeSent sent)
 
 -- | What 'serve' sent, as frames, and how it ended, with every step taking this many milliseconds.
 servedTaking :: Word32 -> Config -> [ByteString] -> IO (ServeEnd, [Sent])
@@ -629,12 +639,12 @@ stoodInShape = do
     let gridSlot = LayoutSlot (firstTagOf "DP-1") 1
         grid = Blame{blameSubject = LayoutSubject (valid (mkLayoutName "grid")), blameLocation = Nothing, blameSlot = Just gridSlot}
     D.diagnosticSubject (stoodInThrew "a window's opening" grid gridSlot tallSubject "boom") @?= Just "the layout \"grid\" (number 2 in the config's layouts) on tag \"1\" of output \"DP-1\""
-    D.diagnosticSubject (stoodInOverBudget "a window's opening" grid gridSlot tallSubject (budgetOf 50)) @?= Just "the layout \"grid\" (number 2 in the config's layouts) on tag \"1\" of output \"DP-1\""
+    D.diagnosticSubject (stoodInOverBudget "a window's opening" grid gridSlot (budgetOf 50)) @?= Just "the layout \"grid\" (number 2 in the config's layouts) on tag \"1\" of output \"DP-1\""
     says (D.diagnosticWhat (stoodInThrew "a window's opening" grid gridSlot tallSubject "boom")) ["threw in the config code of the layout \"grid\" (number 2 in the config's layouts) on tag \"1\" of output \"DP-1\", so the WM ran the step again with the layout \"tall\" in its place: boom"]
-    let over = stoodInOverBudget "a window's opening" smartAtWmonadHs (ChoiceSlot BordersChoice) smartSubject (budgetOf 50)
+    let over = stoodInOverBudget "a window's opening" smartAtWmonadHs (ChoiceSlot BordersChoice) (budgetOf 50)
     (D.diagnosticCode over, D.diagnosticSeverity over, D.diagnosticSubject over, D.diagnosticLocation over) @?= (CodeStepOverBudget, D.SeverityError, Just "the borders choice \"smart\"", Just (L.LogLocation "wmonad.hs" 12))
-    says (D.diagnosticWhat over) ["time budget of 50ms in the config code of the borders choice \"smart\", so the WM stopped it and ran it again with the borders choice \"smart\" in its place."]
-    says (D.diagnosticWhat (stoodInOverBudget "a window's opening" grid gridSlot tallSubject (budgetOf 50))) ["in the config code of the layout \"grid\" (number 2 in the config's layouts) on tag \"1\" of output \"DP-1\", so the WM stopped it"]
+    D.diagnosticWhat over @?= "The WM's step for a window's opening ran past its time budget of 50ms in the config code of the borders choice \"smart\", so the WM stopped it and tried the step once more with the stock config in the place of all config code: the stock tall layout for each layout, and the default choice of its kind for each choice."
+    says (D.diagnosticWhat (stoodInOverBudget "a window's opening" grid gridSlot (budgetOf 50))) ["in the config code of the layout \"grid\" (number 2 in the config's layouts) on tag \"1\" of output \"DP-1\", so the WM stopped it"]
 
 {- | The square throws, so the step runs again with tall, and the crowded
 borders overflow the stack in that run: a failure that blames no config
@@ -1043,7 +1053,7 @@ choicePastBudget = do
     -- The budget is passed in the borders that 'withBordersPick' makes, as
     -- the throw is, so the step ran again with the default borders.
     by <- crowdBlame crowdThrows
-    commands @?= coreCommands (bordersStoodIn config) placedTwo <> [S.CommandDiagnostic (stoodInOverBudget "a window's opening" by (ChoiceSlot BordersChoice) smartSubject (budgetOf 1000))]
+    commands @?= coreCommands (placeStandIns EveryStandIn config) placedTwo <> [S.CommandDiagnostic (stoodInOverBudget "a window's opening" by (ChoiceSlot BordersChoice) (budgetOf 1000))]
 
 pastConfigBudget :: Assertion
 pastConfigBudget = do
@@ -1316,7 +1326,7 @@ slotsListApart = do
         grid slot = Blame{blameSubject = LayoutSubject (valid (mkLayoutName "grid")), blameLocation = Just (CoreLog.Location "wmonad.hs" 20), blameSlot = Just slot}
         spent slot = faultBudgetSpent (grid slot) slot tallSubject
         stoodIn slot = stoodInThrew "a window's opening" (grid slot) slot tallSubject "boom"
-        over slot = stoodInOverBudget "a window's opening" (grid slot) slot tallSubject (budgetOf 50)
+        over slot = stoodInOverBudget "a window's opening" (grid slot) slot (budgetOf 50)
     assertDistinct "the ring keys of both kinds of quarantine on each slot" [ringKey (spent slot failure defaultFaultBudget) | slot <- slots, failure <- [Threw, RanOver]]
     assertDistinct "the ring keys of the slots' stand-in errors" (map (ringKey . stoodIn) slots)
     assertDistinct "the ring keys of the slots' stand-in errors past the budget" (map (ringKey . over) slots)
@@ -1456,7 +1466,7 @@ layoutPastBudget = do
     location <- assertMatch "the answer's diagnostic" (matching "one, with a place" (\case [S.CommandDiagnostic D.Diagnostic{D.diagnosticLocation = Just at}] -> Just at; _ -> Nothing)) (drop (length (coreCommands (withStandIns [squareSlot] config) placedTwo)) commands)
     assertPredicate "the file of the place" (satisfying "this test's" ("ManageTest.hs" `Text.isSuffixOf`)) (L.logLocationFile location)
     let by = Blame{blameSubject = LayoutSubject name, blameLocation = Just (CoreLog.Location (L.logLocationFile location) line), blameSlot = Just squareSlot}
-    commands @?= coreCommands (withStandIns [squareSlot] config) placedTwo <> [S.CommandDiagnostic (stoodInOverBudget "a window's opening" by squareSlot tallSubject (budgetOf 1000))]
+    commands @?= coreCommands (placeStandIns EveryStandIn config) placedTwo <> [S.CommandDiagnostic (stoodInOverBudget "a window's opening" by squareSlot (budgetOf 1000))]
 
 {- | A layout that throws once two windows share its tag, under the name
 'named' gives it: the fixture of a throw in a layout. The second window's
@@ -1474,6 +1484,56 @@ layoutThrows = do
     location <- assertMatch "the answer's diagnostic" (matching "one, with a place" (\case [S.CommandDiagnostic D.Diagnostic{D.diagnosticLocation = Just at}] -> Just at; _ -> Nothing)) (drop (length (coreCommands (withStandIns [squareSlot] config) placedTwo)) commands)
     let by = Blame{blameSubject = LayoutSubject grid, blameLocation = Just (CoreLog.Location (L.logLocationFile location) line), blameSlot = Just squareSlot}
     commands @?= coreCommands (withStandIns [squareSlot] config) placedTwo <> [S.CommandDiagnostic (stoodInThrew "a window's opening" by squareSlot tallSubject "arithmetic overflow")]
+
+{- | The slow layout passes its budget at the second window, and the
+crowded borders would throw there. The step runs once more with the
+stock config, so the borders' code does not run in it: the one failure
+is the layout's. A fault budget of one failure quarantines the layout
+alone. At the third window, in the next cycle, the stock tall layout runs
+in the layout's place, and the borders run, throw and count.
+-}
+pastBudgetStocksAll :: Assertion
+pastBudgetStocksAll = do
+    let name = valid (mkLayoutName "slow")
+        (slow, line) = madeAt (layout name Tiles (\_ rect n -> if n > 1 then pastBudget else replicate n rect))
+        once = valid (faultBudget 1 60_000)
+        config = crowdThrows{configLayouts = slow :| [], configStepBudget = budgetOf 1000, configFaultBudget = once}
+    (end, sent) <- servedAs config [cycleOf 1 5 [connected, opened 1, opened 2], cycleOf 2 10 [opened 3]]
+    end @?= Closed
+    (first, second) <- assertMatch "the answers sent" (matching "two answers" (\case [one, two] -> Just (one, two); _ -> Nothing)) [f | Finish f <- sent]
+    location <- assertMatch "the first answer's diagnostics" (matching "a first one, with a place" (\case D.Diagnostic{D.diagnosticLocation = Just at} : _ -> Just at; _ -> Nothing)) (diagnosticsIn first)
+    bordersBy <- crowdBlame config
+    let slowBy = Blame{blameSubject = LayoutSubject name, blameLocation = Just (CoreLog.Location (L.logLocationFile location) line), blameSlot = Just squareSlot}
+    diagnosticsIn first @?= [stoodInOverBudget "a window's opening" slowBy squareSlot (budgetOf 1000), faultBudgetSpent slowBy squareSlot tallSubject RanOver once]
+    [c | c <- S.manageFinishCommands first, not (isDiagnostic c)] @?= coreCommands (placeStandIns EveryStandIn config) placedTwo
+    diagnosticsIn second @?= [stoodInThrew "a window's opening" bordersBy (ChoiceSlot BordersChoice) smartSubject "ThrownWhenForced", faultBudgetSpent bordersBy (ChoiceSlot BordersChoice) smartSubject Threw once]
+    [c | c <- S.manageFinishCommands second, not (isDiagnostic c)] @?= coreCommands (withStandIns [squareSlot, ChoiceSlot BordersChoice] config) (placedTwo <> openings [3])
+  where
+    isDiagnostic = \case
+        S.CommandDiagnostic _ -> True
+        _ -> False
+
+{- | Under load the stock tall layout passes its budget at the second
+window, and passes it again in the step's attempt with the stock config.
+The WM tries the step no more: it drops it, blaming no config code, and
+the answer places the first window alone.
+-}
+stockAttemptPastBudget :: Assertion
+stockAttemptPastBudget = do
+    let tallBy = Blame{blameSubject = tallSubject, blameLocation = Nothing, blameSlot = Just squareSlot}
+        config = defaultConfig{configStepBudget = budgetOf 1000}
+        -- The connection and the first opening run. Both attempts at the
+        -- second opening pass the budget. Each step after them runs.
+        script = [Ended (), Ended (), PastBudget (Just tallBy), PastBudget (Just tallBy)]
+    (end, sent) <- servedScripted script config [cycleOf 1 5 [connected, opened 1, opened 2]]
+    end @?= Closed
+    finish <- assertMatch "the answers sent" (matching "one answer" (\case [answer] -> Just answer; _ -> Nothing)) [f | Finish f <- sent]
+    diagnosticsIn finish @?= [stoodInOverBudget "a window's opening" tallBy squareSlot (budgetOf 1000), stepOverBudget "a window's opening" Nothing (budgetOf 1000)]
+    [c | c <- S.manageFinishCommands finish, not (isDiagnostic c)] @?= coreCommands config placedOne
+  where
+    isDiagnostic = \case
+        S.CommandDiagnostic _ -> True
+        _ -> False
 
 {- | Borders that pass the budget once a second window shares the screen:
 each opening after the first runs past the budget, runs again with the

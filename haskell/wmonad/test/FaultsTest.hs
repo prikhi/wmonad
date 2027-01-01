@@ -12,7 +12,7 @@ module FaultsTest (tests) where
 import Test.Assert (assertMatch_, matching)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
-import WMonad.Core (StandIn (standInSubject))
+import WMonad.Core (StandIn (standInSubject), StandIns (EveryStandIn, StandInsFor))
 import WMonad.Core.Budget (defaultFaultBudget)
 import WMonad.Core.ChoiceName (mkChoiceName)
 import WMonad.Core.ConfigCode (Blame (Blame, blameLocation, blameSlot, blameSubject), ChoiceKind (BordersChoice, RatioEdgeChoice), Slot (ChoiceSlot, LayoutSlot), Subject (ChoiceSubject, LayoutSubject))
@@ -102,12 +102,18 @@ verdicts :: Assertion
 verdicts = do
     let layoutBlame slot = Blame{blameSubject = LayoutSubject (valid (mkLayoutName "grid")), blameLocation = Nothing, blameSlot = slot}
         choiceBlame kind = Blame{blameSubject = ChoiceSubject kind (valid (mkChoiceName "picky")), blameLocation = Nothing, blameSlot = Just (ChoiceSlot kind)}
-    assertMatch_ "the verdict on a failure that blames no code" (matching "unblamed" (\case Unblamed -> Just (); _ -> Nothing)) (verdict [] Nothing)
-    assertMatch_ "the verdict on a layout's throw in its slot" (matching "the slot, with the layout tall in its place" (\case Slotted _ slot standIn | slot == first, standInSubject standIn == LayoutSubject (valid (mkLayoutName "tall")) -> Just (); _ -> Nothing)) (verdict [] (Just (layoutBlame (Just first))))
-    assertMatch_ "the verdict on a borders choice's throw" (matching "its kind's slot" (\case Slotted _ (ChoiceSlot BordersChoice) _ -> Just (); _ -> Nothing)) (verdict [first] (Just (choiceBlame BordersChoice)))
+    assertMatch_ "the verdict on a failure that blames no code" (matching "unblamed" (\case Unblamed -> Just (); _ -> Nothing)) (verdict (StandInsFor []) Nothing)
+    assertMatch_ "the verdict on a layout's throw in its slot" (matching "the slot, with the layout tall in its place" (\case Slotted _ slot standIn | slot == first, standInSubject standIn == LayoutSubject (valid (mkLayoutName "tall")) -> Just (); _ -> Nothing)) (verdict (StandInsFor []) (Just (layoutBlame (Just first))))
+    assertMatch_ "the verdict on a borders choice's throw" (matching "its kind's slot" (\case Slotted _ (ChoiceSlot BordersChoice) _ -> Just (); _ -> Nothing)) (verdict (StandInsFor [first]) (Just (choiceBlame BordersChoice)))
     -- A failure in a slot whose stand-in is in place is the stand-in's own: it blames none.
-    assertMatch_ "the verdict on a failure in a slot stood in for" (matching "unblamed" (\case Unblamed -> Just (); _ -> Nothing)) (verdict [first] (Just (layoutBlame (Just first))))
-    assertMatch_ "the verdict on a choice's failure with its stand-in in place" (matching "unblamed" (\case Unblamed -> Just (); _ -> Nothing)) (verdict [ChoiceSlot BordersChoice] (Just (choiceBlame BordersChoice)))
+    assertMatch_ "the verdict on a failure in a slot stood in for" (matching "unblamed" (\case Unblamed -> Just (); _ -> Nothing)) (verdict (StandInsFor [first]) (Just (layoutBlame (Just first))))
+    assertMatch_ "the verdict on a choice's failure with its stand-in in place" (matching "unblamed" (\case Unblamed -> Just (); _ -> Nothing)) (verdict (StandInsFor [ChoiceSlot BordersChoice]) (Just (choiceBlame BordersChoice)))
+    -- In the attempt with the stock config, a failure of any layout or
+    -- choice that has stock code is the stock code's own: it blames none.
+    assertMatch_ "the verdict on a layout's failure with the stock config in place" (matching "unblamed" (\case Unblamed -> Just (); _ -> Nothing)) (verdict EveryStandIn (Just (layoutBlame (Just first))))
+    assertMatch_ "the verdict on a choice's failure with the stock config in place" (matching "unblamed" (\case Unblamed -> Just (); _ -> Nothing)) (verdict EveryStandIn (Just (choiceBlame BordersChoice)))
     -- A choice with no stand-in, and a layout run outside any slot, are named and never counted.
-    assertMatch_ "the verdict on a ratio edge's throw" (matching "uncounted" (\case Uncounted _ -> Just (); _ -> Nothing)) (verdict [] (Just (choiceBlame RatioEdgeChoice)))
-    assertMatch_ "the verdict on a layout's throw outside a slot" (matching "uncounted" (\case Uncounted _ -> Just (); _ -> Nothing)) (verdict [] (Just (layoutBlame Nothing)))
+    assertMatch_ "the verdict on a ratio edge's throw" (matching "uncounted" (\case Uncounted _ -> Just (); _ -> Nothing)) (verdict (StandInsFor []) (Just (choiceBlame RatioEdgeChoice)))
+    assertMatch_ "the verdict on a layout's throw outside a slot" (matching "uncounted" (\case Uncounted _ -> Just (); _ -> Nothing)) (verdict (StandInsFor []) (Just (layoutBlame Nothing)))
+    -- A choice that a command takes runs as it is with the stock config too.
+    assertMatch_ "the verdict on a ratio edge's throw with the stock config in place" (matching "uncounted" (\case Uncounted _ -> Just (); _ -> Nothing)) (verdict EveryStandIn (Just (choiceBlame RatioEdgeChoice)))

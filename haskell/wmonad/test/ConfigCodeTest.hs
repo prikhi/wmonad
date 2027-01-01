@@ -19,7 +19,7 @@ import GHC.Stack (callStack)
 import Test.Assert (assertContains, assertDoesNotThrow_, assertEndsWith, assertJust, assertLeft, assertNothing, withDetail)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
-import WMonad.Core (Config (configArrival, configBorders, configConnection, configDeparture, configFocusStyle, configLanding, configLayouts, configOutputOrder, configRefocus, configStandIns, configViewOrder, configWarp), Event (Event), EventKind (OutputConnected, WindowOpened), StandIn (standInSubject), commands, configHoldsNoRawFunctions, defaultConfig, standInFor, withStandIns)
+import WMonad.Core (Config (configArrival, configBorders, configConnection, configDeparture, configFocusStyle, configLanding, configLayouts, configOutputOrder, configRefocus, configStandIns, configViewOrder, configWarp), Event (Event), EventKind (OutputConnected, WindowOpened), StandIn (standInSubject), StandIns (EveryStandIn, StandInsFor), commands, configHoldsNoRawFunctions, defaultConfig, placeStandIns, standInFor, withStandIns)
 import WMonad.Core.ChoiceName (mkChoiceName)
 import WMonad.Core.ConfigCode
 import WMonad.Core.Layout (Framing (Framing, framingAlone, framingFullscreen, framingOutputs), Rect (Rect), Shape (Tiles), alwaysBorders, arrange, borders, bordersName, bordersPick, layout, mirror, mkLayoutName, named, tall)
@@ -171,6 +171,8 @@ layoutSlots = do
     commands (withStandIns [LayoutSlot tag 1] config) second @?= commands config model
     stillThrown <- blamedOf (commands (withStandIns [LayoutSlot tag 0] config) second) (foldr seq ())
     slotOf stillThrown @?= Just (Just (LayoutSlot tag 1))
+    -- The stock config puts tall in the place of every layout.
+    commands (placeStandIns EveryStandIn config) second @?= commands config model
     -- A layout run outside a tag's slot, as 'arrange' runs it, names none.
     outside <- assertJust "the blame of the layout run alone" =<< blamedOf (arrange thirds (tiling 0.5 1) (Rect 0 0 100 100) [1 .. 3 :: Int]) forceRects
     assertNothing "the slot of the layout run alone" (blameSlot (blamedBy outside))
@@ -214,7 +216,10 @@ choiceStandIns = do
         fmap standInSubject (standInFor (ChoiceSlot kind)) @?= Just (ChoiceSubject kind stock)
     -- Stand-ins of several kinds all take their places, and none leaves a layout slot.
     names (withStandIns (map ChoiceSlot held) other) @?= names defaultConfig
-    configStandIns (withStandIns (map ChoiceSlot held) other) @?= []
+    configStandIns (withStandIns (map ChoiceSlot held) other) @?= StandInsFor []
+    -- The stock config puts the default config's choice of each kind in its place.
+    names (placeStandIns EveryStandIn other) @?= names defaultConfig
+    configStandIns (placeStandIns EveryStandIn other) @?= EveryStandIn
     -- A choice that a command takes has none.
     [kind | kind <- [minBound .. maxBound], null (standInFor (ChoiceSlot kind))] @?= [RatioEdgeChoice, CountEdgeChoice, MoveChoice, SteppingChoice, NearnessChoice]
 

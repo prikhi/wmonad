@@ -16,7 +16,11 @@ module WMonad.Core (
     -- * Stand-ins
     StandIn (..),
     standInFor,
+    StandIns (..),
+    standsIn,
+    addStandIn,
     withStandIns,
+    placeStandIns,
 
     -- * Events
     Time (..),
@@ -42,7 +46,7 @@ import Data.ByteString (ByteString)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
-import Data.Maybe (listToMaybe)
+import Data.Maybe (isJust, listToMaybe)
 import Data.Proxy (Proxy (Proxy))
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -180,9 +184,10 @@ data Config = Config
     , configWarp :: !Warp
     -- ^ Where the pointer goes when the focus moves without it.
     , configStepBudget :: !StepBudget
-    {- ^ The longest one step of the WM may run before the WM stops it. The
-    step then runs again with a stand-in in the place of the config code it
-    was stopped in, or is dropped whole.
+    {- ^ The longest one step of the WM may run before the WM stops it. When
+    the WM stopped the step in the code of a layout or choice, it runs the
+    step once more with the stock config in the place of all config code.
+    Otherwise it drops the step whole.
     -}
     , configFaultBudget :: !FaultBudget
     {- ^ How many throws of the code of one layout at its place on a tag,
@@ -190,11 +195,10 @@ data Config = Config
     past the step budget, may come within a window of time before the WM
     quarantines it and runs its stand-in in its place.
     -}
-    , configStandIns :: ![Slot]
-    {- ^ The slots whose config code the WM does not run, running its
-    stand-in in its place ('standInFor'). The step guard sets them for each
-    step: the slots it quarantined, and those whose failures it runs the
-    step again for. A config has none.
+    , configStandIns :: !StandIns
+    {- ^ The layouts whose code the WM does not run, as a 'Slot' gives each
+    one: the stock tall layout places their windows instead. The step guard
+    sets them for each attempt at a step. A config has none.
     -}
     }
     deriving stock (Show, Generic)
@@ -235,7 +239,7 @@ defaultConfig =
         , configWarp = noWarp
         , configStepBudget = defaultStepBudget
         , configFaultBudget = defaultFaultBudget
-        , configStandIns = []
+        , configStandIns = StandInsFor []
         }
 
 {- | What the WM runs in a slot's place when the step guard stands in for
@@ -260,7 +264,7 @@ has none, since no step runs a command before the bindings (#51).
 -}
 standInFor :: Slot -> Maybe StandIn
 standInFor = \case
-    LayoutSlot tag place -> Just StandIn{standInSubject = LayoutSubject (NonEmpty.head (layoutNames tall)), standInPlaced = \config -> config{configStandIns = LayoutSlot tag place : configStandIns config}}
+    LayoutSlot tag place -> Just StandIn{standInSubject = LayoutSubject (NonEmpty.head (layoutNames tall)), standInPlaced = \config -> config{configStandIns = addStandIn (LayoutSlot tag place) (configStandIns config)}}
     ChoiceSlot kind -> case kind of
         PlaceChoice -> held (placeName stockPlace) (\config -> config{configArrival = (configArrival config){arrivalPlace = stockPlace}})
         LandingChoice -> held (landingName (configLanding stock)) (\config -> config{configLanding = configLanding stock})
@@ -288,7 +292,44 @@ standInFor = \case
 that have one, and no other slot's.
 -}
 withStandIns :: [Slot] -> Config -> Config
-withStandIns slots config = foldr (maybe id standInPlaced . standInFor) config{configStandIns = []} slots
+withStandIns slots config = foldr (maybe id standInPlaced . standInFor) config{configStandIns = StandInsFor []} slots
+
+{- | The config code that the WM replaces with stock code ('standInFor')
+in an attempt at a step.
+-}
+type StandIns :: Type
+data StandIns
+    = -- | The stock code replaces the code of these slots, and no other code.
+      StandInsFor ![Slot]
+    | {- | The stock code replaces all config code that has stock code: the
+      stock tall layout replaces each layout, on each tag, and the default
+      config's choice replaces each choice of the config. A choice that a
+      command takes has no stock code, so the WM runs it as it is (#51).
+      -}
+      EveryStandIn
+    deriving stock (Eq, Show, Generic)
+
+-- | Whether the stock code replaces the code of the slot.
+standsIn :: StandIns -> Slot -> Bool
+standsIn = \case
+    StandInsFor slots -> (`elem` slots)
+    EveryStandIn -> isJust . standInFor
+
+{- | The stand-ins with the stock code in the place of the slot's code too.
+The slot is added once.
+-}
+addStandIn :: Slot -> StandIns -> StandIns
+addStandIn slot = \case
+    StandInsFor slots
+        | slot `elem` slots -> StandInsFor slots
+        | otherwise -> StandInsFor (slot : slots)
+    EveryStandIn -> EveryStandIn
+
+-- | The config with the stock code in the places that the stand-ins give, and in no other place.
+placeStandIns :: StandIns -> Config -> Config
+placeStandIns = \case
+    StandInsFor slots -> withStandIns slots
+    EveryStandIn -> \config -> (withStandIns [ChoiceSlot kind | kind <- [minBound .. maxBound]] config){configStandIns = EveryStandIn}
 
 -- | One event from the compositor, with the time it happened.
 type Event :: Type
@@ -496,7 +537,7 @@ data Shown = Shown
 {- | What an output with this rectangle shows. It places its windows with
 the layout and the tiling of its first viewed tag in the config's
 'ViewOrder', as if the other viewed tags lent it their windows. When the
-config stands in for that layout on that tag ('configStandIns'), 'tall'
+config replaces that layout on that tag ('configStandIns'), 'tall'
 places them. A throw in the layout's code names its slot: its place in
 the config's list, on that tag.
 -}
@@ -515,7 +556,7 @@ shownOn config model output rect =
     layout = case placed of
         Nothing -> NonEmpty.head (configLayouts config)
         Just (tag, (place, picked))
-            | LayoutSlot tag place `elem` configStandIns config -> tall
+            | standsIn (configStandIns config) (LayoutSlot tag place) -> tall
             | otherwise -> picked
     -- The list's head holds the layout's rectangles, each forced.
     slotted = maybe id (\(tag, (place, _)) -> inLayoutSlot tag place) placed
