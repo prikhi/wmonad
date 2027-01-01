@@ -108,45 +108,48 @@ threwDiagnostic step by what =
 blameWireLocation :: Blame -> Maybe LogLocation
 blameWireLocation = fmap (\Location{locationFile, locationLine} -> LogLocation locationFile locationLine) . blameLocation
 
-{- | The error diagnostic for a step that ran past its time budget: the
-step's name as its subject. The WM stopped the step and went on from the
-model before it.
+{- | The error diagnostic for a step that ran past its time budget. When
+the budget stopped it in config code, its subject is the diagnostic's,
+with the place the config made it, as 'stepThrew' gives it. Otherwise
+the step's name is the subject. The WM stopped the step and went on from
+the model before it.
 -}
-stepOverBudget :: Text -> StepBudget -> Diagnostic
-stepOverBudget step budget = overBudgetDiagnostic step budget "so the WM stopped it and went on without it."
+stepOverBudget :: Text -> Maybe Blame -> StepBudget -> Diagnostic
+stepOverBudget step by budget = overBudgetDiagnostic step by budget "so the WM stopped it and went on without it."
 
 {- | The error diagnostic for the cycle's window commands that ran past
 their time budget, in a cycle in which no step ran: the cycle sent no
-commands.
+commands. Its subject is as 'stepOverBudget' gives it.
 -}
-commandsOverBudget :: StepBudget -> Diagnostic
-commandsOverBudget budget = overBudgetDiagnostic commandsStep budget "so the WM stopped it, and the cycle sent no commands."
+commandsOverBudget :: Maybe Blame -> StepBudget -> Diagnostic
+commandsOverBudget by budget = overBudgetDiagnostic commandsStep by budget "so the WM stopped it, and the cycle sent no commands."
 
--- | The error diagnostic for @step@ past the budget, saying what followed.
-overBudgetDiagnostic :: Text -> StepBudget -> Text -> Diagnostic
-overBudgetDiagnostic step budget followed =
+-- | The error diagnostic for @step@ past the budget, blamed on config code or not, saying what followed.
+overBudgetDiagnostic :: Text -> Maybe Blame -> StepBudget -> Text -> Diagnostic
+overBudgetDiagnostic step by budget followed =
     Diagnostic
         { diagnosticCode = CodeStepOverBudget
         , diagnosticSeverity = SeverityError
-        , diagnosticWhat = "The WM's step for " <> step <> " ran past its time budget of " <> millisText (stepBudgetMillis budget) <> ", " <> followed
-        , diagnosticNext = "Fix the config code that the WM runs for " <> step <> ", so that it ends sooner, then press mod+q. Run wmonad log --last 300 to see the records around it."
-        , diagnosticLocation = Nothing
-        , diagnosticSubject = Just step
+        , diagnosticWhat = "The WM's step for " <> step <> " ran past its time budget of " <> millisText (stepBudgetMillis budget) <> maybe "" (\blamed -> " in the config code of " <> subjectText (blameSubject blamed)) by <> ", " <> followed
+        , diagnosticNext = "Fix the config code " <> maybe ("that the WM runs for " <> step) (\blamed -> "of " <> subjectText (blameSubject blamed)) by <> ", so that it ends sooner, then press mod+q. Run wmonad log --last 300 to see the records around it."
+        , diagnosticLocation = by >>= blameWireLocation
+        , diagnosticSubject = Just (maybe step (subjectText . blameSubject) by)
         , diagnosticOutput = Nothing
         }
 
-{- | The warning diagnostic for config code whose throws spent the fault
-budget: its subject, and the place the config made it. Until the window
-that the first drop started ends, a step the code throws in is dropped
-without a diagnostic.
+{- | The warning diagnostic for config code whose throws and steps past
+the time budget spent the fault budget: its subject, and the place the
+config made it. Until the window that the first drop started ends, a step
+the code throws in or runs past the budget in is dropped without a
+diagnostic.
 -}
 faultBudgetSpent :: Blame -> FaultBudget -> Diagnostic
 faultBudgetSpent by budget =
     Diagnostic
         { diagnosticCode = CodeFaultBudgetSpent
         , diagnosticSeverity = SeverityWarning
-        , diagnosticWhat = "The config code of " <> subject <> " threw in " <> Text.pack (show (faultBudgetDrops budget)) <> " of the WM's steps within " <> window <> ", so until " <> window <> " have passed since the first, the WM drops each step it throws in without telling you."
-        , diagnosticNext = "Fix the config code of " <> subject <> ", then press mod+q. Until then, the WM tells you of its throws again once the " <> window <> " have passed."
+        , diagnosticWhat = "The config code of " <> subject <> " threw or ran past the time budget in " <> Text.pack (show (faultBudgetDrops budget)) <> " of the WM's steps within " <> window <> ", so until " <> window <> " have passed since the first, the WM drops each step it does so in without telling you."
+        , diagnosticNext = "Fix the config code of " <> subject <> ", then press mod+q. Until then, the WM tells you of its throws and its steps past the time budget again once the " <> window <> " have passed."
         , diagnosticLocation = blameWireLocation by
         , diagnosticSubject = Just subject
         , diagnosticOutput = Nothing

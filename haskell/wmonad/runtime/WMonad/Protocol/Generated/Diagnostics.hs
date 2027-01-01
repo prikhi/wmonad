@@ -61,14 +61,18 @@ data Code
       CodeWmEnded
     | {- | A step of the WM ran past the config\'s step budget, so the WM stopped
       it and dropped it whole, with its effects and its records, and went on
-      from the model before it. The step guard raises it, with the step as
-      its subject.
+      from the model before it. The step guard raises it. When the budget
+      stopped the step in the config code of a layout or choice, that is its
+      subject and the place the config made it its location, and the drop
+      counts toward the code\'s fault budget. Otherwise the step is its
+      subject.
       -}
       CodeStepOverBudget
-    | {- | The config code of one layout or choice threw in as many steps as the
-      config\'s fault budget allows within its window. Until the window ends,
-      the WM drops each step that code throws in without a diagnostic, and
-      runs every other step. The step guard raises it once for each window,
+    | {- | The config code of one layout or choice threw or ran past the step
+      budget in as many steps as the config\'s fault budget allows within its
+      window. Until the window ends, the WM drops each step that code throws
+      in or runs past the budget in without a diagnostic, and runs every
+      other step. The step guard raises it once for each window,
       with the layout or choice as its subject and the place the config made
       it as its location.
       -}

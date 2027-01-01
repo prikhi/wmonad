@@ -1060,18 +1060,20 @@ Around the core sits a small IO shell. It works like this:
    budget, `configStepBudget`, 50 ms by default. It discards a step that
    throws or passes its budget instead of half-applying it, and sends an
    error diagnostic that names the step in the cycle's answer. A throw in
-   config code also names its subject and where the config made it, as
-   the next paragraphs say. The config's fault budget,
-   `configFaultBudget`, counts the steps that each subject's throws
-   dropped, 10 in 60 s by default. The drop that reaches it sends one
-   warning. Once the budget is spent, a step in which the subject throws
-   is dropped without a diagnostic until the window ends, 60 s after the
-   first drop. Every other step runs, whatever its event. No step is
-   skipped before it runs, since the guard learns a step's subject only
-   when the step throws. A throw that blames no config code, and a step
-   past its budget, are dropped alone and never counted. Both budgets are
-   config values: ADR 0044 picked
-   the defaults, unmeasured. A timeout stops a step only where it
+   config code, and a loop in it that the budget stops, also name their
+   subject and where the config made it, as the next paragraphs say. The
+   config's fault budget, `configFaultBudget`, counts the steps that each
+   subject's throws and loops dropped, 10 in 60 s by default. The drop
+   that reaches it sends one warning. Once the budget is spent, a step in
+   which the subject throws or passes the step budget is dropped without
+   a diagnostic. This lasts until the window ends, 60 s after the first
+   drop. Every
+   other step runs, whatever its event. No step is skipped before it
+   runs, since the guard learns a step's subject only when the step
+   throws or the budget stops it. A throw that blames no config code, and
+   a step that the budget stopped outside config code, are dropped alone
+   and never counted. Both budgets are config values: ADR 0044 picked
+   the defaults, unmeasured. The step budget stops a step only where it
    allocates or yields, so the front door builds configs with
    `-fno-omit-yields` (section 6.1). A loop built without it that does
    not allocate, such as one in a dependency built with optimization,
@@ -1092,15 +1094,28 @@ Pure code runs config code with `call`, which forces the result under
 `mapException`. A synchronous exception there comes out blamed on the
 code: its subject and its place. When config code calls other config
 code, as `mirror` calls the layout it turns, the innermost code keeps
-the blame. An asynchronous exception, such as the step budget's timeout
-or a stack overflow, passes through unblamed. So the timeout still sees
-its own, and a loop in config code is past its budget, not a throw. The
-guard reads the blame of a throw with `blame`.
+the blame. The step budget's timer throws the step an exception of its
+own, `StepTimeout`, asynchronous as a timeout is, and `call` blames it
+as it blames a throw. So a loop in config code is past its budget and
+names its layout or choice, and it counts toward that subject's fault
+budget. Any other asynchronous exception, such as a stack overflow,
+passes through unblamed. The timer knows its step's exception by the
+step's number it carries, blamed or not, and the guard reads the blame
+of a throw with `blame`.
 
-A value that a timeout stopped inside `call` keeps that timeout. When a
-later step forces it again, it throws the timeout as a plain exception.
-A step's own timeout never reaches the guard, so the guard drops such a
-step as a throw that blames no config code, and the WM goes on.
+A value whose forcing the budget stopped inside `call` keeps the
+blamed exception. When a later step forces it again, it throws it as a
+plain exception. That step's timer sees another step's number and
+lets it through. So the guard drops the step as a throw that blames no
+config code, never counted, and the WM goes on.
+
+The step timer, the `StepTimer` effect, is the WM's one clock: the WM's
+times come from the compositor. Its IO interpreter is the one place the
+WM waits on real time. A test runs every step as a step of a number it
+knows, and throws that step's `StepTimeout` itself, so no test waits on
+a clock. That the exception stops a loop that does not allocate, in code
+built with `-fno-omit-yields`, is GHC's behavior, which a spike showed
+and no test repeats.
 
 A subject is a layout or a named choice, by its name, and a choice also
 by its kind, since two kinds may share a name. It is a closed sum type,

@@ -1,7 +1,7 @@
 {- | The step guard's budgets (@docs\/adr\/0044@): how long one step may
 run, and how many steps one subject's config code may drop by throwing
-in a window of time before the WM drops the steps it throws in without
-a diagnostic until the window ends.
+or running past the time budget in a window of time before the WM drops
+such steps without a diagnostic until the window ends.
 -}
 module WMonad.Core.Budget (
     -- * The time budget
@@ -52,12 +52,13 @@ stepBudgetMillis (StepBudget millis) = millis
 defaultStepBudget :: StepBudget
 defaultStepBudget = StepBudget 50
 
-{- | How many steps one subject's config code may drop by throwing within
-a window of time. The window starts at the first drop. From the last
-drop the budget allows until the window ends, the WM drops each step the
-subject throws in without a diagnostic. Every other step runs. The WM
-skips no step before it runs, because it knows a step's subject only
-when the step throws. The first drop after the window starts a new one.
+{- | How many steps one subject's config code may drop by throwing, or by
+running past the time budget, within a window of time. The window
+starts at the first drop. From the last drop the budget allows until the
+window ends, the WM drops each step the subject throws in or runs past
+the budget in without a diagnostic. Every other step runs. The WM skips
+no step before it runs, because it knows a step's subject only when the
+step throws or the budget stops it. The first drop after the window starts a new one.
 -}
 type FaultBudget :: Type
 data FaultBudget = FaultBudget

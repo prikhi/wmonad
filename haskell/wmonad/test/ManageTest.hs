@@ -6,25 +6,28 @@ core, and its records and commands go back, against the scripted socket.
 module ManageTest (tests) where
 
 import Control.Arrow ((&&&))
-import Control.Concurrent (forkIO)
-import Control.Concurrent.STM (TBQueue, TMVar, atomically, flushTBQueue, lengthTBQueue, newEmptyTMVarIO, putTMVar, readTBQueue, retry, takeTMVar)
-import Control.Exception (AsyncException (StackOverflow), ErrorCall (ErrorCall), Exception, SomeException, evaluate, throw, toException, try)
+import Control.Concurrent (forkIO, myThreadId, throwTo)
+import Control.Concurrent.STM (TBQueue, TMVar, atomically, flushTBQueue, lengthTBQueue, newEmptyTMVarIO, newTVarIO, putTMVar, readTBQueue, readTVar, retry, takeTMVar, writeTVar)
+import Control.Exception (AsyncException (StackOverflow), ErrorCall (ErrorCall), SomeException, evaluate, throw, toException, try)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.Foldable (for_)
 import Data.Kind (Type)
+import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.Maybe (isJust)
 import Data.Text qualified as Text
 import Data.Word (Word32, Word64)
 import Effectful (runEff)
+import Effectful.Concurrent (runConcurrent)
 import GHC.Stack (HasCallStack)
 import Numeric.Natural (Natural)
-import System.Timeout (Timeout, timeout)
-import Test.Assert (assertAll, assertContains, assertJust, assertLength, assertMatch, assertMatch_, assertNotContains, assertNothing, assertPredicate, assertRight, assertThrows_, matching, satisfying, throwsWhenForced, withDetail)
+import Test.Assert (assertAll, assertContains, assertJust, assertLeft, assertLength, assertMatch, assertMatch_, assertNotContains, assertNothing, assertPredicate, assertRight, matching, satisfying, throwsWhenForced, withDetail)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
-import WMonad.Core (Config (configBorders, configFaultBudget, configFocusStyle, configStepBudget), Effect, Event (Event), EventKind (OutputConnected, PointerClicked, PointerClickedOutput, PointerEntered, PointerEnteredOutput, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), defaultConfig, savedState)
+import WMonad.Core (Config (configBorders, configFaultBudget, configFocusStyle, configLayouts, configStepBudget, configTags), Effect, Event (Event), EventKind (OutputConnected, PointerClicked, PointerClickedOutput, PointerEntered, PointerEnteredOutput, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), defaultConfig, savedState)
 import WMonad.Core.Budget (FaultBudgetError (FaultBudgetNoDrops, FaultBudgetNoWindow), StepBudget, StepBudgetError (StepBudgetZero), defaultFaultBudget, defaultStepBudget, faultBudget, faultBudgetDrops, faultBudgetWindow, stepBudget, stepBudgetMillis)
-import WMonad.Core.ConfigCode (Blame (Blame, blameLocation, blameSubject), Blamed (blamedBy), ChoiceKind (BordersChoice), Subject (ChoiceSubject), blame)
-import WMonad.Core.Layout (Framing (Framing, framingAlone, framingFullscreen, framingOutputs), Rect (Rect), borders, bordersName, bordersPick)
+import WMonad.Core.ConfigCode (Blame (Blame, blameLocation, blameSubject), Blamed (blamedBy), ChoiceKind (BordersChoice), StepTimeout (StepTimeout), Subject (ChoiceSubject, LayoutSubject), blame, timedOut)
+import WMonad.Core.Layout (Framing (Framing, framingAlone, framingFullscreen, framingOutputs), Rect (Rect), Shape (Tiles), borders, bordersName, bordersPick, layout, mkLayoutName)
 import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Debug, Warn), LogRecord (LogRecord, recordFields, recordLevel, recordMessage, recordTarget), Threshold (Off, Through), Value (TextValue, UIntValue, WindowValue), runLogW, targetText)
 import WMonad.Core.Log qualified as CoreLog
 import WMonad.Core.Model (emptyModel)
@@ -46,12 +49,11 @@ import WMonad.Runtime.LogQueue (Placement (InBatch), batchCap, place, recordBudg
 import WMonad.Runtime.Manage (Gated (gatedKept, gatedLogged), ServeEnd (BadFrame, Closed, UnexpectedFrame), coreEvent, gateValues, serve, stepName, wireCommand, wireRecord)
 import WMonad.Runtime.Run (chunkBudget, replySlots)
 import WMonad.Runtime.Socket (Chunks, newChunks, newReplies, offerChunk, repliesQueue, runQueuedSocket, runScriptedSocket, runScriptedSocketWithRoom)
-import WMonad.Runtime.StepTimer (budgetMicros, runStepTimer, runStepsTaking)
-import WMonad.Test (outputNamed, plainProps, runUnlogged, window)
+import WMonad.Runtime.StepTimer (Budgeted (Ended, PastBudget), budgetMicros, runStepsAs, runStepsTaking, withinBudget)
+import WMonad.Test (madeAt, outputNamed, plainProps, runUnlogged, tagNamed, valid, window)
 import WMonad.Test.Deadline (withinDeadline)
 import WMonad.Test.FakeCompositor (WmFrame (WmBatch, WmFinish), wmFrame)
 import WMonad.Test.Session (changed, closed, connected, opened, screen, sessionStart)
-import WMonad.Test.Spin (spinAllocating, spinStrict)
 
 tests :: TestTree
 tests =
@@ -80,16 +82,16 @@ tests =
         , testCase "a throw in the cycle's window commands says the cycle sent no commands" commandsThrewShape
         , testGroup
             "budgets"
-            [ localOption (mkTimeout 10_000_000) $
-                testCase "a step that loops and allocates is dropped at the config's step budget on the real clock" loopAllocating
+            [ testCase "a step that passes its budget in a choice is dropped, naming the choice and the place the config made it" choicePastBudget
+            , testCase "a step that passes its budget in a layout is dropped, naming the layout and the place the config made it" layoutPastBudget
+            , testCase "a choice's steps past the budget count toward its fault budget, and its tenth drop spends it" pastBudgetSpendsFaultBudget
+            , testCase "a step past its budget outside config code is dropped, blaming none and never counted" pastBudgetOutsideConfigCode
+            , testCase "a step whose error text passes its budget is dropped, its diagnostic showing the guard's text" errorTextPastBudget
+            , testCase "a step that meets an earlier step's budget exception is dropped as a throw, never counted, and the next step runs" staleTimeout
+            , testCase "a step whose error text meets an earlier step's budget exception is dropped, its diagnostic showing the guard's text" staleTimeoutInErrorText
             , localOption (mkTimeout 10_000_000) $
-                testCase "a step that loops without allocating, built with -fno-omit-yields, is dropped at the config's step budget on the real clock" loopStrict
-            , localOption (mkTimeout 10_000_000) $
-                testCase "a step whose error text loops is dropped, its diagnostic showing the guard's text, on the real clock" loopingErrorText
-            , localOption (mkTimeout 10_000_000) $
-                testCase "a step that forces a value an earlier timeout stopped is dropped as a throw, and the next step runs" staleTimeout
-            , localOption (mkTimeout 10_000_000) $
-                testCase "a step whose error text forces a value an earlier timeout stopped is dropped, its diagnostic showing the guard's text" staleTimeoutInErrorText
+                testCase "the step timer stops a running step thrown its own exception, and lets an earlier step's through" timerStopsRunningStep
+            , testCase "the test double stops a step past its budget, blaming no config code, and keeps one at it" doubleUnblamed
             , testCase "the real step timer waits a budget's milliseconds in microseconds" realTimer
             , testCase "a step at the config's step budget is kept, and one past it is dropped with an error record" pastConfigBudget
             , testCase "a step budget's diagnostic names the step and the budget" stepOverBudgetShape
@@ -237,11 +239,35 @@ servedTaking took config script = do
     (end, sent) <- runEff (runScriptedSocket script (runStepsTaking took (serve config agreed "")))
     pure (end, map decodeSent sent)
 
--- | What 'serve' sent, as frames, and how it ended, with each step under a real timeout.
-servedTimed :: Config -> [ByteString] -> IO (ServeEnd, [Sent])
-servedTimed config script = do
-    (end, sent) <- runEff (runScriptedSocket script (runStepTimer (serve config agreed "")))
+{- | What 'serve' sent, as frames, and how it ended, with every step run
+as step 'currentStep' under the test timer: a step passes its budget when
+it throws that step's 'StepTimeout', as 'pastBudget' does.
+-}
+servedAs :: Config -> [ByteString] -> IO (ServeEnd, [Sent])
+servedAs config script = do
+    (end, sent) <- runEff (runConcurrent (runScriptedSocket script (runStepsAs currentStep (serve config agreed ""))))
     pure (end, map decodeSent sent)
+
+-- | The number every step of 'servedAs' runs as.
+currentStep :: Word64
+currentStep = 2
+
+-- | The number of a step before 'currentStep'.
+earlierStep :: Word64
+earlierStep = 1
+
+{- | Code that passes the current step's budget: it throws the exception
+the timer throws a step past its budget. Thrown in config code, 'call'
+blames it as it blames a timer's, which it rethrows as a plain exception.
+-}
+pastBudget :: a
+pastBudget = throw (StepTimeout currentStep)
+
+{- | A value that an earlier step's budget stopped: it throws that step's
+exception each time it is forced.
+-}
+stale :: a
+stale = throw (StepTimeout earlierStep)
 
 -- | One frame the WM sent.
 type Sent :: Type
@@ -775,31 +801,20 @@ framesUntil queue n = go []
 budgetOf :: Word32 -> StepBudget
 budgetOf = either (error . show) id . stepBudget
 
--- | Borders that run the loop once a second window shares the screen.
-loopsOnCrowd :: (Bool -> Bool) -> Config
-loopsOnCrowd spin = crowdedBorders (spin . framingAlone)
-
-loopAllocating :: Assertion
-loopAllocating = loopDropped spinAllocating
-
-loopStrict :: Assertion
-loopStrict = loopDropped spinStrict
-
-{- | The second window's opening runs the loop, in the borders' config
-code, which never ends. The step is dropped as past its budget, not as a
-throw: config code passes the timeout on as it came, so the timeout sees
-its own. The cycle is answered. The test needs
-the real timer, since only a real timeout stops a real loop: the
-stand-in runs a step whole. Its budget of 1 s is far above any step that
-does not loop, which the test keeps.
+{- | The second window's opening passes its budget in the borders' config
+code. The step is dropped as past its budget, not as a throw, and names
+the borders choice and the place 'crowdedBorders' made it. The cycle is
+answered.
 -}
-loopDropped :: (HasCallStack) => (Bool -> Bool) -> Assertion
-loopDropped spin = do
-    let config = (loopsOnCrowd spin){configStepBudget = budgetOf 1000}
-    (end, sent) <- withinDeadline (pure "the cycle with the loop was not answered") (servedTimed config [cycleOf 1 5 [connected, opened 1, opened 2]])
+choicePastBudget :: Assertion
+choicePastBudget = do
+    let config = (crowdedBorders (const pastBudget)){configStepBudget = budgetOf 1000}
+    (end, sent) <- servedAs config [cycleOf 1 5 [connected, opened 1, opened 2]]
     end @?= Closed
-    commands <- assertMatch "the frames sent when a step loops" (matching "one answer" (\case [Finish (S.ManageFinish 1 commands _)] -> Just commands; _ -> Nothing)) sent
-    commands @?= coreCommands config placedOne <> [S.CommandDiagnostic (stepOverBudget "a window's opening" (budgetOf 1000))]
+    commands <- assertMatch "the frames sent when a step passes its budget" (matching "one answer" (\case [Finish (S.ManageFinish 1 commands _)] -> Just commands; _ -> Nothing)) sent
+    -- The budget is passed in the borders that 'crowdedBorders' makes, as the throw is.
+    by <- crowdBlame crowdThrows
+    commands @?= coreCommands config placedOne <> [S.CommandDiagnostic (stepOverBudget "a window's opening" (Just by) (budgetOf 1000))]
 
 pastConfigBudget :: Assertion
 pastConfigBudget = do
@@ -814,9 +829,9 @@ pastConfigBudget = do
     commands
         @?= map
             S.CommandDiagnostic
-            [ stepOverBudget "an output's connection" (budgetOf 100)
-            , stepOverBudget "a window's opening" (budgetOf 100)
-            , commandsOverBudget (budgetOf 100)
+            [ stepOverBudget "an output's connection" Nothing (budgetOf 100)
+            , stepOverBudget "a window's opening" Nothing (budgetOf 100)
+            , commandsOverBudget Nothing (budgetOf 100)
             ]
     [(L.logRecordLevel r, L.logRecordMessage r, L.logRecordFields r) | r <- recs]
         @?= [ (L.LevelError, "a step ran past its time budget; it is dropped", [L.LogField "step" (L.LogValueText step), L.LogField "budget_ms" (L.LogValueUint 100)])
@@ -831,16 +846,24 @@ pastConfigBudget = do
 
 stepOverBudgetShape :: Assertion
 stepOverBudgetShape = do
-    let d = stepOverBudget "a window's opening" (budgetOf 50)
+    let d = stepOverBudget "a window's opening" Nothing (budgetOf 50)
     (D.diagnosticCode d, D.diagnosticSeverity d, D.diagnosticSubject d, D.diagnosticLocation d, D.diagnosticOutput d)
         @?= (CodeStepOverBudget, D.SeverityError, Just "a window's opening", Nothing, Nothing)
     says (D.diagnosticWhat d) ["a window's opening", "time budget of 50 ms", "stopped it"]
-    says (D.diagnosticWhat (stepOverBudget "a window's opening" (budgetOf 2000))) ["time budget of 2 s"]
+    says (D.diagnosticWhat (stepOverBudget "a window's opening" Nothing (budgetOf 2000))) ["time budget of 2 s"]
+    -- Stopped in config code, it names the code's subject and place.
+    let blamed = stepOverBudget "a window's opening" (Just smartAtWmonadHs) (budgetOf 50)
+    (D.diagnosticCode blamed, D.diagnosticSubject blamed, D.diagnosticLocation blamed)
+        @?= (CodeStepOverBudget, Just "the borders choice \"smart\"", Just (L.LogLocation "wmonad.hs" 12))
+    says (D.diagnosticWhat blamed) ["a window's opening", "time budget of 50 ms in the config code of the borders choice \"smart\"", "stopped it"]
+    says (D.diagnosticNext blamed) ["the borders choice \"smart\"", "ends sooner", "press mod+q"]
+    let blamedCommands = commandsOverBudget (Just smartAtWmonadHs) (budgetOf 50)
+    (D.diagnosticSubject blamedCommands, D.diagnosticLocation blamedCommands) @?= (Just "the borders choice \"smart\"", Just (L.LogLocation "wmonad.hs" 12))
     -- The next step names where the code ran, and gives no budget advice:
     -- no config can set the budget yet.
     says (D.diagnosticNext d) ["a window's opening", "press mod+q"]
     assertNotContains "the next step" "budget" (Text.unpack (D.diagnosticNext d))
-    let c = commandsOverBudget (budgetOf 50)
+    let c = commandsOverBudget Nothing (budgetOf 50)
     (D.diagnosticCode c, D.diagnosticSeverity c, D.diagnosticSubject c) @?= (CodeStepOverBudget, D.SeverityError, Just "the cycle's window commands")
     says (D.diagnosticWhat c) ["the cycle's window commands", "time budget of 50 ms", "sent no commands"]
 
@@ -886,7 +909,7 @@ faultBudgetTrips = do
     warned <- assertMatch "the second cycle's records" (matching "one batch" (\case [recs] -> Just recs; _ -> Nothing)) [L.logBatchRecords b | Batch b <- sent, all ((== Just 2) . L.logRecordEvent) (L.logBatchRecords b)]
     [(L.logRecordMessage r, L.logRecordFields r) | r <- warned, L.logRecordLevel r == L.LevelWarn]
         @?= [
-                ( "config code threw as often as the fault budget allows; its throws drop their steps without a diagnostic until the budget's window ends"
+                ( "config code threw or ran past its time budget as often as the fault budget allows; each step it does so in is dropped without a diagnostic until the budget's window ends"
                 , [L.LogField "step" (L.LogValueText "a window's opening"), L.LogField "subject" (L.LogValueText "the borders choice \"smart\""), L.LogField "drops" (L.LogValueUint 10), L.LogField "window_ms" (L.LogValueUint 60000)]
                 )
             ]
@@ -942,7 +965,7 @@ faultBudgetSpentShape = do
     let d = faultBudgetSpent smartAtWmonadHs defaultFaultBudget
     (D.diagnosticCode d, D.diagnosticSeverity d, D.diagnosticSubject d, D.diagnosticLocation d, D.diagnosticOutput d)
         @?= (CodeFaultBudgetSpent, D.SeverityWarning, Just "the borders choice \"smart\"", Just (L.LogLocation "wmonad.hs" 12), Nothing)
-    says (D.diagnosticWhat d) ["the borders choice \"smart\"", "threw in 10 of the WM's steps within 60 s", "without telling you"]
+    says (D.diagnosticWhat d) ["the borders choice \"smart\"", "threw or ran past the time budget in 10 of the WM's steps within 60 s", "without telling you"]
     says (D.diagnosticNext d) ["the borders choice \"smart\"", "press mod+q", "once the 60 s have passed"]
     budget <- assertRight "a fault budget of 3 drops in 1500 ms" (faultBudget 3 1500)
     says (D.diagnosticWhat (faultBudgetSpent smartAtWmonadHs budget)) ["3 of the WM's steps within 1500 ms"]
@@ -983,7 +1006,7 @@ newerCodeWithheld :: Assertion
 newerCodeWithheld = do
     -- The premise: a step budget's code is newer than minor 5, and the
     -- command that carries it is not.
-    (since (S.CommandDiagnostic (stepOverBudget "" (budgetOf 100))), since CodeStepOverBudget) @?= (5, 6)
+    (since (S.CommandDiagnostic (stepOverBudget "" Nothing (budgetOf 100))), since CodeStepOverBudget) @?= (5, 6)
     -- Every step runs past its budget in two cycles: no answer carries a
     -- diagnostic, and the session warns once.
     sent <- servedAt 5 101 defaultConfig{configStepBudget = budgetOf 100} [warnings 1, cycleOf 1 5 [connected, opened 1], cycleOf 2 5 [opened 2]]
@@ -997,71 +1020,137 @@ newerCodeWithheld = do
     current <- servedAt 6 101 defaultConfig{configStepBudget = budgetOf 100} [cycleOf 1 5 [connected, opened 1]]
     answerDiagnostics current @?= [[(CodeStepOverBudget, Just "an output's connection"), (CodeStepOverBudget, Just "a window's opening"), (CodeStepOverBudget, Just "the cycle's window commands")]]
 
-loopingErrorText :: Assertion
-loopingErrorText = do
-    -- Only the real timer can stop the error text's loop: the stand-in
-    -- runs a step whole. The budget of 1 s is far above any real step.
-    let config = (crowdedBorders (const (throw LoopingText))){configStepBudget = budgetOf 1000}
-    (end, sent) <- withinDeadline (pure "the cycle whose error text loops was not answered") (servedTimed config [cycleOf 1 5 [connected, opened 1, opened 2]])
+{- | The borders throw an error whose text passes the step's budget when
+the guard forces it. The guard shows its own text for it, as for any
+text that throws.
+-}
+errorTextPastBudget :: Assertion
+errorTextPastBudget = do
+    let config = crowdedBorders (const (error ("crowded: " <> show (pastBudget :: Int))))
+    (end, sent) <- servedAs config [cycleOf 1 5 [connected, opened 1, opened 2]]
     end @?= Closed
-    commands <- assertMatch "the frames sent when an error's text loops" (matching "one answer" (\case [Finish (S.ManageFinish 1 commands _)] -> Just commands; _ -> Nothing)) sent
+    commands <- assertMatch "the frames sent when an error's text passes its budget" (matching "one answer" (\case [Finish (S.ManageFinish 1 commands _)] -> Just commands; _ -> Nothing)) sent
     by <- crowdBlame config
     commands @?= coreCommands config placedOne <> [S.CommandDiagnostic (stepThrew "a window's opening" (Just by) errorThrew)]
 
-{- | A value that a timeout stopped inside config code, and so keeps:
-when a step budget's timeout stops config code inside
-'WMonad.Core.ConfigCode.call', forced again, the value throws that
-timeout as a plain exception. It forces a call of an endless loop under
-a real timeout of 1 ms, which always fires, since the loop never ends.
--}
-poisonedByTimeout :: (HasCallStack) => IO Bool
-poisonedByTimeout = do
-    let looping = borders (bordersName (configBorders defaultConfig)) (spinAllocating . framingAlone)
-        poisoned = bordersPick looping Framing{framingAlone = False, framingOutputs = 1, framingFullscreen = False}
-    assertNothing "the loop under a real timeout" =<< timeout 1000 (evaluate poisoned)
-    -- Positive control: the value is poisoned, so forcing it again throws the timeout.
-    assertThrows_ @Timeout "the value the timeout stopped, forced again" (evaluate poisoned)
-    pure poisoned
-
-{- | A stale timeout. The borders share a value that a timeout stopped
-('poisonedByTimeout'). The second window's opening forces it: its step
-is dropped as a throw that blames no config code, and the closing after
-it runs. The steps run under the real timer, whose own timeout must let
-the stale one through: the budget of 1 s is far above any real step.
+{- | A stale step budget exception. The crowded borders force a value
+that an earlier step's budget stopped ('stale'): each opening after the
+first is dropped as a throw that blames no config code and never counts,
+eleven of them spending no fault budget, and the closing after them runs.
 -}
 staleTimeout :: Assertion
 staleTimeout = do
-    poisoned <- poisonedByTimeout
-    let config = (crowdedBorders (const poisoned)){configStepBudget = budgetOf 1000}
-    (end, sent) <- withinDeadline (pure "the cycle with the stale timeout was not answered") (servedTimed config [cycleOf 1 5 [connected, opened 1, opened 2, closed 1]])
+    let config = crowdedBorders (const stale)
+    (end, sent) <- servedAs config [cycleOf 1 5 ((connected : map opened [1 .. 12]) <> [closed 1])]
     end @?= Closed
-    commands <- assertMatch "the frames sent when a step meets a stale timeout" (matching "one answer" (\case [Finish (S.ManageFinish 1 commands _)] -> Just commands; _ -> Nothing)) sent
+    commands <- assertMatch "the frames sent when steps meet a stale budget exception" (matching "one answer" (\case [Finish (S.ManageFinish 1 commands _)] -> Just commands; _ -> Nothing)) sent
     let kinds = placedOne <> [WindowClosed (window 1)]
     -- Positive control: the closing changes the commands, so they show that it ran.
     assertPredicate "the commands after the closing" (satisfying "not those of one placed window" (/= coreCommands config placedOne)) (coreCommands config kinds)
-    commands @?= coreCommands config kinds <> [S.CommandDiagnostic (stepThrew "a window's opening" Nothing "<<timeout>>")]
+    commands @?= coreCommands config kinds <> replicate 11 (S.CommandDiagnostic (stepThrew "a window's opening" Nothing "an earlier step ran past its time budget while it computed this value"))
 
-{- | A stale timeout in an error's text. The borders throw an error whose
-text shows a value that a timeout stopped ('poisonedByTimeout'). The
-guard shows the guard's own text for it, as for any text that throws,
-and the closing after the step runs. The budget of 1 s is far above any
-real step.
+{- | A stale step budget exception in an error's text. The borders throw
+an error whose text shows a value that an earlier step's budget stopped,
+inside config code, so that it throws that exception blamed, or outside
+it, so that it throws it as it came. Either way the guard shows its own
+text for it, as for any text that throws, and the closing after the step
+runs.
 -}
 staleTimeoutInErrorText :: Assertion
 staleTimeoutInErrorText = do
-    poisoned <- poisonedByTimeout
-    let config = (crowdedBorders (const (error ("crowded: " <> show poisoned)))){configStepBudget = budgetOf 1000}
-    (end, sent) <- withinDeadline (pure "the cycle whose error text meets a stale timeout was not answered") (servedTimed config [cycleOf 1 5 [connected, opened 1, opened 2, closed 1]])
+    let stopped = bordersPick (borders (bordersName (configBorders defaultConfig)) (const stale)) Framing{framingAlone = False, framingOutputs = 1, framingFullscreen = False}
+    -- Positive control: the value throws the earlier step's exception, blamed.
+    thrown <- try (evaluate stopped)
+    fmap (fmap isJust) (either timedOut (const Nothing) thrown) @?= Just (StepTimeout earlierStep, True)
+    for_ [("blamed", show stopped), ("as it came", show (stale :: Bool))] $ \(how, shown) -> withDetail how $ do
+        let config = crowdedBorders (const (error ("crowded: " <> shown)))
+        (end, sent) <- servedAs config [cycleOf 1 5 [connected, opened 1, opened 2, closed 1]]
+        end @?= Closed
+        commands <- assertMatch "the frames sent when an error's text meets a stale budget exception" (matching "one answer" (\case [Finish (S.ManageFinish 1 commands _)] -> Just commands; _ -> Nothing)) sent
+        by <- crowdBlame config
+        commands @?= coreCommands config (placedOne <> [WindowClosed (window 1)]) <> [S.CommandDiagnostic (stepThrew "a window's opening" (Just by) errorThrew)]
+
+{- | A layout that passes its budget once two windows share its tag. The
+second window's opening is dropped at the budget, and its diagnostic
+names the layout and the line the config made it on.
+-}
+layoutPastBudget :: Assertion
+layoutPastBudget = do
+    let name = valid (mkLayoutName "slow")
+        (slow, line) = madeAt (layout name Tiles (\_ rect n -> if n > 1 then pastBudget else replicate n rect))
+        config = defaultConfig{configLayouts = slow :| [], configStepBudget = budgetOf 1000}
+    (end, sent) <- servedAs config [cycleOf 1 5 [connected, opened 1, opened 2]]
     end @?= Closed
-    commands <- assertMatch "the frames sent when an error's text meets a stale timeout" (matching "one answer" (\case [Finish (S.ManageFinish 1 commands _)] -> Just commands; _ -> Nothing)) sent
-    by <- crowdBlame config
-    commands @?= coreCommands config (placedOne <> [WindowClosed (window 1)]) <> [S.CommandDiagnostic (stepThrew "a window's opening" (Just by) errorThrew)]
+    commands <- assertMatch "the frames sent when a layout passes its budget" (matching "one answer" (\case [Finish (S.ManageFinish 1 commands _)] -> Just commands; _ -> Nothing)) sent
+    location <- assertMatch "the answer's diagnostic" (matching "one, with a place" (\case [S.CommandDiagnostic D.Diagnostic{D.diagnosticLocation = Just at}] -> Just at; _ -> Nothing)) (drop (length (coreCommands config placedOne)) commands)
+    assertPredicate "the file of the place" (satisfying "this test's" ("ManageTest.hs" `Text.isSuffixOf`)) (L.logLocationFile location)
+    let by = Blame{blameSubject = LayoutSubject name, blameLocation = Just (CoreLog.Location (L.logLocationFile location) line)}
+    commands @?= coreCommands config placedOne <> [S.CommandDiagnostic (stepOverBudget "a window's opening" (Just by) (budgetOf 1000))]
 
--- | An exception whose text loops when it is shown.
-type LoopingText :: Type
-data LoopingText = LoopingText
+{- | Borders that pass the budget once a second window shares the screen:
+each opening after the first is dropped at the budget, and counts toward
+the borders' fault budget. The tenth drop spends it, with its warning,
+and the eleventh is dropped with no diagnostic.
+-}
+pastBudgetSpendsFaultBudget :: Assertion
+pastBudgetSpendsFaultBudget = do
+    let config = crowdedBorders (const pastBudget)
+    (end, sent) <- servedAs config [cycleOf 1 5 (connected : map opened [1 .. 12])]
+    end @?= Closed
+    answerDiagnostics sent @?= [replicate 10 (crowdDiagnostic CodeStepOverBudget) <> [crowdDiagnostic CodeFaultBudgetSpent]]
+    by <- crowdBlame crowdThrows
+    spent <- assertMatch "the answer's diagnostics" (matching "one last" (\case [] -> Nothing; ds -> Just (last ds))) [d | Finish finish <- sent, d <- diagnosticsIn finish]
+    spent @?= faultBudgetSpent by defaultFaultBudget
 
-instance Show LoopingText where
-    show _ = if spinAllocating False then "never" else "shown"
+{- | A tag whose name passes the budget when it is forced: a value of the
+config outside config code. Each output connection forces it, and each is
+dropped at the budget with a diagnostic that names the step and blames no
+code; twelve of them never spend a budget.
+-}
+pastBudgetOutsideConfigCode :: Assertion
+pastBudgetOutsideConfigCode = do
+    let config = defaultConfig{configTags = tagNamed "1" :| [tagNamed pastBudget]}
+    (end, sent) <- servedAs config [cycleOf 1 5 (replicate 12 connected)]
+    end @?= Closed
+    -- The cycle's window commands, with no output, force no tag.
+    answerDiagnostics sent @?= [replicate 12 (CodeStepOverBudget, Just "an output's connection")]
 
-instance Exception LoopingText
+{- | An IO step that never ends, under the test timer, which never throws
+of itself: the step writes its thread to a TVar on each turn. Once it
+has, the test throws it the step's own budget exception, and the step
+comes back past its budget, blaming no config code. An earlier step's
+exception comes through as the step's throw. The test's deadline is its
+only bound in time.
+-}
+timerStopsRunningStep :: Assertion
+timerStopsRunningStep = do
+    own <- stoppedBy (StepTimeout currentStep)
+    _ <- assertRight "the step thrown its own exception" own >>= (@?= PastBudget Nothing)
+    earlier <- stoppedBy (StepTimeout earlierStep)
+    thrown <- assertLeft "the step thrown an earlier step's exception" earlier
+    timedOut thrown @?= Just (StepTimeout earlierStep, Nothing)
+
+{- | What the test timer gives for an IO step that never ends, once the
+test throws the step's thread this exception.
+-}
+stoppedBy :: (HasCallStack) => StepTimeout -> IO (Either SomeException (Budgeted ()))
+stoppedBy thrown = do
+    running <- newTVarIO Nothing
+    result <- newEmptyTMVarIO
+    let spin :: IO ()
+        spin = do
+            self <- myThreadId
+            atomically (writeTVar running (Just self))
+            spin
+    _ <- forkIO (try (runEff (runConcurrent (runStepsAs currentStep (withinBudget (budgetOf 50) spin)))) >>= atomically . putTMVar result)
+    withinDeadline (pure "the step that never ends was not seen running, or did not come back") $ do
+        stepThread <- atomically (readTVar running >>= maybe retry pure)
+        throwTo stepThread thrown
+        atomically (takeTMVar result)
+
+doubleUnblamed :: Assertion
+doubleUnblamed = do
+    past <- runEff (runStepsTaking 101 (withinBudget (budgetOf 100) (pure 'x')))
+    past @?= PastBudget Nothing
+    kept <- runEff (runStepsTaking 100 (withinBudget (budgetOf 100) (pure 'x')))
+    kept @?= Ended 'x'

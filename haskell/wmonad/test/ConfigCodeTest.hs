@@ -2,13 +2,14 @@
 
 {- | Config code names itself in its throws (@docs\/architecture.md@,
 section 5.1): a throw deep in a layout's or a choice's output blames it,
-nested code keeps the innermost blame, an asynchronous exception passes
-unblamed, and a config that holds a raw function does not compile.
+nested code keeps the innermost blame, the step budget's exception is
+blamed as a throw, any other asynchronous exception passes unblamed, and
+a config that holds a raw function does not compile.
 -}
 module ConfigCodeTest (tests) where
 
 import BadConfigs (rawField, rawInside, rawPositional)
-import Control.Exception (AsyncException (ThreadKilled), ErrorCall (ErrorCall), SomeException, TypeError (TypeError), evaluate, fromException, throw, try)
+import Control.Exception (AsyncException (ThreadKilled), ErrorCall (ErrorCall), SomeException, TypeError (TypeError), evaluate, fromException, throw, toException, try)
 import Data.Foldable (for_)
 import Data.Text qualified as Text
 import GHC.Stack (callStack)
@@ -30,6 +31,7 @@ tests =
         , testCase "a choice's throw blames the choice, by its kind and name" choiceThrow
         , testCase "nested config code keeps the innermost blame" innermost
         , testCase "an asynchronous exception passes config code unblamed" asynchronous
+        , testCase "the step budget's exception blames the innermost config code, as a throw" stepTimeoutBlamed
         , testCase "a subject reads as the layout or the kind of choice, and its name" subjects
         , testCase "the config holds no raw function, and a record that holds one does not compile" rawFunctions
         ]
@@ -97,9 +99,22 @@ asynchronous = do
     let code = configCode callStack (LayoutSubject (valid (mkLayoutName "killed"))) (\n -> if n > (0 :: Int) then throw ThreadKilled else n)
     result <- try (evaluate (call code (\f -> f 1)))
     thrown <- assertLeft "the call that throws ThreadKilled" result
-    -- It comes out as it went in, so the step budget's timeout still sees its own.
+    -- It comes out as it went in: only the step budget's own exception is blamed.
     fromException thrown @?= Just ThreadKilled
     assertNothing "the blame of an asynchronous exception" (blame thrown)
+
+stepTimeoutBlamed :: Assertion
+stepTimeoutBlamed = do
+    let stopped = StepTimeout 7
+        inner = valid (mkLayoutName "inner")
+        innerCode = configCode callStack (LayoutSubject inner) (\n -> if n > (0 :: Int) then throw stopped else n)
+        outerCode = configCode callStack (LayoutSubject (valid (mkLayoutName "outer"))) (\n -> call innerCode (\f -> f n))
+    result <- try (evaluate (call outerCode (\f -> f 1)))
+    thrown <- assertLeft "the call that the step budget stops" result
+    -- It reads as the step budget's own, blamed on the inner code.
+    fmap (fmap (fmap blameSubject)) (timedOut thrown) @?= Just (stopped, Just (LayoutSubject inner))
+    -- Positive control: as it came, it blames none.
+    fmap (fmap (fmap blameSubject)) (timedOut (toException stopped)) @?= Just (stopped, Nothing)
 
 subjects :: Assertion
 subjects = do

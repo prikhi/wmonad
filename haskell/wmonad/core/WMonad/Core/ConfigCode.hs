@@ -8,8 +8,10 @@ Only the constructors of layouts and named choices make a 'ConfigCode'.
 Each takes a name and a plain function, and records where the config
 called it. Pure code runs the function with 'call': a synchronous
 exception while its result is forced comes out 'Blamed' on that code, on
-the innermost one when calls nest. The step guard reads the blame with
-'blame', and counts its fault budget for each 'Subject'.
+the innermost one when calls nest, and so does the step budget's
+'StepTimeout', which stops a step that runs past its budget. The step
+guard reads the blame with 'blame' and 'timedOut', and counts its fault
+budget for each 'Subject'.
 -}
 module WMonad.Core.ConfigCode (
     -- * Subjects
@@ -27,11 +29,16 @@ module WMonad.Core.ConfigCode (
     -- * The blame of a throw
     Blamed (..),
     blame,
+
+    -- * The step budget's exception
+    StepTimeout (..),
+    timedOut,
 ) where
 
-import Control.Exception (Exception (displayException), SomeAsyncException, SomeException, fromException, mapException, toException)
+import Control.Exception (Exception (displayException, fromException, toException), SomeAsyncException, SomeException, asyncExceptionFromException, asyncExceptionToException, mapException)
 import Data.Kind (Type)
 import Data.Text (Text)
+import Data.Word (Word64)
 import GHC.Stack (CallStack)
 import WMonad.Core.ChoiceName (ChoiceName, choiceNameText)
 import WMonad.Core.LayoutName (LayoutName, layoutNameText)
@@ -141,19 +148,24 @@ configCode stack subject = ConfigCode Blame{blameSubject = subject, blameLocatio
 is forced to its head here, so give a use whose head holds all the code
 computes, as 'forcedEach' does for a list. A synchronous exception while
 it is forced comes out 'Blamed' on this code, unless code that this code
-called is blamed already: the innermost code keeps the blame. An
-asynchronous exception, such as the step budget's timeout or a stack
-overflow, comes out as it came.
+called is blamed already: the innermost code keeps the blame. The step
+budget's 'StepTimeout' is blamed in the same way. Any other asynchronous
+exception, such as a stack overflow, comes out as it came.
 -}
 call :: ConfigCode a -> (a -> b) -> b
 call (ConfigCode by code) use = mapException (blamedOn by) (use code)
 
--- | The exception, blamed on the code unless it is asynchronous or blamed already.
+{- | The exception, blamed on the code unless it is blamed already, or
+asynchronous and not the step budget's.
+-}
 blamedOn :: Blame -> SomeException -> SomeException
 blamedOn by err
-    | Just (_ :: SomeAsyncException) <- fromException err = err
     | Just (_ :: Blamed) <- fromException err = err
-    | otherwise = toException Blamed{blamedBy = by, blamedCause = err}
+    | Just (_ :: StepTimeout) <- fromException err = blamed
+    | Just (_ :: SomeAsyncException) <- fromException err = err
+    | otherwise = blamed
+  where
+    blamed = toException Blamed{blamedBy = by, blamedCause = err}
 
 -- | The structure, with each element forced to its head once the structure is.
 forcedEach :: (Foldable t) => t a -> t a
@@ -178,3 +190,36 @@ instance Exception Blamed where
 -- | The blame of a caught exception, if config code threw it.
 blame :: SomeException -> Maybe Blamed
 blame = fromException
+
+{- | The step budget's exception: the step guard's timer throws it to a
+step that runs past its budget (@WMonad.Runtime.StepTimer@). It is
+asynchronous, as a timeout is, yet 'call' blames it on the config code it
+stops, as a throw. Each step's is its own, told apart by the step's
+number: a value whose forcing one stopped inside 'call' keeps it, blamed,
+and throws it again each time it is forced, in a later step too.
+-}
+type StepTimeout :: Type
+newtype StepTimeout = StepTimeout Word64
+    deriving stock (Eq)
+
+{- | What a later step that forces a value it stopped shows as that
+step's error.
+-}
+instance Show StepTimeout where
+    show _ = "an earlier step ran past its time budget while it computed this value"
+
+-- | Asynchronous, as a timeout is.
+instance Exception StepTimeout where
+    toException = asyncExceptionToException
+    fromException = asyncExceptionFromException
+
+{- | The step budget's exception in a caught exception, as it came or
+blamed on config code, with its blame.
+-}
+timedOut :: SomeException -> Maybe (StepTimeout, Maybe Blame)
+timedOut err
+    | Just stopped <- fromException err = Just (stopped, Nothing)
+    | Just Blamed{blamedBy, blamedCause} <- blame err
+    , Just stopped <- fromException blamedCause =
+        Just (stopped, Just blamedBy)
+    | otherwise = Nothing

@@ -293,7 +293,6 @@ test-suite wmonad-test
     WMonad.Test.Model
     WMonad.Test.Session
     WMonad.Test.Socket
-    WMonad.Test.Spin
     WMonad.Test.StandIn
     WMonad.Test.SupportTest
 
