@@ -213,18 +213,24 @@ pub(crate) fn run(
         }
         let found = tree_bindings(input, krate)?;
         let listed = allowed.get(krate);
-        let allowed_names: BTreeSet<String> =
-            listed.map_or_else(BTreeSet::new, |bindings| bindings.keys().cloned().collect());
-        for binding in found.difference(&allowed_names) {
-            let chain = inverse_tree(input, krate, binding)?;
-            refusals.push(CBindings::Unlisted {
-                krate: krate.clone(),
-                binding: binding.to_owned(),
-                chain,
-            });
+        for (binding, versions) in &found {
+            if listed.is_some_and(|bindings| bindings.contains_key(binding)) {
+                continue;
+            }
+            for version in versions {
+                let chain = inverse_tree(input, krate, &format!("{binding}@{version}"))?;
+                refusals.push(CBindings::Unlisted {
+                    krate: krate.clone(),
+                    binding: binding.clone(),
+                    chain,
+                });
+            }
         }
         if let Some(bindings) = listed {
-            for binding in bindings.keys().filter(|binding| !found.contains(*binding)) {
+            for binding in bindings
+                .keys()
+                .filter(|binding| !found.contains_key(*binding))
+            {
                 refusals.push(CBindings::Stale {
                     krate: krate.clone(),
                     binding: binding.clone(),
@@ -316,9 +322,15 @@ fn cargo_tree(input: &Input<'_>, krate: &str, args: &[&str]) -> Result<String, C
     files::run_checked(input, &program).map_err(failed)
 }
 
-/// The C bindings in `krate`'s normal and build tree, from
+/// The C bindings in `krate`'s normal and build tree, by name and the
+/// versions the tree holds, from
 /// `cargo tree -p CRATE -e normal,build --prefix none --locked`.
-fn tree_bindings(input: &Input<'_>, krate: &str) -> Result<BTreeSet<String>, CBindingsError> {
+/// Every version is kept: a bare `-i NAME` is ambiguous when two
+/// versions are in the tree, so the inverse tree needs each one.
+fn tree_bindings(
+    input: &Input<'_>,
+    krate: &str,
+) -> Result<BTreeMap<String, BTreeSet<String>>, CBindingsError> {
     let output = cargo_tree(
         input,
         krate,
@@ -330,26 +342,31 @@ fn tree_bindings(input: &Input<'_>, krate: &str) -> Result<BTreeSet<String>, CBi
             reason: "cargo tree printed nothing".to_owned(),
         });
     }
-    Ok(output
-        .lines()
-        .filter_map(|line| line.split_whitespace().next())
-        .filter(|name| is_c_binding(name))
-        .map(str::to_owned)
-        .collect())
+    let mut found: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for line in output.lines() {
+        let mut parts = line.split_whitespace();
+        let (Some(name), Some(version)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        if is_c_binding(name) {
+            let version = version.strip_prefix('v').unwrap_or(version);
+            found
+                .entry(name.to_owned())
+                .or_default()
+                .insert(version.to_owned());
+        }
+    }
+    Ok(found)
 }
 
-/// The inverse tree of `binding` in `krate`'s tree, from
-/// `cargo tree -p CRATE -i BINDING -e normal,build,features --locked`:
+/// The inverse tree of `spec` (`NAME@VERSION`) in `krate`'s tree, from
+/// `cargo tree -p CRATE -i SPEC -e normal,build,features --locked`:
 /// its lines, from the binding up to the crate.
-fn inverse_tree(
-    input: &Input<'_>,
-    krate: &str,
-    binding: &str,
-) -> Result<Vec<String>, CBindingsError> {
+fn inverse_tree(input: &Input<'_>, krate: &str, spec: &str) -> Result<Vec<String>, CBindingsError> {
     let output = cargo_tree(
         input,
         krate,
-        &["-i", binding, "-e", "normal,build,features", "--locked"],
+        &["-i", spec, "-e", "normal,build,features", "--locked"],
     )?;
     let chain: Vec<String> = output
         .lines()
@@ -359,7 +376,7 @@ fn inverse_tree(
     if chain.is_empty() {
         return Err(CBindingsError::Tree {
             krate: krate.to_owned(),
-            reason: format!("cargo tree -i {binding} printed nothing"),
+            reason: format!("cargo tree -i {spec} printed nothing"),
         });
     }
     Ok(chain)
@@ -407,10 +424,14 @@ mod tests {
         }
     }
 
-    /// An inverse tree's output for `binding` in `krate`.
-    fn inverse(krate: &str, binding: &str) -> String {
+    /// An inverse tree's output for `spec` (`NAME@VERSION`) in `krate`.
+    fn inverse(krate: &str, spec: &str) -> String {
+        let (binding, version) = match spec.split_once('@') {
+            Some((binding, version)) => (binding, format!("v{version}")),
+            None => (spec, "v0.31.4".to_owned()),
+        };
         format!(
-            "{binding} v0.31.4\n\u{251c}\u{2500}\u{2500} {binding} feature \"signal\"\n\u{2502}   \u{2514}\u{2500}\u{2500} {krate} v0.0.0 (/root/crates/{krate})\n"
+            "{binding} {version}\n\u{251c}\u{2500}\u{2500} {binding} feature \"signal\"\n\u{2502}   \u{2514}\u{2500}\u{2500} {krate} v0.0.0 (/root/crates/{krate})\n"
         )
     }
 
@@ -512,20 +533,32 @@ mod tests {
     }
 
     #[test]
-    fn tree_output_lists_each_c_binding_once() {
-        let output = "wmonad-comp v0.0.0 (/root)\nlibc v0.2.192\nlibc v0.2.192 (*)\nwayland-sys v0.31.11\nrustix v1.1.6\n\nnix v0.31.4\n";
-        let found: BTreeSet<String> = output
-            .lines()
-            .filter_map(|line| line.split_whitespace().next())
-            .filter(|name| is_c_binding(name))
-            .map(str::to_owned)
-            .collect();
+    fn tree_bindings_lists_each_binding_once_with_every_version() {
+        let dir = tree(&[]);
+        let runner = check_engine_test_support::Scripted::new().answering(|_program| Ran {
+            code: Some(0),
+            stdout: "wmonad-comp v0.0.0 (/root)\nlibc v0.2.192\nlibc v0.2.192 (*)\nwayland-sys v0.31.11\nrustix v1.1.6\n\nnix v0.31.4\nnix v0.23.2\n".to_owned(),
+            stderr: String::new(),
+        });
+        let found = assert_ok!(
+            "the bindings of the tree",
+            tree_bindings(
+                &check_engine_test_support::input(dir.path(), &runner),
+                "wmonad-comp"
+            )
+        );
         assert_eq!(
             found,
-            BTreeSet::from([
-                "libc".to_owned(),
-                "nix".to_owned(),
-                "wayland-sys".to_owned()
+            BTreeMap::from([
+                ("libc".to_owned(), BTreeSet::from(["0.2.192".to_owned()])),
+                (
+                    "nix".to_owned(),
+                    BTreeSet::from(["0.23.2".to_owned(), "0.31.4".to_owned()])
+                ),
+                (
+                    "wayland-sys".to_owned(),
+                    BTreeSet::from(["0.31.11".to_owned()])
+                ),
             ])
         );
     }
@@ -737,6 +770,74 @@ mod tests {
         assert_eq!(
             refusal.fix(),
             "Move the C binding into wmonad-backend, or add an entry for this one, with its reason, to `checks/c-bindings.toml` in the pull request that adds it."
+        );
+    }
+
+    #[test]
+    fn two_versions_of_a_binding_are_each_queried_by_version() {
+        // cargo refuses a bare `-i nix` when two versions are in the
+        // tree, so the check must ask for each version it saw.
+        let dir = root_with(DATA_TOML);
+        let runner = check_engine_test_support::Scripted::new().answering(|program| {
+            let krate = arg_after(program, "-p").unwrap_or_default().to_owned();
+            match arg_after(program, "-i") {
+                Some(spec) if spec.contains('@') => Ran {
+                    code: Some(0),
+                    stdout: inverse(&krate, spec),
+                    stderr: String::new(),
+                },
+                Some(_) => Ran {
+                    code: Some(1),
+                    stdout: String::new(),
+                    stderr: "error: specification `nix` is ambiguous\nhelp: re-run this command with one of the following specifications\n  nix@0.23.2\n  nix@0.31.4\n"
+                        .to_owned(),
+                },
+                None => Ran {
+                    code: Some(0),
+                    stdout: match krate.as_str() {
+                        "wmonad-comp" => {
+                            "wmonad-comp v0.0.0 (/root)\nlibc v0.2.192\nwayland-sys v0.31.11\nnix v0.31.4\nnix v0.23.2\n".to_owned()
+                        }
+                        "wmonad-compositor" => {
+                            "wmonad-compositor v0.0.0 (/root)\nnix v0.31.4\n".to_owned()
+                        }
+                        _ => format!("{krate} v0.0.0 (/root)\n"),
+                    },
+                    stderr: String::new(),
+                },
+            }
+        });
+        let found = assert_ok!("the run", run_at(dir.path(), &runner));
+        assert_eq!(
+            found,
+            [
+                CBindings::Unlisted {
+                    krate: "wmonad-comp".to_owned(),
+                    binding: "nix".to_owned(),
+                    chain: vec![
+                        "nix v0.23.2".to_owned(),
+                        "\u{251c}\u{2500}\u{2500} nix feature \"signal\"".to_owned(),
+                        "\u{2502}   \u{2514}\u{2500}\u{2500} wmonad-comp v0.0.0 (/root/crates/wmonad-comp)".to_owned(),
+                    ],
+                },
+                CBindings::Unlisted {
+                    krate: "wmonad-comp".to_owned(),
+                    binding: "nix".to_owned(),
+                    chain: vec![
+                        "nix v0.31.4".to_owned(),
+                        "\u{251c}\u{2500}\u{2500} nix feature \"signal\"".to_owned(),
+                        "\u{2502}   \u{2514}\u{2500}\u{2500} wmonad-comp v0.0.0 (/root/crates/wmonad-comp)".to_owned(),
+                    ],
+                },
+            ]
+        );
+        assert!(
+            runner
+                .calls()
+                .iter()
+                .filter_map(|call| arg_after(call, "-i"))
+                .all(|spec| spec.contains('@')),
+            "an inverse tree was asked by bare name"
         );
     }
 
@@ -1020,7 +1121,7 @@ mod tests {
                 "-p".to_owned(),
                 "wmonad-comp".to_owned(),
                 "-i".to_owned(),
-                "nix".to_owned(),
+                "nix@0.31.4".to_owned(),
                 "-e".to_owned(),
                 "normal,build,features".to_owned(),
                 "--locked".to_owned(),
