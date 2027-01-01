@@ -342,20 +342,18 @@ mod tests {
     /// session, with one format.
     #[track_caller]
     fn warning_for(lookup: Result<PathBuf, FallbackReason>) -> Draft {
-        capturing("warn", FakeClock::default(), |hub| {
+        let drafts = capturing("warn", FakeClock::default(), |hub| {
             let (_event_loop, mut session) = test_session();
             session
                 .comp
                 .offer_dmabuf(vec![a_format(Modifier::Linear)], lookup, Box::new(|_| true));
-            assert_one!(
-                "one warning",
-                at_level_with(
-                    hub,
-                    Level::Warn,
-                    "offering dmabuf at version 3, with no default feedback"
-                )
+            at_level_with(
+                hub,
+                Level::Warn,
+                "offering dmabuf at version 3, with no default feedback",
             )
-        })
+        });
+        assert_one!("one warning", drafts)
     }
 
     #[test]
