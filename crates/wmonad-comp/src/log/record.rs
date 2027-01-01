@@ -10,8 +10,9 @@ use thiserror::Error;
 /// The longest target, in bytes.
 pub const TARGET_MAX: usize = 64;
 
-/// The most bytes a record's message holds, for every source (ADR 0038):
-/// the cap that the WM's runtime holds each log batch to.
+/// The most bytes a record's message holds, and each of its text fields,
+/// for every source (ADR 0038): the cap that the WM's runtime holds each
+/// log batch to.
 pub const MESSAGE_MAX: usize = 16 * 1024;
 
 /// The process a record comes from.
@@ -256,28 +257,35 @@ pub struct Draft {
 }
 
 impl Draft {
-    /// The draft with its message cut to [`MESSAGE_MAX`] bytes, at a
-    /// character boundary, and a `message_bytes` field with the length it
-    /// had. The cut message gives back the memory past its end. A message
-    /// that fits stays as it is.
+    /// The draft with its message and each text field cut to
+    /// [`MESSAGE_MAX`] bytes, at a character boundary. A cut message gets a
+    /// `message_bytes` field with the length it had, and a cut field
+    /// `NAME` a `NAME_bytes` field, after the draft's own fields. A cut
+    /// text gives back the memory past its end. A text that fits stays as
+    /// it is.
     pub(super) fn cut(mut self) -> Self {
-        let bytes = self.message.len();
-        if bytes > MESSAGE_MAX {
-            let end = self.message.floor_char_boundary(MESSAGE_MAX);
-            self.message.truncate(end);
-            self.message.shrink_to_fit();
+        if let Some(bytes) = cut_text(&mut self.message) {
             self.mark_cut(bytes);
         }
+        let marks: Vec<(String, Value)> = self
+            .fields
+            .iter_mut()
+            .filter_map(|(name, value)| match value {
+                Value::Text(text) => {
+                    cut_text(text).map(|bytes| (format!("{name}_bytes"), bytes_value(bytes)))
+                }
+                Value::Int(_) | Value::Uint(_) | Value::Bool(_) => None,
+            })
+            .collect();
+        self.fields.extend(marks);
         self
     }
 
     /// Add the `message_bytes` field: the message had `bytes` before it
     /// was cut.
     pub(crate) fn mark_cut(&mut self, bytes: usize) {
-        self.fields.push((
-            "message_bytes".to_owned(),
-            Value::Uint(u64::try_from(bytes).unwrap_or(u64::MAX)),
-        ));
+        self.fields
+            .push(("message_bytes".to_owned(), bytes_value(bytes)));
     }
 
     /// A draft with only a level, target and message.
@@ -294,6 +302,24 @@ impl Draft {
             location: None,
         }
     }
+}
+
+/// Cut `text` to [`MESSAGE_MAX`] bytes at a character boundary, giving
+/// back the memory past its end, and give the bytes it had, if it was cut.
+fn cut_text(text: &mut String) -> Option<usize> {
+    let bytes = text.len();
+    if bytes <= MESSAGE_MAX {
+        return None;
+    }
+    let end = text.floor_char_boundary(MESSAGE_MAX);
+    text.truncate(end);
+    text.shrink_to_fit();
+    Some(bytes)
+}
+
+/// A length in bytes as a field's value.
+fn bytes_value(bytes: usize) -> Value {
+    Value::Uint(u64::try_from(bytes).unwrap_or(u64::MAX))
 }
 
 /// One record in the merged stream. Only the hub makes them, so every
