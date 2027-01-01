@@ -30,8 +30,12 @@ module WMonad.Runtime.Diagnostic (
     commandsOverBudget,
     faultBudgetSpent,
     logRecordThrew,
+
+    -- * Showing a time span
+    spanText,
 ) where
 
+import Data.List (mapAccumL)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word32)
@@ -130,7 +134,7 @@ overBudgetDiagnostic step by budget followed =
     Diagnostic
         { diagnosticCode = CodeStepOverBudget
         , diagnosticSeverity = SeverityError
-        , diagnosticWhat = "The WM's step for " <> step <> " ran past its time budget of " <> millisText (stepBudgetMillis budget) <> maybe "" (\blamed -> " in the config code of " <> subjectText (blameSubject blamed)) by <> ", " <> followed
+        , diagnosticWhat = "The WM's step for " <> step <> " ran past its time budget of " <> spanText (stepBudgetMillis budget) <> maybe "" (\blamed -> " in the config code of " <> subjectText (blameSubject blamed)) by <> ", " <> followed
         , diagnosticNext = "Fix the config code " <> maybe ("that the WM runs for " <> step) (\blamed -> "of " <> subjectText (blameSubject blamed)) by <> ", so that it ends sooner, then press mod+q. Run wmonad log --last 300 to see the records around it."
         , diagnosticLocation = by >>= blameWireLocation
         , diagnosticSubject = Just (maybe step (subjectText . blameSubject) by)
@@ -148,15 +152,15 @@ faultBudgetSpent by budget =
     Diagnostic
         { diagnosticCode = CodeFaultBudgetSpent
         , diagnosticSeverity = SeverityWarning
-        , diagnosticWhat = "The config code of " <> subject <> " threw or ran past the time budget in " <> Text.pack (show (faultBudgetDrops budget)) <> " of the WM's steps within " <> window <> ", so until " <> window <> " have passed since the first, the WM drops each step it does so in without telling you."
-        , diagnosticNext = "Fix the config code of " <> subject <> ", then press mod+q. Until then, the WM tells you of its throws and its steps past the time budget again once the " <> window <> " have passed."
+        , diagnosticWhat = "The config code of " <> subject <> " threw or ran past the time budget in " <> Text.pack (show (faultBudgetDrops budget)) <> " of the WM's steps within " <> window <> ", so until " <> window <> " has passed since the first, the WM drops each step it does so in without telling you."
+        , diagnosticNext = "Fix the config code of " <> subject <> ", then press mod+q. Until then, the WM tells you of its throws and its steps past the time budget again once " <> window <> " has passed."
         , diagnosticLocation = blameWireLocation by
         , diagnosticSubject = Just subject
         , diagnosticOutput = Nothing
         }
   where
     subject = subjectText (blameSubject by)
-    window = millisText (faultBudgetWindow budget)
+    window = spanText (faultBudgetWindow budget)
 
 {- | The warning diagnostic for a log record whose message or field threw
 when the WM forced it, at the record's place in the source, if it has one.
@@ -174,11 +178,23 @@ logRecordThrew location =
         , diagnosticOutput = Nothing
         }
 
--- | Milliseconds as a person reads them: whole seconds as @s@, any other time as @ms@.
-millisText :: Word32 -> Text
-millisText millis
-    | millis `mod` 1000 == 0 = Text.pack (show (millis `div` 1000)) <> " s"
-    | otherwise = Text.pack (show millis) <> " ms"
+{- | Milliseconds as a time span that @wmonad log --since@ takes: each
+whole unit from the largest down, with no space, such as @50ms@, @1m@ or
+@1s500ms@.
+-}
+spanText :: Word32 -> Text
+spanText millis
+    | millis == 0 = "0ms"
+    | otherwise = mconcat (snd (mapAccumL part millis spanUnits))
+  where
+    part :: Word32 -> (Word32, Text) -> (Word32, Text)
+    part left (size, unit)
+        | left >= size = (left `mod` size, Text.pack (show (left `div` size)) <> unit)
+        | otherwise = (left, "")
+
+-- | The units of a time span, from the largest down, with their milliseconds.
+spanUnits :: [(Word32, Text)]
+spanUnits = [(86_400_000, "d"), (3_600_000, "h"), (60_000, "m"), (1000, "s"), (1, "ms")]
 
 -- | An error's text, cut to 'whatCap' characters with @...@.
 cut :: Text -> Text

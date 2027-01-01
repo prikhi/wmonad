@@ -42,7 +42,7 @@ import WMonad.Protocol.Generated.Outputs qualified as O
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Protocol.Generated.Version qualified as Version
 import WMonad.Protocol.Wire (Since (since), toBytes)
-import WMonad.Runtime.Diagnostic (Code (CodeFaultBudgetSpent, CodeHelloRefused, CodeLogRecordThrew, CodeStepOverBudget, CodeStepThrew, CodeWmExited), Diagnostic (diagnosticWhat), commandsOverBudget, commandsThrew, errorThrew, faultBudgetSpent, logRecordThrew, renderCode, stepOverBudget, stepThrew, whatCap)
+import WMonad.Runtime.Diagnostic (Code (CodeFaultBudgetSpent, CodeHelloRefused, CodeLogRecordThrew, CodeStepOverBudget, CodeStepThrew, CodeWmExited), Diagnostic (diagnosticWhat), commandsOverBudget, commandsThrew, errorThrew, faultBudgetSpent, logRecordThrew, renderCode, spanText, stepOverBudget, stepThrew, whatCap)
 import WMonad.Runtime.Frame (FrameError (ZeroLength), encodeFrame, takeFrame)
 import WMonad.Runtime.Hello (Agreed (Agreed))
 import WMonad.Runtime.LogQueue (Placement (InBatch), batchCap, place, recordBudget, startPacking)
@@ -95,6 +95,7 @@ tests =
             , testCase "the real step timer waits a budget's milliseconds in microseconds" realTimer
             , testCase "a step at the config's step budget is kept, and one past it is dropped with an error record" pastConfigBudget
             , testCase "a step budget's diagnostic names the step and the budget" stepOverBudgetShape
+            , testCase "a diagnostic's time span reads as wmonad log --since takes one" spanTexts
             , testCase "the fault budget quiets a subject's throws from its tenth drop within the window, with one warning" faultBudgetTrips
             , testCase "a spent fault budget drops only its own subject's throws, and no step for its kind" faultBudgetPerSubject
             , testCase "a subject's throws have their diagnostics again once the window of its first drop ends" faultBudgetWindowEnds
@@ -849,13 +850,13 @@ stepOverBudgetShape = do
     let d = stepOverBudget "a window's opening" Nothing (budgetOf 50)
     (D.diagnosticCode d, D.diagnosticSeverity d, D.diagnosticSubject d, D.diagnosticLocation d, D.diagnosticOutput d)
         @?= (CodeStepOverBudget, D.SeverityError, Just "a window's opening", Nothing, Nothing)
-    says (D.diagnosticWhat d) ["a window's opening", "time budget of 50 ms", "stopped it"]
-    says (D.diagnosticWhat (stepOverBudget "a window's opening" Nothing (budgetOf 2000))) ["time budget of 2 s"]
+    says (D.diagnosticWhat d) ["a window's opening", "time budget of 50ms", "stopped it"]
+    says (D.diagnosticWhat (stepOverBudget "a window's opening" Nothing (budgetOf 2000))) ["time budget of 2s"]
     -- Stopped in config code, it names the code's subject and place.
     let blamed = stepOverBudget "a window's opening" (Just smartAtWmonadHs) (budgetOf 50)
     (D.diagnosticCode blamed, D.diagnosticSubject blamed, D.diagnosticLocation blamed)
         @?= (CodeStepOverBudget, Just "the borders choice \"smart\"", Just (L.LogLocation "wmonad.hs" 12))
-    says (D.diagnosticWhat blamed) ["a window's opening", "time budget of 50 ms in the config code of the borders choice \"smart\"", "stopped it"]
+    says (D.diagnosticWhat blamed) ["a window's opening", "time budget of 50ms in the config code of the borders choice \"smart\"", "stopped it"]
     says (D.diagnosticNext blamed) ["the borders choice \"smart\"", "ends sooner", "press mod+q"]
     let blamedCommands = commandsOverBudget (Just smartAtWmonadHs) (budgetOf 50)
     (D.diagnosticSubject blamedCommands, D.diagnosticLocation blamedCommands) @?= (Just "the borders choice \"smart\"", Just (L.LogLocation "wmonad.hs" 12))
@@ -865,7 +866,15 @@ stepOverBudgetShape = do
     assertNotContains "the next step" "budget" (Text.unpack (D.diagnosticNext d))
     let c = commandsOverBudget Nothing (budgetOf 50)
     (D.diagnosticCode c, D.diagnosticSeverity c, D.diagnosticSubject c) @?= (CodeStepOverBudget, D.SeverityError, Just "the cycle's window commands")
-    says (D.diagnosticWhat c) ["the cycle's window commands", "time budget of 50 ms", "sent no commands"]
+    says (D.diagnosticWhat c) ["the cycle's window commands", "time budget of 50ms", "sent no commands"]
+
+{- | Time spans in diagnostics read as @wmonad log --since@ takes one: the
+largest whole units first, with no space.
+-}
+spanTexts :: Assertion
+spanTexts =
+    map spanText [0, 1, 50, 999, 1000, 1500, 60000, 61500, 3600000, 86400000]
+        @?= ["0ms", "1ms", "50ms", "999ms", "1s", "1s500ms", "1m", "1m1s500ms", "1h", "1d"]
 
 -- | Each fragment is in the text.
 says :: (HasCallStack) => Text.Text -> [Text.Text] -> Assertion
@@ -965,10 +974,10 @@ faultBudgetSpentShape = do
     let d = faultBudgetSpent smartAtWmonadHs defaultFaultBudget
     (D.diagnosticCode d, D.diagnosticSeverity d, D.diagnosticSubject d, D.diagnosticLocation d, D.diagnosticOutput d)
         @?= (CodeFaultBudgetSpent, D.SeverityWarning, Just "the borders choice \"smart\"", Just (L.LogLocation "wmonad.hs" 12), Nothing)
-    says (D.diagnosticWhat d) ["the borders choice \"smart\"", "threw or ran past the time budget in 10 of the WM's steps within 60 s", "without telling you"]
-    says (D.diagnosticNext d) ["the borders choice \"smart\"", "press mod+q", "once the 60 s have passed"]
+    says (D.diagnosticWhat d) ["the borders choice \"smart\"", "threw or ran past the time budget in 10 of the WM's steps within 1m", "without telling you"]
+    says (D.diagnosticNext d) ["the borders choice \"smart\"", "press mod+q", "once 1m has passed"]
     budget <- assertRight "a fault budget of 3 drops in 1500 ms" (faultBudget 3 1500)
-    says (D.diagnosticWhat (faultBudgetSpent smartAtWmonadHs budget)) ["3 of the WM's steps within 1500 ms"]
+    says (D.diagnosticWhat (faultBudgetSpent smartAtWmonadHs budget)) ["3 of the WM's steps within 1s500ms"]
 
 budgetValues :: Assertion
 budgetValues = do
