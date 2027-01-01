@@ -694,6 +694,56 @@ fn waits_a_client_from_a_socket_has_seen_no_frames() {
 }
 
 #[test]
+fn a_client_from_a_socket_names_its_pump_failure_at_the_test_s_line() {
+    // nextest runs each test in a process of its own, so the hook is this
+    // test's alone.
+    let places: Arc<std::sync::Mutex<Option<(String, u32)>>> = Arc::default();
+    let heard = Arc::clone(&places);
+    panic::set_hook(Box::new(move |info| {
+        if let Some(at) = info.location() {
+            *heard.lock().expect("the places") = Some((at.file().to_owned(), at.line()));
+        }
+    }));
+    let mut headless = Headless::new(1).expect("a headless compositor");
+    let (server, client_end) = UnixStream::pair().expect("a socket pair");
+    headless.insert_client(server).expect("the client taken");
+    let here = line!();
+    let outcome = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        Client::from_socket(client_end, || {
+            Err::<(), _>(std::io::Error::other("pump failed"))
+        })
+    }));
+    let _hook = panic::take_hook();
+    let end = line!();
+    let message = panic_text(outcome);
+    assert_contains!(
+        "the pump failure's message",
+        "the compositor's dispatch",
+        &message
+    );
+    let place = places.lock().expect("the places").clone();
+    let (file, line) = assert_some!("the pump failure's place", place);
+    assert_eq!(file, file!(), "where the pump failure was");
+    assert_that!(
+        "the pump failure's line",
+        "a line inside this test",
+        &line,
+        |line| (here..end).contains(line)
+    );
+}
+
+#[test]
+fn a_client_from_a_socket_names_a_flush_failure() {
+    let (server, client_end) = UnixStream::pair().expect("a socket pair");
+    drop(server);
+    let outcome = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        Client::from_socket(client_end, || Ok::<(), std::io::Error>(()))
+    }));
+    let message = panic_text(outcome);
+    assert_contains!("the flush failure's message", "the flush", &message);
+}
+
+#[test]
 fn waits_binary_ask_waiting_fails_at_the_test_s_line() {
     // nextest runs each test in a process of its own, so the hook is this
     // test's alone.

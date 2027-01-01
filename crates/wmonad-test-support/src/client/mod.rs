@@ -433,6 +433,20 @@ pub struct Client {
     buffers: Vec<(OwnedFd, wl_shm_pool::WlShmPool, wl_buffer::WlBuffer)>,
 }
 
+/// Why one round of an exchange did not finish, kept apart by step
+/// so each caller can name the step that failed in its own words.
+enum RoundFailure<E> {
+    /// Flushing what the client sent failed.
+    Flush(WaylandError),
+    /// The server's turn failed.
+    Server(E),
+    /// Reading what the server sent failed, other than nothing
+    /// being ready.
+    Read(WaylandError),
+    /// Dispatching what the server sent failed.
+    Dispatch(DispatchError),
+}
+
 impl Client {
     /// What it has seen so far.
     #[must_use]
@@ -491,10 +505,19 @@ impl Client {
             .display()
             .sync(&client.queue.handle(), SyncCallback);
         for _round in 0..16 {
-            assert_ok!(
-                "one round",
-                client.one_round(|| assert_ok!("the compositor's dispatch", pump()))
-            );
+            match client.one_round(&mut pump, false) {
+                Ok(()) => {}
+                Err(RoundFailure::Flush(err)) => {
+                    assert_ok!("the flush", Result::<(), _>::Err(err));
+                }
+                Err(RoundFailure::Server(err)) => {
+                    assert_ok!("the compositor's dispatch", Result::<(), _>::Err(err));
+                }
+                Err(RoundFailure::Read(err)) => panic!("read the connection: {err}"),
+                Err(RoundFailure::Dispatch(err)) => {
+                    assert_ok!("the client's dispatch", Result::<(), _>::Err(err));
+                }
+            }
             if client.seen.sync_done {
                 return client;
             }
@@ -747,7 +770,16 @@ impl Client {
     #[track_caller]
     pub fn try_exchange(&mut self, headless: &mut Headless) -> Result<(), DispatchError> {
         for _ in 0..4 {
-            self.one_round(|| assert_ok!("the server's dispatch", headless.dispatch()))?;
+            match self.one_round(|| headless.dispatch(), true) {
+                Ok(()) => {}
+                Err(RoundFailure::Server(err)) => {
+                    assert_ok!("the server's dispatch", Result::<(), _>::Err(err));
+                }
+                Err(RoundFailure::Flush(err)) | Err(RoundFailure::Read(err)) => {
+                    return Err(DispatchError::Backend(err));
+                }
+                Err(RoundFailure::Dispatch(err)) => return Err(err),
+            }
         }
         Ok(())
     }
@@ -756,30 +788,44 @@ impl Client {
     /// server take its turn through `server`, read what it sent back
     /// and dispatch it.
     ///
+    /// The server's turn returns its error instead of asserting on it,
+    /// so the caller asserts it in its own body and the failure names
+    /// the caller's caller. When `tolerate_flush_error` holds, a flush
+    /// error on a connection a protocol error already ended is left to
+    /// the dispatch below, which reports the error; otherwise a flush
+    /// error is returned at once.
+    ///
     /// # Errors
     ///
-    /// When reading the connection fails for a reason other than
-    /// nothing being ready, or when dispatching what the compositor
-    /// sent fails.
-    fn one_round(&mut self, mut server: impl FnMut()) -> Result<(), DispatchError> {
+    /// When flushing what the client sent fails, when the server's
+    /// turn fails, when reading what the compositor sent fails for a
+    /// reason other than nothing being ready, or when dispatching what
+    /// the compositor sent fails.
+    fn one_round<E>(
+        &mut self,
+        mut server: impl FnMut() -> Result<(), E>,
+        tolerate_flush_error: bool,
+    ) -> Result<(), RoundFailure<E>> {
         // A connection that a protocol error ended cannot flush; the
         // dispatch below reports the error.
         if let Err(err) = self.conn.flush()
-            && self.conn.protocol_error().is_none()
+            && !(tolerate_flush_error && self.conn.protocol_error().is_some())
         {
-            return Err(DispatchError::Backend(err));
+            return Err(RoundFailure::Flush(err));
         }
-        server();
+        server().map_err(RoundFailure::Server)?;
         if let Some(guard) = self.queue.prepare_read() {
             match guard.read() {
                 // Nothing to read is fine; the next round tries again.
                 Err(WaylandError::Io(err)) if err.kind() == std::io::ErrorKind::WouldBlock => {}
-                Err(err) => return Err(DispatchError::Backend(err)),
+                Err(err) => return Err(RoundFailure::Read(err)),
                 Ok(_) => {}
             }
         }
-        self.queue.dispatch_pending(&mut self.seen)?;
-        Ok(())
+        self.queue
+            .dispatch_pending(&mut self.seen)
+            .map(|_| ())
+            .map_err(RoundFailure::Dispatch)
     }
 
     /// The handle that a request which makes an object, such as
