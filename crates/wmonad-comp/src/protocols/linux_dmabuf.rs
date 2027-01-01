@@ -157,18 +157,11 @@ impl Comp {
                 .dmabuf_state
                 .create_global_with_default_feedback::<Self>(&self.display_handle, &feedback),
             Err((formats, reason)) => {
-                if let Some(detail) = reason.detail() {
-                    warn!(
-                        reason = %reason,
-                        detail = %detail,
-                        "offering dmabuf at version 3, with no default feedback"
-                    );
-                } else {
-                    warn!(
-                        reason = %reason,
-                        "offering dmabuf at version 3, with no default feedback"
-                    );
-                }
+                warn!(
+                    reason = %reason,
+                    detail = reason.detail(),
+                    "offering dmabuf at version 3, with no default feedback"
+                );
                 self.dmabuf_state
                     .create_global::<Self>(&self.display_handle, formats)
             }
