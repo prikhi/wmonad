@@ -9,9 +9,10 @@ window. A config that crashes rolls back to the last one that worked.
 
 ## Status
 
-wmonad is being planned. Nothing runs yet, so there is nothing to
-install, and everything below describes the design, not working
-software. The roadmap is the project's GitHub milestones.
+A nested session runs today: `nix develop`, then `just nested`, opens a
+window with the stock WM or your config. No package installs yet, and
+starting from a display manager or a bare terminal is still design.
+The roadmap is the project's GitHub milestones.
 
 - **What comes first:** a build the maintainer can use every day on
   their own machine, replacing their xmonad setup: logging in from a
@@ -81,10 +82,10 @@ and rpm. You will not need Nix to run wmonad.
 
 ## Running and configuring
 
-Not yet. Early builds run nested: inside a window on your existing X11
-session, so you can try wmonad without logging out. Later builds run
-from a display manager or a TTY. With no config, wmonad runs its stock
-WM. [examples/minimal/wmonad.hs](examples/minimal/wmonad.hs) holds the
+wmonad runs nested today: inside a window on your existing X11 session,
+so you can try wmonad without logging out. Later builds run from a
+display manager or a TTY. With no config, wmonad runs its stock WM.
+[examples/minimal/wmonad.hs](examples/minimal/wmonad.hs) holds the
 same defaults as a config to copy to `~/.config/wmonad/wmonad.hs`, or
 into the folder that `WMONAD_CONFIG_DIR` names.
 
