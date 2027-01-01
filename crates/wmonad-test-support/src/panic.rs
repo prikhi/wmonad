@@ -17,8 +17,8 @@ pub struct Caught<R> {
 
 /// Run `body`, catching its panic if it panics.
 ///
-/// The hook is restored before this returns. nextest runs each test
-/// in a process of its own, so the hook is the calling test's alone.
+/// The previous hook is restored before this returns. A nested call
+/// therefore leaves the outer call's hook in place.
 ///
 /// # Panics
 ///
@@ -26,13 +26,14 @@ pub struct Caught<R> {
 pub fn catching_place<R>(body: impl FnOnce() -> R) -> Caught<R> {
     let places: Arc<Mutex<Option<(String, u32)>>> = Arc::default();
     let heard = Arc::clone(&places);
+    let previous = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
         if let Some(at) = info.location() {
             *heard.lock().expect("the places") = Some((at.file().to_owned(), at.line()));
         }
     }));
     let outcome = panic::catch_unwind(panic::AssertUnwindSafe(body));
-    let _hook = panic::take_hook();
+    panic::set_hook(previous);
     let place = places.lock().expect("the places").clone();
     Caught { outcome, place }
 }

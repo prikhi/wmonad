@@ -8,7 +8,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::panic;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -149,7 +149,7 @@ fn socket_path_too_long_counts_bytes_not_characters() {
 fn waits_listen_at_and_connect_at_exchange_bytes_under_a_short_folder() {
     // The accept and the read block, so the exchange runs under the
     // test's own deadline, and says which step it reached.
-    let step: Arc<std::sync::Mutex<&'static str>> = Arc::new(std::sync::Mutex::new("started"));
+    let step: Arc<Mutex<&'static str>> = Arc::new(Mutex::new("started"));
     let reached = Arc::clone(&step);
     let read = finished(
         "a byte exchange over a socket under a short folder",
@@ -737,6 +737,61 @@ fn a_client_from_a_socket_names_a_flush_failure() {
     }));
     let message = panic_text(outcome);
     assert_contains!("the flush failure's message", "the flush", &message);
+}
+
+/// What a nested `catching_place` call recorded, with the lines
+/// around its body.
+struct InnerCall {
+    /// The place of the panic the nested call caught.
+    place: Option<(String, u32)>,
+    /// The line before the nested call.
+    here: u32,
+    /// The line after the nested call.
+    end: u32,
+}
+
+#[test]
+fn catching_place_restores_the_outer_hook_for_a_nested_panic() {
+    let recorded: Arc<Mutex<Option<InnerCall>>> = Arc::default();
+    let heard = Arc::clone(&recorded);
+    let here = line!();
+    let Caught { outcome, place } = catching_place(move || {
+        let inner_here = line!();
+        let inner = catching_place(|| panic!("inner"));
+        let inner_end = line!();
+        *heard.lock().expect("the inner place") = Some(InnerCall {
+            place: inner.place,
+            here: inner_here,
+            end: inner_end,
+        });
+        panic!("outer");
+    });
+    let end = line!();
+    assert_err!("the nested outer panic", outcome);
+    let InnerCall {
+        place: inner_place,
+        here: inner_here,
+        end: inner_end,
+    } = assert_some!(
+        "the inner place the nested call recorded",
+        recorded.lock().expect("the inner place").take()
+    );
+    let (inner_file, inner_line) = assert_some!("the inner panic's place", inner_place);
+    assert_eq!(inner_file, file!(), "where the inner panic was");
+    assert_that!(
+        "the inner panic's line",
+        "a line inside the inner call",
+        &inner_line,
+        |line| (inner_here..inner_end).contains(line)
+    );
+    let (file, line) = assert_some!("the nested outer panic's place", place);
+    assert_eq!(file, file!(), "where the nested outer panic was");
+    assert_that!(
+        "the nested outer panic's line",
+        "a line inside this test",
+        &line,
+        |line| (here..end).contains(line)
+    );
 }
 
 #[test]
