@@ -15,7 +15,7 @@ module WMonad.Core.Budget (
     FaultBudget,
     FaultBudgetError (..),
     faultBudget,
-    faultBudgetDrops,
+    faultBudgetFailures,
     faultBudgetWindow,
     defaultFaultBudget,
 ) where
@@ -64,7 +64,7 @@ window ends too.
 -}
 type FaultBudget :: Type
 data FaultBudget = FaultBudget
-    { budgetDrops :: !Word32
+    { budgetFailures :: !Word32
     , budgetWindow :: !Word32
     }
     deriving stock (Eq, Show, Generic)
@@ -73,8 +73,8 @@ data FaultBudget = FaultBudget
 type FaultBudgetError :: Type
 data FaultBudgetError
     = -- | A budget of no failures would quarantine a slot before its code first fails.
-      FaultBudgetNoDrops
-    | -- | A window of no time never counts two drops together.
+      FaultBudgetNoFailures
+    | -- | A window of no time never counts two failures together.
       FaultBudgetNoWindow
     deriving stock (Eq, Show)
 
@@ -82,14 +82,14 @@ data FaultBudgetError
 this many milliseconds. Both must be one or more.
 -}
 faultBudget :: Word32 -> Word32 -> Either FaultBudgetError FaultBudget
-faultBudget drops window
-    | drops == 0 = Left FaultBudgetNoDrops
+faultBudget failures window
+    | failures == 0 = Left FaultBudgetNoFailures
     | window == 0 = Left FaultBudgetNoWindow
-    | otherwise = Right (FaultBudget drops window)
+    | otherwise = Right (FaultBudget failures window)
 
 -- | How many failures of one kind of one slot the window allows.
-faultBudgetDrops :: FaultBudget -> Word32
-faultBudgetDrops = budgetDrops
+faultBudgetFailures :: FaultBudget -> Word32
+faultBudgetFailures = budgetFailures
 
 -- | How long the window lasts, in milliseconds.
 faultBudgetWindow :: FaultBudget -> Word32

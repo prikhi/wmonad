@@ -66,7 +66,7 @@ import Effectful (Eff, IOE, liftIO, (:>))
 import Effectful.Exception (try)
 import Effectful.State.Static.Local (State, modify, runState)
 import WMonad.Core (Config (configFaultBudget, configStepBudget), Effect (Focus, Raise, SetBorder, SetGeometry, WarpPointer), Event (Event), EventKind (OutputConnected, PointerClicked, PointerClickedOutput, PointerEntered, PointerEnteredOutput, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), StandIn (standInSubject), answerWarp, commands, savedState, update, withStandIns)
-import WMonad.Core.Budget (StepBudget, faultBudgetDrops, faultBudgetWindow, stepBudgetMillis)
+import WMonad.Core.Budget (StepBudget, faultBudgetFailures, faultBudgetWindow, stepBudgetMillis)
 import WMonad.Core.ConfigCode (Blame (blameSubject), Blamed (Blamed, blamedBy, blamedCause), Slot (ChoiceSlot, LayoutSlot), blame, subjectText, timedOut)
 import WMonad.Core.Layout (Point (Point, pointX, pointY), Rect (Rect, rectHeight, rectWidth, rectX, rectY))
 import WMonad.Core.Log (
@@ -360,7 +360,7 @@ data Stepped = Stepped
     diagnostic for each fault budget spent, oldest first.
     -}
     , steppedFaults :: !Faults
-    -- ^ The drops of each subject after the cycle.
+    -- ^ The failures of each slot after the cycle.
     }
 
 {- | Run each event through 'update', in order, under the filter, each
@@ -458,7 +458,7 @@ steps config logFilter mayWarp now faults0 events start = go faults0 [] [] Nothi
                             fields = subjectField blamed : slotFields slot
                             (spentRecords, spentDiagnostics) = case counted of
                                 Counted -> ([], [])
-                                Spent -> (logged (logWith Warn (target "wm.runtime") (stepField : fields <> [standInField standIn, Field "drops" (UIntValue (fromIntegral (faultBudgetDrops faultsBudget))), Field "window_ms" (UIntValue (fromIntegral (faultBudgetWindow faultsBudget)))]) (spentMessage failure)), [faultBudgetSpent blamed slot (standInSubject standIn) failure faultsBudget])
+                                Spent -> (logged (logWith Warn (target "wm.runtime") (stepField : fields <> [standInField standIn, Field "failures" (UIntValue (fromIntegral (faultBudgetFailures faultsBudget))), Field "window_ms" (UIntValue (fromIntegral (faultBudgetWindow faultsBudget)))]) (spentMessage failure)), [faultBudgetSpent blamed slot (standInSubject standIn) failure faultsBudget])
                         if again
                             then do
                                 let (record, diagnostic) = case shown of

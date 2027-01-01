@@ -32,7 +32,7 @@ import Data.Map.Strict qualified as Map
 import Data.Word (Word32)
 import Numeric.Natural (Natural)
 import WMonad.Core (StandIn, standInFor)
-import WMonad.Core.Budget (FaultBudget, faultBudgetDrops, faultBudgetWindow)
+import WMonad.Core.Budget (FaultBudget, faultBudgetFailures, faultBudgetWindow)
 import WMonad.Core.ConfigCode (Blame (blameSlot), Slot (LayoutSlot))
 import WMonad.Core.Model.Tag (TagId)
 import WMonad.Core.Time (Time (Time))
@@ -78,7 +78,7 @@ window at the time.
 -}
 countFailure :: FaultBudget -> Time -> Slot -> Failure -> Faults -> (Faults, Counted)
 countFailure budget now slot failure (Faults spells) =
-    (Faults (Map.insert (slot, failure) spell spells), if spellFailures spell == faultBudgetDrops budget then Spent else Counted)
+    (Faults (Map.insert (slot, failure) spell spells), if spellFailures spell == faultBudgetFailures budget then Spent else Counted)
   where
     spell = case Map.lookup (slot, failure) spells of
         Just open | within budget now open -> open{spellFailures = spellFailures open + 1}
@@ -92,7 +92,7 @@ quarantined :: FaultBudget -> Time -> Faults -> [Slot]
 quarantined budget now (Faults spells) = Map.keys (Map.filter id (Map.fromListWith (||) [(slot, holds failure spell) | ((slot, failure), spell) <- Map.toList spells]))
   where
     holds failure spell =
-        spellFailures spell >= faultBudgetDrops budget && case failure of
+        spellFailures spell >= faultBudgetFailures budget && case failure of
             Threw -> True
             RanOver -> within budget now spell
 

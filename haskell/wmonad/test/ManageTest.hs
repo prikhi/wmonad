@@ -25,7 +25,7 @@ import Test.Assert (assertAll, assertContains, assertElem, assertJust, assertLef
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
 import WMonad.Core (Config (configBorders, configFaultBudget, configFocusStyle, configLayouts, configStepBudget, configTags), Effect, Event (Event), EventKind (OutputConnected, PointerClicked, PointerClickedOutput, PointerEntered, PointerEnteredOutput, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), defaultConfig, savedState, withStandIns)
-import WMonad.Core.Budget (FaultBudgetError (FaultBudgetNoDrops, FaultBudgetNoWindow), StepBudget, StepBudgetError (StepBudgetZero), defaultFaultBudget, defaultStepBudget, faultBudget, faultBudgetDrops, faultBudgetWindow, stepBudget, stepBudgetMillis)
+import WMonad.Core.Budget (FaultBudgetError (FaultBudgetNoFailures, FaultBudgetNoWindow), StepBudget, StepBudgetError (StepBudgetZero), defaultFaultBudget, defaultStepBudget, faultBudget, faultBudgetFailures, faultBudgetWindow, stepBudget, stepBudgetMillis)
 import WMonad.Core.ChoiceName (mkChoiceName)
 import WMonad.Core.ConfigCode (Blame (Blame, blameLocation, blameSlot, blameSubject), Blamed (blamedBy), ChoiceKind (BordersChoice, FocusStyleChoice), Slot (ChoiceSlot, LayoutSlot), StepTimeout (StepTimeout), Subject (ChoiceSubject, LayoutSubject), blame, timedOut)
 import WMonad.Core.Layout (Framing (Framing, framingAlone, framingFullscreen, framingOutputs), Layout, Rect (Rect), Shape (Tiles), arrange, borders, bordersName, bordersPick, layout, mkLayoutName, named, smartBorders)
@@ -111,7 +111,7 @@ tests =
             , testCase "two tags' layouts that share a name count their throws apart" slotsCountApart
             , testCase "a throw that blames no config code, or a step past its budget, never counts" untaggedNeverCounted
             , testCase "a fault budget's diagnostic is a warning naming the subject, where it runs, its stand-in and what ends the quarantine" faultBudgetSpentShape
-            , testCase "the budgets refuse zero, and default to 50 ms and 10 drops in 60 s" budgetValues
+            , testCase "the budgets refuse zero, and default to 50 ms and 10 failures in 60 s" budgetValues
             ]
         , testCase "a log record that throws gives a warning diagnostic at the record's place" logRecordThrewShape
         , testCase "a log record past the step budget gives a warning diagnostic of its own code at the record's place" logRecordOverBudgetShape
@@ -1050,10 +1050,10 @@ answerDiagnostics :: [Sent] -> [[(D.Code, Maybe Text.Text)]]
 answerDiagnostics sent = [map (D.diagnosticCode &&& D.diagnosticSubject) (diagnosticsIn finish) | Finish finish <- sent]
 
 {- | Ten throws of a window's opening under the default fault budget, at
-5 ms and at 30005 ms, the first window's drops: five in each cycle.
+5 ms and at 30005 ms, the first window's failures: five in each cycle.
 -}
-tenDrops :: [ByteString]
-tenDrops = [warnings 1, cycleOf 1 5 (connected : map opened [1 .. 6]), cycleOf 2 30005 (map opened [7 .. 11])]
+tenFailures :: [ByteString]
+tenFailures = [warnings 1, cycleOf 1 5 (connected : map opened [1 .. 6]), cycleOf 2 30005 (map opened [7 .. 11])]
 
 -- | The subject of the borders that throw, as a diagnostic names it.
 crowdSubject :: Maybe Text.Text
@@ -1071,7 +1071,7 @@ faultBudgetTrips = do
     -- The tenth spends it: from then on the default borders run in the
     -- crowded ones' place, with no diagnostic, past the window of the
     -- first throw too.
-    (_, sent) <- served crowdThrows (tenDrops <> [cycleOf 3 30005 [opened 12], cycleOf 4 60005 [opened 13], cycleOf 5 600005 [opened 14]])
+    (_, sent) <- served crowdThrows (tenFailures <> [cycleOf 3 30005 [opened 12], cycleOf 4 60005 [opened 13], cycleOf 5 600005 [opened 14]])
     answerDiagnostics sent @?= [replicate 5 (crowdDiagnostic CodeStepThrew), replicate 5 (crowdDiagnostic CodeStepThrew) <> [crowdDiagnostic CodeFaultBudgetSpent], [], [], []]
     spent <- assertMatch "the second answer's diagnostics" (matching "six" (\case [_, _, _, _, _, d] -> Just d; _ -> Nothing)) [d | Finish finish <- take 1 (drop 2 sent), d <- diagnosticsIn finish]
     by <- crowdBlame crowdThrows
@@ -1084,7 +1084,7 @@ faultBudgetTrips = do
     [(L.logRecordMessage r, L.logRecordFields r) | r <- warned, L.logRecordLevel r == L.LevelWarn]
         @?= [
                 ( "config code threw as often as the fault budget allows; the WM runs its stand-in in its place until the WM restarts"
-                , [L.LogField "step" (L.LogValueText "a window's opening"), L.LogField "subject" (L.LogValueText "the borders choice \"smart\""), L.LogField "stand_in" (L.LogValueText "the borders choice \"smart\""), L.LogField "drops" (L.LogValueUint 10), L.LogField "window_ms" (L.LogValueUint 60000)]
+                , [L.LogField "step" (L.LogValueText "a window's opening"), L.LogField "subject" (L.LogValueText "the borders choice \"smart\""), L.LogField "stand_in" (L.LogValueText "the borders choice \"smart\""), L.LogField "failures" (L.LogValueUint 10), L.LogField "window_ms" (L.LogValueUint 60000)]
                 )
             ]
     assertLength "the second cycle's error records" 5 [r | r <- warned, L.logRecordLevel r == L.LevelError]
@@ -1108,7 +1108,7 @@ faultBudgetPerSubject = do
     -- With the borders quarantined, the focus style's throw is its own
     -- slot's: the pointer's entry runs again with the default focus style,
     -- with its diagnostic.
-    (_, sent) <- served config (tenDrops <> [cycleOf 3 30005 [closed 1, opened 12, entered 12]])
+    (_, sent) <- served config (tenFailures <> [cycleOf 3 30005 [closed 1, opened 12, entered 12]])
     finish <- assertMatch "the answers sent" (matching "an answer last" (\case [] -> Nothing; answers -> Just (last answers))) [f | Finish f <- sent]
     [c | c <- S.manageFinishCommands finish, not (isDiagnostic c)] @?= coreCommands (withStandIns [ChoiceSlot BordersChoice, ChoiceSlot FocusStyleChoice] config) (placedOne <> openings [2 .. 11] <> later)
     map (D.diagnosticCode &&& D.diagnosticSubject) (diagnosticsIn finish) @?= [(CodeStepThrew, Just "the focus style choice \"enter\"")]
@@ -1177,7 +1177,7 @@ faultBudgetSpentShape = do
     let gridSlot = LayoutSlot (firstTagOf "DP-1") 1
         grid = Blame{blameSubject = LayoutSubject (valid (mkLayoutName "grid")), blameLocation = Nothing, blameSlot = Just gridSlot}
     says (D.diagnosticWhat (faultBudgetSpent grid gridSlot tallSubject Threw defaultFaultBudget)) ["The config code of the layout \"grid\" (number 2 in the config's layouts) on tag \"1\" of output \"DP-1\" threw", "runs the layout \"tall\" in its place"]
-    budget <- assertRight "a fault budget of 3 drops in 1500 ms" (faultBudget 3 1500)
+    budget <- assertRight "a fault budget of 3 failures in 1500 ms" (faultBudget 3 1500)
     says (D.diagnosticWhat (spent Threw budget)) ["3 of the WM's steps within 1s500ms"]
 
 budgetValues :: Assertion
@@ -1185,10 +1185,10 @@ budgetValues = do
     stepBudget 0 @?= Left StepBudgetZero
     fmap stepBudgetMillis (stepBudget 1) @?= Right 1
     stepBudgetMillis defaultStepBudget @?= 50
-    faultBudget 0 60000 @?= Left FaultBudgetNoDrops
+    faultBudget 0 60000 @?= Left FaultBudgetNoFailures
     faultBudget 10 0 @?= Left FaultBudgetNoWindow
-    fmap (faultBudgetDrops &&& faultBudgetWindow) (faultBudget 1 1) @?= Right (1, 1)
-    (faultBudgetDrops &&& faultBudgetWindow) defaultFaultBudget @?= (10, 60000)
+    fmap (faultBudgetFailures &&& faultBudgetWindow) (faultBudget 1 1) @?= Right (1, 1)
+    (faultBudgetFailures &&& faultBudgetWindow) defaultFaultBudget @?= (10, 60000)
     (configStepBudget defaultConfig, configFaultBudget defaultConfig) @?= (defaultStepBudget, defaultFaultBudget)
 
 logRecordOverBudgetShape :: Assertion

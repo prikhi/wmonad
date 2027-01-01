@@ -42,7 +42,7 @@ import Data.List (mapAccumL)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word32)
-import WMonad.Core.Budget (FaultBudget, StepBudget, faultBudgetDrops, faultBudgetWindow, stepBudgetMillis)
+import WMonad.Core.Budget (FaultBudget, StepBudget, faultBudgetFailures, faultBudgetWindow, stepBudgetMillis)
 import WMonad.Core.ConfigCode (Blame (blameLocation, blameSubject), Slot (ChoiceSlot, LayoutSlot), Subject, subjectText)
 import WMonad.Core.Log (Location (Location, locationFile, locationLine))
 import WMonad.Core.Model.Tag (TagId (tagName, tagOutput), outputIdText, tagNameText)
@@ -203,7 +203,7 @@ faultBudgetSpent by slot standIn failure budget =
   where
     subject = subjectText (blameSubject by)
     placed = subject <> slotText slot
-    steps = Text.pack (show (faultBudgetDrops budget)) <> " of the WM's steps within " <> window
+    steps = Text.pack (show (faultBudgetFailures budget)) <> " of the WM's steps within " <> window
     window = spanText (faultBudgetWindow budget)
 
 {- | The warning diagnostic for a log record whose message or field threw
