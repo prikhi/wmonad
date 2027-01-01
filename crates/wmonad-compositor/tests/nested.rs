@@ -17,7 +17,7 @@ use std::time::Duration;
 use serde_json::json;
 use test_assert::{assert_ok, assert_some, assert_that, hint};
 use wmonad_comp::log::{Draft, Level, Value};
-use wmonad_test_support::binary::{Binary, wayland_socket};
+use wmonad_test_support::binary::{Binary, START_DEADLINE, wayland_socket};
 use wmonad_test_support::control::Control;
 use wmonad_test_support::log::{field, read_session_log, session_log_file};
 use wmonad_test_support::wm::FakeWmProgram;
@@ -184,11 +184,12 @@ fn reads_the_wm_answer_between_frames(mut host: Host) {
             .env("XDG_STATE_HOME", &state)
             .env("LIBGL_ALWAYS_SOFTWARE", "1");
     });
-    let socket = compositor.socket(WAIT);
+    // The control socket appears only once the window is open and the
+    // event loop that answers it runs, so this wait takes the whole start.
+    // A compositor whose window cannot open exits first, and the wait
+    // fails with its stderr.
+    let socket = compositor.socket(START_DEADLINE);
     let mut control = Control::connect(&socket);
-    // The control socket listens before the window opens: a compositor
-    // whose window cannot open drops the connection, and its stderr says
-    // why.
     let set = ask(
         &mut compositor,
         &host,

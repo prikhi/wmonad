@@ -8,7 +8,7 @@ use std::time::Duration;
 use test_assert::{assert_that, hint};
 use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1;
 use wmonad_comp::protocols::ROWS;
-use wmonad_test_support::binary::{Binary, wayland_socket};
+use wmonad_test_support::binary::{Binary, START_DEADLINE, wayland_socket};
 use wmonad_test_support::xvfb::Xvfb;
 
 /// How long a start or a reply may take: far above what each takes. A
@@ -30,7 +30,9 @@ fn waits_the_nested_compositor_offers_dmabufs_in_its_renderer_s_formats() {
             .env("DISPLAY", xvfb.display())
             .env("LIBGL_ALWAYS_SOFTWARE", "1");
     });
-    let socket = compositor.socket(WAIT);
+    // Both sockets appear only once the window is open and the event
+    // loop runs, so the Wayland connection is answered at once.
+    let socket = compositor.socket(START_DEADLINE);
     let mut client =
         compositor.connect_waiting(&wayland_socket(&socket), WAIT, EXIT_WAIT, String::new);
     let row = ROWS

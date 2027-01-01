@@ -59,8 +59,13 @@ pub fn chords_from(value: Option<&OsStr>) -> Result<ReservedChords, NestedModErr
 /// The background drawn where no window is.
 const BACKGROUND: [f32; 4] = [0.106, 0.114, 0.118, 1.0];
 
-/// Open a window on the host session, serve the session that `wiring`
-/// names on a new Wayland socket and its control socket.
+/// Open a window on the host session, then serve the session that
+/// `wiring` names on a new Wayland socket and its control socket.
+///
+/// Both sockets appear only once the window and its renderer are up,
+/// just before the event loop that answers them runs. So a client that
+/// sees either one is answered at once, however long the window took to
+/// open.
 ///
 /// Run until the window closes, the quit chord is pressed or a
 /// session-ending signal from `signals` arrives.
@@ -82,14 +87,6 @@ pub fn run(
     let wake_clock = std::sync::Arc::clone(&clock);
     let (mut event_loop, mut session) = serve::start(chords, NestedError::Wayland, clock)?;
     let handle = event_loop.handle();
-    let served = serve(
-        &handle,
-        &mut session,
-        wiring,
-        signals,
-        true,
-        NestedError::Wayland,
-    )?;
 
     info!("opening the nested window");
     let (mut backend, window_events) = winit::init_from_attributes::<GlesRenderer>(
@@ -162,6 +159,16 @@ pub fn run(
         })
         .map_err(|e| BackendError::EventLoop(e.error))?;
 
+    // The sockets come last: only the event loop answers them, and the
+    // window and its software renderer can take seconds to start (#694).
+    let served = serve(
+        &handle,
+        &mut session,
+        wiring,
+        signals,
+        true,
+        NestedError::Wayland,
+    )?;
     info!(socket = ?served.name, "nested compositor listening; run clients with WAYLAND_DISPLAY set to it");
     let run_result = end_runs_at_exit(&failures_at_exit, serve::run(&mut event_loop, &mut session));
     drop(served);

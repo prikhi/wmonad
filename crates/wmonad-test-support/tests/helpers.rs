@@ -16,7 +16,9 @@ use rustix::event::Timespec;
 use rustix::fs::inotify::WatchFlags;
 use serde_json::json;
 use tempfile::TempDir;
-use test_assert::{assert_contains, assert_err, assert_ok, assert_one, assert_some, hint};
+use test_assert::{
+    assert_contains, assert_err, assert_ok, assert_one, assert_same_elements, assert_some, hint,
+};
 use wmonad_comp::clock::Clock as _;
 use wmonad_comp::headless::Headless;
 use wmonad_proto::frame;
@@ -692,6 +694,82 @@ fn waits_a_binary_logs_at_info_with_no_wayland_display_unless_its_set_up_says() 
         "what the set-up set",
         "display=/run/host-socket log=debug",
         &socket_failure(&mut set, Duration::from_secs(10))
+    );
+}
+
+#[test]
+fn waits_host_connected_returns_once_the_host_holds_a_connection() {
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "exec sleep 60"]);
+    });
+    let host = Listening::start();
+    let _peer = assert_ok!("a connection to the host", connect_at(&host.path));
+    binary.host_connected(&host.listener, Duration::from_secs(10));
+}
+
+#[test]
+fn waits_host_connected_fails_at_its_deadline_while_the_host_holds_none() {
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "echo still-opening >&2; exec sleep 60"]);
+    });
+    let host = Listening::start();
+    let message = host_connected_failure(&mut binary, &host.listener, Duration::from_millis(300));
+    assert_contains!(
+        "the failure's message",
+        "the host holds no connection from the compositor",
+        &message
+    );
+    assert_contains!("the failure's message", "timed out after 300ms", &message);
+}
+
+#[test]
+fn waits_host_connected_stops_early_when_its_binary_exits() {
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "echo no-host >&2; exit 3"]);
+    });
+    let host = Listening::start();
+    let message = host_connected_failure(&mut binary, &host.listener, Duration::from_secs(10));
+    assert_contains!("the failure's message", "exit status: 3", &message);
+    assert_contains!("the failure's message", "no-host", &message);
+}
+
+/// What waiting `wait` for a connection to `host` from `binary`, which
+/// never makes one, failed with.
+#[track_caller]
+fn host_connected_failure(binary: &mut Binary, host: &UnixListener, wait: Duration) -> String {
+    let failed = assert_err!(
+        "the outcome of waiting for a connection that never comes",
+        panic::catch_unwind(panic::AssertUnwindSafe(|| binary.host_connected(host, wait)))
+    );
+    assert_some!(
+        "the failure's message, as a text",
+        failed.downcast_ref::<String>()
+    )
+    .clone()
+}
+
+#[test]
+fn waits_binary_sockets_lists_only_the_socket_files_of_its_folders() {
+    // A FIFO named as a control socket is, which the socket wait finds,
+    // so the test learns the folders; it is no socket.
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args([
+            "-c",
+            r#": > "$XDG_RUNTIME_DIR/wayland-9.lock" && mkfifo "$XDG_RUNTIME_DIR/wmonad/fifo.sock" && exec sleep 60"#,
+        ]);
+    });
+    let fifo = binary.socket(Duration::from_secs(10));
+    assert_eq!(binary.sockets(), Vec::<PathBuf>::new(), "no socket yet");
+    let control_dir = assert_some!("the control folder", fifo.parent());
+    let runtime = assert_some!("the runtime folder", control_dir.parent());
+    let control = control_dir.join("wayland-9.sock");
+    let wayland = runtime.join("wayland-9");
+    let _control = assert_ok!("the control socket", listen_at(&control));
+    let _wayland = assert_ok!("the Wayland socket", listen_at(&wayland));
+    assert_same_elements(
+        &hint!("both folders' sockets, without the FIFO or the lock file"),
+        &[wayland, control],
+        &binary.sockets(),
     );
 }
 

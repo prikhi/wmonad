@@ -2,8 +2,10 @@
 //! Each test waits for the control socket where the code puts it,
 //! `$XDG_RUNTIME_DIR/wmonad/<display>.sock`, in a runtime directory it
 //! owns, sends a signal, and checks the exit status and the socket's
-//! path. Only the nested session on Xvfb has a session file, which its
-//! test reads as typed records. No test reads the stderr of a headless
+//! path. A nested start held on a host that never answers makes no
+//! socket, so its tests wait for its connection to the host instead.
+//! Only the nested session on Xvfb has a session file, which its test
+//! reads as typed records. No test reads the stderr of a headless
 //! compositor, except for a failure's message.
 
 use std::os::fd::OwnedFd;
@@ -16,9 +18,9 @@ use std::time::Duration;
 use rustix::fs::inotify::WatchFlags;
 use rustix::process::Signal;
 use tempfile::TempDir;
-use test_assert::{assert_err, assert_ok, assert_some, assert_that, hint};
+use test_assert::{assert_err, assert_ok, assert_same_elements, assert_some, assert_that, hint};
 use wmonad_comp::log::{Draft, Level, Value};
-use wmonad_test_support::binary::Binary;
+use wmonad_test_support::binary::{Binary, START_DEADLINE, wayland_socket};
 use wmonad_test_support::control::Control;
 use wmonad_test_support::fs::watch_folder;
 use wmonad_test_support::log::{field, read_session_log, session_log_file};
@@ -26,11 +28,14 @@ use wmonad_test_support::process::status_mask;
 use wmonad_test_support::socket::{listen_at, short_temp_dir};
 use wmonad_test_support::xvfb::{Xvfb, is_clipboard_error};
 
-/// How long each wait of a test may take: a start, a reply, the WM's
-/// masks, a handler or an exit. Each takes well under a second. A test
-/// waits at most four times, 24 s in all. That is below the 30 s after
-/// which nextest ends a `waits_` test (`.config/nextest.toml`: a slow
-/// period of 10 s, ended after 3), so a stall reports its own reason.
+/// How long each wait of a test may take: a headless start, a reply, the
+/// WM's masks, a handler or an exit. Each takes well under a second. A
+/// test waits at most four times, 24 s in all. That is below the 30 s
+/// after which nextest ends a `waits_` test (`.config/nextest.toml`: a
+/// slow period of 10 s, ended after 3), so a stall reports its own
+/// reason. A nested start, which can take seconds, waits
+/// [`START_DEADLINE`] instead, below the 30 s too, so a stall there
+/// also reports itself.
 const WAIT: Duration = Duration::from_secs(6);
 /// The bits of `SigBlk` and `SigIgn` for SIGHUP, SIGINT and SIGTERM:
 /// signal `N` is bit `N - 1`.
@@ -177,10 +182,11 @@ fn a_mask_file_needs_both_lines() {
 }
 
 /// A hung compositor: its nested host is a socket of the test's own
-/// that takes the connection and never answers. The compositor
-/// listens on its control socket, then hangs in the window's setup,
-/// before its event loop ever runs, so a signal only runs its
-/// handler and never reaches the teardown.
+/// that takes the connection and never answers. The compositor hangs
+/// in the window's setup, before it makes its sockets and before its
+/// event loop ever runs, so a signal only runs its handler and never
+/// reaches the teardown. [`Binary::host_connected`] on the host waits
+/// until it hangs there.
 #[track_caller]
 fn hung_compositor() -> (Binary, TempDir, UnixListener) {
     let scratch = short_temp_dir();
@@ -198,12 +204,28 @@ fn hung_compositor() -> (Binary, TempDir, UnixListener) {
     (compositor, scratch, listener)
 }
 
+/// A nested start held in its window's setup has made neither of its
+/// sockets: they appear only once the event loop that answers them
+/// runs, so a client that sees one is never left waiting on the
+/// window (#694). The positive control is the running nested session's
+/// test below, which sees both.
+#[test]
+fn waits_a_held_nested_start_has_no_socket_yet() {
+    let (mut compositor, _scratch, host) = hung_compositor();
+    compositor.host_connected(&host, WAIT);
+    assert_eq!(
+        compositor.sockets(),
+        Vec::<PathBuf>::new(),
+        "the sockets of a nested start held at its host"
+    );
+}
+
 /// Two SIGINTs end a hung session at once with status 130: the
 /// first arms the forced exit, and the second takes it.
 #[test]
 fn waits_two_sigints_end_a_hung_session_with_130() {
-    let (mut compositor, _scratch, _listener) = hung_compositor();
-    compositor.socket(WAIT);
+    let (mut compositor, _scratch, host) = hung_compositor();
+    compositor.host_connected(&host, WAIT);
     let exited = compositor
         .signal_handled(Signal::INT, WAIT)
         .unwrap_or_else(|err| panic!("the first SIGINT to the hung compositor: {err}"));
@@ -229,8 +251,8 @@ fn waits_two_sigints_end_a_hung_session_with_130() {
 /// SIGKILL ends it here.
 #[test]
 fn waits_sigterm_then_sigint_leaves_a_hung_session_running() {
-    let (mut compositor, _scratch, _listener) = hung_compositor();
-    compositor.socket(WAIT);
+    let (mut compositor, _scratch, host) = hung_compositor();
+    compositor.host_connected(&host, WAIT);
     let term_exited = compositor
         .signal_handled(Signal::TERM, WAIT)
         .unwrap_or_else(|err| panic!("the SIGTERM to the hung compositor: {err}"));
@@ -264,8 +286,8 @@ fn waits_two_sighups_leave_a_hung_session_running() {
 /// SIGKILL, which needs no handler.
 #[track_caller]
 fn two_signals_leave_a_hung_session_running(name: &str, signal: Signal) {
-    let (mut compositor, _scratch, _listener) = hung_compositor();
-    compositor.socket(WAIT);
+    let (mut compositor, _scratch, host) = hung_compositor();
+    compositor.host_connected(&host, WAIT);
     for _ in 0..2 {
         let exited = compositor
             .signal_handled(signal, WAIT)
@@ -342,8 +364,9 @@ fn waits_a_sighup_the_parent_ignored_stays_ignored() {
 
 /// SIGTERM ends a running nested session, in a window on Xvfb, as the
 /// quit chord does: it exits 0, and its control socket is gone. The
-/// control socket listens before the window opens, and only the event
-/// loop answers it, so a reply says that the loop runs.
+/// sockets appear only once the window is open and the event loop that
+/// answers them runs, so the test waits out the start on the control
+/// socket, and its first request is answered at once.
 ///
 /// The session file then ends with the record that the session ends on
 /// SIGTERM, and last the teardown's record that the control socket was
@@ -362,7 +385,12 @@ fn waits_on_x11_sigterm_ends_a_running_nested_session_with_its_records_last() {
             .env("LIBGL_ALWAYS_SOFTWARE", "1");
     });
 
-    let path = compositor.socket(WAIT);
+    let path = compositor.socket(START_DEADLINE);
+    assert_same_elements(
+        &hint!("a running nested session's Wayland and control sockets"),
+        &[wayland_socket(&path), path.clone()],
+        &compositor.sockets(),
+    );
     let mut control = Control::connect(&path);
     let reply = compositor.ask_waiting(
         &mut control,

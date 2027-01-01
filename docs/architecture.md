@@ -182,6 +182,14 @@ display server offers, read once at start. A nested session serves
 dogfooding and demos, so the rate is not a config value. Exact
 per-output pacing belongs to the hardware session (#60).
 
+A nested session opens its window and starts its renderer first. That
+can take seconds under Mesa's software renderer on a busy machine. Only
+then does it make its Wayland and control sockets and start the WM,
+just before its event loop runs. So a client or `wmonad msg` that finds
+a socket gets its answer at once. The order is fixed, not a config
+value: only the event loop answers the sockets (#694). A nested start
+that hangs on its host has no socket yet.
+
 ### 2.3 What survives a mod+q
 
 mod+q restarts only the WM process. Everything the compositor holds
@@ -2594,6 +2602,8 @@ must never unlock the session or expose anything.
 - in a 0700 directory, with the socket at 0600
 - at its path only once it accepts: it is made under a staged name and
   renamed into place, so a client that sees the path can connect
+- made only after the backend's slow setup, such as the nested window,
+  just before the event loop that answers it runs
 - peer uid checked
 - no `/tmp` fallback
 - non-blocking, with per-client limits

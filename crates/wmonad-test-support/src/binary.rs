@@ -5,7 +5,9 @@ use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
 use std::mem::MaybeUninit;
+use std::os::unix::fs::FileTypeExt as _;
 use std::os::unix::io::AsFd;
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::Duration;
@@ -23,6 +25,19 @@ use crate::process::{Running, readable};
 /// How long one wait on the watch lasts before the wait checks that the
 /// compositor still runs.
 const CHECK_EVERY: Duration = Duration::from_millis(200);
+
+/// How long a test waits for a compositor binary's control socket to
+/// appear after its start: the start's own deadline, in place of a
+/// test's step wait.
+///
+/// The socket appears only once the event loop that answers it runs, so
+/// the wait takes the whole start. A nested compositor's start takes
+/// several seconds when its window and Mesa's software renderer start on
+/// a busy machine (7.8 s in one CI run, #694). It is below the 30 s
+/// after which nextest ends a `waits_` test, so a start that never ends
+/// fails here with the compositor's stderr, and a start of usual length
+/// leaves the test's later waits their time.
+pub const START_DEADLINE: Duration = Duration::from_secs(20);
 
 /// A compositor binary that runs with a fresh runtime folder, its log at
 /// `info` and its stderr in a file.
@@ -106,6 +121,53 @@ impl Binary {
                 })
             },
         )
+    }
+
+    /// Wait up to `wait` until `host`, the listening socket that this
+    /// compositor was told is its host display, holds a connection: the
+    /// compositor has started to open its window there. A test's host
+    /// that never accepts holds the compositor in its window's setup.
+    ///
+    /// # Panics
+    ///
+    /// At the deadline, with the compositor's stderr, or as soon as the
+    /// compositor exits, with its status and its stderr.
+    #[track_caller]
+    pub fn host_connected(&mut self, host: &UnixListener, wait: Duration) {
+        wait_until(
+            wait,
+            &mut self.running,
+            &self.stderr_file,
+            || {
+                if readable(host, Duration::ZERO) {
+                    Ok(())
+                } else {
+                    Err("the host holds no connection from the compositor".to_owned())
+                }
+            },
+            |left| {
+                readable(host, left.min(CHECK_EVERY));
+            },
+        );
+    }
+
+    /// The socket files in the compositor's runtime folder and in its
+    /// control folder, in no order: its Wayland socket and its control
+    /// socket, once it made them.
+    ///
+    /// # Panics
+    ///
+    /// If either folder cannot be read.
+    #[must_use]
+    #[track_caller]
+    pub fn sockets(&self) -> Vec<PathBuf> {
+        [self.folders.runtime.path(), self.folders.dir.as_path()]
+            .into_iter()
+            .flat_map(|dir| std::fs::read_dir(dir).expect("read a folder of the compositor's"))
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_socket()))
+            .map(|entry| entry.path())
+            .collect()
     }
 
     /// Wait up to `wait` for `check` to succeed, polling `watch`
