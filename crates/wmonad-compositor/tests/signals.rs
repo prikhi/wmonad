@@ -29,13 +29,13 @@ use wmonad_test_support::process::status_mask;
 use wmonad_test_support::socket::{listen_at, short_temp_dir};
 use wmonad_test_support::xvfb::{Xvfb, is_clipboard_error};
 
-/// How long each wait of a test may take: a headless start, a reply, the
-/// WM's masks, a handler or an exit. Each takes well under a second. A
-/// test waits at most four times, 24 s in all. That is below the 30 s
-/// after which nextest ends a `waits_` test (`.config/nextest.toml`: a
-/// slow period of 10 s, ended after 3), so a stall reports its own
-/// reason. The nested session's test on Xvfb, whose start can take
-/// seconds ([`START_DEADLINE`]), cuts each of its waits to what is left
+/// How long each wait of a test may take: a reply, the WM's masks, a
+/// handler or an exit. Each takes well under a second. A test waits at
+/// most four times, 24 s in all. That is below the 30 s after which
+/// nextest ends a `waits_` test (`.config/nextest.toml`: a slow period of
+/// 10 s, ended after 3), so a stall reports its own reason. A test whose
+/// start can take seconds ([`START_DEADLINE`]), such as a headless start
+/// or the nested session's on Xvfb, cuts each of its waits to what is left
 /// of its [`Budget`] instead, so its waits end below the 30 s too.
 const WAIT: Duration = Duration::from_secs(6);
 /// The bits of `SigBlk` and `SigIgn` for SIGHUP, SIGINT and SIGTERM:
