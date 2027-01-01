@@ -73,10 +73,15 @@ it.
 whose layout or named choice throws or passes its budget runs once more
 with that subject's stand-in in its place: the stock `tall` layout for a
 layout, the default choice of its kind for a choice. The window opens and
-tiles, and the error diagnostic says the stand-in ran. Any other step that
-throws or passes its budget is dropped whole, with an error diagnostic
-naming the step, and so is a step whose stand-in fails too: that failure
-blames none. The budget is a config value, 50 ms by default.
+tiles, and the error diagnostic says the stand-in ran. When that run fails
+in the code of another layout or choice, the failure blames and counts
+that slot, and the step runs again with its stand-in added too. Each slot
+is stood in once at most, so a step runs at most once more for each slot
+it reaches. A choice that a command takes, such as a `RatioEdge`, has no
+stand-in yet (#51). Any other step that throws or passes its budget is
+dropped whole, with an error diagnostic naming the step, and so is a step
+whose stand-in fails too: that failure blames none. The budget is a config
+value, 50 ms by default.
 
 A fault budget, also a config value, counts failures per slot, throws and
 runs past the budget apart. A slot is a layout at its place in its tag's

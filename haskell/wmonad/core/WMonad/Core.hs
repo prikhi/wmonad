@@ -180,7 +180,10 @@ data Config = Config
     , configWarp :: !Warp
     -- ^ Where the pointer goes when the focus moves without it.
     , configStepBudget :: !StepBudget
-    -- ^ The longest one step of the WM may run before the WM stops it and drops it.
+    {- ^ The longest one step of the WM may run before the WM stops it. The
+    step then runs again with a stand-in in the place of the config code it
+    was stopped in, or is dropped whole.
+    -}
     , configFaultBudget :: !FaultBudget
     {- ^ How many throws of the code of one layout at its place on a tag,
     or of one kind of choice, and apart from them how many steps it runs
@@ -190,7 +193,7 @@ data Config = Config
     , configStandIns :: ![Slot]
     {- ^ The slots whose config code the WM does not run, running its
     stand-in in its place ('standInFor'). The step guard sets them for each
-    step: the slots it quarantined, and the one whose failure it runs the
+    step: the slots it quarantined, and those whose failures it runs the
     step again for. A config has none.
     -}
     }

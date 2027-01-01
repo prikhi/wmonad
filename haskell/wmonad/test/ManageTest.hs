@@ -84,7 +84,8 @@ tests =
         , testCase "a step's diagnostic is an error with the guard's code, naming the step and its error" stepThrewShape
         , testCase "a stand-in's diagnostic names the code, where it runs and the stand-in that ran in its place" stoodInShape
         , testCase "a step whose run with a stand-in fails outside config code is dropped, blaming none" standInRunFails
-        , testCase "a step whose run with a stand-in fails in another slot's code is dropped, blaming that code" standInRunFailsElsewhere
+        , testCase "a step whose run with a stand-in fails in another slot's code runs again with that slot's stand-in too, counting each" standInRunFailsElsewhere
+        , testCase "a step that fails in two slots runs with both stand-ins, and its window enters the model" standInsAddUp
         , testCase "a step whose error message throws too is answered, its diagnostic saying the message threw" messageThrowsToo
         , testCase "a throw in the cycle's window commands says the cycle sent no commands" commandsThrewShape
         , testGroup
@@ -631,10 +632,47 @@ standInRunFails = do
                 )
             ]
 
+{- | One layout that throws once two windows share its tag, on two
+outputs: windows 1 and 2 open on @DP-1@, then 3 and 4 on @DP-2@. The
+opening of window 4 fails in @DP-1@'s slot, then in @DP-2@'s with the
+first stand-in in place, and runs a third time with both: the window
+enters the model, placed by tall.
+-}
+standInsAddUp :: Assertion
+standInsAddUp = do
+    let rightSlot = LayoutSlot (firstTagOf "DP-2") 0
+        kinds =
+            [OutputConnected (outputNamed "DP-1") (Rect 0 0 1000 800), OutputConnected (outputNamed "DP-2") (Rect 1000 0 1000 800)]
+                <> openings [1, 2]
+                <> [PointerEnteredOutput (outputNamed "DP-2")]
+                <> openings [3, 4]
+    (_, sent) <- served squareConfig [cycleOf 1 5 [connected, connectedRight, opened 1, opened 2, enteredRight, opened 3, opened 4]]
+    finish <- assertMatch "the answers sent" (matching "one answer" (\case [answer] -> Just answer; _ -> Nothing)) [f | Finish f <- sent]
+    [c | c <- S.manageFinishCommands finish, not (isDiagnostic c)] @?= coreCommands (withStandIns [squareSlot, rightSlot] squareConfig) kinds
+    leftBy <- squareBlame squareSlot
+    rightBy <- squareBlame rightSlot
+    let stoodIn step by slot = stoodInThrew step by slot tallSubject "arithmetic overflow"
+        opening = "a window's opening"
+    -- Window 2's opening, the pointer's entry and window 3's opening each
+    -- run the square on @DP-1@'s two windows. Window 4's opening runs it on
+    -- both outputs' tags.
+    diagnosticsIn finish
+        @?= [ stoodIn opening leftBy squareSlot
+            , stoodIn "the pointer's entry onto an output" leftBy squareSlot
+            , stoodIn opening leftBy squareSlot
+            , stoodIn opening leftBy squareSlot
+            , stoodIn opening rightBy rightSlot
+            ]
+  where
+    isDiagnostic = \case
+        S.CommandDiagnostic _ -> True
+        _ -> False
+
 {- | The square throws, so the step runs again with tall, and the crowded
-borders throw in that run: the step is dropped, blaming the borders, and
-the throw counts for their slot. The borders' tenth such throw spends
-their budget, as the square's spends its own.
+borders throw in that run: the step runs a third time, with the default
+borders in their place too, and its window opens. Each throw counts for
+its own slot, so the borders' tenth throw spends their budget, as the
+square's spends its own.
 -}
 standInRunFailsElsewhere :: Assertion
 standInRunFailsElsewhere = do
@@ -642,15 +680,22 @@ standInRunFailsElsewhere = do
     (_, sent) <- served config [cycleOf 1 5 (connected : map opened [1 .. 11])]
     squareBy <- squareBlame squareSlot
     bordersBy <- crowdBlame config
-    let eachStep = [stoodInThrew "a window's opening" squareBy squareSlot tallSubject "arithmetic overflow", stepThrew "a window's opening" (Just bordersBy) "ThrownWhenForced"]
-    [diagnosticsIn finish | Finish finish <- sent]
-        @?= [ concat (replicate 9 eachStep)
-                <> [ stoodInThrew "a window's opening" squareBy squareSlot tallSubject "arithmetic overflow"
-                   , faultBudgetSpent squareBy squareSlot tallSubject Threw defaultFaultBudget
-                   , stepThrew "a window's opening" (Just bordersBy) "ThrownWhenForced"
-                   , faultBudgetSpent bordersBy (ChoiceSlot BordersChoice) smartSubject Threw defaultFaultBudget
-                   ]
-            ]
+    let squareStoodIn = stoodInThrew "a window's opening" squareBy squareSlot tallSubject "arithmetic overflow"
+        bordersStoodIn' = stoodInThrew "a window's opening" bordersBy (ChoiceSlot BordersChoice) smartSubject "ThrownWhenForced"
+    finish <- assertMatch "the answers sent" (matching "one answer" (\case [answer] -> Just answer; _ -> Nothing)) [f | Finish f <- sent]
+    diagnosticsIn finish
+        @?= concat (replicate 9 [squareStoodIn, bordersStoodIn'])
+            <> [ squareStoodIn
+               , faultBudgetSpent squareBy squareSlot tallSubject Threw defaultFaultBudget
+               , bordersStoodIn'
+               , faultBudgetSpent bordersBy (ChoiceSlot BordersChoice) smartSubject Threw defaultFaultBudget
+               ]
+    -- Every window opened, placed with both stand-ins in place.
+    [c | c <- S.manageFinishCommands finish, not (isDiagnostic c)] @?= coreCommands (withStandIns [squareSlot, ChoiceSlot BordersChoice] config) (placedOne <> openings [2 .. 11])
+  where
+    isDiagnostic = \case
+        S.CommandDiagnostic _ -> True
+        _ -> False
 
 messageThrowsToo :: Assertion
 messageThrowsToo =

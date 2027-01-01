@@ -1079,12 +1079,14 @@ Around the core sits a small IO shell. It works like this:
    layout for a layout, and the default config's choice of that kind for
    a choice. So a window whose opening failed still opens and tiles. The
    error diagnostic names the code, where the config made it, and the
-   stand-in that ran, as the next paragraphs say. Any other step that
-   throws or passes its budget is discarded instead of half-applied, with
-   an error diagnostic that names the step in the cycle's answer. So is a
-   step whose run with the stand-in fails too. A failure in the
-   stand-in's own code blames no config code, and a failure in another
-   slot's code blames and counts that code. A choice that a command takes,
+   stand-in that ran, as the next paragraphs say. When that run fails in
+   another slot's code, the failure blames and counts that code, and the
+   step runs again with that slot's stand-in added too. Each slot is added
+   once, so a step runs at most once more for each slot it reaches. Any
+   other step that throws or passes its budget is discarded instead of
+   half-applied, with an error diagnostic that names the step in the
+   cycle's answer. So is a step whose run fails in a stand-in's own code,
+   which blames no config code. A choice that a command takes,
    such as a `RatioEdge`, has no stand-in yet, since no step runs a
    command before the bindings (#51): its failure drops the step and
    counts for no slot.
