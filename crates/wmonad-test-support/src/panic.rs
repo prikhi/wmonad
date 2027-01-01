@@ -14,7 +14,8 @@ use test_assert::{assert_some, assert_that, hint};
 pub struct Caught<R> {
     /// What the body returned, or the panic it raised.
     pub outcome: Result<R, Box<dyn Any + Send>>,
-    /// The place of its last panic, when it panicked.
+    /// The place of the last panic raised while the body ran, whether
+    /// the body caught that panic itself or not.
     pub place: Option<(String, u32)>,
 }
 
@@ -35,8 +36,10 @@ pub fn assert_place_inside(place: Option<(String, u32)>, file: &str, lines: Rang
 
 /// Run `body`, catching its panic if it panics.
 ///
-/// The previous hook is restored before this returns. A nested call
-/// therefore leaves the outer call's hook in place.
+/// It swaps the process-wide panic hook for the time of `body`. Use it
+/// only with one test per process, as nextest runs them. The previous
+/// hook is restored before this returns. A nested call therefore
+/// leaves the outer call's hook in place.
 ///
 /// # Panics
 ///
