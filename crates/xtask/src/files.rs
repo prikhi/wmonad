@@ -79,7 +79,7 @@ pub(crate) enum TomlError {
     /// The file could not be read.
     #[error(transparent)]
     Read(#[from] ReadError),
-    /// The file is not TOML.
+    /// The file is not TOML, or not in the shape its reader wants.
     #[error("{path} is not TOML: {source}")]
     Parse {
         /// The file.
@@ -95,7 +95,19 @@ pub(crate) enum TomlError {
 ///
 /// Fails when the file cannot be read or is not TOML.
 pub(crate) fn read_toml(path: &Path) -> Result<toml::Table, TomlError> {
-    read(path)?.parse().map_err(|source| TomlError::Parse {
+    parse_toml(path, &read(path)?)
+}
+
+/// The TOML text of the file at `path`, read into the shape `T`.
+///
+/// # Errors
+///
+/// Fails when the text is not TOML or does not have that shape.
+pub(crate) fn parse_toml<T: serde::de::DeserializeOwned>(
+    path: &Path,
+    text: &str,
+) -> Result<T, TomlError> {
+    toml::from_str(text).map_err(|source| TomlError::Parse {
         path: path.to_path_buf(),
         source,
     })
