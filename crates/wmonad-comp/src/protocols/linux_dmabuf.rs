@@ -199,7 +199,6 @@ mod tests {
 
     use rustix::fs::{FileType, makedev, stat};
     use smithay::backend::allocator::{Fourcc, Modifier};
-    use smithay::reexports::calloop::EventLoop;
     use test_assert::{
         assert_contains, assert_err, assert_matches, assert_ok, assert_one, assert_some,
     };
@@ -208,13 +207,10 @@ mod tests {
     use wayland_client::{Connection, Dispatch, QueueHandle};
 
     use super::{FallbackReason, ROW, default_feedback};
-    use crate::chords::ReservedChords;
-    use crate::clock::Clock;
     use crate::clock::fake::FakeClock;
-    use crate::error::HeadlessError;
     use crate::log::capture::{at_level_with, capturing, field};
     use crate::log::{Draft, Level, Value};
-    use crate::serve;
+    use crate::serve::test_session;
     use crate::state::{ClientState, Session};
 
     /// One dmabuf format, `Argb8888` with `modifier`.
@@ -223,13 +219,6 @@ mod tests {
             code: Fourcc::Argb8888,
             modifier,
         }
-    }
-
-    /// A session to offer a global on.
-    fn session() -> (EventLoop<'static, Session>, Session) {
-        let clock: Arc<dyn Clock> = Arc::new(FakeClock::default());
-        serve::start(ReservedChords::default(), HeadlessError::Wayland, clock)
-            .expect("start a session")
     }
 
     /// The globals a client of `session` sees, as interface and version.
@@ -433,7 +422,7 @@ mod tests {
     /// session, with one format.
     fn warning_for(lookup: Result<PathBuf, FallbackReason>) -> Draft {
         capturing("warn", FakeClock::default(), |hub| {
-            let (_event_loop, mut session) = session();
+            let (_event_loop, mut session) = test_session();
             session
                 .comp
                 .offer_dmabuf(vec![a_format(Modifier::Linear)], lookup, Box::new(|_| true));
@@ -482,7 +471,7 @@ mod tests {
     /// The version a client sees for the dmabuf global when a fresh
     /// session offers it for `lookup`, with one format.
     fn dmabuf_version(lookup: Result<PathBuf, FallbackReason>) -> u32 {
-        let (_event_loop, mut session) = session();
+        let (_event_loop, mut session) = test_session();
         session
             .comp
             .offer_dmabuf(vec![a_format(Modifier::Linear)], lookup, Box::new(|_| true));
@@ -508,7 +497,7 @@ mod tests {
     #[test]
     fn offering_with_a_render_node_logs_debug_with_the_render_node_path() {
         let record = capturing("debug", FakeClock::default(), |hub| {
-            let (_event_loop, mut session) = session();
+            let (_event_loop, mut session) = test_session();
             session.comp.offer_dmabuf(
                 vec![a_format(Modifier::Linear)],
                 Ok(PathBuf::from("/dev/null")),
