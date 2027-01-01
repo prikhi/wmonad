@@ -276,9 +276,7 @@ pub(crate) fn run(
 ) -> Result<Vec<UnsafeCrates>, UnsafeCratesError> {
     let root = input.root;
     if let Some(base) = since
-        && !files::changed_since(root, base)?
-            .iter()
-            .any(|path| touches(path))
+        && !files::relevant_changed(root, base, touches)?
     {
         return Ok(Vec::new());
     }
@@ -400,14 +398,9 @@ fn geiger_report(
         .args([manifest])
         .args(["--offline", "--output-format", "Json"])
         .env("CARGO_TARGET_DIR", &target);
-    let ran = input.runner.run(&program);
+    let ran = files::run_checked(input, &program);
     fs::remove_dir_all(&target).unwrap_or_default();
-    let ran = ran.map_err(|e| failed(e.to_string()))?;
-    if ran.code == Some(0) {
-        Ok(ran.stdout)
-    } else {
-        Err(failed(ran.stderr.trim().to_owned()))
-    }
+    ran.map_err(failed)
 }
 
 /// The refusals for `krate` from its cargo-geiger `report`.

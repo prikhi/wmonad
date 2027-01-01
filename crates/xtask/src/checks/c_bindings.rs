@@ -200,11 +200,11 @@ pub(crate) fn run(
     since: Option<&str>,
 ) -> Result<Vec<CBindings>, CBindingsError> {
     let root = input.root;
-    if let Some(base) = since
-        && !files::changed_since(root, base)?
-            .iter()
-            .any(|path| touches(path))
-    {
+    let relevant = match since {
+        Some(base) => files::relevant_changed(root, base, touches)?,
+        None => true,
+    };
+    if !relevant {
         return Ok(Vec::new());
     }
     let allowed = allow_list(&root.join(ALLOW_FILE))?;
@@ -327,15 +327,7 @@ fn cargo_tree(input: &Input<'_>, krate: &str, args: &[&str]) -> Result<String, C
     let program = Program::new("cargo", input.root)
         .args(["tree", "-p", krate])
         .args(args);
-    let ran = input
-        .runner
-        .run(&program)
-        .map_err(|e| failed(e.to_string()))?;
-    if ran.code == Some(0) {
-        Ok(ran.stdout)
-    } else {
-        Err(failed(ran.stderr.trim().to_owned()))
-    }
+    files::run_checked(input, &program).map_err(failed)
 }
 
 /// The C bindings in `krate`'s normal and build tree, from
@@ -431,18 +423,55 @@ mod tests {
     }
 
     /// A runner answering each `cargo tree` by the `-p` and `-i` it
-    /// names, with `forward` and `inverse` as its trees.
-    fn cargo() -> check_engine_test_support::Scripted {
-        check_engine_test_support::Scripted::new().answering(|program| {
+    /// names: `forward` of the crate for a forward tree, `inverse`
+    /// for an inverse tree.
+    fn scripted(
+        forward: impl Fn(&str) -> String + Send + Sync + 'static,
+    ) -> check_engine_test_support::Scripted {
+        check_engine_test_support::Scripted::new().answering(move |program| {
             let krate = arg_after(program, "-p").unwrap_or_default().to_owned();
-            let stdout = arg_after(program, "-i")
-                .map_or_else(|| forward(&krate), |binding| inverse(&krate, binding));
             Ran {
                 code: Some(0),
-                stdout,
+                stdout: arg_after(program, "-i")
+                    .map_or_else(|| forward(&krate), |binding| inverse(&krate, binding)),
                 stderr: String::new(),
             }
         })
+    }
+
+    /// A runner with `forward` as its forward trees.
+    fn cargo() -> check_engine_test_support::Scripted {
+        scripted(forward)
+    }
+
+    /// A runner whose forward trees are `forward`'s, but whose inverse
+    /// trees exit with `code` after printing `stderr`.
+    fn inverse_bad(code: i32, stderr: &str) -> check_engine_test_support::Scripted {
+        let stderr = stderr.to_owned();
+        check_engine_test_support::Scripted::new().answering(move |program| {
+            if arg_after(program, "-i").is_some() {
+                Ran {
+                    code: Some(code),
+                    stdout: String::new(),
+                    stderr: stderr.clone(),
+                }
+            } else {
+                let krate = arg_after(program, "-p").unwrap_or_default().to_owned();
+                Ran {
+                    code: Some(0),
+                    stdout: forward(&krate),
+                    stderr: String::new(),
+                }
+            }
+        })
+    }
+
+    /// `call`'s arguments as strings.
+    fn arg_strings(call: &Program) -> Vec<String> {
+        call.args
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
     }
 
     /// A scratch root with the data file and the shipped crates: the
@@ -724,22 +753,12 @@ mod tests {
         // Positive control for the refusal above: nix is allowed for
         // the binary and the backend is skipped, so this root is clean.
         let dir = root_with(DATA_TOML);
-        let clean = check_engine_test_support::Scripted::new().answering(|program| {
-            let krate = arg_after(program, "-p").unwrap_or_default().to_owned();
-            Ran {
-                code: Some(0),
-                stdout: match krate.as_str() {
-                    "wmonad-comp" => {
-                        "wmonad-comp v0.0.0 (/root)\nlibc v0.2.192\nwayland-sys v0.31.11\n"
-                            .to_owned()
-                    }
-                    "wmonad-compositor" => {
-                        "wmonad-compositor v0.0.0 (/root)\nnix v0.31.4\n".to_owned()
-                    }
-                    _ => format!("{krate} v0.0.0 (/root)\n"),
-                },
-                stderr: String::new(),
+        let clean = scripted(|krate| match krate {
+            "wmonad-comp" => {
+                "wmonad-comp v0.0.0 (/root)\nlibc v0.2.192\nwayland-sys v0.31.11\n".to_owned()
             }
+            "wmonad-compositor" => "wmonad-compositor v0.0.0 (/root)\nnix v0.31.4\n".to_owned(),
+            _ => format!("{krate} v0.0.0 (/root)\n"),
         });
         assert_eq!(assert_ok!("the run", run_at(dir.path(), &clean)), []);
     }
@@ -747,23 +766,10 @@ mod tests {
     #[test]
     fn a_crate_with_no_table_allows_none() {
         let dir = root_with("[crates.wmonad-comp]\nlibc = \"smithay\"\n");
-        let runner = check_engine_test_support::Scripted::new().answering(|program| {
-            let krate = arg_after(program, "-p").unwrap_or_default().to_owned();
-            let stdout = match arg_after(program, "-i") {
-                Some(binding) => inverse(&krate, binding),
-                None if krate == "wmonad-proto" => {
-                    "wmonad-proto v0.0.0 (/root)\nlibc v0.2.192\n".to_owned()
-                }
-                None if krate == "wmonad-comp" => {
-                    "wmonad-comp v0.0.0 (/root)\nlibc v0.2.192\n".to_owned()
-                }
-                None => format!("{krate} v0.0.0 (/root)\n"),
-            };
-            Ran {
-                code: Some(0),
-                stdout,
-                stderr: String::new(),
-            }
+        let runner = scripted(|krate| match krate {
+            "wmonad-proto" => "wmonad-proto v0.0.0 (/root)\nlibc v0.2.192\n".to_owned(),
+            "wmonad-comp" => "wmonad-comp v0.0.0 (/root)\nlibc v0.2.192\n".to_owned(),
+            _ => format!("{krate} v0.0.0 (/root)\n"),
         });
         let found = assert_ok!("the run", run_at(dir.path(), &runner));
         assert_matches!(
@@ -777,19 +783,10 @@ mod tests {
     #[test]
     fn a_stale_entry_is_refused_without_an_inverse_tree() {
         let dir = root_with(DATA_TOML);
-        let runner = check_engine_test_support::Scripted::new().answering(|program| {
-            let krate = arg_after(program, "-p").unwrap_or_default().to_owned();
-            Ran {
-                code: Some(0),
-                stdout: match krate.as_str() {
-                    "wmonad-comp" => "wmonad-comp v0.0.0 (/root)\nlibc v0.2.192\n".to_owned(),
-                    "wmonad-compositor" => {
-                        "wmonad-compositor v0.0.0 (/root)\nnix v0.31.4\n".to_owned()
-                    }
-                    _ => format!("{krate} v0.0.0 (/root)\n"),
-                },
-                stderr: String::new(),
-            }
+        let runner = scripted(|krate| match krate {
+            "wmonad-comp" => "wmonad-comp v0.0.0 (/root)\nlibc v0.2.192\n".to_owned(),
+            "wmonad-compositor" => "wmonad-compositor v0.0.0 (/root)\nnix v0.31.4\n".to_owned(),
+            _ => format!("{krate} v0.0.0 (/root)\n"),
         });
         let found = assert_ok!("the run", run_at(dir.path(), &runner));
         assert_eq!(
@@ -821,19 +818,11 @@ mod tests {
     #[test]
     fn refusals_from_every_crate_are_collected() {
         let dir = root_with(DATA_TOML);
-        let runner = check_engine_test_support::Scripted::new().answering(|program| {
-            let krate = arg_after(program, "-p").unwrap_or_default().to_owned();
-            let stdout = match arg_after(program, "-i") {
-                Some(binding) => inverse(&krate, binding),
-                None if krate == "wmonad-text" => {
-                    "wmonad-text v0.0.0 (/root)\nnix v0.31.4\n".to_owned()
-                }
-                None => forward(&krate),
-            };
-            Ran {
-                code: Some(0),
-                stdout,
-                stderr: String::new(),
+        let runner = scripted(|krate| {
+            if krate == "wmonad-text" {
+                "wmonad-text v0.0.0 (/root)\nnix v0.31.4\n".to_owned()
+            } else {
+                forward(krate)
             }
         });
         let found = assert_ok!("the run", run_at(dir.path(), &runner));
@@ -876,47 +865,15 @@ mod tests {
     #[test]
     fn a_failing_or_empty_inverse_is_an_error() {
         let dir = root_with(DATA_TOML);
-        let failing = check_engine_test_support::Scripted::new().answering(|program| {
-            if arg_after(program, "-i").is_some() {
-                Ran {
-                    code: Some(1),
-                    stdout: String::new(),
-                    stderr: "no such package\n".to_owned(),
-                }
-            } else {
-                let krate = arg_after(program, "-p").unwrap_or_default().to_owned();
-                Ran {
-                    code: Some(0),
-                    stdout: forward(&krate),
-                    stderr: String::new(),
-                }
-            }
-        });
         assert_matches!(
             "the run with an inverse tree that fails",
-            run_at(dir.path(), &failing),
+            run_at(dir.path(), &inverse_bad(1, "no such package\n")),
             Err(CBindingsError::Tree { ref krate, ref reason })
                 if krate == "wmonad-comp" && reason == "no such package"
         );
-        let empty = check_engine_test_support::Scripted::new().answering(|program| {
-            if arg_after(program, "-i").is_some() {
-                Ran {
-                    code: Some(0),
-                    stdout: String::new(),
-                    stderr: String::new(),
-                }
-            } else {
-                let krate = arg_after(program, "-p").unwrap_or_default().to_owned();
-                Ran {
-                    code: Some(0),
-                    stdout: forward(&krate),
-                    stderr: String::new(),
-                }
-            }
-        });
         assert_matches!(
             "the run with an inverse tree that prints nothing",
-            run_at(dir.path(), &empty),
+            run_at(dir.path(), &inverse_bad(0, "")),
             Err(CBindingsError::Tree { ref krate, ref reason })
                 if krate == "wmonad-comp" && reason.contains("printed nothing")
         );
@@ -989,17 +946,11 @@ mod tests {
             &[("crates/wmonad-comp/Cargo.toml", "[package]\n")],
             "manifest",
         );
-        let clean = check_engine_test_support::Scripted::new().answering(|program| {
-            let krate = arg_after(program, "-p").unwrap_or_default().to_owned();
-            let stdout = if krate == "wmonad-comp" {
+        let clean = scripted(|krate| {
+            if krate == "wmonad-comp" {
                 "wmonad-comp v0.0.0 (/root)\nlibc v0.2.192\n".to_owned()
             } else {
                 format!("{krate} v0.0.0 (/root)\n")
-            };
-            Ran {
-                code: Some(0),
-                stdout,
-                stderr: String::new(),
             }
         });
         assert_eq!(
@@ -1036,10 +987,7 @@ mod tests {
         for call in &forwards {
             assert_eq!(call.name.to_str(), Some("cargo"));
             assert_eq!(
-                call.args
-                    .iter()
-                    .map(|arg| arg.to_string_lossy().into_owned())
-                    .collect::<Vec<_>>(),
+                arg_strings(call),
                 vec![
                     "tree".to_owned(),
                     "-p".to_owned(),
@@ -1058,11 +1006,7 @@ mod tests {
             .collect();
         assert_len!("the inverse trees", 1, &inverse_calls);
         assert_eq!(
-            inverse_calls[0]
-                .args
-                .iter()
-                .map(|arg| arg.to_string_lossy().into_owned())
-                .collect::<Vec<_>>(),
+            arg_strings(inverse_calls[0]),
             vec![
                 "tree".to_owned(),
                 "-p".to_owned(),
