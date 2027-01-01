@@ -1827,9 +1827,7 @@ On `failed` the compositor keeps the old WM. Its reader thread reads a
 kept log of up to 2 MiB whole. Of a longer one it reads the first MiB up
 to its last whole line, and the last MiB from its first whole line. So
 the event loop never waits on the file.
-The compositor logs the failure with the log's whole output in the
-record's `output` field, cut only at the record's cap on a field
-(section 4.7). It raises an error diagnostic whose code names the kind:
+It raises an error diagnostic whose code names the kind:
 a step that failed, steps that left no WM binary, a missing tool, or a folder
 the build cannot write. Its output is an excerpt of the log. The excerpt
 starts at GHC's
@@ -1841,7 +1839,9 @@ line too long for the cut keeps its end. Blank lines at the end do not
 count. An excerpt that stops where a read of the log stops is marked as
 cut, as one cut to fit is. The diagnostic
 takes its place from that first error, and its next step names the kept
-log. A build that ends without a result, and one that cannot start,
+log. The compositor logs the failure as a warning with the same excerpt
+and the kept log's path, since the log holds the whole output. A build
+that ends without a result, and one that cannot start,
 raise diagnostics of their own. The banner for these comes with #57, and
 the version check, the saved state, `Bye` and probation come in M2.
 Without `--build`, mod+q starts the same WM

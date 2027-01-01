@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 use smithay::input::keyboard::Keysym;
 use wmonad_comp::chords::{BusyPolicy, Chord, Mods, ReservedAction, ReservedChords};
+use wmonad_comp::diag::build_excerpt;
 use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{Draft, Hub, Level, Value};
 use wmonad_comp::wm::supervisor::WmCommand;
@@ -255,7 +256,7 @@ fn waits_a_build_with_no_result_keeps_the_old_wm() {
 }
 
 #[test]
-fn waits_a_failed_builds_record_carries_its_whole_output() {
+fn waits_a_failed_builds_record_carries_the_diagnostics_excerpt_and_the_kept_logs_path() {
     capturing("info", |hub| {
         let mut rig = Rig::new(hub);
         // Past the ring's cut, with newlines, quotes and text that is not ASCII.
@@ -267,7 +268,11 @@ fn waits_a_failed_builds_record_carries_its_whole_output() {
 
         rig.mod_q();
         let failed = rig.until_logged("the config's build failed; the WM keeps running", 1);
-        assert_eq!(text_of(&failed, "output"), Some(output));
+        // The excerpt, as the diagnostic lists it: the whole output is in the
+        // kept log the record names.
+        let (excerpt, _) = build_excerpt(&output);
+        assert!(excerpt.len() < output.len(), "the excerpt is cut");
+        assert_eq!(text_of(&failed, "output"), Some(excerpt));
         assert_eq!(text_of(&failed, "unread"), None);
         let log = started.build.log().expect("the fake's build log");
         assert_eq!(text_of(&failed, "log"), log.to_str().map(str::to_owned));

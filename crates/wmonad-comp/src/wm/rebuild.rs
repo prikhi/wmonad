@@ -7,9 +7,9 @@
 //! event of the build, which is logged, then the result. A result of
 //! `built` restarts the WM with the program it names. One of `no-config`
 //! restarts the stock WM it names, with a notice that says how to start a
-//! config. One of `failed` keeps the old WM, logs why with the build log's
-//! whole output, and raises a diagnostic of the failure's kind with an
-//! excerpt of that output. The reader thread reads the build log, so the
+//! config. One of `failed` keeps the old WM, and raises a diagnostic of
+//! the failure's kind with an excerpt of the build log. It logs why with
+//! the same excerpt and the kept log's path, which holds the whole output. The reader thread reads the build log, so the
 //! event loop never waits on the file. A line that is no JSON is logged as
 //! it is. A build that ends without a result, or that cannot start, raises
 //! a diagnostic too. The build ends once its child is reaped and its pipe
@@ -61,9 +61,8 @@ const LINE_MAX: usize = MESSAGE_MAX;
 const LINES_IN_FLIGHT: usize = 64;
 
 /// The most bytes of a failed build's log that the reader reads of its
-/// start, and again of its end, when the log is longer than both: past
-/// the log record's cap on a field, with room for an excerpt from a first
-/// error that comes late.
+/// start, and again of its end, when the log is longer than both: room
+/// for an excerpt from a first error that comes late.
 const LOG_READ_MAX: u64 = 1024 * 1024;
 
 /// One line of `wmonad build --json`.
@@ -648,21 +647,20 @@ fn end_of(ended: Running, home: Option<&std::ffi::OsStr>) -> Option<BuildEnd> {
                 Some(Err(err)) => (None, Some(err.to_string())),
                 None => (None, None),
             };
+            let shown = log.as_deref().map(|log| diag::shown_path(log, home));
+            let diagnostic =
+                diag::build_failed(failure, &message, shown.as_deref(), output.as_ref());
+            // The record carries the diagnostic's excerpt: the whole output
+            // is in the kept log it names.
             warn!(
                 failure = failure.word(),
                 said = %message,
                 log,
-                output = output.as_ref().map(|output| output.head.as_str()),
+                output = diagnostic.output.as_deref(),
                 unread,
                 "the config's build failed; the WM keeps running"
             );
-            let shown = log.as_deref().map(|log| diag::shown_path(log, home));
-            Some(BuildEnd::Failed(diag::build_failed(
-                failure,
-                &message,
-                shown.as_deref(),
-                output.as_ref(),
-            )))
+            Some(BuildEnd::Failed(diagnostic))
         }
         None => {
             warn!(status = ?status, "the config's build ended without a result; the WM keeps running");
