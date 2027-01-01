@@ -53,6 +53,20 @@ pub(crate) fn start<E: From<BackendError>>(
     Ok((event_loop, Session { display, comp }))
 }
 
+/// A session for unit tests, with default chords and a fake clock,
+/// and the event loop it runs on. Callers that need only the session
+/// drop the loop.
+#[cfg(test)]
+pub(crate) fn test_session() -> (EventLoop<'static, Session>, Session) {
+    let clock: Arc<dyn crate::clock::Clock> = Arc::new(crate::clock::fake::FakeClock::default());
+    start(
+        ReservedChords::default(),
+        crate::error::HeadlessError::Wayland,
+        clock,
+    )
+    .expect("start a session")
+}
+
 /// What a served session keeps while it runs.
 pub(crate) struct Served {
     /// The name of the Wayland socket clients connect to.

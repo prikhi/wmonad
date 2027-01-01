@@ -491,7 +491,8 @@ sees. The window registry, the one map between Smithay's windows and
 window ids, lives there too. The rest of the compositor names a window
 by its id and an output by its name. A protocol that needs a renderer,
 such as linux-dmabuf, is offered only by a backend that draws. That
-backend gives the adapter its renderer's formats and its import. The check `ast-grep-smithay-boundary`
+backend gives the adapter its renderer's formats, its render node
+lookup and its import. The check `ast-grep-smithay-boundary`
 refuses Smithay's protocol paths outside `protocols/`, the backends with
 their shared session setup and `state.rs`, which keeps Smithay's state
 structs.
