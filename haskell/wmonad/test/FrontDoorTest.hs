@@ -66,6 +66,7 @@ tests =
                 , testCase "a failed build whose log cannot be kept keeps its own failure, with its log in the fresh folder" logNotKept
                 , testCase "a good build whose old kept log cannot be removed still gives its WM" oldLogNotRemoved
                 , testCase "a good build with no earlier kept log warns of none, even where the logs folder is a file" noOldLog
+                , testCase "a folder where the kept log goes is left, and both builds say what to do" folderAtLogPath
                 , testCase "a build that leaves no binary is refused" noBinary
                 , testCase "a folder with nothing to build is refused" missingConfig
                 , testCase "a new build replaces the slot's old one" replaces
@@ -348,6 +349,28 @@ noOldLog = withScratch $ \(env, bin) -> do
     (built, events) <- buildIn env
     assertRight_ "the build that succeeds" built
     [path | OldLogNotRemoved path _ <- events] @?= []
+
+{- | A folder is where the kept log goes. A good build leaves it, as a
+folder the person made, and says so, and a failed build says what is in
+the way. Both say what to do.
+-}
+folderAtLogPath :: Assertion
+folderAtLogPath = withScratch $ \(env, bin) -> do
+    let kept = layoutFailedLog (layoutOf env)
+        warnings events = concat [messageText (describeEvent (envHome env) (layoutOf env) event) | event <- events]
+    createDirectoryIfMissing True kept
+    configFile env "wmonad.hs" "main = pure ()"
+    _ <- fakeGhc bin
+    (built, goodEvents) <- buildIn env
+    assertRight_ "the build that succeeds" built
+    doesDirectoryExist kept >>= (@?= True)
+    for_ ["~/state/logs/build-error.log is a folder", "Move that folder away"] $ \fragment ->
+        assertContains "the good build's warning" fragment (warnings goodEvents)
+    _ <- writeFakeTool bin "ghc" "echo 'wmonad.hs:1:8: error: Variable not in scope: oops'\nexit 1"
+    (failed, failedEvents) <- buildIn env
+    assertLeft_ "the failed build" failed
+    for_ ["~/state/logs/build-error.log, because it is a folder, not a log", "Move that folder away"] $ \fragment ->
+        assertContains "the failed build's warning" fragment (warnings failedEvents)
 
 failedStepMessage :: Assertion
 failedStepMessage = do

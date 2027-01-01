@@ -53,14 +53,14 @@ import System.Process.Typed (
     useHandleOpen,
  )
 import WMonad.Cli.Build (
-    BuildEvent (Building, LogNotKept, OldLogNotRemoved, ScriptSkipped, StepStarted, StepSucceeded),
+    BuildEvent (Building, LogNotKept, LogPathTaken, OldLogNotRemoved, ScriptSkipped, StepStarted, StepSucceeded),
     BuildFailure (CannotWrite, MissingConfig, MissingTool, NoBinary, StepFailed),
     BuildScript (BuildScriptExecutable, BuildScriptNotExecutable, NoBuildScript),
     Failed (Failed),
     Folder (Folder, folderBuildScript),
     Layout (layoutConfig, layoutFailedLog, layoutFresh, layoutSlot),
     NoConfig (NoConfig),
-    NotKept (LogsFolderIsFile, MoveFailed),
+    NotKept (LogPathIsFolder, LogsFolderIsFile, MoveFailed),
     Step (stepArgs, stepTool),
     Tool (BuildScriptTool),
     buildLog,
@@ -198,19 +198,24 @@ build env report = do
     keepLog failure
         | keepsLog failure = do
             folderIsFile <- doesFileExist (takeDirectory kept)
+            logIsFolder <- doesDirectoryExist kept
             moved <-
-                if folderIsFile
-                    then pure (Left LogsFolderIsFile)
-                    else either (Left . MoveFailed . ioReason) Right <$> try (createDirectoryIfMissing True (takeDirectory kept) *> renameFile (buildLog (layoutFresh layout)) kept)
+                case (folderIsFile, logIsFolder) of
+                    (True, _) -> pure (Left LogsFolderIsFile)
+                    (_, True) -> pure (Left LogPathIsFolder)
+                    _ -> either (Left . MoveFailed . ioReason) Right <$> try (createDirectoryIfMissing True (takeDirectory kept) *> renameFile (buildLog (layoutFresh layout)) kept)
             case moved of
                 Right () -> pure (Left (Failed failure (Just kept)))
                 Left why -> do
                     report (LogNotKept kept why)
                     pure (Left (Failed failure (Just (buildLog (layoutFresh layout)))))
         | otherwise = pure (Left (Failed failure Nothing))
-    -- Only a log that is there is one to remove.
+    -- Only a log that is there is one to remove. A folder there is a
+    -- person's or a script's, so it stays.
     removeOldLog = do
         there <- doesFileExist kept
+        taken <- doesDirectoryExist kept
+        when taken (report (LogPathTaken kept))
         when there (try (removePathForcibly kept) >>= either (report . OldLogNotRemoved kept . ioReason) pure)
 
 -- | Run the action that writes the folder, or say why it could not.

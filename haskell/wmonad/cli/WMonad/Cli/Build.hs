@@ -236,6 +236,10 @@ data BuildEvent
       failed build kept at this path, for this reason.
       -}
       OldLogNotRemoved FilePath String
+    | {- | A build that succeeded left a folder at the kept log's path, this
+      one, since a person or a script made it.
+      -}
+      LogPathTaken FilePath
     deriving stock (Eq, Show)
 
 -- | Why a failed build's log could not move to the kept log's path.
@@ -243,6 +247,8 @@ type NotKept :: Type
 data NotKept
     = -- | A file is where the kept log's folder goes.
       LogsFolderIsFile
+    | -- | A folder is at the kept log's path.
+      LogPathIsFolder
     | -- | Moving it failed, for this reason.
       MoveFailed String
     deriving stock (Eq, Show)
@@ -337,6 +343,16 @@ describeEvent home layout = \case
                 <> short (buildLog (layoutFresh layout))
                 <> " until the next build."
             )
+    LogPathTaken kept ->
+        Message
+            Warning
+            ( "left "
+                <> short kept
+                <> " as it is: "
+                <> short kept
+                <> " is a folder, not the log of a build that failed. "
+                <> moveFolder
+            )
     OldLogNotRemoved kept reason ->
         Message
             Warning
@@ -348,7 +364,10 @@ describeEvent home layout = \case
             )
   where
     short = shortPath home
+    moveFolder = "Move that folder away, and a build that fails keeps its log there."
     notKeptWhy folder = \case
+        LogPathIsFolder ->
+            ", because it is a folder, not a log. " <> moveFolder
         LogsFolderIsFile ->
             ", because " <> short folder <> " is a file, not a folder. Move that file away, and a build that fails keeps its log there."
         MoveFailed reason ->
