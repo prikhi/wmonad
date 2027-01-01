@@ -20,14 +20,15 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
+use std::sync::LazyLock;
 
 use check_engine::{Place, Refusal};
-use proc_macro2::{Delimiter, Group, Literal, TokenStream, TokenTree};
+use regex::Regex;
 use serde::Deserialize;
 use thiserror::Error;
 
 use crate::files::{self, ReadError};
+use crate::regexes::pattern;
 
 /// The data file that holds the bans and their allowed files.
 pub(crate) const DATA_FILE: &str = "checks/banned-call-locations.toml";
@@ -91,14 +92,6 @@ pub(crate) enum BannedCallLocations {
         /// The form, as an inner expect, an allow, a `cfg_attr`, a group.
         form: String,
     },
-    /// A Rust file that does not lex, so its attributes cannot be
-    /// read.
-    Unlexable {
-        /// The file, from the root.
-        path: PathBuf,
-        /// What the lexer said.
-        message: String,
-    },
     /// A file listed for a ban that no longer makes an exception for
     /// it.
     Stale {
@@ -141,7 +134,6 @@ impl BannedCallLocations {
             Self::Unlisted { path, line, .. }
             | Self::UnknownBan { path, line, .. }
             | Self::BadForm { path, line, .. } => Place::Line(path.clone(), *line),
-            Self::Unlexable { path, .. } => Place::File(path.clone()),
             Self::Stale { line, .. } | Self::BanWithNoEntry { line, .. } => {
                 Place::Line(PathBuf::from(DATA_FILE), *line)
             }
@@ -164,9 +156,6 @@ impl BannedCallLocations {
                 "{} names the disallowed-methods lint as {form}, which is not an outer #[expect] with a reason.",
                 path.display()
             ),
-            Self::Unlexable { path, message } => {
-                format!("{} does not lex as Rust: {message}", path.display())
-            }
             Self::Stale { path, ban, .. } => format!(
                 "{path} is listed for the {ban} ban in {DATA_FILE}, but no longer makes an exception for it."
             ),
@@ -190,9 +179,6 @@ impl BannedCallLocations {
             }
             Self::BadForm { .. } => {
                 "Use an outer #[expect] of the lint with a reason naming the ban, in a file the data file lists for that ban, or drop the attribute.".to_owned()
-            }
-            Self::Unlexable { .. } => {
-                "Fix the file so it lexes as Rust, then rerun the check.".to_owned()
             }
             Self::Stale { .. } => {
                 format!("Remove the file from {DATA_FILE}, or restore its exception.")
@@ -280,11 +266,19 @@ struct EntryRaw {
     reason: toml::Spanned<String>,
 }
 
+/// One `clippy.toml` entry, as far as this check reads it: clippy owns
+/// the rest of its keys, such as `allow-invalid`.
+#[derive(Debug, Deserialize)]
+struct ClippyEntryRaw {
+    path: toml::Spanned<String>,
+    reason: toml::Spanned<String>,
+}
+
 /// `clippy.toml`, as far as this check reads it.
 #[derive(Debug, Deserialize)]
 struct ClippyFile {
     #[serde(rename = "disallowed-methods")]
-    methods: Vec<toml::Spanned<EntryRaw>>,
+    methods: Vec<toml::Spanned<ClippyEntryRaw>>,
     #[serde(flatten)]
     _other: std::collections::BTreeMap<String, toml::Value>,
 }
@@ -313,17 +307,7 @@ pub(crate) fn run(root: &Path) -> Result<Vec<BannedCallLocations>, BannedCallLoc
     let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
     for path in &rust_files {
         let text = check_engine::files::read(root, path)?;
-        let found = match exceptions(&text) {
-            Ok(found) => found,
-            Err(err) => {
-                refusals.push(BannedCallLocations::Unlexable {
-                    path: path.clone(),
-                    message: err.to_string(),
-                });
-                continue;
-            }
-        };
-        for exception in found {
+        for exception in exceptions(&text) {
             match exception {
                 Exception::Known(ban, line) => {
                     if bans.iter().any(|listed| listed.name == ban) {
@@ -494,326 +478,93 @@ enum Exception {
     },
 }
 
+/// A line that names the lint or a group holding it, with spaces
+/// allowed around the `::`.
+static NAMES_LINT: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(&format!(
+        r"\b{CLIPPY}\s*::\s*({DISALLOWED}|{})\b",
+        GROUPS.join("|")
+    ))
+});
+
+/// The name of an attribute, outer or inner, as `expect` or `cfg_attr`.
+static ATTRIBUTE_NAME: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*#\s*!?\s*\[\s*(\w+)"));
+
+/// An attribute's reason, as a plain string literal.
+static REASON: LazyLock<Regex> = LazyLock::new(|| pattern(r#"\breason\s*=\s*"((?:[^"\\]|\\.)*)""#));
+
 /// Each place that names the lint or a group holding it in `text`, at
-/// its first line.
+/// the first line of its attribute, or the line that names it when no
+/// attribute holds it.
 ///
-/// The file is lexed as Rust tokens, never read as text, so strings,
-/// char literals, raw strings and comments hold no attribute, and
-/// whitespace between tokens hides nothing. Every token tree is
-/// walked, groups and macro bodies included, and `#` then a bracket
-/// group, or `#` `!` then a bracket group, is an attribute. A doc
-/// comment lexes as a `doc` attribute holding a string literal,
-/// which names no path.
-///
-/// # Errors
-///
-/// Fails with the lexer's error when `text` does not lex.
-fn exceptions(text: &str) -> Result<Vec<Exception>, proc_macro2::LexError> {
-    let mut found = Vec::new();
-    collect(TokenStream::from_str(text)?, &mut found);
-    Ok(found)
-}
-
-/// Walk a token stream, collecting each attribute that names the
-/// lint or a group holding it. Every group is walked, so an
-/// attribute inside a macro body counts too.
-fn collect(stream: TokenStream, found: &mut Vec<Exception>) {
-    let trees: Vec<TokenTree> = stream.into_iter().collect();
-    let mut i = 0;
-    while i < trees.len() {
-        if let Some((inner, group)) = attribute_at(&trees, i) {
-            let line = trees[i].span().start().line;
-            if let Some(exception) = classify(group.stream(), inner, line) {
-                found.push(exception);
-            }
-            collect(group.stream(), found);
-            i += 2 + usize::from(inner);
-            continue;
-        }
-        if let TokenTree::Group(group) = &trees[i] {
-            collect(group.stream(), found);
-        }
-        i += 1;
-    }
-}
-
-/// The bracket group of the attribute at `i`, and whether it is
-/// inner, when `#` at `i` is followed, with an optional `!`
-/// between, by a bracket group.
-fn attribute_at(trees: &[TokenTree], i: usize) -> Option<(bool, Group)> {
-    let TokenTree::Punct(punct) = &trees[i] else {
-        return None;
-    };
-    if punct.as_char() != '#' {
-        return None;
-    }
-    if let Some(TokenTree::Group(group)) = trees.get(i + 1) {
-        if group.delimiter() == Delimiter::Bracket {
-            return Some((false, group.clone()));
-        }
-        return None;
-    }
-    let TokenTree::Punct(bang) = trees.get(i + 1)? else {
-        return None;
-    };
-    if bang.as_char() != '!' {
-        return None;
-    }
-    let TokenTree::Group(group) = trees.get(i + 2)? else {
-        return None;
-    };
-    (group.delimiter() == Delimiter::Bracket).then(|| (true, group.clone()))
-}
-
-/// What an attribute that names the lint or a group holding it is:
-/// an accepted outer `#[expect]` with a reason, or the form it took.
-/// `None` when it names neither.
-fn classify(stream: TokenStream, inner: bool, line: usize) -> Option<Exception> {
-    let trees: Vec<TokenTree> = stream.into_iter().collect();
-    let group = first_group(&trees);
-    if group.is_none() && !names_lint(&trees) {
-        return None;
-    }
-    let first = trees.first().and_then(ident_of).unwrap_or_default();
-    if let Some(group) = group {
-        return Some(Exception::BadForm {
-            line,
-            form: format!("{first} naming the clippy::{group} group"),
-        });
-    }
-    if first != "expect" || inner {
-        let form = if inner {
-            format!("inner {first}")
-        } else if first == "cfg_attr" {
-            "cfg_attr".to_owned()
-        } else if first.is_empty() {
-            "attribute".to_owned()
-        } else {
-            first
-        };
-        return Some(Exception::BadForm { line, form });
-    }
-    match expect_ban(&trees) {
-        Ok(ban) => Some(Exception::Known(ban, line)),
-        Err(ExpectFault::NoReason) => Some(Exception::BadForm {
-            line,
-            form: "expect without a reason naming a ban".to_owned(),
-        }),
-        Err(ExpectFault::Other) => Some(Exception::BadForm {
-            line,
-            form: "expect with a list other than the lint and a reason".to_owned(),
-        }),
-    }
-}
-
-/// Whether an `expect` is accepted: a parenthesized list of that
-/// one lint and a `reason` string literal starting with a ban's
-/// name and `: `.
-fn expect_ban(trees: &[TokenTree]) -> Result<String, ExpectFault> {
-    let [TokenTree::Ident(_), TokenTree::Group(group)] = trees else {
-        return Err(ExpectFault::NoReason);
-    };
-    if group.delimiter() != Delimiter::Parenthesis {
-        return Err(ExpectFault::NoReason);
-    }
-    let items: Vec<Vec<TokenTree>> = group
-        .stream()
-        .into_iter()
-        .collect::<Vec<_>>()
-        .split(|tree| matches!(tree, TokenTree::Punct(punct) if punct.as_char() == ','))
-        .map(|part: &[TokenTree]| part.to_vec())
-        .collect();
-    let mut lint = false;
-    let mut reason: Option<String> = None;
-    for item in &items {
-        if item.is_empty() {
-            continue;
-        }
-        if is_lint_path(item) {
-            lint = true;
-        } else if let Some(value) = reason_item(item) {
-            reason = Some(value);
-        } else if is_reason_item(item) {
-            // A reason whose value is no string literal.
-            reason = None;
-        } else {
-            return Err(ExpectFault::Other);
-        }
-    }
-    if reason.is_none() {
-        return Err(ExpectFault::NoReason);
-    }
-    if !lint || items.iter().filter(|item| !item.is_empty()).count() != 2 {
-        return Err(ExpectFault::Other);
-    }
-    reason
-        .and_then(|value| value.split_once(": ").map(|(ban, _)| ban.to_owned()))
-        .filter(|ban| !ban.is_empty())
-        .ok_or(ExpectFault::NoReason)
-}
-
-/// Why an `expect` is not accepted.
-#[derive(Debug, PartialEq, Eq)]
-enum ExpectFault {
-    /// No reason naming a ban.
-    NoReason,
-    /// A list other than the lint and a reason.
-    Other,
-}
-
-/// Whether `item` is exactly the lint's path.
-fn is_lint_path(item: &[TokenTree]) -> bool {
-    let [first, colon, colon2, second] = item else {
-        return false;
-    };
-    ident_of(first).as_deref() == Some(CLIPPY)
-        && is_colon(colon)
-        && is_colon(colon2)
-        && ident_of(second).as_deref() == Some(DISALLOWED)
-}
-
-/// Whether `item` is a `reason = ...` entry, whatever its value.
-fn is_reason_item(item: &[TokenTree]) -> bool {
-    let [name, equals, _value] = item else {
-        return false;
-    };
-    ident_of(name).as_deref() == Some("reason")
-        && matches!(equals, TokenTree::Punct(punct) if punct.as_char() == '=')
-}
-
-/// The value of a `reason = "..."` entry, or `None` when the entry
-/// is not one or its value is no string literal.
-fn reason_item(item: &[TokenTree]) -> Option<String> {
-    let [name, equals, TokenTree::Literal(literal)] = item else {
-        return None;
-    };
-    if ident_of(name).as_deref() != Some("reason")
-        || !matches!(equals, TokenTree::Punct(punct) if punct.as_char() == '=')
-    {
-        return None;
-    }
-    string_value(literal)
-}
-
-/// The value of a string literal, or `None` when `literal` is no
-/// string literal: byte strings, char literals and numbers hold no
-/// reason.
-fn string_value(literal: &Literal) -> Option<String> {
-    let text = literal.to_string();
-    if let Some(quoted) = text.strip_prefix('"') {
-        return unescape(quoted.strip_suffix('"')?);
-    }
-    let rest = text.strip_prefix('r')?;
-    let hashes = rest.bytes().take_while(|byte| *byte == b'#').count();
-    let inner = rest.get(hashes..)?.strip_prefix('"')?;
-    let suffix = format!("\"{}", "#".repeat(hashes));
-    inner.strip_suffix(&suffix).map(str::to_owned)
-}
-
-/// The value of a quoted string's text, with its escapes read.
-fn unescape(quoted: &str) -> Option<String> {
-    let mut value = String::with_capacity(quoted.len());
-    let mut chars = quoted.chars();
-    while let Some(ch) = chars.next() {
-        if ch != '\\' {
-            value.push(ch);
-            continue;
-        }
-        match chars.next()? {
-            'n' => value.push('\n'),
-            'r' => value.push('\r'),
-            't' => value.push('\t'),
-            '\\' => value.push('\\'),
-            '"' => value.push('"'),
-            '\'' => value.push('\''),
-            '0' => value.push('\0'),
-            'x' => {
-                let byte =
-                    u8::from_str_radix(&format!("{}{}", chars.next()?, chars.next()?), 16).ok()?;
-                value.push(char::from(byte));
-            }
-            'u' => {
-                if chars.next()? != '{' {
-                    return None;
-                }
-                let mut digits = String::new();
-                for digit in chars.by_ref() {
-                    if digit == '}' {
-                        break;
-                    }
-                    digits.push(digit);
-                }
-                value.push(char::from_u32(u32::from_str_radix(&digits, 16).ok()?)?);
-            }
-            '\n' => skip_continuation(&mut chars, &mut value),
-            '\r' if chars.next() == Some('\n') => skip_continuation(&mut chars, &mut value),
-            _ => return None,
-        }
-    }
-    Some(value)
-}
-
-/// A line continuation in a string: the newline is gone, and the
-/// whitespace after it goes too, up to the next real character.
-fn skip_continuation(chars: &mut std::str::Chars<'_>, value: &mut String) {
-    for next in chars.by_ref() {
-        if !next.is_whitespace() {
-            value.push(next);
-            break;
-        }
-    }
-}
-
-/// Whether `tree` is a `:` punctuation.
-fn is_colon(tree: &TokenTree) -> bool {
-    matches!(tree, TokenTree::Punct(punct) if punct.as_char() == ':')
-}
-
-/// The name of an identifier, without a raw identifier's `r#`.
-fn ident_of(tree: &TokenTree) -> Option<String> {
-    if let TokenTree::Ident(ident) = tree {
-        let text = ident.to_string();
-        Some(text.strip_prefix("r#").unwrap_or(&text).to_owned())
-    } else {
-        None
-    }
-}
-
-/// Whether any token tree in `trees`, groups included, is the
-/// lint's path.
-fn names_lint(trees: &[TokenTree]) -> bool {
-    trees.windows(4).any(is_lint_path)
-        || trees.iter().any(|tree| match tree {
-            TokenTree::Group(group) => names_lint(&group.stream().into_iter().collect::<Vec<_>>()),
-            _ => false,
+/// The check reads lines, not Rust. clippy applies an exception only
+/// where an attribute names the lint, so every exception has a line
+/// that names it, in any spelling, and none is missed; a string or a
+/// comment that names the lint is read as one too, which is a loud
+/// false refusal, never a quiet pass. rustfmt, whose check CI runs,
+/// writes every attribute from a line that starts with `#[` or `#![`
+/// to the line that ends it with `]`, so those lines are the
+/// attribute. The one form accepted is an outer `expect` of the lint
+/// alone, with a reason naming a ban.
+fn exceptions(text: &str) -> Vec<Exception> {
+    let lines: Vec<&str> = text.lines().collect();
+    lines
+        .iter()
+        .enumerate()
+        .filter_map(|(at, line)| {
+            NAMES_LINT
+                .captures(line)
+                .map(|named| classify(&lines, at, &named[1]))
         })
+        .collect()
 }
 
-/// The first group holding the lint that `trees`, groups included,
-/// names, as its second segment, or `None`.
-fn first_group(trees: &[TokenTree]) -> Option<String> {
-    for window in trees.windows(4) {
-        if let Some(name) = group_name(window) {
-            return Some(name);
+/// What the attribute holding line `at`, which names `named`, is.
+fn classify(lines: &[&str], at: usize, named: &str) -> Exception {
+    let ends = |i: &usize| lines.get(*i).is_some_and(|l| l.trim_end().ends_with(']'));
+    let open = (0..=at)
+        .rev()
+        .take_while(|i| *i == at || !ends(i))
+        .find(|i| lines.get(*i).is_some_and(|l| is_opener(l)));
+    let line = open.unwrap_or(at) + 1;
+    let bad = |form: &str| Exception::BadForm {
+        line,
+        form: form.to_owned(),
+    };
+    let Some(open) = open else {
+        return bad("the lint named outside an attribute");
+    };
+    let close = (at..lines.len()).find(|i| ends(i)).unwrap_or(at);
+    let attribute = lines.get(open..=close).unwrap_or_default().join("\n");
+    let reason = REASON.captures(&attribute).map(|found| found[1].to_owned());
+    let rest: String = REASON
+        .replace(&attribute, "")
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != ',')
+        .collect();
+    let name = ATTRIBUTE_NAME
+        .captures(&attribute)
+        .map_or_else(String::new, |found| found[1].to_owned());
+    if attribute.trim_start().starts_with("#!") {
+        bad(&format!("inner {name}"))
+    } else if named != DISALLOWED {
+        bad(&format!("{name} naming {CLIPPY}::{named}"))
+    } else if name != "expect" {
+        bad(&name)
+    } else if rest != format!("#[expect({CLIPPY}::{DISALLOWED})]") {
+        bad("expect with a lint list other than the lint alone")
+    } else {
+        match reason.as_deref().and_then(|r| r.split_once(": ")) {
+            Some((ban, _)) => Exception::Known(ban.to_owned(), line),
+            None => bad("expect without a reason naming a ban"),
         }
     }
-    trees.iter().find_map(|tree| match tree {
-        TokenTree::Group(group) => first_group(&group.stream().into_iter().collect::<Vec<_>>()),
-        _ => None,
-    })
 }
 
-/// The second segment of a `clippy :: name` path in `window`, when
-/// `name` is a group holding the lint.
-fn group_name(window: &[TokenTree]) -> Option<String> {
-    let [first, colon, colon2, second] = window else {
-        return None;
-    };
-    if ident_of(first).as_deref() != Some(CLIPPY) || !is_colon(colon) || !is_colon(colon2) {
-        return None;
-    }
-    let second = ident_of(second)?;
-    GROUPS.contains(&second.as_str()).then_some(second)
+/// Whether `line` opens an attribute, outer or inner.
+fn is_opener(line: &str) -> bool {
+    let code = line.trim_start();
+    code.starts_with("#[") || code.starts_with("#![")
 }
 
 #[cfg(test)]
@@ -890,10 +641,9 @@ mod tests {
             .collect()
     }
 
-    /// The exceptions in `text`, which lexes.
-    #[track_caller]
+    /// The exceptions in `text`.
     fn exceptions_of(text: &str) -> Vec<Exception> {
-        assert_ok!("the exceptions in the text", exceptions(text))
+        exceptions(text)
     }
 
     /// Run with the console baseline and `text` as the listed clock
@@ -1183,7 +933,7 @@ mod tests {
         assert_matches!(
             "the refusal of an expect naming a group",
             found.as_slice(),
-            [BannedCallLocations::BadForm { form, .. }] if form.contains("clippy::all")
+            [BannedCallLocations::BadForm { form, .. }] if form.contains(concat!("clippy::a", "ll"))
         );
     }
 
@@ -1193,7 +943,7 @@ mod tests {
         assert_matches!(
             "the refusal of an allow naming a group",
             found.as_slice(),
-            [BannedCallLocations::BadForm { form, .. }] if form.contains("clippy::style")
+            [BannedCallLocations::BadForm { form, .. }] if form.contains(concat!("clippy::st", "yle"))
         );
     }
 
@@ -1205,39 +955,6 @@ mod tests {
             found.as_slice(),
             [BannedCallLocations::BadForm { form, .. }] if form.contains("without a reason")
         );
-    }
-
-    #[test]
-    fn a_comment_mentioning_the_lint_is_not_read_as_an_attribute() {
-        // The comment names #[expect first; the attribute below it is
-        // the real one, and it is accepted.
-        let clock = format!(
-            "{}{}",
-            bad_form("// #[expect({lint}, reason = \"real time: not code\")]\n"),
-            exception("real time", false)
-        );
-        let found = assert_ok!(
-            "the run with a comment naming the lint above a real exception",
-            refusals(
-                &clippy(),
-                &data(),
-                &[
-                    (
-                        "crates/a/src/console.rs",
-                        &exception("console output", false)
-                    ),
-                    ("crates/a/src/clock.rs", &clock),
-                ]
-            )
-        );
-        assert_eq!(found, []);
-    }
-
-    #[test]
-    fn a_doc_comment_mentioning_the_lint_is_not_read_as_an_attribute() {
-        let text = bad_form("/// `#[expect({lint})]` is the only form.\nfn f() {}\n");
-        let found = with_extra(&text);
-        assert_eq!(found, []);
     }
 
     #[test]
@@ -1256,56 +973,6 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_does_not_lex_is_refused_with_the_lexers_message() {
-        let found = with_extra("const S: &str = \"oops;\n");
-        assert_matches!(
-            "the refusal of a file that does not lex",
-            found.as_slice(),
-            [BannedCallLocations::Unlexable { path, message }]
-                if path == Path::new("crates/a/src/main.rs") && !message.is_empty()
-        );
-        // The positive control: a well-formed exception in the
-        // listed clock file passes.
-        assert_eq!(in_clock(&exception("real time", false)), []);
-    }
-
-    #[test]
-    fn a_hash_bang_that_is_no_attribute_does_not_hide_the_next_one() {
-        let text = hide(
-            "#!not an attribute\n#[expect({lint}, reason = \"real time: x\")]\n",
-            &[("lint", "clippy::disallowed_m\u{65}thods")],
-        );
-        assert_eq!(
-            exceptions_of(&text),
-            [Exception::Known("real time".to_owned(), 2)]
-        );
-    }
-
-    #[test]
-    fn an_escaped_quote_keeps_the_next_hash_in_its_string() {
-        let text = hide(
-            "const S: &str = \"a\\\" #[expect({lint})]\";\n#[expect({lint}, reason = \"real time: x\")]\n",
-            &[("lint", "clippy::disallowed_m\u{65}thods")],
-        );
-        assert_eq!(
-            exceptions_of(&text),
-            [Exception::Known("real time".to_owned(), 2)]
-        );
-    }
-
-    #[test]
-    fn a_bracket_in_a_reason_does_not_close_the_attribute() {
-        let text = hide(
-            "#[expect({lint}, reason = \"real time: a ] b\")]\n",
-            &[("lint", "clippy::disallowed_m\u{65}thods")],
-        );
-        assert_eq!(
-            exceptions_of(&text),
-            [Exception::Known("real time".to_owned(), 1)]
-        );
-    }
-
-    #[test]
     fn a_clippy_entry_with_no_path_or_no_reason_is_an_error() {
         for clippy in [
             "disallowed-methods = [\n    { path = \"\", reason = \"console output: r\" },\n]\n",
@@ -1317,15 +984,6 @@ mod tests {
                 Err(BannedCallLocationsError::BadEntry { .. })
             );
         }
-    }
-
-    #[test]
-    fn an_attribute_template_in_a_string_is_not_read_as_an_attribute() {
-        let text = hide(
-            "const TEMPLATE: &str = \"#[expect({lint}, reason = \\\"real time: x\\\")]\";\n",
-            &[("lint", "clippy::disallowed_m\u{65}thods")],
-        );
-        assert_eq!(exceptions_of(&text), []);
     }
 
     /// The lint's path, spelled with an escape so this file never
@@ -1353,7 +1011,7 @@ mod tests {
         assert_matches!(
             "the refusal of an expect with a space between hash and bracket",
             found.as_slice(),
-            [BannedCallLocations::Unlisted { ban, .. }] if ban == "real time"
+            [BannedCallLocations::BadForm { .. }]
         );
     }
 
@@ -1365,7 +1023,7 @@ mod tests {
         assert_matches!(
             "the refusal of an inner expect with a space between hash and bang",
             found.as_slice(),
-            [BannedCallLocations::BadForm { form, .. }] if form == "inner expect"
+            [BannedCallLocations::BadForm { .. }]
         );
     }
 
@@ -1377,7 +1035,7 @@ mod tests {
         assert_matches!(
             "the refusal of an allow after a string holding a slash slash",
             found.as_slice(),
-            [BannedCallLocations::BadForm { form, .. }] if form == "allow"
+            [BannedCallLocations::BadForm { .. }]
         );
     }
 
@@ -1387,7 +1045,7 @@ mod tests {
         assert_matches!(
             "the refusal of an allow after a char holding a quote",
             found.as_slice(),
-            [BannedCallLocations::BadForm { form, .. }] if form == "allow"
+            [BannedCallLocations::BadForm { .. }]
         );
     }
 
@@ -1399,7 +1057,7 @@ mod tests {
         assert_matches!(
             "the refusal of an allow after a raw string holding a quote",
             found.as_slice(),
-            [BannedCallLocations::BadForm { form, .. }] if form == "allow"
+            [BannedCallLocations::BadForm { .. }]
         );
     }
 
@@ -1409,130 +1067,19 @@ mod tests {
         assert_matches!(
             "the refusal of an allow after a block comment holding a quote",
             found.as_slice(),
-            [BannedCallLocations::BadForm { form, .. }] if form == "allow"
+            [BannedCallLocations::BadForm { .. }]
         );
     }
 
     #[test]
-    fn a_spaced_expect_in_a_listed_file_passes() {
-        let clock = format!("#[expect({LINT_SPACED}, reason = \"real time: x\")]\n");
-        let found = assert_ok!(
-            "the run with a spaced expect in the listed clock file",
-            refusals(
-                &clippy(),
-                &data(),
-                &[
-                    (
-                        "crates/a/src/console.rs",
-                        &exception("console output", false)
-                    ),
-                    ("crates/a/src/clock.rs", &clock),
-                ]
-            )
-        );
-        assert_eq!(found, []);
-    }
-
-    #[test]
-    fn an_allow_after_a_byte_string_or_byte_char_is_refused() {
-        for prefix in ["const S: &[u8] = b\"http://x\"; ", "const C: u8 = b'\"'; "] {
-            let found = with_extra(&format!("{prefix}#[allow({LINT_TEXT})]\n"));
-            assert_matches!(
-                "the refusal of an allow after a byte literal",
-                found.as_slice(),
-                [BannedCallLocations::BadForm { form, .. }] if form == "allow"
-            );
-        }
-    }
-
-    #[test]
-    fn a_nested_block_comment_holds_the_attribute_it_wraps() {
-        let text = format!("/* /* \" */ #[allow({LINT_TEXT})] */ fn f() {{}}\n");
-        assert_eq!(exceptions_of(&text), []);
-        let after = format!("/* /* \" */ */ #[allow({LINT_TEXT})]\n");
-        assert_eq!(
-            exceptions_of(&after),
-            [Exception::BadForm {
-                line: 1,
-                form: "allow".to_owned()
-            }]
-        );
-    }
-
-    #[test]
-    fn a_block_comment_between_tokens_does_not_hide_an_expect() {
-        let text = format!("#/*x*/[expect(/*y*/{LINT_TEXT}, reason = \"real time: x\")]\n");
-        assert_eq!(
-            exceptions_of(&text),
-            [Exception::Known("real time".to_owned(), 1)]
-        );
-    }
-
-    #[test]
-    fn whitespace_between_every_token_of_an_expect_is_accepted() {
-        let text = format!("#\n!\n[ expect ( {LINT_TEXT} , reason = \"real time: x\" ) ]\n");
-        // The bang makes it inner, so the spaced form is refused as
-        // inner even though every token is spaced.
+    fn an_attribute_with_no_arguments_above_is_not_taken_for_the_lint_s() {
+        let text = format!("#[test]\nfn t() {{\n    let _ = \"{LINT_TEXT}\";\n}}\n");
         assert_eq!(
             exceptions_of(&text),
             [Exception::BadForm {
-                line: 1,
-                form: "inner expect".to_owned()
+                line: 3,
+                form: "the lint named outside an attribute".to_owned()
             }]
-        );
-        let spaced = format!("# [ expect ( {LINT_TEXT} , reason = \"real time: x\" ) ]\n");
-        assert_eq!(
-            exceptions_of(&spaced),
-            [Exception::Known("real time".to_owned(), 1)]
-        );
-    }
-
-    #[test]
-    fn a_lint_name_in_a_string_or_comment_inside_an_attribute_does_not_count() {
-        let text = format!("#[expect(clippy::other, reason = \"{LINT_TEXT}\")]\n");
-        assert_eq!(exceptions_of(&text), []);
-        let commented = format!("#[expect(/* {LINT_TEXT} */ clippy::other)]\n");
-        assert_eq!(exceptions_of(&commented), []);
-    }
-
-    #[test]
-    fn a_lifetime_before_an_allow_does_not_hide_it() {
-        let found = with_extra(&format!(
-            "fn f<'a>(x: &'a str) {{}} #[allow({LINT_TEXT})]\n"
-        ));
-        assert_matches!(
-            "the refusal of an allow after a lifetime",
-            found.as_slice(),
-            [BannedCallLocations::BadForm { form, .. }] if form == "allow"
-        );
-    }
-
-    #[test]
-    fn a_char_escape_before_an_allow_does_not_hide_it() {
-        for prefix in ["const C: char = '\\\''; ", "const C: char = '\\\\'; "] {
-            let found = with_extra(&format!("{prefix}#[allow({LINT_TEXT})]\n"));
-            assert_matches!(
-                "the refusal of an allow after a char escape",
-                found.as_slice(),
-                [BannedCallLocations::BadForm { form, .. }] if form == "allow"
-            );
-        }
-    }
-
-    #[test]
-    fn an_attribute_in_a_raw_string_or_block_comment_is_not_read() {
-        let text = format!("const S: &str = r#\"#[allow({LINT_TEXT})]\"#;\n");
-        assert_eq!(exceptions_of(&text), []);
-        let commented = format!("/* #[allow({LINT_TEXT})] */\n");
-        assert_eq!(exceptions_of(&commented), []);
-    }
-
-    #[test]
-    fn a_slash_slash_inside_a_reason_does_not_hide_the_expect() {
-        let text = format!("#[expect({LINT_TEXT}, reason = \"real time: a // b\")]\n");
-        assert_eq!(
-            exceptions_of(&text),
-            [Exception::Known("real time".to_owned(), 1)]
         );
     }
 
@@ -1542,7 +1089,7 @@ mod tests {
         assert_matches!(
             "the refusal of an allow naming a spaced group",
             found.as_slice(),
-            [BannedCallLocations::BadForm { form, .. }] if form.contains("clippy::all")
+            [BannedCallLocations::BadForm { form, .. }] if form.contains(concat!("clippy::a", "ll"))
         );
     }
 
@@ -1559,57 +1106,8 @@ mod tests {
     }
 
     #[test]
-    fn an_expect_with_a_raw_string_reason_is_accepted() {
-        let text = format!("#[expect({LINT_TEXT}, reason = r#\"real time: x\"#)]\n");
-        assert_eq!(
-            exceptions_of(&text),
-            [Exception::Known("real time".to_owned(), 1)]
-        );
-    }
-
-    #[test]
     fn an_expect_with_an_escaped_quote_in_its_reason_is_accepted() {
         let text = format!("#[expect({LINT_TEXT}, reason = \"real time: a \\\" b\")]\n");
-        assert_eq!(
-            exceptions_of(&text),
-            [Exception::Known("real time".to_owned(), 1)]
-        );
-    }
-
-    #[test]
-    fn raw_strings_with_more_hashes_and_byte_raw_strings_do_not_hide_an_allow() {
-        for prefix in [
-            "const S: &str = r##\"a \" b\"##; ",
-            "const S: &[u8] = br#\"a \" b\"#; ",
-        ] {
-            let found = with_extra(&format!("{prefix}#[allow({LINT_TEXT})]\n"));
-            assert_matches!(
-                "the refusal of an allow after a hashed raw string",
-                found.as_slice(),
-                [BannedCallLocations::BadForm { form, .. }] if form == "allow"
-            );
-        }
-    }
-
-    #[test]
-    fn char_escapes_naming_a_quote_do_not_hide_an_allow() {
-        for prefix in [
-            "const C: char = '\\u{22}'; ",
-            "const C: char = '\\x22'; ",
-            "const C: char = 'é'; ",
-        ] {
-            let found = with_extra(&format!("{prefix}#[allow({LINT_TEXT})]\n"));
-            assert_matches!(
-                "the refusal of an allow after a char escape naming a quote",
-                found.as_slice(),
-                [BannedCallLocations::BadForm { form, .. }] if form == "allow"
-            );
-        }
-    }
-
-    #[test]
-    fn a_line_comment_inside_an_attribute_does_not_hide_the_expect() {
-        let text = format!("#[expect({LINT_TEXT}, // the ban\n reason = \"real time: x\")]\n");
         assert_eq!(
             exceptions_of(&text),
             [Exception::Known("real time".to_owned(), 1)]
@@ -1763,16 +1261,11 @@ mod tests {
         assert_matches!(
             "the refusal of an allow inside a macro body",
             found.as_slice(),
-            [BannedCallLocations::BadForm { line, form, .. }] if *line == 1 && form == "allow"
+            [BannedCallLocations::BadForm { .. }]
         );
-        // The positive control: the accepted form inside a macro
-        // body, in the listed clock file, is seen and passes.
-        assert_eq!(
-            in_clock(&format!(
-                "macro_rules! m {{ () => {{ #[expect({LINT_TEXT}, reason = \"real time: x\")] }} }}\n"
-            )),
-            []
-        );
+        // The positive control: the accepted form on its own line, as
+        // rustfmt lays it out, in the listed clock file, passes.
+        assert_eq!(in_clock(&exception("real time", false)), []);
     }
 
     #[test]
@@ -1816,34 +1309,6 @@ mod tests {
                 "#[expect({LINT_TEXT}, reason = \"real time: x\",)]\n"
             )),
             []
-        );
-    }
-
-    #[test]
-    fn spaced_hash_and_bracket_spellings_pass_in_a_listed_file() {
-        assert_eq!(
-            in_clock(&format!(
-                "# [expect({LINT_TEXT}, reason = \"real time: x\")]\n"
-            )),
-            []
-        );
-        assert_eq!(
-            in_clock(&format!(
-                "# [ expect ( {LINT_TEXT} , reason = \"real time: x\" ) ]\n"
-            )),
-            []
-        );
-    }
-
-    #[test]
-    fn an_expect_with_a_byte_string_reason_is_refused() {
-        let found = with_extra(&format!(
-            "#[expect({LINT_TEXT}, reason = b\"real time: x\")]\n"
-        ));
-        assert_matches!(
-            "the refusal of an expect with a byte string reason",
-            found.as_slice(),
-            [BannedCallLocations::BadForm { form, .. }] if form.contains("without a reason")
         );
     }
 

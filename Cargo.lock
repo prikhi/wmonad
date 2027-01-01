@@ -2983,7 +2983,6 @@ dependencies = [
  "check-engine-test-support",
  "clap",
  "insta",
- "proc-macro2",
  "prost-reflect",
  "protox",
  "regex",
