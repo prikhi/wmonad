@@ -132,12 +132,6 @@ Readable, and no schema change. It loses because two languages would hold
 two lists that can drift. And "never reused" would need a check of its
 own. The schema's numbering rules and `versions.lock` already give one.
 
-**A fault budget that only quiets a subject's diagnostics.** Less
-machinery: each failing step is dropped, and a spent budget silences its
-subject until the 60 s end. It loses because a dropped step is lost whole:
-a window whose opening step drops never enters the model, so one broken
-layout keeps every new window off the screen.
-
 **No time budget, only the compositor's hard deadline (#56).** Less
 machinery: the compositor restarts a WM that stops answering. It loses
 because a restart drops the whole WM for one slow binding, where the guard
