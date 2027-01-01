@@ -664,7 +664,8 @@ struct HeadlessPeer {
     path: PathBuf,
     /// The test's orders to its thread.
     orders: mpsc::Sender<PeerOrder>,
-    /// One message from its thread once it has stopped dispatching.
+    /// One message from its thread once it has stopped dispatching on
+    /// its own.
     paused: mpsc::Receiver<()>,
     server: JoinHandle<()>,
 }
@@ -673,6 +674,9 @@ struct HeadlessPeer {
 enum PeerOrder {
     /// Stop dispatching, but keep the client's connection open.
     Pause,
+    /// Stop dispatching on its own, answer the client's next round trip
+    /// alone, then stop dispatching as [`PeerOrder::Pause`] does.
+    AnswerOneRoundTrip,
     /// End the thread, which closes the connection.
     Stop,
 }
@@ -687,6 +691,7 @@ impl HeadlessPeer {
         let server = std::thread::spawn(move || {
             let mut headless = assert_ok!("a headless compositor", Headless::new(1));
             let (stream, _) = assert_ok!("the client's connection", listener.accept());
+            let watched = assert_ok!("the connection's second handle", stream.try_clone());
             let _inserted = assert_ok!("the client taken", headless.insert_client(stream));
             loop {
                 match heard.try_recv() {
@@ -694,6 +699,14 @@ impl HeadlessPeer {
                         held.send(()).unwrap_or_default();
                         // The compositor and the connection stay until the
                         // next order, or until the test drops its sender.
+                        let _next = heard.recv();
+                        return;
+                    }
+                    Ok(PeerOrder::AnswerOneRoundTrip) => {
+                        held.send(()).unwrap_or_default();
+                        if wait_for_a_whole_sync(&watched) {
+                            assert_ok!("the compositor's dispatch", headless.dispatch());
+                        }
                         let _next = heard.recv();
                         return;
                     }
@@ -719,12 +732,111 @@ impl HeadlessPeer {
         assert_ok!("the thread's pause", self.paused.recv());
     }
 
+    /// Stop dispatching on its own, and return once the thread answers
+    /// only the client's next round trip, then nothing more.
+    fn answer_one_round_trip(&self) {
+        assert_ok!(
+            "the one round trip order",
+            self.orders.send(PeerOrder::AnswerOneRoundTrip)
+        );
+        assert_ok!("the thread's stop", self.paused.recv());
+    }
+
     /// Stop answering, and wait for its thread to end.
     fn stop(self) {
         // A thread that panicked has dropped its end: the join says why.
         self.orders.send(PeerOrder::Stop).unwrap_or_default();
         assert_ok!("the server's thread", self.server.join());
     }
+}
+
+/// The object id of `wl_display`, the first object of every Wayland
+/// connection.
+const DISPLAY_OBJECT: u32 = 1;
+
+/// The opcode of `wl_display.sync`.
+const SYNC_OPCODE: u32 = 0;
+
+/// Wait until the requests that the client behind `stream` has sent,
+/// and the compositor has not read yet, hold a whole `wl_display.sync`,
+/// reading none of them. A round trip's requests end in its sync, and the
+/// client sends nothing more until its answer, so none of the requests
+/// then waiting come after it. False once the client has hung up first.
+#[track_caller]
+fn wait_for_a_whole_sync(stream: &UnixStream) -> bool {
+    let mut pending = [0_u8; 4096];
+    loop {
+        // Blocks until a byte waits; once bytes wait, it returns at once,
+        // so the loop turns only while the rest of the requests arrive.
+        let (count, _) = assert_ok!(
+            "the peek at the client's requests",
+            rustix::net::recv(stream, &mut pending, rustix::net::RecvFlags::PEEK)
+        );
+        let Some(requests) = pending.get(..count).filter(|bytes| !bytes.is_empty()) else {
+            return false;
+        };
+        if holds_a_whole_sync(requests) {
+            return true;
+        }
+    }
+}
+
+/// Whether `requests`, Wayland messages from its first byte on, hold a
+/// whole `wl_display.sync`. Each message starts with its object id, then
+/// a word of its size in bytes (the high half) and its opcode (the low
+/// half), in the machine's byte order.
+fn holds_a_whole_sync(requests: &[u8]) -> bool {
+    let mut rest = requests;
+    while let Some((&[o0, o1, o2, o3, w0, w1, w2, w3], _)) = rest.split_first_chunk::<8>() {
+        let object = u32::from_ne_bytes([o0, o1, o2, o3]);
+        let word = u32::from_ne_bytes([w0, w1, w2, w3]);
+        let Ok(size) = usize::try_from(word >> 16) else {
+            return false;
+        };
+        let Some(after) = rest.get(size..).filter(|_| size >= 8) else {
+            return false;
+        };
+        if object == DISPLAY_OBJECT && word & 0xffff == SYNC_OPCODE {
+            return true;
+        }
+        rest = after;
+    }
+    false
+}
+
+#[test]
+fn waits_a_window_open_the_compositor_answers_returns_its_window() {
+    let peer = HeadlessPeer::start();
+    let mut client = Client::connect_to_waiting(&peer.path, Duration::from_secs(10));
+    let _window = client.open_drawn_window((640, 480), Duration::from_secs(10));
+    let answered = client.seen().roundtrips;
+    drop(client);
+    peer.stop();
+    assert_that(
+        &hint!("the round trips answered by the open's end"),
+        &hint!("three: the globals' and the open's two"),
+        &answered,
+        |count| *count == 3,
+    );
+}
+
+#[test]
+fn waits_a_window_open_answered_only_once_fails_at_its_deadline_naming_its_second_round_trip() {
+    let peer = HeadlessPeer::start();
+    let mut client = Client::connect_to_waiting(&peer.path, Duration::from_secs(10));
+    peer.answer_one_round_trip();
+    let message = panic_text(panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        let _window = client.open_drawn_window((640, 480), Duration::from_secs(2));
+    })));
+    // The hang-up ends the peer's wait, should the open never have sent
+    // its first round trip.
+    drop(client);
+    peer.stop();
+    assert_contains!(
+        "the failure's message",
+        "the window open's second round trip, for its first buffer, waited to the open's deadline of 2s",
+        &message
+    );
 }
 
 #[test]
