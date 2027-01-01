@@ -6,14 +6,22 @@ module GuardTest (tests) where
 
 import Control.Exception (AsyncException (StackOverflow, ThreadKilled), throw, try)
 import Data.ByteString qualified as ByteString
+import Data.Foldable (for_)
+import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
-import Test.Assert (assertJust_, assertMatch_, assertNothing, matching, throwsWhenForced)
+import Data.Word (Word64)
+import Effectful (runEff)
+import Effectful.Concurrent (runConcurrent)
+import Test.Assert (assertJust_, assertMatch_, assertNothing, matching, throwsWhenForced, withDetail)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
+import WMonad.Core.Budget (defaultStepBudget)
+import WMonad.Core.ConfigCode (StepTimeout (StepTimeout))
 import WMonad.Core.Log
-import WMonad.Runtime.Log (cutToFit, guardRecord, messageThrew)
+import WMonad.Runtime.Log (cutToFit, guardRecord, guardRecordWithin, messageThrew)
+import WMonad.Runtime.StepTimer (runStepsAs)
 
 tests :: TestTree
 tests =
@@ -27,6 +35,8 @@ tests =
         , testCase "the warning names what threw and keeps the record's place" warningShape
         , testCase "a stack overflow is the record's fault" overflow
         , testCase "an asynchronous exception is thrown on" asyncOn
+        , testCase "under the step budget, a record whose message or field runs past it is dropped whole" pastBudgetDropped
+        , testCase "under the step budget, a record that forces cleanly or throws is guarded as without it" withinBudgetGuarded
         , testCase "a record that fits is not cut" cutFits
         , testCase "the longest text is cut, and only it, with the length it had" cutLongest
         , testCase "a cut keeps whole characters, as many as fit" cutWholeCharacters
@@ -192,3 +202,30 @@ cutMany = do
     -- message's 7, a budget of 16352 leaves 40 bytes a field, 24 of them text.
     cutToFit sizeOf 16352 many
         @?= Just (record ([Field "f" (TextValue (Text.replicate 24 "z")) | _ <- [1 .. 400 :: Int]] <> [Field "f_bytes" (UIntValue 100) | _ <- [1 .. 400 :: Int]]))
+
+-- | The step that 'guardedWithin' runs every forcing as.
+guardStep :: Word64
+guardStep = 3
+
+{- | The record guarded under a step budget, with every forcing run as
+step 'guardStep' under the test timer, which stops a forcing only when it
+throws that step's budget exception.
+-}
+guardedWithin :: LogRecord -> IO (Maybe (LogRecord, Maybe LogRecord))
+guardedWithin rec_ = runEff (runConcurrent (runStepsAs guardStep (guardRecordWithin defaultStepBudget rec_)))
+
+pastBudgetDropped :: Assertion
+pastBudgetDropped = do
+    let loops = throw (StepTimeout guardStep) :: Text
+    guardedWithin (record []){recordMessage = loops} >>= assertNothing "the record whose message runs past the budget"
+    guardedWithin (record [Field "a" (UIntValue 1), Field "b" (TextValue loops)]) >>= assertNothing "the record whose field runs past the budget"
+    guardedWithin (record [Field loops (UIntValue 1)]) >>= assertNothing "the record whose field name runs past the budget"
+
+withinBudgetGuarded :: Assertion
+withinBudgetGuarded = do
+    let fields = [Field "count" (UIntValue 2), Field "name" (TextValue "x")]
+    guardedWithin (record fields) >>= (@?= Just (record fields, Nothing))
+    -- A throw, and an earlier step's budget exception, are the record's throws.
+    for_ [("a throw", throwsWhenForced), ("an earlier step's budget exception", throw (StepTimeout (guardStep - 1)))] $ \(how, bad) -> withDetail how $ do
+        guarded <- guardedWithin (record []){recordMessage = bad}
+        (fmap (recordMessage . fst) guarded, fmap (isJust . snd) guarded) @?= (Just messageThrew, Just True)
