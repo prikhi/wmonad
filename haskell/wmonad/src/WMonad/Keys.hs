@@ -17,6 +17,11 @@ is Shift. A string that is no key is a compile error at the call, with a
 message that says what is wrong. Text that arrives at run time goes
 through 'parseKey'.
 
+The names in angle brackets are xkbcommon's, so a few differ from
+EZConfig's: @\<space\>@, @\<BackSpace\>@ and @\<Escape\>@. A name of one
+character, such as @\<L\>@, is refused: write the character itself, or an
+arrow key as @\<Left\>@, @\<Up\>@, @\<Right\>@ or @\<Down\>@.
+
 Each keysym has an @xK_@ name, such as 'xK_Return', from libxkbcommon's
 list, so a misspelt name does not compile.
 -}

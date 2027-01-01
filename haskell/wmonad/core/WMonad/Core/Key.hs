@@ -70,6 +70,7 @@ import Data.Map.Strict qualified as Map
 import Data.Proxy (Proxy (Proxy))
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Type.Bool (type (&&), type (||))
 import Data.Word (Word8)
 import GHC.TypeLits (
     AppendSymbol,
@@ -301,17 +302,7 @@ type CharKeysym text c = InRange text c (CharToNat c) (InRanges (CharToNat c))
 
 -- | Whether a code point is one of @!@ to @~@, or from U+00A0 to U+00FF.
 type InRanges :: Natural -> Bool
-type InRanges n = Either' (Both (0x21 <=? n) (n <=? 0x7E)) (Both (0xA0 <=? n) (n <=? 0xFF))
-
-type Both :: Bool -> Bool -> Bool
-type family Both a b where
-    Both 'True 'True = 'True
-    Both _ _ = 'False
-
-type Either' :: Bool -> Bool -> Bool
-type family Either' a b where
-    Either' 'True _ = 'True
-    Either' _ b = b
+type InRanges n = ((0x21 <=? n) && (n <=? 0x7E)) || ((0xA0 <=? n) && (n <=? 0xFF))
 
 type InRange :: Symbol -> Char -> Natural -> Bool -> Natural
 type family InRange text c n ok where
@@ -348,7 +339,8 @@ type UnknownNameReason = "xkbcommon has no keysym of that name"
 type NoKeysymReason :: Symbol
 type NoKeysymReason = "is no key of its own: write its keysym name in angle brackets"
 type OneCharacterNameReason :: Symbol
-type OneCharacterNameReason = "is one character: write the character itself, with no angle brackets"
+type OneCharacterNameReason =
+    "is one character: write the character itself, with no angle brackets, or an arrow key as <Left>, <Up>, <Right> or <Down>"
 type KeyForms :: Symbol
 type KeyForms =
     "A key is modifiers (M-, M1- to M5-, C-, S-), then one character or an xkbcommon keysym name in angle brackets, such as \"M-S-<Return>\"."

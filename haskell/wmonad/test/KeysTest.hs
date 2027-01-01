@@ -126,3 +126,5 @@ oneCharacterCalled =
         result <- try (evaluate call)
         TypeError said <- assertLeft "the plain call" result
         assertContains "the compile error of the plain call" "is one character: write the character itself" said
+        -- EZConfig's arrow synonyms: the message names the arrow keys too.
+        assertContains "the compile error of the plain call" "an arrow key as <Left>, <Up>, <Right> or <Down>" said
