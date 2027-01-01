@@ -460,15 +460,12 @@ fn summary(draft: &Draft) -> (Level, &str, Option<&Value>) {
 /// exits cleanly with its socket removed.
 #[track_caller]
 fn signal_ends_the_session(name: &str, signal: Signal) {
-    let mut compositor = Binary::spawn(env!("CARGO_BIN_EXE_wmonad-compositor"), |command| {
-        command.args(["--headless", "1"]);
-    });
-
-    let path = compositor.socket(WAIT);
+    let budget = Budget::start();
+    let (mut compositor, path) = Binary::headless(env!("CARGO_BIN_EXE_wmonad-compositor"), &budget);
     compositor
         .signal(signal)
         .unwrap_or_else(|err| panic!("sending {name} to the compositor: {err}"));
-    check_ended(name, &mut compositor, &path, WAIT);
+    check_ended(name, &mut compositor, &path, budget.up_to(WAIT));
 }
 
 /// Check that `compositor`, ended by `name`, exits cleanly within
