@@ -27,6 +27,9 @@ module WMonad.Test (
     runUnlogged,
     updateUnlogged,
 
+    -- * Log records
+    recordFacts,
+
     -- * Rectangles
     inside,
 
@@ -56,7 +59,7 @@ import WMonad.Core (Config, Effect, Event, run, update)
 import WMonad.Core.Act (Act, Acted (actedModel), runAct)
 import WMonad.Core.ConfigCode (Blamed, blame)
 import WMonad.Core.Layout
-import WMonad.Core.Log (Filter (Filter), LogW, Threshold (Off), runLogW)
+import WMonad.Core.Log (Field, Filter (Filter), Level, LogRecord (recordFields, recordLevel, recordTarget), LogW, Threshold (Off), runLogW, targetText)
 import WMonad.Core.Model (Model)
 import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Window
@@ -188,3 +191,9 @@ runUnlogged config model = unlogged . run config model
 -- | The core's 'update', with every record held back.
 updateUnlogged :: Config -> Event -> Model -> (Model, [Effect])
 updateUnlogged config event = unlogged . update config event
+
+{- | A log record as the facts a test of it compares: its level, its
+target's text and its fields.
+-}
+recordFacts :: LogRecord -> (Level, Text, [Field])
+recordFacts record = (recordLevel record, targetText (recordTarget record), recordFields record)

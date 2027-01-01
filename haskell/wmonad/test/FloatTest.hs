@@ -27,7 +27,7 @@ import Test.Tasty.Hedgehog (testProperty)
 import WMonad.Core
 import WMonad.Core.Focus (Heading (Rightward), byLine, focusBeside, focusBesideIn, focusToward, focusTowardIn)
 import WMonad.Core.Layout
-import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Debug), LogRecord (recordFields, recordLevel, recordTarget), LogW, Threshold (Through), Value (TextValue, WindowValue), runLogW, targetText)
+import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Debug), LogW, Threshold (Through), Value (TextValue, WindowValue), runLogW)
 import WMonad.Core.Model
 import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Window (WindowId)
@@ -350,7 +350,7 @@ towardFloat = do
 
 -- | The records pure code makes at the debug level, each as its level, target and fields.
 records :: LogW a -> [(Level, Text, [Field])]
-records logged = [(recordLevel r, targetText (recordTarget r), recordFields r) | r <- snd (runLogW (Filter (Through Debug) []) logged)]
+records logged = map recordFacts (snd (runLogW (Filter (Through Debug) []) logged))
 
 -- | The one record of a decision about window 1 on the output of this name.
 about :: Text -> [(Level, Text, [Field])]
