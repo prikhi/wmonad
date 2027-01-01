@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 use smithay::input::keyboard::Keysym;
 use wmonad_comp::chords::{BusyPolicy, Chord, Mods, ReservedAction, ReservedChords};
+use wmonad_comp::diag::build_excerpt;
 use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{Draft, Hub, Level, Value};
 use wmonad_comp::wm::supervisor::WmCommand;
@@ -157,6 +158,14 @@ fn starts(record: &Path) -> usize {
         .count()
 }
 
+/// The codes of the diagnostics logged so far, oldest first.
+fn diagnostic_codes(rig: &Rig<'_>) -> Vec<String> {
+    rig.logged("a diagnostic")
+        .iter()
+        .filter_map(|draft| text_of(draft, "code"))
+        .collect()
+}
+
 /// The text field `name` of `draft`, if it has one.
 fn text_of(draft: &Draft, name: &str) -> Option<String> {
     match field(draft, name) {
@@ -199,6 +208,14 @@ fn waits_a_failed_build_keeps_the_old_wm_and_logs_why() {
             Some("the build failed".to_owned())
         );
         assert_eq!(text_of(&failed, "log"), Some("/build.log".to_owned()));
+        assert_eq!(text_of(&failed, "failure"), Some("step-failed".to_owned()));
+        // The log does not exist: the record says why it has no output.
+        assert_eq!(text_of(&failed, "output"), None);
+        assert!(
+            text_of(&failed, "unread").is_some(),
+            "the record says the log could not be read"
+        );
+        assert_eq!(diagnostic_codes(&rig), ["WMONAD-0008"]);
         let step = rig.until_logged("the config's build", 1);
         assert_eq!(
             (step.level, text_of(&step, "said")),
@@ -232,6 +249,33 @@ fn waits_a_build_with_no_result_keeps_the_old_wm() {
         );
         assert_eq!(rig.logged("ending the WM for its restart").len(), 0);
         assert!(!started.new.exists(), "no new WM started");
+        assert_eq!(diagnostic_codes(&rig), ["WMONAD-0012"]);
+    });
+}
+
+#[test]
+fn waits_a_failed_builds_record_carries_the_diagnostics_excerpt_and_the_kept_logs_path() {
+    capturing("info", |hub| {
+        let mut rig = Rig::new(hub);
+        // Past the ring's cut, with newlines, quotes and text that is not ASCII.
+        let output = format!(
+            "wmonad.hs:2:1: error: [GHC-58481]\n    parse error on input \u{2018}\"\u{2019}\n{}",
+            "  \u{2022} \"more\" \u{00e9}\n".repeat(100)
+        );
+        let started = rig.start(|_| FakeBuild::failed_with_output("the build failed", &output));
+
+        rig.mod_q();
+        let failed = rig.until_logged("the config's build failed; the WM keeps running", 1);
+        // The excerpt, as the diagnostic lists it: the whole output is in the
+        // kept log the record names.
+        let (excerpt, _) = build_excerpt(&output);
+        assert!(excerpt.len() < output.len(), "the excerpt is cut");
+        assert_eq!(text_of(&failed, "output"), Some(excerpt));
+        assert_eq!(text_of(&failed, "unread"), None);
+        let log = started.build.log().expect("the fake's build log");
+        assert_eq!(text_of(&failed, "log"), log.to_str().map(str::to_owned));
+        assert_eq!(diagnostic_codes(&rig), ["WMONAD-0008"]);
+        assert_eq!(starts(&started.old), 1);
     });
 }
 
@@ -420,6 +464,7 @@ fn waits_a_front_door_that_cannot_start_keeps_the_old_wm() {
         assert_eq!(refused.level, Level::Warn);
         assert_eq!(rig.logged("ending the WM for its restart").len(), 0);
         assert_eq!(starts(&old_record), 1);
+        assert_eq!(diagnostic_codes(&rig), ["WMONAD-0013"]);
     });
 }
 
@@ -435,6 +480,25 @@ fn refused_keeps_the_old_wm(hub: &Hub, result: &serde_json::Value, refusal: &str
     assert_eq!(refused.level, Level::Warn);
     assert_eq!(rig.logged("ending the WM for its restart").len(), 0);
     assert_eq!(starts(&started.old), 1);
+}
+
+#[test]
+fn waits_a_queued_build_that_cannot_start_raises_its_diagnostic() {
+    capturing("info", |hub| {
+        let mut rig = Rig::new(hub);
+        let started = rig.start(|wm: &WmCommand| FakeBuild::built_behind(wm, Gate::Shut));
+        rig.mod_q();
+        rig.ran(&started.build, 1);
+        rig.mod_q();
+        // The front door goes while its first build runs.
+        std::fs::remove_file(started.build.program()).expect("remove the front door");
+        started.build.open_gate();
+        rig.until_logged(
+            "the config's build could not start; the WM keeps running",
+            1,
+        );
+        assert_eq!(diagnostic_codes(&rig), ["WMONAD-0013"]);
+    });
 }
 
 #[test]

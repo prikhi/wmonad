@@ -30,6 +30,10 @@ module WMonad.Cli.Build (
     Message (..),
     BuildEvent (..),
     BuildFailure (..),
+    Failed (..),
+    NotKept (..),
+    keepsLog,
+    failureWord,
     describeEvent,
     describeFailure,
     framedOutput,
@@ -39,8 +43,9 @@ module WMonad.Cli.Build (
 import Data.Kind (Type)
 import Data.List (isPrefixOf)
 import Data.List.NonEmpty (NonEmpty ((:|)))
-import Numeric (showFFloat)
-import System.FilePath ((</>))
+import Data.Text qualified as Text
+import System.FilePath (takeDirectory, (</>))
+import WMonad.Runtime.Diagnostic (spanText)
 
 -- | Whether the config folder has a @build@ script, and if it may run.
 type BuildScript :: Type
@@ -104,6 +109,11 @@ data Layout = Layout
     {- ^ The one generation slot, @generations/1@, that holds the WM the
     compositor starts.
     -}
+    , layoutFailedLog :: FilePath
+    {- ^ The build log of the last build whose step failed or whose steps
+    left no WM binary. It is @logs\/build-error.log@ in the state folder,
+    beside the session logs. The next build that succeeds removes it.
+    -}
     }
     deriving stock (Eq, Show)
 
@@ -114,6 +124,7 @@ layoutFor config state =
         { layoutConfig = config
         , layoutFresh = state </> "generations" </> "new"
         , layoutSlot = state </> "generations" </> "1"
+        , layoutFailedLog = state </> "logs" </> "build-error.log"
         }
 
 -- | The WM binary inside a slot or a fresh build folder.
@@ -217,6 +228,29 @@ data BuildEvent
       StartingLastGood
     | -- | There is no config to build, and the stock WM starts.
       StartingStockWm
+    | {- | A failed build's log could not move to this path, for this
+      reason, so it stays in the fresh folder.
+      -}
+      LogNotKept FilePath NotKept
+    | {- | A build that succeeded could not remove the log that an earlier
+      failed build kept at this path, for this reason.
+      -}
+      OldLogNotRemoved FilePath String
+    | {- | A build that succeeded left a folder at the kept log's path, this
+      one, since a person or a script made it.
+      -}
+      LogPathTaken FilePath
+    deriving stock (Eq, Show)
+
+-- | Why a failed build's log could not move to the kept log's path.
+type NotKept :: Type
+data NotKept
+    = -- | A file is where the kept log's folder goes.
+      LogsFolderIsFile
+    | -- | A folder is at the kept log's path.
+      LogPathIsFolder
+    | -- | Moving it failed, for this reason.
+      MoveFailed String
     deriving stock (Eq, Show)
 
 -- | Why a build made no WM.
@@ -233,6 +267,41 @@ data BuildFailure
     | -- | The build could not write this folder, for this reason.
       CannotWrite FilePath String
     deriving stock (Eq, Show)
+
+-- | A build that made no WM: why, and where its build log is.
+type Failed :: Type
+data Failed = Failed
+    { failedWhy :: BuildFailure
+    -- ^ Why it made no WM.
+    , failedLog :: Maybe FilePath
+    {- ^ Its build log, when its step failed or its steps left no WM
+    binary. It is the layout's 'layoutFailedLog', or the fresh folder's log
+    when it could not move there.
+    -}
+    }
+    deriving stock (Eq, Show)
+
+{- | Whether a failure keeps its build log at the layout's
+'layoutFailedLog': a step that failed, or steps that left no WM binary.
+Their log holds the output that says why.
+-}
+keepsLog :: BuildFailure -> Bool
+keepsLog = \case
+    StepFailed{} -> True
+    NoBinary{} -> True
+    _ -> False
+
+{- | The word that names the kind of a failure in the result of
+@wmonad build --json@, such as @step-failed@. Each kind has a code of its
+own in the compositor's diagnostic.
+-}
+failureWord :: BuildFailure -> String
+failureWord = \case
+    MissingConfig -> "missing-config"
+    MissingTool{} -> "tool-missing"
+    StepFailed{} -> "step-failed"
+    NoBinary{} -> "left-no-wm"
+    CannotWrite{} -> "cannot-write"
 
 {- | The message for an event. Paths under the home folder, the first
 argument, show as @~@.
@@ -266,8 +335,45 @@ describeEvent home layout = \case
                 <> " has no wmonad.hs and no executable build script, so wmonad is starting the stock WM."
                 <> " To use your own, write a wmonad.hs there, such as: import WMonad (defaultConfig, wmonad) and main = wmonad defaultConfig"
             )
+    LogNotKept kept why ->
+        Message
+            Warning
+            ( "could not keep the build log at "
+                <> short kept
+                <> notKeptWhy (takeDirectory kept) why
+                <> " This build's log stays in "
+                <> short (buildLog (layoutFresh layout))
+                <> " until the next build."
+            )
+    LogPathTaken kept ->
+        Message
+            Warning
+            ( "left "
+                <> short kept
+                <> " as it is: "
+                <> short kept
+                <> " is a folder, not the log of a build that failed. "
+                <> moveFolder
+            )
+    OldLogNotRemoved kept reason ->
+        Message
+            Warning
+            ( "could not remove "
+                <> short kept
+                <> ", the log of an earlier build that failed: "
+                <> reason
+                <> ". Remove it by hand."
+            )
   where
     short = shortPath home
+    moveFolder = "Move that folder away, and a build whose step fails, or whose steps leave no WM binary, keeps its log there."
+    notKeptWhy folder = \case
+        LogPathIsFolder ->
+            ", because it is a folder, not a log. " <> moveFolder
+        LogsFolderIsFile ->
+            ", because " <> short folder <> " is a file, not a folder. Move that file away, and a build whose step fails, or whose steps leave no WM binary, keeps its log there."
+        MoveFailed reason ->
+            ": " <> reason <> ". Check that you can write " <> short folder <> " and that the disk has room."
     routeWords = \case
         ScriptRoute -> "with its build script"
         StackRoute -> "with stack, because it has a stack.yaml"
@@ -276,9 +382,9 @@ describeEvent home layout = \case
 {- | The message for a failed build: what failed, where, and what to do
 next. Paths under the home folder, the first argument, show as @~@.
 -}
-describeFailure :: FilePath -> Layout -> BuildFailure -> Message
-describeFailure home layout =
-    Message Failure . \case
+describeFailure :: FilePath -> Layout -> Failed -> Message
+describeFailure home layout Failed{failedWhy, failedLog} =
+    Message Failure $ case failedWhy of
         MissingConfig ->
             "no config to build: "
                 <> short config
@@ -297,9 +403,8 @@ describeFailure home layout =
                 <> show code
                 <> " after "
                 <> duration seconds
-                <> ". The build log above holds its output, and stays in "
-                <> short (buildLog (layoutFresh layout))
                 <> "."
+                <> outputIn
         CannotWrite folder reason ->
             "cannot write "
                 <> short folder
@@ -311,7 +416,9 @@ describeFailure home layout =
                 <> short (slotBinary (layoutFresh layout))
                 <> ". "
                 <> noBinaryWhy route
+                <> outputIn
   where
+    outputIn = maybe "" (\logPath -> " Its output is in " <> short logPath <> ".") failedLog
     config = layoutConfig layout
     short = shortPath home
     missingWhy = \case
@@ -323,15 +430,15 @@ describeFailure home layout =
                 <> " Install GHC, or add a stack.yaml or a build script."
     noBinaryWhy = \case
         ScriptRoute -> "The build script must leave the WM binary at the path it gets as its argument."
-        _ -> "Report this as a bug, with the build log beside it."
+        _ -> "Report this as a bug, with its build log."
 
-{- | The frame around the build log, which holds each tool's output in
-its own words: the line before it, which names the log, and the line
-after it.
+{- | The frame around the build log at the path, which holds each tool's
+output in its own words: the line before it, which names the log, and
+the line after it.
 -}
-framedOutput :: FilePath -> Layout -> (String, String)
-framedOutput home layout =
-    ( "--- build log, " <> shortPath home (buildLog (layoutFresh layout)) <> " ---"
+framedOutput :: FilePath -> FilePath -> (String, String)
+framedOutput home logPath =
+    ( "--- build log, " <> shortPath home logPath <> " ---"
     , "--- end of the build log ---"
     )
 
@@ -342,6 +449,8 @@ shortPath home path
     | path == home, not (null home) = "~"
     | otherwise = path
 
--- | Seconds, with one decimal.
+{- | Seconds as a time span that @wmonad log --since@ takes, to the
+millisecond, such as @2s300ms@.
+-}
 duration :: Double -> String
-duration seconds = showFFloat (Just 1) seconds " s"
+duration seconds = Text.unpack (spanText (round (seconds * 1000)))

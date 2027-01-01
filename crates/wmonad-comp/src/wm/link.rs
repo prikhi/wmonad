@@ -27,7 +27,7 @@ use super::ending::{Facts, Verdict, verdict};
 use super::exchange::Agreed;
 use super::hello::{mismatch_of, ours};
 use super::log_relay::LogRelay;
-use super::rebuild::Rebuild;
+use super::rebuild::{BuildEnd, Rebuild};
 use super::recorder::{Budgets, Recorder};
 use super::saved::SavedState;
 use super::session::{Carried, SessionEnd, SessionReport, WmSession};
@@ -571,11 +571,15 @@ impl Comp {
                 handle,
                 program,
                 times.kill_grace,
-                move |wm, session: &mut Session| {
-                    session.comp.wm.supervising = true;
-                    session.comp.wm.restarting = true;
-                    session.comp.end_with(|facts| facts.planned = true);
-                    restarts.restart(Some(wm));
+                std::env::var_os("HOME"),
+                move |end, session: &mut Session| match end {
+                    BuildEnd::Restart(wm) => {
+                        session.comp.wm.supervising = true;
+                        session.comp.wm.restarting = true;
+                        session.comp.end_with(|facts| facts.planned = true);
+                        restarts.restart(Some(wm));
+                    }
+                    BuildEnd::Failed(diagnostic) => session.comp.diagnostics.raise(diagnostic),
                 },
             )
         });
@@ -587,7 +591,9 @@ impl Comp {
     /// build runs, or else start the same WM again.
     pub(crate) fn restart_wm(&mut self, busy: BusyPolicy) {
         if let Some(rebuild) = &self.wm.rebuild {
-            rebuild.request(busy);
+            if let Some(diagnostic) = rebuild.request(busy) {
+                self.diagnostics.raise(diagnostic);
+            }
         } else if let Some(restarter) = &self.wm.restarter {
             info!("restarting the WM; the compositor has no program that rebuilds the config");
             self.wm.supervising = true;

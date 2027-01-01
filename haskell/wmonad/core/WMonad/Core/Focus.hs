@@ -120,11 +120,11 @@ instance Show Nearness where
 
 -- | The nearness of this name, whose pick gives where the focus moves, if anywhere.
 nearness :: (HasCallStack) => ChoiceName -> (forall w. Toward w -> Maybe w) -> Nearness
-nearness name pick = Nearness{nearnessName = name, nearnessCode = configCode callStack (ChoiceSubject NearnessChoice name) (NearnessPick pick)}
+nearness name pick = Nearness{nearnessName = name, nearnessCode = configCode callStack (NearnessPick pick)}
 
 -- | Where the focus moves, if anywhere, as the nearness picks.
 nearnessPick :: Nearness -> Toward w -> Maybe w
-nearnessPick choice toward = call (nearnessCode choice) (\(NearnessPick pick) -> forcedEach (pick toward))
+nearnessPick choice toward = call (ChoiceSubject NearnessChoice (nearnessName choice)) (nearnessCode choice) (\(NearnessPick pick) -> forcedEach (pick toward))
 
 {- | Pick what the focus moves to from a rectangle, as the 'Nearness' says,
 with what comes before and after the focused one in the order.

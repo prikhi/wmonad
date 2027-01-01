@@ -326,9 +326,10 @@ it. The session never ends because of the WM.
 **Error banner.** The banner is planned (#57, M1). It is to draw the
 compositor's diagnostic ring (section 9). Today the ring holds the WM's
 typed diagnostics and the compositor's own: a WM that did not start,
-exited, or that the compositor stopped, and a refused hello. Build errors
-join it with a later part of #50, and rollbacks with #69. So they show
-even when the WM is dead. A repeat within 30 s bumps a counter. Up to
+exited, or that the compositor stopped, a refused hello, and a failed
+build on mod+q (section 6.2). Rollbacks join it with #69. So they show
+even when the WM is dead. A repeat within 30 s bumps a counter, and the
+entry shows the repeat's text, the newest. Up to
 three error notices show, each numbered against the total ("error 1 of
 7"). One more notice counts the errors and warnings not shown and names
 `wmonad msg errors`, which lists them all. Their place on screen is a
@@ -1104,10 +1105,13 @@ its windows, and what a named choice picks. The library holds it in
 `ConfigCode`, an internal type of `wmonad:core` that users never see.
 Only the constructors of layouts and named choices make it, such as
 `layout` and `borders`. Each takes a name and a plain function, and
-records where the config called it through `HasCallStack`.
+records where the config called it through `HasCallStack`. The name
+stays in the layout or choice alone, never in the code. So a layout that
+`named` renames is blamed by its new name.
 
-Pure code runs config code with `call`, which forces the result under
-`mapException`. A synchronous exception there comes out blamed on the
+Pure code runs config code with `call`, which takes the code's subject
+from the layout or choice and forces the result under `mapException`.
+A synchronous exception there comes out blamed on the
 code: its subject and its place. When config code calls other config
 code, as `mirror` calls the layout it turns, the innermost code keeps
 the blame. The step budget's timer throws the step an exception of its
@@ -1127,12 +1131,22 @@ config code, never counted, and the WM goes on.
 
 The step timer, the `StepTimer` effect, is the WM's one clock: the WM's
 times come from the compositor. Its IO interpreter is the one place the
-WM waits on real time. The guard's tests run every step as a step of a
-number they know, and throw that step's `StepTimeout` themselves. One
-test, `timerStopsLoop` in `RunTest`, runs the real step timer on a step
-that never ends, where nothing races it. That the exception stops a loop
+WM waits on real time. A test of the guard runs every step as a step of a
+number it knows, and throws that step's `StepTimeout` itself, so it
+waits on no clock. One run test, `timerStopsLoop`, runs the real timer:
+its WM loops in a layout that nothing else can end, so the timer firing is
+the one thing that can answer, and the test's deadline bounds the wait.
+The run tests' other WMs have a step budget of an hour, so a stall of a
+busy machine drops none of their steps. That the exception stops a loop
 that does not allocate, in code built with `-fno-omit-yields`, is GHC's
 behavior, which a spike showed and no test repeats.
+
+The log guard forces each text of a log record under the step budget
+too, when the record's turn to be sent comes. A text that throws becomes
+`<log message threw>`, as logging.md says. A record whose text runs past
+the budget is dropped whole and counted, as a step is, with a warning
+record and a warning diagnostic, `WMONAD-0014`, in the next answer. Each
+text gets a budget of its own.
 
 A subject is a layout or a named choice, by its name, and a choice also
 by its kind, since two kinds may share a name. It is a closed sum type,
@@ -1732,6 +1746,22 @@ without the flag. The WM then stops answering, and the compositor's
 hard deadline restarts it (section 2.4). That deadline is the backstop for
 every loop the step guard cannot stop.
 
+A build whose step fails, or whose steps leave no WM binary, keeps its log
+at a fixed path,
+`$XDG_STATE_HOME/wmonad/logs/build-error.log`, beside the session logs,
+as xmonad keeps `xmonad.errors`. The front door moves the log there from
+the fresh folder, so the next build, which empties that folder, leaves
+it. The next build that succeeds removes it. A failed build is no
+generation, so its log has no slot of its own.
+
+A log that cannot move there stays in the fresh folder, and the build's
+failure names that path. A build that succeeds but cannot remove the
+kept log still gives its WM. A folder at the kept log's path is left as
+it is, since a person or a script made it. A build that succeeds says
+to move it. So does one whose step fails or whose steps leave no WM
+binary. Each
+case is a warning of the build, and the build's own result stands.
+
 The rest of this section is planned: generations with #69 and the build
 store with #68 (both M2). Today one slot, `generations/1`, holds the WM
 that built last.
@@ -1802,13 +1832,35 @@ compositor. M2 measurements may suggest a better default.
 build as `{"event":…,"message":…}`, where the event is `notice`,
 `success`, `warning` or `failure`, then the result. The result is
 `built` with the WM's command line, or `no-config` with a message and
-the stock WM's command line. It is `failed` with a message, and the
-build log's path when a tool ran. The compositor logs each step. On
-`built` it ends the old WM and starts the new one, and on `no-config`
-it starts the stock WM with a notice that says how to start a config.
-On `failed` it keeps the old WM and logs why. The banner for these
-comes with #57, and the version check, the saved state, `Bye` and
-probation come in M2. Without `--build`, mod+q starts the same WM
+the stock WM's command line. It is `failed` with the failure's kind,
+such as `step-failed`, and a message. A build whose step failed, or
+whose steps left no WM binary, also names its kept log (section 6.1).
+The compositor logs each step. On `built` it ends the old WM and starts
+the new one, and on `no-config` it starts
+the stock WM with a notice that says how to start a config.
+
+On `failed` the compositor keeps the old WM. Its reader thread reads a
+kept log of up to 2 MiB whole. Of a longer one it reads the first MiB up
+to its last whole line, and the last MiB from its first whole line. So
+the event loop never waits on the file.
+It raises an error diagnostic whose code names the kind:
+a step that failed, steps that left no WM binary, a missing tool, or a folder
+the build cannot write. Its output is an excerpt of the log. The excerpt
+starts at GHC's
+first error line (`FILE:LINE:COL: error:`) and keeps as many whole
+lines as fit the ring's cut, so the first error stays whole where it
+fits. The first error is looked for in the first MiB, then in the last.
+The excerpt of a log with no GHC error keeps its last lines, and a last
+line too long for the cut keeps its end. Blank lines at the end do not
+count. An excerpt that stops where a read of the log stops is marked as
+cut, as one cut to fit is. The diagnostic
+takes its place from that first error, and its next step names the kept
+log. The compositor logs the failure as a warning with the same excerpt
+and the kept log's path, since the log holds the whole output. A build
+that ends without a result, and one that cannot start,
+raise diagnostics of their own. The banner for these comes with #57, and
+the version check, the saved state, `Bye` and probation come in M2.
+Without `--build`, mod+q starts the same WM
 again.
 
 **A restart while a build runs.** The restart action takes a busy
@@ -2282,11 +2334,15 @@ says what went wrong and what to do next. The WM sends its own in a
 cycle's answer, when the agreed minor has them. The step guard of
 section 5.1 raises an error for a step that throws or passes its budget,
 and a warning for a fault budget it spends. The log guard raises a
-warning for a log record that throws when the WM forces it, at the
-record's place in the source. That record goes out after its cycle's
+warning for a log record that throws when the WM forces it, or runs past
+the step budget, at the record's place in the source. That record goes
+out after its cycle's
 answer, so its warning rides in the next answer. The compositor raises
-its own for a hello it refuses and for a WM that does not start or exits
-by itself while it runs. It raises one too when it stops a WM for a fault
+its own for a hello it refuses, and for a WM that does not start or exits
+by itself while it runs. It raises one for a build on mod+q that fails,
+ends without a result or cannot start (section 6.2). It raises one too
+when it stops a
+WM for a fault
 in its session, or after the WM's connection closed while it still ran.
 Such a stop says what the WM did in plain words, and the log record of
 the session's end keeps the detail. When the connection closes or fails,
@@ -2299,7 +2355,9 @@ each text of a diagnostic to the length that lets a full ring's `errors`
 reply fit the control socket's 1 MiB backlog, ending a cut text in `...`. Two
 diagnostics are the same when their code, place and subject agree. A
 repeat within 30 s of the first one bumps that one's count instead of
-adding another. The ring survives WM restarts, and `wmonad msg errors`
+adding another. The entry keeps its place and its first time, and shows
+the repeat's texts, the newest: what went wrong, what to do next and the
+tool's output. The ring survives WM restarts, and `wmonad msg errors`
 lists it, newest last. Each diagnostic also writes one log record at its
 severity, with the code in its `code` field. The banner of #57 is to
 show the severe ones. Logs never raise banners.

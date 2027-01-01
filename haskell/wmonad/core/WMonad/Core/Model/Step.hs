@@ -68,11 +68,11 @@ newtype SteppingPick = SteppingPick (forall t. Steps t -> Maybe t)
 
 -- | The stepping of this name, whose pick gives the one the step lands on, if any.
 stepping :: (HasCallStack) => ChoiceName -> (forall t. Steps t -> Maybe t) -> Stepping
-stepping name pick = Stepping{steppingName = name, steppingCode = configCode callStack (ChoiceSubject SteppingChoice name) (SteppingPick pick)}
+stepping name pick = Stepping{steppingName = name, steppingCode = configCode callStack (SteppingPick pick)}
 
 -- | The one the step lands on, if any, as the stepping picks.
 steppingPick :: Stepping -> Steps t -> Maybe t
-steppingPick choice steps = call (steppingCode choice) (\(SteppingPick pick) -> forcedEach (pick steps))
+steppingPick choice steps = call (ChoiceSubject SteppingChoice (steppingName choice)) (steppingCode choice) (\(SteppingPick pick) -> forcedEach (pick steps))
 
 {- | What a step in the direction sees from a start with @before@ the ones
 before it in the order and @after@ the ones after it, and with what has a

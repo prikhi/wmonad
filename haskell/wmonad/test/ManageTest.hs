@@ -8,7 +8,7 @@ module ManageTest (tests) where
 import Control.Arrow ((&&&))
 import Control.Concurrent (forkIO, myThreadId, throwTo)
 import Control.Concurrent.STM (TBQueue, TMVar, atomically, flushTBQueue, lengthTBQueue, newEmptyTMVarIO, newTVarIO, putTMVar, readTBQueue, readTVar, retry, takeTMVar, writeTVar)
-import Control.Exception (AsyncException (StackOverflow), ErrorCall (ErrorCall), SomeException, evaluate, throw, toException, try)
+import Control.Exception (ArithException (Overflow), AsyncException (StackOverflow), ErrorCall (ErrorCall), SomeException, evaluate, throw, toException, try)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (for_)
@@ -27,7 +27,7 @@ import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
 import WMonad.Core (Config (configBorders, configFaultBudget, configFocusStyle, configLayouts, configStepBudget, configTags), Effect, Event (Event), EventKind (OutputConnected, PointerClicked, PointerClickedOutput, PointerEntered, PointerEnteredOutput, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), defaultConfig, savedState)
 import WMonad.Core.Budget (FaultBudgetError (FaultBudgetNoDrops, FaultBudgetNoWindow), StepBudget, StepBudgetError (StepBudgetZero), defaultFaultBudget, defaultStepBudget, faultBudget, faultBudgetDrops, faultBudgetWindow, stepBudget, stepBudgetMillis)
 import WMonad.Core.ConfigCode (Blame (Blame, blameLocation, blameSubject), Blamed (blamedBy), ChoiceKind (BordersChoice), StepTimeout (StepTimeout), Subject (ChoiceSubject, LayoutSubject), timedOut)
-import WMonad.Core.Layout (Framing (Framing, framingAlone, framingFullscreen, framingOutputs), Rect (Rect), Shape (Tiles), borders, bordersName, bordersPick, layout, mkLayoutName)
+import WMonad.Core.Layout (Framing (Framing, framingAlone, framingFullscreen, framingOutputs), Rect (Rect), Shape (Tiles), borders, bordersName, bordersPick, layout, mkLayoutName, named)
 import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Debug, Warn), LogRecord (LogRecord, recordFields, recordLevel, recordMessage, recordTarget), Threshold (Off, Through), Value (TextValue, UIntValue, WindowValue), runLogW, targetText)
 import WMonad.Core.Log qualified as CoreLog
 import WMonad.Core.Model (emptyModel)
@@ -42,7 +42,7 @@ import WMonad.Protocol.Generated.Outputs qualified as O
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Protocol.Generated.Version qualified as Version
 import WMonad.Protocol.Wire (Since (since), toBytes)
-import WMonad.Runtime.Diagnostic (Code (CodeFaultBudgetSpent, CodeHelloRefused, CodeLogRecordThrew, CodeStepOverBudget, CodeStepThrew, CodeWmExited), Diagnostic (diagnosticWhat), commandsOverBudget, commandsThrew, errorThrew, faultBudgetSpent, logRecordThrew, renderCode, spanText, stepOverBudget, stepThrew, whatCap)
+import WMonad.Runtime.Diagnostic (Code (CodeFaultBudgetSpent, CodeHelloRefused, CodeLogRecordThrew, CodeStepOverBudget, CodeStepThrew, CodeWmExited), Diagnostic (diagnosticWhat), commandsOverBudget, commandsThrew, errorThrew, faultBudgetSpent, logRecordOverBudget, logRecordThrew, renderCode, spanText, stepOverBudget, stepThrew, whatCap)
 import WMonad.Runtime.Frame (FrameError (ZeroLength), encodeFrame, takeFrame)
 import WMonad.Runtime.Hello (Agreed (Agreed))
 import WMonad.Runtime.LogQueue (Placement (InBatch), batchCap, place, recordBudget, startPacking)
@@ -85,6 +85,7 @@ tests =
             "budgets"
             [ testCase "a step that passes its budget in a choice is dropped, naming the choice and the place the config made it" choicePastBudget
             , testCase "a step that passes its budget in a layout is dropped, naming the layout and the place the config made it" layoutPastBudget
+            , testCase "a step whose layout throws is dropped, naming the layout by the name named gives it and the place the config made it" layoutThrows
             , testCase "a choice's steps past the budget count toward its fault budget, and its tenth drop spends it" pastBudgetSpendsFaultBudget
             , testCase "a step past its budget outside config code is dropped, blaming none and never counted" pastBudgetOutsideConfigCode
             , testCase "a step whose error text passes its budget is dropped, its diagnostic showing the guard's text" errorTextPastBudget
@@ -105,6 +106,7 @@ tests =
             , testCase "the budgets refuse zero, and default to 50 ms and 10 drops in 60 s" budgetValues
             ]
         , testCase "a log record that throws gives a warning diagnostic at the record's place" logRecordThrewShape
+        , testCase "a log record past the step budget gives a warning diagnostic of its own code at the record's place" logRecordOverBudgetShape
         , testCase "a compositor at minor 5 gets no diagnostic of a newer code, and one warning a session" newerCodeWithheld
         , testCase "a failed spawn from the compositor reaches no step, with a debug record" spawnFailedDropped
         , testCase "frames split across reads, or sharing one, are each read" framesRead
@@ -825,9 +827,12 @@ pastConfigBudget = do
     -- At the budget, every step is kept: the default's 50 ms would drop them.
     (_, kept) <- servedTaking 100 atBudget script
     kept @?= [Finish (S.ManageFinish 1 (coreCommands atBudget placedOne) (coreState atBudget placedOne))]
-    -- Past it, every step is dropped, the window commands too.
-    (_, past) <- servedTaking 101 atBudget script
-    (commands, recs) <- assertMatch "the frames sent when every step runs past its budget" (matching "the answer, then a batch of records" (\case [Finish (S.ManageFinish 1 commands _), Batch (L.LogBatch recs 0 1)] -> Just (commands, recs); _ -> Nothing)) past
+    -- Past it, every step is dropped, the window commands too. Forcing
+    -- each step's error record takes as long, so the log guard drops each
+    -- one and counts it, with a warning in its place, and the next answer
+    -- carries one warning diagnostic for the records' one place.
+    (_, past) <- servedTaking 101 atBudget (script <> [cycleOf 2 5 []])
+    (commands, recs, next) <- assertMatch "the frames sent when every step runs past its budget" (matching "the answer, then a batch of records, then the next answer" (\case [Finish (S.ManageFinish 1 commands _), Batch (L.LogBatch recs 3 1), Finish (S.ManageFinish 2 next _), Batch _] -> Just (commands, recs, next); _ -> Nothing)) past
     commands
         @?= map
             S.CommandDiagnostic
@@ -836,9 +841,9 @@ pastConfigBudget = do
             , commandsOverBudget Nothing (budgetOf 100)
             ]
     [(L.logRecordLevel r, L.logRecordMessage r, L.logRecordFields r) | r <- recs]
-        @?= [ (L.LevelError, "a step ran past its time budget; it is dropped", [L.LogField "step" (L.LogValueText step), L.LogField "budget_ms" (L.LogValueUint 100)])
-            | step <- ["an output's connection", "a window's opening", "the cycle's window commands"]
-            ]
+        @?= replicate 3 (L.LevelWarn, "a log record ran past the step budget when it was forced; it is dropped", [L.LogField "target" (L.LogValueText "wm.runtime"), L.LogField "budget_ms" (L.LogValueUint 100)])
+    guardPlace <- assertMatch "the place of the dropped records" (matching "one place" (\case places@(at : _) | all (== at) places -> at; _ -> Nothing)) (map L.logRecordLocation recs)
+    next @?= map S.CommandDiagnostic [logRecordOverBudget (Just guardPlace), commandsOverBudget Nothing (budgetOf 100)]
     -- The default budget is 50 ms: a step of 50 ms is kept, one of 51 dropped.
     (_, defaultKept) <- servedTaking 50 defaultConfig [cycleOf 1 5 [connected, opened 1]]
     defaultKept @?= [Finish (S.ManageFinish 1 (coreCommands defaultConfig placedOne) (coreState defaultConfig placedOne))]
@@ -991,6 +996,15 @@ budgetValues = do
     (faultBudgetDrops &&& faultBudgetWindow) defaultFaultBudget @?= (10, 60000)
     (configStepBudget defaultConfig, configFaultBudget defaultConfig) @?= (defaultStepBudget, defaultFaultBudget)
 
+logRecordOverBudgetShape :: Assertion
+logRecordOverBudgetShape = do
+    let source = L.LogLocation "Config.hs" 7
+        d = logRecordOverBudget (Just source)
+    (renderCode (D.diagnosticCode d), D.diagnosticSeverity d, D.diagnosticLocation d, D.diagnosticSubject d) @?= ("WMONAD-0014", D.SeverityWarning, Just source, Nothing)
+    assertContains "what the diagnostic says" "ran past the step budget" (Text.unpack (D.diagnosticWhat d))
+    assertContains "what the diagnostic says" "dropped the record" (Text.unpack (D.diagnosticWhat d))
+    assertContains "the diagnostic's next step" "wmonad log --last 300" (Text.unpack (D.diagnosticNext d))
+
 logRecordThrewShape :: Assertion
 logRecordThrewShape = do
     let source = L.LogLocation "wmonad.hs" 12
@@ -1017,18 +1031,26 @@ newerCodeWithheld = do
     -- The premise: a step budget's code is newer than minor 5, and the
     -- command that carries it is not.
     (since (S.CommandDiagnostic (stepOverBudget "" Nothing (budgetOf 100))), since CodeStepOverBudget) @?= (5, 6)
-    -- Every step runs past its budget in two cycles: no answer carries a
-    -- diagnostic, and the session warns once.
-    sent <- servedAt 5 101 defaultConfig{configStepBudget = budgetOf 100} [warnings 1, cycleOf 1 5 [connected, opened 1], cycleOf 2 5 [opened 2]]
-    [S.manageFinishCommands finish | Finish finish <- sent] @?= [[], []]
+    -- Every output's connection runs past its budget, on a tag name that
+    -- does, in two cycles: no answer carries a diagnostic, and the session
+    -- warns once.
+    let slowTag = defaultConfig{configTags = tagNamed "1" :| [tagNamed pastBudget]}
+    sent <- servedAsAt 5 slowTag [warnings 1, cycleOf 1 5 [connected], cycleOf 2 5 [connected]]
+    answerDiagnostics sent @?= [[], []]
     [(L.logRecordMessage r, L.logRecordFields r) | Batch b <- sent, r <- L.logBatchRecords b, L.logRecordLevel r == L.LevelWarn]
         @?= [("the compositor's protocol version lacks a value the WM made; it is not sent", [L.LogField "since" (L.LogValueUint 6), L.LogField "agreed" (L.LogValueUint 5)])]
     -- Positive control: at minor 5, a throw's code, which minor 5 has, goes out.
     thrown <- servedAt 5 0 crowdThrows [cycleOf 1 5 [connected, opened 1, opened 2]]
     [answerDiagnostics thrown] @?= [[[crowdDiagnostic CodeStepThrew]]]
     -- And at minor 6 the newer code goes out.
-    current <- servedAt 6 101 defaultConfig{configStepBudget = budgetOf 100} [cycleOf 1 5 [connected, opened 1]]
-    answerDiagnostics current @?= [[(CodeStepOverBudget, Just "an output's connection"), (CodeStepOverBudget, Just "a window's opening"), (CodeStepOverBudget, Just "the cycle's window commands")]]
+    current <- servedAsAt 6 slowTag [cycleOf 1 5 [connected]]
+    answerDiagnostics current @?= [[(CodeStepOverBudget, Just "an output's connection")]]
+
+-- | What 'serve' sent, as frames, at the agreed minor, as 'servedAs' runs it.
+servedAsAt :: Word32 -> Config -> [ByteString] -> IO [Sent]
+servedAsAt minor config script = do
+    (_, sent) <- runEff (runConcurrent (runScriptedSocket script (runStepsAs currentStep (serve config (Agreed Version.major minor sessionStart) ""))))
+    pure (map decodeSent sent)
 
 {- | The borders throw an error whose text passes the step's budget when
 the guard forces it. The guard shows its own text for it, as for any
@@ -1097,6 +1119,23 @@ layoutPastBudget = do
     let by = Blame{blameSubject = LayoutSubject name, blameLocation = Just (CoreLog.Location (L.logLocationFile location) line)}
     commands @?= coreCommands config placedOne <> [S.CommandDiagnostic (stepOverBudget "a window's opening" (Just by) (budgetOf 1000))]
 
+{- | A layout that throws once two windows share its tag, under the name
+'named' gives it: the fixture of a throw in a layout. The second window's
+opening is dropped, and its diagnostic names the layout by that name and
+the line the config made it on.
+-}
+layoutThrows :: Assertion
+layoutThrows = do
+    let (made, line) = madeAt (layout (valid (mkLayoutName "tall")) Tiles (\_ rect n -> if n > 1 then throw Overflow else replicate n rect))
+        grid = valid (mkLayoutName "grid")
+        config = defaultConfig{configLayouts = named grid made :| []}
+    (end, sent) <- servedAs config [cycleOf 1 5 [connected, opened 1, opened 2]]
+    end @?= Closed
+    commands <- assertMatch "the frames sent when a layout throws" (matching "one answer" (\case [Finish (S.ManageFinish 1 commands _)] -> Just commands; _ -> Nothing)) sent
+    location <- assertMatch "the answer's diagnostic" (matching "one, with a place" (\case [S.CommandDiagnostic D.Diagnostic{D.diagnosticLocation = Just at}] -> Just at; _ -> Nothing)) (drop (length (coreCommands config placedOne)) commands)
+    let by = Blame{blameSubject = LayoutSubject grid, blameLocation = Just (CoreLog.Location (L.logLocationFile location) line)}
+    commands @?= coreCommands config placedOne <> [S.CommandDiagnostic (stepThrew "a window's opening" (Just by) "arithmetic overflow")]
+
 {- | Borders that pass the budget once a second window shares the screen:
 each opening after the first is dropped at the budget, and counts toward
 the borders' fault budget. The tenth drop spends it, with its warning,
@@ -1120,10 +1159,13 @@ code; twelve of them never spend a budget.
 pastBudgetOutsideConfigCode :: Assertion
 pastBudgetOutsideConfigCode = do
     let config = defaultConfig{configTags = tagNamed "1" :| [tagNamed pastBudget]}
-    (end, sent) <- servedAs config [cycleOf 1 5 (replicate 12 connected)]
+    (end, sent) <- servedAs config [warnings 1, cycleOf 1 5 (replicate 12 connected)]
     end @?= Closed
     -- The cycle's window commands, with no output, force no tag.
     answerDiagnostics sent @?= [replicate 12 (CodeStepOverBudget, Just "an output's connection")]
+    -- Each drop's error record goes out: the test timer stops no record.
+    [(L.logRecordLevel r, L.logRecordMessage r, L.logRecordFields r) | Batch b <- sent, r <- L.logBatchRecords b]
+        @?= replicate 12 (L.LevelError, "a step ran past its time budget; it is dropped", [L.LogField "step" (L.LogValueText "an output's connection"), L.LogField "budget_ms" (L.LogValueUint 50)])
 
 {- | An IO step that never ends, under the test timer, which never throws
 of itself: the step writes its thread to a TVar on each turn. Once it

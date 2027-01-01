@@ -6,6 +6,8 @@ _: {
       pkgs,
       lib,
       rustToolchain,
+      craneLib,
+      craneArgs,
       compositorLibs,
       nestedRuntimeLibs,
       mesaEglVendor,
@@ -28,7 +30,11 @@ _: {
     {
       # Just enough to mutate xtask, the check engine, its test support
       # and the test assertions: CI's pull request runs use it, so they
-      # skip the dev shell's editors and Haskell tools.
+      # skip the dev shell's editors and Haskell tools. Its cargo never
+      # reaches the network: it reads the crates the flake vendors for its
+      # checks, through a cargo home whose config replaces crates.io and
+      # each git source with them. They are store paths, which CI's store
+      # cache keeps.
       devShells = {
         mutants = pkgs.mkShell {
           packages = [
@@ -37,6 +43,12 @@ _: {
             pkgs.cargo-nextest
             pkgs.git
           ];
+          CARGO_NET_OFFLINE = "true";
+          shellHook = ''
+            export CARGO_HOME="''${TMPDIR:-/tmp}/wmonad-mutants-cargo-home"
+            mkdir -p "$CARGO_HOME"
+            ln -sfn ${craneLib.vendorCargoDeps craneArgs}/config.toml "$CARGO_HOME/config.toml"
+          '';
         };
 
         default = pkgs.mkShell {

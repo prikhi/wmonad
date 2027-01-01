@@ -68,6 +68,37 @@ enum Code {
   // belongs to kept its effects. The log guard raises it, with the
   // record's place in the source as its location, if it has one.
   CODE_LOG_RECORD_THREW = 7 [(wmonad.value_since) = 6];
+  // A step of the config's build on mod+q exited with a failure, such as
+  // GHC on an error in the config. The old WM keeps running. The
+  // compositor raises it, with an excerpt of the build's output from its
+  // first GHC error, and the place of that error as its location when
+  // GHC named one. Its next step names the kept build log.
+  CODE_BUILD_STEP_FAILED = 8 [(wmonad.value_since) = 7];
+  // Every step of the config's build on mod+q succeeded, but no WM binary
+  // is where the build should leave it, as when a build script writes it
+  // elsewhere. The old WM keeps running. The compositor raises it.
+  CODE_BUILD_LEFT_NO_WM = 9 [(wmonad.value_since) = 7];
+  // The tool that the config's build route needs, such as ghc or stack, is
+  // not on PATH, so the build on mod+q could not run. The old WM keeps
+  // running. The compositor raises it.
+  CODE_BUILD_TOOL_MISSING = 10 [(wmonad.value_since) = 7];
+  // The config's build on mod+q could not write a folder it builds in, as
+  // when the disk is full. The old WM keeps running. The compositor raises
+  // it.
+  CODE_BUILD_CANNOT_WRITE = 11 [(wmonad.value_since) = 7];
+  // The front door's build on mod+q ended without a result line, as when
+  // it crashed. The old WM keeps running. The compositor raises it.
+  CODE_BUILD_NO_RESULT = 12 [(wmonad.value_since) = 7];
+  // The front door could not start for the build on mod+q, or the
+  // compositor could not watch it. The old WM keeps running. The
+  // compositor raises it.
+  CODE_BUILD_DID_NOT_START = 13 [(wmonad.value_since) = 7];
+  // A log record's message or field ran past the config's step budget when
+  // the WM forced it, so the WM stopped forcing it and dropped the record
+  // whole, as the step guard drops a step. The step it belongs to kept its
+  // effects. The log guard raises it, with the record's place in the
+  // source as its location, if it has one.
+  CODE_LOG_RECORD_OVER_BUDGET = 14 [(wmonad.value_since) = 7];
 }
 
 // How severe a diagnostic is.

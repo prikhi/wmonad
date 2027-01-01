@@ -28,13 +28,14 @@ import System.Posix.Process (executeFile)
 import WMonad.Cli (Backend (Nested), BuildOutput (BuildJson, BuildText), stockWmRole)
 import WMonad.Cli.Build (
     BuildEvent (StartingLastGood, StartingStockWm),
-    BuildFailure (MissingConfig, NoBinary, StepFailed),
-    Layout (layoutFresh, layoutSlot),
+    BuildFailure (MissingConfig),
+    Failed (Failed, failedLog, failedWhy),
+    Layout (layoutSlot),
     Message (Message, messageSeverity, messageText),
     Severity (Failure, Notice, Success, Warning),
-    buildLog,
     describeEvent,
     describeFailure,
+    failureWord,
     framedOutput,
     slotBinary,
  )
@@ -67,7 +68,7 @@ start backend = do
     self <- getExecutablePath
     wm <- case built of
         Right wm -> pure [wm]
-        Left MissingConfig -> do
+        Left Failed{failedWhy = MissingConfig} -> do
             say StartingStockWm
             pure [self, stockWmRole]
         Left failure -> do
@@ -97,17 +98,12 @@ findCompositor env = do
                 )
             exitWith (ExitFailure 1)
 
--- | The build log of a failure that ran a tool, framed.
-showLogOf :: Environment -> BuildFailure -> IO ()
-showLogOf env = \case
-    StepFailed{} -> showLog
-    NoBinary{} -> showLog
-    _ -> pure ()
+-- | The build log of a failure that keeps one, framed.
+showLogOf :: Environment -> Failed -> IO ()
+showLogOf env = maybe (pure ()) showLog . failedLog
   where
-    layout = layoutOf env
-    showLog = do
-        let path = buildLog (layoutFresh layout)
-            (before, after) = framedOutput (envHome env) layout
+    showLog path = do
+        let (before, after) = framedOutput (envHome env) path
         exists <- doesFileExist path
         output <- if exists then BS.readFile path else pure BS.empty
         showOutput (encode (before <> "\n") <> output <> encode (after <> "\n"))
@@ -136,29 +132,26 @@ buildOnly output = do
                 say (describeFailure home layout failure)
         BuildJson ->
             let described = either (\failure -> Left (failure, describeFailure home layout failure)) Right built
-             in showReply (Aeson.encode (buildResult (buildLog (layoutFresh layout)) [self, stockWmRole] described))
+             in showReply (Aeson.encode (buildResult [self, stockWmRole] described))
     exitWith (either (const (ExitFailure 1)) (const ExitSuccess) built)
 
-{- | The last line of @wmonad build --json@: the WM that built, as the
-compositor's `--wm` takes it, or why none did, with the build log's
-path when a tool ran. With no config, it names @stock@, the stock WM's
-program and arguments, for the compositor to start in its place.
+{- | The last line of @wmonad build --json@. For a build that succeeded, it
+is the WM that built, as the compositor's `--wm` takes it. For a failed
+build, it is the kind of the failure as 'failureWord' names it, and its
+message. When the step failed or the steps left no WM binary, it also
+names the build log's path. With no config, it names @stock@, the stock
+WM's program and arguments, for the compositor to start in its place.
 -}
-buildResult :: FilePath -> [String] -> Either (BuildFailure, Message) FilePath -> Aeson.Value
-buildResult logPath stock = \case
+buildResult :: [String] -> Either (Failed, Message) FilePath -> Aeson.Value
+buildResult stock = \case
     Right wm -> Aeson.object ["result" .= ("built" :: String), "wm" .= [wm]]
-    Left (MissingConfig, message) ->
+    Left (Failed{failedWhy = MissingConfig}, message) ->
         Aeson.object ["result" .= ("no-config" :: String), "message" .= messageText message, "wm" .= stock]
-    Left (failure, message) ->
+    Left (Failed{failedWhy, failedLog}, message) ->
         Aeson.object
-            ( ["result" .= ("failed" :: String), "message" .= messageText message]
-                <> ["log" .= logPath | ranTool failure]
+            ( ["result" .= ("failed" :: String), "failure" .= failureWord failedWhy, "message" .= messageText message]
+                <> ["log" .= logPath | Just logPath <- [failedLog]]
             )
-  where
-    ranTool = \case
-        StepFailed{} -> True
-        NoBinary{} -> True
-        _ -> False
 
 -- | A build message as one JSON object, with its severity.
 messageObject :: Message -> Aeson.Value

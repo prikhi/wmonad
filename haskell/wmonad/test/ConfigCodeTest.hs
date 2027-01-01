@@ -20,7 +20,7 @@ import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Core (configHoldsNoRawFunctions)
 import WMonad.Core.ChoiceName (mkChoiceName)
 import WMonad.Core.ConfigCode
-import WMonad.Core.Layout (Framing (Framing, framingAlone, framingFullscreen, framingOutputs), Rect (Rect), Shape (Tiles), arrange, borders, bordersPick, layout, mirror, mkLayoutName)
+import WMonad.Core.Layout (Framing (Framing, framingAlone, framingFullscreen, framingOutputs), Rect (Rect), Shape (Tiles), arrange, borders, bordersPick, layout, mirror, mkLayoutName, named)
 import WMonad.Core.Log (Location (locationFile, locationLine))
 import WMonad.Test (blamedOf, madeAt, tiling, valid)
 
@@ -31,6 +31,7 @@ tests =
         [ testCase "a throw deep in a layout's output blames the layout, at the place the config made it" deepThrow
         , testCase "a choice's throw blames the choice, by its kind and name" choiceThrow
         , testCase "nested config code keeps the innermost blame" innermost
+        , testCase "a layout that named renames is blamed by its new name, at the place the config made it" renamedBlame
         , testCase "an asynchronous exception passes config code unblamed" asynchronous
         , testCase "the step budget's exception blames the innermost config code, as a throw" stepTimeoutBlamed
         , testCase "a subject reads as the layout or the kind of choice, and its name" subjects
@@ -83,20 +84,35 @@ innermost = do
     blamed <- assertJust "the blame of the mirrored layout's throw" =<< blamedOf (arrange turned (tiling 0.5 1) (Rect 0 0 100 100) [1 .. 3 :: Int]) forceRects
     blameSubject (blamedBy blamed) @?= LayoutSubject inner
     -- The same nesting by hand: the outer code calls the inner, which throws.
-    let innerCode = configCode callStack (LayoutSubject inner) (\n -> if n > (2 :: Int) then error "too many" else n)
+    let innerCode = configCode callStack (\n -> if n > (2 :: Int) then error "too many" else n)
         outer = valid (mkLayoutName "outer")
-        outerCode = configCode callStack (LayoutSubject outer) (\n -> call innerCode (\f -> f n) + 1)
-    byHand <- assertJust "the blame of the nested call" =<< blamedOf (call outerCode (\f -> f 3)) (`seq` ())
+        outerCode = configCode callStack (\n -> call (LayoutSubject inner) innerCode (\f -> f n) + 1)
+    byHand <- assertJust "the blame of the nested call" =<< blamedOf (call (LayoutSubject outer) outerCode (\f -> f 3)) (`seq` ())
     blameSubject (blamedBy byHand) @?= LayoutSubject inner
     -- Positive control: a throw in the outer code alone blames the outer.
-    let outerThrows = configCode callStack (LayoutSubject outer) (\n -> if n > (0 :: Int) then error "outer" else call innerCode (\f -> f n))
-    alone <- assertJust "the blame of the outer throw" =<< blamedOf (call outerThrows (\f -> f 1)) (`seq` ())
+    let outerThrows = configCode callStack (\n -> if n > (0 :: Int) then error "outer" else call (LayoutSubject inner) innerCode (\f -> f n))
+    alone <- assertJust "the blame of the outer throw" =<< blamedOf (call (LayoutSubject outer) outerThrows (\f -> f 1)) (`seq` ())
     blameSubject (blamedBy alone) @?= LayoutSubject outer
+
+{- | A layout under a name that 'named' gives it: its throw blames the new
+name, even inside a mirror, at the line the config made the layout on.
+-}
+renamedBlame :: Assertion
+renamedBlame = do
+    let (thirds, line) = madeAt (layout (valid (mkLayoutName "thirds")) Tiles (\_ rect n -> thirdThrows rect n))
+        grid = valid (mkLayoutName "grid")
+        screen = Rect 0 0 100 100
+    blamed <- assertJust "the blame of the renamed layout's throw" =<< blamedOf (arrange (named grid thirds) (tiling 0.5 1) screen [1 .. 3 :: Int]) forceRects
+    blameSubject (blamedBy blamed) @?= LayoutSubject grid
+    fmap locationLine (blameLocation (blamedBy blamed)) @?= Just line
+    -- A mirror made of the layout before the rename keeps the inner name, and the renamed mirror its new one.
+    mirrored <- assertJust "the blame of the renamed mirror's throw" =<< blamedOf (arrange (named grid (mirror thirds)) (tiling 0.5 1) screen [1 .. 3 :: Int]) forceRects
+    blameSubject (blamedBy mirrored) @?= LayoutSubject (valid (mkLayoutName "thirds"))
 
 asynchronous :: Assertion
 asynchronous = do
-    let code = configCode callStack (LayoutSubject (valid (mkLayoutName "killed"))) (\n -> if n > (0 :: Int) then throw ThreadKilled else n)
-    result <- try (evaluate (call code (\f -> f 1)))
+    let code = configCode callStack (\n -> if n > (0 :: Int) then throw ThreadKilled else n)
+    result <- try (evaluate (call (LayoutSubject (valid (mkLayoutName "killed"))) code (\f -> f 1)))
     thrown <- assertLeft "the call that throws ThreadKilled" result
     -- It comes out as it went in: only the step budget's own exception is blamed.
     fromException thrown @?= Just ThreadKilled
@@ -106,9 +122,9 @@ stepTimeoutBlamed :: Assertion
 stepTimeoutBlamed = do
     let stopped = StepTimeout 7
         inner = valid (mkLayoutName "inner")
-        innerCode = configCode callStack (LayoutSubject inner) (\n -> if n > (0 :: Int) then throw stopped else n)
-        outerCode = configCode callStack (LayoutSubject (valid (mkLayoutName "outer"))) (\n -> call innerCode (\f -> f n))
-    result <- try (evaluate (call outerCode (\f -> f 1)))
+        innerCode = configCode callStack (\n -> if n > (0 :: Int) then throw stopped else n)
+        outerCode = configCode callStack (\n -> call (LayoutSubject inner) innerCode (\f -> f n))
+    result <- try (evaluate (call (LayoutSubject (valid (mkLayoutName "outer"))) outerCode (\f -> f 1)))
     thrown <- assertLeft "the call that the step budget stops" result
     -- It reads as the step budget's own, blamed on the inner code.
     fmap (fmap (fmap blameSubject)) (timedOut thrown) @?= Just (stopped, Just (LayoutSubject inner))

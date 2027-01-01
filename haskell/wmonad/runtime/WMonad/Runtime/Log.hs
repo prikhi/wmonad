@@ -4,26 +4,33 @@
 {- | The runtime's side of log records (@docs\/agents\/logging.md@).
 
 A record comes from pure code with its message and fields unforced. Before
-the runtime sends it, 'guardRecord' forces them. A message that throws then
-becomes @\<log message threw\>@, a field that throws gets that text as its
-value, and a warning record says so. A record never stops the event it
-belongs to: the event's other effects stay. A record too big for a batch
-is cut to fit by 'cutToFit'.
+the runtime sends it, 'guardRecordWithin' forces them, each under the
+step budget. A message that throws then becomes @\<log message threw\>@, a
+field that throws gets that text as its value, and a warning record says
+so. A record whose message or field runs past the budget is dropped whole,
+as the step guard drops a step. A record never stops the event it belongs
+to: the event's other effects stay. A record too big for a batch is cut to
+fit by 'cutToFit'.
 -}
 module WMonad.Runtime.Log (
     guardRecord,
+    guardRecordWithin,
     messageThrew,
     forced,
     cutToFit,
 ) where
 
-import Control.Exception (AsyncException (StackOverflow), SomeAsyncException, SomeException, evaluate, fromException, throwIO, try)
+import Control.Exception (AsyncException (StackOverflow), Exception, SomeAsyncException, SomeException, catch, evaluate, fromException, throwIO, try)
 import Data.ByteString qualified as ByteString
 import Data.Either (fromRight, isLeft)
+import Data.Kind (Type)
 import Data.Maybe (catMaybes)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
+import Effectful (Eff, (:>))
+import Effectful.Exception qualified as Eff
+import WMonad.Core.Budget (StepBudget)
 import WMonad.Core.ConfigCode (timedOut)
 import WMonad.Core.Log (
     Field (Field, fieldName, fieldValue),
@@ -34,6 +41,7 @@ import WMonad.Core.Log (
     targetText,
  )
 import WMonad.Core.Model.Window (windowIdToWire)
+import WMonad.Runtime.StepTimer (Budgeted (Ended, PastBudget), StepTimer, withinBudget)
 
 -- | What stands in for a message or a field value that threw.
 messageThrew :: Text
@@ -46,9 +54,41 @@ step budget's exception while forcing is the record's fault, as 'forced'
 says.
 -}
 guardRecord :: LogRecord -> IO (LogRecord, Maybe LogRecord)
-guardRecord record = do
-    message <- forced (recordMessage record)
-    fields <- forcedFields (recordFields record)
+guardRecord = guardWith forced
+
+{- | The record guarded as 'guardRecord' guards it, with each of its texts
+forced under a step budget of its own: 'Nothing' when forcing one ran past
+the budget, so that the record is dropped whole. A value whose forcing an
+earlier step's budget stopped throws that step's exception, which is the
+value's throw, as 'forced' says.
+-}
+guardRecordWithin :: (StepTimer :> es) => StepBudget -> LogRecord -> Eff es (Maybe (LogRecord, Maybe LogRecord))
+guardRecordWithin budget record = Eff.handle (\RecordStopped -> pure Nothing) (Just <$> guardWith piece record)
+  where
+    piece :: (StepTimer :> es) => a -> Eff es (Either SomeException a)
+    piece value = do
+        result <- Eff.try (withinBudget budget (forcedOrStopped value))
+        case result of
+            Right (Ended outcome) -> pure outcome
+            Right (PastBudget _) -> Eff.throwIO RecordStopped
+            Left err
+                | Just _ <- timedOut err -> pure (Left err)
+                | otherwise -> Eff.throwIO err
+
+-- | What stops the guard of a record whose text ran past its budget.
+type RecordStopped :: Type
+data RecordStopped = RecordStopped
+    deriving stock (Show)
+
+instance Exception RecordStopped
+
+{- | The record with its message and fields forced by @force@, and a
+warning record if any of them threw.
+-}
+guardWith :: (Monad m) => (forall a. a -> m (Either SomeException a)) -> LogRecord -> m (LogRecord, Maybe LogRecord)
+guardWith force record = do
+    message <- force (recordMessage record)
+    fields <- forcedFields force (recordFields record)
     let threw = ["message" | isLeft message] <> [fieldName field | (field, True) <- fields]
         guarded =
             record
@@ -72,16 +112,16 @@ throws keeps its name; one whose name throws is called @field@. A list
 that throws partway keeps the fields before it, and a field @fields@
 stands for the rest.
 -}
-forcedFields :: [Field] -> IO [(Field, Bool)]
-forcedFields fields = do
-    spine <- forced fields
+forcedFields :: (Monad m) => (forall a. a -> m (Either SomeException a)) -> [Field] -> m [(Field, Bool)]
+forcedFields force fields = do
+    spine <- force fields
     case spine of
         Left _ -> pure [(Field "fields" (TextValue messageThrew), True)]
         Right [] -> pure []
         Right (Field{fieldName, fieldValue} : rest) -> do
-            name <- forced fieldName
-            value <- forced (forceValue fieldValue)
-            more <- forcedFields rest
+            name <- force fieldName
+            value <- force (forceValue fieldValue)
+            more <- forcedFields force rest
             let field = Field (fromRight "field" name) (fromRight (TextValue messageThrew) value)
             pure ((field, isLeft name || isLeft value) : more)
 
@@ -104,12 +144,20 @@ it is forced, so it is the value's throw. One that the step budget
 around the call throws stops the forcing all the same.
 -}
 forced :: a -> IO (Either SomeException a)
-forced value = do
+forced value =
+    forcedOrStopped value `catch` \err -> case timedOut err of
+        Just _ -> pure (Left err)
+        Nothing -> throwIO err
+
+{- | The value forced as 'forced' forces it, with the step budget's
+exception thrown on, whichever step's it is, for the step timer to judge.
+-}
+forcedOrStopped :: a -> IO (Either SomeException a)
+forcedOrStopped value = do
     result <- try (evaluate value)
     case result of
         Left err
             | Just StackOverflow <- fromException err -> pure (Left err)
-            | Just _ <- timedOut err -> pure (Left err)
             | Just (_ :: SomeAsyncException) <- fromException err -> throwIO err
         other -> pure other
 

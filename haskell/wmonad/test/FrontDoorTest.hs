@@ -5,6 +5,7 @@ the steps it runs, the build into the generation slot with fake tools on
 module FrontDoorTest (tests, standIns) where
 
 import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, readTVarIO)
+import Control.Exception (finally)
 import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
@@ -17,10 +18,10 @@ import Data.List.NonEmpty qualified as NonEmpty
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import GHC.Stack (HasCallStack)
-import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist)
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getPermissions, removeFile, setOwnerWritable, setPermissions)
 import System.Environment (getExecutablePath, lookupEnv, setEnv, unsetEnv, withArgs)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
-import System.FilePath ((</>))
+import System.FilePath (takeDirectory, (</>))
 import System.IO (hGetLine)
 import System.IO.Temp (withSystemTempDirectory)
 import System.Posix.Files (createNamedPipe)
@@ -49,6 +50,8 @@ tests =
         , testCase "a folder with nothing to build has no route" noRoute
         , testCase "each route's steps build into the fresh folder with -threaded and -fno-omit-yields, and a build script gets no flags" routeSteps
         , testCase "paths under the home folder show as ~" homePaths
+        , testCase "each kind of failure has a word of its own, and only a failed step or steps that leave no WM binary keep a log" failureWords
+        , testCase "a failed step's message gives its time as wmonad log --since takes one, and names the kept log" failedStepMessage
         , -- These run fake tools as child processes.
           localOption (mkTimeout 10_000_000) $
             testGroup
@@ -59,6 +62,11 @@ tests =
                 , testCase "a build script that is not executable is skipped with a warning" scriptSkipped
                 , testCase "a missing tool is refused by name" missingTool
                 , testCase "a failed step keeps the slot and logs the tool's output" failedStep
+                , testCase "a failed build's log stays at its fixed path through a build that runs no tool, until a build succeeds" keptLog
+                , testCase "a failed build whose log cannot be kept keeps its own failure, with its log in the fresh folder" logNotKept
+                , testCase "a good build whose old kept log cannot be removed still gives its WM" oldLogNotRemoved
+                , testCase "a good build with no earlier kept log warns of none, even where the logs folder is a file" noOldLog
+                , testCase "a folder where the kept log goes is left, and both builds say what to do" folderAtLogPath
                 , testCase "a build that leaves no binary is refused" noBinary
                 , testCase "a folder with nothing to build is refused" missingConfig
                 , testCase "a new build replaces the slot's old one" replaces
@@ -160,7 +168,7 @@ configFile :: Environment -> FilePath -> String -> IO ()
 configFile env name = writeFile (envConfig env </> name)
 
 -- | Build, and give the result with every event reported.
-buildIn :: Environment -> IO (Either BuildFailure FilePath, [BuildEvent])
+buildIn :: Environment -> IO (Either Failed FilePath, [BuildEvent])
 buildIn env = do
     events <- newTVarIO []
     result <- build env (\event -> atomically (modifyTVar' events (event :)))
@@ -234,7 +242,7 @@ missingTool = withScratch $ \(env, _) -> do
     configFile env "wmonad.hs" "main = pure ()"
     (result, _) <- buildIn env
     failure <- assertLeft "the build without ghc" result
-    failure @?= MissingTool GhcRoute GhcTool
+    failure @?= Failed (MissingTool GhcRoute GhcTool) Nothing
     let message = describeFailure (envHome env) (layoutOf env) failure
     messageSeverity message @?= Failure
     assertContains "the refusal" "ghc is not on PATH" (messageText message)
@@ -255,17 +263,140 @@ failedStep = withScratch $ \(env, bin) -> do
     _ <- writeFakeTool bin "ghc" "echo 'wmonad.hs:1:8: error: Variable not in scope: oops'\nexit 1"
     (result, _) <- buildIn env
     failure <- assertLeft "the failed build" result
-    assertMatch "the failure" (matching "a failed step that exited 1" (\case StepFailed _ 1 _ -> Just (); _ -> Nothing)) failure
+    assertMatch "the failure" (matching "a failed step that exited 1" (\case StepFailed _ 1 _ -> Just (); _ -> Nothing)) (failedWhy failure)
+    failedLog failure @?= Just (layoutFailedLog (layoutOf env))
     readFile old >>= (@?= "old wm")
-    readFile (buildLog (layoutFresh (layoutOf env)))
-        >>= assertContains "the fresh build's log" "Variable not in scope: oops"
+    readFile (layoutFailedLog (layoutOf env))
+        >>= assertContains "the kept build log" "Variable not in scope: oops"
+    doesFileExist (buildLog (layoutFresh (layoutOf env))) >>= (@?= False)
+
+{- | A failed build's log outlives the next build that runs no tool, whose
+fresh folder is emptied, and the next build that succeeds removes it.
+-}
+keptLog :: Assertion
+keptLog = withScratch $ \(env, bin) -> do
+    configFile env "wmonad.hs" "main = oops"
+    ghc <- writeFakeTool bin "ghc" "echo 'wmonad.hs:1:8: error: Variable not in scope: oops'\nexit 1"
+    let kept = layoutFailedLog (layoutOf env)
+    (failed, _) <- buildIn env
+    assertLeft_ "the failed build" failed
+    removeFile ghc
+    (missing, _) <- buildIn env
+    assertLeft "the build without ghc" missing >>= (@?= Failed (MissingTool GhcRoute GhcTool) Nothing)
+    readFile kept >>= assertContains "the log kept through a build that ran no tool" "Variable not in scope: oops"
+    _ <- fakeGhc bin
+    (built, _) <- buildIn env
+    assertRight_ "the build that succeeds" built
+    doesFileExist kept >>= (@?= False)
+
+{- | The kept log's folder is a file, so the log cannot move there: the
+build's failure stays what it was, and its log stays in the fresh folder.
+-}
+logNotKept :: Assertion
+logNotKept = withScratch $ \(env, bin) -> do
+    configFile env "wmonad.hs" "main = oops"
+    _ <- writeFakeTool bin "ghc" "echo 'wmonad.hs:1:8: error: Variable not in scope: oops'\nexit 1"
+    createDirectoryIfMissing True (envState env)
+    writeFile (takeDirectory (layoutFailedLog (layoutOf env))) "a file where the logs folder goes"
+    (result, events) <- buildIn env
+    failure <- assertLeft "the failed build" result
+    assertMatch "the failure" (matching "the failed step" (\case StepFailed _ 1 _ -> Just (); _ -> Nothing)) (failedWhy failure)
+    let fresh = buildLog (layoutFresh (layoutOf env))
+    failedLog failure @?= Just fresh
+    readFile fresh >>= assertContains "the fresh build's log" "Variable not in scope: oops"
+    [path | LogNotKept path _ <- events] @?= [layoutFailedLog (layoutOf env)]
+    -- The warning says what is in the way, and what to do.
+    let warnings = [messageText (describeEvent (envHome env) (layoutOf env) event) | event@LogNotKept{} <- events]
+    for_ ["~/state/logs is a file, not a folder", "Move that file away", "stays in ~/state/generations/new/build.log"] $ \fragment ->
+        assertContains "the warning of the log not kept" fragment (concat warnings)
+    assertContains
+        "the failure's message"
+        "Its output is in ~/state/generations/new/build.log."
+        (messageText (describeFailure (envHome env) (layoutOf env) failure))
+
+{- | The kept log's folder cannot be written, so a good build cannot remove
+the log an earlier failure kept: the new WM is in the slot all the same.
+-}
+oldLogNotRemoved :: Assertion
+oldLogNotRemoved = withScratch $ \(env, bin) -> do
+    configFile env "wmonad.hs" "main = oops"
+    ghc <- writeFakeTool bin "ghc" "echo 'wmonad.hs:1:8: error: Variable not in scope: oops'\nexit 1"
+    (failed, _) <- buildIn env
+    assertLeft_ "the failed build" failed
+    removeFile ghc
+    _ <- fakeGhc bin
+    let logs = takeDirectory (layoutFailedLog (layoutOf env))
+    writable <- getPermissions logs
+    setPermissions logs (setOwnerWritable False writable)
+    (built, events) <- buildIn env `finally` setPermissions logs writable
+    wm <- assertRight "the build that succeeds" built
+    readFile wm >>= (@?= "new wm")
+    [path | OldLogNotRemoved path _ <- events] @?= [layoutFailedLog (layoutOf env)]
+    -- Positive control: writable again, the next good build removes it.
+    (again, _) <- buildIn env
+    assertRight_ "the next build" again
+    doesFileExist (layoutFailedLog (layoutOf env)) >>= (@?= False)
+
+{- | The kept log's folder is a file and no earlier failure kept a log, so
+a good build has nothing to remove and warns of nothing.
+-}
+noOldLog :: Assertion
+noOldLog = withScratch $ \(env, bin) -> do
+    configFile env "wmonad.hs" "main = pure ()"
+    _ <- fakeGhc bin
+    createDirectoryIfMissing True (envState env)
+    writeFile (takeDirectory (layoutFailedLog (layoutOf env))) "a file where the logs folder goes"
+    (built, events) <- buildIn env
+    assertRight_ "the build that succeeds" built
+    [path | OldLogNotRemoved path _ <- events] @?= []
+
+{- | A folder is where the kept log goes. A good build leaves it, as a
+folder the person made, and says so, and a failed build says what is in
+the way. Both say what to do.
+-}
+folderAtLogPath :: Assertion
+folderAtLogPath = withScratch $ \(env, bin) -> do
+    let kept = layoutFailedLog (layoutOf env)
+        warnings events = concat [messageText (describeEvent (envHome env) (layoutOf env) event) | event <- events]
+    createDirectoryIfMissing True kept
+    configFile env "wmonad.hs" "main = pure ()"
+    _ <- fakeGhc bin
+    (built, goodEvents) <- buildIn env
+    assertRight_ "the build that succeeds" built
+    doesDirectoryExist kept >>= (@?= True)
+    for_ ["~/state/logs/build-error.log is a folder", "Move that folder away"] $ \fragment ->
+        assertContains "the good build's warning" fragment (warnings goodEvents)
+    _ <- writeFakeTool bin "ghc" "echo 'wmonad.hs:1:8: error: Variable not in scope: oops'\nexit 1"
+    (failed, failedEvents) <- buildIn env
+    assertLeft_ "the failed build" failed
+    for_ ["~/state/logs/build-error.log, because it is a folder, not a log", "Move that folder away"] $ \fragment ->
+        assertContains "the failed build's warning" fragment (warnings failedEvents)
+
+failedStepMessage :: Assertion
+failedStepMessage = do
+    let layout = layoutFor "/home/u/.config/wmonad" "/home/u/.local/state/wmonad"
+        kept = Just (layoutFailedLog layout)
+        message = describeFailure "/home/u" layout (Failed (StepFailed (Step GhcTool ["--make", "wmonad.hs"]) 1 2.3) kept)
+    messageText message @?= "ghc --make wmonad.hs: failed with exit code 1 after 2s300ms. Its output is in ~/.local/state/wmonad/logs/build-error.log."
+    let noWm = describeFailure "/home/u" layout (Failed (NoBinary GhcRoute) kept)
+    assertContains "the refusal of a build whose steps left no WM binary" "Its output is in ~/.local/state/wmonad/logs/build-error.log." (messageText noWm)
+    messageText (describeEvent "/home/u" layout (StepSucceeded (Step GhcTool []) 0.0504)) @?= "ghc: done in 50ms"
+    messageText (describeEvent "/home/u" layout (LogNotKept "/home/u/.local/state/wmonad/logs/build-error.log" (MoveFailed "permission denied")))
+        @?= "could not keep the build log at ~/.local/state/wmonad/logs/build-error.log: permission denied. Check that you can write ~/.local/state/wmonad/logs and that the disk has room. This build's log stays in ~/.local/state/wmonad/generations/new/build.log until the next build."
+    messageSeverity (describeEvent "/home/u" layout (OldLogNotRemoved "/l" "permission denied")) @?= Warning
+
+failureWords :: Assertion
+failureWords = do
+    let failures = [MissingConfig, MissingTool GhcRoute GhcTool, StepFailed (Step GhcTool []) 1 0, NoBinary GhcRoute, CannotWrite "/f" "full"]
+    map failureWord failures @?= ["missing-config", "tool-missing", "step-failed", "left-no-wm", "cannot-write"]
+    map keepsLog failures @?= [False, False, True, True, False]
 
 noBinary :: Assertion
 noBinary = withScratch $ \(env, _) -> do
     _ <- writeFakeTool (envConfig env) "build" "exit 0"
     (result, _) <- buildIn env
     failure <- assertLeft "a script build that made nothing" result
-    failure @?= NoBinary ScriptRoute
+    failure @?= Failed (NoBinary ScriptRoute) (Just (layoutFailedLog (layoutOf env)))
     assertContains
         "the refusal"
         "must leave the WM binary"
@@ -275,17 +406,17 @@ missingConfig :: Assertion
 missingConfig = withScratch $ \(env, bin) -> do
     ghc <- fakeGhc bin
     (result, events) <- buildIn env
-    assertLeft "the build of an empty folder" result >>= (@?= MissingConfig)
+    assertLeft "the build of an empty folder" result >>= (@?= Failed MissingConfig Nothing)
     events @?= []
     fakeToolCalls ghc >>= (@?= [])
     assertContains
         "the refusal"
         "~/config has no wmonad.hs"
-        (messageText (describeFailure (envHome env) (layoutOf env) MissingConfig))
+        (messageText (describeFailure (envHome env) (layoutOf env) (Failed MissingConfig Nothing)))
     assertContains
         "the refusal"
         "import WMonad (defaultConfig, wmonad)"
-        (messageText (describeFailure (envHome env) (layoutOf env) MissingConfig))
+        (messageText (describeFailure (envHome env) (layoutOf env) (Failed MissingConfig Nothing)))
 
 replaces :: Assertion
 replaces = withScratch $ \(env, bin) -> do
@@ -309,7 +440,7 @@ cannotWrite = withScratch $ \(env, bin) -> do
     assertMatch
         "the failure"
         (matching "a refusal to write the fresh folder" (\case CannotWrite written _ -> Just written; _ -> Nothing))
-        failure
+        (failedWhy failure)
         >>= (@?= layoutFresh (layoutOf env))
     fakeToolCalls ghc >>= (@?= [])
     assertContains
@@ -335,7 +466,7 @@ missingStack = withScratch $ \(env, bin) -> do
     _ <- fakeGhc bin
     (result, _) <- buildIn env
     failure <- assertLeft "the build without stack" result
-    failure @?= MissingTool StackRoute StackTool
+    failure @?= Failed (MissingTool StackRoute StackTool) Nothing
     assertContains
         "the refusal"
         "remove stack.yaml to build with plain ghc"
@@ -524,11 +655,17 @@ buildJsonFailed = withScratch $ \scratch@(env, bin) -> do
     (code, json) <- runBuildJson scratch
     code @?= ExitFailure 1
     let result = last json
-        logPath = buildLog (layoutFresh (layoutOf (standInEnv env)))
+        logPath = layoutFailedLog (layoutOf (standInEnv env))
     field "result" result @?= textField "failed"
+    field "failure" result @?= textField "step-failed"
     field "log" result @?= Just (Aeson.String (T.pack logPath))
+    readFile logPath >>= assertContains "the kept build log" "wmonad.hs: parse error"
     case field "message" result of
-        Just (Aeson.String message) -> assertContains "the result's message" "ghc --make" (T.unpack message)
+        Just (Aeson.String message) -> do
+            assertContains "the result's message" "ghc --make" (T.unpack message)
+            -- Worded for the compositor, which shows no log above it, as for a terminal.
+            assertContains "the result's message" "Its output is in ~/xdg-state/wmonad/logs/build-error.log." (T.unpack message)
+            assertNotContains "the result's message" "above" (T.unpack message)
         other -> fail ("the result's message, as a text: Got " <> show other)
     readFile old >>= (@?= "old wm")
 

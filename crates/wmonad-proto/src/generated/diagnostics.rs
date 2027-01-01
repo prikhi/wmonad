@@ -60,6 +60,37 @@ pub enum Code {
     /// belongs to kept its effects. The log guard raises it, with the
     /// record's place in the source as its location, if it has one.
     LogRecordThrew,
+    /// A step of the config's build on mod+q exited with a failure, such as
+    /// GHC on an error in the config. The old WM keeps running. The
+    /// compositor raises it, with an excerpt of the build's output from its
+    /// first GHC error, and the place of that error as its location when
+    /// GHC named one. Its next step names the kept build log.
+    BuildStepFailed,
+    /// Every step of the config's build on mod+q succeeded, but no WM binary
+    /// is where the build should leave it, as when a build script writes it
+    /// elsewhere. The old WM keeps running. The compositor raises it.
+    BuildLeftNoWm,
+    /// The tool that the config's build route needs, such as ghc or stack, is
+    /// not on PATH, so the build on mod+q could not run. The old WM keeps
+    /// running. The compositor raises it.
+    BuildToolMissing,
+    /// The config's build on mod+q could not write a folder it builds in, as
+    /// when the disk is full. The old WM keeps running. The compositor raises
+    /// it.
+    BuildCannotWrite,
+    /// The front door's build on mod+q ended without a result line, as when
+    /// it crashed. The old WM keeps running. The compositor raises it.
+    BuildNoResult,
+    /// The front door could not start for the build on mod+q, or the
+    /// compositor could not watch it. The old WM keeps running. The
+    /// compositor raises it.
+    BuildDidNotStart,
+    /// A log record's message or field ran past the config's step budget when
+    /// the WM forced it, so the WM stopped forcing it and dropped the record
+    /// whole, as the step guard drops a step. The step it belongs to kept its
+    /// effects. The log guard raises it, with the record's place in the
+    /// source as its location, if it has one.
+    LogRecordOverBudget,
 }
 
 impl Code {
@@ -75,6 +106,13 @@ impl Code {
             Self::StepOverBudget => 5,
             Self::FaultBudgetSpent => 6,
             Self::LogRecordThrew => 7,
+            Self::BuildStepFailed => 8,
+            Self::BuildLeftNoWm => 9,
+            Self::BuildToolMissing => 10,
+            Self::BuildCannotWrite => 11,
+            Self::BuildNoResult => 12,
+            Self::BuildDidNotStart => 13,
+            Self::LogRecordOverBudget => 14,
         }
     }
 
@@ -90,6 +128,13 @@ impl Code {
             | Self::WmDidNotStart
             | Self::WmEnded => 5,
             Self::StepOverBudget | Self::FaultBudgetSpent | Self::LogRecordThrew => 6,
+            Self::BuildStepFailed
+            | Self::BuildLeftNoWm
+            | Self::BuildToolMissing
+            | Self::BuildCannotWrite
+            | Self::BuildNoResult
+            | Self::BuildDidNotStart
+            | Self::LogRecordOverBudget => 7,
         }
     }
 }
@@ -109,6 +154,13 @@ impl Wire for Code {
             5 => Ok(Self::StepOverBudget),
             6 => Ok(Self::FaultBudgetSpent),
             7 => Ok(Self::LogRecordThrew),
+            8 => Ok(Self::BuildStepFailed),
+            9 => Ok(Self::BuildLeftNoWm),
+            10 => Ok(Self::BuildToolMissing),
+            11 => Ok(Self::BuildCannotWrite),
+            12 => Ok(Self::BuildNoResult),
+            13 => Ok(Self::BuildDidNotStart),
+            14 => Ok(Self::LogRecordOverBudget),
             value => Err(DecodeError::UnknownValue {
                 enumeration: "Code",
                 value,

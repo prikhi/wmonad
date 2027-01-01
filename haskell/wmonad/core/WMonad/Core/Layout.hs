@@ -226,11 +226,11 @@ data RatioEdge = RatioEdge
 
 -- | The edge choice of this name, whose function gives where a step lands.
 ratioEdge :: (HasCallStack) => ChoiceName -> (RatioStep -> Resized) -> RatioEdge
-ratioEdge name step = RatioEdge{ratioEdgeName = name, ratioEdgeCode = configCode callStack (ChoiceSubject RatioEdgeChoice name) step}
+ratioEdge name step = RatioEdge{ratioEdgeName = name, ratioEdgeCode = configCode callStack step}
 
 -- | Where the step lands, as the choice says.
 ratioEdgeStep :: RatioEdge -> RatioStep -> Resized
-ratioEdgeStep edge step = call (ratioEdgeCode edge) (\land -> let resized = land step in foldr seq () (resizedHeld resized) `seq` resized)
+ratioEdgeStep edge step = call (ChoiceSubject RatioEdgeChoice (ratioEdgeName edge)) (ratioEdgeCode edge) (\land -> let resized = land step in foldr seq () (resizedHeld resized) `seq` resized)
 
 -- | An edge choice shows as its name.
 instance Show RatioEdge where
@@ -291,11 +291,11 @@ data CountEdge = CountEdge
 
 -- | The edge choice of this name, whose function gives the count after a step.
 countEdge :: (HasCallStack) => ChoiceName -> (CountStep -> MasterCount) -> CountEdge
-countEdge name step = CountEdge{countEdgeName = name, countEdgeCode = configCode callStack (ChoiceSubject CountEdgeChoice name) step}
+countEdge name step = CountEdge{countEdgeName = name, countEdgeCode = configCode callStack step}
 
 -- | The count after the step, as the choice says.
 countEdgeStep :: CountEdge -> CountStep -> MasterCount
-countEdgeStep edge step = call (countEdgeCode edge) (\count -> count step)
+countEdgeStep edge step = call (ChoiceSubject CountEdgeChoice (countEdgeName edge)) (countEdgeCode edge) (\count -> count step)
 
 -- | An edge choice shows as its name.
 instance Show CountEdge where
@@ -410,11 +410,11 @@ one rectangle for each window, the master's first. Its windows may have
 a border.
 -}
 layout :: (HasCallStack) => LayoutName -> Shape -> (Tiling -> Rect -> Int -> [Rect]) -> Layout
-layout name shape rects = Single Leaf{leafName = name, leafShape = shape, leafBordered = True, leafRects = configCode callStack (LayoutSubject name) rects}
+layout name shape rects = Single Leaf{leafName = name, leafShape = shape, leafBordered = True, leafRects = configCode callStack rects}
 
 -- | The leaf's rectangles for this many windows, each forced.
 leafRectsFor :: Leaf -> Tiling -> Rect -> Int -> [Rect]
-leafRectsFor leaf tiling screen n = call (leafRects leaf) (\rects -> forcedEach (rects tiling screen n))
+leafRectsFor leaf tiling screen n = call (LayoutSubject (leafName leaf)) (leafRects leaf) (\rects -> forcedEach (rects tiling screen n))
 
 {- | Place the windows in a rectangle. The first window is the master. Each
 window gets one rectangle.
@@ -466,11 +466,11 @@ bordersName = bordersChoiceName
 has a border.
 -}
 borders :: (HasCallStack) => ChoiceName -> (Framing -> Bool) -> Borders
-borders name pick = Borders{bordersChoiceName = name, bordersCode = configCode callStack (ChoiceSubject BordersChoice name) pick}
+borders name pick = Borders{bordersChoiceName = name, bordersCode = configCode callStack pick}
 
 -- | Whether the window has a border, as the choice says.
 bordersPick :: Borders -> Framing -> Bool
-bordersPick choice framing = call (bordersCode choice) (\pick -> pick framing)
+bordersPick choice framing = call (ChoiceSubject BordersChoice (bordersChoiceName choice)) (bordersCode choice) (\pick -> pick framing)
 
 -- | Every window has a border, a fullscreen one too.
 alwaysBorders :: Borders
@@ -565,7 +565,7 @@ mirror = onLeaves $ \leaf ->
     let name = builtInLayoutName ("mirror " <> layoutNameText (leafName leaf))
      in leaf
             { leafName = name
-            , leafRects = configCode callStack (LayoutSubject name) (\tiling screen -> map transpose . leafRectsFor leaf tiling (transpose screen))
+            , leafRects = configCode callStack (\tiling screen -> map transpose . leafRectsFor leaf tiling (transpose screen))
             }
   where
     transpose (Rect x y width height) = Rect y x height width
