@@ -7,7 +7,6 @@ import ConfigCodeTest qualified
 import ControlTest qualified
 import CoreTest qualified
 import CycleTimes qualified
-import DeprecatedBordersTest qualified
 import FakeCompositorTest qualified
 import FocusTest qualified
 import FrameTest qualified
@@ -65,7 +64,6 @@ main = do
                     , SavedStateTest.tests
                     , LogInternalTest.tests
                     , PublicLayoutTest.tests
-                    , DeprecatedBordersTest.tests
                     , ProtocolTest.tests
                     , FakeCompositorTest.tests
                     , FrameTest.tests

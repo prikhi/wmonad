@@ -1,6 +1,3 @@
-{-# LANGUAGE PatternSynonyms #-}
-{-# LANGUAGE ViewPatterns #-}
-
 {- | Layouts for a config: how the windows of a tag share the screen.
 
 A layout is a value. Start from 'tall' or 'full', and change or combine
@@ -23,9 +20,7 @@ turns borders off for one layout. A config picks 'smartBorders',
 
 'borders' records where the config calls it. When its function throws,
 the WM drops the step it threw in, and its diagnostic names the choice
-and that place. The record spelling of a choice,
-@Borders{bordersName = name, bordersPick = pick}@, still builds one
-through 'borders', but it is deprecated.
+and that place.
 -}
 module WMonad.Layout (
     -- * Layouts
@@ -56,8 +51,10 @@ module WMonad.Layout (
     countValue,
 
     -- * Borders
-    Borders (Borders, bordersName, bordersPick),
+    Borders,
     borders,
+    bordersName,
+    bordersPick,
     Framing (..),
     smartBorders,
     alwaysBorders,
@@ -67,7 +64,6 @@ module WMonad.Layout (
     choiceNameText,
 ) where
 
-import GHC.Stack (HasCallStack, withFrozenCallStack)
 import WMonad.Core.ChoiceName (ChoiceName, choiceNameText, mkChoiceName)
 import WMonad.Core.Layout (
     Borders,
@@ -79,7 +75,8 @@ import WMonad.Core.Layout (
     Tiling (Tiling, tilingMasters, tilingRatio),
     alwaysBorders,
     borders,
-    bordersParts,
+    bordersName,
+    bordersPick,
     countValue,
     defaultMasterCount,
     defaultMasterRatio,
@@ -99,17 +96,3 @@ import WMonad.Core.Layout (
     tall,
  )
 import WMonad.Core.Name (NameError (ControlCharacter, EmptyName))
-
-{- | The record spelling of a borders choice: its name, and its pick,
-which says whether a window has a border. It builds the choice through
-'borders', so the place the WM records is where the config wrote it.
-A match gives the choice's name and its pick, the library's choices too.
--}
-pattern Borders :: (HasCallStack) => ChoiceName -> (Framing -> Bool) -> Borders
-pattern Borders{bordersName, bordersPick} <- (bordersParts -> (bordersName, bordersPick))
-    where
-        Borders name pick = withFrozenCallStack (borders name pick)
-
-{-# COMPLETE Borders #-}
-
-{-# DEPRECATED data Borders "Use borders name pick in place of Borders{bordersName = name, bordersPick = pick}" #-}

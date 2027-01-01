@@ -70,10 +70,13 @@ deepThrow = do
 choiceThrow :: Assertion
 choiceThrow = do
     let name = valid (mkChoiceName "picky")
-        choice = borders name (\seen -> framingAlone seen || error "crowded")
+        (choice, line) = madeAt (borders name (\seen -> framingAlone seen || error "crowded"))
         framing = Framing{framingAlone = False, framingOutputs = 1, framingFullscreen = False}
     blamed <- assertJust "the blame of the choice's throw" =<< blamedOf (bordersPick choice framing) (`seq` ())
     blameSubject (blamedBy blamed) @?= ChoiceSubject BordersChoice name
+    location <- assertJust "the place of the blamed choice" (blameLocation (blamedBy blamed))
+    assertEndsWith "the file of the blamed choice" "ConfigCodeTest.hs" (Text.unpack (locationFile location))
+    locationLine location @?= line
     -- Positive control: a window alone never reaches the throw.
     assertNothing "the blame of a window alone" =<< blamedOf (bordersPick choice framing{framingAlone = True}) (`seq` ())
 

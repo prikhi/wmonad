@@ -246,7 +246,6 @@ test-suite wmonad-test
     ControlTest
     CoreTest
     CycleTimes
-    DeprecatedBordersTest
     FakeCompositorTest
     FocusTest
     FrameTest

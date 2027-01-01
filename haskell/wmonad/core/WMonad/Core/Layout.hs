@@ -78,7 +78,6 @@ module WMonad.Core.Layout (
     borders,
     bordersName,
     bordersPick,
-    bordersParts,
     Framing (..),
     alwaysBorders,
     smartBorders,
@@ -465,12 +464,6 @@ borders name pick = Borders{bordersName = name, bordersCode = configCode callSta
 -- | Whether the window has a border, as the choice says.
 bordersPick :: Borders -> Framing -> Bool
 bordersPick choice framing = call (bordersCode choice) (\pick -> pick framing)
-
-{- | The choice's name and its pick, which "WMonad.Layout" matches for
-the deprecated record spelling of a choice.
--}
-bordersParts :: Borders -> (ChoiceName, Framing -> Bool)
-bordersParts choice = (bordersName choice, bordersPick choice)
 
 -- | Every window has a border, a fullscreen one too.
 alwaysBorders :: Borders
