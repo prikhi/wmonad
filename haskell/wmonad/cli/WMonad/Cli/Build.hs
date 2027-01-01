@@ -111,9 +111,8 @@ data Layout = Layout
     -}
     , layoutFailedLog :: FilePath
     {- ^ The build log of the last build whose step failed or whose steps
-    left no WM binary, @logs\/build-error.log@ in the state folder, beside
-    the session logs.
-    The next build that succeeds removes it.
+    left no WM binary. It is @logs\/build-error.log@ in the state folder,
+    beside the session logs. The next build that succeeds removes it.
     -}
     }
     deriving stock (Eq, Show)
@@ -276,8 +275,8 @@ data Failed = Failed
     -- ^ Why it made no WM.
     , failedLog :: Maybe FilePath
     {- ^ Its build log, when its step failed or its steps left no WM
-    binary: the layout's 'layoutFailedLog', or the fresh folder's log when
-    it could not move there.
+    binary. It is the layout's 'layoutFailedLog', or the fresh folder's log
+    when it could not move there.
     -}
     }
     deriving stock (Eq, Show)

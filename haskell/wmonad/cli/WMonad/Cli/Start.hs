@@ -135,11 +135,12 @@ buildOnly output = do
              in showReply (Aeson.encode (buildResult [self, stockWmRole] described))
     exitWith (either (const (ExitFailure 1)) (const ExitSuccess) built)
 
-{- | The last line of @wmonad build --json@: the WM that built, as the
-compositor's `--wm` takes it, or why none did: the kind of the failure
-as 'failureWord' names it, its message, and the build log's path when
-its step failed or its steps left no WM binary. With no config, it names @stock@, the stock WM's program and
-arguments, for the compositor to start in its place.
+{- | The last line of @wmonad build --json@. For a build that succeeded, it
+is the WM that built, as the compositor's `--wm` takes it. For a failed
+build, it is the kind of the failure as 'failureWord' names it, and its
+message. When the step failed or the steps left no WM binary, it also
+names the build log's path. With no config, it names @stock@, the stock
+WM's program and arguments, for the compositor to start in its place.
 -}
 buildResult :: [String] -> Either (Failed, Message) FilePath -> Aeson.Value
 buildResult stock = \case
