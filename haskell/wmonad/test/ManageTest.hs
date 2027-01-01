@@ -88,6 +88,8 @@ tests =
                 testCase "a step whose error text loops is dropped, its diagnostic showing the guard's text, on the real clock" loopingErrorText
             , localOption (mkTimeout 10_000_000) $
                 testCase "a step that forces a value an earlier timeout stopped is dropped as a throw, and the next step runs" staleTimeout
+            , localOption (mkTimeout 10_000_000) $
+                testCase "a step whose error text forces a value an earlier timeout stopped is dropped, its diagnostic showing the guard's text" staleTimeoutInErrorText
             , testCase "the real step timer waits a budget's milliseconds in microseconds" realTimer
             , testCase "a step at the config's step budget is kept, and one past it is dropped with an error record" pastConfigBudget
             , testCase "a step budget's diagnostic names the step and the budget" stepOverBudgetShape
@@ -1006,24 +1008,31 @@ loopingErrorText = do
     by <- crowdBlame config
     commands @?= coreCommands config placedOne <> [S.CommandDiagnostic (stepThrew "a window's opening" (Just by) errorThrew)]
 
-{- | A stale timeout. When a step budget's timeout stops config code
-inside 'WMonad.Core.ConfigCode.call', the value it was forcing keeps that
-timeout: forced again, it throws it as a plain exception. The setup
-poisons a value the borders share. It forces a call of an endless loop
-under a real timeout of 1 ms, which always fires, since the loop never
-ends. The second window's opening then forces the value: its step is
-dropped as a throw that blames no config code, and the closing after it
-runs. The steps run under the real timer, whose own timeout must let
+{- | A value that a timeout stopped inside config code, and so keeps:
+when a step budget's timeout stops config code inside
+'WMonad.Core.ConfigCode.call', forced again, the value throws that
+timeout as a plain exception. It forces a call of an endless loop under
+a real timeout of 1 ms, which always fires, since the loop never ends.
+-}
+poisonedByTimeout :: (HasCallStack) => IO Bool
+poisonedByTimeout = do
+    let looping = borders (bordersName (configBorders defaultConfig)) (spinAllocating . framingAlone)
+        poisoned = bordersPick looping Framing{framingAlone = False, framingOutputs = 1, framingFullscreen = False}
+    assertNothing "the loop under a real timeout" =<< timeout 1000 (evaluate poisoned)
+    -- Positive control: the value is poisoned, so forcing it again throws the timeout.
+    assertThrows_ @Timeout "the value the timeout stopped, forced again" (evaluate poisoned)
+    pure poisoned
+
+{- | A stale timeout. The borders share a value that a timeout stopped
+('poisonedByTimeout'). The second window's opening forces it: its step
+is dropped as a throw that blames no config code, and the closing after
+it runs. The steps run under the real timer, whose own timeout must let
 the stale one through: the budget of 1 s is far above any real step.
 -}
 staleTimeout :: Assertion
 staleTimeout = do
-    let looping = borders (bordersName (configBorders defaultConfig)) (spinAllocating . framingAlone)
-        poisoned = bordersPick looping Framing{framingAlone = False, framingOutputs = 1, framingFullscreen = False}
-        config = (crowdedBorders (const poisoned)){configStepBudget = budgetOf 1000}
-    assertNothing "the loop under a real timeout" =<< timeout 1000 (evaluate poisoned)
-    -- Positive control: the value is poisoned, so forcing it again throws the timeout.
-    assertThrows_ @Timeout "the value the timeout stopped, forced again" (evaluate poisoned)
+    poisoned <- poisonedByTimeout
+    let config = (crowdedBorders (const poisoned)){configStepBudget = budgetOf 1000}
     (end, sent) <- withinDeadline (pure "the cycle with the stale timeout was not answered") (servedTimed config [cycleOf 1 5 [connected, opened 1, opened 2, closed 1]])
     end @?= Closed
     commands <- assertMatch "the frames sent when a step meets a stale timeout" (matching "one answer" (\case [Finish (S.ManageFinish 1 commands _)] -> Just commands; _ -> Nothing)) sent
@@ -1031,6 +1040,22 @@ staleTimeout = do
     -- Positive control: the closing changes the commands, so they show that it ran.
     assertPredicate "the commands after the closing" (satisfying "not those of one placed window" (/= coreCommands config placedOne)) (coreCommands config kinds)
     commands @?= coreCommands config kinds <> [S.CommandDiagnostic (stepThrew "a window's opening" Nothing "<<timeout>>")]
+
+{- | A stale timeout in an error's text. The borders throw an error whose
+text shows a value that a timeout stopped ('poisonedByTimeout'). The
+guard shows the guard's own text for it, as for any text that throws,
+and the closing after the step runs. The budget of 1 s is far above any
+real step.
+-}
+staleTimeoutInErrorText :: Assertion
+staleTimeoutInErrorText = do
+    poisoned <- poisonedByTimeout
+    let config = (crowdedBorders (const (error ("crowded: " <> show poisoned)))){configStepBudget = budgetOf 1000}
+    (end, sent) <- withinDeadline (pure "the cycle whose error text meets a stale timeout was not answered") (servedTimed config [cycleOf 1 5 [connected, opened 1, opened 2, closed 1]])
+    end @?= Closed
+    commands <- assertMatch "the frames sent when an error's text meets a stale timeout" (matching "one answer" (\case [Finish (S.ManageFinish 1 commands _)] -> Just commands; _ -> Nothing)) sent
+    by <- crowdBlame config
+    commands @?= coreCommands config (placedOne <> [WindowClosed (window 1)]) <> [S.CommandDiagnostic (stepThrew "a window's opening" (Just by) errorThrew)]
 
 -- | An exception whose text loops when it is shown.
 type LoopingText :: Type

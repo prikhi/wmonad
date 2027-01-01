@@ -449,8 +449,8 @@ data Guard = Guard
     }
 
 {- | An error's message, forced whole, or 'errorThrew' when forcing it
-throws, a stack overflow included. Another asynchronous exception, such
-as the step budget's timeout, is thrown on, as 'forced' does.
+throws, a stack overflow or a timeout included. Another asynchronous
+exception is thrown on, as 'forced' does.
 -}
 shownError :: SomeException -> IO Text.Text
 shownError err = fromRight errorThrew <$> forced (Text.pack (displayException err))
