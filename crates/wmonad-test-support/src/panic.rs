@@ -22,6 +22,11 @@ pub struct Caught<R> {
 /// Assert that `place` names `file` on a line inside `lines`.
 ///
 /// A failure names the line of the test that called this, not this file.
+///
+/// # Panics
+///
+/// When `place` is `None`, names a file other than `file`, or names a
+/// line outside `lines`.
 #[track_caller]
 pub fn assert_place_inside(place: Option<(String, u32)>, file: &str, lines: Range<u32>) {
     let (actual_file, line) = assert_some(&hint!("the caught panic's place"), place);
