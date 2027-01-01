@@ -1050,7 +1050,7 @@ mod tests {
     }
 
     #[test]
-    fn a_run_with_a_malformed_base_report_is_an_error_naming_the_base() {
+    fn waits_a_run_with_a_malformed_base_report_is_an_error_naming_the_base() {
         let (repo, base) = one_commit_repo();
         let base_dir = crate::support::empty_base_dir();
         crate::support::write_file(&base_dir.path().join("coverage/rust.lcov"), "DA:1,1\n");
@@ -1076,7 +1076,7 @@ mod tests {
     }
 
     #[test]
-    fn a_run_counts_an_untracked_file_as_wholly_added() {
+    fn waits_a_run_counts_an_untracked_file_as_wholly_added() {
         let (repo, base) = one_commit_repo();
         let base_dir = crate::support::measured_out(
             &repo,

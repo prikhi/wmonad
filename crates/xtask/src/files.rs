@@ -387,7 +387,7 @@ mod tests {
     }
 
     #[test]
-    fn untracked_lists_from_the_repository_root() {
+    fn waits_untracked_lists_from_the_repository_root() {
         let repo = crate::support::Repo::init();
         repo.commit(&[("tracked.txt", "")], "base");
         crate::support::write_file(&repo.path().join("sub/b.rs"), "");
