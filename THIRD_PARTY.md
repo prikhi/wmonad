@@ -10,8 +10,9 @@ its license.
   `xkbcommon-keysyms.h`. They name the keysyms of a config's keys
   (ADR 0032).
 - Where: `just gen` writes them into
-  `haskell/wmonad/core/WMonad/Core/Keysyms.hs` and
-  `haskell/wmonad/test/WMonad/Test/Keysyms.hs`. Each of the two files
+  `haskell/wmonad/core/WMonad/Core/Keysyms.hs`, the modules in
+  `haskell/wmonad/core/WMonad/Core/Keysyms/` and
+  `haskell/wmonad/test/WMonad/Test/Keysyms.hs`. Each of these files
   starts with the copyright notices of the header.
 - From: libxkbcommon, <https://github.com/xkbcommon/libxkbcommon>, at the
   version that `flake.lock` pins.

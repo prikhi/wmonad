@@ -16,9 +16,6 @@ expression: emit_core(&sample()).text
 
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE TypeFamilies #-}
--- The parts' xK_ names are thousands of generated names, so this module
--- imports them whole, with no list, to export them whole.
-{-# OPTIONS_GHC -Wno-missing-import-lists #-}
 
 {- | The keysyms of xkbcommon, generated from libxkbcommon's
 @xkbcommon-keysyms.h@. The names are libxkbcommon's data, under the
@@ -38,7 +35,10 @@ module WMonad.Core.Keysyms (
 import Data.Text (Text)
 import GHC.TypeLits (Natural, Symbol)
 import WMonad.Core.Keysym (Keysym (Keysym))
-import WMonad.Core.Keysyms.Part01
+import WMonad.Core.Keysyms.Part01 (
+    xK_a,
+    xK_XF86AudioMute,
+ )
 
 -- | Each keysym name of xkbcommon with its keysym, in the header's order.
 keysymNames :: [(Text, Keysym)]

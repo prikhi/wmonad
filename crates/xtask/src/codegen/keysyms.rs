@@ -211,14 +211,18 @@ pub(crate) fn emit_core(header: &Header) -> File {
     let parts = keysyms.len().div_ceil(PART_SIZE);
     let mut text = notices(header);
     text.push_str(
-        "{-# LANGUAGE OverloadedStrings #-}\n{-# LANGUAGE TypeFamilies #-}\n-- The parts' xK_ names are thousands of generated names, so this module\n-- imports them whole, with no list, to export them whole.\n{-# OPTIONS_GHC -Wno-missing-import-lists #-}\n\n{- | The keysyms of xkbcommon, generated from libxkbcommon's\n@xkbcommon-keysyms.h@. The names are libxkbcommon's data, under the\nnotices at the top of this file (THIRD_PARTY.md).\n\nWritten by just gen. Do not edit: run it again.\n-}\nmodule WMonad.Core.Keysyms (\n    -- * Names\n    keysymNames,\n    KeysymNamed,\n\n    -- * Keysyms\n",
+        "{-# LANGUAGE OverloadedStrings #-}\n{-# LANGUAGE TypeFamilies #-}\n\n{- | The keysyms of xkbcommon, generated from libxkbcommon's\n@xkbcommon-keysyms.h@. The names are libxkbcommon's data, under the\nnotices at the top of this file (THIRD_PARTY.md).\n\nWritten by just gen. Do not edit: run it again.\n-}\nmodule WMonad.Core.Keysyms (\n    -- * Names\n    keysymNames,\n    KeysymNamed,\n\n    -- * Keysyms\n",
     );
     for index in 0..parts {
         writeln!(text, "    module WMonad.Core.Keysyms.{},", part_name(index)).unwrap_or_default();
     }
     text.push_str(") where\n\nimport Data.Text (Text)\nimport GHC.TypeLits (Natural, Symbol)\nimport WMonad.Core.Keysym (Keysym (Keysym))\n");
-    for index in 0..parts {
-        writeln!(text, "import WMonad.Core.Keysyms.{}", part_name(index)).unwrap_or_default();
+    for (index, part) in keysyms.chunks(PART_SIZE).enumerate() {
+        writeln!(text, "import WMonad.Core.Keysyms.{} (", part_name(index)).unwrap_or_default();
+        for k in part {
+            writeln!(text, "    xK_{},", k.name).unwrap_or_default();
+        }
+        text.push_str(" )\n");
     }
     text.push_str(
         "\n-- | Each keysym name of xkbcommon with its keysym, in the header's order.\nkeysymNames :: [(Text, Keysym)]\nkeysymNames =\n",
@@ -432,7 +436,7 @@ mod tests {
                 &core,
                 |text| {
                     text.contains(&format!("    module WMonad.Core.Keysyms.{part},"))
-                        && text.contains(&format!("import WMonad.Core.Keysyms.{part}\n"))
+                        && text.contains(&format!("import WMonad.Core.Keysyms.{part} ("))
                 }
             );
         }
