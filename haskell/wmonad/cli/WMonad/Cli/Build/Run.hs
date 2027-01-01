@@ -34,6 +34,7 @@ import System.Directory (
     makeAbsolute,
     removePathForcibly,
     renameDirectory,
+    renameFile,
  )
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
@@ -56,12 +57,13 @@ import WMonad.Cli.Build (
     BuildFailure (CannotWrite, MissingConfig, MissingTool, NoBinary, StepFailed),
     BuildScript (BuildScriptExecutable, BuildScriptNotExecutable, NoBuildScript),
     Folder (Folder, folderBuildScript),
-    Layout (layoutConfig, layoutFresh, layoutSlot),
+    Layout (layoutConfig, layoutFailedLog, layoutFresh, layoutSlot),
     NoConfig (NoConfig),
     Step (stepArgs, stepTool),
     Tool (BuildScriptTool),
     buildLog,
     choose,
+    keepsLog,
     layoutFor,
     slotBinary,
     stepLine,
@@ -132,7 +134,9 @@ inspect config = do
 
 {- | Build the config, telling @report@ each event. Give the WM binary in
 the slot, or why the build made none. A failed build leaves the slot as
-it was.
+it was. A failure that ran a tool moves its build log to the layout's
+'layoutFailedLog', so the next build does not empty it, and a build that
+succeeds removes that log.
 -}
 build :: Environment -> (BuildEvent -> IO ()) -> IO (Either BuildFailure FilePath)
 build env report = do
@@ -144,7 +148,7 @@ build env report = do
             report (Building route)
             prepared <- writing (layoutFresh layout) (freshFolder layout)
             ran <- foldlM (runStep route) prepared (steps route layout)
-            either (pure . Left) (const (finish route)) ran
+            either (pure . Left) (const (finish route)) ran >>= either keepLog (pure . Right)
   where
     layout = layoutOf env
     runStep route ran step = case ran of
@@ -184,7 +188,13 @@ build env report = do
             $ proc program (stepArgs step)
     finish route = do
         made <- doesFileExist (slotBinary (layoutFresh layout))
-        if made then writing (layoutSlot layout) (replaceSlot layout) else pure (Left (NoBinary route))
+        if made then writing (layoutSlot layout) (replaceSlot layout <* removePathForcibly (layoutFailedLog layout)) else pure (Left (NoBinary route))
+    keepLog failure
+        | keepsLog failure = either Left (const (Left failure)) <$> writing (layoutFailedLog layout) keep
+        | otherwise = pure (Left failure)
+    keep = do
+        createDirectoryIfMissing True (takeDirectory (layoutFailedLog layout))
+        renameFile (buildLog (layoutFresh layout)) (layoutFailedLog layout)
 
 -- | Run the action that writes the folder, or say why it could not.
 writing :: FilePath -> IO a -> IO (Either BuildFailure a)

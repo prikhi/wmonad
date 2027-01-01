@@ -28,14 +28,15 @@ import System.Posix.Process (executeFile)
 import WMonad.Cli (Backend (Nested), BuildOutput (BuildJson, BuildText), stockWmRole)
 import WMonad.Cli.Build (
     BuildEvent (StartingLastGood, StartingStockWm),
-    BuildFailure (MissingConfig, NoBinary, StepFailed),
-    Layout (layoutFresh, layoutSlot),
+    BuildFailure (MissingConfig),
+    Layout (layoutFailedLog, layoutSlot),
     Message (Message, messageSeverity, messageText),
     Severity (Failure, Notice, Success, Warning),
-    buildLog,
     describeEvent,
     describeFailure,
+    failureWord,
     framedOutput,
+    keepsLog,
     slotBinary,
  )
 import WMonad.Cli.Build.Run (Environment (envHome, envVariables), build, layoutOf, readEnvironment, searchPath)
@@ -97,16 +98,15 @@ findCompositor env = do
                 )
             exitWith (ExitFailure 1)
 
--- | The build log of a failure that ran a tool, framed.
+-- | The kept build log of a failure that ran a tool, framed.
 showLogOf :: Environment -> BuildFailure -> IO ()
-showLogOf env = \case
-    StepFailed{} -> showLog
-    NoBinary{} -> showLog
-    _ -> pure ()
+showLogOf env failure
+    | keepsLog failure = showLog
+    | otherwise = pure ()
   where
     layout = layoutOf env
     showLog = do
-        let path = buildLog (layoutFresh layout)
+        let path = layoutFailedLog layout
             (before, after) = framedOutput (envHome env) layout
         exists <- doesFileExist path
         output <- if exists then BS.readFile path else pure BS.empty
@@ -136,12 +136,13 @@ buildOnly output = do
                 say (describeFailure home layout failure)
         BuildJson ->
             let described = either (\failure -> Left (failure, describeFailure home layout failure)) Right built
-             in showReply (Aeson.encode (buildResult (buildLog (layoutFresh layout)) [self, stockWmRole] described))
+             in showReply (Aeson.encode (buildResult (layoutFailedLog layout) [self, stockWmRole] described))
     exitWith (either (const (ExitFailure 1)) (const ExitSuccess) built)
 
 {- | The last line of @wmonad build --json@: the WM that built, as the
-compositor's `--wm` takes it, or why none did, with the build log's
-path when a tool ran. With no config, it names @stock@, the stock WM's
+compositor's `--wm` takes it, or why none did: the kind of the failure
+as 'failureWord' names it, its message, and the kept build log's path
+when a tool ran. With no config, it names @stock@, the stock WM's
 program and arguments, for the compositor to start in its place.
 -}
 buildResult :: FilePath -> [String] -> Either (BuildFailure, Message) FilePath -> Aeson.Value
@@ -151,14 +152,9 @@ buildResult logPath stock = \case
         Aeson.object ["result" .= ("no-config" :: String), "message" .= messageText message, "wm" .= stock]
     Left (failure, message) ->
         Aeson.object
-            ( ["result" .= ("failed" :: String), "message" .= messageText message]
-                <> ["log" .= logPath | ranTool failure]
+            ( ["result" .= ("failed" :: String), "failure" .= failureWord failure, "message" .= messageText message]
+                <> ["log" .= logPath | keepsLog failure]
             )
-  where
-    ranTool = \case
-        StepFailed{} -> True
-        NoBinary{} -> True
-        _ -> False
 
 -- | A build message as one JSON object, with its severity.
 messageObject :: Message -> Aeson.Value

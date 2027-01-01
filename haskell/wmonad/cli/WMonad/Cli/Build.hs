@@ -30,6 +30,8 @@ module WMonad.Cli.Build (
     Message (..),
     BuildEvent (..),
     BuildFailure (..),
+    keepsLog,
+    failureWord,
     describeEvent,
     describeFailure,
     framedOutput,
@@ -39,8 +41,9 @@ module WMonad.Cli.Build (
 import Data.Kind (Type)
 import Data.List (isPrefixOf)
 import Data.List.NonEmpty (NonEmpty ((:|)))
-import Numeric (showFFloat)
+import Data.Text qualified as Text
 import System.FilePath ((</>))
+import WMonad.Runtime.Diagnostic (spanText)
 
 -- | Whether the config folder has a @build@ script, and if it may run.
 type BuildScript :: Type
@@ -104,6 +107,11 @@ data Layout = Layout
     {- ^ The one generation slot, @generations/1@, that holds the WM the
     compositor starts.
     -}
+    , layoutFailedLog :: FilePath
+    {- ^ The build log of the last build that failed after a tool ran,
+    @logs\/build-error.log@ in the state folder, beside the session logs.
+    The next build that succeeds removes it.
+    -}
     }
     deriving stock (Eq, Show)
 
@@ -114,6 +122,7 @@ layoutFor config state =
         { layoutConfig = config
         , layoutFresh = state </> "generations" </> "new"
         , layoutSlot = state </> "generations" </> "1"
+        , layoutFailedLog = state </> "logs" </> "build-error.log"
         }
 
 -- | The WM binary inside a slot or a fresh build folder.
@@ -234,6 +243,27 @@ data BuildFailure
       CannotWrite FilePath String
     deriving stock (Eq, Show)
 
+{- | Whether a failure ran a tool, so that its build log holds output and
+is kept at the layout's 'layoutFailedLog'.
+-}
+keepsLog :: BuildFailure -> Bool
+keepsLog = \case
+    StepFailed{} -> True
+    NoBinary{} -> True
+    _ -> False
+
+{- | The word that names the kind of a failure in the result of
+@wmonad build --json@, such as @step-failed@. Each kind has a code of its
+own in the compositor's diagnostic.
+-}
+failureWord :: BuildFailure -> String
+failureWord = \case
+    MissingConfig -> "missing-config"
+    MissingTool{} -> "tool-missing"
+    StepFailed{} -> "step-failed"
+    NoBinary{} -> "left-no-wm"
+    CannotWrite{} -> "cannot-write"
+
 {- | The message for an event. Paths under the home folder, the first
 argument, show as @~@.
 -}
@@ -297,9 +327,8 @@ describeFailure home layout =
                 <> show code
                 <> " after "
                 <> duration seconds
-                <> ". The build log above holds its output, and stays in "
-                <> short (buildLog (layoutFresh layout))
-                <> "."
+                <> ". "
+                <> outputIn
         CannotWrite folder reason ->
             "cannot write "
                 <> short folder
@@ -311,7 +340,10 @@ describeFailure home layout =
                 <> short (slotBinary (layoutFresh layout))
                 <> ". "
                 <> noBinaryWhy route
+                <> " "
+                <> outputIn
   where
+    outputIn = "Its output is in " <> short (layoutFailedLog layout) <> "."
     config = layoutConfig layout
     short = shortPath home
     missingWhy = \case
@@ -323,7 +355,7 @@ describeFailure home layout =
                 <> " Install GHC, or add a stack.yaml or a build script."
     noBinaryWhy = \case
         ScriptRoute -> "The build script must leave the WM binary at the path it gets as its argument."
-        _ -> "Report this as a bug, with the build log beside it."
+        _ -> "Report this as a bug, with its build log."
 
 {- | The frame around the build log, which holds each tool's output in
 its own words: the line before it, which names the log, and the line
@@ -331,7 +363,7 @@ after it.
 -}
 framedOutput :: FilePath -> Layout -> (String, String)
 framedOutput home layout =
-    ( "--- build log, " <> shortPath home (buildLog (layoutFresh layout)) <> " ---"
+    ( "--- build log, " <> shortPath home (layoutFailedLog layout) <> " ---"
     , "--- end of the build log ---"
     )
 
@@ -342,6 +374,8 @@ shortPath home path
     | path == home, not (null home) = "~"
     | otherwise = path
 
--- | Seconds, with one decimal.
+{- | Seconds as a time span that @wmonad log --since@ takes, to the
+millisecond, such as @2s300ms@.
+-}
 duration :: Double -> String
-duration seconds = showFFloat (Just 1) seconds " s"
+duration seconds = Text.unpack (spanText (round (seconds * 1000)))
