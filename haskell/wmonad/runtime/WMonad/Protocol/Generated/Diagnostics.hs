@@ -83,6 +83,44 @@ data Code
       record\'s place in the source as its location, if it has one.
       -}
       CodeLogRecordThrew
+    | {- | A step of the config\'s build on mod+q exited with a failure, such as
+      GHC on an error in the config. The old WM keeps running. The
+      compositor raises it, with an excerpt of the build\'s output from its
+      first GHC error, and the place of that error as its location when
+      GHC named one. Its next step names the kept build log.
+      -}
+      CodeBuildStepFailed
+    | {- | Every step of the config\'s build on mod+q succeeded, but no WM binary
+      is where the build should leave it, as when a build script writes it
+      elsewhere. The old WM keeps running. The compositor raises it.
+      -}
+      CodeBuildLeftNoWm
+    | {- | The tool that the config\'s build route needs, such as ghc or stack, is
+      not on PATH, so the build on mod+q could not run. The old WM keeps
+      running. The compositor raises it.
+      -}
+      CodeBuildToolMissing
+    | {- | The config\'s build on mod+q could not write a folder it builds in, as
+      when the disk is full. The old WM keeps running. The compositor raises
+      it.
+      -}
+      CodeBuildCannotWrite
+    | {- | The front door\'s build on mod+q ended without a result line, as when
+      it crashed. The old WM keeps running. The compositor raises it.
+      -}
+      CodeBuildNoResult
+    | {- | The front door could not start for the build on mod+q, or the
+      compositor could not watch it. The old WM keeps running. The
+      compositor raises it.
+      -}
+      CodeBuildDidNotStart
+    | {- | A log record\'s message or field ran past the config\'s step budget when
+      the WM forced it, so the WM stopped forcing it and dropped the record
+      whole, as the step guard drops a step. The step it belongs to kept its
+      effects. The log guard raises it, with the record\'s place in the
+      source as its location, if it has one.
+      -}
+      CodeLogRecordOverBudget
     deriving stock (Eq, Ord, Show, Bounded, Enum)
 
 instance Wire.Numbered Code where
@@ -94,6 +132,13 @@ instance Wire.Numbered Code where
     number CodeStepOverBudget = 5
     number CodeFaultBudgetSpent = 6
     number CodeLogRecordThrew = 7
+    number CodeBuildStepFailed = 8
+    number CodeBuildLeftNoWm = 9
+    number CodeBuildToolMissing = 10
+    number CodeBuildCannotWrite = 11
+    number CodeBuildNoResult = 12
+    number CodeBuildDidNotStart = 13
+    number CodeLogRecordOverBudget = 14
 
 instance Wire.Since Code where
     since CodeStepThrew = 5
@@ -104,6 +149,13 @@ instance Wire.Since Code where
     since CodeStepOverBudget = 6
     since CodeFaultBudgetSpent = 6
     since CodeLogRecordThrew = 6
+    since CodeBuildStepFailed = 7
+    since CodeBuildLeftNoWm = 7
+    since CodeBuildToolMissing = 7
+    since CodeBuildCannotWrite = 7
+    since CodeBuildNoResult = 7
+    since CodeBuildDidNotStart = 7
+    since CodeLogRecordOverBudget = 7
 
 instance Wire.Wire Code where
     encodeWire = Wire.enumValue . Wire.number
@@ -116,6 +168,13 @@ instance Wire.Wire Code where
         5 -> Just CodeStepOverBudget
         6 -> Just CodeFaultBudgetSpent
         7 -> Just CodeLogRecordThrew
+        8 -> Just CodeBuildStepFailed
+        9 -> Just CodeBuildLeftNoWm
+        10 -> Just CodeBuildToolMissing
+        11 -> Just CodeBuildCannotWrite
+        12 -> Just CodeBuildNoResult
+        13 -> Just CodeBuildDidNotStart
+        14 -> Just CodeLogRecordOverBudget
         _ -> Nothing
 
 -- | How severe a diagnostic is.

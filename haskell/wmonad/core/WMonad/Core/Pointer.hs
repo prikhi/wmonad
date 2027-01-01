@@ -98,11 +98,11 @@ instance Show FocusStyle where
 gives its window, or its output, the focus.
 -}
 focusStyle :: (HasCallStack) => ChoiceName -> (Pointing -> Bool) -> FocusStyle
-focusStyle name focuses = FocusStyle{focusStyleName = name, focusStyleCode = configCode callStack (ChoiceSubject FocusStyleChoice name) focuses}
+focusStyle name focuses = FocusStyle{focusStyleName = name, focusStyleCode = configCode callStack focuses}
 
 -- | Whether the event gives its window, or its output, the focus, as the style says.
 focusStyleFocuses :: FocusStyle -> Pointing -> Bool
-focusStyleFocuses style pointing = call (focusStyleCode style) (\focuses -> focuses pointing)
+focusStyleFocuses style pointing = call (ChoiceSubject FocusStyleChoice (focusStyleName style)) (focusStyleCode style) (\focuses -> focuses pointing)
 
 {- | The window the pointer enters takes the focus, and so does a window
 the user clicks: xmonad's @focusFollowsMouse = True@, and awesome's
@@ -161,11 +161,11 @@ instance Show Warp where
 
 -- | The warp of this name, whose function gives where the pointer goes, if anywhere.
 warp :: (HasCallStack) => ChoiceName -> (Warping -> Maybe Point) -> Warp
-warp name pick = Warp{warpName = name, warpCode = configCode callStack (ChoiceSubject WarpChoice name) pick}
+warp name pick = Warp{warpName = name, warpCode = configCode callStack pick}
 
 -- | Where the pointer goes, if anywhere, as the warp says.
 warpPick :: Warp -> Warping -> Maybe Point
-warpPick choice warping = call (warpCode choice) (\pick -> forcedEach (pick warping))
+warpPick choice warping = call (ChoiceSubject WarpChoice (warpName choice)) (warpCode choice) (\pick -> forcedEach (pick warping))
 
 {- | A part of a rectangle's width and a part of its height, each from 0
 to 1.

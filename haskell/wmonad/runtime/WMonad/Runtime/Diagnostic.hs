@@ -30,6 +30,7 @@ module WMonad.Runtime.Diagnostic (
     commandsOverBudget,
     faultBudgetSpent,
     logRecordThrew,
+    logRecordOverBudget,
 
     -- * Showing a time span
     spanText,
@@ -43,7 +44,7 @@ import WMonad.Core.Budget (FaultBudget, StepBudget, faultBudgetDrops, faultBudge
 import WMonad.Core.ConfigCode (Blame (blameLocation, blameSubject), subjectText)
 import WMonad.Core.Log (Location (Location, locationFile, locationLine))
 import WMonad.Protocol.Generated.Diagnostics (
-    Code (CodeFaultBudgetSpent, CodeHelloRefused, CodeLogRecordThrew, CodeStepOverBudget, CodeStepThrew, CodeWmExited),
+    Code (CodeFaultBudgetSpent, CodeHelloRefused, CodeLogRecordOverBudget, CodeLogRecordThrew, CodeStepOverBudget, CodeStepThrew, CodeWmExited),
     Diagnostic (Diagnostic, diagnosticCode, diagnosticLocation, diagnosticNext, diagnosticOutput, diagnosticSeverity, diagnosticSubject, diagnosticWhat),
     Severity (SeverityError, SeverityWarning),
  )
@@ -173,6 +174,23 @@ logRecordThrew location =
         , diagnosticSeverity = SeverityWarning
         , diagnosticWhat = "A log record's text threw when the WM forced it, so the record went out with a stand-in text in its place. The WM kept the step's other effects."
         , diagnosticNext = "Fix the config code that makes the record's text, then press mod+q. Run wmonad log --last 300 to see the record."
+        , diagnosticLocation = location
+        , diagnosticSubject = Nothing
+        , diagnosticOutput = Nothing
+        }
+
+{- | The warning diagnostic for a log record whose message or field ran
+past the step budget when the WM forced it, at the record's place in the
+source, if it has one. The WM dropped the record, and its step kept its
+effects.
+-}
+logRecordOverBudget :: Maybe LogLocation -> Diagnostic
+logRecordOverBudget location =
+    Diagnostic
+        { diagnosticCode = CodeLogRecordOverBudget
+        , diagnosticSeverity = SeverityWarning
+        , diagnosticWhat = "A log record's text ran past the step budget when the WM forced it, so the WM dropped the record. The WM kept the step's other effects."
+        , diagnosticNext = "Fix the config code that makes the record's text, so that it ends sooner, then press mod+q. Run wmonad log --last 300 to see the records around it."
         , diagnosticLocation = location
         , diagnosticSubject = Nothing
         , diagnosticOutput = Nothing

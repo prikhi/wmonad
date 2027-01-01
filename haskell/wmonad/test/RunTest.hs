@@ -54,11 +54,19 @@ tests =
 -- | The stand-ins of this module: their roles, and what each runs.
 standIns :: [(String, IO ())]
 standIns =
-    [ ("run-wm", runWm defaultConfig)
+    [ ("run-wm", runWm healthy)
     , ("run-wm-looping", runWm looping)
     , ("run-wm-stuck", runWm stuck)
-    , ("wmonad", WMonad.wmonad WMonad.defaultConfig)
+    , ("wmonad", WMonad.wmonad healthy)
     ]
+
+{- | The default config with a step budget of an hour, as 'stuck' has: far
+past each test's 10 s timeout, so no stall of a busy machine drops a step
+of a stand-in that must answer. Only 'timerStopsLoop' waits on the real
+step timer.
+-}
+healthy :: Config
+healthy = defaultConfig{configStepBudget = anHour}
 
 {- | A config whose layout never finishes once a window shows, with a step
 budget of an hour: far past each test's 10 s timeout, so the step stays

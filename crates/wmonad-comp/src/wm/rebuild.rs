@@ -7,9 +7,14 @@
 //! event of the build, which is logged, then the result. A result of
 //! `built` restarts the WM with the program it names. One of `no-config`
 //! restarts the stock WM it names, with a notice that says how to start a
-//! config. One of `failed` keeps the old WM and logs why. A line that is
-//! no JSON is logged as it is. The build ends once its child is reaped and
-//! its pipe is closed, whichever comes last.
+//! config. One of `failed` keeps the old WM, and raises a diagnostic of
+//! the failure's kind with an excerpt of the build log. It logs why with
+//! the same excerpt and the kept log's path, since that log holds the
+//! whole output. The reader thread reads the build log, so the event loop
+//! never waits on the file. A line that is no JSON is logged as
+//! it is. A build that ends without a result, or that cannot start, raises
+//! a diagnostic too. The build ends once its child is reaped and its pipe
+//! is closed, whichever comes last.
 //!
 //! A restart asked for while a build runs follows the action's
 //! [`BusyPolicy`]: it queues one more build after the running one, aborts
@@ -23,7 +28,9 @@
 //! that starts processes (`docs/agents/rust.md`).
 
 use std::cell::RefCell;
-use std::io::{self, BufRead, BufReader, Read};
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -38,10 +45,12 @@ use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{Error as LoopError, LoopHandle};
 use thiserror::Error;
 use tracing::{debug, error, info, warn};
+use wmonad_proto::generated::diagnostics::Diagnostic;
 
 use super::start::{kill_and_reap, pidfd_of, when_exited};
 use super::supervisor::WmCommand;
 use crate::chords::BusyPolicy;
+use crate::diag::{self, BuildOutput};
 use crate::log::MESSAGE_MAX;
 
 /// The longest line of the build's output that is kept, the log hub's cap
@@ -51,6 +60,11 @@ const LINE_MAX: usize = MESSAGE_MAX;
 
 /// How many lines may wait for the event loop before the reader waits.
 const LINES_IN_FLIGHT: usize = 64;
+
+/// The most bytes of a failed build's log that the reader reads of its
+/// start, and again of its end, when the log is longer than both: room
+/// for an excerpt from a first error that comes late.
+const LOG_READ_MAX: u64 = 1024 * 1024;
 
 /// One line of `wmonad build --json`.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -86,12 +100,101 @@ enum Outcome {
     /// There is no config to build, so the stock WM runs: its program,
     /// then its arguments.
     NoConfig { message: String, wm: Vec<String> },
-    /// The build failed, and the log of the tool that ran, if one did.
+    /// The build failed: its kind, why, and its kept log, when its step
+    /// failed or its steps left no WM binary.
     Failed {
+        failure: BuildFailure,
         message: String,
         #[serde(default)]
         log: Option<String>,
     },
+}
+
+/// The kind of a failed build, as the `failure` of its result names it.
+/// Each kind has a code of its own.
+#[derive(Debug, Deserialize, PartialEq, Eq, Clone, Copy)]
+#[serde(rename_all = "kebab-case")]
+pub enum BuildFailure {
+    /// A step of the build exited with a failure, such as GHC on an error.
+    StepFailed,
+    /// Every step succeeded, but no WM binary is where it should be.
+    LeftNoWm,
+    /// The route's tool is not on `PATH`.
+    ToolMissing,
+    /// The build could not write a folder it builds in.
+    CannotWrite,
+}
+
+impl BuildFailure {
+    /// The word the result names the kind by, such as `step-failed`.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::StepFailed => "step-failed",
+            Self::LeftNoWm => "left-no-wm",
+            Self::ToolMissing => "tool-missing",
+            Self::CannotWrite => "cannot-write",
+        }
+    }
+}
+
+/// What the reader thread gives the event loop.
+#[derive(Debug)]
+enum Heard {
+    /// A line of the build's output, without its newline.
+    Line(String),
+    /// The build log that a `failed` line named, as read, or why it could
+    /// not be.
+    Output(io::Result<BuildOutput>),
+}
+
+/// The log path of a line that says the build failed in a step, or left
+/// no WM.
+fn failed_log(line: &str) -> Option<String> {
+    match read_said(line) {
+        Some(Said::Result(Outcome::Failed { log, .. })) => log,
+        _ => None,
+    }
+}
+
+/// The build log at `path`, as the reader reads it: whole when it
+/// holds two reads of [`LOG_READ_MAX`] bytes or fewer. A longer one gives
+/// its first read up to its last newline, and its last read from its first
+/// whole line, or the whole last read when no line starts in it. A byte
+/// that is not UTF-8 shows as U+FFFD.
+fn read_log(path: &str) -> io::Result<BuildOutput> {
+    let mut file = File::open(path)?;
+    let length = file.metadata()?.len();
+    let mut head = Vec::new();
+    if length <= 2 * LOG_READ_MAX {
+        (&mut file).take(2 * LOG_READ_MAX).read_to_end(&mut head)?;
+        return Ok(BuildOutput::whole(
+            String::from_utf8_lossy(&head).into_owned(),
+        ));
+    }
+    (&mut file).take(LOG_READ_MAX).read_to_end(&mut head)?;
+    // The first read ends at its last whole line, when one ends in it.
+    if let Some(newline) = head.iter().rposition(|byte| *byte == b'\n') {
+        head.truncate(newline + 1);
+    }
+    // From the byte before the end's first, to see whether a line starts
+    // there. The log is longer than two reads, so the reads never meet.
+    let start = length - LOG_READ_MAX;
+    file.seek(SeekFrom::Start(start - 1))?;
+    let mut tail = Vec::new();
+    file.take(LOG_READ_MAX + 1).read_to_end(&mut tail)?;
+    // The end's lines start after the first newline, unless none ends.
+    let whole_lines = tail
+        .iter()
+        .position(|byte| *byte == b'\n')
+        .and_then(|newline| tail.get(newline + 1..))
+        .filter(|rest| !rest.is_empty())
+        .or_else(|| tail.get(1..))
+        .unwrap_or(&tail);
+    Ok(BuildOutput {
+        head: String::from_utf8_lossy(&head).into_owned(),
+        tail: Some(String::from_utf8_lossy(whole_lines).into_owned()),
+    })
 }
 
 /// Read one line of the build's output, or none when it is no JSON line
@@ -130,8 +233,18 @@ fn command_of(words: Vec<String>) -> Option<WmCommand> {
     })
 }
 
-/// Where a build's restart goes: the WM to start.
-type Restart<D> = Box<dyn FnMut(WmCommand, &mut D)>;
+/// How a build that counted ended: the WM to restart, or the diagnostic
+/// of a failure, while the old WM keeps running.
+#[derive(Debug)]
+pub enum BuildEnd {
+    /// The WM to start in place of the old one.
+    Restart(WmCommand),
+    /// Why no WM is to start, for the diagnostic ring.
+    Failed(Diagnostic),
+}
+
+/// Where a build's end goes.
+type Restart<D> = Box<dyn FnMut(BuildEnd, &mut D)>;
 
 /// Builds the config on request and restarts the WM with what built.
 pub struct Rebuild<D: 'static>(Rc<Shared<D>>);
@@ -163,6 +276,8 @@ struct State<D: 'static> {
     again: bool,
     /// How many builds started, to tell a build's callbacks apart.
     builds: u64,
+    /// The home folder, which a diagnostic shows as `~`.
+    home: Option<OsString>,
 }
 
 /// Whether a build's child is reaped.
@@ -186,6 +301,9 @@ struct Running {
     aborted: bool,
     /// The last result it wrote.
     outcome: Option<Outcome>,
+    /// The build log that its `failed` result named, once the reader read
+    /// it.
+    output: Option<io::Result<BuildOutput>>,
     /// Whether it is reaped, and how it exited.
     reap: Reap,
     /// Whether its pipe is closed and every line read.
@@ -194,13 +312,16 @@ struct Running {
 
 impl<D: 'static> Rebuild<D> {
     /// A rebuild that runs `program build --json` on the event loop, and
-    /// calls `restart` with the WM to start after a build. An aborted
-    /// build gets `grace` to exit after SIGTERM.
+    /// calls `ended` with how each build that counts ended: the WM to
+    /// start, or the diagnostic of its failure. An aborted build gets
+    /// `grace` to exit after SIGTERM. A diagnostic shows a path under
+    /// `home` with `~`.
     pub fn new(
         handle: &LoopHandle<'static, D>,
         program: PathBuf,
         grace: Duration,
-        restart: impl FnMut(WmCommand, &mut D) + 'static,
+        home: Option<OsString>,
+        ended: impl FnMut(BuildEnd, &mut D) + 'static,
     ) -> Self {
         Self(Rc::new(Shared {
             state: RefCell::new(State {
@@ -210,8 +331,9 @@ impl<D: 'static> Rebuild<D> {
                 running: None,
                 again: false,
                 builds: 0,
+                home,
             }),
-            restart: RefCell::new(Box::new(restart)),
+            restart: RefCell::new(Box::new(ended)),
         }))
     }
 
@@ -222,15 +344,16 @@ impl<D: 'static> Rebuild<D> {
     }
 
     /// Build the config, then restart the WM with what built. While a
-    /// build runs, `busy` says what this request does.
-    pub fn request(&self, busy: BusyPolicy) {
+    /// build runs, `busy` says what this request does. A build that
+    /// cannot start gives its diagnostic, for the caller to raise.
+    #[must_use]
+    pub fn request(&self, busy: BusyPolicy) -> Option<Diagnostic> {
         let mut state = self.0.state.borrow_mut();
         let State { running, again, .. } = &mut *state;
         let Some(running) = running else {
             drop(state);
             info!("building the config to restart the WM");
-            start(&self.0);
-            return;
+            return start(&self.0);
         };
         match busy {
             BusyPolicy::Queue => {
@@ -250,6 +373,7 @@ impl<D: 'static> Rebuild<D> {
                 info!("a build of the config runs; this restart is ignored");
             }
         }
+        None
     }
 
     /// Kill the aborted build `id` with its group once the grace period
@@ -307,12 +431,12 @@ fn signal_build<D: 'static>(shared: &Rc<Shared<D>>, id: u64, signal: Signal) {
     }
 }
 
-/// Start a build. One that cannot start is logged and leaves the WM as it
-/// is.
-fn start<D: 'static>(shared: &Rc<Shared<D>>) {
-    if let Err(err) = try_start(shared) {
-        warn!(%err, "the config's build could not start; the WM keeps running");
-    }
+/// Start a build. One that cannot start is logged, leaves the WM as it is,
+/// and gives its diagnostic.
+fn start<D: 'static>(shared: &Rc<Shared<D>>) -> Option<Diagnostic> {
+    let err = try_start(shared).err()?;
+    warn!(%err, "the config's build could not start; the WM keeps running");
+    Some(diag::build_did_not_start(&err.to_string()))
 }
 
 /// Start a build, and watch its output and its exit.
@@ -330,7 +454,13 @@ fn try_start<D: 'static>(shared: &Rc<Shared<D>>) -> Result<(), StartError> {
     let (sender, lines) = channel::sync_channel(LINES_IN_FLIGHT);
     thread::Builder::new()
         .name("wm-build-output".to_owned())
-        .spawn(move || read_lines(pipe, |line| sender.send(line).is_ok()))
+        .spawn(move || {
+            read_lines(pipe, |line| {
+                let log = failed_log(&line);
+                sender.send(Heard::Line(line)).is_ok()
+                    && log.is_none_or(|path| sender.send(Heard::Output(read_log(&path))).is_ok())
+            });
+        })
         .map_err(StartError::Reader)?;
     let mut command = Command::new(&program);
     command
@@ -356,12 +486,16 @@ fn try_start<D: 'static>(shared: &Rc<Shared<D>>) -> Result<(), StartError> {
         pid,
         aborted: false,
         outcome: None,
+        output: None,
         reap: Reap::Waiting,
         closed: false,
     });
     let read = Rc::clone(shared);
     let inserted = handle.insert_source(lines, move |line, (), data| match line {
-        Line::Msg(line) => heard(&read, id, &line),
+        Line::Msg(Heard::Line(line)) => heard(&read, id, &line),
+        Line::Msg(Heard::Output(output)) => {
+            with_running(&read, id, |running| running.output = Some(output));
+        }
         Line::Closed => {
             with_running(&read, id, |running| running.closed = true);
             finish_if_done(&read, id, data);
@@ -459,23 +593,28 @@ fn finish_if_done<D: 'static>(shared: &Rc<Shared<D>>, id: u64, data: &mut D) {
         }
         (state.running.take(), std::mem::take(&mut state.again))
     };
+    let home = shared.state.borrow().home.clone();
     if let Some(ended) = ended {
         if ended.aborted {
             info!("the aborted build of the config ended");
-        } else if let Some(command) = restart_for(ended) {
+        } else if let Some(end) = end_of(ended, home.as_deref()) {
             let mut restart = shared.restart.borrow_mut();
-            restart(command, data);
+            restart(end, data);
         }
     }
     if again {
         info!("building the config again, as a restart asked during the last build");
-        start(shared);
+        if let Some(diagnostic) = start(shared) {
+            let mut restart = shared.restart.borrow_mut();
+            restart(BuildEnd::Failed(diagnostic), data);
+        }
     }
 }
 
-/// The WM a build that ended restarts, if it restarts one, with its log
-/// lines.
-fn restart_for(ended: Running) -> Option<WmCommand> {
+/// How a build that ended ends, with its log lines: the WM it restarts, the
+/// diagnostic of its failure, or nothing when it named no WM. A path under
+/// `home` shows with `~`.
+fn end_of(ended: Running, home: Option<&std::ffi::OsStr>) -> Option<BuildEnd> {
     let status = match ended.reap {
         Reap::Exited(status) => Some(status),
         Reap::Waiting | Reap::Lost => None,
@@ -488,7 +627,7 @@ fn restart_for(ended: Running) -> Option<WmCommand> {
             } else {
                 warn!("the config's build named no WM; the WM keeps running");
             }
-            command
+            command.map(BuildEnd::Restart)
         }
         Some(Outcome::NoConfig { message, wm }) => {
             let command = command_of(wm);
@@ -497,15 +636,36 @@ fn restart_for(ended: Running) -> Option<WmCommand> {
             } else {
                 warn!(said = %message, "there is no config to build, and the build named no stock WM; the WM keeps running");
             }
-            command
+            command.map(BuildEnd::Restart)
         }
-        Some(Outcome::Failed { message, log }) => {
-            warn!(said = %message, log, "the config's build failed; the WM keeps running");
-            None
+        Some(Outcome::Failed {
+            failure,
+            message,
+            log,
+        }) => {
+            let (output, unread) = match ended.output {
+                Some(Ok(output)) => (Some(output), None),
+                Some(Err(err)) => (None, Some(err.to_string())),
+                None => (None, None),
+            };
+            let shown = log.as_deref().map(|log| diag::shown_path(log, home));
+            let diagnostic =
+                diag::build_failed(failure, &message, shown.as_deref(), output.as_ref());
+            // The record carries the diagnostic's excerpt: the whole output
+            // is in the kept log it names.
+            warn!(
+                failure = failure.word(),
+                said = %message,
+                log,
+                output = diagnostic.output.as_deref(),
+                unread,
+                "the config's build failed; the WM keeps running"
+            );
+            Some(BuildEnd::Failed(diagnostic))
         }
         None => {
             warn!(status = ?status, "the config's build ended without a result; the WM keeps running");
-            None
+            Some(BuildEnd::Failed(diag::build_no_result(status)))
         }
     }
 }
@@ -541,6 +701,10 @@ fn read_lines(pipe: impl Read, mut send: impl FnMut(String) -> bool) {
 
 #[cfg(test)]
 mod tests {
+    use test_assert::{
+        assert_ends_with, assert_not_contains, assert_ok, assert_some, assert_starts_with, hint,
+    };
+
     use super::*;
 
     #[test]
@@ -570,15 +734,19 @@ mod tests {
             }))
         );
         assert_eq!(
-            read_said(r#"{"result":"failed","message":"broke"}"#),
+            read_said(r#"{"result":"failed","failure":"tool-missing","message":"broke"}"#),
             Some(Said::Result(Outcome::Failed {
+                failure: BuildFailure::ToolMissing,
                 message: "broke".to_owned(),
                 log: None
             }))
         );
         assert_eq!(
-            read_said(r#"{"result":"failed","message":"broke","log":"/l"}"#),
+            read_said(
+                r#"{"result":"failed","failure":"step-failed","message":"broke","log":"/l"}"#
+            ),
             Some(Said::Result(Outcome::Failed {
+                failure: BuildFailure::StepFailed,
                 message: "broke".to_owned(),
                 log: Some("/l".to_owned())
             }))
@@ -627,6 +795,134 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].len(), LINE_MAX);
         assert_eq!(lines[1], "next");
+    }
+
+    /// The build log `read_log` reads of a file holding `bytes`.
+    #[track_caller]
+    fn read_of(bytes: &[u8]) -> BuildOutput {
+        let folder = assert_ok!("a folder for the log", tempfile::tempdir());
+        let path = folder.path().join("build-error.log");
+        assert_ok!("the log's write", std::fs::write(&path, bytes));
+        let path = assert_some!("a UTF-8 path", path.to_str());
+        assert_ok!("the read of the log", read_log(path))
+    }
+
+    /// One read's bytes, as a size.
+    fn one_read() -> usize {
+        usize::try_from(LOG_READ_MAX).unwrap_or(usize::MAX)
+    }
+
+    /// Numbered lines of 8 bytes, `count` of them from `from`.
+    fn numbered(from: usize, count: usize) -> Vec<u8> {
+        (from..from + count)
+            .flat_map(|n| format!("{:07}\n", n % 10_000_000).into_bytes())
+            .collect()
+    }
+
+    #[test]
+    fn a_short_log_reads_whole() {
+        assert_eq!(
+            read_of(b"one\ntwo\n"),
+            BuildOutput::whole("one\ntwo\n".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_log_of_two_reads_or_less_reads_whole() {
+        let mut bytes = b"abc".to_vec();
+        bytes.extend(numbered(0, (2 * one_read() - 3) / 8));
+        assert!(bytes.len() <= 2 * one_read(), "two reads or less");
+        assert!(bytes.len() > one_read() + 1000, "more than one read");
+        let read = read_of(&bytes);
+        assert_eq!(
+            read,
+            BuildOutput::whole(String::from_utf8_lossy(&bytes).into_owned())
+        );
+    }
+
+    #[test]
+    fn a_log_of_exactly_two_reads_reads_whole() {
+        let mut bytes = b"ab\n".to_vec();
+        bytes.extend(numbered(0, 2 * one_read() / 8));
+        bytes.truncate(2 * one_read());
+        assert_eq!(bytes.len(), 2 * one_read());
+        let read = read_of(&bytes);
+        assert_eq!(
+            read,
+            BuildOutput::whole(String::from_utf8_lossy(&bytes).into_owned())
+        );
+    }
+
+    #[test]
+    fn a_long_log_reads_its_start_to_a_whole_line_and_its_end_from_one() {
+        // Three bytes before the numbered lines, so no read ends at a line's end.
+        let mut bytes = b"ab\n".to_vec();
+        bytes.extend(numbered(0, 2 * one_read() / 8 + 1000));
+        bytes.extend_from_slice(b"the end\n");
+        let read = read_of(&bytes);
+        assert_ends_with!("the start", "\n", &read.head);
+        assert!(
+            read.head.len() <= one_read(),
+            "the start is at most one read"
+        );
+        let last_of_start = assert_some!("the start's last line", read.head.lines().last());
+        assert_eq!(last_of_start.len(), 7, "the start's last line is whole");
+        let tail = assert_some!("the log's end", read.tail);
+        assert_ends_with!("the end", "\nthe end\n", &tail);
+        assert!(tail.len() <= one_read(), "the end is at most one read");
+        let first_of_end = assert_some!("the end's first line", tail.lines().next());
+        assert_eq!(first_of_end.len(), 7, "the end's first line is whole");
+    }
+
+    #[test]
+    fn a_last_line_longer_than_one_read_gives_its_end_read() {
+        let mut bytes = vec![b'a'; one_read()];
+        bytes.extend(std::iter::repeat_n(b'b', one_read() + 10));
+        bytes.push(b'\n');
+        let read = read_of(&bytes);
+        // The one line has no start in the read: its end is kept, and no
+        // byte of the read before it.
+        let tail = assert_some!("the log's end", read.tail);
+        assert_eq!(tail.len(), one_read());
+        assert_ends_with!("the line's end", "bb\n", &tail);
+        assert_not_contains!("the line's end", "a", &tail);
+    }
+
+    /// A GHC error of three lines, its header at line 5 of wmonad.hs.
+    const ERROR: &str = "wmonad.hs:5:9: error: [GHC-88464]\n    Variable not in scope: tal\n    Suggested fix: use tall\n";
+
+    #[test]
+    fn a_ghc_error_across_the_first_reads_end_is_found_whole() {
+        // The first read's end falls before the error's mark, just after
+        // it, and in its body.
+        for before_end in [3, 20, 40, 60] {
+            let hint = hint!("the excerpt").with(format_args!(
+                "{before_end} bytes before the first read's end"
+            ));
+            let mut bytes = vec![b'x'; one_read() - before_end - 1];
+            bytes.push(b'\n');
+            bytes.extend_from_slice(ERROR.as_bytes());
+            bytes.extend(numbered(0, 20_000));
+            let (excerpt, place) = read_of(&bytes).excerpt();
+            assert_starts_with(&hint, ERROR.trim_end(), &excerpt);
+            assert_eq!(
+                place.map(|at| at.line),
+                Some(5),
+                "{before_end} bytes before the end"
+            );
+        }
+    }
+
+    #[test]
+    fn an_excerpt_that_stops_at_the_first_reads_end_is_marked_cut() {
+        let mut bytes = vec![b'x'; one_read() - 60];
+        bytes.push(b'\n');
+        bytes.extend_from_slice(ERROR.as_bytes());
+        bytes.extend(numbered(0, one_read() / 8 + 1000));
+        let read = read_of(&bytes);
+        let (excerpt, _) = read.excerpt();
+        assert_starts_with!("the excerpt", "wmonad.hs:5:9: error:", &excerpt);
+        assert_ends_with!("the excerpt", &format!("\n{}", diag::CUT_MARKER), &excerpt);
     }
 
     #[test]

@@ -29,6 +29,8 @@ use crate::fs::make_fifo;
 #[derive(Debug)]
 pub struct FakeBuild {
     folder: TempDir,
+    /// The folder of the build log the fake's result names, if it wrote one.
+    log: Option<TempDir>,
 }
 
 /// What a fake front door waits for before it answers.
@@ -64,17 +66,48 @@ impl FakeBuild {
         Self::answering(&[json!({"result": "built", "wm": words(wm)})], gate)
     }
 
-    /// Says a step failed, then that the build failed, with its log.
+    /// Says a step failed, then that the build failed, with a log that
+    /// does not exist.
     #[must_use]
     #[track_caller]
     pub fn failed() -> Self {
         Self::answering(
             &[
                 json!({"event": "failure", "message": "wmonad.hs: parse error"}),
-                json!({"result": "failed", "message": "the build failed", "log": "/build.log"}),
+                json!({"result": "failed", "failure": "step-failed", "message": "the build failed", "log": "/build.log"}),
             ],
             Gate::Open,
         )
+    }
+
+    /// Says that a step failed with the message `message`, with a build
+    /// log in the fake's folder that holds `output`.
+    ///
+    /// # Panics
+    ///
+    /// When its folder or its files cannot be made.
+    #[must_use]
+    #[track_caller]
+    pub fn failed_with_output(message: &str, output: &str) -> Self {
+        let folder = tempfile::tempdir().expect("a folder for the fake's build log");
+        let log = folder.path().join("build-error.log");
+        fs::write(&log, output).expect("write the fake's build log");
+        let mut fake = Self::answering(
+            &[
+                json!({"result": "failed", "failure": "step-failed", "message": message, "log": utf8(&log)}),
+            ],
+            Gate::Open,
+        );
+        fake.log = Some(folder);
+        fake
+    }
+
+    /// The build log the fake's result names, if the fake wrote one.
+    #[must_use]
+    pub fn log(&self) -> Option<PathBuf> {
+        self.log
+            .as_ref()
+            .map(|folder| folder.path().join("build-error.log"))
     }
 
     /// Says there is no config, and that the stock WM is `stock`.
@@ -103,7 +136,7 @@ impl FakeBuild {
     #[track_caller]
     pub fn answering(lines: &[Value], gate: Gate) -> Self {
         let folder = tempfile::tempdir().expect("a folder for the fake front door");
-        let fake = Self { folder };
+        let fake = Self { folder, log: None };
         let mut answer = String::new();
         for line in lines {
             answer.push_str(&line.to_string());

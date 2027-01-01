@@ -119,11 +119,11 @@ instance Show Place where
 
 -- | The place of this name, whose pick gives the window to land just before, or none for the end.
 place :: (HasCallStack) => ChoiceName -> (forall w. Arriving w -> Maybe w) -> Place
-place name pick = Place{placeName = name, placeCode = configCode callStack (ChoiceSubject PlaceChoice name) (PlacePick pick)}
+place name pick = Place{placeName = name, placeCode = configCode callStack (PlacePick pick)}
 
 -- | The window to land just before, or none for the end, as the place picks.
 placePick :: Place -> Arriving w -> Maybe w
-placePick choice arriving = call (placeCode choice) (\(PlacePick pick) -> forcedEach (pick arriving))
+placePick choice arriving = call (ChoiceSubject PlaceChoice (placeName choice)) (placeCode choice) (\(PlacePick pick) -> forcedEach (pick arriving))
 
 -- | First: the master place.
 atMaster :: Place
@@ -195,11 +195,11 @@ instance Show Landing where
 
 -- | The landing of this name, whose pick gives the tags a new window opens on.
 landing :: (HasCallStack) => ChoiceName -> (forall t. NewWindow t -> NonEmpty t) -> Landing
-landing name pick = Landing{landingName = name, landingCode = configCode callStack (ChoiceSubject LandingChoice name) (LandingPick pick)}
+landing name pick = Landing{landingName = name, landingCode = configCode callStack (LandingPick pick)}
 
 -- | The tags the window opens on, as the landing picks.
 landingPick :: Landing -> NewWindow t -> NonEmpty t
-landingPick choice new = call (landingCode choice) (\(LandingPick pick) -> forcedEach (pick new))
+landingPick choice new = call (ChoiceSubject LandingChoice (landingName choice)) (landingCode choice) (\(LandingPick pick) -> forcedEach (pick new))
 
 {- | The tag the focused output points at, which holds its focus. With one
 tag shown, that is the one, as xmonad puts a new window on the current
@@ -255,11 +255,11 @@ instance Show Departure where
 
 -- | The departure of this name, whose pick gives the staying window that gets the focus.
 departure :: (HasCallStack) => ChoiceName -> (forall w. Leaving w -> w) -> Departure
-departure name pick = Departure{departureName = name, departureCode = configCode callStack (ChoiceSubject DepartureChoice name) (DeparturePick pick)}
+departure name pick = Departure{departureName = name, departureCode = configCode callStack (DeparturePick pick)}
 
 -- | The staying window that gets the focus, as the departure picks.
 departurePick :: Departure -> Leaving w -> w
-departurePick choice leaving = call (departureCode choice) (\(DeparturePick pick) -> pick leaving)
+departurePick choice leaving = call (ChoiceSubject DepartureChoice (departureName choice)) (departureCode choice) (\(DeparturePick pick) -> pick leaving)
 
 {- | The window after the leaving one in the tag's order, or else the one
 just before it, as xmonad's @delete@ does.
@@ -312,11 +312,11 @@ instance Show Refocus where
 
 -- | The refocus of this name, whose pick gives the shown window that takes the focus.
 refocus :: (HasCallStack) => ChoiceName -> (forall w. Refocusing w -> w) -> Refocus
-refocus name pick = Refocus{refocusName = name, refocusCode = configCode callStack (ChoiceSubject RefocusChoice name) (RefocusPick pick)}
+refocus name pick = Refocus{refocusName = name, refocusCode = configCode callStack (RefocusPick pick)}
 
 -- | The shown window that takes the focus, as the refocus picks.
 refocusPick :: Refocus -> Refocusing w -> w
-refocusPick choice refocusing = call (refocusCode choice) (\(RefocusPick pick) -> pick refocusing)
+refocusPick choice refocusing = call (ChoiceSubject RefocusChoice (refocusName choice)) (refocusCode choice) (\(RefocusPick pick) -> pick refocusing)
 
 {- | The window whose rectangle now holds the middle of where the focused
 window was, edges included, so the focus stays where the user looks.
@@ -381,11 +381,11 @@ instance Show OutputStart where
 
 -- | The output start of this name, whose pick gives the tag an output shows first.
 outputStart :: (HasCallStack) => ChoiceName -> (forall t. NewOutput t -> t) -> OutputStart
-outputStart name pick = OutputStart{outputStartName = name, outputStartCode = configCode callStack (ChoiceSubject OutputStartChoice name) (OutputStartPick pick)}
+outputStart name pick = OutputStart{outputStartName = name, outputStartCode = configCode callStack (OutputStartPick pick)}
 
 -- | The tag the output shows first, as the output start picks.
 outputStartPick :: OutputStart -> NewOutput t -> t
-outputStartPick start new = call (outputStartCode start) (\(OutputStartPick pick) -> pick new)
+outputStartPick start new = call (ChoiceSubject OutputStartChoice (outputStartName start)) (outputStartCode start) (\(OutputStartPick pick) -> pick new)
 
 {- | The config's first tag, as xmonad gives a new screen the first
 workspace it has free and the owner's awesome tags select @term@.

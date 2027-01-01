@@ -6,8 +6,11 @@ use jiff::Timestamp;
 use serde_json::{Value, json};
 use std::time::Duration;
 
-use test_assert::{assert_contains, assert_exactly, assert_not_contains, assert_ok, assert_some};
-use wmonad_comp::diag::{CUT_MARKER, RING_DIAGNOSTICS, TEXT_CAP};
+use test_assert::{
+    assert_contains, assert_ends_with, assert_exactly, assert_not_contains, assert_ok, assert_some,
+    assert_starts_with,
+};
+use wmonad_comp::diag::{CUT_MARKER, RING_DIAGNOSTICS, TEXT_CAP, shown_path};
 use wmonad_proto::generated::diagnostics::{Code, Diagnostic, Severity};
 use wmonad_proto::generated::log::LogLocation as Location;
 use wmonad_proto::generated::session::{Command, ManageFinish};
@@ -17,11 +20,12 @@ use wmonad_test_support::turns::until_filled;
 /// The control socket's backlog, past which a client is dropped:
 /// `docs/architecture.md` section 13's 1 MiB.
 const MAX_BACKLOG: usize = 1024 * 1024;
+use wmonad_comp::chords::{BusyPolicy, ReservedAction};
 use wmonad_comp::wm::supervisor::WmCommand;
 use wmonad_test_support::build::FakeBuild;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::{Control, Fixture, ROUNDS};
-use wmonad_test_support::keys::{LEFT_META, Q};
+use wmonad_test_support::keys::{LEFT_META, Q, chord};
 use wmonad_test_support::socket::short_temp_dir;
 use wmonad_test_support::wm::modes::{ModalWm, Mode};
 use wmonad_test_support::wm::{FakeWm, FakeWmProgram, missing_wm, version};
@@ -667,4 +671,146 @@ fn a_full_ring_of_hostile_texts_at_their_caps_fits_one_reply() {
     let what = listed[0]["what"].as_str().unwrap_or_default();
     assert!(what.ends_with(CUT_MARKER), "a cut text ends in the marker");
     assert!(what.starts_with("0 \u{1}"), "a cut text keeps its start");
+}
+
+/// A synthetic GHC build log: the step's command, GHC's progress, then an
+/// error with quotes and text that is not ASCII, and more errors past the
+/// ring's cut.
+fn ghc_build_log() -> String {
+    format!(
+        "$ ghc --make wmonad.hs -threaded -fno-omit-yields
+[1 of 2] Compiling Main             ( wmonad.hs, build/Main.o )
+
+{GHC_FIRST_ERROR}
+
+{}",
+        "wmonad.hs:9:17: error: [GHC-83865]
+    \u{2022} Couldn't match expected type \u{2018}Text\u{2019} with \"grille\"
+"
+        .repeat(10)
+    )
+}
+
+/// The first error of [`ghc_build_log`].
+const GHC_FIRST_ERROR: &str = "wmonad.hs:5:9: error: [GHC-88464]
+    Variable not in scope: tal :: Layout
+    Suggested fix: Perhaps use \u{2018}tall\u{2019} (imported from WMonad)";
+
+/// The one entry `wmonad msg errors` lists after mod+q, when the fake
+/// front door fails with the message `message` and a build log that
+/// holds `log`, and the fake.
+#[track_caller]
+fn listed_after_failed_build(message: &str, log: &str) -> (Value, FakeBuild) {
+    let wm = FakeWmProgram::hello(vec![version(MAJOR, 0)]).command();
+    let build = FakeBuild::failed_with_output(message, log);
+    let mut fixture = Fixture::with_clock(FakeClock::at(Timestamp::UNIX_EPOCH));
+    fixture
+        .headless
+        .supervise_wm_rebuilt_by(wm, build.program());
+    let mut control = fixture.connect();
+    control.wait_joined(&mut fixture.headless);
+    assert_eq!(
+        chord(&mut fixture.headless, &[LEFT_META], Q),
+        Some(ReservedAction::RestartWm(BusyPolicy::Queue)),
+        "mod+q restarts the WM"
+    );
+    let listed = until_filled("the failed build's diagnostic", &mut None, |got| {
+        let reply = control.ask(&mut fixture.headless, ERRORS);
+        *got = reply["diagnostics"]
+            .as_array()
+            .filter(|listed| !listed.is_empty())
+            .cloned();
+    });
+    let [entry] = assert_exactly!("the diagnostics listed after the failed build", listed);
+    (entry, build)
+}
+
+#[test]
+fn waits_a_failed_build_on_mod_q_is_listed_with_its_first_ghc_error_and_its_logs_path() {
+    let log = ghc_build_log();
+    let (entry, build) = listed_after_failed_build(
+        "ghc --make wmonad.hs: failed with exit code 1 after 1s200ms.",
+        &log,
+    );
+    assert_eq!(entry["code"], "WMONAD-0008");
+    assert_eq!(entry["severity"], "error");
+    assert_eq!(
+        (&entry["file"], &entry["line"]),
+        (&json!("wmonad.hs"), &json!(5))
+    );
+    let text = |key: &str| entry[key].as_str().unwrap_or_default().to_owned();
+    assert_contains!(
+        "what the diagnostic says",
+        "ghc --make wmonad.hs: failed with exit code 1 after 1s200ms.",
+        &text("what")
+    );
+    let path = build.log().expect("the fake's build log");
+    // The path as the user reads it: a temporary folder under HOME, as
+    // on CI, shows with `~` for HOME.
+    let shown = shown_path(
+        path.to_str()
+            .expect("the fake's build log has a UTF-8 path"),
+        std::env::var_os("HOME").as_deref(),
+    );
+    assert_contains!(
+        "the diagnostic's next step",
+        &format!("The build's whole output is in {shown}."),
+        &text("next")
+    );
+    let output = text("output");
+    assert_starts_with!("the excerpt", GHC_FIRST_ERROR, &output);
+    assert_ends_with!(
+        "the excerpt, cut at a line",
+        &format!("\n{CUT_MARKER}"),
+        &output
+    );
+    assert_contains!("the log", output.trim_end_matches(CUT_MARKER), &log);
+}
+
+/// Past two reads of the log (1 MiB each), lines of a build that says nothing
+/// GHC-shaped.
+fn long_noise() -> String {
+    use std::fmt::Write as _;
+    let mut noise = String::new();
+    for n in 0..64_000 {
+        assert_ok!(
+            "a line of the noise",
+            writeln!(noise, "building part {n:05} of a dependency")
+        );
+    }
+    noise
+}
+
+#[test]
+fn waits_a_long_failed_build_with_no_ghc_error_is_listed_with_its_last_lines() {
+    let log = format!("{}the final reason: the linker failed\n", long_noise());
+    assert!(
+        log.len() > 2 * 1024 * 1024,
+        "the log is longer than two reads"
+    );
+    let (entry, _build) =
+        listed_after_failed_build("./build: failed with exit code 1 after 9s.", &log);
+    let output = entry["output"].as_str().unwrap_or_default().to_owned();
+    assert_ends_with!(
+        "the excerpt of the log's last lines",
+        "building part 63999 of a dependency\nthe final reason: the linker failed",
+        &output
+    );
+    assert_eq!(entry["file"], Value::Null);
+}
+
+#[test]
+fn waits_a_long_failed_build_whose_first_ghc_error_comes_late_is_listed_at_that_error() {
+    let log = format!("{}{GHC_FIRST_ERROR}\n", long_noise());
+    assert!(
+        log.len() > 2 * 1024 * 1024,
+        "the log is longer than two reads"
+    );
+    let (entry, _build) = listed_after_failed_build("ghc: failed with exit code 1 after 9s.", &log);
+    assert_eq!(
+        (&entry["file"], &entry["line"]),
+        (&json!("wmonad.hs"), &json!(5))
+    );
+    let output = entry["output"].as_str().unwrap_or_default().to_owned();
+    assert_starts_with!("the excerpt of the late error", GHC_FIRST_ERROR, &output);
 }

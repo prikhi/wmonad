@@ -76,7 +76,7 @@ body:
       options:
         - label: unsafe backend code (R-unsafe)
         - label: wire protocol or the hello (R-protocol)
-        - label: the stable public Haskell API (R-api)
+        - label: the public Haskell API (R-api)
         - label: licensing or borrowed code
   - type: textarea
     id: dependencies

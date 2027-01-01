@@ -355,11 +355,11 @@ data OutputOrder = OutputOrder
 function says which of two outputs comes first.
 -}
 outputOrder :: (HasCallStack) => ChoiceName -> Maybe OutputId -> (OutputPlace -> OutputPlace -> Ordering) -> OutputOrder
-outputOrder name primary compareOutputs = OutputOrder{outputOrderName = name, outputOrderCode = configCode callStack (ChoiceSubject OutputOrderChoice name) compareOutputs, outputOrderPrimary = primary}
+outputOrder name primary compareOutputs = OutputOrder{outputOrderName = name, outputOrderCode = configCode callStack compareOutputs, outputOrderPrimary = primary}
 
 -- | Which of two outputs comes first, as the order says.
 outputOrderCompare :: OutputOrder -> OutputPlace -> OutputPlace -> Ordering
-outputOrderCompare order first second = call (outputOrderCode order) (\compareOutputs -> compareOutputs first second)
+outputOrderCompare order first second = call (ChoiceSubject OutputOrderChoice (outputOrderName order)) (outputOrderCode order) (\compareOutputs -> compareOutputs first second)
 
 -- | An output order shows as its name.
 instance Show OutputOrder where
@@ -392,7 +392,7 @@ byListed listed = withFrozenCallStack outputOrder (builtIn (Text.unwords ("liste
 puts level keep the order of their ids.
 -}
 outputsInOrder :: OutputOrder -> Model -> [OutputId]
-outputsInOrder order model = call (outputOrderCode order) (\compareOutputs -> forcedEach (map placeOutput (sortBy compareOutputs [OutputPlace{placeOutput = output, placeRect = outputRect known} | (output, known) <- Map.toList (modelOutputs model)])))
+outputsInOrder order model = call (ChoiceSubject OutputOrderChoice (outputOrderName order)) (outputOrderCode order) (\compareOutputs -> forcedEach (map placeOutput (sortBy compareOutputs [OutputPlace{placeOutput = output, placeRect = outputRect known} | (output, known) <- Map.toList (modelOutputs model)])))
 
 {- | The output one step from this one in the order, as the 'Stepping'
 picks, as a step between tags does. An output has a window when it shows
@@ -445,11 +445,11 @@ data ViewOrder = ViewOrder
 
 -- | The view order of this name, whose function says which of two viewed tags comes first.
 viewOrder :: (HasCallStack) => ChoiceName -> (ViewedTag -> ViewedTag -> Ordering) -> ViewOrder
-viewOrder name compareTags = ViewOrder{viewOrderName = name, viewOrderCode = configCode callStack (ChoiceSubject ViewOrderChoice name) compareTags}
+viewOrder name compareTags = ViewOrder{viewOrderName = name, viewOrderCode = configCode callStack compareTags}
 
 -- | Which of two viewed tags comes first, as the order says.
 viewOrderCompare :: ViewOrder -> ViewedTag -> ViewedTag -> Ordering
-viewOrderCompare order first second = call (viewOrderCode order) (\compareTags -> compareTags first second)
+viewOrderCompare order first second = call (ChoiceSubject ViewOrderChoice (viewOrderName order)) (viewOrderCode order) (\compareTags -> compareTags first second)
 
 -- | A view order shows as its name.
 instance Show ViewOrder where
@@ -465,7 +465,7 @@ byLastViewed = viewOrder (builtIn "last viewed") (comparing viewedRecency <> com
 
 -- | The tags an output shows, in a 'ViewOrder'.
 viewedIn :: ViewOrder -> OutputId -> Model -> [TagId]
-viewedIn order output model = call (viewOrderCode order) (\compareTags -> forcedEach (map viewedTagId (sortBy compareTags (zipWith seen [0 ..] shown))))
+viewedIn order output model = call (ChoiceSubject ViewOrderChoice (viewOrderName order)) (viewOrderCode order) (\compareTags -> forcedEach (map viewedTagId (sortBy compareTags (zipWith seen [0 ..] shown))))
   where
     shown = viewedOn output model
     byRecency = map snd (sortOn (Down . fst) [(Map.findWithDefault 0 tag (modelViewedAt model), tag) | tag <- shown])

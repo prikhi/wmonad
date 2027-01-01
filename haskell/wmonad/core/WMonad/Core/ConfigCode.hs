@@ -6,10 +6,12 @@ throw in one of them names it (@docs\/architecture.md@, section 5.1).
 
 Only the constructors of layouts and named choices make a 'ConfigCode'.
 Each takes a name and a plain function, and records where the config
-called it. Pure code runs the function with 'call': a synchronous
-exception while its result is forced comes out 'Blamed' on that code, on
-the innermost one when calls nest, and so does the step budget's
-'StepTimeout', which stops a step that runs past its budget. The step
+called it. The name stays in the layout or choice alone, so a layout that
+'WMonad.Core.Layout.named' renames is blamed by its new name. Pure code
+runs the function with 'call', which names the code's subject: a
+synchronous exception while its result is forced comes out 'Blamed' on
+that code, on the innermost one when calls nest, and so does the step
+budget's 'StepTimeout', which stops a step that runs past its budget. The step
 guard reads the blame with 'blame' and 'timedOut', and counts its fault
 budget for each 'Subject'.
 -}
@@ -129,31 +131,33 @@ data Blame = Blame
     }
     deriving stock (Eq, Show)
 
-{- | A function a config gives the WM, with its 'Blame'. The constructors
-of layouts and named choices make one, and only 'call' runs it.
+{- | A function a config gives the WM, with the place the config made it.
+The constructors of layouts and named choices make one, and only 'call'
+runs it. Its subject is not here: the layout or choice that holds it
+holds its name, and names it to 'call'.
 -}
 type ConfigCode :: Type -> Type
 
 type role ConfigCode representational
-data ConfigCode a = ConfigCode !Blame a
+data ConfigCode a = ConfigCode !(Maybe Location) a
 
-{- | Config code of the subject, made at the top of the stack: a
-constructor passes its own 'GHC.Stack.callStack', so the place is the
-config's call of it.
+{- | Config code made at the top of the stack: a constructor passes its
+own 'GHC.Stack.callStack', so the place is the config's call of it.
 -}
-configCode :: CallStack -> Subject -> a -> ConfigCode a
-configCode stack subject = ConfigCode Blame{blameSubject = subject, blameLocation = locationOf stack}
+configCode :: CallStack -> a -> ConfigCode a
+configCode stack = ConfigCode (locationOf stack)
 
-{- | Run config code through a use of it, in pure code. The use's result
-is forced to its head here, so give a use whose head holds all the code
-computes, as 'forcedEach' does for a list. A synchronous exception while
-it is forced comes out 'Blamed' on this code, unless code that this code
-called is blamed already: the innermost code keeps the blame. The step
-budget's 'StepTimeout' is blamed in the same way. Any other asynchronous
+{- | Run config code of the subject through a use of it, in pure code.
+The use's result is forced to its head here, so give a use whose head
+holds all the code computes, as 'forcedEach' does for a list. A
+synchronous exception while it is forced comes out 'Blamed' on this code,
+its subject and its place, unless code that this code called is blamed
+already: the innermost code keeps the blame. The step budget's
+'StepTimeout' is blamed in the same way. Any other asynchronous
 exception, such as a stack overflow, comes out as it came.
 -}
-call :: ConfigCode a -> (a -> b) -> b
-call (ConfigCode by code) use = mapException (blamedOn by) (use code)
+call :: Subject -> ConfigCode a -> (a -> b) -> b
+call subject (ConfigCode place code) use = mapException (blamedOn Blame{blameSubject = subject, blameLocation = place}) (use code)
 
 {- | The exception, blamed on the code unless it is blamed already, or
 asynchronous and not the step budget's.

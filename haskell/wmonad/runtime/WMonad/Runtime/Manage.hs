@@ -60,7 +60,7 @@ import Effectful (Eff, IOE, liftIO, (:>))
 import Effectful.Exception (try)
 import Effectful.State.Static.Local (State, modify, runState)
 import WMonad.Core (Config (configFaultBudget, configStepBudget), Effect (Focus, Raise, SetBorder, SetGeometry, WarpPointer), Event (Event), EventKind (OutputConnected, PointerClicked, PointerClickedOutput, PointerEntered, PointerEnteredOutput, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), answerWarp, commands, savedState, update)
-import WMonad.Core.Budget (faultBudgetDrops, faultBudgetWindow, stepBudgetMillis)
+import WMonad.Core.Budget (StepBudget, faultBudgetDrops, faultBudgetWindow, stepBudgetMillis)
 import WMonad.Core.ConfigCode (Blame (blameSubject), Blamed (Blamed, blamedBy, blamedCause), blame, subjectText, timedOut)
 import WMonad.Core.Layout (Point (Point, pointX, pointY), Rect (Rect, rectHeight, rectWidth, rectX, rectY))
 import WMonad.Core.Log (
@@ -68,7 +68,7 @@ import WMonad.Core.Log (
     Filter (Filter),
     Level (Debug, Error, Info, Trace, Warn),
     Location (Location, locationFile, locationLine),
-    LogRecord (recordFields, recordLevel, recordLocation, recordMessage, recordTarget),
+    LogRecord (LogRecord, recordFields, recordLevel, recordLocation, recordMessage, recordTarget),
     LogW,
     Threshold (Off, Through),
     Value (FlagValue, IntValue, TextValue, UIntValue, WindowValue),
@@ -89,11 +89,11 @@ import WMonad.Protocol.Generated.Outputs qualified as O
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Protocol.Generated.Windows qualified as W
 import WMonad.Protocol.Wire (Framed (frameType), Since (since), toBytes)
-import WMonad.Runtime.Diagnostic (Diagnostic (diagnosticCode), commandsOverBudget, commandsStep, commandsThrew, errorThrew, faultBudgetSpent, logRecordThrew, stepOverBudget, stepThrew)
+import WMonad.Runtime.Diagnostic (Diagnostic (diagnosticCode), commandsOverBudget, commandsStep, commandsThrew, errorThrew, faultBudgetSpent, logRecordOverBudget, logRecordThrew, stepOverBudget, stepThrew)
 import WMonad.Runtime.Faults (Counted (Counted, Spent), Faults, countDrop, noFaults, skips)
 import WMonad.Runtime.Frame (Frame (frameNumber), FrameError, encodeFrame, frameMessage, takeFrame)
 import WMonad.Runtime.Hello (Agreed (agreedMinor, agreedStart))
-import WMonad.Runtime.Log (cutToFit, forced, guardRecord)
+import WMonad.Runtime.Log (cutToFit, forced, guardRecordWithin)
 import WMonad.Runtime.LogQueue (LogQueue, Packing, Placement (InBatch, InNextBatch, NextCycle, TooBig), closeBatch, countDropped, emptyQueue, enqueue, place, pop, pushFront, recordBudget, startPacking, takeDropped)
 import WMonad.Runtime.Socket (WmSocket, offerBytes, receive, sendBytes)
 import WMonad.Runtime.StepTimer (Budgeted (Ended, PastBudget), StepTimer, withinBudget)
@@ -195,7 +195,7 @@ manage config serving cycleStart = do
     -- Every record of the cycle names it, so the compositor's log can show
     -- both sides of one cycle together.
     let cycleSeq = S.manageStartSeq cycleStart
-    (rest, pending) <- sendRecords generation (enqueue (map (Queued generation cycleSeq) (translated <> stepped <> saving <> gateRecords)) (servingLog serving))
+    (rest, pending) <- sendRecords (configStepBudget config) generation (enqueue (map (Queued generation cycleSeq) (translated <> stepped <> saving <> gateRecords)) (servingLog serving))
     pure serving{servingModel = model, servingLog = rest, servingSaved = saved, servingGateLogged = gatedLogged gated, servingFirst = False, servingFaults = faults, servingPending = pending}
 
 {- | A command as the gate weighs it: the minor of its variant, or, for a
@@ -272,19 +272,38 @@ queue with its count, none of it dropped, and the cycle sends no more.
 Each record names the cycle it was made in as its event id, even when it
 goes out in a later one. Each record that throws when forced gives a
 warning diagnostic at its place in the source, one for each place, oldest
-first, for the next answer: this answer has gone already.
+first, for the next answer: this answer has gone already. Each text of a
+record is forced under the step budget: a record whose text runs past it
+is dropped and counted, with a warning record and a warning diagnostic in
+its place.
 -}
-sendRecords :: forall es. (IOE :> es, WmSocket :> es) => Word64 -> LogQueue Queued -> Eff es (LogQueue Queued, [Diagnostic])
-sendRecords current waiting = fmap (nub . reverse) <$> runState [] (go startPacking Nothing [] waiting)
+sendRecords :: forall es. (StepTimer :> es, WmSocket :> es) => StepBudget -> Word64 -> LogQueue Queued -> Eff es (LogQueue Queued, [Diagnostic])
+sendRecords budget current waiting = fmap (nub . reverse) <$> runState [] (go startPacking Nothing [] waiting)
   where
     -- A batch is newest first, each record with its wire form.
     go :: Packing -> Maybe Word64 -> [(Queued, L.LogRecord)] -> LogQueue Queued -> Eff (State [Diagnostic] ': es) (LogQueue Queued)
     go packing generation batch queue = case pop queue of
         Nothing -> finish generation batch queue
         Just (queued, rest) -> do
-            (guarded, warning) <- liftIO (guardRecord (queuedRecord queued))
-            when (isJust warning) $ modify (logRecordThrew (wireLocation guarded) :)
-            fit packing generation batch rest (\record -> queued{queuedRecord = record}) (guarded : maybe [] pure warning)
+            guardedOrNot <- guardRecordWithin budget (queuedRecord queued)
+            case guardedOrNot of
+                Just (guarded, warning) -> do
+                    when (isJust warning) $ modify (logRecordThrew (wireLocation guarded) :)
+                    fit packing generation batch rest (\record -> queued{queuedRecord = record}) (guarded : maybe [] pure warning)
+                Nothing -> do
+                    let stopped = queuedRecord queued
+                    modify (logRecordOverBudget (wireLocation stopped) :)
+                    fit packing generation batch (countDropped 1 rest) (\record -> queued{queuedRecord = record}) [overBudgetRecord stopped]
+    -- The warning that stands in for a record whose text ran past the budget.
+    overBudgetRecord stopped =
+        LogRecord
+            Warn
+            (target "wm.log")
+            "a log record ran past the step budget when it was forced; it is dropped"
+            [ Field "target" (TextValue (targetText (recordTarget stopped)))
+            , Field "budget_ms" (UIntValue (fromIntegral (stepBudgetMillis budget)))
+            ]
+            (recordLocation stopped)
     -- The records of one queued record, each to be queued as `queued` says.
     fit :: Packing -> Maybe Word64 -> [(Queued, L.LogRecord)] -> LogQueue Queued -> (LogRecord -> Queued) -> [LogRecord] -> Eff (State [Diagnostic] ': es) (LogQueue Queued)
     fit packing generation batch queue queued = \case
@@ -483,7 +502,7 @@ stepName = \case
 
 {- | The step's model, every command and the spine of its record list
 evaluated, so a throw happens here. Each record's contents are forced
-later, by 'guardRecord'.
+later, by 'guardRecordWithin'.
 -}
 forceStep :: ((Model, [Effect]), [LogRecord]) -> IO ((Model, [Effect]), [LogRecord])
 forceStep ((model, effects), made) = do

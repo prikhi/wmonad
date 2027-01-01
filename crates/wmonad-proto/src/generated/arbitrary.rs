@@ -22,6 +22,13 @@ pub(crate) mod diagnostics {
             crate::generated::diagnostics::Code::StepOverBudget,
             crate::generated::diagnostics::Code::FaultBudgetSpent,
             crate::generated::diagnostics::Code::LogRecordThrew,
+            crate::generated::diagnostics::Code::BuildStepFailed,
+            crate::generated::diagnostics::Code::BuildLeftNoWm,
+            crate::generated::diagnostics::Code::BuildToolMissing,
+            crate::generated::diagnostics::Code::BuildCannotWrite,
+            crate::generated::diagnostics::Code::BuildNoResult,
+            crate::generated::diagnostics::Code::BuildDidNotStart,
+            crate::generated::diagnostics::Code::LogRecordOverBudget,
         ])
         .boxed()
     }
