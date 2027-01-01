@@ -26,7 +26,7 @@ import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
 import WMonad.Core (Config (configBorders, configFaultBudget, configFocusStyle, configLayouts, configStepBudget, configTags), Effect, Event (Event), EventKind (OutputConnected, PointerClicked, PointerClickedOutput, PointerEntered, PointerEnteredOutput, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), defaultConfig, savedState)
 import WMonad.Core.Budget (FaultBudgetError (FaultBudgetNoDrops, FaultBudgetNoWindow), StepBudget, StepBudgetError (StepBudgetZero), defaultFaultBudget, defaultStepBudget, faultBudget, faultBudgetDrops, faultBudgetWindow, stepBudget, stepBudgetMillis)
-import WMonad.Core.ConfigCode (Blame (Blame, blameLocation, blameSubject), Blamed (blamedBy), ChoiceKind (BordersChoice), StepTimeout (StepTimeout), Subject (ChoiceSubject, LayoutSubject), blame, timedOut)
+import WMonad.Core.ConfigCode (Blame (Blame, blameLocation, blameSubject), Blamed (blamedBy), ChoiceKind (BordersChoice), StepTimeout (StepTimeout), Subject (ChoiceSubject, LayoutSubject), timedOut)
 import WMonad.Core.Layout (Framing (Framing, framingAlone, framingFullscreen, framingOutputs), Rect (Rect), Shape (Tiles), borders, bordersName, bordersPick, layout, mkLayoutName)
 import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Debug, Warn), LogRecord (LogRecord, recordFields, recordLevel, recordMessage, recordTarget), Threshold (Off, Through), Value (TextValue, UIntValue, WindowValue), runLogW, targetText)
 import WMonad.Core.Log qualified as CoreLog
@@ -50,9 +50,10 @@ import WMonad.Runtime.Manage (Gated (gatedKept, gatedLogged), ServeEnd (BadFrame
 import WMonad.Runtime.Run (chunkBudget, replySlots)
 import WMonad.Runtime.Socket (Chunks, newChunks, newReplies, offerChunk, repliesQueue, runQueuedSocket, runScriptedSocket, runScriptedSocketWithRoom)
 import WMonad.Runtime.StepTimer (Budgeted (Ended, PastBudget), budgetMicros, runStepsAs, runStepsTaking, withinBudget)
-import WMonad.Test (madeAt, outputNamed, plainProps, runUnlogged, tagNamed, valid, window)
+import WMonad.Test (blamedOf, madeAt, outputNamed, plainProps, runUnlogged, tagNamed, valid, window)
 import WMonad.Test.Deadline (withinDeadline)
 import WMonad.Test.FakeCompositor (WmFrame (WmBatch, WmFinish), wmFrame)
+import WMonad.Test.Model (withBordersPick)
 import WMonad.Test.Session (changed, closed, connected, opened, screen, sessionStart)
 
 tests :: TestTree
@@ -360,7 +361,7 @@ crowdThrows = crowdedBorders (const throwsWhenForced)
 pick runs @crowded@ once a second window shares the screen.
 -}
 crowdedBorders :: (Framing -> Bool) -> Config
-crowdedBorders crowded = defaultConfig{configBorders = borders (bordersName (configBorders defaultConfig)) (\framing -> framingAlone framing || crowded framing)}
+crowdedBorders crowded = withBordersPick (\framing -> framingAlone framing || crowded framing)
 
 {- | What a throw of the config's borders blames once a second window
 shares the screen: the borders choice, made in 'crowdedBorders'. The
@@ -368,8 +369,8 @@ borders must throw there.
 -}
 crowdBlame :: (HasCallStack) => Config -> IO Blame
 crowdBlame config = do
-    thrown <- try (evaluate (bordersPick (configBorders config) Framing{framingAlone = False, framingOutputs = 1, framingFullscreen = False}))
-    fmap blamedBy (assertJust "the blame of the crowded borders' throw" (either (blame :: SomeException -> Maybe Blamed) (const Nothing) thrown))
+    thrown <- blamedOf (bordersPick (configBorders config) Framing{framingAlone = False, framingOutputs = 1, framingFullscreen = False}) (`seq` ())
+    blamedBy <$> assertJust "the blame of the crowded borders' throw" thrown
 
 coreRecords :: Assertion
 coreRecords = do
@@ -799,8 +800,8 @@ framesUntil queue n = go []
             _ -> go (frame : taken)
 
 -- | A step budget of this many milliseconds, one or more.
-budgetOf :: Word32 -> StepBudget
-budgetOf = either (error . show) id . stepBudget
+budgetOf :: (HasCallStack) => Word32 -> StepBudget
+budgetOf = valid . stepBudget
 
 {- | The second window's opening passes its budget in the borders' config
 code. The step is dropped as past its budget, not as a throw, and names
