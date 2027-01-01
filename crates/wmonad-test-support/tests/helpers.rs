@@ -37,8 +37,8 @@ use wmonad_test_support::control::{Control, Fixture, WatchedRuntime};
 use wmonad_test_support::fs::{held_fifo, make_dir, make_fifo, mode, watch_folder};
 use wmonad_test_support::keys::{A, ENTER, Key, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
 use wmonad_test_support::process::{
-    Running, SignalRead, TEST_TZ, blocked_in, cleared_command, polling, signal_read, status_mask,
-    this_thread, timespec,
+    Running, SignalRead, TEST_TZ, blocked_in, cleared_command, polling, readable, signal_read,
+    status_mask, this_thread, timespec,
 };
 use wmonad_test_support::socket::{
     check_socket_path, connect_at, listen_at, short_temp_dir, socket_path_too_long,
@@ -657,6 +657,7 @@ fn waits_binary_connect_waiting_returns_a_client_of_a_compositor_that_answers() 
 
 /// A headless compositor on a thread of its own that answers the one
 /// client its Wayland socket takes, until the test pauses or stops it.
+/// It turns its loop only once the client has sent something.
 struct HeadlessPeer {
     /// The scratch folder, kept so that the socket's path stays.
     _dir: TempDir,
@@ -679,6 +680,14 @@ enum PeerOrder {
 
 impl HeadlessPeer {
     fn start() -> Self {
+        Self::answering_after(Duration::ZERO)
+    }
+
+    /// A peer that reads what the client sends only `delay` after it
+    /// arrives, so that each round trip takes at least `delay`. The delay
+    /// is real time, as the client's deadlines it is tested against are;
+    /// a loaded machine only makes the answers later.
+    fn answering_after(delay: Duration) -> Self {
         let dir = short_temp_dir();
         let path = dir.path().join("wayland.sock");
         let listener = assert_ok!("the listening socket", listen_at(&path));
@@ -687,9 +696,13 @@ impl HeadlessPeer {
         let server = std::thread::spawn(move || {
             let mut headless = assert_ok!("a headless compositor", Headless::new(1));
             let (stream, _) = assert_ok!("the client's connection", listener.accept());
+            let watched = assert_ok!("the client's socket watched", stream.try_clone());
             let _inserted = assert_ok!("the client taken", headless.insert_client(stream));
             loop {
-                match heard.try_recv() {
+                // Each turn polls briefly, so that an order is heard soon.
+                let arrived = readable(&watched, Duration::from_millis(10));
+                let wait = if arrived { delay } else { Duration::ZERO };
+                match heard.recv_timeout(wait) {
                     Ok(PeerOrder::Pause) => {
                         held.send(()).unwrap_or_default();
                         // The compositor and the connection stay until the
@@ -697,10 +710,12 @@ impl HeadlessPeer {
                         let _next = heard.recv();
                         return;
                     }
-                    Ok(PeerOrder::Stop) | Err(mpsc::TryRecvError::Disconnected) => return,
-                    Err(mpsc::TryRecvError::Empty) => {}
+                    Ok(PeerOrder::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
                 }
-                assert_ok!("the compositor's dispatch", headless.dispatch());
+                if arrived {
+                    assert_ok!("the compositor's dispatch", headless.dispatch());
+                }
             }
         });
         Self {
@@ -791,17 +806,67 @@ fn unanswered_window_open_failure(binary: &mut Binary) -> String {
     let peer = HeadlessPeer::start();
     let mut client = Client::connect_to_waiting(&peer.path, Duration::from_secs(10));
     peer.pause();
-    let message = panic_text(panic::catch_unwind(panic::AssertUnwindSafe(|| {
+    let message = window_open_failure(binary, &mut client, Duration::from_millis(50));
+    peer.stop();
+    message
+}
+
+/// What `binary.with_failure_report` failed with around a window open by
+/// `client` that waits up to `wait`.
+#[track_caller]
+fn window_open_failure(binary: &mut Binary, client: &mut Client, wait: Duration) -> String {
+    panic_text(panic::catch_unwind(panic::AssertUnwindSafe(|| {
         binary.with_failure_report(
             Duration::from_millis(200),
             || "windows open: 0".to_owned(),
             || {
-                let _window = client.open_drawn_window((640, 480), Duration::from_millis(50));
+                let _window = client.open_drawn_window((640, 480), wait);
             },
         );
-    })));
+    })))
+}
+
+/// The wait of a window open on a [`HeadlessPeer`] that answers each
+/// round trip [`SLOW_ANSWER`] late.
+const SLOW_OPEN: Duration = Duration::from_secs(3);
+
+/// How late the slow peer answers: the open's first round trip well
+/// inside [`SLOW_OPEN`], its second only past it, though well inside a
+/// second wait as long.
+const SLOW_ANSWER: Duration = Duration::from_millis(1800);
+
+#[test]
+fn waits_a_window_open_s_two_round_trips_share_its_one_deadline() {
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "echo slow-open-still-here >&2; exec sleep 60"]);
+    });
+    let peer = HeadlessPeer::answering_after(SLOW_ANSWER);
+    let mut client = Client::connect_to_waiting(&peer.path, Duration::from_secs(10));
+    let message = window_open_failure(&mut binary, &mut client, SLOW_OPEN);
     peer.stop();
-    message
+    drop(client);
+    assert_contains!(
+        "the failure's message",
+        "the window open's second round trip, for its first buffer, waited to the open's deadline of 3s; frames seen: 0",
+        &message
+    );
+    assert_contains!("the failure's message", "slow-open-still-here", &message);
+}
+
+#[test]
+fn waits_a_window_open_a_slow_peer_answers_within_its_wait_is_configured() {
+    let peer = HeadlessPeer::answering_after(SLOW_ANSWER);
+    let mut client = Client::connect_to_waiting(&peer.path, Duration::from_secs(10));
+    let _window = client.open_drawn_window((640, 480), SLOW_OPEN * 3);
+    let configures = client.seen().sizes.len();
+    peer.stop();
+    drop(client);
+    assert_that(
+        &hint!("the configures heard by the open's end"),
+        &hint!("one or more"),
+        &configures,
+        |count| *count > 0,
+    );
 }
 
 #[test]
