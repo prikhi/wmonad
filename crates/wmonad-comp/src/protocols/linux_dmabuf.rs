@@ -391,7 +391,7 @@ mod tests {
         let detail_non_text = assert_matches!(
             "the non-text stat reason carries the error's text",
             reason_non_text,
-            FallbackReason::StatFailed(detail) => detail
+            FallbackReason::StatFailed(detail_text) => detail_text
         );
         assert!(
             !detail_non_text.is_empty(),
