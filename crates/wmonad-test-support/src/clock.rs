@@ -17,17 +17,18 @@ pub use wmonad_comp::clock::RealDeadline;
 ///
 /// With a failed wait's exit wait after it, at most [`EXIT_RESERVE`],
 /// they end below the 30 s after which nextest ends a `waits_` test
-/// (`.config/nextest.toml`), so a stall fails with the test's own
-/// message.
+/// (`.config/nextest.toml`). So a stall in a wait that takes its time
+/// from the budget fails with the test's own message. A call that blocks
+/// with no deadline of its own is not bounded by it.
 pub const WAITS_BUDGET: Duration = Duration::from_secs(22);
 
 /// The longest wait for a compositor to exit and say why after a wait
 /// that failed ([`Budget::exit`]).
 pub const EXIT_RESERVE: Duration = Duration::from_secs(6);
 
-/// One deadline for all the waits of a test: each wait takes what it
-/// asks for, cut to what is left, so the waits end within
-/// [`WAITS_BUDGET`] together, however long each one takes.
+/// One deadline for the waits of a test that take their time from it.
+/// Each such wait gets what it asks for, cut to what is left. So those
+/// waits end within [`WAITS_BUDGET`] together.
 #[derive(Clone, Copy, Debug)]
 pub struct Budget {
     deadline: RealDeadline,

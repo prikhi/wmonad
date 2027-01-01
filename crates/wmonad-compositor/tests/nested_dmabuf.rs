@@ -14,9 +14,9 @@ use wmonad_test_support::xvfb::Xvfb;
 
 /// How long a start or a reply may take: far above what each takes.
 /// Each wait with a deadline is cut to what is left of the test's
-/// [`Budget`], so those waits together, and the exit wait after a failed
-/// one, end below the harness's 30 s for a `waits_` test. A Wayland
-/// round trip has no deadline and blocks until it returns.
+/// [`Budget`]. Those waits and the exit wait after a failed one end below
+/// the harness's 30 s for a `waits_` test. A `Client::roundtrip` after
+/// the connection has no deadline and blocks until it returns.
 const WAIT: Duration = Duration::from_secs(10);
 
 /// How long a compositor whose wait failed may take to exit and say why,
