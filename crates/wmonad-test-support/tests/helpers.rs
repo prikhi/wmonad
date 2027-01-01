@@ -703,7 +703,7 @@ fn waits_a_client_from_a_socket_has_seen_no_frames() {
 }
 
 #[test]
-fn a_client_from_a_socket_names_its_pump_failure_at_the_test_s_line() {
+fn waits_a_client_from_a_socket_names_its_pump_failure_at_the_test_s_line() {
     let (_headless, client_end) = socket_client();
     let here = line!();
     let Caught { outcome, place } = catching_place(|| {
@@ -722,7 +722,7 @@ fn a_client_from_a_socket_names_its_pump_failure_at_the_test_s_line() {
 }
 
 #[test]
-fn a_client_from_a_socket_names_a_flush_failure() {
+fn waits_a_client_from_a_socket_names_a_flush_failure() {
     let (server, client_end) = UnixStream::pair().expect("a socket pair");
     drop(server);
     let outcome = panic::catch_unwind(panic::AssertUnwindSafe(|| {
