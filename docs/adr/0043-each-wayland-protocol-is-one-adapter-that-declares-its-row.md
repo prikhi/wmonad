@@ -135,9 +135,9 @@ supported protocols is drawn from the rows once the docs site exists
 wmonad advertises the newest version Smithay implements. Where that
 version needs something a backend cannot give, the backend offers the
 newest version it can give and logs why. For linux-dmabuf that version
-is 3. Smithay fixes most
-versions in its code, so wmonad can lower one only where a constructor
-takes a version. It can never offer more than Smithay implements.
+is 3. Smithay fixes most versions in its code, so wmonad can lower one
+only where a constructor takes a version. It can never offer more than
+Smithay implements.
 
 Removing a global, or lowering its version, breaks the clients that bound
 it. So each such change is an issue of its own.
