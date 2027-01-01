@@ -4,9 +4,11 @@
 //! `just gen` reads the header that the dev shell names in
 //! [`HEADER_VAR`]. Each `#define XKB_KEY_` line becomes an `xK_` name, an
 //! entry of the table that `parseKey` reads and an equation of the type
-//! family that `key` checks its string with, all in one module of
-//! `wmonad:core`. The test suite gets every name in each form of a key, so
-//! a test holds the two parsers to the same list.
+//! family that `key` checks its string with, in `wmonad:core`. The table
+//! and the type family are in one module, which re-exports the `xK_`
+//! names from modules of [`PART_SIZE`] names each. The test suite gets
+//! every name in each form of a key, so a test holds the two parsers to
+//! the same list.
 
 use std::fmt::Write as _;
 use std::sync::LazyLock;
@@ -23,6 +25,15 @@ pub(crate) const HEADER_VAR: &str = "WMONAD_XKB_KEYSYMS";
 
 /// The generated core module, from the repository root.
 pub(crate) const CORE_OUT: &str = "haskell/wmonad/core/WMonad/Core/Keysyms.hs";
+
+/// The folder of the generated modules that hold the `xK_` names, from
+/// the repository root.
+pub(crate) const PARTS_OUT: &str = "haskell/wmonad/core/WMonad/Core/Keysyms";
+
+/// The most `xK_` names in one generated module. hlint's time on a module
+/// grows with the square of its top-level definitions: the header's 2638
+/// names took hlint 19.6 s in one module and 3.0 s in 11 (2027-01-01).
+pub(crate) const PART_SIZE: usize = 256;
 
 /// The generated test module, from the repository root.
 pub(crate) const TEST_OUT: &str = "haskell/wmonad/test/WMonad/Test/Keysyms.hs";
@@ -150,19 +161,67 @@ fn notices(header: &Header) -> String {
     text
 }
 
-/// The core module: the `xK_` names, the table of names and the type
-/// family of names.
+/// The name of the module that holds the `xK_` names of part `index`,
+/// from 0: `Part01` for the first.
+fn part_name(index: usize) -> String {
+    format!("Part{:02}", index + 1)
+}
+
+/// The modules that hold the `xK_` names, [`PART_SIZE`] names each, in
+/// the header's order. Each file's name is its name in [`PARTS_OUT`].
+pub(crate) fn emit_parts(header: &Header) -> Vec<File> {
+    header
+        .keysyms
+        .chunks(PART_SIZE)
+        .enumerate()
+        .map(|(index, keysyms)| {
+            let name = part_name(index);
+            let mut text = notices(header);
+            writeln!(
+                text,
+                "-- The names are xK_ and the keysym's name, as in xmonad, not camel case.\n{{- HLINT ignore \"Use camelCase\" -}}\n\n{{- | The @xK_@ names of xkbcommon's keysyms {} to {}, in the order\nof libxkbcommon's @xkbcommon-keysyms.h@. \"WMonad.Core.Keysyms\"\nre-exports them.\n\nWritten by just gen. Do not edit: run it again.\n-}}\nmodule WMonad.Core.Keysyms.{name} (",
+                index * PART_SIZE + 1,
+                index * PART_SIZE + keysyms.len()
+            )
+            .unwrap_or_default();
+            for k in keysyms {
+                writeln!(text, "    xK_{},", k.name).unwrap_or_default();
+            }
+            text.push_str(") where\n\nimport WMonad.Core.Keysym (Keysym (Keysym))\n");
+            for k in keysyms {
+                write!(
+                    text,
+                    "\n-- | The keysym @{}@.\nxK_{} :: Keysym\nxK_{} = Keysym 0x{:x}\n",
+                    k.name, k.name, k.name, k.value
+                )
+                .unwrap_or_default();
+            }
+            File {
+                name: format!("{name}.hs"),
+                text,
+            }
+        })
+        .collect()
+}
+
+/// The core module: the table of names and the type family of names,
+/// with the `xK_` names of every part.
 pub(crate) fn emit_core(header: &Header) -> File {
     let keysyms = &header.keysyms;
+    let parts = keysyms.len().div_ceil(PART_SIZE);
     let mut text = notices(header);
     text.push_str(
-        "{-# LANGUAGE OverloadedStrings #-}\n{-# LANGUAGE TypeFamilies #-}\n\n-- The names are xK_ and the keysym's name, as in xmonad, not camel case.\n{- HLINT ignore \"Use camelCase\" -}\n\n{- | The keysyms of xkbcommon, generated from libxkbcommon's\n@xkbcommon-keysyms.h@. The names are libxkbcommon's data, under the\nnotices at the top of this file (THIRD_PARTY.md).\n\nWritten by just gen. Do not edit: run it again.\n-}\nmodule WMonad.Core.Keysyms (\n    -- * Names\n    keysymNames,\n    KeysymNamed,\n\n    -- * Keysyms\n",
+        "{-# LANGUAGE OverloadedStrings #-}\n{-# LANGUAGE TypeFamilies #-}\n-- The parts' xK_ names are thousands of generated names, so this module\n-- imports them whole, with no list, to export them whole.\n{-# OPTIONS_GHC -Wno-missing-import-lists #-}\n\n{- | The keysyms of xkbcommon, generated from libxkbcommon's\n@xkbcommon-keysyms.h@. The names are libxkbcommon's data, under the\nnotices at the top of this file (THIRD_PARTY.md).\n\nWritten by just gen. Do not edit: run it again.\n-}\nmodule WMonad.Core.Keysyms (\n    -- * Names\n    keysymNames,\n    KeysymNamed,\n\n    -- * Keysyms\n",
     );
-    for k in keysyms {
-        writeln!(text, "    xK_{},", k.name).unwrap_or_default();
+    for index in 0..parts {
+        writeln!(text, "    module WMonad.Core.Keysyms.{},", part_name(index)).unwrap_or_default();
+    }
+    text.push_str(") where\n\nimport Data.Text (Text)\nimport GHC.TypeLits (Natural, Symbol)\nimport WMonad.Core.Keysym (Keysym (Keysym))\n");
+    for index in 0..parts {
+        writeln!(text, "import WMonad.Core.Keysyms.{}", part_name(index)).unwrap_or_default();
     }
     text.push_str(
-        ") where\n\nimport Data.Text (Text)\nimport GHC.TypeLits (Natural, Symbol)\nimport WMonad.Core.Keysym (Keysym (Keysym))\n\n-- | Each keysym name of xkbcommon with its keysym, in the header's order.\nkeysymNames :: [(Text, Keysym)]\nkeysymNames =\n",
+        "\n-- | Each keysym name of xkbcommon with its keysym, in the header's order.\nkeysymNames :: [(Text, Keysym)]\nkeysymNames =\n",
     );
     for (i, k) in keysyms.iter().enumerate() {
         let lead = if i == 0 { "    [" } else { "    ," };
@@ -175,14 +234,6 @@ pub(crate) fn emit_core(header: &Header) -> File {
         writeln!(text, "    KeysymNamed \"{}\" = 'Just {}", k.name, k.value).unwrap_or_default();
     }
     text.push_str("    KeysymNamed _ = 'Nothing\n");
-    for k in keysyms {
-        write!(
-            text,
-            "\n-- | The keysym @{}@.\nxK_{} :: Keysym\nxK_{} = Keysym 0x{:x}\n",
-            k.name, k.name, k.name, k.value
-        )
-        .unwrap_or_default();
-    }
     File {
         name: CORE_OUT.to_owned(),
         text,
@@ -228,7 +279,7 @@ fn written(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use test_assert::assert_matches;
+    use test_assert::{assert_matches, assert_that};
 
     use super::*;
 
@@ -338,6 +389,53 @@ mod tests {
     #[test]
     fn the_core_module_holds_each_keysym_in_each_of_its_forms() {
         insta::assert_snapshot!("Keysyms.hs", emit_core(&sample()).text);
+    }
+
+    #[test]
+    fn the_part_module_holds_the_xk_names_of_its_keysyms() {
+        insta::assert_snapshot!("KeysymsPart01.hs", emit_parts(&sample())[0].text);
+    }
+
+    #[test]
+    fn the_names_are_split_into_parts_of_at_most_part_size() {
+        let header = Header {
+            keysyms: (0..=2 * PART_SIZE)
+                .map(|i| keysym(&format!("k{i}"), u32::try_from(i).unwrap()))
+                .collect(),
+            notices: Vec::new(),
+        };
+        let parts = emit_parts(&header);
+        let names: Vec<&str> = parts.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Part01.hs", "Part02.hs", "Part03.hs"]);
+        let defined = |text: &str| {
+            text.lines()
+                .filter(|l| l.starts_with("xK_") && l.contains(" = "))
+                .count()
+        };
+        let sizes: Vec<usize> = parts.iter().map(|p| defined(&p.text)).collect();
+        assert_eq!(sizes, [PART_SIZE, PART_SIZE, 1]);
+        assert_that!(
+            "the third part",
+            "the last keysym, and no other",
+            &parts[2].text,
+            |text| {
+                text.contains(&format!("xK_k{} = Keysym", 2 * PART_SIZE))
+                    && !text.contains(&format!("xK_k{} = ", 2 * PART_SIZE - 1))
+            }
+        );
+        let core = emit_core(&header).text;
+        assert_eq!(defined(&core), 0);
+        for part in ["Part01", "Part02", "Part03"] {
+            assert_that!(
+                "the core module",
+                "a module that re-exports each part",
+                &core,
+                |text| {
+                    text.contains(&format!("    module WMonad.Core.Keysyms.{part},"))
+                        && text.contains(&format!("import WMonad.Core.Keysyms.{part}\n"))
+                }
+            );
+        }
     }
 
     #[test]

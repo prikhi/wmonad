@@ -18,5 +18,6 @@ composit = "composit"
 extend-exclude = [
   "COPYING",
   "haskell/wmonad/core/WMonad/Core/Keysyms.hs",
+  "haskell/wmonad/core/WMonad/Core/Keysyms/",
   "haskell/wmonad/test/WMonad/Test/Keysyms.hs",
 ]

@@ -244,6 +244,11 @@ pub(crate) fn run(root: &Path, header: Option<&Path>, runner: &dyn Runner) -> Re
         ));
     }
     write_folder(&root.join(HASKELL_GEN_OUT), &gens, &fourmolu)?;
+    write_folder(
+        &root.join(keysyms::PARTS_OUT),
+        &keysyms::emit_parts(&keysyms),
+        &fourmolu,
+    )?;
     for file in [keysyms::emit_core(&keysyms), keysyms::emit_test(&keysyms)] {
         let path = root.join(&file.name);
         if let Some(dir) = path.parent() {
@@ -489,6 +494,7 @@ mod tests {
                 .join("haskell/wmonad/test/WMonad/Protocol/Gen/Generated.hs"),
             dir.path()
                 .join("haskell/wmonad/test/WMonad/Protocol/Gen/Fixture.hs"),
+            dir.path().join(keysyms::PARTS_OUT).join("Part01.hs"),
             dir.path().join(keysyms::CORE_OUT),
             dir.path().join(keysyms::TEST_OUT),
         ];
@@ -508,8 +514,8 @@ mod tests {
         let runner = formatters();
         run(dir.path(), Some(&header(dir.path())), &runner).unwrap();
         let dirs: Vec<PathBuf> = runner.calls().into_iter().map(|call| call.dir).collect();
-        assert_len!("the formatter calls", 18, &dirs);
-        assert_eq!(dirs, vec![dir.path().to_path_buf(); 18]);
+        assert_len!("the formatter calls", 19, &dirs);
+        assert_eq!(dirs, vec![dir.path().to_path_buf(); 19]);
     }
 
     #[test]
