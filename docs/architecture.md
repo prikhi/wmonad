@@ -1080,41 +1080,56 @@ Around the core sits a small IO shell. It works like this:
 1. A reader thread fills a queue.
 2. The loop folds one batch through `update`.
 3. A guard forces each step under `try` and under the config's step
-   budget, `configStepBudget`, 50 ms by default. A step that throws or
-   passes its budget in the config code of a layout or named choice runs
-   once more, with that code's stand-in in its place: the stock `tall`
-   layout for a layout, and the default config's choice of that kind for
-   a choice. So a window whose opening failed still opens and tiles. The
-   error diagnostic names the code, where the config made it, and the
-   stand-in that ran, as the next paragraphs say. Its subject names the
-   code and where it runs, a layout's place and tag, so that the ring of
-   section 9 keeps each slot's diagnostics apart. When that run fails in
-   another slot's code, the failure blames and counts that code, and the
-   step runs again with that slot's stand-in added too. Each slot is added
-   once, so a step runs at most once more for each slot it reaches. Each
-   run of a step, the reruns with stand-ins included, gets a step budget
-   of its own. So does the forcing of the text of the error that a run
-   throws. So a run that throws can take twice the budget, and a step can
-   take its number of runs times twice the budget. Any
-   other step that throws or passes its budget is discarded instead of
-   half-applied, with an error diagnostic that names the step in the
-   cycle's answer. So is a step whose run fails in a stand-in's own code,
-   which blames no config code. A choice that a command takes,
-   such as a `RatioEdge`, has no stand-in yet, since no step runs a
-   command before the bindings (#51): its failure drops the step and
-   counts for no slot.
+   budget, `configStepBudget`, 50 ms by default. When a step fails in
+   config code, the code of a layout or named choice (see below), the
+   guard tries the step again. Stock code is what replaces config code
+   then: the stock `tall` layout for a layout, and the default config's
+   choice of the same kind for a choice. The guard takes one of two ways,
+   by how the code failed:
+
+   - After a throw, the step runs again with stock code in the place of
+     the code that threw, and of no other code. When that attempt throws
+     in the code of another layout or choice, the throw blames and counts
+     that code, and the step runs again with that code replaced too. Each
+     code is replaced once, so a step runs at most once more for each code
+     that throws in it.
+   - After the first time the step runs past its budget in config code,
+     the step runs once more with the stock config: stock code in the
+     place of each layout, on each tag, and of each choice. Only the code
+     that ran past the budget counts the failure. Code replaced without a
+     failure of its own counts nothing. That attempt runs only the
+     library's code, so the step stays near one budget, under the
+     compositor's soft deadline of 100 ms (section 2.4).
+
+   So a window whose opening failed still opens and tiles. The error
+   diagnostic names the code, where the config made it, and what ran in
+   its place, as the next paragraphs say. Its subject names the code and
+   where it runs, a layout's place and tag, so that the ring of section 9
+   keeps the diagnostics of each place apart. Each attempt at a step gets
+   a step budget of its own. So does the forcing of the text of the error
+   that an attempt throws. So an attempt that throws can take twice the
+   budget, and a step can take its number of attempts times twice the
+   budget. Any other step that throws or passes its budget is discarded
+   instead of half-applied, with an error diagnostic that names the step
+   in the cycle's answer. So is a step whose attempt fails in stock code,
+   which blames no config code. A choice that a command takes, such as a
+   `RatioEdge`, has no stock code yet, since no step runs a command
+   before the bindings (#51). The WM runs it as it is, in the attempt
+   with the stock config too, and its failure drops the step and counts
+   nothing.
 
    The config's fault budget, `configFaultBudget`, counts the failures of
-   each slot, 10 in 60 s by default, throws and runs past the budget
-   apart. A slot is where config code runs: a layout at its place in the
-   config's list of layouts on one tag, or the config's choice of one
-   kind. The core gives a layout's throw its slot where it runs the
-   layout, so two layouts that share a name never share a budget. The
-   failure that spends a budget sends one warning and quarantines the
-   slot. The warning's subject names the kind of failure and the slot, so
-   the ring keeps a slot's two kinds of quarantine apart. Each step after
-   that failure runs with the stand-in in the slot's place, and never runs
-   the slot's code. A quarantine for throws ends when the
+   config code by where the code runs, 10 in 60 s by default, throws and
+   runs past the budget apart. For a layout, that is the layout at its
+   place in the config's list of layouts on one tag. For a choice, it is
+   the config's choice of one kind. The core records a layout's place
+   where it runs the layout, so two layouts that share a name never share
+   a budget. The failure that spends a budget sends one warning and
+   quarantines that code where it runs. The warning's subject names the
+   kind of failure, the code and where it runs, so the ring keeps the two
+   kinds of quarantine of one code apart. Each step after that failure
+   runs the stock code in its place, and never runs the quarantined code.
+   A quarantine for throws ends when the
    WM restarts, since pure code throws again on the same input. It is also
    to end when the user picks that layout on that tag again: the guard's
    `layoutPicked` ends it, and the layout bindings (#51) are to call it. A
@@ -1151,7 +1166,7 @@ the blame. The step budget's timer throws the step an exception of its
 own, `StepTimeout`, asynchronous as a timeout is, and `call` blames it
 as it blames a throw. So a loop in config code is past its budget and
 names its layout or choice, and it counts toward the fault budget of the
-code's slot. Any other asynchronous exception, such as a stack overflow,
+code where it runs. Any other asynchronous exception, such as a stack overflow,
 passes through unblamed. The timer knows its step's exception by the
 step's number it carries, blamed or not, and the guard reads the blame
 of a throw with `blame`.
@@ -1166,8 +1181,11 @@ The step timer, the `StepTimer` effect, is the WM's one clock: the WM's
 times come from the compositor. Its IO interpreter is the one place the
 WM waits on real time. A test of the guard runs every step as a step of a
 number it knows, and throws that step's `StepTimeout` itself, so it
-waits on no clock. One run test, `timerStopsLoop`, runs the real timer:
-its WM loops in a layout that nothing else can end, so the timer firing is
+waits on no clock. Another double gives each step in turn the outcome
+that a test's script says, so a test can stop the attempt with the stock
+config too, whose code never loops. One run test, `timerStopsLoop`, runs
+the real timer: its WM loops in a layout that nothing else can end, so
+the timer firing is
 the one thing that can answer, and the test's deadline bounds the wait.
 The run tests' other WMs have a step budget of an hour, so a stall of a
 busy machine drops none of their steps. That the exception stops a loop
@@ -1177,7 +1195,7 @@ behavior, which a spike showed and no test repeats.
 The log guard forces each text of a log record under the step budget
 too, when the record's turn to be sent comes. A text that throws becomes
 `<log message threw>`, as logging.md says. A record whose text runs past
-the budget is dropped whole and counted, as a step with no stand-in is.
+the budget is dropped whole and counted, as a step with no stock code is.
 A warning record and a warning diagnostic, `WMONAD-0014`, come in the
 next answer. Each
 text gets a budget of its own.
