@@ -117,6 +117,13 @@ gen:
 # compositor logs. From another terminal in the dev shell, `just log`
 # reads the session's log and `just msg` sends it requests.
 #
+# When the kernel runs NVIDIA's driver, the compositor runs under nixGL's
+# wrapper for that driver version (nix/nixgl.nix), so it draws on the GPU.
+# The first run for a version downloads NVIDIA's installer.
+# WMONAD_NESTED_GL=mesa skips the wrapper and draws with the dev shell's
+# Mesa, which is the software renderer on NVIDIA. Other GPUs draw with
+# that Mesa, the host GPU's own driver.
+#
 # Run wmonad nested in a window on your X11 session, with mod Super+Alt.
 nested MOD="":
     #!/usr/bin/env bash
@@ -125,7 +132,64 @@ nested MOD="":
     if [[ -n $mod ]]; then
         export WMONAD_NESTED_MOD=$mod
     fi
-    exec {{ just_executable() }} _trial wmonad --nested
+    gl=${WMONAD_NESTED_GL:-auto}
+    wrapper=()
+    case $gl in
+        auto)
+            if [[ -e /proc/driver/nvidia/version ]]; then
+                nixgl=$({{ just_executable() }} _nixgl-nvidia)
+                wrapper=("$nixgl")
+            fi
+            ;;
+        mesa) ;;
+        *)
+            echo "just nested: WMONAD_NESTED_GL is '$gl'. Set it to auto or mesa, or unset it." >&2
+            exit 2
+            ;;
+    esac
+    exec {{ just_executable() }} _trial "${wrapper[@]}" wmonad --nested
+
+# Builds nixGL's wrapper for the NVIDIA driver version the kernel runs, and
+# prints its path. It learns the installer's hash once for each version,
+# and keeps it and a link to the wrapper in ~/.cache/wmonad/nvidia-driver,
+# or under XDG_CACHE_HOME.
+[private]
+_nixgl-nvidia:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fail() {
+        echo "just nested: $1. Set WMONAD_NESTED_GL=mesa to draw with Mesa's software renderer instead." >&2
+        exit 1
+    }
+    # The version stands between two spaces on each side, as in "Kernel
+    # Module  550.54.14  " and in the open module's "Module for x86_64
+    # 620.70.06  ". nixGL's own pattern, "Module  ", misses the second.
+    version=$(sed -nE '1s/.*  ([0-9]+\.[0-9]+(\.[0-9]+)?)  .*/\1/p' /proc/driver/nvidia/version)
+    [[ -n $version ]] || fail "found no driver version in /proc/driver/nvidia/version"
+    cache=${XDG_CACHE_HOME:-$HOME/.cache}/wmonad/nvidia-driver
+    driver=$cache/$version.json
+    if [[ ! -s $driver ]]; then
+        mkdir -p "$cache"
+        printf '{"version":"%s"}\n' "$version" >"$cache/$version-version.json"
+        url=$(nix eval --raw .#nixgl-nvidia-installer-url \
+            --override-input nvidia-driver "path:$cache/$version-version.json") ||
+            fail "could not read nixGL's installer URL for driver $version"
+        echo "just nested: downloading NVIDIA's $version installer once, for nixGL." >&2
+        hash=$(nix-prefetch-url --type sha256 "$url") || fail "could not download $url"
+        printf '{"version":"%s","hash":"%s"}\n' "$version" "$hash" >"$driver.new"
+        mv "$driver.new" "$driver"
+    fi
+    # The link keeps the wrapper from the store's garbage collection.
+    nix build --out-link "$cache/$version-nixgl" .#nixgl-nvidia \
+        --override-input nvidia-driver "path:$driver" ||
+        fail "could not build nixGL's wrapper for driver $version (if NVIDIA changed its installer, remove $driver to learn its hash again)"
+    # A wrapper for an older driver version is of no more use.
+    for link in "$cache"/*-nixgl; do
+        [[ $link == "$cache/$version-nixgl" ]] || rm -f "$link"
+    done
+    # The store path, not the link, which a run from another checkout can
+    # point elsewhere while this one builds.
+    echo "$(readlink -f "$cache/$version-nixgl")/bin/nixGLNvidia-$version"
 
 # `wmonad log` is the compositor's own `log`, so this runs the compositor
 # that `just nested` built, with every argument, such as `--follow` or
