@@ -278,6 +278,9 @@ struct State<D: 'static> {
     builds: u64,
     /// The home folder, which a diagnostic shows as `~`.
     home: Option<OsString>,
+    /// The session's restart chord as the last request gave it, which a
+    /// diagnostic names, or none when the session has none to show.
+    restart: Option<String>,
 }
 
 /// Whether a build's child is reaped.
@@ -332,6 +335,7 @@ impl<D: 'static> Rebuild<D> {
                 again: false,
                 builds: 0,
                 home,
+                restart: None,
             }),
             restart: RefCell::new(Box::new(ended)),
         }))
@@ -345,10 +349,13 @@ impl<D: 'static> Rebuild<D> {
 
     /// Build the config, then restart the WM with what built. While a
     /// build runs, `busy` says what this request does. A build that
-    /// cannot start gives its diagnostic, for the caller to raise.
+    /// cannot start gives its diagnostic, for the caller to raise. Each
+    /// diagnostic from now on names `restart`, the session's restart
+    /// chord, or says to restart the session when it is `None`.
     #[must_use]
-    pub fn request(&self, busy: BusyPolicy) -> Option<Diagnostic> {
+    pub fn request(&self, busy: BusyPolicy, restart: Option<&str>) -> Option<Diagnostic> {
         let mut state = self.0.state.borrow_mut();
+        state.restart = restart.map(ToOwned::to_owned);
         let State { running, again, .. } = &mut *state;
         let Some(running) = running else {
             drop(state);
@@ -436,7 +443,11 @@ fn signal_build<D: 'static>(shared: &Rc<Shared<D>>, id: u64, signal: Signal) {
 fn start<D: 'static>(shared: &Rc<Shared<D>>) -> Option<Diagnostic> {
     let err = try_start(shared).err()?;
     warn!(%err, "the config's build could not start; the WM keeps running");
-    Some(diag::build_did_not_start(&err.to_string()))
+    let restart = shared.state.borrow().restart.clone();
+    Some(diag::build_did_not_start(
+        &err.to_string(),
+        restart.as_deref(),
+    ))
 }
 
 /// Start a build, and watch its output and its exit.
@@ -593,11 +604,14 @@ fn finish_if_done<D: 'static>(shared: &Rc<Shared<D>>, id: u64, data: &mut D) {
         }
         (state.running.take(), std::mem::take(&mut state.again))
     };
-    let home = shared.state.borrow().home.clone();
+    let (home, chord) = {
+        let state = shared.state.borrow();
+        (state.home.clone(), state.restart.clone())
+    };
     if let Some(ended) = ended {
         if ended.aborted {
             info!("the aborted build of the config ended");
-        } else if let Some(end) = end_of(ended, home.as_deref()) {
+        } else if let Some(end) = end_of(ended, home.as_deref(), chord.as_deref()) {
             let mut restart = shared.restart.borrow_mut();
             restart(end, data);
         }
@@ -613,8 +627,13 @@ fn finish_if_done<D: 'static>(shared: &Rc<Shared<D>>, id: u64, data: &mut D) {
 
 /// How a build that ended ends, with its log lines: the WM it restarts, the
 /// diagnostic of its failure, or nothing when it named no WM. A path under
-/// `home` shows with `~`.
-fn end_of(ended: Running, home: Option<&std::ffi::OsStr>) -> Option<BuildEnd> {
+/// `home` shows with `~`, and the diagnostic names `restart`, the
+/// session's restart chord.
+fn end_of(
+    ended: Running,
+    home: Option<&std::ffi::OsStr>,
+    restart: Option<&str>,
+) -> Option<BuildEnd> {
     let status = match ended.reap {
         Reap::Exited(status) => Some(status),
         Reap::Waiting | Reap::Lost => None,
@@ -649,8 +668,13 @@ fn end_of(ended: Running, home: Option<&std::ffi::OsStr>) -> Option<BuildEnd> {
                 None => (None, None),
             };
             let shown = log.as_deref().map(|log| diag::shown_path(log, home));
-            let diagnostic =
-                diag::build_failed(failure, &message, shown.as_deref(), output.as_ref());
+            let diagnostic = diag::build_failed(
+                failure,
+                &message,
+                shown.as_deref(),
+                output.as_ref(),
+                restart,
+            );
             // The record carries the diagnostic's excerpt: the whole output
             // is in the kept log it names.
             warn!(
@@ -665,7 +689,7 @@ fn end_of(ended: Running, home: Option<&std::ffi::OsStr>) -> Option<BuildEnd> {
         }
         None => {
             warn!(status = ?status, "the config's build ended without a result; the WM keeps running");
-            Some(BuildEnd::Failed(diag::build_no_result(status)))
+            Some(BuildEnd::Failed(diag::build_no_result(status, restart)))
         }
     }
 }
