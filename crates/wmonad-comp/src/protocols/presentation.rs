@@ -31,19 +31,41 @@ pub(crate) fn global(display: &DisplayHandle) -> PresentationState {
     PresentationState::new::<Comp>(display, Monotonic::ID as u32)
 }
 
+/// What became of a frame of an output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Frame {
+    /// The frame was shown at the output's refresh due at `due` on the
+    /// compositor's clock, such as a pacing timer's slot.
+    Presented {
+        /// When the refresh was due, on the compositor's clock.
+        due: Duration,
+    },
+    /// The frame was not shown, such as one whose drawing failed.
+    Discarded,
+}
+
+/// The output's refresh count at `due` on the compositor's clock, for a
+/// refresh every `period`: it grows by one each period, so frames on
+/// consecutive refreshes are one apart however late each was sent.
+fn refresh_count(due: Duration, period: Duration) -> u64 {
+    u64::try_from(due.as_nanos() / period.as_nanos().max(1)).unwrap_or(u64::MAX)
+}
+
 impl Comp {
     /// Tell each window that a frame of `output` passed: every surface of
     /// a window on it that asked for presentation feedback hears that the
-    /// frame was `presented`, or discarded when it was not, and then every
+    /// frame was presented, or discarded when it was not, and then every
     /// surface that asked for a frame callback gets one, so a client that
     /// waits for it before its next frame goes on drawing. A window on no
-    /// output counts as on the first. The caller says whether the frame
-    /// counts as presented, such as a frame with nothing new to draw.
+    /// output counts as on the first. The caller says what became of the
+    /// frame: a frame with nothing new to draw counts as presented. A
+    /// presented frame's refresh count is its refresh's on the
+    /// compositor's clock, and its time is now, on the monotonic clock.
     #[expect(
         clippy::disallowed_methods,
         reason = "real time: Smithay's Clock::now, which moves onto the compositor's clock with #56"
     )]
-    pub(crate) fn send_frames(&self, output: &Output, presented: bool) {
+    pub(crate) fn send_frames(&self, output: &Output, frame: Frame) {
         let mut feedback = OutputPresentationFeedback::new(output);
         for window in self.space.elements() {
             let primary = self.primary_output(window);
@@ -54,16 +76,12 @@ impl Comp {
                 |_, _| wp_presentation_feedback::Kind::empty(),
             );
         }
-        if presented {
+        if let Frame::Presented { due } = frame {
             let period = output_period(output);
-            let now = self.clock.now();
-            // Not counted from a screen: the refreshes the clock's time
-            // holds, which never go down.
-            let seq = Duration::from(now).as_nanos() / period.as_nanos().max(1);
             feedback.presented(
-                now,
+                self.clock.now(),
                 Refresh::fixed(period),
-                u64::try_from(seq).unwrap_or(u64::MAX),
+                refresh_count(due, period),
                 wp_presentation_feedback::Kind::empty(),
             );
         } else {

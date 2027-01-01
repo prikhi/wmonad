@@ -4,6 +4,7 @@
 use std::io::{Read as _, Write as _};
 use std::time::Duration;
 
+use jiff::Timestamp;
 use test_assert::{assert_elem, assert_err, assert_ok, assert_one, assert_some};
 use wayland_client::Proxy as _;
 use wayland_client::protocol::{wl_compositor, wl_shm, wl_subcompositor};
@@ -12,6 +13,7 @@ use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wmonad_comp::headless::Headless;
 use wmonad_comp::protocols::{Backends, ROWS, Row, Scope};
 use wmonad_test_support::client::{Client, Clipboard, DrawnWindow, Primary, Selection};
+use wmonad_test_support::clock::FakeClock;
 
 /// The MIME type the tests' selections offer.
 const TEXT: &str = "text/plain;charset=utf-8";
@@ -270,6 +272,39 @@ fn present_once(
         "present a frame on {output}"
     );
     client.exchange(headless);
+}
+
+/// A frame's presentation feedback counts its output's refreshes on the
+/// compositor's clock: a frame one refresh after the last is one past
+/// it, however soon after it the frame was sent in real time, and a
+/// frame three refreshes on is three past it.
+#[test]
+fn a_frame_s_refresh_count_is_the_output_s_refreshes_since_the_last_on_the_compositor_s_clock() {
+    let clock = FakeClock::at(Timestamp::UNIX_EPOCH);
+    let mut headless = Headless::with_clock(0, clock.clone()).expect("headless");
+    headless.add_output_at(60_000);
+    let mut client = Client::connect(&mut headless);
+    let presentation: wp_presentation::WpPresentation = client.bind("wp_presentation");
+    let window = client.open_drawn_window_in(&mut headless, (640, 480));
+    let period = Duration::from_nanos(16_666_666);
+    let mut counts = Vec::new();
+    for refreshes in [1, 1, 3] {
+        clock.advance(period * refreshes);
+        present_once(
+            &mut headless,
+            &mut client,
+            &presentation,
+            &window,
+            "headless-1",
+        );
+        let frame = assert_some!("the presented frame", client.seen().last_presented);
+        counts.push(frame.seq);
+    }
+    assert_eq!(
+        [counts[1] - counts[0], counts[2] - counts[1]],
+        [1, 3],
+        "the refreshes between the frames, from the counts {counts:?}"
+    );
 }
 
 /// An output's refresh reaches clients twice: in its `wl_output` mode,

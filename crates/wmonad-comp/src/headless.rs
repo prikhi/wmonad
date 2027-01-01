@@ -24,6 +24,7 @@ use crate::error::{BackendError, HeadlessError};
 use crate::log::FloodPolicy;
 use crate::outputs::REFRESH_MHZ;
 use crate::protocols::output::output_period;
+use crate::protocols::presentation::Frame;
 use crate::serve::{self, Wiring, serve};
 use crate::state::{ClientState, Comp, Session};
 use crate::wm::clock_timer::ClockTimer;
@@ -204,7 +205,8 @@ impl Headless {
         else {
             return false;
         };
-        present_output(&self.session.comp, &held.output)
+        let comp = &self.session.comp;
+        present_output(comp, &held.output, comp.time_clock.mono())
     }
 
     /// The names of the outputs, in the order they were added.
@@ -362,7 +364,12 @@ impl Headless {
     pub fn send_frames(&mut self) {
         let comp = &self.session.comp;
         for output in &comp.outputs {
-            comp.send_frames(&output.output, true);
+            comp.send_frames(
+                &output.output,
+                Frame::Presented {
+                    due: comp.time_clock.mono(),
+                },
+            );
         }
     }
 
@@ -408,8 +415,8 @@ impl Headless {
             &handle,
             &self.clock,
             outputs,
-            &Rc::new(|session: &mut Session, output: &Output| {
-                present_output(&session.comp, output)
+            &Rc::new(|session: &mut Session, output: &Output, due: Duration| {
+                present_output(&session.comp, output, due)
             }),
         )?;
         info!(socket = ?served.name, "headless compositor listening");
@@ -424,7 +431,7 @@ impl Headless {
 /// output is gone stops. Each timer presents only its own output,
 /// so a fast output's timer never sends a frame callback to a
 /// window on a slower one.
-fn pace_outputs<D: 'static, P: Fn(&mut D, &Output) -> bool + 'static>(
+fn pace_outputs<D: 'static, P: Fn(&mut D, &Output, Duration) -> bool + 'static>(
     handle: &LoopHandle<'static, D>,
     clock: &Arc<dyn Clock>,
     outputs: Vec<Output>,
@@ -439,7 +446,7 @@ fn pace_outputs<D: 'static, P: Fn(&mut D, &Output) -> bool + 'static>(
             if now < next_due {
                 return Some(next_due);
             }
-            if !present(data, &pacing) {
+            if !present(data, &pacing, next_due) {
                 return None;
             }
             next_due = next_slot(next_due, now, output_period(&pacing));
@@ -472,11 +479,12 @@ fn next_slot(due: Duration, now: Duration, period: Duration) -> Duration {
     now.saturating_add(period.saturating_sub(into))
 }
 
-/// Present a frame on `output`, when it is still among `comp`'s
-/// outputs, and return whether it was presented.
-fn present_output(comp: &Comp, output: &Output) -> bool {
+/// Present a frame on `output` at its refresh due at `due` on the
+/// compositor's clock, when it is still among `comp`'s outputs, and
+/// return whether it was presented.
+fn present_output(comp: &Comp, output: &Output, due: Duration) -> bool {
     if comp.outputs.iter().any(|held| held.output == *output) {
-        comp.send_frames(output, true);
+        comp.send_frames(output, Frame::Presented { due });
         true
     } else {
         false
@@ -528,7 +536,7 @@ mod tests {
     #[track_caller]
     fn paced(
         refreshes: &[i32],
-        present: impl Fn(&mut (), &Output) -> bool + 'static,
+        present: impl Fn(&mut (), &Output, Duration) -> bool + 'static,
     ) -> (
         EventLoop<'static, ()>,
         Vec<crate::wm::clock_timer::ClockTimer<()>>,
@@ -569,7 +577,7 @@ mod tests {
     fn each_output_paces_at_its_own_mode_on_the_clock() {
         let counts: Rc<RefCell<BTreeMap<String, usize>>> = Rc::new(RefCell::new(BTreeMap::new()));
         let heard = Rc::clone(&counts);
-        let (mut event_loop, timers, clock) = paced(&[144_000, 60_000], move |(), output| {
+        let (mut event_loop, timers, clock) = paced(&[144_000, 60_000], move |(), output, _due| {
             *heard.borrow_mut().entry(output.name()).or_insert(0) += 1;
             true
         });
@@ -616,7 +624,7 @@ mod tests {
     fn counted_60_hz() -> Counted {
         let presents = Rc::new(Cell::new(0_usize));
         let heard = Rc::clone(&presents);
-        let (event_loop, timers, clock) = paced(&[60_000], move |(), _| {
+        let (event_loop, timers, clock) = paced(&[60_000], move |(), _, _due| {
             heard.set(heard.get() + 1);
             true
         });
@@ -626,6 +634,32 @@ mod tests {
             clock,
             presents,
         }
+    }
+
+    /// A refresh presented late gets its slot's due time, not the time
+    /// the loop got to it, and the next on time gets the next slot's: the
+    /// refresh count of the frame comes from the grid.
+    #[test]
+    fn a_late_refresh_is_presented_at_its_slot_on_the_grid() {
+        let dues: Rc<RefCell<Vec<Duration>>> = Rc::new(RefCell::new(Vec::new()));
+        let heard = Rc::clone(&dues);
+        let (mut event_loop, _timers, clock) = paced(&[60_000], move |(), _, due| {
+            heard.borrow_mut().push(due);
+            true
+        });
+        // 10 ms past the first refresh at 16.667 ms, then the second on time.
+        clock.advance(Duration::from_micros(26_667));
+        turn(&mut event_loop);
+        clock.advance(Duration::from_micros(6_667));
+        turn(&mut event_loop);
+        assert_eq!(
+            *dues.borrow(),
+            [
+                Duration::from_nanos(16_666_666),
+                Duration::from_nanos(33_333_332)
+            ],
+            "the slots' due times"
+        );
     }
 
     #[test]
@@ -753,7 +787,7 @@ mod tests {
         let presented = Rc::new(Cell::new(0_usize));
         let hearing = Rc::clone(&still_there);
         let counting = Rc::clone(&presented);
-        let (mut event_loop, timers, clock) = paced(&[144_000], move |(), _| {
+        let (mut event_loop, timers, clock) = paced(&[144_000], move |(), _, _due| {
             if hearing.get() {
                 counting.set(counting.get() + 1);
                 true
@@ -792,20 +826,20 @@ mod tests {
             .map(|held| held.output.clone())
             .collect();
         assert!(
-            present_output(&headless.session.comp, &outputs[0]),
+            present_output(&headless.session.comp, &outputs[0], Duration::ZERO),
             "a present output presents"
         );
         assert!(
-            present_output(&headless.session.comp, &outputs[1]),
+            present_output(&headless.session.comp, &outputs[1], Duration::ZERO),
             "the second output presents"
         );
         assert!(headless.remove_output("headless-1"));
         assert!(
-            !present_output(&headless.session.comp, &outputs[0]),
+            !present_output(&headless.session.comp, &outputs[0], Duration::ZERO),
             "a removed output does not present"
         );
         assert!(
-            present_output(&headless.session.comp, &outputs[1]),
+            present_output(&headless.session.comp, &outputs[1], Duration::ZERO),
             "the other output still presents"
         );
     }
@@ -825,15 +859,23 @@ mod tests {
             Transform::Normal,
             60_000,
         );
-        assert!(present_output(&headless.session.comp, &first));
-        assert!(present_output(&headless.session.comp, &second));
+        assert!(present_output(
+            &headless.session.comp,
+            &first,
+            Duration::ZERO
+        ));
+        assert!(present_output(
+            &headless.session.comp,
+            &second,
+            Duration::ZERO
+        ));
         assert!(headless.remove_output("headless-1"));
         assert!(
-            !present_output(&headless.session.comp, &first),
+            !present_output(&headless.session.comp, &first, Duration::ZERO),
             "the removed output does not present, though another shares its name"
         );
         assert!(
-            present_output(&headless.session.comp, &second),
+            present_output(&headless.session.comp, &second, Duration::ZERO),
             "the output still there presents"
         );
     }
