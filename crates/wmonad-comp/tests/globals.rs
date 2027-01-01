@@ -255,6 +255,31 @@ fn a_popup_lands_where_its_positioner_says_and_moves_when_repositioned() {
     assert_eq!(client.seen().popup_repositions, [7]);
 }
 
+/// A headless compositor on a fake clock at the Unix epoch, with one
+/// 60 Hz output, and the clock.
+#[track_caller]
+fn one_60_hz_output_on_a_fake_clock() -> (Headless, FakeClock) {
+    let clock = FakeClock::at(Timestamp::UNIX_EPOCH);
+    let mut headless = assert_ok!(
+        "a headless compositor",
+        Headless::with_clock(0, clock.clone())
+    );
+    headless.add_output_at(60_000);
+    (headless, clock)
+}
+
+/// A client of `headless` that bound `wp_presentation` and opened a
+/// drawn window, with the two.
+#[track_caller]
+fn presenting_client(
+    headless: &mut Headless,
+) -> (Client, wp_presentation::WpPresentation, DrawnWindow) {
+    let mut client = Client::connect(headless);
+    let presentation: wp_presentation::WpPresentation = client.bind("wp_presentation");
+    let window = client.open_drawn_window_in(headless, (640, 480));
+    (client, presentation, window)
+}
+
 /// Ask `window` for presentation feedback, draw its next frame, let
 /// `present` present it, and hand the client what came back.
 #[track_caller]
@@ -295,12 +320,8 @@ fn present_once(
 /// frame three refreshes on is three past it.
 #[test]
 fn a_frame_s_refresh_count_is_the_output_s_refreshes_since_the_last_on_the_compositor_s_clock() {
-    let clock = FakeClock::at(Timestamp::UNIX_EPOCH);
-    let mut headless = Headless::with_clock(0, clock.clone()).expect("headless");
-    headless.add_output_at(60_000);
-    let mut client = Client::connect(&mut headless);
-    let presentation: wp_presentation::WpPresentation = client.bind("wp_presentation");
-    let window = client.open_drawn_window_in(&mut headless, (640, 480));
+    let (mut headless, clock) = one_60_hz_output_on_a_fake_clock();
+    let (mut client, presentation, window) = presenting_client(&mut headless);
     let period = Duration::from_nanos(16_666_666);
     let mut counts = Vec::new();
     for refreshes in [1, 1, 3] {
@@ -336,7 +357,7 @@ fn paced_frame(
 ) -> u64 {
     let before = client.seen().presented;
     frame_presented_by(headless, client, presentation, window, |_| {
-        clock.advance(by)
+        clock.advance(by);
     });
     assert_eq!(client.seen().presented, before + 1, "one frame presented");
     assert_some!("the presented frame", client.seen().last_presented).seq
@@ -350,12 +371,8 @@ fn paced_frame(
 #[test]
 fn the_pacing_counts_a_late_frame_and_a_stall_by_the_refreshes_between() {
     let period = Duration::from_nanos(16_666_666);
-    let clock = FakeClock::at(Timestamp::UNIX_EPOCH);
-    let mut headless = Headless::with_clock(0, clock.clone()).expect("headless");
-    headless.add_output_at(60_000);
-    let mut client = Client::connect(&mut headless);
-    let presentation: wp_presentation::WpPresentation = client.bind("wp_presentation");
-    let window = client.open_drawn_window_in(&mut headless, (640, 480));
+    let (mut headless, clock) = one_60_hz_output_on_a_fake_clock();
+    let (mut client, presentation, window) = presenting_client(&mut headless);
     // The grid's first refresh is at 21.667 ms, off the clock's multiples
     // of the period.
     clock.advance(Duration::from_millis(5));
@@ -420,9 +437,7 @@ fn each_output_presents_its_frames_at_its_own_rate() {
     let mut headless = Headless::new(0).expect("headless");
     headless.add_output_at(144_000);
     headless.add_output_at(60_000);
-    let mut client = Client::connect(&mut headless);
-    let presentation: wp_presentation::WpPresentation = client.bind("wp_presentation");
-    let window = client.open_drawn_window_in(&mut headless, (640, 480));
+    let (mut client, presentation, window) = presenting_client(&mut headless);
     // Drain the first buffer's frame callback, so the presents below
     // send only the one callback each asks for.
     assert!(headless.present_output("headless-1"), "present headless-1");
