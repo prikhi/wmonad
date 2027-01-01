@@ -12,6 +12,7 @@ mod changed_tests;
 mod checks;
 mod codegen;
 mod console;
+mod diff;
 mod files;
 mod regexes;
 #[cfg(test)]
