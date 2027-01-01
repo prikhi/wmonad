@@ -32,24 +32,28 @@ pub(crate) const ROW: Row = Row::smithay_for_every_client(
 
 /// What a backend's lookup found about the renderer's EGL device, at
 /// path level: `EGLDevice` has no public constructor, so the backend
-/// hands over the path it found, or which EGL step gave none.
+/// hands over the path it found, or which EGL step gave none. The
+/// `Option` on a no-handoff variant holds the EGL error's own text,
+/// when the step that gave none produced one.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum RenderNodeLookup {
     /// The render node's path, from `EGLDevice::render_device_path`.
     Found(PathBuf),
     /// EGL named no device for the display.
-    NoDevice,
+    NoDevice(Option<String>),
     /// The device gave no render node path.
-    NoRenderNodePath,
+    NoRenderNodePath(Option<String>),
 }
 
 /// Why a global is offered at version 3, with no default feedback.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The EGL variants carry the EGL error's own text, when EGL gave one,
+/// so a warning says what failed on another driver.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum FallbackReason {
     /// EGL named no device for the display.
-    NoDevice,
+    NoDevice(Option<String>),
     /// The device gave no render node path.
-    NoRenderNodePath,
+    NoRenderNodePath(Option<String>),
     /// `stat` of the render node path failed.
     StatFailed,
     /// The render node path is not a character device.
@@ -60,11 +64,24 @@ pub(crate) enum FallbackReason {
     BuildFailed,
 }
 
+impl FallbackReason {
+    /// The EGL error's own text, when the reason came from an EGL step
+    /// that produced one.
+    fn detail(&self) -> Option<&str> {
+        match self {
+            Self::NoDevice(detail) | Self::NoRenderNodePath(detail) => detail.as_deref(),
+            Self::StatFailed | Self::NotCharacterDevice | Self::NoFormats | Self::BuildFailed => {
+                None
+            }
+        }
+    }
+}
+
 impl Display for FallbackReason {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let text = match self {
-            Self::NoDevice => "no EGL device for the display",
-            Self::NoRenderNodePath => "the EGL device gave no render node path",
+            Self::NoDevice(_) => "no EGL device for the display",
+            Self::NoRenderNodePath(_) => "the EGL device gave no render node path",
             Self::StatFailed => "stat of the render node path failed",
             Self::NotCharacterDevice => "the render node path is not a character device",
             Self::NoFormats => "the renderer has no dmabuf formats",
@@ -83,9 +100,11 @@ fn default_feedback(
 ) -> Result<DmabufFeedback, (Vec<Format>, FallbackReason)> {
     let path = match lookup {
         RenderNodeLookup::Found(path) => path,
-        RenderNodeLookup::NoDevice => return Err((formats, FallbackReason::NoDevice)),
-        RenderNodeLookup::NoRenderNodePath => {
-            return Err((formats, FallbackReason::NoRenderNodePath));
+        RenderNodeLookup::NoDevice(detail) => {
+            return Err((formats, FallbackReason::NoDevice(detail)));
+        }
+        RenderNodeLookup::NoRenderNodePath(detail) => {
+            return Err((formats, FallbackReason::NoRenderNodePath(detail)));
         }
     };
     let Ok(stat) = stat(&path) else {
@@ -138,10 +157,17 @@ impl Comp {
                 .dmabuf_state
                 .create_global_with_default_feedback::<Self>(&self.display_handle, &feedback),
             Err((formats, reason)) => {
-                warn!(
-                    reason = %reason,
-                    "offering dmabuf at version 3, with no default feedback"
-                );
+                match reason.detail() {
+                    Some(detail) => warn!(
+                        reason = %reason,
+                        detail = %detail,
+                        "offering dmabuf at version 3, with no default feedback"
+                    ),
+                    None => warn!(
+                        reason = %reason,
+                        "offering dmabuf at version 3, with no default feedback"
+                    ),
+                }
                 self.dmabuf_state
                     .create_global::<Self>(&self.display_handle, formats)
             }
@@ -337,17 +363,22 @@ mod tests {
         // Duplicates included: the fallback keeps the list as given.
         let formats = vec![a_format(Modifier::Linear), a_format(Modifier::Linear)];
         assert_eq!(
-            default_feedback(RenderNodeLookup::NoDevice, formats.clone()),
-            Err((formats, FallbackReason::NoDevice))
+            default_feedback(RenderNodeLookup::NoDevice(None), formats.clone()),
+            Err((formats, FallbackReason::NoDevice(None)))
         );
     }
 
     #[test]
     fn no_render_node_path_falls_back_and_keeps_the_formats() {
         let formats = vec![a_format(Modifier::Linear)];
+        // The EGL error's text rides with the reason.
+        let detail = "the EGL device gave no render node path, as EGL said".to_owned();
         assert_eq!(
-            default_feedback(RenderNodeLookup::NoRenderNodePath, formats.clone()),
-            Err((formats, FallbackReason::NoRenderNodePath))
+            default_feedback(
+                RenderNodeLookup::NoRenderNodePath(Some(detail.clone())),
+                formats.clone()
+            ),
+            Err((formats, FallbackReason::NoRenderNodePath(Some(detail))))
         );
     }
 
@@ -398,7 +429,7 @@ mod tests {
             let (_event_loop, mut session) = session();
             session.comp.offer_dmabuf(
                 vec![a_format(Modifier::Linear)],
-                RenderNodeLookup::NoDevice,
+                RenderNodeLookup::NoDevice(None),
                 Box::new(|_| true),
             );
             let warnings: Vec<Draft> = hub
@@ -416,6 +447,53 @@ mod tests {
             assert_eq!(
                 reason,
                 Some(&Value::Text("no EGL device for the display".to_owned()))
+            );
+            // No EGL text was given, so the warning carries no detail.
+            let detail = warning
+                .fields
+                .iter()
+                .find_map(|(name, value)| (name == "detail").then_some(value));
+            assert_eq!(detail, None);
+        });
+    }
+
+    #[test]
+    fn offering_with_an_egl_detail_warns_with_the_detail() {
+        capturing("warn", FakeClock::default(), |hub| {
+            let (_event_loop, mut session) = session();
+            session.comp.offer_dmabuf(
+                vec![a_format(Modifier::Linear)],
+                RenderNodeLookup::NoRenderNodePath(Some(
+                    "None of the following EGL extensions is supported".to_owned(),
+                )),
+                Box::new(|_| true),
+            );
+            let warnings: Vec<Draft> = hub
+                .ring()
+                .iter()
+                .map(|record| record.draft().clone())
+                .filter(|draft| draft.level == Level::Warn)
+                .collect();
+            let warning = assert_one!("one warning", warnings);
+            let reason = warning
+                .fields
+                .iter()
+                .find_map(|(name, value)| (name == "reason").then_some(value));
+            assert_eq!(
+                reason,
+                Some(&Value::Text(
+                    "the EGL device gave no render node path".to_owned()
+                ))
+            );
+            let detail = warning
+                .fields
+                .iter()
+                .find_map(|(name, value)| (name == "detail").then_some(value));
+            assert_eq!(
+                detail,
+                Some(&Value::Text(
+                    "None of the following EGL extensions is supported".to_owned()
+                ))
             );
         });
     }
@@ -449,7 +527,7 @@ mod tests {
     #[test]
     fn offering_without_a_render_node_advertises_version_3() {
         assert_eq!(
-            dmabuf_version(RenderNodeLookup::NoDevice),
+            dmabuf_version(RenderNodeLookup::NoDevice(None)),
             3,
             "no default feedback is version 3"
         );

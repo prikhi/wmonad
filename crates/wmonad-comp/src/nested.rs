@@ -182,15 +182,16 @@ pub fn run(
 }
 
 /// The render node's path the renderer's EGL device names, at path
-/// level: which EGL step gave none, when it gave none.
+/// level: which EGL step gave none, when it gave none, with the EGL
+/// error's own text when that step produced one.
 fn render_node_lookup(renderer: &GlesRenderer) -> RenderNodeLookup {
-    EGLDevice::device_for_display(renderer.egl_context().display())
-        .ok()
-        .map_or(RenderNodeLookup::NoDevice, |device| {
-            device
-                .render_device_path()
-                .map_or(RenderNodeLookup::NoRenderNodePath, RenderNodeLookup::Found)
-        })
+    match EGLDevice::device_for_display(renderer.egl_context().display()) {
+        Err(err) => RenderNodeLookup::NoDevice(Some(err.to_string())),
+        Ok(device) => match device.render_device_path() {
+            Err(err) => RenderNodeLookup::NoRenderNodePath(Some(err.to_string())),
+            Ok(path) => RenderNodeLookup::Found(path),
+        },
+    }
 }
 
 /// The time of a focus loss, as Smithay's input time, until it
