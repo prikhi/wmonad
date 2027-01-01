@@ -223,12 +223,13 @@ fn show_refusal(refusal: &clap::Error) -> ExitCode {
 /// they come.
 fn show_log_command(query: &Query) -> ExitCode {
     let env = LogEnv::from_process();
+    let clock: std::sync::Arc<dyn Clock> = std::sync::Arc::new(SystemClock::new());
     let mut note = |note: Note| match note {
         Note::Warning(text) => console::show_error(&format!("wmonad log: warning: {text}.")),
         Note::Notice(text) => console::show_error(&format!("wmonad log: {text}.")),
     };
     match console::with_stdout(|out, is_terminal| {
-        show_log(query, &env, is_terminal, out, &mut note)
+        show_log(query, &env, is_terminal, out, &mut note, &*clock)
     }) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {

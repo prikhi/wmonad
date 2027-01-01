@@ -7,7 +7,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rustix::fd::OwnedFd;
 use rustix::fs::inotify::WatchFlags;
@@ -344,9 +344,9 @@ impl Control {
     /// reply arrives.
     #[track_caller]
     pub fn reply_waiting(&mut self, line: &str, wait: Duration) -> Value {
-        let deadline = Instant::now() + wait;
+        let deadline = crate::clock::RealDeadline::after(wait);
         while !self.input.contains(&b'\n') && !self.closed {
-            let left = deadline.saturating_duration_since(Instant::now());
+            let left = deadline.left();
             assert!(
                 !left.is_zero(),
                 "no reply to {line} after {wait:?}; received: {:?}",
@@ -484,7 +484,7 @@ pub fn follower_lines(
     headless: &mut Headless,
     done: impl Fn(&[String], bool) -> bool,
 ) -> Vec<String> {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = crate::clock::RealDeadline::after(Duration::from_secs(10));
     let mut lines = Vec::new();
     loop {
         control.exchange(headless);
@@ -494,7 +494,7 @@ pub fn follower_lines(
             return said;
         }
         assert!(
-            Instant::now() < deadline,
+            !deadline.passed(),
             "the follower's lines after 10 s: {said:?} (closed: {})",
             control.closed()
         );

@@ -15,7 +15,7 @@ use std::os::fd::{AsRawFd as _, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rustix::io::{FdFlags, fcntl_setfd};
 use test_assert::{assert_ok, assert_some, hint};
@@ -86,6 +86,9 @@ pub struct Seen {
     /// How many frame callbacks came: each says the compositor drew a
     /// frame after the commit that asked for it.
     pub frames: usize,
+    /// The time, in milliseconds, of each frame callback's `done`, in
+    /// the order they came.
+    pub frame_times: Vec<u32>,
     /// What it has seen of the primary selection.
     pub primary: SelectionSeen<ZwpPrimarySelectionOfferV1>,
     /// What it has seen of the clipboard.
@@ -299,8 +302,9 @@ impl Dispatch<wl_callback::WlCallback, ()> for Seen {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_callback::Event::Done { .. } = event {
+        if let wl_callback::Event::Done { callback_data } = event {
             state.frames += 1;
+            state.frame_times.push(callback_data);
         }
     }
 }
@@ -504,7 +508,7 @@ impl Client {
     /// connection fails.
     #[track_caller]
     pub fn wait_until(&mut self, wait: Duration, done: impl Fn(&Seen) -> bool) {
-        let deadline = Instant::now() + wait;
+        let deadline = crate::clock::RealDeadline::after(wait);
         loop {
             assert_ok!(
                 "the client's dispatch",
@@ -513,7 +517,7 @@ impl Client {
             if done(&self.seen) {
                 return;
             }
-            let left = deadline.saturating_duration_since(Instant::now());
+            let left = deadline.left();
             assert!(
                 !left.is_zero(),
                 "the client waited {wait:?}; frames seen: {}",

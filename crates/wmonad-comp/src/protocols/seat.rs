@@ -159,6 +159,10 @@ impl Comp {
     /// `updatePointer` skips one. The WM hears no enter of the window it lands in, since
     /// only the user's moves tell it, and the cycle's `pointer_settled`
     /// then takes that window as the one under the pointer.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "real time: Smithay's InputTime::now, which moves onto the compositor's clock with #56"
+    )]
     pub(crate) fn warp_pointer(&mut self, to: WirePoint) {
         let location: Point<f64, Logical> = (f64::from(to.x), f64::from(to.y)).into();
         let on_an_output = self.space.outputs().any(|output| {
@@ -192,6 +196,10 @@ impl Comp {
     /// While a grab holds the pointer, as a drag does, its client hears no
     /// motion: the grab keeps the pointer's surface, and only the record of
     /// the window under it changes.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "real time: Smithay's InputTime::now, which moves onto the compositor's clock with #56"
+    )]
     pub(crate) fn pointer_settled(&mut self) {
         let Some(pointer) = self.seat.get_pointer() else {
             return;

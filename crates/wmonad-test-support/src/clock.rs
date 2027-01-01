@@ -1,10 +1,13 @@
-//! A clock that tests move by hand.
+//! A clock that tests move by hand, and the real-time deadline a
+//! test's wait takes: [`RealDeadline`], made in `wmonad-comp`'s
+//! clock module, the one real-time deadline type.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use jiff::Timestamp;
 use wmonad_comp::clock::Clock;
+pub use wmonad_comp::clock::RealDeadline;
 
 /// The two times a [`FakeClock`] reads.
 #[derive(Clone, Copy, Debug)]

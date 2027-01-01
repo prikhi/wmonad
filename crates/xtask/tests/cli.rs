@@ -520,23 +520,46 @@ fn waits_mutate_configs_runs_on_the_root_it_is_given() {
 }
 
 #[test]
-fn waits_console_places_checks_the_rust_files_git_knows() {
+fn waits_banned_call_locations_reads_the_whole_tree() {
     let repo = Repo::init();
     let dir = repo.path();
+    write_file(
+        &dir.join("clippy.toml"),
+        "disallowed-methods = [\n    { path = \"std::io::stdout\", reason = \"console output: r\" },\n]\n",
+    );
+    write_file(
+        &dir.join("checks/banned-call-locations.toml"),
+        "[[ban]]\nname = \"console output\"\nfiles = [\n    { path = \"crates/a/src/console.rs\", reason = \"the console module\" },\n]\n",
+    );
     let exception = hide(
-        "#[expect({lint}, reason = \"r\")]\nfn f() {}\n",
+        "#[expect({lint}, reason = \"console output: r\")]\nfn f() {}\n",
         &[("lint", "clippy::disallowed_m\u{65}thods")],
     );
     write_file(&dir.join("crates/a/src/console.rs"), &exception);
-    let run = || xtask_in(Some(dir), &["check", "console-places"]);
-    assert_exit!("the run with the exception in a console module", 0, &run());
+    let run = || xtask_in(Some(dir), &["check", "banned-call-locations"]);
+    assert_exit!("the run with the exception in a listed file", 0, &run());
     write_file(&dir.join("crates/a/src/main.rs"), &exception);
     let refused = run();
     assert_exit!("the run with the exception in another module", 1, &refused);
     assert_starts_with!(
         "what the run printed as errors",
-        "console-places: crates/a/src/main.rs:1: stdout or stderr",
+        "banned-call-locations: crates/a/src/main.rs:1: crates/a/src/main.rs makes an exception for the console output ban",
         &String::from_utf8_lossy(&refused.stderr)
+    );
+    // A listed file that loses its exception is stale, even though
+    // this run staged only the other file: the check reads the tree.
+    write_file(&dir.join("crates/a/src/console.rs"), "fn f() {}\n");
+    write_file(&dir.join("crates/a/src/main.rs"), "fn f() {}\n");
+    let stale = run();
+    assert_exit!(
+        "the run with a listed file that lost its exception",
+        1,
+        &stale
+    );
+    assert_contains!(
+        "what the run printed as errors",
+        "checks/banned-call-locations.toml:4: crates/a/src/console.rs is listed for the console output ban",
+        &String::from_utf8_lossy(&stale.stderr)
     );
 }
 
@@ -556,7 +579,7 @@ fn waits_check_runs_every_check_and_goes_on_after_one_cannot_run() {
     );
     assert_contains!(
         "the checks that could not run",
-        "property-caps, agent-files",
+        "property-caps, banned-call-locations, agent-files",
         &text
     );
 }

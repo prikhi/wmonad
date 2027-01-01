@@ -3,7 +3,7 @@
 use std::ffi::OsStr;
 use std::io::{self, ErrorKind};
 use std::process::{Child, Command, ExitStatus, Output};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fd::AsFd;
@@ -138,7 +138,7 @@ impl Running {
     pub fn signal_handled(&mut self, signal: Signal, wait: Duration) -> io::Result<bool> {
         let path = format!("/proc/{}/status", self.pid()?.as_raw_nonzero());
         self.signal(signal)?;
-        let deadline = Instant::now() + wait;
+        let deadline = crate::clock::RealDeadline::after(wait);
         let mut cleared = false;
         let mut last_status = String::new();
         loop {
@@ -167,7 +167,7 @@ impl Running {
                 return Ok(false);
             }
             cleared |= read.clear;
-            if Instant::now() >= deadline {
+            if deadline.passed() {
                 return Err(io::Error::new(
                     ErrorKind::TimedOut,
                     format!(

@@ -42,11 +42,11 @@
     "exclude": null
   },
   {
-    "name": "console-places",
-    "description": "stdout and stderr only from console modules",
-    "kind": "files",
-    "files": "^crates/.*\\.rs$",
-    "exclude": "(^|/)console\\.rs$|^crates/wmonad-comp/src/log/stderr\\.rs$"
+    "name": "banned-call-locations",
+    "description": "banned calls only in the files the data file lists",
+    "kind": "tree",
+    "files": "^crates/.*\\.rs$|^clippy\\.toml$|^checks/banned-call-locations\\.toml$",
+    "exclude": null
   },
   {
     "name": "log-targets",

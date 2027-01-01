@@ -345,9 +345,10 @@ pub fn supervise<D: 'static>(
     Restarter(supervisor)
 }
 
-/// A seed from the kernel's random source, or from the clock when it fails.
+/// A seed from the kernel's random source, or from `clock`'s wall
+/// time when it fails.
 #[must_use]
-pub fn random_seed() -> u64 {
+pub fn random_seed(clock: &dyn Clock) -> u64 {
     let mut bytes = [0_u8; 8];
     match rustix::rand::getrandom(&mut bytes, rustix::rand::GetRandomFlags::empty()) {
         Ok(8) => u64::from_ne_bytes(bytes),
@@ -356,13 +357,19 @@ pub fn random_seed() -> u64 {
                 ?outcome,
                 "no random seed came from the kernel; seeding from the clock"
             );
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |since| {
-                    u64::try_from(since.as_nanos() & u128::from(u64::MAX)).unwrap_or(0)
-                })
+            seed_from_wall(clock.wall())
         }
     }
+}
+
+/// The seed a wall time gives when the kernel gives no random
+/// source: its nanoseconds since the epoch, or 0 before it.
+fn seed_from_wall(wall: jiff::Timestamp) -> u64 {
+    if wall < jiff::Timestamp::UNIX_EPOCH {
+        return 0;
+    }
+    let nanos = wall.duration_since(jiff::Timestamp::UNIX_EPOCH).as_nanos();
+    u64::try_from(nanos & i128::from(u64::MAX)).unwrap_or(0)
 }
 
 /// Start the current WM on the loop's next turn, or give up when the chain
@@ -704,9 +711,22 @@ fn give_up<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
 #[cfg(test)]
 mod tests {
     use std::io;
+    use std::time::Duration;
 
     use super::super::exchange::ExchangeError;
     use super::*;
+
+    #[test]
+    fn a_wall_time_before_the_epoch_seeds_zero_and_after_it_seeds_its_nanos() {
+        let before = jiff::Timestamp::UNIX_EPOCH
+            .checked_sub(std::time::Duration::from_secs(1))
+            .unwrap();
+        assert_eq!(seed_from_wall(before), 0);
+        let after = jiff::Timestamp::UNIX_EPOCH
+            .checked_add(std::time::Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(seed_from_wall(after), 2_000_000_000);
+    }
 
     /// A WM that joined its hello but whose pidfd cannot be watched, here a
     /// regular file that epoll refuses, is killed and reaped, reported as a
