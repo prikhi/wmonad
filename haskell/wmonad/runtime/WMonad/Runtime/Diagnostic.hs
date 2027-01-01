@@ -28,6 +28,9 @@ module WMonad.Runtime.Diagnostic (
     errorThrew,
     stepOverBudget,
     commandsOverBudget,
+    stoodInThrew,
+    stoodInOverBudget,
+    stockAttemptOverBudget,
     faultBudgetSpent,
     logRecordThrew,
     logRecordOverBudget,
@@ -40,9 +43,10 @@ import Data.List (mapAccumL)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word32)
-import WMonad.Core.Budget (FaultBudget, StepBudget, faultBudgetDrops, faultBudgetWindow, stepBudgetMillis)
-import WMonad.Core.ConfigCode (Blame (blameLocation, blameSubject), subjectText)
+import WMonad.Core.Budget (FaultBudget, StepBudget, faultBudgetFailures, faultBudgetWindow, stepBudgetMillis)
+import WMonad.Core.ConfigCode (Blame (blameLocation, blameSubject), Slot (ChoiceSlot, LayoutSlot), Subject, subjectText)
 import WMonad.Core.Log (Location (Location, locationFile, locationLine))
+import WMonad.Core.Model.Tag (TagId (tagName, tagOutput), outputIdText, tagNameText)
 import WMonad.Protocol.Generated.Diagnostics (
     Code (CodeFaultBudgetSpent, CodeHelloRefused, CodeLogRecordOverBudget, CodeLogRecordThrew, CodeStepOverBudget, CodeStepThrew, CodeWmExited),
     Diagnostic (Diagnostic, diagnosticCode, diagnosticLocation, diagnosticNext, diagnosticOutput, diagnosticSeverity, diagnosticSubject, diagnosticWhat),
@@ -50,6 +54,7 @@ import WMonad.Protocol.Generated.Diagnostics (
  )
 import WMonad.Protocol.Generated.Log (LogLocation (LogLocation, logLocationFile, logLocationLine))
 import WMonad.Protocol.Wire (Numbered (number))
+import WMonad.Runtime.Faults (Failure (RanOver, Threw))
 
 {- | A code as a user sees it: @WMONAD-@ and its number, padded to four
 digits, such as @WMONAD-0002@. A number of five digits or more shows
@@ -77,14 +82,14 @@ diagnostic's, with the place the config made it. Otherwise the step's
 name is the subject. The WM went on from the model before the step.
 -}
 stepThrew :: Text -> Maybe Blame -> Text -> Diagnostic
-stepThrew step by err = threwDiagnostic step by ("The WM's step for " <> step <> threwIn by <> ", so the WM dropped it and went on without it: " <> cut err)
+stepThrew step by err = threwDiagnostic step by "" ("The WM's step for " <> step <> threwIn by <> ", so the WM dropped it and went on without it: " <> cut err)
 
 {- | The error diagnostic for the cycle's window commands that threw, in
 a cycle in which no step ran: the cycle sent no commands. Its subject is
 as 'stepThrew' gives it.
 -}
 commandsThrew :: Maybe Blame -> Text -> Diagnostic
-commandsThrew by err = threwDiagnostic commandsStep by ("The WM's step for " <> commandsStep <> threwIn by <> ", so the cycle sent no commands: " <> cut err)
+commandsThrew by err = threwDiagnostic commandsStep by "" ("The WM's step for " <> commandsStep <> threwIn by <> ", so the cycle sent no commands: " <> cut err)
 
 -- | Where the step threw: in the subject's code, or nowhere it names.
 threwIn :: Maybe Blame -> Text
@@ -96,16 +101,19 @@ which no other step ran.
 commandsStep :: Text
 commandsStep = "the cycle's window commands"
 
--- | A step's error diagnostic about @step@, blamed on config code or not, saying @what@.
-threwDiagnostic :: Text -> Maybe Blame -> Text -> Diagnostic
-threwDiagnostic step by what =
+{- | A step's error diagnostic about @step@, blamed on config code or not,
+saying @what@. A blamed one's subject is the code's, then @at@: where the
+code runs.
+-}
+threwDiagnostic :: Text -> Maybe Blame -> Text -> Text -> Diagnostic
+threwDiagnostic step by at what =
     Diagnostic
         { diagnosticCode = CodeStepThrew
         , diagnosticSeverity = SeverityError
         , diagnosticWhat = what
         , diagnosticNext = "Fix the config code " <> maybe "that threw" (\blamed -> "of " <> subjectText (blameSubject blamed)) by <> ", then press mod+q. Run wmonad log --last 300 to see the error with the records around it."
         , diagnosticLocation = by >>= blameWireLocation
-        , diagnosticSubject = Just (maybe step (subjectText . blameSubject) by)
+        , diagnosticSubject = Just (maybe step (\blamed -> subjectText (blameSubject blamed) <> at) by)
         , diagnosticOutput = Nothing
         }
 
@@ -131,36 +139,98 @@ commandsOverBudget by budget = overBudgetDiagnostic commandsStep by budget "so t
 
 -- | The error diagnostic for @step@ past the budget, blamed on config code or not, saying what followed.
 overBudgetDiagnostic :: Text -> Maybe Blame -> StepBudget -> Text -> Diagnostic
-overBudgetDiagnostic step by budget followed =
+overBudgetDiagnostic step by = overBudgetIn step by ""
+
+{- | The error diagnostic for @step@ past the budget, blamed on config code
+or not, saying where the code runs after its subject, and what followed.
+A blamed one's subject says where the code runs too.
+-}
+overBudgetIn :: Text -> Maybe Blame -> Text -> StepBudget -> Text -> Diagnostic
+overBudgetIn step by at budget followed =
     Diagnostic
         { diagnosticCode = CodeStepOverBudget
         , diagnosticSeverity = SeverityError
-        , diagnosticWhat = "The WM's step for " <> step <> " ran past its time budget of " <> spanText (stepBudgetMillis budget) <> maybe "" (\blamed -> " in the config code of " <> subjectText (blameSubject blamed)) by <> ", " <> followed
+        , diagnosticWhat = "The WM's step for " <> step <> " ran past its time budget of " <> spanText (stepBudgetMillis budget) <> maybe "" (\blamed -> " in the config code of " <> subjectText (blameSubject blamed) <> at) by <> ", " <> followed
         , diagnosticNext = "Fix the config code " <> maybe ("that the WM runs for " <> step) (\blamed -> "of " <> subjectText (blameSubject blamed)) by <> ", so that it ends sooner, then press mod+q. Run wmonad log --last 300 to see the records around it."
         , diagnosticLocation = by >>= blameWireLocation
-        , diagnosticSubject = Just (maybe step (subjectText . blameSubject) by)
+        , diagnosticSubject = Just (maybe step (\blamed -> subjectText (blameSubject blamed) <> at) by)
         , diagnosticOutput = Nothing
         }
 
-{- | The warning diagnostic for config code whose throws and steps past
-the time budget spent the fault budget: its subject, and the place the
-config made it. Until the window that the first drop started ends, a step
-the code throws in or runs past the budget in is dropped without a
-diagnostic.
+{- | The error diagnostic for a step that threw in config code that has
+stock code, then the error's text, cut to 'whatCap' characters: the WM
+ran the step again with that stock code in the place of the code that
+threw. The code's subject and where it runs are the diagnostic's
+subject, so that the compositor's ring keeps apart the diagnostics of
+each layout on each tag, and of each choice. It has the place the config
+made the code.
 -}
-faultBudgetSpent :: Blame -> FaultBudget -> Diagnostic
-faultBudgetSpent by budget =
+stoodInThrew :: Text -> Blame -> Slot -> Subject -> Text -> Diagnostic
+stoodInThrew step by slot standIn err =
+    threwDiagnostic step (Just by) (slotText slot) ("The WM's step for " <> step <> " threw in the config code of " <> subjectText (blameSubject by) <> slotText slot <> ", so the WM ran the step again with " <> subjectText standIn <> " in its place: " <> cut err)
+
+{- | The error diagnostic for a step that ran past its time budget in
+config code that has stock code: the WM stopped it and tried it once
+more with the stock config in the place of all config code. The code's
+subject and where it runs are the diagnostic's subject, as
+'stoodInThrew' gives it, with the place the config made it.
+-}
+stoodInOverBudget :: Text -> Blame -> Slot -> StepBudget -> Diagnostic
+stoodInOverBudget step by slot budget = overBudgetIn step (Just by) (slotText slot) budget triedWithStock
+
+{- | The error diagnostic for a step that ran past its time budget before
+it ran with the stock config, when no fault budget counts the failure:
+outside config code, in stock code, or in config code that has no stock
+code. The WM stopped the step and tried it once more with the stock
+config in the place of all config code. Its subject is as
+'stepOverBudget' gives it.
+-}
+stockAttemptOverBudget :: Text -> Maybe Blame -> StepBudget -> Diagnostic
+stockAttemptOverBudget step by budget = overBudgetIn step by "" budget triedWithStock
+
+-- | What followed a step past its budget that the WM tried once more with the stock config.
+triedWithStock :: Text
+triedWithStock = "so the WM stopped it and tried the step once more with the stock config in the place of all config code: the stock tall layout for each layout, and the default choice of its kind for each choice."
+
+{- | Where config code runs, as a user reads it after the code's
+subject: a layout's place in the config's list and its tag. A choice's
+kind is in its subject already.
+-}
+slotText :: Slot -> Text
+slotText = \case
+    LayoutSlot tag place -> " (number " <> Text.pack (show (place + 1)) <> " in the config's layouts) on tag \"" <> tagNameText (tagName tag) <> "\" of output \"" <> outputIdText (tagOutput tag) <> "\""
+    ChoiceSlot _ -> ""
+
+{- | The warning diagnostic for config code that failed in one way, where
+it runs, as often as the fault budget allows, with the place the config
+made it. Its subject names the kind of failure, the code's subject and
+where it runs. So the compositor's ring keeps apart the quarantines of
+each layout on each tag and of each choice, and their two kinds. The WM
+quarantines the code there, and runs stock code in its place: after
+throws until the WM restarts, and after runs past the time budget until
+the window that the first started ends, or the WM restarts.
+-}
+faultBudgetSpent :: Blame -> Slot -> Subject -> Failure -> FaultBudget -> Diagnostic
+faultBudgetSpent by slot standIn failure budget =
     Diagnostic
         { diagnosticCode = CodeFaultBudgetSpent
         , diagnosticSeverity = SeverityWarning
-        , diagnosticWhat = "The config code of " <> subject <> " threw or ran past the time budget in " <> Text.pack (show (faultBudgetDrops budget)) <> " of the WM's steps within " <> window <> ", so until " <> window <> " has passed since the first, the WM drops each step it does so in without telling you."
-        , diagnosticNext = "Fix the config code of " <> subject <> ", then press mod+q. Until then, the WM tells you of its throws and its steps past the time budget again once " <> window <> " has passed."
+        , diagnosticWhat = case failure of
+            Threw -> "The config code of " <> placed <> " threw in " <> steps <> ", so the WM no longer runs it: it runs " <> subjectText standIn <> " in its place until the WM restarts."
+            RanOver -> "The config code of " <> placed <> " ran past the time budget in " <> steps <> ", so the WM runs " <> subjectText standIn <> " in its place until " <> window <> " has passed since the first, or the WM restarts."
+        , diagnosticNext = case failure of
+            Threw -> "Fix the config code of " <> subject <> ", then press mod+q: the WM runs it again once it restarts."
+            RanOver -> "If the computer was busy, wait: the WM runs the config code of " <> subject <> " again once " <> window <> " has passed since the first. Otherwise fix it so that it ends sooner, then press mod+q."
         , diagnosticLocation = blameWireLocation by
-        , diagnosticSubject = Just subject
+        , diagnosticSubject = Just $ case failure of
+            Threw -> "the throws of " <> placed
+            RanOver -> "the runs past the time budget of " <> placed
         , diagnosticOutput = Nothing
         }
   where
     subject = subjectText (blameSubject by)
+    placed = subject <> slotText slot
+    steps = Text.pack (show (faultBudgetFailures budget)) <> " of the WM's steps within " <> window
     window = spanText (faultBudgetWindow budget)
 
 {- | The warning diagnostic for a log record whose message or field threw

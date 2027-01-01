@@ -19,8 +19,8 @@ turns borders off for one layout. A config picks 'smartBorders',
 >     pure (borders name (\framing -> framingOutputs framing > 1))
 
 'borders' records where the config calls it. When its function throws,
-the WM drops the step it threw in, and its diagnostic names the choice
-and that place.
+the WM runs the step it threw in once more with 'smartBorders' in its
+place, and its diagnostic names the choice and that place.
 -}
 module WMonad.Layout (
     -- * Layouts

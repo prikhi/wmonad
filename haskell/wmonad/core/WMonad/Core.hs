@@ -13,6 +13,15 @@ module WMonad.Core (
     defaultConfig,
     configHoldsNoRawFunctions,
 
+    -- * Stock code in the place of config code
+    StandIn (..),
+    standInFor,
+    StandIns (..),
+    standsIn,
+    addStandIn,
+    withStandIns,
+    placeStandIns,
+
     -- * Events
     Time (..),
     Event (..),
@@ -37,13 +46,14 @@ import Data.ByteString (ByteString)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
-import Data.Maybe (listToMaybe)
+import Data.Maybe (isJust, listToMaybe)
 import Data.Proxy (Proxy (Proxy))
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Traversable (mapAccumM)
 import GHC.Generics (Generic)
 import WMonad.Core.Budget (FaultBudget, StepBudget, defaultFaultBudget, defaultStepBudget)
+import WMonad.Core.ConfigCode (ChoiceKind (BordersChoice, CountEdgeChoice, DepartureChoice, FocusStyleChoice, LandingChoice, MoveChoice, NearnessChoice, OutputOrderChoice, OutputStartChoice, PlaceChoice, RatioEdgeChoice, RefocusChoice, SteppingChoice, ViewOrderChoice, WarpChoice), Slot (ChoiceSlot, LayoutSlot), Subject (ChoiceSubject, LayoutSubject), inLayoutSlot)
 import WMonad.Core.Layout (
     Bordering (Bordering, borderingChoice, borderingFullscreen, borderingOutputs),
     Borders,
@@ -56,6 +66,7 @@ import WMonad.Core.Layout (
     Tiling,
     activeShape,
     arrangeFramed,
+    bordersName,
     defaultTiling,
     layoutNames,
     smartBorders,
@@ -63,9 +74,9 @@ import WMonad.Core.Layout (
  )
 import WMonad.Core.Log (Field (Field), Level (Debug, Warn), LogW, Value (TextValue, WindowValue), logWith, target)
 import WMonad.Core.Model (
-    Arrival,
+    Arrival (arrivalPlace),
     ChangePropsError (ChangePropsUnknownWindow),
-    Connection (connectionFocus),
+    Connection (connectionFocus, connectionStart),
     Departure,
     FocusOutputError (FocusNotConnected),
     Hiding (Hiding, hidingOrder, hidingPlacing, hidingRefocus),
@@ -82,24 +93,31 @@ import WMonad.Core.Model (
     connectOutput,
     defaultArrival,
     defaultConnection,
+    departureName,
     focusNeighbor,
     focusOutput,
     focusShown,
     focusedOutput,
     landPointed,
-    layoutOn,
+    landingName,
     openWindow,
     outputFocus,
     outputIds,
+    outputOrderName,
+    outputStartName,
+    placeName,
     placeWaiting,
+    placedLayoutOn,
     pointerAt,
     propsOf,
     rectOf,
+    refocusName,
     refocusUnder,
     removeWindow,
     reseed,
     stampTime,
     tilingOn,
+    viewOrderName,
     viewedIn,
     visibleIn,
  )
@@ -117,7 +135,9 @@ import WMonad.Core.Pointer (
     Warping (Warping, warpingOutputChanged, warpingPointer, warpingTo),
     focusOnEnter,
     focusStyleFocuses,
+    focusStyleName,
     noWarp,
+    warpName,
     warpPick,
  )
 import WMonad.Core.Random (Seed)
@@ -164,12 +184,21 @@ data Config = Config
     , configWarp :: !Warp
     -- ^ Where the pointer goes when the focus moves without it.
     , configStepBudget :: !StepBudget
-    -- ^ The longest one step of the WM may run before the WM stops it and drops it.
+    {- ^ The longest one step of the WM may run before the WM stops it. The
+    WM then runs the step once more with the stock config in the place of
+    all config code. When that attempt runs longer too, the WM drops the
+    step whole.
+    -}
     , configFaultBudget :: !FaultBudget
-    {- ^ How many throws of one layout's or choice's code, and steps it
-    runs past the step budget, may drop steps within a window of time
-    before the WM drops that code's further ones without a diagnostic
-    until the window ends. Every other step runs.
+    {- ^ How many throws of the code of one layout at its place on a tag,
+    or of one kind of choice, and apart from them how many steps it runs
+    past the step budget, may come within a window of time before the WM
+    quarantines it and runs stock code in its place.
+    -}
+    , configStandIns :: !StandIns
+    {- ^ The layouts whose code the WM does not run, as a 'Slot' gives each
+    one: the stock tall layout places their windows instead. The step guard
+    sets them for each attempt at a step. A config has none.
     -}
     }
     deriving stock (Show, Generic)
@@ -188,7 +217,8 @@ window's focus passed to its neighbor, the focus that leaves the
 screen with its tag passed to the window now where it was, the focus
 on the window the pointer enters or the user clicks, the click that
 focuses a window passed to its program, no pointer warp, a step budget
-of 50 ms, and a fault budget of 10 drops of one subject in 60 s.
+of 50 ms, and a fault budget of 10 failures of one kind in 60 s, for
+each layout on each tag and for each choice.
 -}
 defaultConfig :: Config
 defaultConfig =
@@ -209,7 +239,98 @@ defaultConfig =
         , configWarp = noWarp
         , configStepBudget = defaultStepBudget
         , configFaultBudget = defaultFaultBudget
+        , configStandIns = StandInsFor []
         }
+
+{- | Stock code that the WM runs in the place of config code, where that
+code runs: the stock 'tall' layout for a layout, and the default
+config's choice for a choice.
+-}
+type StandIn :: Type
+data StandIn = StandIn
+    { standInSubject :: !Subject
+    -- ^ The stock code, as a user reads it.
+    , standInPlaced :: Config -> Config
+    -- ^ The config with this stock code in the place of the config code.
+    }
+
+-- | Shown as its subject, since it holds a function.
+instance Show StandIn where
+    showsPrec d standIn = showParen (d > 10) (showString "StandIn " . showsPrec 11 (standInSubject standIn))
+
+{- | The stock code for the config code that runs there, if it has any. A choice that
+a command takes, not the config, such as a 'WMonad.Core.Layout.RatioEdge',
+has none, since no step runs a command before the bindings (#51).
+-}
+standInFor :: Slot -> Maybe StandIn
+standInFor = \case
+    LayoutSlot tag place -> Just StandIn{standInSubject = LayoutSubject (NonEmpty.head (layoutNames tall)), standInPlaced = \config -> config{configStandIns = addStandIn (LayoutSlot tag place) (configStandIns config)}}
+    ChoiceSlot kind -> case kind of
+        PlaceChoice -> held (placeName stockPlace) (\config -> config{configArrival = (configArrival config){arrivalPlace = stockPlace}})
+        LandingChoice -> held (landingName (configLanding stock)) (\config -> config{configLanding = configLanding stock})
+        DepartureChoice -> held (departureName (configDeparture stock)) (\config -> config{configDeparture = configDeparture stock})
+        RefocusChoice -> held (refocusName (configRefocus stock)) (\config -> config{configRefocus = configRefocus stock})
+        OutputStartChoice -> held (outputStartName stockStart) (\config -> config{configConnection = (configConnection config){connectionStart = stockStart}})
+        BordersChoice -> held (bordersName (configBorders stock)) (\config -> config{configBorders = configBorders stock})
+        FocusStyleChoice -> held (focusStyleName (configFocusStyle stock)) (\config -> config{configFocusStyle = configFocusStyle stock})
+        WarpChoice -> held (warpName (configWarp stock)) (\config -> config{configWarp = configWarp stock})
+        OutputOrderChoice -> held (outputOrderName (configOutputOrder stock)) (\config -> config{configOutputOrder = configOutputOrder stock})
+        ViewOrderChoice -> held (viewOrderName (configViewOrder stock)) (\config -> config{configViewOrder = configViewOrder stock})
+        RatioEdgeChoice -> Nothing
+        CountEdgeChoice -> Nothing
+        MoveChoice -> Nothing
+        SteppingChoice -> Nothing
+        NearnessChoice -> Nothing
+      where
+        held name placed = Just StandIn{standInSubject = ChoiceSubject kind name, standInPlaced = placed}
+  where
+    stock = defaultConfig
+    stockPlace = arrivalPlace (configArrival stock)
+    stockStart = connectionStart (configConnection stock)
+
+{- | The config with stock code in the place of the config code that runs
+where each of these says, for the code that has stock code, and in no
+other place.
+-}
+withStandIns :: [Slot] -> Config -> Config
+withStandIns slots config = foldr (maybe id standInPlaced . standInFor) config{configStandIns = StandInsFor []} slots
+
+{- | The config code that the WM replaces with stock code ('standInFor')
+in an attempt at a step.
+-}
+type StandIns :: Type
+data StandIns
+    = -- | The stock code replaces the config code that runs where these say, and no other code.
+      StandInsFor ![Slot]
+    | {- | The stock code replaces all config code that has stock code: the
+      stock tall layout replaces each layout, on each tag, and the default
+      config's choice replaces each choice of the config. A choice that a
+      command takes has no stock code, so the WM runs it as it is (#51).
+      -}
+      EveryStandIn
+    deriving stock (Eq, Show, Generic)
+
+-- | Whether the stock code replaces the config code that runs there.
+standsIn :: StandIns -> Slot -> Bool
+standsIn = \case
+    StandInsFor slots -> (`elem` slots)
+    EveryStandIn -> isJust . standInFor
+
+{- | The same, with the stock code in the place of the config code that
+runs there too. Each place is added once.
+-}
+addStandIn :: Slot -> StandIns -> StandIns
+addStandIn slot = \case
+    StandInsFor slots
+        | slot `elem` slots -> StandInsFor slots
+        | otherwise -> StandInsFor (slot : slots)
+    EveryStandIn -> EveryStandIn
+
+-- | The config with the stock code in the places that these give, and in no other place.
+placeStandIns :: StandIns -> Config -> Config
+placeStandIns = \case
+    StandInsFor slots -> withStandIns slots
+    EveryStandIn -> \config -> (withStandIns [ChoiceSlot kind | kind <- [minBound .. maxBound]] config){configStandIns = EveryStandIn}
 
 -- | One event from the compositor, with the time it happened.
 type Event :: Type
@@ -416,12 +537,15 @@ data Shown = Shown
 
 {- | What an output with this rectangle shows. It places its windows with
 the layout and the tiling of its first viewed tag in the config's
-'ViewOrder', as if the other viewed tags lent it their windows.
+'ViewOrder', as if the other viewed tags lent it their windows. When the
+config replaces that layout on that tag ('configStandIns'), 'tall'
+places them. A throw in the layout's code names where it runs: its place
+in the config's list, on that tag.
 -}
 shownOn :: Config -> Model -> OutputId -> Rect -> Shown
 shownOn config model output rect =
     Shown
-        { shownFrames = arrangeFramed bordering layout tiling rect visible
+        { shownFrames = slotted (arrangeFramed bordering layout tiling rect visible)
         , shownRaised = if activeShape rect layout == Stacks then outputFocus (configViewOrder config) output model else Nothing
         }
   where
@@ -429,7 +553,14 @@ shownOn config model output rect =
     -- No window can be fullscreen until the model has that state.
     bordering = Bordering{borderingChoice = configBorders config, borderingOutputs = length (outputIds model), borderingFullscreen = const False}
     firstViewed = listToMaybe (viewedIn (configViewOrder config) output model)
-    layout = maybe (NonEmpty.head (configLayouts config)) (\tag -> layoutOn (configLayouts config) tag model) firstViewed
+    placed = fmap (\tag -> (tag, placedLayoutOn (configLayouts config) tag model)) firstViewed
+    layout = case placed of
+        Nothing -> NonEmpty.head (configLayouts config)
+        Just (tag, (place, picked))
+            | standsIn (configStandIns config) (LayoutSlot tag place) -> tall
+            | otherwise -> picked
+    -- The list's head holds the layout's rectangles, each forced.
+    slotted = maybe id (\(tag, (place, _)) -> inLayoutSlot tag place) placed
     tiling = maybe (configTiling config) (\tag -> tilingOn (configTiling config) tag model) firstViewed
 
 {- | What a view toggle needs from the config: its view order, its
