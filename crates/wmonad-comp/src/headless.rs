@@ -466,7 +466,7 @@ fn pace_outputs<D: 'static, P: Fn(&mut D, &Output, Duration) -> bool + 'static>(
             if !present(data, &pacing, slot) {
                 return None;
             }
-            next_due = next_slot(slot, now, period);
+            next_due = slot.saturating_add(period);
             Some(next_due)
         });
         if let Err(err) = timer.arm(next_due) {
@@ -479,33 +479,16 @@ fn pace_outputs<D: 'static, P: Fn(&mut D, &Output, Duration) -> bool + 'static>(
 
 /// The last refresh at or before `now` on the grid of `period`s that
 /// `due` is on: `due` itself when the loop is on time or late by less
-/// than a period. The caller passes a `now` at or after `due`. A zero
-/// period has no grid: it gives `due` back.
+/// than a period, and the refresh a stall ended in otherwise, so a stall
+/// skips the frames it missed, as a screen does, instead of presenting
+/// them all at once. The caller passes a `now` at or after `due`. A
+/// zero period has no grid: it gives `due` back.
 const fn latest_slot(due: Duration, now: Duration, period: Duration) -> Duration {
     if period.is_zero() {
         return due;
     }
     let into = now.saturating_sub(due).as_nanos() % period.as_nanos();
     now.saturating_sub(Duration::from_nanos_u128(into))
-}
-
-/// The first refresh after `now` on the grid of `period`s that `due`
-/// was on: one period after `due`, or later when the loop ran late, so a
-/// stall skips the frames it missed, as a screen does, instead of
-/// presenting them all at once.
-/// The caller passes a `now` at or after `due`. A zero period has no
-/// grid: it gives `due` back. Near `Duration::MAX`, where no later
-/// refresh fits, it gives `MAX`.
-fn next_slot(due: Duration, now: Duration, period: Duration) -> Duration {
-    let next = due.saturating_add(period);
-    if next > now || period.is_zero() {
-        return next;
-    }
-    // `now` sits `past` into a period of the grid; the next refresh is
-    // the rest of that period away, never more than one period.
-    let past = now.saturating_sub(next).as_nanos() % period.as_nanos();
-    let into = Duration::from_nanos_u128(past);
-    now.saturating_add(period.saturating_sub(into))
 }
 
 /// Present a frame on `output` at its refresh due at `due` on the
@@ -533,7 +516,7 @@ mod tests {
     use smithay::utils::{Physical, Size, Transform};
     use test_assert::assert_len;
 
-    use super::{Headless, next_slot, pace_outputs, present_output};
+    use super::{Headless, latest_slot, pace_outputs, present_output};
     use crate::clock::fake::FakeClock;
     use crate::protocols::output::{output_period, virtual_output};
 
@@ -665,6 +648,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_latest_slot_is_the_refresh_now_is_in_on_the_grid() {
+        let ms = Duration::from_millis;
+        for (due, now, period, slot, case) in [
+            (ms(10), ms(10), ms(10), ms(10), "on time: the due time"),
+            (
+                ms(10),
+                ms(19),
+                ms(10),
+                ms(10),
+                "late by less than a period: the due time",
+            ),
+            (
+                ms(10),
+                ms(45),
+                ms(10),
+                ms(40),
+                "a stall: the refresh it ended in",
+            ),
+            (
+                ms(10),
+                ms(45),
+                Duration::ZERO,
+                ms(10),
+                "no period: the due time",
+            ),
+        ] {
+            assert_eq!(latest_slot(due, now, period), slot, "{case}");
+        }
+    }
+
     /// A refresh presented late gets its slot's due time, not the time
     /// the loop got to it, and the next on time gets the next slot's; after
     /// a stall of many refreshes, the frame gets the slot the stall ended
@@ -698,73 +712,6 @@ mod tests {
             ],
             "the slots' due times"
         );
-    }
-
-    #[test]
-    fn the_next_slot_is_the_first_refresh_after_now_on_the_grid() {
-        let ms = Duration::from_millis;
-        let ns = Duration::from_nanos;
-        for (due, now, period, next, case) in [
-            (ms(10), ms(12), ms(10), ms(20), "on time: one period on"),
-            (
-                ms(10),
-                ms(20),
-                ms(10),
-                ms(30),
-                "exactly one period late: the next one",
-            ),
-            (
-                ms(10),
-                ms(45),
-                ms(10),
-                ms(50),
-                "far behind: the first after now",
-            ),
-            (
-                ms(13),
-                ms(45),
-                ms(10),
-                ms(53),
-                "a grid off the period's multiples",
-            ),
-            (
-                Duration::ZERO,
-                Duration::MAX,
-                ms(10),
-                Duration::MAX,
-                "a clock at MAX",
-            ),
-            (
-                Duration::MAX,
-                Duration::MAX,
-                ms(10),
-                Duration::MAX,
-                "a due time at MAX",
-            ),
-            (
-                ns(0),
-                ns(5_000_000_000),
-                ns(1),
-                ns(5_000_000_001),
-                "past u32::MAX periods",
-            ),
-            (
-                Duration::ZERO,
-                Duration::from_hours(30_000_011),
-                Duration::from_hours(12_000_007),
-                Duration::from_hours(36_000_021),
-                "a clock past u64::MAX nanoseconds into its period stays on the grid",
-            ),
-            (
-                ms(10),
-                ms(45),
-                Duration::ZERO,
-                ms(10),
-                "no period: the due time",
-            ),
-        ] {
-            assert_eq!(next_slot(due, now, period), next, "{case}");
-        }
     }
 
     #[test]
