@@ -13,8 +13,8 @@ experiment that answers one question. It ends in an ADR, not in code.
 
 ## Quality pass at each milestone's close
 
-Each milestone has a close issue, `Close M<N>: ...`. Every other issue in
-the milestone blocks it, so it runs last. It runs this pass, the rule-file
+Each milestone has a close issue, `Close M<N>: ...`. Every other open
+issue in the milestone blocks it (`planning.md`), so it runs last. It runs this pass, the rule-file
 review in `maintaining-rules.md` and the dogfooding sheet below.
 
 The pass covers the whole codebase, because code written by agents decays:
