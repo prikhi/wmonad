@@ -224,7 +224,7 @@ mod tests {
     use crate::clock::Clock;
     use crate::clock::fake::FakeClock;
     use crate::error::HeadlessError;
-    use crate::log::capture::capturing;
+    use crate::log::capture::{at_level_with, capturing, field};
     use crate::log::{Draft, Level, Value};
     use crate::serve;
     use crate::state::{ClientState, Session};
@@ -430,22 +430,15 @@ mod tests {
             session
                 .comp
                 .offer_dmabuf(vec![a_format(Modifier::Linear)], lookup, Box::new(|_| true));
-            let warnings: Vec<Draft> = hub
-                .ring()
-                .iter()
-                .map(|record| record.draft().clone())
-                .filter(|draft| draft.level == Level::Warn)
-                .collect();
-            assert_one!("one warning", warnings)
+            assert_one!(
+                "one warning",
+                at_level_with(
+                    hub,
+                    Level::Warn,
+                    "offering dmabuf at version 3, with no default feedback"
+                )
+            )
         })
-    }
-
-    /// The value of `name` among `fields`, when one carries it.
-    fn field_value<'a>(fields: &'a [(String, Value)], name: &str) -> Option<&'a Value> {
-        fields
-            .iter()
-            .find(|(known, _)| known == name)
-            .map(|(_, value)| value)
     }
 
     #[test]
@@ -453,11 +446,11 @@ mod tests {
         let warning = warning_for(RenderNodeLookup::NoDevice(None));
         assert_eq!(warning.target.as_str(), "comp.protocols.linux_dmabuf");
         assert_eq!(
-            field_value(&warning.fields, "reason"),
+            field(&warning, "reason"),
             Some(&Value::Text("no EGL device for the display".to_owned()))
         );
         // No EGL text was given, so the warning carries no detail.
-        assert_eq!(field_value(&warning.fields, "detail"), None);
+        assert_eq!(field(&warning, "detail"), None);
     }
 
     #[test]
@@ -466,13 +459,13 @@ mod tests {
             "None of the following EGL extensions is supported".to_owned(),
         )));
         assert_eq!(
-            field_value(&warning.fields, "reason"),
+            field(&warning, "reason"),
             Some(&Value::Text(
                 "the EGL device gave no render node path".to_owned()
             ))
         );
         assert_eq!(
-            field_value(&warning.fields, "detail"),
+            field(&warning, "detail"),
             Some(&Value::Text(
                 "None of the following EGL extensions is supported".to_owned()
             ))
