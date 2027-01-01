@@ -45,7 +45,7 @@ import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Protocol.Generated.Version qualified as Version
 import WMonad.Protocol.Generated.Windows qualified as W
 import WMonad.Protocol.Wire (Since (since), toBytes)
-import WMonad.Runtime.Diagnostic (Code (CodeFaultBudgetSpent, CodeHelloRefused, CodeLogRecordThrew, CodeStepOverBudget, CodeStepThrew, CodeWmExited), Diagnostic (diagnosticWhat), commandsOverBudget, commandsThrew, errorThrew, faultBudgetSpent, logRecordOverBudget, logRecordThrew, renderCode, spanText, stepOverBudget, stepThrew, stoodInOverBudget, stoodInThrew, whatCap)
+import WMonad.Runtime.Diagnostic (Code (CodeFaultBudgetSpent, CodeHelloRefused, CodeLogRecordThrew, CodeStepOverBudget, CodeStepThrew, CodeWmExited), Diagnostic (diagnosticWhat), commandsOverBudget, commandsStep, commandsThrew, errorThrew, faultBudgetSpent, logRecordOverBudget, logRecordThrew, renderCode, spanText, stepOverBudget, stepThrew, stoodInOverBudget, stoodInThrew, whatCap)
 import WMonad.Runtime.Faults (Failure (RanOver, Threw))
 import WMonad.Runtime.Frame (FrameError (ZeroLength), encodeFrame, takeFrame)
 import WMonad.Runtime.Hello (Agreed (Agreed))
@@ -74,6 +74,7 @@ tests =
         , testCase "wireRecord lists each window once, in field order, and sends each as an unsigned number" wireRecordWindows
         , testCase "a step whose choice throws runs again with the default choice of its kind, with an error record, and the cycle is answered" throwing
         , testCase "a window whose opening step's layout throws opens, placed by tall, and stays in the model" layoutStandsIn
+        , testCase "a cycle in which no step runs, whose layout throws, answers with tall's commands in its place" emptyCycleStandsIn
         , testCase "a step that overflows the stack is dropped, blaming no config code" overflowing
         , testCase "a step that throws a long error sends its record cut, with the length it had" longThrow
         , testCase "the steps after a dropped one start from the model before it" afterDropped
@@ -522,6 +523,19 @@ layoutStandsIn = do
     -- Window 2 is in the model: once the first closes, the square places it alone.
     second @?= coreCommands squareConfig (placedTwo <> [WindowClosed (window 1)])
     assertElem "the commands once window 1 closes" (S.CommandSetGeometry (W.SetGeometry 2 (O.Rect 0 0 10 10))) second
+
+{- | A cycle with no events runs only its window commands, and the
+square throws in them once two windows share its tag: they run again with
+tall in its place, so the cycle still answers where the windows are.
+-}
+emptyCycleStandsIn :: Assertion
+emptyCycleStandsIn = do
+    (_, sent) <- served squareConfig [cycleOf 1 5 [connected, opened 1, opened 2], cycleOf 2 5 []]
+    commands <- assertMatch "the frames sent for a cycle with no events" (matching "two answers, the second to cycle 2" (\case [Finish _, Finish (S.ManageFinish 2 commands _)] -> Just commands; _ -> Nothing)) sent
+    by <- squareBlame squareSlot
+    -- Positive control: tall places both windows, so there is something to answer.
+    assertLength "tall's commands for two windows" 5 (coreCommands (withStandIns [squareSlot] squareConfig) placedTwo)
+    commands @?= coreCommands (withStandIns [squareSlot] squareConfig) placedTwo <> [S.CommandDiagnostic (stoodInThrew commandsStep by squareSlot tallSubject "arithmetic overflow")]
 
 longThrow :: Assertion
 longThrow = do
