@@ -128,13 +128,13 @@ impl ReservedChords {
         self.entries
             .iter()
             .find(|(_, action)| matches!(action, ReservedAction::RestartWm(_)))
-            .and_then(|(chord, _)| chord_text(chord))
+            .and_then(|(chord, _)| chord_text(*chord))
     }
 }
 
 /// The chord as a user writes it in the config, or `None` when its key
 /// has no character or name to show.
-fn chord_text(chord: &Chord) -> Option<String> {
+fn chord_text(chord: Chord) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     if chord.mods.logo {
         parts.push("super".to_owned());
@@ -344,6 +344,20 @@ mod tests {
         );
     }
 
+    /// One restart entry on alt+r.
+    fn alt_r(busy: BusyPolicy) -> (Chord, ReservedAction) {
+        (
+            Chord {
+                mods: Mods {
+                    alt: true,
+                    ..Mods::default()
+                },
+                key: Keysym::r,
+            },
+            ReservedAction::RestartWm(busy),
+        )
+    }
+
     #[test]
     fn the_restart_chord_renders_as_a_user_writes_it() {
         assert_eq!(
@@ -371,29 +385,11 @@ mod tests {
             .restart_chord(),
             Some("alt+ctrl+q".to_owned())
         );
-        let custom = ReservedChords::new(vec![(
-            Chord {
-                mods: Mods {
-                    alt: true,
-                    ..Mods::default()
-                },
-                key: Keysym::r,
-            },
-            ReservedAction::RestartWm(BusyPolicy::Abort),
-        )]);
+        let custom = ReservedChords::new(vec![alt_r(BusyPolicy::Abort)]);
         assert_eq!(custom.restart_chord(), Some("alt+r".to_owned()));
         // The first restart entry wins.
         let two = ReservedChords::new(vec![
-            (
-                Chord {
-                    mods: Mods {
-                        alt: true,
-                        ..Mods::default()
-                    },
-                    key: Keysym::r,
-                },
-                ReservedAction::RestartWm(BusyPolicy::Queue),
-            ),
+            alt_r(BusyPolicy::Queue),
             (
                 Chord {
                     mods: Mods::default(),
@@ -424,16 +420,7 @@ mod tests {
 
     #[test]
     fn a_replaced_table_is_used() {
-        let table = ReservedChords::new(vec![(
-            Chord {
-                mods: Mods {
-                    alt: true,
-                    ..Mods::default()
-                },
-                key: Keysym::r,
-            },
-            ReservedAction::RestartWm(BusyPolicy::Abort),
-        )]);
+        let table = ReservedChords::new(vec![alt_r(BusyPolicy::Abort)]);
         let alt = ModifiersState {
             alt: true,
             ..ModifiersState::default()

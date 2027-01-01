@@ -547,13 +547,14 @@ impl Comp {
                 // this session's restart chord, as its reserved chords
                 // show it now, and the log to read for why it stopped.
                 Supervised::GaveUp => {
-                    match session.comp.chords.restart_chord() {
-                        Some(chord) => error!(
+                    if let Some(chord) = session.comp.chords.restart_chord() {
+                        error!(
                             "no WM is left to start; the session goes on without one. Press {chord} to start the WM again, and run `wmonad log` to see why it stopped starting."
-                        ),
-                        None => error!(
+                        );
+                    } else {
+                        error!(
                             "no WM is left to start; the session goes on without one. Run `wmonad log` to see why it stopped starting, and restart the session to start the WM again."
-                        ),
+                        );
                     }
                     session.comp.wm.supervising = false;
                     session.comp.wm.restarting = false;

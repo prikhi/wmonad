@@ -80,9 +80,10 @@ pub fn read_hello(bytes: &[u8]) -> Result<Option<(Hello, &[u8])>, HelloError> {
 }
 
 /// The answer to `hello` from a compositor that speaks `ours`: the highest
-/// major both lists name, at the lower of their highest minors. A refusal
-/// names `restart`, this session's restart chord as a user writes it, when
-/// one is reserved.
+/// major both lists name, at the lower of their highest minors.
+///
+/// A refusal names `restart`, this session's restart chord as a user
+/// writes it, when one is reserved.
 #[must_use]
 pub fn agree(hello: &Hello, ours: &[HelloVersion], restart: Option<&str>) -> Answer {
     let shared = ours
@@ -112,23 +113,26 @@ const NAMED: usize = 8;
 /// the session covers an updated wmonad. The two version commands name the
 /// installed and the running compositor's versions.
 fn refusal_advice(restart: Option<&str>) -> String {
-    match restart {
-        Some(chord) => format!(
-            "If the config changed, press {chord} to rebuild it and restart the WM. If wmonad was updated, restart the session. Compare the installed and the running compositor's versions with `wmonad version` and `wmonad msg version`."
-        ),
-        None => "If the config changed, restart the session to rebuild it and restart the WM. Compare the installed and the running compositor's versions with `wmonad version` and `wmonad msg version`."
-            .to_owned(),
-    }
+    restart.map_or_else(
+        || {
+            "If the config changed, restart the session to rebuild it and restart the WM. Compare the installed and the running compositor's versions with `wmonad version` and `wmonad msg version`."
+                .to_owned()
+        },
+        |chord| {
+            format!(
+                "If the config changed, press {chord} to rebuild it and restart the WM. If wmonad was updated, restart the session. Compare the installed and the running compositor's versions with `wmonad version` and `wmonad msg version`."
+            )
+        },
+    )
 }
 
 /// What a refusal's `reason` says the two sides speak, without its advice
 /// to the WM: its first sentence.
 #[must_use]
 pub(crate) fn mismatch_of(reason: &str) -> &str {
-    match reason.find(". ") {
-        Some(end) => &reason[..end + 1],
-        None => reason,
-    }
+    reason
+        .find(". ")
+        .map_or(reason, |end| reason.get(..=end).unwrap_or(reason))
 }
 
 /// Why a hello was refused, naming both sides' majors and what to do next.

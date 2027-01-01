@@ -82,6 +82,15 @@ fn mod_q(headless: &mut Headless) {
     );
 }
 
+/// The gave-up lines logged so far.
+fn gave_up(hub: &Hub) -> Vec<String> {
+    hub.ring()
+        .iter()
+        .map(|record| record.draft().message.clone())
+        .filter(|message| message.contains("no WM is left"))
+        .collect()
+}
+
 #[test]
 fn waits_demo_m0_mod_q_restarts_the_wm_and_the_terminal_keeps_its_place() {
     capturing("info", |hub| {
@@ -164,12 +173,7 @@ fn waits_settled_replies_once_a_restart_s_wm_cannot_start_and_the_supervisor_giv
 
         mod_q(&mut fixture.headless);
         settled(&mut control, &mut fixture.headless);
-        let gave_up: Vec<String> = hub
-            .ring()
-            .iter()
-            .map(|record| record.draft().message.clone())
-            .filter(|message| message.contains("no WM is left"))
-            .collect();
+        let gave_up = gave_up(hub);
         assert_eq!(
             gave_up.len(),
             1,
@@ -206,12 +210,7 @@ fn waits_the_gave_up_line_names_the_alt_restart_chord_and_the_log() {
                 *got = Some(());
             }
         });
-        let gave_up: Vec<String> = hub
-            .ring()
-            .iter()
-            .map(|record| record.draft().message.clone())
-            .filter(|message| message.contains("no WM is left"))
-            .collect();
+        let gave_up = gave_up(hub);
         assert_eq!(gave_up.len(), 1, "the supervisor gave up");
         assert_contains!("the gave-up line", "alt+q", &gave_up[0]);
         assert_contains!("the gave-up line", "wmonad log", &gave_up[0]);
