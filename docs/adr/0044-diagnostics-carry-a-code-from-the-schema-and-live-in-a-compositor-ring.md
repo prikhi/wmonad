@@ -113,7 +113,10 @@ can interrupt a loop that does not allocate.
   The ring's 256, the 50 ms and the 10 in 60 s are picks, not measured:
   ADR 0040 measured the slowest whole cycle of a 100-window model at
   11.4 ms at one capability. That is under the 50 ms step budget, and its
-  soft deadline of 100 ms stays above both.
+  soft deadline of 100 ms stays above both. Each run of a step has a
+  budget of its own, though, the reruns with stand-ins included. So a step
+  that runs again can take its number of runs times the budget, and three
+  runs take it past that deadline.
 - Not measured: no real config has run under the guard yet, and both
   budgets are config values. Tripwire: a step of a real
   config dropped for its time budget, or a ring that drops diagnostics in

@@ -1089,7 +1089,9 @@ Around the core sits a small IO shell. It works like this:
    section 9 keeps each slot's diagnostics apart. When that run fails in
    another slot's code, the failure blames and counts that code, and the
    step runs again with that slot's stand-in added too. Each slot is added
-   once, so a step runs at most once more for each slot it reaches. Any
+   once, so a step runs at most once more for each slot it reaches. Each
+   run of a step, the reruns with stand-ins included, gets a step budget
+   of its own, so a step can take its number of runs times the budget. Any
    other step that throws or passes its budget is discarded instead of
    half-applied, with an error diagnostic that names the step in the
    cycle's answer. So is a step whose run fails in a stand-in's own code,
