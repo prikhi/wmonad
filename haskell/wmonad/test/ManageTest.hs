@@ -32,7 +32,6 @@ import WMonad.Core.Layout (Framing (Framing, framingAlone, framingFullscreen, fr
 import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Debug, Warn), LogRecord (LogRecord, recordFields, recordLevel, recordMessage, recordTarget), Threshold (Off, Through), Value (TextValue, UIntValue, WindowValue), runLogW, targetText)
 import WMonad.Core.Log qualified as CoreLog
 import WMonad.Core.Model (emptyModel)
-import WMonad.Core.Model.Tag (TagId (TagId, tagName, tagOutput))
 import WMonad.Core.Pointer (focusStyle, focusStyleName)
 import WMonad.Core.Random (Seed (Seed))
 import WMonad.Core.Time (Time (Time))
@@ -54,7 +53,7 @@ import WMonad.Runtime.Manage (Gated (gatedKept, gatedLogged), ServeEnd (BadFrame
 import WMonad.Runtime.Run (chunkBudget, replySlots)
 import WMonad.Runtime.Socket (Chunks, newChunks, newReplies, offerChunk, repliesQueue, runQueuedSocket, runScriptedSocket, runScriptedSocketWithRoom)
 import WMonad.Runtime.StepTimer (Budgeted (Ended, PastBudget), budgetMicros, runStepsAs, runStepsTaking, withinBudget)
-import WMonad.Test (madeAt, outputNamed, plainProps, runUnlogged, tagNamed, tiling, valid, window)
+import WMonad.Test (firstTagOf, madeAt, outputNamed, plainProps, runUnlogged, tagNamed, tiling, valid, window)
 import WMonad.Test.Deadline (withinDeadline)
 import WMonad.Test.FakeCompositor (WmFrame (WmBatch, WmFinish), wmFrame)
 import WMonad.Test.Session (changed, closed, connected, opened, screen, sessionStart)
@@ -386,10 +385,6 @@ smartSubject = ChoiceSubject BordersChoice (bordersName smartBorders)
 -- | The stock tall layout, as the stand-in for a layout.
 tallSubject :: Subject
 tallSubject = LayoutSubject (valid (mkLayoutName "tall"))
-
--- | Tag @1@ of an output: the tag it shows first.
-firstTagOf :: Text.Text -> TagId
-firstTagOf output = TagId{tagOutput = outputNamed output, tagName = tagNamed "1"}
 
 -- | The slot of the config's first layout on the first tag of @DP-1@, which 'connected' connects.
 squareSlot :: Slot

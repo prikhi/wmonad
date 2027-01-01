@@ -9,7 +9,6 @@ already in place.
 -}
 module FaultsTest (tests) where
 
-import Data.Text (Text)
 import Test.Assert (assertMatch_, matching)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
@@ -18,10 +17,9 @@ import WMonad.Core.Budget (defaultFaultBudget)
 import WMonad.Core.ChoiceName (mkChoiceName)
 import WMonad.Core.ConfigCode (Blame (Blame, blameLocation, blameSlot, blameSubject), ChoiceKind (BordersChoice, RatioEdgeChoice), Slot (ChoiceSlot, LayoutSlot), Subject (ChoiceSubject, LayoutSubject))
 import WMonad.Core.Layout (mkLayoutName)
-import WMonad.Core.Model.Tag (TagId (TagId, tagName, tagOutput))
 import WMonad.Core.Time (Time (Time))
 import WMonad.Runtime.Faults (Counted (Counted, Spent), Failure (RanOver, Threw), Faults, Verdict (Slotted, Unblamed, Uncounted), countFailure, layoutPicked, noFaults, quarantined, verdict)
-import WMonad.Test (outputNamed, tagNamed, valid)
+import WMonad.Test (firstTagOf, valid)
 
 tests :: TestTree
 tests =
@@ -35,13 +33,9 @@ tests =
         , testCase "a failure blames a slot only when the slot has a stand-in not yet in place" verdicts
         ]
 
--- | The tag @1@ of the output of this name.
-tagOn :: Text -> TagId
-tagOn output = TagId{tagOutput = outputNamed output, tagName = tagNamed "1"}
-
 -- | The slot of the first layout on tag @1@ of output @DP-1@.
 first :: Slot
-first = LayoutSlot (tagOn "DP-1") 0
+first = LayoutSlot (firstTagOf "DP-1") 0
 
 -- | This many failures of one kind of the slot, all at the time, and what the last one did.
 failures :: Int -> Time -> Slot -> Failure -> Faults -> (Faults, [Counted])
@@ -66,8 +60,8 @@ countsApart = do
 
 slotsApart :: Assertion
 slotsApart = do
-    let second = LayoutSlot (tagOn "DP-1") 1
-        other = LayoutSlot (tagOn "DP-2") 0
+    let second = LayoutSlot (firstTagOf "DP-1") 1
+        other = LayoutSlot (firstTagOf "DP-2") 0
         (faults, _) = failures 9 (Time 0) other Threw (fst (failures 9 (Time 0) second Threw (fst (failures 9 (Time 0) first Threw noFaults))))
     -- Each slot holds nine: none is quarantined, though their layouts may share a name.
     quarantined defaultFaultBudget (Time 0) faults @?= []
@@ -91,18 +85,18 @@ overrunsEndWithWindow = do
 
 pickEndsQuarantine :: Assertion
 pickEndsQuarantine = do
-    let second = LayoutSlot (tagOn "DP-1") 1
-        other = LayoutSlot (tagOn "DP-2") 0
+    let second = LayoutSlot (firstTagOf "DP-1") 1
+        other = LayoutSlot (firstTagOf "DP-2") 0
         spend slot = fst . failures 10 (Time 0) slot Threw
         faults = spend other (spend second (spend first noFaults))
     quarantined defaultFaultBudget (Time 0) faults @?= [first, second, other]
-    let picked = layoutPicked (tagOn "DP-1") 1 faults
+    let picked = layoutPicked (firstTagOf "DP-1") 1 faults
     quarantined defaultFaultBudget (Time 0) picked @?= [first, other]
     -- The picked slot starts again: nine more throws leave it running.
     quarantined defaultFaultBudget (Time 0) (fst (failures 9 (Time 0) second Threw picked)) @?= [first, other]
     -- A quarantine for runs past the budget ends on the pick too.
     let overrun = fst (failures 10 (Time 0) second RanOver noFaults)
-    quarantined defaultFaultBudget (Time 0) (layoutPicked (tagOn "DP-1") 1 overrun) @?= []
+    quarantined defaultFaultBudget (Time 0) (layoutPicked (firstTagOf "DP-1") 1 overrun) @?= []
 
 verdicts :: Assertion
 verdicts = do
