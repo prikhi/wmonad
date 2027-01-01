@@ -36,8 +36,9 @@ pub(crate) fn global(display: &DisplayHandle) -> PresentationState {
 pub(crate) enum Frame {
     /// The frame was shown at the output's refresh at `due` on the
     /// compositor's clock: the headless pacing's slot, or the end of the
-    /// nested backend's drawing, which its frame timer keeps a period or
-    /// more after the last.
+    /// nested backend's drawing. The nested frame timer keeps its frames a
+    /// period or more apart; a redraw the host asks for itself, such as on
+    /// an expose, can come sooner and share the last frame's count.
     Presented {
         /// When the frame's refresh was, on the compositor's clock.
         due: Duration,

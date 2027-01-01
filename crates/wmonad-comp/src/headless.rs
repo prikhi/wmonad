@@ -271,7 +271,10 @@ impl Headless {
     /// Pace each output at its own mode's period from now on, as
     /// [`Headless::run`] does: each refresh of an output presents a frame
     /// on it once the loop turns at or after it. Tests that turn the loop
-    /// with [`Headless::dispatch`] call it to present as a run does.
+    /// with [`Headless::dispatch`] call it to present as a run does. Call
+    /// it once, and never before [`Headless::run`], which calls it: a
+    /// second call paces each output twice. An output added after it is
+    /// not paced.
     ///
     /// # Errors
     ///

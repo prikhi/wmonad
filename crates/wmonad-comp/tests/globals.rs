@@ -255,8 +255,26 @@ fn a_popup_lands_where_its_positioner_says_and_moves_when_repositioned() {
     assert_eq!(client.seen().popup_repositions, [7]);
 }
 
+/// Ask `window` for presentation feedback, draw its next frame, let
+/// `present` present it, and hand the client what came back.
+#[track_caller]
+fn frame_presented_by(
+    headless: &mut Headless,
+    client: &mut Client,
+    presentation: &wp_presentation::WpPresentation,
+    window: &DrawnWindow,
+    present: impl FnOnce(&mut Headless),
+) {
+    let _feedback = presentation.feedback(&window.surface, &client.queue_handle(), ());
+    client.draw_next_frame(window);
+    client.exchange(headless);
+    present(headless);
+    client.exchange(headless);
+}
+
 /// Ask `window` for presentation feedback, draw its next frame, and
 /// present it on `output`, handing the client what came back.
+#[track_caller]
 fn present_once(
     headless: &mut Headless,
     client: &mut Client,
@@ -264,14 +282,12 @@ fn present_once(
     window: &DrawnWindow,
     output: &str,
 ) {
-    let _feedback = presentation.feedback(&window.surface, &client.queue_handle(), ());
-    client.draw_next_frame(window);
-    client.exchange(headless);
-    assert!(
-        headless.present_output(output),
-        "present a frame on {output}"
-    );
-    client.exchange(headless);
+    frame_presented_by(headless, client, presentation, window, |headless| {
+        assert!(
+            headless.present_output(output),
+            "present a frame on {output}"
+        );
+    });
 }
 
 /// A frame's presentation feedback counts its output's refreshes on the
@@ -310,6 +326,7 @@ fn a_frame_s_refresh_count_is_the_output_s_refreshes_since_the_last_on_the_compo
 /// Ask `window` for presentation feedback of its next frame, move
 /// `clock` on by `by`, and turn the loop, so the pacing presents the
 /// refresh the clock is in; return the frame's refresh count.
+#[track_caller]
 fn paced_frame(
     headless: &mut Headless,
     client: &mut Client,
@@ -319,11 +336,9 @@ fn paced_frame(
     by: Duration,
 ) -> u64 {
     let before = client.seen().presented;
-    let _feedback = presentation.feedback(&window.surface, &client.queue_handle(), ());
-    client.draw_next_frame(window);
-    client.exchange(headless);
-    clock.advance(by);
-    client.exchange(headless);
+    frame_presented_by(headless, client, presentation, window, |_| {
+        clock.advance(by)
+    });
     assert_eq!(client.seen().presented, before + 1, "one frame presented");
     assert_some!("the presented frame", client.seen().last_presented).seq
 }
@@ -346,20 +361,11 @@ fn the_pacing_counts_a_late_frame_and_a_stall_by_the_refreshes_between() {
     // of the period.
     clock.advance(Duration::from_millis(5));
     headless.pace().expect("pace the output");
-    let mut frame = |by| {
-        paced_frame(
-            &mut headless,
-            &mut client,
-            &clock,
-            &presentation,
-            &window,
-            by,
-        )
-    };
-    let late = frame(period + Duration::from_millis(12));
-    let on_time = frame(Duration::from_nanos(4_766_666));
-    let after_stall = frame(Duration::from_secs(1));
-    let next = frame(period);
+    let (h, c, p, w) = (&mut headless, &mut client, &presentation, &window);
+    let late = paced_frame(h, c, &clock, p, w, period + Duration::from_millis(12));
+    let on_time = paced_frame(h, c, &clock, p, w, Duration::from_nanos(4_766_666));
+    let after_stall = paced_frame(h, c, &clock, p, w, Duration::from_secs(1));
+    let next = paced_frame(h, c, &clock, p, w, period);
     assert_eq!(
         [on_time - late, after_stall - on_time, next - after_stall],
         [1, 60, 1],
