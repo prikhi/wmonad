@@ -93,8 +93,8 @@ pub fn restart_next(policy: RestartPolicy) -> String {
 /// The error diagnostic for a build on mod+q that failed, of the code of
 /// its `failure`, with the front door's `message`.
 ///
-/// When a tool ran, `log` is the kept build log's path as the user reads
-/// it, and `output` what was read of the log: the diagnostic names the
+/// When the build's step failed or its steps left no WM binary, `log` is
+/// the kept build log's path as the user reads it, and `output` what was read of the log: the diagnostic names the
 /// path and carries the excerpt [`BuildOutput::excerpt`] gives, at its
 /// first GHC error's place.
 #[must_use]

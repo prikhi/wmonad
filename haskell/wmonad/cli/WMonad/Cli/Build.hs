@@ -110,8 +110,9 @@ data Layout = Layout
     compositor starts.
     -}
     , layoutFailedLog :: FilePath
-    {- ^ The build log of the last build whose step failed or that left no WM,
-    @logs\/build-error.log@ in the state folder, beside the session logs.
+    {- ^ The build log of the last build whose step failed or whose steps
+    left no WM binary, @logs\/build-error.log@ in the state folder, beside
+    the session logs.
     The next build that succeeds removes it.
     -}
     }
@@ -274,14 +275,16 @@ data Failed = Failed
     { failedWhy :: BuildFailure
     -- ^ Why it made no WM.
     , failedLog :: Maybe FilePath
-    {- ^ Its build log, when a tool ran: the layout's 'layoutFailedLog',
-    or the fresh folder's log when it could not move there.
+    {- ^ Its build log, when its step failed or its steps left no WM
+    binary: the layout's 'layoutFailedLog', or the fresh folder's log when
+    it could not move there.
     -}
     }
     deriving stock (Eq, Show)
 
-{- | Whether a failure ran a tool, so that its build log holds output and
-is kept at the layout's 'layoutFailedLog'.
+{- | Whether a failure keeps its build log at the layout's
+'layoutFailedLog': a step that failed, or steps that left no WM binary.
+Their log holds the output that says why.
 -}
 keepsLog :: BuildFailure -> Bool
 keepsLog = \case
@@ -364,12 +367,12 @@ describeEvent home layout = \case
             )
   where
     short = shortPath home
-    moveFolder = "Move that folder away, and a build that fails keeps its log there."
+    moveFolder = "Move that folder away, and a build whose step fails, or whose steps leave no WM binary, keeps its log there."
     notKeptWhy folder = \case
         LogPathIsFolder ->
             ", because it is a folder, not a log. " <> moveFolder
         LogsFolderIsFile ->
-            ", because " <> short folder <> " is a file, not a folder. Move that file away, and a build that fails keeps its log there."
+            ", because " <> short folder <> " is a file, not a folder. Move that file away, and a build whose step fails, or whose steps leave no WM binary, keeps its log there."
         MoveFailed reason ->
             ": " <> reason <> ". Check that you can write " <> short folder <> " and that the disk has room."
     routeWords = \case

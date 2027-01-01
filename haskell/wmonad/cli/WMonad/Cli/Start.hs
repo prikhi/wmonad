@@ -98,7 +98,7 @@ findCompositor env = do
                 )
             exitWith (ExitFailure 1)
 
--- | The build log of a failure that ran a tool, framed.
+-- | The build log of a failure that keeps one, framed.
 showLogOf :: Environment -> Failed -> IO ()
 showLogOf env = maybe (pure ()) showLog . failedLog
   where
@@ -138,7 +138,7 @@ buildOnly output = do
 {- | The last line of @wmonad build --json@: the WM that built, as the
 compositor's `--wm` takes it, or why none did: the kind of the failure
 as 'failureWord' names it, its message, and the build log's path when
-a tool ran. With no config, it names @stock@, the stock WM's program and
+its step failed or its steps left no WM binary. With no config, it names @stock@, the stock WM's program and
 arguments, for the compositor to start in its place.
 -}
 buildResult :: [String] -> Either (Failed, Message) FilePath -> Aeson.Value

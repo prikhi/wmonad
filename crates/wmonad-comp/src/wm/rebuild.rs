@@ -100,8 +100,8 @@ enum Outcome {
     /// There is no config to build, so the stock WM runs: its program,
     /// then its arguments.
     NoConfig { message: String, wm: Vec<String> },
-    /// The build failed: its kind, why, and the log of the tool that ran,
-    /// if one did.
+    /// The build failed: its kind, why, and its kept log, when its step
+    /// failed or its steps left no WM binary.
     Failed {
         failure: BuildFailure,
         message: String,

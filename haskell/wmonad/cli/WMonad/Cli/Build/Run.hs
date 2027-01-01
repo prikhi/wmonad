@@ -136,8 +136,9 @@ inspect config = do
 
 {- | Build the config, telling @report@ each event. Give the WM binary in
 the slot, or why the build made none. A failed build leaves the slot as
-it was. A failure that ran a tool moves its build log to the layout's
-'layoutFailedLog', so the next build does not empty it, and a build that
+it was. A build whose step fails, or whose steps leave no WM binary,
+moves its build log to the layout's 'layoutFailedLog', so the next build
+does not empty it, and a build that
 succeeds removes that log. A log that cannot move stays in the fresh
 folder, and a log that cannot be removed stays: each is a warning event,
 and the build's own result stands.

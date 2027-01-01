@@ -50,7 +50,7 @@ tests =
         , testCase "a folder with nothing to build has no route" noRoute
         , testCase "each route's steps build into the fresh folder with -threaded and -fno-omit-yields, and a build script gets no flags" routeSteps
         , testCase "paths under the home folder show as ~" homePaths
-        , testCase "each kind of failure has a word of its own, and only those that ran a tool keep a log" failureWords
+        , testCase "each kind of failure has a word of its own, and only a failed step or steps that leave no WM binary keep a log" failureWords
         , testCase "a failed step's message gives its time as wmonad log --since takes one, and names the kept log" failedStepMessage
         , -- These run fake tools as child processes.
           localOption (mkTimeout 10_000_000) $
@@ -379,7 +379,7 @@ failedStepMessage = do
         message = describeFailure "/home/u" layout (Failed (StepFailed (Step GhcTool ["--make", "wmonad.hs"]) 1 2.3) kept)
     messageText message @?= "ghc --make wmonad.hs: failed with exit code 1 after 2s300ms. Its output is in ~/.local/state/wmonad/logs/build-error.log."
     let noWm = describeFailure "/home/u" layout (Failed (NoBinary GhcRoute) kept)
-    assertContains "the refusal of a build that left no WM" "Its output is in ~/.local/state/wmonad/logs/build-error.log." (messageText noWm)
+    assertContains "the refusal of a build whose steps left no WM binary" "Its output is in ~/.local/state/wmonad/logs/build-error.log." (messageText noWm)
     messageText (describeEvent "/home/u" layout (StepSucceeded (Step GhcTool []) 0.0504)) @?= "ghc: done in 50ms"
     messageText (describeEvent "/home/u" layout (LogNotKept "/home/u/.local/state/wmonad/logs/build-error.log" (MoveFailed "permission denied")))
         @?= "could not keep the build log at ~/.local/state/wmonad/logs/build-error.log: permission denied. Check that you can write ~/.local/state/wmonad/logs and that the disk has room. This build's log stays in ~/.local/state/wmonad/generations/new/build.log until the next build."

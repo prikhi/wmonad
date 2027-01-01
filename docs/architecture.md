@@ -1730,7 +1730,8 @@ without the flag. The WM then stops answering, and the compositor's
 hard deadline restarts it (section 2.4). That deadline is the backstop for
 every loop the step guard cannot stop.
 
-A build whose step fails, or that leaves no WM, keeps its log at a fixed path,
+A build whose step fails, or whose steps leave no WM binary, keeps its log
+at a fixed path,
 `$XDG_STATE_HOME/wmonad/logs/build-error.log`, beside the session logs,
 as xmonad keeps `xmonad.errors`. The front door moves the log there from
 the fresh folder, so the next build, which empties that folder, leaves
@@ -1741,7 +1742,8 @@ A log that cannot move there stays in the fresh folder, and the build's
 failure names that path. A build that succeeds but cannot remove the
 kept log still gives its WM. A folder at the kept log's path is left as
 it is, since a person or a script made it. A build that succeeds says
-to move it. So does one whose step fails or that leaves no WM. Each
+to move it. So does one whose step fails or whose steps leave no WM
+binary. Each
 case is a warning of the build, and the build's own result stands.
 
 The rest of this section is planned: generations with #69 and the build
@@ -1815,9 +1817,10 @@ build as `{"event":…,"message":…}`, where the event is `notice`,
 `success`, `warning` or `failure`, then the result. The result is
 `built` with the WM's command line, or `no-config` with a message and
 the stock WM's command line. It is `failed` with the failure's kind,
-such as `step-failed`, a message, and the kept build log's path when a
-tool ran (section 6.1). The compositor logs each step. On `built` it
-ends the old WM and starts the new one, and on `no-config` it starts
+such as `step-failed`, and a message. A build whose step failed, or
+whose steps left no WM binary, also names its kept log (section 6.1).
+The compositor logs each step. On `built` it ends the old WM and starts
+the new one, and on `no-config` it starts
 the stock WM with a notice that says how to start a config.
 
 On `failed` the compositor keeps the old WM. Its reader thread reads a
@@ -1827,7 +1830,7 @@ the event loop never waits on the file.
 The compositor logs the failure with the log's whole output in the
 record's `output` field, cut only at the record's cap on a field
 (section 4.7). It raises an error diagnostic whose code names the kind:
-a step that failed, a build that left no WM, a missing tool, or a folder
+a step that failed, steps that left no WM binary, a missing tool, or a folder
 the build cannot write. Its output is an excerpt of the log. The excerpt
 starts at GHC's
 first error line (`FILE:LINE:COL: error:`) and keeps as many whole
