@@ -214,7 +214,7 @@ pub(crate) const REGISTRY: &[Entry] = &[
             hook: Hook::On(takes(
                 r"^(Cargo\.toml|Cargo\.lock|crates/[^/]+/Cargo\.toml|checks/c-bindings\.toml)$",
             )),
-            check: |input, base| refusals(c_bindings::run(input, base)),
+            check: |input, _| refusals(c_bindings::run(input)),
         },
     },
     Entry {

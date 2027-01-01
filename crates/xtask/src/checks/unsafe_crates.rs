@@ -265,7 +265,9 @@ pub(crate) fn run(
 ) -> Result<Vec<UnsafeCrates>, UnsafeCratesError> {
     let root = input.root;
     if let Some(base) = since
-        && !files::relevant_changed(root, base, touches)?
+        && !files::changed_since(root, base)?
+            .iter()
+            .any(|path| touches(path))
     {
         return Ok(Vec::new());
     }

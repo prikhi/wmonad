@@ -56,20 +56,6 @@ pub(crate) fn changed_since(dir: &Path, base: &str) -> Result<Vec<String>, Chang
         .collect())
 }
 
-/// Whether any file that differs in `dir` from `base` satisfies
-/// `touches`, as paths from the repository root.
-///
-/// # Errors
-///
-/// Fails when git cannot list the changes since `base`.
-pub(crate) fn relevant_changed(
-    dir: &Path,
-    base: &str,
-    touches: impl Fn(&str) -> bool,
-) -> Result<bool, ChangedError> {
-    Ok(changed_since(dir, base)?.iter().any(|path| touches(path)))
-}
-
 /// Run `program` through the runner and give back its stdout when it
 /// exits 0. A start failure gives the error's text, and a non-zero
 /// exit gives its stderr, trimmed; both as a plain string, so the

@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use check_engine::{Detail, Input, Place, Program, Refusal};
+use serde::Deserialize;
 use thiserror::Error;
 
 use crate::files::{self, ReadError};
@@ -83,49 +84,6 @@ pub(crate) enum CBindingsError {
     /// The data file could not be read, or is not TOML.
     #[error(transparent)]
     Toml(#[from] files::TomlError),
-    /// The data file has no `[crates]` table.
-    #[error("{ALLOW_FILE} has no [crates] table")]
-    NoCrates,
-    /// The data file's `[crates]` table holds no entry.
-    #[error("{ALLOW_FILE} has no entry in [crates]")]
-    EmptyCrates,
-    /// A top-level key other than `[crates]`.
-    #[error("{ALLOW_FILE} has a top-level key other than [crates]: {key}")]
-    UnexpectedKey {
-        /// The key.
-        key: String,
-    },
-    /// An entry with an empty crate name.
-    #[error("{ALLOW_FILE} has an entry with an empty crate name")]
-    EmptyName,
-    /// An entry whose value is not a table of bindings.
-    #[error("{ALLOW_FILE}: {krate} has no table of bindings")]
-    NotTable {
-        /// The crate.
-        krate: String,
-    },
-    /// An entry with no binding.
-    #[error("{ALLOW_FILE}: {krate} has no binding")]
-    EmptyTable {
-        /// The crate.
-        krate: String,
-    },
-    /// An entry that is not a C binding.
-    #[error("{ALLOW_FILE}: {krate} lists {binding}, which is not a C binding")]
-    NotBinding {
-        /// The crate.
-        krate: String,
-        /// The name.
-        binding: String,
-    },
-    /// An entry whose value is not a reason string.
-    #[error("{ALLOW_FILE}: {krate} has no reason string for {binding}")]
-    NotString {
-        /// The crate.
-        krate: String,
-        /// The binding.
-        binding: String,
-    },
     /// An entry with an empty or whitespace-only reason.
     #[error("{ALLOW_FILE}: {krate} has an empty reason for {binding}")]
     EmptyReason {
@@ -134,18 +92,13 @@ pub(crate) enum CBindingsError {
         /// The binding.
         binding: String,
     },
-    /// The data file lists the backend, which is skipped by name.
-    #[error("{ALLOW_FILE} lists {BACKEND}, which is skipped by name and is never listed")]
-    BackendListed,
-    /// The data file lists a crate that does not ship.
+    /// The data file lists a crate that is not checked: one that does
+    /// not ship, or the backend, which is skipped by name.
     #[error("{ALLOW_FILE} lists {name}, which is not a shipped crate")]
     UnknownCrate {
         /// The name.
         name: String,
     },
-    /// Git could not list what changed since the base.
-    #[error(transparent)]
-    Changed(#[from] files::ChangedError),
     /// `cargo tree` could not run or failed.
     #[error("cargo tree failed for {krate}: {reason}")]
     Tree {
@@ -162,55 +115,28 @@ fn is_c_binding(name: &str) -> bool {
     matches!(name, "libc" | "nix" | "dlib") || name.ends_with("-sys") || name.ends_with("-dl")
 }
 
-/// Whether a change to `path`, from the repository root, can change what
-/// this check finds: a manifest, the lock file, the data file or the
-/// check itself.
-fn touches(path: &str) -> bool {
-    path == "Cargo.lock"
-        || path == "Cargo.toml"
-        || path.ends_with("/Cargo.toml")
-        || path == ALLOW_FILE
-        || path == "crates/xtask/src/checks/c_bindings.rs"
-}
-
 /// Check every shipped crate but `wmonad-backend` under the root against
 /// its `cargo tree` output and the allowed bindings in the data file.
-/// Given `since`, a base such as `origin/master`, it checks nothing
-/// unless the branch changes what it reads since it left that base.
 ///
 /// # Errors
 ///
-/// Fails when git cannot list the changes since `since`, the data file
-/// or the crates cannot be read, the data file names the backend or a
-/// crate that does not ship, or `cargo tree` fails or prints nothing
-/// for an inverse tree.
-pub(crate) fn run(
-    input: &Input<'_>,
-    since: Option<&str>,
-) -> Result<Vec<CBindings>, CBindingsError> {
+/// Fails when the data file or the crates cannot be read, the data file
+/// names a crate that is not checked, or `cargo tree` fails or prints
+/// nothing for an inverse tree.
+pub(crate) fn run(input: &Input<'_>) -> Result<Vec<CBindings>, CBindingsError> {
     let root = input.root;
-    let relevant = match since {
-        Some(base) => files::relevant_changed(root, base, touches)?,
-        None => true,
-    };
-    if !relevant {
-        return Ok(Vec::new());
-    }
     let allowed = allow_list(&root.join(ALLOW_FILE))?;
-    let crates = shipped(root)?;
+    let checked: Vec<String> = files::shipped_crates(root)?
+        .into_iter()
+        .filter(|name| name != BACKEND)
+        .collect();
     for name in allowed.keys() {
-        if name == BACKEND {
-            return Err(CBindingsError::BackendListed);
-        }
-        if !crates.contains(name) {
+        if !checked.contains(name) {
             return Err(CBindingsError::UnknownCrate { name: name.clone() });
         }
     }
     let mut refusals = Vec::new();
-    for krate in &crates {
-        if krate == BACKEND {
-            continue;
-        }
+    for krate in &checked {
         let found = tree_bindings(input, krate)?;
         let listed = allowed.get(krate);
         for (binding, versions) in &found {
@@ -241,73 +167,41 @@ pub(crate) fn run(
     Ok(refusals)
 }
 
+/// The data file, as written.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AllowData {
+    /// Each crate's allowed bindings, each a reason string.
+    crates: BTreeMap<String, BTreeMap<String, String>>,
+}
+
 /// Each crate's allowed bindings and their reasons, from `[crates]` in
 /// the data file at `path`: one table per crate, each binding a reason
 /// string.
 ///
 /// # Errors
 ///
-/// Fails when the file cannot be read or is not TOML, when its only
-/// table is not a `[crates]` table with entries, or when an entry has
-/// an empty crate name, no table, no binding, a binding that is not a
-/// C binding, or a reason that is not a non-empty string.
+/// Fails when the file cannot be read or is not TOML in this shape, or
+/// when a reason is empty or whitespace-only.
 fn allow_list(path: &Path) -> Result<BTreeMap<String, BTreeMap<String, String>>, CBindingsError> {
     let table = files::read_toml(path)?;
-    for key in table.keys() {
-        if key != "crates" {
-            return Err(CBindingsError::UnexpectedKey { key: key.clone() });
-        }
-    }
-    let crates = table
-        .get("crates")
-        .and_then(toml::Value::as_table)
-        .ok_or(CBindingsError::NoCrates)?;
-    if crates.is_empty() {
-        return Err(CBindingsError::EmptyCrates);
-    }
-    let mut allowed = BTreeMap::new();
-    for (name, value) in crates {
-        if name.is_empty() {
-            return Err(CBindingsError::EmptyName);
-        }
-        let bindings = value.as_table().ok_or_else(|| CBindingsError::NotTable {
-            krate: name.clone(),
-        })?;
-        if bindings.is_empty() {
-            return Err(CBindingsError::EmptyTable {
-                krate: name.clone(),
-            });
-        }
-        let mut listed = BTreeMap::new();
-        for (binding, reason_value) in bindings {
-            if !is_c_binding(binding) {
-                return Err(CBindingsError::NotBinding {
-                    krate: name.clone(),
-                    binding: binding.clone(),
-                });
-            }
-            let reason = reason_value
-                .as_str()
-                .ok_or_else(|| CBindingsError::NotString {
-                    krate: name.clone(),
-                    binding: binding.clone(),
-                })?;
+    let parsed: AllowData = table.try_into().map_err(|source| {
+        CBindingsError::Toml(files::TomlError::Parse {
+            path: path.to_path_buf(),
+            source,
+        })
+    })?;
+    for (krate, bindings) in &parsed.crates {
+        for (binding, reason) in bindings {
             if reason.trim().is_empty() {
                 return Err(CBindingsError::EmptyReason {
-                    krate: name.clone(),
+                    krate: krate.clone(),
                     binding: binding.clone(),
                 });
             }
-            listed.insert(binding.clone(), reason.to_owned());
         }
-        allowed.insert(name.clone(), listed);
     }
-    Ok(allowed)
-}
-
-/// The workspace crates under `root/crates` that ship.
-fn shipped(root: &Path) -> Result<Vec<String>, CBindingsError> {
-    Ok(files::shipped_crates(root)?)
+    Ok(parsed.crates)
 }
 
 /// Run `cargo tree` for `krate` with `args`, through the runner.
@@ -389,7 +283,7 @@ mod tests {
     use check_engine::Ran;
 
     use super::*;
-    use crate::support::{Repo, tree, write_file};
+    use crate::support::tree;
 
     const DATA_TOML: &str = "[crates.wmonad-comp]\nlibc = \"smithay's stack\"\nwayland-sys = \"smithay\"\n[crates.wmonad-compositor]\nnix = \"through wmonad-backend\"\n";
 
@@ -510,7 +404,7 @@ mod tests {
         root: &Path,
         runner: &check_engine_test_support::Scripted,
     ) -> Result<Vec<CBindings>, CBindingsError> {
-        run(&check_engine_test_support::input(root, runner), None)
+        run(&check_engine_test_support::input(root, runner))
     }
 
     #[test]
@@ -604,96 +498,71 @@ mod tests {
     }
 
     #[test]
-    fn a_file_without_a_crates_table_is_an_error() {
-        for text in ["", "crates = \"libc\"\n"] {
+    fn a_file_without_a_crates_table_or_in_the_wrong_shape_is_an_error() {
+        for text in [
+            "",
+            "crates = \"libc\"\n",
+            "extra = 1\n[crates.wmonad-comp]\nlibc = \"x\"\n",
+            "[crates]\nwmonad-comp = \"libc\"\n",
+            "[crates.wmonad-comp]\nlibc = 3\n",
+        ] {
             let err = assert_err!(
-                "the data file of a file without a [crates] table",
+                "the data file of a file without a [crates] table in the right shape",
                 allow_list_of(text)
             );
-            assert_matches!("the error", err, CBindingsError::NoCrates);
+            assert_matches!("the error", err, CBindingsError::Toml(_));
             assert_contains!(
-                "what the error of a file without a [crates] table says",
+                "what the error of a file without a [crates] table in the right shape says",
                 "checks/c-bindings.toml",
                 &err.to_string()
             );
         }
-        let err2 = assert_err!(
-            "the data file of an empty [crates] table",
-            allow_list_of("[crates]\n")
+        // An empty [crates] table, or a crate with no binding, parses:
+        // both allow nothing.
+        assert_eq!(
+            assert_ok!(
+                "the data file of an empty [crates] table",
+                allow_list_of("[crates]\n")
+            ),
+            BTreeMap::new()
         );
-        assert_matches!("the error", err2, CBindingsError::EmptyCrates);
-        let err3 = assert_err!(
-            "the data file with a top-level key other than [crates]",
-            allow_list_of("extra = 1\n[crates.wmonad-comp]\nlibc = \"x\"\n")
-        );
-        assert_matches!(
-            "the error",
-            err3,
-            CBindingsError::UnexpectedKey { ref key } if key == "extra"
-        );
-    }
-
-    #[test]
-    fn an_entry_that_is_not_a_table_or_has_no_binding_is_an_error() {
-        let err = assert_err!(
-            "the data file with a crate entry that is not a table",
-            allow_list_of("[crates]\nwmonad-comp = \"libc\"\n")
-        );
-        assert_matches!(
-            "the error",
-            err,
-            CBindingsError::NotTable { ref krate } if krate == "wmonad-comp"
-        );
-        let err2 = assert_err!(
-            "the data file with an empty crate table",
-            allow_list_of("[crates.wmonad-comp]\n")
-        );
-        assert_matches!(
-            "the error",
-            err2,
-            CBindingsError::EmptyTable { ref krate } if krate == "wmonad-comp"
-        );
-        let err3 = assert_err!(
-            "the data file with an empty crate name",
-            allow_list_of("[crates.\"\"]\nlibc = \"x\"\n")
-        );
-        assert_matches!("the error", err3, CBindingsError::EmptyName);
-    }
-
-    #[test]
-    fn an_entry_that_is_not_a_c_binding_is_an_error() {
-        let err = assert_err!(
-            "the data file with a non-binding entry",
-            allow_list_of("[crates.wmonad-comp]\nserde = \"reading\"\n")
-        );
-        assert_matches!(
-            "the error",
-            err,
-            CBindingsError::NotBinding { ref krate, ref binding }
-                if krate == "wmonad-comp" && binding == "serde"
-        );
-        let err2 = assert_err!(
-            "the data file with an empty binding name",
-            allow_list_of("[crates.wmonad-comp]\n\"\" = \"x\"\n")
-        );
-        assert_matches!(
-            "the error",
-            err2,
-            CBindingsError::NotBinding { ref binding, .. } if binding.is_empty()
+        assert_eq!(
+            assert_ok!(
+                "the data file of a crate with no binding",
+                allow_list_of("[crates.wmonad-comp]\n")
+            ),
+            BTreeMap::from([("wmonad-comp".to_owned(), BTreeMap::new())])
         );
     }
 
     #[test]
-    fn an_entry_with_no_reason_string_is_an_error_naming_the_binding() {
-        let err = assert_err!(
-            "the data file with a non-string reason",
-            allow_list_of("[crates.wmonad-comp]\nlibc = 3\n")
-        );
-        assert_matches!(
-            "the error",
-            err,
-            CBindingsError::NotString { ref krate, ref binding }
-                if krate == "wmonad-comp" && binding == "libc"
+    fn an_entry_that_is_not_a_c_binding_is_stale() {
+        // A non-binding is never in a tree, so the entry stays stale
+        // instead of being refused when the data file is read.
+        let dir = root_with("[crates.wmonad-comp]\nserde = \"reading\"\n");
+        let runner = scripted(|krate| match krate {
+            "wmonad-comp" => "wmonad-comp v0.0.0 (/root)\nlibc v0.2.192\n".to_owned(),
+            _ => format!("{krate} v0.0.0 (/root)\n"),
+        });
+        let found = assert_ok!("the run", run_at(dir.path(), &runner));
+        assert_eq!(
+            found,
+            [
+                CBindings::Unlisted {
+                    krate: "wmonad-comp".to_owned(),
+                    binding: "libc".to_owned(),
+                    chain: vec![
+                        "libc v0.2.192".to_owned(),
+                        "\u{251c}\u{2500}\u{2500} libc feature \"signal\"".to_owned(),
+                        "\u{2502}   \u{2514}\u{2500}\u{2500} wmonad-comp v0.0.0 (/root/crates/wmonad-comp)"
+                            .to_owned(),
+                    ],
+                },
+                CBindings::Stale {
+                    krate: "wmonad-comp".to_owned(),
+                    binding: "serde".to_owned(),
+                },
+            ]
         );
     }
 
@@ -997,97 +866,24 @@ mod tests {
     }
 
     #[test]
-    fn a_data_entry_for_the_backend_or_an_unknown_crate_is_an_error() {
-        let dir = root_with("[crates.wmonad-backend]\nnix = \"signal\"\n");
-        assert_matches!(
-            "the run with the backend listed",
-            run_at(dir.path(), &cargo()),
-            Err(CBindingsError::BackendListed)
-        );
-        let unknown = root_with("[crates.wmonad-nope]\nnix = \"signal\"\n");
-        assert_matches!(
-            "the run with an unknown crate listed",
-            run_at(unknown.path(), &cargo()),
-            Err(CBindingsError::UnknownCrate { ref name }) if name == "wmonad-nope"
-        );
-    }
-
-    #[test]
-    fn a_change_to_what_the_check_reads_runs_it() {
-        for path in [
-            "Cargo.lock",
-            "Cargo.toml",
-            "crates/wmonad-comp/Cargo.toml",
-            "checks/c-bindings.toml",
-            "crates/xtask/src/checks/c_bindings.rs",
-        ] {
-            assert!(touches(path), "{path}");
-        }
-        for path in [
-            "crates/wmonad-comp/src/lib.rs",
-            "Cargo.toml.orig",
-            "checks/unsafe-crates.toml",
-            "docs/agents/rust.md",
-        ] {
-            assert!(!touches(path), "{path}");
-        }
-    }
-
-    #[test]
-    fn waits_since_a_base_it_runs_only_on_a_relevant_change() {
-        let repo = Repo::init();
-        let dir = repo.path();
-        for (path, text) in [
-            (ALLOW_FILE, "[crates.wmonad-comp]\nlibc = \"smithay\"\n"),
-            ("crates/wmonad-comp/Cargo.toml", ""),
-            ("crates/wmonad-proto/Cargo.toml", ""),
-        ] {
-            write_file(&dir.join(path), text);
-        }
-        repo.commit(&[], "base");
-        repo.git(&["checkout", "-q", "-b", "topic"]);
-        repo.commit(&[("crates/wmonad-comp/src/lib.rs", "//\n")], "code");
-        let skipped = check_engine_test_support::Scripted::new();
-        assert_eq!(
-            assert_ok!(
-                "the run",
-                run(
-                    &check_engine_test_support::input(dir, &skipped),
-                    Some("master")
-                )
+    fn a_data_entry_for_the_backend_an_empty_name_or_an_unknown_crate_is_an_error() {
+        // The backend is skipped by name, so it is not a crate the
+        // check checks, and an empty name checks nothing either.
+        for (data, name) in [
+            (
+                "[crates.wmonad-backend]\nnix = \"signal\"\n",
+                "wmonad-backend",
             ),
-            []
-        );
-        assert_eq!(skipped.calls(), []);
-        repo.commit(
-            &[("crates/wmonad-comp/Cargo.toml", "[package]\n")],
-            "manifest",
-        );
-        let clean = scripted(|krate| {
-            if krate == "wmonad-comp" {
-                "wmonad-comp v0.0.0 (/root)\nlibc v0.2.192\n".to_owned()
-            } else {
-                format!("{krate} v0.0.0 (/root)\n")
-            }
-        });
-        assert_eq!(
-            assert_ok!(
-                "the run",
-                run(
-                    &check_engine_test_support::input(dir, &clean),
-                    Some("master")
-                )
-            ),
-            []
-        );
-        assert!(!clean.calls().is_empty(), "no cargo tree was asked for");
-        assert_err!(
-            "the run since a base that is not there",
-            run(
-                &check_engine_test_support::input(dir, &check_engine_test_support::Scripted::new()),
-                Some("no-such-base")
-            )
-        );
+            ("[crates.\"\"]\nnix = \"signal\"\n", ""),
+            ("[crates.wmonad-nope]\nnix = \"signal\"\n", "wmonad-nope"),
+        ] {
+            let dir = root_with(data);
+            assert_matches!(
+                "the run with an unchecked crate listed",
+                run_at(dir.path(), &cargo()),
+                Err(CBindingsError::UnknownCrate { name: ref listed }) if listed == name
+            );
+        }
     }
 
     #[test]
