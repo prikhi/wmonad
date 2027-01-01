@@ -1,7 +1,8 @@
 //! `zwp_linux_dmabuf_v1`: buffers in GPU memory that a client shares with
 //! the compositor. Only a backend that draws offers it, since a buffer is
 //! imported into that backend's renderer: the backend gives its renderer's
-//! formats and its import to [`Comp::offer_dmabuf`].
+//! formats, its render node lookup and its import to
+//! [`Comp::offer_dmabuf`].
 
 use std::fmt::Display;
 use std::path::PathBuf;
