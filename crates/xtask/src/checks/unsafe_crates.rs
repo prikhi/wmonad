@@ -21,17 +21,6 @@ use crate::files::{self, ReadError};
 
 /// The data file that holds the allow list, from the root.
 const ALLOW_FILE: &str = "checks/unsafe-crates.toml";
-/// Workspace crates that never ship: the repository's tool and its check
-/// engine, and the test support and the assertions that only tests depend
-/// on.
-const TOOLS: [&str; 5] = [
-    "xtask",
-    "check-engine",
-    "check-engine-test-support",
-    "wmonad-test-support",
-    "test-assert",
-];
-
 /// The mode option that names the folder of saved reports.
 pub(crate) const REPORTS: Opt = Opt {
     name: "reports",
@@ -374,12 +363,9 @@ fn allow_list(path: &Path) -> Result<BTreeMap<String, String>, UnsafeCratesError
     Ok(allowed)
 }
 
-/// The workspace crates under `root/crates` that ship: every folder with a
-/// `Cargo.toml`, minus the tools.
+/// The workspace crates under `root/crates` that ship.
 fn shipped(root: &Path) -> Result<Vec<String>, UnsafeCratesError> {
-    let mut crates = files::crate_names(root)?;
-    crates.retain(|name| !TOOLS.contains(&name.as_str()));
-    Ok(crates)
+    Ok(files::shipped_crates(root)?)
 }
 
 /// cargo-geiger's JSON report for the crate whose manifest is `manifest`,
@@ -400,14 +386,9 @@ fn geiger_report(
         .args([manifest])
         .args(["--offline", "--output-format", "Json"])
         .env("CARGO_TARGET_DIR", &target);
-    let ran = input.runner.run(&program);
+    let ran = files::run_checked(input, &program);
     fs::remove_dir_all(&target).unwrap_or_default();
-    let ran = ran.map_err(|e| failed(e.to_string()))?;
-    if ran.code == Some(0) {
-        Ok(ran.stdout)
-    } else {
-        Err(failed(ran.stderr.trim().to_owned()))
-    }
+    ran.map_err(failed)
 }
 
 /// The refusals for `krate` from its cargo-geiger `report`.

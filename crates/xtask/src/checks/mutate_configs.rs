@@ -43,9 +43,10 @@ const OTHER_TRIGGERS: [&str; 6] = [
     "rust-toolchain.toml",
 ];
 /// The edits made to `deny.toml`, each one a mutant.
-const DENY_EDITS: [(&str, &str); 3] = [
+const DENY_EDITS: [(&str, &str); 4] = [
     ("exclude-dev = true", "exclude-dev = false"),
     (", wrappers = [\"wmonad-comp\"]", ""),
+    (", wrappers = [\"wmonad-compositor\"]", ""),
     ("  \"MIT\",               # Expat\n", ""),
 ];
 /// Clippy's groups that warn, each turned off by a mutant of its own: the
@@ -612,7 +613,7 @@ mod tests {
         );
         write(
             "deny.toml",
-            "exclude-dev = true\ndeny = [{ crate = \"smithay\", wrappers = [\"wmonad-comp\"] }]\nallow = [\n  \"MIT\",               # Expat\n]\n",
+            "exclude-dev = true\ndeny = [{ crate = \"smithay\", wrappers = [\"wmonad-comp\"] }, { crate = \"wmonad-backend\", wrappers = [\"wmonad-compositor\"] }]\nallow = [\n  \"MIT\",               # Expat\n]\n",
         );
         write(
             ".jscpd.json",
@@ -653,6 +654,7 @@ mod tests {
                 "Cargo.toml: nursery off",
                 "deny.toml: exclude-dev = true -> exclude-dev = false",
                 "deny.toml: , wrappers = [\"wmonad-comp\"] -> ",
+                "deny.toml: , wrappers = [\"wmonad-composit -> ",
                 "deny.toml: \"MIT\",               # Expat -> ",
                 ".jscpd.json: minTokens 50 -> 500",
                 ".jscpd.json: drop \"crates\"",
@@ -834,7 +836,7 @@ mod tests {
     fn waits_only_the_setting_the_tests_depend_on_is_killed() {
         let survivors = run(root().path(), &check_engine::System).unwrap();
         let names: Vec<&str> = survivors.iter().map(|s| s.0.as_str()).collect();
-        assert_len!("the names of the mutants that survived", 19, &names);
+        assert_len!("the names of the mutants that survived", 20, &names);
         assert_not_elem!(
             "the names of the mutants that survived",
             &"Cargo.toml: unwrap_used allowed",
@@ -850,7 +852,7 @@ mod tests {
         fs::set_permissions(&cargo, fs::Permissions::from_mode(0o444)).unwrap();
         assert_len!(
             "the mutants that survived with a read-only manifest",
-            19,
+            20,
             &run(dir.path(), &check_engine::System).unwrap()
         );
     }

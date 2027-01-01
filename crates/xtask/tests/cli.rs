@@ -493,12 +493,12 @@ fn waits_mutate_configs_runs_on_the_root_it_is_given() {
         ),
         (
             "deny.toml",
-            "exclude-dev = true\ndeny = [{ crate = \"smithay\", wrappers = [\"wmonad-comp\"] }]\nallow = [\n  \"MIT\",               # Expat\n]\n",
+            "exclude-dev = true\ndeny = [{ crate = \"smithay\", wrappers = [\"wmonad-comp\"] }, { crate = \"wmonad-backend\", wrappers = [\"wmonad-compositor\"] }]\nallow = [\n  \"MIT\",               # Expat\n]\n",
         ),
         ("clippy.toml", "\n"),
         (".jscpd.json", "{}\n"),
         // Passes only while the workspace denies unwrap_used, so that mutant
-        // dies; the two clippy groups and three deny.toml mutants survive.
+        // dies; the two clippy groups and four deny.toml mutants survive.
         (
             "checks/test-checks",
             "grep -q 'unwrap_used = \"deny\"' ../Cargo.toml\n",
@@ -514,7 +514,7 @@ fn waits_mutate_configs_runs_on_the_root_it_is_given() {
     );
     assert_ends_with!(
         "what the run printed as its report",
-        "\n1 killed, 5 survived\n",
+        "\n1 killed, 6 survived\n",
         &stdout
     );
 }

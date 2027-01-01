@@ -9,6 +9,8 @@ EIS = "EIS"
 serialise = "serialise"
 # GHC.TypeLits, GHC's module of type-level literals.
 Lits = "Lits"
+# A mutant name truncated to 30 characters, in mutate_configs' tests.
+composit = "composit"
 
 [files]
 # The license text is quoted verbatim.

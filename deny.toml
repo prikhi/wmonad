@@ -29,7 +29,11 @@ confidence-threshold = 0.9
 [bans]
 multiple-versions = "allow"
 # Smithay comes in through the compositor policy crate only.
-deny = [{ crate = "smithay", wrappers = ["wmonad-comp"] }]
+# The unsafe crate comes in through the binary only.
+deny = [
+  { crate = "smithay", wrappers = ["wmonad-comp"] },
+  { crate = "wmonad-backend", wrappers = ["wmonad-compositor"] },
+]
 
 [sources]
 unknown-registry = "deny"

@@ -431,6 +431,8 @@ denycase pass "a GPL-2.0-only dev-dependency never ships" app:MIT:dev=lib lib:GP
 denycase pass "a banned crate as a dev-dependency never ships" app:MIT:dev=smithay smithay:MIT:
 denycase pass "smithay through wmonad-comp" app:MIT:wmonad-comp wmonad-comp:MIT:smithay smithay:MIT:
 denycase "banned" "smithay used directly" app:MIT:smithay smithay:MIT:
+denycase pass "wmonad-backend through wmonad-compositor" app:MIT:wmonad-compositor wmonad-compositor:MIT:wmonad-backend wmonad-backend:MIT:
+denycase "banned" "wmonad-backend used directly" app:MIT:wmonad-backend wmonad-backend:MIT:
 
 # hlint itself on a fenced tree: $1 pass or refusal fragment, $2 case name,
 # $3 the importing module's name.
