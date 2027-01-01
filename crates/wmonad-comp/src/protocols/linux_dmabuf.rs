@@ -210,14 +210,6 @@ mod tests {
         }
     }
 
-    /// The field `name` of `draft`, if it has one.
-    fn field<'a>(draft: &'a Draft, name: &str) -> Option<&'a Value> {
-        draft
-            .fields
-            .iter()
-            .find_map(|(known, value)| (known == name).then_some(value))
-    }
-
     /// A session to offer a global on.
     fn session() -> (EventLoop<'static, Session>, Session) {
         let clock: Arc<dyn Clock> = Arc::new(FakeClock::default());
@@ -390,47 +382,49 @@ mod tests {
                 .collect();
             let warning = assert_one!("one warning", warnings);
             assert_eq!(warning.target.as_str(), "comp.protocols.linux_dmabuf");
+            let reason = warning
+                .fields
+                .iter()
+                .find_map(|(name, value)| (name == "reason").then_some(value));
             assert_eq!(
-                field(&warning, "reason"),
+                reason,
                 Some(&Value::Text("no EGL device for the display".to_owned()))
             );
         });
     }
 
-    #[test]
-    fn offering_with_a_render_node_advertises_the_row_version() {
+    /// The version a client sees for the dmabuf global when a fresh
+    /// session offers it for `lookup`, with one format.
+    fn dmabuf_version(lookup: RenderNodeLookup) -> u32 {
         let (_event_loop, mut session) = session();
-        session.comp.offer_dmabuf(
-            vec![a_format(Modifier::Linear)],
-            RenderNodeLookup::Found(PathBuf::from("/dev/null")),
-            Box::new(|_| true),
-        );
+        session
+            .comp
+            .offer_dmabuf(vec![a_format(Modifier::Linear)], lookup, Box::new(|_| true));
         let seen = seen_globals(&mut session);
         let versions: Vec<u32> = seen
             .iter()
             .filter(|(interface, _)| interface == "zwp_linux_dmabuf_v1")
             .map(|(_, version)| *version)
             .collect();
-        let version = assert_one!("the dmabuf global", versions);
-        assert_eq!(version, 6, "Smithay advertises 6 with default feedback");
+        assert_one!("the dmabuf global", versions)
+    }
+
+    #[test]
+    fn offering_with_a_render_node_advertises_the_row_version() {
+        assert_eq!(
+            dmabuf_version(RenderNodeLookup::Found(PathBuf::from("/dev/null"))),
+            6,
+            "Smithay advertises 6 with default feedback"
+        );
         assert_eq!(ROW.version, 6, "the row pins that version");
     }
 
     #[test]
     fn offering_without_a_render_node_advertises_version_3() {
-        let (_event_loop, mut session) = session();
-        session.comp.offer_dmabuf(
-            vec![a_format(Modifier::Linear)],
-            RenderNodeLookup::NoDevice,
-            Box::new(|_| true),
+        assert_eq!(
+            dmabuf_version(RenderNodeLookup::NoDevice),
+            3,
+            "no default feedback is version 3"
         );
-        let seen = seen_globals(&mut session);
-        let versions: Vec<u32> = seen
-            .iter()
-            .filter(|(interface, _)| interface == "zwp_linux_dmabuf_v1")
-            .map(|(_, version)| *version)
-            .collect();
-        let version = assert_one!("the dmabuf global", versions);
-        assert_eq!(version, 3, "no default feedback is version 3");
     }
 }

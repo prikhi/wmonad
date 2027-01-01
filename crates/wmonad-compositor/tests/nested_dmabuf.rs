@@ -7,13 +7,12 @@
 
 use std::time::Duration;
 
-use serde_json::json;
+use rustix::process::Signal;
 use test_assert::{assert_ok, assert_one, assert_some, assert_that, hint};
 use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1;
 use wmonad_comp::log::{Level, Value};
 use wmonad_test_support::binary::{Binary, START_DEADLINE, wayland_socket};
 use wmonad_test_support::clock::Budget;
-use wmonad_test_support::control::Control;
 use wmonad_test_support::log::{field, read_session_log, session_log_file};
 use wmonad_test_support::xvfb::Xvfb;
 
@@ -30,16 +29,15 @@ const EXIT_WAIT: Duration = Duration::from_secs(5);
 
 #[test]
 fn waits_the_nested_compositor_offers_dmabufs_in_its_renderer_s_formats() {
-    let budget = Budget::start();
-    let xvfb = Xvfb::start(budget.up_to(WAIT));
     let scratch = assert_ok!("a scratch folder", tempfile::tempdir());
     let state = scratch.path().join("state");
+    let budget = Budget::start();
+    let xvfb = Xvfb::start(budget.up_to(WAIT));
     let mut compositor = Binary::spawn(env!("CARGO_BIN_EXE_wmonad-compositor"), |command| {
-        command
-            .arg("--nested")
-            .env("DISPLAY", xvfb.display())
-            .env("XDG_STATE_HOME", &state)
-            .env("LIBGL_ALWAYS_SOFTWARE", "1");
+        command.env("XDG_STATE_HOME", &state);
+        command.env("LIBGL_ALWAYS_SOFTWARE", "1");
+        command.env("DISPLAY", xvfb.display());
+        command.arg("--nested");
     });
     // Both sockets appear only once the window is open and the event
     // loop runs, so the Wayland connection is answered at once.
@@ -65,21 +63,18 @@ fn waits_the_nested_compositor_offers_dmabufs_in_its_renderer_s_formats() {
     );
     drop(client);
 
-    let mut control = Control::connect(&socket);
-    let reply = compositor.ask_waiting(
-        &mut control,
-        &json!({"request": "quit"}).to_string(),
-        budget.up_to(WAIT),
-        Budget::exit(EXIT_WAIT),
-        String::new,
+    assert_ok!(
+        "send SIGTERM to the compositor",
+        compositor.signal(Signal::TERM)
     );
-    assert_eq!(reply["reply"], "quit", "{reply}");
-    let exited = compositor.exited_within(budget.up_to(WAIT));
-    let status = assert_some(
-        &hint!("the compositor's exit after quit, within the budget, with its stderr")
-            .with(compositor.stderr()),
-        exited,
-    );
+    let status = compositor
+        .exited_within(budget.up_to(WAIT))
+        .unwrap_or_else(|| {
+            panic!(
+                "the compositor did not exit after SIGTERM:\n{}",
+                compositor.stderr()
+            )
+        });
     assert_that(
         &hint!("the compositor's exit, with its stderr").with(compositor.stderr()),
         &hint!("success"),
