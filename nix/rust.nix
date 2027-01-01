@@ -12,10 +12,19 @@
     }:
     let
       rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ../rust-toolchain.toml;
+      # Smithay's git checkout, as Cargo.lock pins it, and the hash of that
+      # checkout. With the hash, Nix fetches it as a store path that the
+      # store's cache keeps, not at evaluation time into a cache outside
+      # the store. A bump of Smithay changes the hash, and a stale one fails
+      # the fetch.
+      smithay = lib.findFirst (
+        package: package.name == "smithay"
+      ) (throw "Cargo.lock has no smithay") (lib.importTOML ../Cargo.lock).package;
+      smithayHash = "sha256-19kKXUdS/dTRBUkJJoyauS6znT0I7uQcozA5VeNTyo8=";
       # The workspace's locked crates, for every build from Nix.
       workspaceLock = {
         lockFile = ../Cargo.lock;
-        outputHashes."smithay-0.7.0" = "sha256-19kKXUdS/dTRBUkJJoyauS6znT0I7uQcozA5VeNTyo8=";
+        outputHashes."smithay-${smithay.version}" = smithayHash;
       };
 
       # Libraries the compositor links against.
@@ -69,6 +78,7 @@
         buildInputs = compositorLibs;
         cargoExtraArgs = "--workspace --locked";
         CARGO_PROFILE = "dev";
+        outputHashes.${smithay.source} = smithayHash;
       };
       cargoArtifacts = craneLib.buildDepsOnly craneArgs;
       # A check's own build output is only a pass, so it stores no target
