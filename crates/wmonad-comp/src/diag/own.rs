@@ -8,7 +8,7 @@ use std::process::ExitStatus;
 use wmonad_proto::generated::diagnostics::{Code, Diagnostic, Severity};
 use wmonad_proto::generated::log::LogLocation;
 
-use super::{CUT_MARKER, TEXT_CAP, cut_escaped, escaped, escaped_len};
+use super::{CUT_MARKER, TEXT_CAP, cut_escaped, escaped, escaped_len, start_that_fits};
 use crate::wm::rebuild::BuildFailure;
 use crate::wm::supervisor::{NotStarted, RestartPolicy};
 
@@ -205,7 +205,7 @@ pub fn shown_path(path: &str, home: Option<&OsStr>) -> String {
 const GHC_ERROR: &str = ": error:";
 
 /// What the compositor read of a failed build's log: its start, and its
-/// end when the log is longer than one read of it.
+/// end when the log is longer than two reads of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildOutput {
     /// The log's first bytes, the whole log when it is short.
@@ -339,6 +339,7 @@ fn lines_that_fit(lines: &[&str], cut: End, more: bool) -> String {
     }
     if kept == 0 {
         return match cut {
+            End::Tail if more => start_that_fits(&whole),
             End::Tail => {
                 let mut text = whole;
                 cut_escaped(&mut text);

@@ -201,10 +201,16 @@ pub(crate) fn escaped(text: &str) -> usize {
 /// Cut `text` to whole characters, so that it takes at most [`TEXT_CAP`]
 /// bytes once JSON escapes it, [`CUT_MARKER`] included when it is cut.
 pub fn cut_escaped(text: &mut String) {
-    if escaped(text) <= TEXT_CAP {
-        return;
+    if escaped(text) > TEXT_CAP {
+        *text = start_that_fits(text);
     }
-    let room = TEXT_CAP - CUT_MARKER.len();
+}
+
+/// The start of `text` that fits [`TEXT_CAP`] escaped bytes, whole
+/// characters, before [`CUT_MARKER`], which it always ends in: the text
+/// goes on past it.
+pub(crate) fn start_that_fits(text: &str) -> String {
+    let room = TEXT_CAP - escaped(CUT_MARKER);
     let mut taken = 0;
     let mut end = 0;
     for (at, c) in text.char_indices() {
@@ -215,8 +221,7 @@ pub fn cut_escaped(text: &mut String) {
         taken += len;
         end = at + c.len_utf8();
     }
-    text.truncate(end);
-    text.push_str(CUT_MARKER);
+    format!("{}{CUT_MARKER}", text.get(..end).unwrap_or_default())
 }
 
 /// Whether two diagnostics are the same one: their code, location and

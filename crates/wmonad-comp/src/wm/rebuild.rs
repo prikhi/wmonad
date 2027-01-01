@@ -841,6 +841,19 @@ mod tests {
     }
 
     #[test]
+    fn a_log_of_exactly_two_reads_reads_whole() {
+        let mut bytes = b"ab\n".to_vec();
+        bytes.extend(numbered(0, 2 * one_read() / 8));
+        bytes.truncate(2 * one_read());
+        assert_eq!(bytes.len(), 2 * one_read());
+        let read = read_of(&bytes);
+        assert_eq!(
+            read,
+            BuildOutput::whole(String::from_utf8_lossy(&bytes).into_owned())
+        );
+    }
+
+    #[test]
     fn a_long_log_reads_its_start_to_a_whole_line_and_its_end_from_one() {
         // Three bytes before the numbered lines, so no read ends at a line's end.
         let mut bytes = b"ab\n".to_vec();

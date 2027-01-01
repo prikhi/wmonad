@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use proptest::prelude::*;
-use test_assert::{assert_contains, assert_ends_with, assert_not_contains, assert_starts_with};
+use test_assert::{
+    assert_contains, assert_ends_with, assert_not_contains, assert_starts_with, assert_that, hint,
+};
 use wmonad_comp::clock::Clock;
 use wmonad_comp::diag::{
     BuildOutput, CUT_MARKER, DiagnosticRing, Kept, REPEAT_WINDOW, RING_DIAGNOSTICS, TEXT_CAP,
@@ -479,6 +481,29 @@ fn a_log_read_in_two_parts_takes_its_first_error_from_the_head_then_the_tail() {
         none.excerpt(),
         (format!("{CUT_MARKER}\nnear the end\nthe end"), None)
     );
+}
+
+#[test]
+fn a_first_error_line_too_long_beside_the_marker_at_a_reads_end_is_marked_cut() {
+    // Error lines of 763 to 769 bytes end the first read: none fits beside
+    // the marker's line, and each is cut at a character, marked.
+    for length in 763..=769 {
+        let hint = hint!("the excerpt").with(format_args!("of an error line of {length} bytes"));
+        let error = format!("wmonad.hs:1:1: error: {}", "e".repeat(length - 22));
+        let read = BuildOutput {
+            head: format!("{error}\n"),
+            tail: Some("the end".to_owned()),
+        };
+        let (excerpt, _) = read.excerpt();
+        assert_starts_with(&hint, "wmonad.hs:1:1: error: eee", &excerpt);
+        assert_ends_with(&hint, CUT_MARKER, &excerpt);
+        assert_that(
+            &hint,
+            &hint!("at most the cut's bytes"),
+            &excerpt,
+            |excerpt| escaped(excerpt) <= TEXT_CAP,
+        );
+    }
 }
 
 #[test]
