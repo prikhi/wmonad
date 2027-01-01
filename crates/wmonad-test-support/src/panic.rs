@@ -6,7 +6,7 @@ use std::panic;
 use std::sync::{Arc, Mutex};
 
 /// Run `body`, catching its panic if it panics, and return what it
-/// returned and the place the panic hook saw, as its file and line.
+/// returned and the place of its last panic, as its file and line.
 /// The hook is restored before this returns. nextest runs each test
 /// in a process of its own, so the hook is the calling test's alone.
 pub fn catching_place<R>(

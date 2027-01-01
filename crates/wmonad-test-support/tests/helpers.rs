@@ -670,11 +670,18 @@ fn waits_binary_connect_waiting_returns_a_client_of_a_compositor_that_answers() 
     assert!(version > 0, "the wl_compositor global's version: {version}");
 }
 
-#[test]
-fn waits_a_client_from_a_socket_has_seen_no_frames() {
+/// A headless compositor with a socket pair taken in, and the
+/// client's end of the pair.
+fn socket_client() -> (Headless, UnixStream) {
     let mut headless = Headless::new(1).expect("a headless compositor");
     let (server, client_end) = UnixStream::pair().expect("a socket pair");
     headless.insert_client(server).expect("the client taken");
+    (headless, client_end)
+}
+
+#[test]
+fn waits_a_client_from_a_socket_has_seen_no_frames() {
+    let (mut headless, client_end) = socket_client();
     let client = Client::from_socket(client_end, || {
         headless
             .dispatch()
@@ -696,9 +703,7 @@ fn waits_a_client_from_a_socket_has_seen_no_frames() {
 
 #[test]
 fn a_client_from_a_socket_names_its_pump_failure_at_the_test_s_line() {
-    let mut headless = Headless::new(1).expect("a headless compositor");
-    let (server, client_end) = UnixStream::pair().expect("a socket pair");
-    headless.insert_client(server).expect("the client taken");
+    let (mut headless, client_end) = socket_client();
     let here = line!();
     let (outcome, place) = catching_place(|| {
         Client::from_socket(client_end, || {
@@ -735,22 +740,13 @@ fn a_client_from_a_socket_names_a_flush_failure() {
 
 #[test]
 fn waits_binary_ask_waiting_fails_at_the_test_s_line() {
-    // nextest runs each test in a process of its own, so the hook is this
-    // test's alone.
-    let places: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
-    let heard = Arc::clone(&places);
-    panic::set_hook(Box::new(move |info| {
-        if let Some(at) = info.location() {
-            heard.lock().expect("the places").push(at.file().to_owned());
-        }
-    }));
     let mut binary = Binary::spawn("/bin/sh", |command| {
         command.args(["-c", "exec sleep 60"]);
     });
     let socket = Listening::start();
     let mut control = Control::connect(&socket.path);
     let _held = socket.listener.accept().expect("accept");
-    let outcome = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+    let (outcome, place) = catching_place(|| {
         binary.ask_waiting(
             &mut control,
             r#"{"request":"version"}"#,
@@ -758,17 +754,12 @@ fn waits_binary_ask_waiting_fails_at_the_test_s_line() {
             Duration::from_millis(50),
             String::new,
         )
-    }));
-    let _hook = panic::take_hook();
+    });
     let _failed = assert_err!("the ask that timed out", outcome);
-    // The wait's own panic, caught, names the helper; the report's names
-    // this file.
-    let places = places.lock().expect("the places").clone();
-    assert_eq!(
-        places.last().map(String::as_str),
-        Some(file!()),
-        "where each panic was, last the report's: {places:?}"
-    );
+    // The wait's own panic, caught, names the helper; the report's, the
+    // last one, names this file.
+    let (file, _line) = assert_some!("the ask failure's place", place);
+    assert_eq!(file, file!(), "where the ask failure was");
 }
 
 #[test]
