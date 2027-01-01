@@ -318,9 +318,7 @@ mod tests {
             _: &Connection,
             _: &QueueHandle<Self>,
         ) {
-            if let wl_callback::Event::Done { .. } = event {
-                state.synced = true;
-            }
+            state.synced = state.synced || matches!(event, wl_callback::Event::Done { .. });
         }
     }
 
@@ -423,79 +421,61 @@ mod tests {
         );
     }
 
-    #[test]
-    fn offering_with_no_device_warns_once_with_the_reason() {
+    /// The one warning `offer_dmabuf` logs for `lookup` on a fresh
+    /// session, with one format.
+    fn warning_for(lookup: RenderNodeLookup) -> Draft {
         capturing("warn", FakeClock::default(), |hub| {
             let (_event_loop, mut session) = session();
-            session.comp.offer_dmabuf(
-                vec![a_format(Modifier::Linear)],
-                RenderNodeLookup::NoDevice(None),
-                Box::new(|_| true),
-            );
+            session
+                .comp
+                .offer_dmabuf(vec![a_format(Modifier::Linear)], lookup, Box::new(|_| true));
             let warnings: Vec<Draft> = hub
                 .ring()
                 .iter()
                 .map(|record| record.draft().clone())
                 .filter(|draft| draft.level == Level::Warn)
                 .collect();
-            let warning = assert_one!("one warning", warnings);
-            assert_eq!(warning.target.as_str(), "comp.protocols.linux_dmabuf");
-            let reason = warning
-                .fields
-                .iter()
-                .find_map(|(name, value)| (name == "reason").then_some(value));
-            assert_eq!(
-                reason,
-                Some(&Value::Text("no EGL device for the display".to_owned()))
-            );
-            // No EGL text was given, so the warning carries no detail.
-            let detail = warning
-                .fields
-                .iter()
-                .find_map(|(name, value)| (name == "detail").then_some(value));
-            assert_eq!(detail, None);
-        });
+            assert_one!("one warning", warnings)
+        })
+    }
+
+    /// The value of `name` among `fields`, when one carries it.
+    fn field_value<'a>(fields: &'a [(String, Value)], name: &str) -> Option<&'a Value> {
+        fields
+            .iter()
+            .find(|(known, _)| known == name)
+            .map(|(_, value)| value)
+    }
+
+    #[test]
+    fn offering_with_no_device_warns_once_with_the_reason() {
+        let warning = warning_for(RenderNodeLookup::NoDevice(None));
+        assert_eq!(warning.target.as_str(), "comp.protocols.linux_dmabuf");
+        assert_eq!(
+            field_value(&warning.fields, "reason"),
+            Some(&Value::Text("no EGL device for the display".to_owned()))
+        );
+        // No EGL text was given, so the warning carries no detail.
+        assert_eq!(field_value(&warning.fields, "detail"), None);
     }
 
     #[test]
     fn offering_with_an_egl_detail_warns_with_the_detail() {
-        capturing("warn", FakeClock::default(), |hub| {
-            let (_event_loop, mut session) = session();
-            session.comp.offer_dmabuf(
-                vec![a_format(Modifier::Linear)],
-                RenderNodeLookup::NoRenderNodePath(Some(
-                    "None of the following EGL extensions is supported".to_owned(),
-                )),
-                Box::new(|_| true),
-            );
-            let warnings: Vec<Draft> = hub
-                .ring()
-                .iter()
-                .map(|record| record.draft().clone())
-                .filter(|draft| draft.level == Level::Warn)
-                .collect();
-            let warning = assert_one!("one warning", warnings);
-            let reason = warning
-                .fields
-                .iter()
-                .find_map(|(name, value)| (name == "reason").then_some(value));
-            assert_eq!(
-                reason,
-                Some(&Value::Text(
-                    "the EGL device gave no render node path".to_owned()
-                ))
-            );
-            let detail = warning
-                .fields
-                .iter()
-                .find_map(|(name, value)| (name == "detail").then_some(value));
-            assert_eq!(
-                detail,
-                Some(&Value::Text(
-                    "None of the following EGL extensions is supported".to_owned()
-                ))
-            );
-        });
+        let warning = warning_for(RenderNodeLookup::NoRenderNodePath(Some(
+            "None of the following EGL extensions is supported".to_owned(),
+        )));
+        assert_eq!(
+            field_value(&warning.fields, "reason"),
+            Some(&Value::Text(
+                "the EGL device gave no render node path".to_owned()
+            ))
+        );
+        assert_eq!(
+            field_value(&warning.fields, "detail"),
+            Some(&Value::Text(
+                "None of the following EGL extensions is supported".to_owned()
+            ))
+        );
     }
 
     /// The version a client sees for the dmabuf global when a fresh
