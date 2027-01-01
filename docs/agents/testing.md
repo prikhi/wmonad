@@ -143,6 +143,15 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
   never paste one into an issue, pull request or commit. Test data comes
   from mocks, synthetic traces or the scripted test environment, and
   every committed trace says `source: synthetic` in its header.
+- A test runs only what the Nix check provides: `/bin/sh`, the build's
+  standard tools such as `cat` and `mkfifo`, the binaries the build makes,
+  files the test writes, and programs in the check's inputs. Add any
+  other program a test needs to those inputs. Never run a program by a
+  system path other than `/bin/sh`, such as `/bin/true`. A script uses
+  POSIX `sh` alone, since CI's coverage runner's `/bin/sh` is not bash.
+- Run Rust tests with nextest, as `just test-rust` does. Some suites
+  rely on its one process per test. Doc examples run under
+  `cargo test --doc`.
 
 ## Stress runs
 
@@ -151,16 +160,8 @@ CI on a pull request runs each test that the pull request adds or changes
 seconds is ended and fails its run. No new run starts once 2 minutes have passed, counted apart for
 the Rust and the Haskell tests. A failure names the test and its run.
 
-- `xtask changed-tests BASE` lists the tests. A Rust test counts when the
-  branch edits its function, its attributes or the comments right above
-  it. A helper that a Rust test calls does not count. An ignored Rust test
-  is not run.
-- A tasty test counts when the branch edits its entry, or a top-level
-  binding named on the line of its label. The entry applies a function to
-  the label, such as `testCase`. That function's name starts with `test`
-  or `golden`, or ends in `Golden`, `Test` or `Property`, or the test
-  does not count. Neither does a tasty test whose label is built at run
-  time.
+- `xtask changed-tests BASE` lists the tests. Which edits make a test
+  count is in `ref/changed-tests.md`.
 - To run the loop yourself, write that list to a file and run
   `nix flake check --override-input stress-tests path:FILE`.
 

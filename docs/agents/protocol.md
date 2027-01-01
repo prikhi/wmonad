@@ -21,7 +21,8 @@ File names here are the design. Where the code differs, the code is the truth.
   compositor's `HelloAck` names the one both use, with `SessionStart` after
   it (`docs/adr/0034-the-transport-and-a-frozen-hello.md`).
 - The protocol has one version, `major.minor`. Messages are grouped into
-  families by subject (windows, outputs, input, status, session, log). A
+  families by subject (windows, outputs, input, status, session, log,
+  diagnostics). A
   family has no version of its own.
 - Never write the version by hand: `just gen` derives it from the schema
   (`docs/architecture.md`, section 4.2).
@@ -52,6 +53,9 @@ File names here are the design. Where the code differs, the code is the truth.
 - Never reuse or renumber a key, remove a required field or change a
   field's type. Needing to means a new major version: ask first and write
   a decision record in `docs/adr/`.
+- A large union variant that is rare, such as a diagnostic among a
+  cycle's commands, carries `wmonad.boxed`: the Rust codec holds it in a
+  `Box`, so it grows no other value of its union. The wire is unchanged.
 - A message sent as a frame takes the next unused `wmonad.frame_type`.
   Never renumber a frame type, as with a key. The `wmonad.frame_cap` and
   the `wmonad.state_cap` change only with a new major version.

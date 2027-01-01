@@ -100,6 +100,9 @@ pub struct Seen {
     pub presented: usize,
     /// What the last feedback that said its frame was presented told.
     pub last_presented: Option<Presented>,
+    /// What each feedback that said its frame was presented told,
+    /// oldest first.
+    pub presented_frames: Vec<Presented>,
     /// How many presentation feedbacks said their frame was discarded.
     pub discarded: usize,
     /// What it heard of each output that [`Client::bind_outputs`] bound,
@@ -345,12 +348,14 @@ impl Dispatch<wp_presentation_feedback::WpPresentationFeedback, ()> for Seen {
                 ..
             } => {
                 state.presented += 1;
-                state.last_presented = Some(Presented {
+                let presented = Presented {
                     time: Duration::from_secs((u64::from(tv_sec_hi) << 32) | u64::from(tv_sec_lo))
                         + Duration::from_nanos(u64::from(tv_nsec)),
                     refresh: Duration::from_nanos(u64::from(refresh)),
                     seq: (u64::from(seq_hi) << 32) | u64::from(seq_lo),
-                });
+                };
+                state.presented_frames.push(presented);
+                state.last_presented = Some(presented);
             }
             wp_presentation_feedback::Event::Discarded => state.discarded += 1,
             _ => {}
@@ -539,13 +544,40 @@ impl Client {
     pub fn open_drawn_window(&mut self, fallback: (i32, i32)) -> DrawnWindow {
         let (surface, toplevel) = self.create_toplevel(None);
         self.roundtrip();
+        self.draw_first_buffer(&surface, fallback);
+        self.roundtrip();
+        DrawnWindow { surface, toplevel }
+    }
+
+    /// [`Client::open_drawn_window`] on `headless` in this process: the
+    /// toplevel, its first configure and its first buffer go through
+    /// [`Client::exchange`].
+    ///
+    /// # Panics
+    ///
+    /// When the buffer's memory cannot be made, or the connection fails.
+    #[track_caller]
+    pub fn open_drawn_window_in(
+        &mut self,
+        headless: &mut Headless,
+        fallback: (i32, i32),
+    ) -> DrawnWindow {
+        let (surface, toplevel) = self.create_toplevel(None);
+        self.exchange(headless);
+        self.draw_first_buffer(&surface, fallback);
+        self.exchange(headless);
+        DrawnWindow { surface, toplevel }
+    }
+
+    /// Show a buffer of the size its last configure asked for, or of
+    /// `fallback`, on `surface`, and ask for a frame callback.
+    #[track_caller]
+    fn draw_first_buffer(&mut self, surface: &wl_surface::WlSurface, fallback: (i32, i32)) {
         let (width, height) = match self.seen.sizes.last() {
             Some(&(width, height)) if width > 0 && height > 0 => (width, height),
             _ => fallback,
         };
-        self.show_buffer(&surface, width, height);
-        self.roundtrip();
-        DrawnWindow { surface, toplevel }
+        self.show_buffer(surface, width, height);
     }
 
     /// Open one xdg toplevel of the app `app_id` on the headless
