@@ -30,6 +30,10 @@
       # Libraries the compositor links against.
       compositorLibs = [ pkgs.libxkbcommon ];
 
+      # The header whose keysyms `xtask gen` writes as the keysym names of a
+      # config's keys (ADR 0032), from the libxkbcommon the compositor links.
+      xkbKeysymsHeader = "${pkgs.libxkbcommon.dev}/include/xkbcommon/xkbcommon-keysyms.h";
+
       # Libraries the nested backend loads at run time: winit's X11 and
       # Wayland clients, and EGL. winit's X11 connection opens libX11,
       # libX11-xcb, libXi and libXfixes, and fails without any of them.
@@ -277,6 +281,7 @@
           compositorLibs
           nestedRuntimeLibs
           mesaEglVendor
+          xkbKeysymsHeader
           craneLib
           craneArgs
           xtask

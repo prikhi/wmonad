@@ -103,7 +103,9 @@ test-hs *pattern:
 # Regenerate the codecs from protocol/ (ADR 0007): the Rust codecs in
 # wmonad-proto and the Haskell ones in wmonad:runtime, those of the fixture
 # schema, each schema's generators and round trips for the tests, and the
-# protocol's line in protocol/versions.lock (ADR 0012). The `wmonad-gen`
+# protocol's line in protocol/versions.lock (ADR 0012). It also writes the
+# keysym names of a config's keys from libxkbcommon's header, which the dev
+# shell names in WMONAD_XKB_KEYSYMS (ADR 0032). The `wmonad-gen`
 # flake check fails when the committed files differ from what this writes.
 gen:
     cargo run -q --locked -p xtask -- gen

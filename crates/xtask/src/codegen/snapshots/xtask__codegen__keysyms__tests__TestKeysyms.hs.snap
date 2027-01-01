@@ -1,0 +1,53 @@
+---
+source: crates/xtask/src/codegen/keysyms.rs
+expression: emit_test(&sample()).text
+---
+-- The keysym names in this module come from libxkbcommon's
+-- xkbcommon-keysyms.h, under these notices:
+--
+-- /****
+-- Copyright 1987  The Open Group
+--
+-- ****/
+--
+-- /*
+--  * Copyright (c) 1991, a vendor
+--  */
+
+{-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RequiredTypeArguments #-}
+
+{- | Every keysym of xkbcommon in two forms of a key, generated from
+libxkbcommon's @xkbcommon-keysyms.h@.
+
+Written by just gen. Do not edit: run it again.
+-}
+module WMonad.Test.Keysyms (
+    Forms (..),
+    everyKeysym,
+) where
+
+import Data.Bits (zeroBits)
+import Data.Kind (Type)
+import Data.Text (Text)
+import WMonad.Core.Key (Key, key, (#))
+import WMonad.Core.Keysyms
+
+-- | One keysym in two forms of a key, with no modifiers.
+type Forms :: Type
+data Forms = Forms
+    { formsName :: Text
+    -- ^ The keysym's name, as the plain call and @parseKey@ read it in angle brackets.
+    , formsCall :: Key
+    -- ^ The key from the plain call.
+    , formsCombinators :: Key
+    -- ^ The key from the combinators, with the keysym's @xK_@ name.
+    }
+    deriving stock (Show)
+
+-- | Every keysym of the header, in its order.
+everyKeysym :: [Forms]
+everyKeysym =
+    [ Forms "a" (key "<a>") (zeroBits # xK_a)
+    , Forms "XF86AudioMute" (key "<XF86AudioMute>") (zeroBits # xK_XF86AudioMute)
+    ]

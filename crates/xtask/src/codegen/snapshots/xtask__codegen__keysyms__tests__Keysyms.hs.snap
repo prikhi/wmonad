@@ -1,0 +1,64 @@
+---
+source: crates/xtask/src/codegen/keysyms.rs
+expression: emit_core(&sample()).text
+---
+-- The keysym names in this module come from libxkbcommon's
+-- xkbcommon-keysyms.h, under these notices:
+--
+-- /****
+-- Copyright 1987  The Open Group
+--
+-- ****/
+--
+-- /*
+--  * Copyright (c) 1991, a vendor
+--  */
+
+{-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE TypeFamilies #-}
+
+-- The names are xK_ and the keysym's name, as in xmonad, not camel case.
+{- HLINT ignore "Use camelCase" -}
+
+{- | The keysyms of xkbcommon, generated from libxkbcommon's
+@xkbcommon-keysyms.h@. The names are libxkbcommon's data, under the
+notices at the top of this file (THIRD_PARTY.md).
+
+Written by just gen. Do not edit: run it again.
+-}
+module WMonad.Core.Keysyms (
+    -- * Names
+    keysymNames,
+    KeysymNamed,
+
+    -- * Keysyms
+    xK_a,
+    xK_XF86AudioMute,
+) where
+
+import Data.Text (Text)
+import GHC.TypeLits (Natural, Symbol)
+import WMonad.Core.Keysym (Keysym (Keysym))
+
+-- | Each keysym name of xkbcommon with its keysym, in the header's order.
+keysymNames :: [(Text, Keysym)]
+keysymNames =
+    [ ("a", Keysym 0x61)
+    , ("XF86AudioMute", Keysym 0x1008ff12)
+    ]
+
+-- | The keysym of an xkbcommon keysym name, or nothing for a name that
+-- xkbcommon does not have.
+type KeysymNamed :: Symbol -> Maybe Natural
+type family KeysymNamed name where
+    KeysymNamed "a" = 'Just 97
+    KeysymNamed "XF86AudioMute" = 'Just 269025042
+    KeysymNamed _ = 'Nothing
+
+-- | The keysym @a@.
+xK_a :: Keysym
+xK_a = Keysym 0x61
+
+-- | The keysym @XF86AudioMute@.
+xK_XF86AudioMute :: Keysym
+xK_XF86AudioMute = Keysym 0x1008ff12

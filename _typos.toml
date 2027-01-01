@@ -13,5 +13,10 @@ Lits = "Lits"
 composit = "composit"
 
 [files]
-# The license text is quoted verbatim.
-extend-exclude = ["COPYING"]
+# The license text is quoted verbatim. The generated keysym modules hold
+# libxkbcommon's keysym names as they are, such as Greek_lamda.
+extend-exclude = [
+  "COPYING",
+  "haskell/wmonad/core/WMonad/Core/Keysyms.hs",
+  "haskell/wmonad/test/WMonad/Test/Keysyms.hs",
+]

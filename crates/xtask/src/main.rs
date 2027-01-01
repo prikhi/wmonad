@@ -71,7 +71,8 @@ enum Task {
         /// The branch this one merges into, such as origin/master.
         base: String,
     },
-    /// Generate the protocol codecs from the schema under protocol/.
+    /// Generate the protocol codecs from the schema under protocol/, and
+    /// the keysym modules from the header that `WMONAD_XKB_KEYSYMS` names.
     Gen {
         /// The repository root.
         #[arg(default_value = ".")]
@@ -138,7 +139,13 @@ fn run(task: Task) -> ExitCode {
             },
             Err(err) => fail("changed-tests", STRESS_RULES, err),
         },
-        Task::Gen { root } => match codegen::run(&root, &System) {
+        Task::Gen { root } => match codegen::run(
+            &root,
+            std::env::var_os(codegen::keysyms::HEADER_VAR)
+                .map(PathBuf::from)
+                .as_deref(),
+            &System,
+        ) {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => fail("gen", GEN_RULES, err),
         },

@@ -11,6 +11,7 @@ _: {
       compositorLibs,
       nestedRuntimeLibs,
       mesaEglVendor,
+      xkbKeysymsHeader,
       haskellPackages,
       ghcWithDeps,
       checkFastTools,
@@ -56,6 +57,8 @@ _: {
           buildInputs = compositorLibs;
           LD_LIBRARY_PATH = lib.makeLibraryPath nestedRuntimeLibs;
           __EGL_VENDOR_LIBRARY_FILENAMES = mesaEglVendor;
+          # The keysym header that `just gen` reads.
+          WMONAD_XKB_KEYSYMS = xkbKeysymsHeader;
           packages = [
             # First, so it comes before the GHC that the Haskell tools pull
             # in.
