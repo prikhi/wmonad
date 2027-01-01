@@ -35,7 +35,7 @@ use wmonad_test_support::clock::{Budget, EXIT_RESERVE, FakeClock, WAITS_BUDGET};
 use wmonad_test_support::control::{Control, Fixture, WatchedRuntime};
 use wmonad_test_support::fs::{held_fifo, make_dir, make_fifo, mode, watch_folder};
 use wmonad_test_support::keys::{A, ENTER, Key, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
-use wmonad_test_support::panic::catching_place;
+use wmonad_test_support::panic::{Caught, catching_place};
 use wmonad_test_support::process::{
     Running, SignalRead, TEST_TZ, blocked_in, cleared_command, polling, signal_read, status_mask,
     this_thread, timespec,
@@ -672,10 +672,11 @@ fn waits_binary_connect_waiting_returns_a_client_of_a_compositor_that_answers() 
 
 /// A headless compositor with a socket pair taken in, and the
 /// client's end of the pair.
+#[track_caller]
 fn socket_client() -> (Headless, UnixStream) {
-    let mut headless = Headless::new(1).expect("a headless compositor");
-    let (server, client_end) = UnixStream::pair().expect("a socket pair");
-    headless.insert_client(server).expect("the client taken");
+    let mut headless = assert_ok!("a headless compositor", Headless::new(1));
+    let (server, client_end) = assert_ok!("a socket pair", UnixStream::pair());
+    assert_ok!("the client taken", headless.insert_client(server));
     (headless, client_end)
 }
 
@@ -703,9 +704,9 @@ fn waits_a_client_from_a_socket_has_seen_no_frames() {
 
 #[test]
 fn a_client_from_a_socket_names_its_pump_failure_at_the_test_s_line() {
-    let (mut headless, client_end) = socket_client();
+    let (_headless, client_end) = socket_client();
     let here = line!();
-    let (outcome, place) = catching_place(|| {
+    let Caught { outcome, place } = catching_place(|| {
         Client::from_socket(client_end, || {
             Err::<(), _>(std::io::Error::other("pump failed"))
         })
@@ -746,7 +747,7 @@ fn waits_binary_ask_waiting_fails_at_the_test_s_line() {
     let socket = Listening::start();
     let mut control = Control::connect(&socket.path);
     let _held = socket.listener.accept().expect("accept");
-    let (outcome, place) = catching_place(|| {
+    let Caught { outcome, place } = catching_place(|| {
         binary.ask_waiting(
             &mut control,
             r#"{"request":"version"}"#,

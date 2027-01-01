@@ -775,7 +775,7 @@ impl Client {
                 Err(RoundFailure::Server(err)) => {
                     assert_ok!("the server's dispatch", Result::<(), _>::Err(err));
                 }
-                Err(RoundFailure::Flush(err)) | Err(RoundFailure::Read(err)) => {
+                Err(RoundFailure::Flush(err) | RoundFailure::Read(err)) => {
                     return Err(DispatchError::Backend(err));
                 }
                 Err(RoundFailure::Dispatch(err)) => return Err(err),

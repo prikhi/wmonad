@@ -205,7 +205,7 @@ mod tests {
         assert_that,
     };
     use wmonad_test_support::client::Client;
-    use wmonad_test_support::panic::catching_place;
+    use wmonad_test_support::panic::{Caught, catching_place};
 
     use super::{FallbackReason, ROW, default_feedback};
     use crate::clock::fake::FakeClock;
@@ -361,7 +361,7 @@ mod tests {
     #[test]
     fn warning_for_names_the_calling_test_when_no_warning_came() {
         let here = line!();
-        let (outcome, place) = catching_place(|| {
+        let Caught { outcome, place } = catching_place(|| {
             // A render node builds the default feedback, so no warning
             // is logged and warning_for's assertion must fail.
             drop(warning_for(Ok(PathBuf::from("/dev/null"))));

@@ -5,13 +5,25 @@ use std::any::Any;
 use std::panic;
 use std::sync::{Arc, Mutex};
 
-/// Run `body`, catching its panic if it panics, and return what it
-/// returned and the place of its last panic, as its file and line.
+/// What [`catching_place`] caught: what its body returned, and the
+/// place of its last panic, as its file and line.
+#[derive(Debug)]
+pub struct Caught<R> {
+    /// What the body returned, or the panic it raised.
+    pub outcome: Result<R, Box<dyn Any + Send>>,
+    /// The place of its last panic, when it panicked.
+    pub place: Option<(String, u32)>,
+}
+
+/// Run `body`, catching its panic if it panics.
+///
 /// The hook is restored before this returns. nextest runs each test
 /// in a process of its own, so the hook is the calling test's alone.
-pub fn catching_place<R>(
-    body: impl FnOnce() -> R,
-) -> (Result<R, Box<dyn Any + Send>>, Option<(String, u32)>) {
+///
+/// # Panics
+///
+/// When the lock on the recorded place is poisoned.
+pub fn catching_place<R>(body: impl FnOnce() -> R) -> Caught<R> {
     let places: Arc<Mutex<Option<(String, u32)>>> = Arc::default();
     let heard = Arc::clone(&places);
     panic::set_hook(Box::new(move |info| {
@@ -22,5 +34,5 @@ pub fn catching_place<R>(
     let outcome = panic::catch_unwind(panic::AssertUnwindSafe(body));
     let _hook = panic::take_hook();
     let place = places.lock().expect("the places").clone();
-    (outcome, place)
+    Caught { outcome, place }
 }
