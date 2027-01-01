@@ -457,8 +457,10 @@ fn waits_lint_settings_changed_answers_on_stdout() {
     );
 }
 
-#[test]
-fn waits_changed_tests_lists_the_branch_s_tests_or_says_why_it_cannot() {
+/// A repo on `topic` whose branch adds a test to `src/lib.rs`,
+/// with `master` at the base before the addition.
+#[track_caller]
+fn added_test_repo() -> Repo {
     let repo = Repo::init();
     repo.commit(&[("src/lib.rs", "fn helper() {}\n")], "base");
     repo.git(&["checkout", "-q", "-b", "topic"]);
@@ -466,6 +468,12 @@ fn waits_changed_tests_lists_the_branch_s_tests_or_says_why_it_cannot() {
         &[("src/lib.rs", "fn helper() {}\n\n#[test]\nfn added() {}\n")],
         "test",
     );
+    repo
+}
+
+#[test]
+fn waits_changed_tests_lists_the_branch_s_tests_or_says_why_it_cannot() {
+    let repo = added_test_repo();
     let listed = xtask_in(Some(repo.path()), &["changed-tests", "master"]);
     assert_exit!("the run on a branch that adds a test", 0, &listed);
     assert_eq!(
@@ -484,13 +492,7 @@ fn waits_changed_tests_lists_the_branch_s_tests_or_says_why_it_cannot() {
 
 #[test]
 fn waits_changed_tests_ignores_the_no_prefix_setting() {
-    let repo = Repo::init();
-    repo.commit(&[("src/lib.rs", "fn helper() {}\n")], "base");
-    repo.git(&["checkout", "-q", "-b", "topic"]);
-    repo.commit(
-        &[("src/lib.rs", "fn helper() {}\n\n#[test]\nfn added() {}\n")],
-        "test",
-    );
+    let repo = added_test_repo();
     let listed = xtask_in(Some(repo.path()), &["changed-tests", "master"]);
     assert_exit!("the run without a prefix setting", 0, &listed);
     assert_eq!(
