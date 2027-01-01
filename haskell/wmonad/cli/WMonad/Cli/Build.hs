@@ -30,6 +30,7 @@ module WMonad.Cli.Build (
     Message (..),
     BuildEvent (..),
     BuildFailure (..),
+    Failed (..),
     keepsLog,
     failureWord,
     describeEvent,
@@ -226,6 +227,14 @@ data BuildEvent
       StartingLastGood
     | -- | There is no config to build, and the stock WM starts.
       StartingStockWm
+    | {- | A failed build's log could not move to this path, for this
+      reason, so it stays in the fresh folder.
+      -}
+      LogNotKept FilePath String
+    | {- | A build that succeeded could not remove the log that an earlier
+      failed build kept at this path, for this reason.
+      -}
+      OldLogNotRemoved FilePath String
     deriving stock (Eq, Show)
 
 -- | Why a build made no WM.
@@ -241,6 +250,18 @@ data BuildFailure
       NoBinary Route
     | -- | The build could not write this folder, for this reason.
       CannotWrite FilePath String
+    deriving stock (Eq, Show)
+
+-- | A build that made no WM: why, and where its build log is.
+type Failed :: Type
+data Failed = Failed
+    { failedWhy :: BuildFailure
+    -- ^ Why it made no WM.
+    , failedLog :: Maybe FilePath
+    {- ^ Its build log, when a tool ran: the layout's 'layoutFailedLog',
+    or the fresh folder's log when it could not move there.
+    -}
+    }
     deriving stock (Eq, Show)
 
 {- | Whether a failure ran a tool, so that its build log holds output and
@@ -296,6 +317,26 @@ describeEvent home layout = \case
                 <> " has no wmonad.hs and no executable build script, so wmonad is starting the stock WM."
                 <> " To use your own, write a wmonad.hs there, such as: import WMonad (defaultConfig, wmonad) and main = wmonad defaultConfig"
             )
+    LogNotKept kept reason ->
+        Message
+            Warning
+            ( "could not keep the build log at "
+                <> short kept
+                <> ": "
+                <> reason
+                <> ". It stays in "
+                <> short (buildLog (layoutFresh layout))
+                <> " until the next build."
+            )
+    OldLogNotRemoved kept reason ->
+        Message
+            Warning
+            ( "could not remove "
+                <> short kept
+                <> ", the log of an earlier build that failed: "
+                <> reason
+                <> ". Remove it by hand."
+            )
   where
     short = shortPath home
     routeWords = \case
@@ -306,9 +347,9 @@ describeEvent home layout = \case
 {- | The message for a failed build: what failed, where, and what to do
 next. Paths under the home folder, the first argument, show as @~@.
 -}
-describeFailure :: FilePath -> Layout -> BuildFailure -> Message
-describeFailure home layout =
-    Message Failure . \case
+describeFailure :: FilePath -> Layout -> Failed -> Message
+describeFailure home layout Failed{failedWhy, failedLog} =
+    Message Failure $ case failedWhy of
         MissingConfig ->
             "no config to build: "
                 <> short config
@@ -327,7 +368,7 @@ describeFailure home layout =
                 <> show code
                 <> " after "
                 <> duration seconds
-                <> ". "
+                <> "."
                 <> outputIn
         CannotWrite folder reason ->
             "cannot write "
@@ -340,10 +381,9 @@ describeFailure home layout =
                 <> short (slotBinary (layoutFresh layout))
                 <> ". "
                 <> noBinaryWhy route
-                <> " "
                 <> outputIn
   where
-    outputIn = "Its output is in " <> short (layoutFailedLog layout) <> "."
+    outputIn = maybe "" (\logPath -> " Its output is in " <> short logPath <> ".") failedLog
     config = layoutConfig layout
     short = shortPath home
     missingWhy = \case
@@ -357,13 +397,13 @@ describeFailure home layout =
         ScriptRoute -> "The build script must leave the WM binary at the path it gets as its argument."
         _ -> "Report this as a bug, with its build log."
 
-{- | The frame around the build log, which holds each tool's output in
-its own words: the line before it, which names the log, and the line
-after it.
+{- | The frame around the build log at the path, which holds each tool's
+output in its own words: the line before it, which names the log, and
+the line after it.
 -}
-framedOutput :: FilePath -> Layout -> (String, String)
-framedOutput home layout =
-    ( "--- build log, " <> shortPath home (layoutFailedLog layout) <> " ---"
+framedOutput :: FilePath -> FilePath -> (String, String)
+framedOutput home logPath =
+    ( "--- build log, " <> shortPath home logPath <> " ---"
     , "--- end of the build log ---"
     )
 

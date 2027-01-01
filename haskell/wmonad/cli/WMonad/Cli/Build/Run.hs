@@ -53,9 +53,10 @@ import System.Process.Typed (
     useHandleOpen,
  )
 import WMonad.Cli.Build (
-    BuildEvent (Building, ScriptSkipped, StepStarted, StepSucceeded),
+    BuildEvent (Building, LogNotKept, OldLogNotRemoved, ScriptSkipped, StepStarted, StepSucceeded),
     BuildFailure (CannotWrite, MissingConfig, MissingTool, NoBinary, StepFailed),
     BuildScript (BuildScriptExecutable, BuildScriptNotExecutable, NoBuildScript),
+    Failed (Failed),
     Folder (Folder, folderBuildScript),
     Layout (layoutConfig, layoutFailedLog, layoutFresh, layoutSlot),
     NoConfig (NoConfig),
@@ -136,19 +137,22 @@ inspect config = do
 the slot, or why the build made none. A failed build leaves the slot as
 it was. A failure that ran a tool moves its build log to the layout's
 'layoutFailedLog', so the next build does not empty it, and a build that
-succeeds removes that log.
+succeeds removes that log. A log that cannot move stays in the fresh
+folder, and a log that cannot be removed stays: each is a warning event,
+and the build's own result stands.
 -}
-build :: Environment -> (BuildEvent -> IO ()) -> IO (Either BuildFailure FilePath)
+build :: Environment -> (BuildEvent -> IO ()) -> IO (Either Failed FilePath)
 build env report = do
     folder <- inspect (layoutConfig layout)
     when (folderBuildScript folder == BuildScriptNotExecutable) (report ScriptSkipped)
-    case choose folder of
+    built <- case choose folder of
         Left NoConfig -> pure (Left MissingConfig)
         Right route -> do
             report (Building route)
             prepared <- writing (layoutFresh layout) (freshFolder layout)
             ran <- foldlM (runStep route) prepared (steps route layout)
-            either (pure . Left) (const (finish route)) ran >>= either keepLog (pure . Right)
+            either (pure . Left) (const (finish route)) ran
+    either keepLog (\wm -> Right wm <$ removeOldLog) built
   where
     layout = layoutOf env
     runStep route ran step = case ran of
@@ -188,21 +192,28 @@ build env report = do
             $ proc program (stepArgs step)
     finish route = do
         made <- doesFileExist (slotBinary (layoutFresh layout))
-        if made then writing (layoutSlot layout) (replaceSlot layout <* removePathForcibly (layoutFailedLog layout)) else pure (Left (NoBinary route))
+        if made then writing (layoutSlot layout) (replaceSlot layout) else pure (Left (NoBinary route))
+    kept = layoutFailedLog layout
     keepLog failure
-        | keepsLog failure = either Left (const (Left failure)) <$> writing (layoutFailedLog layout) keep
-        | otherwise = pure (Left failure)
-    keep = do
-        createDirectoryIfMissing True (takeDirectory (layoutFailedLog layout))
-        renameFile (buildLog (layoutFresh layout)) (layoutFailedLog layout)
+        | keepsLog failure = do
+            moved <- try (createDirectoryIfMissing True (takeDirectory kept) *> renameFile (buildLog (layoutFresh layout)) kept)
+            case moved of
+                Right () -> pure (Left (Failed failure (Just kept)))
+                Left err -> do
+                    report (LogNotKept kept (ioReason err))
+                    pure (Left (Failed failure (Just (buildLog (layoutFresh layout)))))
+        | otherwise = pure (Left (Failed failure Nothing))
+    removeOldLog = try (removePathForcibly kept) >>= either (report . OldLogNotRemoved kept . ioReason) pure
 
 -- | Run the action that writes the folder, or say why it could not.
 writing :: FilePath -> IO a -> IO (Either BuildFailure a)
-writing folder action = either (Left . CannotWrite folder . reason) Right <$> try action
-  where
-    reason err
-        | isPermissionError err = "permission denied"
-        | otherwise = ioeGetErrorString err
+writing folder action = either (Left . CannotWrite folder . ioReason) Right <$> try action
+
+-- | Why an IO action failed, in a person's words.
+ioReason :: IOException -> String
+ioReason err
+    | isPermissionError err = "permission denied"
+    | otherwise = ioeGetErrorString err
 
 {- | Empty the fresh build folder, making it if it is missing. A slot that
 a stopped run left in @old@ goes back first.
