@@ -42,9 +42,10 @@ const WINDOWS: usize = 20;
 const DRAWS_PER_CYCLE: u64 = 2;
 
 /// How long a start or a reply may take: far above what each takes.
-/// Each wait is cut to what is left of the test's [`Budget`], so the
-/// waits together, and the exit wait after a failed one, end below the
-/// harness's 30 s for a `waits_` test.
+/// Each wait with a deadline is cut to what is left of the test's
+/// [`Budget`], so those waits together, and the exit wait after a failed
+/// one, end below the harness's 30 s for a `waits_` test. A Wayland
+/// round trip has no deadline and blocks until it returns.
 const WAIT: Duration = Duration::from_secs(10);
 
 /// How long a compositor whose wait failed may take to exit and say why,
@@ -181,8 +182,8 @@ fn waits_on_wayland_the_nested_compositor_reads_the_wm_answer_between_frames() {
 
 /// Open the nested compositor on `host` with this binary as its WM, open
 /// windows one at a time, and check from its session log that the WM's
-/// answers were read between frames and that it drew. Every wait draws
-/// from `budget`.
+/// answers were read between frames and that it drew. Every wait with a
+/// deadline draws from `budget`; the Wayland round trips have none.
 fn reads_the_wm_answer_between_frames(mut host: Host, budget: &Budget) {
     let scratch = assert_ok!("a scratch folder", tempfile::tempdir());
     let state = scratch.path().join("state");
