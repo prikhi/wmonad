@@ -21,17 +21,6 @@ use crate::files::{self, ReadError};
 const ALLOW_FILE: &str = "checks/c-bindings.toml";
 /// The one crate that may bring C bindings.
 const BACKEND: &str = "wmonad-backend";
-/// Workspace crates that never ship: the repository's tool and its check
-/// engine, and the test support and the assertions that only tests depend
-/// on.
-const TOOLS: [&str; 5] = [
-    "xtask",
-    "check-engine",
-    "check-engine-test-support",
-    "wmonad-test-support",
-    "test-assert",
-];
-
 /// How to fix a C binding outside a crate's list.
 const FIX_UNLISTED: &str = "Move the C binding into wmonad-backend, or add an entry for this one, with its reason, to `checks/c-bindings.toml` in the pull request that adds it.";
 /// How to fix an allowed entry the tree no longer has.
@@ -310,12 +299,9 @@ fn allow_list(path: &Path) -> Result<BTreeMap<String, BTreeMap<String, String>>,
     Ok(allowed)
 }
 
-/// The workspace crates under `root/crates` that ship: every folder with
-/// a `Cargo.toml`, minus the tools.
+/// The workspace crates under `root/crates` that ship.
 fn shipped(root: &Path) -> Result<Vec<String>, CBindingsError> {
-    let mut crates = files::crate_names(root)?;
-    crates.retain(|name| !TOOLS.contains(&name.as_str()));
-    Ok(crates)
+    Ok(files::shipped_crates(root)?)
 }
 
 /// Run `cargo tree` for `krate` with `args`, through the runner.
@@ -338,6 +324,12 @@ fn tree_bindings(input: &Input<'_>, krate: &str) -> Result<BTreeSet<String>, CBi
         krate,
         &["-e", "normal,build", "--prefix", "none", "--locked"],
     )?;
+    if output.trim().is_empty() {
+        return Err(CBindingsError::Tree {
+            krate: krate.to_owned(),
+            reason: "cargo tree printed nothing".to_owned(),
+        });
+    }
     Ok(output
         .lines()
         .filter_map(|line| line.split_whitespace().next())
@@ -859,6 +851,22 @@ mod tests {
                 &check_engine_test_support::Scripted::new().cannot_start()
             ),
             Err(CBindingsError::Tree { .. })
+        );
+    }
+
+    #[test]
+    fn an_empty_forward_tree_is_an_error() {
+        let dir = root_with(DATA_TOML);
+        let empty = check_engine_test_support::Scripted::new().answering(|_program| Ran {
+            code: Some(0),
+            stdout: String::new(),
+            stderr: String::new(),
+        });
+        assert_matches!(
+            "the run with a forward tree that prints nothing",
+            run_at(dir.path(), &empty),
+            Err(CBindingsError::Tree { ref krate, ref reason })
+                if krate == "wmonad-comp" && reason.contains("printed nothing")
         );
     }
 

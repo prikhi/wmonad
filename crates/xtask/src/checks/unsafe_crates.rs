@@ -21,17 +21,6 @@ use crate::files::{self, ReadError};
 
 /// The data file that holds the allow list, from the root.
 const ALLOW_FILE: &str = "checks/unsafe-crates.toml";
-/// Workspace crates that never ship: the repository's tool and its check
-/// engine, and the test support and the assertions that only tests depend
-/// on.
-const TOOLS: [&str; 5] = [
-    "xtask",
-    "check-engine",
-    "check-engine-test-support",
-    "wmonad-test-support",
-    "test-assert",
-];
-
 /// The mode option that names the folder of saved reports.
 pub(crate) const REPORTS: Opt = Opt {
     name: "reports",
@@ -372,12 +361,9 @@ fn allow_list(path: &Path) -> Result<BTreeMap<String, String>, UnsafeCratesError
     Ok(allowed)
 }
 
-/// The workspace crates under `root/crates` that ship: every folder with a
-/// `Cargo.toml`, minus the tools.
+/// The workspace crates under `root/crates` that ship.
 fn shipped(root: &Path) -> Result<Vec<String>, UnsafeCratesError> {
-    let mut crates = files::crate_names(root)?;
-    crates.retain(|name| !TOOLS.contains(&name.as_str()));
-    Ok(crates)
+    Ok(files::shipped_crates(root)?)
 }
 
 /// cargo-geiger's JSON report for the crate whose manifest is `manifest`,

@@ -154,6 +154,29 @@ pub(crate) fn entries(dir: &Path) -> Result<Vec<fs::DirEntry>, ReadError> {
         .map_err(error)
 }
 
+/// Workspace crates that never ship: the repository's tool and its check
+/// engine, and the test support and the assertions that only tests depend
+/// on.
+const TOOLS: [&str; 5] = [
+    "xtask",
+    "check-engine",
+    "check-engine-test-support",
+    "wmonad-test-support",
+    "test-assert",
+];
+
+/// The workspace crates under `root/crates` that ship: every folder with
+/// a `Cargo.toml`, minus the tools.
+///
+/// # Errors
+///
+/// Fails when `root/crates` is missing or cannot be read.
+pub(crate) fn shipped_crates(root: &Path) -> Result<Vec<String>, ReadError> {
+    let mut crates = crate_names(root)?;
+    crates.retain(|name| !TOOLS.contains(&name.as_str()));
+    Ok(crates)
+}
+
 /// The names of the workspace's crates: the folders under `root/crates`
 /// that hold a `Cargo.toml`, sorted.
 ///
