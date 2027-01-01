@@ -70,14 +70,26 @@ Each also writes one log record at its severity with the `code` field.
 it.
 
 **The step guard** forces each step under `try` and a time budget. A step
-that throws or passes its budget is dropped whole, with an error
-diagnostic naming the step. The budget is a config value, 50 ms by
-default. A fault budget, also a config value, counts dropped steps per
-subject: after 10 of one subject in 60 s, the WM drops that subject's
-further steps until the 60 s end, with one warning. The front door builds
-configs with
-`-fno-omit-yields` so the time budget can interrupt a loop that does not
-allocate.
+whose layout or named choice throws or passes its budget runs once more
+with that subject's stand-in in its place: the stock `tall` layout for a
+layout, the default choice of its kind for a choice. The window opens and
+tiles, and the error diagnostic says the stand-in ran. Any other step that
+throws or passes its budget is dropped whole, with an error diagnostic
+naming the step, and so is a step whose stand-in fails too: that failure
+blames none. The budget is a config value, 50 ms by default.
+
+A fault budget, also a config value, counts failures per slot, throws and
+runs past the budget apart. A slot is a layout at its place in its tag's
+list of layouts, on that tag, or a choice by its kind. A config holds one
+choice of each kind. No layout is keyed by its name, so two layouts
+that share a name never share a budget: names stay in what the user reads.
+After 10 failures of one kind of one slot in 60 s, with one warning, the WM
+quarantines the slot and runs its stand-in in its place. Pure code throws
+again on the same input, so a quarantine for throws ends only at a
+restart, or when the user picks that layout on that tag again. A quarantine for
+runs past the budget, which load can cause, also ends when the 60 s end.
+The front door builds configs with `-fno-omit-yields` so the time budget
+can interrupt a loop that does not allocate.
 
 ## Evidence
 
@@ -115,6 +127,12 @@ Readable, and no schema change. It loses because two languages would hold
 two lists that can drift. And "never reused" would need a check of its
 own. The schema's numbering rules and `versions.lock` already give one.
 
+**A fault budget that only quiets a subject's diagnostics.** Less
+machinery: each failing step is dropped, and a spent budget silences its
+subject until the 60 s end. It loses because a dropped step is lost whole:
+a window whose opening step drops never enters the model, so one broken
+layout keeps every new window off the screen.
+
 **No time budget, only the compositor's hard deadline (#56).** Less
 machinery: the compositor restarts a WM that stops answering. It loses
 because a restart drops the whole WM for one slow binding, where the guard
@@ -132,3 +150,10 @@ drops one step and keeps going, as section 5.1 says.
   daemons draw by default.
 - The front door's ghc and stack routes add `-fno-omit-yields`. A build
   script's own flags are its own, and the docs say so.
+
+## Amendments
+
+- 2027-01-01: a failing layout or choice gives way to its stand-in for the
+  step. A spent fault budget quarantines its slot, and the budget counts by
+  slot and kind of failure, not by subject (#50, the owner's ruling in
+  <https://github.com/prikhi/wmonad/issues/50#issuecomment-8276885573>).

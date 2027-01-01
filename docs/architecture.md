@@ -1073,26 +1073,43 @@ Around the core sits a small IO shell. It works like this:
 1. A reader thread fills a queue.
 2. The loop folds one batch through `update`.
 3. A guard forces each step under `try` and under the config's step
-   budget, `configStepBudget`, 50 ms by default. It discards a step that
-   throws or passes its budget instead of half-applying it, and sends an
-   error diagnostic that names the step in the cycle's answer. A throw in
-   config code, and a loop in it that the budget stops, also name their
-   subject and where the config made it, as the next paragraphs say. The
-   config's fault budget, `configFaultBudget`, counts the steps that each
-   subject's throws and loops dropped, 10 in 60 s by default. The drop
-   that reaches it sends one warning. Once the budget is spent, a step in
-   which the subject throws or passes the step budget is dropped without
-   a diagnostic. This lasts until the window ends, 60 s after the first
-   drop. Every
-   other step runs, whatever its event. No step is skipped before it
-   runs, since the guard learns a step's subject only when the step
-   throws or the budget stops it. A throw that blames no config code, and
-   a step that the budget stopped outside config code, are dropped alone
-   and never counted. Both budgets are config values: ADR 0044 picked
-   the defaults, unmeasured. The step budget stops a step only where it
-   allocates or yields, so the front door builds configs with
-   `-fno-omit-yields` (section 6.1). A loop built without it that does
-   not allocate, such as one in a dependency built with optimization,
+   budget, `configStepBudget`, 50 ms by default. A step that throws or
+   passes its budget in the config code of a layout or named choice runs
+   once more, with that code's stand-in in its place: the stock `tall`
+   layout for a layout, and the default config's choice of that kind for
+   a choice. So a window whose opening failed still opens and tiles. The
+   error diagnostic names the code, where the config made it, and the
+   stand-in that ran, as the next paragraphs say. Any other step that
+   throws or passes its budget is discarded instead of half-applied, with
+   an error diagnostic that names the step in the cycle's answer. So is a
+   step whose run with the stand-in fails too. A failure in the
+   stand-in's own code blames no config code, and a failure in another
+   slot's code blames and counts that code. A choice that a command takes,
+   such as a `RatioEdge`, has no stand-in yet, since no step runs a
+   command before the bindings (#51): its failure drops the step and
+   counts for no slot.
+
+   The config's fault budget, `configFaultBudget`, counts the failures of
+   each slot, 10 in 60 s by default, throws and runs past the budget
+   apart. A slot is where config code runs: a layout at its place in the
+   config's list of layouts on one tag, or the config's choice of one
+   kind. The core gives a layout's throw its slot where it runs the
+   layout, so two layouts that share a name never share a budget. The
+   failure that spends a budget sends one warning and quarantines the
+   slot. Each step after it runs with the stand-in in the slot's place,
+   and never runs the slot's code. A quarantine for throws ends when the
+   WM restarts, since pure code throws again on the same input. It is also
+   to end when the user picks that layout on that tag again: the guard's
+   `layoutPicked` ends it, and the layout bindings (#51) are to call it. A
+   quarantine for runs past the budget, which load can cause, also ends
+   when the window ends, 60 s after the first of them. A throw that blames
+   no config code, and a step that the budget stopped outside config
+   code, are dropped alone and never counted. Both budgets are config
+   values: ADR 0044 picked the defaults, unmeasured. The step budget
+   stops a step only where it allocates or yields, so the front door
+   builds configs with `-fno-omit-yields` (section 6.1). A loop built
+   without it that does not allocate, such as one in a dependency built
+   with optimization,
    passes its budget unseen: the WM stops answering until the
    compositor's hard deadline restarts it (section 2.4).
 4. One writer thread sends `ManageFinish` ahead of log batches.
@@ -1116,8 +1133,8 @@ code, as `mirror` calls the layout it turns, the innermost code keeps
 the blame. The step budget's timer throws the step an exception of its
 own, `StepTimeout`, asynchronous as a timeout is, and `call` blames it
 as it blames a throw. So a loop in config code is past its budget and
-names its layout or choice, and it counts toward that subject's fault
-budget. Any other asynchronous exception, such as a stack overflow,
+names its layout or choice, and it counts toward the fault budget of the
+code's slot. Any other asynchronous exception, such as a stack overflow,
 passes through unblamed. The timer knows its step's exception by the
 step's number it carries, blamed or not, and the guard reads the blame
 of a throw with `blame`.
@@ -2328,25 +2345,23 @@ nondeterminism.
 
 Diagnostics are a separate, stronger channel (ADR 0044). Each one is a
 typed value with a stable code from the schema's
-`wmonad.diagnostics.v1.Code`, shown as `WMONAD-` and four digits. It
-says what went wrong and what to do next. The WM sends its own in a
-cycle's answer, when the agreed minor has them. The step guard of
-section 5.1 raises an error for a step that throws or passes its budget,
-and a warning for a fault budget it spends. The log guard raises a
-warning for a log record that throws when the WM forces it, or runs past
-the step budget, at the record's place in the source. That record goes
-out after its cycle's
-answer, so its warning rides in the next answer. The compositor raises
-its own for a hello it refuses, and for a WM that does not start or exits
-by itself while it runs. It raises one for a build on mod+q that fails,
-ends without a result or cannot start (section 6.2). It raises one too
-when it stops a
-WM for a fault
-in its session, or after the WM's connection closed while it still ran.
-Such a stop says what the WM did in plain words, and the log record of
-the session's end keeps the detail. When the connection closes or fails,
-the compositor first waits the 500 ms an ended WM gets to exit, on its
-own clock. A WM that exits within that time exited by itself.
+`wmonad.diagnostics.v1.Code`, shown as `WMONAD-` and four digits. It says
+what went wrong and what to do next. The WM sends its own in a cycle's
+answer, when the agreed minor has them. The step guard of section 5.1
+raises an error for a step that throws or passes its budget. It raises a
+warning for a fault budget it spends, which quarantines a slot. The log guard
+raises a warning for a log record that throws when the WM forces it, or
+runs past the step budget, at the record's place in the source. That
+record goes out after its cycle's answer, so its warning rides in the next
+answer. The compositor raises its own for a hello it refuses, and for a WM
+that does not start or exits by itself while it runs. It raises one for a
+build on mod+q that fails, ends without a result or cannot start (section
+6.2). It raises one too when it stops a WM for a fault in its session, or
+after the WM's connection closed while it still ran. Such a stop says what
+the WM did in plain words, and the log record of the session's end keeps
+the detail. When the connection closes or fails, the compositor first
+waits the 500 ms an ended WM gets to exit, on its own clock. A WM that
+exits within that time exited by itself.
 
 The compositor keeps every diagnostic in one ring of 256, beside the log
 ring, and drops the oldest when it is full, counting each drop. It cuts
