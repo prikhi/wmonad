@@ -302,7 +302,8 @@ coverage-compare BASE:
     # lines, the count, the missed and the cover. hpc's report is a few
     # lines of totals.
     totals() {
-        awk '/^TOTAL/ { print "Rust: " $4 " of regions, " $7 " of functions, " $10 " of lines (" $9 " of " $8 " lines missed)" }' "$1/coverage/rust.txt"
+        awk '/^TOTAL/ { print "Rust: " $4 " of regions, " $7 " of functions, " $10 " of lines (" $9 " of " $8 " lines missed)" }
+            /^Skipped profiles:/ && $3 > 0 { print "Rust: " $3 " profiles could not be merged and were skipped" }' "$1/coverage/rust.txt"
         echo "Haskell:"
         cat "$1/coverage/haskell.txt"
     }
@@ -374,7 +375,17 @@ coverage:
     #!/usr/bin/env bash
     set -euo pipefail
     mkdir -p coverage
-    cargo llvm-cov nextest --workspace --locked --summary-only --output-path coverage/rust.txt
+    # Continuous mode keeps the counters of a child a test ends with a
+    # signal, such as a fake WM the compositor ends with SIGTERM. A child
+    # signaled while it still creates its profile leaves a partial file,
+    # which the merge skips, as it would fail the whole run: such a child
+    # has run almost nothing. cargo-llvm-cov warns for each file skipped,
+    # and the summary ends with their count, so a loss that repeats shows
+    # in `coverage-compare`.
+    { cargo llvm-cov --continuous-mode --failure-mode all nextest --workspace --locked --summary-only --output-path coverage/rust.txt 2>&1 1>&3 | tee coverage/rust-stderr.txt >&2; } 3>&1
+    skipped=$(grep -cE '^warning: .*\.profraw: ' coverage/rust-stderr.txt || true)
+    # llvm-cov's summary ends with no newline.
+    printf '\nSkipped profiles: %s\n' "$skipped" >>coverage/rust.txt
     # A program that a test starts, such as `wmonad version`, reads no
     # earlier tix file: reading one writes a warning to its stderr, which
     # the tests check.

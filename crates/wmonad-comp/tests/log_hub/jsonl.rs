@@ -276,15 +276,18 @@ fn assert_history(dir: &Path) {
     }
 }
 
+/// The file size limit the full-disk child's body runs under: eight
+/// 512-byte blocks, standing in for a full disk. Only the soft limit drops.
+const CHILD_FSIZE: u64 = 8 * 512;
+
 /// Run the test `name` of this binary again as a child, with `dir` in
-/// [`CHILD_DIR`] and a file size limit of a few KiB standing in for a
-/// full disk: writes past it fail with EFBIG once SIGXFSZ is ignored.
-/// Only the soft limit drops, so the child can lift it again ([`in_child`]).
+/// [`CHILD_DIR`] and SIGXFSZ ignored. [`in_child`] drops the file size
+/// limit for the child's body, so writes past it fail with EFBIG.
 #[track_caller]
 fn run_child(name: &str, dir: &Path) {
     let status = Command::new("/bin/sh")
         .arg("-c")
-        .arg("trap '' XFSZ; ulimit -S -f 8; exec \"$0\" \"$@\"")
+        .arg("trap '' XFSZ; exec \"$0\" \"$@\"")
         .arg(std::env::current_exe().unwrap())
         .args(["--exact", name, "--nocapture"])
         .env(CHILD_DIR, dir)
@@ -298,17 +301,30 @@ fn run_child(name: &str, dir: &Path) {
     );
 }
 
-/// Whether this process is the child [`run_child`] started; if so, after
-/// `body` has run on the child's directory. The child then lifts its file
-/// size limit back to the hard one, so that what it writes as it exits,
-/// such as a coverage profile, is written whole.
+/// Whether this process is the child [`run_child`] started.
+/// If so, run `body` on the child's directory under [`CHILD_FSIZE`].
+/// Then lift the soft limit back to the hard one.
+/// The limit drops only around `body`.
+/// Continuous coverage creates the child's profile when it starts, so a
+/// limit set before the start truncates that file. Coverage without
+/// continuous mode writes the profile at the exit, after the lift.
 #[track_caller]
 fn in_child(body: fn(&Path)) -> bool {
     let Some(dir) = std::env::var_os(CHILD_DIR) else {
         return false;
     };
-    body(Path::new(&dir));
     let maximum = getrlimit(Resource::Fsize).maximum;
+    assert_ok!(
+        "the child's file size limit dropped for its body",
+        setrlimit(
+            Resource::Fsize,
+            Rlimit {
+                current: Some(CHILD_FSIZE),
+                maximum,
+            },
+        )
+    );
+    body(Path::new(&dir));
     assert_ok!(
         "the child's file size limit lifted to its hard limit",
         setrlimit(
