@@ -544,6 +544,26 @@ mod tests {
     }
 
     #[test]
+    fn waits_gen_removes_a_keysym_part_the_header_no_longer_fills() {
+        let dir = repo();
+        let stale = dir.path().join(keysyms::PARTS_OUT).join("Part99.hs");
+        write_file(&stale, "module WMonad.Core.Keysyms.Part99 () where\n");
+        gen_in(dir.path()).unwrap();
+        assert_that!(
+            "the stale part",
+            "a path that is not there",
+            &stale,
+            |path| !path.exists()
+        );
+        assert_that!(
+            "the header's one part",
+            "a path that is there",
+            &dir.path().join(keysyms::PARTS_OUT).join("Part01.hs"),
+            |path| path.exists()
+        );
+    }
+
+    #[test]
     fn waits_gen_with_no_header_writes_nothing() {
         let dir = repo();
         assert_matches!(
