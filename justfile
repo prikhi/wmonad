@@ -383,7 +383,7 @@ coverage:
     # and the summary ends with their count, so a loss that repeats shows
     # in `coverage-compare`.
     { cargo llvm-cov --continuous-mode --failure-mode all nextest --workspace --locked --summary-only --output-path coverage/rust.txt 2>&1 1>&3 | tee coverage/rust-stderr.txt >&2; } 3>&1
-    skipped=$(grep -c 'instrumentation profile' coverage/rust-stderr.txt || true)
+    skipped=$(grep -cE '^warning: .*\.profraw: ' coverage/rust-stderr.txt || true)
     # llvm-cov's summary ends with no newline.
     printf '\nSkipped profiles: %s\n' "$skipped" >>coverage/rust.txt
     # A program that a test starts, such as `wmonad version`, reads no
