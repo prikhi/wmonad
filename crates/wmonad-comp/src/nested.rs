@@ -182,9 +182,9 @@ pub fn run(
     Ok(())
 }
 
-/// The render node's path the renderer's EGL device names, at path
-/// level, or the reason no path came, with the EGL error's own text
-/// when that step produced one.
+/// The render node's path, at path level, from the renderer's
+/// EGL device. Or the reason no path came, with the EGL error's
+/// own text when that step produced one.
 fn render_node_lookup(renderer: &GlesRenderer) -> Result<PathBuf, FallbackReason> {
     match EGLDevice::device_for_display(renderer.egl_context().display()) {
         Err(err) => Err(FallbackReason::NoDevice(Some(err.to_string()))),
