@@ -91,7 +91,7 @@ pub struct Seen {
     pub frame_times: Vec<u32>,
     /// Whether a `wl_display.sync` callback's `done` has come. It
     /// records a sync, not a frame, so it leaves `frames` alone.
-    sync_done: bool,
+    pub sync_done: bool,
     /// What it has seen of the primary selection.
     pub primary: SelectionSeen<ZwpPrimarySelectionOfferV1>,
     /// What it has seen of the clipboard.
