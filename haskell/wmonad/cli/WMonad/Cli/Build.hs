@@ -31,6 +31,7 @@ module WMonad.Cli.Build (
     BuildEvent (..),
     BuildFailure (..),
     Failed (..),
+    NotKept (..),
     keepsLog,
     failureWord,
     describeEvent,
@@ -43,7 +44,7 @@ import Data.Kind (Type)
 import Data.List (isPrefixOf)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Text qualified as Text
-import System.FilePath ((</>))
+import System.FilePath (takeDirectory, (</>))
 import WMonad.Runtime.Diagnostic (spanText)
 
 -- | Whether the config folder has a @build@ script, and if it may run.
@@ -230,11 +231,20 @@ data BuildEvent
     | {- | A failed build's log could not move to this path, for this
       reason, so it stays in the fresh folder.
       -}
-      LogNotKept FilePath String
+      LogNotKept FilePath NotKept
     | {- | A build that succeeded could not remove the log that an earlier
       failed build kept at this path, for this reason.
       -}
       OldLogNotRemoved FilePath String
+    deriving stock (Eq, Show)
+
+-- | Why a failed build's log could not move to the kept log's path.
+type NotKept :: Type
+data NotKept
+    = -- | A file is where the kept log's folder goes.
+      LogsFolderIsFile
+    | -- | Moving it failed, for this reason.
+      MoveFailed String
     deriving stock (Eq, Show)
 
 -- | Why a build made no WM.
@@ -317,14 +327,13 @@ describeEvent home layout = \case
                 <> " has no wmonad.hs and no executable build script, so wmonad is starting the stock WM."
                 <> " To use your own, write a wmonad.hs there, such as: import WMonad (defaultConfig, wmonad) and main = wmonad defaultConfig"
             )
-    LogNotKept kept reason ->
+    LogNotKept kept why ->
         Message
             Warning
             ( "could not keep the build log at "
                 <> short kept
-                <> ": "
-                <> reason
-                <> ". It stays in "
+                <> notKeptWhy (takeDirectory kept) why
+                <> " This build's log stays in "
                 <> short (buildLog (layoutFresh layout))
                 <> " until the next build."
             )
@@ -339,6 +348,11 @@ describeEvent home layout = \case
             )
   where
     short = shortPath home
+    notKeptWhy folder = \case
+        LogsFolderIsFile ->
+            ", because " <> short folder <> " is a file, not a folder. Move that file away, and a build that fails keeps its log there."
+        MoveFailed reason ->
+            ": " <> reason <> ". Check that you can write " <> short folder <> " and that the disk has room."
     routeWords = \case
         ScriptRoute -> "with its build script"
         StackRoute -> "with stack, because it has a stack.yaml"

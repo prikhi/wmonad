@@ -60,6 +60,7 @@ import WMonad.Cli.Build (
     Folder (Folder, folderBuildScript),
     Layout (layoutConfig, layoutFailedLog, layoutFresh, layoutSlot),
     NoConfig (NoConfig),
+    NotKept (LogsFolderIsFile, MoveFailed),
     Step (stepArgs, stepTool),
     Tool (BuildScriptTool),
     buildLog,
@@ -196,14 +197,21 @@ build env report = do
     kept = layoutFailedLog layout
     keepLog failure
         | keepsLog failure = do
-            moved <- try (createDirectoryIfMissing True (takeDirectory kept) *> renameFile (buildLog (layoutFresh layout)) kept)
+            folderIsFile <- doesFileExist (takeDirectory kept)
+            moved <-
+                if folderIsFile
+                    then pure (Left LogsFolderIsFile)
+                    else either (Left . MoveFailed . ioReason) Right <$> try (createDirectoryIfMissing True (takeDirectory kept) *> renameFile (buildLog (layoutFresh layout)) kept)
             case moved of
                 Right () -> pure (Left (Failed failure (Just kept)))
-                Left err -> do
-                    report (LogNotKept kept (ioReason err))
+                Left why -> do
+                    report (LogNotKept kept why)
                     pure (Left (Failed failure (Just (buildLog (layoutFresh layout)))))
         | otherwise = pure (Left (Failed failure Nothing))
-    removeOldLog = try (removePathForcibly kept) >>= either (report . OldLogNotRemoved kept . ioReason) pure
+    -- Only a log that is there is one to remove.
+    removeOldLog = do
+        there <- doesFileExist kept
+        when there (try (removePathForcibly kept) >>= either (report . OldLogNotRemoved kept . ioReason) pure)
 
 -- | Run the action that writes the folder, or say why it could not.
 writing :: FilePath -> IO a -> IO (Either BuildFailure a)

@@ -65,6 +65,7 @@ tests =
                 , testCase "a failed build's log stays at its fixed path through a build that runs no tool, until a build succeeds" keptLog
                 , testCase "a failed build whose log cannot be kept keeps its own failure, with its log in the fresh folder" logNotKept
                 , testCase "a good build whose old kept log cannot be removed still gives its WM" oldLogNotRemoved
+                , testCase "a good build with no earlier kept log warns of none, even where the logs folder is a file" noOldLog
                 , testCase "a build that leaves no binary is refused" noBinary
                 , testCase "a folder with nothing to build is refused" missingConfig
                 , testCase "a new build replaces the slot's old one" replaces
@@ -303,6 +304,10 @@ logNotKept = withScratch $ \(env, bin) -> do
     failedLog failure @?= Just fresh
     readFile fresh >>= assertContains "the fresh build's log" "Variable not in scope: oops"
     [path | LogNotKept path _ <- events] @?= [layoutFailedLog (layoutOf env)]
+    -- The warning says what is in the way, and what to do.
+    let warnings = [messageText (describeEvent (envHome env) (layoutOf env) event) | event@LogNotKept{} <- events]
+    for_ ["~/state/logs is a file, not a folder", "Move that file away", "stays in ~/state/generations/new/build.log"] $ \fragment ->
+        assertContains "the warning of the log not kept" fragment (concat warnings)
     assertContains
         "the failure's message"
         "Its output is in ~/state/generations/new/build.log."
@@ -331,6 +336,19 @@ oldLogNotRemoved = withScratch $ \(env, bin) -> do
     assertRight_ "the next build" again
     doesFileExist (layoutFailedLog (layoutOf env)) >>= (@?= False)
 
+{- | The kept log's folder is a file and no earlier failure kept a log, so
+a good build has nothing to remove and warns of nothing.
+-}
+noOldLog :: Assertion
+noOldLog = withScratch $ \(env, bin) -> do
+    configFile env "wmonad.hs" "main = pure ()"
+    _ <- fakeGhc bin
+    createDirectoryIfMissing True (envState env)
+    writeFile (takeDirectory (layoutFailedLog (layoutOf env))) "a file where the logs folder goes"
+    (built, events) <- buildIn env
+    assertRight_ "the build that succeeds" built
+    [path | OldLogNotRemoved path _ <- events] @?= []
+
 failedStepMessage :: Assertion
 failedStepMessage = do
     let layout = layoutFor "/home/u/.config/wmonad" "/home/u/.local/state/wmonad"
@@ -340,8 +358,8 @@ failedStepMessage = do
     let noWm = describeFailure "/home/u" layout (Failed (NoBinary GhcRoute) kept)
     assertContains "the refusal of a build that left no WM" "Its output is in ~/.local/state/wmonad/logs/build-error.log." (messageText noWm)
     messageText (describeEvent "/home/u" layout (StepSucceeded (Step GhcTool []) 0.0504)) @?= "ghc: done in 50ms"
-    messageText (describeEvent "/home/u" layout (LogNotKept "/home/u/.local/state/wmonad/logs/build-error.log" "already exists"))
-        @?= "could not keep the build log at ~/.local/state/wmonad/logs/build-error.log: already exists. It stays in ~/.local/state/wmonad/generations/new/build.log until the next build."
+    messageText (describeEvent "/home/u" layout (LogNotKept "/home/u/.local/state/wmonad/logs/build-error.log" (MoveFailed "permission denied")))
+        @?= "could not keep the build log at ~/.local/state/wmonad/logs/build-error.log: permission denied. Check that you can write ~/.local/state/wmonad/logs and that the disk has room. This build's log stays in ~/.local/state/wmonad/generations/new/build.log until the next build."
     messageSeverity (describeEvent "/home/u" layout (OldLogNotRemoved "/l" "permission denied")) @?= Warning
 
 failureWords :: Assertion
