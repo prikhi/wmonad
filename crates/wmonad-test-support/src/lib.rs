@@ -25,8 +25,9 @@
 //! and the clipboard errors winit logs on it,
 //! and modes that answer each
 //! cycle on time, late, out of order, wrongly or never, a driver that
-//! turns an event loop until a result arrives, and a runner that gives a
-//! wait a thread and a deadline of its own. A helper about one module's
+//! turns an event loop until a result arrives, a runner that gives a
+//! wait a thread and a deadline of its own, and a catcher that records
+//! the place of a caught panic. A helper about one module's
 //! own logic stays in that module's tests (`docs/agents/testing.md`).
 
 #![forbid(unsafe_code)]
@@ -44,6 +45,7 @@ pub mod control;
 pub mod fs;
 pub mod keys;
 pub mod log;
+pub mod panic;
 pub mod process;
 pub mod socket;
 pub mod tap;

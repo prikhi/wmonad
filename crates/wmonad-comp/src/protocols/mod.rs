@@ -33,8 +33,11 @@ use crate::state::Comp;
 pub struct Row {
     /// The interface of the protocol's global, such as `wl_seat`.
     pub interface: &'static str,
-    /// The version the compositor advertises. Typed out as a pin: a
-    /// Smithay bump that changes it fails the globals test.
+    /// The newest version the compositor advertises, typed out as a
+    /// pin: a Smithay bump that changes it fails a test. A backend
+    /// that cannot give what a version needs, such as linux-dmabuf's
+    /// default feedback, offers the newest version it can give, as
+    /// its adapter decides. For linux-dmabuf that version is 3.
     pub version: u32,
     /// Whether the session has one global, or each output one.
     pub scope: Scope,

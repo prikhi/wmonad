@@ -157,25 +157,10 @@ impl Comp {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use smithay::output::Mode;
     use smithay::utils::{Physical, Size, Transform};
 
-    use crate::chords::ReservedChords;
-    use crate::clock::Clock;
-    use crate::clock::fake::FakeClock;
-    use crate::error::HeadlessError;
-    use crate::serve;
-    use crate::state::Session;
-
-    fn session() -> Session {
-        let clock: Arc<dyn Clock> = Arc::new(FakeClock::default());
-        let (_event_loop, session) =
-            serve::start(ReservedChords::default(), HeadlessError::Wayland, clock)
-                .expect("start a session");
-        session
-    }
+    use crate::serve::test_session;
 
     fn refresh_of(output: &smithay::output::Output) -> i32 {
         output.current_mode().expect("a mode").refresh
@@ -210,7 +195,7 @@ mod tests {
 
     #[test]
     fn add_output_keeps_a_positive_rate_and_falls_back_for_zero_or_less() {
-        let mut session = session();
+        let (_event_loop, mut session) = test_session();
         for (index, (given, expected)) in [
             (144_000, 144_000),
             (60_000, 60_000),
@@ -233,7 +218,7 @@ mod tests {
 
     #[test]
     fn resize_output_keeps_the_refresh_and_changes_the_size() {
-        let mut session = session();
+        let (_event_loop, mut session) = test_session();
         let output = session.comp.add_output(
             "fast",
             Size::<i32, Physical>::from((1920, 1080)),
@@ -250,7 +235,7 @@ mod tests {
 
     #[test]
     fn resize_output_falls_back_when_the_mode_names_no_rate() {
-        let mut session = session();
+        let (_event_loop, mut session) = test_session();
         let output = session.comp.add_output(
             "unrated",
             Size::<i32, Physical>::from((1920, 1080)),

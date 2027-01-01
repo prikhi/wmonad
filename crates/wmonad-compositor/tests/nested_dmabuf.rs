@@ -1,15 +1,19 @@
 //! The global that only a backend that draws offers: the nested
 //! compositor, on Xvfb with Mesa's software renderer, advertises
-//! `zwp_linux_dmabuf_v1` at its row's version with its renderer's formats,
-//! which the headless backend, with no renderer, never does.
+//! `zwp_linux_dmabuf_v1` at version 3 with its renderer's formats,
+//! since the software renderer names no render node for a default
+//! feedback, and logs why. The headless backend, with no renderer,
+//! never offers it.
 
 use std::time::Duration;
 
-use test_assert::{assert_that, hint};
+use rustix::process::Signal;
+use test_assert::{assert_ok, assert_one, assert_some, assert_that, hint};
 use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1;
-use wmonad_comp::protocols::ROWS;
+use wmonad_comp::log::{Level, Value};
 use wmonad_test_support::binary::{Binary, START_DEADLINE, wayland_socket};
 use wmonad_test_support::clock::Budget;
+use wmonad_test_support::log::{field, read_session_log, session_log_file};
 use wmonad_test_support::xvfb::Xvfb;
 
 /// How long a start or a reply may take: far above what each takes.
@@ -25,13 +29,15 @@ const EXIT_WAIT: Duration = Duration::from_secs(5);
 
 #[test]
 fn waits_the_nested_compositor_offers_dmabufs_in_its_renderer_s_formats() {
+    let scratch = assert_ok!("a scratch folder", tempfile::tempdir());
+    let state = scratch.path().join("state");
     let budget = Budget::start();
     let xvfb = Xvfb::start(budget.up_to(WAIT));
     let mut compositor = Binary::spawn(env!("CARGO_BIN_EXE_wmonad-compositor"), |command| {
-        command
-            .arg("--nested")
-            .env("DISPLAY", xvfb.display())
-            .env("LIBGL_ALWAYS_SOFTWARE", "1");
+        command.env("XDG_STATE_HOME", &state);
+        command.env("LIBGL_ALWAYS_SOFTWARE", "1");
+        command.env("DISPLAY", xvfb.display());
+        command.arg("--nested");
     });
     // Both sockets appear only once the window is open and the event
     // loop runs, so the Wayland connection is answered at once.
@@ -42,12 +48,11 @@ fn waits_the_nested_compositor_offers_dmabufs_in_its_renderer_s_formats() {
         Budget::exit(EXIT_WAIT),
         String::new,
     );
-    let row = ROWS
-        .iter()
-        .find(|row| row.interface == "zwp_linux_dmabuf_v1")
-        .copied();
     let (_, version) = client.seen().global("zwp_linux_dmabuf_v1");
-    assert_eq!(Some(version), row.map(|row| row.version));
+    assert_eq!(
+        version, 3,
+        "the software renderer names no render node, so no default feedback"
+    );
     let _dmabuf: zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1 = client.bind("zwp_linux_dmabuf_v1");
     client.roundtrip();
     assert_that(
@@ -56,5 +61,45 @@ fn waits_the_nested_compositor_offers_dmabufs_in_its_renderer_s_formats() {
         &client.seen().dmabuf_formats.len(),
         |count| *count > 0,
     );
-    drop(compositor);
+    drop(client);
+
+    assert_ok!(
+        "send SIGTERM to the compositor",
+        compositor.signal(Signal::TERM)
+    );
+    let status = compositor
+        .exited_within(budget.up_to(WAIT))
+        .unwrap_or_else(|| {
+            panic!(
+                "the compositor did not exit after SIGTERM:\n{}",
+                compositor.stderr()
+            )
+        });
+    assert_that(
+        &hint!("the compositor's exit, with its stderr").with(compositor.stderr()),
+        &hint!("success"),
+        &status,
+        std::process::ExitStatus::success,
+    );
+
+    let records = read_session_log(&session_log_file(&state));
+    let warnings: Vec<_> = records
+        .iter()
+        .filter(|draft| {
+            draft.level == Level::Warn
+                && draft.target.as_str() == "comp.protocols.linux_dmabuf"
+                && draft.message == "offering dmabuf at version 3, with no default feedback"
+        })
+        .collect();
+    let warning = assert_one!("one dmabuf fallback warning", warnings);
+    let reason = assert_some!("the warning's reason", field(warning, "reason"));
+    // On Xvfb with Mesa's llvmpipe, EGL names a device for the display
+    // but its device extensions lack EGL_EXT_device_drm_render_node,
+    // so the render node path step is the one that gives none.
+    assert_eq!(
+        reason,
+        &Value::Text("the EGL device gave no render node path".to_owned()),
+        "the software renderer names no render node path"
+    );
+    assert_some!("the warning's detail", field(warning, "detail"));
 }
