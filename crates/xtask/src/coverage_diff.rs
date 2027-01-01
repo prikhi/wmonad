@@ -14,7 +14,9 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 use crate::diff::{FileDiff, Hunk, QuotedPathError, diff_args, parse_diff};
-use crate::files::{GitError, ReadError, git_stdout, has_extension, read_if_any, untracked};
+use crate::files::{
+    GitError, ReadError, git_stdout, has_extension, is_ancestor, read_if_any, untracked,
+};
 
 /// A file's hit count by 1-based line number, by path from the
 /// checkout root.
@@ -74,10 +76,17 @@ pub(crate) struct Comparison {
 impl Comparison {
     /// The report as a person reads it, with the short commit name
     /// `base` in its heading. The branch side is named no commit:
-    /// in CI it is the merge commit.
-    pub(crate) fn render(&self, base: &str) -> String {
+    /// in CI it is the merge commit. When `base_moved` holds, the
+    /// base is no ancestor of this branch, so the report says
+    /// that its newer lines count as this diff.
+    pub(crate) fn render(&self, base: &str, base_moved: bool) -> String {
         let mut text =
             format!("== Rust lines whose coverage differs between {base} and this branch\n");
+        if base_moved {
+            text.push_str(
+                "The base is not an ancestor of this branch, so lines the base changed since the branch point count as this diff. Merge the base first to see the pull request's view.\n",
+            );
+        }
         text.push_str(
             "A line counts when any code on it ran, as llvm-cov counts it, so a total above can move with no line listed.\n",
         );
@@ -197,7 +206,8 @@ pub(crate) fn run(branch: &Path, base_dir: &Path, base: &str) -> Result<String, 
         .to_owned();
     let diff = parse_diff(&diff).map_err(|source| CoverageError::Diff { source })?;
     let found = compare(&base_cov, &branch_cov, &diff, &untracked);
-    Ok(found.render(&base_label))
+    let base_moved = !is_ancestor(branch, base)?;
+    Ok(found.render(&base_label, base_moved))
 }
 
 /// The Rust files the branch has but git does not know, as paths
@@ -527,7 +537,7 @@ fn map_old_to_new(hunks: &[Hunk], old: usize) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use test_assert::{assert_contains, assert_err, assert_ok};
+    use test_assert::{assert_contains, assert_err, assert_ok, assert_starts_with};
 
     use super::*;
     use crate::support::lcov_record;
@@ -646,8 +656,18 @@ mod tests {
     #[test]
     fn empty_lists_print_none() {
         assert_eq!(
-            Comparison::default().render("abc1234"),
+            Comparison::default().render("abc1234", false),
             "== Rust lines whose coverage differs between abc1234 and this branch\nA line counts when any code on it ran, as llvm-cov counts it, so a total above can move with no line listed.\nIn this pull request's diff, not covered (0):\n  (none)\nOutside this pull request's diff, covered on the base only (0):\n  (none)\nOutside this pull request's diff, covered on the branch only (0):\n  (none)\n"
+        );
+    }
+
+    #[test]
+    fn a_moved_base_prints_its_line_under_the_heading() {
+        let text = Comparison::default().render("abc1234", true);
+        assert_starts_with!(
+            "the rendered report",
+            "== Rust lines whose coverage differs between abc1234 and this branch\nThe base is not an ancestor of this branch, so lines the base changed since the branch point count as this diff. Merge the base first to see the pull request's view.\nA line counts when any code on it ran",
+            &text
         );
     }
 
@@ -1031,7 +1051,7 @@ mod tests {
         assert_contains!(
             "the rendered report",
             "In this pull request's diff, not covered (7):\n  crates/x.rs: 190-193, 195-196, 200\n",
-            &comparison.render("abc1234")
+            &comparison.render("abc1234", false)
         );
     }
 
@@ -1043,7 +1063,7 @@ mod tests {
             branch_only: BTreeMap::new(),
         };
         assert_eq!(
-            comparison.render("abc1234"),
+            comparison.render("abc1234", false),
             "== Rust lines whose coverage differs between abc1234 and this branch\nA line counts when any code on it ran, as llvm-cov counts it, so a total above can move with no line listed.\nIn this pull request's diff, not covered (2):\n  crates/a.rs: 2\n  crates/z.rs: 1\nOutside this pull request's diff, covered on the base only (0):\n  (none)\nOutside this pull request's diff, covered on the branch only (0):\n  (none)\n"
         );
     }

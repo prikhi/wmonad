@@ -21,7 +21,7 @@ pub(crate) struct ChangedError {
 
 pub(crate) use check_engine::files::ReadError;
 
-pub(crate) use check_engine::files::{GitError, git_stdout};
+pub(crate) use check_engine::files::{GitError, git, git_stdout};
 
 /// The files that differ in `dir` from where its branch left `base`:
 /// committed, staged, unstaged and untracked, as paths from the repository
@@ -77,6 +77,37 @@ pub(crate) fn untracked(dir: &Path) -> Result<Vec<String>, GitError> {
         .filter(|path| !path.is_empty())
         .map(str::to_owned)
         .collect())
+}
+
+/// Whether `base` is an ancestor of `HEAD` in `dir`. Git's
+/// `merge-base --is-ancestor` exits 0 when it is and 1 when it
+/// is not; any other exit is a failure.
+///
+/// # Errors
+///
+/// Fails when git cannot start or exits for a reason other than
+/// the base not being an ancestor.
+pub(crate) fn is_ancestor(dir: &Path, base: &str) -> Result<bool, GitError> {
+    let args = ["merge-base", "--is-ancestor", base, "HEAD"];
+    let out = git(dir).args(args).output().map_err(|err| GitError {
+        args: args.join(" "),
+        reason: err.to_string(),
+    })?;
+    match out.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => {
+            let reason = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+            Err(GitError {
+                args: args.join(" "),
+                reason: if reason.is_empty() {
+                    out.status.to_string()
+                } else {
+                    reason
+                },
+            })
+        }
+    }
 }
 
 /// Run `program` through the runner and give back its stdout when it
@@ -398,6 +429,36 @@ mod tests {
                 untracked(&repo.path().join("sub"))
             ),
             ["sub/b.rs", "sub/c.txt"]
+        );
+    }
+
+    #[test]
+    fn waits_is_ancestor_distinguishes_a_moved_base_from_the_branch_point() {
+        let repo = crate::support::Repo::init();
+        repo.commit(&[("x.txt", "one\n")], "branch point");
+        let branch_point = repo.head();
+        repo.git(&["checkout", "-q", "-b", "topic"]);
+        repo.commit(&[("x.txt", "two\n")], "change");
+        repo.git(&["checkout", "-q", "master"]);
+        repo.commit(&[("x.txt", "three\n")], "moved");
+        repo.git(&["checkout", "-q", "topic"]);
+        assert_eq!(
+            assert_ok!(
+                "whether master is an ancestor",
+                is_ancestor(repo.path(), "master")
+            ),
+            false
+        );
+        assert_eq!(
+            assert_ok!(
+                "whether the branch point is an ancestor",
+                is_ancestor(repo.path(), &branch_point)
+            ),
+            true
+        );
+        assert_err!(
+            "whether a base that is not there is an ancestor",
+            is_ancestor(repo.path(), "nope")
         );
     }
 

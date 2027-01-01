@@ -608,6 +608,41 @@ fn waits_coverage_diff_ignores_the_inter_hunk_context_setting() {
 }
 
 #[test]
+fn waits_coverage_diff_says_when_the_base_is_not_an_ancestor() {
+    let repo = Repo::init();
+    repo.commit(&[("crates/x.rs", "one\ntwo\n")], "branch point");
+    let branch_point = repo.head();
+    repo.git(&["checkout", "-q", "-b", "topic"]);
+    repo.commit(&[("crates/x.rs", "one\nchanged\n")], "change");
+    repo.git(&["checkout", "-q", "master"]);
+    repo.commit(&[("crates/x.rs", "master\ntwo\n")], "moved");
+    repo.git(&["checkout", "-q", "topic"]);
+    let base_dir = measured_out(
+        &repo,
+        &[("crates/x.rs", &[(1, 1), (2, 1)])],
+        &[("crates/x.rs", &[(1, 1), (2, 0)])],
+    );
+    // master moved past the branch point, so its newer line
+    // reads as part of the diff. The section says so.
+    let moved = coverage_diff_in(repo.path(), base_dir.path(), "master");
+    assert_exit!("the run against a moved base", 0, &moved);
+    assert_contains!(
+        "the run against a moved base",
+        "The base is not an ancestor of this branch, so lines the base changed since the branch point count as this diff. Merge the base first to see the pull request's view.",
+        &String::from_utf8_lossy(&moved.stdout)
+    );
+    // Positive control: the branch point is an ancestor, so
+    // the section prints no such line.
+    let ancestor = coverage_diff_in(repo.path(), base_dir.path(), &branch_point);
+    assert_exit!("the run against the branch point", 0, &ancestor);
+    assert_not_contains!(
+        "the run against the branch point",
+        "is not an ancestor",
+        &String::from_utf8_lossy(&ancestor.stdout)
+    );
+}
+
+#[test]
 fn waits_coverage_diff_fails_on_a_quoted_diff_header() {
     let (repo, base, _base_short) = changed_repo("my file.rs", "one\n", "two\n");
     let out = measured_run(&repo, "my file.rs", &base, &[(1, 1)], &[(1, 0)]);
