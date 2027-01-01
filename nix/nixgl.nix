@@ -128,6 +128,12 @@
                 echo "with the variable set: got $actual, expected $expected" >&2
                 exit 1
               fi
+              expected=$base:/etc/egl/egl_external_platform.d:/usr/share/egl/egl_external_platform.d
+              actual=$(__EGL_EXTERNAL_PLATFORM_CONFIG_DIRS= ${testWrapper}/bin/nixGLNvidia-0.0.0)
+              if [ "$actual" != "$expected" ]; then
+                echo "with the variable empty: got $actual, expected $expected" >&2
+                exit 1
+              fi
               touch $out
             '';
       };
