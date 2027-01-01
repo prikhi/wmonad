@@ -18,7 +18,8 @@ import Test.Assert (assertJust_, assertLength, assertNothing, assertRight, asser
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad qualified
-import WMonad.Core (Config (configBorders), Event (Event), EventKind (OutputConnected, WindowOpened), commands, defaultConfig)
+import WMonad.Core (Config (configBorders, configStepBudget), Event (Event), EventKind (OutputConnected, WindowOpened), commands, defaultConfig)
+import WMonad.Core.Budget (StepBudget, stepBudget)
 import WMonad.Core.ConfigCode (Blamed (blamedCause))
 import WMonad.Core.Layout (Rect (Rect), borders, bordersName)
 import WMonad.Core.Model (emptyModel)
@@ -55,9 +56,20 @@ standIns =
     , ("wmonad", WMonad.wmonad WMonad.defaultConfig)
     ]
 
--- | A config whose layout never finishes once a window shows.
+{- | A config whose layout never finishes once a window shows, with a step
+budget of an hour: far past each test's 10 s timeout, so the step stays
+stuck for the whole test.
+-}
 stuck :: Config
-stuck = defaultConfig{configBorders = borders (bordersName (configBorders defaultConfig)) (\_ -> sum [0 :: Integer ..] > 0)}
+stuck = looping{configStepBudget = anHour}
+
+-- | A config whose layout never finishes once a window shows.
+looping :: Config
+looping = defaultConfig{configBorders = borders (bordersName (configBorders defaultConfig)) (\_ -> sum [0 :: Integer ..] > 0)}
+
+-- | A step budget of an hour.
+anHour :: StepBudget
+anHour = either (error . show) id (stepBudget 3_600_000)
 
 -- | The events of one cycle that connects an output and opens a window.
 placing :: [S.Event]
@@ -79,7 +91,8 @@ answersThenExits role = withStandIn role $ \socket wm -> do
 exitsWhileStuck :: Assertion
 exitsWhileStuck = withStandIn "run-wm-stuck" $ \socket wm -> do
     _ <- joinFake socket
-    -- Sent without waiting for the answer, which never comes.
+    -- Sent without waiting for the answer, which never comes: the step's
+    -- budget is an hour.
     sendAll socket (encodeFrame (S.ManageStart 1 5 placing Nothing Nothing))
     -- Positive control: the WM is still running, stuck in its layout.
     getExitCode wm >>= assertNothing "the exit code of a WM stuck in its layout"
