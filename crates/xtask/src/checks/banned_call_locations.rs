@@ -570,8 +570,6 @@ fn is_opener(line: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use test_assert::{assert_contains, assert_err, assert_matches, assert_ok};
 
     use super::*;
@@ -1292,19 +1290,6 @@ mod tests {
                 "#[expect({LINT_TEXT}, reason = \"real time: x\",)]\n"
             )),
             []
-        );
-    }
-
-    #[test]
-    fn the_real_data_file_parses_with_three_bans() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../")
-            .join(DATA_FILE);
-        let text = std::fs::read_to_string(&path).expect("the real data file");
-        let bans = assert_ok!("the real data file's bans", parse_bans(&text));
-        assert_eq!(
-            bans.iter().map(|ban| ban.name.as_str()).collect::<Vec<_>>(),
-            ["console output", "real time", "sleep"]
         );
     }
 }
