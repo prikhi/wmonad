@@ -1,7 +1,8 @@
 //! The compositor's diagnostic ring: its bound and drop count, and how a
 //! repeat within 30 s bumps the first one's count (ADR 0044). Then the
 //! diagnostics of a failed build: the excerpt of its output, and the path
-//! of its log as a user reads it.
+//! of its log as a user reads it. Each next step that restarts the WM
+//! names the session's restart chord, or says to restart the session.
 
 use std::ffi::OsStr;
 use std::num::NonZeroUsize;
@@ -141,12 +142,14 @@ fn a_second_build_error_at_one_place_within_30_s_shows_its_own_output() {
         "ghc failed.",
         None,
         Some(&BuildOutput::whole(log("Variable not in scope: tal"))),
+        Some("super+q"),
     );
     let second = build_failed(
         BuildFailure::StepFailed,
         "ghc failed again.",
         None,
         Some(&BuildOutput::whole(log("Couldn't match type"))),
+        Some("super+q"),
     );
     assert_eq!(first.location, second.location, "one place");
     ring.raise(first);
@@ -287,15 +290,25 @@ fn the_ring_cuts_every_text_it_keeps() {
     }
 }
 
+/// A supervisor's policy of 5 failures within 12 s.
+const POLICY: RestartPolicy = RestartPolicy {
+    failures: 5,
+    within: Duration::from_secs(12),
+};
+
 #[test]
-fn a_failures_next_step_reads_the_supervisors_policy() {
-    let next = restart_next(RestartPolicy {
-        failures: 5,
-        within: Duration::from_secs(12),
-    });
+fn a_failures_next_step_reads_the_supervisors_policy_and_names_the_restart_chord() {
     assert_eq!(
-        next,
-        "wmonad starts the WM again until it fails 5 times within 12 s, then stops starting it. Run wmonad log --last 300 to see why, fix the cause, then press mod+q."
+        restart_next(POLICY, Some("super+alt+q")),
+        "wmonad starts the WM again until it fails 5 times within 12 s, then stops starting it. Run wmonad log --last 300 to see why, fix the cause, then press super+alt+q."
+    );
+}
+
+#[test]
+fn a_failures_next_step_with_no_restart_chord_says_to_restart_the_session() {
+    assert_eq!(
+        restart_next(POLICY, None),
+        "wmonad starts the WM again until it fails 5 times within 12 s, then stops starting it. Run wmonad log --last 300 to see why, fix the cause, then restart the session."
     );
 }
 
@@ -571,6 +584,7 @@ fn a_failed_steps_diagnostic_names_the_kept_log_and_carries_the_excerpt_at_its_p
         "ghc --make wmonad.hs: failed with exit code 1 after 2s300ms.",
         Some("~/.local/state/wmonad/logs/build-error.log"),
         Some(&BuildOutput::whole(log.clone())),
+        Some("super+q"),
     );
     let (excerpt, place) = build_excerpt(&log);
     assert_eq!(
@@ -579,7 +593,7 @@ fn a_failed_steps_diagnostic_names_the_kept_log_and_carries_the_excerpt_at_its_p
             code: Code::BuildStepFailed,
             severity: Severity::Error,
             what: "The config's build failed, so the WM that runs keeps running: ghc --make wmonad.hs: failed with exit code 1 after 2s300ms.".to_owned(),
-            next: "Fix the first error in the build's output, then press mod+q to build again. The build's whole output is in ~/.local/state/wmonad/logs/build-error.log.".to_owned(),
+            next: "Fix the first error in the build's output, then press super+q to build again. The build's whole output is in ~/.local/state/wmonad/logs/build-error.log.".to_owned(),
             location: place,
             subject: None,
             output: Some(excerpt),
@@ -596,10 +610,10 @@ fn each_kind_of_build_failure_has_a_code_of_its_own() {
         BuildFailure::CannotWrite,
     ]
     .into_iter()
-    .map(|failure| build_failed(failure, "m", None, None).code)
+    .map(|failure| build_failed(failure, "m", None, None, None).code)
     .chain([
-        build_no_result(None).code,
-        build_did_not_start("no such file").code,
+        build_no_result(None, None).code,
+        build_did_not_start("no such file", None).code,
     ])
     .collect();
     assert_eq!(
@@ -618,6 +632,7 @@ fn each_kind_of_build_failure_has_a_code_of_its_own() {
         "ghc is not on PATH.",
         None,
         Some(&BuildOutput::whole(String::new())),
+        None,
     );
     assert_eq!((missing.output, missing.location), (None, None));
     assert_contains!(
@@ -628,36 +643,73 @@ fn each_kind_of_build_failure_has_a_code_of_its_own() {
     assert_contains!(
         "a full disk's next step",
         "Make room",
-        &build_failed(BuildFailure::CannotWrite, "m", None, None).next
+        &build_failed(BuildFailure::CannotWrite, "m", None, None, None).next
     );
     assert_contains!(
         "no WM's next step",
         "leave the WM",
-        &build_failed(BuildFailure::LeftNoWm, "m", None, None).next
+        &build_failed(BuildFailure::LeftNoWm, "m", None, None, None).next
     );
     assert_contains!(
         "no WM's what",
         "made no WM",
-        &build_failed(BuildFailure::LeftNoWm, "m", None, None).what
+        &build_failed(BuildFailure::LeftNoWm, "m", None, None, None).what
     );
     assert_contains!(
         "a reaped build with no result",
         "exit status: 3",
-        &build_no_result(Some(std::os::unix::process::ExitStatusExt::from_raw(
-            3 << 8
-        )))
+        &build_no_result(
+            Some(std::os::unix::process::ExitStatusExt::from_raw(3 << 8)),
+            None
+        )
         .what
     );
     assert_contains!(
         "a lost build with no result",
         "could not be reaped",
-        &build_no_result(None).what
+        &build_no_result(None, None).what
     );
     assert_contains!(
         "a build that did not start",
         ": no such file.",
-        &build_did_not_start("no such file").what
+        &build_did_not_start("no such file", None).what
     );
+}
+
+/// Each diagnostic of a build that failed, of each kind, in a session
+/// whose restart chord is `restart`.
+fn each_failed_build(restart: Option<&str>) -> [Diagnostic; 6] {
+    [
+        build_failed(BuildFailure::StepFailed, "m", None, None, restart),
+        build_failed(BuildFailure::LeftNoWm, "m", None, None, restart),
+        build_failed(BuildFailure::ToolMissing, "m", None, None, restart),
+        build_failed(BuildFailure::CannotWrite, "m", None, None, restart),
+        build_no_result(None, restart),
+        build_did_not_start("no such file", restart),
+    ]
+}
+
+#[test]
+fn each_failed_builds_next_step_names_the_sessions_restart_chord() {
+    for d in each_failed_build(Some("super+alt+q")) {
+        assert_contains!(
+            "a failed build's next step",
+            "then press super+alt+q to build again.",
+            &d.next
+        );
+    }
+}
+
+#[test]
+fn each_failed_builds_next_step_with_no_restart_chord_says_to_restart_the_session() {
+    for d in each_failed_build(None) {
+        assert_contains!(
+            "a failed build's next step",
+            "then restart the session to build again.",
+            &d.next
+        );
+        assert_not_contains!("a failed build's next step", "press", &d.next);
+    }
 }
 
 #[test]

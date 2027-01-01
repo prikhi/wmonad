@@ -328,8 +328,13 @@ compositor's diagnostic ring (section 9). Today the ring holds the WM's
 typed diagnostics and the compositor's own: a WM that did not start,
 exited, or that the compositor stopped, a refused hello, and a failed
 build on mod+q (section 6.2). Rollbacks join it with #69. So they show
-even when the WM is dead. A repeat within 30 s bumps a counter, and the
-entry shows the repeat's text, the newest. Up to
+even when the WM is dead. The next step of each of the compositor's own
+names the session's restart chord, such as super+alt+q in a nested
+window. A session with no restart chord to show gets the step to restart
+the session instead. A refused hello's next step is the refusal's own
+advice to the WM. The WM's diagnostics still say mod+q until the WM
+learns the chords from the hello (#776, #51). A repeat within 30 s
+bumps a counter, and the entry shows the repeat's text, the newest. Up to
 three error notices show, each numbered against the total ("error 1 of
 7"). One more notice counts the errors and warnings not shown and names
 `wmonad msg errors`, which lists them all. Their place on screen is a
@@ -1853,8 +1858,9 @@ The excerpt of a log with no GHC error keeps its last lines, and a last
 line too long for the cut keeps its end. Blank lines at the end do not
 count. An excerpt that stops where a read of the log stops is marked as
 cut, as one cut to fit is. The diagnostic
-takes its place from that first error, and its next step names the kept
-log. The compositor logs the failure as a warning with the same excerpt
+takes its place from that first error, and its next step names the
+kept log and the session's restart chord. The compositor logs the
+failure as a warning with the same excerpt
 and the kept log's path, since the log holds the whole output. A build
 that ends without a result, and one that cannot start,
 raise diagnostics of their own. The banner for these comes with #57, and
