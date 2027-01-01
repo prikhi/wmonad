@@ -703,7 +703,6 @@ fn take_planned<D: 'static>(supervisor: &Rc<Supervisor<D>>) -> bool {
 /// Report that no WM is left to start.
 fn give_up<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
     supervisor.state.borrow_mut().phase = Phase::GaveUp;
-    error!("no WM is left to start; the session goes on without one");
     let mut report = supervisor.report.borrow_mut();
     report(Supervised::GaveUp, data);
 }

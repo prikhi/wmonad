@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use smithay::reexports::calloop::LoopHandle;
-use tracing::{debug, info, info_span, warn};
+use tracing::{debug, error, info, info_span, warn};
 use wmonad_proto::generated::input::{Clicked, Entered, OutputClicked, OutputEntered, Point};
 use wmonad_proto::generated::outputs::{Connected, Rect};
 use wmonad_proto::generated::session::{Event, SessionStartFacts};
@@ -542,9 +542,18 @@ impl Comp {
                         .diagnostics
                         .raise(crate::diag::hello_refused(mismatch_of(&refused.reason)));
                 }
-                // The supervisor logs the end of the chain. No WM is due
-                // after it.
+                // No WM is due after the end of the chain. The line names
+                // this session's restart chord, as its reserved chords
+                // show it now, and the log to read for why it stopped.
                 Supervised::GaveUp => {
+                    match session.comp.chords.restart_chord() {
+                        Some(chord) => error!(
+                            "no WM is left to start; the session goes on without one. Press {chord} to start the WM again, and run `wmonad log` to see why it stopped starting."
+                        ),
+                        None => error!(
+                            "no WM is left to start; the session goes on without one. Run `wmonad log` to see why it stopped starting, and restart the session to start the WM again."
+                        ),
+                    }
                     session.comp.wm.supervising = false;
                     session.comp.wm.restarting = false;
                 }

@@ -17,12 +17,15 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use jiff::Timestamp;
 use serde_json::json;
-use wmonad_comp::chords::{BusyPolicy, ReservedAction};
+use test_assert::{assert_contains, assert_not_contains};
+use wmonad_comp::chords::{BusyPolicy, Mods, ReservedAction, ReservedChords};
 use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{Hub, Value};
 use wmonad_test_support::build::{FakeBuild, FrontDoor};
 use wmonad_test_support::client::{Client, start_program};
+use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::{Control, Fixture};
 use wmonad_test_support::keys::{LEFT_META, Q, chord};
 use wmonad_test_support::log::{capturing, fields_of};
@@ -161,14 +164,58 @@ fn waits_settled_replies_once_a_restart_s_wm_cannot_start_and_the_supervisor_giv
 
         mod_q(&mut fixture.headless);
         settled(&mut control, &mut fixture.headless);
-        let gave_up = hub
+        let gave_up: Vec<String> = hub
             .ring()
             .iter()
-            .filter(|record| {
-                record.draft().message == "no WM is left to start; the session goes on without one"
-            })
-            .count();
-        assert_eq!(gave_up, 1, "the supervisor gave up on the WM that built");
+            .map(|record| record.draft().message.clone())
+            .filter(|message| message.contains("no WM is left"))
+            .collect();
+        assert_eq!(
+            gave_up.len(),
+            1,
+            "the supervisor gave up on the WM that built"
+        );
+        assert_contains!("the gave-up line", "super+q", &gave_up[0]);
+        assert_contains!("the gave-up line", "wmonad log", &gave_up[0]);
+    });
+}
+
+#[test]
+fn waits_the_gave_up_line_names_the_alt_restart_chord_and_the_log() {
+    capturing("info", |hub| {
+        let mut fixture = Fixture::with_clock(FakeClock::at(Timestamp::UNIX_EPOCH));
+        fixture
+            .headless
+            .set_reserved_chords(ReservedChords::with_mod(Mods {
+                alt: true,
+                ..Mods::default()
+            }));
+        fixture
+            .headless
+            .supervise_wm(FakeWmProgram::exits(1).command());
+        until_filled("the gave-up line", &mut None, |got| {
+            fixture
+                .headless
+                .dispatch()
+                .expect("dispatch the compositor");
+            if hub
+                .ring()
+                .iter()
+                .any(|record| record.draft().message.contains("alt+q"))
+            {
+                *got = Some(());
+            }
+        });
+        let gave_up: Vec<String> = hub
+            .ring()
+            .iter()
+            .map(|record| record.draft().message.clone())
+            .filter(|message| message.contains("no WM is left"))
+            .collect();
+        assert_eq!(gave_up.len(), 1, "the supervisor gave up");
+        assert_contains!("the gave-up line", "alt+q", &gave_up[0]);
+        assert_contains!("the gave-up line", "wmonad log", &gave_up[0]);
+        assert_not_contains!("the gave-up line", "super+q", &gave_up[0]);
     });
 }
 

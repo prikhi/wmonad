@@ -118,6 +118,43 @@ impl ReservedChords {
             .find(|(chord, _)| chord.key == key && chord.mods.held_in(state))
             .map(|(_, action)| *action)
     }
+
+    /// The first restart chord, as a user writes it in the config: the
+    /// modifier names joined by `+`, then the key, such as `super+alt+q`.
+    /// `None` when no entry restarts the WM, or its key has no character
+    /// or name to show.
+    #[must_use]
+    pub fn restart_chord(&self) -> Option<String> {
+        self.entries
+            .iter()
+            .find(|(_, action)| matches!(action, ReservedAction::RestartWm(_)))
+            .and_then(|(chord, _)| chord_text(chord))
+    }
+}
+
+/// The chord as a user writes it in the config, or `None` when its key
+/// has no character or name to show.
+fn chord_text(chord: &Chord) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    if chord.mods.logo {
+        parts.push("super".to_owned());
+    }
+    if chord.mods.alt {
+        parts.push("alt".to_owned());
+    }
+    if chord.mods.ctrl {
+        parts.push("ctrl".to_owned());
+    }
+    if chord.mods.shift {
+        parts.push("shift".to_owned());
+    }
+    let key = chord
+        .key
+        .key_char()
+        .map(|ch| ch.to_string())
+        .or_else(|| chord.key.name().map(str::to_owned))?;
+    parts.push(key);
+    Some(parts.join("+"))
 }
 
 impl ReservedChords {
@@ -305,6 +342,84 @@ mod tests {
             table.lookup(&alt, Keysym::q),
             Some(ReservedAction::RestartWm(BusyPolicy::Queue))
         );
+    }
+
+    #[test]
+    fn the_restart_chord_renders_as_a_user_writes_it() {
+        assert_eq!(
+            ReservedChords::default().restart_chord(),
+            Some("super+q".to_owned())
+        );
+        assert_eq!(
+            ReservedChords::nested().restart_chord(),
+            Some("super+alt+q".to_owned())
+        );
+        assert_eq!(
+            ReservedChords::with_mod(Mods {
+                alt: true,
+                ..Mods::default()
+            })
+            .restart_chord(),
+            Some("alt+q".to_owned())
+        );
+        assert_eq!(
+            ReservedChords::with_mod(Mods {
+                ctrl: true,
+                alt: true,
+                ..Mods::default()
+            })
+            .restart_chord(),
+            Some("alt+ctrl+q".to_owned())
+        );
+        let custom = ReservedChords::new(vec![(
+            Chord {
+                mods: Mods {
+                    alt: true,
+                    ..Mods::default()
+                },
+                key: Keysym::r,
+            },
+            ReservedAction::RestartWm(BusyPolicy::Abort),
+        )]);
+        assert_eq!(custom.restart_chord(), Some("alt+r".to_owned()));
+        // The first restart entry wins.
+        let two = ReservedChords::new(vec![
+            (
+                Chord {
+                    mods: Mods {
+                        alt: true,
+                        ..Mods::default()
+                    },
+                    key: Keysym::r,
+                },
+                ReservedAction::RestartWm(BusyPolicy::Queue),
+            ),
+            (
+                Chord {
+                    mods: Mods::default(),
+                    key: Keysym::q,
+                },
+                ReservedAction::RestartWm(BusyPolicy::Queue),
+            ),
+        ]);
+        assert_eq!(two.restart_chord(), Some("alt+r".to_owned()));
+    }
+
+    #[test]
+    fn a_table_with_no_restart_chord_renders_none() {
+        assert_eq!(ReservedChords::new(Vec::new()).restart_chord(), None);
+        let quit_only = ReservedChords::new(vec![(
+            Chord {
+                mods: Mods {
+                    logo: true,
+                    shift: true,
+                    ..Mods::default()
+                },
+                key: Keysym::q,
+            },
+            ReservedAction::Quit,
+        )]);
+        assert_eq!(quit_only.restart_chord(), None);
     }
 
     #[test]
