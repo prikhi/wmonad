@@ -135,7 +135,9 @@ supported protocols is drawn from the rows once the docs site exists
 wmonad advertises the newest version Smithay implements. Where that
 version needs something a backend cannot give, such as the renderer's
 device for linux-dmabuf's default feedback, the backend offers the
-version below and logs why.
+version below and logs why. Smithay fixes most versions in its code, so
+wmonad can lower one only where a constructor takes a version. It can
+never offer more than Smithay implements.
 
 Removing a global, or lowering its version, breaks the clients that bound
 it. So each such change is an issue of its own.
@@ -283,6 +285,7 @@ test it against.
   their values, in place of lists. A row is tested on at least one backend
   it names, since linux-dmabuf is tested on the nested backend (#684,
   #688).
-- 2027-01-01: wmonad advertises the newest version Smithay implements,
-  and a backend that cannot give what a version needs offers the
-  version below and logs why (linux-dmabuf default feedback, #54).
+- 2027-01-01: On the owner's ruling, wmonad advertises the newest
+  version Smithay implements. A backend that cannot give what a
+  version needs offers the version below and logs why (linux-dmabuf
+  default feedback, #54).
