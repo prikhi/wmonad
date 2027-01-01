@@ -82,6 +82,17 @@ library core
     WMonad.Core.Key
     WMonad.Core.Keysym
     WMonad.Core.Keysyms
+    WMonad.Core.Keysyms.Part01
+    WMonad.Core.Keysyms.Part02
+    WMonad.Core.Keysyms.Part03
+    WMonad.Core.Keysyms.Part04
+    WMonad.Core.Keysyms.Part05
+    WMonad.Core.Keysyms.Part06
+    WMonad.Core.Keysyms.Part07
+    WMonad.Core.Keysyms.Part08
+    WMonad.Core.Keysyms.Part09
+    WMonad.Core.Keysyms.Part10
+    WMonad.Core.Keysyms.Part11
     WMonad.Core.Layout
     WMonad.Core.Layout.Commands
     WMonad.Core.LayoutName

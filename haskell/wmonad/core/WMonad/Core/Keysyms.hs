@@ -204,9 +204,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE TypeFamilies #-}
 
--- The names are xK_ and the keysym's name, as in xmonad, not camel case.
-{- HLINT ignore "Use camelCase" -}
-
 {- | The keysyms of xkbcommon, generated from libxkbcommon's
 @xkbcommon-keysyms.h@. The names are libxkbcommon's data, under the
 notices at the top of this file (THIRD_PARTY.md).
@@ -219,96 +216,127 @@ module WMonad.Core.Keysyms (
     KeysymNamed,
 
     -- * Keysyms
-    xK_NoSymbol,
-    xK_VoidSymbol,
+    module WMonad.Core.Keysyms.Part01,
+    module WMonad.Core.Keysyms.Part02,
+    module WMonad.Core.Keysyms.Part03,
+    module WMonad.Core.Keysyms.Part04,
+    module WMonad.Core.Keysyms.Part05,
+    module WMonad.Core.Keysyms.Part06,
+    module WMonad.Core.Keysyms.Part07,
+    module WMonad.Core.Keysyms.Part08,
+    module WMonad.Core.Keysyms.Part09,
+    module WMonad.Core.Keysyms.Part10,
+    module WMonad.Core.Keysyms.Part11,
+) where
+
+import Data.Text (Text)
+import GHC.TypeLits (Natural, Symbol)
+import WMonad.Core.Keysym (Keysym (Keysym))
+import WMonad.Core.Keysyms.Part01 (
+    xK_Alt_L,
+    xK_Alt_R,
     xK_BackSpace,
-    xK_Tab,
-    xK_Linefeed,
+    xK_Begin,
+    xK_Break,
+    xK_Cancel,
+    xK_Caps_Lock,
     xK_Clear,
-    xK_Return,
-    xK_Pause,
-    xK_Scroll_Lock,
-    xK_Sys_Req,
-    xK_Escape,
-    xK_Delete,
-    xK_Multi_key,
     xK_Codeinput,
-    xK_SingleCandidate,
-    xK_MultipleCandidate,
-    xK_PreviousCandidate,
-    xK_Kanji,
-    xK_Muhenkan,
-    xK_Henkan_Mode,
-    xK_Henkan,
-    xK_Romaji,
-    xK_Hiragana,
-    xK_Katakana,
-    xK_Hiragana_Katakana,
-    xK_Zenkaku,
-    xK_Hankaku,
-    xK_Zenkaku_Hankaku,
-    xK_Touroku,
-    xK_Massyo,
-    xK_Kana_Lock,
-    xK_Kana_Shift,
+    xK_Control_L,
+    xK_Control_R,
+    xK_Delete,
+    xK_Down,
     xK_Eisu_Shift,
     xK_Eisu_toggle,
-    xK_Kanji_Bangou,
-    xK_Zen_Koho,
-    xK_Mae_Koho,
-    xK_Home,
-    xK_Left,
-    xK_Up,
-    xK_Right,
-    xK_Down,
-    xK_Prior,
-    xK_Page_Up,
-    xK_Next,
-    xK_Page_Down,
     xK_End,
-    xK_Begin,
-    xK_Select,
-    xK_Print,
+    xK_Escape,
     xK_Execute,
-    xK_Insert,
-    xK_Undo,
-    xK_Redo,
-    xK_Menu,
+    xK_F1,
+    xK_F10,
+    xK_F11,
+    xK_F12,
+    xK_F13,
+    xK_F14,
+    xK_F15,
+    xK_F16,
+    xK_F17,
+    xK_F18,
+    xK_F19,
+    xK_F2,
+    xK_F20,
+    xK_F21,
+    xK_F22,
+    xK_F23,
+    xK_F24,
+    xK_F25,
+    xK_F26,
+    xK_F27,
+    xK_F28,
+    xK_F29,
+    xK_F3,
+    xK_F30,
+    xK_F31,
+    xK_F32,
+    xK_F33,
+    xK_F34,
+    xK_F35,
+    xK_F4,
+    xK_F5,
+    xK_F6,
+    xK_F7,
+    xK_F8,
+    xK_F9,
     xK_Find,
-    xK_Cancel,
+    xK_Hankaku,
     xK_Help,
-    xK_Break,
+    xK_Henkan,
+    xK_Henkan_Mode,
+    xK_Hiragana,
+    xK_Hiragana_Katakana,
+    xK_Home,
+    xK_Hyper_L,
+    xK_Hyper_R,
+    xK_ISO_Center_Object,
+    xK_ISO_Continuous_Underline,
+    xK_ISO_Discontinuous_Underline,
+    xK_ISO_Emphasize,
+    xK_ISO_Enter,
+    xK_ISO_Fast_Cursor_Down,
+    xK_ISO_Fast_Cursor_Left,
+    xK_ISO_Fast_Cursor_Right,
+    xK_ISO_Fast_Cursor_Up,
+    xK_ISO_First_Group,
+    xK_ISO_First_Group_Lock,
+    xK_ISO_Group_Latch,
+    xK_ISO_Group_Lock,
     xK_ISO_Group_Shift,
-    xK_Mode_switch,
-    xK_script_switch,
-    xK_Num_Lock,
-    xK_KP_Space,
-    xK_KP_Tab,
-    xK_KP_Enter,
-    xK_KP_F1,
-    xK_KP_F2,
-    xK_KP_F3,
-    xK_KP_F4,
-    xK_KP_Home,
-    xK_KP_Left,
-    xK_KP_Up,
-    xK_KP_Right,
-    xK_KP_Down,
-    xK_KP_Prior,
-    xK_KP_Page_Up,
-    xK_KP_Next,
-    xK_KP_Page_Down,
-    xK_KP_End,
-    xK_KP_Begin,
-    xK_KP_Insert,
-    xK_KP_Delete,
-    xK_KP_Equal,
-    xK_KP_Multiply,
-    xK_KP_Add,
-    xK_KP_Separator,
-    xK_KP_Subtract,
-    xK_KP_Decimal,
-    xK_KP_Divide,
+    xK_ISO_Last_Group,
+    xK_ISO_Last_Group_Lock,
+    xK_ISO_Left_Tab,
+    xK_ISO_Level2_Latch,
+    xK_ISO_Level3_Latch,
+    xK_ISO_Level3_Lock,
+    xK_ISO_Level3_Shift,
+    xK_ISO_Level5_Latch,
+    xK_ISO_Level5_Lock,
+    xK_ISO_Level5_Shift,
+    xK_ISO_Lock,
+    xK_ISO_Move_Line_Down,
+    xK_ISO_Move_Line_Up,
+    xK_ISO_Next_Group,
+    xK_ISO_Next_Group_Lock,
+    xK_ISO_Partial_Line_Down,
+    xK_ISO_Partial_Line_Up,
+    xK_ISO_Partial_Space_Left,
+    xK_ISO_Partial_Space_Right,
+    xK_ISO_Prev_Group,
+    xK_ISO_Prev_Group_Lock,
+    xK_ISO_Release_Both_Margins,
+    xK_ISO_Release_Margin_Left,
+    xK_ISO_Release_Margin_Right,
+    xK_ISO_Set_Margin_Left,
+    xK_ISO_Set_Margin_Right,
+    xK_Insert,
     xK_KP_0,
     xK_KP_1,
     xK_KP_2,
@@ -319,690 +347,666 @@ module WMonad.Core.Keysyms (
     xK_KP_7,
     xK_KP_8,
     xK_KP_9,
-    xK_F1,
-    xK_F2,
-    xK_F3,
-    xK_F4,
-    xK_F5,
-    xK_F6,
-    xK_F7,
-    xK_F8,
-    xK_F9,
-    xK_F10,
-    xK_F11,
+    xK_KP_Add,
+    xK_KP_Begin,
+    xK_KP_Decimal,
+    xK_KP_Delete,
+    xK_KP_Divide,
+    xK_KP_Down,
+    xK_KP_End,
+    xK_KP_Enter,
+    xK_KP_Equal,
+    xK_KP_F1,
+    xK_KP_F2,
+    xK_KP_F3,
+    xK_KP_F4,
+    xK_KP_Home,
+    xK_KP_Insert,
+    xK_KP_Left,
+    xK_KP_Multiply,
+    xK_KP_Next,
+    xK_KP_Page_Down,
+    xK_KP_Page_Up,
+    xK_KP_Prior,
+    xK_KP_Right,
+    xK_KP_Separator,
+    xK_KP_Space,
+    xK_KP_Subtract,
+    xK_KP_Tab,
+    xK_KP_Up,
+    xK_Kana_Lock,
+    xK_Kana_Shift,
+    xK_Kanji,
+    xK_Kanji_Bangou,
+    xK_Katakana,
     xK_L1,
-    xK_F12,
-    xK_L2,
-    xK_F13,
-    xK_L3,
-    xK_F14,
-    xK_L4,
-    xK_F15,
-    xK_L5,
-    xK_F16,
-    xK_L6,
-    xK_F17,
-    xK_L7,
-    xK_F18,
-    xK_L8,
-    xK_F19,
-    xK_L9,
-    xK_F20,
     xK_L10,
-    xK_F21,
-    xK_R1,
-    xK_F22,
-    xK_R2,
-    xK_F23,
-    xK_R3,
-    xK_F24,
-    xK_R4,
-    xK_F25,
-    xK_R5,
-    xK_F26,
-    xK_R6,
-    xK_F27,
-    xK_R7,
-    xK_F28,
-    xK_R8,
-    xK_F29,
-    xK_R9,
-    xK_F30,
-    xK_R10,
-    xK_F31,
-    xK_R11,
-    xK_F32,
-    xK_R12,
-    xK_F33,
-    xK_R13,
-    xK_F34,
-    xK_R14,
-    xK_F35,
-    xK_R15,
-    xK_Shift_L,
-    xK_Shift_R,
-    xK_Control_L,
-    xK_Control_R,
-    xK_Caps_Lock,
-    xK_Shift_Lock,
+    xK_L2,
+    xK_L3,
+    xK_L4,
+    xK_L5,
+    xK_L6,
+    xK_L7,
+    xK_L8,
+    xK_L9,
+    xK_Left,
+    xK_Linefeed,
+    xK_Mae_Koho,
+    xK_Massyo,
+    xK_Menu,
     xK_Meta_L,
     xK_Meta_R,
-    xK_Alt_L,
-    xK_Alt_R,
+    xK_Mode_switch,
+    xK_Muhenkan,
+    xK_Multi_key,
+    xK_MultipleCandidate,
+    xK_Next,
+    xK_NoSymbol,
+    xK_Num_Lock,
+    xK_Page_Down,
+    xK_Page_Up,
+    xK_Pause,
+    xK_PreviousCandidate,
+    xK_Print,
+    xK_Prior,
+    xK_R1,
+    xK_R10,
+    xK_R11,
+    xK_R12,
+    xK_R13,
+    xK_R14,
+    xK_R15,
+    xK_R2,
+    xK_R3,
+    xK_R4,
+    xK_R5,
+    xK_R6,
+    xK_R7,
+    xK_R8,
+    xK_R9,
+    xK_Redo,
+    xK_Return,
+    xK_Right,
+    xK_Romaji,
+    xK_Scroll_Lock,
+    xK_Select,
+    xK_Shift_L,
+    xK_Shift_Lock,
+    xK_Shift_R,
+    xK_SingleCandidate,
     xK_Super_L,
     xK_Super_R,
-    xK_Hyper_L,
-    xK_Hyper_R,
-    xK_ISO_Lock,
-    xK_ISO_Level2_Latch,
-    xK_ISO_Level3_Shift,
-    xK_ISO_Level3_Latch,
-    xK_ISO_Level3_Lock,
-    xK_ISO_Level5_Shift,
-    xK_ISO_Level5_Latch,
-    xK_ISO_Level5_Lock,
-    xK_ISO_Group_Latch,
-    xK_ISO_Group_Lock,
-    xK_ISO_Next_Group,
-    xK_ISO_Next_Group_Lock,
-    xK_ISO_Prev_Group,
-    xK_ISO_Prev_Group_Lock,
-    xK_ISO_First_Group,
-    xK_ISO_First_Group_Lock,
-    xK_ISO_Last_Group,
-    xK_ISO_Last_Group_Lock,
-    xK_ISO_Left_Tab,
-    xK_ISO_Move_Line_Up,
-    xK_ISO_Move_Line_Down,
-    xK_ISO_Partial_Line_Up,
-    xK_ISO_Partial_Line_Down,
-    xK_ISO_Partial_Space_Left,
-    xK_ISO_Partial_Space_Right,
-    xK_ISO_Set_Margin_Left,
-    xK_ISO_Set_Margin_Right,
-    xK_ISO_Release_Margin_Left,
-    xK_ISO_Release_Margin_Right,
-    xK_ISO_Release_Both_Margins,
-    xK_ISO_Fast_Cursor_Left,
-    xK_ISO_Fast_Cursor_Right,
-    xK_ISO_Fast_Cursor_Up,
-    xK_ISO_Fast_Cursor_Down,
-    xK_ISO_Continuous_Underline,
-    xK_ISO_Discontinuous_Underline,
-    xK_ISO_Emphasize,
-    xK_ISO_Center_Object,
-    xK_ISO_Enter,
-    xK_dead_grave,
-    xK_dead_acute,
-    xK_dead_circumflex,
-    xK_dead_tilde,
-    xK_dead_perispomeni,
-    xK_dead_macron,
-    xK_dead_breve,
+    xK_Sys_Req,
+    xK_Tab,
+    xK_Touroku,
+    xK_Undo,
+    xK_Up,
+    xK_VoidSymbol,
+    xK_Zen_Koho,
+    xK_Zenkaku,
+    xK_Zenkaku_Hankaku,
+    xK_dead_A,
+    xK_dead_E,
+    xK_dead_a,
+    xK_dead_abovecomma,
     xK_dead_abovedot,
-    xK_dead_diaeresis,
+    xK_dead_abovereversedcomma,
     xK_dead_abovering,
-    xK_dead_doubleacute,
+    xK_dead_aboveverticalline,
+    xK_dead_acute,
+    xK_dead_belowbreve,
+    xK_dead_belowcircumflex,
+    xK_dead_belowcomma,
+    xK_dead_belowdiaeresis,
+    xK_dead_belowdot,
+    xK_dead_belowmacron,
+    xK_dead_belowring,
+    xK_dead_belowtilde,
+    xK_dead_belowverticalline,
+    xK_dead_breve,
     xK_dead_caron,
     xK_dead_cedilla,
-    xK_dead_ogonek,
-    xK_dead_iota,
-    xK_dead_voiced_sound,
-    xK_dead_semivoiced_sound,
-    xK_dead_belowdot,
+    xK_dead_circumflex,
+    xK_dead_currency,
+    xK_dead_dasia,
+    xK_dead_diaeresis,
+    xK_dead_doubleacute,
+    xK_dead_doublegrave,
+    xK_dead_e,
+    xK_dead_grave,
     xK_dead_hook,
     xK_dead_horn,
-    xK_dead_stroke,
-    xK_dead_abovecomma,
-    xK_dead_psili,
-    xK_dead_abovereversedcomma,
-    xK_dead_dasia,
-    xK_dead_doublegrave,
-    xK_dead_belowring,
-    xK_dead_belowmacron,
-    xK_dead_belowcircumflex,
-    xK_dead_belowtilde,
-    xK_dead_belowbreve,
-    xK_dead_belowdiaeresis,
     xK_dead_invertedbreve,
-    xK_dead_belowcomma,
-    xK_dead_currency,
-    xK_dead_lowline,
-    xK_dead_aboveverticalline,
-    xK_dead_belowverticalline,
+    xK_dead_iota,
     xK_dead_longsolidusoverlay,
-    xK_dead_a,
-    xK_dead_A,
-    xK_dead_e,
-    xK_dead_E,
-    xK_dead_i,
-    xK_dead_I,
-    xK_dead_o,
-    xK_dead_O,
-    xK_dead_u,
-    xK_dead_U,
-    xK_dead_small_schwa,
-    xK_dead_schwa,
-    xK_dead_capital_schwa,
-    xK_dead_SCHWA,
-    xK_dead_greek,
-    xK_dead_hamza,
-    xK_dead_apostrophe,
-    xK_First_Virtual_Screen,
-    xK_Prev_Virtual_Screen,
-    xK_Next_Virtual_Screen,
-    xK_Last_Virtual_Screen,
-    xK_Terminate_Server,
-    xK_AccessX_Enable,
-    xK_AccessX_Feedback_Enable,
-    xK_RepeatKeys_Enable,
-    xK_SlowKeys_Enable,
-    xK_BounceKeys_Enable,
-    xK_StickyKeys_Enable,
-    xK_MouseKeys_Enable,
-    xK_MouseKeys_Accel_Enable,
-    xK_Overlay1_Enable,
-    xK_Overlay2_Enable,
-    xK_AudibleBell_Enable,
-    xK_Pointer_Left,
-    xK_Pointer_Right,
-    xK_Pointer_Up,
-    xK_Pointer_Down,
-    xK_Pointer_UpLeft,
-    xK_Pointer_UpRight,
-    xK_Pointer_DownLeft,
-    xK_Pointer_DownRight,
-    xK_Pointer_Button_Dflt,
-    xK_Pointer_Button1,
-    xK_Pointer_Button2,
-    xK_Pointer_Button3,
-    xK_Pointer_Button4,
-    xK_Pointer_Button5,
-    xK_Pointer_DblClick_Dflt,
-    xK_Pointer_DblClick1,
-    xK_Pointer_DblClick2,
-    xK_Pointer_DblClick3,
-    xK_Pointer_DblClick4,
-    xK_Pointer_DblClick5,
-    xK_Pointer_Drag_Dflt,
-    xK_Pointer_Drag1,
-    xK_Pointer_Drag2,
-    xK_Pointer_Drag3,
-    xK_Pointer_Drag4,
-    xK_Pointer_Drag5,
-    xK_Pointer_EnableKeys,
-    xK_Pointer_Accelerate,
-    xK_Pointer_DfltBtnNext,
-    xK_Pointer_DfltBtnPrev,
-    xK_ch,
-    xK_Ch,
-    xK_CH,
-    xK_c_h,
-    xK_C_h,
-    xK_C_H,
-    xK_3270_Duplicate,
-    xK_3270_FieldMark,
-    xK_3270_Right2,
-    xK_3270_Left2,
-    xK_3270_BackTab,
-    xK_3270_EraseEOF,
-    xK_3270_EraseInput,
-    xK_3270_Reset,
-    xK_3270_Quit,
-    xK_3270_PA1,
-    xK_3270_PA2,
-    xK_3270_PA3,
-    xK_3270_Test,
-    xK_3270_Attn,
-    xK_3270_CursorBlink,
-    xK_3270_AltCursor,
-    xK_3270_KeyClick,
-    xK_3270_Jump,
-    xK_3270_Ident,
-    xK_3270_Rule,
-    xK_3270_Copy,
-    xK_3270_Play,
-    xK_3270_Setup,
-    xK_3270_Record,
-    xK_3270_ChangeScreen,
-    xK_3270_DeleteWord,
-    xK_3270_ExSelect,
-    xK_3270_CursorSelect,
-    xK_3270_PrintScreen,
-    xK_3270_Enter,
-    xK_space,
-    xK_exclam,
-    xK_quotedbl,
-    xK_numbersign,
-    xK_dollar,
-    xK_percent,
-    xK_ampersand,
-    xK_apostrophe,
-    xK_quoteright,
-    xK_parenleft,
-    xK_parenright,
-    xK_asterisk,
-    xK_plus,
-    xK_comma,
-    xK_minus,
-    xK_period,
-    xK_slash,
+    xK_dead_lowline,
+    xK_dead_macron,
+    xK_dead_ogonek,
+    xK_dead_perispomeni,
+    xK_dead_psili,
+    xK_dead_semivoiced_sound,
+    xK_dead_stroke,
+    xK_dead_tilde,
+    xK_dead_voiced_sound,
+    xK_script_switch,
+ )
+import WMonad.Core.Keysyms.Part02 (
     xK_0,
     xK_1,
     xK_2,
     xK_3,
+    xK_3270_AltCursor,
+    xK_3270_Attn,
+    xK_3270_BackTab,
+    xK_3270_ChangeScreen,
+    xK_3270_Copy,
+    xK_3270_CursorBlink,
+    xK_3270_CursorSelect,
+    xK_3270_DeleteWord,
+    xK_3270_Duplicate,
+    xK_3270_Enter,
+    xK_3270_EraseEOF,
+    xK_3270_EraseInput,
+    xK_3270_ExSelect,
+    xK_3270_FieldMark,
+    xK_3270_Ident,
+    xK_3270_Jump,
+    xK_3270_KeyClick,
+    xK_3270_Left2,
+    xK_3270_PA1,
+    xK_3270_PA2,
+    xK_3270_PA3,
+    xK_3270_Play,
+    xK_3270_PrintScreen,
+    xK_3270_Quit,
+    xK_3270_Record,
+    xK_3270_Reset,
+    xK_3270_Right2,
+    xK_3270_Rule,
+    xK_3270_Setup,
+    xK_3270_Test,
     xK_4,
     xK_5,
     xK_6,
     xK_7,
     xK_8,
     xK_9,
-    xK_colon,
-    xK_semicolon,
-    xK_less,
-    xK_equal,
-    xK_greater,
-    xK_question,
-    xK_at,
     xK_A,
+    xK_AE,
+    xK_Aacute,
+    xK_AccessX_Enable,
+    xK_AccessX_Feedback_Enable,
+    xK_Acircumflex,
+    xK_Adiaeresis,
+    xK_Agrave,
+    xK_Aring,
+    xK_Atilde,
+    xK_AudibleBell_Enable,
     xK_B,
+    xK_BounceKeys_Enable,
     xK_C,
+    xK_CH,
+    xK_C_H,
+    xK_C_h,
+    xK_Ccedilla,
+    xK_Ch,
     xK_D,
     xK_E,
+    xK_ETH,
+    xK_Eacute,
+    xK_Ecircumflex,
+    xK_Ediaeresis,
+    xK_Egrave,
+    xK_Eth,
     xK_F,
+    xK_First_Virtual_Screen,
     xK_G,
     xK_H,
     xK_I,
+    xK_Iacute,
+    xK_Icircumflex,
+    xK_Idiaeresis,
+    xK_Igrave,
     xK_J,
     xK_K,
     xK_L,
+    xK_Last_Virtual_Screen,
     xK_M,
+    xK_MouseKeys_Accel_Enable,
+    xK_MouseKeys_Enable,
     xK_N,
+    xK_Next_Virtual_Screen,
+    xK_Ntilde,
     xK_O,
+    xK_Oacute,
+    xK_Ocircumflex,
+    xK_Odiaeresis,
+    xK_Ograve,
+    xK_Ooblique,
+    xK_Oslash,
+    xK_Otilde,
+    xK_Overlay1_Enable,
+    xK_Overlay2_Enable,
     xK_P,
+    xK_Pointer_Accelerate,
+    xK_Pointer_Button1,
+    xK_Pointer_Button2,
+    xK_Pointer_Button3,
+    xK_Pointer_Button4,
+    xK_Pointer_Button5,
+    xK_Pointer_Button_Dflt,
+    xK_Pointer_DblClick1,
+    xK_Pointer_DblClick2,
+    xK_Pointer_DblClick3,
+    xK_Pointer_DblClick4,
+    xK_Pointer_DblClick5,
+    xK_Pointer_DblClick_Dflt,
+    xK_Pointer_DfltBtnNext,
+    xK_Pointer_DfltBtnPrev,
+    xK_Pointer_Down,
+    xK_Pointer_DownLeft,
+    xK_Pointer_DownRight,
+    xK_Pointer_Drag1,
+    xK_Pointer_Drag2,
+    xK_Pointer_Drag3,
+    xK_Pointer_Drag4,
+    xK_Pointer_Drag5,
+    xK_Pointer_Drag_Dflt,
+    xK_Pointer_EnableKeys,
+    xK_Pointer_Left,
+    xK_Pointer_Right,
+    xK_Pointer_Up,
+    xK_Pointer_UpLeft,
+    xK_Pointer_UpRight,
+    xK_Prev_Virtual_Screen,
     xK_Q,
     xK_R,
+    xK_RepeatKeys_Enable,
     xK_S,
+    xK_SlowKeys_Enable,
+    xK_StickyKeys_Enable,
     xK_T,
+    xK_Terminate_Server,
     xK_U,
+    xK_Uacute,
+    xK_Ugrave,
     xK_V,
     xK_W,
     xK_X,
     xK_Y,
     xK_Z,
-    xK_bracketleft,
-    xK_backslash,
-    xK_bracketright,
-    xK_asciicircum,
-    xK_underscore,
-    xK_grave,
-    xK_quoteleft,
     xK_a,
+    xK_acute,
+    xK_ampersand,
+    xK_apostrophe,
+    xK_asciicircum,
+    xK_asciitilde,
+    xK_asterisk,
+    xK_at,
     xK_b,
+    xK_backslash,
+    xK_bar,
+    xK_braceleft,
+    xK_braceright,
+    xK_bracketleft,
+    xK_bracketright,
+    xK_brokenbar,
     xK_c,
+    xK_c_h,
+    xK_cedilla,
+    xK_cent,
+    xK_ch,
+    xK_colon,
+    xK_comma,
+    xK_copyright,
+    xK_currency,
     xK_d,
+    xK_dead_I,
+    xK_dead_O,
+    xK_dead_SCHWA,
+    xK_dead_U,
+    xK_dead_apostrophe,
+    xK_dead_capital_schwa,
+    xK_dead_greek,
+    xK_dead_hamza,
+    xK_dead_i,
+    xK_dead_o,
+    xK_dead_schwa,
+    xK_dead_small_schwa,
+    xK_dead_u,
+    xK_degree,
+    xK_diaeresis,
+    xK_dollar,
     xK_e,
+    xK_equal,
+    xK_exclam,
+    xK_exclamdown,
     xK_f,
     xK_g,
+    xK_grave,
+    xK_greater,
+    xK_guillemetleft,
+    xK_guillemetright,
+    xK_guillemotleft,
+    xK_guillemotright,
     xK_h,
+    xK_hyphen,
     xK_i,
     xK_j,
     xK_k,
     xK_l,
+    xK_less,
     xK_m,
+    xK_macron,
+    xK_masculine,
+    xK_minus,
+    xK_mu,
+    xK_multiply,
     xK_n,
+    xK_nobreakspace,
+    xK_notsign,
+    xK_numbersign,
     xK_o,
+    xK_onehalf,
+    xK_onequarter,
+    xK_onesuperior,
+    xK_ordfeminine,
+    xK_ordmasculine,
     xK_p,
+    xK_paragraph,
+    xK_parenleft,
+    xK_parenright,
+    xK_percent,
+    xK_period,
+    xK_periodcentered,
+    xK_plus,
+    xK_plusminus,
     xK_q,
+    xK_question,
+    xK_questiondown,
+    xK_quotedbl,
+    xK_quoteleft,
+    xK_quoteright,
     xK_r,
+    xK_registered,
     xK_s,
+    xK_section,
+    xK_semicolon,
+    xK_slash,
+    xK_space,
+    xK_sterling,
     xK_t,
+    xK_threequarters,
+    xK_threesuperior,
+    xK_twosuperior,
     xK_u,
+    xK_underscore,
     xK_v,
     xK_w,
     xK_x,
     xK_y,
-    xK_z,
-    xK_braceleft,
-    xK_bar,
-    xK_braceright,
-    xK_asciitilde,
-    xK_nobreakspace,
-    xK_exclamdown,
-    xK_cent,
-    xK_sterling,
-    xK_currency,
     xK_yen,
-    xK_brokenbar,
-    xK_section,
-    xK_diaeresis,
-    xK_copyright,
-    xK_ordfeminine,
-    xK_guillemotleft,
-    xK_guillemetleft,
-    xK_notsign,
-    xK_hyphen,
-    xK_registered,
-    xK_macron,
-    xK_degree,
-    xK_plusminus,
-    xK_twosuperior,
-    xK_threesuperior,
-    xK_acute,
-    xK_mu,
-    xK_paragraph,
-    xK_periodcentered,
-    xK_cedilla,
-    xK_onesuperior,
-    xK_masculine,
-    xK_ordmasculine,
-    xK_guillemotright,
-    xK_guillemetright,
-    xK_onequarter,
-    xK_onehalf,
-    xK_threequarters,
-    xK_questiondown,
-    xK_Agrave,
-    xK_Aacute,
-    xK_Acircumflex,
-    xK_Atilde,
-    xK_Adiaeresis,
-    xK_Aring,
-    xK_AE,
-    xK_Ccedilla,
-    xK_Egrave,
-    xK_Eacute,
-    xK_Ecircumflex,
-    xK_Ediaeresis,
-    xK_Igrave,
-    xK_Iacute,
-    xK_Icircumflex,
-    xK_Idiaeresis,
-    xK_ETH,
-    xK_Eth,
-    xK_Ntilde,
-    xK_Ograve,
-    xK_Oacute,
-    xK_Ocircumflex,
-    xK_Otilde,
-    xK_Odiaeresis,
-    xK_multiply,
-    xK_Oslash,
-    xK_Ooblique,
-    xK_Ugrave,
-    xK_Uacute,
-    xK_Ucircumflex,
-    xK_Udiaeresis,
-    xK_Yacute,
-    xK_THORN,
-    xK_Thorn,
-    xK_ssharp,
-    xK_agrave,
-    xK_aacute,
-    xK_acircumflex,
-    xK_atilde,
-    xK_adiaeresis,
-    xK_aring,
-    xK_ae,
-    xK_ccedilla,
-    xK_egrave,
-    xK_eacute,
-    xK_ecircumflex,
-    xK_ediaeresis,
-    xK_igrave,
-    xK_iacute,
-    xK_icircumflex,
-    xK_idiaeresis,
-    xK_eth,
-    xK_ntilde,
-    xK_ograve,
-    xK_oacute,
-    xK_ocircumflex,
-    xK_otilde,
-    xK_odiaeresis,
-    xK_division,
-    xK_oslash,
-    xK_ooblique,
-    xK_ugrave,
-    xK_uacute,
-    xK_ucircumflex,
-    xK_udiaeresis,
-    xK_yacute,
-    xK_thorn,
-    xK_ydiaeresis,
-    xK_Aogonek,
-    xK_breve,
-    xK_Lstroke,
-    xK_Lcaron,
-    xK_Sacute,
-    xK_Scaron,
-    xK_Scedilla,
-    xK_Tcaron,
-    xK_Zacute,
-    xK_Zcaron,
-    xK_Zabovedot,
-    xK_aogonek,
-    xK_ogonek,
-    xK_lstroke,
-    xK_lcaron,
-    xK_sacute,
-    xK_caron,
-    xK_scaron,
-    xK_scedilla,
-    xK_tcaron,
-    xK_zacute,
-    xK_doubleacute,
-    xK_zcaron,
-    xK_zabovedot,
-    xK_Racute,
+    xK_z,
+ )
+import WMonad.Core.Keysyms.Part03 (
     xK_Abreve,
-    xK_Lacute,
+    xK_Amacron,
+    xK_Aogonek,
+    xK_Babovedot,
+    xK_Cabovedot,
     xK_Cacute,
     xK_Ccaron,
-    xK_Eogonek,
-    xK_Ecaron,
+    xK_Ccircumflex,
+    xK_Dabovedot,
     xK_Dcaron,
     xK_Dstroke,
-    xK_Nacute,
-    xK_Ncaron,
-    xK_Odoubleacute,
-    xK_Rcaron,
-    xK_Uring,
-    xK_Udoubleacute,
-    xK_Tcedilla,
-    xK_racute,
-    xK_abreve,
-    xK_lacute,
-    xK_cacute,
-    xK_ccaron,
-    xK_eogonek,
-    xK_ecaron,
-    xK_dcaron,
-    xK_dstroke,
-    xK_nacute,
-    xK_ncaron,
-    xK_odoubleacute,
-    xK_rcaron,
-    xK_uring,
-    xK_udoubleacute,
-    xK_tcedilla,
-    xK_abovedot,
-    xK_Hstroke,
-    xK_Hcircumflex,
-    xK_Iabovedot,
-    xK_Gbreve,
-    xK_Jcircumflex,
-    xK_hstroke,
-    xK_hcircumflex,
-    xK_idotless,
-    xK_gbreve,
-    xK_jcircumflex,
-    xK_Cabovedot,
-    xK_Ccircumflex,
-    xK_Gabovedot,
-    xK_Gcircumflex,
-    xK_Ubreve,
-    xK_Scircumflex,
-    xK_cabovedot,
-    xK_ccircumflex,
-    xK_gabovedot,
-    xK_gcircumflex,
-    xK_ubreve,
-    xK_scircumflex,
-    xK_kra,
-    xK_kappa,
-    xK_Rcedilla,
-    xK_Itilde,
-    xK_Lcedilla,
-    xK_Emacron,
-    xK_Gcedilla,
-    xK_Tslash,
-    xK_rcedilla,
-    xK_itilde,
-    xK_lcedilla,
-    xK_emacron,
-    xK_gcedilla,
-    xK_tslash,
     xK_ENG,
-    xK_eng,
-    xK_Amacron,
-    xK_Iogonek,
     xK_Eabovedot,
-    xK_Imacron,
-    xK_Ncedilla,
-    xK_Omacron,
-    xK_Kcedilla,
-    xK_Uogonek,
-    xK_Utilde,
-    xK_Umacron,
-    xK_amacron,
-    xK_iogonek,
-    xK_eabovedot,
-    xK_imacron,
-    xK_ncedilla,
-    xK_omacron,
-    xK_kcedilla,
-    xK_uogonek,
-    xK_utilde,
-    xK_umacron,
-    xK_Wcircumflex,
-    xK_wcircumflex,
-    xK_Ycircumflex,
-    xK_ycircumflex,
-    xK_Babovedot,
-    xK_babovedot,
-    xK_Dabovedot,
-    xK_dabovedot,
+    xK_Ecaron,
+    xK_Emacron,
+    xK_Eogonek,
     xK_Fabovedot,
-    xK_fabovedot,
-    xK_Mabovedot,
-    xK_mabovedot,
-    xK_Pabovedot,
-    xK_pabovedot,
-    xK_Sabovedot,
-    xK_sabovedot,
-    xK_Tabovedot,
-    xK_tabovedot,
-    xK_Wgrave,
-    xK_wgrave,
-    xK_Wacute,
-    xK_wacute,
-    xK_Wdiaeresis,
-    xK_wdiaeresis,
-    xK_Ygrave,
-    xK_ygrave,
-    xK_OE,
-    xK_oe,
-    xK_Ydiaeresis,
-    xK_overline,
-    xK_kana_fullstop,
-    xK_kana_openingbracket,
-    xK_kana_closingbracket,
-    xK_kana_comma,
-    xK_kana_conjunctive,
-    xK_kana_middledot,
-    xK_kana_WO,
-    xK_kana_a,
-    xK_kana_i,
-    xK_kana_u,
-    xK_kana_e,
-    xK_kana_o,
-    xK_kana_ya,
-    xK_kana_yu,
-    xK_kana_yo,
-    xK_kana_tsu,
-    xK_kana_tu,
-    xK_prolongedsound,
-    xK_kana_A,
-    xK_kana_I,
-    xK_kana_U,
-    xK_kana_E,
-    xK_kana_O,
-    xK_kana_KA,
-    xK_kana_KI,
-    xK_kana_KU,
-    xK_kana_KE,
-    xK_kana_KO,
-    xK_kana_SA,
-    xK_kana_SHI,
-    xK_kana_SU,
-    xK_kana_SE,
-    xK_kana_SO,
-    xK_kana_TA,
-    xK_kana_CHI,
-    xK_kana_TI,
-    xK_kana_TSU,
-    xK_kana_TU,
-    xK_kana_TE,
-    xK_kana_TO,
-    xK_kana_NA,
-    xK_kana_NI,
-    xK_kana_NU,
-    xK_kana_NE,
-    xK_kana_NO,
-    xK_kana_HA,
-    xK_kana_HI,
-    xK_kana_FU,
-    xK_kana_HU,
-    xK_kana_HE,
-    xK_kana_HO,
-    xK_kana_MA,
-    xK_kana_MI,
-    xK_kana_MU,
-    xK_kana_ME,
-    xK_kana_MO,
-    xK_kana_YA,
-    xK_kana_YU,
-    xK_kana_YO,
-    xK_kana_RA,
-    xK_kana_RI,
-    xK_kana_RU,
-    xK_kana_RE,
-    xK_kana_RO,
-    xK_kana_WA,
-    xK_kana_N,
-    xK_voicedsound,
-    xK_semivoicedsound,
-    xK_kana_switch,
     xK_Farsi_0,
     xK_Farsi_1,
     xK_Farsi_2,
-    xK_Farsi_3,
-    xK_Farsi_4,
-    xK_Farsi_5,
-    xK_Farsi_6,
-    xK_Farsi_7,
-    xK_Farsi_8,
-    xK_Farsi_9,
-    xK_Arabic_percent,
-    xK_Arabic_superscript_alef,
-    xK_Arabic_tteh,
-    xK_Arabic_peh,
-    xK_Arabic_tcheh,
-    xK_Arabic_ddal,
-    xK_Arabic_rreh,
-    xK_Arabic_comma,
-    xK_Arabic_fullstop,
+    xK_Gabovedot,
+    xK_Gbreve,
+    xK_Gcedilla,
+    xK_Gcircumflex,
+    xK_Hcircumflex,
+    xK_Hstroke,
+    xK_Iabovedot,
+    xK_Imacron,
+    xK_Iogonek,
+    xK_Itilde,
+    xK_Jcircumflex,
+    xK_Kcedilla,
+    xK_Lacute,
+    xK_Lcaron,
+    xK_Lcedilla,
+    xK_Lstroke,
+    xK_Mabovedot,
+    xK_Nacute,
+    xK_Ncaron,
+    xK_Ncedilla,
+    xK_OE,
+    xK_Odoubleacute,
+    xK_Omacron,
+    xK_Pabovedot,
+    xK_Racute,
+    xK_Rcaron,
+    xK_Rcedilla,
+    xK_Sabovedot,
+    xK_Sacute,
+    xK_Scaron,
+    xK_Scedilla,
+    xK_Scircumflex,
+    xK_THORN,
+    xK_Tabovedot,
+    xK_Tcaron,
+    xK_Tcedilla,
+    xK_Thorn,
+    xK_Tslash,
+    xK_Ubreve,
+    xK_Ucircumflex,
+    xK_Udiaeresis,
+    xK_Udoubleacute,
+    xK_Umacron,
+    xK_Uogonek,
+    xK_Uring,
+    xK_Utilde,
+    xK_Wacute,
+    xK_Wcircumflex,
+    xK_Wdiaeresis,
+    xK_Wgrave,
+    xK_Yacute,
+    xK_Ycircumflex,
+    xK_Ydiaeresis,
+    xK_Ygrave,
+    xK_Zabovedot,
+    xK_Zacute,
+    xK_Zcaron,
+    xK_aacute,
+    xK_abovedot,
+    xK_abreve,
+    xK_acircumflex,
+    xK_adiaeresis,
+    xK_ae,
+    xK_agrave,
+    xK_amacron,
+    xK_aogonek,
+    xK_aring,
+    xK_atilde,
+    xK_babovedot,
+    xK_breve,
+    xK_cabovedot,
+    xK_cacute,
+    xK_caron,
+    xK_ccaron,
+    xK_ccedilla,
+    xK_ccircumflex,
+    xK_dabovedot,
+    xK_dcaron,
+    xK_division,
+    xK_doubleacute,
+    xK_dstroke,
+    xK_eabovedot,
+    xK_eacute,
+    xK_ecaron,
+    xK_ecircumflex,
+    xK_ediaeresis,
+    xK_egrave,
+    xK_emacron,
+    xK_eng,
+    xK_eogonek,
+    xK_eth,
+    xK_fabovedot,
+    xK_gabovedot,
+    xK_gbreve,
+    xK_gcedilla,
+    xK_gcircumflex,
+    xK_hcircumflex,
+    xK_hstroke,
+    xK_iacute,
+    xK_icircumflex,
+    xK_idiaeresis,
+    xK_idotless,
+    xK_igrave,
+    xK_imacron,
+    xK_iogonek,
+    xK_itilde,
+    xK_jcircumflex,
+    xK_kana_A,
+    xK_kana_CHI,
+    xK_kana_E,
+    xK_kana_FU,
+    xK_kana_HA,
+    xK_kana_HE,
+    xK_kana_HI,
+    xK_kana_HO,
+    xK_kana_HU,
+    xK_kana_I,
+    xK_kana_KA,
+    xK_kana_KE,
+    xK_kana_KI,
+    xK_kana_KO,
+    xK_kana_KU,
+    xK_kana_MA,
+    xK_kana_ME,
+    xK_kana_MI,
+    xK_kana_MO,
+    xK_kana_MU,
+    xK_kana_N,
+    xK_kana_NA,
+    xK_kana_NE,
+    xK_kana_NI,
+    xK_kana_NO,
+    xK_kana_NU,
+    xK_kana_O,
+    xK_kana_RA,
+    xK_kana_RE,
+    xK_kana_RI,
+    xK_kana_RO,
+    xK_kana_RU,
+    xK_kana_SA,
+    xK_kana_SE,
+    xK_kana_SHI,
+    xK_kana_SO,
+    xK_kana_SU,
+    xK_kana_TA,
+    xK_kana_TE,
+    xK_kana_TI,
+    xK_kana_TO,
+    xK_kana_TSU,
+    xK_kana_TU,
+    xK_kana_U,
+    xK_kana_WA,
+    xK_kana_WO,
+    xK_kana_YA,
+    xK_kana_YO,
+    xK_kana_YU,
+    xK_kana_a,
+    xK_kana_closingbracket,
+    xK_kana_comma,
+    xK_kana_conjunctive,
+    xK_kana_e,
+    xK_kana_fullstop,
+    xK_kana_i,
+    xK_kana_middledot,
+    xK_kana_o,
+    xK_kana_openingbracket,
+    xK_kana_switch,
+    xK_kana_tsu,
+    xK_kana_tu,
+    xK_kana_u,
+    xK_kana_ya,
+    xK_kana_yo,
+    xK_kana_yu,
+    xK_kappa,
+    xK_kcedilla,
+    xK_kra,
+    xK_lacute,
+    xK_lcaron,
+    xK_lcedilla,
+    xK_lstroke,
+    xK_mabovedot,
+    xK_nacute,
+    xK_ncaron,
+    xK_ncedilla,
+    xK_ntilde,
+    xK_oacute,
+    xK_ocircumflex,
+    xK_odiaeresis,
+    xK_odoubleacute,
+    xK_oe,
+    xK_ogonek,
+    xK_ograve,
+    xK_omacron,
+    xK_ooblique,
+    xK_oslash,
+    xK_otilde,
+    xK_overline,
+    xK_pabovedot,
+    xK_prolongedsound,
+    xK_racute,
+    xK_rcaron,
+    xK_rcedilla,
+    xK_sabovedot,
+    xK_sacute,
+    xK_scaron,
+    xK_scedilla,
+    xK_scircumflex,
+    xK_semivoicedsound,
+    xK_ssharp,
+    xK_tabovedot,
+    xK_tcaron,
+    xK_tcedilla,
+    xK_thorn,
+    xK_tslash,
+    xK_uacute,
+    xK_ubreve,
+    xK_ucircumflex,
+    xK_udiaeresis,
+    xK_udoubleacute,
+    xK_ugrave,
+    xK_umacron,
+    xK_uogonek,
+    xK_uring,
+    xK_utilde,
+    xK_voicedsound,
+    xK_wacute,
+    xK_wcircumflex,
+    xK_wdiaeresis,
+    xK_wgrave,
+    xK_yacute,
+    xK_ycircumflex,
+    xK_ydiaeresis,
+    xK_ygrave,
+    xK_zabovedot,
+    xK_zacute,
+    xK_zcaron,
+ )
+import WMonad.Core.Keysyms.Part04 (
     xK_Arabic_0,
     xK_Arabic_1,
     xK_Arabic_2,
@@ -1013,979 +1017,925 @@ module WMonad.Core.Keysyms (
     xK_Arabic_7,
     xK_Arabic_8,
     xK_Arabic_9,
-    xK_Arabic_semicolon,
-    xK_Arabic_question_mark,
-    xK_Arabic_hamza,
-    xK_Arabic_maddaonalef,
-    xK_Arabic_hamzaonalef,
-    xK_Arabic_hamzaonwaw,
-    xK_Arabic_hamzaunderalef,
-    xK_Arabic_hamzaonyeh,
-    xK_Arabic_alef,
-    xK_Arabic_beh,
-    xK_Arabic_tehmarbuta,
-    xK_Arabic_teh,
-    xK_Arabic_theh,
-    xK_Arabic_jeem,
-    xK_Arabic_hah,
-    xK_Arabic_khah,
-    xK_Arabic_dal,
-    xK_Arabic_thal,
-    xK_Arabic_ra,
-    xK_Arabic_zain,
-    xK_Arabic_seen,
-    xK_Arabic_sheen,
-    xK_Arabic_sad,
-    xK_Arabic_dad,
-    xK_Arabic_tah,
-    xK_Arabic_zah,
     xK_Arabic_ain,
-    xK_Arabic_ghain,
-    xK_Arabic_tatweel,
-    xK_Arabic_feh,
-    xK_Arabic_qaf,
-    xK_Arabic_kaf,
-    xK_Arabic_lam,
-    xK_Arabic_meem,
-    xK_Arabic_noon,
-    xK_Arabic_ha,
-    xK_Arabic_heh,
-    xK_Arabic_waw,
+    xK_Arabic_alef,
     xK_Arabic_alefmaksura,
-    xK_Arabic_yeh,
-    xK_Arabic_fathatan,
-    xK_Arabic_dammatan,
-    xK_Arabic_kasratan,
-    xK_Arabic_fatha,
+    xK_Arabic_beh,
+    xK_Arabic_comma,
+    xK_Arabic_dad,
+    xK_Arabic_dal,
     xK_Arabic_damma,
-    xK_Arabic_kasra,
-    xK_Arabic_shadda,
-    xK_Arabic_sukun,
-    xK_Arabic_madda_above,
+    xK_Arabic_dammatan,
+    xK_Arabic_ddal,
+    xK_Arabic_farsi_yeh,
+    xK_Arabic_fatha,
+    xK_Arabic_fathatan,
+    xK_Arabic_feh,
+    xK_Arabic_fullstop,
+    xK_Arabic_gaf,
+    xK_Arabic_ghain,
+    xK_Arabic_ha,
+    xK_Arabic_hah,
+    xK_Arabic_hamza,
     xK_Arabic_hamza_above,
     xK_Arabic_hamza_below,
-    xK_Arabic_jeh,
-    xK_Arabic_veh,
-    xK_Arabic_keheh,
-    xK_Arabic_gaf,
-    xK_Arabic_noon_ghunna,
+    xK_Arabic_hamzaonalef,
+    xK_Arabic_hamzaonwaw,
+    xK_Arabic_hamzaonyeh,
+    xK_Arabic_hamzaunderalef,
+    xK_Arabic_heh,
     xK_Arabic_heh_doachashmee,
-    xK_Farsi_yeh,
-    xK_Arabic_farsi_yeh,
-    xK_Arabic_yeh_baree,
     xK_Arabic_heh_goal,
+    xK_Arabic_jeem,
+    xK_Arabic_jeh,
+    xK_Arabic_kaf,
+    xK_Arabic_kasra,
+    xK_Arabic_kasratan,
+    xK_Arabic_keheh,
+    xK_Arabic_khah,
+    xK_Arabic_lam,
+    xK_Arabic_madda_above,
+    xK_Arabic_maddaonalef,
+    xK_Arabic_meem,
+    xK_Arabic_noon,
+    xK_Arabic_noon_ghunna,
+    xK_Arabic_peh,
+    xK_Arabic_percent,
+    xK_Arabic_qaf,
+    xK_Arabic_question_mark,
+    xK_Arabic_ra,
+    xK_Arabic_rreh,
+    xK_Arabic_sad,
+    xK_Arabic_seen,
+    xK_Arabic_semicolon,
+    xK_Arabic_shadda,
+    xK_Arabic_sheen,
+    xK_Arabic_sukun,
+    xK_Arabic_superscript_alef,
     xK_Arabic_switch,
-    xK_Cyrillic_GHE_bar,
-    xK_Cyrillic_ghe_bar,
-    xK_Cyrillic_ZHE_descender,
-    xK_Cyrillic_zhe_descender,
-    xK_Cyrillic_KA_descender,
-    xK_Cyrillic_ka_descender,
-    xK_Cyrillic_KA_vertstroke,
-    xK_Cyrillic_ka_vertstroke,
-    xK_Cyrillic_EN_descender,
-    xK_Cyrillic_en_descender,
-    xK_Cyrillic_U_straight,
-    xK_Cyrillic_u_straight,
-    xK_Cyrillic_U_straight_bar,
-    xK_Cyrillic_u_straight_bar,
-    xK_Cyrillic_HA_descender,
-    xK_Cyrillic_ha_descender,
-    xK_Cyrillic_CHE_descender,
-    xK_Cyrillic_che_descender,
-    xK_Cyrillic_CHE_vertstroke,
-    xK_Cyrillic_che_vertstroke,
-    xK_Cyrillic_SHHA,
-    xK_Cyrillic_shha,
-    xK_Cyrillic_SCHWA,
-    xK_Cyrillic_schwa,
-    xK_Cyrillic_I_macron,
-    xK_Cyrillic_i_macron,
-    xK_Cyrillic_O_bar,
-    xK_Cyrillic_o_bar,
-    xK_Cyrillic_U_macron,
-    xK_Cyrillic_u_macron,
-    xK_Serbian_dje,
-    xK_Macedonia_gje,
-    xK_Cyrillic_io,
-    xK_Ukrainian_ie,
-    xK_Ukranian_je,
-    xK_Macedonia_dse,
-    xK_Ukrainian_i,
-    xK_Ukranian_i,
-    xK_Ukrainian_yi,
-    xK_Ukranian_yi,
-    xK_Cyrillic_je,
-    xK_Serbian_je,
-    xK_Cyrillic_lje,
-    xK_Serbian_lje,
-    xK_Cyrillic_nje,
-    xK_Serbian_nje,
-    xK_Serbian_tshe,
-    xK_Macedonia_kje,
-    xK_Ukrainian_ghe_with_upturn,
-    xK_Byelorussian_shortu,
-    xK_Cyrillic_dzhe,
-    xK_Serbian_dze,
-    xK_numerosign,
-    xK_Serbian_DJE,
-    xK_Macedonia_GJE,
-    xK_Cyrillic_IO,
-    xK_Ukrainian_IE,
-    xK_Ukranian_JE,
-    xK_Macedonia_DSE,
-    xK_Ukrainian_I,
-    xK_Ukranian_I,
-    xK_Ukrainian_YI,
-    xK_Ukranian_YI,
-    xK_Cyrillic_JE,
-    xK_Serbian_JE,
-    xK_Cyrillic_LJE,
-    xK_Serbian_LJE,
-    xK_Cyrillic_NJE,
-    xK_Serbian_NJE,
-    xK_Serbian_TSHE,
-    xK_Macedonia_KJE,
-    xK_Ukrainian_GHE_WITH_UPTURN,
+    xK_Arabic_tah,
+    xK_Arabic_tatweel,
+    xK_Arabic_tcheh,
+    xK_Arabic_teh,
+    xK_Arabic_tehmarbuta,
+    xK_Arabic_thal,
+    xK_Arabic_theh,
+    xK_Arabic_tteh,
+    xK_Arabic_veh,
+    xK_Arabic_waw,
+    xK_Arabic_yeh,
+    xK_Arabic_yeh_baree,
+    xK_Arabic_zah,
+    xK_Arabic_zain,
     xK_Byelorussian_SHORTU,
-    xK_Cyrillic_DZHE,
-    xK_Serbian_DZE,
-    xK_Cyrillic_yu,
-    xK_Cyrillic_a,
-    xK_Cyrillic_be,
-    xK_Cyrillic_tse,
-    xK_Cyrillic_de,
-    xK_Cyrillic_ie,
-    xK_Cyrillic_ef,
-    xK_Cyrillic_ghe,
-    xK_Cyrillic_ha,
-    xK_Cyrillic_i,
-    xK_Cyrillic_shorti,
-    xK_Cyrillic_ka,
-    xK_Cyrillic_el,
-    xK_Cyrillic_em,
-    xK_Cyrillic_en,
-    xK_Cyrillic_o,
-    xK_Cyrillic_pe,
-    xK_Cyrillic_ya,
-    xK_Cyrillic_er,
-    xK_Cyrillic_es,
-    xK_Cyrillic_te,
-    xK_Cyrillic_u,
-    xK_Cyrillic_zhe,
-    xK_Cyrillic_ve,
-    xK_Cyrillic_softsign,
-    xK_Cyrillic_yeru,
-    xK_Cyrillic_ze,
-    xK_Cyrillic_sha,
-    xK_Cyrillic_e,
-    xK_Cyrillic_shcha,
-    xK_Cyrillic_che,
-    xK_Cyrillic_hardsign,
-    xK_Cyrillic_YU,
+    xK_Byelorussian_shortu,
     xK_Cyrillic_A,
     xK_Cyrillic_BE,
-    xK_Cyrillic_TSE,
+    xK_Cyrillic_CHE,
+    xK_Cyrillic_CHE_descender,
+    xK_Cyrillic_CHE_vertstroke,
     xK_Cyrillic_DE,
-    xK_Cyrillic_IE,
+    xK_Cyrillic_DZHE,
+    xK_Cyrillic_E,
     xK_Cyrillic_EF,
-    xK_Cyrillic_GHE,
-    xK_Cyrillic_HA,
-    xK_Cyrillic_I,
-    xK_Cyrillic_SHORTI,
-    xK_Cyrillic_KA,
     xK_Cyrillic_EL,
     xK_Cyrillic_EM,
     xK_Cyrillic_EN,
-    xK_Cyrillic_O,
-    xK_Cyrillic_PE,
-    xK_Cyrillic_YA,
+    xK_Cyrillic_EN_descender,
     xK_Cyrillic_ER,
     xK_Cyrillic_ES,
-    xK_Cyrillic_TE,
-    xK_Cyrillic_U,
-    xK_Cyrillic_ZHE,
-    xK_Cyrillic_VE,
-    xK_Cyrillic_SOFTSIGN,
-    xK_Cyrillic_YERU,
-    xK_Cyrillic_ZE,
-    xK_Cyrillic_SHA,
-    xK_Cyrillic_E,
-    xK_Cyrillic_SHCHA,
-    xK_Cyrillic_CHE,
+    xK_Cyrillic_GHE,
+    xK_Cyrillic_GHE_bar,
+    xK_Cyrillic_HA,
     xK_Cyrillic_HARDSIGN,
+    xK_Cyrillic_HA_descender,
+    xK_Cyrillic_I,
+    xK_Cyrillic_IE,
+    xK_Cyrillic_IO,
+    xK_Cyrillic_I_macron,
+    xK_Cyrillic_JE,
+    xK_Cyrillic_KA,
+    xK_Cyrillic_KA_descender,
+    xK_Cyrillic_KA_vertstroke,
+    xK_Cyrillic_LJE,
+    xK_Cyrillic_NJE,
+    xK_Cyrillic_O,
+    xK_Cyrillic_O_bar,
+    xK_Cyrillic_PE,
+    xK_Cyrillic_SCHWA,
+    xK_Cyrillic_SHA,
+    xK_Cyrillic_SHCHA,
+    xK_Cyrillic_SHHA,
+    xK_Cyrillic_SHORTI,
+    xK_Cyrillic_SOFTSIGN,
+    xK_Cyrillic_TE,
+    xK_Cyrillic_TSE,
+    xK_Cyrillic_U,
+    xK_Cyrillic_U_macron,
+    xK_Cyrillic_U_straight,
+    xK_Cyrillic_U_straight_bar,
+    xK_Cyrillic_VE,
+    xK_Cyrillic_YA,
+    xK_Cyrillic_YERU,
+    xK_Cyrillic_YU,
+    xK_Cyrillic_ZE,
+    xK_Cyrillic_ZHE,
+    xK_Cyrillic_ZHE_descender,
+    xK_Cyrillic_a,
+    xK_Cyrillic_be,
+    xK_Cyrillic_che,
+    xK_Cyrillic_che_descender,
+    xK_Cyrillic_che_vertstroke,
+    xK_Cyrillic_de,
+    xK_Cyrillic_dzhe,
+    xK_Cyrillic_e,
+    xK_Cyrillic_ef,
+    xK_Cyrillic_el,
+    xK_Cyrillic_em,
+    xK_Cyrillic_en,
+    xK_Cyrillic_en_descender,
+    xK_Cyrillic_er,
+    xK_Cyrillic_es,
+    xK_Cyrillic_ghe,
+    xK_Cyrillic_ghe_bar,
+    xK_Cyrillic_ha,
+    xK_Cyrillic_ha_descender,
+    xK_Cyrillic_hardsign,
+    xK_Cyrillic_i,
+    xK_Cyrillic_i_macron,
+    xK_Cyrillic_ie,
+    xK_Cyrillic_io,
+    xK_Cyrillic_je,
+    xK_Cyrillic_ka,
+    xK_Cyrillic_ka_descender,
+    xK_Cyrillic_ka_vertstroke,
+    xK_Cyrillic_lje,
+    xK_Cyrillic_nje,
+    xK_Cyrillic_o,
+    xK_Cyrillic_o_bar,
+    xK_Cyrillic_pe,
+    xK_Cyrillic_schwa,
+    xK_Cyrillic_sha,
+    xK_Cyrillic_shcha,
+    xK_Cyrillic_shha,
+    xK_Cyrillic_shorti,
+    xK_Cyrillic_softsign,
+    xK_Cyrillic_te,
+    xK_Cyrillic_tse,
+    xK_Cyrillic_u,
+    xK_Cyrillic_u_macron,
+    xK_Cyrillic_u_straight,
+    xK_Cyrillic_u_straight_bar,
+    xK_Cyrillic_ve,
+    xK_Cyrillic_ya,
+    xK_Cyrillic_yeru,
+    xK_Cyrillic_yu,
+    xK_Cyrillic_ze,
+    xK_Cyrillic_zhe,
+    xK_Cyrillic_zhe_descender,
+    xK_Farsi_3,
+    xK_Farsi_4,
+    xK_Farsi_5,
+    xK_Farsi_6,
+    xK_Farsi_7,
+    xK_Farsi_8,
+    xK_Farsi_9,
+    xK_Farsi_yeh,
+    xK_Greek_ALPHA,
     xK_Greek_ALPHAaccent,
+    xK_Greek_BETA,
+    xK_Greek_DELTA,
+    xK_Greek_EPSILON,
     xK_Greek_EPSILONaccent,
     xK_Greek_ETAaccent,
+    xK_Greek_GAMMA,
     xK_Greek_IOTAaccent,
-    xK_Greek_IOTAdieresis,
     xK_Greek_IOTAdiaeresis,
+    xK_Greek_IOTAdieresis,
+    xK_Greek_OMEGAaccent,
     xK_Greek_OMICRONaccent,
     xK_Greek_UPSILONaccent,
     xK_Greek_UPSILONdieresis,
-    xK_Greek_OMEGAaccent,
+    xK_Greek_ZETA,
     xK_Greek_accentdieresis,
-    xK_Greek_horizbar,
     xK_Greek_alphaaccent,
     xK_Greek_epsilonaccent,
     xK_Greek_etaaccent,
+    xK_Greek_horizbar,
     xK_Greek_iotaaccent,
-    xK_Greek_iotadieresis,
     xK_Greek_iotaaccentdieresis,
+    xK_Greek_iotadieresis,
+    xK_Greek_omegaaccent,
     xK_Greek_omicronaccent,
     xK_Greek_upsilonaccent,
-    xK_Greek_upsilondieresis,
     xK_Greek_upsilonaccentdieresis,
-    xK_Greek_omegaaccent,
-    xK_Greek_ALPHA,
-    xK_Greek_BETA,
-    xK_Greek_GAMMA,
-    xK_Greek_DELTA,
-    xK_Greek_EPSILON,
-    xK_Greek_ZETA,
+    xK_Greek_upsilondieresis,
+    xK_Macedonia_DSE,
+    xK_Macedonia_GJE,
+    xK_Macedonia_KJE,
+    xK_Macedonia_dse,
+    xK_Macedonia_gje,
+    xK_Macedonia_kje,
+    xK_Serbian_DJE,
+    xK_Serbian_DZE,
+    xK_Serbian_JE,
+    xK_Serbian_LJE,
+    xK_Serbian_NJE,
+    xK_Serbian_TSHE,
+    xK_Serbian_dje,
+    xK_Serbian_dze,
+    xK_Serbian_je,
+    xK_Serbian_lje,
+    xK_Serbian_nje,
+    xK_Serbian_tshe,
+    xK_Ukrainian_GHE_WITH_UPTURN,
+    xK_Ukrainian_I,
+    xK_Ukrainian_IE,
+    xK_Ukrainian_YI,
+    xK_Ukrainian_ghe_with_upturn,
+    xK_Ukrainian_i,
+    xK_Ukrainian_ie,
+    xK_Ukrainian_yi,
+    xK_Ukranian_I,
+    xK_Ukranian_JE,
+    xK_Ukranian_YI,
+    xK_Ukranian_i,
+    xK_Ukranian_je,
+    xK_Ukranian_yi,
+    xK_numerosign,
+ )
+import WMonad.Core.Keysyms.Part05 (
+    xK_Greek_CHI,
     xK_Greek_ETA,
-    xK_Greek_THETA,
     xK_Greek_IOTA,
     xK_Greek_KAPPA,
-    xK_Greek_LAMDA,
     xK_Greek_LAMBDA,
+    xK_Greek_LAMDA,
     xK_Greek_MU,
     xK_Greek_NU,
-    xK_Greek_XI,
+    xK_Greek_OMEGA,
     xK_Greek_OMICRON,
+    xK_Greek_PHI,
     xK_Greek_PI,
+    xK_Greek_PSI,
     xK_Greek_RHO,
     xK_Greek_SIGMA,
     xK_Greek_TAU,
+    xK_Greek_THETA,
     xK_Greek_UPSILON,
-    xK_Greek_PHI,
-    xK_Greek_CHI,
-    xK_Greek_PSI,
-    xK_Greek_OMEGA,
+    xK_Greek_XI,
     xK_Greek_alpha,
     xK_Greek_beta,
-    xK_Greek_gamma,
+    xK_Greek_chi,
     xK_Greek_delta,
     xK_Greek_epsilon,
-    xK_Greek_zeta,
     xK_Greek_eta,
-    xK_Greek_theta,
+    xK_Greek_finalsmallsigma,
+    xK_Greek_gamma,
     xK_Greek_iota,
     xK_Greek_kappa,
-    xK_Greek_lamda,
     xK_Greek_lambda,
+    xK_Greek_lamda,
     xK_Greek_mu,
     xK_Greek_nu,
-    xK_Greek_xi,
+    xK_Greek_omega,
     xK_Greek_omicron,
+    xK_Greek_phi,
     xK_Greek_pi,
+    xK_Greek_psi,
     xK_Greek_rho,
     xK_Greek_sigma,
-    xK_Greek_finalsmallsigma,
-    xK_Greek_tau,
-    xK_Greek_upsilon,
-    xK_Greek_phi,
-    xK_Greek_chi,
-    xK_Greek_psi,
-    xK_Greek_omega,
     xK_Greek_switch,
-    xK_leftradical,
-    xK_topleftradical,
-    xK_horizconnector,
-    xK_topintegral,
-    xK_botintegral,
-    xK_vertconnector,
-    xK_topleftsqbracket,
-    xK_botleftsqbracket,
-    xK_toprightsqbracket,
-    xK_botrightsqbracket,
-    xK_topleftparens,
-    xK_botleftparens,
-    xK_toprightparens,
-    xK_botrightparens,
-    xK_leftmiddlecurlybrace,
-    xK_rightmiddlecurlybrace,
-    xK_topleftsummation,
-    xK_botleftsummation,
-    xK_topvertsummationconnector,
-    xK_botvertsummationconnector,
-    xK_toprightsummation,
-    xK_botrightsummation,
-    xK_rightmiddlesummation,
-    xK_lessthanequal,
-    xK_notequal,
-    xK_greaterthanequal,
-    xK_integral,
-    xK_therefore,
-    xK_variation,
-    xK_infinity,
-    xK_nabla,
+    xK_Greek_tau,
+    xK_Greek_theta,
+    xK_Greek_upsilon,
+    xK_Greek_xi,
+    xK_Greek_zeta,
     xK_approximate,
-    xK_similarequal,
-    xK_ifonlyif,
-    xK_implies,
-    xK_identical,
-    xK_radical,
-    xK_includedin,
-    xK_includes,
-    xK_intersection,
-    xK_union,
-    xK_logicaland,
-    xK_logicalor,
-    xK_partialderivative,
-    xK_function,
-    xK_leftarrow,
-    xK_uparrow,
-    xK_rightarrow,
-    xK_downarrow,
+    xK_ballotcross,
     xK_blank,
-    xK_soliddiamond,
+    xK_botintegral,
+    xK_botleftparens,
+    xK_botleftsqbracket,
+    xK_botleftsummation,
+    xK_botrightparens,
+    xK_botrightsqbracket,
+    xK_botrightsummation,
+    xK_bott,
+    xK_botvertsummationconnector,
+    xK_careof,
+    xK_caret,
     xK_checkerboard,
-    xK_ht,
-    xK_ff,
+    xK_checkmark,
+    xK_circle,
+    xK_club,
     xK_cr,
-    xK_lf,
-    xK_nl,
-    xK_vt,
-    xK_lowrightcorner,
-    xK_uprightcorner,
-    xK_upleftcorner,
-    xK_lowleftcorner,
     xK_crossinglines,
+    xK_cursor,
+    xK_dagger,
+    xK_decimalpoint,
+    xK_diamond,
+    xK_digitspace,
+    xK_doubbaselinedot,
+    xK_doubledagger,
+    xK_doublelowquotemark,
+    xK_downarrow,
+    xK_downcaret,
+    xK_downshoe,
+    xK_downstile,
+    xK_downtack,
+    xK_ellipsis,
+    xK_em3space,
+    xK_em4space,
+    xK_emdash,
+    xK_emfilledcircle,
+    xK_emfilledrect,
+    xK_emopencircle,
+    xK_emopenrectangle,
+    xK_emspace,
+    xK_endash,
+    xK_enfilledcircbullet,
+    xK_enfilledsqbullet,
+    xK_enopencircbullet,
+    xK_enopensquarebullet,
+    xK_enspace,
+    xK_femalesymbol,
+    xK_ff,
+    xK_figdash,
+    xK_filledlefttribullet,
+    xK_filledrectbullet,
+    xK_filledrighttribullet,
+    xK_filledtribulletdown,
+    xK_filledtribulletup,
+    xK_fiveeighths,
+    xK_fivesixths,
+    xK_fourfifths,
+    xK_function,
+    xK_greaterthanequal,
+    xK_hairspace,
+    xK_heart,
+    xK_hebrew_aleph,
+    xK_hebrew_ayin,
+    xK_hebrew_bet,
+    xK_hebrew_beth,
+    xK_hebrew_chet,
+    xK_hebrew_dalet,
+    xK_hebrew_daleth,
+    xK_hebrew_doublelowline,
+    xK_hebrew_finalkaph,
+    xK_hebrew_finalmem,
+    xK_hebrew_finalnun,
+    xK_hebrew_finalpe,
+    xK_hebrew_finalzade,
+    xK_hebrew_finalzadi,
+    xK_hebrew_gimel,
+    xK_hebrew_gimmel,
+    xK_hebrew_he,
+    xK_hebrew_het,
+    xK_hebrew_kaph,
+    xK_hebrew_lamed,
+    xK_hebrew_mem,
+    xK_hebrew_nun,
+    xK_hebrew_pe,
+    xK_hebrew_qoph,
+    xK_hebrew_samech,
+    xK_hebrew_samekh,
+    xK_hebrew_tet,
+    xK_hebrew_teth,
+    xK_hebrew_waw,
+    xK_hebrew_yod,
+    xK_hebrew_zade,
+    xK_hebrew_zadi,
+    xK_hebrew_zain,
+    xK_hebrew_zayin,
+    xK_hexagram,
+    xK_horizconnector,
     xK_horizlinescan1,
     xK_horizlinescan3,
     xK_horizlinescan5,
     xK_horizlinescan7,
     xK_horizlinescan9,
-    xK_leftt,
-    xK_rightt,
-    xK_bott,
-    xK_topt,
-    xK_vertbar,
-    xK_emspace,
-    xK_enspace,
-    xK_em3space,
-    xK_em4space,
-    xK_digitspace,
-    xK_punctspace,
-    xK_thinspace,
-    xK_hairspace,
-    xK_emdash,
-    xK_endash,
-    xK_signifblank,
-    xK_ellipsis,
-    xK_doubbaselinedot,
-    xK_onethird,
-    xK_twothirds,
-    xK_onefifth,
-    xK_twofifths,
-    xK_threefifths,
-    xK_fourfifths,
-    xK_onesixth,
-    xK_fivesixths,
-    xK_careof,
-    xK_figdash,
-    xK_leftanglebracket,
-    xK_decimalpoint,
-    xK_rightanglebracket,
-    xK_marker,
-    xK_oneeighth,
-    xK_threeeighths,
-    xK_fiveeighths,
-    xK_seveneighths,
-    xK_trademark,
-    xK_signaturemark,
-    xK_trademarkincircle,
-    xK_leftopentriangle,
-    xK_rightopentriangle,
-    xK_emopencircle,
-    xK_emopenrectangle,
-    xK_leftsinglequotemark,
-    xK_rightsinglequotemark,
-    xK_leftdoublequotemark,
-    xK_rightdoublequotemark,
-    xK_prescription,
-    xK_permille,
-    xK_minutes,
-    xK_seconds,
+    xK_ht,
+    xK_identical,
+    xK_ifonlyif,
+    xK_implies,
+    xK_includedin,
+    xK_includes,
+    xK_infinity,
+    xK_integral,
+    xK_intersection,
+    xK_jot,
     xK_latincross,
-    xK_hexagram,
-    xK_filledrectbullet,
-    xK_filledlefttribullet,
-    xK_filledrighttribullet,
-    xK_emfilledcircle,
-    xK_emfilledrect,
-    xK_enopencircbullet,
-    xK_enopensquarebullet,
-    xK_openrectbullet,
-    xK_opentribulletup,
-    xK_opentribulletdown,
-    xK_openstar,
-    xK_enfilledcircbullet,
-    xK_enfilledsqbullet,
-    xK_filledtribulletup,
-    xK_filledtribulletdown,
+    xK_leftanglebracket,
+    xK_leftarrow,
+    xK_leftcaret,
+    xK_leftdoublequotemark,
+    xK_leftmiddlecurlybrace,
+    xK_leftopentriangle,
     xK_leftpointer,
-    xK_rightpointer,
-    xK_club,
-    xK_diamond,
-    xK_heart,
-    xK_maltesecross,
-    xK_dagger,
-    xK_doubledagger,
-    xK_checkmark,
-    xK_ballotcross,
-    xK_musicalsharp,
-    xK_musicalflat,
+    xK_leftradical,
+    xK_leftshoe,
+    xK_leftsinglequotemark,
+    xK_leftt,
+    xK_lefttack,
+    xK_lessthanequal,
+    xK_lf,
+    xK_logicaland,
+    xK_logicalor,
+    xK_lowleftcorner,
+    xK_lowrightcorner,
     xK_malesymbol,
-    xK_femalesymbol,
+    xK_maltesecross,
+    xK_marker,
+    xK_minutes,
+    xK_musicalflat,
+    xK_musicalsharp,
+    xK_nabla,
+    xK_nl,
+    xK_notequal,
+    xK_oneeighth,
+    xK_onefifth,
+    xK_onesixth,
+    xK_onethird,
+    xK_openrectbullet,
+    xK_openstar,
+    xK_opentribulletdown,
+    xK_opentribulletup,
+    xK_overbar,
+    xK_partialderivative,
+    xK_permille,
+    xK_phonographcopyright,
+    xK_prescription,
+    xK_punctspace,
+    xK_quad,
+    xK_radical,
+    xK_rightanglebracket,
+    xK_rightarrow,
+    xK_rightcaret,
+    xK_rightdoublequotemark,
+    xK_rightmiddlecurlybrace,
+    xK_rightmiddlesummation,
+    xK_rightopentriangle,
+    xK_rightpointer,
+    xK_rightshoe,
+    xK_rightsinglequotemark,
+    xK_rightt,
+    xK_righttack,
+    xK_seconds,
+    xK_seveneighths,
+    xK_signaturemark,
+    xK_signifblank,
+    xK_similarequal,
+    xK_singlelowquotemark,
+    xK_soliddiamond,
     xK_telephone,
     xK_telephonerecorder,
-    xK_phonographcopyright,
-    xK_caret,
-    xK_singlelowquotemark,
-    xK_doublelowquotemark,
-    xK_cursor,
-    xK_leftcaret,
-    xK_rightcaret,
-    xK_downcaret,
-    xK_upcaret,
-    xK_overbar,
-    xK_downtack,
-    xK_upshoe,
-    xK_downstile,
+    xK_therefore,
+    xK_thinspace,
+    xK_threeeighths,
+    xK_threefifths,
+    xK_topintegral,
+    xK_topleftparens,
+    xK_topleftradical,
+    xK_topleftsqbracket,
+    xK_topleftsummation,
+    xK_toprightparens,
+    xK_toprightsqbracket,
+    xK_toprightsummation,
+    xK_topt,
+    xK_topvertsummationconnector,
+    xK_trademark,
+    xK_trademarkincircle,
+    xK_twofifths,
+    xK_twothirds,
     xK_underbar,
-    xK_jot,
-    xK_quad,
-    xK_uptack,
-    xK_circle,
+    xK_union,
+    xK_uparrow,
+    xK_upcaret,
+    xK_upleftcorner,
+    xK_uprightcorner,
+    xK_upshoe,
     xK_upstile,
-    xK_downshoe,
-    xK_rightshoe,
-    xK_leftshoe,
-    xK_lefttack,
-    xK_righttack,
-    xK_hebrew_doublelowline,
-    xK_hebrew_aleph,
-    xK_hebrew_bet,
-    xK_hebrew_beth,
-    xK_hebrew_gimel,
-    xK_hebrew_gimmel,
-    xK_hebrew_dalet,
-    xK_hebrew_daleth,
-    xK_hebrew_he,
-    xK_hebrew_waw,
-    xK_hebrew_zain,
-    xK_hebrew_zayin,
-    xK_hebrew_chet,
-    xK_hebrew_het,
-    xK_hebrew_tet,
-    xK_hebrew_teth,
-    xK_hebrew_yod,
-    xK_hebrew_finalkaph,
-    xK_hebrew_kaph,
-    xK_hebrew_lamed,
-    xK_hebrew_finalmem,
-    xK_hebrew_mem,
-    xK_hebrew_finalnun,
-    xK_hebrew_nun,
-    xK_hebrew_samech,
-    xK_hebrew_samekh,
-    xK_hebrew_ayin,
-    xK_hebrew_finalpe,
-    xK_hebrew_pe,
-    xK_hebrew_finalzade,
-    xK_hebrew_finalzadi,
-    xK_hebrew_zade,
-    xK_hebrew_zadi,
-    xK_hebrew_qoph,
-    xK_hebrew_kuf,
-    xK_hebrew_resh,
-    xK_hebrew_shin,
-    xK_hebrew_taw,
-    xK_hebrew_taf,
-    xK_Hebrew_switch,
-    xK_Thai_kokai,
-    xK_Thai_khokhai,
-    xK_Thai_khokhuat,
-    xK_Thai_khokhwai,
-    xK_Thai_khokhon,
-    xK_Thai_khorakhang,
-    xK_Thai_ngongu,
-    xK_Thai_chochan,
-    xK_Thai_choching,
-    xK_Thai_chochang,
-    xK_Thai_soso,
-    xK_Thai_chochoe,
-    xK_Thai_yoying,
-    xK_Thai_dochada,
-    xK_Thai_topatak,
-    xK_Thai_thothan,
-    xK_Thai_thonangmontho,
-    xK_Thai_thophuthao,
-    xK_Thai_nonen,
-    xK_Thai_dodek,
-    xK_Thai_totao,
-    xK_Thai_thothung,
-    xK_Thai_thothahan,
-    xK_Thai_thothong,
-    xK_Thai_nonu,
-    xK_Thai_bobaimai,
-    xK_Thai_popla,
-    xK_Thai_phophung,
-    xK_Thai_fofa,
-    xK_Thai_phophan,
-    xK_Thai_fofan,
-    xK_Thai_phosamphao,
-    xK_Thai_moma,
-    xK_Thai_yoyak,
-    xK_Thai_rorua,
-    xK_Thai_ru,
-    xK_Thai_loling,
-    xK_Thai_lu,
-    xK_Thai_wowaen,
-    xK_Thai_sosala,
-    xK_Thai_sorusi,
-    xK_Thai_sosua,
-    xK_Thai_hohip,
-    xK_Thai_lochula,
-    xK_Thai_oang,
-    xK_Thai_honokhuk,
-    xK_Thai_paiyannoi,
-    xK_Thai_saraa,
-    xK_Thai_maihanakat,
-    xK_Thai_saraaa,
-    xK_Thai_saraam,
-    xK_Thai_sarai,
-    xK_Thai_saraii,
-    xK_Thai_saraue,
-    xK_Thai_sarauee,
-    xK_Thai_sarau,
-    xK_Thai_sarauu,
-    xK_Thai_phinthu,
-    xK_Thai_maihanakat_maitho,
-    xK_Thai_baht,
-    xK_Thai_sarae,
-    xK_Thai_saraae,
-    xK_Thai_sarao,
-    xK_Thai_saraaimaimuan,
-    xK_Thai_saraaimaimalai,
-    xK_Thai_lakkhangyao,
-    xK_Thai_maiyamok,
-    xK_Thai_maitaikhu,
-    xK_Thai_maiek,
-    xK_Thai_maitho,
-    xK_Thai_maitri,
-    xK_Thai_maichattawa,
-    xK_Thai_thanthakhat,
-    xK_Thai_nikhahit,
-    xK_Thai_leksun,
-    xK_Thai_leknung,
-    xK_Thai_leksong,
-    xK_Thai_leksam,
-    xK_Thai_leksi,
-    xK_Thai_lekha,
-    xK_Thai_lekhok,
-    xK_Thai_lekchet,
-    xK_Thai_lekpaet,
-    xK_Thai_lekkao,
+    xK_uptack,
+    xK_variation,
+    xK_vertbar,
+    xK_vertconnector,
+    xK_vt,
+ )
+import WMonad.Core.Keysyms.Part06 (
+    xK_Armenian_AT,
+    xK_Armenian_AYB,
+    xK_Armenian_BEN,
+    xK_Armenian_DA,
+    xK_Armenian_DZA,
+    xK_Armenian_E,
+    xK_Armenian_GHAT,
+    xK_Armenian_GIM,
+    xK_Armenian_HI,
+    xK_Armenian_HO,
+    xK_Armenian_INI,
+    xK_Armenian_KEN,
+    xK_Armenian_KHE,
+    xK_Armenian_LYUN,
+    xK_Armenian_MEN,
+    xK_Armenian_NU,
+    xK_Armenian_SHA,
+    xK_Armenian_TCHE,
+    xK_Armenian_TO,
+    xK_Armenian_TSA,
+    xK_Armenian_YECH,
+    xK_Armenian_ZA,
+    xK_Armenian_ZHE,
+    xK_Armenian_accent,
+    xK_Armenian_amanak,
+    xK_Armenian_at,
+    xK_Armenian_ayb,
+    xK_Armenian_ben,
+    xK_Armenian_but,
+    xK_Armenian_da,
+    xK_Armenian_dza,
+    xK_Armenian_e,
+    xK_Armenian_exclam,
+    xK_Armenian_full_stop,
+    xK_Armenian_ghat,
+    xK_Armenian_gim,
+    xK_Armenian_hi,
+    xK_Armenian_ho,
+    xK_Armenian_hyphen,
+    xK_Armenian_ini,
+    xK_Armenian_ken,
+    xK_Armenian_khe,
+    xK_Armenian_ligature_ew,
+    xK_Armenian_lyun,
+    xK_Armenian_men,
+    xK_Armenian_nu,
+    xK_Armenian_paruyk,
+    xK_Armenian_question,
+    xK_Armenian_separation_mark,
+    xK_Armenian_sha,
+    xK_Armenian_shesht,
+    xK_Armenian_tche,
+    xK_Armenian_to,
+    xK_Armenian_tsa,
+    xK_Armenian_verjaket,
+    xK_Armenian_yech,
+    xK_Armenian_yentamna,
+    xK_Armenian_za,
+    xK_Armenian_zhe,
     xK_Hangul,
-    xK_Hangul_Start,
-    xK_Hangul_End,
-    xK_Hangul_Hanja,
-    xK_Hangul_Jamo,
-    xK_Hangul_Romaja,
-    xK_Hangul_Codeinput,
-    xK_Hangul_Jeonja,
-    xK_Hangul_Banja,
-    xK_Hangul_PreHanja,
-    xK_Hangul_PostHanja,
-    xK_Hangul_SingleCandidate,
-    xK_Hangul_MultipleCandidate,
-    xK_Hangul_PreviousCandidate,
-    xK_Hangul_Special,
-    xK_Hangul_switch,
-    xK_Hangul_Kiyeog,
-    xK_Hangul_SsangKiyeog,
-    xK_Hangul_KiyeogSios,
-    xK_Hangul_Nieun,
-    xK_Hangul_NieunJieuj,
-    xK_Hangul_NieunHieuh,
-    xK_Hangul_Dikeud,
-    xK_Hangul_SsangDikeud,
-    xK_Hangul_Rieul,
-    xK_Hangul_RieulKiyeog,
-    xK_Hangul_RieulMieum,
-    xK_Hangul_RieulPieub,
-    xK_Hangul_RieulSios,
-    xK_Hangul_RieulTieut,
-    xK_Hangul_RieulPhieuf,
-    xK_Hangul_RieulHieuh,
-    xK_Hangul_Mieum,
-    xK_Hangul_Pieub,
-    xK_Hangul_SsangPieub,
-    xK_Hangul_PieubSios,
-    xK_Hangul_Sios,
-    xK_Hangul_SsangSios,
-    xK_Hangul_Ieung,
-    xK_Hangul_Jieuj,
-    xK_Hangul_SsangJieuj,
-    xK_Hangul_Cieuc,
-    xK_Hangul_Khieuq,
-    xK_Hangul_Tieut,
-    xK_Hangul_Phieuf,
-    xK_Hangul_Hieuh,
     xK_Hangul_A,
     xK_Hangul_AE,
-    xK_Hangul_YA,
-    xK_Hangul_YAE,
-    xK_Hangul_EO,
+    xK_Hangul_AraeA,
+    xK_Hangul_AraeAE,
+    xK_Hangul_Banja,
+    xK_Hangul_Cieuc,
+    xK_Hangul_Codeinput,
+    xK_Hangul_Dikeud,
     xK_Hangul_E,
-    xK_Hangul_YEO,
-    xK_Hangul_YE,
-    xK_Hangul_O,
-    xK_Hangul_WA,
-    xK_Hangul_WAE,
-    xK_Hangul_OE,
-    xK_Hangul_YO,
-    xK_Hangul_U,
-    xK_Hangul_WEO,
-    xK_Hangul_WE,
-    xK_Hangul_WI,
-    xK_Hangul_YU,
+    xK_Hangul_EO,
     xK_Hangul_EU,
-    xK_Hangul_YI,
+    xK_Hangul_End,
+    xK_Hangul_Hanja,
+    xK_Hangul_Hieuh,
     xK_Hangul_I,
-    xK_Hangul_J_Kiyeog,
-    xK_Hangul_J_SsangKiyeog,
-    xK_Hangul_J_KiyeogSios,
-    xK_Hangul_J_Nieun,
-    xK_Hangul_J_NieunJieuj,
-    xK_Hangul_J_NieunHieuh,
+    xK_Hangul_Ieung,
+    xK_Hangul_J_Cieuc,
     xK_Hangul_J_Dikeud,
+    xK_Hangul_J_Hieuh,
+    xK_Hangul_J_Ieung,
+    xK_Hangul_J_Jieuj,
+    xK_Hangul_J_Khieuq,
+    xK_Hangul_J_Kiyeog,
+    xK_Hangul_J_KiyeogSios,
+    xK_Hangul_J_KkogjiDalrinIeung,
+    xK_Hangul_J_Mieum,
+    xK_Hangul_J_Nieun,
+    xK_Hangul_J_NieunHieuh,
+    xK_Hangul_J_NieunJieuj,
+    xK_Hangul_J_PanSios,
+    xK_Hangul_J_Phieuf,
+    xK_Hangul_J_Pieub,
+    xK_Hangul_J_PieubSios,
     xK_Hangul_J_Rieul,
+    xK_Hangul_J_RieulHieuh,
     xK_Hangul_J_RieulKiyeog,
     xK_Hangul_J_RieulMieum,
+    xK_Hangul_J_RieulPhieuf,
     xK_Hangul_J_RieulPieub,
     xK_Hangul_J_RieulSios,
     xK_Hangul_J_RieulTieut,
-    xK_Hangul_J_RieulPhieuf,
-    xK_Hangul_J_RieulHieuh,
-    xK_Hangul_J_Mieum,
-    xK_Hangul_J_Pieub,
-    xK_Hangul_J_PieubSios,
     xK_Hangul_J_Sios,
+    xK_Hangul_J_SsangKiyeog,
     xK_Hangul_J_SsangSios,
-    xK_Hangul_J_Ieung,
-    xK_Hangul_J_Jieuj,
-    xK_Hangul_J_Cieuc,
-    xK_Hangul_J_Khieuq,
     xK_Hangul_J_Tieut,
-    xK_Hangul_J_Phieuf,
-    xK_Hangul_J_Hieuh,
-    xK_Hangul_RieulYeorinHieuh,
-    xK_Hangul_SunkyeongeumMieum,
-    xK_Hangul_SunkyeongeumPieub,
-    xK_Hangul_PanSios,
-    xK_Hangul_KkogjiDalrinIeung,
-    xK_Hangul_SunkyeongeumPhieuf,
-    xK_Hangul_YeorinHieuh,
-    xK_Hangul_AraeA,
-    xK_Hangul_AraeAE,
-    xK_Hangul_J_PanSios,
-    xK_Hangul_J_KkogjiDalrinIeung,
     xK_Hangul_J_YeorinHieuh,
+    xK_Hangul_Jamo,
+    xK_Hangul_Jeonja,
+    xK_Hangul_Jieuj,
+    xK_Hangul_Khieuq,
+    xK_Hangul_Kiyeog,
+    xK_Hangul_KiyeogSios,
+    xK_Hangul_KkogjiDalrinIeung,
+    xK_Hangul_Mieum,
+    xK_Hangul_MultipleCandidate,
+    xK_Hangul_Nieun,
+    xK_Hangul_NieunHieuh,
+    xK_Hangul_NieunJieuj,
+    xK_Hangul_O,
+    xK_Hangul_OE,
+    xK_Hangul_PanSios,
+    xK_Hangul_Phieuf,
+    xK_Hangul_Pieub,
+    xK_Hangul_PieubSios,
+    xK_Hangul_PostHanja,
+    xK_Hangul_PreHanja,
+    xK_Hangul_PreviousCandidate,
+    xK_Hangul_Rieul,
+    xK_Hangul_RieulHieuh,
+    xK_Hangul_RieulKiyeog,
+    xK_Hangul_RieulMieum,
+    xK_Hangul_RieulPhieuf,
+    xK_Hangul_RieulPieub,
+    xK_Hangul_RieulSios,
+    xK_Hangul_RieulTieut,
+    xK_Hangul_RieulYeorinHieuh,
+    xK_Hangul_Romaja,
+    xK_Hangul_SingleCandidate,
+    xK_Hangul_Sios,
+    xK_Hangul_Special,
+    xK_Hangul_SsangDikeud,
+    xK_Hangul_SsangJieuj,
+    xK_Hangul_SsangKiyeog,
+    xK_Hangul_SsangPieub,
+    xK_Hangul_SsangSios,
+    xK_Hangul_Start,
+    xK_Hangul_SunkyeongeumMieum,
+    xK_Hangul_SunkyeongeumPhieuf,
+    xK_Hangul_SunkyeongeumPieub,
+    xK_Hangul_Tieut,
+    xK_Hangul_U,
+    xK_Hangul_WA,
+    xK_Hangul_WAE,
+    xK_Hangul_WE,
+    xK_Hangul_WEO,
+    xK_Hangul_WI,
+    xK_Hangul_YA,
+    xK_Hangul_YAE,
+    xK_Hangul_YE,
+    xK_Hangul_YEO,
+    xK_Hangul_YI,
+    xK_Hangul_YO,
+    xK_Hangul_YU,
+    xK_Hangul_YeorinHieuh,
+    xK_Hangul_switch,
+    xK_Hebrew_switch,
     xK_Korean_Won,
-    xK_Armenian_ligature_ew,
-    xK_Armenian_full_stop,
-    xK_Armenian_verjaket,
-    xK_Armenian_separation_mark,
-    xK_Armenian_but,
-    xK_Armenian_hyphen,
-    xK_Armenian_yentamna,
-    xK_Armenian_exclam,
-    xK_Armenian_amanak,
-    xK_Armenian_accent,
-    xK_Armenian_shesht,
-    xK_Armenian_question,
-    xK_Armenian_paruyk,
-    xK_Armenian_AYB,
-    xK_Armenian_ayb,
-    xK_Armenian_BEN,
-    xK_Armenian_ben,
-    xK_Armenian_GIM,
-    xK_Armenian_gim,
-    xK_Armenian_DA,
-    xK_Armenian_da,
-    xK_Armenian_YECH,
-    xK_Armenian_yech,
-    xK_Armenian_ZA,
-    xK_Armenian_za,
-    xK_Armenian_E,
-    xK_Armenian_e,
-    xK_Armenian_AT,
-    xK_Armenian_at,
-    xK_Armenian_TO,
-    xK_Armenian_to,
-    xK_Armenian_ZHE,
-    xK_Armenian_zhe,
-    xK_Armenian_INI,
-    xK_Armenian_ini,
-    xK_Armenian_LYUN,
-    xK_Armenian_lyun,
-    xK_Armenian_KHE,
-    xK_Armenian_khe,
-    xK_Armenian_TSA,
-    xK_Armenian_tsa,
-    xK_Armenian_KEN,
-    xK_Armenian_ken,
-    xK_Armenian_HO,
-    xK_Armenian_ho,
-    xK_Armenian_DZA,
-    xK_Armenian_dza,
-    xK_Armenian_GHAT,
-    xK_Armenian_ghat,
-    xK_Armenian_TCHE,
-    xK_Armenian_tche,
-    xK_Armenian_MEN,
-    xK_Armenian_men,
-    xK_Armenian_HI,
-    xK_Armenian_hi,
-    xK_Armenian_NU,
-    xK_Armenian_nu,
-    xK_Armenian_SHA,
-    xK_Armenian_sha,
-    xK_Armenian_VO,
-    xK_Armenian_vo,
+    xK_Thai_baht,
+    xK_Thai_bobaimai,
+    xK_Thai_chochan,
+    xK_Thai_chochang,
+    xK_Thai_choching,
+    xK_Thai_chochoe,
+    xK_Thai_dochada,
+    xK_Thai_dodek,
+    xK_Thai_fofa,
+    xK_Thai_fofan,
+    xK_Thai_hohip,
+    xK_Thai_honokhuk,
+    xK_Thai_khokhai,
+    xK_Thai_khokhon,
+    xK_Thai_khokhuat,
+    xK_Thai_khokhwai,
+    xK_Thai_khorakhang,
+    xK_Thai_kokai,
+    xK_Thai_lakkhangyao,
+    xK_Thai_lekchet,
+    xK_Thai_lekha,
+    xK_Thai_lekhok,
+    xK_Thai_lekkao,
+    xK_Thai_leknung,
+    xK_Thai_lekpaet,
+    xK_Thai_leksam,
+    xK_Thai_leksi,
+    xK_Thai_leksong,
+    xK_Thai_leksun,
+    xK_Thai_lochula,
+    xK_Thai_loling,
+    xK_Thai_lu,
+    xK_Thai_maichattawa,
+    xK_Thai_maiek,
+    xK_Thai_maihanakat,
+    xK_Thai_maihanakat_maitho,
+    xK_Thai_maitaikhu,
+    xK_Thai_maitho,
+    xK_Thai_maitri,
+    xK_Thai_maiyamok,
+    xK_Thai_moma,
+    xK_Thai_ngongu,
+    xK_Thai_nikhahit,
+    xK_Thai_nonen,
+    xK_Thai_nonu,
+    xK_Thai_oang,
+    xK_Thai_paiyannoi,
+    xK_Thai_phinthu,
+    xK_Thai_phophan,
+    xK_Thai_phophung,
+    xK_Thai_phosamphao,
+    xK_Thai_popla,
+    xK_Thai_rorua,
+    xK_Thai_ru,
+    xK_Thai_saraa,
+    xK_Thai_saraaa,
+    xK_Thai_saraae,
+    xK_Thai_saraaimaimalai,
+    xK_Thai_saraaimaimuan,
+    xK_Thai_saraam,
+    xK_Thai_sarae,
+    xK_Thai_sarai,
+    xK_Thai_saraii,
+    xK_Thai_sarao,
+    xK_Thai_sarau,
+    xK_Thai_saraue,
+    xK_Thai_sarauee,
+    xK_Thai_sarauu,
+    xK_Thai_sorusi,
+    xK_Thai_sosala,
+    xK_Thai_soso,
+    xK_Thai_sosua,
+    xK_Thai_thanthakhat,
+    xK_Thai_thonangmontho,
+    xK_Thai_thophuthao,
+    xK_Thai_thothahan,
+    xK_Thai_thothan,
+    xK_Thai_thothong,
+    xK_Thai_thothung,
+    xK_Thai_topatak,
+    xK_Thai_totao,
+    xK_Thai_wowaen,
+    xK_Thai_yoyak,
+    xK_Thai_yoying,
+    xK_hebrew_kuf,
+    xK_hebrew_resh,
+    xK_hebrew_shin,
+    xK_hebrew_taf,
+    xK_hebrew_taw,
+ )
+import WMonad.Core.Keysyms.Part07 (
+    xK_Abelowdot,
+    xK_Abreveacute,
+    xK_Abrevebelowdot,
+    xK_Abrevegrave,
+    xK_Abrevehook,
+    xK_Abrevetilde,
+    xK_Acircumflexacute,
+    xK_Acircumflexbelowdot,
+    xK_Acircumflexgrave,
+    xK_Acircumflexhook,
+    xK_Acircumflextilde,
+    xK_Ahook,
     xK_Armenian_CHA,
-    xK_Armenian_cha,
-    xK_Armenian_PE,
-    xK_Armenian_pe,
-    xK_Armenian_JE,
-    xK_Armenian_je,
-    xK_Armenian_RA,
-    xK_Armenian_ra,
-    xK_Armenian_SE,
-    xK_Armenian_se,
-    xK_Armenian_VEV,
-    xK_Armenian_vev,
-    xK_Armenian_TYUN,
-    xK_Armenian_tyun,
-    xK_Armenian_RE,
-    xK_Armenian_re,
-    xK_Armenian_TSO,
-    xK_Armenian_tso,
-    xK_Armenian_VYUN,
-    xK_Armenian_vyun,
-    xK_Armenian_PYUR,
-    xK_Armenian_pyur,
-    xK_Armenian_KE,
-    xK_Armenian_ke,
-    xK_Armenian_O,
-    xK_Armenian_o,
     xK_Armenian_FE,
-    xK_Armenian_fe,
+    xK_Armenian_JE,
+    xK_Armenian_KE,
+    xK_Armenian_O,
+    xK_Armenian_PE,
+    xK_Armenian_PYUR,
+    xK_Armenian_RA,
+    xK_Armenian_RE,
+    xK_Armenian_SE,
+    xK_Armenian_TSO,
+    xK_Armenian_TYUN,
+    xK_Armenian_VEV,
+    xK_Armenian_VO,
+    xK_Armenian_VYUN,
     xK_Armenian_apostrophe,
+    xK_Armenian_cha,
+    xK_Armenian_fe,
+    xK_Armenian_je,
+    xK_Armenian_ke,
+    xK_Armenian_o,
+    xK_Armenian_pe,
+    xK_Armenian_pyur,
+    xK_Armenian_ra,
+    xK_Armenian_re,
+    xK_Armenian_se,
+    xK_Armenian_tso,
+    xK_Armenian_tyun,
+    xK_Armenian_vev,
+    xK_Armenian_vo,
+    xK_Armenian_vyun,
+    xK_ColonSign,
+    xK_CruzeiroSign,
+    xK_DongSign,
+    xK_EZH,
+    xK_Ebelowdot,
+    xK_Ecircumflexacute,
+    xK_Ecircumflexbelowdot,
+    xK_Ecircumflexgrave,
+    xK_Ecircumflexhook,
+    xK_Ecircumflextilde,
+    xK_EcuSign,
+    xK_Ehook,
+    xK_Etilde,
+    xK_EuroSign,
+    xK_FFrancSign,
+    xK_Gcaron,
     xK_Georgian_an,
     xK_Georgian_ban,
-    xK_Georgian_gan,
+    xK_Georgian_can,
+    xK_Georgian_char,
+    xK_Georgian_chin,
+    xK_Georgian_cil,
     xK_Georgian_don,
     xK_Georgian_en,
-    xK_Georgian_vin,
-    xK_Georgian_zen,
-    xK_Georgian_tan,
+    xK_Georgian_fi,
+    xK_Georgian_gan,
+    xK_Georgian_ghan,
+    xK_Georgian_hae,
+    xK_Georgian_har,
+    xK_Georgian_he,
+    xK_Georgian_hie,
+    xK_Georgian_hoe,
     xK_Georgian_in,
+    xK_Georgian_jhan,
+    xK_Georgian_jil,
     xK_Georgian_kan,
+    xK_Georgian_khar,
     xK_Georgian_las,
     xK_Georgian_man,
     xK_Georgian_nar,
     xK_Georgian_on,
     xK_Georgian_par,
-    xK_Georgian_zhar,
+    xK_Georgian_phar,
+    xK_Georgian_qar,
     xK_Georgian_rae,
     xK_Georgian_san,
+    xK_Georgian_shin,
+    xK_Georgian_tan,
     xK_Georgian_tar,
     xK_Georgian_un,
-    xK_Georgian_phar,
-    xK_Georgian_khar,
-    xK_Georgian_ghan,
-    xK_Georgian_qar,
-    xK_Georgian_shin,
-    xK_Georgian_chin,
-    xK_Georgian_can,
-    xK_Georgian_jil,
-    xK_Georgian_cil,
-    xK_Georgian_char,
-    xK_Georgian_xan,
-    xK_Georgian_jhan,
-    xK_Georgian_hae,
-    xK_Georgian_he,
-    xK_Georgian_hie,
+    xK_Georgian_vin,
     xK_Georgian_we,
-    xK_Georgian_har,
-    xK_Georgian_hoe,
-    xK_Georgian_fi,
-    xK_Xabovedot,
-    xK_Ibreve,
-    xK_Zstroke,
-    xK_Gcaron,
-    xK_Ocaron,
-    xK_Obarred,
-    xK_xabovedot,
-    xK_ibreve,
-    xK_zstroke,
-    xK_gcaron,
-    xK_ocaron,
-    xK_obarred,
-    xK_SCHWA,
-    xK_schwa,
-    xK_EZH,
-    xK_ezh,
-    xK_Lbelowdot,
-    xK_lbelowdot,
-    xK_Abelowdot,
-    xK_abelowdot,
-    xK_Ahook,
-    xK_ahook,
-    xK_Acircumflexacute,
-    xK_acircumflexacute,
-    xK_Acircumflexgrave,
-    xK_acircumflexgrave,
-    xK_Acircumflexhook,
-    xK_acircumflexhook,
-    xK_Acircumflextilde,
-    xK_acircumflextilde,
-    xK_Acircumflexbelowdot,
-    xK_acircumflexbelowdot,
-    xK_Abreveacute,
-    xK_abreveacute,
-    xK_Abrevegrave,
-    xK_abrevegrave,
-    xK_Abrevehook,
-    xK_abrevehook,
-    xK_Abrevetilde,
-    xK_abrevetilde,
-    xK_Abrevebelowdot,
-    xK_abrevebelowdot,
-    xK_Ebelowdot,
-    xK_ebelowdot,
-    xK_Ehook,
-    xK_ehook,
-    xK_Etilde,
-    xK_etilde,
-    xK_Ecircumflexacute,
-    xK_ecircumflexacute,
-    xK_Ecircumflexgrave,
-    xK_ecircumflexgrave,
-    xK_Ecircumflexhook,
-    xK_ecircumflexhook,
-    xK_Ecircumflextilde,
-    xK_ecircumflextilde,
-    xK_Ecircumflexbelowdot,
-    xK_ecircumflexbelowdot,
-    xK_Ihook,
-    xK_ihook,
+    xK_Georgian_xan,
+    xK_Georgian_zen,
+    xK_Georgian_zhar,
     xK_Ibelowdot,
-    xK_ibelowdot,
-    xK_Obelowdot,
-    xK_obelowdot,
-    xK_Ohook,
-    xK_ohook,
-    xK_Ocircumflexacute,
-    xK_ocircumflexacute,
-    xK_Ocircumflexgrave,
-    xK_ocircumflexgrave,
-    xK_Ocircumflexhook,
-    xK_ocircumflexhook,
-    xK_Ocircumflextilde,
-    xK_ocircumflextilde,
-    xK_Ocircumflexbelowdot,
-    xK_ocircumflexbelowdot,
-    xK_Ohornacute,
-    xK_ohornacute,
-    xK_Ohorngrave,
-    xK_ohorngrave,
-    xK_Ohornhook,
-    xK_ohornhook,
-    xK_Ohorntilde,
-    xK_ohorntilde,
-    xK_Ohornbelowdot,
-    xK_ohornbelowdot,
-    xK_Ubelowdot,
-    xK_ubelowdot,
-    xK_Uhook,
-    xK_uhook,
-    xK_Uhornacute,
-    xK_uhornacute,
-    xK_Uhorngrave,
-    xK_uhorngrave,
-    xK_Uhornhook,
-    xK_uhornhook,
-    xK_Uhorntilde,
-    xK_uhorntilde,
-    xK_Uhornbelowdot,
-    xK_uhornbelowdot,
-    xK_Ybelowdot,
-    xK_ybelowdot,
-    xK_Yhook,
-    xK_yhook,
-    xK_Ytilde,
-    xK_ytilde,
-    xK_Ohorn,
-    xK_ohorn,
-    xK_Uhorn,
-    xK_uhorn,
-    xK_combining_tilde,
-    xK_combining_grave,
-    xK_combining_acute,
-    xK_combining_hook,
-    xK_combining_belowdot,
-    xK_EcuSign,
-    xK_ColonSign,
-    xK_CruzeiroSign,
-    xK_FFrancSign,
+    xK_Ibreve,
+    xK_Ihook,
+    xK_Lbelowdot,
     xK_LiraSign,
     xK_MillSign,
     xK_NairaSign,
+    xK_NewSheqelSign,
+    xK_Obarred,
+    xK_Obelowdot,
+    xK_Ocaron,
+    xK_Ocircumflexacute,
+    xK_Ocircumflexbelowdot,
+    xK_Ocircumflexgrave,
+    xK_Ocircumflexhook,
+    xK_Ocircumflextilde,
+    xK_Ohook,
+    xK_Ohorn,
+    xK_Ohornacute,
+    xK_Ohornbelowdot,
+    xK_Ohorngrave,
+    xK_Ohornhook,
+    xK_Ohorntilde,
     xK_PesetaSign,
     xK_RupeeSign,
+    xK_SCHWA,
+    xK_Ubelowdot,
+    xK_Uhook,
+    xK_Uhorn,
+    xK_Uhornacute,
+    xK_Uhornbelowdot,
+    xK_Uhorngrave,
+    xK_Uhornhook,
+    xK_Uhorntilde,
     xK_WonSign,
-    xK_NewSheqelSign,
-    xK_DongSign,
-    xK_EuroSign,
-    xK_zerosuperior,
-    xK_foursuperior,
-    xK_fivesuperior,
-    xK_sixsuperior,
-    xK_sevensuperior,
-    xK_eightsuperior,
-    xK_ninesuperior,
-    xK_zerosubscript,
-    xK_onesubscript,
-    xK_twosubscript,
-    xK_threesubscript,
-    xK_foursubscript,
-    xK_fivesubscript,
-    xK_sixsubscript,
-    xK_sevensubscript,
-    xK_eightsubscript,
-    xK_ninesubscript,
-    xK_partdifferential,
-    xK_emptyset,
-    xK_elementof,
-    xK_notelementof,
-    xK_containsas,
-    xK_squareroot,
-    xK_cuberoot,
-    xK_fourthroot,
-    xK_dintegral,
-    xK_tintegral,
-    xK_because,
+    xK_Xabovedot,
+    xK_Ybelowdot,
+    xK_Yhook,
+    xK_Ytilde,
+    xK_Zstroke,
+    xK_abelowdot,
+    xK_abreveacute,
+    xK_abrevebelowdot,
+    xK_abrevegrave,
+    xK_abrevehook,
+    xK_abrevetilde,
+    xK_acircumflexacute,
+    xK_acircumflexbelowdot,
+    xK_acircumflexgrave,
+    xK_acircumflexhook,
+    xK_acircumflextilde,
+    xK_ahook,
     xK_approxeq,
-    xK_notapproxeq,
-    xK_notidentical,
-    xK_stricteq,
+    xK_because,
+    xK_braille_blank,
     xK_braille_dot_1,
+    xK_braille_dot_10,
     xK_braille_dot_2,
     xK_braille_dot_3,
     xK_braille_dot_4,
@@ -1994,401 +1944,489 @@ module WMonad.Core.Keysyms (
     xK_braille_dot_7,
     xK_braille_dot_8,
     xK_braille_dot_9,
-    xK_braille_dot_10,
-    xK_braille_blank,
     xK_braille_dots_1,
-    xK_braille_dots_2,
     xK_braille_dots_12,
-    xK_braille_dots_3,
-    xK_braille_dots_13,
-    xK_braille_dots_23,
     xK_braille_dots_123,
-    xK_braille_dots_4,
-    xK_braille_dots_14,
-    xK_braille_dots_24,
-    xK_braille_dots_124,
-    xK_braille_dots_34,
-    xK_braille_dots_134,
-    xK_braille_dots_234,
     xK_braille_dots_1234,
-    xK_braille_dots_5,
-    xK_braille_dots_15,
-    xK_braille_dots_25,
-    xK_braille_dots_125,
-    xK_braille_dots_35,
-    xK_braille_dots_135,
-    xK_braille_dots_235,
-    xK_braille_dots_1235,
-    xK_braille_dots_45,
-    xK_braille_dots_145,
-    xK_braille_dots_245,
-    xK_braille_dots_1245,
-    xK_braille_dots_345,
-    xK_braille_dots_1345,
-    xK_braille_dots_2345,
-    xK_braille_dots_12345,
-    xK_braille_dots_6,
-    xK_braille_dots_16,
-    xK_braille_dots_26,
-    xK_braille_dots_126,
-    xK_braille_dots_36,
-    xK_braille_dots_136,
-    xK_braille_dots_236,
-    xK_braille_dots_1236,
-    xK_braille_dots_46,
-    xK_braille_dots_146,
-    xK_braille_dots_246,
-    xK_braille_dots_1246,
-    xK_braille_dots_346,
-    xK_braille_dots_1346,
-    xK_braille_dots_2346,
-    xK_braille_dots_12346,
-    xK_braille_dots_56,
-    xK_braille_dots_156,
-    xK_braille_dots_256,
-    xK_braille_dots_1256,
-    xK_braille_dots_356,
-    xK_braille_dots_1356,
-    xK_braille_dots_2356,
-    xK_braille_dots_12356,
-    xK_braille_dots_456,
-    xK_braille_dots_1456,
-    xK_braille_dots_2456,
-    xK_braille_dots_12456,
-    xK_braille_dots_3456,
-    xK_braille_dots_13456,
-    xK_braille_dots_23456,
-    xK_braille_dots_123456,
-    xK_braille_dots_7,
-    xK_braille_dots_17,
-    xK_braille_dots_27,
-    xK_braille_dots_127,
-    xK_braille_dots_37,
-    xK_braille_dots_137,
-    xK_braille_dots_237,
-    xK_braille_dots_1237,
-    xK_braille_dots_47,
-    xK_braille_dots_147,
-    xK_braille_dots_247,
-    xK_braille_dots_1247,
-    xK_braille_dots_347,
-    xK_braille_dots_1347,
-    xK_braille_dots_2347,
-    xK_braille_dots_12347,
-    xK_braille_dots_57,
-    xK_braille_dots_157,
-    xK_braille_dots_257,
-    xK_braille_dots_1257,
-    xK_braille_dots_357,
-    xK_braille_dots_1357,
-    xK_braille_dots_2357,
-    xK_braille_dots_12357,
-    xK_braille_dots_457,
-    xK_braille_dots_1457,
-    xK_braille_dots_2457,
-    xK_braille_dots_12457,
-    xK_braille_dots_3457,
-    xK_braille_dots_13457,
-    xK_braille_dots_23457,
-    xK_braille_dots_123457,
-    xK_braille_dots_67,
-    xK_braille_dots_167,
-    xK_braille_dots_267,
-    xK_braille_dots_1267,
-    xK_braille_dots_367,
-    xK_braille_dots_1367,
-    xK_braille_dots_2367,
-    xK_braille_dots_12367,
-    xK_braille_dots_467,
-    xK_braille_dots_1467,
-    xK_braille_dots_2467,
-    xK_braille_dots_12467,
-    xK_braille_dots_3467,
-    xK_braille_dots_13467,
-    xK_braille_dots_23467,
-    xK_braille_dots_123467,
-    xK_braille_dots_567,
-    xK_braille_dots_1567,
-    xK_braille_dots_2567,
-    xK_braille_dots_12567,
-    xK_braille_dots_3567,
-    xK_braille_dots_13567,
-    xK_braille_dots_23567,
-    xK_braille_dots_123567,
-    xK_braille_dots_4567,
-    xK_braille_dots_14567,
-    xK_braille_dots_24567,
-    xK_braille_dots_124567,
-    xK_braille_dots_34567,
-    xK_braille_dots_134567,
-    xK_braille_dots_234567,
-    xK_braille_dots_1234567,
-    xK_braille_dots_8,
-    xK_braille_dots_18,
-    xK_braille_dots_28,
-    xK_braille_dots_128,
-    xK_braille_dots_38,
-    xK_braille_dots_138,
-    xK_braille_dots_238,
-    xK_braille_dots_1238,
-    xK_braille_dots_48,
-    xK_braille_dots_148,
-    xK_braille_dots_248,
-    xK_braille_dots_1248,
-    xK_braille_dots_348,
-    xK_braille_dots_1348,
-    xK_braille_dots_2348,
-    xK_braille_dots_12348,
-    xK_braille_dots_58,
-    xK_braille_dots_158,
-    xK_braille_dots_258,
-    xK_braille_dots_1258,
-    xK_braille_dots_358,
-    xK_braille_dots_1358,
-    xK_braille_dots_2358,
-    xK_braille_dots_12358,
-    xK_braille_dots_458,
-    xK_braille_dots_1458,
-    xK_braille_dots_2458,
-    xK_braille_dots_12458,
-    xK_braille_dots_3458,
-    xK_braille_dots_13458,
-    xK_braille_dots_23458,
-    xK_braille_dots_123458,
-    xK_braille_dots_68,
-    xK_braille_dots_168,
-    xK_braille_dots_268,
-    xK_braille_dots_1268,
-    xK_braille_dots_368,
-    xK_braille_dots_1368,
-    xK_braille_dots_2368,
-    xK_braille_dots_12368,
-    xK_braille_dots_468,
-    xK_braille_dots_1468,
-    xK_braille_dots_2468,
-    xK_braille_dots_12468,
-    xK_braille_dots_3468,
-    xK_braille_dots_13468,
-    xK_braille_dots_23468,
-    xK_braille_dots_123468,
-    xK_braille_dots_568,
-    xK_braille_dots_1568,
-    xK_braille_dots_2568,
-    xK_braille_dots_12568,
-    xK_braille_dots_3568,
-    xK_braille_dots_13568,
-    xK_braille_dots_23568,
-    xK_braille_dots_123568,
-    xK_braille_dots_4568,
-    xK_braille_dots_14568,
-    xK_braille_dots_24568,
-    xK_braille_dots_124568,
-    xK_braille_dots_34568,
-    xK_braille_dots_134568,
-    xK_braille_dots_234568,
-    xK_braille_dots_1234568,
-    xK_braille_dots_78,
-    xK_braille_dots_178,
-    xK_braille_dots_278,
-    xK_braille_dots_1278,
-    xK_braille_dots_378,
-    xK_braille_dots_1378,
-    xK_braille_dots_2378,
-    xK_braille_dots_12378,
-    xK_braille_dots_478,
-    xK_braille_dots_1478,
-    xK_braille_dots_2478,
-    xK_braille_dots_12478,
-    xK_braille_dots_3478,
-    xK_braille_dots_13478,
-    xK_braille_dots_23478,
-    xK_braille_dots_123478,
-    xK_braille_dots_578,
-    xK_braille_dots_1578,
-    xK_braille_dots_2578,
-    xK_braille_dots_12578,
-    xK_braille_dots_3578,
-    xK_braille_dots_13578,
-    xK_braille_dots_23578,
-    xK_braille_dots_123578,
-    xK_braille_dots_4578,
-    xK_braille_dots_14578,
-    xK_braille_dots_24578,
-    xK_braille_dots_124578,
-    xK_braille_dots_34578,
-    xK_braille_dots_134578,
-    xK_braille_dots_234578,
-    xK_braille_dots_1234578,
-    xK_braille_dots_678,
-    xK_braille_dots_1678,
-    xK_braille_dots_2678,
-    xK_braille_dots_12678,
-    xK_braille_dots_3678,
-    xK_braille_dots_13678,
-    xK_braille_dots_23678,
-    xK_braille_dots_123678,
-    xK_braille_dots_4678,
-    xK_braille_dots_14678,
-    xK_braille_dots_24678,
-    xK_braille_dots_124678,
-    xK_braille_dots_34678,
-    xK_braille_dots_134678,
-    xK_braille_dots_234678,
-    xK_braille_dots_1234678,
-    xK_braille_dots_5678,
-    xK_braille_dots_15678,
-    xK_braille_dots_25678,
-    xK_braille_dots_125678,
-    xK_braille_dots_35678,
-    xK_braille_dots_135678,
-    xK_braille_dots_235678,
-    xK_braille_dots_1235678,
-    xK_braille_dots_45678,
-    xK_braille_dots_145678,
-    xK_braille_dots_245678,
-    xK_braille_dots_1245678,
-    xK_braille_dots_345678,
-    xK_braille_dots_1345678,
-    xK_braille_dots_2345678,
-    xK_braille_dots_12345678,
-    xK_Sinh_ng,
-    xK_Sinh_h2,
+    xK_braille_dots_124,
+    xK_braille_dots_13,
+    xK_braille_dots_134,
+    xK_braille_dots_14,
+    xK_braille_dots_2,
+    xK_braille_dots_23,
+    xK_braille_dots_234,
+    xK_braille_dots_24,
+    xK_braille_dots_3,
+    xK_braille_dots_34,
+    xK_braille_dots_4,
+    xK_combining_acute,
+    xK_combining_belowdot,
+    xK_combining_grave,
+    xK_combining_hook,
+    xK_combining_tilde,
+    xK_containsas,
+    xK_cuberoot,
+    xK_dintegral,
+    xK_ebelowdot,
+    xK_ecircumflexacute,
+    xK_ecircumflexbelowdot,
+    xK_ecircumflexgrave,
+    xK_ecircumflexhook,
+    xK_ecircumflextilde,
+    xK_ehook,
+    xK_eightsubscript,
+    xK_eightsuperior,
+    xK_elementof,
+    xK_emptyset,
+    xK_etilde,
+    xK_ezh,
+    xK_fivesubscript,
+    xK_fivesuperior,
+    xK_foursubscript,
+    xK_foursuperior,
+    xK_fourthroot,
+    xK_gcaron,
+    xK_ibelowdot,
+    xK_ibreve,
+    xK_ihook,
+    xK_lbelowdot,
+    xK_ninesubscript,
+    xK_ninesuperior,
+    xK_notapproxeq,
+    xK_notelementof,
+    xK_notidentical,
+    xK_obarred,
+    xK_obelowdot,
+    xK_ocaron,
+    xK_ocircumflexacute,
+    xK_ocircumflexbelowdot,
+    xK_ocircumflexgrave,
+    xK_ocircumflexhook,
+    xK_ocircumflextilde,
+    xK_ohook,
+    xK_ohorn,
+    xK_ohornacute,
+    xK_ohornbelowdot,
+    xK_ohorngrave,
+    xK_ohornhook,
+    xK_ohorntilde,
+    xK_onesubscript,
+    xK_partdifferential,
+    xK_schwa,
+    xK_sevensubscript,
+    xK_sevensuperior,
+    xK_sixsubscript,
+    xK_sixsuperior,
+    xK_squareroot,
+    xK_stricteq,
+    xK_threesubscript,
+    xK_tintegral,
+    xK_twosubscript,
+    xK_ubelowdot,
+    xK_uhook,
+    xK_uhorn,
+    xK_uhornacute,
+    xK_uhornbelowdot,
+    xK_uhorngrave,
+    xK_uhornhook,
+    xK_uhorntilde,
+    xK_xabovedot,
+    xK_ybelowdot,
+    xK_yhook,
+    xK_ytilde,
+    xK_zerosubscript,
+    xK_zerosuperior,
+    xK_zstroke,
+ )
+import WMonad.Core.Keysyms.Part08 (
     xK_Sinh_a,
     xK_Sinh_aa,
     xK_Sinh_ae,
     xK_Sinh_aee,
-    xK_Sinh_i,
-    xK_Sinh_ii,
-    xK_Sinh_u,
-    xK_Sinh_uu,
-    xK_Sinh_ri,
-    xK_Sinh_rii,
-    xK_Sinh_lu,
-    xK_Sinh_luu,
     xK_Sinh_e,
     xK_Sinh_ee,
-    xK_Sinh_ai,
-    xK_Sinh_o,
-    xK_Sinh_oo,
-    xK_Sinh_au,
-    xK_Sinh_ka,
-    xK_Sinh_kha,
-    xK_Sinh_ga,
-    xK_Sinh_gha,
-    xK_Sinh_ng2,
-    xK_Sinh_nga,
-    xK_Sinh_ca,
-    xK_Sinh_cha,
-    xK_Sinh_ja,
-    xK_Sinh_jha,
-    xK_Sinh_nya,
-    xK_Sinh_jnya,
-    xK_Sinh_nja,
-    xK_Sinh_tta,
-    xK_Sinh_ttha,
-    xK_Sinh_dda,
-    xK_Sinh_ddha,
-    xK_Sinh_nna,
-    xK_Sinh_ndda,
-    xK_Sinh_tha,
-    xK_Sinh_thha,
-    xK_Sinh_dha,
-    xK_Sinh_dhha,
-    xK_Sinh_na,
-    xK_Sinh_ndha,
-    xK_Sinh_pa,
-    xK_Sinh_pha,
-    xK_Sinh_ba,
-    xK_Sinh_bha,
-    xK_Sinh_ma,
-    xK_Sinh_mba,
-    xK_Sinh_ya,
-    xK_Sinh_ra,
-    xK_Sinh_la,
-    xK_Sinh_va,
-    xK_Sinh_sha,
-    xK_Sinh_ssha,
-    xK_Sinh_sa,
-    xK_Sinh_ha,
-    xK_Sinh_lla,
-    xK_Sinh_fa,
-    xK_Sinh_al,
+    xK_Sinh_h2,
+    xK_Sinh_i,
+    xK_Sinh_ii,
+    xK_Sinh_lu,
+    xK_Sinh_luu,
+    xK_Sinh_ng,
+    xK_Sinh_ri,
+    xK_Sinh_rii,
+    xK_Sinh_u,
+    xK_Sinh_uu,
+    xK_braille_dots_12345,
+    xK_braille_dots_123456,
+    xK_braille_dots_1234567,
+    xK_braille_dots_12345678,
+    xK_braille_dots_1234568,
+    xK_braille_dots_123457,
+    xK_braille_dots_1234578,
+    xK_braille_dots_123458,
+    xK_braille_dots_12346,
+    xK_braille_dots_123467,
+    xK_braille_dots_1234678,
+    xK_braille_dots_123468,
+    xK_braille_dots_12347,
+    xK_braille_dots_123478,
+    xK_braille_dots_12348,
+    xK_braille_dots_1235,
+    xK_braille_dots_12356,
+    xK_braille_dots_123567,
+    xK_braille_dots_1235678,
+    xK_braille_dots_123568,
+    xK_braille_dots_12357,
+    xK_braille_dots_123578,
+    xK_braille_dots_12358,
+    xK_braille_dots_1236,
+    xK_braille_dots_12367,
+    xK_braille_dots_123678,
+    xK_braille_dots_12368,
+    xK_braille_dots_1237,
+    xK_braille_dots_12378,
+    xK_braille_dots_1238,
+    xK_braille_dots_1245,
+    xK_braille_dots_12456,
+    xK_braille_dots_124567,
+    xK_braille_dots_1245678,
+    xK_braille_dots_124568,
+    xK_braille_dots_12457,
+    xK_braille_dots_124578,
+    xK_braille_dots_12458,
+    xK_braille_dots_1246,
+    xK_braille_dots_12467,
+    xK_braille_dots_124678,
+    xK_braille_dots_12468,
+    xK_braille_dots_1247,
+    xK_braille_dots_12478,
+    xK_braille_dots_1248,
+    xK_braille_dots_125,
+    xK_braille_dots_1256,
+    xK_braille_dots_12567,
+    xK_braille_dots_125678,
+    xK_braille_dots_12568,
+    xK_braille_dots_1257,
+    xK_braille_dots_12578,
+    xK_braille_dots_1258,
+    xK_braille_dots_126,
+    xK_braille_dots_1267,
+    xK_braille_dots_12678,
+    xK_braille_dots_1268,
+    xK_braille_dots_127,
+    xK_braille_dots_1278,
+    xK_braille_dots_128,
+    xK_braille_dots_1345,
+    xK_braille_dots_13456,
+    xK_braille_dots_134567,
+    xK_braille_dots_1345678,
+    xK_braille_dots_134568,
+    xK_braille_dots_13457,
+    xK_braille_dots_134578,
+    xK_braille_dots_13458,
+    xK_braille_dots_1346,
+    xK_braille_dots_13467,
+    xK_braille_dots_134678,
+    xK_braille_dots_13468,
+    xK_braille_dots_1347,
+    xK_braille_dots_13478,
+    xK_braille_dots_1348,
+    xK_braille_dots_135,
+    xK_braille_dots_1356,
+    xK_braille_dots_13567,
+    xK_braille_dots_135678,
+    xK_braille_dots_13568,
+    xK_braille_dots_1357,
+    xK_braille_dots_13578,
+    xK_braille_dots_1358,
+    xK_braille_dots_136,
+    xK_braille_dots_1367,
+    xK_braille_dots_13678,
+    xK_braille_dots_1368,
+    xK_braille_dots_137,
+    xK_braille_dots_1378,
+    xK_braille_dots_138,
+    xK_braille_dots_145,
+    xK_braille_dots_1456,
+    xK_braille_dots_14567,
+    xK_braille_dots_145678,
+    xK_braille_dots_14568,
+    xK_braille_dots_1457,
+    xK_braille_dots_14578,
+    xK_braille_dots_1458,
+    xK_braille_dots_146,
+    xK_braille_dots_1467,
+    xK_braille_dots_14678,
+    xK_braille_dots_1468,
+    xK_braille_dots_147,
+    xK_braille_dots_1478,
+    xK_braille_dots_148,
+    xK_braille_dots_15,
+    xK_braille_dots_156,
+    xK_braille_dots_1567,
+    xK_braille_dots_15678,
+    xK_braille_dots_1568,
+    xK_braille_dots_157,
+    xK_braille_dots_1578,
+    xK_braille_dots_158,
+    xK_braille_dots_16,
+    xK_braille_dots_167,
+    xK_braille_dots_1678,
+    xK_braille_dots_168,
+    xK_braille_dots_17,
+    xK_braille_dots_178,
+    xK_braille_dots_18,
+    xK_braille_dots_2345,
+    xK_braille_dots_23456,
+    xK_braille_dots_234567,
+    xK_braille_dots_2345678,
+    xK_braille_dots_234568,
+    xK_braille_dots_23457,
+    xK_braille_dots_234578,
+    xK_braille_dots_23458,
+    xK_braille_dots_2346,
+    xK_braille_dots_23467,
+    xK_braille_dots_234678,
+    xK_braille_dots_23468,
+    xK_braille_dots_2347,
+    xK_braille_dots_23478,
+    xK_braille_dots_2348,
+    xK_braille_dots_235,
+    xK_braille_dots_2356,
+    xK_braille_dots_23567,
+    xK_braille_dots_235678,
+    xK_braille_dots_23568,
+    xK_braille_dots_2357,
+    xK_braille_dots_23578,
+    xK_braille_dots_2358,
+    xK_braille_dots_236,
+    xK_braille_dots_2367,
+    xK_braille_dots_23678,
+    xK_braille_dots_2368,
+    xK_braille_dots_237,
+    xK_braille_dots_2378,
+    xK_braille_dots_238,
+    xK_braille_dots_245,
+    xK_braille_dots_2456,
+    xK_braille_dots_24567,
+    xK_braille_dots_245678,
+    xK_braille_dots_24568,
+    xK_braille_dots_2457,
+    xK_braille_dots_24578,
+    xK_braille_dots_2458,
+    xK_braille_dots_246,
+    xK_braille_dots_2467,
+    xK_braille_dots_24678,
+    xK_braille_dots_2468,
+    xK_braille_dots_247,
+    xK_braille_dots_2478,
+    xK_braille_dots_248,
+    xK_braille_dots_25,
+    xK_braille_dots_256,
+    xK_braille_dots_2567,
+    xK_braille_dots_25678,
+    xK_braille_dots_2568,
+    xK_braille_dots_257,
+    xK_braille_dots_2578,
+    xK_braille_dots_258,
+    xK_braille_dots_26,
+    xK_braille_dots_267,
+    xK_braille_dots_2678,
+    xK_braille_dots_268,
+    xK_braille_dots_27,
+    xK_braille_dots_278,
+    xK_braille_dots_28,
+    xK_braille_dots_345,
+    xK_braille_dots_3456,
+    xK_braille_dots_34567,
+    xK_braille_dots_345678,
+    xK_braille_dots_34568,
+    xK_braille_dots_3457,
+    xK_braille_dots_34578,
+    xK_braille_dots_3458,
+    xK_braille_dots_346,
+    xK_braille_dots_3467,
+    xK_braille_dots_34678,
+    xK_braille_dots_3468,
+    xK_braille_dots_347,
+    xK_braille_dots_3478,
+    xK_braille_dots_348,
+    xK_braille_dots_35,
+    xK_braille_dots_356,
+    xK_braille_dots_3567,
+    xK_braille_dots_35678,
+    xK_braille_dots_3568,
+    xK_braille_dots_357,
+    xK_braille_dots_3578,
+    xK_braille_dots_358,
+    xK_braille_dots_36,
+    xK_braille_dots_367,
+    xK_braille_dots_3678,
+    xK_braille_dots_368,
+    xK_braille_dots_37,
+    xK_braille_dots_378,
+    xK_braille_dots_38,
+    xK_braille_dots_45,
+    xK_braille_dots_456,
+    xK_braille_dots_4567,
+    xK_braille_dots_45678,
+    xK_braille_dots_4568,
+    xK_braille_dots_457,
+    xK_braille_dots_4578,
+    xK_braille_dots_458,
+    xK_braille_dots_46,
+    xK_braille_dots_467,
+    xK_braille_dots_4678,
+    xK_braille_dots_468,
+    xK_braille_dots_47,
+    xK_braille_dots_478,
+    xK_braille_dots_48,
+    xK_braille_dots_5,
+    xK_braille_dots_56,
+    xK_braille_dots_567,
+    xK_braille_dots_5678,
+    xK_braille_dots_568,
+    xK_braille_dots_57,
+    xK_braille_dots_578,
+    xK_braille_dots_58,
+    xK_braille_dots_6,
+    xK_braille_dots_67,
+    xK_braille_dots_678,
+    xK_braille_dots_68,
+    xK_braille_dots_7,
+    xK_braille_dots_78,
+    xK_braille_dots_8,
+ )
+import WMonad.Core.Keysyms.Part09 (
+    xK_SSHARP,
     xK_Sinh_aa2,
     xK_Sinh_ae2,
     xK_Sinh_aee2,
-    xK_Sinh_i2,
-    xK_Sinh_ii2,
-    xK_Sinh_u2,
-    xK_Sinh_uu2,
-    xK_Sinh_ru2,
+    xK_Sinh_ai,
+    xK_Sinh_ai2,
+    xK_Sinh_al,
+    xK_Sinh_au,
+    xK_Sinh_au2,
+    xK_Sinh_ba,
+    xK_Sinh_bha,
+    xK_Sinh_ca,
+    xK_Sinh_cha,
+    xK_Sinh_dda,
+    xK_Sinh_ddha,
+    xK_Sinh_dha,
+    xK_Sinh_dhha,
     xK_Sinh_e2,
     xK_Sinh_ee2,
-    xK_Sinh_ai2,
-    xK_Sinh_o2,
-    xK_Sinh_oo2,
-    xK_Sinh_au2,
-    xK_Sinh_lu2,
-    xK_Sinh_ruu2,
-    xK_Sinh_luu2,
+    xK_Sinh_fa,
+    xK_Sinh_ga,
+    xK_Sinh_gha,
+    xK_Sinh_ha,
+    xK_Sinh_i2,
+    xK_Sinh_ii2,
+    xK_Sinh_ja,
+    xK_Sinh_jha,
+    xK_Sinh_jnya,
+    xK_Sinh_ka,
+    xK_Sinh_kha,
     xK_Sinh_kunddaliya,
-    xK_SSHARP,
-    xK_leftsingleanglequotemark,
-    xK_rightsingleanglequotemark,
-    xK_XF86ModeLock,
-    xK_XF86MonBrightnessUp,
-    xK_XF86MonBrightnessDown,
-    xK_XF86KbdLightOnOff,
-    xK_XF86KbdBrightnessUp,
-    xK_XF86KbdBrightnessDown,
-    xK_XF86MonBrightnessCycle,
-    xK_XF86Standby,
-    xK_XF86AudioLowerVolume,
-    xK_XF86AudioMute,
-    xK_XF86AudioRaiseVolume,
-    xK_XF86AudioPlay,
-    xK_XF86AudioStop,
-    xK_XF86AudioPrev,
-    xK_XF86AudioNext,
-    xK_XF86HomePage,
-    xK_XF86Mail,
-    xK_XF86Start,
-    xK_XF86Search,
-    xK_XF86AudioRecord,
-    xK_XF86Calculator,
-    xK_XF86Memo,
-    xK_XF86ToDoList,
-    xK_XF86Calendar,
-    xK_XF86PowerDown,
-    xK_XF86ContrastAdjust,
-    xK_XF86RockerUp,
-    xK_XF86RockerDown,
-    xK_XF86RockerEnter,
-    xK_XF86Back,
-    xK_XF86Forward,
-    xK_XF86Stop,
-    xK_XF86Refresh,
-    xK_XF86PowerOff,
-    xK_XF86WakeUp,
-    xK_XF86Eject,
-    xK_XF86ScreenSaver,
-    xK_XF86WWW,
-    xK_XF86Sleep,
-    xK_XF86Favorites,
-    xK_XF86AudioPause,
-    xK_XF86AudioMedia,
-    xK_XF86MyComputer,
-    xK_XF86VendorHome,
-    xK_XF86LightBulb,
-    xK_XF86Shop,
-    xK_XF86History,
-    xK_XF86OpenURL,
+    xK_Sinh_la,
+    xK_Sinh_lla,
+    xK_Sinh_lu2,
+    xK_Sinh_luu2,
+    xK_Sinh_ma,
+    xK_Sinh_mba,
+    xK_Sinh_na,
+    xK_Sinh_ndda,
+    xK_Sinh_ndha,
+    xK_Sinh_ng2,
+    xK_Sinh_nga,
+    xK_Sinh_nja,
+    xK_Sinh_nna,
+    xK_Sinh_nya,
+    xK_Sinh_o,
+    xK_Sinh_o2,
+    xK_Sinh_oo,
+    xK_Sinh_oo2,
+    xK_Sinh_pa,
+    xK_Sinh_pha,
+    xK_Sinh_ra,
+    xK_Sinh_ru2,
+    xK_Sinh_ruu2,
+    xK_Sinh_sa,
+    xK_Sinh_sha,
+    xK_Sinh_ssha,
+    xK_Sinh_tha,
+    xK_Sinh_thha,
+    xK_Sinh_tta,
+    xK_Sinh_ttha,
+    xK_Sinh_u2,
+    xK_Sinh_uu2,
+    xK_Sinh_va,
+    xK_Sinh_ya,
     xK_XF86AddFavorite,
-    xK_XF86HotLinks,
-    xK_XF86BrightnessAdjust,
-    xK_XF86Finance,
-    xK_XF86Community,
+    xK_XF86ApplicationLeft,
+    xK_XF86ApplicationRight,
+    xK_XF86AudioBassBoost,
+    xK_XF86AudioCycleTrack,
+    xK_XF86AudioForward,
+    xK_XF86AudioLowerVolume,
+    xK_XF86AudioMedia,
+    xK_XF86AudioMicMute,
+    xK_XF86AudioMute,
+    xK_XF86AudioNext,
+    xK_XF86AudioPause,
+    xK_XF86AudioPlay,
+    xK_XF86AudioPreset,
+    xK_XF86AudioPrev,
+    xK_XF86AudioRaiseVolume,
+    xK_XF86AudioRandomPlay,
+    xK_XF86AudioRecord,
+    xK_XF86AudioRepeat,
     xK_XF86AudioRewind,
+    xK_XF86AudioStop,
+    xK_XF86Away,
+    xK_XF86Back,
     xK_XF86BackForward,
+    xK_XF86Battery,
+    xK_XF86Blue,
+    xK_XF86Bluetooth,
+    xK_XF86Book,
+    xK_XF86BrightnessAdjust,
+    xK_XF86CD,
+    xK_XF86Calculater,
+    xK_XF86Calculator,
+    xK_XF86Calendar,
+    xK_XF86Clear,
+    xK_XF86ClearGrab,
+    xK_XF86Close,
+    xK_XF86Community,
+    xK_XF86ContrastAdjust,
+    xK_XF86Copy,
+    xK_XF86Cut,
+    xK_XF86CycleAngle,
+    xK_XF86DOS,
+    xK_XF86Display,
+    xK_XF86Documents,
+    xK_XF86Eject,
+    xK_XF86Excel,
+    xK_XF86Exit,
+    xK_XF86Explorer,
+    xK_XF86Favorites,
+    xK_XF86Finance,
+    xK_XF86Forward,
+    xK_XF86FrameBack,
+    xK_XF86FrameForward,
+    xK_XF86FullScreen,
+    xK_XF86Game,
+    xK_XF86Go,
+    xK_XF86Green,
+    xK_XF86Hibernate,
+    xK_XF86History,
+    xK_XF86HomePage,
+    xK_XF86HotLinks,
+    xK_XF86KbdBrightnessDown,
+    xK_XF86KbdBrightnessUp,
+    xK_XF86KbdLightOnOff,
+    xK_XF86Keyboard,
     xK_XF86Launch0,
     xK_XF86Launch1,
     xK_XF86Launch2,
@@ -2405,103 +2443,76 @@ module WMonad.Core.Keysyms (
     xK_XF86LaunchD,
     xK_XF86LaunchE,
     xK_XF86LaunchF,
-    xK_XF86ApplicationLeft,
-    xK_XF86ApplicationRight,
-    xK_XF86Book,
-    xK_XF86CD,
-    xK_XF86MediaSelectCD,
-    xK_XF86Calculater,
-    xK_XF86Clear,
-    xK_XF86Close,
-    xK_XF86Copy,
-    xK_XF86Cut,
-    xK_XF86Display,
-    xK_XF86DOS,
-    xK_XF86Documents,
-    xK_XF86Excel,
-    xK_XF86Explorer,
-    xK_XF86Game,
-    xK_XF86Go,
-    xK_XF86iTouch,
+    xK_XF86LightBulb,
+    xK_XF86LogGrabInfo,
     xK_XF86LogOff,
+    xK_XF86LogWindowTree,
+    xK_XF86Mail,
+    xK_XF86MailForward,
     xK_XF86Market,
+    xK_XF86MediaPlayPause,
+    xK_XF86MediaSelectCD,
     xK_XF86Meeting,
+    xK_XF86Memo,
     xK_XF86MenuKB,
     xK_XF86MenuPB,
+    xK_XF86Messenger,
+    xK_XF86ModeLock,
+    xK_XF86MonBrightnessCycle,
+    xK_XF86MonBrightnessDown,
+    xK_XF86MonBrightnessUp,
+    xK_XF86Music,
+    xK_XF86MyComputer,
     xK_XF86MySites,
     xK_XF86New,
     xK_XF86News,
+    xK_XF86Next_VMode,
     xK_XF86OfficeHome,
     xK_XF86Open,
+    xK_XF86OpenURL,
     xK_XF86Option,
     xK_XF86Paste,
     xK_XF86Phone,
+    xK_XF86Pictures,
+    xK_XF86PowerDown,
+    xK_XF86PowerOff,
+    xK_XF86Prev_VMode,
     xK_XF86Q,
-    xK_XF86Reply,
+    xK_XF86RFKill,
+    xK_XF86Red,
+    xK_XF86Refresh,
     xK_XF86Reload,
+    xK_XF86Reply,
+    xK_XF86RockerDown,
+    xK_XF86RockerEnter,
+    xK_XF86RockerUp,
     xK_XF86RotateWindows,
-    xK_XF86RotationPB,
     xK_XF86RotationKB,
+    xK_XF86RotationLockToggle,
+    xK_XF86RotationPB,
     xK_XF86Save,
-    xK_XF86ScrollUp,
-    xK_XF86ScrollDown,
+    xK_XF86ScreenSaver,
     xK_XF86ScrollClick,
+    xK_XF86ScrollDown,
+    xK_XF86ScrollUp,
+    xK_XF86Search,
+    xK_XF86Select,
     xK_XF86Send,
+    xK_XF86Shop,
+    xK_XF86Sleep,
     xK_XF86Spell,
     xK_XF86SplitScreen,
-    xK_XF86Support,
-    xK_XF86TaskPane,
-    xK_XF86Terminal,
-    xK_XF86Tools,
-    xK_XF86Travel,
-    xK_XF86UserPB,
-    xK_XF86User1KB,
-    xK_XF86User2KB,
-    xK_XF86Video,
-    xK_XF86WheelButton,
-    xK_XF86Word,
-    xK_XF86Xfer,
-    xK_XF86ZoomIn,
-    xK_XF86ZoomOut,
-    xK_XF86Away,
-    xK_XF86Messenger,
-    xK_XF86WebCam,
-    xK_XF86MailForward,
-    xK_XF86Pictures,
-    xK_XF86Music,
-    xK_XF86Battery,
-    xK_XF86Bluetooth,
-    xK_XF86WLAN,
-    xK_XF86UWB,
-    xK_XF86AudioForward,
-    xK_XF86AudioRepeat,
-    xK_XF86AudioRandomPlay,
+    xK_XF86Sport,
+    xK_XF86Standby,
+    xK_XF86Start,
+    xK_XF86Stop,
     xK_XF86Subtitle,
-    xK_XF86AudioCycleTrack,
-    xK_XF86CycleAngle,
-    xK_XF86FrameBack,
-    xK_XF86FrameForward,
-    xK_XF86Time,
-    xK_XF86Select,
-    xK_XF86View,
-    xK_XF86TopMenu,
-    xK_XF86Red,
-    xK_XF86Green,
-    xK_XF86Yellow,
-    xK_XF86Blue,
+    xK_XF86Support,
     xK_XF86Suspend,
-    xK_XF86Hibernate,
-    xK_XF86TouchpadToggle,
-    xK_XF86TouchpadOn,
-    xK_XF86TouchpadOff,
-    xK_XF86AudioMicMute,
-    xK_XF86Keyboard,
-    xK_XF86WWAN,
-    xK_XF86RFKill,
-    xK_XF86AudioPreset,
-    xK_XF86RotationLockToggle,
-    xK_XF86FullScreen,
     xK_XF86Switch_VT_1,
+    xK_XF86Switch_VT_10,
+    xK_XF86Switch_VT_11,
+    xK_XF86Switch_VT_12,
     xK_XF86Switch_VT_2,
     xK_XF86Switch_VT_3,
     xK_XF86Switch_VT_4,
@@ -2510,74 +2521,146 @@ module WMonad.Core.Keysyms (
     xK_XF86Switch_VT_7,
     xK_XF86Switch_VT_8,
     xK_XF86Switch_VT_9,
-    xK_XF86Switch_VT_10,
-    xK_XF86Switch_VT_11,
-    xK_XF86Switch_VT_12,
+    xK_XF86TaskPane,
+    xK_XF86Terminal,
+    xK_XF86Time,
+    xK_XF86ToDoList,
+    xK_XF86Tools,
+    xK_XF86TopMenu,
+    xK_XF86TouchpadOff,
+    xK_XF86TouchpadOn,
+    xK_XF86TouchpadToggle,
+    xK_XF86Travel,
+    xK_XF86UWB,
     xK_XF86Ungrab,
-    xK_XF86ClearGrab,
-    xK_XF86Next_VMode,
-    xK_XF86Prev_VMode,
-    xK_XF86LogWindowTree,
-    xK_XF86LogGrabInfo,
-    xK_XF86MediaPlayPause,
-    xK_XF86Exit,
-    xK_XF86AudioBassBoost,
-    xK_XF86Sport,
-    xK_XF86BrightnessAuto,
-    xK_XF86MonBrightnessAuto,
-    xK_XF86DisplayOff,
-    xK_XF86OK,
-    xK_XF86GoTo,
-    xK_XF86Info,
-    xK_XF86VendorLogo,
-    xK_XF86MediaSelectProgramGuide,
-    xK_XF86MediaSelectHome,
-    xK_XF86MediaLanguageMenu,
-    xK_XF86MediaTitleMenu,
-    xK_XF86AudioChannelMode,
-    xK_XF86AspectRatio,
-    xK_XF86MediaSelectPC,
-    xK_XF86MediaSelectTV,
-    xK_XF86MediaSelectCable,
-    xK_XF86MediaSelectVCR,
-    xK_XF86MediaSelectVCRPlus,
-    xK_XF86MediaSelectSatellite,
-    xK_XF86MediaSelectTape,
-    xK_XF86MediaSelectRadio,
-    xK_XF86MediaSelectTuner,
-    xK_XF86MediaPlayer,
-    xK_XF86MediaSelectTeletext,
-    xK_XF86DVD,
-    xK_XF86MediaSelectDVD,
-    xK_XF86MediaSelectAuxiliary,
-    xK_XF86Audio,
-    xK_XF86ChannelUp,
-    xK_XF86ChannelDown,
-    xK_XF86MediaPlaySlow,
-    xK_XF86Break,
-    xK_XF86NumberEntryMode,
-    xK_XF86VideoPhone,
-    xK_XF86ZoomReset,
-    xK_XF86Editor,
-    xK_XF86GraphicsEditor,
-    xK_XF86Presentation,
-    xK_XF86Database,
-    xK_XF86Voicemail,
-    xK_XF86Addressbook,
-    xK_XF86DisplayToggle,
-    xK_XF86SpellCheck,
-    xK_XF86ContextMenu,
-    xK_XF86MediaRepeat,
-    xK_XF8610ChannelsUp,
+    xK_XF86User1KB,
+    xK_XF86User2KB,
+    xK_XF86UserPB,
+    xK_XF86VendorHome,
+    xK_XF86Video,
+    xK_XF86View,
+    xK_XF86WLAN,
+    xK_XF86WWAN,
+    xK_XF86WWW,
+    xK_XF86WakeUp,
+    xK_XF86WebCam,
+    xK_XF86WheelButton,
+    xK_XF86Word,
+    xK_XF86Xfer,
+    xK_XF86Yellow,
+    xK_XF86ZoomIn,
+    xK_XF86ZoomOut,
+    xK_XF86iTouch,
+    xK_leftsingleanglequotemark,
+    xK_rightsingleanglequotemark,
+ )
+import WMonad.Core.Keysyms.Part10 (
+    xK_DRemove,
+    xK_Dacute_accent,
+    xK_Dcedilla_accent,
+    xK_Dcircumflex_accent,
+    xK_Ddiaeresis,
+    xK_Dgrave_accent,
+    xK_Dring_accent,
+    xK_Dtilde,
+    xK_SunAgain,
+    xK_SunAltGraph,
+    xK_SunAudioLowerVolume,
+    xK_SunAudioMute,
+    xK_SunAudioRaiseVolume,
+    xK_SunCompose,
+    xK_SunCopy,
+    xK_SunCut,
+    xK_SunF36,
+    xK_SunF37,
+    xK_SunFA_Acute,
+    xK_SunFA_Cedilla,
+    xK_SunFA_Circum,
+    xK_SunFA_Diaeresis,
+    xK_SunFA_Grave,
+    xK_SunFA_Tilde,
+    xK_SunFind,
+    xK_SunFront,
+    xK_SunOpen,
+    xK_SunPageDown,
+    xK_SunPageUp,
+    xK_SunPaste,
+    xK_SunPowerSwitch,
+    xK_SunPowerSwitchShift,
+    xK_SunPrint_Screen,
+    xK_SunProps,
+    xK_SunStop,
+    xK_SunSys_Req,
+    xK_SunUndo,
+    xK_SunVideoDegauss,
+    xK_SunVideoLowerBrightness,
+    xK_SunVideoRaiseBrightness,
     xK_XF8610ChannelsDown,
-    xK_XF86Images,
-    xK_XF86NotificationCenter,
-    xK_XF86PickupPhone,
-    xK_XF86HangupPhone,
-    xK_XF86LinkPhone,
+    xK_XF8610ChannelsUp,
+    xK_XF863DMode,
+    xK_XF86ALSToggle,
+    xK_XF86Accessibility,
+    xK_XF86ActionOnSelection,
+    xK_XF86Addressbook,
+    xK_XF86AppSelect,
+    xK_XF86AspectRatio,
+    xK_XF86Assistant,
+    xK_XF86AttendantOff,
+    xK_XF86AttendantOn,
+    xK_XF86AttendantToggle,
+    xK_XF86Audio,
+    xK_XF86AudioChannelMode,
+    xK_XF86AudioDesc,
+    xK_XF86AutopilotEngageToggle,
+    xK_XF86Break,
+    xK_XF86BrightnessAuto,
+    xK_XF86BrightnessMax,
+    xK_XF86BrightnessMin,
+    xK_XF86Buttonconfig,
+    xK_XF86CameraAccessDisable,
+    xK_XF86CameraAccessEnable,
+    xK_XF86CameraAccessToggle,
+    xK_XF86CameraDown,
+    xK_XF86CameraFocus,
+    xK_XF86CameraLeft,
+    xK_XF86CameraRight,
+    xK_XF86CameraUp,
+    xK_XF86CameraZoomIn,
+    xK_XF86CameraZoomOut,
+    xK_XF86ChannelDown,
+    xK_XF86ChannelUp,
+    xK_XF86ClearvuSonar,
+    xK_XF86ContextMenu,
+    xK_XF86ContextualInsert,
+    xK_XF86ContextualQuery,
+    xK_XF86ControlPanel,
+    xK_XF86DVD,
+    xK_XF86Data,
+    xK_XF86Database,
+    xK_XF86Dictate,
+    xK_XF86DisplayOff,
+    xK_XF86DisplayToggle,
+    xK_XF86DoNotDisturb,
+    xK_XF86DualRangeRadar,
+    xK_XF86Editor,
+    xK_XF86ElectronicPrivacyScreenOff,
+    xK_XF86ElectronicPrivacyScreenOn,
+    xK_XF86EmojiPicker,
+    xK_XF86FastReverse,
+    xK_XF86FishingChart,
     xK_XF86Fn,
+    xK_XF86FnRightShift,
+    xK_XF86Fn_1,
+    xK_XF86Fn_2,
+    xK_XF86Fn_B,
+    xK_XF86Fn_D,
+    xK_XF86Fn_E,
     xK_XF86Fn_Esc,
+    xK_XF86Fn_F,
     xK_XF86Fn_F1,
+    xK_XF86Fn_F10,
+    xK_XF86Fn_F11,
+    xK_XF86Fn_F12,
     xK_XF86Fn_F2,
     xK_XF86Fn_F3,
     xK_XF86Fn_F4,
@@ -2586,119 +2669,29 @@ module WMonad.Core.Keysyms (
     xK_XF86Fn_F7,
     xK_XF86Fn_F8,
     xK_XF86Fn_F9,
-    xK_XF86Fn_F10,
-    xK_XF86Fn_F11,
-    xK_XF86Fn_F12,
-    xK_XF86Fn_1,
-    xK_XF86Fn_2,
-    xK_XF86Fn_D,
-    xK_XF86Fn_E,
-    xK_XF86Fn_F,
     xK_XF86Fn_S,
-    xK_XF86Fn_B,
-    xK_XF86FnRightShift,
-    xK_XF86Numeric0,
-    xK_XF86Numeric1,
-    xK_XF86Numeric2,
-    xK_XF86Numeric3,
-    xK_XF86Numeric4,
-    xK_XF86Numeric5,
-    xK_XF86Numeric6,
-    xK_XF86Numeric7,
-    xK_XF86Numeric8,
-    xK_XF86Numeric9,
-    xK_XF86NumericStar,
-    xK_XF86NumericPound,
-    xK_XF86NumericA,
-    xK_XF86NumericB,
-    xK_XF86NumericC,
-    xK_XF86NumericD,
-    xK_XF86CameraFocus,
-    xK_XF86WPSButton,
-    xK_XF86CameraZoomIn,
-    xK_XF86CameraZoomOut,
-    xK_XF86CameraUp,
-    xK_XF86CameraDown,
-    xK_XF86CameraLeft,
-    xK_XF86CameraRight,
-    xK_XF86AttendantOn,
-    xK_XF86AttendantOff,
-    xK_XF86AttendantToggle,
-    xK_XF86LightsToggle,
-    xK_XF86ALSToggle,
-    xK_XF86RefreshRateToggle,
-    xK_XF86Buttonconfig,
-    xK_XF86Taskmanager,
+    xK_XF86GoTo,
+    xK_XF86GraphicsEditor,
+    xK_XF86HangupPhone,
+    xK_XF86Images,
+    xK_XF86Info,
     xK_XF86Journal,
-    xK_XF86ControlPanel,
-    xK_XF86AppSelect,
-    xK_XF86Screensaver,
-    xK_XF86VoiceCommand,
-    xK_XF86Assistant,
-    xK_XF86EmojiPicker,
-    xK_XF86Dictate,
-    xK_XF86CameraAccessEnable,
-    xK_XF86CameraAccessDisable,
-    xK_XF86CameraAccessToggle,
-    xK_XF86Accessibility,
-    xK_XF86DoNotDisturb,
-    xK_XF86BrightnessMin,
-    xK_XF86BrightnessMax,
-    xK_XF86ElectronicPrivacyScreenOn,
-    xK_XF86ElectronicPrivacyScreenOff,
-    xK_XF86ActionOnSelection,
-    xK_XF86ContextualInsert,
-    xK_XF86ContextualQuery,
-    xK_XF86KbdInputAssistPrev,
-    xK_XF86KbdInputAssistNext,
-    xK_XF86KbdInputAssistPrevgroup,
-    xK_XF86KbdInputAssistNextgroup,
     xK_XF86KbdInputAssistAccept,
     xK_XF86KbdInputAssistCancel,
-    xK_XF86RightUp,
-    xK_XF86RightDown,
-    xK_XF86LeftUp,
+    xK_XF86KbdInputAssistNext,
+    xK_XF86KbdInputAssistNextgroup,
+    xK_XF86KbdInputAssistPrev,
+    xK_XF86KbdInputAssistPrevgroup,
+    xK_XF86KbdLcdMenu1,
+    xK_XF86KbdLcdMenu2,
+    xK_XF86KbdLcdMenu3,
+    xK_XF86KbdLcdMenu4,
+    xK_XF86KbdLcdMenu5,
     xK_XF86LeftDown,
-    xK_XF86RootMenu,
-    xK_XF86MediaTopMenu,
-    xK_XF86Numeric11,
-    xK_XF86Numeric12,
-    xK_XF86AudioDesc,
-    xK_XF863DMode,
-    xK_XF86NextFavorite,
-    xK_XF86StopRecord,
-    xK_XF86PauseRecord,
-    xK_XF86VOD,
-    xK_XF86Unmute,
-    xK_XF86FastReverse,
-    xK_XF86SlowReverse,
-    xK_XF86Data,
-    xK_XF86OnScreenKeyboard,
-    xK_XF86PrivacyScreenToggle,
-    xK_XF86SelectiveScreenshot,
-    xK_XF86NextElement,
-    xK_XF86PreviousElement,
-    xK_XF86AutopilotEngageToggle,
-    xK_XF86MarkWaypoint,
-    xK_XF86Sos,
-    xK_XF86NavChart,
-    xK_XF86FishingChart,
-    xK_XF86SingleRangeRadar,
-    xK_XF86DualRangeRadar,
-    xK_XF86RadarOverlay,
-    xK_XF86TraditionalSonar,
-    xK_XF86ClearvuSonar,
-    xK_XF86SidevuSonar,
-    xK_XF86NavInfo,
+    xK_XF86LeftUp,
+    xK_XF86LightsToggle,
+    xK_XF86LinkPhone,
     xK_XF86Macro1,
-    xK_XF86Macro2,
-    xK_XF86Macro3,
-    xK_XF86Macro4,
-    xK_XF86Macro5,
-    xK_XF86Macro6,
-    xK_XF86Macro7,
-    xK_XF86Macro8,
-    xK_XF86Macro9,
     xK_XF86Macro10,
     xK_XF86Macro11,
     xK_XF86Macro12,
@@ -2709,6 +2702,7 @@ module WMonad.Core.Keysyms (
     xK_XF86Macro17,
     xK_XF86Macro18,
     xK_XF86Macro19,
+    xK_XF86Macro2,
     xK_XF86Macro20,
     xK_XF86Macro21,
     xK_XF86Macro22,
@@ -2719,149 +2713,185 @@ module WMonad.Core.Keysyms (
     xK_XF86Macro27,
     xK_XF86Macro28,
     xK_XF86Macro29,
+    xK_XF86Macro3,
     xK_XF86Macro30,
-    xK_XF86MacroRecordStart,
-    xK_XF86MacroRecordStop,
-    xK_XF86MacroPresetCycle,
+    xK_XF86Macro4,
+    xK_XF86Macro5,
+    xK_XF86Macro6,
+    xK_XF86Macro7,
+    xK_XF86Macro8,
+    xK_XF86Macro9,
     xK_XF86MacroPreset1,
     xK_XF86MacroPreset2,
     xK_XF86MacroPreset3,
-    xK_XF86KbdLcdMenu1,
-    xK_XF86KbdLcdMenu2,
-    xK_XF86KbdLcdMenu3,
-    xK_XF86KbdLcdMenu4,
-    xK_XF86KbdLcdMenu5,
+    xK_XF86MacroPresetCycle,
+    xK_XF86MacroRecordStart,
+    xK_XF86MacroRecordStop,
+    xK_XF86MarkWaypoint,
+    xK_XF86MediaLanguageMenu,
+    xK_XF86MediaPlaySlow,
+    xK_XF86MediaPlayer,
+    xK_XF86MediaRepeat,
+    xK_XF86MediaSelectAuxiliary,
+    xK_XF86MediaSelectCable,
+    xK_XF86MediaSelectDVD,
+    xK_XF86MediaSelectHome,
+    xK_XF86MediaSelectPC,
+    xK_XF86MediaSelectProgramGuide,
+    xK_XF86MediaSelectRadio,
+    xK_XF86MediaSelectSatellite,
+    xK_XF86MediaSelectTV,
+    xK_XF86MediaSelectTape,
+    xK_XF86MediaSelectTeletext,
+    xK_XF86MediaSelectTuner,
+    xK_XF86MediaSelectVCR,
+    xK_XF86MediaSelectVCRPlus,
+    xK_XF86MediaTitleMenu,
+    xK_XF86MediaTopMenu,
+    xK_XF86MonBrightnessAuto,
+    xK_XF86NavChart,
+    xK_XF86NavInfo,
+    xK_XF86NextElement,
+    xK_XF86NextFavorite,
+    xK_XF86NotificationCenter,
+    xK_XF86NumberEntryMode,
+    xK_XF86Numeric0,
+    xK_XF86Numeric1,
+    xK_XF86Numeric11,
+    xK_XF86Numeric12,
+    xK_XF86Numeric2,
+    xK_XF86Numeric3,
+    xK_XF86Numeric4,
+    xK_XF86Numeric5,
+    xK_XF86Numeric6,
+    xK_XF86Numeric7,
+    xK_XF86Numeric8,
+    xK_XF86Numeric9,
+    xK_XF86NumericA,
+    xK_XF86NumericB,
+    xK_XF86NumericC,
+    xK_XF86NumericD,
+    xK_XF86NumericPound,
+    xK_XF86NumericStar,
+    xK_XF86OK,
+    xK_XF86OnScreenKeyboard,
+    xK_XF86PauseRecord,
     xK_XF86PerformanceMode,
-    xK_SunFA_Grave,
-    xK_SunFA_Circum,
-    xK_SunFA_Tilde,
-    xK_SunFA_Acute,
-    xK_SunFA_Diaeresis,
-    xK_SunFA_Cedilla,
-    xK_SunF36,
-    xK_SunF37,
-    xK_SunSys_Req,
-    xK_SunPrint_Screen,
-    xK_SunCompose,
-    xK_SunAltGraph,
-    xK_SunPageUp,
-    xK_SunPageDown,
-    xK_SunUndo,
-    xK_SunAgain,
-    xK_SunFind,
-    xK_SunStop,
-    xK_SunProps,
-    xK_SunFront,
-    xK_SunCopy,
-    xK_SunOpen,
-    xK_SunPaste,
-    xK_SunCut,
-    xK_SunPowerSwitch,
-    xK_SunAudioLowerVolume,
-    xK_SunAudioMute,
-    xK_SunAudioRaiseVolume,
-    xK_SunVideoDegauss,
-    xK_SunVideoLowerBrightness,
-    xK_SunVideoRaiseBrightness,
-    xK_SunPowerSwitchShift,
-    xK_Dring_accent,
-    xK_Dcircumflex_accent,
-    xK_Dcedilla_accent,
-    xK_Dacute_accent,
-    xK_Dgrave_accent,
-    xK_Dtilde,
-    xK_Ddiaeresis,
-    xK_DRemove,
+    xK_XF86PickupPhone,
+    xK_XF86Presentation,
+    xK_XF86PreviousElement,
+    xK_XF86PrivacyScreenToggle,
+    xK_XF86RadarOverlay,
+    xK_XF86RefreshRateToggle,
+    xK_XF86RightDown,
+    xK_XF86RightUp,
+    xK_XF86RootMenu,
+    xK_XF86Screensaver,
+    xK_XF86SelectiveScreenshot,
+    xK_XF86SidevuSonar,
+    xK_XF86SingleRangeRadar,
+    xK_XF86SlowReverse,
+    xK_XF86Sos,
+    xK_XF86SpellCheck,
+    xK_XF86StopRecord,
+    xK_XF86Taskmanager,
+    xK_XF86TraditionalSonar,
+    xK_XF86Unmute,
+    xK_XF86VOD,
+    xK_XF86VendorLogo,
+    xK_XF86VideoPhone,
+    xK_XF86VoiceCommand,
+    xK_XF86Voicemail,
+    xK_XF86WPSButton,
+    xK_XF86ZoomReset,
+    xK_hpBackTab,
     xK_hpClearLine,
-    xK_hpInsertLine,
+    xK_hpDeleteChar,
     xK_hpDeleteLine,
     xK_hpInsertChar,
-    xK_hpDeleteChar,
-    xK_hpBackTab,
+    xK_hpInsertLine,
     xK_hpKP_BackTab,
+ )
+import WMonad.Core.Keysyms.Part11 (
+    xK_BackTab,
+    xK_ClearLine,
+    xK_DeleteChar,
+    xK_DeleteLine,
+    xK_Ext16bit_L,
+    xK_Ext16bit_R,
+    xK_IO,
+    xK_InsertChar,
+    xK_InsertLine,
+    xK_KP_BackTab,
+    xK_Reset,
+    xK_System,
+    xK_User,
+    xK_block,
+    xK_guilder,
+    xK_hpIO,
     xK_hpModelock1,
     xK_hpModelock2,
     xK_hpReset,
     xK_hpSystem,
     xK_hpUser,
-    xK_hpmute_acute,
-    xK_hpmute_grave,
-    xK_hpmute_asciicircum,
-    xK_hpmute_diaeresis,
-    xK_hpmute_asciitilde,
-    xK_hplira,
-    xK_hpguilder,
     xK_hpYdiaeresis,
-    xK_hpIO,
-    xK_hplongminus,
     xK_hpblock,
+    xK_hpguilder,
+    xK_hplira,
+    xK_hplongminus,
+    xK_hpmute_acute,
+    xK_hpmute_asciicircum,
+    xK_hpmute_asciitilde,
+    xK_hpmute_diaeresis,
+    xK_hpmute_grave,
+    xK_lira,
+    xK_longminus,
+    xK_mute_acute,
+    xK_mute_asciicircum,
+    xK_mute_asciitilde,
+    xK_mute_diaeresis,
+    xK_mute_grave,
+    xK_osfActivate,
+    xK_osfAddMode,
+    xK_osfBackSpace,
+    xK_osfBackTab,
+    xK_osfBeginData,
+    xK_osfBeginLine,
+    xK_osfCancel,
+    xK_osfClear,
     xK_osfCopy,
     xK_osfCut,
-    xK_osfPaste,
-    xK_osfBackTab,
-    xK_osfBackSpace,
-    xK_osfClear,
+    xK_osfDelete,
+    xK_osfDeselectAll,
+    xK_osfDown,
+    xK_osfEndData,
+    xK_osfEndLine,
     xK_osfEscape,
-    xK_osfAddMode,
+    xK_osfExtend,
+    xK_osfHelp,
+    xK_osfInsert,
+    xK_osfLeft,
+    xK_osfMenu,
+    xK_osfMenuBar,
+    xK_osfNextField,
+    xK_osfNextMenu,
+    xK_osfPageDown,
+    xK_osfPageLeft,
+    xK_osfPageRight,
+    xK_osfPageUp,
+    xK_osfPaste,
+    xK_osfPrevField,
+    xK_osfPrevMenu,
     xK_osfPrimaryPaste,
     xK_osfQuickPaste,
-    xK_osfPageLeft,
-    xK_osfPageUp,
-    xK_osfPageDown,
-    xK_osfPageRight,
-    xK_osfActivate,
-    xK_osfMenuBar,
-    xK_osfLeft,
-    xK_osfUp,
-    xK_osfRight,
-    xK_osfDown,
-    xK_osfEndLine,
-    xK_osfBeginLine,
-    xK_osfEndData,
-    xK_osfBeginData,
-    xK_osfPrevMenu,
-    xK_osfNextMenu,
-    xK_osfPrevField,
-    xK_osfNextField,
-    xK_osfSelect,
-    xK_osfInsert,
-    xK_osfUndo,
-    xK_osfMenu,
-    xK_osfCancel,
-    xK_osfHelp,
-    xK_osfSelectAll,
-    xK_osfDeselectAll,
     xK_osfReselect,
-    xK_osfExtend,
     xK_osfRestore,
-    xK_osfDelete,
-    xK_Reset,
-    xK_System,
-    xK_User,
-    xK_ClearLine,
-    xK_InsertLine,
-    xK_DeleteLine,
-    xK_InsertChar,
-    xK_DeleteChar,
-    xK_BackTab,
-    xK_KP_BackTab,
-    xK_Ext16bit_L,
-    xK_Ext16bit_R,
-    xK_mute_acute,
-    xK_mute_grave,
-    xK_mute_asciicircum,
-    xK_mute_diaeresis,
-    xK_mute_asciitilde,
-    xK_lira,
-    xK_guilder,
-    xK_IO,
-    xK_longminus,
-    xK_block,
-) where
-
-import Data.Text (Text)
-import GHC.TypeLits (Natural, Symbol)
-import WMonad.Core.Keysym (Keysym (Keysym))
+    xK_osfRight,
+    xK_osfSelect,
+    xK_osfSelectAll,
+    xK_osfUndo,
+    xK_osfUp,
+ )
 
 -- | Each keysym name of xkbcommon with its keysym, in the header's order.
 keysymNames :: [(Text, Keysym)]
@@ -8150,10555 +8180,3 @@ type family KeysymNamed name where
     KeysymNamed "longminus" = 'Just 268435702
     KeysymNamed "block" = 'Just 268435708
     KeysymNamed _ = 'Nothing
-
--- | The keysym @NoSymbol@.
-xK_NoSymbol :: Keysym
-xK_NoSymbol = Keysym 0x0
-
--- | The keysym @VoidSymbol@.
-xK_VoidSymbol :: Keysym
-xK_VoidSymbol = Keysym 0xffffff
-
--- | The keysym @BackSpace@.
-xK_BackSpace :: Keysym
-xK_BackSpace = Keysym 0xff08
-
--- | The keysym @Tab@.
-xK_Tab :: Keysym
-xK_Tab = Keysym 0xff09
-
--- | The keysym @Linefeed@.
-xK_Linefeed :: Keysym
-xK_Linefeed = Keysym 0xff0a
-
--- | The keysym @Clear@.
-xK_Clear :: Keysym
-xK_Clear = Keysym 0xff0b
-
--- | The keysym @Return@.
-xK_Return :: Keysym
-xK_Return = Keysym 0xff0d
-
--- | The keysym @Pause@.
-xK_Pause :: Keysym
-xK_Pause = Keysym 0xff13
-
--- | The keysym @Scroll_Lock@.
-xK_Scroll_Lock :: Keysym
-xK_Scroll_Lock = Keysym 0xff14
-
--- | The keysym @Sys_Req@.
-xK_Sys_Req :: Keysym
-xK_Sys_Req = Keysym 0xff15
-
--- | The keysym @Escape@.
-xK_Escape :: Keysym
-xK_Escape = Keysym 0xff1b
-
--- | The keysym @Delete@.
-xK_Delete :: Keysym
-xK_Delete = Keysym 0xffff
-
--- | The keysym @Multi_key@.
-xK_Multi_key :: Keysym
-xK_Multi_key = Keysym 0xff20
-
--- | The keysym @Codeinput@.
-xK_Codeinput :: Keysym
-xK_Codeinput = Keysym 0xff37
-
--- | The keysym @SingleCandidate@.
-xK_SingleCandidate :: Keysym
-xK_SingleCandidate = Keysym 0xff3c
-
--- | The keysym @MultipleCandidate@.
-xK_MultipleCandidate :: Keysym
-xK_MultipleCandidate = Keysym 0xff3d
-
--- | The keysym @PreviousCandidate@.
-xK_PreviousCandidate :: Keysym
-xK_PreviousCandidate = Keysym 0xff3e
-
--- | The keysym @Kanji@.
-xK_Kanji :: Keysym
-xK_Kanji = Keysym 0xff21
-
--- | The keysym @Muhenkan@.
-xK_Muhenkan :: Keysym
-xK_Muhenkan = Keysym 0xff22
-
--- | The keysym @Henkan_Mode@.
-xK_Henkan_Mode :: Keysym
-xK_Henkan_Mode = Keysym 0xff23
-
--- | The keysym @Henkan@.
-xK_Henkan :: Keysym
-xK_Henkan = Keysym 0xff23
-
--- | The keysym @Romaji@.
-xK_Romaji :: Keysym
-xK_Romaji = Keysym 0xff24
-
--- | The keysym @Hiragana@.
-xK_Hiragana :: Keysym
-xK_Hiragana = Keysym 0xff25
-
--- | The keysym @Katakana@.
-xK_Katakana :: Keysym
-xK_Katakana = Keysym 0xff26
-
--- | The keysym @Hiragana_Katakana@.
-xK_Hiragana_Katakana :: Keysym
-xK_Hiragana_Katakana = Keysym 0xff27
-
--- | The keysym @Zenkaku@.
-xK_Zenkaku :: Keysym
-xK_Zenkaku = Keysym 0xff28
-
--- | The keysym @Hankaku@.
-xK_Hankaku :: Keysym
-xK_Hankaku = Keysym 0xff29
-
--- | The keysym @Zenkaku_Hankaku@.
-xK_Zenkaku_Hankaku :: Keysym
-xK_Zenkaku_Hankaku = Keysym 0xff2a
-
--- | The keysym @Touroku@.
-xK_Touroku :: Keysym
-xK_Touroku = Keysym 0xff2b
-
--- | The keysym @Massyo@.
-xK_Massyo :: Keysym
-xK_Massyo = Keysym 0xff2c
-
--- | The keysym @Kana_Lock@.
-xK_Kana_Lock :: Keysym
-xK_Kana_Lock = Keysym 0xff2d
-
--- | The keysym @Kana_Shift@.
-xK_Kana_Shift :: Keysym
-xK_Kana_Shift = Keysym 0xff2e
-
--- | The keysym @Eisu_Shift@.
-xK_Eisu_Shift :: Keysym
-xK_Eisu_Shift = Keysym 0xff2f
-
--- | The keysym @Eisu_toggle@.
-xK_Eisu_toggle :: Keysym
-xK_Eisu_toggle = Keysym 0xff30
-
--- | The keysym @Kanji_Bangou@.
-xK_Kanji_Bangou :: Keysym
-xK_Kanji_Bangou = Keysym 0xff37
-
--- | The keysym @Zen_Koho@.
-xK_Zen_Koho :: Keysym
-xK_Zen_Koho = Keysym 0xff3d
-
--- | The keysym @Mae_Koho@.
-xK_Mae_Koho :: Keysym
-xK_Mae_Koho = Keysym 0xff3e
-
--- | The keysym @Home@.
-xK_Home :: Keysym
-xK_Home = Keysym 0xff50
-
--- | The keysym @Left@.
-xK_Left :: Keysym
-xK_Left = Keysym 0xff51
-
--- | The keysym @Up@.
-xK_Up :: Keysym
-xK_Up = Keysym 0xff52
-
--- | The keysym @Right@.
-xK_Right :: Keysym
-xK_Right = Keysym 0xff53
-
--- | The keysym @Down@.
-xK_Down :: Keysym
-xK_Down = Keysym 0xff54
-
--- | The keysym @Prior@.
-xK_Prior :: Keysym
-xK_Prior = Keysym 0xff55
-
--- | The keysym @Page_Up@.
-xK_Page_Up :: Keysym
-xK_Page_Up = Keysym 0xff55
-
--- | The keysym @Next@.
-xK_Next :: Keysym
-xK_Next = Keysym 0xff56
-
--- | The keysym @Page_Down@.
-xK_Page_Down :: Keysym
-xK_Page_Down = Keysym 0xff56
-
--- | The keysym @End@.
-xK_End :: Keysym
-xK_End = Keysym 0xff57
-
--- | The keysym @Begin@.
-xK_Begin :: Keysym
-xK_Begin = Keysym 0xff58
-
--- | The keysym @Select@.
-xK_Select :: Keysym
-xK_Select = Keysym 0xff60
-
--- | The keysym @Print@.
-xK_Print :: Keysym
-xK_Print = Keysym 0xff61
-
--- | The keysym @Execute@.
-xK_Execute :: Keysym
-xK_Execute = Keysym 0xff62
-
--- | The keysym @Insert@.
-xK_Insert :: Keysym
-xK_Insert = Keysym 0xff63
-
--- | The keysym @Undo@.
-xK_Undo :: Keysym
-xK_Undo = Keysym 0xff65
-
--- | The keysym @Redo@.
-xK_Redo :: Keysym
-xK_Redo = Keysym 0xff66
-
--- | The keysym @Menu@.
-xK_Menu :: Keysym
-xK_Menu = Keysym 0xff67
-
--- | The keysym @Find@.
-xK_Find :: Keysym
-xK_Find = Keysym 0xff68
-
--- | The keysym @Cancel@.
-xK_Cancel :: Keysym
-xK_Cancel = Keysym 0xff69
-
--- | The keysym @Help@.
-xK_Help :: Keysym
-xK_Help = Keysym 0xff6a
-
--- | The keysym @Break@.
-xK_Break :: Keysym
-xK_Break = Keysym 0xff6b
-
--- | The keysym @ISO_Group_Shift@.
-xK_ISO_Group_Shift :: Keysym
-xK_ISO_Group_Shift = Keysym 0xff7e
-
--- | The keysym @Mode_switch@.
-xK_Mode_switch :: Keysym
-xK_Mode_switch = Keysym 0xff7e
-
--- | The keysym @script_switch@.
-xK_script_switch :: Keysym
-xK_script_switch = Keysym 0xff7e
-
--- | The keysym @Num_Lock@.
-xK_Num_Lock :: Keysym
-xK_Num_Lock = Keysym 0xff7f
-
--- | The keysym @KP_Space@.
-xK_KP_Space :: Keysym
-xK_KP_Space = Keysym 0xff80
-
--- | The keysym @KP_Tab@.
-xK_KP_Tab :: Keysym
-xK_KP_Tab = Keysym 0xff89
-
--- | The keysym @KP_Enter@.
-xK_KP_Enter :: Keysym
-xK_KP_Enter = Keysym 0xff8d
-
--- | The keysym @KP_F1@.
-xK_KP_F1 :: Keysym
-xK_KP_F1 = Keysym 0xff91
-
--- | The keysym @KP_F2@.
-xK_KP_F2 :: Keysym
-xK_KP_F2 = Keysym 0xff92
-
--- | The keysym @KP_F3@.
-xK_KP_F3 :: Keysym
-xK_KP_F3 = Keysym 0xff93
-
--- | The keysym @KP_F4@.
-xK_KP_F4 :: Keysym
-xK_KP_F4 = Keysym 0xff94
-
--- | The keysym @KP_Home@.
-xK_KP_Home :: Keysym
-xK_KP_Home = Keysym 0xff95
-
--- | The keysym @KP_Left@.
-xK_KP_Left :: Keysym
-xK_KP_Left = Keysym 0xff96
-
--- | The keysym @KP_Up@.
-xK_KP_Up :: Keysym
-xK_KP_Up = Keysym 0xff97
-
--- | The keysym @KP_Right@.
-xK_KP_Right :: Keysym
-xK_KP_Right = Keysym 0xff98
-
--- | The keysym @KP_Down@.
-xK_KP_Down :: Keysym
-xK_KP_Down = Keysym 0xff99
-
--- | The keysym @KP_Prior@.
-xK_KP_Prior :: Keysym
-xK_KP_Prior = Keysym 0xff9a
-
--- | The keysym @KP_Page_Up@.
-xK_KP_Page_Up :: Keysym
-xK_KP_Page_Up = Keysym 0xff9a
-
--- | The keysym @KP_Next@.
-xK_KP_Next :: Keysym
-xK_KP_Next = Keysym 0xff9b
-
--- | The keysym @KP_Page_Down@.
-xK_KP_Page_Down :: Keysym
-xK_KP_Page_Down = Keysym 0xff9b
-
--- | The keysym @KP_End@.
-xK_KP_End :: Keysym
-xK_KP_End = Keysym 0xff9c
-
--- | The keysym @KP_Begin@.
-xK_KP_Begin :: Keysym
-xK_KP_Begin = Keysym 0xff9d
-
--- | The keysym @KP_Insert@.
-xK_KP_Insert :: Keysym
-xK_KP_Insert = Keysym 0xff9e
-
--- | The keysym @KP_Delete@.
-xK_KP_Delete :: Keysym
-xK_KP_Delete = Keysym 0xff9f
-
--- | The keysym @KP_Equal@.
-xK_KP_Equal :: Keysym
-xK_KP_Equal = Keysym 0xffbd
-
--- | The keysym @KP_Multiply@.
-xK_KP_Multiply :: Keysym
-xK_KP_Multiply = Keysym 0xffaa
-
--- | The keysym @KP_Add@.
-xK_KP_Add :: Keysym
-xK_KP_Add = Keysym 0xffab
-
--- | The keysym @KP_Separator@.
-xK_KP_Separator :: Keysym
-xK_KP_Separator = Keysym 0xffac
-
--- | The keysym @KP_Subtract@.
-xK_KP_Subtract :: Keysym
-xK_KP_Subtract = Keysym 0xffad
-
--- | The keysym @KP_Decimal@.
-xK_KP_Decimal :: Keysym
-xK_KP_Decimal = Keysym 0xffae
-
--- | The keysym @KP_Divide@.
-xK_KP_Divide :: Keysym
-xK_KP_Divide = Keysym 0xffaf
-
--- | The keysym @KP_0@.
-xK_KP_0 :: Keysym
-xK_KP_0 = Keysym 0xffb0
-
--- | The keysym @KP_1@.
-xK_KP_1 :: Keysym
-xK_KP_1 = Keysym 0xffb1
-
--- | The keysym @KP_2@.
-xK_KP_2 :: Keysym
-xK_KP_2 = Keysym 0xffb2
-
--- | The keysym @KP_3@.
-xK_KP_3 :: Keysym
-xK_KP_3 = Keysym 0xffb3
-
--- | The keysym @KP_4@.
-xK_KP_4 :: Keysym
-xK_KP_4 = Keysym 0xffb4
-
--- | The keysym @KP_5@.
-xK_KP_5 :: Keysym
-xK_KP_5 = Keysym 0xffb5
-
--- | The keysym @KP_6@.
-xK_KP_6 :: Keysym
-xK_KP_6 = Keysym 0xffb6
-
--- | The keysym @KP_7@.
-xK_KP_7 :: Keysym
-xK_KP_7 = Keysym 0xffb7
-
--- | The keysym @KP_8@.
-xK_KP_8 :: Keysym
-xK_KP_8 = Keysym 0xffb8
-
--- | The keysym @KP_9@.
-xK_KP_9 :: Keysym
-xK_KP_9 = Keysym 0xffb9
-
--- | The keysym @F1@.
-xK_F1 :: Keysym
-xK_F1 = Keysym 0xffbe
-
--- | The keysym @F2@.
-xK_F2 :: Keysym
-xK_F2 = Keysym 0xffbf
-
--- | The keysym @F3@.
-xK_F3 :: Keysym
-xK_F3 = Keysym 0xffc0
-
--- | The keysym @F4@.
-xK_F4 :: Keysym
-xK_F4 = Keysym 0xffc1
-
--- | The keysym @F5@.
-xK_F5 :: Keysym
-xK_F5 = Keysym 0xffc2
-
--- | The keysym @F6@.
-xK_F6 :: Keysym
-xK_F6 = Keysym 0xffc3
-
--- | The keysym @F7@.
-xK_F7 :: Keysym
-xK_F7 = Keysym 0xffc4
-
--- | The keysym @F8@.
-xK_F8 :: Keysym
-xK_F8 = Keysym 0xffc5
-
--- | The keysym @F9@.
-xK_F9 :: Keysym
-xK_F9 = Keysym 0xffc6
-
--- | The keysym @F10@.
-xK_F10 :: Keysym
-xK_F10 = Keysym 0xffc7
-
--- | The keysym @F11@.
-xK_F11 :: Keysym
-xK_F11 = Keysym 0xffc8
-
--- | The keysym @L1@.
-xK_L1 :: Keysym
-xK_L1 = Keysym 0xffc8
-
--- | The keysym @F12@.
-xK_F12 :: Keysym
-xK_F12 = Keysym 0xffc9
-
--- | The keysym @L2@.
-xK_L2 :: Keysym
-xK_L2 = Keysym 0xffc9
-
--- | The keysym @F13@.
-xK_F13 :: Keysym
-xK_F13 = Keysym 0xffca
-
--- | The keysym @L3@.
-xK_L3 :: Keysym
-xK_L3 = Keysym 0xffca
-
--- | The keysym @F14@.
-xK_F14 :: Keysym
-xK_F14 = Keysym 0xffcb
-
--- | The keysym @L4@.
-xK_L4 :: Keysym
-xK_L4 = Keysym 0xffcb
-
--- | The keysym @F15@.
-xK_F15 :: Keysym
-xK_F15 = Keysym 0xffcc
-
--- | The keysym @L5@.
-xK_L5 :: Keysym
-xK_L5 = Keysym 0xffcc
-
--- | The keysym @F16@.
-xK_F16 :: Keysym
-xK_F16 = Keysym 0xffcd
-
--- | The keysym @L6@.
-xK_L6 :: Keysym
-xK_L6 = Keysym 0xffcd
-
--- | The keysym @F17@.
-xK_F17 :: Keysym
-xK_F17 = Keysym 0xffce
-
--- | The keysym @L7@.
-xK_L7 :: Keysym
-xK_L7 = Keysym 0xffce
-
--- | The keysym @F18@.
-xK_F18 :: Keysym
-xK_F18 = Keysym 0xffcf
-
--- | The keysym @L8@.
-xK_L8 :: Keysym
-xK_L8 = Keysym 0xffcf
-
--- | The keysym @F19@.
-xK_F19 :: Keysym
-xK_F19 = Keysym 0xffd0
-
--- | The keysym @L9@.
-xK_L9 :: Keysym
-xK_L9 = Keysym 0xffd0
-
--- | The keysym @F20@.
-xK_F20 :: Keysym
-xK_F20 = Keysym 0xffd1
-
--- | The keysym @L10@.
-xK_L10 :: Keysym
-xK_L10 = Keysym 0xffd1
-
--- | The keysym @F21@.
-xK_F21 :: Keysym
-xK_F21 = Keysym 0xffd2
-
--- | The keysym @R1@.
-xK_R1 :: Keysym
-xK_R1 = Keysym 0xffd2
-
--- | The keysym @F22@.
-xK_F22 :: Keysym
-xK_F22 = Keysym 0xffd3
-
--- | The keysym @R2@.
-xK_R2 :: Keysym
-xK_R2 = Keysym 0xffd3
-
--- | The keysym @F23@.
-xK_F23 :: Keysym
-xK_F23 = Keysym 0xffd4
-
--- | The keysym @R3@.
-xK_R3 :: Keysym
-xK_R3 = Keysym 0xffd4
-
--- | The keysym @F24@.
-xK_F24 :: Keysym
-xK_F24 = Keysym 0xffd5
-
--- | The keysym @R4@.
-xK_R4 :: Keysym
-xK_R4 = Keysym 0xffd5
-
--- | The keysym @F25@.
-xK_F25 :: Keysym
-xK_F25 = Keysym 0xffd6
-
--- | The keysym @R5@.
-xK_R5 :: Keysym
-xK_R5 = Keysym 0xffd6
-
--- | The keysym @F26@.
-xK_F26 :: Keysym
-xK_F26 = Keysym 0xffd7
-
--- | The keysym @R6@.
-xK_R6 :: Keysym
-xK_R6 = Keysym 0xffd7
-
--- | The keysym @F27@.
-xK_F27 :: Keysym
-xK_F27 = Keysym 0xffd8
-
--- | The keysym @R7@.
-xK_R7 :: Keysym
-xK_R7 = Keysym 0xffd8
-
--- | The keysym @F28@.
-xK_F28 :: Keysym
-xK_F28 = Keysym 0xffd9
-
--- | The keysym @R8@.
-xK_R8 :: Keysym
-xK_R8 = Keysym 0xffd9
-
--- | The keysym @F29@.
-xK_F29 :: Keysym
-xK_F29 = Keysym 0xffda
-
--- | The keysym @R9@.
-xK_R9 :: Keysym
-xK_R9 = Keysym 0xffda
-
--- | The keysym @F30@.
-xK_F30 :: Keysym
-xK_F30 = Keysym 0xffdb
-
--- | The keysym @R10@.
-xK_R10 :: Keysym
-xK_R10 = Keysym 0xffdb
-
--- | The keysym @F31@.
-xK_F31 :: Keysym
-xK_F31 = Keysym 0xffdc
-
--- | The keysym @R11@.
-xK_R11 :: Keysym
-xK_R11 = Keysym 0xffdc
-
--- | The keysym @F32@.
-xK_F32 :: Keysym
-xK_F32 = Keysym 0xffdd
-
--- | The keysym @R12@.
-xK_R12 :: Keysym
-xK_R12 = Keysym 0xffdd
-
--- | The keysym @F33@.
-xK_F33 :: Keysym
-xK_F33 = Keysym 0xffde
-
--- | The keysym @R13@.
-xK_R13 :: Keysym
-xK_R13 = Keysym 0xffde
-
--- | The keysym @F34@.
-xK_F34 :: Keysym
-xK_F34 = Keysym 0xffdf
-
--- | The keysym @R14@.
-xK_R14 :: Keysym
-xK_R14 = Keysym 0xffdf
-
--- | The keysym @F35@.
-xK_F35 :: Keysym
-xK_F35 = Keysym 0xffe0
-
--- | The keysym @R15@.
-xK_R15 :: Keysym
-xK_R15 = Keysym 0xffe0
-
--- | The keysym @Shift_L@.
-xK_Shift_L :: Keysym
-xK_Shift_L = Keysym 0xffe1
-
--- | The keysym @Shift_R@.
-xK_Shift_R :: Keysym
-xK_Shift_R = Keysym 0xffe2
-
--- | The keysym @Control_L@.
-xK_Control_L :: Keysym
-xK_Control_L = Keysym 0xffe3
-
--- | The keysym @Control_R@.
-xK_Control_R :: Keysym
-xK_Control_R = Keysym 0xffe4
-
--- | The keysym @Caps_Lock@.
-xK_Caps_Lock :: Keysym
-xK_Caps_Lock = Keysym 0xffe5
-
--- | The keysym @Shift_Lock@.
-xK_Shift_Lock :: Keysym
-xK_Shift_Lock = Keysym 0xffe6
-
--- | The keysym @Meta_L@.
-xK_Meta_L :: Keysym
-xK_Meta_L = Keysym 0xffe7
-
--- | The keysym @Meta_R@.
-xK_Meta_R :: Keysym
-xK_Meta_R = Keysym 0xffe8
-
--- | The keysym @Alt_L@.
-xK_Alt_L :: Keysym
-xK_Alt_L = Keysym 0xffe9
-
--- | The keysym @Alt_R@.
-xK_Alt_R :: Keysym
-xK_Alt_R = Keysym 0xffea
-
--- | The keysym @Super_L@.
-xK_Super_L :: Keysym
-xK_Super_L = Keysym 0xffeb
-
--- | The keysym @Super_R@.
-xK_Super_R :: Keysym
-xK_Super_R = Keysym 0xffec
-
--- | The keysym @Hyper_L@.
-xK_Hyper_L :: Keysym
-xK_Hyper_L = Keysym 0xffed
-
--- | The keysym @Hyper_R@.
-xK_Hyper_R :: Keysym
-xK_Hyper_R = Keysym 0xffee
-
--- | The keysym @ISO_Lock@.
-xK_ISO_Lock :: Keysym
-xK_ISO_Lock = Keysym 0xfe01
-
--- | The keysym @ISO_Level2_Latch@.
-xK_ISO_Level2_Latch :: Keysym
-xK_ISO_Level2_Latch = Keysym 0xfe02
-
--- | The keysym @ISO_Level3_Shift@.
-xK_ISO_Level3_Shift :: Keysym
-xK_ISO_Level3_Shift = Keysym 0xfe03
-
--- | The keysym @ISO_Level3_Latch@.
-xK_ISO_Level3_Latch :: Keysym
-xK_ISO_Level3_Latch = Keysym 0xfe04
-
--- | The keysym @ISO_Level3_Lock@.
-xK_ISO_Level3_Lock :: Keysym
-xK_ISO_Level3_Lock = Keysym 0xfe05
-
--- | The keysym @ISO_Level5_Shift@.
-xK_ISO_Level5_Shift :: Keysym
-xK_ISO_Level5_Shift = Keysym 0xfe11
-
--- | The keysym @ISO_Level5_Latch@.
-xK_ISO_Level5_Latch :: Keysym
-xK_ISO_Level5_Latch = Keysym 0xfe12
-
--- | The keysym @ISO_Level5_Lock@.
-xK_ISO_Level5_Lock :: Keysym
-xK_ISO_Level5_Lock = Keysym 0xfe13
-
--- | The keysym @ISO_Group_Latch@.
-xK_ISO_Group_Latch :: Keysym
-xK_ISO_Group_Latch = Keysym 0xfe06
-
--- | The keysym @ISO_Group_Lock@.
-xK_ISO_Group_Lock :: Keysym
-xK_ISO_Group_Lock = Keysym 0xfe07
-
--- | The keysym @ISO_Next_Group@.
-xK_ISO_Next_Group :: Keysym
-xK_ISO_Next_Group = Keysym 0xfe08
-
--- | The keysym @ISO_Next_Group_Lock@.
-xK_ISO_Next_Group_Lock :: Keysym
-xK_ISO_Next_Group_Lock = Keysym 0xfe09
-
--- | The keysym @ISO_Prev_Group@.
-xK_ISO_Prev_Group :: Keysym
-xK_ISO_Prev_Group = Keysym 0xfe0a
-
--- | The keysym @ISO_Prev_Group_Lock@.
-xK_ISO_Prev_Group_Lock :: Keysym
-xK_ISO_Prev_Group_Lock = Keysym 0xfe0b
-
--- | The keysym @ISO_First_Group@.
-xK_ISO_First_Group :: Keysym
-xK_ISO_First_Group = Keysym 0xfe0c
-
--- | The keysym @ISO_First_Group_Lock@.
-xK_ISO_First_Group_Lock :: Keysym
-xK_ISO_First_Group_Lock = Keysym 0xfe0d
-
--- | The keysym @ISO_Last_Group@.
-xK_ISO_Last_Group :: Keysym
-xK_ISO_Last_Group = Keysym 0xfe0e
-
--- | The keysym @ISO_Last_Group_Lock@.
-xK_ISO_Last_Group_Lock :: Keysym
-xK_ISO_Last_Group_Lock = Keysym 0xfe0f
-
--- | The keysym @ISO_Left_Tab@.
-xK_ISO_Left_Tab :: Keysym
-xK_ISO_Left_Tab = Keysym 0xfe20
-
--- | The keysym @ISO_Move_Line_Up@.
-xK_ISO_Move_Line_Up :: Keysym
-xK_ISO_Move_Line_Up = Keysym 0xfe21
-
--- | The keysym @ISO_Move_Line_Down@.
-xK_ISO_Move_Line_Down :: Keysym
-xK_ISO_Move_Line_Down = Keysym 0xfe22
-
--- | The keysym @ISO_Partial_Line_Up@.
-xK_ISO_Partial_Line_Up :: Keysym
-xK_ISO_Partial_Line_Up = Keysym 0xfe23
-
--- | The keysym @ISO_Partial_Line_Down@.
-xK_ISO_Partial_Line_Down :: Keysym
-xK_ISO_Partial_Line_Down = Keysym 0xfe24
-
--- | The keysym @ISO_Partial_Space_Left@.
-xK_ISO_Partial_Space_Left :: Keysym
-xK_ISO_Partial_Space_Left = Keysym 0xfe25
-
--- | The keysym @ISO_Partial_Space_Right@.
-xK_ISO_Partial_Space_Right :: Keysym
-xK_ISO_Partial_Space_Right = Keysym 0xfe26
-
--- | The keysym @ISO_Set_Margin_Left@.
-xK_ISO_Set_Margin_Left :: Keysym
-xK_ISO_Set_Margin_Left = Keysym 0xfe27
-
--- | The keysym @ISO_Set_Margin_Right@.
-xK_ISO_Set_Margin_Right :: Keysym
-xK_ISO_Set_Margin_Right = Keysym 0xfe28
-
--- | The keysym @ISO_Release_Margin_Left@.
-xK_ISO_Release_Margin_Left :: Keysym
-xK_ISO_Release_Margin_Left = Keysym 0xfe29
-
--- | The keysym @ISO_Release_Margin_Right@.
-xK_ISO_Release_Margin_Right :: Keysym
-xK_ISO_Release_Margin_Right = Keysym 0xfe2a
-
--- | The keysym @ISO_Release_Both_Margins@.
-xK_ISO_Release_Both_Margins :: Keysym
-xK_ISO_Release_Both_Margins = Keysym 0xfe2b
-
--- | The keysym @ISO_Fast_Cursor_Left@.
-xK_ISO_Fast_Cursor_Left :: Keysym
-xK_ISO_Fast_Cursor_Left = Keysym 0xfe2c
-
--- | The keysym @ISO_Fast_Cursor_Right@.
-xK_ISO_Fast_Cursor_Right :: Keysym
-xK_ISO_Fast_Cursor_Right = Keysym 0xfe2d
-
--- | The keysym @ISO_Fast_Cursor_Up@.
-xK_ISO_Fast_Cursor_Up :: Keysym
-xK_ISO_Fast_Cursor_Up = Keysym 0xfe2e
-
--- | The keysym @ISO_Fast_Cursor_Down@.
-xK_ISO_Fast_Cursor_Down :: Keysym
-xK_ISO_Fast_Cursor_Down = Keysym 0xfe2f
-
--- | The keysym @ISO_Continuous_Underline@.
-xK_ISO_Continuous_Underline :: Keysym
-xK_ISO_Continuous_Underline = Keysym 0xfe30
-
--- | The keysym @ISO_Discontinuous_Underline@.
-xK_ISO_Discontinuous_Underline :: Keysym
-xK_ISO_Discontinuous_Underline = Keysym 0xfe31
-
--- | The keysym @ISO_Emphasize@.
-xK_ISO_Emphasize :: Keysym
-xK_ISO_Emphasize = Keysym 0xfe32
-
--- | The keysym @ISO_Center_Object@.
-xK_ISO_Center_Object :: Keysym
-xK_ISO_Center_Object = Keysym 0xfe33
-
--- | The keysym @ISO_Enter@.
-xK_ISO_Enter :: Keysym
-xK_ISO_Enter = Keysym 0xfe34
-
--- | The keysym @dead_grave@.
-xK_dead_grave :: Keysym
-xK_dead_grave = Keysym 0xfe50
-
--- | The keysym @dead_acute@.
-xK_dead_acute :: Keysym
-xK_dead_acute = Keysym 0xfe51
-
--- | The keysym @dead_circumflex@.
-xK_dead_circumflex :: Keysym
-xK_dead_circumflex = Keysym 0xfe52
-
--- | The keysym @dead_tilde@.
-xK_dead_tilde :: Keysym
-xK_dead_tilde = Keysym 0xfe53
-
--- | The keysym @dead_perispomeni@.
-xK_dead_perispomeni :: Keysym
-xK_dead_perispomeni = Keysym 0xfe53
-
--- | The keysym @dead_macron@.
-xK_dead_macron :: Keysym
-xK_dead_macron = Keysym 0xfe54
-
--- | The keysym @dead_breve@.
-xK_dead_breve :: Keysym
-xK_dead_breve = Keysym 0xfe55
-
--- | The keysym @dead_abovedot@.
-xK_dead_abovedot :: Keysym
-xK_dead_abovedot = Keysym 0xfe56
-
--- | The keysym @dead_diaeresis@.
-xK_dead_diaeresis :: Keysym
-xK_dead_diaeresis = Keysym 0xfe57
-
--- | The keysym @dead_abovering@.
-xK_dead_abovering :: Keysym
-xK_dead_abovering = Keysym 0xfe58
-
--- | The keysym @dead_doubleacute@.
-xK_dead_doubleacute :: Keysym
-xK_dead_doubleacute = Keysym 0xfe59
-
--- | The keysym @dead_caron@.
-xK_dead_caron :: Keysym
-xK_dead_caron = Keysym 0xfe5a
-
--- | The keysym @dead_cedilla@.
-xK_dead_cedilla :: Keysym
-xK_dead_cedilla = Keysym 0xfe5b
-
--- | The keysym @dead_ogonek@.
-xK_dead_ogonek :: Keysym
-xK_dead_ogonek = Keysym 0xfe5c
-
--- | The keysym @dead_iota@.
-xK_dead_iota :: Keysym
-xK_dead_iota = Keysym 0xfe5d
-
--- | The keysym @dead_voiced_sound@.
-xK_dead_voiced_sound :: Keysym
-xK_dead_voiced_sound = Keysym 0xfe5e
-
--- | The keysym @dead_semivoiced_sound@.
-xK_dead_semivoiced_sound :: Keysym
-xK_dead_semivoiced_sound = Keysym 0xfe5f
-
--- | The keysym @dead_belowdot@.
-xK_dead_belowdot :: Keysym
-xK_dead_belowdot = Keysym 0xfe60
-
--- | The keysym @dead_hook@.
-xK_dead_hook :: Keysym
-xK_dead_hook = Keysym 0xfe61
-
--- | The keysym @dead_horn@.
-xK_dead_horn :: Keysym
-xK_dead_horn = Keysym 0xfe62
-
--- | The keysym @dead_stroke@.
-xK_dead_stroke :: Keysym
-xK_dead_stroke = Keysym 0xfe63
-
--- | The keysym @dead_abovecomma@.
-xK_dead_abovecomma :: Keysym
-xK_dead_abovecomma = Keysym 0xfe64
-
--- | The keysym @dead_psili@.
-xK_dead_psili :: Keysym
-xK_dead_psili = Keysym 0xfe64
-
--- | The keysym @dead_abovereversedcomma@.
-xK_dead_abovereversedcomma :: Keysym
-xK_dead_abovereversedcomma = Keysym 0xfe65
-
--- | The keysym @dead_dasia@.
-xK_dead_dasia :: Keysym
-xK_dead_dasia = Keysym 0xfe65
-
--- | The keysym @dead_doublegrave@.
-xK_dead_doublegrave :: Keysym
-xK_dead_doublegrave = Keysym 0xfe66
-
--- | The keysym @dead_belowring@.
-xK_dead_belowring :: Keysym
-xK_dead_belowring = Keysym 0xfe67
-
--- | The keysym @dead_belowmacron@.
-xK_dead_belowmacron :: Keysym
-xK_dead_belowmacron = Keysym 0xfe68
-
--- | The keysym @dead_belowcircumflex@.
-xK_dead_belowcircumflex :: Keysym
-xK_dead_belowcircumflex = Keysym 0xfe69
-
--- | The keysym @dead_belowtilde@.
-xK_dead_belowtilde :: Keysym
-xK_dead_belowtilde = Keysym 0xfe6a
-
--- | The keysym @dead_belowbreve@.
-xK_dead_belowbreve :: Keysym
-xK_dead_belowbreve = Keysym 0xfe6b
-
--- | The keysym @dead_belowdiaeresis@.
-xK_dead_belowdiaeresis :: Keysym
-xK_dead_belowdiaeresis = Keysym 0xfe6c
-
--- | The keysym @dead_invertedbreve@.
-xK_dead_invertedbreve :: Keysym
-xK_dead_invertedbreve = Keysym 0xfe6d
-
--- | The keysym @dead_belowcomma@.
-xK_dead_belowcomma :: Keysym
-xK_dead_belowcomma = Keysym 0xfe6e
-
--- | The keysym @dead_currency@.
-xK_dead_currency :: Keysym
-xK_dead_currency = Keysym 0xfe6f
-
--- | The keysym @dead_lowline@.
-xK_dead_lowline :: Keysym
-xK_dead_lowline = Keysym 0xfe90
-
--- | The keysym @dead_aboveverticalline@.
-xK_dead_aboveverticalline :: Keysym
-xK_dead_aboveverticalline = Keysym 0xfe91
-
--- | The keysym @dead_belowverticalline@.
-xK_dead_belowverticalline :: Keysym
-xK_dead_belowverticalline = Keysym 0xfe92
-
--- | The keysym @dead_longsolidusoverlay@.
-xK_dead_longsolidusoverlay :: Keysym
-xK_dead_longsolidusoverlay = Keysym 0xfe93
-
--- | The keysym @dead_a@.
-xK_dead_a :: Keysym
-xK_dead_a = Keysym 0xfe80
-
--- | The keysym @dead_A@.
-xK_dead_A :: Keysym
-xK_dead_A = Keysym 0xfe81
-
--- | The keysym @dead_e@.
-xK_dead_e :: Keysym
-xK_dead_e = Keysym 0xfe82
-
--- | The keysym @dead_E@.
-xK_dead_E :: Keysym
-xK_dead_E = Keysym 0xfe83
-
--- | The keysym @dead_i@.
-xK_dead_i :: Keysym
-xK_dead_i = Keysym 0xfe84
-
--- | The keysym @dead_I@.
-xK_dead_I :: Keysym
-xK_dead_I = Keysym 0xfe85
-
--- | The keysym @dead_o@.
-xK_dead_o :: Keysym
-xK_dead_o = Keysym 0xfe86
-
--- | The keysym @dead_O@.
-xK_dead_O :: Keysym
-xK_dead_O = Keysym 0xfe87
-
--- | The keysym @dead_u@.
-xK_dead_u :: Keysym
-xK_dead_u = Keysym 0xfe88
-
--- | The keysym @dead_U@.
-xK_dead_U :: Keysym
-xK_dead_U = Keysym 0xfe89
-
--- | The keysym @dead_small_schwa@.
-xK_dead_small_schwa :: Keysym
-xK_dead_small_schwa = Keysym 0xfe8a
-
--- | The keysym @dead_schwa@.
-xK_dead_schwa :: Keysym
-xK_dead_schwa = Keysym 0xfe8a
-
--- | The keysym @dead_capital_schwa@.
-xK_dead_capital_schwa :: Keysym
-xK_dead_capital_schwa = Keysym 0xfe8b
-
--- | The keysym @dead_SCHWA@.
-xK_dead_SCHWA :: Keysym
-xK_dead_SCHWA = Keysym 0xfe8b
-
--- | The keysym @dead_greek@.
-xK_dead_greek :: Keysym
-xK_dead_greek = Keysym 0xfe8c
-
--- | The keysym @dead_hamza@.
-xK_dead_hamza :: Keysym
-xK_dead_hamza = Keysym 0xfe8d
-
--- | The keysym @dead_apostrophe@.
-xK_dead_apostrophe :: Keysym
-xK_dead_apostrophe = Keysym 0xfe8e
-
--- | The keysym @First_Virtual_Screen@.
-xK_First_Virtual_Screen :: Keysym
-xK_First_Virtual_Screen = Keysym 0xfed0
-
--- | The keysym @Prev_Virtual_Screen@.
-xK_Prev_Virtual_Screen :: Keysym
-xK_Prev_Virtual_Screen = Keysym 0xfed1
-
--- | The keysym @Next_Virtual_Screen@.
-xK_Next_Virtual_Screen :: Keysym
-xK_Next_Virtual_Screen = Keysym 0xfed2
-
--- | The keysym @Last_Virtual_Screen@.
-xK_Last_Virtual_Screen :: Keysym
-xK_Last_Virtual_Screen = Keysym 0xfed4
-
--- | The keysym @Terminate_Server@.
-xK_Terminate_Server :: Keysym
-xK_Terminate_Server = Keysym 0xfed5
-
--- | The keysym @AccessX_Enable@.
-xK_AccessX_Enable :: Keysym
-xK_AccessX_Enable = Keysym 0xfe70
-
--- | The keysym @AccessX_Feedback_Enable@.
-xK_AccessX_Feedback_Enable :: Keysym
-xK_AccessX_Feedback_Enable = Keysym 0xfe71
-
--- | The keysym @RepeatKeys_Enable@.
-xK_RepeatKeys_Enable :: Keysym
-xK_RepeatKeys_Enable = Keysym 0xfe72
-
--- | The keysym @SlowKeys_Enable@.
-xK_SlowKeys_Enable :: Keysym
-xK_SlowKeys_Enable = Keysym 0xfe73
-
--- | The keysym @BounceKeys_Enable@.
-xK_BounceKeys_Enable :: Keysym
-xK_BounceKeys_Enable = Keysym 0xfe74
-
--- | The keysym @StickyKeys_Enable@.
-xK_StickyKeys_Enable :: Keysym
-xK_StickyKeys_Enable = Keysym 0xfe75
-
--- | The keysym @MouseKeys_Enable@.
-xK_MouseKeys_Enable :: Keysym
-xK_MouseKeys_Enable = Keysym 0xfe76
-
--- | The keysym @MouseKeys_Accel_Enable@.
-xK_MouseKeys_Accel_Enable :: Keysym
-xK_MouseKeys_Accel_Enable = Keysym 0xfe77
-
--- | The keysym @Overlay1_Enable@.
-xK_Overlay1_Enable :: Keysym
-xK_Overlay1_Enable = Keysym 0xfe78
-
--- | The keysym @Overlay2_Enable@.
-xK_Overlay2_Enable :: Keysym
-xK_Overlay2_Enable = Keysym 0xfe79
-
--- | The keysym @AudibleBell_Enable@.
-xK_AudibleBell_Enable :: Keysym
-xK_AudibleBell_Enable = Keysym 0xfe7a
-
--- | The keysym @Pointer_Left@.
-xK_Pointer_Left :: Keysym
-xK_Pointer_Left = Keysym 0xfee0
-
--- | The keysym @Pointer_Right@.
-xK_Pointer_Right :: Keysym
-xK_Pointer_Right = Keysym 0xfee1
-
--- | The keysym @Pointer_Up@.
-xK_Pointer_Up :: Keysym
-xK_Pointer_Up = Keysym 0xfee2
-
--- | The keysym @Pointer_Down@.
-xK_Pointer_Down :: Keysym
-xK_Pointer_Down = Keysym 0xfee3
-
--- | The keysym @Pointer_UpLeft@.
-xK_Pointer_UpLeft :: Keysym
-xK_Pointer_UpLeft = Keysym 0xfee4
-
--- | The keysym @Pointer_UpRight@.
-xK_Pointer_UpRight :: Keysym
-xK_Pointer_UpRight = Keysym 0xfee5
-
--- | The keysym @Pointer_DownLeft@.
-xK_Pointer_DownLeft :: Keysym
-xK_Pointer_DownLeft = Keysym 0xfee6
-
--- | The keysym @Pointer_DownRight@.
-xK_Pointer_DownRight :: Keysym
-xK_Pointer_DownRight = Keysym 0xfee7
-
--- | The keysym @Pointer_Button_Dflt@.
-xK_Pointer_Button_Dflt :: Keysym
-xK_Pointer_Button_Dflt = Keysym 0xfee8
-
--- | The keysym @Pointer_Button1@.
-xK_Pointer_Button1 :: Keysym
-xK_Pointer_Button1 = Keysym 0xfee9
-
--- | The keysym @Pointer_Button2@.
-xK_Pointer_Button2 :: Keysym
-xK_Pointer_Button2 = Keysym 0xfeea
-
--- | The keysym @Pointer_Button3@.
-xK_Pointer_Button3 :: Keysym
-xK_Pointer_Button3 = Keysym 0xfeeb
-
--- | The keysym @Pointer_Button4@.
-xK_Pointer_Button4 :: Keysym
-xK_Pointer_Button4 = Keysym 0xfeec
-
--- | The keysym @Pointer_Button5@.
-xK_Pointer_Button5 :: Keysym
-xK_Pointer_Button5 = Keysym 0xfeed
-
--- | The keysym @Pointer_DblClick_Dflt@.
-xK_Pointer_DblClick_Dflt :: Keysym
-xK_Pointer_DblClick_Dflt = Keysym 0xfeee
-
--- | The keysym @Pointer_DblClick1@.
-xK_Pointer_DblClick1 :: Keysym
-xK_Pointer_DblClick1 = Keysym 0xfeef
-
--- | The keysym @Pointer_DblClick2@.
-xK_Pointer_DblClick2 :: Keysym
-xK_Pointer_DblClick2 = Keysym 0xfef0
-
--- | The keysym @Pointer_DblClick3@.
-xK_Pointer_DblClick3 :: Keysym
-xK_Pointer_DblClick3 = Keysym 0xfef1
-
--- | The keysym @Pointer_DblClick4@.
-xK_Pointer_DblClick4 :: Keysym
-xK_Pointer_DblClick4 = Keysym 0xfef2
-
--- | The keysym @Pointer_DblClick5@.
-xK_Pointer_DblClick5 :: Keysym
-xK_Pointer_DblClick5 = Keysym 0xfef3
-
--- | The keysym @Pointer_Drag_Dflt@.
-xK_Pointer_Drag_Dflt :: Keysym
-xK_Pointer_Drag_Dflt = Keysym 0xfef4
-
--- | The keysym @Pointer_Drag1@.
-xK_Pointer_Drag1 :: Keysym
-xK_Pointer_Drag1 = Keysym 0xfef5
-
--- | The keysym @Pointer_Drag2@.
-xK_Pointer_Drag2 :: Keysym
-xK_Pointer_Drag2 = Keysym 0xfef6
-
--- | The keysym @Pointer_Drag3@.
-xK_Pointer_Drag3 :: Keysym
-xK_Pointer_Drag3 = Keysym 0xfef7
-
--- | The keysym @Pointer_Drag4@.
-xK_Pointer_Drag4 :: Keysym
-xK_Pointer_Drag4 = Keysym 0xfef8
-
--- | The keysym @Pointer_Drag5@.
-xK_Pointer_Drag5 :: Keysym
-xK_Pointer_Drag5 = Keysym 0xfefd
-
--- | The keysym @Pointer_EnableKeys@.
-xK_Pointer_EnableKeys :: Keysym
-xK_Pointer_EnableKeys = Keysym 0xfef9
-
--- | The keysym @Pointer_Accelerate@.
-xK_Pointer_Accelerate :: Keysym
-xK_Pointer_Accelerate = Keysym 0xfefa
-
--- | The keysym @Pointer_DfltBtnNext@.
-xK_Pointer_DfltBtnNext :: Keysym
-xK_Pointer_DfltBtnNext = Keysym 0xfefb
-
--- | The keysym @Pointer_DfltBtnPrev@.
-xK_Pointer_DfltBtnPrev :: Keysym
-xK_Pointer_DfltBtnPrev = Keysym 0xfefc
-
--- | The keysym @ch@.
-xK_ch :: Keysym
-xK_ch = Keysym 0xfea0
-
--- | The keysym @Ch@.
-xK_Ch :: Keysym
-xK_Ch = Keysym 0xfea1
-
--- | The keysym @CH@.
-xK_CH :: Keysym
-xK_CH = Keysym 0xfea2
-
--- | The keysym @c_h@.
-xK_c_h :: Keysym
-xK_c_h = Keysym 0xfea3
-
--- | The keysym @C_h@.
-xK_C_h :: Keysym
-xK_C_h = Keysym 0xfea4
-
--- | The keysym @C_H@.
-xK_C_H :: Keysym
-xK_C_H = Keysym 0xfea5
-
--- | The keysym @3270_Duplicate@.
-xK_3270_Duplicate :: Keysym
-xK_3270_Duplicate = Keysym 0xfd01
-
--- | The keysym @3270_FieldMark@.
-xK_3270_FieldMark :: Keysym
-xK_3270_FieldMark = Keysym 0xfd02
-
--- | The keysym @3270_Right2@.
-xK_3270_Right2 :: Keysym
-xK_3270_Right2 = Keysym 0xfd03
-
--- | The keysym @3270_Left2@.
-xK_3270_Left2 :: Keysym
-xK_3270_Left2 = Keysym 0xfd04
-
--- | The keysym @3270_BackTab@.
-xK_3270_BackTab :: Keysym
-xK_3270_BackTab = Keysym 0xfd05
-
--- | The keysym @3270_EraseEOF@.
-xK_3270_EraseEOF :: Keysym
-xK_3270_EraseEOF = Keysym 0xfd06
-
--- | The keysym @3270_EraseInput@.
-xK_3270_EraseInput :: Keysym
-xK_3270_EraseInput = Keysym 0xfd07
-
--- | The keysym @3270_Reset@.
-xK_3270_Reset :: Keysym
-xK_3270_Reset = Keysym 0xfd08
-
--- | The keysym @3270_Quit@.
-xK_3270_Quit :: Keysym
-xK_3270_Quit = Keysym 0xfd09
-
--- | The keysym @3270_PA1@.
-xK_3270_PA1 :: Keysym
-xK_3270_PA1 = Keysym 0xfd0a
-
--- | The keysym @3270_PA2@.
-xK_3270_PA2 :: Keysym
-xK_3270_PA2 = Keysym 0xfd0b
-
--- | The keysym @3270_PA3@.
-xK_3270_PA3 :: Keysym
-xK_3270_PA3 = Keysym 0xfd0c
-
--- | The keysym @3270_Test@.
-xK_3270_Test :: Keysym
-xK_3270_Test = Keysym 0xfd0d
-
--- | The keysym @3270_Attn@.
-xK_3270_Attn :: Keysym
-xK_3270_Attn = Keysym 0xfd0e
-
--- | The keysym @3270_CursorBlink@.
-xK_3270_CursorBlink :: Keysym
-xK_3270_CursorBlink = Keysym 0xfd0f
-
--- | The keysym @3270_AltCursor@.
-xK_3270_AltCursor :: Keysym
-xK_3270_AltCursor = Keysym 0xfd10
-
--- | The keysym @3270_KeyClick@.
-xK_3270_KeyClick :: Keysym
-xK_3270_KeyClick = Keysym 0xfd11
-
--- | The keysym @3270_Jump@.
-xK_3270_Jump :: Keysym
-xK_3270_Jump = Keysym 0xfd12
-
--- | The keysym @3270_Ident@.
-xK_3270_Ident :: Keysym
-xK_3270_Ident = Keysym 0xfd13
-
--- | The keysym @3270_Rule@.
-xK_3270_Rule :: Keysym
-xK_3270_Rule = Keysym 0xfd14
-
--- | The keysym @3270_Copy@.
-xK_3270_Copy :: Keysym
-xK_3270_Copy = Keysym 0xfd15
-
--- | The keysym @3270_Play@.
-xK_3270_Play :: Keysym
-xK_3270_Play = Keysym 0xfd16
-
--- | The keysym @3270_Setup@.
-xK_3270_Setup :: Keysym
-xK_3270_Setup = Keysym 0xfd17
-
--- | The keysym @3270_Record@.
-xK_3270_Record :: Keysym
-xK_3270_Record = Keysym 0xfd18
-
--- | The keysym @3270_ChangeScreen@.
-xK_3270_ChangeScreen :: Keysym
-xK_3270_ChangeScreen = Keysym 0xfd19
-
--- | The keysym @3270_DeleteWord@.
-xK_3270_DeleteWord :: Keysym
-xK_3270_DeleteWord = Keysym 0xfd1a
-
--- | The keysym @3270_ExSelect@.
-xK_3270_ExSelect :: Keysym
-xK_3270_ExSelect = Keysym 0xfd1b
-
--- | The keysym @3270_CursorSelect@.
-xK_3270_CursorSelect :: Keysym
-xK_3270_CursorSelect = Keysym 0xfd1c
-
--- | The keysym @3270_PrintScreen@.
-xK_3270_PrintScreen :: Keysym
-xK_3270_PrintScreen = Keysym 0xfd1d
-
--- | The keysym @3270_Enter@.
-xK_3270_Enter :: Keysym
-xK_3270_Enter = Keysym 0xfd1e
-
--- | The keysym @space@.
-xK_space :: Keysym
-xK_space = Keysym 0x20
-
--- | The keysym @exclam@.
-xK_exclam :: Keysym
-xK_exclam = Keysym 0x21
-
--- | The keysym @quotedbl@.
-xK_quotedbl :: Keysym
-xK_quotedbl = Keysym 0x22
-
--- | The keysym @numbersign@.
-xK_numbersign :: Keysym
-xK_numbersign = Keysym 0x23
-
--- | The keysym @dollar@.
-xK_dollar :: Keysym
-xK_dollar = Keysym 0x24
-
--- | The keysym @percent@.
-xK_percent :: Keysym
-xK_percent = Keysym 0x25
-
--- | The keysym @ampersand@.
-xK_ampersand :: Keysym
-xK_ampersand = Keysym 0x26
-
--- | The keysym @apostrophe@.
-xK_apostrophe :: Keysym
-xK_apostrophe = Keysym 0x27
-
--- | The keysym @quoteright@.
-xK_quoteright :: Keysym
-xK_quoteright = Keysym 0x27
-
--- | The keysym @parenleft@.
-xK_parenleft :: Keysym
-xK_parenleft = Keysym 0x28
-
--- | The keysym @parenright@.
-xK_parenright :: Keysym
-xK_parenright = Keysym 0x29
-
--- | The keysym @asterisk@.
-xK_asterisk :: Keysym
-xK_asterisk = Keysym 0x2a
-
--- | The keysym @plus@.
-xK_plus :: Keysym
-xK_plus = Keysym 0x2b
-
--- | The keysym @comma@.
-xK_comma :: Keysym
-xK_comma = Keysym 0x2c
-
--- | The keysym @minus@.
-xK_minus :: Keysym
-xK_minus = Keysym 0x2d
-
--- | The keysym @period@.
-xK_period :: Keysym
-xK_period = Keysym 0x2e
-
--- | The keysym @slash@.
-xK_slash :: Keysym
-xK_slash = Keysym 0x2f
-
--- | The keysym @0@.
-xK_0 :: Keysym
-xK_0 = Keysym 0x30
-
--- | The keysym @1@.
-xK_1 :: Keysym
-xK_1 = Keysym 0x31
-
--- | The keysym @2@.
-xK_2 :: Keysym
-xK_2 = Keysym 0x32
-
--- | The keysym @3@.
-xK_3 :: Keysym
-xK_3 = Keysym 0x33
-
--- | The keysym @4@.
-xK_4 :: Keysym
-xK_4 = Keysym 0x34
-
--- | The keysym @5@.
-xK_5 :: Keysym
-xK_5 = Keysym 0x35
-
--- | The keysym @6@.
-xK_6 :: Keysym
-xK_6 = Keysym 0x36
-
--- | The keysym @7@.
-xK_7 :: Keysym
-xK_7 = Keysym 0x37
-
--- | The keysym @8@.
-xK_8 :: Keysym
-xK_8 = Keysym 0x38
-
--- | The keysym @9@.
-xK_9 :: Keysym
-xK_9 = Keysym 0x39
-
--- | The keysym @colon@.
-xK_colon :: Keysym
-xK_colon = Keysym 0x3a
-
--- | The keysym @semicolon@.
-xK_semicolon :: Keysym
-xK_semicolon = Keysym 0x3b
-
--- | The keysym @less@.
-xK_less :: Keysym
-xK_less = Keysym 0x3c
-
--- | The keysym @equal@.
-xK_equal :: Keysym
-xK_equal = Keysym 0x3d
-
--- | The keysym @greater@.
-xK_greater :: Keysym
-xK_greater = Keysym 0x3e
-
--- | The keysym @question@.
-xK_question :: Keysym
-xK_question = Keysym 0x3f
-
--- | The keysym @at@.
-xK_at :: Keysym
-xK_at = Keysym 0x40
-
--- | The keysym @A@.
-xK_A :: Keysym
-xK_A = Keysym 0x41
-
--- | The keysym @B@.
-xK_B :: Keysym
-xK_B = Keysym 0x42
-
--- | The keysym @C@.
-xK_C :: Keysym
-xK_C = Keysym 0x43
-
--- | The keysym @D@.
-xK_D :: Keysym
-xK_D = Keysym 0x44
-
--- | The keysym @E@.
-xK_E :: Keysym
-xK_E = Keysym 0x45
-
--- | The keysym @F@.
-xK_F :: Keysym
-xK_F = Keysym 0x46
-
--- | The keysym @G@.
-xK_G :: Keysym
-xK_G = Keysym 0x47
-
--- | The keysym @H@.
-xK_H :: Keysym
-xK_H = Keysym 0x48
-
--- | The keysym @I@.
-xK_I :: Keysym
-xK_I = Keysym 0x49
-
--- | The keysym @J@.
-xK_J :: Keysym
-xK_J = Keysym 0x4a
-
--- | The keysym @K@.
-xK_K :: Keysym
-xK_K = Keysym 0x4b
-
--- | The keysym @L@.
-xK_L :: Keysym
-xK_L = Keysym 0x4c
-
--- | The keysym @M@.
-xK_M :: Keysym
-xK_M = Keysym 0x4d
-
--- | The keysym @N@.
-xK_N :: Keysym
-xK_N = Keysym 0x4e
-
--- | The keysym @O@.
-xK_O :: Keysym
-xK_O = Keysym 0x4f
-
--- | The keysym @P@.
-xK_P :: Keysym
-xK_P = Keysym 0x50
-
--- | The keysym @Q@.
-xK_Q :: Keysym
-xK_Q = Keysym 0x51
-
--- | The keysym @R@.
-xK_R :: Keysym
-xK_R = Keysym 0x52
-
--- | The keysym @S@.
-xK_S :: Keysym
-xK_S = Keysym 0x53
-
--- | The keysym @T@.
-xK_T :: Keysym
-xK_T = Keysym 0x54
-
--- | The keysym @U@.
-xK_U :: Keysym
-xK_U = Keysym 0x55
-
--- | The keysym @V@.
-xK_V :: Keysym
-xK_V = Keysym 0x56
-
--- | The keysym @W@.
-xK_W :: Keysym
-xK_W = Keysym 0x57
-
--- | The keysym @X@.
-xK_X :: Keysym
-xK_X = Keysym 0x58
-
--- | The keysym @Y@.
-xK_Y :: Keysym
-xK_Y = Keysym 0x59
-
--- | The keysym @Z@.
-xK_Z :: Keysym
-xK_Z = Keysym 0x5a
-
--- | The keysym @bracketleft@.
-xK_bracketleft :: Keysym
-xK_bracketleft = Keysym 0x5b
-
--- | The keysym @backslash@.
-xK_backslash :: Keysym
-xK_backslash = Keysym 0x5c
-
--- | The keysym @bracketright@.
-xK_bracketright :: Keysym
-xK_bracketright = Keysym 0x5d
-
--- | The keysym @asciicircum@.
-xK_asciicircum :: Keysym
-xK_asciicircum = Keysym 0x5e
-
--- | The keysym @underscore@.
-xK_underscore :: Keysym
-xK_underscore = Keysym 0x5f
-
--- | The keysym @grave@.
-xK_grave :: Keysym
-xK_grave = Keysym 0x60
-
--- | The keysym @quoteleft@.
-xK_quoteleft :: Keysym
-xK_quoteleft = Keysym 0x60
-
--- | The keysym @a@.
-xK_a :: Keysym
-xK_a = Keysym 0x61
-
--- | The keysym @b@.
-xK_b :: Keysym
-xK_b = Keysym 0x62
-
--- | The keysym @c@.
-xK_c :: Keysym
-xK_c = Keysym 0x63
-
--- | The keysym @d@.
-xK_d :: Keysym
-xK_d = Keysym 0x64
-
--- | The keysym @e@.
-xK_e :: Keysym
-xK_e = Keysym 0x65
-
--- | The keysym @f@.
-xK_f :: Keysym
-xK_f = Keysym 0x66
-
--- | The keysym @g@.
-xK_g :: Keysym
-xK_g = Keysym 0x67
-
--- | The keysym @h@.
-xK_h :: Keysym
-xK_h = Keysym 0x68
-
--- | The keysym @i@.
-xK_i :: Keysym
-xK_i = Keysym 0x69
-
--- | The keysym @j@.
-xK_j :: Keysym
-xK_j = Keysym 0x6a
-
--- | The keysym @k@.
-xK_k :: Keysym
-xK_k = Keysym 0x6b
-
--- | The keysym @l@.
-xK_l :: Keysym
-xK_l = Keysym 0x6c
-
--- | The keysym @m@.
-xK_m :: Keysym
-xK_m = Keysym 0x6d
-
--- | The keysym @n@.
-xK_n :: Keysym
-xK_n = Keysym 0x6e
-
--- | The keysym @o@.
-xK_o :: Keysym
-xK_o = Keysym 0x6f
-
--- | The keysym @p@.
-xK_p :: Keysym
-xK_p = Keysym 0x70
-
--- | The keysym @q@.
-xK_q :: Keysym
-xK_q = Keysym 0x71
-
--- | The keysym @r@.
-xK_r :: Keysym
-xK_r = Keysym 0x72
-
--- | The keysym @s@.
-xK_s :: Keysym
-xK_s = Keysym 0x73
-
--- | The keysym @t@.
-xK_t :: Keysym
-xK_t = Keysym 0x74
-
--- | The keysym @u@.
-xK_u :: Keysym
-xK_u = Keysym 0x75
-
--- | The keysym @v@.
-xK_v :: Keysym
-xK_v = Keysym 0x76
-
--- | The keysym @w@.
-xK_w :: Keysym
-xK_w = Keysym 0x77
-
--- | The keysym @x@.
-xK_x :: Keysym
-xK_x = Keysym 0x78
-
--- | The keysym @y@.
-xK_y :: Keysym
-xK_y = Keysym 0x79
-
--- | The keysym @z@.
-xK_z :: Keysym
-xK_z = Keysym 0x7a
-
--- | The keysym @braceleft@.
-xK_braceleft :: Keysym
-xK_braceleft = Keysym 0x7b
-
--- | The keysym @bar@.
-xK_bar :: Keysym
-xK_bar = Keysym 0x7c
-
--- | The keysym @braceright@.
-xK_braceright :: Keysym
-xK_braceright = Keysym 0x7d
-
--- | The keysym @asciitilde@.
-xK_asciitilde :: Keysym
-xK_asciitilde = Keysym 0x7e
-
--- | The keysym @nobreakspace@.
-xK_nobreakspace :: Keysym
-xK_nobreakspace = Keysym 0xa0
-
--- | The keysym @exclamdown@.
-xK_exclamdown :: Keysym
-xK_exclamdown = Keysym 0xa1
-
--- | The keysym @cent@.
-xK_cent :: Keysym
-xK_cent = Keysym 0xa2
-
--- | The keysym @sterling@.
-xK_sterling :: Keysym
-xK_sterling = Keysym 0xa3
-
--- | The keysym @currency@.
-xK_currency :: Keysym
-xK_currency = Keysym 0xa4
-
--- | The keysym @yen@.
-xK_yen :: Keysym
-xK_yen = Keysym 0xa5
-
--- | The keysym @brokenbar@.
-xK_brokenbar :: Keysym
-xK_brokenbar = Keysym 0xa6
-
--- | The keysym @section@.
-xK_section :: Keysym
-xK_section = Keysym 0xa7
-
--- | The keysym @diaeresis@.
-xK_diaeresis :: Keysym
-xK_diaeresis = Keysym 0xa8
-
--- | The keysym @copyright@.
-xK_copyright :: Keysym
-xK_copyright = Keysym 0xa9
-
--- | The keysym @ordfeminine@.
-xK_ordfeminine :: Keysym
-xK_ordfeminine = Keysym 0xaa
-
--- | The keysym @guillemotleft@.
-xK_guillemotleft :: Keysym
-xK_guillemotleft = Keysym 0xab
-
--- | The keysym @guillemetleft@.
-xK_guillemetleft :: Keysym
-xK_guillemetleft = Keysym 0xab
-
--- | The keysym @notsign@.
-xK_notsign :: Keysym
-xK_notsign = Keysym 0xac
-
--- | The keysym @hyphen@.
-xK_hyphen :: Keysym
-xK_hyphen = Keysym 0xad
-
--- | The keysym @registered@.
-xK_registered :: Keysym
-xK_registered = Keysym 0xae
-
--- | The keysym @macron@.
-xK_macron :: Keysym
-xK_macron = Keysym 0xaf
-
--- | The keysym @degree@.
-xK_degree :: Keysym
-xK_degree = Keysym 0xb0
-
--- | The keysym @plusminus@.
-xK_plusminus :: Keysym
-xK_plusminus = Keysym 0xb1
-
--- | The keysym @twosuperior@.
-xK_twosuperior :: Keysym
-xK_twosuperior = Keysym 0xb2
-
--- | The keysym @threesuperior@.
-xK_threesuperior :: Keysym
-xK_threesuperior = Keysym 0xb3
-
--- | The keysym @acute@.
-xK_acute :: Keysym
-xK_acute = Keysym 0xb4
-
--- | The keysym @mu@.
-xK_mu :: Keysym
-xK_mu = Keysym 0xb5
-
--- | The keysym @paragraph@.
-xK_paragraph :: Keysym
-xK_paragraph = Keysym 0xb6
-
--- | The keysym @periodcentered@.
-xK_periodcentered :: Keysym
-xK_periodcentered = Keysym 0xb7
-
--- | The keysym @cedilla@.
-xK_cedilla :: Keysym
-xK_cedilla = Keysym 0xb8
-
--- | The keysym @onesuperior@.
-xK_onesuperior :: Keysym
-xK_onesuperior = Keysym 0xb9
-
--- | The keysym @masculine@.
-xK_masculine :: Keysym
-xK_masculine = Keysym 0xba
-
--- | The keysym @ordmasculine@.
-xK_ordmasculine :: Keysym
-xK_ordmasculine = Keysym 0xba
-
--- | The keysym @guillemotright@.
-xK_guillemotright :: Keysym
-xK_guillemotright = Keysym 0xbb
-
--- | The keysym @guillemetright@.
-xK_guillemetright :: Keysym
-xK_guillemetright = Keysym 0xbb
-
--- | The keysym @onequarter@.
-xK_onequarter :: Keysym
-xK_onequarter = Keysym 0xbc
-
--- | The keysym @onehalf@.
-xK_onehalf :: Keysym
-xK_onehalf = Keysym 0xbd
-
--- | The keysym @threequarters@.
-xK_threequarters :: Keysym
-xK_threequarters = Keysym 0xbe
-
--- | The keysym @questiondown@.
-xK_questiondown :: Keysym
-xK_questiondown = Keysym 0xbf
-
--- | The keysym @Agrave@.
-xK_Agrave :: Keysym
-xK_Agrave = Keysym 0xc0
-
--- | The keysym @Aacute@.
-xK_Aacute :: Keysym
-xK_Aacute = Keysym 0xc1
-
--- | The keysym @Acircumflex@.
-xK_Acircumflex :: Keysym
-xK_Acircumflex = Keysym 0xc2
-
--- | The keysym @Atilde@.
-xK_Atilde :: Keysym
-xK_Atilde = Keysym 0xc3
-
--- | The keysym @Adiaeresis@.
-xK_Adiaeresis :: Keysym
-xK_Adiaeresis = Keysym 0xc4
-
--- | The keysym @Aring@.
-xK_Aring :: Keysym
-xK_Aring = Keysym 0xc5
-
--- | The keysym @AE@.
-xK_AE :: Keysym
-xK_AE = Keysym 0xc6
-
--- | The keysym @Ccedilla@.
-xK_Ccedilla :: Keysym
-xK_Ccedilla = Keysym 0xc7
-
--- | The keysym @Egrave@.
-xK_Egrave :: Keysym
-xK_Egrave = Keysym 0xc8
-
--- | The keysym @Eacute@.
-xK_Eacute :: Keysym
-xK_Eacute = Keysym 0xc9
-
--- | The keysym @Ecircumflex@.
-xK_Ecircumflex :: Keysym
-xK_Ecircumflex = Keysym 0xca
-
--- | The keysym @Ediaeresis@.
-xK_Ediaeresis :: Keysym
-xK_Ediaeresis = Keysym 0xcb
-
--- | The keysym @Igrave@.
-xK_Igrave :: Keysym
-xK_Igrave = Keysym 0xcc
-
--- | The keysym @Iacute@.
-xK_Iacute :: Keysym
-xK_Iacute = Keysym 0xcd
-
--- | The keysym @Icircumflex@.
-xK_Icircumflex :: Keysym
-xK_Icircumflex = Keysym 0xce
-
--- | The keysym @Idiaeresis@.
-xK_Idiaeresis :: Keysym
-xK_Idiaeresis = Keysym 0xcf
-
--- | The keysym @ETH@.
-xK_ETH :: Keysym
-xK_ETH = Keysym 0xd0
-
--- | The keysym @Eth@.
-xK_Eth :: Keysym
-xK_Eth = Keysym 0xd0
-
--- | The keysym @Ntilde@.
-xK_Ntilde :: Keysym
-xK_Ntilde = Keysym 0xd1
-
--- | The keysym @Ograve@.
-xK_Ograve :: Keysym
-xK_Ograve = Keysym 0xd2
-
--- | The keysym @Oacute@.
-xK_Oacute :: Keysym
-xK_Oacute = Keysym 0xd3
-
--- | The keysym @Ocircumflex@.
-xK_Ocircumflex :: Keysym
-xK_Ocircumflex = Keysym 0xd4
-
--- | The keysym @Otilde@.
-xK_Otilde :: Keysym
-xK_Otilde = Keysym 0xd5
-
--- | The keysym @Odiaeresis@.
-xK_Odiaeresis :: Keysym
-xK_Odiaeresis = Keysym 0xd6
-
--- | The keysym @multiply@.
-xK_multiply :: Keysym
-xK_multiply = Keysym 0xd7
-
--- | The keysym @Oslash@.
-xK_Oslash :: Keysym
-xK_Oslash = Keysym 0xd8
-
--- | The keysym @Ooblique@.
-xK_Ooblique :: Keysym
-xK_Ooblique = Keysym 0xd8
-
--- | The keysym @Ugrave@.
-xK_Ugrave :: Keysym
-xK_Ugrave = Keysym 0xd9
-
--- | The keysym @Uacute@.
-xK_Uacute :: Keysym
-xK_Uacute = Keysym 0xda
-
--- | The keysym @Ucircumflex@.
-xK_Ucircumflex :: Keysym
-xK_Ucircumflex = Keysym 0xdb
-
--- | The keysym @Udiaeresis@.
-xK_Udiaeresis :: Keysym
-xK_Udiaeresis = Keysym 0xdc
-
--- | The keysym @Yacute@.
-xK_Yacute :: Keysym
-xK_Yacute = Keysym 0xdd
-
--- | The keysym @THORN@.
-xK_THORN :: Keysym
-xK_THORN = Keysym 0xde
-
--- | The keysym @Thorn@.
-xK_Thorn :: Keysym
-xK_Thorn = Keysym 0xde
-
--- | The keysym @ssharp@.
-xK_ssharp :: Keysym
-xK_ssharp = Keysym 0xdf
-
--- | The keysym @agrave@.
-xK_agrave :: Keysym
-xK_agrave = Keysym 0xe0
-
--- | The keysym @aacute@.
-xK_aacute :: Keysym
-xK_aacute = Keysym 0xe1
-
--- | The keysym @acircumflex@.
-xK_acircumflex :: Keysym
-xK_acircumflex = Keysym 0xe2
-
--- | The keysym @atilde@.
-xK_atilde :: Keysym
-xK_atilde = Keysym 0xe3
-
--- | The keysym @adiaeresis@.
-xK_adiaeresis :: Keysym
-xK_adiaeresis = Keysym 0xe4
-
--- | The keysym @aring@.
-xK_aring :: Keysym
-xK_aring = Keysym 0xe5
-
--- | The keysym @ae@.
-xK_ae :: Keysym
-xK_ae = Keysym 0xe6
-
--- | The keysym @ccedilla@.
-xK_ccedilla :: Keysym
-xK_ccedilla = Keysym 0xe7
-
--- | The keysym @egrave@.
-xK_egrave :: Keysym
-xK_egrave = Keysym 0xe8
-
--- | The keysym @eacute@.
-xK_eacute :: Keysym
-xK_eacute = Keysym 0xe9
-
--- | The keysym @ecircumflex@.
-xK_ecircumflex :: Keysym
-xK_ecircumflex = Keysym 0xea
-
--- | The keysym @ediaeresis@.
-xK_ediaeresis :: Keysym
-xK_ediaeresis = Keysym 0xeb
-
--- | The keysym @igrave@.
-xK_igrave :: Keysym
-xK_igrave = Keysym 0xec
-
--- | The keysym @iacute@.
-xK_iacute :: Keysym
-xK_iacute = Keysym 0xed
-
--- | The keysym @icircumflex@.
-xK_icircumflex :: Keysym
-xK_icircumflex = Keysym 0xee
-
--- | The keysym @idiaeresis@.
-xK_idiaeresis :: Keysym
-xK_idiaeresis = Keysym 0xef
-
--- | The keysym @eth@.
-xK_eth :: Keysym
-xK_eth = Keysym 0xf0
-
--- | The keysym @ntilde@.
-xK_ntilde :: Keysym
-xK_ntilde = Keysym 0xf1
-
--- | The keysym @ograve@.
-xK_ograve :: Keysym
-xK_ograve = Keysym 0xf2
-
--- | The keysym @oacute@.
-xK_oacute :: Keysym
-xK_oacute = Keysym 0xf3
-
--- | The keysym @ocircumflex@.
-xK_ocircumflex :: Keysym
-xK_ocircumflex = Keysym 0xf4
-
--- | The keysym @otilde@.
-xK_otilde :: Keysym
-xK_otilde = Keysym 0xf5
-
--- | The keysym @odiaeresis@.
-xK_odiaeresis :: Keysym
-xK_odiaeresis = Keysym 0xf6
-
--- | The keysym @division@.
-xK_division :: Keysym
-xK_division = Keysym 0xf7
-
--- | The keysym @oslash@.
-xK_oslash :: Keysym
-xK_oslash = Keysym 0xf8
-
--- | The keysym @ooblique@.
-xK_ooblique :: Keysym
-xK_ooblique = Keysym 0xf8
-
--- | The keysym @ugrave@.
-xK_ugrave :: Keysym
-xK_ugrave = Keysym 0xf9
-
--- | The keysym @uacute@.
-xK_uacute :: Keysym
-xK_uacute = Keysym 0xfa
-
--- | The keysym @ucircumflex@.
-xK_ucircumflex :: Keysym
-xK_ucircumflex = Keysym 0xfb
-
--- | The keysym @udiaeresis@.
-xK_udiaeresis :: Keysym
-xK_udiaeresis = Keysym 0xfc
-
--- | The keysym @yacute@.
-xK_yacute :: Keysym
-xK_yacute = Keysym 0xfd
-
--- | The keysym @thorn@.
-xK_thorn :: Keysym
-xK_thorn = Keysym 0xfe
-
--- | The keysym @ydiaeresis@.
-xK_ydiaeresis :: Keysym
-xK_ydiaeresis = Keysym 0xff
-
--- | The keysym @Aogonek@.
-xK_Aogonek :: Keysym
-xK_Aogonek = Keysym 0x1a1
-
--- | The keysym @breve@.
-xK_breve :: Keysym
-xK_breve = Keysym 0x1a2
-
--- | The keysym @Lstroke@.
-xK_Lstroke :: Keysym
-xK_Lstroke = Keysym 0x1a3
-
--- | The keysym @Lcaron@.
-xK_Lcaron :: Keysym
-xK_Lcaron = Keysym 0x1a5
-
--- | The keysym @Sacute@.
-xK_Sacute :: Keysym
-xK_Sacute = Keysym 0x1a6
-
--- | The keysym @Scaron@.
-xK_Scaron :: Keysym
-xK_Scaron = Keysym 0x1a9
-
--- | The keysym @Scedilla@.
-xK_Scedilla :: Keysym
-xK_Scedilla = Keysym 0x1aa
-
--- | The keysym @Tcaron@.
-xK_Tcaron :: Keysym
-xK_Tcaron = Keysym 0x1ab
-
--- | The keysym @Zacute@.
-xK_Zacute :: Keysym
-xK_Zacute = Keysym 0x1ac
-
--- | The keysym @Zcaron@.
-xK_Zcaron :: Keysym
-xK_Zcaron = Keysym 0x1ae
-
--- | The keysym @Zabovedot@.
-xK_Zabovedot :: Keysym
-xK_Zabovedot = Keysym 0x1af
-
--- | The keysym @aogonek@.
-xK_aogonek :: Keysym
-xK_aogonek = Keysym 0x1b1
-
--- | The keysym @ogonek@.
-xK_ogonek :: Keysym
-xK_ogonek = Keysym 0x1b2
-
--- | The keysym @lstroke@.
-xK_lstroke :: Keysym
-xK_lstroke = Keysym 0x1b3
-
--- | The keysym @lcaron@.
-xK_lcaron :: Keysym
-xK_lcaron = Keysym 0x1b5
-
--- | The keysym @sacute@.
-xK_sacute :: Keysym
-xK_sacute = Keysym 0x1b6
-
--- | The keysym @caron@.
-xK_caron :: Keysym
-xK_caron = Keysym 0x1b7
-
--- | The keysym @scaron@.
-xK_scaron :: Keysym
-xK_scaron = Keysym 0x1b9
-
--- | The keysym @scedilla@.
-xK_scedilla :: Keysym
-xK_scedilla = Keysym 0x1ba
-
--- | The keysym @tcaron@.
-xK_tcaron :: Keysym
-xK_tcaron = Keysym 0x1bb
-
--- | The keysym @zacute@.
-xK_zacute :: Keysym
-xK_zacute = Keysym 0x1bc
-
--- | The keysym @doubleacute@.
-xK_doubleacute :: Keysym
-xK_doubleacute = Keysym 0x1bd
-
--- | The keysym @zcaron@.
-xK_zcaron :: Keysym
-xK_zcaron = Keysym 0x1be
-
--- | The keysym @zabovedot@.
-xK_zabovedot :: Keysym
-xK_zabovedot = Keysym 0x1bf
-
--- | The keysym @Racute@.
-xK_Racute :: Keysym
-xK_Racute = Keysym 0x1c0
-
--- | The keysym @Abreve@.
-xK_Abreve :: Keysym
-xK_Abreve = Keysym 0x1c3
-
--- | The keysym @Lacute@.
-xK_Lacute :: Keysym
-xK_Lacute = Keysym 0x1c5
-
--- | The keysym @Cacute@.
-xK_Cacute :: Keysym
-xK_Cacute = Keysym 0x1c6
-
--- | The keysym @Ccaron@.
-xK_Ccaron :: Keysym
-xK_Ccaron = Keysym 0x1c8
-
--- | The keysym @Eogonek@.
-xK_Eogonek :: Keysym
-xK_Eogonek = Keysym 0x1ca
-
--- | The keysym @Ecaron@.
-xK_Ecaron :: Keysym
-xK_Ecaron = Keysym 0x1cc
-
--- | The keysym @Dcaron@.
-xK_Dcaron :: Keysym
-xK_Dcaron = Keysym 0x1cf
-
--- | The keysym @Dstroke@.
-xK_Dstroke :: Keysym
-xK_Dstroke = Keysym 0x1d0
-
--- | The keysym @Nacute@.
-xK_Nacute :: Keysym
-xK_Nacute = Keysym 0x1d1
-
--- | The keysym @Ncaron@.
-xK_Ncaron :: Keysym
-xK_Ncaron = Keysym 0x1d2
-
--- | The keysym @Odoubleacute@.
-xK_Odoubleacute :: Keysym
-xK_Odoubleacute = Keysym 0x1d5
-
--- | The keysym @Rcaron@.
-xK_Rcaron :: Keysym
-xK_Rcaron = Keysym 0x1d8
-
--- | The keysym @Uring@.
-xK_Uring :: Keysym
-xK_Uring = Keysym 0x1d9
-
--- | The keysym @Udoubleacute@.
-xK_Udoubleacute :: Keysym
-xK_Udoubleacute = Keysym 0x1db
-
--- | The keysym @Tcedilla@.
-xK_Tcedilla :: Keysym
-xK_Tcedilla = Keysym 0x1de
-
--- | The keysym @racute@.
-xK_racute :: Keysym
-xK_racute = Keysym 0x1e0
-
--- | The keysym @abreve@.
-xK_abreve :: Keysym
-xK_abreve = Keysym 0x1e3
-
--- | The keysym @lacute@.
-xK_lacute :: Keysym
-xK_lacute = Keysym 0x1e5
-
--- | The keysym @cacute@.
-xK_cacute :: Keysym
-xK_cacute = Keysym 0x1e6
-
--- | The keysym @ccaron@.
-xK_ccaron :: Keysym
-xK_ccaron = Keysym 0x1e8
-
--- | The keysym @eogonek@.
-xK_eogonek :: Keysym
-xK_eogonek = Keysym 0x1ea
-
--- | The keysym @ecaron@.
-xK_ecaron :: Keysym
-xK_ecaron = Keysym 0x1ec
-
--- | The keysym @dcaron@.
-xK_dcaron :: Keysym
-xK_dcaron = Keysym 0x1ef
-
--- | The keysym @dstroke@.
-xK_dstroke :: Keysym
-xK_dstroke = Keysym 0x1f0
-
--- | The keysym @nacute@.
-xK_nacute :: Keysym
-xK_nacute = Keysym 0x1f1
-
--- | The keysym @ncaron@.
-xK_ncaron :: Keysym
-xK_ncaron = Keysym 0x1f2
-
--- | The keysym @odoubleacute@.
-xK_odoubleacute :: Keysym
-xK_odoubleacute = Keysym 0x1f5
-
--- | The keysym @rcaron@.
-xK_rcaron :: Keysym
-xK_rcaron = Keysym 0x1f8
-
--- | The keysym @uring@.
-xK_uring :: Keysym
-xK_uring = Keysym 0x1f9
-
--- | The keysym @udoubleacute@.
-xK_udoubleacute :: Keysym
-xK_udoubleacute = Keysym 0x1fb
-
--- | The keysym @tcedilla@.
-xK_tcedilla :: Keysym
-xK_tcedilla = Keysym 0x1fe
-
--- | The keysym @abovedot@.
-xK_abovedot :: Keysym
-xK_abovedot = Keysym 0x1ff
-
--- | The keysym @Hstroke@.
-xK_Hstroke :: Keysym
-xK_Hstroke = Keysym 0x2a1
-
--- | The keysym @Hcircumflex@.
-xK_Hcircumflex :: Keysym
-xK_Hcircumflex = Keysym 0x2a6
-
--- | The keysym @Iabovedot@.
-xK_Iabovedot :: Keysym
-xK_Iabovedot = Keysym 0x2a9
-
--- | The keysym @Gbreve@.
-xK_Gbreve :: Keysym
-xK_Gbreve = Keysym 0x2ab
-
--- | The keysym @Jcircumflex@.
-xK_Jcircumflex :: Keysym
-xK_Jcircumflex = Keysym 0x2ac
-
--- | The keysym @hstroke@.
-xK_hstroke :: Keysym
-xK_hstroke = Keysym 0x2b1
-
--- | The keysym @hcircumflex@.
-xK_hcircumflex :: Keysym
-xK_hcircumflex = Keysym 0x2b6
-
--- | The keysym @idotless@.
-xK_idotless :: Keysym
-xK_idotless = Keysym 0x2b9
-
--- | The keysym @gbreve@.
-xK_gbreve :: Keysym
-xK_gbreve = Keysym 0x2bb
-
--- | The keysym @jcircumflex@.
-xK_jcircumflex :: Keysym
-xK_jcircumflex = Keysym 0x2bc
-
--- | The keysym @Cabovedot@.
-xK_Cabovedot :: Keysym
-xK_Cabovedot = Keysym 0x2c5
-
--- | The keysym @Ccircumflex@.
-xK_Ccircumflex :: Keysym
-xK_Ccircumflex = Keysym 0x2c6
-
--- | The keysym @Gabovedot@.
-xK_Gabovedot :: Keysym
-xK_Gabovedot = Keysym 0x2d5
-
--- | The keysym @Gcircumflex@.
-xK_Gcircumflex :: Keysym
-xK_Gcircumflex = Keysym 0x2d8
-
--- | The keysym @Ubreve@.
-xK_Ubreve :: Keysym
-xK_Ubreve = Keysym 0x2dd
-
--- | The keysym @Scircumflex@.
-xK_Scircumflex :: Keysym
-xK_Scircumflex = Keysym 0x2de
-
--- | The keysym @cabovedot@.
-xK_cabovedot :: Keysym
-xK_cabovedot = Keysym 0x2e5
-
--- | The keysym @ccircumflex@.
-xK_ccircumflex :: Keysym
-xK_ccircumflex = Keysym 0x2e6
-
--- | The keysym @gabovedot@.
-xK_gabovedot :: Keysym
-xK_gabovedot = Keysym 0x2f5
-
--- | The keysym @gcircumflex@.
-xK_gcircumflex :: Keysym
-xK_gcircumflex = Keysym 0x2f8
-
--- | The keysym @ubreve@.
-xK_ubreve :: Keysym
-xK_ubreve = Keysym 0x2fd
-
--- | The keysym @scircumflex@.
-xK_scircumflex :: Keysym
-xK_scircumflex = Keysym 0x2fe
-
--- | The keysym @kra@.
-xK_kra :: Keysym
-xK_kra = Keysym 0x3a2
-
--- | The keysym @kappa@.
-xK_kappa :: Keysym
-xK_kappa = Keysym 0x3a2
-
--- | The keysym @Rcedilla@.
-xK_Rcedilla :: Keysym
-xK_Rcedilla = Keysym 0x3a3
-
--- | The keysym @Itilde@.
-xK_Itilde :: Keysym
-xK_Itilde = Keysym 0x3a5
-
--- | The keysym @Lcedilla@.
-xK_Lcedilla :: Keysym
-xK_Lcedilla = Keysym 0x3a6
-
--- | The keysym @Emacron@.
-xK_Emacron :: Keysym
-xK_Emacron = Keysym 0x3aa
-
--- | The keysym @Gcedilla@.
-xK_Gcedilla :: Keysym
-xK_Gcedilla = Keysym 0x3ab
-
--- | The keysym @Tslash@.
-xK_Tslash :: Keysym
-xK_Tslash = Keysym 0x3ac
-
--- | The keysym @rcedilla@.
-xK_rcedilla :: Keysym
-xK_rcedilla = Keysym 0x3b3
-
--- | The keysym @itilde@.
-xK_itilde :: Keysym
-xK_itilde = Keysym 0x3b5
-
--- | The keysym @lcedilla@.
-xK_lcedilla :: Keysym
-xK_lcedilla = Keysym 0x3b6
-
--- | The keysym @emacron@.
-xK_emacron :: Keysym
-xK_emacron = Keysym 0x3ba
-
--- | The keysym @gcedilla@.
-xK_gcedilla :: Keysym
-xK_gcedilla = Keysym 0x3bb
-
--- | The keysym @tslash@.
-xK_tslash :: Keysym
-xK_tslash = Keysym 0x3bc
-
--- | The keysym @ENG@.
-xK_ENG :: Keysym
-xK_ENG = Keysym 0x3bd
-
--- | The keysym @eng@.
-xK_eng :: Keysym
-xK_eng = Keysym 0x3bf
-
--- | The keysym @Amacron@.
-xK_Amacron :: Keysym
-xK_Amacron = Keysym 0x3c0
-
--- | The keysym @Iogonek@.
-xK_Iogonek :: Keysym
-xK_Iogonek = Keysym 0x3c7
-
--- | The keysym @Eabovedot@.
-xK_Eabovedot :: Keysym
-xK_Eabovedot = Keysym 0x3cc
-
--- | The keysym @Imacron@.
-xK_Imacron :: Keysym
-xK_Imacron = Keysym 0x3cf
-
--- | The keysym @Ncedilla@.
-xK_Ncedilla :: Keysym
-xK_Ncedilla = Keysym 0x3d1
-
--- | The keysym @Omacron@.
-xK_Omacron :: Keysym
-xK_Omacron = Keysym 0x3d2
-
--- | The keysym @Kcedilla@.
-xK_Kcedilla :: Keysym
-xK_Kcedilla = Keysym 0x3d3
-
--- | The keysym @Uogonek@.
-xK_Uogonek :: Keysym
-xK_Uogonek = Keysym 0x3d9
-
--- | The keysym @Utilde@.
-xK_Utilde :: Keysym
-xK_Utilde = Keysym 0x3dd
-
--- | The keysym @Umacron@.
-xK_Umacron :: Keysym
-xK_Umacron = Keysym 0x3de
-
--- | The keysym @amacron@.
-xK_amacron :: Keysym
-xK_amacron = Keysym 0x3e0
-
--- | The keysym @iogonek@.
-xK_iogonek :: Keysym
-xK_iogonek = Keysym 0x3e7
-
--- | The keysym @eabovedot@.
-xK_eabovedot :: Keysym
-xK_eabovedot = Keysym 0x3ec
-
--- | The keysym @imacron@.
-xK_imacron :: Keysym
-xK_imacron = Keysym 0x3ef
-
--- | The keysym @ncedilla@.
-xK_ncedilla :: Keysym
-xK_ncedilla = Keysym 0x3f1
-
--- | The keysym @omacron@.
-xK_omacron :: Keysym
-xK_omacron = Keysym 0x3f2
-
--- | The keysym @kcedilla@.
-xK_kcedilla :: Keysym
-xK_kcedilla = Keysym 0x3f3
-
--- | The keysym @uogonek@.
-xK_uogonek :: Keysym
-xK_uogonek = Keysym 0x3f9
-
--- | The keysym @utilde@.
-xK_utilde :: Keysym
-xK_utilde = Keysym 0x3fd
-
--- | The keysym @umacron@.
-xK_umacron :: Keysym
-xK_umacron = Keysym 0x3fe
-
--- | The keysym @Wcircumflex@.
-xK_Wcircumflex :: Keysym
-xK_Wcircumflex = Keysym 0x1000174
-
--- | The keysym @wcircumflex@.
-xK_wcircumflex :: Keysym
-xK_wcircumflex = Keysym 0x1000175
-
--- | The keysym @Ycircumflex@.
-xK_Ycircumflex :: Keysym
-xK_Ycircumflex = Keysym 0x1000176
-
--- | The keysym @ycircumflex@.
-xK_ycircumflex :: Keysym
-xK_ycircumflex = Keysym 0x1000177
-
--- | The keysym @Babovedot@.
-xK_Babovedot :: Keysym
-xK_Babovedot = Keysym 0x1001e02
-
--- | The keysym @babovedot@.
-xK_babovedot :: Keysym
-xK_babovedot = Keysym 0x1001e03
-
--- | The keysym @Dabovedot@.
-xK_Dabovedot :: Keysym
-xK_Dabovedot = Keysym 0x1001e0a
-
--- | The keysym @dabovedot@.
-xK_dabovedot :: Keysym
-xK_dabovedot = Keysym 0x1001e0b
-
--- | The keysym @Fabovedot@.
-xK_Fabovedot :: Keysym
-xK_Fabovedot = Keysym 0x1001e1e
-
--- | The keysym @fabovedot@.
-xK_fabovedot :: Keysym
-xK_fabovedot = Keysym 0x1001e1f
-
--- | The keysym @Mabovedot@.
-xK_Mabovedot :: Keysym
-xK_Mabovedot = Keysym 0x1001e40
-
--- | The keysym @mabovedot@.
-xK_mabovedot :: Keysym
-xK_mabovedot = Keysym 0x1001e41
-
--- | The keysym @Pabovedot@.
-xK_Pabovedot :: Keysym
-xK_Pabovedot = Keysym 0x1001e56
-
--- | The keysym @pabovedot@.
-xK_pabovedot :: Keysym
-xK_pabovedot = Keysym 0x1001e57
-
--- | The keysym @Sabovedot@.
-xK_Sabovedot :: Keysym
-xK_Sabovedot = Keysym 0x1001e60
-
--- | The keysym @sabovedot@.
-xK_sabovedot :: Keysym
-xK_sabovedot = Keysym 0x1001e61
-
--- | The keysym @Tabovedot@.
-xK_Tabovedot :: Keysym
-xK_Tabovedot = Keysym 0x1001e6a
-
--- | The keysym @tabovedot@.
-xK_tabovedot :: Keysym
-xK_tabovedot = Keysym 0x1001e6b
-
--- | The keysym @Wgrave@.
-xK_Wgrave :: Keysym
-xK_Wgrave = Keysym 0x1001e80
-
--- | The keysym @wgrave@.
-xK_wgrave :: Keysym
-xK_wgrave = Keysym 0x1001e81
-
--- | The keysym @Wacute@.
-xK_Wacute :: Keysym
-xK_Wacute = Keysym 0x1001e82
-
--- | The keysym @wacute@.
-xK_wacute :: Keysym
-xK_wacute = Keysym 0x1001e83
-
--- | The keysym @Wdiaeresis@.
-xK_Wdiaeresis :: Keysym
-xK_Wdiaeresis = Keysym 0x1001e84
-
--- | The keysym @wdiaeresis@.
-xK_wdiaeresis :: Keysym
-xK_wdiaeresis = Keysym 0x1001e85
-
--- | The keysym @Ygrave@.
-xK_Ygrave :: Keysym
-xK_Ygrave = Keysym 0x1001ef2
-
--- | The keysym @ygrave@.
-xK_ygrave :: Keysym
-xK_ygrave = Keysym 0x1001ef3
-
--- | The keysym @OE@.
-xK_OE :: Keysym
-xK_OE = Keysym 0x13bc
-
--- | The keysym @oe@.
-xK_oe :: Keysym
-xK_oe = Keysym 0x13bd
-
--- | The keysym @Ydiaeresis@.
-xK_Ydiaeresis :: Keysym
-xK_Ydiaeresis = Keysym 0x13be
-
--- | The keysym @overline@.
-xK_overline :: Keysym
-xK_overline = Keysym 0x47e
-
--- | The keysym @kana_fullstop@.
-xK_kana_fullstop :: Keysym
-xK_kana_fullstop = Keysym 0x4a1
-
--- | The keysym @kana_openingbracket@.
-xK_kana_openingbracket :: Keysym
-xK_kana_openingbracket = Keysym 0x4a2
-
--- | The keysym @kana_closingbracket@.
-xK_kana_closingbracket :: Keysym
-xK_kana_closingbracket = Keysym 0x4a3
-
--- | The keysym @kana_comma@.
-xK_kana_comma :: Keysym
-xK_kana_comma = Keysym 0x4a4
-
--- | The keysym @kana_conjunctive@.
-xK_kana_conjunctive :: Keysym
-xK_kana_conjunctive = Keysym 0x4a5
-
--- | The keysym @kana_middledot@.
-xK_kana_middledot :: Keysym
-xK_kana_middledot = Keysym 0x4a5
-
--- | The keysym @kana_WO@.
-xK_kana_WO :: Keysym
-xK_kana_WO = Keysym 0x4a6
-
--- | The keysym @kana_a@.
-xK_kana_a :: Keysym
-xK_kana_a = Keysym 0x4a7
-
--- | The keysym @kana_i@.
-xK_kana_i :: Keysym
-xK_kana_i = Keysym 0x4a8
-
--- | The keysym @kana_u@.
-xK_kana_u :: Keysym
-xK_kana_u = Keysym 0x4a9
-
--- | The keysym @kana_e@.
-xK_kana_e :: Keysym
-xK_kana_e = Keysym 0x4aa
-
--- | The keysym @kana_o@.
-xK_kana_o :: Keysym
-xK_kana_o = Keysym 0x4ab
-
--- | The keysym @kana_ya@.
-xK_kana_ya :: Keysym
-xK_kana_ya = Keysym 0x4ac
-
--- | The keysym @kana_yu@.
-xK_kana_yu :: Keysym
-xK_kana_yu = Keysym 0x4ad
-
--- | The keysym @kana_yo@.
-xK_kana_yo :: Keysym
-xK_kana_yo = Keysym 0x4ae
-
--- | The keysym @kana_tsu@.
-xK_kana_tsu :: Keysym
-xK_kana_tsu = Keysym 0x4af
-
--- | The keysym @kana_tu@.
-xK_kana_tu :: Keysym
-xK_kana_tu = Keysym 0x4af
-
--- | The keysym @prolongedsound@.
-xK_prolongedsound :: Keysym
-xK_prolongedsound = Keysym 0x4b0
-
--- | The keysym @kana_A@.
-xK_kana_A :: Keysym
-xK_kana_A = Keysym 0x4b1
-
--- | The keysym @kana_I@.
-xK_kana_I :: Keysym
-xK_kana_I = Keysym 0x4b2
-
--- | The keysym @kana_U@.
-xK_kana_U :: Keysym
-xK_kana_U = Keysym 0x4b3
-
--- | The keysym @kana_E@.
-xK_kana_E :: Keysym
-xK_kana_E = Keysym 0x4b4
-
--- | The keysym @kana_O@.
-xK_kana_O :: Keysym
-xK_kana_O = Keysym 0x4b5
-
--- | The keysym @kana_KA@.
-xK_kana_KA :: Keysym
-xK_kana_KA = Keysym 0x4b6
-
--- | The keysym @kana_KI@.
-xK_kana_KI :: Keysym
-xK_kana_KI = Keysym 0x4b7
-
--- | The keysym @kana_KU@.
-xK_kana_KU :: Keysym
-xK_kana_KU = Keysym 0x4b8
-
--- | The keysym @kana_KE@.
-xK_kana_KE :: Keysym
-xK_kana_KE = Keysym 0x4b9
-
--- | The keysym @kana_KO@.
-xK_kana_KO :: Keysym
-xK_kana_KO = Keysym 0x4ba
-
--- | The keysym @kana_SA@.
-xK_kana_SA :: Keysym
-xK_kana_SA = Keysym 0x4bb
-
--- | The keysym @kana_SHI@.
-xK_kana_SHI :: Keysym
-xK_kana_SHI = Keysym 0x4bc
-
--- | The keysym @kana_SU@.
-xK_kana_SU :: Keysym
-xK_kana_SU = Keysym 0x4bd
-
--- | The keysym @kana_SE@.
-xK_kana_SE :: Keysym
-xK_kana_SE = Keysym 0x4be
-
--- | The keysym @kana_SO@.
-xK_kana_SO :: Keysym
-xK_kana_SO = Keysym 0x4bf
-
--- | The keysym @kana_TA@.
-xK_kana_TA :: Keysym
-xK_kana_TA = Keysym 0x4c0
-
--- | The keysym @kana_CHI@.
-xK_kana_CHI :: Keysym
-xK_kana_CHI = Keysym 0x4c1
-
--- | The keysym @kana_TI@.
-xK_kana_TI :: Keysym
-xK_kana_TI = Keysym 0x4c1
-
--- | The keysym @kana_TSU@.
-xK_kana_TSU :: Keysym
-xK_kana_TSU = Keysym 0x4c2
-
--- | The keysym @kana_TU@.
-xK_kana_TU :: Keysym
-xK_kana_TU = Keysym 0x4c2
-
--- | The keysym @kana_TE@.
-xK_kana_TE :: Keysym
-xK_kana_TE = Keysym 0x4c3
-
--- | The keysym @kana_TO@.
-xK_kana_TO :: Keysym
-xK_kana_TO = Keysym 0x4c4
-
--- | The keysym @kana_NA@.
-xK_kana_NA :: Keysym
-xK_kana_NA = Keysym 0x4c5
-
--- | The keysym @kana_NI@.
-xK_kana_NI :: Keysym
-xK_kana_NI = Keysym 0x4c6
-
--- | The keysym @kana_NU@.
-xK_kana_NU :: Keysym
-xK_kana_NU = Keysym 0x4c7
-
--- | The keysym @kana_NE@.
-xK_kana_NE :: Keysym
-xK_kana_NE = Keysym 0x4c8
-
--- | The keysym @kana_NO@.
-xK_kana_NO :: Keysym
-xK_kana_NO = Keysym 0x4c9
-
--- | The keysym @kana_HA@.
-xK_kana_HA :: Keysym
-xK_kana_HA = Keysym 0x4ca
-
--- | The keysym @kana_HI@.
-xK_kana_HI :: Keysym
-xK_kana_HI = Keysym 0x4cb
-
--- | The keysym @kana_FU@.
-xK_kana_FU :: Keysym
-xK_kana_FU = Keysym 0x4cc
-
--- | The keysym @kana_HU@.
-xK_kana_HU :: Keysym
-xK_kana_HU = Keysym 0x4cc
-
--- | The keysym @kana_HE@.
-xK_kana_HE :: Keysym
-xK_kana_HE = Keysym 0x4cd
-
--- | The keysym @kana_HO@.
-xK_kana_HO :: Keysym
-xK_kana_HO = Keysym 0x4ce
-
--- | The keysym @kana_MA@.
-xK_kana_MA :: Keysym
-xK_kana_MA = Keysym 0x4cf
-
--- | The keysym @kana_MI@.
-xK_kana_MI :: Keysym
-xK_kana_MI = Keysym 0x4d0
-
--- | The keysym @kana_MU@.
-xK_kana_MU :: Keysym
-xK_kana_MU = Keysym 0x4d1
-
--- | The keysym @kana_ME@.
-xK_kana_ME :: Keysym
-xK_kana_ME = Keysym 0x4d2
-
--- | The keysym @kana_MO@.
-xK_kana_MO :: Keysym
-xK_kana_MO = Keysym 0x4d3
-
--- | The keysym @kana_YA@.
-xK_kana_YA :: Keysym
-xK_kana_YA = Keysym 0x4d4
-
--- | The keysym @kana_YU@.
-xK_kana_YU :: Keysym
-xK_kana_YU = Keysym 0x4d5
-
--- | The keysym @kana_YO@.
-xK_kana_YO :: Keysym
-xK_kana_YO = Keysym 0x4d6
-
--- | The keysym @kana_RA@.
-xK_kana_RA :: Keysym
-xK_kana_RA = Keysym 0x4d7
-
--- | The keysym @kana_RI@.
-xK_kana_RI :: Keysym
-xK_kana_RI = Keysym 0x4d8
-
--- | The keysym @kana_RU@.
-xK_kana_RU :: Keysym
-xK_kana_RU = Keysym 0x4d9
-
--- | The keysym @kana_RE@.
-xK_kana_RE :: Keysym
-xK_kana_RE = Keysym 0x4da
-
--- | The keysym @kana_RO@.
-xK_kana_RO :: Keysym
-xK_kana_RO = Keysym 0x4db
-
--- | The keysym @kana_WA@.
-xK_kana_WA :: Keysym
-xK_kana_WA = Keysym 0x4dc
-
--- | The keysym @kana_N@.
-xK_kana_N :: Keysym
-xK_kana_N = Keysym 0x4dd
-
--- | The keysym @voicedsound@.
-xK_voicedsound :: Keysym
-xK_voicedsound = Keysym 0x4de
-
--- | The keysym @semivoicedsound@.
-xK_semivoicedsound :: Keysym
-xK_semivoicedsound = Keysym 0x4df
-
--- | The keysym @kana_switch@.
-xK_kana_switch :: Keysym
-xK_kana_switch = Keysym 0xff7e
-
--- | The keysym @Farsi_0@.
-xK_Farsi_0 :: Keysym
-xK_Farsi_0 = Keysym 0x10006f0
-
--- | The keysym @Farsi_1@.
-xK_Farsi_1 :: Keysym
-xK_Farsi_1 = Keysym 0x10006f1
-
--- | The keysym @Farsi_2@.
-xK_Farsi_2 :: Keysym
-xK_Farsi_2 = Keysym 0x10006f2
-
--- | The keysym @Farsi_3@.
-xK_Farsi_3 :: Keysym
-xK_Farsi_3 = Keysym 0x10006f3
-
--- | The keysym @Farsi_4@.
-xK_Farsi_4 :: Keysym
-xK_Farsi_4 = Keysym 0x10006f4
-
--- | The keysym @Farsi_5@.
-xK_Farsi_5 :: Keysym
-xK_Farsi_5 = Keysym 0x10006f5
-
--- | The keysym @Farsi_6@.
-xK_Farsi_6 :: Keysym
-xK_Farsi_6 = Keysym 0x10006f6
-
--- | The keysym @Farsi_7@.
-xK_Farsi_7 :: Keysym
-xK_Farsi_7 = Keysym 0x10006f7
-
--- | The keysym @Farsi_8@.
-xK_Farsi_8 :: Keysym
-xK_Farsi_8 = Keysym 0x10006f8
-
--- | The keysym @Farsi_9@.
-xK_Farsi_9 :: Keysym
-xK_Farsi_9 = Keysym 0x10006f9
-
--- | The keysym @Arabic_percent@.
-xK_Arabic_percent :: Keysym
-xK_Arabic_percent = Keysym 0x100066a
-
--- | The keysym @Arabic_superscript_alef@.
-xK_Arabic_superscript_alef :: Keysym
-xK_Arabic_superscript_alef = Keysym 0x1000670
-
--- | The keysym @Arabic_tteh@.
-xK_Arabic_tteh :: Keysym
-xK_Arabic_tteh = Keysym 0x1000679
-
--- | The keysym @Arabic_peh@.
-xK_Arabic_peh :: Keysym
-xK_Arabic_peh = Keysym 0x100067e
-
--- | The keysym @Arabic_tcheh@.
-xK_Arabic_tcheh :: Keysym
-xK_Arabic_tcheh = Keysym 0x1000686
-
--- | The keysym @Arabic_ddal@.
-xK_Arabic_ddal :: Keysym
-xK_Arabic_ddal = Keysym 0x1000688
-
--- | The keysym @Arabic_rreh@.
-xK_Arabic_rreh :: Keysym
-xK_Arabic_rreh = Keysym 0x1000691
-
--- | The keysym @Arabic_comma@.
-xK_Arabic_comma :: Keysym
-xK_Arabic_comma = Keysym 0x5ac
-
--- | The keysym @Arabic_fullstop@.
-xK_Arabic_fullstop :: Keysym
-xK_Arabic_fullstop = Keysym 0x10006d4
-
--- | The keysym @Arabic_0@.
-xK_Arabic_0 :: Keysym
-xK_Arabic_0 = Keysym 0x1000660
-
--- | The keysym @Arabic_1@.
-xK_Arabic_1 :: Keysym
-xK_Arabic_1 = Keysym 0x1000661
-
--- | The keysym @Arabic_2@.
-xK_Arabic_2 :: Keysym
-xK_Arabic_2 = Keysym 0x1000662
-
--- | The keysym @Arabic_3@.
-xK_Arabic_3 :: Keysym
-xK_Arabic_3 = Keysym 0x1000663
-
--- | The keysym @Arabic_4@.
-xK_Arabic_4 :: Keysym
-xK_Arabic_4 = Keysym 0x1000664
-
--- | The keysym @Arabic_5@.
-xK_Arabic_5 :: Keysym
-xK_Arabic_5 = Keysym 0x1000665
-
--- | The keysym @Arabic_6@.
-xK_Arabic_6 :: Keysym
-xK_Arabic_6 = Keysym 0x1000666
-
--- | The keysym @Arabic_7@.
-xK_Arabic_7 :: Keysym
-xK_Arabic_7 = Keysym 0x1000667
-
--- | The keysym @Arabic_8@.
-xK_Arabic_8 :: Keysym
-xK_Arabic_8 = Keysym 0x1000668
-
--- | The keysym @Arabic_9@.
-xK_Arabic_9 :: Keysym
-xK_Arabic_9 = Keysym 0x1000669
-
--- | The keysym @Arabic_semicolon@.
-xK_Arabic_semicolon :: Keysym
-xK_Arabic_semicolon = Keysym 0x5bb
-
--- | The keysym @Arabic_question_mark@.
-xK_Arabic_question_mark :: Keysym
-xK_Arabic_question_mark = Keysym 0x5bf
-
--- | The keysym @Arabic_hamza@.
-xK_Arabic_hamza :: Keysym
-xK_Arabic_hamza = Keysym 0x5c1
-
--- | The keysym @Arabic_maddaonalef@.
-xK_Arabic_maddaonalef :: Keysym
-xK_Arabic_maddaonalef = Keysym 0x5c2
-
--- | The keysym @Arabic_hamzaonalef@.
-xK_Arabic_hamzaonalef :: Keysym
-xK_Arabic_hamzaonalef = Keysym 0x5c3
-
--- | The keysym @Arabic_hamzaonwaw@.
-xK_Arabic_hamzaonwaw :: Keysym
-xK_Arabic_hamzaonwaw = Keysym 0x5c4
-
--- | The keysym @Arabic_hamzaunderalef@.
-xK_Arabic_hamzaunderalef :: Keysym
-xK_Arabic_hamzaunderalef = Keysym 0x5c5
-
--- | The keysym @Arabic_hamzaonyeh@.
-xK_Arabic_hamzaonyeh :: Keysym
-xK_Arabic_hamzaonyeh = Keysym 0x5c6
-
--- | The keysym @Arabic_alef@.
-xK_Arabic_alef :: Keysym
-xK_Arabic_alef = Keysym 0x5c7
-
--- | The keysym @Arabic_beh@.
-xK_Arabic_beh :: Keysym
-xK_Arabic_beh = Keysym 0x5c8
-
--- | The keysym @Arabic_tehmarbuta@.
-xK_Arabic_tehmarbuta :: Keysym
-xK_Arabic_tehmarbuta = Keysym 0x5c9
-
--- | The keysym @Arabic_teh@.
-xK_Arabic_teh :: Keysym
-xK_Arabic_teh = Keysym 0x5ca
-
--- | The keysym @Arabic_theh@.
-xK_Arabic_theh :: Keysym
-xK_Arabic_theh = Keysym 0x5cb
-
--- | The keysym @Arabic_jeem@.
-xK_Arabic_jeem :: Keysym
-xK_Arabic_jeem = Keysym 0x5cc
-
--- | The keysym @Arabic_hah@.
-xK_Arabic_hah :: Keysym
-xK_Arabic_hah = Keysym 0x5cd
-
--- | The keysym @Arabic_khah@.
-xK_Arabic_khah :: Keysym
-xK_Arabic_khah = Keysym 0x5ce
-
--- | The keysym @Arabic_dal@.
-xK_Arabic_dal :: Keysym
-xK_Arabic_dal = Keysym 0x5cf
-
--- | The keysym @Arabic_thal@.
-xK_Arabic_thal :: Keysym
-xK_Arabic_thal = Keysym 0x5d0
-
--- | The keysym @Arabic_ra@.
-xK_Arabic_ra :: Keysym
-xK_Arabic_ra = Keysym 0x5d1
-
--- | The keysym @Arabic_zain@.
-xK_Arabic_zain :: Keysym
-xK_Arabic_zain = Keysym 0x5d2
-
--- | The keysym @Arabic_seen@.
-xK_Arabic_seen :: Keysym
-xK_Arabic_seen = Keysym 0x5d3
-
--- | The keysym @Arabic_sheen@.
-xK_Arabic_sheen :: Keysym
-xK_Arabic_sheen = Keysym 0x5d4
-
--- | The keysym @Arabic_sad@.
-xK_Arabic_sad :: Keysym
-xK_Arabic_sad = Keysym 0x5d5
-
--- | The keysym @Arabic_dad@.
-xK_Arabic_dad :: Keysym
-xK_Arabic_dad = Keysym 0x5d6
-
--- | The keysym @Arabic_tah@.
-xK_Arabic_tah :: Keysym
-xK_Arabic_tah = Keysym 0x5d7
-
--- | The keysym @Arabic_zah@.
-xK_Arabic_zah :: Keysym
-xK_Arabic_zah = Keysym 0x5d8
-
--- | The keysym @Arabic_ain@.
-xK_Arabic_ain :: Keysym
-xK_Arabic_ain = Keysym 0x5d9
-
--- | The keysym @Arabic_ghain@.
-xK_Arabic_ghain :: Keysym
-xK_Arabic_ghain = Keysym 0x5da
-
--- | The keysym @Arabic_tatweel@.
-xK_Arabic_tatweel :: Keysym
-xK_Arabic_tatweel = Keysym 0x5e0
-
--- | The keysym @Arabic_feh@.
-xK_Arabic_feh :: Keysym
-xK_Arabic_feh = Keysym 0x5e1
-
--- | The keysym @Arabic_qaf@.
-xK_Arabic_qaf :: Keysym
-xK_Arabic_qaf = Keysym 0x5e2
-
--- | The keysym @Arabic_kaf@.
-xK_Arabic_kaf :: Keysym
-xK_Arabic_kaf = Keysym 0x5e3
-
--- | The keysym @Arabic_lam@.
-xK_Arabic_lam :: Keysym
-xK_Arabic_lam = Keysym 0x5e4
-
--- | The keysym @Arabic_meem@.
-xK_Arabic_meem :: Keysym
-xK_Arabic_meem = Keysym 0x5e5
-
--- | The keysym @Arabic_noon@.
-xK_Arabic_noon :: Keysym
-xK_Arabic_noon = Keysym 0x5e6
-
--- | The keysym @Arabic_ha@.
-xK_Arabic_ha :: Keysym
-xK_Arabic_ha = Keysym 0x5e7
-
--- | The keysym @Arabic_heh@.
-xK_Arabic_heh :: Keysym
-xK_Arabic_heh = Keysym 0x5e7
-
--- | The keysym @Arabic_waw@.
-xK_Arabic_waw :: Keysym
-xK_Arabic_waw = Keysym 0x5e8
-
--- | The keysym @Arabic_alefmaksura@.
-xK_Arabic_alefmaksura :: Keysym
-xK_Arabic_alefmaksura = Keysym 0x5e9
-
--- | The keysym @Arabic_yeh@.
-xK_Arabic_yeh :: Keysym
-xK_Arabic_yeh = Keysym 0x5ea
-
--- | The keysym @Arabic_fathatan@.
-xK_Arabic_fathatan :: Keysym
-xK_Arabic_fathatan = Keysym 0x5eb
-
--- | The keysym @Arabic_dammatan@.
-xK_Arabic_dammatan :: Keysym
-xK_Arabic_dammatan = Keysym 0x5ec
-
--- | The keysym @Arabic_kasratan@.
-xK_Arabic_kasratan :: Keysym
-xK_Arabic_kasratan = Keysym 0x5ed
-
--- | The keysym @Arabic_fatha@.
-xK_Arabic_fatha :: Keysym
-xK_Arabic_fatha = Keysym 0x5ee
-
--- | The keysym @Arabic_damma@.
-xK_Arabic_damma :: Keysym
-xK_Arabic_damma = Keysym 0x5ef
-
--- | The keysym @Arabic_kasra@.
-xK_Arabic_kasra :: Keysym
-xK_Arabic_kasra = Keysym 0x5f0
-
--- | The keysym @Arabic_shadda@.
-xK_Arabic_shadda :: Keysym
-xK_Arabic_shadda = Keysym 0x5f1
-
--- | The keysym @Arabic_sukun@.
-xK_Arabic_sukun :: Keysym
-xK_Arabic_sukun = Keysym 0x5f2
-
--- | The keysym @Arabic_madda_above@.
-xK_Arabic_madda_above :: Keysym
-xK_Arabic_madda_above = Keysym 0x1000653
-
--- | The keysym @Arabic_hamza_above@.
-xK_Arabic_hamza_above :: Keysym
-xK_Arabic_hamza_above = Keysym 0x1000654
-
--- | The keysym @Arabic_hamza_below@.
-xK_Arabic_hamza_below :: Keysym
-xK_Arabic_hamza_below = Keysym 0x1000655
-
--- | The keysym @Arabic_jeh@.
-xK_Arabic_jeh :: Keysym
-xK_Arabic_jeh = Keysym 0x1000698
-
--- | The keysym @Arabic_veh@.
-xK_Arabic_veh :: Keysym
-xK_Arabic_veh = Keysym 0x10006a4
-
--- | The keysym @Arabic_keheh@.
-xK_Arabic_keheh :: Keysym
-xK_Arabic_keheh = Keysym 0x10006a9
-
--- | The keysym @Arabic_gaf@.
-xK_Arabic_gaf :: Keysym
-xK_Arabic_gaf = Keysym 0x10006af
-
--- | The keysym @Arabic_noon_ghunna@.
-xK_Arabic_noon_ghunna :: Keysym
-xK_Arabic_noon_ghunna = Keysym 0x10006ba
-
--- | The keysym @Arabic_heh_doachashmee@.
-xK_Arabic_heh_doachashmee :: Keysym
-xK_Arabic_heh_doachashmee = Keysym 0x10006be
-
--- | The keysym @Farsi_yeh@.
-xK_Farsi_yeh :: Keysym
-xK_Farsi_yeh = Keysym 0x10006cc
-
--- | The keysym @Arabic_farsi_yeh@.
-xK_Arabic_farsi_yeh :: Keysym
-xK_Arabic_farsi_yeh = Keysym 0x10006cc
-
--- | The keysym @Arabic_yeh_baree@.
-xK_Arabic_yeh_baree :: Keysym
-xK_Arabic_yeh_baree = Keysym 0x10006d2
-
--- | The keysym @Arabic_heh_goal@.
-xK_Arabic_heh_goal :: Keysym
-xK_Arabic_heh_goal = Keysym 0x10006c1
-
--- | The keysym @Arabic_switch@.
-xK_Arabic_switch :: Keysym
-xK_Arabic_switch = Keysym 0xff7e
-
--- | The keysym @Cyrillic_GHE_bar@.
-xK_Cyrillic_GHE_bar :: Keysym
-xK_Cyrillic_GHE_bar = Keysym 0x1000492
-
--- | The keysym @Cyrillic_ghe_bar@.
-xK_Cyrillic_ghe_bar :: Keysym
-xK_Cyrillic_ghe_bar = Keysym 0x1000493
-
--- | The keysym @Cyrillic_ZHE_descender@.
-xK_Cyrillic_ZHE_descender :: Keysym
-xK_Cyrillic_ZHE_descender = Keysym 0x1000496
-
--- | The keysym @Cyrillic_zhe_descender@.
-xK_Cyrillic_zhe_descender :: Keysym
-xK_Cyrillic_zhe_descender = Keysym 0x1000497
-
--- | The keysym @Cyrillic_KA_descender@.
-xK_Cyrillic_KA_descender :: Keysym
-xK_Cyrillic_KA_descender = Keysym 0x100049a
-
--- | The keysym @Cyrillic_ka_descender@.
-xK_Cyrillic_ka_descender :: Keysym
-xK_Cyrillic_ka_descender = Keysym 0x100049b
-
--- | The keysym @Cyrillic_KA_vertstroke@.
-xK_Cyrillic_KA_vertstroke :: Keysym
-xK_Cyrillic_KA_vertstroke = Keysym 0x100049c
-
--- | The keysym @Cyrillic_ka_vertstroke@.
-xK_Cyrillic_ka_vertstroke :: Keysym
-xK_Cyrillic_ka_vertstroke = Keysym 0x100049d
-
--- | The keysym @Cyrillic_EN_descender@.
-xK_Cyrillic_EN_descender :: Keysym
-xK_Cyrillic_EN_descender = Keysym 0x10004a2
-
--- | The keysym @Cyrillic_en_descender@.
-xK_Cyrillic_en_descender :: Keysym
-xK_Cyrillic_en_descender = Keysym 0x10004a3
-
--- | The keysym @Cyrillic_U_straight@.
-xK_Cyrillic_U_straight :: Keysym
-xK_Cyrillic_U_straight = Keysym 0x10004ae
-
--- | The keysym @Cyrillic_u_straight@.
-xK_Cyrillic_u_straight :: Keysym
-xK_Cyrillic_u_straight = Keysym 0x10004af
-
--- | The keysym @Cyrillic_U_straight_bar@.
-xK_Cyrillic_U_straight_bar :: Keysym
-xK_Cyrillic_U_straight_bar = Keysym 0x10004b0
-
--- | The keysym @Cyrillic_u_straight_bar@.
-xK_Cyrillic_u_straight_bar :: Keysym
-xK_Cyrillic_u_straight_bar = Keysym 0x10004b1
-
--- | The keysym @Cyrillic_HA_descender@.
-xK_Cyrillic_HA_descender :: Keysym
-xK_Cyrillic_HA_descender = Keysym 0x10004b2
-
--- | The keysym @Cyrillic_ha_descender@.
-xK_Cyrillic_ha_descender :: Keysym
-xK_Cyrillic_ha_descender = Keysym 0x10004b3
-
--- | The keysym @Cyrillic_CHE_descender@.
-xK_Cyrillic_CHE_descender :: Keysym
-xK_Cyrillic_CHE_descender = Keysym 0x10004b6
-
--- | The keysym @Cyrillic_che_descender@.
-xK_Cyrillic_che_descender :: Keysym
-xK_Cyrillic_che_descender = Keysym 0x10004b7
-
--- | The keysym @Cyrillic_CHE_vertstroke@.
-xK_Cyrillic_CHE_vertstroke :: Keysym
-xK_Cyrillic_CHE_vertstroke = Keysym 0x10004b8
-
--- | The keysym @Cyrillic_che_vertstroke@.
-xK_Cyrillic_che_vertstroke :: Keysym
-xK_Cyrillic_che_vertstroke = Keysym 0x10004b9
-
--- | The keysym @Cyrillic_SHHA@.
-xK_Cyrillic_SHHA :: Keysym
-xK_Cyrillic_SHHA = Keysym 0x10004ba
-
--- | The keysym @Cyrillic_shha@.
-xK_Cyrillic_shha :: Keysym
-xK_Cyrillic_shha = Keysym 0x10004bb
-
--- | The keysym @Cyrillic_SCHWA@.
-xK_Cyrillic_SCHWA :: Keysym
-xK_Cyrillic_SCHWA = Keysym 0x10004d8
-
--- | The keysym @Cyrillic_schwa@.
-xK_Cyrillic_schwa :: Keysym
-xK_Cyrillic_schwa = Keysym 0x10004d9
-
--- | The keysym @Cyrillic_I_macron@.
-xK_Cyrillic_I_macron :: Keysym
-xK_Cyrillic_I_macron = Keysym 0x10004e2
-
--- | The keysym @Cyrillic_i_macron@.
-xK_Cyrillic_i_macron :: Keysym
-xK_Cyrillic_i_macron = Keysym 0x10004e3
-
--- | The keysym @Cyrillic_O_bar@.
-xK_Cyrillic_O_bar :: Keysym
-xK_Cyrillic_O_bar = Keysym 0x10004e8
-
--- | The keysym @Cyrillic_o_bar@.
-xK_Cyrillic_o_bar :: Keysym
-xK_Cyrillic_o_bar = Keysym 0x10004e9
-
--- | The keysym @Cyrillic_U_macron@.
-xK_Cyrillic_U_macron :: Keysym
-xK_Cyrillic_U_macron = Keysym 0x10004ee
-
--- | The keysym @Cyrillic_u_macron@.
-xK_Cyrillic_u_macron :: Keysym
-xK_Cyrillic_u_macron = Keysym 0x10004ef
-
--- | The keysym @Serbian_dje@.
-xK_Serbian_dje :: Keysym
-xK_Serbian_dje = Keysym 0x6a1
-
--- | The keysym @Macedonia_gje@.
-xK_Macedonia_gje :: Keysym
-xK_Macedonia_gje = Keysym 0x6a2
-
--- | The keysym @Cyrillic_io@.
-xK_Cyrillic_io :: Keysym
-xK_Cyrillic_io = Keysym 0x6a3
-
--- | The keysym @Ukrainian_ie@.
-xK_Ukrainian_ie :: Keysym
-xK_Ukrainian_ie = Keysym 0x6a4
-
--- | The keysym @Ukranian_je@.
-xK_Ukranian_je :: Keysym
-xK_Ukranian_je = Keysym 0x6a4
-
--- | The keysym @Macedonia_dse@.
-xK_Macedonia_dse :: Keysym
-xK_Macedonia_dse = Keysym 0x6a5
-
--- | The keysym @Ukrainian_i@.
-xK_Ukrainian_i :: Keysym
-xK_Ukrainian_i = Keysym 0x6a6
-
--- | The keysym @Ukranian_i@.
-xK_Ukranian_i :: Keysym
-xK_Ukranian_i = Keysym 0x6a6
-
--- | The keysym @Ukrainian_yi@.
-xK_Ukrainian_yi :: Keysym
-xK_Ukrainian_yi = Keysym 0x6a7
-
--- | The keysym @Ukranian_yi@.
-xK_Ukranian_yi :: Keysym
-xK_Ukranian_yi = Keysym 0x6a7
-
--- | The keysym @Cyrillic_je@.
-xK_Cyrillic_je :: Keysym
-xK_Cyrillic_je = Keysym 0x6a8
-
--- | The keysym @Serbian_je@.
-xK_Serbian_je :: Keysym
-xK_Serbian_je = Keysym 0x6a8
-
--- | The keysym @Cyrillic_lje@.
-xK_Cyrillic_lje :: Keysym
-xK_Cyrillic_lje = Keysym 0x6a9
-
--- | The keysym @Serbian_lje@.
-xK_Serbian_lje :: Keysym
-xK_Serbian_lje = Keysym 0x6a9
-
--- | The keysym @Cyrillic_nje@.
-xK_Cyrillic_nje :: Keysym
-xK_Cyrillic_nje = Keysym 0x6aa
-
--- | The keysym @Serbian_nje@.
-xK_Serbian_nje :: Keysym
-xK_Serbian_nje = Keysym 0x6aa
-
--- | The keysym @Serbian_tshe@.
-xK_Serbian_tshe :: Keysym
-xK_Serbian_tshe = Keysym 0x6ab
-
--- | The keysym @Macedonia_kje@.
-xK_Macedonia_kje :: Keysym
-xK_Macedonia_kje = Keysym 0x6ac
-
--- | The keysym @Ukrainian_ghe_with_upturn@.
-xK_Ukrainian_ghe_with_upturn :: Keysym
-xK_Ukrainian_ghe_with_upturn = Keysym 0x6ad
-
--- | The keysym @Byelorussian_shortu@.
-xK_Byelorussian_shortu :: Keysym
-xK_Byelorussian_shortu = Keysym 0x6ae
-
--- | The keysym @Cyrillic_dzhe@.
-xK_Cyrillic_dzhe :: Keysym
-xK_Cyrillic_dzhe = Keysym 0x6af
-
--- | The keysym @Serbian_dze@.
-xK_Serbian_dze :: Keysym
-xK_Serbian_dze = Keysym 0x6af
-
--- | The keysym @numerosign@.
-xK_numerosign :: Keysym
-xK_numerosign = Keysym 0x6b0
-
--- | The keysym @Serbian_DJE@.
-xK_Serbian_DJE :: Keysym
-xK_Serbian_DJE = Keysym 0x6b1
-
--- | The keysym @Macedonia_GJE@.
-xK_Macedonia_GJE :: Keysym
-xK_Macedonia_GJE = Keysym 0x6b2
-
--- | The keysym @Cyrillic_IO@.
-xK_Cyrillic_IO :: Keysym
-xK_Cyrillic_IO = Keysym 0x6b3
-
--- | The keysym @Ukrainian_IE@.
-xK_Ukrainian_IE :: Keysym
-xK_Ukrainian_IE = Keysym 0x6b4
-
--- | The keysym @Ukranian_JE@.
-xK_Ukranian_JE :: Keysym
-xK_Ukranian_JE = Keysym 0x6b4
-
--- | The keysym @Macedonia_DSE@.
-xK_Macedonia_DSE :: Keysym
-xK_Macedonia_DSE = Keysym 0x6b5
-
--- | The keysym @Ukrainian_I@.
-xK_Ukrainian_I :: Keysym
-xK_Ukrainian_I = Keysym 0x6b6
-
--- | The keysym @Ukranian_I@.
-xK_Ukranian_I :: Keysym
-xK_Ukranian_I = Keysym 0x6b6
-
--- | The keysym @Ukrainian_YI@.
-xK_Ukrainian_YI :: Keysym
-xK_Ukrainian_YI = Keysym 0x6b7
-
--- | The keysym @Ukranian_YI@.
-xK_Ukranian_YI :: Keysym
-xK_Ukranian_YI = Keysym 0x6b7
-
--- | The keysym @Cyrillic_JE@.
-xK_Cyrillic_JE :: Keysym
-xK_Cyrillic_JE = Keysym 0x6b8
-
--- | The keysym @Serbian_JE@.
-xK_Serbian_JE :: Keysym
-xK_Serbian_JE = Keysym 0x6b8
-
--- | The keysym @Cyrillic_LJE@.
-xK_Cyrillic_LJE :: Keysym
-xK_Cyrillic_LJE = Keysym 0x6b9
-
--- | The keysym @Serbian_LJE@.
-xK_Serbian_LJE :: Keysym
-xK_Serbian_LJE = Keysym 0x6b9
-
--- | The keysym @Cyrillic_NJE@.
-xK_Cyrillic_NJE :: Keysym
-xK_Cyrillic_NJE = Keysym 0x6ba
-
--- | The keysym @Serbian_NJE@.
-xK_Serbian_NJE :: Keysym
-xK_Serbian_NJE = Keysym 0x6ba
-
--- | The keysym @Serbian_TSHE@.
-xK_Serbian_TSHE :: Keysym
-xK_Serbian_TSHE = Keysym 0x6bb
-
--- | The keysym @Macedonia_KJE@.
-xK_Macedonia_KJE :: Keysym
-xK_Macedonia_KJE = Keysym 0x6bc
-
--- | The keysym @Ukrainian_GHE_WITH_UPTURN@.
-xK_Ukrainian_GHE_WITH_UPTURN :: Keysym
-xK_Ukrainian_GHE_WITH_UPTURN = Keysym 0x6bd
-
--- | The keysym @Byelorussian_SHORTU@.
-xK_Byelorussian_SHORTU :: Keysym
-xK_Byelorussian_SHORTU = Keysym 0x6be
-
--- | The keysym @Cyrillic_DZHE@.
-xK_Cyrillic_DZHE :: Keysym
-xK_Cyrillic_DZHE = Keysym 0x6bf
-
--- | The keysym @Serbian_DZE@.
-xK_Serbian_DZE :: Keysym
-xK_Serbian_DZE = Keysym 0x6bf
-
--- | The keysym @Cyrillic_yu@.
-xK_Cyrillic_yu :: Keysym
-xK_Cyrillic_yu = Keysym 0x6c0
-
--- | The keysym @Cyrillic_a@.
-xK_Cyrillic_a :: Keysym
-xK_Cyrillic_a = Keysym 0x6c1
-
--- | The keysym @Cyrillic_be@.
-xK_Cyrillic_be :: Keysym
-xK_Cyrillic_be = Keysym 0x6c2
-
--- | The keysym @Cyrillic_tse@.
-xK_Cyrillic_tse :: Keysym
-xK_Cyrillic_tse = Keysym 0x6c3
-
--- | The keysym @Cyrillic_de@.
-xK_Cyrillic_de :: Keysym
-xK_Cyrillic_de = Keysym 0x6c4
-
--- | The keysym @Cyrillic_ie@.
-xK_Cyrillic_ie :: Keysym
-xK_Cyrillic_ie = Keysym 0x6c5
-
--- | The keysym @Cyrillic_ef@.
-xK_Cyrillic_ef :: Keysym
-xK_Cyrillic_ef = Keysym 0x6c6
-
--- | The keysym @Cyrillic_ghe@.
-xK_Cyrillic_ghe :: Keysym
-xK_Cyrillic_ghe = Keysym 0x6c7
-
--- | The keysym @Cyrillic_ha@.
-xK_Cyrillic_ha :: Keysym
-xK_Cyrillic_ha = Keysym 0x6c8
-
--- | The keysym @Cyrillic_i@.
-xK_Cyrillic_i :: Keysym
-xK_Cyrillic_i = Keysym 0x6c9
-
--- | The keysym @Cyrillic_shorti@.
-xK_Cyrillic_shorti :: Keysym
-xK_Cyrillic_shorti = Keysym 0x6ca
-
--- | The keysym @Cyrillic_ka@.
-xK_Cyrillic_ka :: Keysym
-xK_Cyrillic_ka = Keysym 0x6cb
-
--- | The keysym @Cyrillic_el@.
-xK_Cyrillic_el :: Keysym
-xK_Cyrillic_el = Keysym 0x6cc
-
--- | The keysym @Cyrillic_em@.
-xK_Cyrillic_em :: Keysym
-xK_Cyrillic_em = Keysym 0x6cd
-
--- | The keysym @Cyrillic_en@.
-xK_Cyrillic_en :: Keysym
-xK_Cyrillic_en = Keysym 0x6ce
-
--- | The keysym @Cyrillic_o@.
-xK_Cyrillic_o :: Keysym
-xK_Cyrillic_o = Keysym 0x6cf
-
--- | The keysym @Cyrillic_pe@.
-xK_Cyrillic_pe :: Keysym
-xK_Cyrillic_pe = Keysym 0x6d0
-
--- | The keysym @Cyrillic_ya@.
-xK_Cyrillic_ya :: Keysym
-xK_Cyrillic_ya = Keysym 0x6d1
-
--- | The keysym @Cyrillic_er@.
-xK_Cyrillic_er :: Keysym
-xK_Cyrillic_er = Keysym 0x6d2
-
--- | The keysym @Cyrillic_es@.
-xK_Cyrillic_es :: Keysym
-xK_Cyrillic_es = Keysym 0x6d3
-
--- | The keysym @Cyrillic_te@.
-xK_Cyrillic_te :: Keysym
-xK_Cyrillic_te = Keysym 0x6d4
-
--- | The keysym @Cyrillic_u@.
-xK_Cyrillic_u :: Keysym
-xK_Cyrillic_u = Keysym 0x6d5
-
--- | The keysym @Cyrillic_zhe@.
-xK_Cyrillic_zhe :: Keysym
-xK_Cyrillic_zhe = Keysym 0x6d6
-
--- | The keysym @Cyrillic_ve@.
-xK_Cyrillic_ve :: Keysym
-xK_Cyrillic_ve = Keysym 0x6d7
-
--- | The keysym @Cyrillic_softsign@.
-xK_Cyrillic_softsign :: Keysym
-xK_Cyrillic_softsign = Keysym 0x6d8
-
--- | The keysym @Cyrillic_yeru@.
-xK_Cyrillic_yeru :: Keysym
-xK_Cyrillic_yeru = Keysym 0x6d9
-
--- | The keysym @Cyrillic_ze@.
-xK_Cyrillic_ze :: Keysym
-xK_Cyrillic_ze = Keysym 0x6da
-
--- | The keysym @Cyrillic_sha@.
-xK_Cyrillic_sha :: Keysym
-xK_Cyrillic_sha = Keysym 0x6db
-
--- | The keysym @Cyrillic_e@.
-xK_Cyrillic_e :: Keysym
-xK_Cyrillic_e = Keysym 0x6dc
-
--- | The keysym @Cyrillic_shcha@.
-xK_Cyrillic_shcha :: Keysym
-xK_Cyrillic_shcha = Keysym 0x6dd
-
--- | The keysym @Cyrillic_che@.
-xK_Cyrillic_che :: Keysym
-xK_Cyrillic_che = Keysym 0x6de
-
--- | The keysym @Cyrillic_hardsign@.
-xK_Cyrillic_hardsign :: Keysym
-xK_Cyrillic_hardsign = Keysym 0x6df
-
--- | The keysym @Cyrillic_YU@.
-xK_Cyrillic_YU :: Keysym
-xK_Cyrillic_YU = Keysym 0x6e0
-
--- | The keysym @Cyrillic_A@.
-xK_Cyrillic_A :: Keysym
-xK_Cyrillic_A = Keysym 0x6e1
-
--- | The keysym @Cyrillic_BE@.
-xK_Cyrillic_BE :: Keysym
-xK_Cyrillic_BE = Keysym 0x6e2
-
--- | The keysym @Cyrillic_TSE@.
-xK_Cyrillic_TSE :: Keysym
-xK_Cyrillic_TSE = Keysym 0x6e3
-
--- | The keysym @Cyrillic_DE@.
-xK_Cyrillic_DE :: Keysym
-xK_Cyrillic_DE = Keysym 0x6e4
-
--- | The keysym @Cyrillic_IE@.
-xK_Cyrillic_IE :: Keysym
-xK_Cyrillic_IE = Keysym 0x6e5
-
--- | The keysym @Cyrillic_EF@.
-xK_Cyrillic_EF :: Keysym
-xK_Cyrillic_EF = Keysym 0x6e6
-
--- | The keysym @Cyrillic_GHE@.
-xK_Cyrillic_GHE :: Keysym
-xK_Cyrillic_GHE = Keysym 0x6e7
-
--- | The keysym @Cyrillic_HA@.
-xK_Cyrillic_HA :: Keysym
-xK_Cyrillic_HA = Keysym 0x6e8
-
--- | The keysym @Cyrillic_I@.
-xK_Cyrillic_I :: Keysym
-xK_Cyrillic_I = Keysym 0x6e9
-
--- | The keysym @Cyrillic_SHORTI@.
-xK_Cyrillic_SHORTI :: Keysym
-xK_Cyrillic_SHORTI = Keysym 0x6ea
-
--- | The keysym @Cyrillic_KA@.
-xK_Cyrillic_KA :: Keysym
-xK_Cyrillic_KA = Keysym 0x6eb
-
--- | The keysym @Cyrillic_EL@.
-xK_Cyrillic_EL :: Keysym
-xK_Cyrillic_EL = Keysym 0x6ec
-
--- | The keysym @Cyrillic_EM@.
-xK_Cyrillic_EM :: Keysym
-xK_Cyrillic_EM = Keysym 0x6ed
-
--- | The keysym @Cyrillic_EN@.
-xK_Cyrillic_EN :: Keysym
-xK_Cyrillic_EN = Keysym 0x6ee
-
--- | The keysym @Cyrillic_O@.
-xK_Cyrillic_O :: Keysym
-xK_Cyrillic_O = Keysym 0x6ef
-
--- | The keysym @Cyrillic_PE@.
-xK_Cyrillic_PE :: Keysym
-xK_Cyrillic_PE = Keysym 0x6f0
-
--- | The keysym @Cyrillic_YA@.
-xK_Cyrillic_YA :: Keysym
-xK_Cyrillic_YA = Keysym 0x6f1
-
--- | The keysym @Cyrillic_ER@.
-xK_Cyrillic_ER :: Keysym
-xK_Cyrillic_ER = Keysym 0x6f2
-
--- | The keysym @Cyrillic_ES@.
-xK_Cyrillic_ES :: Keysym
-xK_Cyrillic_ES = Keysym 0x6f3
-
--- | The keysym @Cyrillic_TE@.
-xK_Cyrillic_TE :: Keysym
-xK_Cyrillic_TE = Keysym 0x6f4
-
--- | The keysym @Cyrillic_U@.
-xK_Cyrillic_U :: Keysym
-xK_Cyrillic_U = Keysym 0x6f5
-
--- | The keysym @Cyrillic_ZHE@.
-xK_Cyrillic_ZHE :: Keysym
-xK_Cyrillic_ZHE = Keysym 0x6f6
-
--- | The keysym @Cyrillic_VE@.
-xK_Cyrillic_VE :: Keysym
-xK_Cyrillic_VE = Keysym 0x6f7
-
--- | The keysym @Cyrillic_SOFTSIGN@.
-xK_Cyrillic_SOFTSIGN :: Keysym
-xK_Cyrillic_SOFTSIGN = Keysym 0x6f8
-
--- | The keysym @Cyrillic_YERU@.
-xK_Cyrillic_YERU :: Keysym
-xK_Cyrillic_YERU = Keysym 0x6f9
-
--- | The keysym @Cyrillic_ZE@.
-xK_Cyrillic_ZE :: Keysym
-xK_Cyrillic_ZE = Keysym 0x6fa
-
--- | The keysym @Cyrillic_SHA@.
-xK_Cyrillic_SHA :: Keysym
-xK_Cyrillic_SHA = Keysym 0x6fb
-
--- | The keysym @Cyrillic_E@.
-xK_Cyrillic_E :: Keysym
-xK_Cyrillic_E = Keysym 0x6fc
-
--- | The keysym @Cyrillic_SHCHA@.
-xK_Cyrillic_SHCHA :: Keysym
-xK_Cyrillic_SHCHA = Keysym 0x6fd
-
--- | The keysym @Cyrillic_CHE@.
-xK_Cyrillic_CHE :: Keysym
-xK_Cyrillic_CHE = Keysym 0x6fe
-
--- | The keysym @Cyrillic_HARDSIGN@.
-xK_Cyrillic_HARDSIGN :: Keysym
-xK_Cyrillic_HARDSIGN = Keysym 0x6ff
-
--- | The keysym @Greek_ALPHAaccent@.
-xK_Greek_ALPHAaccent :: Keysym
-xK_Greek_ALPHAaccent = Keysym 0x7a1
-
--- | The keysym @Greek_EPSILONaccent@.
-xK_Greek_EPSILONaccent :: Keysym
-xK_Greek_EPSILONaccent = Keysym 0x7a2
-
--- | The keysym @Greek_ETAaccent@.
-xK_Greek_ETAaccent :: Keysym
-xK_Greek_ETAaccent = Keysym 0x7a3
-
--- | The keysym @Greek_IOTAaccent@.
-xK_Greek_IOTAaccent :: Keysym
-xK_Greek_IOTAaccent = Keysym 0x7a4
-
--- | The keysym @Greek_IOTAdieresis@.
-xK_Greek_IOTAdieresis :: Keysym
-xK_Greek_IOTAdieresis = Keysym 0x7a5
-
--- | The keysym @Greek_IOTAdiaeresis@.
-xK_Greek_IOTAdiaeresis :: Keysym
-xK_Greek_IOTAdiaeresis = Keysym 0x7a5
-
--- | The keysym @Greek_OMICRONaccent@.
-xK_Greek_OMICRONaccent :: Keysym
-xK_Greek_OMICRONaccent = Keysym 0x7a7
-
--- | The keysym @Greek_UPSILONaccent@.
-xK_Greek_UPSILONaccent :: Keysym
-xK_Greek_UPSILONaccent = Keysym 0x7a8
-
--- | The keysym @Greek_UPSILONdieresis@.
-xK_Greek_UPSILONdieresis :: Keysym
-xK_Greek_UPSILONdieresis = Keysym 0x7a9
-
--- | The keysym @Greek_OMEGAaccent@.
-xK_Greek_OMEGAaccent :: Keysym
-xK_Greek_OMEGAaccent = Keysym 0x7ab
-
--- | The keysym @Greek_accentdieresis@.
-xK_Greek_accentdieresis :: Keysym
-xK_Greek_accentdieresis = Keysym 0x7ae
-
--- | The keysym @Greek_horizbar@.
-xK_Greek_horizbar :: Keysym
-xK_Greek_horizbar = Keysym 0x7af
-
--- | The keysym @Greek_alphaaccent@.
-xK_Greek_alphaaccent :: Keysym
-xK_Greek_alphaaccent = Keysym 0x7b1
-
--- | The keysym @Greek_epsilonaccent@.
-xK_Greek_epsilonaccent :: Keysym
-xK_Greek_epsilonaccent = Keysym 0x7b2
-
--- | The keysym @Greek_etaaccent@.
-xK_Greek_etaaccent :: Keysym
-xK_Greek_etaaccent = Keysym 0x7b3
-
--- | The keysym @Greek_iotaaccent@.
-xK_Greek_iotaaccent :: Keysym
-xK_Greek_iotaaccent = Keysym 0x7b4
-
--- | The keysym @Greek_iotadieresis@.
-xK_Greek_iotadieresis :: Keysym
-xK_Greek_iotadieresis = Keysym 0x7b5
-
--- | The keysym @Greek_iotaaccentdieresis@.
-xK_Greek_iotaaccentdieresis :: Keysym
-xK_Greek_iotaaccentdieresis = Keysym 0x7b6
-
--- | The keysym @Greek_omicronaccent@.
-xK_Greek_omicronaccent :: Keysym
-xK_Greek_omicronaccent = Keysym 0x7b7
-
--- | The keysym @Greek_upsilonaccent@.
-xK_Greek_upsilonaccent :: Keysym
-xK_Greek_upsilonaccent = Keysym 0x7b8
-
--- | The keysym @Greek_upsilondieresis@.
-xK_Greek_upsilondieresis :: Keysym
-xK_Greek_upsilondieresis = Keysym 0x7b9
-
--- | The keysym @Greek_upsilonaccentdieresis@.
-xK_Greek_upsilonaccentdieresis :: Keysym
-xK_Greek_upsilonaccentdieresis = Keysym 0x7ba
-
--- | The keysym @Greek_omegaaccent@.
-xK_Greek_omegaaccent :: Keysym
-xK_Greek_omegaaccent = Keysym 0x7bb
-
--- | The keysym @Greek_ALPHA@.
-xK_Greek_ALPHA :: Keysym
-xK_Greek_ALPHA = Keysym 0x7c1
-
--- | The keysym @Greek_BETA@.
-xK_Greek_BETA :: Keysym
-xK_Greek_BETA = Keysym 0x7c2
-
--- | The keysym @Greek_GAMMA@.
-xK_Greek_GAMMA :: Keysym
-xK_Greek_GAMMA = Keysym 0x7c3
-
--- | The keysym @Greek_DELTA@.
-xK_Greek_DELTA :: Keysym
-xK_Greek_DELTA = Keysym 0x7c4
-
--- | The keysym @Greek_EPSILON@.
-xK_Greek_EPSILON :: Keysym
-xK_Greek_EPSILON = Keysym 0x7c5
-
--- | The keysym @Greek_ZETA@.
-xK_Greek_ZETA :: Keysym
-xK_Greek_ZETA = Keysym 0x7c6
-
--- | The keysym @Greek_ETA@.
-xK_Greek_ETA :: Keysym
-xK_Greek_ETA = Keysym 0x7c7
-
--- | The keysym @Greek_THETA@.
-xK_Greek_THETA :: Keysym
-xK_Greek_THETA = Keysym 0x7c8
-
--- | The keysym @Greek_IOTA@.
-xK_Greek_IOTA :: Keysym
-xK_Greek_IOTA = Keysym 0x7c9
-
--- | The keysym @Greek_KAPPA@.
-xK_Greek_KAPPA :: Keysym
-xK_Greek_KAPPA = Keysym 0x7ca
-
--- | The keysym @Greek_LAMDA@.
-xK_Greek_LAMDA :: Keysym
-xK_Greek_LAMDA = Keysym 0x7cb
-
--- | The keysym @Greek_LAMBDA@.
-xK_Greek_LAMBDA :: Keysym
-xK_Greek_LAMBDA = Keysym 0x7cb
-
--- | The keysym @Greek_MU@.
-xK_Greek_MU :: Keysym
-xK_Greek_MU = Keysym 0x7cc
-
--- | The keysym @Greek_NU@.
-xK_Greek_NU :: Keysym
-xK_Greek_NU = Keysym 0x7cd
-
--- | The keysym @Greek_XI@.
-xK_Greek_XI :: Keysym
-xK_Greek_XI = Keysym 0x7ce
-
--- | The keysym @Greek_OMICRON@.
-xK_Greek_OMICRON :: Keysym
-xK_Greek_OMICRON = Keysym 0x7cf
-
--- | The keysym @Greek_PI@.
-xK_Greek_PI :: Keysym
-xK_Greek_PI = Keysym 0x7d0
-
--- | The keysym @Greek_RHO@.
-xK_Greek_RHO :: Keysym
-xK_Greek_RHO = Keysym 0x7d1
-
--- | The keysym @Greek_SIGMA@.
-xK_Greek_SIGMA :: Keysym
-xK_Greek_SIGMA = Keysym 0x7d2
-
--- | The keysym @Greek_TAU@.
-xK_Greek_TAU :: Keysym
-xK_Greek_TAU = Keysym 0x7d4
-
--- | The keysym @Greek_UPSILON@.
-xK_Greek_UPSILON :: Keysym
-xK_Greek_UPSILON = Keysym 0x7d5
-
--- | The keysym @Greek_PHI@.
-xK_Greek_PHI :: Keysym
-xK_Greek_PHI = Keysym 0x7d6
-
--- | The keysym @Greek_CHI@.
-xK_Greek_CHI :: Keysym
-xK_Greek_CHI = Keysym 0x7d7
-
--- | The keysym @Greek_PSI@.
-xK_Greek_PSI :: Keysym
-xK_Greek_PSI = Keysym 0x7d8
-
--- | The keysym @Greek_OMEGA@.
-xK_Greek_OMEGA :: Keysym
-xK_Greek_OMEGA = Keysym 0x7d9
-
--- | The keysym @Greek_alpha@.
-xK_Greek_alpha :: Keysym
-xK_Greek_alpha = Keysym 0x7e1
-
--- | The keysym @Greek_beta@.
-xK_Greek_beta :: Keysym
-xK_Greek_beta = Keysym 0x7e2
-
--- | The keysym @Greek_gamma@.
-xK_Greek_gamma :: Keysym
-xK_Greek_gamma = Keysym 0x7e3
-
--- | The keysym @Greek_delta@.
-xK_Greek_delta :: Keysym
-xK_Greek_delta = Keysym 0x7e4
-
--- | The keysym @Greek_epsilon@.
-xK_Greek_epsilon :: Keysym
-xK_Greek_epsilon = Keysym 0x7e5
-
--- | The keysym @Greek_zeta@.
-xK_Greek_zeta :: Keysym
-xK_Greek_zeta = Keysym 0x7e6
-
--- | The keysym @Greek_eta@.
-xK_Greek_eta :: Keysym
-xK_Greek_eta = Keysym 0x7e7
-
--- | The keysym @Greek_theta@.
-xK_Greek_theta :: Keysym
-xK_Greek_theta = Keysym 0x7e8
-
--- | The keysym @Greek_iota@.
-xK_Greek_iota :: Keysym
-xK_Greek_iota = Keysym 0x7e9
-
--- | The keysym @Greek_kappa@.
-xK_Greek_kappa :: Keysym
-xK_Greek_kappa = Keysym 0x7ea
-
--- | The keysym @Greek_lamda@.
-xK_Greek_lamda :: Keysym
-xK_Greek_lamda = Keysym 0x7eb
-
--- | The keysym @Greek_lambda@.
-xK_Greek_lambda :: Keysym
-xK_Greek_lambda = Keysym 0x7eb
-
--- | The keysym @Greek_mu@.
-xK_Greek_mu :: Keysym
-xK_Greek_mu = Keysym 0x7ec
-
--- | The keysym @Greek_nu@.
-xK_Greek_nu :: Keysym
-xK_Greek_nu = Keysym 0x7ed
-
--- | The keysym @Greek_xi@.
-xK_Greek_xi :: Keysym
-xK_Greek_xi = Keysym 0x7ee
-
--- | The keysym @Greek_omicron@.
-xK_Greek_omicron :: Keysym
-xK_Greek_omicron = Keysym 0x7ef
-
--- | The keysym @Greek_pi@.
-xK_Greek_pi :: Keysym
-xK_Greek_pi = Keysym 0x7f0
-
--- | The keysym @Greek_rho@.
-xK_Greek_rho :: Keysym
-xK_Greek_rho = Keysym 0x7f1
-
--- | The keysym @Greek_sigma@.
-xK_Greek_sigma :: Keysym
-xK_Greek_sigma = Keysym 0x7f2
-
--- | The keysym @Greek_finalsmallsigma@.
-xK_Greek_finalsmallsigma :: Keysym
-xK_Greek_finalsmallsigma = Keysym 0x7f3
-
--- | The keysym @Greek_tau@.
-xK_Greek_tau :: Keysym
-xK_Greek_tau = Keysym 0x7f4
-
--- | The keysym @Greek_upsilon@.
-xK_Greek_upsilon :: Keysym
-xK_Greek_upsilon = Keysym 0x7f5
-
--- | The keysym @Greek_phi@.
-xK_Greek_phi :: Keysym
-xK_Greek_phi = Keysym 0x7f6
-
--- | The keysym @Greek_chi@.
-xK_Greek_chi :: Keysym
-xK_Greek_chi = Keysym 0x7f7
-
--- | The keysym @Greek_psi@.
-xK_Greek_psi :: Keysym
-xK_Greek_psi = Keysym 0x7f8
-
--- | The keysym @Greek_omega@.
-xK_Greek_omega :: Keysym
-xK_Greek_omega = Keysym 0x7f9
-
--- | The keysym @Greek_switch@.
-xK_Greek_switch :: Keysym
-xK_Greek_switch = Keysym 0xff7e
-
--- | The keysym @leftradical@.
-xK_leftradical :: Keysym
-xK_leftradical = Keysym 0x8a1
-
--- | The keysym @topleftradical@.
-xK_topleftradical :: Keysym
-xK_topleftradical = Keysym 0x8a2
-
--- | The keysym @horizconnector@.
-xK_horizconnector :: Keysym
-xK_horizconnector = Keysym 0x8a3
-
--- | The keysym @topintegral@.
-xK_topintegral :: Keysym
-xK_topintegral = Keysym 0x8a4
-
--- | The keysym @botintegral@.
-xK_botintegral :: Keysym
-xK_botintegral = Keysym 0x8a5
-
--- | The keysym @vertconnector@.
-xK_vertconnector :: Keysym
-xK_vertconnector = Keysym 0x8a6
-
--- | The keysym @topleftsqbracket@.
-xK_topleftsqbracket :: Keysym
-xK_topleftsqbracket = Keysym 0x8a7
-
--- | The keysym @botleftsqbracket@.
-xK_botleftsqbracket :: Keysym
-xK_botleftsqbracket = Keysym 0x8a8
-
--- | The keysym @toprightsqbracket@.
-xK_toprightsqbracket :: Keysym
-xK_toprightsqbracket = Keysym 0x8a9
-
--- | The keysym @botrightsqbracket@.
-xK_botrightsqbracket :: Keysym
-xK_botrightsqbracket = Keysym 0x8aa
-
--- | The keysym @topleftparens@.
-xK_topleftparens :: Keysym
-xK_topleftparens = Keysym 0x8ab
-
--- | The keysym @botleftparens@.
-xK_botleftparens :: Keysym
-xK_botleftparens = Keysym 0x8ac
-
--- | The keysym @toprightparens@.
-xK_toprightparens :: Keysym
-xK_toprightparens = Keysym 0x8ad
-
--- | The keysym @botrightparens@.
-xK_botrightparens :: Keysym
-xK_botrightparens = Keysym 0x8ae
-
--- | The keysym @leftmiddlecurlybrace@.
-xK_leftmiddlecurlybrace :: Keysym
-xK_leftmiddlecurlybrace = Keysym 0x8af
-
--- | The keysym @rightmiddlecurlybrace@.
-xK_rightmiddlecurlybrace :: Keysym
-xK_rightmiddlecurlybrace = Keysym 0x8b0
-
--- | The keysym @topleftsummation@.
-xK_topleftsummation :: Keysym
-xK_topleftsummation = Keysym 0x8b1
-
--- | The keysym @botleftsummation@.
-xK_botleftsummation :: Keysym
-xK_botleftsummation = Keysym 0x8b2
-
--- | The keysym @topvertsummationconnector@.
-xK_topvertsummationconnector :: Keysym
-xK_topvertsummationconnector = Keysym 0x8b3
-
--- | The keysym @botvertsummationconnector@.
-xK_botvertsummationconnector :: Keysym
-xK_botvertsummationconnector = Keysym 0x8b4
-
--- | The keysym @toprightsummation@.
-xK_toprightsummation :: Keysym
-xK_toprightsummation = Keysym 0x8b5
-
--- | The keysym @botrightsummation@.
-xK_botrightsummation :: Keysym
-xK_botrightsummation = Keysym 0x8b6
-
--- | The keysym @rightmiddlesummation@.
-xK_rightmiddlesummation :: Keysym
-xK_rightmiddlesummation = Keysym 0x8b7
-
--- | The keysym @lessthanequal@.
-xK_lessthanequal :: Keysym
-xK_lessthanequal = Keysym 0x8bc
-
--- | The keysym @notequal@.
-xK_notequal :: Keysym
-xK_notequal = Keysym 0x8bd
-
--- | The keysym @greaterthanequal@.
-xK_greaterthanequal :: Keysym
-xK_greaterthanequal = Keysym 0x8be
-
--- | The keysym @integral@.
-xK_integral :: Keysym
-xK_integral = Keysym 0x8bf
-
--- | The keysym @therefore@.
-xK_therefore :: Keysym
-xK_therefore = Keysym 0x8c0
-
--- | The keysym @variation@.
-xK_variation :: Keysym
-xK_variation = Keysym 0x8c1
-
--- | The keysym @infinity@.
-xK_infinity :: Keysym
-xK_infinity = Keysym 0x8c2
-
--- | The keysym @nabla@.
-xK_nabla :: Keysym
-xK_nabla = Keysym 0x8c5
-
--- | The keysym @approximate@.
-xK_approximate :: Keysym
-xK_approximate = Keysym 0x8c8
-
--- | The keysym @similarequal@.
-xK_similarequal :: Keysym
-xK_similarequal = Keysym 0x8c9
-
--- | The keysym @ifonlyif@.
-xK_ifonlyif :: Keysym
-xK_ifonlyif = Keysym 0x8cd
-
--- | The keysym @implies@.
-xK_implies :: Keysym
-xK_implies = Keysym 0x8ce
-
--- | The keysym @identical@.
-xK_identical :: Keysym
-xK_identical = Keysym 0x8cf
-
--- | The keysym @radical@.
-xK_radical :: Keysym
-xK_radical = Keysym 0x8d6
-
--- | The keysym @includedin@.
-xK_includedin :: Keysym
-xK_includedin = Keysym 0x8da
-
--- | The keysym @includes@.
-xK_includes :: Keysym
-xK_includes = Keysym 0x8db
-
--- | The keysym @intersection@.
-xK_intersection :: Keysym
-xK_intersection = Keysym 0x8dc
-
--- | The keysym @union@.
-xK_union :: Keysym
-xK_union = Keysym 0x8dd
-
--- | The keysym @logicaland@.
-xK_logicaland :: Keysym
-xK_logicaland = Keysym 0x8de
-
--- | The keysym @logicalor@.
-xK_logicalor :: Keysym
-xK_logicalor = Keysym 0x8df
-
--- | The keysym @partialderivative@.
-xK_partialderivative :: Keysym
-xK_partialderivative = Keysym 0x8ef
-
--- | The keysym @function@.
-xK_function :: Keysym
-xK_function = Keysym 0x8f6
-
--- | The keysym @leftarrow@.
-xK_leftarrow :: Keysym
-xK_leftarrow = Keysym 0x8fb
-
--- | The keysym @uparrow@.
-xK_uparrow :: Keysym
-xK_uparrow = Keysym 0x8fc
-
--- | The keysym @rightarrow@.
-xK_rightarrow :: Keysym
-xK_rightarrow = Keysym 0x8fd
-
--- | The keysym @downarrow@.
-xK_downarrow :: Keysym
-xK_downarrow = Keysym 0x8fe
-
--- | The keysym @blank@.
-xK_blank :: Keysym
-xK_blank = Keysym 0x9df
-
--- | The keysym @soliddiamond@.
-xK_soliddiamond :: Keysym
-xK_soliddiamond = Keysym 0x9e0
-
--- | The keysym @checkerboard@.
-xK_checkerboard :: Keysym
-xK_checkerboard = Keysym 0x9e1
-
--- | The keysym @ht@.
-xK_ht :: Keysym
-xK_ht = Keysym 0x9e2
-
--- | The keysym @ff@.
-xK_ff :: Keysym
-xK_ff = Keysym 0x9e3
-
--- | The keysym @cr@.
-xK_cr :: Keysym
-xK_cr = Keysym 0x9e4
-
--- | The keysym @lf@.
-xK_lf :: Keysym
-xK_lf = Keysym 0x9e5
-
--- | The keysym @nl@.
-xK_nl :: Keysym
-xK_nl = Keysym 0x9e8
-
--- | The keysym @vt@.
-xK_vt :: Keysym
-xK_vt = Keysym 0x9e9
-
--- | The keysym @lowrightcorner@.
-xK_lowrightcorner :: Keysym
-xK_lowrightcorner = Keysym 0x9ea
-
--- | The keysym @uprightcorner@.
-xK_uprightcorner :: Keysym
-xK_uprightcorner = Keysym 0x9eb
-
--- | The keysym @upleftcorner@.
-xK_upleftcorner :: Keysym
-xK_upleftcorner = Keysym 0x9ec
-
--- | The keysym @lowleftcorner@.
-xK_lowleftcorner :: Keysym
-xK_lowleftcorner = Keysym 0x9ed
-
--- | The keysym @crossinglines@.
-xK_crossinglines :: Keysym
-xK_crossinglines = Keysym 0x9ee
-
--- | The keysym @horizlinescan1@.
-xK_horizlinescan1 :: Keysym
-xK_horizlinescan1 = Keysym 0x9ef
-
--- | The keysym @horizlinescan3@.
-xK_horizlinescan3 :: Keysym
-xK_horizlinescan3 = Keysym 0x9f0
-
--- | The keysym @horizlinescan5@.
-xK_horizlinescan5 :: Keysym
-xK_horizlinescan5 = Keysym 0x9f1
-
--- | The keysym @horizlinescan7@.
-xK_horizlinescan7 :: Keysym
-xK_horizlinescan7 = Keysym 0x9f2
-
--- | The keysym @horizlinescan9@.
-xK_horizlinescan9 :: Keysym
-xK_horizlinescan9 = Keysym 0x9f3
-
--- | The keysym @leftt@.
-xK_leftt :: Keysym
-xK_leftt = Keysym 0x9f4
-
--- | The keysym @rightt@.
-xK_rightt :: Keysym
-xK_rightt = Keysym 0x9f5
-
--- | The keysym @bott@.
-xK_bott :: Keysym
-xK_bott = Keysym 0x9f6
-
--- | The keysym @topt@.
-xK_topt :: Keysym
-xK_topt = Keysym 0x9f7
-
--- | The keysym @vertbar@.
-xK_vertbar :: Keysym
-xK_vertbar = Keysym 0x9f8
-
--- | The keysym @emspace@.
-xK_emspace :: Keysym
-xK_emspace = Keysym 0xaa1
-
--- | The keysym @enspace@.
-xK_enspace :: Keysym
-xK_enspace = Keysym 0xaa2
-
--- | The keysym @em3space@.
-xK_em3space :: Keysym
-xK_em3space = Keysym 0xaa3
-
--- | The keysym @em4space@.
-xK_em4space :: Keysym
-xK_em4space = Keysym 0xaa4
-
--- | The keysym @digitspace@.
-xK_digitspace :: Keysym
-xK_digitspace = Keysym 0xaa5
-
--- | The keysym @punctspace@.
-xK_punctspace :: Keysym
-xK_punctspace = Keysym 0xaa6
-
--- | The keysym @thinspace@.
-xK_thinspace :: Keysym
-xK_thinspace = Keysym 0xaa7
-
--- | The keysym @hairspace@.
-xK_hairspace :: Keysym
-xK_hairspace = Keysym 0xaa8
-
--- | The keysym @emdash@.
-xK_emdash :: Keysym
-xK_emdash = Keysym 0xaa9
-
--- | The keysym @endash@.
-xK_endash :: Keysym
-xK_endash = Keysym 0xaaa
-
--- | The keysym @signifblank@.
-xK_signifblank :: Keysym
-xK_signifblank = Keysym 0xaac
-
--- | The keysym @ellipsis@.
-xK_ellipsis :: Keysym
-xK_ellipsis = Keysym 0xaae
-
--- | The keysym @doubbaselinedot@.
-xK_doubbaselinedot :: Keysym
-xK_doubbaselinedot = Keysym 0xaaf
-
--- | The keysym @onethird@.
-xK_onethird :: Keysym
-xK_onethird = Keysym 0xab0
-
--- | The keysym @twothirds@.
-xK_twothirds :: Keysym
-xK_twothirds = Keysym 0xab1
-
--- | The keysym @onefifth@.
-xK_onefifth :: Keysym
-xK_onefifth = Keysym 0xab2
-
--- | The keysym @twofifths@.
-xK_twofifths :: Keysym
-xK_twofifths = Keysym 0xab3
-
--- | The keysym @threefifths@.
-xK_threefifths :: Keysym
-xK_threefifths = Keysym 0xab4
-
--- | The keysym @fourfifths@.
-xK_fourfifths :: Keysym
-xK_fourfifths = Keysym 0xab5
-
--- | The keysym @onesixth@.
-xK_onesixth :: Keysym
-xK_onesixth = Keysym 0xab6
-
--- | The keysym @fivesixths@.
-xK_fivesixths :: Keysym
-xK_fivesixths = Keysym 0xab7
-
--- | The keysym @careof@.
-xK_careof :: Keysym
-xK_careof = Keysym 0xab8
-
--- | The keysym @figdash@.
-xK_figdash :: Keysym
-xK_figdash = Keysym 0xabb
-
--- | The keysym @leftanglebracket@.
-xK_leftanglebracket :: Keysym
-xK_leftanglebracket = Keysym 0xabc
-
--- | The keysym @decimalpoint@.
-xK_decimalpoint :: Keysym
-xK_decimalpoint = Keysym 0xabd
-
--- | The keysym @rightanglebracket@.
-xK_rightanglebracket :: Keysym
-xK_rightanglebracket = Keysym 0xabe
-
--- | The keysym @marker@.
-xK_marker :: Keysym
-xK_marker = Keysym 0xabf
-
--- | The keysym @oneeighth@.
-xK_oneeighth :: Keysym
-xK_oneeighth = Keysym 0xac3
-
--- | The keysym @threeeighths@.
-xK_threeeighths :: Keysym
-xK_threeeighths = Keysym 0xac4
-
--- | The keysym @fiveeighths@.
-xK_fiveeighths :: Keysym
-xK_fiveeighths = Keysym 0xac5
-
--- | The keysym @seveneighths@.
-xK_seveneighths :: Keysym
-xK_seveneighths = Keysym 0xac6
-
--- | The keysym @trademark@.
-xK_trademark :: Keysym
-xK_trademark = Keysym 0xac9
-
--- | The keysym @signaturemark@.
-xK_signaturemark :: Keysym
-xK_signaturemark = Keysym 0xaca
-
--- | The keysym @trademarkincircle@.
-xK_trademarkincircle :: Keysym
-xK_trademarkincircle = Keysym 0xacb
-
--- | The keysym @leftopentriangle@.
-xK_leftopentriangle :: Keysym
-xK_leftopentriangle = Keysym 0xacc
-
--- | The keysym @rightopentriangle@.
-xK_rightopentriangle :: Keysym
-xK_rightopentriangle = Keysym 0xacd
-
--- | The keysym @emopencircle@.
-xK_emopencircle :: Keysym
-xK_emopencircle = Keysym 0xace
-
--- | The keysym @emopenrectangle@.
-xK_emopenrectangle :: Keysym
-xK_emopenrectangle = Keysym 0xacf
-
--- | The keysym @leftsinglequotemark@.
-xK_leftsinglequotemark :: Keysym
-xK_leftsinglequotemark = Keysym 0xad0
-
--- | The keysym @rightsinglequotemark@.
-xK_rightsinglequotemark :: Keysym
-xK_rightsinglequotemark = Keysym 0xad1
-
--- | The keysym @leftdoublequotemark@.
-xK_leftdoublequotemark :: Keysym
-xK_leftdoublequotemark = Keysym 0xad2
-
--- | The keysym @rightdoublequotemark@.
-xK_rightdoublequotemark :: Keysym
-xK_rightdoublequotemark = Keysym 0xad3
-
--- | The keysym @prescription@.
-xK_prescription :: Keysym
-xK_prescription = Keysym 0xad4
-
--- | The keysym @permille@.
-xK_permille :: Keysym
-xK_permille = Keysym 0xad5
-
--- | The keysym @minutes@.
-xK_minutes :: Keysym
-xK_minutes = Keysym 0xad6
-
--- | The keysym @seconds@.
-xK_seconds :: Keysym
-xK_seconds = Keysym 0xad7
-
--- | The keysym @latincross@.
-xK_latincross :: Keysym
-xK_latincross = Keysym 0xad9
-
--- | The keysym @hexagram@.
-xK_hexagram :: Keysym
-xK_hexagram = Keysym 0xada
-
--- | The keysym @filledrectbullet@.
-xK_filledrectbullet :: Keysym
-xK_filledrectbullet = Keysym 0xadb
-
--- | The keysym @filledlefttribullet@.
-xK_filledlefttribullet :: Keysym
-xK_filledlefttribullet = Keysym 0xadc
-
--- | The keysym @filledrighttribullet@.
-xK_filledrighttribullet :: Keysym
-xK_filledrighttribullet = Keysym 0xadd
-
--- | The keysym @emfilledcircle@.
-xK_emfilledcircle :: Keysym
-xK_emfilledcircle = Keysym 0xade
-
--- | The keysym @emfilledrect@.
-xK_emfilledrect :: Keysym
-xK_emfilledrect = Keysym 0xadf
-
--- | The keysym @enopencircbullet@.
-xK_enopencircbullet :: Keysym
-xK_enopencircbullet = Keysym 0xae0
-
--- | The keysym @enopensquarebullet@.
-xK_enopensquarebullet :: Keysym
-xK_enopensquarebullet = Keysym 0xae1
-
--- | The keysym @openrectbullet@.
-xK_openrectbullet :: Keysym
-xK_openrectbullet = Keysym 0xae2
-
--- | The keysym @opentribulletup@.
-xK_opentribulletup :: Keysym
-xK_opentribulletup = Keysym 0xae3
-
--- | The keysym @opentribulletdown@.
-xK_opentribulletdown :: Keysym
-xK_opentribulletdown = Keysym 0xae4
-
--- | The keysym @openstar@.
-xK_openstar :: Keysym
-xK_openstar = Keysym 0xae5
-
--- | The keysym @enfilledcircbullet@.
-xK_enfilledcircbullet :: Keysym
-xK_enfilledcircbullet = Keysym 0xae6
-
--- | The keysym @enfilledsqbullet@.
-xK_enfilledsqbullet :: Keysym
-xK_enfilledsqbullet = Keysym 0xae7
-
--- | The keysym @filledtribulletup@.
-xK_filledtribulletup :: Keysym
-xK_filledtribulletup = Keysym 0xae8
-
--- | The keysym @filledtribulletdown@.
-xK_filledtribulletdown :: Keysym
-xK_filledtribulletdown = Keysym 0xae9
-
--- | The keysym @leftpointer@.
-xK_leftpointer :: Keysym
-xK_leftpointer = Keysym 0xaea
-
--- | The keysym @rightpointer@.
-xK_rightpointer :: Keysym
-xK_rightpointer = Keysym 0xaeb
-
--- | The keysym @club@.
-xK_club :: Keysym
-xK_club = Keysym 0xaec
-
--- | The keysym @diamond@.
-xK_diamond :: Keysym
-xK_diamond = Keysym 0xaed
-
--- | The keysym @heart@.
-xK_heart :: Keysym
-xK_heart = Keysym 0xaee
-
--- | The keysym @maltesecross@.
-xK_maltesecross :: Keysym
-xK_maltesecross = Keysym 0xaf0
-
--- | The keysym @dagger@.
-xK_dagger :: Keysym
-xK_dagger = Keysym 0xaf1
-
--- | The keysym @doubledagger@.
-xK_doubledagger :: Keysym
-xK_doubledagger = Keysym 0xaf2
-
--- | The keysym @checkmark@.
-xK_checkmark :: Keysym
-xK_checkmark = Keysym 0xaf3
-
--- | The keysym @ballotcross@.
-xK_ballotcross :: Keysym
-xK_ballotcross = Keysym 0xaf4
-
--- | The keysym @musicalsharp@.
-xK_musicalsharp :: Keysym
-xK_musicalsharp = Keysym 0xaf5
-
--- | The keysym @musicalflat@.
-xK_musicalflat :: Keysym
-xK_musicalflat = Keysym 0xaf6
-
--- | The keysym @malesymbol@.
-xK_malesymbol :: Keysym
-xK_malesymbol = Keysym 0xaf7
-
--- | The keysym @femalesymbol@.
-xK_femalesymbol :: Keysym
-xK_femalesymbol = Keysym 0xaf8
-
--- | The keysym @telephone@.
-xK_telephone :: Keysym
-xK_telephone = Keysym 0xaf9
-
--- | The keysym @telephonerecorder@.
-xK_telephonerecorder :: Keysym
-xK_telephonerecorder = Keysym 0xafa
-
--- | The keysym @phonographcopyright@.
-xK_phonographcopyright :: Keysym
-xK_phonographcopyright = Keysym 0xafb
-
--- | The keysym @caret@.
-xK_caret :: Keysym
-xK_caret = Keysym 0xafc
-
--- | The keysym @singlelowquotemark@.
-xK_singlelowquotemark :: Keysym
-xK_singlelowquotemark = Keysym 0xafd
-
--- | The keysym @doublelowquotemark@.
-xK_doublelowquotemark :: Keysym
-xK_doublelowquotemark = Keysym 0xafe
-
--- | The keysym @cursor@.
-xK_cursor :: Keysym
-xK_cursor = Keysym 0xaff
-
--- | The keysym @leftcaret@.
-xK_leftcaret :: Keysym
-xK_leftcaret = Keysym 0xba3
-
--- | The keysym @rightcaret@.
-xK_rightcaret :: Keysym
-xK_rightcaret = Keysym 0xba6
-
--- | The keysym @downcaret@.
-xK_downcaret :: Keysym
-xK_downcaret = Keysym 0xba8
-
--- | The keysym @upcaret@.
-xK_upcaret :: Keysym
-xK_upcaret = Keysym 0xba9
-
--- | The keysym @overbar@.
-xK_overbar :: Keysym
-xK_overbar = Keysym 0xbc0
-
--- | The keysym @downtack@.
-xK_downtack :: Keysym
-xK_downtack = Keysym 0xbc2
-
--- | The keysym @upshoe@.
-xK_upshoe :: Keysym
-xK_upshoe = Keysym 0xbc3
-
--- | The keysym @downstile@.
-xK_downstile :: Keysym
-xK_downstile = Keysym 0xbc4
-
--- | The keysym @underbar@.
-xK_underbar :: Keysym
-xK_underbar = Keysym 0xbc6
-
--- | The keysym @jot@.
-xK_jot :: Keysym
-xK_jot = Keysym 0xbca
-
--- | The keysym @quad@.
-xK_quad :: Keysym
-xK_quad = Keysym 0xbcc
-
--- | The keysym @uptack@.
-xK_uptack :: Keysym
-xK_uptack = Keysym 0xbce
-
--- | The keysym @circle@.
-xK_circle :: Keysym
-xK_circle = Keysym 0xbcf
-
--- | The keysym @upstile@.
-xK_upstile :: Keysym
-xK_upstile = Keysym 0xbd3
-
--- | The keysym @downshoe@.
-xK_downshoe :: Keysym
-xK_downshoe = Keysym 0xbd6
-
--- | The keysym @rightshoe@.
-xK_rightshoe :: Keysym
-xK_rightshoe = Keysym 0xbd8
-
--- | The keysym @leftshoe@.
-xK_leftshoe :: Keysym
-xK_leftshoe = Keysym 0xbda
-
--- | The keysym @lefttack@.
-xK_lefttack :: Keysym
-xK_lefttack = Keysym 0xbdc
-
--- | The keysym @righttack@.
-xK_righttack :: Keysym
-xK_righttack = Keysym 0xbfc
-
--- | The keysym @hebrew_doublelowline@.
-xK_hebrew_doublelowline :: Keysym
-xK_hebrew_doublelowline = Keysym 0xcdf
-
--- | The keysym @hebrew_aleph@.
-xK_hebrew_aleph :: Keysym
-xK_hebrew_aleph = Keysym 0xce0
-
--- | The keysym @hebrew_bet@.
-xK_hebrew_bet :: Keysym
-xK_hebrew_bet = Keysym 0xce1
-
--- | The keysym @hebrew_beth@.
-xK_hebrew_beth :: Keysym
-xK_hebrew_beth = Keysym 0xce1
-
--- | The keysym @hebrew_gimel@.
-xK_hebrew_gimel :: Keysym
-xK_hebrew_gimel = Keysym 0xce2
-
--- | The keysym @hebrew_gimmel@.
-xK_hebrew_gimmel :: Keysym
-xK_hebrew_gimmel = Keysym 0xce2
-
--- | The keysym @hebrew_dalet@.
-xK_hebrew_dalet :: Keysym
-xK_hebrew_dalet = Keysym 0xce3
-
--- | The keysym @hebrew_daleth@.
-xK_hebrew_daleth :: Keysym
-xK_hebrew_daleth = Keysym 0xce3
-
--- | The keysym @hebrew_he@.
-xK_hebrew_he :: Keysym
-xK_hebrew_he = Keysym 0xce4
-
--- | The keysym @hebrew_waw@.
-xK_hebrew_waw :: Keysym
-xK_hebrew_waw = Keysym 0xce5
-
--- | The keysym @hebrew_zain@.
-xK_hebrew_zain :: Keysym
-xK_hebrew_zain = Keysym 0xce6
-
--- | The keysym @hebrew_zayin@.
-xK_hebrew_zayin :: Keysym
-xK_hebrew_zayin = Keysym 0xce6
-
--- | The keysym @hebrew_chet@.
-xK_hebrew_chet :: Keysym
-xK_hebrew_chet = Keysym 0xce7
-
--- | The keysym @hebrew_het@.
-xK_hebrew_het :: Keysym
-xK_hebrew_het = Keysym 0xce7
-
--- | The keysym @hebrew_tet@.
-xK_hebrew_tet :: Keysym
-xK_hebrew_tet = Keysym 0xce8
-
--- | The keysym @hebrew_teth@.
-xK_hebrew_teth :: Keysym
-xK_hebrew_teth = Keysym 0xce8
-
--- | The keysym @hebrew_yod@.
-xK_hebrew_yod :: Keysym
-xK_hebrew_yod = Keysym 0xce9
-
--- | The keysym @hebrew_finalkaph@.
-xK_hebrew_finalkaph :: Keysym
-xK_hebrew_finalkaph = Keysym 0xcea
-
--- | The keysym @hebrew_kaph@.
-xK_hebrew_kaph :: Keysym
-xK_hebrew_kaph = Keysym 0xceb
-
--- | The keysym @hebrew_lamed@.
-xK_hebrew_lamed :: Keysym
-xK_hebrew_lamed = Keysym 0xcec
-
--- | The keysym @hebrew_finalmem@.
-xK_hebrew_finalmem :: Keysym
-xK_hebrew_finalmem = Keysym 0xced
-
--- | The keysym @hebrew_mem@.
-xK_hebrew_mem :: Keysym
-xK_hebrew_mem = Keysym 0xcee
-
--- | The keysym @hebrew_finalnun@.
-xK_hebrew_finalnun :: Keysym
-xK_hebrew_finalnun = Keysym 0xcef
-
--- | The keysym @hebrew_nun@.
-xK_hebrew_nun :: Keysym
-xK_hebrew_nun = Keysym 0xcf0
-
--- | The keysym @hebrew_samech@.
-xK_hebrew_samech :: Keysym
-xK_hebrew_samech = Keysym 0xcf1
-
--- | The keysym @hebrew_samekh@.
-xK_hebrew_samekh :: Keysym
-xK_hebrew_samekh = Keysym 0xcf1
-
--- | The keysym @hebrew_ayin@.
-xK_hebrew_ayin :: Keysym
-xK_hebrew_ayin = Keysym 0xcf2
-
--- | The keysym @hebrew_finalpe@.
-xK_hebrew_finalpe :: Keysym
-xK_hebrew_finalpe = Keysym 0xcf3
-
--- | The keysym @hebrew_pe@.
-xK_hebrew_pe :: Keysym
-xK_hebrew_pe = Keysym 0xcf4
-
--- | The keysym @hebrew_finalzade@.
-xK_hebrew_finalzade :: Keysym
-xK_hebrew_finalzade = Keysym 0xcf5
-
--- | The keysym @hebrew_finalzadi@.
-xK_hebrew_finalzadi :: Keysym
-xK_hebrew_finalzadi = Keysym 0xcf5
-
--- | The keysym @hebrew_zade@.
-xK_hebrew_zade :: Keysym
-xK_hebrew_zade = Keysym 0xcf6
-
--- | The keysym @hebrew_zadi@.
-xK_hebrew_zadi :: Keysym
-xK_hebrew_zadi = Keysym 0xcf6
-
--- | The keysym @hebrew_qoph@.
-xK_hebrew_qoph :: Keysym
-xK_hebrew_qoph = Keysym 0xcf7
-
--- | The keysym @hebrew_kuf@.
-xK_hebrew_kuf :: Keysym
-xK_hebrew_kuf = Keysym 0xcf7
-
--- | The keysym @hebrew_resh@.
-xK_hebrew_resh :: Keysym
-xK_hebrew_resh = Keysym 0xcf8
-
--- | The keysym @hebrew_shin@.
-xK_hebrew_shin :: Keysym
-xK_hebrew_shin = Keysym 0xcf9
-
--- | The keysym @hebrew_taw@.
-xK_hebrew_taw :: Keysym
-xK_hebrew_taw = Keysym 0xcfa
-
--- | The keysym @hebrew_taf@.
-xK_hebrew_taf :: Keysym
-xK_hebrew_taf = Keysym 0xcfa
-
--- | The keysym @Hebrew_switch@.
-xK_Hebrew_switch :: Keysym
-xK_Hebrew_switch = Keysym 0xff7e
-
--- | The keysym @Thai_kokai@.
-xK_Thai_kokai :: Keysym
-xK_Thai_kokai = Keysym 0xda1
-
--- | The keysym @Thai_khokhai@.
-xK_Thai_khokhai :: Keysym
-xK_Thai_khokhai = Keysym 0xda2
-
--- | The keysym @Thai_khokhuat@.
-xK_Thai_khokhuat :: Keysym
-xK_Thai_khokhuat = Keysym 0xda3
-
--- | The keysym @Thai_khokhwai@.
-xK_Thai_khokhwai :: Keysym
-xK_Thai_khokhwai = Keysym 0xda4
-
--- | The keysym @Thai_khokhon@.
-xK_Thai_khokhon :: Keysym
-xK_Thai_khokhon = Keysym 0xda5
-
--- | The keysym @Thai_khorakhang@.
-xK_Thai_khorakhang :: Keysym
-xK_Thai_khorakhang = Keysym 0xda6
-
--- | The keysym @Thai_ngongu@.
-xK_Thai_ngongu :: Keysym
-xK_Thai_ngongu = Keysym 0xda7
-
--- | The keysym @Thai_chochan@.
-xK_Thai_chochan :: Keysym
-xK_Thai_chochan = Keysym 0xda8
-
--- | The keysym @Thai_choching@.
-xK_Thai_choching :: Keysym
-xK_Thai_choching = Keysym 0xda9
-
--- | The keysym @Thai_chochang@.
-xK_Thai_chochang :: Keysym
-xK_Thai_chochang = Keysym 0xdaa
-
--- | The keysym @Thai_soso@.
-xK_Thai_soso :: Keysym
-xK_Thai_soso = Keysym 0xdab
-
--- | The keysym @Thai_chochoe@.
-xK_Thai_chochoe :: Keysym
-xK_Thai_chochoe = Keysym 0xdac
-
--- | The keysym @Thai_yoying@.
-xK_Thai_yoying :: Keysym
-xK_Thai_yoying = Keysym 0xdad
-
--- | The keysym @Thai_dochada@.
-xK_Thai_dochada :: Keysym
-xK_Thai_dochada = Keysym 0xdae
-
--- | The keysym @Thai_topatak@.
-xK_Thai_topatak :: Keysym
-xK_Thai_topatak = Keysym 0xdaf
-
--- | The keysym @Thai_thothan@.
-xK_Thai_thothan :: Keysym
-xK_Thai_thothan = Keysym 0xdb0
-
--- | The keysym @Thai_thonangmontho@.
-xK_Thai_thonangmontho :: Keysym
-xK_Thai_thonangmontho = Keysym 0xdb1
-
--- | The keysym @Thai_thophuthao@.
-xK_Thai_thophuthao :: Keysym
-xK_Thai_thophuthao = Keysym 0xdb2
-
--- | The keysym @Thai_nonen@.
-xK_Thai_nonen :: Keysym
-xK_Thai_nonen = Keysym 0xdb3
-
--- | The keysym @Thai_dodek@.
-xK_Thai_dodek :: Keysym
-xK_Thai_dodek = Keysym 0xdb4
-
--- | The keysym @Thai_totao@.
-xK_Thai_totao :: Keysym
-xK_Thai_totao = Keysym 0xdb5
-
--- | The keysym @Thai_thothung@.
-xK_Thai_thothung :: Keysym
-xK_Thai_thothung = Keysym 0xdb6
-
--- | The keysym @Thai_thothahan@.
-xK_Thai_thothahan :: Keysym
-xK_Thai_thothahan = Keysym 0xdb7
-
--- | The keysym @Thai_thothong@.
-xK_Thai_thothong :: Keysym
-xK_Thai_thothong = Keysym 0xdb8
-
--- | The keysym @Thai_nonu@.
-xK_Thai_nonu :: Keysym
-xK_Thai_nonu = Keysym 0xdb9
-
--- | The keysym @Thai_bobaimai@.
-xK_Thai_bobaimai :: Keysym
-xK_Thai_bobaimai = Keysym 0xdba
-
--- | The keysym @Thai_popla@.
-xK_Thai_popla :: Keysym
-xK_Thai_popla = Keysym 0xdbb
-
--- | The keysym @Thai_phophung@.
-xK_Thai_phophung :: Keysym
-xK_Thai_phophung = Keysym 0xdbc
-
--- | The keysym @Thai_fofa@.
-xK_Thai_fofa :: Keysym
-xK_Thai_fofa = Keysym 0xdbd
-
--- | The keysym @Thai_phophan@.
-xK_Thai_phophan :: Keysym
-xK_Thai_phophan = Keysym 0xdbe
-
--- | The keysym @Thai_fofan@.
-xK_Thai_fofan :: Keysym
-xK_Thai_fofan = Keysym 0xdbf
-
--- | The keysym @Thai_phosamphao@.
-xK_Thai_phosamphao :: Keysym
-xK_Thai_phosamphao = Keysym 0xdc0
-
--- | The keysym @Thai_moma@.
-xK_Thai_moma :: Keysym
-xK_Thai_moma = Keysym 0xdc1
-
--- | The keysym @Thai_yoyak@.
-xK_Thai_yoyak :: Keysym
-xK_Thai_yoyak = Keysym 0xdc2
-
--- | The keysym @Thai_rorua@.
-xK_Thai_rorua :: Keysym
-xK_Thai_rorua = Keysym 0xdc3
-
--- | The keysym @Thai_ru@.
-xK_Thai_ru :: Keysym
-xK_Thai_ru = Keysym 0xdc4
-
--- | The keysym @Thai_loling@.
-xK_Thai_loling :: Keysym
-xK_Thai_loling = Keysym 0xdc5
-
--- | The keysym @Thai_lu@.
-xK_Thai_lu :: Keysym
-xK_Thai_lu = Keysym 0xdc6
-
--- | The keysym @Thai_wowaen@.
-xK_Thai_wowaen :: Keysym
-xK_Thai_wowaen = Keysym 0xdc7
-
--- | The keysym @Thai_sosala@.
-xK_Thai_sosala :: Keysym
-xK_Thai_sosala = Keysym 0xdc8
-
--- | The keysym @Thai_sorusi@.
-xK_Thai_sorusi :: Keysym
-xK_Thai_sorusi = Keysym 0xdc9
-
--- | The keysym @Thai_sosua@.
-xK_Thai_sosua :: Keysym
-xK_Thai_sosua = Keysym 0xdca
-
--- | The keysym @Thai_hohip@.
-xK_Thai_hohip :: Keysym
-xK_Thai_hohip = Keysym 0xdcb
-
--- | The keysym @Thai_lochula@.
-xK_Thai_lochula :: Keysym
-xK_Thai_lochula = Keysym 0xdcc
-
--- | The keysym @Thai_oang@.
-xK_Thai_oang :: Keysym
-xK_Thai_oang = Keysym 0xdcd
-
--- | The keysym @Thai_honokhuk@.
-xK_Thai_honokhuk :: Keysym
-xK_Thai_honokhuk = Keysym 0xdce
-
--- | The keysym @Thai_paiyannoi@.
-xK_Thai_paiyannoi :: Keysym
-xK_Thai_paiyannoi = Keysym 0xdcf
-
--- | The keysym @Thai_saraa@.
-xK_Thai_saraa :: Keysym
-xK_Thai_saraa = Keysym 0xdd0
-
--- | The keysym @Thai_maihanakat@.
-xK_Thai_maihanakat :: Keysym
-xK_Thai_maihanakat = Keysym 0xdd1
-
--- | The keysym @Thai_saraaa@.
-xK_Thai_saraaa :: Keysym
-xK_Thai_saraaa = Keysym 0xdd2
-
--- | The keysym @Thai_saraam@.
-xK_Thai_saraam :: Keysym
-xK_Thai_saraam = Keysym 0xdd3
-
--- | The keysym @Thai_sarai@.
-xK_Thai_sarai :: Keysym
-xK_Thai_sarai = Keysym 0xdd4
-
--- | The keysym @Thai_saraii@.
-xK_Thai_saraii :: Keysym
-xK_Thai_saraii = Keysym 0xdd5
-
--- | The keysym @Thai_saraue@.
-xK_Thai_saraue :: Keysym
-xK_Thai_saraue = Keysym 0xdd6
-
--- | The keysym @Thai_sarauee@.
-xK_Thai_sarauee :: Keysym
-xK_Thai_sarauee = Keysym 0xdd7
-
--- | The keysym @Thai_sarau@.
-xK_Thai_sarau :: Keysym
-xK_Thai_sarau = Keysym 0xdd8
-
--- | The keysym @Thai_sarauu@.
-xK_Thai_sarauu :: Keysym
-xK_Thai_sarauu = Keysym 0xdd9
-
--- | The keysym @Thai_phinthu@.
-xK_Thai_phinthu :: Keysym
-xK_Thai_phinthu = Keysym 0xdda
-
--- | The keysym @Thai_maihanakat_maitho@.
-xK_Thai_maihanakat_maitho :: Keysym
-xK_Thai_maihanakat_maitho = Keysym 0xdde
-
--- | The keysym @Thai_baht@.
-xK_Thai_baht :: Keysym
-xK_Thai_baht = Keysym 0xddf
-
--- | The keysym @Thai_sarae@.
-xK_Thai_sarae :: Keysym
-xK_Thai_sarae = Keysym 0xde0
-
--- | The keysym @Thai_saraae@.
-xK_Thai_saraae :: Keysym
-xK_Thai_saraae = Keysym 0xde1
-
--- | The keysym @Thai_sarao@.
-xK_Thai_sarao :: Keysym
-xK_Thai_sarao = Keysym 0xde2
-
--- | The keysym @Thai_saraaimaimuan@.
-xK_Thai_saraaimaimuan :: Keysym
-xK_Thai_saraaimaimuan = Keysym 0xde3
-
--- | The keysym @Thai_saraaimaimalai@.
-xK_Thai_saraaimaimalai :: Keysym
-xK_Thai_saraaimaimalai = Keysym 0xde4
-
--- | The keysym @Thai_lakkhangyao@.
-xK_Thai_lakkhangyao :: Keysym
-xK_Thai_lakkhangyao = Keysym 0xde5
-
--- | The keysym @Thai_maiyamok@.
-xK_Thai_maiyamok :: Keysym
-xK_Thai_maiyamok = Keysym 0xde6
-
--- | The keysym @Thai_maitaikhu@.
-xK_Thai_maitaikhu :: Keysym
-xK_Thai_maitaikhu = Keysym 0xde7
-
--- | The keysym @Thai_maiek@.
-xK_Thai_maiek :: Keysym
-xK_Thai_maiek = Keysym 0xde8
-
--- | The keysym @Thai_maitho@.
-xK_Thai_maitho :: Keysym
-xK_Thai_maitho = Keysym 0xde9
-
--- | The keysym @Thai_maitri@.
-xK_Thai_maitri :: Keysym
-xK_Thai_maitri = Keysym 0xdea
-
--- | The keysym @Thai_maichattawa@.
-xK_Thai_maichattawa :: Keysym
-xK_Thai_maichattawa = Keysym 0xdeb
-
--- | The keysym @Thai_thanthakhat@.
-xK_Thai_thanthakhat :: Keysym
-xK_Thai_thanthakhat = Keysym 0xdec
-
--- | The keysym @Thai_nikhahit@.
-xK_Thai_nikhahit :: Keysym
-xK_Thai_nikhahit = Keysym 0xded
-
--- | The keysym @Thai_leksun@.
-xK_Thai_leksun :: Keysym
-xK_Thai_leksun = Keysym 0xdf0
-
--- | The keysym @Thai_leknung@.
-xK_Thai_leknung :: Keysym
-xK_Thai_leknung = Keysym 0xdf1
-
--- | The keysym @Thai_leksong@.
-xK_Thai_leksong :: Keysym
-xK_Thai_leksong = Keysym 0xdf2
-
--- | The keysym @Thai_leksam@.
-xK_Thai_leksam :: Keysym
-xK_Thai_leksam = Keysym 0xdf3
-
--- | The keysym @Thai_leksi@.
-xK_Thai_leksi :: Keysym
-xK_Thai_leksi = Keysym 0xdf4
-
--- | The keysym @Thai_lekha@.
-xK_Thai_lekha :: Keysym
-xK_Thai_lekha = Keysym 0xdf5
-
--- | The keysym @Thai_lekhok@.
-xK_Thai_lekhok :: Keysym
-xK_Thai_lekhok = Keysym 0xdf6
-
--- | The keysym @Thai_lekchet@.
-xK_Thai_lekchet :: Keysym
-xK_Thai_lekchet = Keysym 0xdf7
-
--- | The keysym @Thai_lekpaet@.
-xK_Thai_lekpaet :: Keysym
-xK_Thai_lekpaet = Keysym 0xdf8
-
--- | The keysym @Thai_lekkao@.
-xK_Thai_lekkao :: Keysym
-xK_Thai_lekkao = Keysym 0xdf9
-
--- | The keysym @Hangul@.
-xK_Hangul :: Keysym
-xK_Hangul = Keysym 0xff31
-
--- | The keysym @Hangul_Start@.
-xK_Hangul_Start :: Keysym
-xK_Hangul_Start = Keysym 0xff32
-
--- | The keysym @Hangul_End@.
-xK_Hangul_End :: Keysym
-xK_Hangul_End = Keysym 0xff33
-
--- | The keysym @Hangul_Hanja@.
-xK_Hangul_Hanja :: Keysym
-xK_Hangul_Hanja = Keysym 0xff34
-
--- | The keysym @Hangul_Jamo@.
-xK_Hangul_Jamo :: Keysym
-xK_Hangul_Jamo = Keysym 0xff35
-
--- | The keysym @Hangul_Romaja@.
-xK_Hangul_Romaja :: Keysym
-xK_Hangul_Romaja = Keysym 0xff36
-
--- | The keysym @Hangul_Codeinput@.
-xK_Hangul_Codeinput :: Keysym
-xK_Hangul_Codeinput = Keysym 0xff37
-
--- | The keysym @Hangul_Jeonja@.
-xK_Hangul_Jeonja :: Keysym
-xK_Hangul_Jeonja = Keysym 0xff38
-
--- | The keysym @Hangul_Banja@.
-xK_Hangul_Banja :: Keysym
-xK_Hangul_Banja = Keysym 0xff39
-
--- | The keysym @Hangul_PreHanja@.
-xK_Hangul_PreHanja :: Keysym
-xK_Hangul_PreHanja = Keysym 0xff3a
-
--- | The keysym @Hangul_PostHanja@.
-xK_Hangul_PostHanja :: Keysym
-xK_Hangul_PostHanja = Keysym 0xff3b
-
--- | The keysym @Hangul_SingleCandidate@.
-xK_Hangul_SingleCandidate :: Keysym
-xK_Hangul_SingleCandidate = Keysym 0xff3c
-
--- | The keysym @Hangul_MultipleCandidate@.
-xK_Hangul_MultipleCandidate :: Keysym
-xK_Hangul_MultipleCandidate = Keysym 0xff3d
-
--- | The keysym @Hangul_PreviousCandidate@.
-xK_Hangul_PreviousCandidate :: Keysym
-xK_Hangul_PreviousCandidate = Keysym 0xff3e
-
--- | The keysym @Hangul_Special@.
-xK_Hangul_Special :: Keysym
-xK_Hangul_Special = Keysym 0xff3f
-
--- | The keysym @Hangul_switch@.
-xK_Hangul_switch :: Keysym
-xK_Hangul_switch = Keysym 0xff7e
-
--- | The keysym @Hangul_Kiyeog@.
-xK_Hangul_Kiyeog :: Keysym
-xK_Hangul_Kiyeog = Keysym 0xea1
-
--- | The keysym @Hangul_SsangKiyeog@.
-xK_Hangul_SsangKiyeog :: Keysym
-xK_Hangul_SsangKiyeog = Keysym 0xea2
-
--- | The keysym @Hangul_KiyeogSios@.
-xK_Hangul_KiyeogSios :: Keysym
-xK_Hangul_KiyeogSios = Keysym 0xea3
-
--- | The keysym @Hangul_Nieun@.
-xK_Hangul_Nieun :: Keysym
-xK_Hangul_Nieun = Keysym 0xea4
-
--- | The keysym @Hangul_NieunJieuj@.
-xK_Hangul_NieunJieuj :: Keysym
-xK_Hangul_NieunJieuj = Keysym 0xea5
-
--- | The keysym @Hangul_NieunHieuh@.
-xK_Hangul_NieunHieuh :: Keysym
-xK_Hangul_NieunHieuh = Keysym 0xea6
-
--- | The keysym @Hangul_Dikeud@.
-xK_Hangul_Dikeud :: Keysym
-xK_Hangul_Dikeud = Keysym 0xea7
-
--- | The keysym @Hangul_SsangDikeud@.
-xK_Hangul_SsangDikeud :: Keysym
-xK_Hangul_SsangDikeud = Keysym 0xea8
-
--- | The keysym @Hangul_Rieul@.
-xK_Hangul_Rieul :: Keysym
-xK_Hangul_Rieul = Keysym 0xea9
-
--- | The keysym @Hangul_RieulKiyeog@.
-xK_Hangul_RieulKiyeog :: Keysym
-xK_Hangul_RieulKiyeog = Keysym 0xeaa
-
--- | The keysym @Hangul_RieulMieum@.
-xK_Hangul_RieulMieum :: Keysym
-xK_Hangul_RieulMieum = Keysym 0xeab
-
--- | The keysym @Hangul_RieulPieub@.
-xK_Hangul_RieulPieub :: Keysym
-xK_Hangul_RieulPieub = Keysym 0xeac
-
--- | The keysym @Hangul_RieulSios@.
-xK_Hangul_RieulSios :: Keysym
-xK_Hangul_RieulSios = Keysym 0xead
-
--- | The keysym @Hangul_RieulTieut@.
-xK_Hangul_RieulTieut :: Keysym
-xK_Hangul_RieulTieut = Keysym 0xeae
-
--- | The keysym @Hangul_RieulPhieuf@.
-xK_Hangul_RieulPhieuf :: Keysym
-xK_Hangul_RieulPhieuf = Keysym 0xeaf
-
--- | The keysym @Hangul_RieulHieuh@.
-xK_Hangul_RieulHieuh :: Keysym
-xK_Hangul_RieulHieuh = Keysym 0xeb0
-
--- | The keysym @Hangul_Mieum@.
-xK_Hangul_Mieum :: Keysym
-xK_Hangul_Mieum = Keysym 0xeb1
-
--- | The keysym @Hangul_Pieub@.
-xK_Hangul_Pieub :: Keysym
-xK_Hangul_Pieub = Keysym 0xeb2
-
--- | The keysym @Hangul_SsangPieub@.
-xK_Hangul_SsangPieub :: Keysym
-xK_Hangul_SsangPieub = Keysym 0xeb3
-
--- | The keysym @Hangul_PieubSios@.
-xK_Hangul_PieubSios :: Keysym
-xK_Hangul_PieubSios = Keysym 0xeb4
-
--- | The keysym @Hangul_Sios@.
-xK_Hangul_Sios :: Keysym
-xK_Hangul_Sios = Keysym 0xeb5
-
--- | The keysym @Hangul_SsangSios@.
-xK_Hangul_SsangSios :: Keysym
-xK_Hangul_SsangSios = Keysym 0xeb6
-
--- | The keysym @Hangul_Ieung@.
-xK_Hangul_Ieung :: Keysym
-xK_Hangul_Ieung = Keysym 0xeb7
-
--- | The keysym @Hangul_Jieuj@.
-xK_Hangul_Jieuj :: Keysym
-xK_Hangul_Jieuj = Keysym 0xeb8
-
--- | The keysym @Hangul_SsangJieuj@.
-xK_Hangul_SsangJieuj :: Keysym
-xK_Hangul_SsangJieuj = Keysym 0xeb9
-
--- | The keysym @Hangul_Cieuc@.
-xK_Hangul_Cieuc :: Keysym
-xK_Hangul_Cieuc = Keysym 0xeba
-
--- | The keysym @Hangul_Khieuq@.
-xK_Hangul_Khieuq :: Keysym
-xK_Hangul_Khieuq = Keysym 0xebb
-
--- | The keysym @Hangul_Tieut@.
-xK_Hangul_Tieut :: Keysym
-xK_Hangul_Tieut = Keysym 0xebc
-
--- | The keysym @Hangul_Phieuf@.
-xK_Hangul_Phieuf :: Keysym
-xK_Hangul_Phieuf = Keysym 0xebd
-
--- | The keysym @Hangul_Hieuh@.
-xK_Hangul_Hieuh :: Keysym
-xK_Hangul_Hieuh = Keysym 0xebe
-
--- | The keysym @Hangul_A@.
-xK_Hangul_A :: Keysym
-xK_Hangul_A = Keysym 0xebf
-
--- | The keysym @Hangul_AE@.
-xK_Hangul_AE :: Keysym
-xK_Hangul_AE = Keysym 0xec0
-
--- | The keysym @Hangul_YA@.
-xK_Hangul_YA :: Keysym
-xK_Hangul_YA = Keysym 0xec1
-
--- | The keysym @Hangul_YAE@.
-xK_Hangul_YAE :: Keysym
-xK_Hangul_YAE = Keysym 0xec2
-
--- | The keysym @Hangul_EO@.
-xK_Hangul_EO :: Keysym
-xK_Hangul_EO = Keysym 0xec3
-
--- | The keysym @Hangul_E@.
-xK_Hangul_E :: Keysym
-xK_Hangul_E = Keysym 0xec4
-
--- | The keysym @Hangul_YEO@.
-xK_Hangul_YEO :: Keysym
-xK_Hangul_YEO = Keysym 0xec5
-
--- | The keysym @Hangul_YE@.
-xK_Hangul_YE :: Keysym
-xK_Hangul_YE = Keysym 0xec6
-
--- | The keysym @Hangul_O@.
-xK_Hangul_O :: Keysym
-xK_Hangul_O = Keysym 0xec7
-
--- | The keysym @Hangul_WA@.
-xK_Hangul_WA :: Keysym
-xK_Hangul_WA = Keysym 0xec8
-
--- | The keysym @Hangul_WAE@.
-xK_Hangul_WAE :: Keysym
-xK_Hangul_WAE = Keysym 0xec9
-
--- | The keysym @Hangul_OE@.
-xK_Hangul_OE :: Keysym
-xK_Hangul_OE = Keysym 0xeca
-
--- | The keysym @Hangul_YO@.
-xK_Hangul_YO :: Keysym
-xK_Hangul_YO = Keysym 0xecb
-
--- | The keysym @Hangul_U@.
-xK_Hangul_U :: Keysym
-xK_Hangul_U = Keysym 0xecc
-
--- | The keysym @Hangul_WEO@.
-xK_Hangul_WEO :: Keysym
-xK_Hangul_WEO = Keysym 0xecd
-
--- | The keysym @Hangul_WE@.
-xK_Hangul_WE :: Keysym
-xK_Hangul_WE = Keysym 0xece
-
--- | The keysym @Hangul_WI@.
-xK_Hangul_WI :: Keysym
-xK_Hangul_WI = Keysym 0xecf
-
--- | The keysym @Hangul_YU@.
-xK_Hangul_YU :: Keysym
-xK_Hangul_YU = Keysym 0xed0
-
--- | The keysym @Hangul_EU@.
-xK_Hangul_EU :: Keysym
-xK_Hangul_EU = Keysym 0xed1
-
--- | The keysym @Hangul_YI@.
-xK_Hangul_YI :: Keysym
-xK_Hangul_YI = Keysym 0xed2
-
--- | The keysym @Hangul_I@.
-xK_Hangul_I :: Keysym
-xK_Hangul_I = Keysym 0xed3
-
--- | The keysym @Hangul_J_Kiyeog@.
-xK_Hangul_J_Kiyeog :: Keysym
-xK_Hangul_J_Kiyeog = Keysym 0xed4
-
--- | The keysym @Hangul_J_SsangKiyeog@.
-xK_Hangul_J_SsangKiyeog :: Keysym
-xK_Hangul_J_SsangKiyeog = Keysym 0xed5
-
--- | The keysym @Hangul_J_KiyeogSios@.
-xK_Hangul_J_KiyeogSios :: Keysym
-xK_Hangul_J_KiyeogSios = Keysym 0xed6
-
--- | The keysym @Hangul_J_Nieun@.
-xK_Hangul_J_Nieun :: Keysym
-xK_Hangul_J_Nieun = Keysym 0xed7
-
--- | The keysym @Hangul_J_NieunJieuj@.
-xK_Hangul_J_NieunJieuj :: Keysym
-xK_Hangul_J_NieunJieuj = Keysym 0xed8
-
--- | The keysym @Hangul_J_NieunHieuh@.
-xK_Hangul_J_NieunHieuh :: Keysym
-xK_Hangul_J_NieunHieuh = Keysym 0xed9
-
--- | The keysym @Hangul_J_Dikeud@.
-xK_Hangul_J_Dikeud :: Keysym
-xK_Hangul_J_Dikeud = Keysym 0xeda
-
--- | The keysym @Hangul_J_Rieul@.
-xK_Hangul_J_Rieul :: Keysym
-xK_Hangul_J_Rieul = Keysym 0xedb
-
--- | The keysym @Hangul_J_RieulKiyeog@.
-xK_Hangul_J_RieulKiyeog :: Keysym
-xK_Hangul_J_RieulKiyeog = Keysym 0xedc
-
--- | The keysym @Hangul_J_RieulMieum@.
-xK_Hangul_J_RieulMieum :: Keysym
-xK_Hangul_J_RieulMieum = Keysym 0xedd
-
--- | The keysym @Hangul_J_RieulPieub@.
-xK_Hangul_J_RieulPieub :: Keysym
-xK_Hangul_J_RieulPieub = Keysym 0xede
-
--- | The keysym @Hangul_J_RieulSios@.
-xK_Hangul_J_RieulSios :: Keysym
-xK_Hangul_J_RieulSios = Keysym 0xedf
-
--- | The keysym @Hangul_J_RieulTieut@.
-xK_Hangul_J_RieulTieut :: Keysym
-xK_Hangul_J_RieulTieut = Keysym 0xee0
-
--- | The keysym @Hangul_J_RieulPhieuf@.
-xK_Hangul_J_RieulPhieuf :: Keysym
-xK_Hangul_J_RieulPhieuf = Keysym 0xee1
-
--- | The keysym @Hangul_J_RieulHieuh@.
-xK_Hangul_J_RieulHieuh :: Keysym
-xK_Hangul_J_RieulHieuh = Keysym 0xee2
-
--- | The keysym @Hangul_J_Mieum@.
-xK_Hangul_J_Mieum :: Keysym
-xK_Hangul_J_Mieum = Keysym 0xee3
-
--- | The keysym @Hangul_J_Pieub@.
-xK_Hangul_J_Pieub :: Keysym
-xK_Hangul_J_Pieub = Keysym 0xee4
-
--- | The keysym @Hangul_J_PieubSios@.
-xK_Hangul_J_PieubSios :: Keysym
-xK_Hangul_J_PieubSios = Keysym 0xee5
-
--- | The keysym @Hangul_J_Sios@.
-xK_Hangul_J_Sios :: Keysym
-xK_Hangul_J_Sios = Keysym 0xee6
-
--- | The keysym @Hangul_J_SsangSios@.
-xK_Hangul_J_SsangSios :: Keysym
-xK_Hangul_J_SsangSios = Keysym 0xee7
-
--- | The keysym @Hangul_J_Ieung@.
-xK_Hangul_J_Ieung :: Keysym
-xK_Hangul_J_Ieung = Keysym 0xee8
-
--- | The keysym @Hangul_J_Jieuj@.
-xK_Hangul_J_Jieuj :: Keysym
-xK_Hangul_J_Jieuj = Keysym 0xee9
-
--- | The keysym @Hangul_J_Cieuc@.
-xK_Hangul_J_Cieuc :: Keysym
-xK_Hangul_J_Cieuc = Keysym 0xeea
-
--- | The keysym @Hangul_J_Khieuq@.
-xK_Hangul_J_Khieuq :: Keysym
-xK_Hangul_J_Khieuq = Keysym 0xeeb
-
--- | The keysym @Hangul_J_Tieut@.
-xK_Hangul_J_Tieut :: Keysym
-xK_Hangul_J_Tieut = Keysym 0xeec
-
--- | The keysym @Hangul_J_Phieuf@.
-xK_Hangul_J_Phieuf :: Keysym
-xK_Hangul_J_Phieuf = Keysym 0xeed
-
--- | The keysym @Hangul_J_Hieuh@.
-xK_Hangul_J_Hieuh :: Keysym
-xK_Hangul_J_Hieuh = Keysym 0xeee
-
--- | The keysym @Hangul_RieulYeorinHieuh@.
-xK_Hangul_RieulYeorinHieuh :: Keysym
-xK_Hangul_RieulYeorinHieuh = Keysym 0xeef
-
--- | The keysym @Hangul_SunkyeongeumMieum@.
-xK_Hangul_SunkyeongeumMieum :: Keysym
-xK_Hangul_SunkyeongeumMieum = Keysym 0xef0
-
--- | The keysym @Hangul_SunkyeongeumPieub@.
-xK_Hangul_SunkyeongeumPieub :: Keysym
-xK_Hangul_SunkyeongeumPieub = Keysym 0xef1
-
--- | The keysym @Hangul_PanSios@.
-xK_Hangul_PanSios :: Keysym
-xK_Hangul_PanSios = Keysym 0xef2
-
--- | The keysym @Hangul_KkogjiDalrinIeung@.
-xK_Hangul_KkogjiDalrinIeung :: Keysym
-xK_Hangul_KkogjiDalrinIeung = Keysym 0xef3
-
--- | The keysym @Hangul_SunkyeongeumPhieuf@.
-xK_Hangul_SunkyeongeumPhieuf :: Keysym
-xK_Hangul_SunkyeongeumPhieuf = Keysym 0xef4
-
--- | The keysym @Hangul_YeorinHieuh@.
-xK_Hangul_YeorinHieuh :: Keysym
-xK_Hangul_YeorinHieuh = Keysym 0xef5
-
--- | The keysym @Hangul_AraeA@.
-xK_Hangul_AraeA :: Keysym
-xK_Hangul_AraeA = Keysym 0xef6
-
--- | The keysym @Hangul_AraeAE@.
-xK_Hangul_AraeAE :: Keysym
-xK_Hangul_AraeAE = Keysym 0xef7
-
--- | The keysym @Hangul_J_PanSios@.
-xK_Hangul_J_PanSios :: Keysym
-xK_Hangul_J_PanSios = Keysym 0xef8
-
--- | The keysym @Hangul_J_KkogjiDalrinIeung@.
-xK_Hangul_J_KkogjiDalrinIeung :: Keysym
-xK_Hangul_J_KkogjiDalrinIeung = Keysym 0xef9
-
--- | The keysym @Hangul_J_YeorinHieuh@.
-xK_Hangul_J_YeorinHieuh :: Keysym
-xK_Hangul_J_YeorinHieuh = Keysym 0xefa
-
--- | The keysym @Korean_Won@.
-xK_Korean_Won :: Keysym
-xK_Korean_Won = Keysym 0xeff
-
--- | The keysym @Armenian_ligature_ew@.
-xK_Armenian_ligature_ew :: Keysym
-xK_Armenian_ligature_ew = Keysym 0x1000587
-
--- | The keysym @Armenian_full_stop@.
-xK_Armenian_full_stop :: Keysym
-xK_Armenian_full_stop = Keysym 0x1000589
-
--- | The keysym @Armenian_verjaket@.
-xK_Armenian_verjaket :: Keysym
-xK_Armenian_verjaket = Keysym 0x1000589
-
--- | The keysym @Armenian_separation_mark@.
-xK_Armenian_separation_mark :: Keysym
-xK_Armenian_separation_mark = Keysym 0x100055d
-
--- | The keysym @Armenian_but@.
-xK_Armenian_but :: Keysym
-xK_Armenian_but = Keysym 0x100055d
-
--- | The keysym @Armenian_hyphen@.
-xK_Armenian_hyphen :: Keysym
-xK_Armenian_hyphen = Keysym 0x100058a
-
--- | The keysym @Armenian_yentamna@.
-xK_Armenian_yentamna :: Keysym
-xK_Armenian_yentamna = Keysym 0x100058a
-
--- | The keysym @Armenian_exclam@.
-xK_Armenian_exclam :: Keysym
-xK_Armenian_exclam = Keysym 0x100055c
-
--- | The keysym @Armenian_amanak@.
-xK_Armenian_amanak :: Keysym
-xK_Armenian_amanak = Keysym 0x100055c
-
--- | The keysym @Armenian_accent@.
-xK_Armenian_accent :: Keysym
-xK_Armenian_accent = Keysym 0x100055b
-
--- | The keysym @Armenian_shesht@.
-xK_Armenian_shesht :: Keysym
-xK_Armenian_shesht = Keysym 0x100055b
-
--- | The keysym @Armenian_question@.
-xK_Armenian_question :: Keysym
-xK_Armenian_question = Keysym 0x100055e
-
--- | The keysym @Armenian_paruyk@.
-xK_Armenian_paruyk :: Keysym
-xK_Armenian_paruyk = Keysym 0x100055e
-
--- | The keysym @Armenian_AYB@.
-xK_Armenian_AYB :: Keysym
-xK_Armenian_AYB = Keysym 0x1000531
-
--- | The keysym @Armenian_ayb@.
-xK_Armenian_ayb :: Keysym
-xK_Armenian_ayb = Keysym 0x1000561
-
--- | The keysym @Armenian_BEN@.
-xK_Armenian_BEN :: Keysym
-xK_Armenian_BEN = Keysym 0x1000532
-
--- | The keysym @Armenian_ben@.
-xK_Armenian_ben :: Keysym
-xK_Armenian_ben = Keysym 0x1000562
-
--- | The keysym @Armenian_GIM@.
-xK_Armenian_GIM :: Keysym
-xK_Armenian_GIM = Keysym 0x1000533
-
--- | The keysym @Armenian_gim@.
-xK_Armenian_gim :: Keysym
-xK_Armenian_gim = Keysym 0x1000563
-
--- | The keysym @Armenian_DA@.
-xK_Armenian_DA :: Keysym
-xK_Armenian_DA = Keysym 0x1000534
-
--- | The keysym @Armenian_da@.
-xK_Armenian_da :: Keysym
-xK_Armenian_da = Keysym 0x1000564
-
--- | The keysym @Armenian_YECH@.
-xK_Armenian_YECH :: Keysym
-xK_Armenian_YECH = Keysym 0x1000535
-
--- | The keysym @Armenian_yech@.
-xK_Armenian_yech :: Keysym
-xK_Armenian_yech = Keysym 0x1000565
-
--- | The keysym @Armenian_ZA@.
-xK_Armenian_ZA :: Keysym
-xK_Armenian_ZA = Keysym 0x1000536
-
--- | The keysym @Armenian_za@.
-xK_Armenian_za :: Keysym
-xK_Armenian_za = Keysym 0x1000566
-
--- | The keysym @Armenian_E@.
-xK_Armenian_E :: Keysym
-xK_Armenian_E = Keysym 0x1000537
-
--- | The keysym @Armenian_e@.
-xK_Armenian_e :: Keysym
-xK_Armenian_e = Keysym 0x1000567
-
--- | The keysym @Armenian_AT@.
-xK_Armenian_AT :: Keysym
-xK_Armenian_AT = Keysym 0x1000538
-
--- | The keysym @Armenian_at@.
-xK_Armenian_at :: Keysym
-xK_Armenian_at = Keysym 0x1000568
-
--- | The keysym @Armenian_TO@.
-xK_Armenian_TO :: Keysym
-xK_Armenian_TO = Keysym 0x1000539
-
--- | The keysym @Armenian_to@.
-xK_Armenian_to :: Keysym
-xK_Armenian_to = Keysym 0x1000569
-
--- | The keysym @Armenian_ZHE@.
-xK_Armenian_ZHE :: Keysym
-xK_Armenian_ZHE = Keysym 0x100053a
-
--- | The keysym @Armenian_zhe@.
-xK_Armenian_zhe :: Keysym
-xK_Armenian_zhe = Keysym 0x100056a
-
--- | The keysym @Armenian_INI@.
-xK_Armenian_INI :: Keysym
-xK_Armenian_INI = Keysym 0x100053b
-
--- | The keysym @Armenian_ini@.
-xK_Armenian_ini :: Keysym
-xK_Armenian_ini = Keysym 0x100056b
-
--- | The keysym @Armenian_LYUN@.
-xK_Armenian_LYUN :: Keysym
-xK_Armenian_LYUN = Keysym 0x100053c
-
--- | The keysym @Armenian_lyun@.
-xK_Armenian_lyun :: Keysym
-xK_Armenian_lyun = Keysym 0x100056c
-
--- | The keysym @Armenian_KHE@.
-xK_Armenian_KHE :: Keysym
-xK_Armenian_KHE = Keysym 0x100053d
-
--- | The keysym @Armenian_khe@.
-xK_Armenian_khe :: Keysym
-xK_Armenian_khe = Keysym 0x100056d
-
--- | The keysym @Armenian_TSA@.
-xK_Armenian_TSA :: Keysym
-xK_Armenian_TSA = Keysym 0x100053e
-
--- | The keysym @Armenian_tsa@.
-xK_Armenian_tsa :: Keysym
-xK_Armenian_tsa = Keysym 0x100056e
-
--- | The keysym @Armenian_KEN@.
-xK_Armenian_KEN :: Keysym
-xK_Armenian_KEN = Keysym 0x100053f
-
--- | The keysym @Armenian_ken@.
-xK_Armenian_ken :: Keysym
-xK_Armenian_ken = Keysym 0x100056f
-
--- | The keysym @Armenian_HO@.
-xK_Armenian_HO :: Keysym
-xK_Armenian_HO = Keysym 0x1000540
-
--- | The keysym @Armenian_ho@.
-xK_Armenian_ho :: Keysym
-xK_Armenian_ho = Keysym 0x1000570
-
--- | The keysym @Armenian_DZA@.
-xK_Armenian_DZA :: Keysym
-xK_Armenian_DZA = Keysym 0x1000541
-
--- | The keysym @Armenian_dza@.
-xK_Armenian_dza :: Keysym
-xK_Armenian_dza = Keysym 0x1000571
-
--- | The keysym @Armenian_GHAT@.
-xK_Armenian_GHAT :: Keysym
-xK_Armenian_GHAT = Keysym 0x1000542
-
--- | The keysym @Armenian_ghat@.
-xK_Armenian_ghat :: Keysym
-xK_Armenian_ghat = Keysym 0x1000572
-
--- | The keysym @Armenian_TCHE@.
-xK_Armenian_TCHE :: Keysym
-xK_Armenian_TCHE = Keysym 0x1000543
-
--- | The keysym @Armenian_tche@.
-xK_Armenian_tche :: Keysym
-xK_Armenian_tche = Keysym 0x1000573
-
--- | The keysym @Armenian_MEN@.
-xK_Armenian_MEN :: Keysym
-xK_Armenian_MEN = Keysym 0x1000544
-
--- | The keysym @Armenian_men@.
-xK_Armenian_men :: Keysym
-xK_Armenian_men = Keysym 0x1000574
-
--- | The keysym @Armenian_HI@.
-xK_Armenian_HI :: Keysym
-xK_Armenian_HI = Keysym 0x1000545
-
--- | The keysym @Armenian_hi@.
-xK_Armenian_hi :: Keysym
-xK_Armenian_hi = Keysym 0x1000575
-
--- | The keysym @Armenian_NU@.
-xK_Armenian_NU :: Keysym
-xK_Armenian_NU = Keysym 0x1000546
-
--- | The keysym @Armenian_nu@.
-xK_Armenian_nu :: Keysym
-xK_Armenian_nu = Keysym 0x1000576
-
--- | The keysym @Armenian_SHA@.
-xK_Armenian_SHA :: Keysym
-xK_Armenian_SHA = Keysym 0x1000547
-
--- | The keysym @Armenian_sha@.
-xK_Armenian_sha :: Keysym
-xK_Armenian_sha = Keysym 0x1000577
-
--- | The keysym @Armenian_VO@.
-xK_Armenian_VO :: Keysym
-xK_Armenian_VO = Keysym 0x1000548
-
--- | The keysym @Armenian_vo@.
-xK_Armenian_vo :: Keysym
-xK_Armenian_vo = Keysym 0x1000578
-
--- | The keysym @Armenian_CHA@.
-xK_Armenian_CHA :: Keysym
-xK_Armenian_CHA = Keysym 0x1000549
-
--- | The keysym @Armenian_cha@.
-xK_Armenian_cha :: Keysym
-xK_Armenian_cha = Keysym 0x1000579
-
--- | The keysym @Armenian_PE@.
-xK_Armenian_PE :: Keysym
-xK_Armenian_PE = Keysym 0x100054a
-
--- | The keysym @Armenian_pe@.
-xK_Armenian_pe :: Keysym
-xK_Armenian_pe = Keysym 0x100057a
-
--- | The keysym @Armenian_JE@.
-xK_Armenian_JE :: Keysym
-xK_Armenian_JE = Keysym 0x100054b
-
--- | The keysym @Armenian_je@.
-xK_Armenian_je :: Keysym
-xK_Armenian_je = Keysym 0x100057b
-
--- | The keysym @Armenian_RA@.
-xK_Armenian_RA :: Keysym
-xK_Armenian_RA = Keysym 0x100054c
-
--- | The keysym @Armenian_ra@.
-xK_Armenian_ra :: Keysym
-xK_Armenian_ra = Keysym 0x100057c
-
--- | The keysym @Armenian_SE@.
-xK_Armenian_SE :: Keysym
-xK_Armenian_SE = Keysym 0x100054d
-
--- | The keysym @Armenian_se@.
-xK_Armenian_se :: Keysym
-xK_Armenian_se = Keysym 0x100057d
-
--- | The keysym @Armenian_VEV@.
-xK_Armenian_VEV :: Keysym
-xK_Armenian_VEV = Keysym 0x100054e
-
--- | The keysym @Armenian_vev@.
-xK_Armenian_vev :: Keysym
-xK_Armenian_vev = Keysym 0x100057e
-
--- | The keysym @Armenian_TYUN@.
-xK_Armenian_TYUN :: Keysym
-xK_Armenian_TYUN = Keysym 0x100054f
-
--- | The keysym @Armenian_tyun@.
-xK_Armenian_tyun :: Keysym
-xK_Armenian_tyun = Keysym 0x100057f
-
--- | The keysym @Armenian_RE@.
-xK_Armenian_RE :: Keysym
-xK_Armenian_RE = Keysym 0x1000550
-
--- | The keysym @Armenian_re@.
-xK_Armenian_re :: Keysym
-xK_Armenian_re = Keysym 0x1000580
-
--- | The keysym @Armenian_TSO@.
-xK_Armenian_TSO :: Keysym
-xK_Armenian_TSO = Keysym 0x1000551
-
--- | The keysym @Armenian_tso@.
-xK_Armenian_tso :: Keysym
-xK_Armenian_tso = Keysym 0x1000581
-
--- | The keysym @Armenian_VYUN@.
-xK_Armenian_VYUN :: Keysym
-xK_Armenian_VYUN = Keysym 0x1000552
-
--- | The keysym @Armenian_vyun@.
-xK_Armenian_vyun :: Keysym
-xK_Armenian_vyun = Keysym 0x1000582
-
--- | The keysym @Armenian_PYUR@.
-xK_Armenian_PYUR :: Keysym
-xK_Armenian_PYUR = Keysym 0x1000553
-
--- | The keysym @Armenian_pyur@.
-xK_Armenian_pyur :: Keysym
-xK_Armenian_pyur = Keysym 0x1000583
-
--- | The keysym @Armenian_KE@.
-xK_Armenian_KE :: Keysym
-xK_Armenian_KE = Keysym 0x1000554
-
--- | The keysym @Armenian_ke@.
-xK_Armenian_ke :: Keysym
-xK_Armenian_ke = Keysym 0x1000584
-
--- | The keysym @Armenian_O@.
-xK_Armenian_O :: Keysym
-xK_Armenian_O = Keysym 0x1000555
-
--- | The keysym @Armenian_o@.
-xK_Armenian_o :: Keysym
-xK_Armenian_o = Keysym 0x1000585
-
--- | The keysym @Armenian_FE@.
-xK_Armenian_FE :: Keysym
-xK_Armenian_FE = Keysym 0x1000556
-
--- | The keysym @Armenian_fe@.
-xK_Armenian_fe :: Keysym
-xK_Armenian_fe = Keysym 0x1000586
-
--- | The keysym @Armenian_apostrophe@.
-xK_Armenian_apostrophe :: Keysym
-xK_Armenian_apostrophe = Keysym 0x100055a
-
--- | The keysym @Georgian_an@.
-xK_Georgian_an :: Keysym
-xK_Georgian_an = Keysym 0x10010d0
-
--- | The keysym @Georgian_ban@.
-xK_Georgian_ban :: Keysym
-xK_Georgian_ban = Keysym 0x10010d1
-
--- | The keysym @Georgian_gan@.
-xK_Georgian_gan :: Keysym
-xK_Georgian_gan = Keysym 0x10010d2
-
--- | The keysym @Georgian_don@.
-xK_Georgian_don :: Keysym
-xK_Georgian_don = Keysym 0x10010d3
-
--- | The keysym @Georgian_en@.
-xK_Georgian_en :: Keysym
-xK_Georgian_en = Keysym 0x10010d4
-
--- | The keysym @Georgian_vin@.
-xK_Georgian_vin :: Keysym
-xK_Georgian_vin = Keysym 0x10010d5
-
--- | The keysym @Georgian_zen@.
-xK_Georgian_zen :: Keysym
-xK_Georgian_zen = Keysym 0x10010d6
-
--- | The keysym @Georgian_tan@.
-xK_Georgian_tan :: Keysym
-xK_Georgian_tan = Keysym 0x10010d7
-
--- | The keysym @Georgian_in@.
-xK_Georgian_in :: Keysym
-xK_Georgian_in = Keysym 0x10010d8
-
--- | The keysym @Georgian_kan@.
-xK_Georgian_kan :: Keysym
-xK_Georgian_kan = Keysym 0x10010d9
-
--- | The keysym @Georgian_las@.
-xK_Georgian_las :: Keysym
-xK_Georgian_las = Keysym 0x10010da
-
--- | The keysym @Georgian_man@.
-xK_Georgian_man :: Keysym
-xK_Georgian_man = Keysym 0x10010db
-
--- | The keysym @Georgian_nar@.
-xK_Georgian_nar :: Keysym
-xK_Georgian_nar = Keysym 0x10010dc
-
--- | The keysym @Georgian_on@.
-xK_Georgian_on :: Keysym
-xK_Georgian_on = Keysym 0x10010dd
-
--- | The keysym @Georgian_par@.
-xK_Georgian_par :: Keysym
-xK_Georgian_par = Keysym 0x10010de
-
--- | The keysym @Georgian_zhar@.
-xK_Georgian_zhar :: Keysym
-xK_Georgian_zhar = Keysym 0x10010df
-
--- | The keysym @Georgian_rae@.
-xK_Georgian_rae :: Keysym
-xK_Georgian_rae = Keysym 0x10010e0
-
--- | The keysym @Georgian_san@.
-xK_Georgian_san :: Keysym
-xK_Georgian_san = Keysym 0x10010e1
-
--- | The keysym @Georgian_tar@.
-xK_Georgian_tar :: Keysym
-xK_Georgian_tar = Keysym 0x10010e2
-
--- | The keysym @Georgian_un@.
-xK_Georgian_un :: Keysym
-xK_Georgian_un = Keysym 0x10010e3
-
--- | The keysym @Georgian_phar@.
-xK_Georgian_phar :: Keysym
-xK_Georgian_phar = Keysym 0x10010e4
-
--- | The keysym @Georgian_khar@.
-xK_Georgian_khar :: Keysym
-xK_Georgian_khar = Keysym 0x10010e5
-
--- | The keysym @Georgian_ghan@.
-xK_Georgian_ghan :: Keysym
-xK_Georgian_ghan = Keysym 0x10010e6
-
--- | The keysym @Georgian_qar@.
-xK_Georgian_qar :: Keysym
-xK_Georgian_qar = Keysym 0x10010e7
-
--- | The keysym @Georgian_shin@.
-xK_Georgian_shin :: Keysym
-xK_Georgian_shin = Keysym 0x10010e8
-
--- | The keysym @Georgian_chin@.
-xK_Georgian_chin :: Keysym
-xK_Georgian_chin = Keysym 0x10010e9
-
--- | The keysym @Georgian_can@.
-xK_Georgian_can :: Keysym
-xK_Georgian_can = Keysym 0x10010ea
-
--- | The keysym @Georgian_jil@.
-xK_Georgian_jil :: Keysym
-xK_Georgian_jil = Keysym 0x10010eb
-
--- | The keysym @Georgian_cil@.
-xK_Georgian_cil :: Keysym
-xK_Georgian_cil = Keysym 0x10010ec
-
--- | The keysym @Georgian_char@.
-xK_Georgian_char :: Keysym
-xK_Georgian_char = Keysym 0x10010ed
-
--- | The keysym @Georgian_xan@.
-xK_Georgian_xan :: Keysym
-xK_Georgian_xan = Keysym 0x10010ee
-
--- | The keysym @Georgian_jhan@.
-xK_Georgian_jhan :: Keysym
-xK_Georgian_jhan = Keysym 0x10010ef
-
--- | The keysym @Georgian_hae@.
-xK_Georgian_hae :: Keysym
-xK_Georgian_hae = Keysym 0x10010f0
-
--- | The keysym @Georgian_he@.
-xK_Georgian_he :: Keysym
-xK_Georgian_he = Keysym 0x10010f1
-
--- | The keysym @Georgian_hie@.
-xK_Georgian_hie :: Keysym
-xK_Georgian_hie = Keysym 0x10010f2
-
--- | The keysym @Georgian_we@.
-xK_Georgian_we :: Keysym
-xK_Georgian_we = Keysym 0x10010f3
-
--- | The keysym @Georgian_har@.
-xK_Georgian_har :: Keysym
-xK_Georgian_har = Keysym 0x10010f4
-
--- | The keysym @Georgian_hoe@.
-xK_Georgian_hoe :: Keysym
-xK_Georgian_hoe = Keysym 0x10010f5
-
--- | The keysym @Georgian_fi@.
-xK_Georgian_fi :: Keysym
-xK_Georgian_fi = Keysym 0x10010f6
-
--- | The keysym @Xabovedot@.
-xK_Xabovedot :: Keysym
-xK_Xabovedot = Keysym 0x1001e8a
-
--- | The keysym @Ibreve@.
-xK_Ibreve :: Keysym
-xK_Ibreve = Keysym 0x100012c
-
--- | The keysym @Zstroke@.
-xK_Zstroke :: Keysym
-xK_Zstroke = Keysym 0x10001b5
-
--- | The keysym @Gcaron@.
-xK_Gcaron :: Keysym
-xK_Gcaron = Keysym 0x10001e6
-
--- | The keysym @Ocaron@.
-xK_Ocaron :: Keysym
-xK_Ocaron = Keysym 0x10001d1
-
--- | The keysym @Obarred@.
-xK_Obarred :: Keysym
-xK_Obarred = Keysym 0x100019f
-
--- | The keysym @xabovedot@.
-xK_xabovedot :: Keysym
-xK_xabovedot = Keysym 0x1001e8b
-
--- | The keysym @ibreve@.
-xK_ibreve :: Keysym
-xK_ibreve = Keysym 0x100012d
-
--- | The keysym @zstroke@.
-xK_zstroke :: Keysym
-xK_zstroke = Keysym 0x10001b6
-
--- | The keysym @gcaron@.
-xK_gcaron :: Keysym
-xK_gcaron = Keysym 0x10001e7
-
--- | The keysym @ocaron@.
-xK_ocaron :: Keysym
-xK_ocaron = Keysym 0x10001d2
-
--- | The keysym @obarred@.
-xK_obarred :: Keysym
-xK_obarred = Keysym 0x1000275
-
--- | The keysym @SCHWA@.
-xK_SCHWA :: Keysym
-xK_SCHWA = Keysym 0x100018f
-
--- | The keysym @schwa@.
-xK_schwa :: Keysym
-xK_schwa = Keysym 0x1000259
-
--- | The keysym @EZH@.
-xK_EZH :: Keysym
-xK_EZH = Keysym 0x10001b7
-
--- | The keysym @ezh@.
-xK_ezh :: Keysym
-xK_ezh = Keysym 0x1000292
-
--- | The keysym @Lbelowdot@.
-xK_Lbelowdot :: Keysym
-xK_Lbelowdot = Keysym 0x1001e36
-
--- | The keysym @lbelowdot@.
-xK_lbelowdot :: Keysym
-xK_lbelowdot = Keysym 0x1001e37
-
--- | The keysym @Abelowdot@.
-xK_Abelowdot :: Keysym
-xK_Abelowdot = Keysym 0x1001ea0
-
--- | The keysym @abelowdot@.
-xK_abelowdot :: Keysym
-xK_abelowdot = Keysym 0x1001ea1
-
--- | The keysym @Ahook@.
-xK_Ahook :: Keysym
-xK_Ahook = Keysym 0x1001ea2
-
--- | The keysym @ahook@.
-xK_ahook :: Keysym
-xK_ahook = Keysym 0x1001ea3
-
--- | The keysym @Acircumflexacute@.
-xK_Acircumflexacute :: Keysym
-xK_Acircumflexacute = Keysym 0x1001ea4
-
--- | The keysym @acircumflexacute@.
-xK_acircumflexacute :: Keysym
-xK_acircumflexacute = Keysym 0x1001ea5
-
--- | The keysym @Acircumflexgrave@.
-xK_Acircumflexgrave :: Keysym
-xK_Acircumflexgrave = Keysym 0x1001ea6
-
--- | The keysym @acircumflexgrave@.
-xK_acircumflexgrave :: Keysym
-xK_acircumflexgrave = Keysym 0x1001ea7
-
--- | The keysym @Acircumflexhook@.
-xK_Acircumflexhook :: Keysym
-xK_Acircumflexhook = Keysym 0x1001ea8
-
--- | The keysym @acircumflexhook@.
-xK_acircumflexhook :: Keysym
-xK_acircumflexhook = Keysym 0x1001ea9
-
--- | The keysym @Acircumflextilde@.
-xK_Acircumflextilde :: Keysym
-xK_Acircumflextilde = Keysym 0x1001eaa
-
--- | The keysym @acircumflextilde@.
-xK_acircumflextilde :: Keysym
-xK_acircumflextilde = Keysym 0x1001eab
-
--- | The keysym @Acircumflexbelowdot@.
-xK_Acircumflexbelowdot :: Keysym
-xK_Acircumflexbelowdot = Keysym 0x1001eac
-
--- | The keysym @acircumflexbelowdot@.
-xK_acircumflexbelowdot :: Keysym
-xK_acircumflexbelowdot = Keysym 0x1001ead
-
--- | The keysym @Abreveacute@.
-xK_Abreveacute :: Keysym
-xK_Abreveacute = Keysym 0x1001eae
-
--- | The keysym @abreveacute@.
-xK_abreveacute :: Keysym
-xK_abreveacute = Keysym 0x1001eaf
-
--- | The keysym @Abrevegrave@.
-xK_Abrevegrave :: Keysym
-xK_Abrevegrave = Keysym 0x1001eb0
-
--- | The keysym @abrevegrave@.
-xK_abrevegrave :: Keysym
-xK_abrevegrave = Keysym 0x1001eb1
-
--- | The keysym @Abrevehook@.
-xK_Abrevehook :: Keysym
-xK_Abrevehook = Keysym 0x1001eb2
-
--- | The keysym @abrevehook@.
-xK_abrevehook :: Keysym
-xK_abrevehook = Keysym 0x1001eb3
-
--- | The keysym @Abrevetilde@.
-xK_Abrevetilde :: Keysym
-xK_Abrevetilde = Keysym 0x1001eb4
-
--- | The keysym @abrevetilde@.
-xK_abrevetilde :: Keysym
-xK_abrevetilde = Keysym 0x1001eb5
-
--- | The keysym @Abrevebelowdot@.
-xK_Abrevebelowdot :: Keysym
-xK_Abrevebelowdot = Keysym 0x1001eb6
-
--- | The keysym @abrevebelowdot@.
-xK_abrevebelowdot :: Keysym
-xK_abrevebelowdot = Keysym 0x1001eb7
-
--- | The keysym @Ebelowdot@.
-xK_Ebelowdot :: Keysym
-xK_Ebelowdot = Keysym 0x1001eb8
-
--- | The keysym @ebelowdot@.
-xK_ebelowdot :: Keysym
-xK_ebelowdot = Keysym 0x1001eb9
-
--- | The keysym @Ehook@.
-xK_Ehook :: Keysym
-xK_Ehook = Keysym 0x1001eba
-
--- | The keysym @ehook@.
-xK_ehook :: Keysym
-xK_ehook = Keysym 0x1001ebb
-
--- | The keysym @Etilde@.
-xK_Etilde :: Keysym
-xK_Etilde = Keysym 0x1001ebc
-
--- | The keysym @etilde@.
-xK_etilde :: Keysym
-xK_etilde = Keysym 0x1001ebd
-
--- | The keysym @Ecircumflexacute@.
-xK_Ecircumflexacute :: Keysym
-xK_Ecircumflexacute = Keysym 0x1001ebe
-
--- | The keysym @ecircumflexacute@.
-xK_ecircumflexacute :: Keysym
-xK_ecircumflexacute = Keysym 0x1001ebf
-
--- | The keysym @Ecircumflexgrave@.
-xK_Ecircumflexgrave :: Keysym
-xK_Ecircumflexgrave = Keysym 0x1001ec0
-
--- | The keysym @ecircumflexgrave@.
-xK_ecircumflexgrave :: Keysym
-xK_ecircumflexgrave = Keysym 0x1001ec1
-
--- | The keysym @Ecircumflexhook@.
-xK_Ecircumflexhook :: Keysym
-xK_Ecircumflexhook = Keysym 0x1001ec2
-
--- | The keysym @ecircumflexhook@.
-xK_ecircumflexhook :: Keysym
-xK_ecircumflexhook = Keysym 0x1001ec3
-
--- | The keysym @Ecircumflextilde@.
-xK_Ecircumflextilde :: Keysym
-xK_Ecircumflextilde = Keysym 0x1001ec4
-
--- | The keysym @ecircumflextilde@.
-xK_ecircumflextilde :: Keysym
-xK_ecircumflextilde = Keysym 0x1001ec5
-
--- | The keysym @Ecircumflexbelowdot@.
-xK_Ecircumflexbelowdot :: Keysym
-xK_Ecircumflexbelowdot = Keysym 0x1001ec6
-
--- | The keysym @ecircumflexbelowdot@.
-xK_ecircumflexbelowdot :: Keysym
-xK_ecircumflexbelowdot = Keysym 0x1001ec7
-
--- | The keysym @Ihook@.
-xK_Ihook :: Keysym
-xK_Ihook = Keysym 0x1001ec8
-
--- | The keysym @ihook@.
-xK_ihook :: Keysym
-xK_ihook = Keysym 0x1001ec9
-
--- | The keysym @Ibelowdot@.
-xK_Ibelowdot :: Keysym
-xK_Ibelowdot = Keysym 0x1001eca
-
--- | The keysym @ibelowdot@.
-xK_ibelowdot :: Keysym
-xK_ibelowdot = Keysym 0x1001ecb
-
--- | The keysym @Obelowdot@.
-xK_Obelowdot :: Keysym
-xK_Obelowdot = Keysym 0x1001ecc
-
--- | The keysym @obelowdot@.
-xK_obelowdot :: Keysym
-xK_obelowdot = Keysym 0x1001ecd
-
--- | The keysym @Ohook@.
-xK_Ohook :: Keysym
-xK_Ohook = Keysym 0x1001ece
-
--- | The keysym @ohook@.
-xK_ohook :: Keysym
-xK_ohook = Keysym 0x1001ecf
-
--- | The keysym @Ocircumflexacute@.
-xK_Ocircumflexacute :: Keysym
-xK_Ocircumflexacute = Keysym 0x1001ed0
-
--- | The keysym @ocircumflexacute@.
-xK_ocircumflexacute :: Keysym
-xK_ocircumflexacute = Keysym 0x1001ed1
-
--- | The keysym @Ocircumflexgrave@.
-xK_Ocircumflexgrave :: Keysym
-xK_Ocircumflexgrave = Keysym 0x1001ed2
-
--- | The keysym @ocircumflexgrave@.
-xK_ocircumflexgrave :: Keysym
-xK_ocircumflexgrave = Keysym 0x1001ed3
-
--- | The keysym @Ocircumflexhook@.
-xK_Ocircumflexhook :: Keysym
-xK_Ocircumflexhook = Keysym 0x1001ed4
-
--- | The keysym @ocircumflexhook@.
-xK_ocircumflexhook :: Keysym
-xK_ocircumflexhook = Keysym 0x1001ed5
-
--- | The keysym @Ocircumflextilde@.
-xK_Ocircumflextilde :: Keysym
-xK_Ocircumflextilde = Keysym 0x1001ed6
-
--- | The keysym @ocircumflextilde@.
-xK_ocircumflextilde :: Keysym
-xK_ocircumflextilde = Keysym 0x1001ed7
-
--- | The keysym @Ocircumflexbelowdot@.
-xK_Ocircumflexbelowdot :: Keysym
-xK_Ocircumflexbelowdot = Keysym 0x1001ed8
-
--- | The keysym @ocircumflexbelowdot@.
-xK_ocircumflexbelowdot :: Keysym
-xK_ocircumflexbelowdot = Keysym 0x1001ed9
-
--- | The keysym @Ohornacute@.
-xK_Ohornacute :: Keysym
-xK_Ohornacute = Keysym 0x1001eda
-
--- | The keysym @ohornacute@.
-xK_ohornacute :: Keysym
-xK_ohornacute = Keysym 0x1001edb
-
--- | The keysym @Ohorngrave@.
-xK_Ohorngrave :: Keysym
-xK_Ohorngrave = Keysym 0x1001edc
-
--- | The keysym @ohorngrave@.
-xK_ohorngrave :: Keysym
-xK_ohorngrave = Keysym 0x1001edd
-
--- | The keysym @Ohornhook@.
-xK_Ohornhook :: Keysym
-xK_Ohornhook = Keysym 0x1001ede
-
--- | The keysym @ohornhook@.
-xK_ohornhook :: Keysym
-xK_ohornhook = Keysym 0x1001edf
-
--- | The keysym @Ohorntilde@.
-xK_Ohorntilde :: Keysym
-xK_Ohorntilde = Keysym 0x1001ee0
-
--- | The keysym @ohorntilde@.
-xK_ohorntilde :: Keysym
-xK_ohorntilde = Keysym 0x1001ee1
-
--- | The keysym @Ohornbelowdot@.
-xK_Ohornbelowdot :: Keysym
-xK_Ohornbelowdot = Keysym 0x1001ee2
-
--- | The keysym @ohornbelowdot@.
-xK_ohornbelowdot :: Keysym
-xK_ohornbelowdot = Keysym 0x1001ee3
-
--- | The keysym @Ubelowdot@.
-xK_Ubelowdot :: Keysym
-xK_Ubelowdot = Keysym 0x1001ee4
-
--- | The keysym @ubelowdot@.
-xK_ubelowdot :: Keysym
-xK_ubelowdot = Keysym 0x1001ee5
-
--- | The keysym @Uhook@.
-xK_Uhook :: Keysym
-xK_Uhook = Keysym 0x1001ee6
-
--- | The keysym @uhook@.
-xK_uhook :: Keysym
-xK_uhook = Keysym 0x1001ee7
-
--- | The keysym @Uhornacute@.
-xK_Uhornacute :: Keysym
-xK_Uhornacute = Keysym 0x1001ee8
-
--- | The keysym @uhornacute@.
-xK_uhornacute :: Keysym
-xK_uhornacute = Keysym 0x1001ee9
-
--- | The keysym @Uhorngrave@.
-xK_Uhorngrave :: Keysym
-xK_Uhorngrave = Keysym 0x1001eea
-
--- | The keysym @uhorngrave@.
-xK_uhorngrave :: Keysym
-xK_uhorngrave = Keysym 0x1001eeb
-
--- | The keysym @Uhornhook@.
-xK_Uhornhook :: Keysym
-xK_Uhornhook = Keysym 0x1001eec
-
--- | The keysym @uhornhook@.
-xK_uhornhook :: Keysym
-xK_uhornhook = Keysym 0x1001eed
-
--- | The keysym @Uhorntilde@.
-xK_Uhorntilde :: Keysym
-xK_Uhorntilde = Keysym 0x1001eee
-
--- | The keysym @uhorntilde@.
-xK_uhorntilde :: Keysym
-xK_uhorntilde = Keysym 0x1001eef
-
--- | The keysym @Uhornbelowdot@.
-xK_Uhornbelowdot :: Keysym
-xK_Uhornbelowdot = Keysym 0x1001ef0
-
--- | The keysym @uhornbelowdot@.
-xK_uhornbelowdot :: Keysym
-xK_uhornbelowdot = Keysym 0x1001ef1
-
--- | The keysym @Ybelowdot@.
-xK_Ybelowdot :: Keysym
-xK_Ybelowdot = Keysym 0x1001ef4
-
--- | The keysym @ybelowdot@.
-xK_ybelowdot :: Keysym
-xK_ybelowdot = Keysym 0x1001ef5
-
--- | The keysym @Yhook@.
-xK_Yhook :: Keysym
-xK_Yhook = Keysym 0x1001ef6
-
--- | The keysym @yhook@.
-xK_yhook :: Keysym
-xK_yhook = Keysym 0x1001ef7
-
--- | The keysym @Ytilde@.
-xK_Ytilde :: Keysym
-xK_Ytilde = Keysym 0x1001ef8
-
--- | The keysym @ytilde@.
-xK_ytilde :: Keysym
-xK_ytilde = Keysym 0x1001ef9
-
--- | The keysym @Ohorn@.
-xK_Ohorn :: Keysym
-xK_Ohorn = Keysym 0x10001a0
-
--- | The keysym @ohorn@.
-xK_ohorn :: Keysym
-xK_ohorn = Keysym 0x10001a1
-
--- | The keysym @Uhorn@.
-xK_Uhorn :: Keysym
-xK_Uhorn = Keysym 0x10001af
-
--- | The keysym @uhorn@.
-xK_uhorn :: Keysym
-xK_uhorn = Keysym 0x10001b0
-
--- | The keysym @combining_tilde@.
-xK_combining_tilde :: Keysym
-xK_combining_tilde = Keysym 0x1000303
-
--- | The keysym @combining_grave@.
-xK_combining_grave :: Keysym
-xK_combining_grave = Keysym 0x1000300
-
--- | The keysym @combining_acute@.
-xK_combining_acute :: Keysym
-xK_combining_acute = Keysym 0x1000301
-
--- | The keysym @combining_hook@.
-xK_combining_hook :: Keysym
-xK_combining_hook = Keysym 0x1000309
-
--- | The keysym @combining_belowdot@.
-xK_combining_belowdot :: Keysym
-xK_combining_belowdot = Keysym 0x1000323
-
--- | The keysym @EcuSign@.
-xK_EcuSign :: Keysym
-xK_EcuSign = Keysym 0x10020a0
-
--- | The keysym @ColonSign@.
-xK_ColonSign :: Keysym
-xK_ColonSign = Keysym 0x10020a1
-
--- | The keysym @CruzeiroSign@.
-xK_CruzeiroSign :: Keysym
-xK_CruzeiroSign = Keysym 0x10020a2
-
--- | The keysym @FFrancSign@.
-xK_FFrancSign :: Keysym
-xK_FFrancSign = Keysym 0x10020a3
-
--- | The keysym @LiraSign@.
-xK_LiraSign :: Keysym
-xK_LiraSign = Keysym 0x10020a4
-
--- | The keysym @MillSign@.
-xK_MillSign :: Keysym
-xK_MillSign = Keysym 0x10020a5
-
--- | The keysym @NairaSign@.
-xK_NairaSign :: Keysym
-xK_NairaSign = Keysym 0x10020a6
-
--- | The keysym @PesetaSign@.
-xK_PesetaSign :: Keysym
-xK_PesetaSign = Keysym 0x10020a7
-
--- | The keysym @RupeeSign@.
-xK_RupeeSign :: Keysym
-xK_RupeeSign = Keysym 0x10020a8
-
--- | The keysym @WonSign@.
-xK_WonSign :: Keysym
-xK_WonSign = Keysym 0x10020a9
-
--- | The keysym @NewSheqelSign@.
-xK_NewSheqelSign :: Keysym
-xK_NewSheqelSign = Keysym 0x10020aa
-
--- | The keysym @DongSign@.
-xK_DongSign :: Keysym
-xK_DongSign = Keysym 0x10020ab
-
--- | The keysym @EuroSign@.
-xK_EuroSign :: Keysym
-xK_EuroSign = Keysym 0x20ac
-
--- | The keysym @zerosuperior@.
-xK_zerosuperior :: Keysym
-xK_zerosuperior = Keysym 0x1002070
-
--- | The keysym @foursuperior@.
-xK_foursuperior :: Keysym
-xK_foursuperior = Keysym 0x1002074
-
--- | The keysym @fivesuperior@.
-xK_fivesuperior :: Keysym
-xK_fivesuperior = Keysym 0x1002075
-
--- | The keysym @sixsuperior@.
-xK_sixsuperior :: Keysym
-xK_sixsuperior = Keysym 0x1002076
-
--- | The keysym @sevensuperior@.
-xK_sevensuperior :: Keysym
-xK_sevensuperior = Keysym 0x1002077
-
--- | The keysym @eightsuperior@.
-xK_eightsuperior :: Keysym
-xK_eightsuperior = Keysym 0x1002078
-
--- | The keysym @ninesuperior@.
-xK_ninesuperior :: Keysym
-xK_ninesuperior = Keysym 0x1002079
-
--- | The keysym @zerosubscript@.
-xK_zerosubscript :: Keysym
-xK_zerosubscript = Keysym 0x1002080
-
--- | The keysym @onesubscript@.
-xK_onesubscript :: Keysym
-xK_onesubscript = Keysym 0x1002081
-
--- | The keysym @twosubscript@.
-xK_twosubscript :: Keysym
-xK_twosubscript = Keysym 0x1002082
-
--- | The keysym @threesubscript@.
-xK_threesubscript :: Keysym
-xK_threesubscript = Keysym 0x1002083
-
--- | The keysym @foursubscript@.
-xK_foursubscript :: Keysym
-xK_foursubscript = Keysym 0x1002084
-
--- | The keysym @fivesubscript@.
-xK_fivesubscript :: Keysym
-xK_fivesubscript = Keysym 0x1002085
-
--- | The keysym @sixsubscript@.
-xK_sixsubscript :: Keysym
-xK_sixsubscript = Keysym 0x1002086
-
--- | The keysym @sevensubscript@.
-xK_sevensubscript :: Keysym
-xK_sevensubscript = Keysym 0x1002087
-
--- | The keysym @eightsubscript@.
-xK_eightsubscript :: Keysym
-xK_eightsubscript = Keysym 0x1002088
-
--- | The keysym @ninesubscript@.
-xK_ninesubscript :: Keysym
-xK_ninesubscript = Keysym 0x1002089
-
--- | The keysym @partdifferential@.
-xK_partdifferential :: Keysym
-xK_partdifferential = Keysym 0x1002202
-
--- | The keysym @emptyset@.
-xK_emptyset :: Keysym
-xK_emptyset = Keysym 0x1002205
-
--- | The keysym @elementof@.
-xK_elementof :: Keysym
-xK_elementof = Keysym 0x1002208
-
--- | The keysym @notelementof@.
-xK_notelementof :: Keysym
-xK_notelementof = Keysym 0x1002209
-
--- | The keysym @containsas@.
-xK_containsas :: Keysym
-xK_containsas = Keysym 0x100220b
-
--- | The keysym @squareroot@.
-xK_squareroot :: Keysym
-xK_squareroot = Keysym 0x100221a
-
--- | The keysym @cuberoot@.
-xK_cuberoot :: Keysym
-xK_cuberoot = Keysym 0x100221b
-
--- | The keysym @fourthroot@.
-xK_fourthroot :: Keysym
-xK_fourthroot = Keysym 0x100221c
-
--- | The keysym @dintegral@.
-xK_dintegral :: Keysym
-xK_dintegral = Keysym 0x100222c
-
--- | The keysym @tintegral@.
-xK_tintegral :: Keysym
-xK_tintegral = Keysym 0x100222d
-
--- | The keysym @because@.
-xK_because :: Keysym
-xK_because = Keysym 0x1002235
-
--- | The keysym @approxeq@.
-xK_approxeq :: Keysym
-xK_approxeq = Keysym 0x1002248
-
--- | The keysym @notapproxeq@.
-xK_notapproxeq :: Keysym
-xK_notapproxeq = Keysym 0x1002247
-
--- | The keysym @notidentical@.
-xK_notidentical :: Keysym
-xK_notidentical = Keysym 0x1002262
-
--- | The keysym @stricteq@.
-xK_stricteq :: Keysym
-xK_stricteq = Keysym 0x1002263
-
--- | The keysym @braille_dot_1@.
-xK_braille_dot_1 :: Keysym
-xK_braille_dot_1 = Keysym 0xfff1
-
--- | The keysym @braille_dot_2@.
-xK_braille_dot_2 :: Keysym
-xK_braille_dot_2 = Keysym 0xfff2
-
--- | The keysym @braille_dot_3@.
-xK_braille_dot_3 :: Keysym
-xK_braille_dot_3 = Keysym 0xfff3
-
--- | The keysym @braille_dot_4@.
-xK_braille_dot_4 :: Keysym
-xK_braille_dot_4 = Keysym 0xfff4
-
--- | The keysym @braille_dot_5@.
-xK_braille_dot_5 :: Keysym
-xK_braille_dot_5 = Keysym 0xfff5
-
--- | The keysym @braille_dot_6@.
-xK_braille_dot_6 :: Keysym
-xK_braille_dot_6 = Keysym 0xfff6
-
--- | The keysym @braille_dot_7@.
-xK_braille_dot_7 :: Keysym
-xK_braille_dot_7 = Keysym 0xfff7
-
--- | The keysym @braille_dot_8@.
-xK_braille_dot_8 :: Keysym
-xK_braille_dot_8 = Keysym 0xfff8
-
--- | The keysym @braille_dot_9@.
-xK_braille_dot_9 :: Keysym
-xK_braille_dot_9 = Keysym 0xfff9
-
--- | The keysym @braille_dot_10@.
-xK_braille_dot_10 :: Keysym
-xK_braille_dot_10 = Keysym 0xfffa
-
--- | The keysym @braille_blank@.
-xK_braille_blank :: Keysym
-xK_braille_blank = Keysym 0x1002800
-
--- | The keysym @braille_dots_1@.
-xK_braille_dots_1 :: Keysym
-xK_braille_dots_1 = Keysym 0x1002801
-
--- | The keysym @braille_dots_2@.
-xK_braille_dots_2 :: Keysym
-xK_braille_dots_2 = Keysym 0x1002802
-
--- | The keysym @braille_dots_12@.
-xK_braille_dots_12 :: Keysym
-xK_braille_dots_12 = Keysym 0x1002803
-
--- | The keysym @braille_dots_3@.
-xK_braille_dots_3 :: Keysym
-xK_braille_dots_3 = Keysym 0x1002804
-
--- | The keysym @braille_dots_13@.
-xK_braille_dots_13 :: Keysym
-xK_braille_dots_13 = Keysym 0x1002805
-
--- | The keysym @braille_dots_23@.
-xK_braille_dots_23 :: Keysym
-xK_braille_dots_23 = Keysym 0x1002806
-
--- | The keysym @braille_dots_123@.
-xK_braille_dots_123 :: Keysym
-xK_braille_dots_123 = Keysym 0x1002807
-
--- | The keysym @braille_dots_4@.
-xK_braille_dots_4 :: Keysym
-xK_braille_dots_4 = Keysym 0x1002808
-
--- | The keysym @braille_dots_14@.
-xK_braille_dots_14 :: Keysym
-xK_braille_dots_14 = Keysym 0x1002809
-
--- | The keysym @braille_dots_24@.
-xK_braille_dots_24 :: Keysym
-xK_braille_dots_24 = Keysym 0x100280a
-
--- | The keysym @braille_dots_124@.
-xK_braille_dots_124 :: Keysym
-xK_braille_dots_124 = Keysym 0x100280b
-
--- | The keysym @braille_dots_34@.
-xK_braille_dots_34 :: Keysym
-xK_braille_dots_34 = Keysym 0x100280c
-
--- | The keysym @braille_dots_134@.
-xK_braille_dots_134 :: Keysym
-xK_braille_dots_134 = Keysym 0x100280d
-
--- | The keysym @braille_dots_234@.
-xK_braille_dots_234 :: Keysym
-xK_braille_dots_234 = Keysym 0x100280e
-
--- | The keysym @braille_dots_1234@.
-xK_braille_dots_1234 :: Keysym
-xK_braille_dots_1234 = Keysym 0x100280f
-
--- | The keysym @braille_dots_5@.
-xK_braille_dots_5 :: Keysym
-xK_braille_dots_5 = Keysym 0x1002810
-
--- | The keysym @braille_dots_15@.
-xK_braille_dots_15 :: Keysym
-xK_braille_dots_15 = Keysym 0x1002811
-
--- | The keysym @braille_dots_25@.
-xK_braille_dots_25 :: Keysym
-xK_braille_dots_25 = Keysym 0x1002812
-
--- | The keysym @braille_dots_125@.
-xK_braille_dots_125 :: Keysym
-xK_braille_dots_125 = Keysym 0x1002813
-
--- | The keysym @braille_dots_35@.
-xK_braille_dots_35 :: Keysym
-xK_braille_dots_35 = Keysym 0x1002814
-
--- | The keysym @braille_dots_135@.
-xK_braille_dots_135 :: Keysym
-xK_braille_dots_135 = Keysym 0x1002815
-
--- | The keysym @braille_dots_235@.
-xK_braille_dots_235 :: Keysym
-xK_braille_dots_235 = Keysym 0x1002816
-
--- | The keysym @braille_dots_1235@.
-xK_braille_dots_1235 :: Keysym
-xK_braille_dots_1235 = Keysym 0x1002817
-
--- | The keysym @braille_dots_45@.
-xK_braille_dots_45 :: Keysym
-xK_braille_dots_45 = Keysym 0x1002818
-
--- | The keysym @braille_dots_145@.
-xK_braille_dots_145 :: Keysym
-xK_braille_dots_145 = Keysym 0x1002819
-
--- | The keysym @braille_dots_245@.
-xK_braille_dots_245 :: Keysym
-xK_braille_dots_245 = Keysym 0x100281a
-
--- | The keysym @braille_dots_1245@.
-xK_braille_dots_1245 :: Keysym
-xK_braille_dots_1245 = Keysym 0x100281b
-
--- | The keysym @braille_dots_345@.
-xK_braille_dots_345 :: Keysym
-xK_braille_dots_345 = Keysym 0x100281c
-
--- | The keysym @braille_dots_1345@.
-xK_braille_dots_1345 :: Keysym
-xK_braille_dots_1345 = Keysym 0x100281d
-
--- | The keysym @braille_dots_2345@.
-xK_braille_dots_2345 :: Keysym
-xK_braille_dots_2345 = Keysym 0x100281e
-
--- | The keysym @braille_dots_12345@.
-xK_braille_dots_12345 :: Keysym
-xK_braille_dots_12345 = Keysym 0x100281f
-
--- | The keysym @braille_dots_6@.
-xK_braille_dots_6 :: Keysym
-xK_braille_dots_6 = Keysym 0x1002820
-
--- | The keysym @braille_dots_16@.
-xK_braille_dots_16 :: Keysym
-xK_braille_dots_16 = Keysym 0x1002821
-
--- | The keysym @braille_dots_26@.
-xK_braille_dots_26 :: Keysym
-xK_braille_dots_26 = Keysym 0x1002822
-
--- | The keysym @braille_dots_126@.
-xK_braille_dots_126 :: Keysym
-xK_braille_dots_126 = Keysym 0x1002823
-
--- | The keysym @braille_dots_36@.
-xK_braille_dots_36 :: Keysym
-xK_braille_dots_36 = Keysym 0x1002824
-
--- | The keysym @braille_dots_136@.
-xK_braille_dots_136 :: Keysym
-xK_braille_dots_136 = Keysym 0x1002825
-
--- | The keysym @braille_dots_236@.
-xK_braille_dots_236 :: Keysym
-xK_braille_dots_236 = Keysym 0x1002826
-
--- | The keysym @braille_dots_1236@.
-xK_braille_dots_1236 :: Keysym
-xK_braille_dots_1236 = Keysym 0x1002827
-
--- | The keysym @braille_dots_46@.
-xK_braille_dots_46 :: Keysym
-xK_braille_dots_46 = Keysym 0x1002828
-
--- | The keysym @braille_dots_146@.
-xK_braille_dots_146 :: Keysym
-xK_braille_dots_146 = Keysym 0x1002829
-
--- | The keysym @braille_dots_246@.
-xK_braille_dots_246 :: Keysym
-xK_braille_dots_246 = Keysym 0x100282a
-
--- | The keysym @braille_dots_1246@.
-xK_braille_dots_1246 :: Keysym
-xK_braille_dots_1246 = Keysym 0x100282b
-
--- | The keysym @braille_dots_346@.
-xK_braille_dots_346 :: Keysym
-xK_braille_dots_346 = Keysym 0x100282c
-
--- | The keysym @braille_dots_1346@.
-xK_braille_dots_1346 :: Keysym
-xK_braille_dots_1346 = Keysym 0x100282d
-
--- | The keysym @braille_dots_2346@.
-xK_braille_dots_2346 :: Keysym
-xK_braille_dots_2346 = Keysym 0x100282e
-
--- | The keysym @braille_dots_12346@.
-xK_braille_dots_12346 :: Keysym
-xK_braille_dots_12346 = Keysym 0x100282f
-
--- | The keysym @braille_dots_56@.
-xK_braille_dots_56 :: Keysym
-xK_braille_dots_56 = Keysym 0x1002830
-
--- | The keysym @braille_dots_156@.
-xK_braille_dots_156 :: Keysym
-xK_braille_dots_156 = Keysym 0x1002831
-
--- | The keysym @braille_dots_256@.
-xK_braille_dots_256 :: Keysym
-xK_braille_dots_256 = Keysym 0x1002832
-
--- | The keysym @braille_dots_1256@.
-xK_braille_dots_1256 :: Keysym
-xK_braille_dots_1256 = Keysym 0x1002833
-
--- | The keysym @braille_dots_356@.
-xK_braille_dots_356 :: Keysym
-xK_braille_dots_356 = Keysym 0x1002834
-
--- | The keysym @braille_dots_1356@.
-xK_braille_dots_1356 :: Keysym
-xK_braille_dots_1356 = Keysym 0x1002835
-
--- | The keysym @braille_dots_2356@.
-xK_braille_dots_2356 :: Keysym
-xK_braille_dots_2356 = Keysym 0x1002836
-
--- | The keysym @braille_dots_12356@.
-xK_braille_dots_12356 :: Keysym
-xK_braille_dots_12356 = Keysym 0x1002837
-
--- | The keysym @braille_dots_456@.
-xK_braille_dots_456 :: Keysym
-xK_braille_dots_456 = Keysym 0x1002838
-
--- | The keysym @braille_dots_1456@.
-xK_braille_dots_1456 :: Keysym
-xK_braille_dots_1456 = Keysym 0x1002839
-
--- | The keysym @braille_dots_2456@.
-xK_braille_dots_2456 :: Keysym
-xK_braille_dots_2456 = Keysym 0x100283a
-
--- | The keysym @braille_dots_12456@.
-xK_braille_dots_12456 :: Keysym
-xK_braille_dots_12456 = Keysym 0x100283b
-
--- | The keysym @braille_dots_3456@.
-xK_braille_dots_3456 :: Keysym
-xK_braille_dots_3456 = Keysym 0x100283c
-
--- | The keysym @braille_dots_13456@.
-xK_braille_dots_13456 :: Keysym
-xK_braille_dots_13456 = Keysym 0x100283d
-
--- | The keysym @braille_dots_23456@.
-xK_braille_dots_23456 :: Keysym
-xK_braille_dots_23456 = Keysym 0x100283e
-
--- | The keysym @braille_dots_123456@.
-xK_braille_dots_123456 :: Keysym
-xK_braille_dots_123456 = Keysym 0x100283f
-
--- | The keysym @braille_dots_7@.
-xK_braille_dots_7 :: Keysym
-xK_braille_dots_7 = Keysym 0x1002840
-
--- | The keysym @braille_dots_17@.
-xK_braille_dots_17 :: Keysym
-xK_braille_dots_17 = Keysym 0x1002841
-
--- | The keysym @braille_dots_27@.
-xK_braille_dots_27 :: Keysym
-xK_braille_dots_27 = Keysym 0x1002842
-
--- | The keysym @braille_dots_127@.
-xK_braille_dots_127 :: Keysym
-xK_braille_dots_127 = Keysym 0x1002843
-
--- | The keysym @braille_dots_37@.
-xK_braille_dots_37 :: Keysym
-xK_braille_dots_37 = Keysym 0x1002844
-
--- | The keysym @braille_dots_137@.
-xK_braille_dots_137 :: Keysym
-xK_braille_dots_137 = Keysym 0x1002845
-
--- | The keysym @braille_dots_237@.
-xK_braille_dots_237 :: Keysym
-xK_braille_dots_237 = Keysym 0x1002846
-
--- | The keysym @braille_dots_1237@.
-xK_braille_dots_1237 :: Keysym
-xK_braille_dots_1237 = Keysym 0x1002847
-
--- | The keysym @braille_dots_47@.
-xK_braille_dots_47 :: Keysym
-xK_braille_dots_47 = Keysym 0x1002848
-
--- | The keysym @braille_dots_147@.
-xK_braille_dots_147 :: Keysym
-xK_braille_dots_147 = Keysym 0x1002849
-
--- | The keysym @braille_dots_247@.
-xK_braille_dots_247 :: Keysym
-xK_braille_dots_247 = Keysym 0x100284a
-
--- | The keysym @braille_dots_1247@.
-xK_braille_dots_1247 :: Keysym
-xK_braille_dots_1247 = Keysym 0x100284b
-
--- | The keysym @braille_dots_347@.
-xK_braille_dots_347 :: Keysym
-xK_braille_dots_347 = Keysym 0x100284c
-
--- | The keysym @braille_dots_1347@.
-xK_braille_dots_1347 :: Keysym
-xK_braille_dots_1347 = Keysym 0x100284d
-
--- | The keysym @braille_dots_2347@.
-xK_braille_dots_2347 :: Keysym
-xK_braille_dots_2347 = Keysym 0x100284e
-
--- | The keysym @braille_dots_12347@.
-xK_braille_dots_12347 :: Keysym
-xK_braille_dots_12347 = Keysym 0x100284f
-
--- | The keysym @braille_dots_57@.
-xK_braille_dots_57 :: Keysym
-xK_braille_dots_57 = Keysym 0x1002850
-
--- | The keysym @braille_dots_157@.
-xK_braille_dots_157 :: Keysym
-xK_braille_dots_157 = Keysym 0x1002851
-
--- | The keysym @braille_dots_257@.
-xK_braille_dots_257 :: Keysym
-xK_braille_dots_257 = Keysym 0x1002852
-
--- | The keysym @braille_dots_1257@.
-xK_braille_dots_1257 :: Keysym
-xK_braille_dots_1257 = Keysym 0x1002853
-
--- | The keysym @braille_dots_357@.
-xK_braille_dots_357 :: Keysym
-xK_braille_dots_357 = Keysym 0x1002854
-
--- | The keysym @braille_dots_1357@.
-xK_braille_dots_1357 :: Keysym
-xK_braille_dots_1357 = Keysym 0x1002855
-
--- | The keysym @braille_dots_2357@.
-xK_braille_dots_2357 :: Keysym
-xK_braille_dots_2357 = Keysym 0x1002856
-
--- | The keysym @braille_dots_12357@.
-xK_braille_dots_12357 :: Keysym
-xK_braille_dots_12357 = Keysym 0x1002857
-
--- | The keysym @braille_dots_457@.
-xK_braille_dots_457 :: Keysym
-xK_braille_dots_457 = Keysym 0x1002858
-
--- | The keysym @braille_dots_1457@.
-xK_braille_dots_1457 :: Keysym
-xK_braille_dots_1457 = Keysym 0x1002859
-
--- | The keysym @braille_dots_2457@.
-xK_braille_dots_2457 :: Keysym
-xK_braille_dots_2457 = Keysym 0x100285a
-
--- | The keysym @braille_dots_12457@.
-xK_braille_dots_12457 :: Keysym
-xK_braille_dots_12457 = Keysym 0x100285b
-
--- | The keysym @braille_dots_3457@.
-xK_braille_dots_3457 :: Keysym
-xK_braille_dots_3457 = Keysym 0x100285c
-
--- | The keysym @braille_dots_13457@.
-xK_braille_dots_13457 :: Keysym
-xK_braille_dots_13457 = Keysym 0x100285d
-
--- | The keysym @braille_dots_23457@.
-xK_braille_dots_23457 :: Keysym
-xK_braille_dots_23457 = Keysym 0x100285e
-
--- | The keysym @braille_dots_123457@.
-xK_braille_dots_123457 :: Keysym
-xK_braille_dots_123457 = Keysym 0x100285f
-
--- | The keysym @braille_dots_67@.
-xK_braille_dots_67 :: Keysym
-xK_braille_dots_67 = Keysym 0x1002860
-
--- | The keysym @braille_dots_167@.
-xK_braille_dots_167 :: Keysym
-xK_braille_dots_167 = Keysym 0x1002861
-
--- | The keysym @braille_dots_267@.
-xK_braille_dots_267 :: Keysym
-xK_braille_dots_267 = Keysym 0x1002862
-
--- | The keysym @braille_dots_1267@.
-xK_braille_dots_1267 :: Keysym
-xK_braille_dots_1267 = Keysym 0x1002863
-
--- | The keysym @braille_dots_367@.
-xK_braille_dots_367 :: Keysym
-xK_braille_dots_367 = Keysym 0x1002864
-
--- | The keysym @braille_dots_1367@.
-xK_braille_dots_1367 :: Keysym
-xK_braille_dots_1367 = Keysym 0x1002865
-
--- | The keysym @braille_dots_2367@.
-xK_braille_dots_2367 :: Keysym
-xK_braille_dots_2367 = Keysym 0x1002866
-
--- | The keysym @braille_dots_12367@.
-xK_braille_dots_12367 :: Keysym
-xK_braille_dots_12367 = Keysym 0x1002867
-
--- | The keysym @braille_dots_467@.
-xK_braille_dots_467 :: Keysym
-xK_braille_dots_467 = Keysym 0x1002868
-
--- | The keysym @braille_dots_1467@.
-xK_braille_dots_1467 :: Keysym
-xK_braille_dots_1467 = Keysym 0x1002869
-
--- | The keysym @braille_dots_2467@.
-xK_braille_dots_2467 :: Keysym
-xK_braille_dots_2467 = Keysym 0x100286a
-
--- | The keysym @braille_dots_12467@.
-xK_braille_dots_12467 :: Keysym
-xK_braille_dots_12467 = Keysym 0x100286b
-
--- | The keysym @braille_dots_3467@.
-xK_braille_dots_3467 :: Keysym
-xK_braille_dots_3467 = Keysym 0x100286c
-
--- | The keysym @braille_dots_13467@.
-xK_braille_dots_13467 :: Keysym
-xK_braille_dots_13467 = Keysym 0x100286d
-
--- | The keysym @braille_dots_23467@.
-xK_braille_dots_23467 :: Keysym
-xK_braille_dots_23467 = Keysym 0x100286e
-
--- | The keysym @braille_dots_123467@.
-xK_braille_dots_123467 :: Keysym
-xK_braille_dots_123467 = Keysym 0x100286f
-
--- | The keysym @braille_dots_567@.
-xK_braille_dots_567 :: Keysym
-xK_braille_dots_567 = Keysym 0x1002870
-
--- | The keysym @braille_dots_1567@.
-xK_braille_dots_1567 :: Keysym
-xK_braille_dots_1567 = Keysym 0x1002871
-
--- | The keysym @braille_dots_2567@.
-xK_braille_dots_2567 :: Keysym
-xK_braille_dots_2567 = Keysym 0x1002872
-
--- | The keysym @braille_dots_12567@.
-xK_braille_dots_12567 :: Keysym
-xK_braille_dots_12567 = Keysym 0x1002873
-
--- | The keysym @braille_dots_3567@.
-xK_braille_dots_3567 :: Keysym
-xK_braille_dots_3567 = Keysym 0x1002874
-
--- | The keysym @braille_dots_13567@.
-xK_braille_dots_13567 :: Keysym
-xK_braille_dots_13567 = Keysym 0x1002875
-
--- | The keysym @braille_dots_23567@.
-xK_braille_dots_23567 :: Keysym
-xK_braille_dots_23567 = Keysym 0x1002876
-
--- | The keysym @braille_dots_123567@.
-xK_braille_dots_123567 :: Keysym
-xK_braille_dots_123567 = Keysym 0x1002877
-
--- | The keysym @braille_dots_4567@.
-xK_braille_dots_4567 :: Keysym
-xK_braille_dots_4567 = Keysym 0x1002878
-
--- | The keysym @braille_dots_14567@.
-xK_braille_dots_14567 :: Keysym
-xK_braille_dots_14567 = Keysym 0x1002879
-
--- | The keysym @braille_dots_24567@.
-xK_braille_dots_24567 :: Keysym
-xK_braille_dots_24567 = Keysym 0x100287a
-
--- | The keysym @braille_dots_124567@.
-xK_braille_dots_124567 :: Keysym
-xK_braille_dots_124567 = Keysym 0x100287b
-
--- | The keysym @braille_dots_34567@.
-xK_braille_dots_34567 :: Keysym
-xK_braille_dots_34567 = Keysym 0x100287c
-
--- | The keysym @braille_dots_134567@.
-xK_braille_dots_134567 :: Keysym
-xK_braille_dots_134567 = Keysym 0x100287d
-
--- | The keysym @braille_dots_234567@.
-xK_braille_dots_234567 :: Keysym
-xK_braille_dots_234567 = Keysym 0x100287e
-
--- | The keysym @braille_dots_1234567@.
-xK_braille_dots_1234567 :: Keysym
-xK_braille_dots_1234567 = Keysym 0x100287f
-
--- | The keysym @braille_dots_8@.
-xK_braille_dots_8 :: Keysym
-xK_braille_dots_8 = Keysym 0x1002880
-
--- | The keysym @braille_dots_18@.
-xK_braille_dots_18 :: Keysym
-xK_braille_dots_18 = Keysym 0x1002881
-
--- | The keysym @braille_dots_28@.
-xK_braille_dots_28 :: Keysym
-xK_braille_dots_28 = Keysym 0x1002882
-
--- | The keysym @braille_dots_128@.
-xK_braille_dots_128 :: Keysym
-xK_braille_dots_128 = Keysym 0x1002883
-
--- | The keysym @braille_dots_38@.
-xK_braille_dots_38 :: Keysym
-xK_braille_dots_38 = Keysym 0x1002884
-
--- | The keysym @braille_dots_138@.
-xK_braille_dots_138 :: Keysym
-xK_braille_dots_138 = Keysym 0x1002885
-
--- | The keysym @braille_dots_238@.
-xK_braille_dots_238 :: Keysym
-xK_braille_dots_238 = Keysym 0x1002886
-
--- | The keysym @braille_dots_1238@.
-xK_braille_dots_1238 :: Keysym
-xK_braille_dots_1238 = Keysym 0x1002887
-
--- | The keysym @braille_dots_48@.
-xK_braille_dots_48 :: Keysym
-xK_braille_dots_48 = Keysym 0x1002888
-
--- | The keysym @braille_dots_148@.
-xK_braille_dots_148 :: Keysym
-xK_braille_dots_148 = Keysym 0x1002889
-
--- | The keysym @braille_dots_248@.
-xK_braille_dots_248 :: Keysym
-xK_braille_dots_248 = Keysym 0x100288a
-
--- | The keysym @braille_dots_1248@.
-xK_braille_dots_1248 :: Keysym
-xK_braille_dots_1248 = Keysym 0x100288b
-
--- | The keysym @braille_dots_348@.
-xK_braille_dots_348 :: Keysym
-xK_braille_dots_348 = Keysym 0x100288c
-
--- | The keysym @braille_dots_1348@.
-xK_braille_dots_1348 :: Keysym
-xK_braille_dots_1348 = Keysym 0x100288d
-
--- | The keysym @braille_dots_2348@.
-xK_braille_dots_2348 :: Keysym
-xK_braille_dots_2348 = Keysym 0x100288e
-
--- | The keysym @braille_dots_12348@.
-xK_braille_dots_12348 :: Keysym
-xK_braille_dots_12348 = Keysym 0x100288f
-
--- | The keysym @braille_dots_58@.
-xK_braille_dots_58 :: Keysym
-xK_braille_dots_58 = Keysym 0x1002890
-
--- | The keysym @braille_dots_158@.
-xK_braille_dots_158 :: Keysym
-xK_braille_dots_158 = Keysym 0x1002891
-
--- | The keysym @braille_dots_258@.
-xK_braille_dots_258 :: Keysym
-xK_braille_dots_258 = Keysym 0x1002892
-
--- | The keysym @braille_dots_1258@.
-xK_braille_dots_1258 :: Keysym
-xK_braille_dots_1258 = Keysym 0x1002893
-
--- | The keysym @braille_dots_358@.
-xK_braille_dots_358 :: Keysym
-xK_braille_dots_358 = Keysym 0x1002894
-
--- | The keysym @braille_dots_1358@.
-xK_braille_dots_1358 :: Keysym
-xK_braille_dots_1358 = Keysym 0x1002895
-
--- | The keysym @braille_dots_2358@.
-xK_braille_dots_2358 :: Keysym
-xK_braille_dots_2358 = Keysym 0x1002896
-
--- | The keysym @braille_dots_12358@.
-xK_braille_dots_12358 :: Keysym
-xK_braille_dots_12358 = Keysym 0x1002897
-
--- | The keysym @braille_dots_458@.
-xK_braille_dots_458 :: Keysym
-xK_braille_dots_458 = Keysym 0x1002898
-
--- | The keysym @braille_dots_1458@.
-xK_braille_dots_1458 :: Keysym
-xK_braille_dots_1458 = Keysym 0x1002899
-
--- | The keysym @braille_dots_2458@.
-xK_braille_dots_2458 :: Keysym
-xK_braille_dots_2458 = Keysym 0x100289a
-
--- | The keysym @braille_dots_12458@.
-xK_braille_dots_12458 :: Keysym
-xK_braille_dots_12458 = Keysym 0x100289b
-
--- | The keysym @braille_dots_3458@.
-xK_braille_dots_3458 :: Keysym
-xK_braille_dots_3458 = Keysym 0x100289c
-
--- | The keysym @braille_dots_13458@.
-xK_braille_dots_13458 :: Keysym
-xK_braille_dots_13458 = Keysym 0x100289d
-
--- | The keysym @braille_dots_23458@.
-xK_braille_dots_23458 :: Keysym
-xK_braille_dots_23458 = Keysym 0x100289e
-
--- | The keysym @braille_dots_123458@.
-xK_braille_dots_123458 :: Keysym
-xK_braille_dots_123458 = Keysym 0x100289f
-
--- | The keysym @braille_dots_68@.
-xK_braille_dots_68 :: Keysym
-xK_braille_dots_68 = Keysym 0x10028a0
-
--- | The keysym @braille_dots_168@.
-xK_braille_dots_168 :: Keysym
-xK_braille_dots_168 = Keysym 0x10028a1
-
--- | The keysym @braille_dots_268@.
-xK_braille_dots_268 :: Keysym
-xK_braille_dots_268 = Keysym 0x10028a2
-
--- | The keysym @braille_dots_1268@.
-xK_braille_dots_1268 :: Keysym
-xK_braille_dots_1268 = Keysym 0x10028a3
-
--- | The keysym @braille_dots_368@.
-xK_braille_dots_368 :: Keysym
-xK_braille_dots_368 = Keysym 0x10028a4
-
--- | The keysym @braille_dots_1368@.
-xK_braille_dots_1368 :: Keysym
-xK_braille_dots_1368 = Keysym 0x10028a5
-
--- | The keysym @braille_dots_2368@.
-xK_braille_dots_2368 :: Keysym
-xK_braille_dots_2368 = Keysym 0x10028a6
-
--- | The keysym @braille_dots_12368@.
-xK_braille_dots_12368 :: Keysym
-xK_braille_dots_12368 = Keysym 0x10028a7
-
--- | The keysym @braille_dots_468@.
-xK_braille_dots_468 :: Keysym
-xK_braille_dots_468 = Keysym 0x10028a8
-
--- | The keysym @braille_dots_1468@.
-xK_braille_dots_1468 :: Keysym
-xK_braille_dots_1468 = Keysym 0x10028a9
-
--- | The keysym @braille_dots_2468@.
-xK_braille_dots_2468 :: Keysym
-xK_braille_dots_2468 = Keysym 0x10028aa
-
--- | The keysym @braille_dots_12468@.
-xK_braille_dots_12468 :: Keysym
-xK_braille_dots_12468 = Keysym 0x10028ab
-
--- | The keysym @braille_dots_3468@.
-xK_braille_dots_3468 :: Keysym
-xK_braille_dots_3468 = Keysym 0x10028ac
-
--- | The keysym @braille_dots_13468@.
-xK_braille_dots_13468 :: Keysym
-xK_braille_dots_13468 = Keysym 0x10028ad
-
--- | The keysym @braille_dots_23468@.
-xK_braille_dots_23468 :: Keysym
-xK_braille_dots_23468 = Keysym 0x10028ae
-
--- | The keysym @braille_dots_123468@.
-xK_braille_dots_123468 :: Keysym
-xK_braille_dots_123468 = Keysym 0x10028af
-
--- | The keysym @braille_dots_568@.
-xK_braille_dots_568 :: Keysym
-xK_braille_dots_568 = Keysym 0x10028b0
-
--- | The keysym @braille_dots_1568@.
-xK_braille_dots_1568 :: Keysym
-xK_braille_dots_1568 = Keysym 0x10028b1
-
--- | The keysym @braille_dots_2568@.
-xK_braille_dots_2568 :: Keysym
-xK_braille_dots_2568 = Keysym 0x10028b2
-
--- | The keysym @braille_dots_12568@.
-xK_braille_dots_12568 :: Keysym
-xK_braille_dots_12568 = Keysym 0x10028b3
-
--- | The keysym @braille_dots_3568@.
-xK_braille_dots_3568 :: Keysym
-xK_braille_dots_3568 = Keysym 0x10028b4
-
--- | The keysym @braille_dots_13568@.
-xK_braille_dots_13568 :: Keysym
-xK_braille_dots_13568 = Keysym 0x10028b5
-
--- | The keysym @braille_dots_23568@.
-xK_braille_dots_23568 :: Keysym
-xK_braille_dots_23568 = Keysym 0x10028b6
-
--- | The keysym @braille_dots_123568@.
-xK_braille_dots_123568 :: Keysym
-xK_braille_dots_123568 = Keysym 0x10028b7
-
--- | The keysym @braille_dots_4568@.
-xK_braille_dots_4568 :: Keysym
-xK_braille_dots_4568 = Keysym 0x10028b8
-
--- | The keysym @braille_dots_14568@.
-xK_braille_dots_14568 :: Keysym
-xK_braille_dots_14568 = Keysym 0x10028b9
-
--- | The keysym @braille_dots_24568@.
-xK_braille_dots_24568 :: Keysym
-xK_braille_dots_24568 = Keysym 0x10028ba
-
--- | The keysym @braille_dots_124568@.
-xK_braille_dots_124568 :: Keysym
-xK_braille_dots_124568 = Keysym 0x10028bb
-
--- | The keysym @braille_dots_34568@.
-xK_braille_dots_34568 :: Keysym
-xK_braille_dots_34568 = Keysym 0x10028bc
-
--- | The keysym @braille_dots_134568@.
-xK_braille_dots_134568 :: Keysym
-xK_braille_dots_134568 = Keysym 0x10028bd
-
--- | The keysym @braille_dots_234568@.
-xK_braille_dots_234568 :: Keysym
-xK_braille_dots_234568 = Keysym 0x10028be
-
--- | The keysym @braille_dots_1234568@.
-xK_braille_dots_1234568 :: Keysym
-xK_braille_dots_1234568 = Keysym 0x10028bf
-
--- | The keysym @braille_dots_78@.
-xK_braille_dots_78 :: Keysym
-xK_braille_dots_78 = Keysym 0x10028c0
-
--- | The keysym @braille_dots_178@.
-xK_braille_dots_178 :: Keysym
-xK_braille_dots_178 = Keysym 0x10028c1
-
--- | The keysym @braille_dots_278@.
-xK_braille_dots_278 :: Keysym
-xK_braille_dots_278 = Keysym 0x10028c2
-
--- | The keysym @braille_dots_1278@.
-xK_braille_dots_1278 :: Keysym
-xK_braille_dots_1278 = Keysym 0x10028c3
-
--- | The keysym @braille_dots_378@.
-xK_braille_dots_378 :: Keysym
-xK_braille_dots_378 = Keysym 0x10028c4
-
--- | The keysym @braille_dots_1378@.
-xK_braille_dots_1378 :: Keysym
-xK_braille_dots_1378 = Keysym 0x10028c5
-
--- | The keysym @braille_dots_2378@.
-xK_braille_dots_2378 :: Keysym
-xK_braille_dots_2378 = Keysym 0x10028c6
-
--- | The keysym @braille_dots_12378@.
-xK_braille_dots_12378 :: Keysym
-xK_braille_dots_12378 = Keysym 0x10028c7
-
--- | The keysym @braille_dots_478@.
-xK_braille_dots_478 :: Keysym
-xK_braille_dots_478 = Keysym 0x10028c8
-
--- | The keysym @braille_dots_1478@.
-xK_braille_dots_1478 :: Keysym
-xK_braille_dots_1478 = Keysym 0x10028c9
-
--- | The keysym @braille_dots_2478@.
-xK_braille_dots_2478 :: Keysym
-xK_braille_dots_2478 = Keysym 0x10028ca
-
--- | The keysym @braille_dots_12478@.
-xK_braille_dots_12478 :: Keysym
-xK_braille_dots_12478 = Keysym 0x10028cb
-
--- | The keysym @braille_dots_3478@.
-xK_braille_dots_3478 :: Keysym
-xK_braille_dots_3478 = Keysym 0x10028cc
-
--- | The keysym @braille_dots_13478@.
-xK_braille_dots_13478 :: Keysym
-xK_braille_dots_13478 = Keysym 0x10028cd
-
--- | The keysym @braille_dots_23478@.
-xK_braille_dots_23478 :: Keysym
-xK_braille_dots_23478 = Keysym 0x10028ce
-
--- | The keysym @braille_dots_123478@.
-xK_braille_dots_123478 :: Keysym
-xK_braille_dots_123478 = Keysym 0x10028cf
-
--- | The keysym @braille_dots_578@.
-xK_braille_dots_578 :: Keysym
-xK_braille_dots_578 = Keysym 0x10028d0
-
--- | The keysym @braille_dots_1578@.
-xK_braille_dots_1578 :: Keysym
-xK_braille_dots_1578 = Keysym 0x10028d1
-
--- | The keysym @braille_dots_2578@.
-xK_braille_dots_2578 :: Keysym
-xK_braille_dots_2578 = Keysym 0x10028d2
-
--- | The keysym @braille_dots_12578@.
-xK_braille_dots_12578 :: Keysym
-xK_braille_dots_12578 = Keysym 0x10028d3
-
--- | The keysym @braille_dots_3578@.
-xK_braille_dots_3578 :: Keysym
-xK_braille_dots_3578 = Keysym 0x10028d4
-
--- | The keysym @braille_dots_13578@.
-xK_braille_dots_13578 :: Keysym
-xK_braille_dots_13578 = Keysym 0x10028d5
-
--- | The keysym @braille_dots_23578@.
-xK_braille_dots_23578 :: Keysym
-xK_braille_dots_23578 = Keysym 0x10028d6
-
--- | The keysym @braille_dots_123578@.
-xK_braille_dots_123578 :: Keysym
-xK_braille_dots_123578 = Keysym 0x10028d7
-
--- | The keysym @braille_dots_4578@.
-xK_braille_dots_4578 :: Keysym
-xK_braille_dots_4578 = Keysym 0x10028d8
-
--- | The keysym @braille_dots_14578@.
-xK_braille_dots_14578 :: Keysym
-xK_braille_dots_14578 = Keysym 0x10028d9
-
--- | The keysym @braille_dots_24578@.
-xK_braille_dots_24578 :: Keysym
-xK_braille_dots_24578 = Keysym 0x10028da
-
--- | The keysym @braille_dots_124578@.
-xK_braille_dots_124578 :: Keysym
-xK_braille_dots_124578 = Keysym 0x10028db
-
--- | The keysym @braille_dots_34578@.
-xK_braille_dots_34578 :: Keysym
-xK_braille_dots_34578 = Keysym 0x10028dc
-
--- | The keysym @braille_dots_134578@.
-xK_braille_dots_134578 :: Keysym
-xK_braille_dots_134578 = Keysym 0x10028dd
-
--- | The keysym @braille_dots_234578@.
-xK_braille_dots_234578 :: Keysym
-xK_braille_dots_234578 = Keysym 0x10028de
-
--- | The keysym @braille_dots_1234578@.
-xK_braille_dots_1234578 :: Keysym
-xK_braille_dots_1234578 = Keysym 0x10028df
-
--- | The keysym @braille_dots_678@.
-xK_braille_dots_678 :: Keysym
-xK_braille_dots_678 = Keysym 0x10028e0
-
--- | The keysym @braille_dots_1678@.
-xK_braille_dots_1678 :: Keysym
-xK_braille_dots_1678 = Keysym 0x10028e1
-
--- | The keysym @braille_dots_2678@.
-xK_braille_dots_2678 :: Keysym
-xK_braille_dots_2678 = Keysym 0x10028e2
-
--- | The keysym @braille_dots_12678@.
-xK_braille_dots_12678 :: Keysym
-xK_braille_dots_12678 = Keysym 0x10028e3
-
--- | The keysym @braille_dots_3678@.
-xK_braille_dots_3678 :: Keysym
-xK_braille_dots_3678 = Keysym 0x10028e4
-
--- | The keysym @braille_dots_13678@.
-xK_braille_dots_13678 :: Keysym
-xK_braille_dots_13678 = Keysym 0x10028e5
-
--- | The keysym @braille_dots_23678@.
-xK_braille_dots_23678 :: Keysym
-xK_braille_dots_23678 = Keysym 0x10028e6
-
--- | The keysym @braille_dots_123678@.
-xK_braille_dots_123678 :: Keysym
-xK_braille_dots_123678 = Keysym 0x10028e7
-
--- | The keysym @braille_dots_4678@.
-xK_braille_dots_4678 :: Keysym
-xK_braille_dots_4678 = Keysym 0x10028e8
-
--- | The keysym @braille_dots_14678@.
-xK_braille_dots_14678 :: Keysym
-xK_braille_dots_14678 = Keysym 0x10028e9
-
--- | The keysym @braille_dots_24678@.
-xK_braille_dots_24678 :: Keysym
-xK_braille_dots_24678 = Keysym 0x10028ea
-
--- | The keysym @braille_dots_124678@.
-xK_braille_dots_124678 :: Keysym
-xK_braille_dots_124678 = Keysym 0x10028eb
-
--- | The keysym @braille_dots_34678@.
-xK_braille_dots_34678 :: Keysym
-xK_braille_dots_34678 = Keysym 0x10028ec
-
--- | The keysym @braille_dots_134678@.
-xK_braille_dots_134678 :: Keysym
-xK_braille_dots_134678 = Keysym 0x10028ed
-
--- | The keysym @braille_dots_234678@.
-xK_braille_dots_234678 :: Keysym
-xK_braille_dots_234678 = Keysym 0x10028ee
-
--- | The keysym @braille_dots_1234678@.
-xK_braille_dots_1234678 :: Keysym
-xK_braille_dots_1234678 = Keysym 0x10028ef
-
--- | The keysym @braille_dots_5678@.
-xK_braille_dots_5678 :: Keysym
-xK_braille_dots_5678 = Keysym 0x10028f0
-
--- | The keysym @braille_dots_15678@.
-xK_braille_dots_15678 :: Keysym
-xK_braille_dots_15678 = Keysym 0x10028f1
-
--- | The keysym @braille_dots_25678@.
-xK_braille_dots_25678 :: Keysym
-xK_braille_dots_25678 = Keysym 0x10028f2
-
--- | The keysym @braille_dots_125678@.
-xK_braille_dots_125678 :: Keysym
-xK_braille_dots_125678 = Keysym 0x10028f3
-
--- | The keysym @braille_dots_35678@.
-xK_braille_dots_35678 :: Keysym
-xK_braille_dots_35678 = Keysym 0x10028f4
-
--- | The keysym @braille_dots_135678@.
-xK_braille_dots_135678 :: Keysym
-xK_braille_dots_135678 = Keysym 0x10028f5
-
--- | The keysym @braille_dots_235678@.
-xK_braille_dots_235678 :: Keysym
-xK_braille_dots_235678 = Keysym 0x10028f6
-
--- | The keysym @braille_dots_1235678@.
-xK_braille_dots_1235678 :: Keysym
-xK_braille_dots_1235678 = Keysym 0x10028f7
-
--- | The keysym @braille_dots_45678@.
-xK_braille_dots_45678 :: Keysym
-xK_braille_dots_45678 = Keysym 0x10028f8
-
--- | The keysym @braille_dots_145678@.
-xK_braille_dots_145678 :: Keysym
-xK_braille_dots_145678 = Keysym 0x10028f9
-
--- | The keysym @braille_dots_245678@.
-xK_braille_dots_245678 :: Keysym
-xK_braille_dots_245678 = Keysym 0x10028fa
-
--- | The keysym @braille_dots_1245678@.
-xK_braille_dots_1245678 :: Keysym
-xK_braille_dots_1245678 = Keysym 0x10028fb
-
--- | The keysym @braille_dots_345678@.
-xK_braille_dots_345678 :: Keysym
-xK_braille_dots_345678 = Keysym 0x10028fc
-
--- | The keysym @braille_dots_1345678@.
-xK_braille_dots_1345678 :: Keysym
-xK_braille_dots_1345678 = Keysym 0x10028fd
-
--- | The keysym @braille_dots_2345678@.
-xK_braille_dots_2345678 :: Keysym
-xK_braille_dots_2345678 = Keysym 0x10028fe
-
--- | The keysym @braille_dots_12345678@.
-xK_braille_dots_12345678 :: Keysym
-xK_braille_dots_12345678 = Keysym 0x10028ff
-
--- | The keysym @Sinh_ng@.
-xK_Sinh_ng :: Keysym
-xK_Sinh_ng = Keysym 0x1000d82
-
--- | The keysym @Sinh_h2@.
-xK_Sinh_h2 :: Keysym
-xK_Sinh_h2 = Keysym 0x1000d83
-
--- | The keysym @Sinh_a@.
-xK_Sinh_a :: Keysym
-xK_Sinh_a = Keysym 0x1000d85
-
--- | The keysym @Sinh_aa@.
-xK_Sinh_aa :: Keysym
-xK_Sinh_aa = Keysym 0x1000d86
-
--- | The keysym @Sinh_ae@.
-xK_Sinh_ae :: Keysym
-xK_Sinh_ae = Keysym 0x1000d87
-
--- | The keysym @Sinh_aee@.
-xK_Sinh_aee :: Keysym
-xK_Sinh_aee = Keysym 0x1000d88
-
--- | The keysym @Sinh_i@.
-xK_Sinh_i :: Keysym
-xK_Sinh_i = Keysym 0x1000d89
-
--- | The keysym @Sinh_ii@.
-xK_Sinh_ii :: Keysym
-xK_Sinh_ii = Keysym 0x1000d8a
-
--- | The keysym @Sinh_u@.
-xK_Sinh_u :: Keysym
-xK_Sinh_u = Keysym 0x1000d8b
-
--- | The keysym @Sinh_uu@.
-xK_Sinh_uu :: Keysym
-xK_Sinh_uu = Keysym 0x1000d8c
-
--- | The keysym @Sinh_ri@.
-xK_Sinh_ri :: Keysym
-xK_Sinh_ri = Keysym 0x1000d8d
-
--- | The keysym @Sinh_rii@.
-xK_Sinh_rii :: Keysym
-xK_Sinh_rii = Keysym 0x1000d8e
-
--- | The keysym @Sinh_lu@.
-xK_Sinh_lu :: Keysym
-xK_Sinh_lu = Keysym 0x1000d8f
-
--- | The keysym @Sinh_luu@.
-xK_Sinh_luu :: Keysym
-xK_Sinh_luu = Keysym 0x1000d90
-
--- | The keysym @Sinh_e@.
-xK_Sinh_e :: Keysym
-xK_Sinh_e = Keysym 0x1000d91
-
--- | The keysym @Sinh_ee@.
-xK_Sinh_ee :: Keysym
-xK_Sinh_ee = Keysym 0x1000d92
-
--- | The keysym @Sinh_ai@.
-xK_Sinh_ai :: Keysym
-xK_Sinh_ai = Keysym 0x1000d93
-
--- | The keysym @Sinh_o@.
-xK_Sinh_o :: Keysym
-xK_Sinh_o = Keysym 0x1000d94
-
--- | The keysym @Sinh_oo@.
-xK_Sinh_oo :: Keysym
-xK_Sinh_oo = Keysym 0x1000d95
-
--- | The keysym @Sinh_au@.
-xK_Sinh_au :: Keysym
-xK_Sinh_au = Keysym 0x1000d96
-
--- | The keysym @Sinh_ka@.
-xK_Sinh_ka :: Keysym
-xK_Sinh_ka = Keysym 0x1000d9a
-
--- | The keysym @Sinh_kha@.
-xK_Sinh_kha :: Keysym
-xK_Sinh_kha = Keysym 0x1000d9b
-
--- | The keysym @Sinh_ga@.
-xK_Sinh_ga :: Keysym
-xK_Sinh_ga = Keysym 0x1000d9c
-
--- | The keysym @Sinh_gha@.
-xK_Sinh_gha :: Keysym
-xK_Sinh_gha = Keysym 0x1000d9d
-
--- | The keysym @Sinh_ng2@.
-xK_Sinh_ng2 :: Keysym
-xK_Sinh_ng2 = Keysym 0x1000d9e
-
--- | The keysym @Sinh_nga@.
-xK_Sinh_nga :: Keysym
-xK_Sinh_nga = Keysym 0x1000d9f
-
--- | The keysym @Sinh_ca@.
-xK_Sinh_ca :: Keysym
-xK_Sinh_ca = Keysym 0x1000da0
-
--- | The keysym @Sinh_cha@.
-xK_Sinh_cha :: Keysym
-xK_Sinh_cha = Keysym 0x1000da1
-
--- | The keysym @Sinh_ja@.
-xK_Sinh_ja :: Keysym
-xK_Sinh_ja = Keysym 0x1000da2
-
--- | The keysym @Sinh_jha@.
-xK_Sinh_jha :: Keysym
-xK_Sinh_jha = Keysym 0x1000da3
-
--- | The keysym @Sinh_nya@.
-xK_Sinh_nya :: Keysym
-xK_Sinh_nya = Keysym 0x1000da4
-
--- | The keysym @Sinh_jnya@.
-xK_Sinh_jnya :: Keysym
-xK_Sinh_jnya = Keysym 0x1000da5
-
--- | The keysym @Sinh_nja@.
-xK_Sinh_nja :: Keysym
-xK_Sinh_nja = Keysym 0x1000da6
-
--- | The keysym @Sinh_tta@.
-xK_Sinh_tta :: Keysym
-xK_Sinh_tta = Keysym 0x1000da7
-
--- | The keysym @Sinh_ttha@.
-xK_Sinh_ttha :: Keysym
-xK_Sinh_ttha = Keysym 0x1000da8
-
--- | The keysym @Sinh_dda@.
-xK_Sinh_dda :: Keysym
-xK_Sinh_dda = Keysym 0x1000da9
-
--- | The keysym @Sinh_ddha@.
-xK_Sinh_ddha :: Keysym
-xK_Sinh_ddha = Keysym 0x1000daa
-
--- | The keysym @Sinh_nna@.
-xK_Sinh_nna :: Keysym
-xK_Sinh_nna = Keysym 0x1000dab
-
--- | The keysym @Sinh_ndda@.
-xK_Sinh_ndda :: Keysym
-xK_Sinh_ndda = Keysym 0x1000dac
-
--- | The keysym @Sinh_tha@.
-xK_Sinh_tha :: Keysym
-xK_Sinh_tha = Keysym 0x1000dad
-
--- | The keysym @Sinh_thha@.
-xK_Sinh_thha :: Keysym
-xK_Sinh_thha = Keysym 0x1000dae
-
--- | The keysym @Sinh_dha@.
-xK_Sinh_dha :: Keysym
-xK_Sinh_dha = Keysym 0x1000daf
-
--- | The keysym @Sinh_dhha@.
-xK_Sinh_dhha :: Keysym
-xK_Sinh_dhha = Keysym 0x1000db0
-
--- | The keysym @Sinh_na@.
-xK_Sinh_na :: Keysym
-xK_Sinh_na = Keysym 0x1000db1
-
--- | The keysym @Sinh_ndha@.
-xK_Sinh_ndha :: Keysym
-xK_Sinh_ndha = Keysym 0x1000db3
-
--- | The keysym @Sinh_pa@.
-xK_Sinh_pa :: Keysym
-xK_Sinh_pa = Keysym 0x1000db4
-
--- | The keysym @Sinh_pha@.
-xK_Sinh_pha :: Keysym
-xK_Sinh_pha = Keysym 0x1000db5
-
--- | The keysym @Sinh_ba@.
-xK_Sinh_ba :: Keysym
-xK_Sinh_ba = Keysym 0x1000db6
-
--- | The keysym @Sinh_bha@.
-xK_Sinh_bha :: Keysym
-xK_Sinh_bha = Keysym 0x1000db7
-
--- | The keysym @Sinh_ma@.
-xK_Sinh_ma :: Keysym
-xK_Sinh_ma = Keysym 0x1000db8
-
--- | The keysym @Sinh_mba@.
-xK_Sinh_mba :: Keysym
-xK_Sinh_mba = Keysym 0x1000db9
-
--- | The keysym @Sinh_ya@.
-xK_Sinh_ya :: Keysym
-xK_Sinh_ya = Keysym 0x1000dba
-
--- | The keysym @Sinh_ra@.
-xK_Sinh_ra :: Keysym
-xK_Sinh_ra = Keysym 0x1000dbb
-
--- | The keysym @Sinh_la@.
-xK_Sinh_la :: Keysym
-xK_Sinh_la = Keysym 0x1000dbd
-
--- | The keysym @Sinh_va@.
-xK_Sinh_va :: Keysym
-xK_Sinh_va = Keysym 0x1000dc0
-
--- | The keysym @Sinh_sha@.
-xK_Sinh_sha :: Keysym
-xK_Sinh_sha = Keysym 0x1000dc1
-
--- | The keysym @Sinh_ssha@.
-xK_Sinh_ssha :: Keysym
-xK_Sinh_ssha = Keysym 0x1000dc2
-
--- | The keysym @Sinh_sa@.
-xK_Sinh_sa :: Keysym
-xK_Sinh_sa = Keysym 0x1000dc3
-
--- | The keysym @Sinh_ha@.
-xK_Sinh_ha :: Keysym
-xK_Sinh_ha = Keysym 0x1000dc4
-
--- | The keysym @Sinh_lla@.
-xK_Sinh_lla :: Keysym
-xK_Sinh_lla = Keysym 0x1000dc5
-
--- | The keysym @Sinh_fa@.
-xK_Sinh_fa :: Keysym
-xK_Sinh_fa = Keysym 0x1000dc6
-
--- | The keysym @Sinh_al@.
-xK_Sinh_al :: Keysym
-xK_Sinh_al = Keysym 0x1000dca
-
--- | The keysym @Sinh_aa2@.
-xK_Sinh_aa2 :: Keysym
-xK_Sinh_aa2 = Keysym 0x1000dcf
-
--- | The keysym @Sinh_ae2@.
-xK_Sinh_ae2 :: Keysym
-xK_Sinh_ae2 = Keysym 0x1000dd0
-
--- | The keysym @Sinh_aee2@.
-xK_Sinh_aee2 :: Keysym
-xK_Sinh_aee2 = Keysym 0x1000dd1
-
--- | The keysym @Sinh_i2@.
-xK_Sinh_i2 :: Keysym
-xK_Sinh_i2 = Keysym 0x1000dd2
-
--- | The keysym @Sinh_ii2@.
-xK_Sinh_ii2 :: Keysym
-xK_Sinh_ii2 = Keysym 0x1000dd3
-
--- | The keysym @Sinh_u2@.
-xK_Sinh_u2 :: Keysym
-xK_Sinh_u2 = Keysym 0x1000dd4
-
--- | The keysym @Sinh_uu2@.
-xK_Sinh_uu2 :: Keysym
-xK_Sinh_uu2 = Keysym 0x1000dd6
-
--- | The keysym @Sinh_ru2@.
-xK_Sinh_ru2 :: Keysym
-xK_Sinh_ru2 = Keysym 0x1000dd8
-
--- | The keysym @Sinh_e2@.
-xK_Sinh_e2 :: Keysym
-xK_Sinh_e2 = Keysym 0x1000dd9
-
--- | The keysym @Sinh_ee2@.
-xK_Sinh_ee2 :: Keysym
-xK_Sinh_ee2 = Keysym 0x1000dda
-
--- | The keysym @Sinh_ai2@.
-xK_Sinh_ai2 :: Keysym
-xK_Sinh_ai2 = Keysym 0x1000ddb
-
--- | The keysym @Sinh_o2@.
-xK_Sinh_o2 :: Keysym
-xK_Sinh_o2 = Keysym 0x1000ddc
-
--- | The keysym @Sinh_oo2@.
-xK_Sinh_oo2 :: Keysym
-xK_Sinh_oo2 = Keysym 0x1000ddd
-
--- | The keysym @Sinh_au2@.
-xK_Sinh_au2 :: Keysym
-xK_Sinh_au2 = Keysym 0x1000dde
-
--- | The keysym @Sinh_lu2@.
-xK_Sinh_lu2 :: Keysym
-xK_Sinh_lu2 = Keysym 0x1000ddf
-
--- | The keysym @Sinh_ruu2@.
-xK_Sinh_ruu2 :: Keysym
-xK_Sinh_ruu2 = Keysym 0x1000df2
-
--- | The keysym @Sinh_luu2@.
-xK_Sinh_luu2 :: Keysym
-xK_Sinh_luu2 = Keysym 0x1000df3
-
--- | The keysym @Sinh_kunddaliya@.
-xK_Sinh_kunddaliya :: Keysym
-xK_Sinh_kunddaliya = Keysym 0x1000df4
-
--- | The keysym @SSHARP@.
-xK_SSHARP :: Keysym
-xK_SSHARP = Keysym 0x1001e9e
-
--- | The keysym @leftsingleanglequotemark@.
-xK_leftsingleanglequotemark :: Keysym
-xK_leftsingleanglequotemark = Keysym 0x1002039
-
--- | The keysym @rightsingleanglequotemark@.
-xK_rightsingleanglequotemark :: Keysym
-xK_rightsingleanglequotemark = Keysym 0x100203a
-
--- | The keysym @XF86ModeLock@.
-xK_XF86ModeLock :: Keysym
-xK_XF86ModeLock = Keysym 0x1008ff01
-
--- | The keysym @XF86MonBrightnessUp@.
-xK_XF86MonBrightnessUp :: Keysym
-xK_XF86MonBrightnessUp = Keysym 0x1008ff02
-
--- | The keysym @XF86MonBrightnessDown@.
-xK_XF86MonBrightnessDown :: Keysym
-xK_XF86MonBrightnessDown = Keysym 0x1008ff03
-
--- | The keysym @XF86KbdLightOnOff@.
-xK_XF86KbdLightOnOff :: Keysym
-xK_XF86KbdLightOnOff = Keysym 0x1008ff04
-
--- | The keysym @XF86KbdBrightnessUp@.
-xK_XF86KbdBrightnessUp :: Keysym
-xK_XF86KbdBrightnessUp = Keysym 0x1008ff05
-
--- | The keysym @XF86KbdBrightnessDown@.
-xK_XF86KbdBrightnessDown :: Keysym
-xK_XF86KbdBrightnessDown = Keysym 0x1008ff06
-
--- | The keysym @XF86MonBrightnessCycle@.
-xK_XF86MonBrightnessCycle :: Keysym
-xK_XF86MonBrightnessCycle = Keysym 0x1008ff07
-
--- | The keysym @XF86Standby@.
-xK_XF86Standby :: Keysym
-xK_XF86Standby = Keysym 0x1008ff10
-
--- | The keysym @XF86AudioLowerVolume@.
-xK_XF86AudioLowerVolume :: Keysym
-xK_XF86AudioLowerVolume = Keysym 0x1008ff11
-
--- | The keysym @XF86AudioMute@.
-xK_XF86AudioMute :: Keysym
-xK_XF86AudioMute = Keysym 0x1008ff12
-
--- | The keysym @XF86AudioRaiseVolume@.
-xK_XF86AudioRaiseVolume :: Keysym
-xK_XF86AudioRaiseVolume = Keysym 0x1008ff13
-
--- | The keysym @XF86AudioPlay@.
-xK_XF86AudioPlay :: Keysym
-xK_XF86AudioPlay = Keysym 0x1008ff14
-
--- | The keysym @XF86AudioStop@.
-xK_XF86AudioStop :: Keysym
-xK_XF86AudioStop = Keysym 0x1008ff15
-
--- | The keysym @XF86AudioPrev@.
-xK_XF86AudioPrev :: Keysym
-xK_XF86AudioPrev = Keysym 0x1008ff16
-
--- | The keysym @XF86AudioNext@.
-xK_XF86AudioNext :: Keysym
-xK_XF86AudioNext = Keysym 0x1008ff17
-
--- | The keysym @XF86HomePage@.
-xK_XF86HomePage :: Keysym
-xK_XF86HomePage = Keysym 0x1008ff18
-
--- | The keysym @XF86Mail@.
-xK_XF86Mail :: Keysym
-xK_XF86Mail = Keysym 0x1008ff19
-
--- | The keysym @XF86Start@.
-xK_XF86Start :: Keysym
-xK_XF86Start = Keysym 0x1008ff1a
-
--- | The keysym @XF86Search@.
-xK_XF86Search :: Keysym
-xK_XF86Search = Keysym 0x1008ff1b
-
--- | The keysym @XF86AudioRecord@.
-xK_XF86AudioRecord :: Keysym
-xK_XF86AudioRecord = Keysym 0x1008ff1c
-
--- | The keysym @XF86Calculator@.
-xK_XF86Calculator :: Keysym
-xK_XF86Calculator = Keysym 0x1008ff1d
-
--- | The keysym @XF86Memo@.
-xK_XF86Memo :: Keysym
-xK_XF86Memo = Keysym 0x1008ff1e
-
--- | The keysym @XF86ToDoList@.
-xK_XF86ToDoList :: Keysym
-xK_XF86ToDoList = Keysym 0x1008ff1f
-
--- | The keysym @XF86Calendar@.
-xK_XF86Calendar :: Keysym
-xK_XF86Calendar = Keysym 0x1008ff20
-
--- | The keysym @XF86PowerDown@.
-xK_XF86PowerDown :: Keysym
-xK_XF86PowerDown = Keysym 0x1008ff21
-
--- | The keysym @XF86ContrastAdjust@.
-xK_XF86ContrastAdjust :: Keysym
-xK_XF86ContrastAdjust = Keysym 0x1008ff22
-
--- | The keysym @XF86RockerUp@.
-xK_XF86RockerUp :: Keysym
-xK_XF86RockerUp = Keysym 0x1008ff23
-
--- | The keysym @XF86RockerDown@.
-xK_XF86RockerDown :: Keysym
-xK_XF86RockerDown = Keysym 0x1008ff24
-
--- | The keysym @XF86RockerEnter@.
-xK_XF86RockerEnter :: Keysym
-xK_XF86RockerEnter = Keysym 0x1008ff25
-
--- | The keysym @XF86Back@.
-xK_XF86Back :: Keysym
-xK_XF86Back = Keysym 0x1008ff26
-
--- | The keysym @XF86Forward@.
-xK_XF86Forward :: Keysym
-xK_XF86Forward = Keysym 0x1008ff27
-
--- | The keysym @XF86Stop@.
-xK_XF86Stop :: Keysym
-xK_XF86Stop = Keysym 0x1008ff28
-
--- | The keysym @XF86Refresh@.
-xK_XF86Refresh :: Keysym
-xK_XF86Refresh = Keysym 0x1008ff29
-
--- | The keysym @XF86PowerOff@.
-xK_XF86PowerOff :: Keysym
-xK_XF86PowerOff = Keysym 0x1008ff2a
-
--- | The keysym @XF86WakeUp@.
-xK_XF86WakeUp :: Keysym
-xK_XF86WakeUp = Keysym 0x1008ff2b
-
--- | The keysym @XF86Eject@.
-xK_XF86Eject :: Keysym
-xK_XF86Eject = Keysym 0x1008ff2c
-
--- | The keysym @XF86ScreenSaver@.
-xK_XF86ScreenSaver :: Keysym
-xK_XF86ScreenSaver = Keysym 0x1008ff2d
-
--- | The keysym @XF86WWW@.
-xK_XF86WWW :: Keysym
-xK_XF86WWW = Keysym 0x1008ff2e
-
--- | The keysym @XF86Sleep@.
-xK_XF86Sleep :: Keysym
-xK_XF86Sleep = Keysym 0x1008ff2f
-
--- | The keysym @XF86Favorites@.
-xK_XF86Favorites :: Keysym
-xK_XF86Favorites = Keysym 0x1008ff30
-
--- | The keysym @XF86AudioPause@.
-xK_XF86AudioPause :: Keysym
-xK_XF86AudioPause = Keysym 0x1008ff31
-
--- | The keysym @XF86AudioMedia@.
-xK_XF86AudioMedia :: Keysym
-xK_XF86AudioMedia = Keysym 0x1008ff32
-
--- | The keysym @XF86MyComputer@.
-xK_XF86MyComputer :: Keysym
-xK_XF86MyComputer = Keysym 0x1008ff33
-
--- | The keysym @XF86VendorHome@.
-xK_XF86VendorHome :: Keysym
-xK_XF86VendorHome = Keysym 0x1008ff34
-
--- | The keysym @XF86LightBulb@.
-xK_XF86LightBulb :: Keysym
-xK_XF86LightBulb = Keysym 0x1008ff35
-
--- | The keysym @XF86Shop@.
-xK_XF86Shop :: Keysym
-xK_XF86Shop = Keysym 0x1008ff36
-
--- | The keysym @XF86History@.
-xK_XF86History :: Keysym
-xK_XF86History = Keysym 0x1008ff37
-
--- | The keysym @XF86OpenURL@.
-xK_XF86OpenURL :: Keysym
-xK_XF86OpenURL = Keysym 0x1008ff38
-
--- | The keysym @XF86AddFavorite@.
-xK_XF86AddFavorite :: Keysym
-xK_XF86AddFavorite = Keysym 0x1008ff39
-
--- | The keysym @XF86HotLinks@.
-xK_XF86HotLinks :: Keysym
-xK_XF86HotLinks = Keysym 0x1008ff3a
-
--- | The keysym @XF86BrightnessAdjust@.
-xK_XF86BrightnessAdjust :: Keysym
-xK_XF86BrightnessAdjust = Keysym 0x1008ff3b
-
--- | The keysym @XF86Finance@.
-xK_XF86Finance :: Keysym
-xK_XF86Finance = Keysym 0x1008ff3c
-
--- | The keysym @XF86Community@.
-xK_XF86Community :: Keysym
-xK_XF86Community = Keysym 0x1008ff3d
-
--- | The keysym @XF86AudioRewind@.
-xK_XF86AudioRewind :: Keysym
-xK_XF86AudioRewind = Keysym 0x1008ff3e
-
--- | The keysym @XF86BackForward@.
-xK_XF86BackForward :: Keysym
-xK_XF86BackForward = Keysym 0x1008ff3f
-
--- | The keysym @XF86Launch0@.
-xK_XF86Launch0 :: Keysym
-xK_XF86Launch0 = Keysym 0x1008ff40
-
--- | The keysym @XF86Launch1@.
-xK_XF86Launch1 :: Keysym
-xK_XF86Launch1 = Keysym 0x1008ff41
-
--- | The keysym @XF86Launch2@.
-xK_XF86Launch2 :: Keysym
-xK_XF86Launch2 = Keysym 0x1008ff42
-
--- | The keysym @XF86Launch3@.
-xK_XF86Launch3 :: Keysym
-xK_XF86Launch3 = Keysym 0x1008ff43
-
--- | The keysym @XF86Launch4@.
-xK_XF86Launch4 :: Keysym
-xK_XF86Launch4 = Keysym 0x1008ff44
-
--- | The keysym @XF86Launch5@.
-xK_XF86Launch5 :: Keysym
-xK_XF86Launch5 = Keysym 0x1008ff45
-
--- | The keysym @XF86Launch6@.
-xK_XF86Launch6 :: Keysym
-xK_XF86Launch6 = Keysym 0x1008ff46
-
--- | The keysym @XF86Launch7@.
-xK_XF86Launch7 :: Keysym
-xK_XF86Launch7 = Keysym 0x1008ff47
-
--- | The keysym @XF86Launch8@.
-xK_XF86Launch8 :: Keysym
-xK_XF86Launch8 = Keysym 0x1008ff48
-
--- | The keysym @XF86Launch9@.
-xK_XF86Launch9 :: Keysym
-xK_XF86Launch9 = Keysym 0x1008ff49
-
--- | The keysym @XF86LaunchA@.
-xK_XF86LaunchA :: Keysym
-xK_XF86LaunchA = Keysym 0x1008ff4a
-
--- | The keysym @XF86LaunchB@.
-xK_XF86LaunchB :: Keysym
-xK_XF86LaunchB = Keysym 0x1008ff4b
-
--- | The keysym @XF86LaunchC@.
-xK_XF86LaunchC :: Keysym
-xK_XF86LaunchC = Keysym 0x1008ff4c
-
--- | The keysym @XF86LaunchD@.
-xK_XF86LaunchD :: Keysym
-xK_XF86LaunchD = Keysym 0x1008ff4d
-
--- | The keysym @XF86LaunchE@.
-xK_XF86LaunchE :: Keysym
-xK_XF86LaunchE = Keysym 0x1008ff4e
-
--- | The keysym @XF86LaunchF@.
-xK_XF86LaunchF :: Keysym
-xK_XF86LaunchF = Keysym 0x1008ff4f
-
--- | The keysym @XF86ApplicationLeft@.
-xK_XF86ApplicationLeft :: Keysym
-xK_XF86ApplicationLeft = Keysym 0x1008ff50
-
--- | The keysym @XF86ApplicationRight@.
-xK_XF86ApplicationRight :: Keysym
-xK_XF86ApplicationRight = Keysym 0x1008ff51
-
--- | The keysym @XF86Book@.
-xK_XF86Book :: Keysym
-xK_XF86Book = Keysym 0x1008ff52
-
--- | The keysym @XF86CD@.
-xK_XF86CD :: Keysym
-xK_XF86CD = Keysym 0x1008ff53
-
--- | The keysym @XF86MediaSelectCD@.
-xK_XF86MediaSelectCD :: Keysym
-xK_XF86MediaSelectCD = Keysym 0x1008ff53
-
--- | The keysym @XF86Calculater@.
-xK_XF86Calculater :: Keysym
-xK_XF86Calculater = Keysym 0x1008ff54
-
--- | The keysym @XF86Clear@.
-xK_XF86Clear :: Keysym
-xK_XF86Clear = Keysym 0x1008ff55
-
--- | The keysym @XF86Close@.
-xK_XF86Close :: Keysym
-xK_XF86Close = Keysym 0x1008ff56
-
--- | The keysym @XF86Copy@.
-xK_XF86Copy :: Keysym
-xK_XF86Copy = Keysym 0x1008ff57
-
--- | The keysym @XF86Cut@.
-xK_XF86Cut :: Keysym
-xK_XF86Cut = Keysym 0x1008ff58
-
--- | The keysym @XF86Display@.
-xK_XF86Display :: Keysym
-xK_XF86Display = Keysym 0x1008ff59
-
--- | The keysym @XF86DOS@.
-xK_XF86DOS :: Keysym
-xK_XF86DOS = Keysym 0x1008ff5a
-
--- | The keysym @XF86Documents@.
-xK_XF86Documents :: Keysym
-xK_XF86Documents = Keysym 0x1008ff5b
-
--- | The keysym @XF86Excel@.
-xK_XF86Excel :: Keysym
-xK_XF86Excel = Keysym 0x1008ff5c
-
--- | The keysym @XF86Explorer@.
-xK_XF86Explorer :: Keysym
-xK_XF86Explorer = Keysym 0x1008ff5d
-
--- | The keysym @XF86Game@.
-xK_XF86Game :: Keysym
-xK_XF86Game = Keysym 0x1008ff5e
-
--- | The keysym @XF86Go@.
-xK_XF86Go :: Keysym
-xK_XF86Go = Keysym 0x1008ff5f
-
--- | The keysym @XF86iTouch@.
-xK_XF86iTouch :: Keysym
-xK_XF86iTouch = Keysym 0x1008ff60
-
--- | The keysym @XF86LogOff@.
-xK_XF86LogOff :: Keysym
-xK_XF86LogOff = Keysym 0x1008ff61
-
--- | The keysym @XF86Market@.
-xK_XF86Market :: Keysym
-xK_XF86Market = Keysym 0x1008ff62
-
--- | The keysym @XF86Meeting@.
-xK_XF86Meeting :: Keysym
-xK_XF86Meeting = Keysym 0x1008ff63
-
--- | The keysym @XF86MenuKB@.
-xK_XF86MenuKB :: Keysym
-xK_XF86MenuKB = Keysym 0x1008ff65
-
--- | The keysym @XF86MenuPB@.
-xK_XF86MenuPB :: Keysym
-xK_XF86MenuPB = Keysym 0x1008ff66
-
--- | The keysym @XF86MySites@.
-xK_XF86MySites :: Keysym
-xK_XF86MySites = Keysym 0x1008ff67
-
--- | The keysym @XF86New@.
-xK_XF86New :: Keysym
-xK_XF86New = Keysym 0x1008ff68
-
--- | The keysym @XF86News@.
-xK_XF86News :: Keysym
-xK_XF86News = Keysym 0x1008ff69
-
--- | The keysym @XF86OfficeHome@.
-xK_XF86OfficeHome :: Keysym
-xK_XF86OfficeHome = Keysym 0x1008ff6a
-
--- | The keysym @XF86Open@.
-xK_XF86Open :: Keysym
-xK_XF86Open = Keysym 0x1008ff6b
-
--- | The keysym @XF86Option@.
-xK_XF86Option :: Keysym
-xK_XF86Option = Keysym 0x1008ff6c
-
--- | The keysym @XF86Paste@.
-xK_XF86Paste :: Keysym
-xK_XF86Paste = Keysym 0x1008ff6d
-
--- | The keysym @XF86Phone@.
-xK_XF86Phone :: Keysym
-xK_XF86Phone = Keysym 0x1008ff6e
-
--- | The keysym @XF86Q@.
-xK_XF86Q :: Keysym
-xK_XF86Q = Keysym 0x1008ff70
-
--- | The keysym @XF86Reply@.
-xK_XF86Reply :: Keysym
-xK_XF86Reply = Keysym 0x1008ff72
-
--- | The keysym @XF86Reload@.
-xK_XF86Reload :: Keysym
-xK_XF86Reload = Keysym 0x1008ff73
-
--- | The keysym @XF86RotateWindows@.
-xK_XF86RotateWindows :: Keysym
-xK_XF86RotateWindows = Keysym 0x1008ff74
-
--- | The keysym @XF86RotationPB@.
-xK_XF86RotationPB :: Keysym
-xK_XF86RotationPB = Keysym 0x1008ff75
-
--- | The keysym @XF86RotationKB@.
-xK_XF86RotationKB :: Keysym
-xK_XF86RotationKB = Keysym 0x1008ff76
-
--- | The keysym @XF86Save@.
-xK_XF86Save :: Keysym
-xK_XF86Save = Keysym 0x1008ff77
-
--- | The keysym @XF86ScrollUp@.
-xK_XF86ScrollUp :: Keysym
-xK_XF86ScrollUp = Keysym 0x1008ff78
-
--- | The keysym @XF86ScrollDown@.
-xK_XF86ScrollDown :: Keysym
-xK_XF86ScrollDown = Keysym 0x1008ff79
-
--- | The keysym @XF86ScrollClick@.
-xK_XF86ScrollClick :: Keysym
-xK_XF86ScrollClick = Keysym 0x1008ff7a
-
--- | The keysym @XF86Send@.
-xK_XF86Send :: Keysym
-xK_XF86Send = Keysym 0x1008ff7b
-
--- | The keysym @XF86Spell@.
-xK_XF86Spell :: Keysym
-xK_XF86Spell = Keysym 0x1008ff7c
-
--- | The keysym @XF86SplitScreen@.
-xK_XF86SplitScreen :: Keysym
-xK_XF86SplitScreen = Keysym 0x1008ff7d
-
--- | The keysym @XF86Support@.
-xK_XF86Support :: Keysym
-xK_XF86Support = Keysym 0x1008ff7e
-
--- | The keysym @XF86TaskPane@.
-xK_XF86TaskPane :: Keysym
-xK_XF86TaskPane = Keysym 0x1008ff7f
-
--- | The keysym @XF86Terminal@.
-xK_XF86Terminal :: Keysym
-xK_XF86Terminal = Keysym 0x1008ff80
-
--- | The keysym @XF86Tools@.
-xK_XF86Tools :: Keysym
-xK_XF86Tools = Keysym 0x1008ff81
-
--- | The keysym @XF86Travel@.
-xK_XF86Travel :: Keysym
-xK_XF86Travel = Keysym 0x1008ff82
-
--- | The keysym @XF86UserPB@.
-xK_XF86UserPB :: Keysym
-xK_XF86UserPB = Keysym 0x1008ff84
-
--- | The keysym @XF86User1KB@.
-xK_XF86User1KB :: Keysym
-xK_XF86User1KB = Keysym 0x1008ff85
-
--- | The keysym @XF86User2KB@.
-xK_XF86User2KB :: Keysym
-xK_XF86User2KB = Keysym 0x1008ff86
-
--- | The keysym @XF86Video@.
-xK_XF86Video :: Keysym
-xK_XF86Video = Keysym 0x1008ff87
-
--- | The keysym @XF86WheelButton@.
-xK_XF86WheelButton :: Keysym
-xK_XF86WheelButton = Keysym 0x1008ff88
-
--- | The keysym @XF86Word@.
-xK_XF86Word :: Keysym
-xK_XF86Word = Keysym 0x1008ff89
-
--- | The keysym @XF86Xfer@.
-xK_XF86Xfer :: Keysym
-xK_XF86Xfer = Keysym 0x1008ff8a
-
--- | The keysym @XF86ZoomIn@.
-xK_XF86ZoomIn :: Keysym
-xK_XF86ZoomIn = Keysym 0x1008ff8b
-
--- | The keysym @XF86ZoomOut@.
-xK_XF86ZoomOut :: Keysym
-xK_XF86ZoomOut = Keysym 0x1008ff8c
-
--- | The keysym @XF86Away@.
-xK_XF86Away :: Keysym
-xK_XF86Away = Keysym 0x1008ff8d
-
--- | The keysym @XF86Messenger@.
-xK_XF86Messenger :: Keysym
-xK_XF86Messenger = Keysym 0x1008ff8e
-
--- | The keysym @XF86WebCam@.
-xK_XF86WebCam :: Keysym
-xK_XF86WebCam = Keysym 0x1008ff8f
-
--- | The keysym @XF86MailForward@.
-xK_XF86MailForward :: Keysym
-xK_XF86MailForward = Keysym 0x1008ff90
-
--- | The keysym @XF86Pictures@.
-xK_XF86Pictures :: Keysym
-xK_XF86Pictures = Keysym 0x1008ff91
-
--- | The keysym @XF86Music@.
-xK_XF86Music :: Keysym
-xK_XF86Music = Keysym 0x1008ff92
-
--- | The keysym @XF86Battery@.
-xK_XF86Battery :: Keysym
-xK_XF86Battery = Keysym 0x1008ff93
-
--- | The keysym @XF86Bluetooth@.
-xK_XF86Bluetooth :: Keysym
-xK_XF86Bluetooth = Keysym 0x1008ff94
-
--- | The keysym @XF86WLAN@.
-xK_XF86WLAN :: Keysym
-xK_XF86WLAN = Keysym 0x1008ff95
-
--- | The keysym @XF86UWB@.
-xK_XF86UWB :: Keysym
-xK_XF86UWB = Keysym 0x1008ff96
-
--- | The keysym @XF86AudioForward@.
-xK_XF86AudioForward :: Keysym
-xK_XF86AudioForward = Keysym 0x1008ff97
-
--- | The keysym @XF86AudioRepeat@.
-xK_XF86AudioRepeat :: Keysym
-xK_XF86AudioRepeat = Keysym 0x1008ff98
-
--- | The keysym @XF86AudioRandomPlay@.
-xK_XF86AudioRandomPlay :: Keysym
-xK_XF86AudioRandomPlay = Keysym 0x1008ff99
-
--- | The keysym @XF86Subtitle@.
-xK_XF86Subtitle :: Keysym
-xK_XF86Subtitle = Keysym 0x1008ff9a
-
--- | The keysym @XF86AudioCycleTrack@.
-xK_XF86AudioCycleTrack :: Keysym
-xK_XF86AudioCycleTrack = Keysym 0x1008ff9b
-
--- | The keysym @XF86CycleAngle@.
-xK_XF86CycleAngle :: Keysym
-xK_XF86CycleAngle = Keysym 0x1008ff9c
-
--- | The keysym @XF86FrameBack@.
-xK_XF86FrameBack :: Keysym
-xK_XF86FrameBack = Keysym 0x1008ff9d
-
--- | The keysym @XF86FrameForward@.
-xK_XF86FrameForward :: Keysym
-xK_XF86FrameForward = Keysym 0x1008ff9e
-
--- | The keysym @XF86Time@.
-xK_XF86Time :: Keysym
-xK_XF86Time = Keysym 0x1008ff9f
-
--- | The keysym @XF86Select@.
-xK_XF86Select :: Keysym
-xK_XF86Select = Keysym 0x1008ffa0
-
--- | The keysym @XF86View@.
-xK_XF86View :: Keysym
-xK_XF86View = Keysym 0x1008ffa1
-
--- | The keysym @XF86TopMenu@.
-xK_XF86TopMenu :: Keysym
-xK_XF86TopMenu = Keysym 0x1008ffa2
-
--- | The keysym @XF86Red@.
-xK_XF86Red :: Keysym
-xK_XF86Red = Keysym 0x1008ffa3
-
--- | The keysym @XF86Green@.
-xK_XF86Green :: Keysym
-xK_XF86Green = Keysym 0x1008ffa4
-
--- | The keysym @XF86Yellow@.
-xK_XF86Yellow :: Keysym
-xK_XF86Yellow = Keysym 0x1008ffa5
-
--- | The keysym @XF86Blue@.
-xK_XF86Blue :: Keysym
-xK_XF86Blue = Keysym 0x1008ffa6
-
--- | The keysym @XF86Suspend@.
-xK_XF86Suspend :: Keysym
-xK_XF86Suspend = Keysym 0x1008ffa7
-
--- | The keysym @XF86Hibernate@.
-xK_XF86Hibernate :: Keysym
-xK_XF86Hibernate = Keysym 0x1008ffa8
-
--- | The keysym @XF86TouchpadToggle@.
-xK_XF86TouchpadToggle :: Keysym
-xK_XF86TouchpadToggle = Keysym 0x1008ffa9
-
--- | The keysym @XF86TouchpadOn@.
-xK_XF86TouchpadOn :: Keysym
-xK_XF86TouchpadOn = Keysym 0x1008ffb0
-
--- | The keysym @XF86TouchpadOff@.
-xK_XF86TouchpadOff :: Keysym
-xK_XF86TouchpadOff = Keysym 0x1008ffb1
-
--- | The keysym @XF86AudioMicMute@.
-xK_XF86AudioMicMute :: Keysym
-xK_XF86AudioMicMute = Keysym 0x1008ffb2
-
--- | The keysym @XF86Keyboard@.
-xK_XF86Keyboard :: Keysym
-xK_XF86Keyboard = Keysym 0x1008ffb3
-
--- | The keysym @XF86WWAN@.
-xK_XF86WWAN :: Keysym
-xK_XF86WWAN = Keysym 0x1008ffb4
-
--- | The keysym @XF86RFKill@.
-xK_XF86RFKill :: Keysym
-xK_XF86RFKill = Keysym 0x1008ffb5
-
--- | The keysym @XF86AudioPreset@.
-xK_XF86AudioPreset :: Keysym
-xK_XF86AudioPreset = Keysym 0x1008ffb6
-
--- | The keysym @XF86RotationLockToggle@.
-xK_XF86RotationLockToggle :: Keysym
-xK_XF86RotationLockToggle = Keysym 0x1008ffb7
-
--- | The keysym @XF86FullScreen@.
-xK_XF86FullScreen :: Keysym
-xK_XF86FullScreen = Keysym 0x1008ffb8
-
--- | The keysym @XF86Switch_VT_1@.
-xK_XF86Switch_VT_1 :: Keysym
-xK_XF86Switch_VT_1 = Keysym 0x1008fe01
-
--- | The keysym @XF86Switch_VT_2@.
-xK_XF86Switch_VT_2 :: Keysym
-xK_XF86Switch_VT_2 = Keysym 0x1008fe02
-
--- | The keysym @XF86Switch_VT_3@.
-xK_XF86Switch_VT_3 :: Keysym
-xK_XF86Switch_VT_3 = Keysym 0x1008fe03
-
--- | The keysym @XF86Switch_VT_4@.
-xK_XF86Switch_VT_4 :: Keysym
-xK_XF86Switch_VT_4 = Keysym 0x1008fe04
-
--- | The keysym @XF86Switch_VT_5@.
-xK_XF86Switch_VT_5 :: Keysym
-xK_XF86Switch_VT_5 = Keysym 0x1008fe05
-
--- | The keysym @XF86Switch_VT_6@.
-xK_XF86Switch_VT_6 :: Keysym
-xK_XF86Switch_VT_6 = Keysym 0x1008fe06
-
--- | The keysym @XF86Switch_VT_7@.
-xK_XF86Switch_VT_7 :: Keysym
-xK_XF86Switch_VT_7 = Keysym 0x1008fe07
-
--- | The keysym @XF86Switch_VT_8@.
-xK_XF86Switch_VT_8 :: Keysym
-xK_XF86Switch_VT_8 = Keysym 0x1008fe08
-
--- | The keysym @XF86Switch_VT_9@.
-xK_XF86Switch_VT_9 :: Keysym
-xK_XF86Switch_VT_9 = Keysym 0x1008fe09
-
--- | The keysym @XF86Switch_VT_10@.
-xK_XF86Switch_VT_10 :: Keysym
-xK_XF86Switch_VT_10 = Keysym 0x1008fe0a
-
--- | The keysym @XF86Switch_VT_11@.
-xK_XF86Switch_VT_11 :: Keysym
-xK_XF86Switch_VT_11 = Keysym 0x1008fe0b
-
--- | The keysym @XF86Switch_VT_12@.
-xK_XF86Switch_VT_12 :: Keysym
-xK_XF86Switch_VT_12 = Keysym 0x1008fe0c
-
--- | The keysym @XF86Ungrab@.
-xK_XF86Ungrab :: Keysym
-xK_XF86Ungrab = Keysym 0x1008fe20
-
--- | The keysym @XF86ClearGrab@.
-xK_XF86ClearGrab :: Keysym
-xK_XF86ClearGrab = Keysym 0x1008fe21
-
--- | The keysym @XF86Next_VMode@.
-xK_XF86Next_VMode :: Keysym
-xK_XF86Next_VMode = Keysym 0x1008fe22
-
--- | The keysym @XF86Prev_VMode@.
-xK_XF86Prev_VMode :: Keysym
-xK_XF86Prev_VMode = Keysym 0x1008fe23
-
--- | The keysym @XF86LogWindowTree@.
-xK_XF86LogWindowTree :: Keysym
-xK_XF86LogWindowTree = Keysym 0x1008fe24
-
--- | The keysym @XF86LogGrabInfo@.
-xK_XF86LogGrabInfo :: Keysym
-xK_XF86LogGrabInfo = Keysym 0x1008fe25
-
--- | The keysym @XF86MediaPlayPause@.
-xK_XF86MediaPlayPause :: Keysym
-xK_XF86MediaPlayPause = Keysym 0x100810a4
-
--- | The keysym @XF86Exit@.
-xK_XF86Exit :: Keysym
-xK_XF86Exit = Keysym 0x100810ae
-
--- | The keysym @XF86AudioBassBoost@.
-xK_XF86AudioBassBoost :: Keysym
-xK_XF86AudioBassBoost = Keysym 0x100810d1
-
--- | The keysym @XF86Sport@.
-xK_XF86Sport :: Keysym
-xK_XF86Sport = Keysym 0x100810dc
-
--- | The keysym @XF86BrightnessAuto@.
-xK_XF86BrightnessAuto :: Keysym
-xK_XF86BrightnessAuto = Keysym 0x100810f4
-
--- | The keysym @XF86MonBrightnessAuto@.
-xK_XF86MonBrightnessAuto :: Keysym
-xK_XF86MonBrightnessAuto = Keysym 0x100810f4
-
--- | The keysym @XF86DisplayOff@.
-xK_XF86DisplayOff :: Keysym
-xK_XF86DisplayOff = Keysym 0x100810f5
-
--- | The keysym @XF86OK@.
-xK_XF86OK :: Keysym
-xK_XF86OK = Keysym 0x10081160
-
--- | The keysym @XF86GoTo@.
-xK_XF86GoTo :: Keysym
-xK_XF86GoTo = Keysym 0x10081162
-
--- | The keysym @XF86Info@.
-xK_XF86Info :: Keysym
-xK_XF86Info = Keysym 0x10081166
-
--- | The keysym @XF86VendorLogo@.
-xK_XF86VendorLogo :: Keysym
-xK_XF86VendorLogo = Keysym 0x10081168
-
--- | The keysym @XF86MediaSelectProgramGuide@.
-xK_XF86MediaSelectProgramGuide :: Keysym
-xK_XF86MediaSelectProgramGuide = Keysym 0x1008116a
-
--- | The keysym @XF86MediaSelectHome@.
-xK_XF86MediaSelectHome :: Keysym
-xK_XF86MediaSelectHome = Keysym 0x1008116e
-
--- | The keysym @XF86MediaLanguageMenu@.
-xK_XF86MediaLanguageMenu :: Keysym
-xK_XF86MediaLanguageMenu = Keysym 0x10081170
-
--- | The keysym @XF86MediaTitleMenu@.
-xK_XF86MediaTitleMenu :: Keysym
-xK_XF86MediaTitleMenu = Keysym 0x10081171
-
--- | The keysym @XF86AudioChannelMode@.
-xK_XF86AudioChannelMode :: Keysym
-xK_XF86AudioChannelMode = Keysym 0x10081175
-
--- | The keysym @XF86AspectRatio@.
-xK_XF86AspectRatio :: Keysym
-xK_XF86AspectRatio = Keysym 0x10081177
-
--- | The keysym @XF86MediaSelectPC@.
-xK_XF86MediaSelectPC :: Keysym
-xK_XF86MediaSelectPC = Keysym 0x10081178
-
--- | The keysym @XF86MediaSelectTV@.
-xK_XF86MediaSelectTV :: Keysym
-xK_XF86MediaSelectTV = Keysym 0x10081179
-
--- | The keysym @XF86MediaSelectCable@.
-xK_XF86MediaSelectCable :: Keysym
-xK_XF86MediaSelectCable = Keysym 0x1008117a
-
--- | The keysym @XF86MediaSelectVCR@.
-xK_XF86MediaSelectVCR :: Keysym
-xK_XF86MediaSelectVCR = Keysym 0x1008117b
-
--- | The keysym @XF86MediaSelectVCRPlus@.
-xK_XF86MediaSelectVCRPlus :: Keysym
-xK_XF86MediaSelectVCRPlus = Keysym 0x1008117c
-
--- | The keysym @XF86MediaSelectSatellite@.
-xK_XF86MediaSelectSatellite :: Keysym
-xK_XF86MediaSelectSatellite = Keysym 0x1008117d
-
--- | The keysym @XF86MediaSelectTape@.
-xK_XF86MediaSelectTape :: Keysym
-xK_XF86MediaSelectTape = Keysym 0x10081180
-
--- | The keysym @XF86MediaSelectRadio@.
-xK_XF86MediaSelectRadio :: Keysym
-xK_XF86MediaSelectRadio = Keysym 0x10081181
-
--- | The keysym @XF86MediaSelectTuner@.
-xK_XF86MediaSelectTuner :: Keysym
-xK_XF86MediaSelectTuner = Keysym 0x10081182
-
--- | The keysym @XF86MediaPlayer@.
-xK_XF86MediaPlayer :: Keysym
-xK_XF86MediaPlayer = Keysym 0x10081183
-
--- | The keysym @XF86MediaSelectTeletext@.
-xK_XF86MediaSelectTeletext :: Keysym
-xK_XF86MediaSelectTeletext = Keysym 0x10081184
-
--- | The keysym @XF86DVD@.
-xK_XF86DVD :: Keysym
-xK_XF86DVD = Keysym 0x10081185
-
--- | The keysym @XF86MediaSelectDVD@.
-xK_XF86MediaSelectDVD :: Keysym
-xK_XF86MediaSelectDVD = Keysym 0x10081185
-
--- | The keysym @XF86MediaSelectAuxiliary@.
-xK_XF86MediaSelectAuxiliary :: Keysym
-xK_XF86MediaSelectAuxiliary = Keysym 0x10081186
-
--- | The keysym @XF86Audio@.
-xK_XF86Audio :: Keysym
-xK_XF86Audio = Keysym 0x10081188
-
--- | The keysym @XF86ChannelUp@.
-xK_XF86ChannelUp :: Keysym
-xK_XF86ChannelUp = Keysym 0x10081192
-
--- | The keysym @XF86ChannelDown@.
-xK_XF86ChannelDown :: Keysym
-xK_XF86ChannelDown = Keysym 0x10081193
-
--- | The keysym @XF86MediaPlaySlow@.
-xK_XF86MediaPlaySlow :: Keysym
-xK_XF86MediaPlaySlow = Keysym 0x10081199
-
--- | The keysym @XF86Break@.
-xK_XF86Break :: Keysym
-xK_XF86Break = Keysym 0x1008119b
-
--- | The keysym @XF86NumberEntryMode@.
-xK_XF86NumberEntryMode :: Keysym
-xK_XF86NumberEntryMode = Keysym 0x1008119d
-
--- | The keysym @XF86VideoPhone@.
-xK_XF86VideoPhone :: Keysym
-xK_XF86VideoPhone = Keysym 0x100811a0
-
--- | The keysym @XF86ZoomReset@.
-xK_XF86ZoomReset :: Keysym
-xK_XF86ZoomReset = Keysym 0x100811a4
-
--- | The keysym @XF86Editor@.
-xK_XF86Editor :: Keysym
-xK_XF86Editor = Keysym 0x100811a6
-
--- | The keysym @XF86GraphicsEditor@.
-xK_XF86GraphicsEditor :: Keysym
-xK_XF86GraphicsEditor = Keysym 0x100811a8
-
--- | The keysym @XF86Presentation@.
-xK_XF86Presentation :: Keysym
-xK_XF86Presentation = Keysym 0x100811a9
-
--- | The keysym @XF86Database@.
-xK_XF86Database :: Keysym
-xK_XF86Database = Keysym 0x100811aa
-
--- | The keysym @XF86Voicemail@.
-xK_XF86Voicemail :: Keysym
-xK_XF86Voicemail = Keysym 0x100811ac
-
--- | The keysym @XF86Addressbook@.
-xK_XF86Addressbook :: Keysym
-xK_XF86Addressbook = Keysym 0x100811ad
-
--- | The keysym @XF86DisplayToggle@.
-xK_XF86DisplayToggle :: Keysym
-xK_XF86DisplayToggle = Keysym 0x100811af
-
--- | The keysym @XF86SpellCheck@.
-xK_XF86SpellCheck :: Keysym
-xK_XF86SpellCheck = Keysym 0x100811b0
-
--- | The keysym @XF86ContextMenu@.
-xK_XF86ContextMenu :: Keysym
-xK_XF86ContextMenu = Keysym 0x100811b6
-
--- | The keysym @XF86MediaRepeat@.
-xK_XF86MediaRepeat :: Keysym
-xK_XF86MediaRepeat = Keysym 0x100811b7
-
--- | The keysym @XF8610ChannelsUp@.
-xK_XF8610ChannelsUp :: Keysym
-xK_XF8610ChannelsUp = Keysym 0x100811b8
-
--- | The keysym @XF8610ChannelsDown@.
-xK_XF8610ChannelsDown :: Keysym
-xK_XF8610ChannelsDown = Keysym 0x100811b9
-
--- | The keysym @XF86Images@.
-xK_XF86Images :: Keysym
-xK_XF86Images = Keysym 0x100811ba
-
--- | The keysym @XF86NotificationCenter@.
-xK_XF86NotificationCenter :: Keysym
-xK_XF86NotificationCenter = Keysym 0x100811bc
-
--- | The keysym @XF86PickupPhone@.
-xK_XF86PickupPhone :: Keysym
-xK_XF86PickupPhone = Keysym 0x100811bd
-
--- | The keysym @XF86HangupPhone@.
-xK_XF86HangupPhone :: Keysym
-xK_XF86HangupPhone = Keysym 0x100811be
-
--- | The keysym @XF86LinkPhone@.
-xK_XF86LinkPhone :: Keysym
-xK_XF86LinkPhone = Keysym 0x100811bf
-
--- | The keysym @XF86Fn@.
-xK_XF86Fn :: Keysym
-xK_XF86Fn = Keysym 0x100811d0
-
--- | The keysym @XF86Fn_Esc@.
-xK_XF86Fn_Esc :: Keysym
-xK_XF86Fn_Esc = Keysym 0x100811d1
-
--- | The keysym @XF86Fn_F1@.
-xK_XF86Fn_F1 :: Keysym
-xK_XF86Fn_F1 = Keysym 0x100811d2
-
--- | The keysym @XF86Fn_F2@.
-xK_XF86Fn_F2 :: Keysym
-xK_XF86Fn_F2 = Keysym 0x100811d3
-
--- | The keysym @XF86Fn_F3@.
-xK_XF86Fn_F3 :: Keysym
-xK_XF86Fn_F3 = Keysym 0x100811d4
-
--- | The keysym @XF86Fn_F4@.
-xK_XF86Fn_F4 :: Keysym
-xK_XF86Fn_F4 = Keysym 0x100811d5
-
--- | The keysym @XF86Fn_F5@.
-xK_XF86Fn_F5 :: Keysym
-xK_XF86Fn_F5 = Keysym 0x100811d6
-
--- | The keysym @XF86Fn_F6@.
-xK_XF86Fn_F6 :: Keysym
-xK_XF86Fn_F6 = Keysym 0x100811d7
-
--- | The keysym @XF86Fn_F7@.
-xK_XF86Fn_F7 :: Keysym
-xK_XF86Fn_F7 = Keysym 0x100811d8
-
--- | The keysym @XF86Fn_F8@.
-xK_XF86Fn_F8 :: Keysym
-xK_XF86Fn_F8 = Keysym 0x100811d9
-
--- | The keysym @XF86Fn_F9@.
-xK_XF86Fn_F9 :: Keysym
-xK_XF86Fn_F9 = Keysym 0x100811da
-
--- | The keysym @XF86Fn_F10@.
-xK_XF86Fn_F10 :: Keysym
-xK_XF86Fn_F10 = Keysym 0x100811db
-
--- | The keysym @XF86Fn_F11@.
-xK_XF86Fn_F11 :: Keysym
-xK_XF86Fn_F11 = Keysym 0x100811dc
-
--- | The keysym @XF86Fn_F12@.
-xK_XF86Fn_F12 :: Keysym
-xK_XF86Fn_F12 = Keysym 0x100811dd
-
--- | The keysym @XF86Fn_1@.
-xK_XF86Fn_1 :: Keysym
-xK_XF86Fn_1 = Keysym 0x100811de
-
--- | The keysym @XF86Fn_2@.
-xK_XF86Fn_2 :: Keysym
-xK_XF86Fn_2 = Keysym 0x100811df
-
--- | The keysym @XF86Fn_D@.
-xK_XF86Fn_D :: Keysym
-xK_XF86Fn_D = Keysym 0x100811e0
-
--- | The keysym @XF86Fn_E@.
-xK_XF86Fn_E :: Keysym
-xK_XF86Fn_E = Keysym 0x100811e1
-
--- | The keysym @XF86Fn_F@.
-xK_XF86Fn_F :: Keysym
-xK_XF86Fn_F = Keysym 0x100811e2
-
--- | The keysym @XF86Fn_S@.
-xK_XF86Fn_S :: Keysym
-xK_XF86Fn_S = Keysym 0x100811e3
-
--- | The keysym @XF86Fn_B@.
-xK_XF86Fn_B :: Keysym
-xK_XF86Fn_B = Keysym 0x100811e4
-
--- | The keysym @XF86FnRightShift@.
-xK_XF86FnRightShift :: Keysym
-xK_XF86FnRightShift = Keysym 0x100811e5
-
--- | The keysym @XF86Numeric0@.
-xK_XF86Numeric0 :: Keysym
-xK_XF86Numeric0 = Keysym 0x10081200
-
--- | The keysym @XF86Numeric1@.
-xK_XF86Numeric1 :: Keysym
-xK_XF86Numeric1 = Keysym 0x10081201
-
--- | The keysym @XF86Numeric2@.
-xK_XF86Numeric2 :: Keysym
-xK_XF86Numeric2 = Keysym 0x10081202
-
--- | The keysym @XF86Numeric3@.
-xK_XF86Numeric3 :: Keysym
-xK_XF86Numeric3 = Keysym 0x10081203
-
--- | The keysym @XF86Numeric4@.
-xK_XF86Numeric4 :: Keysym
-xK_XF86Numeric4 = Keysym 0x10081204
-
--- | The keysym @XF86Numeric5@.
-xK_XF86Numeric5 :: Keysym
-xK_XF86Numeric5 = Keysym 0x10081205
-
--- | The keysym @XF86Numeric6@.
-xK_XF86Numeric6 :: Keysym
-xK_XF86Numeric6 = Keysym 0x10081206
-
--- | The keysym @XF86Numeric7@.
-xK_XF86Numeric7 :: Keysym
-xK_XF86Numeric7 = Keysym 0x10081207
-
--- | The keysym @XF86Numeric8@.
-xK_XF86Numeric8 :: Keysym
-xK_XF86Numeric8 = Keysym 0x10081208
-
--- | The keysym @XF86Numeric9@.
-xK_XF86Numeric9 :: Keysym
-xK_XF86Numeric9 = Keysym 0x10081209
-
--- | The keysym @XF86NumericStar@.
-xK_XF86NumericStar :: Keysym
-xK_XF86NumericStar = Keysym 0x1008120a
-
--- | The keysym @XF86NumericPound@.
-xK_XF86NumericPound :: Keysym
-xK_XF86NumericPound = Keysym 0x1008120b
-
--- | The keysym @XF86NumericA@.
-xK_XF86NumericA :: Keysym
-xK_XF86NumericA = Keysym 0x1008120c
-
--- | The keysym @XF86NumericB@.
-xK_XF86NumericB :: Keysym
-xK_XF86NumericB = Keysym 0x1008120d
-
--- | The keysym @XF86NumericC@.
-xK_XF86NumericC :: Keysym
-xK_XF86NumericC = Keysym 0x1008120e
-
--- | The keysym @XF86NumericD@.
-xK_XF86NumericD :: Keysym
-xK_XF86NumericD = Keysym 0x1008120f
-
--- | The keysym @XF86CameraFocus@.
-xK_XF86CameraFocus :: Keysym
-xK_XF86CameraFocus = Keysym 0x10081210
-
--- | The keysym @XF86WPSButton@.
-xK_XF86WPSButton :: Keysym
-xK_XF86WPSButton = Keysym 0x10081211
-
--- | The keysym @XF86CameraZoomIn@.
-xK_XF86CameraZoomIn :: Keysym
-xK_XF86CameraZoomIn = Keysym 0x10081215
-
--- | The keysym @XF86CameraZoomOut@.
-xK_XF86CameraZoomOut :: Keysym
-xK_XF86CameraZoomOut = Keysym 0x10081216
-
--- | The keysym @XF86CameraUp@.
-xK_XF86CameraUp :: Keysym
-xK_XF86CameraUp = Keysym 0x10081217
-
--- | The keysym @XF86CameraDown@.
-xK_XF86CameraDown :: Keysym
-xK_XF86CameraDown = Keysym 0x10081218
-
--- | The keysym @XF86CameraLeft@.
-xK_XF86CameraLeft :: Keysym
-xK_XF86CameraLeft = Keysym 0x10081219
-
--- | The keysym @XF86CameraRight@.
-xK_XF86CameraRight :: Keysym
-xK_XF86CameraRight = Keysym 0x1008121a
-
--- | The keysym @XF86AttendantOn@.
-xK_XF86AttendantOn :: Keysym
-xK_XF86AttendantOn = Keysym 0x1008121b
-
--- | The keysym @XF86AttendantOff@.
-xK_XF86AttendantOff :: Keysym
-xK_XF86AttendantOff = Keysym 0x1008121c
-
--- | The keysym @XF86AttendantToggle@.
-xK_XF86AttendantToggle :: Keysym
-xK_XF86AttendantToggle = Keysym 0x1008121d
-
--- | The keysym @XF86LightsToggle@.
-xK_XF86LightsToggle :: Keysym
-xK_XF86LightsToggle = Keysym 0x1008121e
-
--- | The keysym @XF86ALSToggle@.
-xK_XF86ALSToggle :: Keysym
-xK_XF86ALSToggle = Keysym 0x10081230
-
--- | The keysym @XF86RefreshRateToggle@.
-xK_XF86RefreshRateToggle :: Keysym
-xK_XF86RefreshRateToggle = Keysym 0x10081232
-
--- | The keysym @XF86Buttonconfig@.
-xK_XF86Buttonconfig :: Keysym
-xK_XF86Buttonconfig = Keysym 0x10081240
-
--- | The keysym @XF86Taskmanager@.
-xK_XF86Taskmanager :: Keysym
-xK_XF86Taskmanager = Keysym 0x10081241
-
--- | The keysym @XF86Journal@.
-xK_XF86Journal :: Keysym
-xK_XF86Journal = Keysym 0x10081242
-
--- | The keysym @XF86ControlPanel@.
-xK_XF86ControlPanel :: Keysym
-xK_XF86ControlPanel = Keysym 0x10081243
-
--- | The keysym @XF86AppSelect@.
-xK_XF86AppSelect :: Keysym
-xK_XF86AppSelect = Keysym 0x10081244
-
--- | The keysym @XF86Screensaver@.
-xK_XF86Screensaver :: Keysym
-xK_XF86Screensaver = Keysym 0x10081245
-
--- | The keysym @XF86VoiceCommand@.
-xK_XF86VoiceCommand :: Keysym
-xK_XF86VoiceCommand = Keysym 0x10081246
-
--- | The keysym @XF86Assistant@.
-xK_XF86Assistant :: Keysym
-xK_XF86Assistant = Keysym 0x10081247
-
--- | The keysym @XF86EmojiPicker@.
-xK_XF86EmojiPicker :: Keysym
-xK_XF86EmojiPicker = Keysym 0x10081249
-
--- | The keysym @XF86Dictate@.
-xK_XF86Dictate :: Keysym
-xK_XF86Dictate = Keysym 0x1008124a
-
--- | The keysym @XF86CameraAccessEnable@.
-xK_XF86CameraAccessEnable :: Keysym
-xK_XF86CameraAccessEnable = Keysym 0x1008124b
-
--- | The keysym @XF86CameraAccessDisable@.
-xK_XF86CameraAccessDisable :: Keysym
-xK_XF86CameraAccessDisable = Keysym 0x1008124c
-
--- | The keysym @XF86CameraAccessToggle@.
-xK_XF86CameraAccessToggle :: Keysym
-xK_XF86CameraAccessToggle = Keysym 0x1008124d
-
--- | The keysym @XF86Accessibility@.
-xK_XF86Accessibility :: Keysym
-xK_XF86Accessibility = Keysym 0x1008124e
-
--- | The keysym @XF86DoNotDisturb@.
-xK_XF86DoNotDisturb :: Keysym
-xK_XF86DoNotDisturb = Keysym 0x1008124f
-
--- | The keysym @XF86BrightnessMin@.
-xK_XF86BrightnessMin :: Keysym
-xK_XF86BrightnessMin = Keysym 0x10081250
-
--- | The keysym @XF86BrightnessMax@.
-xK_XF86BrightnessMax :: Keysym
-xK_XF86BrightnessMax = Keysym 0x10081251
-
--- | The keysym @XF86ElectronicPrivacyScreenOn@.
-xK_XF86ElectronicPrivacyScreenOn :: Keysym
-xK_XF86ElectronicPrivacyScreenOn = Keysym 0x10081252
-
--- | The keysym @XF86ElectronicPrivacyScreenOff@.
-xK_XF86ElectronicPrivacyScreenOff :: Keysym
-xK_XF86ElectronicPrivacyScreenOff = Keysym 0x10081253
-
--- | The keysym @XF86ActionOnSelection@.
-xK_XF86ActionOnSelection :: Keysym
-xK_XF86ActionOnSelection = Keysym 0x10081254
-
--- | The keysym @XF86ContextualInsert@.
-xK_XF86ContextualInsert :: Keysym
-xK_XF86ContextualInsert = Keysym 0x10081255
-
--- | The keysym @XF86ContextualQuery@.
-xK_XF86ContextualQuery :: Keysym
-xK_XF86ContextualQuery = Keysym 0x10081256
-
--- | The keysym @XF86KbdInputAssistPrev@.
-xK_XF86KbdInputAssistPrev :: Keysym
-xK_XF86KbdInputAssistPrev = Keysym 0x10081260
-
--- | The keysym @XF86KbdInputAssistNext@.
-xK_XF86KbdInputAssistNext :: Keysym
-xK_XF86KbdInputAssistNext = Keysym 0x10081261
-
--- | The keysym @XF86KbdInputAssistPrevgroup@.
-xK_XF86KbdInputAssistPrevgroup :: Keysym
-xK_XF86KbdInputAssistPrevgroup = Keysym 0x10081262
-
--- | The keysym @XF86KbdInputAssistNextgroup@.
-xK_XF86KbdInputAssistNextgroup :: Keysym
-xK_XF86KbdInputAssistNextgroup = Keysym 0x10081263
-
--- | The keysym @XF86KbdInputAssistAccept@.
-xK_XF86KbdInputAssistAccept :: Keysym
-xK_XF86KbdInputAssistAccept = Keysym 0x10081264
-
--- | The keysym @XF86KbdInputAssistCancel@.
-xK_XF86KbdInputAssistCancel :: Keysym
-xK_XF86KbdInputAssistCancel = Keysym 0x10081265
-
--- | The keysym @XF86RightUp@.
-xK_XF86RightUp :: Keysym
-xK_XF86RightUp = Keysym 0x10081266
-
--- | The keysym @XF86RightDown@.
-xK_XF86RightDown :: Keysym
-xK_XF86RightDown = Keysym 0x10081267
-
--- | The keysym @XF86LeftUp@.
-xK_XF86LeftUp :: Keysym
-xK_XF86LeftUp = Keysym 0x10081268
-
--- | The keysym @XF86LeftDown@.
-xK_XF86LeftDown :: Keysym
-xK_XF86LeftDown = Keysym 0x10081269
-
--- | The keysym @XF86RootMenu@.
-xK_XF86RootMenu :: Keysym
-xK_XF86RootMenu = Keysym 0x1008126a
-
--- | The keysym @XF86MediaTopMenu@.
-xK_XF86MediaTopMenu :: Keysym
-xK_XF86MediaTopMenu = Keysym 0x1008126b
-
--- | The keysym @XF86Numeric11@.
-xK_XF86Numeric11 :: Keysym
-xK_XF86Numeric11 = Keysym 0x1008126c
-
--- | The keysym @XF86Numeric12@.
-xK_XF86Numeric12 :: Keysym
-xK_XF86Numeric12 = Keysym 0x1008126d
-
--- | The keysym @XF86AudioDesc@.
-xK_XF86AudioDesc :: Keysym
-xK_XF86AudioDesc = Keysym 0x1008126e
-
--- | The keysym @XF863DMode@.
-xK_XF863DMode :: Keysym
-xK_XF863DMode = Keysym 0x1008126f
-
--- | The keysym @XF86NextFavorite@.
-xK_XF86NextFavorite :: Keysym
-xK_XF86NextFavorite = Keysym 0x10081270
-
--- | The keysym @XF86StopRecord@.
-xK_XF86StopRecord :: Keysym
-xK_XF86StopRecord = Keysym 0x10081271
-
--- | The keysym @XF86PauseRecord@.
-xK_XF86PauseRecord :: Keysym
-xK_XF86PauseRecord = Keysym 0x10081272
-
--- | The keysym @XF86VOD@.
-xK_XF86VOD :: Keysym
-xK_XF86VOD = Keysym 0x10081273
-
--- | The keysym @XF86Unmute@.
-xK_XF86Unmute :: Keysym
-xK_XF86Unmute = Keysym 0x10081274
-
--- | The keysym @XF86FastReverse@.
-xK_XF86FastReverse :: Keysym
-xK_XF86FastReverse = Keysym 0x10081275
-
--- | The keysym @XF86SlowReverse@.
-xK_XF86SlowReverse :: Keysym
-xK_XF86SlowReverse = Keysym 0x10081276
-
--- | The keysym @XF86Data@.
-xK_XF86Data :: Keysym
-xK_XF86Data = Keysym 0x10081277
-
--- | The keysym @XF86OnScreenKeyboard@.
-xK_XF86OnScreenKeyboard :: Keysym
-xK_XF86OnScreenKeyboard = Keysym 0x10081278
-
--- | The keysym @XF86PrivacyScreenToggle@.
-xK_XF86PrivacyScreenToggle :: Keysym
-xK_XF86PrivacyScreenToggle = Keysym 0x10081279
-
--- | The keysym @XF86SelectiveScreenshot@.
-xK_XF86SelectiveScreenshot :: Keysym
-xK_XF86SelectiveScreenshot = Keysym 0x1008127a
-
--- | The keysym @XF86NextElement@.
-xK_XF86NextElement :: Keysym
-xK_XF86NextElement = Keysym 0x1008127b
-
--- | The keysym @XF86PreviousElement@.
-xK_XF86PreviousElement :: Keysym
-xK_XF86PreviousElement = Keysym 0x1008127c
-
--- | The keysym @XF86AutopilotEngageToggle@.
-xK_XF86AutopilotEngageToggle :: Keysym
-xK_XF86AutopilotEngageToggle = Keysym 0x1008127d
-
--- | The keysym @XF86MarkWaypoint@.
-xK_XF86MarkWaypoint :: Keysym
-xK_XF86MarkWaypoint = Keysym 0x1008127e
-
--- | The keysym @XF86Sos@.
-xK_XF86Sos :: Keysym
-xK_XF86Sos = Keysym 0x1008127f
-
--- | The keysym @XF86NavChart@.
-xK_XF86NavChart :: Keysym
-xK_XF86NavChart = Keysym 0x10081280
-
--- | The keysym @XF86FishingChart@.
-xK_XF86FishingChart :: Keysym
-xK_XF86FishingChart = Keysym 0x10081281
-
--- | The keysym @XF86SingleRangeRadar@.
-xK_XF86SingleRangeRadar :: Keysym
-xK_XF86SingleRangeRadar = Keysym 0x10081282
-
--- | The keysym @XF86DualRangeRadar@.
-xK_XF86DualRangeRadar :: Keysym
-xK_XF86DualRangeRadar = Keysym 0x10081283
-
--- | The keysym @XF86RadarOverlay@.
-xK_XF86RadarOverlay :: Keysym
-xK_XF86RadarOverlay = Keysym 0x10081284
-
--- | The keysym @XF86TraditionalSonar@.
-xK_XF86TraditionalSonar :: Keysym
-xK_XF86TraditionalSonar = Keysym 0x10081285
-
--- | The keysym @XF86ClearvuSonar@.
-xK_XF86ClearvuSonar :: Keysym
-xK_XF86ClearvuSonar = Keysym 0x10081286
-
--- | The keysym @XF86SidevuSonar@.
-xK_XF86SidevuSonar :: Keysym
-xK_XF86SidevuSonar = Keysym 0x10081287
-
--- | The keysym @XF86NavInfo@.
-xK_XF86NavInfo :: Keysym
-xK_XF86NavInfo = Keysym 0x10081288
-
--- | The keysym @XF86Macro1@.
-xK_XF86Macro1 :: Keysym
-xK_XF86Macro1 = Keysym 0x10081290
-
--- | The keysym @XF86Macro2@.
-xK_XF86Macro2 :: Keysym
-xK_XF86Macro2 = Keysym 0x10081291
-
--- | The keysym @XF86Macro3@.
-xK_XF86Macro3 :: Keysym
-xK_XF86Macro3 = Keysym 0x10081292
-
--- | The keysym @XF86Macro4@.
-xK_XF86Macro4 :: Keysym
-xK_XF86Macro4 = Keysym 0x10081293
-
--- | The keysym @XF86Macro5@.
-xK_XF86Macro5 :: Keysym
-xK_XF86Macro5 = Keysym 0x10081294
-
--- | The keysym @XF86Macro6@.
-xK_XF86Macro6 :: Keysym
-xK_XF86Macro6 = Keysym 0x10081295
-
--- | The keysym @XF86Macro7@.
-xK_XF86Macro7 :: Keysym
-xK_XF86Macro7 = Keysym 0x10081296
-
--- | The keysym @XF86Macro8@.
-xK_XF86Macro8 :: Keysym
-xK_XF86Macro8 = Keysym 0x10081297
-
--- | The keysym @XF86Macro9@.
-xK_XF86Macro9 :: Keysym
-xK_XF86Macro9 = Keysym 0x10081298
-
--- | The keysym @XF86Macro10@.
-xK_XF86Macro10 :: Keysym
-xK_XF86Macro10 = Keysym 0x10081299
-
--- | The keysym @XF86Macro11@.
-xK_XF86Macro11 :: Keysym
-xK_XF86Macro11 = Keysym 0x1008129a
-
--- | The keysym @XF86Macro12@.
-xK_XF86Macro12 :: Keysym
-xK_XF86Macro12 = Keysym 0x1008129b
-
--- | The keysym @XF86Macro13@.
-xK_XF86Macro13 :: Keysym
-xK_XF86Macro13 = Keysym 0x1008129c
-
--- | The keysym @XF86Macro14@.
-xK_XF86Macro14 :: Keysym
-xK_XF86Macro14 = Keysym 0x1008129d
-
--- | The keysym @XF86Macro15@.
-xK_XF86Macro15 :: Keysym
-xK_XF86Macro15 = Keysym 0x1008129e
-
--- | The keysym @XF86Macro16@.
-xK_XF86Macro16 :: Keysym
-xK_XF86Macro16 = Keysym 0x1008129f
-
--- | The keysym @XF86Macro17@.
-xK_XF86Macro17 :: Keysym
-xK_XF86Macro17 = Keysym 0x100812a0
-
--- | The keysym @XF86Macro18@.
-xK_XF86Macro18 :: Keysym
-xK_XF86Macro18 = Keysym 0x100812a1
-
--- | The keysym @XF86Macro19@.
-xK_XF86Macro19 :: Keysym
-xK_XF86Macro19 = Keysym 0x100812a2
-
--- | The keysym @XF86Macro20@.
-xK_XF86Macro20 :: Keysym
-xK_XF86Macro20 = Keysym 0x100812a3
-
--- | The keysym @XF86Macro21@.
-xK_XF86Macro21 :: Keysym
-xK_XF86Macro21 = Keysym 0x100812a4
-
--- | The keysym @XF86Macro22@.
-xK_XF86Macro22 :: Keysym
-xK_XF86Macro22 = Keysym 0x100812a5
-
--- | The keysym @XF86Macro23@.
-xK_XF86Macro23 :: Keysym
-xK_XF86Macro23 = Keysym 0x100812a6
-
--- | The keysym @XF86Macro24@.
-xK_XF86Macro24 :: Keysym
-xK_XF86Macro24 = Keysym 0x100812a7
-
--- | The keysym @XF86Macro25@.
-xK_XF86Macro25 :: Keysym
-xK_XF86Macro25 = Keysym 0x100812a8
-
--- | The keysym @XF86Macro26@.
-xK_XF86Macro26 :: Keysym
-xK_XF86Macro26 = Keysym 0x100812a9
-
--- | The keysym @XF86Macro27@.
-xK_XF86Macro27 :: Keysym
-xK_XF86Macro27 = Keysym 0x100812aa
-
--- | The keysym @XF86Macro28@.
-xK_XF86Macro28 :: Keysym
-xK_XF86Macro28 = Keysym 0x100812ab
-
--- | The keysym @XF86Macro29@.
-xK_XF86Macro29 :: Keysym
-xK_XF86Macro29 = Keysym 0x100812ac
-
--- | The keysym @XF86Macro30@.
-xK_XF86Macro30 :: Keysym
-xK_XF86Macro30 = Keysym 0x100812ad
-
--- | The keysym @XF86MacroRecordStart@.
-xK_XF86MacroRecordStart :: Keysym
-xK_XF86MacroRecordStart = Keysym 0x100812b0
-
--- | The keysym @XF86MacroRecordStop@.
-xK_XF86MacroRecordStop :: Keysym
-xK_XF86MacroRecordStop = Keysym 0x100812b1
-
--- | The keysym @XF86MacroPresetCycle@.
-xK_XF86MacroPresetCycle :: Keysym
-xK_XF86MacroPresetCycle = Keysym 0x100812b2
-
--- | The keysym @XF86MacroPreset1@.
-xK_XF86MacroPreset1 :: Keysym
-xK_XF86MacroPreset1 = Keysym 0x100812b3
-
--- | The keysym @XF86MacroPreset2@.
-xK_XF86MacroPreset2 :: Keysym
-xK_XF86MacroPreset2 = Keysym 0x100812b4
-
--- | The keysym @XF86MacroPreset3@.
-xK_XF86MacroPreset3 :: Keysym
-xK_XF86MacroPreset3 = Keysym 0x100812b5
-
--- | The keysym @XF86KbdLcdMenu1@.
-xK_XF86KbdLcdMenu1 :: Keysym
-xK_XF86KbdLcdMenu1 = Keysym 0x100812b8
-
--- | The keysym @XF86KbdLcdMenu2@.
-xK_XF86KbdLcdMenu2 :: Keysym
-xK_XF86KbdLcdMenu2 = Keysym 0x100812b9
-
--- | The keysym @XF86KbdLcdMenu3@.
-xK_XF86KbdLcdMenu3 :: Keysym
-xK_XF86KbdLcdMenu3 = Keysym 0x100812ba
-
--- | The keysym @XF86KbdLcdMenu4@.
-xK_XF86KbdLcdMenu4 :: Keysym
-xK_XF86KbdLcdMenu4 = Keysym 0x100812bb
-
--- | The keysym @XF86KbdLcdMenu5@.
-xK_XF86KbdLcdMenu5 :: Keysym
-xK_XF86KbdLcdMenu5 = Keysym 0x100812bc
-
--- | The keysym @XF86PerformanceMode@.
-xK_XF86PerformanceMode :: Keysym
-xK_XF86PerformanceMode = Keysym 0x100812bd
-
--- | The keysym @SunFA_Grave@.
-xK_SunFA_Grave :: Keysym
-xK_SunFA_Grave = Keysym 0x1005ff00
-
--- | The keysym @SunFA_Circum@.
-xK_SunFA_Circum :: Keysym
-xK_SunFA_Circum = Keysym 0x1005ff01
-
--- | The keysym @SunFA_Tilde@.
-xK_SunFA_Tilde :: Keysym
-xK_SunFA_Tilde = Keysym 0x1005ff02
-
--- | The keysym @SunFA_Acute@.
-xK_SunFA_Acute :: Keysym
-xK_SunFA_Acute = Keysym 0x1005ff03
-
--- | The keysym @SunFA_Diaeresis@.
-xK_SunFA_Diaeresis :: Keysym
-xK_SunFA_Diaeresis = Keysym 0x1005ff04
-
--- | The keysym @SunFA_Cedilla@.
-xK_SunFA_Cedilla :: Keysym
-xK_SunFA_Cedilla = Keysym 0x1005ff05
-
--- | The keysym @SunF36@.
-xK_SunF36 :: Keysym
-xK_SunF36 = Keysym 0x1005ff10
-
--- | The keysym @SunF37@.
-xK_SunF37 :: Keysym
-xK_SunF37 = Keysym 0x1005ff11
-
--- | The keysym @SunSys_Req@.
-xK_SunSys_Req :: Keysym
-xK_SunSys_Req = Keysym 0x1005ff60
-
--- | The keysym @SunPrint_Screen@.
-xK_SunPrint_Screen :: Keysym
-xK_SunPrint_Screen = Keysym 0xff61
-
--- | The keysym @SunCompose@.
-xK_SunCompose :: Keysym
-xK_SunCompose = Keysym 0xff20
-
--- | The keysym @SunAltGraph@.
-xK_SunAltGraph :: Keysym
-xK_SunAltGraph = Keysym 0xff7e
-
--- | The keysym @SunPageUp@.
-xK_SunPageUp :: Keysym
-xK_SunPageUp = Keysym 0xff55
-
--- | The keysym @SunPageDown@.
-xK_SunPageDown :: Keysym
-xK_SunPageDown = Keysym 0xff56
-
--- | The keysym @SunUndo@.
-xK_SunUndo :: Keysym
-xK_SunUndo = Keysym 0xff65
-
--- | The keysym @SunAgain@.
-xK_SunAgain :: Keysym
-xK_SunAgain = Keysym 0xff66
-
--- | The keysym @SunFind@.
-xK_SunFind :: Keysym
-xK_SunFind = Keysym 0xff68
-
--- | The keysym @SunStop@.
-xK_SunStop :: Keysym
-xK_SunStop = Keysym 0xff69
-
--- | The keysym @SunProps@.
-xK_SunProps :: Keysym
-xK_SunProps = Keysym 0x1005ff70
-
--- | The keysym @SunFront@.
-xK_SunFront :: Keysym
-xK_SunFront = Keysym 0x1005ff71
-
--- | The keysym @SunCopy@.
-xK_SunCopy :: Keysym
-xK_SunCopy = Keysym 0x1005ff72
-
--- | The keysym @SunOpen@.
-xK_SunOpen :: Keysym
-xK_SunOpen = Keysym 0x1005ff73
-
--- | The keysym @SunPaste@.
-xK_SunPaste :: Keysym
-xK_SunPaste = Keysym 0x1005ff74
-
--- | The keysym @SunCut@.
-xK_SunCut :: Keysym
-xK_SunCut = Keysym 0x1005ff75
-
--- | The keysym @SunPowerSwitch@.
-xK_SunPowerSwitch :: Keysym
-xK_SunPowerSwitch = Keysym 0x1005ff76
-
--- | The keysym @SunAudioLowerVolume@.
-xK_SunAudioLowerVolume :: Keysym
-xK_SunAudioLowerVolume = Keysym 0x1005ff77
-
--- | The keysym @SunAudioMute@.
-xK_SunAudioMute :: Keysym
-xK_SunAudioMute = Keysym 0x1005ff78
-
--- | The keysym @SunAudioRaiseVolume@.
-xK_SunAudioRaiseVolume :: Keysym
-xK_SunAudioRaiseVolume = Keysym 0x1005ff79
-
--- | The keysym @SunVideoDegauss@.
-xK_SunVideoDegauss :: Keysym
-xK_SunVideoDegauss = Keysym 0x1005ff7a
-
--- | The keysym @SunVideoLowerBrightness@.
-xK_SunVideoLowerBrightness :: Keysym
-xK_SunVideoLowerBrightness = Keysym 0x1005ff7b
-
--- | The keysym @SunVideoRaiseBrightness@.
-xK_SunVideoRaiseBrightness :: Keysym
-xK_SunVideoRaiseBrightness = Keysym 0x1005ff7c
-
--- | The keysym @SunPowerSwitchShift@.
-xK_SunPowerSwitchShift :: Keysym
-xK_SunPowerSwitchShift = Keysym 0x1005ff7d
-
--- | The keysym @Dring_accent@.
-xK_Dring_accent :: Keysym
-xK_Dring_accent = Keysym 0x1000feb0
-
--- | The keysym @Dcircumflex_accent@.
-xK_Dcircumflex_accent :: Keysym
-xK_Dcircumflex_accent = Keysym 0x1000fe5e
-
--- | The keysym @Dcedilla_accent@.
-xK_Dcedilla_accent :: Keysym
-xK_Dcedilla_accent = Keysym 0x1000fe2c
-
--- | The keysym @Dacute_accent@.
-xK_Dacute_accent :: Keysym
-xK_Dacute_accent = Keysym 0x1000fe27
-
--- | The keysym @Dgrave_accent@.
-xK_Dgrave_accent :: Keysym
-xK_Dgrave_accent = Keysym 0x1000fe60
-
--- | The keysym @Dtilde@.
-xK_Dtilde :: Keysym
-xK_Dtilde = Keysym 0x1000fe7e
-
--- | The keysym @Ddiaeresis@.
-xK_Ddiaeresis :: Keysym
-xK_Ddiaeresis = Keysym 0x1000fe22
-
--- | The keysym @DRemove@.
-xK_DRemove :: Keysym
-xK_DRemove = Keysym 0x1000ff00
-
--- | The keysym @hpClearLine@.
-xK_hpClearLine :: Keysym
-xK_hpClearLine = Keysym 0x1000ff6f
-
--- | The keysym @hpInsertLine@.
-xK_hpInsertLine :: Keysym
-xK_hpInsertLine = Keysym 0x1000ff70
-
--- | The keysym @hpDeleteLine@.
-xK_hpDeleteLine :: Keysym
-xK_hpDeleteLine = Keysym 0x1000ff71
-
--- | The keysym @hpInsertChar@.
-xK_hpInsertChar :: Keysym
-xK_hpInsertChar = Keysym 0x1000ff72
-
--- | The keysym @hpDeleteChar@.
-xK_hpDeleteChar :: Keysym
-xK_hpDeleteChar = Keysym 0x1000ff73
-
--- | The keysym @hpBackTab@.
-xK_hpBackTab :: Keysym
-xK_hpBackTab = Keysym 0x1000ff74
-
--- | The keysym @hpKP_BackTab@.
-xK_hpKP_BackTab :: Keysym
-xK_hpKP_BackTab = Keysym 0x1000ff75
-
--- | The keysym @hpModelock1@.
-xK_hpModelock1 :: Keysym
-xK_hpModelock1 = Keysym 0x1000ff48
-
--- | The keysym @hpModelock2@.
-xK_hpModelock2 :: Keysym
-xK_hpModelock2 = Keysym 0x1000ff49
-
--- | The keysym @hpReset@.
-xK_hpReset :: Keysym
-xK_hpReset = Keysym 0x1000ff6c
-
--- | The keysym @hpSystem@.
-xK_hpSystem :: Keysym
-xK_hpSystem = Keysym 0x1000ff6d
-
--- | The keysym @hpUser@.
-xK_hpUser :: Keysym
-xK_hpUser = Keysym 0x1000ff6e
-
--- | The keysym @hpmute_acute@.
-xK_hpmute_acute :: Keysym
-xK_hpmute_acute = Keysym 0x100000a8
-
--- | The keysym @hpmute_grave@.
-xK_hpmute_grave :: Keysym
-xK_hpmute_grave = Keysym 0x100000a9
-
--- | The keysym @hpmute_asciicircum@.
-xK_hpmute_asciicircum :: Keysym
-xK_hpmute_asciicircum = Keysym 0x100000aa
-
--- | The keysym @hpmute_diaeresis@.
-xK_hpmute_diaeresis :: Keysym
-xK_hpmute_diaeresis = Keysym 0x100000ab
-
--- | The keysym @hpmute_asciitilde@.
-xK_hpmute_asciitilde :: Keysym
-xK_hpmute_asciitilde = Keysym 0x100000ac
-
--- | The keysym @hplira@.
-xK_hplira :: Keysym
-xK_hplira = Keysym 0x100000af
-
--- | The keysym @hpguilder@.
-xK_hpguilder :: Keysym
-xK_hpguilder = Keysym 0x100000be
-
--- | The keysym @hpYdiaeresis@.
-xK_hpYdiaeresis :: Keysym
-xK_hpYdiaeresis = Keysym 0x100000ee
-
--- | The keysym @hpIO@.
-xK_hpIO :: Keysym
-xK_hpIO = Keysym 0x100000ee
-
--- | The keysym @hplongminus@.
-xK_hplongminus :: Keysym
-xK_hplongminus = Keysym 0x100000f6
-
--- | The keysym @hpblock@.
-xK_hpblock :: Keysym
-xK_hpblock = Keysym 0x100000fc
-
--- | The keysym @osfCopy@.
-xK_osfCopy :: Keysym
-xK_osfCopy = Keysym 0x1004ff02
-
--- | The keysym @osfCut@.
-xK_osfCut :: Keysym
-xK_osfCut = Keysym 0x1004ff03
-
--- | The keysym @osfPaste@.
-xK_osfPaste :: Keysym
-xK_osfPaste = Keysym 0x1004ff04
-
--- | The keysym @osfBackTab@.
-xK_osfBackTab :: Keysym
-xK_osfBackTab = Keysym 0x1004ff07
-
--- | The keysym @osfBackSpace@.
-xK_osfBackSpace :: Keysym
-xK_osfBackSpace = Keysym 0x1004ff08
-
--- | The keysym @osfClear@.
-xK_osfClear :: Keysym
-xK_osfClear = Keysym 0x1004ff0b
-
--- | The keysym @osfEscape@.
-xK_osfEscape :: Keysym
-xK_osfEscape = Keysym 0x1004ff1b
-
--- | The keysym @osfAddMode@.
-xK_osfAddMode :: Keysym
-xK_osfAddMode = Keysym 0x1004ff31
-
--- | The keysym @osfPrimaryPaste@.
-xK_osfPrimaryPaste :: Keysym
-xK_osfPrimaryPaste = Keysym 0x1004ff32
-
--- | The keysym @osfQuickPaste@.
-xK_osfQuickPaste :: Keysym
-xK_osfQuickPaste = Keysym 0x1004ff33
-
--- | The keysym @osfPageLeft@.
-xK_osfPageLeft :: Keysym
-xK_osfPageLeft = Keysym 0x1004ff40
-
--- | The keysym @osfPageUp@.
-xK_osfPageUp :: Keysym
-xK_osfPageUp = Keysym 0x1004ff41
-
--- | The keysym @osfPageDown@.
-xK_osfPageDown :: Keysym
-xK_osfPageDown = Keysym 0x1004ff42
-
--- | The keysym @osfPageRight@.
-xK_osfPageRight :: Keysym
-xK_osfPageRight = Keysym 0x1004ff43
-
--- | The keysym @osfActivate@.
-xK_osfActivate :: Keysym
-xK_osfActivate = Keysym 0x1004ff44
-
--- | The keysym @osfMenuBar@.
-xK_osfMenuBar :: Keysym
-xK_osfMenuBar = Keysym 0x1004ff45
-
--- | The keysym @osfLeft@.
-xK_osfLeft :: Keysym
-xK_osfLeft = Keysym 0x1004ff51
-
--- | The keysym @osfUp@.
-xK_osfUp :: Keysym
-xK_osfUp = Keysym 0x1004ff52
-
--- | The keysym @osfRight@.
-xK_osfRight :: Keysym
-xK_osfRight = Keysym 0x1004ff53
-
--- | The keysym @osfDown@.
-xK_osfDown :: Keysym
-xK_osfDown = Keysym 0x1004ff54
-
--- | The keysym @osfEndLine@.
-xK_osfEndLine :: Keysym
-xK_osfEndLine = Keysym 0x1004ff57
-
--- | The keysym @osfBeginLine@.
-xK_osfBeginLine :: Keysym
-xK_osfBeginLine = Keysym 0x1004ff58
-
--- | The keysym @osfEndData@.
-xK_osfEndData :: Keysym
-xK_osfEndData = Keysym 0x1004ff59
-
--- | The keysym @osfBeginData@.
-xK_osfBeginData :: Keysym
-xK_osfBeginData = Keysym 0x1004ff5a
-
--- | The keysym @osfPrevMenu@.
-xK_osfPrevMenu :: Keysym
-xK_osfPrevMenu = Keysym 0x1004ff5b
-
--- | The keysym @osfNextMenu@.
-xK_osfNextMenu :: Keysym
-xK_osfNextMenu = Keysym 0x1004ff5c
-
--- | The keysym @osfPrevField@.
-xK_osfPrevField :: Keysym
-xK_osfPrevField = Keysym 0x1004ff5d
-
--- | The keysym @osfNextField@.
-xK_osfNextField :: Keysym
-xK_osfNextField = Keysym 0x1004ff5e
-
--- | The keysym @osfSelect@.
-xK_osfSelect :: Keysym
-xK_osfSelect = Keysym 0x1004ff60
-
--- | The keysym @osfInsert@.
-xK_osfInsert :: Keysym
-xK_osfInsert = Keysym 0x1004ff63
-
--- | The keysym @osfUndo@.
-xK_osfUndo :: Keysym
-xK_osfUndo = Keysym 0x1004ff65
-
--- | The keysym @osfMenu@.
-xK_osfMenu :: Keysym
-xK_osfMenu = Keysym 0x1004ff67
-
--- | The keysym @osfCancel@.
-xK_osfCancel :: Keysym
-xK_osfCancel = Keysym 0x1004ff69
-
--- | The keysym @osfHelp@.
-xK_osfHelp :: Keysym
-xK_osfHelp = Keysym 0x1004ff6a
-
--- | The keysym @osfSelectAll@.
-xK_osfSelectAll :: Keysym
-xK_osfSelectAll = Keysym 0x1004ff71
-
--- | The keysym @osfDeselectAll@.
-xK_osfDeselectAll :: Keysym
-xK_osfDeselectAll = Keysym 0x1004ff72
-
--- | The keysym @osfReselect@.
-xK_osfReselect :: Keysym
-xK_osfReselect = Keysym 0x1004ff73
-
--- | The keysym @osfExtend@.
-xK_osfExtend :: Keysym
-xK_osfExtend = Keysym 0x1004ff74
-
--- | The keysym @osfRestore@.
-xK_osfRestore :: Keysym
-xK_osfRestore = Keysym 0x1004ff78
-
--- | The keysym @osfDelete@.
-xK_osfDelete :: Keysym
-xK_osfDelete = Keysym 0x1004ffff
-
--- | The keysym @Reset@.
-xK_Reset :: Keysym
-xK_Reset = Keysym 0x1000ff6c
-
--- | The keysym @System@.
-xK_System :: Keysym
-xK_System = Keysym 0x1000ff6d
-
--- | The keysym @User@.
-xK_User :: Keysym
-xK_User = Keysym 0x1000ff6e
-
--- | The keysym @ClearLine@.
-xK_ClearLine :: Keysym
-xK_ClearLine = Keysym 0x1000ff6f
-
--- | The keysym @InsertLine@.
-xK_InsertLine :: Keysym
-xK_InsertLine = Keysym 0x1000ff70
-
--- | The keysym @DeleteLine@.
-xK_DeleteLine :: Keysym
-xK_DeleteLine = Keysym 0x1000ff71
-
--- | The keysym @InsertChar@.
-xK_InsertChar :: Keysym
-xK_InsertChar = Keysym 0x1000ff72
-
--- | The keysym @DeleteChar@.
-xK_DeleteChar :: Keysym
-xK_DeleteChar = Keysym 0x1000ff73
-
--- | The keysym @BackTab@.
-xK_BackTab :: Keysym
-xK_BackTab = Keysym 0x1000ff74
-
--- | The keysym @KP_BackTab@.
-xK_KP_BackTab :: Keysym
-xK_KP_BackTab = Keysym 0x1000ff75
-
--- | The keysym @Ext16bit_L@.
-xK_Ext16bit_L :: Keysym
-xK_Ext16bit_L = Keysym 0x1000ff76
-
--- | The keysym @Ext16bit_R@.
-xK_Ext16bit_R :: Keysym
-xK_Ext16bit_R = Keysym 0x1000ff77
-
--- | The keysym @mute_acute@.
-xK_mute_acute :: Keysym
-xK_mute_acute = Keysym 0x100000a8
-
--- | The keysym @mute_grave@.
-xK_mute_grave :: Keysym
-xK_mute_grave = Keysym 0x100000a9
-
--- | The keysym @mute_asciicircum@.
-xK_mute_asciicircum :: Keysym
-xK_mute_asciicircum = Keysym 0x100000aa
-
--- | The keysym @mute_diaeresis@.
-xK_mute_diaeresis :: Keysym
-xK_mute_diaeresis = Keysym 0x100000ab
-
--- | The keysym @mute_asciitilde@.
-xK_mute_asciitilde :: Keysym
-xK_mute_asciitilde = Keysym 0x100000ac
-
--- | The keysym @lira@.
-xK_lira :: Keysym
-xK_lira = Keysym 0x100000af
-
--- | The keysym @guilder@.
-xK_guilder :: Keysym
-xK_guilder = Keysym 0x100000be
-
--- | The keysym @IO@.
-xK_IO :: Keysym
-xK_IO = Keysym 0x100000ee
-
--- | The keysym @longminus@.
-xK_longminus :: Keysym
-xK_longminus = Keysym 0x100000f6
-
--- | The keysym @block@.
-xK_block :: Keysym
-xK_block = Keysym 0x100000fc

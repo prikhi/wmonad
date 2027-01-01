@@ -13,7 +13,8 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use jiff::Timestamp;
-use rustix::event::Timespec;
+use rustix::buffer::spare_capacity;
+use rustix::event::{Timespec, epoll};
 use rustix::fs::inotify::WatchFlags;
 use serde_json::json;
 use tempfile::TempDir;
@@ -21,6 +22,7 @@ use test_assert::{
     assert_contains, assert_err, assert_ok, assert_one, assert_same_elements, assert_some,
     assert_that, hint,
 };
+use wayland_client::protocol::{wl_display, wl_shm};
 use wmonad_comp::clock::Clock as _;
 use wmonad_comp::headless::Headless;
 use wmonad_proto::frame;
@@ -642,32 +644,384 @@ fn waits_binary_connect_waiting_returns_a_client_of_a_compositor_that_answers() 
     let mut binary = Binary::spawn("/bin/sh", |command| {
         command.args(["-c", "exec sleep 60"]);
     });
-    let dir = short_temp_dir();
-    let path = dir.path().join("wayland.sock");
-    let listener = assert_ok!("the listening socket", listen_at(&path));
-    let stop = Arc::new(AtomicBool::new(false));
-    let serving = Arc::clone(&stop);
-    // A headless compositor on a thread of its own answers the one client
-    // the socket takes, until the test is done with it.
-    let server = std::thread::spawn(move || {
-        let mut headless = Headless::new(1).expect("a headless compositor");
-        let (stream, _) = listener.accept().expect("the client's connection");
-        let _inserted = headless.insert_client(stream).expect("the client taken");
-        while !serving.load(Ordering::SeqCst) {
-            headless.dispatch().expect("the compositor's dispatch");
-        }
-    });
+    let peer = HeadlessPeer::start();
     let client = binary.connect_waiting(
-        &path,
+        &peer.path,
         Duration::from_secs(10),
         Duration::from_secs(1),
         String::new,
     );
     let (_, version) = client.seen().global("wl_compositor");
-    stop.store(true, Ordering::SeqCst);
+    peer.stop();
     drop(client);
-    server.join().expect("the server ran");
     assert!(version > 0, "the wl_compositor global's version: {version}");
+}
+
+/// A headless compositor on a thread of its own that answers the one
+/// client its Wayland socket takes, until the test pauses or stops it.
+struct HeadlessPeer {
+    /// The scratch folder, kept so that the socket's path stays.
+    _dir: TempDir,
+    /// Its Wayland socket.
+    path: PathBuf,
+    /// The test's orders to its thread.
+    orders: mpsc::Sender<PeerOrder>,
+    /// One message from its thread once it has stopped dispatching on
+    /// its own.
+    paused: mpsc::Receiver<()>,
+    server: JoinHandle<()>,
+}
+
+/// What the test tells a [`HeadlessPeer`]'s thread.
+enum PeerOrder {
+    /// Stop dispatching, but keep the client's connection open.
+    Pause,
+    /// Stop dispatching on its own, answer the client's next round trip
+    /// alone, then stop dispatching as [`PeerOrder::Pause`] does.
+    AnswerOneRoundTrip,
+    /// End the thread, which closes the connection.
+    Stop,
+}
+
+impl HeadlessPeer {
+    fn start() -> Self {
+        let dir = short_temp_dir();
+        let path = dir.path().join("wayland.sock");
+        let listener = assert_ok!("the listening socket", listen_at(&path));
+        let (orders, heard) = mpsc::channel();
+        let (held, paused) = mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let mut headless = assert_ok!("a headless compositor", Headless::new(1));
+            let (stream, _) = assert_ok!("the client's connection", listener.accept());
+            let watched = assert_ok!("the connection's second handle", stream.try_clone());
+            let _inserted = assert_ok!("the client taken", headless.insert_client(stream));
+            loop {
+                match heard.try_recv() {
+                    Ok(PeerOrder::Pause) => {
+                        held.send(()).unwrap_or_default();
+                        // The compositor and the connection stay until the
+                        // next order, or until the test drops its sender.
+                        let _next = heard.recv();
+                        return;
+                    }
+                    Ok(PeerOrder::AnswerOneRoundTrip) => {
+                        held.send(()).unwrap_or_default();
+                        if wait_for_a_whole_sync(&watched) {
+                            assert_ok!("the compositor's dispatch", headless.dispatch());
+                        }
+                        let _next = heard.recv();
+                        return;
+                    }
+                    Ok(PeerOrder::Stop) | Err(mpsc::TryRecvError::Disconnected) => return,
+                    Err(mpsc::TryRecvError::Empty) => {}
+                }
+                assert_ok!("the compositor's dispatch", headless.dispatch());
+            }
+        });
+        Self {
+            _dir: dir,
+            path,
+            orders,
+            paused,
+            server,
+        }
+    }
+
+    /// Stop dispatching, keeping the client's connection open, and
+    /// return once the thread dispatches no more.
+    fn pause(&self) {
+        assert_ok!("the pause order", self.orders.send(PeerOrder::Pause));
+        assert_ok!("the thread's pause", self.paused.recv());
+    }
+
+    /// Stop dispatching on its own, and return once the thread answers
+    /// only the client's next round trip, then nothing more.
+    fn answer_one_round_trip(&self) {
+        assert_ok!(
+            "the one round trip order",
+            self.orders.send(PeerOrder::AnswerOneRoundTrip)
+        );
+        assert_ok!("the thread's stop", self.paused.recv());
+    }
+
+    /// Stop answering, and wait for its thread to end.
+    fn stop(self) {
+        // A thread that panicked has dropped its end: the join says why.
+        self.orders.send(PeerOrder::Stop).unwrap_or_default();
+        assert_ok!("the server's thread", self.server.join());
+    }
+}
+
+/// The object id of `wl_display`, the first object of every Wayland
+/// connection.
+const DISPLAY_OBJECT: u32 = 1;
+
+/// Wait until the requests that the client behind `stream` has sent,
+/// and the compositor has not read yet, hold a whole `wl_display.sync`,
+/// reading none of them. A round trip's requests end in its sync, and the
+/// client sends nothing more until its answer, so none of the requests
+/// then waiting come after it. False when the client hangs up before a
+/// whole sync, or when its requests fill the peek's 4096 bytes before one.
+#[track_caller]
+fn wait_for_a_whole_sync(stream: &UnixStream) -> bool {
+    let mut pending = [0_u8; 4096];
+    let arrivals = assert_ok!(
+        "the epoll instance",
+        epoll::create(epoll::CreateFlags::CLOEXEC)
+    );
+    // Edge-triggered: a wait ends only when new bytes or the hang-up
+    // arrive, never for bytes that the last peek saw and that still wait.
+    // The first wait ends at once for the bytes that wait already.
+    assert_ok!(
+        "the watch on the client's requests",
+        epoll::add(
+            &arrivals,
+            stream,
+            epoll::EventData::new_u64(0),
+            epoll::EventFlags::IN | epoll::EventFlags::RDHUP | epoll::EventFlags::ET,
+        )
+    );
+    let closing = epoll::EventFlags::RDHUP | epoll::EventFlags::HUP | epoll::EventFlags::ERR;
+    let mut events = Vec::with_capacity(1);
+    loop {
+        events.clear();
+        assert_ok!(
+            "the wait for the client's requests",
+            epoll::wait(&arrivals, spare_capacity(&mut events), None)
+        );
+        // The event is packed, so its flags are copied out, not borrowed.
+        let hung_up = events.iter().any(|event| {
+            let flags = event.flags;
+            flags.intersects(closing)
+        });
+        // Bytes sent before a hang-up arrive before it, so this peek
+        // holds all the bytes that a client which hung up sent.
+        let (count, _) = assert_ok!(
+            "the peek at the client's requests",
+            rustix::net::recv(stream, &mut pending, rustix::net::RecvFlags::PEEK)
+        );
+        let requests = pending.get(..count).unwrap_or_default();
+        if holds_a_whole_sync(requests) {
+            return true;
+        }
+        if hung_up || count == pending.len() {
+            return false;
+        }
+    }
+}
+
+/// Whether `requests`, Wayland messages from its first byte on, hold a
+/// whole `wl_display.sync`. Each message starts with its object id, then
+/// a word of its size in bytes (the high half) and its opcode (the low
+/// half), in the machine's byte order.
+fn holds_a_whole_sync(requests: &[u8]) -> bool {
+    let mut rest = requests;
+    while let Some((&[o0, o1, o2, o3, w0, w1, w2, w3], _)) = rest.split_first_chunk::<8>() {
+        let object = u32::from_ne_bytes([o0, o1, o2, o3]);
+        let word = u32::from_ne_bytes([w0, w1, w2, w3]);
+        let Ok(size) = usize::try_from(word >> 16) else {
+            return false;
+        };
+        let Some(after) = rest.get(size..).filter(|_| size >= 8) else {
+            return false;
+        };
+        if object == DISPLAY_OBJECT && word & 0xffff == u32::from(wl_display::REQ_SYNC_OPCODE) {
+            return true;
+        }
+        rest = after;
+    }
+    false
+}
+
+#[test]
+fn waits_a_window_open_the_compositor_answers_returns_its_window() {
+    let peer = HeadlessPeer::start();
+    let mut client = Client::connect_to_waiting(&peer.path, Duration::from_secs(10));
+    let _window = client.open_drawn_window((640, 480), Duration::from_secs(10));
+    let answered = client.seen().roundtrips;
+    drop(client);
+    peer.stop();
+    assert_that(
+        &hint!("the round trips answered by the open's end"),
+        &hint!("three: the globals' and the open's two"),
+        &answered,
+        |count| *count == 3,
+    );
+}
+
+#[test]
+fn waits_a_window_open_answered_only_once_fails_at_its_deadline_naming_its_second_round_trip() {
+    let peer = HeadlessPeer::start();
+    let mut client = Client::connect_to_waiting(&peer.path, Duration::from_secs(10));
+    peer.answer_one_round_trip();
+    let message = panic_text(panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        let _window = client.open_drawn_window((640, 480), Duration::from_secs(2));
+    })));
+    // The hang-up ends the peer's wait, should the open never have sent
+    // its first round trip.
+    drop(client);
+    peer.stop();
+    assert_contains!(
+        "the failure's message",
+        "the window open's second round trip, for its first buffer, waited to the open's deadline of 2s",
+        &message
+    );
+}
+
+/// Run a [`HeadlessPeer`] told to answer one round trip, whose client
+/// sends `requests`, which hold no whole `wl_display.sync`, then hangs up
+/// when `hang_up` holds, and return once the peer's thread has ended. The
+/// peer's wait for the sync blocks, so this runs under the test's own
+/// deadline and says which step it reached.
+#[track_caller]
+fn peer_waiting_for_a_sync_ends(requests: Vec<u8>, hang_up: bool) {
+    let step: Arc<Mutex<&'static str>> = Arc::new(Mutex::new("started"));
+    let reached = Arc::clone(&step);
+    finished_within(
+        Duration::from_secs(5),
+        "a peer waiting for a whole sync",
+        move || {
+            let at = |name| *assert_ok!("the step", reached.lock()) = name;
+            let peer = HeadlessPeer::start();
+            let mut client = assert_ok!("the client's connection", connect_at(&peer.path));
+            at("connected");
+            peer.answer_one_round_trip();
+            at("the peer waits for a sync");
+            assert_ok!("the client's requests", client.write_all(&requests));
+            at("the requests sent");
+            let held = (!hang_up).then_some(client);
+            peer.stop();
+            at("the peer stopped");
+            drop(held);
+        },
+        || {
+            format!(
+                "the last step reached: {}",
+                assert_ok!("the step", step.lock())
+            )
+        },
+    );
+}
+
+/// One Wayland request of `size` bytes to `wl_display` with `opcode`,
+/// its arguments left zero.
+fn display_request(opcode: u16, size: u16) -> Vec<u8> {
+    let mut request = DISPLAY_OBJECT.to_ne_bytes().to_vec();
+    request.extend_from_slice(&((u32::from(size) << 16) | u32::from(opcode)).to_ne_bytes());
+    request.resize(usize::from(size), 0);
+    request
+}
+
+#[test]
+fn waits_a_peer_whose_client_hangs_up_in_the_middle_of_a_sync_ends() {
+    // The sync's header alone, without its callback's id.
+    let mut partial = display_request(wl_display::REQ_SYNC_OPCODE, 12);
+    partial.truncate(8);
+    peer_waiting_for_a_sync_ends(partial, true);
+}
+
+#[test]
+fn waits_a_peer_whose_client_fills_its_peek_with_no_sync_ends() {
+    // More `wl_display.get_registry` requests than the peek holds.
+    let requests = display_request(wl_display::REQ_GET_REGISTRY_OPCODE, 12).repeat(400);
+    peer_waiting_for_a_sync_ends(requests, false);
+}
+
+#[test]
+fn waits_a_bounded_round_trip_handles_what_the_compositor_sent_back() {
+    let peer = HeadlessPeer::start();
+    let mut client = Client::connect_to_waiting(&peer.path, Duration::from_secs(10));
+    let _shm: wl_shm::WlShm = client.bind("wl_shm");
+    client.roundtrip_within(Duration::from_secs(10));
+    let formats = client.seen().shm_formats.len();
+    peer.stop();
+    drop(client);
+    assert_that(
+        &hint!("the shm formats heard by the round trip's end"),
+        &hint!("one or more"),
+        &formats,
+        |count| *count > 0,
+    );
+}
+
+/// What `binary.with_failure_report` failed with around a bounded round
+/// trip of 50 ms to a headless compositor in this thread, which never
+/// dispatches, so nothing answers it.
+#[track_caller]
+fn unanswered_round_trip_failure(binary: &mut Binary) -> String {
+    let mut headless = assert_ok!("a headless compositor", Headless::new(1));
+    let mut client = Client::connect(&mut headless);
+    panic_text(panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        binary.with_failure_report(
+            Duration::from_millis(200),
+            || "windows open: 3".to_owned(),
+            || {
+                client.roundtrip_within(Duration::from_millis(50));
+            },
+        );
+    })))
+}
+
+#[test]
+fn waits_a_bounded_round_trip_nothing_answers_fails_at_its_deadline_with_the_stderr() {
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "echo round-trip-still-here >&2; exec sleep 60"]);
+    });
+    let message = unanswered_round_trip_failure(&mut binary);
+    assert_contains!(
+        "the failure's message",
+        "the round trip waited 50ms; frames seen: 0",
+        &message
+    );
+    assert_contains!(
+        "the failure's message",
+        "the compositor still runs; its stderr:",
+        &message
+    );
+    assert_contains!("the failure's message", "round-trip-still-here", &message);
+    assert_contains!("the failure's message", "windows open: 3", &message);
+}
+
+/// What `binary.with_failure_report` failed with around a window open of
+/// 50 ms on a headless compositor that answered the client's first round
+/// trip, which brought the globals, and then stopped dispatching, so
+/// nothing answers the open's round trips.
+#[track_caller]
+fn unanswered_window_open_failure(binary: &mut Binary) -> String {
+    let peer = HeadlessPeer::start();
+    let mut client = Client::connect_to_waiting(&peer.path, Duration::from_secs(10));
+    peer.pause();
+    let message = panic_text(panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        binary.with_failure_report(
+            Duration::from_millis(200),
+            || "windows open: 0".to_owned(),
+            || {
+                let _window = client.open_drawn_window((640, 480), Duration::from_millis(50));
+            },
+        );
+    })));
+    peer.stop();
+    message
+}
+
+#[test]
+fn waits_a_window_open_nothing_answers_fails_at_its_deadline_naming_its_round_trip() {
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "echo window-open-still-here >&2; exec sleep 60"]);
+    });
+    let message = unanswered_window_open_failure(&mut binary);
+    assert_contains!(
+        "the failure's message",
+        "the window open's first round trip, for its configure, waited to the open's deadline of 50ms; frames seen: 0",
+        &message
+    );
+    assert_contains!(
+        "the failure's message",
+        "the compositor still runs; its stderr:",
+        &message
+    );
+    assert_contains!("the failure's message", "window-open-still-here", &message);
+    assert_contains!("the failure's message", "windows open: 0", &message);
 }
 
 /// A headless compositor with a socket pair taken in, and the
@@ -876,7 +1230,7 @@ fn waits_binary_connect_waiting_names_a_still_running_compositor_and_its_stderr(
     );
     assert_contains!(
         "the failure's message",
-        "had not finished after 200ms",
+        "waited 200ms for the globals",
         &message
     );
     assert_contains!("the failure's message", "connect-still-here", &message);
