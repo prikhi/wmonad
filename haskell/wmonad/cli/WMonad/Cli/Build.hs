@@ -110,7 +110,7 @@ data Layout = Layout
     compositor starts.
     -}
     , layoutFailedLog :: FilePath
-    {- ^ The build log of the last build that failed after a tool ran,
+    {- ^ The build log of the last build whose step failed or that left no WM,
     @logs\/build-error.log@ in the state folder, beside the session logs.
     The next build that succeeds removes it.
     -}

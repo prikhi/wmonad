@@ -1730,7 +1730,7 @@ without the flag. The WM then stops answering, and the compositor's
 hard deadline restarts it (section 2.4). That deadline is the backstop for
 every loop the step guard cannot stop.
 
-A build that fails after a tool ran keeps its log at a fixed path,
+A build whose step fails, or that leaves no WM, keeps its log at a fixed path,
 `$XDG_STATE_HOME/wmonad/logs/build-error.log`, beside the session logs,
 as xmonad keeps `xmonad.errors`. The front door moves the log there from
 the fresh folder, so the next build, which empties that folder, leaves
@@ -1740,9 +1740,9 @@ generation, so its log has no slot of its own.
 A log that cannot move there stays in the fresh folder, and the build's
 failure names that path. A build that succeeds but cannot remove the
 kept log still gives its WM. A folder at the kept log's path is left as
-it is, since a person or a script made it. A build that succeeds, or
-fails after a tool ran, says to move it. Each case is a warning of the
-build, and the build's own result stands.
+it is, since a person or a script made it. A build that succeeds says
+to move it. So does one whose step fails or that leaves no WM. Each
+case is a warning of the build, and the build's own result stands.
 
 The rest of this section is planned: generations with #69 and the build
 store with #68 (both M2). Today one slot, `generations/1`, holds the WM

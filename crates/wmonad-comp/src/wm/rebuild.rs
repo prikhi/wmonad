@@ -148,7 +148,8 @@ enum Heard {
     Output(io::Result<BuildOutput>),
 }
 
-/// The log path of a line that says the build failed after a tool ran.
+/// The log path of a line that says the build failed in a step, or left
+/// no WM.
 fn failed_log(line: &str) -> Option<String> {
     match read_said(line) {
         Some(Said::Result(Outcome::Failed { log, .. })) => log,
