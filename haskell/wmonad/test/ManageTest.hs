@@ -660,6 +660,7 @@ standInsAddUp = do
     leftBy <- squareBlame squareSlot
     rightBy <- squareBlame rightSlot
     let stoodIn step by slot = stoodInThrew step by slot tallSubject "arithmetic overflow"
+        opening :: Text.Text
         opening = "a window's opening"
     -- Window 2's opening, the pointer's entry and window 3's opening each
     -- run the square on @DP-1@'s two windows. Window 4's opening runs it on
