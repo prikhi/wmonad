@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output, Stdio};
 use std::time::Duration;
 
-use crate::clock::RealDeadline;
+use crate::clock::{Budget, RealDeadline};
 
 use rustix::fs::inotify;
 
@@ -94,6 +94,24 @@ impl Binary {
             folders,
             stderr_file,
         }
+    }
+
+    /// Run `program`, the compositor binary, with one headless output, as
+    /// [`spawn`](Self::spawn) does, and wait for its control socket up to
+    /// [`START_DEADLINE`], cut to what is left of `budget`. Returns the
+    /// compositor and the socket's path.
+    ///
+    /// # Panics
+    ///
+    /// As [`spawn`](Self::spawn) and [`socket`](Self::socket) do.
+    #[must_use]
+    #[track_caller]
+    pub fn headless(program: impl AsRef<OsStr>, budget: &Budget) -> (Self, PathBuf) {
+        let mut compositor = Self::spawn(program, |command| {
+            command.args(["--headless", "1"]);
+        });
+        let socket = compositor.socket(budget.up_to(START_DEADLINE));
+        (compositor, socket)
     }
 
     /// Wait up to `wait` until a socket file appears in the control folder,

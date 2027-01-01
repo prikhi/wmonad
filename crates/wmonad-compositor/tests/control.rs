@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use serde_json::json;
 use test_assert::assert_that;
-use wmonad_test_support::binary::{Binary, START_DEADLINE};
+use wmonad_test_support::binary::Binary;
 use wmonad_test_support::clock::Budget;
 use wmonad_test_support::control::Control;
 
@@ -26,11 +26,7 @@ const EXIT_WAIT: Duration = Duration::from_secs(5);
 #[test]
 fn waits_control_quit_ends_the_session_and_removes_the_socket() {
     let budget = Budget::start();
-    let mut compositor = Binary::spawn(env!("CARGO_BIN_EXE_wmonad-compositor"), |command| {
-        command.args(["--headless", "1"]);
-    });
-
-    let path = compositor.socket(budget.up_to(START_DEADLINE));
+    let (mut compositor, path) = Binary::headless(env!("CARGO_BIN_EXE_wmonad-compositor"), &budget);
     let mut control = Control::connect(&path);
     let reply = compositor.ask_waiting(
         &mut control,
