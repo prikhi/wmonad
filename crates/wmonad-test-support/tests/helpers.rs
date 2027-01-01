@@ -13,7 +13,8 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use jiff::Timestamp;
-use rustix::event::Timespec;
+use rustix::buffer::spare_capacity;
+use rustix::event::{Timespec, epoll};
 use rustix::fs::inotify::WatchFlags;
 use serde_json::json;
 use tempfile::TempDir;
@@ -21,7 +22,7 @@ use test_assert::{
     assert_contains, assert_err, assert_ok, assert_one, assert_same_elements, assert_some,
     assert_that, hint,
 };
-use wayland_client::protocol::wl_shm;
+use wayland_client::protocol::{wl_display, wl_shm};
 use wmonad_comp::clock::Clock as _;
 use wmonad_comp::headless::Headless;
 use wmonad_proto::frame;
@@ -762,22 +763,52 @@ const SYNC_OPCODE: u32 = 0;
 /// and the compositor has not read yet, hold a whole `wl_display.sync`,
 /// reading none of them. A round trip's requests end in its sync, and the
 /// client sends nothing more until its answer, so none of the requests
-/// then waiting come after it. False once the client has hung up first.
+/// then waiting come after it. False when the client hangs up before a
+/// whole sync, or when its requests fill the peek's 4096 bytes before one.
 #[track_caller]
 fn wait_for_a_whole_sync(stream: &UnixStream) -> bool {
     let mut pending = [0_u8; 4096];
+    let arrivals = assert_ok!(
+        "the epoll instance",
+        epoll::create(epoll::CreateFlags::CLOEXEC)
+    );
+    // Edge-triggered: a wait ends only when new bytes or the hang-up
+    // arrive, never for bytes that the last peek saw and that still wait.
+    // The first wait ends at once for the bytes that wait already.
+    assert_ok!(
+        "the watch on the client's requests",
+        epoll::add(
+            &arrivals,
+            stream,
+            epoll::EventData::new_u64(0),
+            epoll::EventFlags::IN | epoll::EventFlags::RDHUP | epoll::EventFlags::ET,
+        )
+    );
+    let closing = epoll::EventFlags::RDHUP | epoll::EventFlags::HUP | epoll::EventFlags::ERR;
+    let mut events = Vec::with_capacity(1);
     loop {
-        // Blocks until a byte waits; once bytes wait, it returns at once,
-        // so the loop turns only while the rest of the requests arrive.
+        events.clear();
+        assert_ok!(
+            "the wait for the client's requests",
+            epoll::wait(&arrivals, spare_capacity(&mut events), None)
+        );
+        // The event is packed, so its flags are copied out, not borrowed.
+        let hung_up = events.iter().any(|event| {
+            let flags = event.flags;
+            flags.intersects(closing)
+        });
+        // Bytes sent before a hang-up arrive before it, so this peek
+        // holds all the bytes that a client which hung up sent.
         let (count, _) = assert_ok!(
             "the peek at the client's requests",
             rustix::net::recv(stream, &mut pending, rustix::net::RecvFlags::PEEK)
         );
-        let Some(requests) = pending.get(..count).filter(|bytes| !bytes.is_empty()) else {
-            return false;
-        };
+        let requests = pending.get(..count).unwrap_or_default();
         if holds_a_whole_sync(requests) {
             return true;
+        }
+        if hung_up || count == pending.len() {
+            return false;
         }
     }
 }
@@ -838,6 +869,65 @@ fn waits_a_window_open_answered_only_once_fails_at_its_deadline_naming_its_secon
         "the window open's second round trip, for its first buffer, waited to the open's deadline of 2s",
         &message
     );
+}
+
+/// Run a [`HeadlessPeer`] told to answer one round trip, whose client
+/// sends `requests`, which hold no whole `wl_display.sync`, then hangs up
+/// when `hang_up` holds, and return once the peer's thread has ended. The
+/// peer's wait for the sync blocks, so this runs under the test's own
+/// deadline and says which step it reached.
+#[track_caller]
+fn peer_waiting_for_a_sync_ends(requests: Vec<u8>, hang_up: bool) {
+    let step: Arc<Mutex<&'static str>> = Arc::new(Mutex::new("started"));
+    let reached = Arc::clone(&step);
+    finished_within(
+        Duration::from_secs(5),
+        "a peer waiting for a whole sync",
+        move || {
+            let at = |name| *assert_ok!("the step", reached.lock()) = name;
+            let peer = HeadlessPeer::start();
+            let mut client = assert_ok!("the client's connection", connect_at(&peer.path));
+            at("connected");
+            peer.answer_one_round_trip();
+            at("the peer waits for a sync");
+            assert_ok!("the client's requests", client.write_all(&requests));
+            at("the requests sent");
+            let held = (!hang_up).then_some(client);
+            peer.stop();
+            at("the peer stopped");
+            drop(held);
+        },
+        || {
+            format!(
+                "the last step reached: {}",
+                assert_ok!("the step", step.lock())
+            )
+        },
+    );
+}
+
+/// One Wayland request of `size` bytes to `wl_display` with `opcode`,
+/// its arguments left zero.
+fn display_request(opcode: u16, size: u16) -> Vec<u8> {
+    let mut request = DISPLAY_OBJECT.to_ne_bytes().to_vec();
+    request.extend_from_slice(&((u32::from(size) << 16) | u32::from(opcode)).to_ne_bytes());
+    request.resize(usize::from(size), 0);
+    request
+}
+
+#[test]
+fn waits_a_peer_whose_client_hangs_up_in_the_middle_of_a_sync_ends() {
+    // The sync's header alone, without its callback's id.
+    let mut partial = display_request(wl_display::REQ_SYNC_OPCODE, 12);
+    partial.truncate(8);
+    peer_waiting_for_a_sync_ends(partial, true);
+}
+
+#[test]
+fn waits_a_peer_whose_client_fills_its_peek_with_no_sync_ends() {
+    // More `wl_display.get_registry` requests than the peek holds.
+    let requests = display_request(wl_display::REQ_GET_REGISTRY_OPCODE, 12).repeat(400);
+    peer_waiting_for_a_sync_ends(requests, false);
 }
 
 #[test]
