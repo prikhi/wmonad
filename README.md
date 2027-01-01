@@ -31,9 +31,10 @@ The roadmap is the project's GitHub milestones.
   nothing.
 - **Reloading is safe.** mod+q (the default key) builds your config and
   swaps it in. Your windows stay open, because they belong to the
-  compositor, not to your config. If the new config fails to build,
-  crashes, or stops answering for two seconds, wmonad goes back to the
-  last config that worked and shows you why.
+  compositor, not to your config. Today a config that fails to build
+  leaves the running one in place, and the log says why. In the design,
+  a config that crashes or stops answering for two seconds also goes
+  back to the last one that worked, and a banner shows you why.
 - **Predictable first.** The first builds draw a focus border only.
   Animations, blur, shadows and gaps are not a priority, but nothing in
   the design rules them out.
@@ -64,8 +65,9 @@ flowchart LR
 
 Splitting them is what makes reloads safe: a broken config can only take
 down the process that holds no windows. While the window manager
-restarts, the compositor keeps your windows laid out in a plain built-in
-layout. [docs/architecture.md](docs/architecture.md) has the full design.
+restarts, the compositor keeps your windows where they were. In the
+design, it lays them out in a plain built-in layout.
+[docs/architecture.md](docs/architecture.md) has the full design.
 
 ## Coming from xmonad
 
