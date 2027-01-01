@@ -116,3 +116,7 @@ needed.
 - 2026-12-22: the policy is a named choice that a config can write
   itself, and the fullscreen rule is part of the library's choices
   (#360).
+- 2027-01-01: a floating window's border follows the policy like any
+  window's, as the owner ruled on #48 (comment 8291003647). It is never
+  alone, since its layout did not place it, so it takes "alone" from no
+  tiled window. `noBorders` leaves its border alone (#48).

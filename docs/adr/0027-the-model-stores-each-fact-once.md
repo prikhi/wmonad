@@ -120,8 +120,9 @@ these facts, but it pins the build to one GHC release and adds a solver.
 - The `Order` and `Slot` types go with the code for this record. A
   tabbed group becomes a question for its own issue, with no constructor
   kept for it.
-- A floating window can give the index no rank. Then it is in no tag's
-  order and keeps its tags.
+- A floating window gives no rank to the index's group of a tag's tiled
+  windows, the ones its layout places. It keeps its tags and its rank in
+  each tag's order, so it sinks back to its place there.
 - `tagsOf` lists a window's tags in the order of their names.
 - Issue #44's reorder operations trade ranks, and its focus operations
   give a new sequence number.
@@ -140,3 +141,8 @@ these facts, but it pins the build to one GHC release and adds a solver.
   leaves a tag is the config's choice, as ADR 0015 decided (#348).
 - 2026-12-22: a stored window is placed or waiting, and only a placed one
   stores a home output and spots (ADR 0033, #365).
+- 2027-01-01: a floating window keeps its place in each tag's order, as the
+  owner ruled on #48 (comment 8291003647): "we need to track this
+  anyways for the status bars windowlist". It gives no rank to a third
+  group of the index, a tag's tiled windows, so its layout leaves it
+  out (#48).
