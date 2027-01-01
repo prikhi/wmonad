@@ -195,13 +195,15 @@ impl DmabufHandler for Comp {
 mod tests {
     use std::os::unix::ffi::OsStrExt as _;
     use std::os::unix::net::UnixStream;
+    use std::panic;
     use std::path::PathBuf;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
 
     use rustix::fs::{FileType, makedev, stat};
     use smithay::backend::allocator::{Fourcc, Modifier};
     use test_assert::{
         assert_contains, assert_err, assert_matches, assert_ok, assert_one, assert_some,
+        assert_that,
     };
     use wmonad_test_support::client::Client;
 
@@ -357,6 +359,37 @@ mod tests {
     }
 
     #[test]
+    fn warning_for_names_the_calling_test_when_no_warning_came() {
+        // nextest runs each test in a process of its own, so the hook is
+        // this test's alone.
+        let places: Arc<Mutex<Option<(String, u32)>>> = Arc::default();
+        let heard = Arc::clone(&places);
+        panic::set_hook(Box::new(move |info| {
+            if let Some(at) = info.location() {
+                *heard.lock().expect("the places") = Some((at.file().to_owned(), at.line()));
+            }
+        }));
+        let here = line!();
+        let outcome = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+            // A render node builds the default feedback, so no warning
+            // is logged and warning_for's assertion must fail.
+            drop(warning_for(Ok(PathBuf::from("/dev/null"))));
+        }));
+        let _hook = panic::take_hook();
+        let end = line!();
+        assert_err!("warning_for with no warning to take", outcome);
+        let place = places.lock().expect("the places").clone();
+        let (file, line) = assert_some!("the warning_for failure's place", place);
+        assert_eq!(file, file!(), "where the warning_for failure was");
+        assert_that!(
+            "the warning_for failure's line",
+            "a line inside this test",
+            &line,
+            |line| (here..end).contains(line)
+        );
+    }
+
+    #[test]
     fn offering_with_no_device_warns_once_with_the_reason() {
         let warning = warning_for(Err(FallbackReason::NoDevice(None)));
         assert_eq!(warning.target.as_str(), "comp.protocols.linux_dmabuf");
@@ -417,22 +450,20 @@ mod tests {
 
     #[test]
     fn offering_with_a_render_node_logs_debug_with_the_render_node_path() {
-        let record = capturing("debug", FakeClock::default(), |hub| {
+        let drafts = capturing("debug", FakeClock::default(), |hub| {
             let (_event_loop, mut session) = test_session();
             session.comp.offer_dmabuf(
                 vec![a_format(Modifier::Linear)],
                 Ok(PathBuf::from("/dev/null")),
                 Box::new(|_| true),
             );
-            assert_one!(
-                "one debug record for the default feedback",
-                at_level_with(
-                    hub,
-                    Level::Debug,
-                    "offering dmabuf at version 6, with default feedback"
-                )
+            at_level_with(
+                hub,
+                Level::Debug,
+                "offering dmabuf at version 6, with default feedback",
             )
         });
+        let record = assert_one!("one debug record for the default feedback", drafts);
         assert_eq!(
             field(&record, "path"),
             Some(&Value::Text("/dev/null".to_owned()))
