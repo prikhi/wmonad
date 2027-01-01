@@ -175,16 +175,12 @@ impl Visit for Fields {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
     use std::time::Duration;
 
     use jiff::Timestamp;
-    use tracing_subscriber::Layer as _;
-    use tracing_subscriber::layer::SubscriberExt as _;
 
-    use super::HubLayer;
     use crate::clock::Clock;
-    use crate::log::{Directives, Hub, LiveFilter};
+    use crate::log::capture::capturing;
 
     /// A clock that stands still.
     #[derive(Debug)]
@@ -203,15 +199,13 @@ mod tests {
     /// The event id of each record `body` makes under the filter `warn`,
     /// which holds back every info span but the ones that carry ids.
     fn events_under_warn(body: impl FnOnce()) -> Vec<Option<u64>> {
-        let hub = Hub::new(Still);
-        let filter = LiveFilter::new("warn".parse::<Directives>().unwrap());
-        let subscriber = tracing_subscriber::registry()
-            .with(HubLayer::new(Arc::clone(&hub)).with_filter(filter));
-        tracing::subscriber::with_default(subscriber, body);
-        hub.ring()
-            .iter()
-            .map(|record| record.draft().event)
-            .collect()
+        capturing("warn", Still, |hub| {
+            body();
+            hub.ring()
+                .iter()
+                .map(|record| record.draft().event)
+                .collect()
+        })
     }
 
     #[test]
