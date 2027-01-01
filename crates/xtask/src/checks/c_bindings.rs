@@ -329,6 +329,19 @@ mod tests {
         )
     }
 
+    /// The refusal `inverse` answers for `binding` at `version` in
+    /// `krate`.
+    fn unlisted(krate: &str, binding: &str, version: &str) -> CBindings {
+        CBindings::Unlisted {
+            krate: krate.to_owned(),
+            binding: binding.to_owned(),
+            chain: inverse(krate, &format!("{binding}@{version}"))
+                .lines()
+                .map(str::to_owned)
+                .collect(),
+        }
+    }
+
     /// A runner answering each `cargo tree` by the `-p` and `-i` it
     /// names: `forward` of the crate for a forward tree, `inverse`
     /// for an inverse tree.
@@ -548,16 +561,7 @@ mod tests {
         assert_eq!(
             found,
             [
-                CBindings::Unlisted {
-                    krate: "wmonad-comp".to_owned(),
-                    binding: "libc".to_owned(),
-                    chain: vec![
-                        "libc v0.2.192".to_owned(),
-                        "\u{251c}\u{2500}\u{2500} libc feature \"signal\"".to_owned(),
-                        "\u{2502}   \u{2514}\u{2500}\u{2500} wmonad-comp v0.0.0 (/root/crates/wmonad-comp)"
-                            .to_owned(),
-                    ],
-                },
+                unlisted("wmonad-comp", "libc", "0.2.192"),
                 CBindings::Stale {
                     krate: "wmonad-comp".to_owned(),
                     binding: "serde".to_owned(),
@@ -587,18 +591,7 @@ mod tests {
         let dir = root_with(DATA_TOML);
         let runner = cargo();
         let found = assert_ok!("the run", run_at(dir.path(), &runner));
-        assert_eq!(
-            found,
-            [CBindings::Unlisted {
-                krate: "wmonad-comp".to_owned(),
-                binding: "nix".to_owned(),
-                chain: vec![
-                    "nix v0.31.4".to_owned(),
-                    "\u{251c}\u{2500}\u{2500} nix feature \"signal\"".to_owned(),
-                    "\u{2502}   \u{2514}\u{2500}\u{2500} wmonad-comp v0.0.0 (/root/crates/wmonad-comp)".to_owned(),
-                ],
-            }]
-        );
+        assert_eq!(found, [unlisted("wmonad-comp", "nix", "0.31.4")]);
         // The backend is skipped by name: its tree is never asked for.
         assert!(
             runner
@@ -672,24 +665,8 @@ mod tests {
         assert_eq!(
             found,
             [
-                CBindings::Unlisted {
-                    krate: "wmonad-comp".to_owned(),
-                    binding: "nix".to_owned(),
-                    chain: vec![
-                        "nix v0.23.2".to_owned(),
-                        "\u{251c}\u{2500}\u{2500} nix feature \"signal\"".to_owned(),
-                        "\u{2502}   \u{2514}\u{2500}\u{2500} wmonad-comp v0.0.0 (/root/crates/wmonad-comp)".to_owned(),
-                    ],
-                },
-                CBindings::Unlisted {
-                    krate: "wmonad-comp".to_owned(),
-                    binding: "nix".to_owned(),
-                    chain: vec![
-                        "nix v0.31.4".to_owned(),
-                        "\u{251c}\u{2500}\u{2500} nix feature \"signal\"".to_owned(),
-                        "\u{2502}   \u{2514}\u{2500}\u{2500} wmonad-comp v0.0.0 (/root/crates/wmonad-comp)".to_owned(),
-                    ],
-                },
+                unlisted("wmonad-comp", "nix", "0.23.2"),
+                unlisted("wmonad-comp", "nix", "0.31.4"),
             ]
         );
         assert!(
