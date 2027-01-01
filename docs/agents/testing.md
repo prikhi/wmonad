@@ -17,7 +17,7 @@ truth.
 | the examples in Rust doc comments, `compile_fail` ones included | pre-push, CI |
 | the real compositor with a fake WM and test clients in one process | CI             |
 | the compositor binary nested on Xvfb and on its own headless compositor, with Mesa's software renderer, a fake WM and a test client | CI |
-| the M0 demo with the real front door, the example config and foot, in its own Nix check (`wmonad-demo-m0`) | CI |
+| the M0 demo with the real front door, the example config and foot, and `wmonad msg` against the real compositor binary, each in its own Nix check (`wmonad-demo-m0`, `wmonad-msg-real`) | CI |
 | pixel goldens from the CPU renderer at scale 1 and 2         | CI             |
 | fakes of logind, libseat, journald and the display manager, with wmonad's calls asserted | CI |
 
@@ -136,9 +136,9 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
 - Tests read logs and diagnostics as typed records through the shared
   capture, never by parsing rendered output.
 - A test that can time out reports how far it got. It records its progress,
-  such as bytes moved or steps reached. It fails at its own deadline,
-  before the harness timeout, with that progress in the message. That
-  deadline is the one use of the real clock a test may make.
+  such as bytes moved or steps reached. It fails at its own deadline, before
+  the harness timeout, with that progress in the message. Only that deadline,
+  and timed production code as the fake-clock rule says, use the real clock.
 - Update goldens and snapshots only through their review command
   (`cargo insta review`, the tasty golden accept flag), and read the diff
   before you commit it.

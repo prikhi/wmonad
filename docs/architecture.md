@@ -434,8 +434,9 @@ wmonad/
     check-engine-test-support/
                             the checks' shared test support (dev only)
   checks/                   the checks' data: ast-grep and hlint rules, the
-                            unsafe-crates allow list, the test budgets,
-                            and the scripts copies and test-checks
+                            unsafe-crates and c-bindings allow lists, the
+                            banned-call locations, the test budgets, and
+                            the scripts copies and test-checks
   cabal.project .hlint.yaml
   haskell/
     wmonad/                 Hackage package: library WMonad.*, private
@@ -1126,11 +1127,12 @@ config code, never counted, and the WM goes on.
 
 The step timer, the `StepTimer` effect, is the WM's one clock: the WM's
 times come from the compositor. Its IO interpreter is the one place the
-WM waits on real time. A test runs every step as a step of a number it
-knows, and throws that step's `StepTimeout` itself, so no test waits on
-a clock. That the exception stops a loop that does not allocate, in code
-built with `-fno-omit-yields`, is GHC's behavior, which a spike showed
-and no test repeats.
+WM waits on real time. The guard's tests run every step as a step of a
+number they know, and throw that step's `StepTimeout` themselves. One
+test, `timerStopsLoop` in `RunTest`, runs the real step timer on a step
+that never ends, where nothing races it. That the exception stops a loop
+that does not allocate, in code built with `-fno-omit-yields`, is GHC's
+behavior, which a spike showed and no test repeats.
 
 A subject is a layout or a named choice, by its name, and a choice also
 by its kind, since two kinds may share a name. It is a closed sum type,
