@@ -99,6 +99,37 @@ impl Running {
         self.exited()
     }
 
+    /// Wait up to `wait` for the child to exit and return what it wrote
+    /// on stdout and stderr. Its pipes are read only once it exits, so
+    /// it suits a child that writes less than a pipe holds (pipe(7):
+    /// 65536 bytes by default): a longer write blocks it until the
+    /// deadline. A descendant still holding the child's stdout or
+    /// stderr keeps the wait open past the deadline: `kill` reaches
+    /// only the direct child, and the pipes are read to their end.
+    ///
+    /// # Panics
+    ///
+    /// When the child was already waited for, when the child is still
+    /// running at the deadline, after ending it and naming what it
+    /// wrote, or when the wait cannot be made.
+    #[track_caller]
+    pub fn output_within(&mut self, wait: Duration) -> Output {
+        assert!(self.0.is_some(), "the child was already waited for");
+        if self.exited_within(wait).is_some() {
+            let child = self.0.take().expect("the child that exited");
+            return child.wait_with_output().expect("wait for the child");
+        }
+        // `exited_within` says none only while the child still runs.
+        let mut child = self.0.take().expect("the child still running");
+        child.kill().ok();
+        let output = child.wait_with_output().expect("wait for the ended child");
+        panic!(
+            "the child did not exit within {wait:?}; its stdout: {:?}, its stderr: {:?}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+    }
+
     /// Send `signal` to the child.
     ///
     /// # Errors
