@@ -196,8 +196,13 @@ pub(crate) enum BannedCallLocationsError {
     #[error(transparent)]
     Read(#[from] ReadError),
     /// A file is not TOML, or not in the shape this check reads.
-    #[error(transparent)]
-    Toml(#[from] files::TomlError),
+    #[error("{path} is not TOML: {source}", path = .path.display())]
+    Toml {
+        /// The file.
+        path: PathBuf,
+        /// What the parser said.
+        source: toml::de::Error,
+    },
     /// The data file holds no ban.
     #[error("{DATA_FILE} has no ban")]
     EmptyBans,
@@ -341,10 +346,11 @@ pub(crate) fn run(root: &Path) -> Result<Vec<BannedCallLocations>, BannedCallLoc
 
 /// The bans of the data file, with each file's line in it.
 fn parse_bans(text: &str) -> Result<Vec<Ban>, BannedCallLocationsError> {
-    let parsed: DataFile = toml::from_str(text).map_err(|source| files::TomlError::Parse {
-        path: PathBuf::from(DATA_FILE),
-        source,
-    })?;
+    let parsed: DataFile =
+        toml::from_str(text).map_err(|source| BannedCallLocationsError::Toml {
+            path: PathBuf::from(DATA_FILE),
+            source,
+        })?;
     if parsed.ban.is_empty() {
         return Err(BannedCallLocationsError::EmptyBans);
     }
@@ -384,10 +390,11 @@ fn parse_bans(text: &str) -> Result<Vec<Ban>, BannedCallLocationsError> {
 
 /// The `disallowed-methods` entries of `clippy.toml`, with each line.
 fn parse_clippy(text: &str) -> Result<Vec<ClippyBan>, BannedCallLocationsError> {
-    let parsed: ClippyFile = toml::from_str(text).map_err(|source| files::TomlError::Parse {
-        path: PathBuf::from(CLIPPY_FILE),
-        source,
-    })?;
+    let parsed: ClippyFile =
+        toml::from_str(text).map_err(|source| BannedCallLocationsError::Toml {
+            path: PathBuf::from(CLIPPY_FILE),
+            source,
+        })?;
     let mut entries = Vec::new();
     for spanned in parsed.methods {
         let line = line_of(text, spanned.span().start);
@@ -1126,7 +1133,7 @@ mod tests {
             "the run with a data file without bans",
             refusals(&clippy(), "", &[])
         );
-        assert_matches!("the error", err, BannedCallLocationsError::Toml(_));
+        assert_matches!("the error", err, BannedCallLocationsError::Toml { .. });
         let empty = assert_err!(
             "the run with a data file with an empty ban list",
             refusals(&clippy(), "ban = []\n", &[])
@@ -1140,7 +1147,7 @@ mod tests {
             "the run with an unknown top-level key",
             refusals(&clippy(), &format!("extra = 1\n{}", data()), &[])
         );
-        assert_matches!("the error", err, BannedCallLocationsError::Toml(_));
+        assert_matches!("the error", err, BannedCallLocationsError::Toml { .. });
         let err2 = assert_err!(
             "the run with an unknown key in a ban",
             refusals(
@@ -1149,7 +1156,7 @@ mod tests {
                 &[]
             )
         );
-        assert_matches!("the error", err2, BannedCallLocationsError::Toml(_));
+        assert_matches!("the error", err2, BannedCallLocationsError::Toml { .. });
     }
 
     #[test]
@@ -1165,7 +1172,7 @@ mod tests {
                 &[]
             )
         );
-        assert_matches!("the error", err, BannedCallLocationsError::Toml(_));
+        assert_matches!("the error", err, BannedCallLocationsError::Toml { .. });
     }
 
     #[test]
