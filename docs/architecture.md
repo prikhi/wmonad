@@ -190,6 +190,13 @@ a socket gets its answer at once. The order is fixed, not a config
 value: only the event loop answers the sockets (#694). A nested start
 that hangs on its host has no socket yet.
 
+While the window opens, `wmonad msg` cannot find the starting session,
+since its control socket does not exist yet. With no other session
+running, `wmonad msg` says that no running session was found and to
+start one with `wmonad --nested`. With one other session running, it
+talks to that session instead. Run `wmonad msg` once the window is
+open.
+
 ### 2.3 What survives a mod+q
 
 mod+q restarts only the WM process. Everything the compositor holds

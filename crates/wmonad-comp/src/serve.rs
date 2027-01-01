@@ -72,9 +72,10 @@ pub(crate) struct Served {
 /// (`docs/architecture.md`). A failure of the Wayland socket or the
 /// display becomes the backend's error through `wayland`.
 ///
-/// Call it last before [`run`], after the backend's slow setup, such as
-/// a window and its renderer: a client that sees a socket connects at
-/// once, and only the running loop answers it.
+/// Call it after the backend's slow setup, such as a window and its
+/// renderer: a client that sees a socket connects at once, and only the
+/// running loop answers it. Between it and [`run`], a backend only adds
+/// sources to the loop, such as its frame timers.
 pub(crate) fn serve<E: From<BackendError>, S>(
     handle: &LoopHandle<'static, Session>,
     session: &mut Session,
