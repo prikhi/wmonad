@@ -133,10 +133,12 @@ can interrupt a loop that does not allocate.
   soft deadline of 100 ms stays above both. Each attempt at a step has a
   budget of its own, though. A step runs again once for each code that
   throws in it. So it can take its number of attempts times the budget,
-  and three attempts take it past that deadline. A step that runs past
-  the budget takes that one budget, then one attempt with the stock
-  config, which runs only the library's code. So it stays near one
-  budget, under the deadline.
+  and three attempts take it past that deadline. A step whose layout or
+  choice runs past the budget takes that one budget, then one attempt
+  with the stock config, which runs only the library's code. So it stays
+  near one budget, under the deadline. A step that runs past the budget
+  outside config code can run past it again in that attempt, and then
+  takes two budgets.
 - Not measured: no real config has run under the guard yet, and both
   budgets are config values. Tripwire: an event of a real config that
   ran the stock config for its time budget, or a ring that drops
