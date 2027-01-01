@@ -207,7 +207,8 @@ fn two_frames_count_refreshes_apart(client: &mut Client, window: &DrawnWindow, b
 
 /// Open the nested compositor on `host` with this binary as its WM, open
 /// windows one at a time, and check from its session log that the WM's
-/// answers were read between frames and that it drew. Every wait with a
+/// answers were read between frames and that it drew, and that two more
+/// frames of the last window count refreshes apart. Every wait with a
 /// deadline draws from `budget`. The round trips after the connection
 /// have no deadline.
 fn reads_the_wm_answer_between_frames(mut host: Host, budget: &Budget) {
@@ -258,6 +259,13 @@ fn reads_the_wm_answer_between_frames(mut host: Host, budget: &Budget) {
     client.wait_until(budget.up_to(WAIT), |seen| seen.frames >= WINDOWS);
     let frames = client.seen().frames;
     let window = assert_some(&hint!("the last window"), last);
+    // The two frames below draw without the trace, so their quick draws
+    // stay out of the draw times checked against the cycles below.
+    let quiet = json!({"request": "log-level", "set": "comp.wm.cycle=debug,comp.nested=info"});
+    assert_eq!(
+        ask(&mut compositor, &host, budget, &mut control, &quiet)["reply"],
+        "log-level"
+    );
     two_frames_count_refreshes_apart(&mut client, &window, budget);
     host.holds_the_nested_window(budget);
     assert_eq!(
