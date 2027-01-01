@@ -1092,7 +1092,9 @@ Around the core sits a small IO shell. It works like this:
    step runs again with that slot's stand-in added too. Each slot is added
    once, so a step runs at most once more for each slot it reaches. Each
    run of a step, the reruns with stand-ins included, gets a step budget
-   of its own, so a step can take its number of runs times the budget. Any
+   of its own. So does the forcing of the text of the error that a run
+   throws. So a run that throws can take twice the budget, and a step can
+   take its number of runs times twice the budget. Any
    other step that throws or passes its budget is discarded instead of
    half-applied, with an error diagnostic that names the step in the
    cycle's answer. So is a step whose run fails in a stand-in's own code,
