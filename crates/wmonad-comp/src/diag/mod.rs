@@ -11,7 +11,8 @@
 //! The ring keeps at most [`RING_DIAGNOSTICS`]. It drops the oldest and
 //! counts each drop. Two diagnostics are the same when their code,
 //! location and subject agree: a repeat within [`REPEAT_WINDOW`] of the
-//! first one bumps that one's count instead of adding another. Each
+//! first one bumps that one's count instead of adding another, and the
+//! entry shows the repeat's texts, the newest. Each
 //! diagnostic, a repeat included, also writes one log record at its
 //! severity, with the rendered code in its `code` field
 //! (`docs/agents/logging.md`).
@@ -31,8 +32,8 @@ use tracing::{error, warn};
 use wmonad_proto::generated::diagnostics::{Code, Diagnostic, Severity};
 
 pub use own::{
-    build_did_not_start, build_excerpt, build_failed, build_no_result, hello_refused, restart_next,
-    shown_path, wm_did_not_start, wm_ended, wm_exited,
+    BuildOutput, build_did_not_start, build_excerpt, build_failed, build_no_result, hello_refused,
+    restart_next, shown_path, wm_did_not_start, wm_ended, wm_exited,
 };
 
 use crate::clock::Clock;
@@ -119,8 +120,9 @@ impl DiagnosticRing {
 
     /// Keep `diagnostic`, and write its log record. A repeat within
     /// [`REPEAT_WINDOW`] of the same diagnostic's first coming bumps that
-    /// one's count. Any other is kept as the newest, and a full ring drops
-    /// its oldest to make room.
+    /// one's count, and that one's texts become the repeat's: what went
+    /// wrong, what to do next and the tool's output. Any other is kept as
+    /// the newest, and a full ring drops its oldest to make room.
     pub fn raise(&mut self, mut diagnostic: Diagnostic) {
         cap_texts(&mut diagnostic);
         log_record(&diagnostic);
@@ -133,6 +135,11 @@ impl DiagnosticRing {
             .filter(|kept| now.saturating_sub(kept.first) < REPEAT_WINDOW);
         if let Some(kept) = repeat {
             kept.count = kept.count.saturating_add(1);
+            // The entry keeps its place and its first time, and says what
+            // the newest repeat says.
+            kept.diagnostic.what = diagnostic.what;
+            kept.diagnostic.next = diagnostic.next;
+            kept.diagnostic.output = diagnostic.output;
             return;
         }
         if self.kept.len() >= self.cap.get() {
@@ -185,10 +192,15 @@ pub(crate) const fn escaped_len(c: char) -> usize {
     }
 }
 
+/// The bytes `text` takes once JSON escapes it.
+pub(crate) fn escaped(text: &str) -> usize {
+    text.chars().map(escaped_len).sum()
+}
+
 /// Cut `text` to whole characters, so that it takes at most [`TEXT_CAP`]
 /// bytes once JSON escapes it, [`CUT_MARKER`] included when it is cut.
 pub fn cut_escaped(text: &mut String) {
-    if text.chars().map(escaped_len).sum::<usize>() <= TEXT_CAP {
+    if escaped(text) <= TEXT_CAP {
         return;
     }
     let room = TEXT_CAP - CUT_MARKER.len();

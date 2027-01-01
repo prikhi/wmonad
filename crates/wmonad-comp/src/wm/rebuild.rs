@@ -29,7 +29,7 @@
 use std::cell::RefCell;
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -49,7 +49,7 @@ use wmonad_proto::generated::diagnostics::Diagnostic;
 use super::start::{kill_and_reap, pidfd_of, when_exited};
 use super::supervisor::WmCommand;
 use crate::chords::BusyPolicy;
-use crate::diag;
+use crate::diag::{self, BuildOutput};
 use crate::log::MESSAGE_MAX;
 
 /// The longest line of the build's output that is kept, the log hub's cap
@@ -60,9 +60,9 @@ const LINE_MAX: usize = MESSAGE_MAX;
 /// How many lines may wait for the event loop before the reader waits.
 const LINES_IN_FLIGHT: usize = 64;
 
-/// The most bytes of a failed build's log that the reader reads: past
-/// the log record's cap on a field, with room for an excerpt from a first
-/// error that comes late.
+/// The most bytes of a failed build's log that the reader reads of its
+/// start, and again of its end: past the log record's cap on a field,
+/// with room for an excerpt from a first error that comes late.
 const LOG_READ_MAX: u64 = 1024 * 1024;
 
 /// One line of `wmonad build --json`.
@@ -144,7 +144,7 @@ enum Heard {
     Line(String),
     /// The build log that a `failed` line named, as read, or why it could
     /// not be.
-    Output(io::Result<String>),
+    Output(io::Result<BuildOutput>),
 }
 
 /// The log path of a line that says the build failed after a tool ran.
@@ -155,14 +155,39 @@ fn failed_log(line: &str) -> Option<String> {
     }
 }
 
-/// The first [`LOG_READ_MAX`] bytes of the build log at `path`, with a
-/// byte that is not UTF-8 as U+FFFD.
-fn read_log(path: &str) -> io::Result<String> {
-    let mut bytes = Vec::new();
-    File::open(path)?
-        .take(LOG_READ_MAX)
-        .read_to_end(&mut bytes)?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+/// The build log at `path`, as the reader reads it: its first
+/// [`LOG_READ_MAX`] bytes, and, when it is longer, its last ones from the
+/// first whole line among them, or all of them when no line starts among
+/// them, but none the first read read. A byte that
+/// is not UTF-8 shows as U+FFFD.
+fn read_log(path: &str) -> io::Result<BuildOutput> {
+    let mut file = File::open(path)?;
+    let mut head = Vec::new();
+    (&mut file).take(LOG_READ_MAX).read_to_end(&mut head)?;
+    let length = file.metadata()?.len();
+    if length <= LOG_READ_MAX {
+        return Ok(BuildOutput::whole(
+            String::from_utf8_lossy(&head).into_owned(),
+        ));
+    }
+    // From the byte before the end's first, to see whether a line starts
+    // there.
+    let start = length.saturating_sub(LOG_READ_MAX).max(LOG_READ_MAX);
+    file.seek(SeekFrom::Start(start - 1))?;
+    let mut tail = Vec::new();
+    file.take(LOG_READ_MAX + 1).read_to_end(&mut tail)?;
+    // The end's lines start after the first newline, unless none ends.
+    let whole_lines = tail
+        .iter()
+        .position(|byte| *byte == b'\n')
+        .and_then(|newline| tail.get(newline + 1..))
+        .filter(|rest| !rest.is_empty())
+        .or_else(|| tail.get(1..))
+        .unwrap_or(&tail);
+    Ok(BuildOutput {
+        head: String::from_utf8_lossy(&head).into_owned(),
+        tail: Some(String::from_utf8_lossy(whole_lines).into_owned()),
+    })
 }
 
 /// Read one line of the build's output, or none when it is no JSON line
@@ -271,7 +296,7 @@ struct Running {
     outcome: Option<Outcome>,
     /// The build log that its `failed` result named, once the reader read
     /// it.
-    output: Option<io::Result<String>>,
+    output: Option<io::Result<BuildOutput>>,
     /// Whether it is reaped, and how it exited.
     reap: Reap,
     /// Whether its pipe is closed and every line read.
@@ -620,7 +645,7 @@ fn end_of(ended: Running, home: Option<&std::ffi::OsStr>) -> Option<BuildEnd> {
                 failure = failure.word(),
                 said = %message,
                 log,
-                output,
+                output = output.as_ref().map(|output| output.head.as_str()),
                 unread,
                 "the config's build failed; the WM keeps running"
             );
@@ -629,7 +654,7 @@ fn end_of(ended: Running, home: Option<&std::ffi::OsStr>) -> Option<BuildEnd> {
                 failure,
                 &message,
                 shown.as_deref(),
-                output.as_deref(),
+                output.as_ref(),
             )))
         }
         None => {
@@ -760,6 +785,85 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].len(), LINE_MAX);
         assert_eq!(lines[1], "next");
+    }
+
+    /// The build log `read_log` reads of a file holding `bytes`.
+    fn read_of(bytes: &[u8]) -> BuildOutput {
+        let folder = tempfile::tempdir().expect("a folder for the log");
+        let path = folder.path().join("build-error.log");
+        std::fs::write(&path, bytes).expect("write the log");
+        read_log(path.to_str().expect("a UTF-8 path")).expect("read the log")
+    }
+
+    #[test]
+    fn a_short_log_reads_whole() {
+        assert_eq!(
+            read_of(b"one\ntwo\n"),
+            BuildOutput::whole("one\ntwo\n".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_long_log_reads_its_start_and_its_end_from_a_whole_line() {
+        let max = usize::try_from(LOG_READ_MAX).expect("a size");
+        let mut bytes = vec![b'a'; max];
+        bytes.extend_from_slice(b"bb\n");
+        let lines: Vec<u8> = (0..max / 8).flat_map(|_| *b"1234567\n").collect();
+        bytes.extend_from_slice(&lines);
+        bytes.extend_from_slice(b"the end\n");
+        let read = read_of(&bytes);
+        assert_eq!(read.head.len(), max);
+        let tail = read.tail.expect("the log's end");
+        // The end's read begins inside a line, which it leaves out.
+        assert!(
+            tail.starts_with("1234567\n"),
+            "the end starts at a whole line"
+        );
+        assert!(tail.ends_with("1234567\nthe end\n"), "the end is the log's");
+        assert_eq!(tail.len() % 8, 0, "whole lines only");
+        assert!(tail.len() <= max, "at most one read");
+    }
+
+    #[test]
+    fn a_log_under_two_reads_reads_its_end_after_its_start() {
+        let max = usize::try_from(LOG_READ_MAX).expect("a size");
+        let lines: Vec<u8> = (0..max * 3 / 2 / 8)
+            .flat_map(|n| format!("{:07}\n", n % 10_000_000).into_bytes())
+            .collect();
+        let read = read_of(&lines);
+        let last_of_head = read.head.lines().last().expect("a line of the start");
+        let first_of_tail = read
+            .tail
+            .as_deref()
+            .and_then(|tail| tail.lines().next())
+            .expect("a line of the end");
+        // The end's read starts where the start's stopped, inside a line.
+        let number = |line: &str| line.parse::<usize>().expect("a numbered line");
+        assert_eq!(number(first_of_tail), number(last_of_head) + 1);
+    }
+
+    #[test]
+    fn a_last_line_longer_than_one_read_gives_its_end_read() {
+        let max = usize::try_from(LOG_READ_MAX).expect("a size");
+        let mut bytes = vec![b'a'; max];
+        bytes.extend(std::iter::repeat_n(b'b', max + 10));
+        bytes.push(b'\n');
+        let read = read_of(&bytes);
+        // The one line has no start in the read: its end is kept, and no
+        // byte of the read before it.
+        let tail = read.tail.expect("the log's end");
+        assert_eq!(tail.len(), max);
+        assert!(tail.ends_with("bb\n"), "the line's end");
+        assert!(!tail.contains('a'), "no byte of the start's read");
+    }
+
+    #[test]
+    fn a_log_just_past_one_read_reads_no_byte_twice() {
+        let max = usize::try_from(LOG_READ_MAX).expect("a size");
+        let mut bytes = vec![b'a'; max - 1];
+        bytes.extend_from_slice(b"\nlast line\n");
+        let read = read_of(&bytes);
+        assert_eq!(read.tail.as_deref(), Some("last line\n"));
     }
 
     #[test]

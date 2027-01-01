@@ -8,7 +8,7 @@ use std::process::ExitStatus;
 use wmonad_proto::generated::diagnostics::{Code, Diagnostic, Severity};
 use wmonad_proto::generated::log::LogLocation;
 
-use super::{CUT_MARKER, TEXT_CAP, cut_escaped, escaped_len};
+use super::{CUT_MARKER, TEXT_CAP, cut_escaped, escaped, escaped_len};
 use crate::wm::rebuild::BuildFailure;
 use crate::wm::supervisor::{NotStarted, RestartPolicy};
 
@@ -94,15 +94,15 @@ pub fn restart_next(policy: RestartPolicy) -> String {
 /// its `failure`, with the front door's `message`.
 ///
 /// When a tool ran, `log` is the kept build log's path as the user reads
-/// it, and `output` what the log holds: the diagnostic names the path and
-/// carries an excerpt of the output from its first GHC error, at that
-/// error's place.
+/// it, and `output` what was read of the log: the diagnostic names the
+/// path and carries the excerpt [`BuildOutput::excerpt`] gives, at its
+/// first GHC error's place.
 #[must_use]
 pub fn build_failed(
     failure: BuildFailure,
     message: &str,
     log: Option<&str>,
-    output: Option<&str>,
+    output: Option<&BuildOutput>,
 ) -> Diagnostic {
     let (code, what, next) = match failure {
         BuildFailure::StepFailed => (
@@ -131,7 +131,7 @@ pub fn build_failed(
         |log| format!("{next} The build's whole output is in {log}."),
     );
     let (excerpt, location) = output.map_or((None, None), |output| {
-        let (excerpt, location) = build_excerpt(output);
+        let (excerpt, location) = output.excerpt();
         (
             Some(excerpt).filter(|excerpt| !excerpt.is_empty()),
             location,
@@ -204,6 +204,56 @@ pub fn shown_path(path: &str, home: Option<&OsStr>) -> String {
 /// What marks a line where GHC begins an error: `FILE:LINE:COL: error:`.
 const GHC_ERROR: &str = ": error:";
 
+/// What the compositor read of a failed build's log: its start, and its
+/// end when the log is longer than one read of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildOutput {
+    /// The log's first bytes, the whole log when it is short.
+    pub head: String,
+    /// The log's last bytes, from a whole line, when the log is longer
+    /// than the head.
+    pub tail: Option<String>,
+}
+
+impl BuildOutput {
+    /// A log read whole.
+    #[must_use]
+    pub const fn whole(text: String) -> Self {
+        Self {
+            head: text,
+            tail: None,
+        }
+    }
+
+    /// The excerpt of the output that a diagnostic carries, and the place
+    /// of its first GHC error, as [`build_excerpt`] gives them. The first
+    /// error is looked for in the head, then in the tail, and a log with no
+    /// GHC error gives the tail's last lines.
+    #[must_use]
+    pub fn excerpt(&self) -> (String, Option<LogLocation>) {
+        let head: Vec<&str> = self.head.lines().collect();
+        if let Some(excerpt) = from_first_error(&head) {
+            return excerpt;
+        }
+        let tail: Vec<&str> = self
+            .tail
+            .as_deref()
+            .map_or_default(|tail| tail.lines().collect());
+        let last = if self.tail.is_some() { &tail } else { &head };
+        from_first_error(last).unwrap_or_else(|| (lines_that_fit(last, End::Head), None))
+    }
+}
+
+/// The excerpt from the first GHC error of `lines`, and its place, if
+/// the lines hold one.
+fn from_first_error(lines: &[&str]) -> Option<(String, Option<LogLocation>)> {
+    let first = lines.iter().position(|line| is_ghc_error(line))?;
+    Some((
+        lines_that_fit(lines.get(first..).unwrap_or_default(), End::Tail),
+        lines.get(first).and_then(|line| error_place(line)),
+    ))
+}
+
 /// The excerpt of a build's `output` that a diagnostic carries, and the
 /// place of its first GHC error, if GHC named one.
 ///
@@ -212,22 +262,11 @@ const GHC_ERROR: &str = ": error:";
 /// keeps whole lines: the first error stays whole where it fits. Output
 /// with no GHC error keeps its last lines, since a tool says why it failed
 /// last. A cut excerpt shows [`CUT_MARKER`] on a line of its own where its
-/// lines were cut.
+/// lines were cut. A last line longer than the cut keeps its end, with the
+/// marker at its front.
 #[must_use]
 pub fn build_excerpt(output: &str) -> (String, Option<LogLocation>) {
-    let lines: Vec<&str> = output.lines().collect();
-    lines
-        .iter()
-        .position(|line| is_ghc_error(line))
-        .map_or_else(
-            || (lines_that_fit(&lines, End::Head), None),
-            |first| {
-                (
-                    lines_that_fit(&lines[first..], End::Tail),
-                    error_place(lines[first]),
-                )
-            },
-        )
+    BuildOutput::whole(output.to_owned()).excerpt()
 }
 
 /// Which end of the lines an excerpt cuts.
@@ -261,15 +300,11 @@ fn error_place(error: &str) -> Option<LogLocation> {
     })
 }
 
-/// The bytes `text` takes once JSON escapes it.
-fn escaped(text: &str) -> usize {
-    text.chars().map(escaped_len).sum()
-}
-
 /// `lines` joined by newlines when they fit [`TEXT_CAP`] escaped bytes.
 /// Else the whole lines from the end that is kept that fit with
-/// [`CUT_MARKER`] on a line of its own at `cut`, or, when not even one
-/// line fits, the text cut at a character, its start kept.
+/// [`CUT_MARKER`] on a line of its own at `cut`. When not even one line
+/// fits, the one line next to the cut is cut at a character: the first
+/// line keeps its start, the last its end.
 fn lines_that_fit(lines: &[&str], cut: End) -> String {
     let whole = lines.join("\n");
     if escaped(&whole) <= TEXT_CAP {
@@ -293,12 +328,34 @@ fn lines_that_fit(lines: &[&str], cut: End) -> String {
         kept += 1;
     }
     if kept == 0 {
-        let mut text = whole;
-        cut_escaped(&mut text);
-        return text;
+        return match cut {
+            End::Tail => {
+                let mut text = whole;
+                cut_escaped(&mut text);
+                text
+            }
+            End::Head => end_that_fits(lines.last().copied().unwrap_or_default()),
+        };
     }
     match cut {
         End::Tail => format!("{}\n{CUT_MARKER}", lines[..kept].join("\n")),
         End::Head => format!("{CUT_MARKER}\n{}", lines[lines.len() - kept..].join("\n")),
     }
+}
+
+/// The end of `text` that fits [`TEXT_CAP`] escaped bytes, whole
+/// characters, after [`CUT_MARKER`].
+fn end_that_fits(text: &str) -> String {
+    let room = TEXT_CAP - escaped(CUT_MARKER);
+    let mut taken = 0;
+    let mut start = text.len();
+    for (at, c) in text.char_indices().rev() {
+        let len = escaped_len(c);
+        if taken + len > room {
+            break;
+        }
+        taken += len;
+        start = at;
+    }
+    format!("{CUT_MARKER}{}", text.get(start..).unwrap_or_default())
 }

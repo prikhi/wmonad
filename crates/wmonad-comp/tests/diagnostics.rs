@@ -13,7 +13,7 @@ use proptest::prelude::*;
 use test_assert::{assert_contains, assert_ends_with, assert_starts_with};
 use wmonad_comp::clock::Clock;
 use wmonad_comp::diag::{
-    CUT_MARKER, DiagnosticRing, Kept, REPEAT_WINDOW, RING_DIAGNOSTICS, TEXT_CAP,
+    BuildOutput, CUT_MARKER, DiagnosticRing, Kept, REPEAT_WINDOW, RING_DIAGNOSTICS, TEXT_CAP,
     build_did_not_start, build_excerpt, build_failed, build_no_result, cut_escaped, render_code,
     restart_next, shown_path,
 };
@@ -111,17 +111,47 @@ fn a_repeat_within_30_s_bumps_the_first_ones_count_and_one_after_is_new() {
 }
 
 #[test]
-fn a_repeat_keeps_the_first_ones_text_and_place() {
-    let (mut ring, _clock) = ring(RING_DIAGNOSTICS);
+fn a_repeat_keeps_the_first_ones_place_and_time_and_shows_the_newest_text() {
+    let (mut ring, clock) = ring(RING_DIAGNOSTICS);
     ring.raise(about(Code::StepThrew, "a"));
     ring.raise(about(Code::StepThrew, "b"));
+    clock.advance(Duration::from_secs(5));
     let mut reworded = about(Code::StepThrew, "a");
     reworded.what = "said otherwise".to_owned();
-    ring.raise(reworded);
+    reworded.next = "do otherwise".to_owned();
+    reworded.output = Some("the tool said otherwise".to_owned());
+    ring.raise(reworded.clone());
     let kept: Vec<&Kept> = ring.kept().collect();
     assert_eq!(kept.len(), 2, "the diagnostics kept");
-    assert_eq!(kept[0].diagnostic, about(Code::StepThrew, "a"));
-    assert_eq!(kept[0].count, 2);
+    // The first one's entry, in its place and with its first time, says
+    // what the repeat says.
+    assert_eq!(kept[0].diagnostic, reworded);
+    assert_eq!((kept[0].count, kept[0].first), (2, Duration::ZERO));
+    assert_eq!(kept[1].diagnostic, about(Code::StepThrew, "b"));
+}
+
+#[test]
+fn a_second_build_error_at_one_place_within_30_s_shows_its_own_output() {
+    let (mut ring, _clock) = ring(RING_DIAGNOSTICS);
+    let log = |error: &str| format!("wmonad.hs:3:1: error: [GHC-88464]\n    {error}\n");
+    let first = build_failed(
+        BuildFailure::StepFailed,
+        "ghc failed.",
+        None,
+        Some(&BuildOutput::whole(log("Variable not in scope: tal"))),
+    );
+    let second = build_failed(
+        BuildFailure::StepFailed,
+        "ghc failed again.",
+        None,
+        Some(&BuildOutput::whole(log("Couldn't match type"))),
+    );
+    assert_eq!(first.location, second.location, "one place");
+    ring.raise(first);
+    ring.raise(second.clone());
+    let kept: Vec<&Kept> = ring.kept().collect();
+    assert_eq!(kept.len(), 1, "the diagnostics kept");
+    assert_eq!((&kept[0].diagnostic, kept[0].count), (&second, 2));
 }
 
 #[test]
@@ -404,6 +434,53 @@ fn output_with_no_ghc_error_keeps_its_last_lines() {
 }
 
 #[test]
+fn a_last_line_longer_than_the_cut_keeps_its_end_with_the_marker_in_front() {
+    let log = format!(
+        "first line\nsecond line\nThe real reason: disk exploded {}",
+        "y".repeat(900)
+    );
+    let (excerpt, _) = build_excerpt(&log);
+    assert_starts_with!("the cut last line", CUT_MARKER, &excerpt);
+    assert_ends_with!("the cut last line", "yyyy", &excerpt);
+    assert!(
+        escaped(&excerpt) <= TEXT_CAP,
+        "the excerpt fits the ring's cut"
+    );
+    // Not shorter than it must be: one more character would not fit.
+    assert_eq!(escaped(&excerpt), TEXT_CAP);
+    assert!(
+        !excerpt.contains("first line"),
+        "the excerpt keeps no start: {excerpt:?}"
+    );
+}
+
+#[test]
+fn a_log_read_in_two_parts_takes_its_first_error_from_the_head_then_the_tail() {
+    let error = "wmonad.hs:7:2: error: [GHC-88464]\n    Variable not in scope: tal";
+    let early = BuildOutput {
+        head: format!("noise\n{error}\n"),
+        tail: Some("wmonad.hs:9:1: error: later\nend".to_owned()),
+    };
+    let (excerpt, place) = early.excerpt();
+    assert_starts_with!(
+        "the excerpt of the head's error",
+        "wmonad.hs:7:2: error:",
+        &excerpt
+    );
+    assert_eq!(place.map(|at| at.line), Some(7));
+    let late = BuildOutput {
+        head: "noise\nmore noise\n".to_owned(),
+        tail: Some(format!("tail noise\n{error}\n")),
+    };
+    assert_eq!(late.excerpt(), (error.to_owned(), build_excerpt(error).1));
+    let none = BuildOutput {
+        head: "start\n".to_owned(),
+        tail: Some("near the end\nthe end".to_owned()),
+    };
+    assert_eq!(none.excerpt(), ("near the end\nthe end".to_owned(), None));
+}
+
+#[test]
 fn an_indented_error_mark_starts_no_excerpt() {
     let log = "note\n    inner: error: quoted\nlast";
     assert_eq!(build_excerpt(log), (log.to_owned(), None));
@@ -456,7 +533,7 @@ fn a_failed_steps_diagnostic_names_the_kept_log_and_carries_the_excerpt_at_its_p
         BuildFailure::StepFailed,
         "ghc --make wmonad.hs: failed with exit code 1 after 2s300ms.",
         Some("~/.local/state/wmonad/logs/build-error.log"),
-        Some(&log),
+        Some(&BuildOutput::whole(log.clone())),
     );
     let (excerpt, place) = build_excerpt(&log);
     assert_eq!(
@@ -503,7 +580,7 @@ fn each_kind_of_build_failure_has_a_code_of_its_own() {
         BuildFailure::ToolMissing,
         "ghc is not on PATH.",
         None,
-        Some(""),
+        Some(&BuildOutput::whole(String::new())),
     );
     assert_eq!((missing.output, missing.location), (None, None));
     assert_contains!(

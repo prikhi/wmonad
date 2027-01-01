@@ -313,7 +313,8 @@ compositor's diagnostic ring (section 9). Today the ring holds the WM's
 typed diagnostics and the compositor's own: a WM that did not start,
 exited, or that the compositor stopped, a refused hello, and a failed
 build on mod+q (section 6.2). Rollbacks join it with #69. So they show
-even when the WM is dead. A repeat within 30 s bumps a counter. Up to
+even when the WM is dead. A repeat within 30 s bumps a counter, and the
+entry shows the repeat's text, the newest. Up to
 three error notices show, each numbered against the total ("error 1 of
 7"). One more notice counts the errors and warnings not shown and names
 `wmonad msg errors`, which lists them all. Their place on screen is a
@@ -1731,10 +1732,15 @@ every loop the step guard cannot stop.
 
 A build that fails after a tool ran keeps its log at a fixed path,
 `$XDG_STATE_HOME/wmonad/logs/build-error.log`, beside the session logs,
-as xmonad keeps `xmonad.errors`. The front door moves the log there from the fresh
-folder, so the next build, which empties that folder, leaves it. The next
-build that succeeds removes it. A failed build is no generation, so its
-log has no slot of its own.
+as xmonad keeps `xmonad.errors`. The front door moves the log there from
+the fresh folder, so the next build, which empties that folder, leaves
+it. The next build that succeeds removes it. A failed build is no
+generation, so its log has no slot of its own.
+
+A log that cannot move there stays in the fresh folder, and the build's
+failure names that path. A build that succeeds but cannot remove the
+kept log still gives its WM. Each case is a warning of the build, and the
+build's own result stands.
 
 The rest of this section is planned: generations with #69 and the build
 store with #68 (both M2). Today one slot, `generations/1`, holds the WM
@@ -1813,7 +1819,8 @@ ends the old WM and starts the new one, and on `no-config` it starts
 the stock WM with a notice that says how to start a config.
 
 On `failed` the compositor keeps the old WM. Its reader thread reads the
-first MiB of the kept log, so the event loop never waits on the file.
+first MiB of the kept log, and the last MiB of a longer one, so the event
+loop never waits on the file.
 The compositor logs the failure with the log's whole output in the
 record's `output` field, cut only at the record's cap on a field
 (section 4.7). It raises an error diagnostic whose code names the kind:
@@ -1822,8 +1829,9 @@ the build cannot write. Its output is an excerpt of the log. The excerpt
 starts at GHC's
 first error line (`FILE:LINE:COL: error:`) and keeps as many whole
 lines as fit the ring's cut, so the first error stays whole where it
-fits. The
-excerpt of a log with no GHC error keeps its last lines. The diagnostic
+fits. The first error is looked for in the first MiB, then in the last.
+The excerpt of a log with no GHC error keeps its last lines, and a last
+line too long for the cut keeps its end. The diagnostic
 takes its place from that first error, and its next step names the kept
 log. A build that ends without a result, and one that cannot start,
 raise diagnostics of their own. The banner for these comes with #57, and
@@ -2323,7 +2331,9 @@ each text of a diagnostic to the length that lets a full ring's `errors`
 reply fit the control socket's 1 MiB backlog, ending a cut text in `...`. Two
 diagnostics are the same when their code, place and subject agree. A
 repeat within 30 s of the first one bumps that one's count instead of
-adding another. The ring survives WM restarts, and `wmonad msg errors`
+adding another. The entry keeps its place and its first time, and shows
+the repeat's texts, the newest: what went wrong, what to do next and the
+tool's output. The ring survives WM restarts, and `wmonad msg errors`
 lists it, newest last. Each diagnostic also writes one log record at its
 severity, with the code in its `code` field. The banner of #57 is to
 show the severe ones. Logs never raise banners.
