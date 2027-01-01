@@ -5,7 +5,9 @@ use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
 use std::mem::MaybeUninit;
+use std::os::unix::fs::FileTypeExt as _;
 use std::os::unix::io::AsFd;
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output, Stdio};
 use std::time::Duration;
@@ -24,6 +26,19 @@ use crate::process::{Running, cleared_command, readable, stdout_text};
 /// How long one wait on the watch lasts before the wait checks that the
 /// compositor still runs.
 const CHECK_EVERY: Duration = Duration::from_millis(200);
+
+/// How long a test waits for a compositor binary's control socket to
+/// appear after its start: the start's own deadline, in place of a
+/// test's step wait.
+///
+/// The socket appears only once the event loop that answers it runs, so
+/// the wait takes the whole start. A nested compositor's start takes
+/// several seconds when its window and Mesa's software renderer start on
+/// a busy machine (7.8 s in one CI run, #694). A test cuts it to what is
+/// left of its [`Budget`](crate::clock::Budget), with its other waits, so
+/// a start that never ends fails with the compositor's stderr before
+/// nextest ends the test.
+pub const START_DEADLINE: Duration = Duration::from_secs(20);
 
 /// A compositor binary that runs with a fresh runtime folder, its log at
 /// `info` and its stderr in a file.
@@ -107,6 +122,53 @@ impl Binary {
                 })
             },
         )
+    }
+
+    /// Wait up to `wait` until `host`, the listening socket that this
+    /// compositor was told is its host display, holds a connection: the
+    /// compositor has started to open its window there. A test's host
+    /// that never accepts holds the compositor in its window's setup.
+    ///
+    /// # Panics
+    ///
+    /// At the deadline, with the compositor's stderr, or as soon as the
+    /// compositor exits, with its status and its stderr.
+    #[track_caller]
+    pub fn host_connected(&mut self, host: &UnixListener, wait: Duration) {
+        wait_until(
+            wait,
+            &mut self.running,
+            &self.stderr_file,
+            || {
+                if readable(host, Duration::ZERO) {
+                    Ok(())
+                } else {
+                    Err("the host holds no connection from the compositor".to_owned())
+                }
+            },
+            |left| {
+                readable(host, left.min(CHECK_EVERY));
+            },
+        );
+    }
+
+    /// The socket files in the compositor's runtime folder and in its
+    /// control folder, in no order: its Wayland socket and its control
+    /// socket, once it made them.
+    ///
+    /// # Panics
+    ///
+    /// If either folder cannot be read.
+    #[must_use]
+    #[track_caller]
+    pub fn sockets(&self) -> Vec<PathBuf> {
+        [self.folders.runtime.path(), self.folders.dir.as_path()]
+            .into_iter()
+            .flat_map(|dir| std::fs::read_dir(dir).expect("read a folder of the compositor's"))
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_socket()))
+            .map(|entry| entry.path())
+            .collect()
     }
 
     /// Wait up to `wait` for `check` to succeed, polling `watch`
@@ -361,20 +423,38 @@ fn msg_reply(runtime: &Path, display: &str, args: &[&str], wait: Duration) -> Va
 }
 
 /// The wait behind [`Binary::socket`] and [`Binary::wait_on_watch`]:
-/// `check` first, then the compositor's exit, then the deadline,
-/// then a wait on `watch` that drains its events. A check that
-/// succeeds wins over an exit seen at the same time.
+/// [`wait_until`], with a wait on `watch` that drains its events.
 #[track_caller]
 fn wait_for_watch<T>(
     wait: Duration,
     watch: &impl AsFd,
     running: &mut Running,
     stderr_file: &Path,
+    check: impl FnMut() -> Result<T, String>,
+) -> T {
+    let mut buf = [MaybeUninit::uninit(); 4096];
+    wait_until(wait, running, stderr_file, check, |left| {
+        if readable(watch, left.min(CHECK_EVERY)) {
+            let mut events = inotify::Reader::new(watch, &mut buf);
+            while let Ok(_event) = events.next() {}
+        }
+    })
+}
+
+/// Wait up to `wait` for `check` to succeed: `check` first, then the
+/// compositor's exit, then the deadline, then `block`, given the time
+/// left, which waits for a change that `check` may see. A check that
+/// succeeds wins over an exit seen at the same time.
+#[track_caller]
+fn wait_until<T>(
+    wait: Duration,
+    running: &mut Running,
+    stderr_file: &Path,
     mut check: impl FnMut() -> Result<T, String>,
+    mut block: impl FnMut(Duration),
 ) -> T {
     let deadline = RealDeadline::after(wait);
     let mut last_detail;
-    let mut buf = [MaybeUninit::uninit(); 4096];
     loop {
         match check() {
             Ok(value) => return value,
@@ -392,10 +472,7 @@ fn wait_for_watch<T>(
             "the wait timed out after {wait:?}: {last_detail}; its stderr:\n{}",
             stderr_text(stderr_file)
         );
-        if readable(watch, left.min(CHECK_EVERY)) {
-            let mut events = inotify::Reader::new(watch, &mut buf);
-            while let Ok(_event) = events.next() {}
-        }
+        block(left);
     }
 }
 
