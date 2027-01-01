@@ -105,10 +105,13 @@ verbose_file_reads = "warn"
 #   and grow, and a wildcard arm is the intended default there.
 # - mod_module_files, self_named_module_files: either layout is fine.
 
-# The release profile, which the bench profile inherits. One codegen unit:
-# with cargo's default of 16, new code in one crate moved other functions
-# between units and changed what was inlined, so benchmark rows swung with
-# unrelated code, and the codec ran up to half as fast.
+# The release profile, which the bench profile inherits: one codegen unit
+# and fat link-time optimization. With cargo's default of 16 units, new
+# code in one crate moved other functions between units and changed what
+# was inlined, so benchmark rows swung with unrelated code and the codec
+# ran up to half as fast. Fat LTO also inlines across crates: the decoders
+# ran faster than with one unit alone or with thin LTO. It costs about
+# 25 s more on a clean release build; dev and test builds are untouched.
 [profile.release]
 codegen-units = 1
 lto = "fat"
