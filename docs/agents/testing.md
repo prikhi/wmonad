@@ -136,9 +136,8 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
 - Tests read logs and diagnostics as typed records through the shared
   capture, never by parsing rendered output.
 - A test that can time out reports how far it got. It records its progress,
-  such as bytes moved or steps reached. It fails at its own deadline, before
-  the harness timeout, with that progress in the message. Only that deadline,
-  and timed production code as the fake-clock rule says, use the real clock.
+  such as bytes moved or steps reached. It fails at its own deadline,
+  before the harness timeout, with that progress in the message.
 - Update goldens and snapshots only through their review command
   (`cargo insta review`, the tasty golden accept flag), and read the diff
   before you commit it.
