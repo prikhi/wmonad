@@ -258,20 +258,38 @@ impl Binary {
 }
 
 /// The wait behind [`Binary::socket`] and [`Binary::wait_on_watch`]:
-/// `check` first, then the compositor's exit, then the deadline,
-/// then a wait on `watch` that drains its events. A check that
-/// succeeds wins over an exit seen at the same time.
+/// [`wait_until`], with a wait on `watch` that drains its events.
 #[track_caller]
 fn wait_for_watch<T>(
     wait: Duration,
     watch: &impl AsFd,
     running: &mut Running,
     stderr_file: &Path,
+    check: impl FnMut() -> Result<T, String>,
+) -> T {
+    let mut buf = [MaybeUninit::uninit(); 4096];
+    wait_until(wait, running, stderr_file, check, |left| {
+        if readable(watch, left.min(CHECK_EVERY)) {
+            let mut events = inotify::Reader::new(watch, &mut buf);
+            while let Ok(_event) = events.next() {}
+        }
+    })
+}
+
+/// Wait up to `wait` for `check` to succeed: `check` first, then the
+/// compositor's exit, then the deadline, then `block`, given the time
+/// left, which waits for a change that `check` may see. A check that
+/// succeeds wins over an exit seen at the same time.
+#[track_caller]
+fn wait_until<T>(
+    wait: Duration,
+    running: &mut Running,
+    stderr_file: &Path,
     mut check: impl FnMut() -> Result<T, String>,
+    mut block: impl FnMut(Duration),
 ) -> T {
     let deadline = RealDeadline::after(wait);
     let mut last_detail;
-    let mut buf = [MaybeUninit::uninit(); 4096];
     loop {
         match check() {
             Ok(value) => return value,
@@ -289,10 +307,7 @@ fn wait_for_watch<T>(
             "the wait timed out after {wait:?}: {last_detail}; its stderr:\n{}",
             stderr_text(stderr_file)
         );
-        if readable(watch, left.min(CHECK_EVERY)) {
-            let mut events = inotify::Reader::new(watch, &mut buf);
-            while let Ok(_event) = events.next() {}
-        }
+        block(left);
     }
 }
 
