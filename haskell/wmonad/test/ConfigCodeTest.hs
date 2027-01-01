@@ -41,8 +41,8 @@ tests =
         , testCase "an asynchronous exception passes config code unblamed" asynchronous
         , testCase "the step budget's exception blames the innermost config code, as a throw" stepTimeoutBlamed
         , testCase "a subject reads as the layout or the kind of choice, and its name" subjects
-        , testCase "a layout's throw names its slot, its place on its tag, and its stand-in places the tag's windows in its place" layoutSlots
-        , testCase "each choice the config holds stands in with the default config's, and a command's choice has no stand-in" choiceStandIns
+        , testCase "a layout's throw names where it runs, its place on its tag, and its stock code places the tag's windows in its place" layoutSlots
+        , testCase "the stock code of each choice the config holds is the default config's, and a command's choice has none" choiceStandIns
         , testCase "the config holds no raw function, and a record that holds one does not compile" rawFunctions
         , testCase "a config cannot rename a borders choice by record update" bordersNameIsNoField
         ]
@@ -79,7 +79,7 @@ choiceThrow = do
         framing = Framing{framingAlone = False, framingOutputs = 1, framingFullscreen = False}
     blamed <- assertJust "the blame of the choice's throw" =<< blamedOf (bordersPick choice framing) (`seq` ())
     blameSubject (blamedBy blamed) @?= ChoiceSubject BordersChoice name
-    -- Its slot is its kind.
+    -- Where it runs is its kind.
     blameSlot (blamedBy blamed) @?= Just (ChoiceSlot BordersChoice)
     location <- assertJust "the place of the blamed choice" (blameLocation (blamedBy blamed))
     assertEndsWith "the file of the blamed choice" "ConfigCodeTest.hs" (Text.unpack (locationFile location))
@@ -150,9 +150,9 @@ subjects = do
     ChoiceSubject RatioEdgeChoice (valid (mkChoiceName "stay put")) == ChoiceSubject CountEdgeChoice (valid (mkChoiceName "stay put")) @?= False
 
 {- | A tag on the second layout of the config's list, which throws for a
-third window: its throw names that place on that tag. With the stand-in
-in that slot, tall places the windows as at the first place, and a stand-in
-in another slot leaves the layout in place.
+third window: its throw names that place on that tag. With stock code in
+its place there, tall places the windows as at the first place, and
+stock code at another place leaves the layout in place.
 -}
 layoutSlots :: Assertion
 layoutSlots = do
@@ -173,12 +173,12 @@ layoutSlots = do
     slotOf stillThrown @?= Just (Just (LayoutSlot tag 1))
     -- The stock config puts tall in the place of every layout.
     commands (placeStandIns EveryStandIn config) second @?= commands config model
-    -- A layout run outside a tag's slot, as 'arrange' runs it, names none.
+    -- A layout run on no tag, as 'arrange' runs it, names no place.
     outside <- assertJust "the blame of the layout run alone" =<< blamedOf (arrange thirds (tiling 0.5 1) (Rect 0 0 100 100) [1 .. 3 :: Int]) forceRects
-    assertNothing "the slot of the layout run alone" (blameSlot (blamedBy outside))
+    assertNothing "where the layout run alone runs" (blameSlot (blamedBy outside))
 
-{- | A config whose every choice is not the default's: each kind's stand-in
-puts the default config's choice in its place, and leaves every other
+{- | A config whose every choice is not the default's: each kind's stock
+code puts the default config's choice in its place, and leaves every other
 choice as it is.
 -}
 choiceStandIns :: Assertion
@@ -214,7 +214,7 @@ choiceStandIns = do
     for_ (zip3 [0 :: Int ..] held (names defaultConfig)) $ \(i, kind, stock) -> withDetail (show kind) $ do
         names (withStandIns [ChoiceSlot kind] other) @?= [if j == i then stock else name | (j, name) <- zip [0 ..] (names other)]
         fmap standInSubject (standInFor (ChoiceSlot kind)) @?= Just (ChoiceSubject kind stock)
-    -- Stand-ins of several kinds all take their places, and none leaves a layout slot.
+    -- Stock code of several kinds takes each of their places, and none takes a layout's.
     names (withStandIns (map ChoiceSlot held) other) @?= names defaultConfig
     configStandIns (withStandIns (map ChoiceSlot held) other) @?= StandInsFor []
     -- The stock config puts the default config's choice of each kind in its place.

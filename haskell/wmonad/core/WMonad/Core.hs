@@ -13,7 +13,7 @@ module WMonad.Core (
     defaultConfig,
     configHoldsNoRawFunctions,
 
-    -- * Stand-ins
+    -- * Stock code in the place of config code
     StandIn (..),
     standInFor,
     StandIns (..),
@@ -193,7 +193,7 @@ data Config = Config
     {- ^ How many throws of the code of one layout at its place on a tag,
     or of one kind of choice, and apart from them how many steps it runs
     past the step budget, may come within a window of time before the WM
-    quarantines it and runs its stand-in in its place.
+    quarantines it and runs stock code in its place.
     -}
     , configStandIns :: !StandIns
     {- ^ The layouts whose code the WM does not run, as a 'Slot' gives each
@@ -217,8 +217,8 @@ window's focus passed to its neighbor, the focus that leaves the
 screen with its tag passed to the window now where it was, the focus
 on the window the pointer enters or the user clicks, the click that
 focuses a window passed to its program, no pointer warp, a step budget
-of 50 ms, and a fault budget of 10 failures of one kind of one slot in
-60 s.
+of 50 ms, and a fault budget of 10 failures of one kind in 60 s, for
+each layout on each tag and for each choice.
 -}
 defaultConfig :: Config
 defaultConfig =
@@ -242,23 +242,23 @@ defaultConfig =
         , configStandIns = StandInsFor []
         }
 
-{- | What the WM runs in a slot's place when the step guard stands in for
-its config code: the stock 'tall' layout for a layout, and the default
+{- | Stock code that the WM runs in the place of config code, where that
+code runs: the stock 'tall' layout for a layout, and the default
 config's choice for a choice.
 -}
 type StandIn :: Type
 data StandIn = StandIn
     { standInSubject :: !Subject
-    -- ^ The stand-in, as a user reads it.
+    -- ^ The stock code, as a user reads it.
     , standInPlaced :: Config -> Config
-    -- ^ The config with the stand-in in the slot's place.
+    -- ^ The config with this stock code in the place of the config code.
     }
 
 -- | Shown as its subject, since it holds a function.
 instance Show StandIn where
     showsPrec d standIn = showParen (d > 10) (showString "StandIn " . showsPrec 11 (standInSubject standIn))
 
-{- | The stand-in for a slot's config code, if it has one. A choice that
+{- | The stock code for the config code that runs there, if it has any. A choice that
 a command takes, not the config, such as a 'WMonad.Core.Layout.RatioEdge',
 has none, since no step runs a command before the bindings (#51).
 -}
@@ -288,8 +288,9 @@ standInFor = \case
     stockPlace = arrivalPlace (configArrival stock)
     stockStart = connectionStart (configConnection stock)
 
-{- | The config with the stand-in of each slot in its place, for the slots
-that have one, and no other slot's.
+{- | The config with stock code in the place of the config code that runs
+where each of these says, for the code that has stock code, and in no
+other place.
 -}
 withStandIns :: [Slot] -> Config -> Config
 withStandIns slots config = foldr (maybe id standInPlaced . standInFor) config{configStandIns = StandInsFor []} slots
@@ -299,7 +300,7 @@ in an attempt at a step.
 -}
 type StandIns :: Type
 data StandIns
-    = -- | The stock code replaces the code of these slots, and no other code.
+    = -- | The stock code replaces the config code that runs where these say, and no other code.
       StandInsFor ![Slot]
     | {- | The stock code replaces all config code that has stock code: the
       stock tall layout replaces each layout, on each tag, and the default
@@ -309,14 +310,14 @@ data StandIns
       EveryStandIn
     deriving stock (Eq, Show, Generic)
 
--- | Whether the stock code replaces the code of the slot.
+-- | Whether the stock code replaces the config code that runs there.
 standsIn :: StandIns -> Slot -> Bool
 standsIn = \case
     StandInsFor slots -> (`elem` slots)
     EveryStandIn -> isJust . standInFor
 
-{- | The stand-ins with the stock code in the place of the slot's code too.
-The slot is added once.
+{- | The same, with the stock code in the place of the config code that
+runs there too. Each place is added once.
 -}
 addStandIn :: Slot -> StandIns -> StandIns
 addStandIn slot = \case
@@ -325,7 +326,7 @@ addStandIn slot = \case
         | otherwise -> StandInsFor (slot : slots)
     EveryStandIn -> EveryStandIn
 
--- | The config with the stock code in the places that the stand-ins give, and in no other place.
+-- | The config with the stock code in the places that these give, and in no other place.
 placeStandIns :: StandIns -> Config -> Config
 placeStandIns = \case
     StandInsFor slots -> withStandIns slots
@@ -538,8 +539,8 @@ data Shown = Shown
 the layout and the tiling of its first viewed tag in the config's
 'ViewOrder', as if the other viewed tags lent it their windows. When the
 config replaces that layout on that tag ('configStandIns'), 'tall'
-places them. A throw in the layout's code names its slot: its place in
-the config's list, on that tag.
+places them. A throw in the layout's code names where it runs: its place
+in the config's list, on that tag.
 -}
 shownOn :: Config -> Model -> OutputId -> Rect -> Shown
 shownOn config model output rect =

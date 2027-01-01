@@ -30,17 +30,18 @@ type Code :: Type
 data Code
     = {- | A step of the WM threw. The step guard raises it. When config code
       threw, its layout or choice is the subject, with the place the config
-      made it as the location. When that code has a stand-in, the stock tall
+      made it as the location. When that code has stock code, the stock tall
       layout for a layout or the default config\'s choice of its kind, a
       layout\'s subject also gives its place and tag, and a choice\'s gives
-      none. The throw then counts toward the fault budget of the code\'s slot,
-      and the WM ran the step again with the stand-in in its place. When that
-      run failed in another slot\'s code, the failure counts for that slot
-      too, and the WM ran the step again with that slot\'s stand-in added,
-      once for each slot the step reaches. Otherwise the WM dropped the step
+      none. The throw then counts toward the fault budget of that layout on
+      that tag, or of that choice, and the WM ran the step again with the
+      stock code in the place of the code that threw. When that attempt threw
+      in the config code of another layout or choice, the throw counts for
+      that code too, and the WM ran the step again with that code replaced as
+      well, once for each code that throws. Otherwise the WM dropped the step
       whole, with its effects and its records, and went on from the model
-      before it. A throw that blames no config code, such as one in a
-      stand-in\'s own code, names the step as its subject.
+      before it. A throw that blames no config code, such as one in the stock
+      code, names the step as its subject.
       -}
       CodeStepThrew
     | {- | The WM exited by itself while it was joined: no restart asked it to,
@@ -83,11 +84,11 @@ data Code
       subject.
       -}
       CodeStepOverBudget
-    | {- | The config code of one slot, a layout at its place on a tag or the
-      choice of a kind, threw, or ran past the step budget, in as many steps
-      as the config\'s fault budget allows within its window: throws and runs
-      past the budget count apart. The WM quarantines the slot: it no longer
-      runs the code, and runs its stand-in in its place. A quarantine for
+    | {- | The config code of one layout at its place on a tag, or of the choice
+      of one kind, threw, or ran past the step budget, in as many steps as
+      the config\'s fault budget allows within its window: throws and runs
+      past the budget count apart. The WM quarantines that code: it no longer
+      runs it, and runs the stock code in its place. A quarantine for
       throws lasts until the WM restarts, and one for runs past the budget
       also ends with the window. The step guard raises it once for each
       quarantine, with the place the config made the code as its location.

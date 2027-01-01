@@ -7,9 +7,10 @@ A record comes from pure code with its message and fields unforced. Before
 the runtime sends it, 'guardRecordWithin' forces them, each under the
 step budget. A message that throws then becomes @\<log message threw\>@, a
 field that throws gets that text as its value, and a warning record says
-so. A record whose message or field runs past the budget is dropped whole,
-as the step guard drops a step it cannot stand in for. A record never stops the event it belongs
-to: the event's other effects stay. A record too big for a batch is cut to
+so. A record whose message or field runs past the budget is dropped
+whole, as the step guard drops a step that it cannot run again with stock
+code. A record never stops the event it belongs to: the event's other
+effects stay. A record too big for a batch is cut to
 fit by 'cutToFit'.
 -}
 module WMonad.Runtime.Log (

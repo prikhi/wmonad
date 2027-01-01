@@ -13,9 +13,9 @@ synchronous exception while its result is forced comes out 'Blamed' on
 that code, on the innermost one when calls nest, and so does the step
 budget's 'StepTimeout', which stops a step that runs past its budget. The step
 guard reads the blame with 'blame' and 'timedOut'. It counts its fault
-budget for each 'Slot': where the code runs, never its name, so two
-layouts that share a name never share a budget. A choice's slot is its
-kind. A layout's is its place in a tag's list of layouts, which the core
+budget by where the code runs ('Slot'), never by its name, so two layouts
+that share a name never share a budget. For a choice, that is its kind.
+For a layout, it is its place in a tag's list of layouts, which the core
 adds where it runs the layout, with 'inLayoutSlot'.
 -}
 module WMonad.Core.ConfigCode (
@@ -24,7 +24,7 @@ module WMonad.Core.ConfigCode (
     ChoiceKind (..),
     subjectText,
 
-    -- * Slots
+    -- * Where config code runs
     Slot (..),
     inLayoutSlot,
 
@@ -190,10 +190,11 @@ call subject (ConfigCode place code) use = mapException (blamedOn Blame{blameSub
         LayoutSubject _ -> Nothing
 
 {- | The value, forced to its head, with a throw of a layout's code in it
-given this slot: the layout at this place of the config's list, on this
-tag. Give it a value whose head holds the layout's result, as the list of
-a layout's rectangles does. A throw that names a slot already, as a
-choice's does, keeps it, and any other exception comes out as it came.
+given where the code ran: the layout at this place of the config's list,
+on this tag. Give it a value whose head holds the layout's result, as the
+list of a layout's rectangles does. A throw that names where it ran
+already, as a choice's does, keeps it, and any other exception comes out
+as it came.
 -}
 inLayoutSlot :: TagId -> Natural -> a -> a
 inLayoutSlot tag place = mapException slotted

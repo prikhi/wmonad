@@ -157,21 +157,23 @@ overBudgetIn step by at budget followed =
         , diagnosticOutput = Nothing
         }
 
-{- | The error diagnostic for a step that threw in the config code of a
-slot, then the error's text, cut to 'whatCap' characters: the WM ran the
-step again with the slot's stand-in in its place. The code's subject and
-where it runs are the diagnostic's subject, so that the compositor's ring
-keeps each slot's apart, with the place the config made it.
+{- | The error diagnostic for a step that threw in config code that has
+stock code, then the error's text, cut to 'whatCap' characters: the WM
+ran the step again with that stock code in the place of the code that
+threw. The code's subject and where it runs are the diagnostic's
+subject, so that the compositor's ring keeps apart the diagnostics of
+each layout on each tag, and of each choice. It has the place the config
+made the code.
 -}
 stoodInThrew :: Text -> Blame -> Slot -> Subject -> Text -> Diagnostic
 stoodInThrew step by slot standIn err =
     threwDiagnostic step (Just by) (slotText slot) ("The WM's step for " <> step <> " threw in the config code of " <> subjectText (blameSubject by) <> slotText slot <> ", so the WM ran the step again with " <> subjectText standIn <> " in its place: " <> cut err)
 
-{- | The error diagnostic for a step that ran past its time budget in the
-config code of a slot: the WM stopped it and tried it once more with the
-stock config in the place of all config code. The code's subject and
-where it runs are the diagnostic's subject, as 'stoodInThrew' gives it,
-with the place the config made it.
+{- | The error diagnostic for a step that ran past its time budget in
+config code that has stock code: the WM stopped it and tried it once
+more with the stock config in the place of all config code. The code's
+subject and where it runs are the diagnostic's subject, as
+'stoodInThrew' gives it, with the place the config made it.
 -}
 stoodInOverBudget :: Text -> Blame -> Slot -> StepBudget -> Diagnostic
 stoodInOverBudget step by slot budget = overBudgetIn step (Just by) (slotText slot) budget triedWithStock
@@ -179,7 +181,7 @@ stoodInOverBudget step by slot budget = overBudgetIn step (Just by) (slotText sl
 {- | The error diagnostic for a step that ran past its time budget before
 it ran with the stock config, when no fault budget counts the failure:
 outside config code, in stock code, or in config code that has no stock
-version. The WM stopped the step and tried it once more with the stock
+code. The WM stopped the step and tried it once more with the stock
 config in the place of all config code. Its subject is as
 'stepOverBudget' gives it.
 -}
@@ -190,7 +192,7 @@ stockAttemptOverBudget step by budget = overBudgetIn step by "" budget triedWith
 triedWithStock :: Text
 triedWithStock = "so the WM stopped it and tried the step once more with the stock config in the place of all config code: the stock tall layout for each layout, and the default choice of its kind for each choice."
 
-{- | Where a slot's code runs, as a user reads it after the code's
+{- | Where config code runs, as a user reads it after the code's
 subject: a layout's place in the config's list and its tag. A choice's
 kind is in its subject already.
 -}
@@ -199,14 +201,14 @@ slotText = \case
     LayoutSlot tag place -> " (number " <> Text.pack (show (place + 1)) <> " in the config's layouts) on tag \"" <> tagNameText (tagName tag) <> "\" of output \"" <> outputIdText (tagOutput tag) <> "\""
     ChoiceSlot _ -> ""
 
-{- | The warning diagnostic for a slot whose config code failed in one way
-as often as the fault budget allows, with the place the config made it.
-Its subject names the kind of failure, the code's subject and where it
-runs, so that the compositor's ring keeps each slot's quarantines, and
-a slot's two kinds, apart. The WM quarantines the slot, and runs the
-stand-in in its place: after throws until the WM restarts, and after
-runs past the time budget until the window that the first started ends,
-or the WM restarts.
+{- | The warning diagnostic for config code that failed in one way, where
+it runs, as often as the fault budget allows, with the place the config
+made it. Its subject names the kind of failure, the code's subject and
+where it runs. So the compositor's ring keeps apart the quarantines of
+each layout on each tag and of each choice, and their two kinds. The WM
+quarantines the code there, and runs stock code in its place: after
+throws until the WM restarts, and after runs past the time budget until
+the window that the first started ends, or the WM restarts.
 -}
 faultBudgetSpent :: Blame -> Slot -> Subject -> Failure -> FaultBudget -> Diagnostic
 faultBudgetSpent by slot standIn failure budget =

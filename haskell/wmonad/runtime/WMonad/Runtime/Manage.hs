@@ -143,7 +143,7 @@ data Serving = Serving
     never warps.
     -}
     , servingFaults :: !Faults
-    -- ^ The failures of each slot's config code, for the fault budget and the quarantine.
+    -- ^ The failures of config code where it runs, for the fault budget and the quarantine.
     , servingPending :: [Diagnostic]
     {- ^ The log guard's diagnostics from the records the last cycle sent,
     oldest first, for the next answer.
@@ -367,7 +367,7 @@ data Stepped = Stepped
     diagnostic for each fault budget spent, oldest first.
     -}
     , steppedFaults :: !Faults
-    -- ^ The failures of each slot after the cycle.
+    -- ^ The failures of config code where it runs, after the cycle.
     }
 
 {- | Run each event through 'update', in order, under the filter, each
@@ -475,9 +475,9 @@ steps config logFilter mayWarp now faults0 events start = go faults0 [] [] Nothi
                             fields = subjectField blamed : slotFields slot
                             (spentRecords, spentDiagnostics) = case counted of
                                 Counted -> ([], [])
-                                Spent -> (logged (logWith Warn (target "wm.runtime") (stepField : fields <> [standInField standIn, Field "failures" (UIntValue (fromIntegral (faultBudgetFailures faultsBudget))), Field "window_ms" (UIntValue (fromIntegral (faultBudgetWindow faultsBudget)))]) (spentMessage failure)), [faultBudgetSpent blamed slot (standInSubject standIn) failure faultsBudget])
+                                Spent -> (logged (logWith Warn (target "wm.runtime") (stepField : fields <> [replacedByField standIn, Field "failures" (UIntValue (fromIntegral (faultBudgetFailures faultsBudget))), Field "window_ms" (UIntValue (fromIntegral (faultBudgetWindow faultsBudget)))]) (spentMessage failure)), [faultBudgetSpent blamed slot (standInSubject standIn) failure faultsBudget])
                             (record, diagnostic) = case shown of
-                                Just text -> (failedRecord (Field "error" (TextValue text) : stepField : fields <> [standInField standIn]) "a step threw in config code; it runs again with the stand-in in its place", stoodInThrew guardStep blamed slot (standInSubject standIn) text)
+                                Just text -> (failedRecord (Field "error" (TextValue text) : stepField : fields <> [replacedByField standIn]) "a step threw in config code; it runs again with stock code in the place of that code", stoodInThrew guardStep blamed slot (standInSubject standIn) text)
                                 Nothing -> (failedRecord (stepField : budgetField : fields) "a step ran past its time budget in config code; it runs once more with the stock config in the place of all config code", stoodInOverBudget guardStep blamed slot budget)
                             -- After a throw, the stock code replaces only the
                             -- code that threw, once for each code that throws.
@@ -507,11 +507,11 @@ steps config logFilter mayWarp now faults0 events start = go faults0 [] [] Nothi
         failedRecord fields message = logged (logWith Error (target "wm.runtime") fields message)
         budgetField = Field "budget_ms" (UIntValue (fromIntegral (stepBudgetMillis budget)))
         subjectField blamed = Field "subject" (TextValue (subjectText (blameSubject blamed)))
-        standInField standIn = Field "stand_in" (TextValue (subjectText (standInSubject standIn)))
+        replacedByField standIn = Field "replaced_by" (TextValue (subjectText (standInSubject standIn)))
         spentMessage :: Failure -> Text.Text
         spentMessage = \case
-            Threw -> "config code threw as often as the fault budget allows; the WM runs its stand-in in its place until the WM restarts"
-            RanOver -> "config code ran past its time budget as often as the fault budget allows; the WM runs its stand-in in its place until the budget's window ends"
+            Threw -> "config code threw as often as the fault budget allows; the WM runs stock code in its place until the WM restarts"
+            RanOver -> "config code ran past its time budget as often as the fault budget allows; the WM runs stock code in its place until the budget's window ends"
         -- The error's message may throw or loop too, so it is forced here,
         -- under a guard and a step budget of its own, and never later, in
         -- the answer's encoding.
@@ -522,16 +522,16 @@ steps config logFilter mayWarp now faults0 events start = go faults0 [] [] Nothi
     -- A step's records, newest first.
     logged = reverse . snd . runLogW logFilter
 
-{- | How the guard came out of a step: its result and the slots stood in
-for it, if a run of it ended, and the records and diagnostics of each
-failure on the way.
+{- | How the guard came out of a step: its result and where stock code
+replaced config code in it, if an attempt at it ended, and the records
+and diagnostics of each failure on the way.
 -}
 type Guarded :: Type -> Type
 
 type role Guarded representational
 data Guarded a = Guarded
     { guardedResult :: Maybe a
-    -- ^ The result of the run that ended, or nothing when the step is dropped.
+    -- ^ The result of the attempt that ended, or nothing when the step is dropped.
     , guardedStandIns :: StandIns
     -- ^ Where stock code replaced config code in the attempt that ended, or nowhere when the step is dropped.
     , guardedRecords :: [LogRecord]
@@ -540,7 +540,7 @@ data Guarded a = Guarded
     -- ^ The diagnostics of the failures, oldest first.
     }
 
--- | The fields that say where a slot's code runs: for a layout, its tag, its output and its place in the config's list.
+-- | The fields that say where config code runs: for a layout, its tag, its output and its place in the config's list.
 slotFields :: Slot -> [Field]
 slotFields = \case
     LayoutSlot tag at -> [Field "output" (TextValue (outputIdText (tagOutput tag))), Field "tag" (TextValue (tagNameText (tagName tag))), Field "place" (UIntValue (fromIntegral at))]

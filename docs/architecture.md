@@ -2388,7 +2388,8 @@ typed value with a stable code from the schema's
 what went wrong and what to do next. The WM sends its own in a cycle's
 answer, when the agreed minor has them. The step guard of section 5.1
 raises an error for a step that throws or passes its budget. It raises a
-warning for a fault budget it spends, which quarantines a slot. The log guard
+warning for a fault budget it spends, which quarantines the code of a layout
+on a tag, or of a choice. The log guard
 raises a warning for a log record that throws when the WM forces it, or
 runs past the step budget, at the record's place in the source. That
 record goes out after its cycle's answer, so its warning rides in the next

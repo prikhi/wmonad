@@ -1,7 +1,8 @@
 {- | The step guard's budgets (@docs\/adr\/0044@): how long one step may
-run, and how many times the config code of one slot may throw, or run
-past the time budget, in a window of time before the WM quarantines the
-slot and runs its stand-in in its place.
+run, and how many times config code may throw, or run past the time
+budget, in a window of time. The count is for each layout on each tag,
+and for each choice. Once the code spends it, the WM quarantines the
+code: it runs stock code in its place.
 -}
 module WMonad.Core.Budget (
     -- * The time budget
@@ -54,12 +55,12 @@ stepBudgetMillis (StepBudget millis) = millis
 defaultStepBudget :: StepBudget
 defaultStepBudget = StepBudget 50
 
-{- | How many times the config code of one slot, a layout at its place on
-a tag or the choice of a kind, may throw, or run past the time budget,
+{- | How many times the config code of one layout at its place on a tag,
+or of the choice of one kind, may throw, or run past the time budget,
 within a window of time: throws and runs past the budget count apart.
 The window starts at the first failure, and the first failure after it
 ends starts a new one. The failure the budget allows last quarantines
-the slot: the WM runs its stand-in in its place. A quarantine for throws
+that code: the WM runs stock code in its place. A quarantine for throws
 lasts until the WM restarts, and one for runs past the budget until the
 window ends too.
 -}
@@ -73,14 +74,15 @@ data FaultBudget = FaultBudget
 -- | Why two numbers are no fault budget.
 type FaultBudgetError :: Type
 data FaultBudgetError
-    = -- | A budget of no failures would quarantine a slot before its code first fails.
+    = -- | A budget of no failures would quarantine config code before it first fails.
       FaultBudgetNoFailures
     | -- | A window of no time never counts two failures together.
       FaultBudgetNoWindow
     deriving stock (Eq, Show)
 
-{- | The fault budget of this many failures of one slot within a window of
-this many milliseconds. Both must be one or more.
+{- | The fault budget of this many failures of the config code of one
+layout on a tag, or of one choice, within a window of this many
+milliseconds. Both must be one or more.
 -}
 faultBudget :: Word32 -> Word32 -> Either FaultBudgetError FaultBudget
 faultBudget failures window
@@ -88,7 +90,7 @@ faultBudget failures window
     | window == 0 = Left FaultBudgetNoWindow
     | otherwise = Right (FaultBudget failures window)
 
--- | How many failures of one kind of one slot the window allows.
+-- | How many failures of one kind the window allows the config code of one layout on a tag, or of one choice.
 faultBudgetFailures :: FaultBudget -> Word32
 faultBudgetFailures = budgetFailures
 
