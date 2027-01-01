@@ -22,7 +22,6 @@ serde_json = "1.0.157"
 # The entries of the hlint settings, with where each starts and ends, for
 # mutate-configs.
 saphyr-parser = "0.4.1"
-# Lexes Rust files for banned-call-locations, with each token's line.
 thiserror = "2.0.21"
 toml = "1.2.3"
 

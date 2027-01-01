@@ -716,33 +716,16 @@ mod tests {
     use super::super::exchange::ExchangeError;
     use super::*;
 
-    /// A clock that always reads one wall time.
-    struct FixedClock(jiff::Timestamp);
-
-    impl Clock for FixedClock {
-        fn mono(&self) -> Duration {
-            Duration::ZERO
-        }
-
-        fn wall(&self) -> jiff::Timestamp {
-            self.0
-        }
-    }
-
     #[test]
     fn a_wall_time_before_the_epoch_seeds_zero_and_after_it_seeds_its_nanos() {
-        let before = FixedClock(
-            jiff::Timestamp::UNIX_EPOCH
-                .checked_sub(std::time::Duration::from_secs(1))
-                .unwrap(),
-        );
-        assert_eq!(seed_from_wall(before.wall()), 0);
-        let after = FixedClock(
-            jiff::Timestamp::UNIX_EPOCH
-                .checked_add(std::time::Duration::from_secs(2))
-                .unwrap(),
-        );
-        assert_eq!(seed_from_wall(after.wall()), 2_000_000_000);
+        let before = jiff::Timestamp::UNIX_EPOCH
+            .checked_sub(std::time::Duration::from_secs(1))
+            .unwrap();
+        assert_eq!(seed_from_wall(before), 0);
+        let after = jiff::Timestamp::UNIX_EPOCH
+            .checked_add(std::time::Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(seed_from_wall(after), 2_000_000_000);
     }
 
     /// A WM that joined its hello but whose pidfd cannot be watched, here a

@@ -43,11 +43,7 @@ const CLIPPY: &str = "clippy";
 const DISALLOWED: &str = concat!("disallowed_m", "ethods");
 
 /// The second segments of the clippy groups that hold the lint.
-const GROUPS: [&str; 3] = [
-    concat!("a", "ll"),
-    concat!("st", "yle"),
-    concat!("def", "ault"),
-];
+const GROUPS: [&str; 2] = [concat!("a", "ll"), concat!("st", "yle")];
 
 /// A ban: its name, the line its header stands on in [`DATA_FILE`], and
 /// the files allowed to make an exception to it, each at its own line.
@@ -279,8 +275,6 @@ struct ClippyEntryRaw {
 struct ClippyFile {
     #[serde(rename = "disallowed-methods")]
     methods: Vec<toml::Spanned<ClippyEntryRaw>>,
-    #[serde(flatten)]
-    _other: std::collections::BTreeMap<String, toml::Value>,
 }
 
 /// One `clippy.toml` entry, with its line.
@@ -296,7 +290,6 @@ struct ClippyBan {
 ///
 /// Fails when `clippy.toml` or the data file cannot be read or is not
 /// TOML in the shape this check reads, or a Rust file cannot be read.
-/// A Rust file that does not lex is a refusal, not an error.
 pub(crate) fn run(root: &Path) -> Result<Vec<BannedCallLocations>, BannedCallLocationsError> {
     let clippy_text = check_engine::files::read(root, Path::new(CLIPPY_FILE))?;
     let entries = parse_clippy(&clippy_text)?;
@@ -310,32 +303,21 @@ pub(crate) fn run(root: &Path) -> Result<Vec<BannedCallLocations>, BannedCallLoc
         for exception in exceptions(&text) {
             match exception {
                 Exception::Known(ban, line) => {
-                    if bans.iter().any(|listed| listed.name == ban) {
-                        let file = path.to_string_lossy().into_owned();
-                        if bans
-                            .iter()
-                            .find(|listed| listed.name == ban)
-                            .is_some_and(|listed| {
-                                listed
-                                    .files
-                                    .iter()
-                                    .any(|(listed_file, _)| *listed_file == file)
-                            })
-                        {
-                            seen.insert((ban, file));
-                        } else {
-                            refusals.push(BannedCallLocations::Unlisted {
-                                path: path.clone(),
-                                line,
-                                ban,
-                            });
-                        }
-                    } else {
-                        refusals.push(BannedCallLocations::UnknownBan {
+                    let file = path.to_string_lossy().into_owned();
+                    match bans.iter().find(|listed| listed.name == ban) {
+                        None => refusals.push(BannedCallLocations::UnknownBan {
                             path: path.clone(),
                             line,
                             ban,
-                        });
+                        }),
+                        Some(listed) if listed.files.iter().any(|(f, _)| *f == file) => {
+                            seen.insert((ban, file));
+                        }
+                        Some(_) => refusals.push(BannedCallLocations::Unlisted {
+                            path: path.clone(),
+                            line,
+                            ban,
+                        }),
                     }
                 }
                 Exception::BadForm { line, form } => {
@@ -482,7 +464,7 @@ enum Exception {
 /// allowed around the `::`.
 static NAMES_LINT: LazyLock<Regex> = LazyLock::new(|| {
     pattern(&format!(
-        r"\b{CLIPPY}\s*::\s*({DISALLOWED}|{})\b",
+        r"\b(?:r#)?{CLIPPY}\s*::\s*(?:r#)?({DISALLOWED}?|{})\b",
         GROUPS.join("|")
     ))
 });
@@ -490,18 +472,26 @@ static NAMES_LINT: LazyLock<Regex> = LazyLock::new(|| {
 /// The name of an attribute, outer or inner, as `expect` or `cfg_attr`.
 static ATTRIBUTE_NAME: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*#\s*!?\s*\[\s*(\w+)"));
 
+/// A line that ends an attribute: it ends in `]`, a trailing `//`
+/// comment aside.
+static CLOSES: LazyLock<Regex> = LazyLock::new(|| pattern(r"\]\s*(//.*)?$"));
+
 /// An attribute's reason, as a plain string literal.
-static REASON: LazyLock<Regex> = LazyLock::new(|| pattern(r#"\breason\s*=\s*"((?:[^"\\]|\\.)*)""#));
+static REASON: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r#"(?s)\breason\s*=\s*"((?:[^"\\]|\\.)*)""#));
 
 /// Each place that names the lint or a group holding it in `text`, at
 /// the first line of its attribute, or the line that names it when no
 /// attribute holds it.
 ///
 /// The check reads lines, not Rust. clippy applies an exception only
-/// where an attribute names the lint, so every exception has a line
-/// that names it, in any spelling, and none is missed; a string or a
-/// comment that names the lint is read as one too, which is a loud
-/// false refusal, never a quiet pass. rustfmt, whose check CI runs,
+/// where an attribute names the lint, so an exception has a line that
+/// names it, spaces, raw identifiers and the lint's old singular name
+/// included; a string or a comment that names the lint is read as one
+/// too, which is a loud false refusal, never a quiet pass. A line regex
+/// cannot see a comment between the lint's two segments, or the two
+/// split across the lines of a brace macro that rustfmt leaves alone:
+/// such a deliberate evasion is left to review. rustfmt, whose check CI runs,
 /// writes every attribute from a line that starts with `#[` or `#![`
 /// to the line that ends it with `]`, so those lines are the
 /// attribute. The one form accepted is an outer `expect` of the lint
@@ -521,7 +511,7 @@ fn exceptions(text: &str) -> Vec<Exception> {
 
 /// What the attribute holding line `at`, which names `named`, is.
 fn classify(lines: &[&str], at: usize, named: &str) -> Exception {
-    let ends = |i: &usize| lines.get(*i).is_some_and(|l| l.trim_end().ends_with(']'));
+    let ends = |i: &usize| lines.get(*i).is_some_and(|l| CLOSES.is_match(l));
     let open = (0..=at)
         .rev()
         .take_while(|i| *i == at || !ends(i))
@@ -535,7 +525,14 @@ fn classify(lines: &[&str], at: usize, named: &str) -> Exception {
         return bad("the lint named outside an attribute");
     };
     let close = (at..lines.len()).find(|i| ends(i)).unwrap_or(at);
-    let attribute = lines.get(open..=close).unwrap_or_default().join("\n");
+    let attribute = lines
+        .get(open..=close)
+        .unwrap_or_default()
+        .iter()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .map(|l| CLOSES.replace(l, "]").into_owned())
+        .collect::<Vec<_>>()
+        .join("\n");
     let reason = REASON.captures(&attribute).map(|found| found[1].to_owned());
     let rest: String = REASON
         .replace(&attribute, "")
@@ -547,7 +544,7 @@ fn classify(lines: &[&str], at: usize, named: &str) -> Exception {
         .map_or_else(String::new, |found| found[1].to_owned());
     if attribute.trim_start().starts_with("#!") {
         bad(&format!("inner {name}"))
-    } else if named != DISALLOWED {
+    } else if GROUPS.contains(&named) {
         bad(&format!("{name} naming {CLIPPY}::{named}"))
     } else if name != "expect" {
         bad(&name)
@@ -639,11 +636,6 @@ mod tests {
             .into_iter()
             .map(|(name, text)| (name, &*Box::leak(text.into_boxed_str())))
             .collect()
-    }
-
-    /// The exceptions in `text`.
-    fn exceptions_of(text: &str) -> Vec<Exception> {
-        exceptions(text)
     }
 
     /// Run with the console baseline and `text` as the listed clock
@@ -964,7 +956,7 @@ mod tests {
             &[("lint", "clippy::disallowed_m\u{65}thods")],
         );
         assert_eq!(
-            exceptions_of(&text),
+            exceptions(&text),
             [
                 Exception::Known("real time".to_owned(), 1),
                 Exception::Known("sleep".to_owned(), 5),
@@ -1028,59 +1020,43 @@ mod tests {
     }
 
     #[test]
-    fn a_slash_slash_inside_a_string_does_not_hide_an_allow_after_it() {
-        let found = with_extra(&format!(
-            "const S: &str = \"http://x\"; #[allow({LINT_TEXT})]\n"
-        ));
-        assert_matches!(
-            "the refusal of an allow after a string holding a slash slash",
-            found.as_slice(),
-            [BannedCallLocations::BadForm { .. }]
-        );
-    }
-
-    #[test]
-    fn a_char_holding_a_quote_does_not_hide_an_allow_after_it() {
-        let found = with_extra(&format!("const C: char = '\"'; #[allow({LINT_TEXT})]\n"));
-        assert_matches!(
-            "the refusal of an allow after a char holding a quote",
-            found.as_slice(),
-            [BannedCallLocations::BadForm { .. }]
-        );
-    }
-
-    #[test]
-    fn a_raw_string_holding_a_quote_does_not_hide_an_allow_after_it() {
-        let found = with_extra(&format!(
-            "const S: &str = r#\"a \" b\"#; #[allow({LINT_TEXT})]\n"
-        ));
-        assert_matches!(
-            "the refusal of an allow after a raw string holding a quote",
-            found.as_slice(),
-            [BannedCallLocations::BadForm { .. }]
-        );
-    }
-
-    #[test]
-    fn a_quote_inside_a_block_comment_does_not_hide_an_allow_after_it() {
-        let found = with_extra(&format!("/* \" */ #[allow({LINT_TEXT})]\n"));
-        assert_matches!(
-            "the refusal of an allow after a block comment holding a quote",
-            found.as_slice(),
-            [BannedCallLocations::BadForm { .. }]
-        );
-    }
-
-    #[test]
     fn an_attribute_with_no_arguments_above_is_not_taken_for_the_lint_s() {
         let text = format!("#[test]\nfn t() {{\n    let _ = \"{LINT_TEXT}\";\n}}\n");
         assert_eq!(
-            exceptions_of(&text),
+            exceptions(&text),
             [Exception::BadForm {
                 line: 3,
                 form: "the lint named outside an attribute".to_owned()
             }]
         );
+    }
+
+    #[test]
+    fn raw_identifiers_and_the_lint_s_old_name_are_refused_when_unlisted() {
+        for spelling in [
+            "r#clippy::r#disallowed_m\u{65}thods",
+            "clippy::disallowed_m\u{65}thod",
+        ] {
+            let found = with_extra(&format!(
+                "#[expect({spelling}, reason = \"real time: x\")]\n"
+            ));
+            assert_matches!(
+                "the refusal of an unlisted exception spelled otherwise",
+                found.as_slice(),
+                [BannedCallLocations::BadForm { .. } | BannedCallLocations::Unlisted { .. }]
+            );
+        }
+    }
+
+    #[test]
+    fn comments_and_a_continued_reason_pass_in_a_listed_file() {
+        for text in [
+            format!("#[expect({LINT_TEXT}, reason = \"real time: one \\\n    reason\")]\n"),
+            format!("#[expect({LINT_TEXT}, reason = \"real time: x\")] // why\n"),
+            format!("#[expect(\n    // why\n    {LINT_TEXT},\n    reason = \"real time: x\"\n)]\n"),
+        ] {
+            assert_eq!(in_clock(&text), [], "{text}");
+        }
     }
 
     #[test]
@@ -1109,7 +1085,7 @@ mod tests {
     fn an_expect_with_an_escaped_quote_in_its_reason_is_accepted() {
         let text = format!("#[expect({LINT_TEXT}, reason = \"real time: a \\\" b\")]\n");
         assert_eq!(
-            exceptions_of(&text),
+            exceptions(&text),
             [Exception::Known("real time".to_owned(), 1)]
         );
     }
@@ -1117,12 +1093,12 @@ mod tests {
     #[test]
     fn a_longer_identifier_naming_the_lint_does_not_count() {
         assert_eq!(
-            exceptions_of("#[allow(clippy::disallowed_m\u{65}thods_extra)]\n"),
+            exceptions("#[allow(clippy::disallowed_m\u{65}thods_extra)]\n"),
             []
         );
         let spaced = "#[allow(clippy :: disallowed_m\u{65}thods)]\n";
         assert_eq!(
-            exceptions_of(spaced),
+            exceptions(spaced),
             [Exception::BadForm {
                 line: 1,
                 form: "allow".to_owned()

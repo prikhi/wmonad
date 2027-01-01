@@ -10,7 +10,7 @@ use wmonad_test_support::client::Client;
 use wmonad_test_support::clock::FakeClock;
 
 #[test]
-fn a_frame_callback_carries_the_compositor_clock_in_milliseconds() {
+fn waits_a_frame_callback_carries_the_compositor_clock_in_milliseconds() {
     let clock = FakeClock::at(jiff::Timestamp::UNIX_EPOCH);
     let mut headless = Headless::with_clock(1, clock.clone()).expect("headless");
     let mut client = Client::connect(&mut headless);
