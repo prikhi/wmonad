@@ -11,6 +11,7 @@ _: {
       craneArgs,
       xtask,
       haskellPackages,
+      xkbKeysymsHeader,
       ...
     }:
     let
@@ -31,7 +32,8 @@ _: {
             touch $out
           '';
 
-      # The committed codecs are what `xtask gen` writes from the schemas:
+      # The committed codecs and keysym modules are what `xtask gen` writes
+      # from the schemas and the keysym header:
       # generating them again with the same formatters changes nothing.
       # It reads the whole tracked tree, so no list of the generator's
       # folders can fall behind the generator.
@@ -46,12 +48,13 @@ _: {
               rustToolchain
               haskellPackages.fourmolu
             ];
+            WMONAD_XKB_KEYSYMS = xkbKeysymsHeader;
           }
           ''
             cp -r $src work && chmod -R u+w work && cd work
             ${xtask}/bin/xtask gen
             if ! diff -r $src .; then
-              echo "The committed codecs differ from what \`just gen\` writes: run it and commit the result."
+              echo "The committed codecs or keysym modules differ from what \`just gen\` writes: run it and commit the result."
               exit 1
             fi
             touch $out

@@ -1,0 +1,39 @@
+---
+source: crates/xtask/src/codegen/keysyms.rs
+expression: "emit_parts(&sample())[0].text"
+---
+-- The keysym names in this module come from libxkbcommon's
+-- xkbcommon-keysyms.h, under these notices:
+--
+-- /****
+-- Copyright 1987  The Open Group
+--
+-- ****/
+--
+-- /*
+--  * Copyright (c) 1991, a vendor
+--  */
+
+-- The names are xK_ and the keysym's name, as in xmonad, not camel case.
+{- HLINT ignore "Use camelCase" -}
+
+{- | The @xK_@ names of xkbcommon's keysyms 1 to 2, in the order
+of libxkbcommon's @xkbcommon-keysyms.h@. "WMonad.Core.Keysyms"
+re-exports them.
+
+Written by just gen. Do not edit: run it again.
+-}
+module WMonad.Core.Keysyms.Part01 (
+    xK_a,
+    xK_XF86AudioMute,
+) where
+
+import WMonad.Core.Keysym (Keysym (Keysym))
+
+-- | The keysym @a@.
+xK_a :: Keysym
+xK_a = Keysym 0x61
+
+-- | The keysym @XF86AudioMute@.
+xK_XF86AudioMute :: Keysym
+xK_XF86AudioMute = Keysym 0x1008ff12

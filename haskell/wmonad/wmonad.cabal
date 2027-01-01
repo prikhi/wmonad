@@ -55,6 +55,7 @@ library
   -- cabal-gild: discover src
   exposed-modules:
     WMonad
+    WMonad.Keys
     WMonad.Layout
     WMonad.Log
     WMonad.Model
@@ -78,6 +79,20 @@ library core
     WMonad.Core.ConfigCode
     WMonad.Core.Focus
     WMonad.Core.IndexedMap
+    WMonad.Core.Key
+    WMonad.Core.Keysym
+    WMonad.Core.Keysyms
+    WMonad.Core.Keysyms.Part01
+    WMonad.Core.Keysyms.Part02
+    WMonad.Core.Keysyms.Part03
+    WMonad.Core.Keysyms.Part04
+    WMonad.Core.Keysyms.Part05
+    WMonad.Core.Keysyms.Part06
+    WMonad.Core.Keysyms.Part07
+    WMonad.Core.Keysyms.Part08
+    WMonad.Core.Keysyms.Part09
+    WMonad.Core.Keysyms.Part10
+    WMonad.Core.Keysyms.Part11
     WMonad.Core.Layout
     WMonad.Core.Layout.Commands
     WMonad.Core.LayoutName
@@ -241,6 +256,7 @@ test-suite wmonad-test
   other-modules:
     ActTest
     BadConfigs
+    BadKeys
     CliTest
     ConfigCodeTest
     ControlTest
@@ -254,6 +270,7 @@ test-suite wmonad-test
     GuardTest
     HelloTest
     IndexedMapTest
+    KeysTest
     LayoutCommandsTest
     LayoutTest
     LogQueueTest
@@ -266,6 +283,7 @@ test-suite wmonad-test
     ModelTest
     PointerTest
     ProtocolTest
+    PublicKeysTest
     PublicLayoutTest
     RunTest
     SavedStateTest
@@ -290,6 +308,7 @@ test-suite wmonad-test
     WMonad.Test.FakeCompositor
     WMonad.Test.FakeTool
     WMonad.Test.Golden
+    WMonad.Test.Keysyms
     WMonad.Test.Model
     WMonad.Test.Session
     WMonad.Test.Socket

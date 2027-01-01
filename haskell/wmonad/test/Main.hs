@@ -15,6 +15,7 @@ import FrontDoorTest qualified
 import GuardTest qualified
 import HelloTest qualified
 import IndexedMapTest qualified
+import KeysTest qualified
 import LayoutCommandsTest qualified
 import LayoutTest qualified
 import LogQueueTest qualified
@@ -23,6 +24,7 @@ import ManageTest qualified
 import ModelTest qualified
 import PointerTest qualified
 import ProtocolTest qualified
+import PublicKeysTest qualified
 import PublicLayoutTest qualified
 import RunTest qualified
 import SavedStateTest qualified
@@ -66,6 +68,7 @@ main = do
                     , SavedStateTest.tests
                     , LogInternalTest.tests
                     , PublicLayoutTest.tests
+                    , PublicKeysTest.tests
                     , ProtocolTest.tests
                     , FakeCompositorTest.tests
                     , FrameTest.tests
@@ -73,6 +76,7 @@ main = do
                     , GuardTest.tests
                     , HelloTest.tests
                     , IndexedMapTest.tests
+                    , KeysTest.tests
                     , ModelTest.tests
                     , ControlTest.tests
                     , ControlInternalTest.tests

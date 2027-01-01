@@ -524,7 +524,9 @@ Haskell into `wmonad:runtime`, as `WMonad.Protocol.Generated`, one module
 per family on the hand-written `WMonad.Protocol.Wire`. A fixture schema
 that uses every construct the generator writes gets codecs on both sides
 too, for the tests only. Both sides' tests hold one of its values to the
-same bytes. The output is committed, so a Hackage build never needs
+same bytes. `just gen` also writes the keysym names of a config's keys
+from libxkbcommon's header into `wmonad:core`, as `WMonad.Core.Keysyms`
+(section 5.5). The output is committed, so a Hackage build never needs
 Rust. The flake check `wmonad-gen` regenerates the code with the same
 formatters and fails on any difference.
 
@@ -800,7 +802,8 @@ family, in the package `wmonad.<family>.v1`, and one file for wmonad's
 options. Only the IDL is used. The wire is CBOR, and each field's number
 is its CBOR key. A Rust `xtask` generator (a build helper program kept in
 the repository) reads the schema with protox, a `.proto` compiler in pure
-Rust. It writes five things, and that is all it does today:
+Rust. From the schema it writes five things, and that is all it does
+today:
 
 - Rust types with cbor4ii codecs
 - Haskell records with `cborg` codecs
@@ -1745,23 +1748,55 @@ The lint's MVP checks:
 
 ### 5.5 Keymap
 
-This section is planned: the keymap, its checks and the bind table come
+The `Key` type and its forms exist (#51, `WMonad.Keys`). The rest of
+this section is planned: the keymap, its checks and the bind table come
 with #51 (M1), `wmonad check` with #73 (M2), and modes and submaps
 with #127 (M7).
 
-Keys are a typed `Key` value: modifier masks plus an xkb keysym (the name
-of a key's symbol). They are checked at compile time wherever possible.
-There are three ways to write one:
+Keys are a typed `Key` value: a set of modifiers plus an xkb keysym (the
+number of a key's symbol). They are checked at compile time wherever
+possible. There are three ways to write one:
 
-- EDSL combinators (`mod4 .|. shift # xK_h` style, names are proposals).
-  GHC type-checks them, and an unknown keysym name does not compile.
-- A plain call, `key "M-S-h"` or `key "M-S-<Return>"`. It reads
-  xmonad-style syntax, and GHC checks the string while it builds the
-  config, so a typo is a compile error at the call (ADR 0032).
-- A plain string through the `IsString` instance (`"M-S-h"`). This is a
-  convenience, parsed and validated when the config loads. A bad string
-  is a load error. The `--check` run (`wmonad check`) catches it before
-  the generation switches, so it never reaches the running session.
+- The combinators, `modKey .|. shift # xK_h`. `modKey` is the
+  session's mod, `mod1` to `mod5` are Mod1 to Mod5, and `ctrl`,
+  `shift` and `alt` (Mod1) are the rest. Modifiers join with `.|.` or
+  `<>`, and `#` joins them to a keysym. A key with no modifier takes
+  `noModifiers`, which is also `mempty`. Each keysym has an `xK_`
+  name, so an unknown keysym name does not compile.
+- A plain call, `key "M-S-h"` or `key "M-S-<Return>"`. GHC checks the
+  string while it builds the config, so a typo is a compile error at the
+  call (ADR 0032). The call needs no language extension in the config.
+- A plain string through the `IsString` instance (`"M-S-h"`), planned
+  (#51). This is a convenience, parsed and validated when the config
+  loads. A bad string is a load error. The `--check` run
+  (`wmonad check`) catches it before the generation switches, so it
+  never reaches the running session.
+
+The string reads as in xmonad's EZConfig: modifiers, then one
+character or a keysym name in angle brackets. `M-` is the session's mod,
+`M1-` to `M5-` are Mod1 to Mod5, `C-` is Control and `S-` is Shift. A
+character is one of `!` to `~` or a Latin-1 character from U+00A0 to
+U+00FF, as in EZConfig. `parseKey` reads the same syntax from text at
+run time, and `keyErrorMessage` says why text is no key.
+
+A key keeps `M-` as a modifier of its own, `modKey`. The mod is Super on a session
+that owns the keyboard and Super+Alt in a nested window (section 2.4).
+A config does not know which session it runs in when it loads. So a
+binding on `M-` follows the session's mod, as the reserved chords do.
+
+wmonad differs from EZConfig on purpose in one way: the names in angle
+brackets are xkbcommon's, as Wayland's keymaps are, so a config writes
+`<space>`, `<BackSpace>`, `<Escape>` and `<Scroll_Lock>` where EZConfig
+has `<Space>`, `<Backspace>`, `<Esc>` and `<Scroll_lock>`. A name of
+one character is refused, and a config writes the character itself.
+EZConfig reads `<L>`, `<U>`, `<R>` and `<D>` as the arrow keys, but
+xkbcommon's `L`, `U`, `R` and `D` are capital letters, so a config
+writes `<Left>`, `<Up>`, `<Right>` and `<Down>`.
+
+The keysym names come from libxkbcommon's `xkbcommon-keysyms.h`, which
+`just gen` turns into `WMonad.Core.Keysyms`. The plain call's check,
+the `xK_` names and `parseKey` all take them from that one module, and a
+test runs the plain call and `parseKey` on every name.
 
 The docs and examples use `key` and the combinators. Strings are for
 quick edits.
