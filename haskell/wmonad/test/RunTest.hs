@@ -1,7 +1,8 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 {- | The WM's whole run (#24): it joins, answers cycles, and exits at the end
-of its socket even while config code is stuck. Each test starts this test
+of its socket even while config code is stuck, and its step timer stops
+config code that never ends (#50). Each test starts this test
 program again as a stand-in WM ("WMonad.Test.StandIn") that runs 'runWm',
 and plays the compositor on the other end.
 -}
@@ -14,7 +15,7 @@ import Network.Socket (close)
 import Network.Socket.ByteString (sendAll)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.Process.Typed (getExitCode, waitExitCode)
-import Test.Assert (assertJust_, assertLength, assertNothing, assertRight, assertThrows)
+import Test.Assert (assertElem, assertJust_, assertLength, assertNothing, assertRight, assertThrows)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad qualified
@@ -26,6 +27,7 @@ import WMonad.Core.Model (emptyModel)
 import WMonad.Core.Time (Time (Time))
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Protocol.Generated.Windows qualified as W
+import WMonad.Runtime.Diagnostic (Code (CodeStepOverBudget), Diagnostic (diagnosticCode, diagnosticSubject))
 import WMonad.Runtime.Frame (encodeFrame)
 import WMonad.Runtime.Run (runWm)
 import WMonad.Runtime.Socket (newChunks, newReplies, offerChunk, receive, runQueuedSocket)
@@ -43,6 +45,7 @@ tests =
             [ testCase "the WM answers a cycle and exits 0 when the compositor closes" (answersThenExits "run-wm")
             , testCase "the public entry runs the same WM" (answersThenExits "wmonad")
             , testCase "the WM exits 0 at the end of its socket while a step is stuck" exitsWhileStuck
+            , testCase "the WM's step timer stops a layout that never ends, naming its border choice" timerStopsLoop
             , testCase "the WM exits 1 on a frame that is not one" exitsOnBadFrame
             , testCase "the chunk queue refuses a chunk past its budget, and takes one once drained" budget
             , testCase "the stuck config's layout does reach its border choice for one window" reachesBorders
@@ -52,6 +55,7 @@ tests =
 standIns :: [(String, IO ())]
 standIns =
     [ ("run-wm", runWm defaultConfig)
+    , ("run-wm-looping", runWm looping)
     , ("run-wm-stuck", runWm stuck)
     , ("wmonad", WMonad.wmonad WMonad.defaultConfig)
     ]
@@ -63,7 +67,7 @@ stuck for the whole test.
 stuck :: Config
 stuck = looping{configStepBudget = anHour}
 
--- | A config whose layout never finishes once a window shows.
+-- | A config whose layout never finishes once a window shows, under the default step budget.
 looping :: Config
 looping = defaultConfig{configBorders = borders (bordersName (configBorders defaultConfig)) (\_ -> sum [0 :: Integer ..] > 0)}
 
@@ -96,6 +100,21 @@ exitsWhileStuck = withStandIn "run-wm-stuck" $ \socket wm -> do
     sendAll socket (encodeFrame (S.ManageStart 1 5 placing Nothing Nothing))
     -- Positive control: the WM is still running, stuck in its layout.
     getExitCode wm >>= assertNothing "the exit code of a WM stuck in its layout"
+    close socket
+    waitExitCode wm >>= (@?= ExitSuccess)
+
+{- | Only the real step timer ends the looping config's layout, at the
+default budget of 50 ms. The test reads no clock: a WM whose timer never
+fires never answers, and the test fails at the deadline on that answer.
+-}
+timerStopsLoop :: Assertion
+timerStopsLoop = withStandIn "run-wm-looping" $ \socket wm -> do
+    fake <- joinFake socket
+    answer <- assertRight "the answer to the placing cycle" =<< manageCycle fake placing
+    assertElem
+        "the code and subject of each diagnostic in the answer"
+        (CodeStepOverBudget, Just "the borders choice \"smart\"")
+        [(diagnosticCode d, diagnosticSubject d) | S.CommandDiagnostic d <- answer]
     close socket
     waitExitCode wm >>= (@?= ExitSuccess)
 
