@@ -366,8 +366,8 @@ crowdedBorders :: (Framing -> Bool) -> Config
 crowdedBorders crowded = withBordersPick (\framing -> framingAlone framing || crowded framing)
 
 {- | What a throw of the config's borders blames once a second window
-shares the screen: the borders choice, made in 'crowdedBorders'. The
-borders must throw there.
+shares the screen: the borders choice, made in 'withBordersPick' for
+'crowdedBorders'. The borders must throw there.
 -}
 crowdBlame :: (HasCallStack) => Config -> IO Blame
 crowdBlame config = do
@@ -807,8 +807,8 @@ budgetOf = valid . stepBudget
 
 {- | The second window's opening passes its budget in the borders' config
 code. The step is dropped as past its budget, not as a throw, and names
-the borders choice and the place 'crowdedBorders' made it. The cycle is
-answered.
+the borders choice and the place 'withBordersPick' made it. The cycle
+is answered.
 -}
 choicePastBudget :: Assertion
 choicePastBudget = do
@@ -816,7 +816,7 @@ choicePastBudget = do
     (end, sent) <- servedAs config [cycleOf 1 5 [connected, opened 1, opened 2]]
     end @?= Closed
     commands <- assertMatch "the frames sent when a step passes its budget" (matching "one answer" (\case [Finish (S.ManageFinish 1 commands _)] -> Just commands; _ -> Nothing)) sent
-    -- The budget is passed in the borders that 'crowdedBorders' makes, as the throw is.
+    -- The budget is passed in the borders that 'withBordersPick' makes, as the throw is.
     by <- crowdBlame crowdThrows
     commands @?= coreCommands config placedOne <> [S.CommandDiagnostic (stepOverBudget "a window's opening" (Just by) (budgetOf 1000))]
 

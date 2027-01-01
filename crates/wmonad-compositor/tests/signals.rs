@@ -73,7 +73,7 @@ fn waits_a_wm_starts_with_no_session_signal_blocked_or_ignored() {
     let budget = Budget::start();
     let mut run = MaskingWm::start(None);
     run.compositor.socket(budget.up_to(START_DEADLINE));
-    let (blocked, ignored) = run.masks();
+    let (blocked, ignored) = run.masks(budget.up_to(WAIT));
     assert_that(
         &hint!("the WM's SigBlk"),
         &hint!("no SIGHUP, SIGINT or SIGTERM bit"),
@@ -140,10 +140,10 @@ impl MaskingWm {
 
     /// The WM's `SigBlk` and `SigIgn` masks, once it has written both.
     #[track_caller]
-    fn masks(&mut self) -> (u64, u64) {
+    fn masks(&mut self, wait: Duration) -> (u64, u64) {
         let file = &self.file;
         self.compositor
-            .wait_on_watch(WAIT, &self.watch, || masks_from(file))
+            .wait_on_watch(wait, &self.watch, || masks_from(file))
     }
 }
 
@@ -327,7 +327,7 @@ fn waits_a_sighup_the_parent_ignored_stays_ignored() {
     let budget = Budget::start();
     let mut run = MaskingWm::start(Some("trap '' HUP"));
     let path = run.compositor.socket(budget.up_to(START_DEADLINE));
-    let (_, ignored) = run.masks();
+    let (_, ignored) = run.masks(budget.up_to(WAIT));
     assert_that(
         &hint!("the WM's SigIgn under a parent that ignored SIGHUP"),
         &hint!("the SIGHUP bit, and no SIGINT or SIGTERM bit"),
@@ -342,8 +342,8 @@ fn waits_a_sighup_the_parent_ignored_stays_ignored() {
     let state = run.compositor.ask_waiting(
         &mut control,
         r#"{"request":"dump-state"}"#,
-        WAIT,
-        WAIT,
+        budget.up_to(WAIT),
+        Budget::exit(WAIT),
         String::new,
     );
     assert_eq!(
@@ -362,7 +362,7 @@ fn waits_a_sighup_the_parent_ignored_stays_ignored() {
         "SIGTERM after an ignored SIGHUP",
         &mut run.compositor,
         &path,
-        WAIT,
+        budget.up_to(WAIT),
     );
 }
 
