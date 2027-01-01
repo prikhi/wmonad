@@ -94,7 +94,9 @@ pub(crate) enum CBindingsError {
     },
     /// The data file lists a crate that is not checked: one that does
     /// not ship, or the backend, which is skipped by name.
-    #[error("{ALLOW_FILE} lists {name}, which is not a shipped crate")]
+    #[error(
+        "{ALLOW_FILE} lists {name}, which this check does not check: only shipped crates other than {BACKEND} are checked"
+    )]
     UnknownCrate {
         /// The name.
         name: String,
@@ -855,10 +857,20 @@ mod tests {
             ("[crates.wmonad-nope]\nnix = \"signal\"\n", "wmonad-nope"),
         ] {
             let dir = root_with(data);
-            assert_matches!(
+            let err = assert_matches!(
                 "the run with an unchecked crate listed",
                 run_at(dir.path(), &cargo()),
-                Err(CBindingsError::UnknownCrate { name: ref listed }) if listed == name
+                Err(err @ CBindingsError::UnknownCrate { .. }) => err
+            );
+            assert_matches!(
+                "the unchecked crate",
+                &err,
+                CBindingsError::UnknownCrate { name: listed } if listed == name
+            );
+            assert_contains!(
+                "the error's text",
+                "only shipped crates other than wmonad-backend are checked",
+                &err.to_string()
             );
         }
     }
