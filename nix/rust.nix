@@ -35,7 +35,8 @@
       # libX11-xcb, libXi and libXfixes, and fails without any of them.
       # EGL runs on Mesa from nixpkgs, because a Nix binary cannot load
       # the host's driver libraries; on a host whose GPU Mesa does not
-      # drive, that is software rendering.
+      # drive, that is software rendering. On NVIDIA, `just nested` puts
+      # nixGL's build of the host driver first (nix/nixgl.nix).
       nestedRuntimeLibs = [
         pkgs.libGL
         pkgs.libxkbcommon
