@@ -1,7 +1,7 @@
 {- | The step guard's budgets (@docs\/adr\/0044@): how long one step may
-run, and how many steps one subject's config code may drop by throwing
-or running past the time budget in a window of time before the WM drops
-such steps without a diagnostic until the window ends.
+run, and how many times the config code of one slot may throw, or run
+past the time budget, in a window of time before the WM quarantines the
+slot and runs its stand-in in its place.
 -}
 module WMonad.Core.Budget (
     -- * The time budget
@@ -25,7 +25,8 @@ import Data.Word (Word32)
 import GHC.Generics (Generic)
 
 {- | The longest one step may run, in milliseconds. A step that runs
-longer is stopped and dropped whole.
+longer is stopped: it runs once more with a stand-in in the place of the
+config code it was stopped in, or is dropped whole.
 -}
 type StepBudget :: Type
 newtype StepBudget = StepBudget Word32
@@ -52,13 +53,14 @@ stepBudgetMillis (StepBudget millis) = millis
 defaultStepBudget :: StepBudget
 defaultStepBudget = StepBudget 50
 
-{- | How many steps one subject's config code may drop by throwing, or by
-running past the time budget, within a window of time. The window
-starts at the first drop. From the last drop the budget allows until the
-window ends, the WM drops each step the subject throws in or runs past
-the budget in without a diagnostic. Every other step runs. The WM skips
-no step before it runs, because it knows a step's subject only when the
-step throws or the budget stops it. The first drop after the window starts a new one.
+{- | How many times the config code of one slot, a layout at its place on
+a tag or the choice of a kind, may throw, or run past the time budget,
+within a window of time: throws and runs past the budget count apart.
+The window starts at the first failure, and the first failure after it
+ends starts a new one. The failure the budget allows last quarantines
+the slot: the WM runs its stand-in in its place. A quarantine for throws
+lasts until the WM restarts, and one for runs past the budget until the
+window ends too.
 -}
 type FaultBudget :: Type
 data FaultBudget = FaultBudget
@@ -70,13 +72,13 @@ data FaultBudget = FaultBudget
 -- | Why two numbers are no fault budget.
 type FaultBudgetError :: Type
 data FaultBudgetError
-    = -- | A budget of no drops would drop a subject's first throw without a diagnostic.
+    = -- | A budget of no failures would quarantine a slot before its code first fails.
       FaultBudgetNoDrops
     | -- | A window of no time never counts two drops together.
       FaultBudgetNoWindow
     deriving stock (Eq, Show)
 
-{- | The fault budget of this many drops of one subject within a window of
+{- | The fault budget of this many failures of one slot within a window of
 this many milliseconds. Both must be one or more.
 -}
 faultBudget :: Word32 -> Word32 -> Either FaultBudgetError FaultBudget
@@ -85,7 +87,7 @@ faultBudget drops window
     | window == 0 = Left FaultBudgetNoWindow
     | otherwise = Right (FaultBudget drops window)
 
--- | How many drops of one subject the window allows.
+-- | How many failures of one kind of one slot the window allows.
 faultBudgetDrops :: FaultBudget -> Word32
 faultBudgetDrops = budgetDrops
 
@@ -93,6 +95,6 @@ faultBudgetDrops = budgetDrops
 faultBudgetWindow :: FaultBudget -> Word32
 faultBudgetWindow = budgetWindow
 
--- | The fault budget a config gets unless it sets one: 10 drops in 60 s.
+-- | The fault budget a config gets unless it sets one: 10 failures in 60 s.
 defaultFaultBudget :: FaultBudget
 defaultFaultBudget = FaultBudget 10 60000

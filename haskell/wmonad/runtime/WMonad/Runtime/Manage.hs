@@ -12,16 +12,22 @@ which no step ran answers with the commands of the model as it stands.
 The cycle's log records follow in @LogBatch@ frames, after the answer, so
 logging never delays a command, and only the answer may wait for room on
 the way to the compositor. A step that throws, or runs past the config's
-step budget, is dropped with an error record and an error diagnostic
-that names the step, and the cycle goes on from the model before it. A
-throw in config code, or a step that the budget stopped in it, also
-names its layout or choice, its subject. A subject whose throws and
-steps past the budget drop steps as often as the config's fault budget
-allows gets one warning diagnostic, and until the budget's window ends,
-a step it throws in or runs past the budget in is dropped without a
-diagnostic. A throw that blames no config code, or a step that the
-budget stopped outside config code, is dropped alone and never counts. The diagnostics go out in the answer, as commands, when the
-agreed minor has them.
+step budget, in the config code of a layout or choice runs once more
+with that code's stand-in in its place, the stock tall layout or the
+default choice of its kind, with an error record and an error diagnostic
+that name the code, its subject, and the stand-in. Its failure counts for
+the code's slot, throws and runs past the budget apart. A slot whose
+failures of one kind reach the config's fault budget gets one warning
+diagnostic, and is quarantined: each step after it runs the stand-in in
+its place without running its code, after throws until the WM restarts,
+and after runs past the budget until the budget's window ends too. Any
+other step that throws or runs past the budget, and a step whose run with
+the stand-in fails too, is dropped with an error record and an error
+diagnostic that names it, and the cycle goes on from the model before
+it. A throw that blames no config code, or a step that the budget
+stopped outside config code, is dropped alone and never counts. The
+diagnostics go out in the answer, as commands, when the agreed minor has
+them.
 @LogFilterSet@ replaces the filter the records are made under.
 -}
 module WMonad.Runtime.Manage (
@@ -59,9 +65,9 @@ import Data.Word (Word32, Word64)
 import Effectful (Eff, IOE, liftIO, (:>))
 import Effectful.Exception (try)
 import Effectful.State.Static.Local (State, modify, runState)
-import WMonad.Core (Config (configFaultBudget, configStepBudget), Effect (Focus, Raise, SetBorder, SetGeometry, WarpPointer), Event (Event), EventKind (OutputConnected, PointerClicked, PointerClickedOutput, PointerEntered, PointerEnteredOutput, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), answerWarp, commands, savedState, update)
+import WMonad.Core (Config (configFaultBudget, configStepBudget), Effect (Focus, Raise, SetBorder, SetGeometry, WarpPointer), Event (Event), EventKind (OutputConnected, PointerClicked, PointerClickedOutput, PointerEntered, PointerEnteredOutput, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), StandIn (standInSubject), answerWarp, commands, savedState, update, withStandIns)
 import WMonad.Core.Budget (StepBudget, faultBudgetDrops, faultBudgetWindow, stepBudgetMillis)
-import WMonad.Core.ConfigCode (Blame (blameSubject), Blamed (Blamed, blamedBy, blamedCause), blame, subjectText, timedOut)
+import WMonad.Core.ConfigCode (Blame (blameSubject), Blamed (Blamed, blamedBy, blamedCause), Slot (ChoiceSlot, LayoutSlot), blame, subjectText, timedOut)
 import WMonad.Core.Layout (Point (Point, pointX, pointY), Rect (Rect, rectHeight, rectWidth, rectX, rectY))
 import WMonad.Core.Log (
     Field (Field),
@@ -78,7 +84,7 @@ import WMonad.Core.Log (
     targetText,
  )
 import WMonad.Core.Model (Model, emptyModel, stampPointer)
-import WMonad.Core.Model.Tag (mkOutputId)
+import WMonad.Core.Model.Tag (TagId (tagName, tagOutput), mkOutputId, outputIdText, tagNameText)
 import WMonad.Core.Model.Window (WindowProps (WindowProps), X11Props (X11Props), windowIdFromWire, windowIdToWire)
 import WMonad.Core.Pointer (FocusClick (ClickJustFocuses))
 import WMonad.Core.Random (Seed (Seed))
@@ -89,8 +95,8 @@ import WMonad.Protocol.Generated.Outputs qualified as O
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Protocol.Generated.Windows qualified as W
 import WMonad.Protocol.Wire (Framed (frameType), Since (since), toBytes)
-import WMonad.Runtime.Diagnostic (Diagnostic (diagnosticCode), commandsOverBudget, commandsStep, commandsThrew, errorThrew, faultBudgetSpent, logRecordOverBudget, logRecordThrew, stepOverBudget, stepThrew)
-import WMonad.Runtime.Faults (Counted (Counted, Spent), Faults, countDrop, noFaults, skips)
+import WMonad.Runtime.Diagnostic (Diagnostic (diagnosticCode), commandsOverBudget, commandsStep, commandsThrew, errorThrew, faultBudgetSpent, logRecordOverBudget, logRecordThrew, stepOverBudget, stepThrew, stoodInOverBudget, stoodInThrew)
+import WMonad.Runtime.Faults (Counted (Counted, Spent), Failure (RanOver, Threw), Faults, Verdict (Slotted, Unblamed, Uncounted), countFailure, noFaults, quarantined, verdict)
 import WMonad.Runtime.Frame (Frame (frameNumber), FrameError, encodeFrame, frameMessage, takeFrame)
 import WMonad.Runtime.Hello (Agreed (agreedMinor, agreedStart))
 import WMonad.Runtime.Log (cutToFit, forced, guardRecordWithin)
@@ -130,7 +136,7 @@ data Serving = Serving
     never warps.
     -}
     , servingFaults :: !Faults
-    -- ^ The steps that each subject's throws dropped, for the fault budget.
+    -- ^ The failures of each slot's config code, for the fault budget and the quarantine.
     , servingPending :: [Diagnostic]
     {- ^ The log guard's diagnostics from the records the last cycle sent,
     oldest first, for the next answer.
@@ -359,18 +365,21 @@ data Stepped = Stepped
 
 {- | Run each event through 'update', in order, under the filter, each
 step under the guard. A step that throws or runs past the config's step
-budget is dropped, with its records, and gives an error record and an
-error diagnostic that names it. The next step starts from the model
-before it. A throw that blames config code, and a step that the budget
-stopped in config code, count against the config's fault budget for the
-code's subject: the drop that spends it also gives a warning record and
-a warning diagnostic, and until the window ends, a step that the subject
-throws in or runs past the budget in is dropped with a debug record and
-no diagnostic. Any other drop counts against no budget. The commands are those of the last
-step that ran, or, when none ran, those of the model as it stands. When
-the answer may warp, it ends with the warp 'answerWarp' gives for the
-steps that ran. A warp that is dropped in the same way leaves the answer
-without one.
+budget in the config code of a layout or choice counts the failure for
+the code's slot, its fault budget counting throws and runs past the
+budget apart, and runs once more with the slot's stand-in in its place
+('standInFor'), with an error record and an error diagnostic that say
+so. The failure that spends a slot's budget also gives a warning record
+and a warning diagnostic: from then on the slot is quarantined, and each
+step runs with its stand-in in its place without running its code
+('quarantined'). A step that fails otherwise, or fails again when it
+runs once more, is dropped, with its records, and gives an error record
+and an error diagnostic that names it. A failure of a stand-in blames
+none and counts for no slot. The next step starts from the model before
+a dropped one. The commands are those of the last step that ran, or,
+when none ran, those of the model as it stands. When the answer may
+warp, it ends with the warp 'answerWarp' gives for the steps that ran.
+A warp that is dropped in the same way leaves the answer without one.
 -}
 steps :: (IOE :> es, StepTimer :> es) => Config -> Filter -> Bool -> Time -> Faults -> [Event] -> Model -> Eff es Stepped
 steps config logFilter mayWarp now faults0 events start = go faults0 [] [] Nothing [] events start
@@ -378,21 +387,27 @@ steps config logFilter mayWarp now faults0 events start = go faults0 [] [] Nothi
     go faults records diagnostics latest ran [] model = case latest of
         Just effects
             | mayWarp -> do
-                (faults', warped) <- guarded faults (eventGuard warpStep "the answer's warp threw; the answer goes without it") (forceStep ((model, maybe [] pure (answerWarp config start (reverse ran))), []))
-                pure $ case warped of
-                    Right ((_, warp), _) -> done faults' model (effects <> warp) records diagnostics
-                    Left (dropped, raised) -> done faults' model effects (dropped <> records) (reverse raised <> diagnostics)
+                (faults', warped) <- guarded faults (eventGuard warpStep "the answer's warp threw; the answer goes without it") (\stood -> forceStep ((model, maybe [] pure (answerWarp stood start (reverse ran))), []))
+                let records' = guardedRecords warped <> records
+                    diagnostics' = reverse (guardedDiagnostics warped) <> diagnostics
+                pure $ case guardedResult warped of
+                    Just ((_, warp), _) -> done faults' model (effects <> warp) records' diagnostics'
+                    Nothing -> done faults' model effects records' diagnostics'
             | otherwise -> pure (done faults model effects records diagnostics)
         Nothing -> do
-            (faults', current) <- guarded faults commandsGuard (forceStep ((model, commands config model), []))
-            pure $ case current of
-                Right ((_, effects), _) -> done faults' model effects records diagnostics
-                Left (dropped, raised) -> done faults' model [] (dropped <> records) (reverse raised <> diagnostics)
+            (faults', current) <- guarded faults commandsGuard (\stood -> forceStep ((model, commands stood model), []))
+            let records' = guardedRecords current <> records
+                diagnostics' = reverse (guardedDiagnostics current) <> diagnostics
+            pure $ case guardedResult current of
+                Just ((_, effects), _) -> done faults' model effects records' diagnostics'
+                Nothing -> done faults' model [] records' diagnostics'
     go faults records diagnostics latest ran (event@(Event _ kind) : rest) model = do
-        (faults', stepped) <- guarded faults (eventGuard (stepName kind) eventThrew) (forceStep (runLogW logFilter (update config event model)))
-        case stepped of
-            Right ((model', effects), made) -> go faults' (reverse made <> records) diagnostics (Just effects) ((kind, model') : ran) rest model'
-            Left (dropped, raised) -> go faults' (dropped <> records) (reverse raised <> diagnostics) latest ran rest model
+        (faults', stepped) <- guarded faults (eventGuard (stepName kind) eventThrew) (\stood -> forceStep (runLogW logFilter (update stood event model)))
+        let records' = guardedRecords stepped <> records
+            diagnostics' = reverse (guardedDiagnostics stepped) <> diagnostics
+        case guardedResult stepped of
+            Just ((model', effects), made) -> go faults' (reverse made <> records') diagnostics' (Just effects) ((kind, model') : ran) rest model'
+            Nothing -> go faults' records' diagnostics' latest ran rest model
     done faults model effects records diagnostics = Stepped{steppedModel = model, steppedEffects = effects, steppedRecords = reverse records, steppedDiagnostics = reverse diagnostics, steppedFaults = faults}
     budget = configStepBudget config
     faultsBudget = configFaultBudget config
@@ -402,59 +417,70 @@ steps config logFilter mayWarp now faults0 events start = go faults0 [] [] Nothi
     warpStep = "the pointer move that follows the focus"
     eventGuard step message = Guard{guardStep = step, guardThrew = stepThrew step, guardOver = \by -> stepOverBudget step by budget, guardMessage = message}
     commandsGuard = Guard{guardStep = commandsStep, guardThrew = commandsThrew, guardOver = (`commandsOverBudget` budget), guardMessage = eventThrew}
-    {- The step's result, or, when it is dropped, its records, newest
-    first, and its diagnostics, oldest first, with the faults after it. -}
-    guarded faults Guard{guardStep, guardThrew, guardOver, guardMessage} run = do
-        result <- try (withinBudget budget run)
-        case result of
-            Right (Ended ok) -> pure (faults, Right ok)
-            -- A step that passed its budget outside config code blames none: it is dropped alone.
-            Right (PastBudget Nothing) -> pure (faults, Left (overRecord [], [guardOver Nothing]))
-            Right (PastBudget (Just by)) -> counted by (\subjectField -> pure (overRecord [subjectField], guardOver (Just by)))
-            Left (err :: SomeException)
-                | Just StackOverflow <- fromException err -> unblamed err
-                {- The step's own budget exception never gets here:
-                'withinBudget' takes it back, by the step's number. One here is
-                an earlier step's. When the budget stopped an earlier step
-                inside config code's 'WMonad.Core.ConfigCode.call', the
-                value that step was forcing keeps the exception, blamed,
-                and throws it as a plain exception each time it is forced
-                again. So it is a throw that blames no config code. -}
-                | Just _ <- timedOut err -> unblamed err
-                | Just (_ :: SomeAsyncException) <- fromException err -> liftIO (throwIO err)
-                | Just Blamed{blamedBy, blamedCause} <- blame err -> counted blamedBy (threwBlamed blamedBy blamedCause)
-                | otherwise -> unblamed err
+    {- The step run under the config with the quarantined slots' stand-ins
+    in place, and once more with the stand-in of the slot its first run
+    failed in, with the faults after it. -}
+    guarded :: forall a es. (IOE :> es, StepTimer :> es) => Faults -> Guard -> (Config -> IO a) -> Eff es (Faults, Guarded a)
+    guarded faults0' Guard{guardStep, guardThrew, guardOver, guardMessage} run = attempt True (quarantined faultsBudget now faults0') faults0' [] []
       where
         stepField = Field "step" (TextValue guardStep)
-        -- A throw that blames no config code drops its step alone, and never counts.
-        unblamed err = do
-            shown <- shownText err
-            pure (faults, Left (threwRecord [] shown, [guardThrew Nothing shown]))
-        threwBlamed by cause subjectField = do
-            shown <- shownText cause
-            pure (threwRecord [subjectField] shown, guardThrew (Just by) shown)
-        {- A drop that blames config code counts toward its subject's fault
-        budget. `dropped` gives the drop's records, newest first, and its
-        diagnostic, from the record field of the subject. -}
-        counted by dropped
-            | skips faultsBudget now subject faults =
-                pure (faults, Left (logged (logWith Debug (target "wm.runtime") [stepField, subjectField] "a step threw or ran past its time budget in config code whose fault budget is spent; it is dropped without a diagnostic until the budget's window ends"), []))
-            | otherwise = do
-                (made, diagnostic) <- dropped subjectField
-                pure $ case countDrop faultsBudget now subject faults of
-                    (faults', Counted) -> (faults', Left (made, [diagnostic]))
-                    (faults', Spent) ->
-                        ( faults'
-                        , Left
-                            ( logged (logWith Warn (target "wm.runtime") [stepField, subjectField, Field "drops" (UIntValue (fromIntegral (faultBudgetDrops faultsBudget))), Field "window_ms" (UIntValue (fromIntegral (faultBudgetWindow faultsBudget)))] "config code threw or ran past its time budget as often as the fault budget allows; each step it does so in is dropped without a diagnostic until the budget's window ends") <> made
-                            , [diagnostic, faultBudgetSpent by faultsBudget]
-                            )
-                        )
+        {- A run with the stand-ins of these slots, whether it may run once
+        more, the faults so far, and the records, newest first, and the
+        diagnostics, oldest first, of the runs before it. -}
+        attempt :: Bool -> [Slot] -> Faults -> [LogRecord] -> [Diagnostic] -> Eff es (Faults, Guarded a)
+        attempt again standing faults made raised = do
+            result <- try (withinBudget budget (run (withStandIns standing config)))
+            case result of
+                Right (Ended ok) -> pure (faults, Guarded{guardedResult = Just ok, guardedRecords = made, guardedDiagnostics = raised})
+                Right (PastBudget by) -> failed RanOver by Nothing
+                Left (err :: SomeException)
+                    | Just StackOverflow <- fromException err -> failed Threw Nothing (Just err)
+                    {- The step's own budget exception never gets here:
+                    'withinBudget' takes it back, by the step's number. One here is
+                    an earlier step's. When the budget stopped an earlier step
+                    inside config code's 'WMonad.Core.ConfigCode.call', the
+                    value that step was forcing keeps the exception, blamed,
+                    and throws it as a plain exception each time it is forced
+                    again. So it is a throw that blames no config code. -}
+                    | Just _ <- timedOut err -> failed Threw Nothing (Just err)
+                    | Just (_ :: SomeAsyncException) <- fromException err -> liftIO (throwIO err)
+                    | Just Blamed{blamedBy, blamedCause} <- blame err -> failed Threw (Just blamedBy) (Just blamedCause)
+                    | otherwise -> failed Threw Nothing (Just err)
           where
-            subject = blameSubject by
-            subjectField = Field "subject" (TextValue (subjectText subject))
-        overRecord fields = logged (logWith Error (target "wm.runtime") ([stepField, Field "budget_ms" (UIntValue (fromIntegral (stepBudgetMillis budget)))] <> fields) "a step ran past its time budget; it is dropped")
-        threwRecord fields shown = logged (logWith Error (target "wm.runtime") ([Field "error" (TextValue shown), stepField] <> fields) guardMessage)
+            -- A failure of this kind, with its blame and, for a throw, what it threw.
+            failed failure by thrown = do
+                shown <- traverse shownText thrown
+                case verdict standing by of
+                    Unblamed -> dropped Nothing shown []
+                    Uncounted blamed -> dropped (Just blamed) shown [subjectField blamed]
+                    Slotted blamed slot standIn -> do
+                        let (faults', counted) = countFailure faultsBudget now slot failure faults
+                            fields = subjectField blamed : slotFields slot
+                            (spentRecords, spentDiagnostics) = case counted of
+                                Counted -> ([], [])
+                                Spent -> (logged (logWith Warn (target "wm.runtime") (stepField : fields <> [standInField standIn, Field "drops" (UIntValue (fromIntegral (faultBudgetDrops faultsBudget))), Field "window_ms" (UIntValue (fromIntegral (faultBudgetWindow faultsBudget)))]) (spentMessage failure)), [faultBudgetSpent blamed slot (standInSubject standIn) failure faultsBudget])
+                        if again
+                            then do
+                                let (record, diagnostic) = case shown of
+                                        Just text -> (failedRecord (Field "error" (TextValue text) : stepField : fields <> [standInField standIn]) "a step threw in config code; it runs again with the stand-in in its place", stoodInThrew guardStep blamed slot (standInSubject standIn) text)
+                                        Nothing -> (failedRecord (stepField : budgetField : fields <> [standInField standIn]) "a step ran past its time budget in config code; it runs again with the stand-in in its place", stoodInOverBudget guardStep blamed slot (standInSubject standIn) budget)
+                                attempt False (slot : standing) faults' (spentRecords <> record <> made) (raised <> [diagnostic] <> spentDiagnostics)
+                            else pure (faults', droppedWith (Just blamed) shown fields spentRecords spentDiagnostics)
+            dropped by shown fields = pure (faults, droppedWith by shown fields [] [])
+            -- The step dropped, with its failure's record and diagnostic, and what its failure spent.
+            droppedWith by shown fields spentRecords spentDiagnostics =
+                let (record, diagnostic) = case shown of
+                        Just text -> (failedRecord (Field "error" (TextValue text) : stepField : fields) guardMessage, guardThrew by text)
+                        Nothing -> (failedRecord (stepField : budgetField : fields) "a step ran past its time budget; it is dropped", guardOver by)
+                 in Guarded{guardedResult = Nothing, guardedRecords = spentRecords <> record <> made, guardedDiagnostics = raised <> [diagnostic] <> spentDiagnostics}
+        failedRecord fields message = logged (logWith Error (target "wm.runtime") fields message)
+        budgetField = Field "budget_ms" (UIntValue (fromIntegral (stepBudgetMillis budget)))
+        subjectField blamed = Field "subject" (TextValue (subjectText (blameSubject blamed)))
+        standInField standIn = Field "stand_in" (TextValue (subjectText (standInSubject standIn)))
+        spentMessage :: Failure -> Text.Text
+        spentMessage = \case
+            Threw -> "config code threw as often as the fault budget allows; the WM runs its stand-in in its place until the WM restarts"
+            RanOver -> "config code ran past its time budget as often as the fault budget allows; the WM runs its stand-in in its place until the budget's window ends"
         -- The error's message may throw or loop too, so it is forced here,
         -- under a guard and a step budget of its own, and never later, in
         -- the answer's encoding.
@@ -464,6 +490,27 @@ steps config logFilter mayWarp now faults0 events start = go faults0 [] [] Nothi
             PastBudget _ -> errorThrew
     -- A step's records, newest first.
     logged = reverse . snd . runLogW logFilter
+
+{- | How the guard came out of a step: its result, if a run of it ended,
+and the records and diagnostics of each failure on the way.
+-}
+type Guarded :: Type -> Type
+
+type role Guarded representational
+data Guarded a = Guarded
+    { guardedResult :: Maybe a
+    -- ^ The result of the run that ended, or nothing when the step is dropped.
+    , guardedRecords :: [LogRecord]
+    -- ^ The records of the failures, newest first.
+    , guardedDiagnostics :: [Diagnostic]
+    -- ^ The diagnostics of the failures, oldest first.
+    }
+
+-- | The fields that say where a slot's code runs: for a layout, its tag, its output and its place in the config's list.
+slotFields :: Slot -> [Field]
+slotFields = \case
+    LayoutSlot tag at -> [Field "output" (TextValue (outputIdText (tagOutput tag))), Field "tag" (TextValue (tagNameText (tagName tag))), Field "place" (UIntValue (fromIntegral at))]
+    ChoiceSlot _ -> []
 
 {- | What the guard says of a step it drops: the step's name, its
 diagnostic when it throws and when it runs past its budget, each blamed

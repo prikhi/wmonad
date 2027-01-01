@@ -68,4 +68,4 @@ data TagId = TagId
     , tagName :: !TagName
     -- ^ The name. It is unique on that output.
     }
-    deriving stock (Eq, Ord, Show)
+    deriving stock (Eq, Ord, Show, Generic)

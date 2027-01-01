@@ -12,14 +12,21 @@ runs the function with 'call', which names the code's subject: a
 synchronous exception while its result is forced comes out 'Blamed' on
 that code, on the innermost one when calls nest, and so does the step
 budget's 'StepTimeout', which stops a step that runs past its budget. The step
-guard reads the blame with 'blame' and 'timedOut', and counts its fault
-budget for each 'Subject'.
+guard reads the blame with 'blame' and 'timedOut'. It counts its fault
+budget for each 'Slot': where the code runs, never its name, so two
+layouts that share a name never share a budget. A choice's slot is its
+kind. A layout's is its place in a tag's list of layouts, which the core
+adds where it runs the layout, with 'inLayoutSlot'.
 -}
 module WMonad.Core.ConfigCode (
     -- * Subjects
     Subject (..),
     ChoiceKind (..),
     subjectText,
+
+    -- * Slots
+    Slot (..),
+    inLayoutSlot,
 
     -- * Config code
     ConfigCode,
@@ -41,13 +48,16 @@ import Control.Exception (Exception (displayException, fromException, toExceptio
 import Data.Kind (Type)
 import Data.Text (Text)
 import Data.Word (Word64)
+import GHC.Generics (Generic)
 import GHC.Stack (CallStack)
+import Numeric.Natural (Natural)
 import WMonad.Core.ChoiceName (ChoiceName, choiceNameText)
 import WMonad.Core.LayoutName (LayoutName, layoutNameText)
 import WMonad.Core.Log (Location, locationOf)
+import WMonad.Core.Model.Tag (TagId)
 
 {- | Whose config code a throw blames: a layout or a named choice, by its
-name. The fault budget counts the drops of each subject apart.
+name, as a user reads it. The fault budget counts by 'Slot' instead.
 -}
 type Subject :: Type
 data Subject
@@ -92,7 +102,19 @@ data ChoiceKind
       SteppingChoice
     | -- | Which window is nearest in a direction ('WMonad.Core.Focus.Nearness').
       NearnessChoice
-    deriving stock (Eq, Ord, Show, Enum, Bounded)
+    deriving stock (Eq, Ord, Show, Enum, Bounded, Generic)
+
+{- | Where config code runs, which the step guard counts its fault budget
+for and quarantines: a layout at its place in a tag's list of layouts, or
+the choice of a kind, since a config holds one choice of each kind.
+-}
+type Slot :: Type
+data Slot
+    = -- | The layout at this place, from 0, in the config's list of layouts, on this tag.
+      LayoutSlot !TagId !Natural
+    | -- | The config's choice of this kind.
+      ChoiceSlot !ChoiceKind
+    deriving stock (Eq, Ord, Show, Generic)
 
 {- | A subject as a user reads it, such as @the layout "tall"@ or
 @the borders choice "smart"@.
@@ -128,6 +150,10 @@ data Blame = Blame
     -- ^ The layout or choice the code belongs to.
     , blameLocation :: !(Maybe Location)
     -- ^ Where the config called the constructor that made the code, if the call stack holds it.
+    , blameSlot :: !(Maybe Slot)
+    {- ^ Where the code ran: a choice's kind, or the layout's place on its
+    tag when the core ran the layout there, with 'inLayoutSlot'.
+    -}
     }
     deriving stock (Eq, Show)
 
@@ -157,7 +183,26 @@ already: the innermost code keeps the blame. The step budget's
 exception, such as a stack overflow, comes out as it came.
 -}
 call :: Subject -> ConfigCode a -> (a -> b) -> b
-call subject (ConfigCode place code) use = mapException (blamedOn Blame{blameSubject = subject, blameLocation = place}) (use code)
+call subject (ConfigCode place code) use = mapException (blamedOn Blame{blameSubject = subject, blameLocation = place, blameSlot = slot}) (use code)
+  where
+    slot = case subject of
+        ChoiceSubject kind _ -> Just (ChoiceSlot kind)
+        LayoutSubject _ -> Nothing
+
+{- | The value, forced to its head, with a throw of a layout's code in it
+given this slot: the layout at this place of the config's list, on this
+tag. Give it a value whose head holds the layout's result, as the list of
+a layout's rectangles does. A throw that names a slot already, as a
+choice's does, keeps it, and any other exception comes out as it came.
+-}
+inLayoutSlot :: TagId -> Natural -> a -> a
+inLayoutSlot tag place = mapException slotted
+  where
+    slotted :: SomeException -> SomeException
+    slotted err = case blame err of
+        Just blamed@Blamed{blamedBy = by@Blame{blameSubject = LayoutSubject _, blameSlot = Nothing}} ->
+            toException blamed{blamedBy = by{blameSlot = Just (LayoutSlot tag place)}}
+        _ -> err
 
 {- | The exception, blamed on the code unless it is blamed already, or
 asynchronous and not the step budget's.
