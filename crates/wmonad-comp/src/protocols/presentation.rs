@@ -37,7 +37,7 @@ pub(crate) enum Frame {
     /// The frame was shown at the output's refresh at `due` on the
     /// compositor's clock: the headless pacing's slot, or the end of the
     /// nested backend's drawing. The nested frame timer keeps its frames a
-    /// period or more apart; a redraw the host asks for itself, such as on
+    /// period or more apart. A redraw the host asks for itself, such as on
     /// an expose, can come sooner, as can the timer's frame after it, and
     /// share a count.
     Presented {

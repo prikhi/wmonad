@@ -345,7 +345,7 @@ fn a_frame_s_refresh_count_is_the_output_s_refreshes_since_the_last_on_the_compo
 
 /// Ask `window` for presentation feedback of its next frame, move
 /// `clock` on by `by`, and turn the loop, so the pacing presents the
-/// refresh the clock is in; return the frame's refresh count.
+/// refresh the clock is in. Returns the frame's refresh count.
 #[track_caller]
 fn paced_frame(
     headless: &mut Headless,
@@ -398,10 +398,8 @@ fn an_output_s_refresh_reaches_its_mode_and_its_frames_presentation_feedback() {
     for (refresh, period) in [(144_000, 6_944_444), (60_000, 16_666_666)] {
         let mut headless = Headless::new(0).expect("headless");
         headless.add_output_at(refresh);
-        let mut client = Client::connect(&mut headless);
+        let (mut client, presentation, window) = presenting_client(&mut headless);
         let _outputs = client.bind_outputs();
-        let presentation: wp_presentation::WpPresentation = client.bind("wp_presentation");
-        let window = client.open_drawn_window_in(&mut headless, (640, 480));
         present_once(
             &mut headless,
             &mut client,

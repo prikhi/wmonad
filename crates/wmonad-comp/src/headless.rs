@@ -683,7 +683,7 @@ mod tests {
     }
 
     /// A refresh presented late gets its slot's due time, not the time
-    /// the loop got to it, and the next on time gets the next slot's; after
+    /// the loop got to it, and the next on time gets the next slot's. After
     /// a stall of many refreshes, the frame gets the slot the stall ended
     /// in: the refresh count of the frame comes from the grid.
     #[test]
