@@ -98,10 +98,16 @@ jobs:
       - name: Mutation runs for this pull request
         if: github.event_name == 'pull_request'
         run: |
+          set -o pipefail
           diff=$(mktemp)
           git diff HEAD^1 -- crates/xtask crates/check-engine crates/check-engine-test-support crates/test-assert >"$diff"
           if [ -s "$diff" ]; then
-            nix develop .#mutants -c cargo mutants -p xtask -p check-engine -p check-engine-test-support -p test-assert --test-package xtask --test-package check-engine --test-package check-engine-test-support --test-package test-assert --test-tool nextest --cargo-arg=--locked --in-diff "$diff"
+            # The run's time budget grows with its mutants (`xtask budget`,
+            # checks/test-budgets.toml's mutants tier, measured on this
+            # runner).
+            count=$(nix develop .#mutants -c cargo mutants -p xtask -p check-engine -p check-engine-test-support -p test-assert --in-diff "$diff" --list | wc -l)
+            nix run .#xtask -- budget mutants --units "$count" -- \
+              nix develop .#mutants -c cargo mutants -p xtask -p check-engine -p check-engine-test-support -p test-assert --test-package xtask --test-package check-engine --test-package check-engine-test-support --test-package test-assert --test-tool nextest --cargo-arg=--locked --in-diff "$diff"
           fi
           changed=$(nix run .#xtask -- lint-settings-changed HEAD^1)
           if [ "$changed" = yes ]; then

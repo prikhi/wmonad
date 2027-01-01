@@ -1,6 +1,7 @@
 # Wall-time budgets per test tier, in seconds, measured on the owner's
-# machine. `xtask budget` fails a run that takes more than 150% of its
-# tier's budget. Raise a budget only in a pull request that says why.
+# machine unless a tier says otherwise. `xtask budget` fails a run that
+# takes more than 150% of its tier's budget. Raise a budget only in a pull
+# request that says why.
 
 [tiers]
 check-fast = 120
@@ -13,10 +14,13 @@ test-hs = 60
 # 25 s.
 checks = 30
 lint-settings = 30
-# check-fast's mutation run over a branch's diff grows with its mutants:
-# about 0.6 s each at a quarter of the cores (152 in 82 s, 156 in 76 s,
-# 105 in 65 s), after a start of about 10 s.
-mutants = { base = 15, per-unit = 0.6 }
+# CI's mutation run over a pull request's diff, measured on CI's runner:
+# it grows with its mutants, about 6.5 s each after a start of about 50 s,
+# the xtask build included (2 in 62 s, 4 in 49 to 77 s, 16 in 156 and
+# 164 s, 52 in 388 s). check-fast's run of the same mutants has no budget:
+# on a machine that other lanes share, its time follows their load, not
+# its tests.
+mutants = { base = 50, per-unit = 6.5 }
 
 # The most cases a property may set in its source. Longer runs raise the
 # count from outside, with PROPTEST_CASES or tasty-hedgehog's
