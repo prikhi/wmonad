@@ -31,13 +31,20 @@ module WMonad.Core (
     hidingOf,
     savedState,
     run,
+
+    -- * Floating windows
+    FloatTiledError (..),
+    floatTiled,
 ) where
 
+import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
+import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
-import Data.Maybe (listToMaybe)
+import Data.Map.Strict qualified as Map
+import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Proxy (Proxy (Proxy))
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -47,15 +54,17 @@ import WMonad.Core.Budget (FaultBudget, StepBudget, defaultFaultBudget, defaultS
 import WMonad.Core.Layout (
     Bordering (Bordering, borderingChoice, borderingFullscreen, borderingOutputs),
     Borders,
-    Frame (frameBorder, frameRect),
+    Frame (Frame, frameBorder, frameRect),
+    Framing (Framing, framingAlone, framingFullscreen, framingOutputs),
     Layout,
     LayoutName,
     Point,
-    Rect,
+    Rect (rectX, rectY),
     Shape (Stacks),
     Tiling,
     activeShape,
     arrangeFramed,
+    bordersPick,
     defaultTiling,
     layoutNames,
     smartBorders,
@@ -67,6 +76,7 @@ import WMonad.Core.Model (
     ChangePropsError (ChangePropsUnknownWindow),
     Connection (connectionFocus),
     Departure,
+    FloatError (FloatFloats, FloatUnknownWindow, FloatWaiting),
     FocusOutputError (FocusNotConnected),
     Hiding (Hiding, hidingOrder, hidingPlacing, hidingRefocus),
     Landing,
@@ -82,6 +92,9 @@ import WMonad.Core.Model (
     connectOutput,
     defaultArrival,
     defaultConnection,
+    floatWindow,
+    floatsIn,
+    focusHistoryOn,
     focusNeighbor,
     focusOutput,
     focusShown,
@@ -99,11 +112,14 @@ import WMonad.Core.Model (
     removeWindow,
     reseed,
     stampTime,
+    tiledIn,
     tilingOn,
     viewedIn,
     visibleIn,
  )
+import WMonad.Core.Model.Outputs (focusSource)
 import WMonad.Core.Model.Saved (SavedError (UnknownVersion, Unreadable), readSaved, restoreSaved, saveModel)
+import WMonad.Core.Model.Stored (FloatPlace (floatRaisedAt, floatRect))
 import WMonad.Core.Model.Tag (OutputId, TagName, defaultTagNames, outputIdText)
 import WMonad.Core.Model.Window (WindowId, WindowProps)
 import WMonad.Core.NoRawFunctions (noRawFunctions)
@@ -121,6 +137,7 @@ import WMonad.Core.Pointer (
     warpPick,
  )
 import WMonad.Core.Random (Seed)
+import WMonad.Core.Stacking (FloatOversize (OversizeFromMiddle), Layers (Layers, layersFloats, layersTiled, layersTop), fitFloat, stackRaises)
 import WMonad.Core.Time (Time (Time))
 
 -- | The settings a config chooses.
@@ -145,7 +162,11 @@ data Config = Config
     at leaves the view and takes the focused window off the screen.
     -}
     , configBorders :: !Borders
-    -- ^ Which windows get a border.
+    -- ^ Which windows get a border, floating ones too.
+    , configFloatOversize :: !FloatOversize
+    {- ^ Where a floating window goes on an axis along which it is longer
+    than its output, such as after it moves to a smaller output.
+    -}
     , configConnection :: !Connection
     -- ^ Which tag an output shows when it first connects, and whether it takes the focus.
     , configOutputOrder :: !OutputOrder
@@ -187,8 +208,9 @@ to @9@, a new window on the tag that holds the output's focus, a leaving
 window's focus passed to its neighbor, the focus that leaves the
 screen with its tag passed to the window now where it was, the focus
 on the window the pointer enters or the user clicks, the click that
-focuses a window passed to its program, no pointer warp, a step budget
-of 50 ms, and a fault budget of 10 drops of one subject in 60 s.
+focuses a window passed to its program, no pointer warp, a floating
+window longer than its output from the output's middle, a step budget of
+50 ms, and a fault budget of 10 drops of one subject in 60 s.
 -}
 defaultConfig :: Config
 defaultConfig =
@@ -200,6 +222,7 @@ defaultConfig =
         , configLanding = landPointed
         , configRefocus = refocusUnder
         , configBorders = smartBorders
+        , configFloatOversize = OversizeFromMiddle
         , configConnection = defaultConnection
         , configOutputOrder = byListed []
         , configViewOrder = byShownOrder
@@ -336,14 +359,18 @@ apply config kind model = case kind of
         | otherwise = connection
 
 {- | The commands that place every window of the model, as each cycle's
-answer gives them: absolute, so they say where everything is.
+answer gives them: absolute, so they say where everything is. After each
+output's geometries and borders come its raises, in the order
+'stackRaises' gives, so the floating windows lie above the tiled layer
+in the order they were raised, whatever order the compositor held, a
+window that just opened included.
 -}
 commands :: Config -> Model -> [Effect]
 commands config model = Focus (snd (focusOf config model)) (configFocusClick config) : concat [onOutput (shownOn config model output rect) | output <- outputIds model, Just rect <- [rectOf output model]]
   where
     onOutput shown =
         concat [[SetGeometry window (frameRect frame), SetBorder window (frameBorder frame)] | (window, frame) <- shownFrames shown]
-            <> [Raise top | Just top <- [shownRaised shown]]
+            <> map Raise (stackRaises (shownLayers shown))
 
 {- | The focused output, if an output is connected, and its focused window,
 if it shows one.
@@ -401,36 +428,80 @@ warpOf config before after
   where
     windowRect output outputRect window = maybe outputRect frameRect (lookup window (shownFrames (shownOn config after output outputRect)))
 
--- | What an output shows: where it places each window, and which one is on top.
+-- | What an output shows: where it places each window, and how they lie on each other.
 type Shown :: Type
 data Shown = Shown
     { shownFrames :: [(WindowId, Frame)]
-    -- ^ Each window it shows, with its frame, in the order of its viewed tags.
-    , shownRaised :: Maybe WindowId
-    {- ^ In a layout that stacks, the output's focused window, which goes on
-    top, so it is the only window that shows. Nothing in a layout that
-    tiles, or with no window.
+    {- ^ Each window it shows, with its frame, in the order of its viewed
+    tags: a floating window at its place in that order.
+    -}
+    , shownLayers :: Layers WindowId
+    {- ^ Its windows by layer. In a layout that stacks, the tiled window on
+    top is the output's focused window, or, while a floating window has
+    the focus, the tiled window that had it last.
     -}
     }
     deriving stock (Eq, Show)
 
-{- | What an output with this rectangle shows. It places its windows with
-the layout and the tiling of its first viewed tag in the config's
-'ViewOrder', as if the other viewed tags lent it their windows.
+{- | What an output with this rectangle shows. It places its tiled windows
+with the layout and the tiling of its first viewed tag in the config's
+'ViewOrder', as if the other viewed tags lent it their windows. Each
+floating window shows where it floats, placed on the output as
+'fitFloat' places it under the config's 'FloatOversize'. The config's
+border choice decides each window's border, a floating window's too,
+which is never alone: a window is alone only when its layout placed no
+other window (ADR 0030).
 -}
 shownOn :: Config -> Model -> OutputId -> Rect -> Shown
 shownOn config model output rect =
     Shown
-        { shownFrames = arrangeFramed bordering layout tiling rect visible
-        , shownRaised = if activeShape rect layout == Stacks then outputFocus (configViewOrder config) output model else Nothing
+        { shownFrames = [(window, frame) | window <- visibleIn order output model, Just frame <- [Map.lookup window framed]]
+        , shownLayers = Layers{layersTiled = tiled, layersTop = top, layersFloats = [(window, floatRaisedAt place) | (window, place) <- floats]}
         }
   where
-    visible = visibleIn (configViewOrder config) output model
+    order = configViewOrder config
+    tiled = tiledIn order output model
+    floats = floatsIn order output model
+    framed = Map.fromList (arrangeFramed bordering layout tiling rect tiled <> map floatFrame floats)
+    floatFrame (window, place) = (window, Frame{frameRect = fitFloat (configFloatOversize config) rect (floatRect place), frameBorder = bordersPick (configBorders config) Framing{framingAlone = False, framingOutputs = outputs, framingFullscreen = False}})
+    outputs = length (outputIds model)
     -- No window can be fullscreen until the model has that state.
-    bordering = Bordering{borderingChoice = configBorders config, borderingOutputs = length (outputIds model), borderingFullscreen = const False}
-    firstViewed = listToMaybe (viewedIn (configViewOrder config) output model)
+    bordering = Bordering{borderingChoice = configBorders config, borderingOutputs = outputs, borderingFullscreen = const False}
+    firstViewed = listToMaybe (viewedIn order output model)
     layout = maybe (NonEmpty.head (configLayouts config)) (\tag -> layoutOn (configLayouts config) tag model) firstViewed
     tiling = maybe (configTiling config) (\tag -> tilingOn (configTiling config) tag model) firstViewed
+    top
+        | activeShape rect layout /= Stacks = Nothing
+        | otherwise = case outputFocus order output model of
+            Just focused | focused `elem` tiled -> Just focused
+            _ -> listToMaybe ([window | tag <- toList (focusSource order output model), window <- fromMaybe [] (focusHistoryOn tag model), window `elem` tiled] <> tiled)
+
+-- | Why 'floatTiled' cannot make a window float.
+type FloatTiledError :: Type
+data FloatTiledError
+    = -- | No output shows the window, so its layout gives it no rectangle.
+      FloatTiledHidden !WindowId
+    | -- | The window floats already.
+      FloatTiledFloats !WindowId
+    deriving stock (Eq, Show)
+
+{- | Make a shown window float where its layout places it now, as
+'floatWindow' makes it float: above every other floating window, with
+the focus. The rectangle is the window's tiled one, the one choice this
+slice builds: the size the window's program asks for is to be the other
+(issue #596).
+-}
+floatTiled :: Config -> WindowId -> Model -> LogW (Either FloatTiledError Model)
+floatTiled config window model = case [(outputRect, frameRect frame) | output <- outputIds model, Just outputRect <- [rectOf output model], (shown, frame) <- shownFrames (shownOn config model output outputRect), shown == window] of
+    (outputRect, tile) : _ -> first refused <$> floatWindow (configViewOrder config) (relativeTo outputRect tile) window model
+    [] -> pure (Left (FloatTiledHidden window))
+  where
+    -- A shown window is placed, so the one refusal left is a window that floats already.
+    refused = \case
+        FloatFloats floating -> FloatTiledFloats floating
+        FloatUnknownWindow unknown -> FloatTiledHidden unknown
+        FloatWaiting waiting -> FloatTiledHidden waiting
+    relativeTo outputRect tile = tile{rectX = rectX tile - rectX outputRect, rectY = rectY tile - rectY outputRect}
 
 {- | What a view toggle needs from the config: its view order, its
 'Refocus', and where 'shownOn' places each output's windows.

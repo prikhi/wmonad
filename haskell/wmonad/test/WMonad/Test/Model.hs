@@ -157,6 +157,9 @@ data Op
     | StepLayout Direction TagId
     | ResizeMaster Rational TagId
     | AddMasters Int TagId
+    | Float ViewOrder Rect WindowId
+    | Sink WindowId
+    | RaiseFloat WindowId
     deriving stock (Show)
 
 -- | An operation on one of a few windows, tags and outputs, so that operations often meet.
@@ -180,6 +183,9 @@ genOp =
         , (1, StepLayout <$> Gen.enumBounded <*> genTagId)
         , (1, ResizeMaster <$> Gen.element [-0.1, 0.1] <*> genTagId)
         , (1, AddMasters <$> Gen.element [-1, 1] <*> genTagId)
+        , (2, Float <$> genViewOrder <*> genRect <*> genWindowId)
+        , (1, Sink <$> genWindowId)
+        , (1, RaiseFloat <$> genWindowId)
         ]
 
 -- | Any place in a tag's order, with or without the focus.
@@ -265,7 +271,7 @@ applyOp model op = case op of
     ViewToggle order tag -> fromRight model (viewToggle (hidingIn order) tag model)
     FocusShown order w -> fromRight model (focusShown order w model)
     StepShown order direction output -> maybe model (\w -> fromRight model (focusShown order w model)) (windowBesideOn order stepWrapping direction output model)
-    MoveToTag arrival leaving tag w -> fromRight model (moveToTag arrival leaving byShownOrder tag w model)
+    MoveToTag arrival leaving tag w -> fromRight model (unlogged $ moveToTag arrival leaving byShownOrder tag w model)
     MoveFocused direction moving tag -> fromRight model (moveFocused direction moving tag model)
     ToggleTag arrival leaving tag w -> fromRight model (toggleTag arrival leaving byShownOrder tag w model)
     CloseHere leaving tag w -> case closeHere leaving byShownOrder tag w model of
@@ -275,6 +281,9 @@ applyOp model op = case op of
     StepLayout direction tag -> fromRight model (stepTagLayout stepWrapping direction testLayouts tag model)
     ResizeMaster by tag -> fromRight model (resizeTagMaster stayPut by defaultTiling tag model)
     AddMasters by tag -> fromRight model (addTagMasters countStaysPut by defaultTiling tag model)
+    Float order rect w -> fromRight model (unlogged (floatWindow order rect w model))
+    Sink w -> fromRight model (unlogged (sinkWindow w model))
+    RaiseFloat w -> raiseWindow w model
 
 -- | Either library view order, or one a config could write: by the tag's name.
 genViewOrder :: Gen ViewOrder
@@ -323,6 +332,9 @@ genOpOn model = case windowIds model of
             , (2, MoveFocused <$> Gen.enumBounded <*> genMove <*> pure tag)
             , (1, pure (StepLayout Forward tag))
             , (1, pure (ResizeMaster 0.1 tag))
+            , (2, Float <$> genViewOrder <*> genRect <*> pure w)
+            , (1, pure (Sink w))
+            , (1, pure (RaiseFloat w))
             ]
 
 {- | A model that up to 60 operations built, each drawn by 'genOpOn'. Most

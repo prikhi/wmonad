@@ -1,3 +1,5 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 {- | The model's windows on their tags: opening and closing them, moving
 them between tags, a tag's focus, and the reads of windows and tags.
 
@@ -36,6 +38,7 @@ module WMonad.Core.Model.Windows (
     previousTag,
 ) where
 
+import Control.Monad (when)
 import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.List (sortOn)
@@ -45,6 +48,7 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
 import Data.Set qualified as Set
 import WMonad.Core.IndexedMap qualified as IndexedMap
+import WMonad.Core.Log (Field (Field), Level (Debug), LogW, Value (TextValue, WindowValue), logWith, target)
 import WMonad.Core.Model.Base (Model (modelTags, modelViewedAt), aboveAll, deleteWindow, focusOn, focusSpot, modelOutputs, modelWindows, nextFocus, onSpot, pointedOn, putWindow, tagWindows, viewedOn, windowsOn)
 import WMonad.Core.Model.Choice (
     Arrival (arrivalFocus, arrivalPlace),
@@ -61,12 +65,12 @@ import WMonad.Core.Model.Outputs (ViewOrder, focusShownOn, focusSource, focusedO
 import WMonad.Core.Model.Spot (Spot (Spot, spotFocusedAt, spotRank))
 import WMonad.Core.Model.Step (Direction, Stepping, steppingPick, stepsFrom)
 import WMonad.Core.Model.Stored (
-    Home (Home, homeOutput, homeSpots),
+    Home (Home, homeFloat, homeOutput, homeSpots),
     Placement (Placed, Waiting),
     Window (Window, windowPlacement, windowProps),
     WindowGroup (ByFocus, ByRank),
  )
-import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput), TagName)
+import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput), TagName, outputIdText)
 import WMonad.Core.Model.Window (WindowId, WindowProps)
 import WMonad.Core.NonEmptyMap qualified as NonEmptyMap
 
@@ -104,7 +108,7 @@ insertWindow arrival window props tag model = case IndexedMap.lookup window (mod
     Just _ -> Left (WindowExists window)
     Nothing ->
         let (spot, made) = arrive arrival props tag model
-         in Right (putWindow window Window{windowProps = props, windowPlacement = Placed Home{homeOutput = tagOutput tag, homeSpots = NonEmptyMap.singleton (tagName tag) spot}} made)
+         in Right (putWindow window Window{windowProps = props, windowPlacement = Placed Home{homeOutput = tagOutput tag, homeSpots = NonEmptyMap.singleton (tagName tag) spot, homeFloat = Nothing}} made)
 
 -- | Why a new window cannot be opened.
 type OpenError :: Type
@@ -155,7 +159,7 @@ land arrival landing order window props model = do
     let first :| rest = NonEmpty.nub (landingPick landing NewWindow{newWindowViewed = viewed, newWindowPointed = pointed, newWindowProps = props})
         cleared = deleteWindow window model
         (spot, made) = arrive arrival props first cleared
-        home = Home{homeOutput = tagOutput first, homeSpots = NonEmptyMap.singleton (tagName first) spot}
+        home = Home{homeOutput = tagOutput first, homeSpots = NonEmptyMap.singleton (tagName first) spot, homeFloat = Nothing}
         -- Each other picked tag is a viewed tag of the same output, and the window is not on it yet.
         landed = foldl' (\changed tag -> addSpot arrival tag window changed) (putWindow window Window{windowProps = props, windowPlacement = Placed home} made) rest
     pure (arriveFocus arrival order first window model landed)
@@ -309,29 +313,36 @@ still shows the window. A window that comes to a shown tag and whose
 'Arrival' takes the focus takes its output's focus. An output's focused
 window takes the focus where it lands, whatever its 'Arrival' says: the
 tag's, and the output's if the output shows the tag. The tag may be on another connected output, and
-the window then changes its home output. A tag of an output that is not
-connected is refused. A window that is on the tag already keeps its place
-there, whatever its output.
+the window then changes its home output. A floating window keeps
+floating, and keeps its place relative to its home output, so it shows
+on the new output as 'WMonad.Core.Stacking.fitFloat' places it; that
+move makes one debug record under @wm.core@. A tag of an output that is
+not connected is refused. A window that is on the tag already keeps its
+place there, whatever its output.
 -}
-moveToTag :: Arrival -> Departure -> ViewOrder -> TagId -> WindowId -> Model -> Either MoveError Model
+moveToTag :: Arrival -> Departure -> ViewOrder -> TagId -> WindowId -> Model -> LogW (Either MoveError Model)
 moveToTag arrival departure order tag window model = case IndexedMap.lookup window (modelWindows model) of
-    Nothing -> Left (MoveUnknownWindow window)
+    Nothing -> pure (Left (MoveUnknownWindow window))
     Just known
-        | isNothing (spotOn tag known) && tagOutput tag `Map.notMember` modelOutputs model -> Left (MoveNotConnected (tagOutput tag))
-        | otherwise ->
+        | isNothing (spotOn tag known) && tagOutput tag `Map.notMember` modelOutputs model -> pure (Left (MoveNotConnected (tagOutput tag)))
+        | otherwise -> do
             let
                 -- An output's focused window keeps the focus where it lands, whatever the arrival says.
                 focused = any (\output -> outputFocus order output model == Just window) (outputIds model)
                 landing = if focused then arrival{arrivalFocus = True} else arrival
                 passed = foldr (passFocus departure window) model (filter (/= tag) (windowTagIds known))
                 (spot, made) = maybe (arrive landing (windowProps known) tag passed) (,passed) (spotOn tag known)
-                moved = passOutputFocus departure order window model (putWindow window known{windowPlacement = Placed Home{homeOutput = tagOutput tag, homeSpots = NonEmptyMap.singleton (tagName tag) spot}} made)
-             in
-                Right $ case spotOn tag known of
-                    Nothing -> arriveFocus landing order tag window model moved
-                    -- On a tag it was on already, a focused window takes that tag's focus too.
-                    Just _ | focused -> arriveFocus landing order tag window model (focusSpot window tag moved)
-                    Just _ -> moved
+                (floated, from) = case windowPlacement known of
+                    Placed home -> (homeFloat home, Just (homeOutput home))
+                    Waiting _ -> (Nothing, Nothing)
+                moved = passOutputFocus departure order window model (putWindow window known{windowPlacement = Placed Home{homeOutput = tagOutput tag, homeSpots = NonEmptyMap.singleton (tagName tag) spot, homeFloat = floated}} made)
+            when (isJust floated && from /= Just (tagOutput tag)) $
+                logWith Debug (target "wm.core") [Field "window" (WindowValue window), Field "output" (TextValue (outputIdText (tagOutput tag)))] "a floating window moves to another output; it keeps its place relative to the output, moved the least distance that shows all of it"
+            pure . Right $ case spotOn tag known of
+                Nothing -> arriveFocus landing order tag window model moved
+                -- On a tag it was on already, a focused window takes that tag's focus too.
+                Just _ | focused -> arriveFocus landing order tag window model (focusSpot window tag moved)
+                Just _ -> moved
 
 -- | Why a tag cannot be added to a window or taken from it.
 type ToggleTagError :: Type

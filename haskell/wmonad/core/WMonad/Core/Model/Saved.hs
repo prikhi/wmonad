@@ -5,7 +5,7 @@ window snapshot does not, which the compositor keeps across mod+q and
 hands to the next WM (@docs\/architecture.md@, section 4.4).
 
 The state holds each window's tags, its place in each tag's order and its
-focus there, the tags that exist, each output's focus, the tags it shows
+focus there, where it floats if it floats, the tags that exist, each output's focus, the tags it shows
 and the one of them it points at, what the layout commands set on each
 tag, when each tag was last viewed, and the names of the config's layouts. It does not hold what the
 snapshot brings again: each window's props and each output's rectangle.
@@ -13,9 +13,11 @@ snapshot brings again: each window's props and each output's rectangle.
 The state is CBOR, and its first value is its version, so a later WM can
 tell a state it cannot read. Encoding the same model gives the same
 bytes, so a WM can send its state only when it changed. This WM saves
-version 2 and reads versions 1 and 2. Version 1 has no pointed tag, so
+version 3 and reads versions 1 to 3. Version 1 has no pointed tag, so
 each output points at the first of the tags it shows, the one with the
-lowest rank.
+lowest rank. Versions 1 and 2 hold no floating window, so every window
+of theirs is tiled: version 3 adds where each floating window floats
+and when it was last raised.
 -}
 module WMonad.Core.Model.Saved (
     -- * The state
@@ -55,13 +57,14 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Numeric.Natural (Natural)
 import WMonad.Core.IndexedMap qualified as IndexedMap
-import WMonad.Core.Layout (LayoutName, MasterRatio, countValue, layoutNameText, masterCount, masterRatio, mkLayoutName, ratioValue)
+import WMonad.Core.Layout (LayoutName, MasterRatio, Rect (Rect, rectHeight, rectWidth, rectX, rectY), countValue, layoutNameText, masterCount, masterRatio, mkLayoutName, ratioValue)
 import WMonad.Core.Model.Base (Model (modelLayouts, modelTags, modelViewedAt), deleteWindow, modelOutputs, modelWindows, putOutput, putWindow, windowsOn)
 import WMonad.Core.Model.Choice (Arrival, Landing)
 import WMonad.Core.Model.Outputs (ViewOrder)
 import WMonad.Core.Model.Spot (Spot (Spot, spotFocusedAt, spotRank))
 import WMonad.Core.Model.Stored (
-    Home (Home, homeOutput, homeSpots),
+    FloatPlace (FloatPlace, floatRaisedAt, floatRect),
+    Home (Home, homeFloat, homeOutput, homeSpots),
     Output (outputFocusedAt, outputViews),
     OwnRatio (OwnRatio, ownHeld, ownRatio),
     Placement (Placed, Waiting),
@@ -116,7 +119,7 @@ data SavedError
 
 -- | The version of the state this WM saves.
 savedVersion :: Word
-savedVersion = 2
+savedVersion = 3
 
 {- | The model's state, for the config whose layouts have these names in
 their list's order.
@@ -136,7 +139,9 @@ saveModel names model =
     window (w, known) = encodeListLen 2 <> encodeWord64 (windowIdToWire w) <> placement (windowPlacement known)
     placement = \case
         Waiting n -> encodeListLen 2 <> encodeWord 0 <> encodeInteger n
-        Placed home -> encodeListLen 3 <> encodeWord 1 <> encodeString (outputIdText (homeOutput home)) <> list spot (toList (NonEmptyMap.toList (homeSpots home)))
+        Placed home -> encodeListLen 4 <> encodeWord 1 <> encodeString (outputIdText (homeOutput home)) <> list spot (toList (NonEmptyMap.toList (homeSpots home))) <> optional floatPlace (homeFloat home)
+    floatPlace FloatPlace{floatRect = Rect{rectX, rectY, rectWidth, rectHeight}, floatRaisedAt} =
+        encodeListLen 5 <> foldMap (encodeInteger . toInteger) [rectX, rectY, rectWidth, rectHeight] <> encodeInteger floatRaisedAt
     spot (name, Spot{spotRank, spotFocusedAt}) = encodeListLen 3 <> encodeString (tagNameText name) <> encodeInteger spotRank <> encodeInteger spotFocusedAt
     tag t = encodeListLen 2 <> encodeString (outputIdText (tagOutput t)) <> encodeString (tagNameText (tagName t))
     output (o, known) =
@@ -175,11 +180,11 @@ decodeSaved :: forall s. Decoder s (Either SavedError Saved)
 decodeSaved = do
     size <- decodeListLen
     version <- decodeWord
-    if version `notElem` [1, savedVersion]
+    if version `notElem` [1 .. savedVersion]
         then pure (Left (UnknownVersion version))
         else do
-            when (size /= 7) (fail "a state of version 1 or 2 holds 7 values")
-            windows <- many' window
+            when (size /= 7) (fail "a state of versions 1 to 3 holds 7 values")
+            windows <- many' (window version)
             tags <- many' tag
             outputs <- many' (output version)
             layouts <- many' layout
@@ -195,22 +200,39 @@ decodeSaved = do
                     , savedLayoutNames = names
                     }
   where
-    window :: Decoder s (WindowId, Placement)
-    window = do
+    window :: Word -> Decoder s (WindowId, Placement)
+    window version = do
         decodeListLenOf 2
         w <- windowIdFromWire <$> decodeWord64
-        (w,) <$> placement
-    placement :: Decoder s Placement
-    placement = do
+        (w,) <$> placement version
+    -- Versions 1 and 2 hold no floating window: a placed window there has 3 values, and in version 3 it has 4.
+    placement :: Word -> Decoder s Placement
+    placement version = do
         size <- decodeListLen
         kind <- decodeWord
         case (size, kind) of
             (2, 0) -> Waiting <$> decodeInteger
-            (3, 1) -> do
-                home <- outputId
-                spots <- many' spot >>= nonEmpty "a window's spots"
-                pure (Placed Home{homeOutput = home, homeSpots = fromPairs spots})
+            (3, 1) | version < 3 -> placed (pure Nothing)
+            (4, 1) | version >= 3 -> placed (option floatPlace)
             _ -> fail "a placement is waiting or placed"
+    placed :: Decoder s (Maybe FloatPlace) -> Decoder s Placement
+    placed floating = do
+        home <- outputId
+        spots <- many' spot >>= nonEmpty "a window's spots"
+        floated <- floating
+        pure (Placed Home{homeOutput = home, homeSpots = fromPairs spots, homeFloat = floated})
+    floatPlace :: Decoder s FloatPlace
+    floatPlace = do
+        decodeListLenOf 5
+        x <- int
+        y <- int
+        width <- int
+        height <- int
+        when (width < 0 || height < 0) (fail "a floating window's size is 0 or more")
+        raisedAt <- decodeInteger
+        pure FloatPlace{floatRect = Rect{rectX = x, rectY = y, rectWidth = width, rectHeight = height}, floatRaisedAt = raisedAt}
+    int :: Decoder s Int
+    int = decodeInteger >>= \n -> if n < toInteger (minBound :: Int) || n > toInteger (maxBound :: Int) then fail "a number that fits an Int" else pure (fromInteger n)
     spot :: Decoder s (TagName, Spot)
     spot = do
         decodeListLenOf 3

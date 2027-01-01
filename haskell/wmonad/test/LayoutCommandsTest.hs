@@ -367,7 +367,7 @@ goneStartsOver = do
     assertNotElem "the tags after window 1 leaves ghost" ghostTag (tagIds offGhost)
     Map.keys (modelLayouts offGhost) @?= []
     -- And so is one whose only window closes.
-    moved <- assertRight "window 1 on ghost alone" (moveToTag defaultArrival focusNeighbor byShownOrder ghostTag (window 1) base)
+    moved <- assertRight "window 1 on ghost alone" (unlogged $ moveToTag defaultArrival focusNeighbor byShownOrder ghostTag (window 1) base)
     closed <- assertRight "ghost on its second layout" (stepTagLayout stepWrapping Forward testLayouts ghostTag moved)
     Map.keys (modelLayouts (removeWindow focusNeighbor byShownOrder (window 1) closed)) @?= []
     -- Positive control: a spec tag that is no longer shown still exists, and keeps its layout.

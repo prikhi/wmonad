@@ -32,6 +32,7 @@ module WMonad.Core.Model.Base (
     modelOutputs,
     windowsOn,
     tagWindows,
+    tiledOn,
     focusOn,
     nextFocus,
     viewedOn,
@@ -55,7 +56,7 @@ import WMonad.Core.Model.Stored (
     Output (outputViews),
     Placement (Placed),
     Window (Window, windowPlacement),
-    WindowGroup (ByFocus, ByRank),
+    WindowGroup (ByFocus, ByRank, ByTile),
  )
 import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput))
 import WMonad.Core.Model.Window (WindowId)
@@ -117,6 +118,12 @@ windowsOn tag model
 -- | The windows on a tag, master first, and none for a tag that does not exist.
 tagWindows :: TagId -> Model -> [WindowId]
 tagWindows tag = map snd . IndexedMap.group (ByRank tag) . modelWindows
+
+{- | The windows on a tag that its layout places, master first: its order
+without the floating windows. None for a tag that does not exist.
+-}
+tiledOn :: TagId -> Model -> [WindowId]
+tiledOn tag = map snd . IndexedMap.group (ByTile tag) . modelWindows
 
 -- | The tags an output shows, the one with the lowest rank first.
 viewedOn :: OutputId -> Model -> [TagId]

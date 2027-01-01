@@ -1,0 +1,168 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | Floating windows: floating a window and sinking it back, raising one,
+and the reads of the two layers an output shows.
+
+Floating is a state of the window (@docs\/architecture.md@, section 5.2).
+A floating window keeps its tags and its place in each tag's order, so it
+sinks back to that place, and a window list can show it there. Its
+layout leaves it out, and it lies above the tiled layer.
+"WMonad.Core.Model" re-exports all of this.
+-}
+module WMonad.Core.Model.Floats (
+    -- * Layers
+    Layer (..),
+    layerOf,
+    floatPlaceOf,
+    tiledIn,
+    floatsIn,
+
+    -- * Floating and sinking
+    FloatError (..),
+    floatWindow,
+    SinkError (..),
+    sinkWindow,
+    raiseWindow,
+
+    -- * Stepping through one layer
+    windowBesideIn,
+) where
+
+import Data.Either (fromRight)
+import Data.Kind (Type)
+import Data.List (nub)
+import Data.Map.Strict qualified as Map
+import Data.Maybe (fromMaybe, mapMaybe)
+import WMonad.Core.IndexedMap qualified as IndexedMap
+import WMonad.Core.Layout (Rect)
+import WMonad.Core.Log (Field (Field), Level (Debug), LogW, Value (TextValue, WindowValue), logWith, target)
+import WMonad.Core.Model.Base (Model, aboveAll, modelWindows, putWindow, tiledOn)
+import WMonad.Core.Model.Outputs (ViewOrder, focusShown, outputFocus, viewedIn, visibleIn)
+import WMonad.Core.Model.Step (Direction (Backward, Forward), Stepping, steppingPick, stepsFrom)
+import WMonad.Core.Model.Stored (
+    FloatPlace (FloatPlace, floatRaisedAt, floatRect),
+    Home (homeFloat, homeOutput),
+    Placement (Placed, Waiting),
+    Window (Window, windowPlacement),
+ )
+import WMonad.Core.Model.Tag (OutputId, outputIdText)
+import WMonad.Core.Model.Window (WindowId)
+
+-- | One of the two layers an output shows.
+type Layer :: Type
+data Layer
+    = -- | The windows the layout places.
+      TiledLayer
+    | -- | The floating windows, which lie above the tiled layer.
+      FloatLayer
+    deriving stock (Eq, Show, Enum, Bounded)
+
+{- | The layer of a placed window. Nothing for a window the model does not
+hold, or one that waits for an output.
+-}
+layerOf :: WindowId -> Model -> Maybe Layer
+layerOf window model = case windowPlacement <$> IndexedMap.lookup window (modelWindows model) of
+    Just (Placed home) -> Just (maybe TiledLayer (const FloatLayer) (homeFloat home))
+    _ -> Nothing
+
+-- | Where a window floats, if it floats.
+floatPlaceOf :: WindowId -> Model -> Maybe FloatPlace
+floatPlaceOf window model = case windowPlacement <$> IndexedMap.lookup window (modelWindows model) of
+    Just (Placed home) -> homeFloat home
+    _ -> Nothing
+
+{- | The windows an output's layout places: those it shows, its viewed tags
+taken in a 'ViewOrder', without the floating windows. A window on two
+viewed tags appears once, at its place on the first.
+-}
+tiledIn :: ViewOrder -> OutputId -> Model -> [WindowId]
+tiledIn order output model = nub (concatMap (`tiledOn` model) (viewedIn order output model))
+
+{- | The floating windows an output shows, in the order it shows them, each
+with where it floats.
+-}
+floatsIn :: ViewOrder -> OutputId -> Model -> [(WindowId, FloatPlace)]
+floatsIn order output model = mapMaybe (\window -> (window,) <$> floatPlaceOf window model) (visibleIn order output model)
+
+-- | Why a window cannot float.
+type FloatError :: Type
+data FloatError
+    = -- | The model does not hold this window.
+      FloatUnknownWindow !WindowId
+    | -- | The window waits for an output, so it has no output to float on.
+      FloatWaiting !WindowId
+    | -- | The window floats already.
+      FloatFloats !WindowId
+    deriving stock (Eq, Show)
+
+{- | Make a window float in this rectangle, its corner measured from the
+top-left corner of the window's home output. The window keeps its tags
+and its place in each tag's order. It lies above every other floating
+window, and it takes the focus when an output shows it, as
+'focusShown' gives the focus. Each float makes one debug record under
+@wm.core@.
+-}
+floatWindow :: ViewOrder -> Rect -> WindowId -> Model -> LogW (Either FloatError Model)
+floatWindow order rect window model = case IndexedMap.lookup window (modelWindows model) of
+    Nothing -> pure (Left (FloatUnknownWindow window))
+    Just Window{windowPlacement = Waiting _} -> pure (Left (FloatWaiting window))
+    Just known@Window{windowPlacement = Placed home} -> case homeFloat home of
+        Just _ -> pure (Left (FloatFloats window))
+        Nothing -> do
+            let floated = putWindow window known{windowPlacement = Placed home{homeFloat = Just FloatPlace{floatRect = rect, floatRaisedAt = aboveRaises model}}} model
+                focused = fromRight floated (focusShown order window floated)
+            logWith Debug (target "wm.core") [Field "window" (WindowValue window), Field "output" (TextValue (outputIdText (homeOutput home)))] "a window floats above the other floating windows of its output, and takes the focus if it is shown"
+            pure (Right focused)
+
+-- | Why a window cannot sink back into its layout.
+type SinkError :: Type
+data SinkError
+    = -- | The model does not hold this window.
+      SinkUnknownWindow !WindowId
+    | -- | The window does not float.
+      SinkNotFloating !WindowId
+    deriving stock (Eq, Show)
+
+{- | Make a floating window a tiled one again. It goes back to the place it
+kept in each tag's order, and the focus stays where it is. Each sink
+makes one debug record under @wm.core@.
+-}
+sinkWindow :: WindowId -> Model -> LogW (Either SinkError Model)
+sinkWindow window model = case IndexedMap.lookup window (modelWindows model) of
+    Nothing -> pure (Left (SinkUnknownWindow window))
+    Just known@Window{windowPlacement = Placed home}
+        | Just _ <- homeFloat home -> do
+            logWith Debug (target "wm.core") [Field "window" (WindowValue window), Field "output" (TextValue (outputIdText (homeOutput home)))] "a floating window sinks back to its place in each of its tags' orders"
+            pure (Right (putWindow window known{windowPlacement = Placed home{homeFloat = Nothing}} model))
+    Just _ -> pure (Left (SinkNotFloating window))
+
+{- | Put a floating window above every other floating window. A window that
+does not float stays as it is: its layout says how it lies.
+-}
+raiseWindow :: WindowId -> Model -> Model
+raiseWindow window model = case IndexedMap.lookup window (modelWindows model) of
+    Just known@Window{windowPlacement = Placed home}
+        | Just place <- homeFloat home -> putWindow window known{windowPlacement = Placed home{homeFloat = Just place{floatRaisedAt = aboveRaises model}}} model
+    _ -> model
+
+-- | A raise number above every floating window's.
+aboveRaises :: Model -> Integer
+aboveRaises model = aboveAll [floatRaisedAt place | Window{windowPlacement = Placed home} <- Map.elems (IndexedMap.toMap (modelWindows model)), Just place <- [homeFloat home]]
+
+{- | The window one step from an output's focused window among the windows
+of one layer that the output shows, in the order it shows them, as the
+'Stepping' picks. When the focused window is in the other layer, or the
+output has no focused window, the step starts before the layer's first
+window going forward and after its last going backward. Nothing if the
+output shows no window of the layer, or if the stepping picks none.
+-}
+windowBesideIn :: Layer -> ViewOrder -> Stepping -> Direction -> OutputId -> Model -> Maybe WindowId
+windowBesideIn layer order stepping direction output model = steppingPick stepping (stepsFrom direction (const True) before after)
+  where
+    inLayer = filter ((== Just layer) . (`layerOf` model)) (visibleIn order output model)
+    (before, after) = fromMaybe outside $ do
+        focused <- outputFocus order output model
+        if focused `elem` inLayer then Just (drop 1 <$> break (== focused) inLayer) else Nothing
+    outside = case direction of
+        Forward -> ([], inLayer)
+        Backward -> (inLayer, [])

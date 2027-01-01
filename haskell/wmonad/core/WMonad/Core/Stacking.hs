@@ -1,0 +1,103 @@
+{- | How an output's windows lie on each other where they overlap, and
+where a floating window shows on its output.
+
+An output shows two layers: the tiled layer, which its layout places, and
+the floating windows above it, always (@docs\/architecture.md@, section
+5.3). 'stacking' gives the order, the bottom window first, and
+'stackRaises' the raise commands that give that order. 'fitFloat' places
+a floating window so that all of it shows on its output where it fits.
+-}
+module WMonad.Core.Stacking (
+    -- * The order of an output's windows
+    Layers (..),
+    stacking,
+    stackRaises,
+
+    -- * Where a floating window shows
+    FloatOversize (..),
+    fitFloat,
+) where
+
+import Data.Foldable (toList)
+import Data.Kind (Type)
+import Data.List (sortOn)
+import GHC.Generics (Generic)
+import WMonad.Core.Layout (Rect (Rect, rectHeight, rectWidth, rectX, rectY))
+
+-- | The windows one output shows, by layer.
+type Layers :: Type -> Type
+
+type role Layers representational
+data Layers w = Layers
+    { layersTiled :: [w]
+    -- ^ The windows the layout places, in the order the output shows them.
+    , layersTop :: Maybe w
+    {- ^ In a layout that stacks, the tiled window on top, the only one of
+    them that shows. Nothing in a layout that tiles.
+    -}
+    , layersFloats :: [(w, Integer)]
+    {- ^ The floating windows, in the order the output shows them, each with
+    when it was last raised.
+    -}
+    }
+    deriving stock (Eq, Show)
+
+{- | The order of an output's windows, the bottom one first: the tiled
+layer, with its top window last, and then the floating windows, the one
+raised last on top. Of two floats raised at the same number, the one the
+output shows first lies lower.
+-}
+stacking :: (Eq w) => Layers w -> [w]
+stacking layers = filter ((/= layersTop layers) . Just) (layersTiled layers) <> toList (layersTop layers) <> floatsByRaise layers
+
+{- | The windows to raise, in this order, so that an output's windows lie
+as 'stacking' says, whatever their order was: the tiled layer's top
+window, and then each floating window, the bottom one first. The other
+tiled windows need no raise: in a layout that tiles they do not overlap,
+and in one that stacks the top window hides them.
+-}
+stackRaises :: Layers w -> [w]
+stackRaises layers = toList (layersTop layers) <> floatsByRaise layers
+
+-- | The floating windows, the one raised last last.
+floatsByRaise :: Layers w -> [w]
+floatsByRaise = map fst . sortOn snd . layersFloats
+
+{- | Where a floating window goes on an axis along which it is longer than
+its output: a config value (ADR 0015). The window keeps its size, because
+a program with a minimum or a fixed size can break when it shrinks. On an
+axis where the window fits, it keeps its place relative to its output and
+moves the least distance that shows all of it, whatever this value says.
+-}
+type FloatOversize :: Type
+data FloatOversize
+    = {- | Its near edge, the left or the top one, goes to the output's
+      middle, so the window does not cover the whole tiled layer. The
+      default.
+      -}
+      OversizeFromMiddle
+    | -- | Its near edge goes to the output's near edge.
+      OversizeFromEdge
+    deriving stock (Eq, Show, Enum, Bounded, Generic)
+
+{- | Where a floating window shows on its output. The first rectangle is
+the output's, and the second is the window's, its corner measured from
+the output's top-left corner. On each axis along which the window fits,
+it keeps that place and moves the least distance that puts all of it on
+the output. On an axis along which it is longer, it goes where the
+'FloatOversize' says. The window keeps its size.
+-}
+fitFloat :: FloatOversize -> Rect -> Rect -> Rect
+fitFloat oversize output place =
+    Rect
+        { rectX = rectX output + along (rectWidth output) (rectX place) (rectWidth place)
+        , rectY = rectY output + along (rectHeight output) (rectY place) (rectHeight place)
+        , rectWidth = rectWidth place
+        , rectHeight = rectHeight place
+        }
+  where
+    along room start size
+        | size <= room = max 0 (min (room - size) start)
+        | otherwise = case oversize of
+            OversizeFromMiddle -> div room 2
+            OversizeFromEdge -> 0

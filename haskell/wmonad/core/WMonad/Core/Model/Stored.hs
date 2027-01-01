@@ -14,6 +14,7 @@ module WMonad.Core.Model.Stored (
     Window (..),
     Placement (..),
     Home (..),
+    FloatPlace (..),
     WindowGroup (..),
     Output (..),
     TagLayout (..),
@@ -23,6 +24,7 @@ module WMonad.Core.Model.Stored (
 
 import Data.Foldable (toList)
 import Data.Kind (Type)
+import Data.Maybe (isNothing)
 import Numeric.Natural (Natural)
 import WMonad.Core.IndexedMap (Indexed (Group, Sort, entries))
 import WMonad.Core.Layout (MasterCount, MasterRatio, Rect)
@@ -64,20 +66,51 @@ data Home = Home
     { homeOutput :: !OutputId
     -- ^ The home output of the window's tags.
     , homeSpots :: !Spots
-    -- ^ The window's tags on that output, each with the window's spot there.
+    {- ^ The window's tags on that output, each with the window's spot there.
+    A floating window keeps its spots, so it keeps its place in each tag's
+    order and goes back to it when it sinks.
+    -}
+    , homeFloat :: !(Maybe FloatPlace)
+    -- ^ Where the window floats, or nothing when its layout places it.
     }
     deriving stock (Eq, Show)
 
--- | The groups the model's index keeps for its windows, two for each tag.
+{- | Where a floating window is and how high it lies among the floats
+(@docs\/architecture.md@, section 5.2). Floating is a state of the window,
+so the place is stored once, whatever its tags.
+-}
+type FloatPlace :: Type
+data FloatPlace = FloatPlace
+    { floatRect :: !Rect
+    {- ^ The window's rectangle, its corner measured from the top-left
+    corner of its home output. So the window keeps its place relative to
+    the output when it moves to another one.
+    -}
+    , floatRaisedAt :: !Integer
+    {- ^ When the window was last raised, as a sequence number and not a
+    time: of the floats of an output, the one with the highest lies on top.
+    -}
+    }
+    deriving stock (Eq, Show)
+
+-- | The groups the model's index keeps for its windows, three for each tag.
 type WindowGroup :: Type
 data WindowGroup
-    = -- | A tag's windows, sorted by rank: its order.
+    = -- | A tag's windows, sorted by rank: its order, its floating windows included.
       ByRank !TagId
     | -- | A tag's windows, sorted by when each last got the focus: the last one has it.
       ByFocus !TagId
+    | {- | A tag's windows that do not float, sorted by rank: the windows
+      its layout places, in its order.
+      -}
+      ByTile !TagId
     deriving stock (Eq, Ord, Show)
 
--- | A placed window is in both groups of each of its tags, and a waiting one in none.
+{- | A placed window is in the first two groups of each of its tags, and in
+the third too unless it floats. A waiting window is in none. So a
+floating window gives the tiled group no rank, as ADR 0027 allows, and
+keeps its rank in its tags' orders.
+-}
 instance Indexed Window where
     type Group Window = WindowGroup
     type Sort Window = Integer
@@ -85,7 +118,7 @@ instance Indexed Window where
         Waiting _ -> []
         Placed home ->
             concat
-                [ [(ByRank tag, spotRank spot), (ByFocus tag, spotFocusedAt spot)]
+                [ [(ByRank tag, spotRank spot), (ByFocus tag, spotFocusedAt spot)] <> [(ByTile tag, spotRank spot) | isNothing (homeFloat home)]
                 | (name, spot) <- toList (NonEmptyMap.toList (homeSpots home))
                 , let tag = TagId (homeOutput home) name
                 ]

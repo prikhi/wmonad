@@ -1,0 +1,364 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | Floating windows (#48): a floating window keeps its place in each
+tag's order and sinks back to it, floating windows lie above the tiled
+layer in the order they were raised, floating a window focuses it and
+puts it on top, the focus steps through every shown window or through
+one layer, a floating window shows wholly on its output where it fits,
+and each float, sink and move to another output makes its record.
+-}
+module FloatTest (tests) where
+
+import Control.Monad (when)
+import Data.Either (fromRight)
+import Data.Foldable (for_, toList)
+import Data.List (nub, sort)
+import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.Maybe (isJust)
+import Data.Text (Text)
+import GHC.Stack (HasCallStack)
+import Hedgehog (Gen, Property, assert, cover, forAll, property, (===))
+import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
+import Test.Assert (assertJust, assertLeft, assertRight, assertRight_)
+import Test.Tasty (TestTree, testGroup)
+import Test.Tasty.HUnit (Assertion, testCase, (@?=))
+import Test.Tasty.Hedgehog (testProperty)
+import WMonad.Core
+import WMonad.Core.Focus (Heading (Rightward), byLine, focusBeside, focusBesideIn, focusToward, focusTowardIn)
+import WMonad.Core.Layout
+import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Debug), LogRecord (recordFields, recordLevel, recordTarget), LogW, Threshold (Through), Value (TextValue, WindowValue), runLogW, targetText)
+import WMonad.Core.Model
+import WMonad.Core.Model.Tag
+import WMonad.Core.Model.Window (WindowId)
+import WMonad.Core.Stacking
+import WMonad.Test
+import WMonad.Test.Model
+
+tests :: TestTree
+tests =
+    testGroup
+        "Float"
+        [ testProperty "float then sink gives back every tag's order, and a floating window keeps its place there" floatAndSink
+        , testProperty "the stacking puts every float above every tiled window, the one raised last on top" stackingOrder
+        , testProperty "each output's floats lie above its tiled windows, and the cycle's raises give that order" modelStacking
+        , testProperty "floating a shown window gives it the focus, puts it on top, and keeps its rectangle" floatFocusesAndRaises
+        , testProperty "a step through all shown windows visits each once a cycle, a float at its place" stepVisitsAll
+        , testProperty "a step through one layer visits only that layer's windows, each once a cycle" stepVisitsLayer
+        , testProperty "a float shows wholly on its output where it fits, moved the least distance" fitsWhole
+        , testProperty "along an axis where a float is longer than its output, its near edge goes to the middle or the edge" oversizeAxis
+        , testProperty "an output's frames hold every window it shows, floats included, in its order" framesHoldFloats
+        , testCase "a float moved to a smaller output keeps its size and shows wholly on it" movedToSmaller
+        , testCase "a step into the other layer lands on its first window going forward and its last going back" stepIntoLayer
+        , testCase "raising a float puts it above the other floats in the cycle's raises" raiseReorders
+        , testCase "a float has a border by the config's choice, and the tiled window beside it stays alone" floatBorders
+        , testCase "directional focus reaches a float by its rectangle, and the tiled layer's does not" towardFloat
+        , testCase "each float, sink and move of a float to another output makes one debug record" floatRecords
+        , testCase "a float of a hidden, a floating, an unknown or a waiting window is refused, and so is a sink of a tiled one" refusals
+        , testCase "a window opened on a stacked output under a float stays below it" stackedUnderFloat
+        ]
+
+-- | The config of the generated models: 'testLayouts', in the default view order.
+config :: Config
+config = defaultConfig{configLayouts = testLayouts}
+
+-- | Each tag's windows, its floating windows included.
+orders :: Model -> [(TagId, Maybe [WindowId])]
+orders model = [(tag, windowsOn tag model) | tag <- tagIds model]
+
+-- | What each connected output shows.
+shownEach :: Config -> Model -> [(OutputId, Rect, Shown)]
+shownEach with model = [(output, rect, shownOn with model output rect) | output <- outputIds model, Just rect <- [rectOf output model]]
+
+{- | A model that 'genModel' built, most often with two more windows
+opened and then one or two of its shown tiled windows floated where they
+were, and half the time the focus given back to a shown tiled window.
+Few generated models show a float beside a tiled window.
+-}
+genWithFloats :: Gen Model
+genWithFloats = do
+    built <- genModel
+    more <- Gen.frequency [(1, pure []), (4, pure [window 90, window 91])]
+    let model = foldl (\m w -> fromRight m (openWindow defaultArrival landPointed byShownOrder w (plainProps "more") m)) built more
+    count <- Gen.frequency [(1, pure 0), (4, Gen.int (Range.linear 1 2))]
+    picks <- Gen.shuffle (shownTiled model)
+    -- Each output keeps a tiled window, where it has one.
+    let floated = foldl (\m w -> if length (shownTiled m) > 1 then fromRight m (unlogged (floatTiled config w m)) else m) model (take count picks)
+    back <- Gen.bool
+    again <- if back && not (null (shownTiled floated)) then Just <$> Gen.element (shownTiled floated) else pure Nothing
+    pure (maybe floated (\w -> fromRight floated (focusShown (configViewOrder config) w floated)) again)
+  where
+    shownTiled m = [w | (_, _, s) <- shownEach config m, w <- layersTiled (shownLayers s)]
+
+floatAndSink :: Property
+floatAndSink = property $ do
+    model <- forAll genModel
+    let tiled = [w | w <- windowIds model, layerOf w model == Just TiledLayer]
+    cover 30 "a tiled window" (not (null tiled))
+    for_ (take 1 tiled) $ \first -> do
+        w <- forAll (Gen.element (first : drop 1 tiled))
+        rect <- forAll genRect
+        floated <- assertRight "the model after the window floats" (unlogged (floatWindow byShownOrder rect w model))
+        orders floated === orders model
+        layerOf w floated === Just FloatLayer
+        [o | o <- outputIds floated, w `elem` tiledIn byShownOrder o floated] === []
+        sunk <- assertRight "the model after the window sinks" (unlogged (sinkWindow w floated))
+        orders sunk === orders model
+        layerOf w sunk === Just TiledLayer
+        [tiledIn byShownOrder o sunk | o <- outputIds sunk] === [tiledIn byShownOrder o model | o <- outputIds model]
+
+stackingOrder :: Property
+stackingOrder = property $ do
+    ids <- forAll (Gen.shuffle [1 .. 12 :: Int])
+    count <- forAll (Gen.int (Range.linear 0 12))
+    let (tiled, floating) = splitAt count ids
+    top <- forAll (if null tiled then pure Nothing else Gen.maybe (Gen.element tiled))
+    floats <- forAll (traverse (\w -> (w,) <$> Gen.integral (Range.linear (0 :: Integer) 4)) floating)
+    let layers = Layers{layersTiled = tiled, layersTop = top, layersFloats = floats}
+        stacked = stacking layers
+        (lower, upper) = splitAt (length tiled) stacked
+        raisedAt w = lookup w floats
+        placeOf w = length (takeWhile (/= w) floating)
+    cover 20 "two floats raised at the same number" (length floats /= length (nub (map snd floats)))
+    sort stacked === sort ids
+    sort lower === sort tiled
+    -- The top tiled window is the last of the tiled layer.
+    for_ top $ \t -> drop (length lower - 1) lower === [t]
+    -- Each float lies below every float raised later, and two raised at the same number keep their order.
+    for_ (zip upper (drop 1 upper)) $ \(below, above) ->
+        assert ((raisedAt below, placeOf below) < (raisedAt above, placeOf above))
+    stackRaises layers === toList top <> upper
+
+modelStacking :: Property
+modelStacking = property $ do
+    model <- forAll genWithFloats
+    let shown = shownEach config model
+    cover 20 "an output shows a float beside a tiled window" (or [not (null (layersFloats (shownLayers s))) && not (null (layersTiled (shownLayers s))) | (_, _, s) <- shown])
+    for_ shown $ \(output, _, s) -> do
+        let layers = shownLayers s
+            visible = visibleIn (configViewOrder config) output model
+            floating = [w | w <- visible, layerOf w model == Just FloatLayer]
+            stacked = stacking layers
+            placeOf w = length (takeWhile (/= w) stacked)
+        sort (map fst (layersFloats layers)) === sort floating
+        sort (layersTiled layers) === sort [w | w <- visible, w `notElem` floating]
+        sort stacked === sort visible
+        for_ floating $ \f -> for_ (layersTiled layers) $ \t -> assert (placeOf t < placeOf f)
+    [w | Raise w <- commands config model] === concat [stackRaises (shownLayers s) | (_, _, s) <- shown]
+
+floatFocusesAndRaises :: Property
+floatFocusesAndRaises = property $ do
+    model <- forAll genModel
+    let tiled = [(output, rect, w, frameRect frame) | (output, rect, s) <- shownEach config model, (w, frame) <- shownFrames s, w `elem` layersTiled (shownLayers s)]
+    cover 10 "a shown tiled window" (not (null tiled))
+    for_ (take 1 tiled) $ \first -> do
+        (output, rect, w, tile) <- forAll (Gen.element (first : drop 1 tiled))
+        floated <- assertRight "the model after the window floats" (unlogged (floatTiled config w model))
+        let after = shownOn config floated output rect
+        focusedOutput floated === Just output
+        outputFocus (configViewOrder config) output floated === Just w
+        drop (length (stacking (shownLayers after)) - 1) (stacking (shownLayers after)) === [w]
+        fmap frameRect (lookup w (shownFrames after)) === Just tile
+
+stepVisitsAll :: Property
+stepVisitsAll = property $ do
+    model <- forAll genWithFloats
+    let order = configViewOrder config
+        focusing = [output | output <- outputIds model, isJust (outputFocus order output model)]
+    cover 20 "an output shows a float" (any (\output -> any ((== Just FloatLayer) . (`layerOf` model)) (visibleIn order output model)) focusing)
+    for_ (take 1 focusing) $ \first -> do
+        output <- forAll (Gen.element (first : drop 1 focusing))
+        start <- assertRight "the model with the output focused" (focusOutput output model)
+        focused <- assertJust "the output's focused window" (outputFocus order output start)
+        let shown = visibleIn order output start
+            (before, rest) = break (== focused) shown
+            visited = map (outputFocus order output) (take (length shown) (drop 1 (iterate (\m -> acting config m (focusBeside stepWrapping Forward)) start)))
+        visited === map Just (drop 1 rest <> before <> take 1 rest)
+
+stepVisitsLayer :: Property
+stepVisitsLayer = property $ do
+    model <- forAll genWithFloats
+    layer <- forAll Gen.enumBounded
+    let order = configViewOrder config
+        focusing = [output | output <- outputIds model, isJust (outputFocus order output model)]
+    for_ (take 1 focusing) $ \first -> do
+        output <- forAll (Gen.element (first : drop 1 focusing))
+        start <- assertRight "the model with the output focused" (focusOutput output model)
+        let inLayer = [w | w <- visibleIn order output start, layerOf w start == Just layer]
+            focused = outputFocus order output start
+            visited = map (outputFocus order output) (take (length inLayer) (drop 1 (iterate (\m -> acting config m (focusBesideIn layer stepWrapping Forward)) start)))
+            (before, rest) = break ((== focused) . Just) inLayer
+            expected
+                | null rest = inLayer
+                | otherwise = drop 1 rest <> before <> take 1 rest
+        cover 8 "the focus is in the other layer" (not (null inLayer) && null rest)
+        cover 10 "the focus is in the layer" (not (null rest))
+        visited === map Just expected
+
+-- | The axes of a rectangle: where it starts and how long it is, across and then down.
+axes :: Rect -> [(Int, Int)]
+axes r = [(rectX r, rectWidth r), (rectY r, rectHeight r)]
+
+fitsWhole :: Property
+fitsWhole = property $ do
+    output <- forAll genRect
+    floatAt <- forAll genRect
+    oversize <- forAll Gen.enumBounded
+    let shown = fitFloat oversize output floatAt
+    (rectWidth shown, rectHeight shown) === (rectWidth floatAt, rectHeight floatAt)
+    cover 20 "an axis it fits on and was off the output" (or [size <= room && (start < 0 || start + size > room) | ((_, room), (start, size)) <- zip (axes output) (axes floatAt)])
+    for_ (zip3 (axes output) (axes floatAt) (axes shown)) $ \((edge, room), (start, size), (at, _)) ->
+        when (size <= room) $ do
+            -- Wholly on the output on this axis.
+            assert (edge <= at && at + size <= edge + room)
+            -- And no farther from where it was than it must be: on the output already, it stays.
+            at === max edge (min (edge + room - size) (edge + start))
+
+oversizeAxis :: Property
+oversizeAxis = property $ do
+    output <- forAll genRect
+    floatAt <- forAll genRect
+    oversize <- forAll Gen.enumBounded
+    let shown = fitFloat oversize output floatAt
+    cover 20 "an axis it does not fit on" (or [size > room | ((_, room), (_, size)) <- zip (axes output) (axes floatAt)])
+    for_ (zip3 (axes output) (axes floatAt) (axes shown)) $ \((edge, room), (_, size), (at, _)) ->
+        when (size > room) $
+            at === (if oversize == OversizeFromMiddle then edge + div room 2 else edge)
+
+framesHoldFloats :: Property
+framesHoldFloats = property $ do
+    model <- forAll genWithFloats
+    for_ (shownEach config model) $ \(output, _, s) ->
+        map fst (shownFrames s) === visibleIn (configViewOrder config) output model
+
+-- | Two outputs, the left one 1920 by 1080 and the right one beside it 800 by 600, with window 1 on the left output's @term@.
+twoSizes :: Model
+twoSizes = valid (insertWindow defaultArrival (window 1) (plainProps "one") termTag (connectOutput defaultConnection spec right (Rect 1920 0 800 600) (connectOutput defaultConnection spec left screen emptyModel)))
+
+-- | Where a window shows on an output.
+frameOf :: (HasCallStack) => Config -> OutputId -> WindowId -> Model -> IO Rect
+frameOf with output w model = do
+    rect <- assertJust "the output's rectangle" (rectOf output model)
+    frameRect <$> assertJust "the window's frame" (lookup w (shownFrames (shownOn with model output rect)))
+
+movedToSmaller :: Assertion
+movedToSmaller = do
+    let floatingAt rect = valid (unlogged (floatWindow byShownOrder rect (window 1) twoSizes))
+        moved m = valid (unlogged (moveToTag defaultArrival focusNeighbor byShownOrder (TagId right term) (window 1) m))
+    -- Near the far corner of the large output: it fits the small one, and moves the least distance onto it.
+    frameOf config left (window 1) (floatingAt (Rect 1500 800 400 200)) >>= (@?= Rect 1500 800 400 200)
+    frameOf config right (window 1) (moved (floatingAt (Rect 1500 800 400 200))) >>= (@?= Rect (1920 + 400) 400 400 200)
+    -- Already on the small output's area: it keeps its place relative to the output.
+    frameOf config right (window 1) (moved (floatingAt (Rect 100 50 400 200))) >>= (@?= Rect (1920 + 100) 50 400 200)
+    -- Wider than the small output: it keeps its size, and its left edge goes to the middle, or to the edge.
+    frameOf config right (window 1) (moved (floatingAt (Rect 100 50 1000 200))) >>= (@?= Rect (1920 + 400) 50 1000 200)
+    frameOf config{configFloatOversize = OversizeFromEdge} right (window 1) (moved (floatingAt (Rect 100 50 1000 200))) >>= (@?= Rect 1920 50 1000 200)
+    layerOf (window 1) (moved (floatingAt (Rect 100 50 1000 200))) @?= Just FloatLayer
+
+-- | The fixed model with windows 2 and 3 on @term@ too, all three tiled.
+threeOnTerm :: Model
+threeOnTerm = foldl (\m n -> valid (insertWindow defaultArrival (window n) (plainProps "w") termTag m)) base [2, 3]
+
+stepIntoLayer :: Assertion
+stepIntoLayer = do
+    let floated = foldl (\m n -> valid (unlogged (floatTiled config (window n) m))) threeOnTerm [2, 3]
+        start = valid (focusShown byShownOrder (window 1) floated)
+        focusAfter step = outputFocus byShownOrder left (acting config start step)
+    -- The order on term is 3, 2, 1, and windows 3 and 2 float.
+    visibleIn byShownOrder left start @?= [window 3, window 2, window 1]
+    outputFocus byShownOrder left start @?= Just (window 1)
+    -- A stepping that stops at the ends still enters the layer from the focused window in the other.
+    focusAfter (focusBesideIn FloatLayer stepStopping Forward) @?= Just (window 3)
+    focusAfter (focusBesideIn FloatLayer stepStopping Backward) @?= Just (window 2)
+    -- Within the layer, it stops at the end.
+    outputFocus byShownOrder left (acting config (valid (focusShown byShownOrder (window 2) floated)) (focusBesideIn FloatLayer stepStopping Forward)) @?= Just (window 2)
+
+raiseReorders :: Assertion
+raiseReorders = do
+    let floated = foldl (\m n -> valid (unlogged (floatTiled config (window n) m))) threeOnTerm [1, 2]
+        raises m = [w | Raise w <- commands config m]
+    -- Positive control: with no float and a layout that tiles, nothing is raised.
+    raises threeOnTerm @?= []
+    raises floated @?= [window 1, window 2]
+    raises (raiseWindow (window 1) floated) @?= [window 2, window 1]
+    -- A window that does not float is not raised.
+    raises (raiseWindow (window 3) floated) @?= [window 1, window 2]
+
+floatBorders :: Assertion
+floatBorders = do
+    let two = valid (insertWindow defaultArrival (window 2) (plainProps "two") termTag base)
+        floated with = valid (unlogged (floatTiled with (window 2) two))
+        bordersOf with m = [(w, shown) | SetBorder w shown <- commands with m]
+    -- Positive control: two tiled windows, neither alone, both have a border.
+    bordersOf config two @?= [(window 2, True), (window 1, True)]
+    -- The float is not alone, and the tiled window alone on the only output loses its border.
+    bordersOf config (floated config) @?= [(window 2, True), (window 1, False)]
+    bordersOf config{configBorders = noBorderWhenAlone} (floated config) @?= [(window 2, True), (window 1, False)]
+    -- A layout under noBorders turns off its own windows' borders, not a float's.
+    let unbordered = config{configLayouts = noBorders tall :| []}
+    bordersOf unbordered (floated unbordered) @?= [(window 2, True), (window 1, False)]
+
+towardFloat :: Assertion
+towardFloat = do
+    let outputs = connectOutput defaultConnection spec right (Rect 1000 0 1000 800) (connectOutput defaultConnection spec left (Rect 0 0 1000 800) emptyModel)
+        opened = valid (insertWindow defaultArrival (window 2) (plainProps "two") (TagId right term) (valid (insertWindow defaultArrival (window 1) (plainProps "one") termTag outputs)))
+        floated = valid (unlogged (floatTiled config (window 2) opened))
+        start = valid (focusShown byShownOrder (window 1) floated)
+        focusOf' m = (focusedOutput m, focusedOutput m >>= \o -> outputFocus byShownOrder o m)
+    focusOf' start @?= (Just left, Just (window 1))
+    focusOf' (acting config start (focusToward byLine Rightward)) @?= (Just right, Just (window 2))
+    -- The tiled layer alone has nothing to the right, so the focus stays.
+    focusOf' (acting config start (focusTowardIn TiledLayer byLine Rightward)) @?= (Just left, Just (window 1))
+    focusOf' (acting config start (focusTowardIn FloatLayer byLine Rightward)) @?= (Just right, Just (window 2))
+    -- On an output whose layout stacks, the floats show beside the top tiled window. Window 2 floats
+    -- over window 3 at the output's left edge, as near as window 3, and comes first in the order.
+    let onFull = valid (stepTagLayout stepWrapping Backward testLayouts (TagId right term) outputs)
+        stacked = foldl (\m (n, tag) -> valid (insertWindow defaultArrival (window n) (plainProps "w") tag m)) onFull [(3, TagId right term), (2, TagId right term), (1, termTag)]
+        floatedOver = valid (unlogged (floatWindow byShownOrder (Rect 0 0 300 800) (window 2) stacked))
+        startStacked = valid (focusShown byShownOrder (window 1) floatedOver)
+    layersTop (shownLayers (shownOn config startStacked right (Rect 1000 0 1000 800))) @?= Just (window 3)
+    focusOf' (acting config startStacked (focusToward byLine Rightward)) @?= (Just right, Just (window 2))
+    focusOf' (acting config startStacked (focusTowardIn TiledLayer byLine Rightward)) @?= (Just right, Just (window 3))
+
+-- | The records pure code makes at the debug level, each as its level, target and fields.
+records :: LogW a -> [(Level, Text, [Field])]
+records logged = [(recordLevel r, targetText (recordTarget r), recordFields r) | r <- snd (runLogW (Filter (Through Debug) []) logged)]
+
+-- | The one record of a decision about window 1 on the output of this name.
+about :: Text -> [(Level, Text, [Field])]
+about output = [(Debug, "wm.core", [Field "window" (WindowValue (window 1)), Field "output" (TextValue output)])]
+
+floatRecords :: Assertion
+floatRecords = do
+    floated <- assertRight "the floating window" (unlogged (floatWindow byShownOrder (Rect 0 0 10 10) (window 1) twoSizes))
+    records (floatWindow byShownOrder (Rect 0 0 10 10) (window 1) twoSizes) @?= about "left"
+    records (sinkWindow (window 1) floated) @?= about "left"
+    records (moveToTag defaultArrival focusNeighbor byShownOrder (TagId right term) (window 1) floated) @?= about "right"
+    -- Positive controls: a tiled window's move, and a float's move on its own output, make none.
+    records (moveToTag defaultArrival focusNeighbor byShownOrder (TagId right term) (window 1) twoSizes) @?= []
+    records (moveToTag defaultArrival focusNeighbor byShownOrder wwwTag (window 1) floated) @?= []
+
+refusals :: Assertion
+refusals = do
+    let hidden = valid (insertWindow defaultArrival (window 2) (plainProps "two") wwwTag base)
+        waiting = valid (openWindow defaultArrival landPointed byShownOrder (window 5) (plainProps "five") emptyModel)
+    floated <- assertRight "window 1 floating" (unlogged (floatTiled config (window 1) hidden))
+    assertLeft "the float of a window on a hidden tag" (unlogged (floatTiled config (window 2) hidden)) >>= (@?= FloatTiledHidden (window 2))
+    assertLeft "the float of a floating window" (unlogged (floatTiled config (window 1) floated)) >>= (@?= FloatTiledFloats (window 1))
+    assertLeft "the float of an unknown window" (unlogged (floatWindow byShownOrder screen (window 9) hidden)) >>= (@?= FloatUnknownWindow (window 9))
+    assertLeft "the float of a waiting window" (unlogged (floatWindow byShownOrder screen (window 5) waiting)) >>= (@?= FloatWaiting (window 5))
+    assertLeft "the sink of a tiled window" (unlogged (sinkWindow (window 2) floated)) >>= (@?= SinkNotFloating (window 2))
+    assertLeft "the sink of an unknown window" (unlogged (sinkWindow (window 9) floated)) >>= (@?= SinkUnknownWindow (window 9))
+    -- Positive control: the floating window sinks.
+    assertRight_ "the sink of the floating window" (unlogged (sinkWindow (window 1) floated))
+
+stackedUnderFloat :: Assertion
+stackedUnderFloat = do
+    let full' = config{configLayouts = full :| []}
+        floated = valid (unlogged (floatTiled full' (window 1) base))
+        opened = valid (openWindow defaultArrival landPointed byShownOrder (window 2) (plainProps "two") floated)
+        raises m = [w | Raise w <- commands full' m]
+    -- Positive control: the float alone is raised.
+    raises floated @?= [window 1]
+    -- Window 2 opens with the focus and tops the tiled layer, and the float is raised after it.
+    raises opened @?= [window 2, window 1]

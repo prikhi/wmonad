@@ -91,6 +91,7 @@ library core
     WMonad.Core.Model.Base
     WMonad.Core.Model.Base.Internal
     WMonad.Core.Model.Choice
+    WMonad.Core.Model.Floats
     WMonad.Core.Model.Layouts
     WMonad.Core.Model.Moves
     WMonad.Core.Model.Outputs
@@ -107,6 +108,7 @@ library core
     WMonad.Core.PointedMap
     WMonad.Core.Pointer
     WMonad.Core.Random
+    WMonad.Core.Stacking
     WMonad.Core.Time
     WMonad.Core.View
 
@@ -252,6 +254,7 @@ test-suite wmonad-test
     CoreTest
     CycleTimes
     FakeCompositorTest
+    FloatTest
     FocusTest
     FrameTest
     FrontDoorTest

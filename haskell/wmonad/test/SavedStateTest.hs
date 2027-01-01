@@ -25,6 +25,7 @@ import WMonad.Core.Layout
 import WMonad.Core.Log (Filter (Filter), Level (Warn), LogRecord (recordLevel, recordTarget), Threshold (Through), runLogW, targetText)
 import WMonad.Core.Model
 import WMonad.Core.Model.Saved (SavedError (UnknownVersion, Unreadable), readSaved, restoreSaved, saveModel)
+import WMonad.Core.Model.Stored (FloatPlace (FloatPlace, floatRaisedAt, floatRect))
 import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Window (WindowId)
 import WMonad.Protocol.Generated.Session qualified as S
@@ -44,6 +45,7 @@ tests =
         , testProperty "with 50 windows opening during the restart, every window from before keeps its tags and order" crowdedRoundTrip
         , testCase "a state of another version, or of no version, is refused" refused
         , testCase "version 1 points each output at its first shown tag, and version 2 where it pointed" pointedVersions
+        , testCase "version 3 keeps where a window floats, and version 2 gives every window the tiled layer" floatVersions
         , testCase "a state the WM cannot read leaves the model the snapshot built, with a warning" unreadableRebuilds
         , testCase "a tag's layout moves by its name to its place in the new list" layoutsByName
         , testCase "the output the state focused keeps the focus over one that connected during the restart" focusKept
@@ -98,6 +100,7 @@ roundTrip = property $ do
         let back = restoredOnto (snapshotOf model) model
         observe back === observe model
         kept back === kept model
+        floatsOf back === floatsOf model
 
 othersLand :: Property
 othersLand = property $ do
@@ -128,7 +131,12 @@ crowdedRoundTrip = property $ do
             before = filter (`elem` windowIds model)
         length (windowIds back) === length (windowIds model) + 50
         for_ (windowIds model) $ \w -> tagsOf w back === tagsOf w model
+        for_ (windowIds model) $ \w -> floatPlaceOf w back === floatPlaceOf w model
         for_ tagsShown $ \t -> fmap before (windowsOn t back) === windowsOn t model
+
+-- | Where each window floats, if it floats.
+floatsOf :: Model -> [(WindowId, Maybe FloatPlace)]
+floatsOf model = [(w, floatPlaceOf w model) | w <- windowIds model]
 
 -- | Windows 3, 1 and 2 opened in that order on @term@, each the master as it opened.
 openedOutOfOrder :: Model
@@ -149,10 +157,10 @@ underLoad = do
 
 refused :: Assertion
 refused = do
-    -- In CBOR, an array of one value, 3: a state whose version is 3.
-    assertLeft "a state of version 3" (readSaved (ByteString.pack [0x81, 0x03])) >>= (@?= UnknownVersion 3)
+    -- In CBOR, an array of one value, 4: a state whose version is 4.
+    assertLeft "a state of version 4" (readSaved (ByteString.pack [0x81, 0x04])) >>= (@?= UnknownVersion 4)
     -- One with more values after its version, as a real later state has, is of that version too.
-    assertLeft "a longer state of version 3" (readSaved (ByteString.pack [0x83, 0x03, 0x00, 0x00])) >>= (@?= UnknownVersion 3)
+    assertLeft "a longer state of version 4" (readSaved (ByteString.pack [0x83, 0x04, 0x00, 0x00])) >>= (@?= UnknownVersion 4)
     assertLeft "bytes that are no state" (readSaved "not a state") >>= assertMatch_ "an unreadable state" unreadable
     let whole = saveModel names base
     assertLeft "a state cut short" (readSaved (ByteString.take (ByteString.length whole - 1) whole)) >>= assertMatch_ "an unreadable state" unreadable
@@ -185,6 +193,26 @@ pointedVersions = do
     viewedOn left two @?= [wwwTag, termTag]
     pointedOn left two @?= Just termTag
     assertLeft "a state of version 2 that points at a tag the output does not show" (readSaved (versionTwo "6567686f7374")) >>= assertMatch_ "an unreadable state" unreadable
+
+{- | The state that the WM of version 3 saves for the state of 'versionTwo'
+that points at @term@, with window 1 floating at 10 across and 20 down,
+300 wide and 200 high, raised at 0, in CBOR. A placed window holds a
+fourth value in version 3: none or one float.
+-}
+versionThreeFloating :: ByteString.ByteString
+versionThreeFloating = unhex ("8703" <> "8182018401646c6566748183647465726d0000" <> "81850a1419012c18c800" <> "8282646c656674647465726d82646c65667463777777" <> "8184646c656674008282647465726d01826377777700" <> "647465726d" <> afterOutputs)
+
+floatVersions :: Assertion
+floatVersions = do
+    let snapshot = snapshotOf base
+        restoring bytes = restoreSaved defaultArrival landFirstViewed byShownOrder names <$> readSaved bytes <*> pure snapshot
+    two <- assertRight "the state of version 2 that points at term" (restoring (versionTwo "647465726d"))
+    layerOf (window 1) two @?= Just TiledLayer
+    three <- assertRight "the state of version 3 with window 1 floating" (restoring versionThreeFloating)
+    floatPlaceOf (window 1) three @?= Just FloatPlace{floatRect = Rect 10 20 300 200, floatRaisedAt = 0}
+    windowsOn termTag three @?= Just [window 1]
+    -- The encoding of version 3 is pinned: the restored model saves the same bytes.
+    saveModel names three @?= versionThreeFloating
 
 -- | A state that cannot be read.
 unreadable :: Matching SavedError ()
