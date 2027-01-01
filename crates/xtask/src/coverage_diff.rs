@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
-use crate::diff::{FileDiff, Hunk, QuotedPathError, parse_diff};
+use crate::diff::{FileDiff, Hunk, QuotedPathError, diff_args, parse_diff};
 use crate::files::{GitError, ReadError, git_stdout, has_extension, read_if_any, untracked};
 
 /// A file's hit count by 1-based line number, by path from the
@@ -190,25 +190,7 @@ pub(crate) fn run(branch: &Path, base_dir: &Path, base: &str) -> Result<String, 
             path: branch_path.clone(),
             source,
         })?;
-    let diff = git_stdout(
-        branch,
-        &[
-            "-c",
-            "core.quotePath=false",
-            "diff",
-            "-U0",
-            "--inter-hunk-context=0",
-            "--no-color",
-            "--no-ext-diff",
-            "-M",
-            "--no-textconv",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            base,
-            "--",
-            "*.rs",
-        ],
-    )?;
+    let diff = git_stdout(branch, &diff_args(&["-M", base, "--", "*.rs"]))?;
     let untracked = untracked_rust(branch)?;
     let base_label = git_stdout(branch, &["rev-parse", "--short", base])?
         .trim()

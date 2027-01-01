@@ -511,6 +511,46 @@ fn waits_changed_tests_ignores_the_no_prefix_setting() {
 }
 
 #[test]
+fn waits_changed_tests_ignores_the_inter_hunk_context_setting() {
+    let repo = Repo::init();
+    repo.commit(
+        &[
+            (
+                "src/lib.rs",
+                "#[test]\nfn first() {\n    let _ = 1;\n}\n\n#[test]\nfn middle() {\n    let _ = 1;\n}\n\n#[test]\nfn last() {\n    let _ = 1;\n}\n",
+            ),
+        ],
+        "base",
+    );
+    repo.git(&["checkout", "-q", "-b", "topic"]);
+    repo.commit(
+        &[
+            (
+                "src/lib.rs",
+                "#[test]\nfn first() {\n    let _ = 2;\n}\n\n#[test]\nfn middle() {\n    let _ = 1;\n}\n\n#[test]\nfn last() {\n    let _ = 3;\n}\n",
+            ),
+        ],
+        "change",
+    );
+    let listed = xtask_in(Some(repo.path()), &["changed-tests", "master"]);
+    assert_exit!("the run without an inter-hunk setting", 0, &listed);
+    assert_eq!(
+        String::from_utf8_lossy(&listed.stdout),
+        "# The tests the branch adds or changes (xtask changed-tests).\nrust first\nrust last\n"
+    );
+    // A large inter-hunk context would merge the two changes'
+    // hunks and pull the unchanged middle test in. The diff pins
+    // the context to zero, so the list is the same.
+    repo.git(&["config", "diff.interHunkContext", "10"]);
+    let again = xtask_in(Some(repo.path()), &["changed-tests", "master"]);
+    assert_exit!("the run with diff.interHunkContext set", 0, &again);
+    assert_eq!(
+        String::from_utf8_lossy(&again.stdout),
+        String::from_utf8_lossy(&listed.stdout)
+    );
+}
+
+#[test]
 fn waits_coverage_diff_lists_the_lines_that_differ() {
     let (repo, base, base_short) = changed_repo("crates/x.rs", "one\ntwo\n", "one\nchanged\n");
     let out = measured_run(

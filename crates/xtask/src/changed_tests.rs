@@ -14,7 +14,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use thiserror::Error;
 
-use crate::diff::{QuotedPathError, parse_diff};
+use crate::diff::{QuotedPathError, diff_args, parse_diff};
 use crate::files::{GitError, git_stdout, has_extension};
 use crate::regexes::pattern;
 
@@ -71,24 +71,15 @@ pub(crate) fn run(dir: &Path, base: &str) -> Result<ChangedTests, ChangedTestsEr
     let left = git_stdout(dir, &["merge-base", base, "HEAD"])?;
     let diff = git_stdout(
         dir,
-        &[
-            "-c",
-            "core.quotePath=false",
-            "diff",
-            "-U0",
+        &diff_args(&[
             "--no-renames",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
             "--diff-filter=d",
             left.trim(),
             "HEAD",
             "--",
             "*.rs",
             "*.hs",
-        ],
+        ]),
     )?;
     let mut found = ChangedTests::default();
     for (path, lines) in changed_lines(&diff)? {

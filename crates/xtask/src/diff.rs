@@ -89,6 +89,34 @@ pub(crate) struct QuotedPathError {
     pub(crate) mark: HeaderMark,
 }
 
+/// The arguments every `git diff` that feeds [`parse_diff`] pins,
+/// in the order `git` reads them: no quoted paths, the `a/` and
+/// `b/` prefixes, no text conversion, no external diff, no color,
+/// zero context and no inter-hunk context. A user's diff settings
+/// then cannot change the headers or hunks the walker reads.
+pub(crate) const PINNED_DIFF_ARGS: &[&str] = &[
+    "-c",
+    "core.quotePath=false",
+    "diff",
+    "-U0",
+    "--inter-hunk-context=0",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+];
+
+/// The pinned diff arguments, then `own`: the task's own flags,
+/// revisions and pathspecs.
+pub(crate) fn diff_args<'a>(own: &[&'a str]) -> Vec<&'a str> {
+    PINNED_DIFF_ARGS
+        .iter()
+        .copied()
+        .chain(own.iter().copied())
+        .collect()
+}
+
 /// The files a `git diff` changes, with rename detection on.
 ///
 /// A header line only comes before a file's first hunk. A `+++ ` or
@@ -216,6 +244,30 @@ mod tests {
     use test_assert::{assert_contains, assert_err, assert_ok};
 
     use super::*;
+
+    #[test]
+    fn diff_args_puts_the_pinned_flags_before_the_tasks_own() {
+        assert_eq!(
+            diff_args(&["--no-renames", "--diff-filter=d", "HEAD", "--", "*.rs"]),
+            vec![
+                "-c",
+                "core.quotePath=false",
+                "diff",
+                "-U0",
+                "--inter-hunk-context=0",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                "--no-renames",
+                "--diff-filter=d",
+                "HEAD",
+                "--",
+                "*.rs",
+            ]
+        );
+    }
 
     #[test]
     fn a_header_with_counts_gives_both_ranges() {
