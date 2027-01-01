@@ -1,0 +1,24 @@
+# C bindings that a shipped crate other than `wmonad-backend` brings in.
+# `xtask check c-bindings` reads this file. One table per crate, each
+# allowed binding with what brings it. A crate with no table allows no
+# C binding; `wmonad-backend` is skipped by name and is never listed.
+# Add an entry, with its reason, in the pull request that adds the
+# binding. An entry the tree no longer has is refused, so this file
+# stays true.
+
+[crates.wmonad-comp]
+dlib = "wayland-sys, through smithay's wayland frontend"
+libc = "smithay's stack (errno and the crates it pulls in)"
+linux-raw-sys = "rustix, which wmonad-comp depends on and smithay's stack pulls in"
+wayland-sys = "smithay's wayland frontend"
+x11-dl = "winit, through smithay's backend_winit"
+xkbcommon-dl = "winit, through smithay's backend_winit"
+
+[crates.wmonad-compositor]
+dlib = "wayland-sys, through wmonad-comp's smithay wayland frontend"
+libc = "wmonad-comp's smithay stack and wmonad-backend's signal-hook"
+linux-raw-sys = "rustix, which wmonad-comp depends on and smithay's stack pulls in"
+nix = "wmonad-backend, which turns on its signal feature"
+wayland-sys = "wmonad-comp's smithay wayland frontend"
+x11-dl = "winit, through wmonad-comp's smithay backend_winit"
+xkbcommon-dl = "winit, through wmonad-comp's smithay backend_winit"

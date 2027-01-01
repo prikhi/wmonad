@@ -91,6 +91,13 @@
     "exclude": null
   },
   {
+    "name": "c-bindings",
+    "description": "no C binding outside wmonad-backend's allowed set",
+    "kind": "tree",
+    "files": "^(Cargo\\.toml|Cargo\\.lock|crates/[^/]+/Cargo\\.toml|checks/c-bindings\\.toml)$",
+    "exclude": null
+  },
+  {
     "name": "commit-msg",
     "description": "commit message",
     "kind": "message",

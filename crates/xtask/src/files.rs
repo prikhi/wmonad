@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use check_engine::{Input, Program};
 use thiserror::Error;
 
 /// Git could not list what changed since a base.
@@ -53,6 +54,23 @@ pub(crate) fn changed_since(dir: &Path, base: &str) -> Result<Vec<String>, Chang
         .filter(|path| !path.is_empty())
         .map(str::to_owned)
         .collect())
+}
+
+/// Run `program` through the runner and give back its stdout when it
+/// exits 0. A start failure gives the error's text, and a non-zero
+/// exit gives its stderr, trimmed; both as a plain string, so the
+/// caller's error type names the failure.
+///
+/// # Errors
+///
+/// Fails with the start error's text, or the program's stderr.
+pub(crate) fn run_checked(input: &Input<'_>, program: &Program) -> Result<String, String> {
+    let ran = input.runner.run(program).map_err(|e| e.to_string())?;
+    if ran.code == Some(0) {
+        Ok(ran.stdout)
+    } else {
+        Err(ran.stderr.trim().to_owned())
+    }
 }
 
 /// A TOML file that could not be read or parsed.
@@ -120,6 +138,29 @@ pub(crate) fn entries(dir: &Path) -> Result<Vec<fs::DirEntry>, ReadError> {
         .map_err(error)?
         .collect::<Result<_, _>>()
         .map_err(error)
+}
+
+/// Workspace crates that never ship: the repository's tool and its check
+/// engine, and the test support and the assertions that only tests depend
+/// on.
+const TOOLS: [&str; 5] = [
+    "xtask",
+    "check-engine",
+    "check-engine-test-support",
+    "wmonad-test-support",
+    "test-assert",
+];
+
+/// The workspace crates under `root/crates` that ship: every folder with
+/// a `Cargo.toml`, minus the tools.
+///
+/// # Errors
+///
+/// Fails when `root/crates` is missing or cannot be read.
+pub(crate) fn shipped_crates(root: &Path) -> Result<Vec<String>, ReadError> {
+    let mut crates = crate_names(root)?;
+    crates.retain(|name| !TOOLS.contains(&name.as_str()));
+    Ok(crates)
 }
 
 /// The names of the workspace's crates: the folders under `root/crates`
