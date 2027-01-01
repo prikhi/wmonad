@@ -19,7 +19,7 @@ use std::process::Command;
 
 use jiff::Timestamp;
 use serde_json::json;
-use test_assert::assert_contains;
+use test_assert::{assert_contains, assert_ok};
 use wmonad_comp::chords::{BusyPolicy, Mods, ReservedAction, ReservedChords};
 use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{Hub, Value};
@@ -209,10 +209,7 @@ fn run_gave_up(hub: &Hub, chords: ReservedChords) -> Vec<wmonad_comp::log::Draft
         .headless
         .supervise_wm(FakeWmProgram::exits(1).command());
     until_filled("the gave-up line", &mut None, |got| {
-        fixture
-            .headless
-            .dispatch()
-            .expect("dispatch the compositor");
+        assert_ok!("dispatch the compositor", fixture.headless.dispatch());
         if !gave_up(hub).is_empty() {
             *got = Some(());
         }
