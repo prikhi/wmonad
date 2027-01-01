@@ -77,10 +77,15 @@
         in
         wrapper { inherit version inner; };
       # A stand-in for nixGL's wrapper, for the nixgl-wrapper check:
-      # a program that prints the variable the wrapper sets, so the
-      # check can run the wrapper without a GPU or a driver.
+      # a program that prints the variable the wrapper sets and each
+      # argument it was given on its own `arg=` line, so the check
+      # can run the wrapper without a GPU or a driver and see what
+      # the wrapper passed on.
       standIn = pkgs.writeShellScriptBin "nixGLNvidia-0.0.0" ''
-        exec ${pkgs.coreutils}/bin/printenv __EGL_EXTERNAL_PLATFORM_CONFIG_DIRS
+        ${pkgs.coreutils}/bin/printenv __EGL_EXTERNAL_PLATFORM_CONFIG_DIRS
+        for arg in "$@"; do
+          ${pkgs.coreutils}/bin/printf 'arg=%s\n' "$arg"
+        done
       '';
       # The wrapper around the stand-in, for the nixgl-wrapper check.
       testWrapper = wrapper {
@@ -103,10 +108,12 @@
 
         # The wrapper sets the variable as the comment above says:
         # the two nixpkgs folders, then a value already set, or
-        # NVIDIA's default when none was set. It runs the same
-        # wrapper around a `printenv` stand-in, so no GPU or driver
-        # build is needed, and fails when the export is gone or
-        # wrong.
+        # NVIDIA's default when none was set. It passes its
+        # arguments on, one with a space in it. It runs the same
+        # wrapper around a stand-in that prints the variable and
+        # each argument, so no GPU or driver build is needed, and
+        # fails when the export is gone or wrong or the arguments
+        # do not reach the program.
         nixgl-wrapper =
           pkgs.runCommand "nixgl-wrapper"
             {
@@ -116,20 +123,23 @@
               test -d ${pkgs.egl-wayland}/share/egl/egl_external_platform.d
               test -d ${pkgs.egl-wayland2}/share/egl/egl_external_platform.d
               base=${pkgs.egl-wayland}/share/egl/egl_external_platform.d:${pkgs.egl-wayland2}/share/egl/egl_external_platform.d
-              expected=$base:/etc/egl/egl_external_platform.d:/usr/share/egl/egl_external_platform.d
-              actual=$(env -u __EGL_EXTERNAL_PLATFORM_CONFIG_DIRS ${testWrapper}/bin/nixGLNvidia-0.0.0)
+              expected_for() {
+                printf '%s\narg=%s\narg=%s\narg=%s' "$1" wmonad --nested 'a b'
+              }
+              expected=$(expected_for "$base:/etc/egl/egl_external_platform.d:/usr/share/egl/egl_external_platform.d")
+              actual=$(env -u __EGL_EXTERNAL_PLATFORM_CONFIG_DIRS ${testWrapper}/bin/nixGLNvidia-0.0.0 wmonad --nested 'a b')
               if [ "$actual" != "$expected" ]; then
                 echo "with the variable unset: got $actual, expected $expected" >&2
                 exit 1
               fi
-              expected=$base:/already/set
-              actual=$(__EGL_EXTERNAL_PLATFORM_CONFIG_DIRS=/already/set ${testWrapper}/bin/nixGLNvidia-0.0.0)
+              expected=$(expected_for "$base:/already/set")
+              actual=$(__EGL_EXTERNAL_PLATFORM_CONFIG_DIRS=/already/set ${testWrapper}/bin/nixGLNvidia-0.0.0 wmonad --nested 'a b')
               if [ "$actual" != "$expected" ]; then
                 echo "with the variable set: got $actual, expected $expected" >&2
                 exit 1
               fi
-              expected=$base:/etc/egl/egl_external_platform.d:/usr/share/egl/egl_external_platform.d
-              actual=$(__EGL_EXTERNAL_PLATFORM_CONFIG_DIRS= ${testWrapper}/bin/nixGLNvidia-0.0.0)
+              expected=$(expected_for "$base:/etc/egl/egl_external_platform.d:/usr/share/egl/egl_external_platform.d")
+              actual=$(__EGL_EXTERNAL_PLATFORM_CONFIG_DIRS= ${testWrapper}/bin/nixGLNvidia-0.0.0 wmonad --nested 'a b')
               if [ "$actual" != "$expected" ]; then
                 echo "with the variable empty: got $actual, expected $expected" >&2
                 exit 1
