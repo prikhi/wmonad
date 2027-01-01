@@ -111,9 +111,9 @@ pub fn at_level_with<'a>(
     level: Level,
     message: &str,
 ) -> Vec<&'a Draft> {
-    with_message(records, message)
+    at_level(records, level)
         .into_iter()
-        .filter(|draft| draft.level == level)
+        .filter(|draft| draft.message == message)
         .collect()
 }
 

@@ -70,8 +70,9 @@ fn waits_sighup_ends_the_session_and_removes_the_socket() {
 /// test runner does.
 #[test]
 fn waits_a_wm_starts_with_no_session_signal_blocked_or_ignored() {
+    let budget = Budget::start();
     let mut run = MaskingWm::start(None);
-    run.compositor.socket(WAIT);
+    run.compositor.socket(budget.up_to(START_DEADLINE));
     let (blocked, ignored) = run.masks();
     assert_that(
         &hint!("the WM's SigBlk"),
@@ -323,8 +324,9 @@ fn kill_a_hung_compositor(compositor: &mut Binary) {
 /// which the parent did not ignore, still ends the session cleanly.
 #[test]
 fn waits_a_sighup_the_parent_ignored_stays_ignored() {
+    let budget = Budget::start();
     let mut run = MaskingWm::start(Some("trap '' HUP"));
-    let path = run.compositor.socket(WAIT);
+    let path = run.compositor.socket(budget.up_to(START_DEADLINE));
     let (_, ignored) = run.masks();
     assert_that(
         &hint!("the WM's SigIgn under a parent that ignored SIGHUP"),
