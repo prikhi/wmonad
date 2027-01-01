@@ -282,12 +282,11 @@ fn present_once(
     window: &DrawnWindow,
     output: &str,
 ) {
+    let mut presented = false;
     frame_presented_by(headless, client, presentation, window, |headless| {
-        assert!(
-            headless.present_output(output),
-            "present a frame on {output}"
-        );
+        presented = headless.present_output(output);
     });
+    assert!(presented, "present a frame on {output}");
 }
 
 /// A frame's presentation feedback counts its output's refreshes on the
