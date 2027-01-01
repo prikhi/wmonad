@@ -271,6 +271,7 @@ test-suite wmonad-test
     ModelTest
     PointerTest
     ProtocolTest
+    PublicKeysTest
     PublicLayoutTest
     RunTest
     SavedStateTest

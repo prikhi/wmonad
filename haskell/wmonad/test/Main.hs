@@ -23,6 +23,7 @@ import ManageTest qualified
 import ModelTest qualified
 import PointerTest qualified
 import ProtocolTest qualified
+import PublicKeysTest qualified
 import PublicLayoutTest qualified
 import RunTest qualified
 import SavedStateTest qualified
@@ -65,6 +66,7 @@ main = do
                     , SavedStateTest.tests
                     , LogInternalTest.tests
                     , PublicLayoutTest.tests
+                    , PublicKeysTest.tests
                     , ProtocolTest.tests
                     , FakeCompositorTest.tests
                     , FrameTest.tests
