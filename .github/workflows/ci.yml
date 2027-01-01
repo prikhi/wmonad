@@ -98,6 +98,7 @@ jobs:
       - name: Mutation runs for this pull request
         if: github.event_name == 'pull_request'
         run: |
+          set -o pipefail
           diff=$(mktemp)
           git diff HEAD^1 -- crates/xtask crates/check-engine crates/check-engine-test-support crates/test-assert >"$diff"
           if [ -s "$diff" ]; then
