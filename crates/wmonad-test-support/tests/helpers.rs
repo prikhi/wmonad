@@ -656,14 +656,25 @@ fn waits_binary_connect_waiting_returns_a_client_of_a_compositor_that_answers() 
 }
 
 /// A headless compositor on a thread of its own that answers the one
-/// client its Wayland socket takes, until the test stops it.
+/// client its Wayland socket takes, until the test pauses or stops it.
 struct HeadlessPeer {
     /// The scratch folder, kept so that the socket's path stays.
     _dir: TempDir,
     /// Its Wayland socket.
     path: PathBuf,
-    stop: Arc<AtomicBool>,
+    /// The test's orders to its thread.
+    orders: mpsc::Sender<PeerOrder>,
+    /// One message from its thread once it has stopped dispatching.
+    paused: mpsc::Receiver<()>,
     server: JoinHandle<()>,
+}
+
+/// What the test tells a [`HeadlessPeer`]'s thread.
+enum PeerOrder {
+    /// Stop dispatching, but keep the client's connection open.
+    Pause,
+    /// End the thread, which closes the connection.
+    Stop,
 }
 
 impl HeadlessPeer {
@@ -671,27 +682,47 @@ impl HeadlessPeer {
         let dir = short_temp_dir();
         let path = dir.path().join("wayland.sock");
         let listener = assert_ok!("the listening socket", listen_at(&path));
-        let stop = Arc::new(AtomicBool::new(false));
-        let stopped = Arc::clone(&stop);
+        let (orders, heard) = mpsc::channel();
+        let (held, paused) = mpsc::channel();
         let server = std::thread::spawn(move || {
             let mut headless = assert_ok!("a headless compositor", Headless::new(1));
             let (stream, _) = assert_ok!("the client's connection", listener.accept());
             let _inserted = assert_ok!("the client taken", headless.insert_client(stream));
-            while !stopped.load(Ordering::SeqCst) {
+            loop {
+                match heard.try_recv() {
+                    Ok(PeerOrder::Pause) => {
+                        held.send(()).unwrap_or_default();
+                        // The compositor and the connection stay until the
+                        // next order, or until the test drops its sender.
+                        let _next = heard.recv();
+                        return;
+                    }
+                    Ok(PeerOrder::Stop) | Err(mpsc::TryRecvError::Disconnected) => return,
+                    Err(mpsc::TryRecvError::Empty) => {}
+                }
                 assert_ok!("the compositor's dispatch", headless.dispatch());
             }
         });
         Self {
             _dir: dir,
             path,
-            stop,
+            orders,
+            paused,
             server,
         }
     }
 
+    /// Stop dispatching, keeping the client's connection open, and
+    /// return once the thread dispatches no more.
+    fn pause(&self) {
+        assert_ok!("the pause order", self.orders.send(PeerOrder::Pause));
+        assert_ok!("the thread's pause", self.paused.recv());
+    }
+
     /// Stop answering, and wait for its thread to end.
     fn stop(self) {
-        self.stop.store(true, Ordering::SeqCst);
+        // A thread that panicked has dropped its end: the join says why.
+        self.orders.send(PeerOrder::Stop).unwrap_or_default();
         assert_ok!("the server's thread", self.server.join());
     }
 }
@@ -749,6 +780,48 @@ fn waits_a_bounded_round_trip_nothing_answers_fails_at_its_deadline_with_the_std
     );
     assert_contains!("the failure's message", "round-trip-still-here", &message);
     assert_contains!("the failure's message", "windows open: 3", &message);
+}
+
+/// What `binary.with_failure_report` failed with around a window open of
+/// 50 ms on a headless compositor that answered the client's first round
+/// trip, which brought the globals, and then stopped dispatching, so
+/// nothing answers the open's round trips.
+#[track_caller]
+fn unanswered_window_open_failure(binary: &mut Binary) -> String {
+    let peer = HeadlessPeer::start();
+    let mut client = Client::connect_to_waiting(&peer.path, Duration::from_secs(10));
+    peer.pause();
+    let message = panic_text(panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        binary.with_failure_report(
+            Duration::from_millis(200),
+            || "windows open: 0".to_owned(),
+            || {
+                let _window = client.open_drawn_window((640, 480), Duration::from_millis(50));
+            },
+        );
+    })));
+    peer.stop();
+    message
+}
+
+#[test]
+fn waits_a_window_open_nothing_answers_fails_at_its_deadline_naming_its_round_trip() {
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "echo window-open-still-here >&2; exec sleep 60"]);
+    });
+    let message = unanswered_window_open_failure(&mut binary);
+    assert_contains!(
+        "the failure's message",
+        "the window open's first round trip, for its configure, waited to the open's deadline of 50ms; frames seen: 0",
+        &message
+    );
+    assert_contains!(
+        "the failure's message",
+        "the compositor still runs; its stderr:",
+        &message
+    );
+    assert_contains!("the failure's message", "window-open-still-here", &message);
+    assert_contains!("the failure's message", "windows open: 0", &message);
 }
 
 #[test]
@@ -811,7 +884,7 @@ fn waits_binary_connect_waiting_names_a_still_running_compositor_and_its_stderr(
     );
     assert_contains!(
         "the failure's message",
-        "had not finished after 200ms",
+        "waited 200ms for the globals",
         &message
     );
     assert_contains!("the failure's message", "connect-still-here", &message);
