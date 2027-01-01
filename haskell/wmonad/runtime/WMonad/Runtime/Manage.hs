@@ -391,9 +391,9 @@ steps :: (IOE :> es, StepTimer :> es) => Config -> Filter -> Bool -> Time -> Fau
 steps config logFilter mayWarp now faults0 events start = go faults0 [] [] Nothing [] events start
   where
     go faults records diagnostics latest ran [] model = case latest of
-        Just (effects, stood)
+        Just (effects, standIns)
             | mayWarp -> do
-                (faults', warped) <- guarded faults stood (eventGuard warpStep "the answer's warp threw; the answer goes without it") (\stood -> forceStep ((model, maybe [] pure (answerWarp stood start (reverse ran))), []))
+                (faults', warped) <- guarded faults standIns (eventGuard warpStep "the answer's warp threw; the answer goes without it") (\stood -> forceStep ((model, maybe [] pure (answerWarp stood start (reverse ran))), []))
                 let records' = guardedRecords warped <> records
                     diagnostics' = reverse (guardedDiagnostics warped) <> diagnostics
                 pure $ case guardedResult warped of
