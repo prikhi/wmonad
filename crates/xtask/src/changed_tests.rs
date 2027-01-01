@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::files::{GitError, git_stdout};
+use crate::files::{GitError, git_stdout, has_extension};
 use crate::regexes::pattern;
 
 /// The tests a branch adds or changes.
@@ -104,13 +104,6 @@ fn part_of_item(above: &str, indent: usize) -> bool {
             || trimmed.starts_with("//")
             || trimmed.starts_with(')')
             || indentation(above) > indent)
-}
-
-/// Whether `path` ends in the extension `extension`, as git spells it.
-fn has_extension(path: &str, extension: &str) -> bool {
-    Path::new(path)
-        .extension()
-        .is_some_and(|found| found == extension)
 }
 
 /// A hunk header's new side: its first line and its line count.
