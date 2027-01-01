@@ -108,11 +108,11 @@ pub fn agree(hello: &Hello, ours: &[HelloVersion], restart: Option<&str>) -> Ans
 /// below the hello cap whatever the WM lists.
 const NAMED: usize = 8;
 
-/// What a refusal's reason tells the WM to do, after the majors it names,
-/// and the next step of the refused hello's diagnostic. The restart chord rebuilds the config and restarts the WM. Restarting
+/// What a refusal's reason tells the WM to do, after the majors it names.
+/// The restart chord rebuilds the config and restarts the WM. Restarting
 /// the session covers an updated wmonad. The two version commands name the
 /// installed and the running compositor's versions.
-pub(crate) fn refusal_advice(restart: Option<&str>) -> String {
+fn refusal_advice(restart: Option<&str>) -> String {
     restart.map_or_else(
         || {
             "Restart the session, which starts an updated wmonad and rebuilds the config. Compare the installed and the running compositor's versions with `wmonad version` and `wmonad msg version`."
