@@ -30,14 +30,14 @@ type Code :: Type
 data Code
     = {- | A step of the WM threw. The step guard raises it. When config code
       threw, its layout or choice is the subject, with the place the config
-      made it as the location. When that code has a stand-in, the subject
-      also says where the code runs: a layout\'s place and tag. When that code has a stand-in, the stock tall
-      layout for a layout or the default config\'s choice of its kind, the
-      throw counts toward the fault budget of the code\'s slot, and the WM
-      ran the step again with the stand-in in its place. When that run
-      failed in another slot\'s code, the failure counts for that slot too,
-      and the WM ran the step again with that slot\'s stand-in added, once
-      for each slot the step reaches. Otherwise the WM dropped the step
+      made it as the location. When that code has a stand-in, the stock tall
+      layout for a layout or the default config\'s choice of its kind, a
+      layout\'s subject also gives its place and tag, and a choice\'s gives
+      none. The throw then counts toward the fault budget of the code\'s slot,
+      and the WM ran the step again with the stand-in in its place. When that
+      run failed in another slot\'s code, the failure counts for that slot
+      too, and the WM ran the step again with that slot\'s stand-in added,
+      once for each slot the step reaches. Otherwise the WM dropped the step
       whole, with its effects and its records, and went on from the model
       before it. A throw that blames no config code, such as one in a
       stand-in\'s own code, names the step as its subject.
