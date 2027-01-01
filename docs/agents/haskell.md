@@ -41,6 +41,15 @@ here are the design. Where the code differs, the code is the truth.
 - Config actions are pure: they return typed requests built with the
   library's constructors and command language. Never add an `IO` escape
   to the config monad.
+- A layout's or named choice's builder takes a name and a plain function.
+  It records where the config called it, with `HasCallStack`. A
+  combinator that makes config code records its caller's place, never its
+  own.
+- A new kind of choice adds a `ChoiceKind` constructor.
+- A use of `call` forces everything the config code computes, such as
+  with `forcedEach` for a list.
+- A public module exports the name of a layout or choice as a function,
+  never as a record field.
 - Make invalid states unrepresentable. Values come from smart constructors in
   small type modules. Store each fact of the model once, so that no
   operation has an invariant to keep. A shape that could be invalid needs
@@ -86,8 +95,9 @@ here are the design. Where the code differs, the code is the truth.
 
 ## Public API
 
-- `WMonad.*` is stable and follows the PVP: deprecate with a
-  `DEPRECATED` pragma and a fix hint before removing anything.
+- From the first Hackage release, `WMonad.*` is stable and follows the
+  PVP: deprecate with a `DEPRECATED` pragma and a fix hint before removing
+  anything. Before that release, change it freely.
 - `WMonad.Unstable.*` carries a `WARNING` pragma and may change.
 - Config code never imports an `Internal` module.
-- A stable API change gets the `R-api` label.
+- A change to `WMonad.*` gets the `R-api` label.

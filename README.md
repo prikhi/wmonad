@@ -107,6 +107,8 @@ Outside `just nested`, until wmonad is on Hackage, the copy also needs a
 
 - [xmonad], whose model, config style and community this project grew
   out of.
+- [tiny-wlhs], a C compositor with a Haskell layer that controls it, where
+  the split into a compositor and a window manager in Haskell came from.
 - [awesome], for tags a window can share and per-tag layouts.
 - [tyrannical], awesome's dynamic tagging: tags created on demand from
   rules, and windows sent to them by class.
@@ -128,3 +130,4 @@ later. See [COPYING](COPYING).
 [Smithay]: https://github.com/Smithay/smithay
 [awesome]: https://awesomewm.org
 [tyrannical]: https://github.com/Elv13/tyrannical
+[tiny-wlhs]: https://github.com/l-Shane-l/tiny-wlhs
