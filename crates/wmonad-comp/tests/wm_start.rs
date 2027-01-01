@@ -18,6 +18,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use smithay::reexports::calloop::EventLoop;
 use test_assert::{assert_matches, assert_none, assert_that};
+use wmonad_comp::chords::ReservedChords;
 use wmonad_comp::clock::{Clock, SystemClock};
 use wmonad_comp::log::LogRecord;
 use wmonad_comp::wm::WmOutput;
@@ -64,6 +65,7 @@ fn begin(
             ours: ours(),
             start: session_start(),
             tap,
+            chords: ReservedChords::default(),
         },
         |end, slot: &mut Option<WmStart>| *slot = Some(end),
     )
