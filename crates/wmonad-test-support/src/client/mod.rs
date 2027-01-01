@@ -452,9 +452,9 @@ impl Client {
     /// to the compositor, after a `wl_display.sync` round trip.
     ///
     /// `pump` lets the compositor side handle what the client sends.
-    /// Call it once for each round until the sync callback's `done`
-    /// arrives, so the globals it announced before the sync have
-    /// arrived.
+    /// This function calls `pump` once in each round until the sync
+    /// callback's `done` arrives. The globals announced before the
+    /// sync have then arrived.
     ///
     /// # Panics
     ///
