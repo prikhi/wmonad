@@ -17,7 +17,8 @@ use rustix::fs::inotify::WatchFlags;
 use serde_json::json;
 use tempfile::TempDir;
 use test_assert::{
-    assert_contains, assert_err, assert_ok, assert_one, assert_same_elements, assert_some, hint,
+    assert_contains, assert_err, assert_ok, assert_one, assert_same_elements, assert_some,
+    assert_that, hint,
 };
 use wmonad_comp::clock::Clock as _;
 use wmonad_comp::headless::Headless;
@@ -28,7 +29,7 @@ use wmonad_proto::generated::session::{Command, Event, FRAME_CAP, ManageFinish, 
 use wmonad_proto::generated::windows::SetGeometry;
 use wmonad_proto::wire::Framed;
 use wmonad_test_support::binary::Binary;
-use wmonad_test_support::clock::FakeClock;
+use wmonad_test_support::clock::{Budget, EXIT_RESERVE, FakeClock, WAITS_BUDGET};
 use wmonad_test_support::control::{Control, Fixture, WatchedRuntime};
 use wmonad_test_support::fs::{make_dir, mode, watch_folder};
 use wmonad_test_support::keys::{A, ENTER, Key, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
@@ -695,6 +696,76 @@ fn waits_a_binary_logs_at_info_with_no_wayland_display_unless_its_set_up_says() 
         "display=/run/host-socket log=debug",
         &socket_failure(&mut set, Duration::from_secs(10))
     );
+}
+
+#[test]
+fn a_budget_cuts_each_wait_to_what_is_left() {
+    let budget = Budget::start();
+    // Positive control: a short wait is left as it is.
+    assert_eq!(budget.up_to(Duration::from_secs(1)), Duration::from_secs(1));
+    assert_that(
+        &hint!("a minute's wait from a new budget"),
+        &hint!("cut to at most the budget, and to most of it"),
+        &budget.up_to(Duration::from_secs(60)),
+        |wait| *wait <= WAITS_BUDGET && *wait + Duration::from_secs(5) > WAITS_BUDGET,
+    );
+}
+
+#[test]
+fn an_exit_wait_is_cut_to_the_reserve() {
+    assert_eq!(Budget::exit(Duration::from_secs(60)), EXIT_RESERVE);
+    // Positive control: a short exit wait is left as it is.
+    assert_eq!(Budget::exit(Duration::from_secs(1)), Duration::from_secs(1));
+}
+
+#[test]
+fn a_budget_and_its_exit_wait_end_before_nextest_ends_a_waits_test() {
+    let limit = waits_test_limit(&assert_ok!(
+        "nextest's config",
+        std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../.config/nextest.toml"
+        ))
+    ));
+    assert_that(
+        &hint!("the budget and the exit reserve, against the limit")
+            .with(format_args!("{limit:?}")),
+        &hint!("below the limit, with a second for the test's own work"),
+        &(WAITS_BUDGET + EXIT_RESERVE),
+        |waits| *waits + Duration::from_secs(1) < limit,
+    );
+}
+
+/// When nextest ends a `waits_` test, as `config`, the text of
+/// `.config/nextest.toml`, sets it: the slow period of the override for
+/// `waits_` tests times its `terminate-after`.
+#[track_caller]
+fn waits_test_limit(config: &str) -> Duration {
+    let mut lines = config
+        .lines()
+        .skip_while(|line| line.trim() != "filter = 'test(/(^|::)waits_/)'");
+    let timeout = assert_some!(
+        "the waits_ override's slow-timeout line",
+        lines.find(|line| line.starts_with("slow-timeout"))
+    );
+    let number_after = |key: &str| -> u64 {
+        let rest = timeout.split(key).nth(1).unwrap_or_default();
+        let digits: String = rest
+            .chars()
+            .skip_while(|c| !c.is_ascii_digit())
+            .take_while(char::is_ascii_digit)
+            .collect();
+        digits.parse().unwrap_or_default()
+    };
+    let period = number_after("period");
+    let after = number_after("terminate-after");
+    assert_that(
+        &hint!("the period and terminate-after of").with(timeout),
+        &hint!("both above zero"),
+        &(period, after),
+        |(period, after)| *period > 0 && *after > 0,
+    );
+    Duration::from_secs(period * after)
 }
 
 #[test]

@@ -33,10 +33,10 @@ const CHECK_EVERY: Duration = Duration::from_millis(200);
 /// The socket appears only once the event loop that answers it runs, so
 /// the wait takes the whole start. A nested compositor's start takes
 /// several seconds when its window and Mesa's software renderer start on
-/// a busy machine (7.8 s in one CI run, #694). It is below the 30 s
-/// after which nextest ends a `waits_` test, so a start that never ends
-/// fails here with the compositor's stderr, and a start of usual length
-/// leaves the test's later waits their time.
+/// a busy machine (7.8 s in one CI run, #694). A test cuts it to what is
+/// left of its [`Budget`](crate::clock::Budget), with its other waits, so
+/// a start that never ends fails with the compositor's stderr before
+/// nextest ends the test.
 pub const START_DEADLINE: Duration = Duration::from_secs(20);
 
 /// A compositor binary that runs with a fresh runtime folder, its log at

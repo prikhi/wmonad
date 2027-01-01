@@ -1,6 +1,9 @@
 //! A clock that tests move by hand, and the real-time deadline a
 //! test's wait takes: [`RealDeadline`], made in `wmonad-comp`'s
 //! clock module, the one real-time deadline type.
+//!
+//! A test whose waits could add up past nextest's limit draws each of
+//! them from one [`Budget`].
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -8,6 +11,50 @@ use std::time::Duration;
 use jiff::Timestamp;
 use wmonad_comp::clock::Clock;
 pub use wmonad_comp::clock::RealDeadline;
+
+/// How long the waits of a test that draws them from a [`Budget`] take
+/// in all, counted from [`Budget::start`].
+///
+/// With a failed wait's exit wait after it, at most [`EXIT_RESERVE`],
+/// they end below the 30 s after which nextest ends a `waits_` test
+/// (`.config/nextest.toml`), so a stall fails with the test's own
+/// message.
+pub const WAITS_BUDGET: Duration = Duration::from_secs(22);
+
+/// The longest wait for a compositor to exit and say why after a wait
+/// that failed ([`Budget::exit`]).
+pub const EXIT_RESERVE: Duration = Duration::from_secs(6);
+
+/// One deadline for all the waits of a test: each wait takes what it
+/// asks for, cut to what is left, so the waits end within
+/// [`WAITS_BUDGET`] together, however long each one takes.
+#[derive(Clone, Copy, Debug)]
+pub struct Budget {
+    deadline: RealDeadline,
+}
+
+impl Budget {
+    /// A budget of [`WAITS_BUDGET`] from now. Make it first in the test.
+    #[must_use]
+    pub fn start() -> Self {
+        Self {
+            deadline: RealDeadline::after(WAITS_BUDGET),
+        }
+    }
+
+    /// `wait`, cut to what is left of the budget.
+    #[must_use]
+    pub fn up_to(&self, wait: Duration) -> Duration {
+        wait.min(self.deadline.left())
+    }
+
+    /// An exit wait after a failed wait: `wait`, cut to
+    /// [`EXIT_RESERVE`]. It comes once, after the budget's waits.
+    #[must_use]
+    pub fn exit(wait: Duration) -> Duration {
+        wait.min(EXIT_RESERVE)
+    }
+}
 
 /// The two times a [`FakeClock`] reads.
 #[derive(Clone, Copy, Debug)]

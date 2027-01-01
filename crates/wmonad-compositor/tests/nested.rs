@@ -18,6 +18,7 @@ use serde_json::json;
 use test_assert::{assert_ok, assert_some, assert_that, hint};
 use wmonad_comp::log::{Draft, Level, Value};
 use wmonad_test_support::binary::{Binary, START_DEADLINE, wayland_socket};
+use wmonad_test_support::clock::Budget;
 use wmonad_test_support::control::Control;
 use wmonad_test_support::log::{field, read_session_log, session_log_file};
 use wmonad_test_support::wm::FakeWmProgram;
@@ -40,10 +41,10 @@ const WINDOWS: usize = 20;
 /// bound of 1 ms.
 const DRAWS_PER_CYCLE: u64 = 2;
 
-/// How long a start or a reply may take: far above what each takes. A
-/// hang in one wait leaves the others their usual time, so the hung one
-/// and the exit wait after it end below the harness's 30 s for a
-/// `waits_` test.
+/// How long a start or a reply may take: far above what each takes.
+/// Each wait is cut to what is left of the test's [`Budget`], so the
+/// waits together, and the exit wait after a failed one, end below the
+/// harness's 30 s for a `waits_` test.
 const WAIT: Duration = Duration::from_secs(10);
 
 /// How long a compositor whose wait failed may take to exit and say why,
@@ -58,18 +59,23 @@ fn role_the_wm() {
 }
 
 /// Send `request` on `control` to `compositor`, which runs on `host`,
-/// and return its reply. A wait that fails reports the compositor's
-/// state and stderr, then the host's.
+/// and return its reply, waiting as `budget` allows. A wait that fails
+/// reports the compositor's state and stderr, then the host's.
 #[track_caller]
 fn ask(
     compositor: &mut Binary,
     host: &Host,
+    budget: &Budget,
     control: &mut Control,
     request: &serde_json::Value,
 ) -> serde_json::Value {
-    compositor.ask_waiting(control, &request.to_string(), WAIT, EXIT_WAIT, || {
-        host_note(host)
-    })
+    compositor.ask_waiting(
+        control,
+        &request.to_string(),
+        budget.up_to(WAIT),
+        Budget::exit(EXIT_WAIT),
+        || host_note(host),
+    )
 }
 
 /// What a failed wait adds about the host: its stderr, and whether
@@ -107,15 +113,18 @@ enum Host {
 
 impl Host {
     /// Point the nested compositor's `command` at this host, and at no
-    /// other display.
-    fn show_on(&mut self, command: &mut Command) {
+    /// other display, waiting for the host's socket as `budget` allows.
+    fn show_on(&mut self, command: &mut Command, budget: &Budget) {
         match self {
             Self::X11(xvfb) => {
                 command.env("DISPLAY", xvfb.display());
             }
             Self::Wayland(host) => {
                 command
-                    .env("WAYLAND_DISPLAY", wayland_socket(&host.socket(WAIT)))
+                    .env(
+                        "WAYLAND_DISPLAY",
+                        wayland_socket(&host.socket(budget.up_to(WAIT))),
+                    )
                     .env_remove("DISPLAY");
             }
         }
@@ -123,16 +132,16 @@ impl Host {
 
     /// Check that the nested window opened on this host. Only wmonad's own
     /// host can say which windows it holds; Xvfb's cannot open elsewhere,
-    /// with no other display set.
+    /// with no other display set. It waits as `budget` allows.
     #[track_caller]
-    fn holds_the_nested_window(&mut self) {
+    fn holds_the_nested_window(&mut self, budget: &Budget) {
         if let Self::Wayland(host) = self {
-            let mut control = Control::connect(&host.socket(WAIT));
+            let mut control = Control::connect(&host.socket(budget.up_to(WAIT)));
             let state = host.ask_waiting(
                 &mut control,
                 &json!({"request": "dump-state"}).to_string(),
-                WAIT,
-                EXIT_WAIT,
+                budget.up_to(WAIT),
+                Budget::exit(EXIT_WAIT),
                 String::new,
             );
             let titles: Vec<&serde_json::Value> = state["windows"]
@@ -156,26 +165,30 @@ impl Host {
 
 #[test]
 fn waits_on_x11_the_nested_compositor_reads_the_wm_answer_between_frames() {
-    reads_the_wm_answer_between_frames(Host::X11(Xvfb::start(WAIT)));
+    let budget = Budget::start();
+    let host = Host::X11(Xvfb::start(budget.up_to(WAIT)));
+    reads_the_wm_answer_between_frames(host, &budget);
 }
 
 #[test]
 fn waits_on_wayland_the_nested_compositor_reads_the_wm_answer_between_frames() {
+    let budget = Budget::start();
     let host = Binary::spawn(env!("CARGO_BIN_EXE_wmonad-compositor"), |command| {
         command.args(["--headless", "1"]);
     });
-    reads_the_wm_answer_between_frames(Host::Wayland(host));
+    reads_the_wm_answer_between_frames(Host::Wayland(host), &budget);
 }
 
 /// Open the nested compositor on `host` with this binary as its WM, open
 /// windows one at a time, and check from its session log that the WM's
-/// answers were read between frames and that it drew.
-fn reads_the_wm_answer_between_frames(mut host: Host) {
+/// answers were read between frames and that it drew. Every wait draws
+/// from `budget`.
+fn reads_the_wm_answer_between_frames(mut host: Host, budget: &Budget) {
     let scratch = assert_ok!("a scratch folder", tempfile::tempdir());
     let state = scratch.path().join("state");
     let wm = FakeWmProgram::this_test(ROLE, &scratch.path().join("pids")).command_under_child();
     let mut compositor = Binary::spawn(env!("CARGO_BIN_EXE_wmonad-compositor"), |command| {
-        host.show_on(command);
+        host.show_on(command, budget);
         command
             .arg("--nested")
             .arg("--wm")
@@ -188,41 +201,51 @@ fn reads_the_wm_answer_between_frames(mut host: Host) {
     // event loop that answers it runs, so this wait takes the whole start.
     // A compositor whose window cannot open exits first, and the wait
     // fails with its stderr.
-    let socket = compositor.socket(START_DEADLINE);
+    let socket = compositor.socket(budget.up_to(START_DEADLINE));
     let mut control = Control::connect(&socket);
     let set = ask(
         &mut compositor,
         &host,
+        budget,
         &mut control,
         &json!({"request": "log-level", "set": "comp.wm.cycle=debug,comp.nested=trace"}),
     );
     assert_eq!(set["reply"], "log-level", "{set}");
 
-    let mut client = compositor.connect_waiting(&wayland_socket(&socket), WAIT, EXIT_WAIT, || {
-        host_note(&host)
-    });
+    let mut client = compositor.connect_waiting(
+        &wayland_socket(&socket),
+        budget.up_to(WAIT),
+        Budget::exit(EXIT_WAIT),
+        || host_note(&host),
+    );
     let settled = json!({"request": "settled"});
     for _ in 0..WINDOWS {
         client.open_drawn_window((640, 480));
         assert_eq!(
-            ask(&mut compositor, &host, &mut control, &settled),
+            ask(&mut compositor, &host, budget, &mut control, &settled),
             json!({"reply": "settled"})
         );
     }
     // The last window's frame comes with the next frame drawn.
-    client.wait_until(WAIT, |seen| seen.frames >= WINDOWS);
+    client.wait_until(budget.up_to(WAIT), |seen| seen.frames >= WINDOWS);
     let frames = client.seen().frames;
-    host.holds_the_nested_window();
+    host.holds_the_nested_window(budget);
     assert_eq!(
         ask(
             &mut compositor,
             &host,
+            budget,
             &mut control,
             &json!({"request": "quit"})
         )["reply"],
         "quit"
     );
-    let status = assert_ok!("the compositor's exit", compositor.wait());
+    let exited = compositor.exited_within(budget.up_to(WAIT));
+    let status = assert_some(
+        &hint!("the compositor's exit after quit, within the budget, with its stderr")
+            .with(compositor.stderr()),
+        exited,
+    );
     assert_that(
         &hint!("the compositor's exit, with its stderr").with(compositor.stderr()),
         &hint!("success"),

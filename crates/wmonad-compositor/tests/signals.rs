@@ -21,6 +21,7 @@ use tempfile::TempDir;
 use test_assert::{assert_err, assert_ok, assert_same_elements, assert_some, assert_that, hint};
 use wmonad_comp::log::{Draft, Level, Value};
 use wmonad_test_support::binary::{Binary, START_DEADLINE, wayland_socket};
+use wmonad_test_support::clock::Budget;
 use wmonad_test_support::control::Control;
 use wmonad_test_support::fs::watch_folder;
 use wmonad_test_support::log::{field, read_session_log, session_log_file};
@@ -33,9 +34,9 @@ use wmonad_test_support::xvfb::{Xvfb, is_clipboard_error};
 /// test waits at most four times, 24 s in all. That is below the 30 s
 /// after which nextest ends a `waits_` test (`.config/nextest.toml`: a
 /// slow period of 10 s, ended after 3), so a stall reports its own
-/// reason. A nested start, which can take seconds, waits
-/// [`START_DEADLINE`] instead, below the 30 s too, so a stall there
-/// also reports itself.
+/// reason. The nested session's test on Xvfb, whose start can take
+/// seconds ([`START_DEADLINE`]), cuts each of its waits to what is left
+/// of its [`Budget`] instead, so its waits end below the 30 s too.
 const WAIT: Duration = Duration::from_secs(6);
 /// The bits of `SigBlk` and `SigIgn` for SIGHUP, SIGINT and SIGTERM:
 /// signal `N` is bit `N - 1`.
@@ -359,6 +360,7 @@ fn waits_a_sighup_the_parent_ignored_stays_ignored() {
         "SIGTERM after an ignored SIGHUP",
         &mut run.compositor,
         &path,
+        WAIT,
     );
 }
 
@@ -374,7 +376,8 @@ fn waits_a_sighup_the_parent_ignored_stays_ignored() {
 /// loop's last turn: Xvfb owns no selection.
 #[test]
 fn waits_on_x11_sigterm_ends_a_running_nested_session_with_its_records_last() {
-    let xvfb = Xvfb::start(WAIT);
+    let budget = Budget::start();
+    let xvfb = Xvfb::start(budget.up_to(WAIT));
     let scratch = assert_ok!("a scratch folder", tempfile::tempdir());
     let state = scratch.path().join("state");
     let mut compositor = Binary::spawn(env!("CARGO_BIN_EXE_wmonad-compositor"), |command| {
@@ -385,7 +388,7 @@ fn waits_on_x11_sigterm_ends_a_running_nested_session_with_its_records_last() {
             .env("LIBGL_ALWAYS_SOFTWARE", "1");
     });
 
-    let path = compositor.socket(START_DEADLINE);
+    let path = compositor.socket(budget.up_to(START_DEADLINE));
     assert_same_elements(
         &hint!("a running nested session's Wayland and control sockets"),
         &[wayland_socket(&path), path.clone()],
@@ -395,15 +398,20 @@ fn waits_on_x11_sigterm_ends_a_running_nested_session_with_its_records_last() {
     let reply = compositor.ask_waiting(
         &mut control,
         r#"{"request":"dump-state"}"#,
-        WAIT,
-        WAIT,
+        budget.up_to(WAIT),
+        Budget::exit(WAIT),
         String::new,
     );
     assert_eq!(reply["reply"], "dump-state", "the running session's reply");
     compositor
         .signal(Signal::TERM)
         .unwrap_or_else(|err| panic!("sending SIGTERM to the compositor: {err}"));
-    check_ended("SIGTERM, nested on Xvfb", &mut compositor, &path);
+    check_ended(
+        "SIGTERM, nested on Xvfb",
+        &mut compositor,
+        &path,
+        budget.up_to(WAIT),
+    );
 
     let records = read_session_log(&session_log_file(&state));
     let ending = "ending the session on a signal";
@@ -460,14 +468,14 @@ fn signal_ends_the_session(name: &str, signal: Signal) {
     compositor
         .signal(signal)
         .unwrap_or_else(|err| panic!("sending {name} to the compositor: {err}"));
-    check_ended(name, &mut compositor, &path);
+    check_ended(name, &mut compositor, &path, WAIT);
 }
 
-/// Check that `compositor`, ended by `name`, exits cleanly within the
-/// exit deadline and leaves no socket at `path`.
+/// Check that `compositor`, ended by `name`, exits cleanly within
+/// `wait` and leaves no socket at `path`.
 #[track_caller]
-fn check_ended(name: &str, compositor: &mut Binary, path: &std::path::Path) {
-    let exited = compositor.exited_within(WAIT);
+fn check_ended(name: &str, compositor: &mut Binary, path: &std::path::Path, wait: Duration) {
+    let exited = compositor.exited_within(wait);
     let status = assert_some(
         &hint!("the compositor's exit, within the deadline, after")
             .with(name)
