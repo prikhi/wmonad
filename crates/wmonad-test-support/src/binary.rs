@@ -32,7 +32,8 @@ const CHECK_EVERY: Duration = Duration::from_millis(200);
 /// test's step wait.
 ///
 /// The socket appears only once the event loop that answers it runs, so
-/// the wait takes the whole start. A nested compositor's start takes
+/// the wait takes the whole start, headless or nested. A headless start
+/// takes well under a second. A nested compositor's start takes
 /// several seconds when its window and Mesa's software renderer start on
 /// a busy machine (7.8 s in one CI run, #694). A test cuts it to what is
 /// left of its [`Budget`](crate::clock::Budget), with its other waits, so

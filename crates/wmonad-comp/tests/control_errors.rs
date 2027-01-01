@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 use test_assert::{assert_contains, assert_exactly, assert_not_contains, assert_ok, assert_some};
+use wmonad_comp::chords::{BusyPolicy, ReservedAction};
 use wmonad_comp::diag::{CUT_MARKER, RING_DIAGNOSTICS, TEXT_CAP};
 use wmonad_proto::generated::diagnostics::{Code, Diagnostic, Severity};
 use wmonad_proto::generated::log::LogLocation as Location;
@@ -21,7 +22,7 @@ use wmonad_comp::wm::supervisor::WmCommand;
 use wmonad_test_support::build::FakeBuild;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::{Control, Fixture, ROUNDS};
-use wmonad_test_support::keys::{LEFT_META, Q};
+use wmonad_test_support::keys::{LEFT_META, Q, chord};
 use wmonad_test_support::socket::short_temp_dir;
 use wmonad_test_support::wm::modes::{ModalWm, Mode};
 use wmonad_test_support::wm::{FakeWm, FakeWmProgram, missing_wm, version};
@@ -493,10 +494,11 @@ fn planned_restart_raises_nothing(rebuilt: bool) {
     control.wait_joined(&mut fixture.headless);
     starts_listed(&mut control, &mut fixture, &starts, 1);
     // mod+q: the restart ends the WM, whose connection then closes.
-    fixture.headless.key(LEFT_META.xkb(), true);
-    fixture.headless.key(Q.xkb(), true);
-    fixture.headless.key(Q.xkb(), false);
-    fixture.headless.key(LEFT_META.xkb(), false);
+    assert_eq!(
+        chord(&mut fixture.headless, &[LEFT_META], Q),
+        Some(ReservedAction::RestartWm(BusyPolicy::Queue)),
+        "the action of mod+q"
+    );
     until_filled("the old WM's connection to end", &mut None, |ended| {
         let reply = control.ask(&mut fixture.headless, VERSION);
         if reply["wm"].is_null() {

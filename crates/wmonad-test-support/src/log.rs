@@ -82,14 +82,47 @@ pub fn field<'a>(draft: &'a Draft, name: &str) -> Option<&'a Value> {
         .map(|(_, value)| value)
 }
 
+/// The drafts of the records among `records` whose message is
+/// `message`, oldest first.
+#[must_use]
+pub fn with_message<'a>(records: &'a [Arc<LogRecord>], message: &str) -> Vec<&'a Draft> {
+    records
+        .iter()
+        .map(|record| record.draft())
+        .filter(|draft| draft.message == message)
+        .collect()
+}
+
+/// The drafts of the records among `records` at `level`, oldest first.
+#[must_use]
+pub fn at_level(records: &[Arc<LogRecord>], level: Level) -> Vec<&Draft> {
+    records
+        .iter()
+        .map(|record| record.draft())
+        .filter(|draft| draft.level == level)
+        .collect()
+}
+
+/// The drafts of the records among `records` at `level` whose message
+/// is `message`, oldest first.
+#[must_use]
+pub fn at_level_with<'a>(
+    records: &'a [Arc<LogRecord>],
+    level: Level,
+    message: &str,
+) -> Vec<&'a Draft> {
+    with_message(records, message)
+        .into_iter()
+        .filter(|draft| draft.level == level)
+        .collect()
+}
+
 /// The field `name` of each record in `hub`'s ring whose message is
 /// `message`, oldest first. A record without the field adds nothing.
 #[must_use]
 pub fn fields_of(hub: &Hub, message: &str, name: &str) -> Vec<Value> {
-    hub.ring()
-        .iter()
-        .map(|record| record.draft())
-        .filter(|draft| draft.message == message)
+    with_message(&hub.ring(), message)
+        .into_iter()
         .filter_map(|draft| field(draft, name).cloned())
         .collect()
 }

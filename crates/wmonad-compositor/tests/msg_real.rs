@@ -19,11 +19,9 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use test_assert::{assert_contains, assert_exit, assert_that};
-use wmonad_test_support::binary::Binary;
+use wmonad_test_support::binary::{Binary, START_DEADLINE};
+use wmonad_test_support::clock::Budget;
 use wmonad_test_support::process::stderr_text;
-
-/// How long the compositor may take to listen. Far above a normal start.
-const LISTEN_WAIT: Duration = Duration::from_secs(5);
 
 /// How long one `wmonad msg` call may take: above the client's own
 /// five-second give-up, so a call that times out in the client ends as
@@ -34,10 +32,11 @@ const MSG_WAIT: Duration = Duration::from_secs(10);
 #[test]
 #[ignore = "needs the real wmonad front door on PATH: the Nix check wmonad-msg-real runs it"]
 fn waits_wmonad_msg_prints_version_log_level_refusal_reset_and_settled_replies() {
+    let budget = Budget::start();
     let mut compositor = Binary::spawn(env!("CARGO_BIN_EXE_wmonad-compositor"), |command| {
         command.args(["--headless", "1"]);
     });
-    let socket = compositor.socket(LISTEN_WAIT);
+    let socket = compositor.socket(budget.up_to(START_DEADLINE));
 
     // No WM is joined: the compositor runs with no `--wm`.
     let version = compositor.msg(&socket, &["msg", "version"], MSG_WAIT);

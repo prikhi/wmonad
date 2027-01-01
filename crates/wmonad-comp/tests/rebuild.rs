@@ -27,7 +27,7 @@ use wmonad_proto::generated::session::{HelloAck, ManageStart, SessionStart};
 use wmonad_proto::wire::Framed;
 use wmonad_test_support::build::{FakeBuild, Gate};
 use wmonad_test_support::keys::{LEFT_ALT, LEFT_META, Q, R, chord};
-use wmonad_test_support::log::{capturing, field};
+use wmonad_test_support::log::{capturing, field, with_message};
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::{FakeWmProgram, frame_types, version};
 
@@ -119,11 +119,9 @@ impl<'a> Rig<'a> {
 
     /// The records logged so far with the message `message`.
     fn logged(&self, message: &str) -> Vec<Draft> {
-        self.hub
-            .ring()
-            .iter()
-            .map(|record| record.draft().clone())
-            .filter(|draft| draft.message == message)
+        with_message(&self.hub.ring(), message)
+            .into_iter()
+            .cloned()
             .collect()
     }
 
