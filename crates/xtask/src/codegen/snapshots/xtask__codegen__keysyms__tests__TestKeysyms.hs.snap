@@ -37,7 +37,9 @@ import WMonad.Core.Keysyms
 type Forms :: Type
 data Forms = Forms
     { formsName :: Text
-    -- ^ The keysym's name, as the plain call and @parseKey@ read it in angle brackets.
+    -- ^ The keysym's name.
+    , formsText :: Text
+    -- ^ The text of the key: the name in angle brackets, or the character of a one-character name.
     , formsCall :: Key
     -- ^ The key from the plain call.
     , formsCombinators :: Key
@@ -48,6 +50,6 @@ data Forms = Forms
 -- | Every keysym of the header, in its order.
 everyKeysym :: [Forms]
 everyKeysym =
-    [ Forms "a" (key "<a>") (zeroBits # xK_a)
-    , Forms "XF86AudioMute" (key "<XF86AudioMute>") (zeroBits # xK_XF86AudioMute)
+    [ Forms "a" "a" (key "a") (zeroBits # xK_a)
+    , Forms "XF86AudioMute" "<XF86AudioMute>" (key "<XF86AudioMute>") (zeroBits # xK_XF86AudioMute)
     ]

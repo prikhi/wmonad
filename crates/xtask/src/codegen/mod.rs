@@ -533,7 +533,7 @@ mod tests {
             "the generated test module",
             "a module with the key of the header's keysym",
             &test,
-            |text| text.contains("key \"<a>\"")
+            |text| text.contains("(key \"a\") (zeroBits # xK_a)")
         );
     }
 

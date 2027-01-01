@@ -13,7 +13,10 @@ config (ADR 0032), or builds one with the combinators:
 
 Text that arrives at run time goes through 'parseKey', which reads the
 same syntax as 'key'. The syntax is xmonad's (EZConfig): modifiers, then
-one character or an xkbcommon keysym name in angle brackets.
+one character or an xkbcommon keysym name in angle brackets. A
+character that stands for its own key is written as itself, never as a
+name in angle brackets: EZConfig reads @\<L\>@ as the left arrow key,
+while xkbcommon's name @L@ is the capital letter.
 
 * @M-@ is the session's mod: Super on a session that owns the keyboard,
   and Super+Alt in a nested window (docs\/architecture.md, section 2.4).
@@ -266,10 +269,24 @@ type family KeyPart text acc c rest where
 -- | The name inside angle brackets, up to the closing one at the end.
 type Bracket :: Symbol -> Natural -> Symbol -> Maybe (Char, Symbol) -> (Natural, Natural)
 type family Bracket text acc name rest where
-    Bracket text acc name ('Just '( '>', "")) = '(acc, Named text name (KeysymNamed name))
+    Bracket text acc name ('Just '( '>', "")) = WholeName text acc name (UnconsSymbol name)
     Bracket text _ _ ('Just '( '>', _)) = NotAKey text TextAfterNameReason
     Bracket text acc name ('Just '(c, after)) = Bracket text acc (AppendSymbol name (ConsSymbol c "")) (UnconsSymbol after)
     Bracket text _ _ 'Nothing = NotAKey text UnclosedNameReason
+
+{- | The keysym of the whole name in angle brackets. A name of one character
+that stands for its own key is a compile error: write the character itself.
+-}
+type WholeName :: Symbol -> Natural -> Symbol -> Maybe (Char, Symbol) -> (Natural, Natural)
+type family WholeName text acc name first where
+    WholeName text acc name ('Just '(c, "")) = OneCharacter text acc name c (InRanges (CharToNat c))
+    WholeName text acc name _ = '(acc, Named text name (KeysymNamed name))
+
+-- | A name of one character: refused if the character stands for its own key.
+type OneCharacter :: Symbol -> Natural -> Symbol -> Char -> Bool -> (Natural, Natural)
+type family OneCharacter text acc name c own where
+    OneCharacter text _ _ c 'True = NotAKey text (Concat '["the keysym name '", ConsSymbol c "", "' ", OneCharacterNameReason])
+    OneCharacter text acc name _ 'False = '(acc, Named text name (KeysymNamed name))
 
 -- | The keysym of a name, or a compile error for a name xkbcommon does not have.
 type Named :: Symbol -> Symbol -> Maybe Natural -> Natural
@@ -330,6 +347,8 @@ type UnknownNameReason :: Symbol
 type UnknownNameReason = "xkbcommon has no keysym of that name"
 type NoKeysymReason :: Symbol
 type NoKeysymReason = "is no key of its own: write its keysym name in angle brackets"
+type OneCharacterNameReason :: Symbol
+type OneCharacterNameReason = "is one character: write the character itself, with no angle brackets"
 type KeyForms :: Symbol
 type KeyForms =
     "A key is modifiers (M-, M1- to M5-, C-, S-), then one character or an xkbcommon keysym name in angle brackets, such as \"M-S-<Return>\"."
@@ -361,6 +380,10 @@ data KeyProblem
       UnknownName Text
     | -- | The character is not one that stands for its own key, such as a space.
       NoKeysym Char
+    | {- | The keysym name is one character that stands for its own key, as
+      in @M-\<L\>@, which EZConfig reads as the left arrow key.
+      -}
+      OneCharacterName Char
     deriving stock (Eq, Show)
 
 -- | The error as a message that names the text and the forms of a key.
@@ -369,6 +392,7 @@ keyErrorMessage (KeyError text problem) = case problem of
     UnknownName name ->
         mconcat ["not a key name: ", quoted name, " in ", quoted text, " (", reason UnknownNameReason, "). ", reason KeyForms]
     NoKeysym c -> notAKey (mconcat ["the character '", Text.singleton c, "' ", reason NoKeysymReason])
+    OneCharacterName c -> notAKey (mconcat ["the keysym name '", Text.singleton c, "' ", reason OneCharacterNameReason])
     NoKey -> notAKey (reason NoKeyReason)
     MissingDash -> notAKey (reason MissingDashReason)
     NotOneKey -> notAKey (reason NotOneKeyReason)
@@ -411,7 +435,9 @@ parseKey text = mods zeroBits (Text.unpack text)
         after | c == '<' -> bracket acc [] after
         _ -> failing NotOneKey
     bracket acc name = \case
-        ['>'] -> Key acc <$> named (Text.pack (reverse name))
+        ['>'] -> case name of
+            [c] | inRanges (ord c) -> failing (OneCharacterName c)
+            _ -> Key acc <$> named (Text.pack (reverse name))
         '>' : _ -> failing TextAfterName
         c : after -> bracket acc (c : name) after
         [] -> failing UnclosedName

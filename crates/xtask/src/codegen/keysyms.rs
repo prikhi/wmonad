@@ -195,14 +195,15 @@ pub(crate) fn emit_test(header: &Header) -> File {
     let keysyms = &header.keysyms;
     let mut text = notices(header);
     text.push_str(
-        "{-# LANGUAGE OverloadedStrings #-}\n{-# LANGUAGE RequiredTypeArguments #-}\n\n{- | Every keysym of xkbcommon in two forms of a key, generated from\nlibxkbcommon's @xkbcommon-keysyms.h@.\n\nWritten by just gen. Do not edit: run it again.\n-}\nmodule WMonad.Test.Keysyms (\n    Forms (..),\n    everyKeysym,\n) where\n\nimport Data.Bits (zeroBits)\nimport Data.Kind (Type)\nimport Data.Text (Text)\nimport WMonad.Core.Key (Key, key, (#))\nimport WMonad.Core.Keysyms\n\n-- | One keysym in two forms of a key, with no modifiers.\ntype Forms :: Type\ndata Forms = Forms\n    { formsName :: Text\n    -- ^ The keysym's name, as the plain call and @parseKey@ read it in angle brackets.\n    , formsCall :: Key\n    -- ^ The key from the plain call.\n    , formsCombinators :: Key\n    -- ^ The key from the combinators, with the keysym's @xK_@ name.\n    }\n    deriving stock (Show)\n\n-- | Every keysym of the header, in its order.\neveryKeysym :: [Forms]\neveryKeysym =\n",
+        "{-# LANGUAGE OverloadedStrings #-}\n{-# LANGUAGE RequiredTypeArguments #-}\n\n{- | Every keysym of xkbcommon in two forms of a key, generated from\nlibxkbcommon's @xkbcommon-keysyms.h@.\n\nWritten by just gen. Do not edit: run it again.\n-}\nmodule WMonad.Test.Keysyms (\n    Forms (..),\n    everyKeysym,\n) where\n\nimport Data.Bits (zeroBits)\nimport Data.Kind (Type)\nimport Data.Text (Text)\nimport WMonad.Core.Key (Key, key, (#))\nimport WMonad.Core.Keysyms\n\n-- | One keysym in two forms of a key, with no modifiers.\ntype Forms :: Type\ndata Forms = Forms\n    { formsName :: Text\n    -- ^ The keysym's name.\n    , formsText :: Text\n    -- ^ The text of the key: the name in angle brackets, or the character of a one-character name.\n    , formsCall :: Key\n    -- ^ The key from the plain call.\n    , formsCombinators :: Key\n    -- ^ The key from the combinators, with the keysym's @xK_@ name.\n    }\n    deriving stock (Show)\n\n-- | Every keysym of the header, in its order.\neveryKeysym :: [Forms]\neveryKeysym =\n",
     );
     for (i, k) in keysyms.iter().enumerate() {
         let lead = if i == 0 { "    [" } else { "    ," };
+        let written = written(&k.name);
         writeln!(
             text,
-            "{lead} Forms \"{}\" (key \"<{}>\") (zeroBits # xK_{})",
-            k.name, k.name, k.name
+            "{lead} Forms \"{}\" \"{written}\" (key \"{written}\") (zeroBits # xK_{})",
+            k.name, k.name
         )
         .unwrap_or_default();
     }
@@ -210,6 +211,18 @@ pub(crate) fn emit_test(header: &Header) -> File {
     File {
         name: TEST_OUT.to_owned(),
         text,
+    }
+}
+
+/// The text of a key with the keysym of `name` and no modifiers. A name of
+/// one character is that character, since the two parsers refuse it in
+/// angle brackets. Each such name of the header is a letter or a digit,
+/// which stands for its own key.
+fn written(name: &str) -> String {
+    if name.chars().count() == 1 {
+        name.to_owned()
+    } else {
+        format!("<{name}>")
     }
 }
 

@@ -1730,7 +1730,11 @@ binding on `M-` follows the session's mod, as the reserved chords do.
 wmonad differs from EZConfig on purpose in one way: the names in angle
 brackets are xkbcommon's, as Wayland's keymaps are, so a config writes
 `<space>`, `<BackSpace>` and `<Escape>` where EZConfig has `<Space>`,
-`<Backspace>` and `<Esc>`.
+`<Backspace>` and `<Esc>`. A name of one character is refused, and a
+config writes the character itself. EZConfig reads `<L>`, `<U>`, `<R>`
+and `<D>` as the arrow keys, but xkbcommon's `L`, `U`, `R` and `D` are
+capital letters, so a config writes `<Left>`, `<Up>`, `<Right>` and
+`<Down>`.
 
 The keysym names come from libxkbcommon's `xkbcommon-keysyms.h`, which
 `just gen` turns into `WMonad.Core.Keysyms`. The plain call's check,
