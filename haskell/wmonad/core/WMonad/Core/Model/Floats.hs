@@ -110,7 +110,7 @@ floatWindow order rect window model = case IndexedMap.lookup window (modelWindow
         Nothing -> do
             let floated = putWindow window known{windowPlacement = Placed home{homeFloat = Just FloatPlace{floatRect = rect, floatRaisedAt = aboveRaises model}}} model
                 focused = fromRight floated (focusShown order window floated)
-            logWith Debug (target "wm.core") [Field "window" (WindowValue window), Field "output" (TextValue (outputIdText (homeOutput home)))] "a window floats above the other floating windows of its output, and takes the focus if it is shown"
+            logWith Debug (target "wm.core") [Field "window" (WindowValue window), Field "output" (TextValue (outputIdText (homeOutput home)))] "a window floats above every other floating window, and takes the focus if it is shown"
             pure (Right focused)
 
 -- | Why a window cannot sink back into its layout.

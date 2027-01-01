@@ -337,7 +337,7 @@ moveToTag arrival departure order tag window model = case IndexedMap.lookup wind
                     Waiting _ -> (Nothing, Nothing)
                 moved = passOutputFocus departure order window model (putWindow window known{windowPlacement = Placed Home{homeOutput = tagOutput tag, homeSpots = NonEmptyMap.singleton (tagName tag) spot, homeFloat = floated}} made)
             when (isJust floated && from /= Just (tagOutput tag)) $
-                logWith Debug (target "wm.core") [Field "window" (WindowValue window), Field "output" (TextValue (outputIdText (tagOutput tag)))] "a floating window moves to another output; it keeps its place relative to the output, moved the least distance that shows all of it"
+                logWith Debug (target "wm.core") [Field "window" (WindowValue window), Field "output" (TextValue (outputIdText (tagOutput tag)))] "a floating window moves to another output and keeps its stored place relative to it; each answer works out where it shows there from that place and the output's size"
             pure . Right $ case spotOn tag known of
                 Nothing -> arriveFocus landing order tag window model moved
                 -- On a tag it was on already, a focused window takes that tag's focus too.

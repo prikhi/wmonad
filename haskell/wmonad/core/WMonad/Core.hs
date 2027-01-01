@@ -491,9 +491,10 @@ data FloatTiledError
 
 {- | Make a shown window float where its layout places it now, as
 'floatWindow' makes it float: above every other floating window, with
-the focus. The rectangle is the window's tiled one, the one choice this
-slice builds: the size the window's program asks for is to be the other
-(issue #596).
+the focus. The rectangle is the window's tiled one. The default is to be
+the size the window's program last asked for, and the tiled rectangle
+its other choice (issue #596). Until then, only the tiled rectangle is
+built.
 -}
 floatTiled :: Config -> WindowId -> Model -> LogW (Either FloatTiledError Model)
 floatTiled config window model = case [(outputRect, frameRect frame) | output <- outputIds model, Just outputRect <- [rectOf output model], (shown, frame) <- shownFrames (shownOn config model output outputRect), shown == window] of

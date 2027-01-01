@@ -422,15 +422,15 @@ window gets one rectangle.
 arrange :: Layout -> Tiling -> Rect -> [w] -> [(w, Rect)]
 arrange placing tiling screen = map (fmap frameRect) . arrangeFramed Bordering{borderingChoice = alwaysBorders, borderingOutputs = 1, borderingFullscreen = const False} placing tiling screen
 
-{- | What a 'Borders' choice sees about one window as its layout places
-it.
+{- | What a 'Borders' choice sees about one window: a tiled window as its
+layout places it, or a floating window.
 -}
 type Framing :: Type
 data Framing = Framing
     { framingAlone :: !Bool
     {- ^ Whether the window is alone on its output: its layout placed no
     other window, or its layout stacks the windows, so only the top one
-    shows.
+    shows. A floating window is never alone.
     -}
     , framingOutputs :: !Int
     -- ^ How many outputs are connected.
@@ -439,9 +439,10 @@ data Framing = Framing
     }
     deriving stock (Eq, Show, Generic)
 
-{- | Which windows get a border: a named choice (ADR 0015). The compositor
-draws the border. A layout under 'noBorders' gives no window a border,
-whatever the choice.
+{- | Which windows get a border, the tiled and the floating ones: a named
+choice (ADR 0015). The compositor draws the border. A layout under
+'noBorders' gives none of its own windows a border, whatever the choice.
+A floating window is not its layout's, so the choice decides its border.
 -}
 type Borders :: Type
 data Borders = Borders

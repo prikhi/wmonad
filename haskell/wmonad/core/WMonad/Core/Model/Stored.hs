@@ -88,7 +88,8 @@ data FloatPlace = FloatPlace
     -}
     , floatRaisedAt :: !Integer
     {- ^ When the window was last raised, as a sequence number and not a
-    time: of the floats of an output, the one with the highest lies on top.
+    time: of all floats, of every output, the one with the highest lies on
+    top.
     -}
     }
     deriving stock (Eq, Show)
