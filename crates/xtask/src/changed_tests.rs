@@ -72,11 +72,16 @@ pub(crate) fn run(dir: &Path, base: &str) -> Result<ChangedTests, ChangedTestsEr
     let diff = git_stdout(
         dir,
         &[
+            "-c",
+            "core.quotePath=false",
             "diff",
             "-U0",
             "--no-renames",
             "--no-color",
             "--no-ext-diff",
+            "--no-textconv",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
             "--diff-filter=d",
             left.trim(),
             "HEAD",

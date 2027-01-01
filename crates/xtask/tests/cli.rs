@@ -483,6 +483,32 @@ fn waits_changed_tests_lists_the_branch_s_tests_or_says_why_it_cannot() {
 }
 
 #[test]
+fn waits_changed_tests_ignores_the_no_prefix_setting() {
+    let repo = Repo::init();
+    repo.commit(&[("src/lib.rs", "fn helper() {}\n")], "base");
+    repo.git(&["checkout", "-q", "-b", "topic"]);
+    repo.commit(
+        &[("src/lib.rs", "fn helper() {}\n\n#[test]\nfn added() {}\n")],
+        "test",
+    );
+    let listed = xtask_in(Some(repo.path()), &["changed-tests", "master"]);
+    assert_exit!("the run without a prefix setting", 0, &listed);
+    assert_eq!(
+        String::from_utf8_lossy(&listed.stdout),
+        "# The tests the branch adds or changes (xtask changed-tests).\nrust added\n"
+    );
+    // A no-prefix setting changes nothing: git runs with fixed a/
+    // and b/ prefixes, so the list is the same.
+    repo.git(&["config", "diff.noPrefix", "true"]);
+    let again = xtask_in(Some(repo.path()), &["changed-tests", "master"]);
+    assert_exit!("the run with diff.noPrefix set", 0, &again);
+    assert_eq!(
+        String::from_utf8_lossy(&again.stdout),
+        String::from_utf8_lossy(&listed.stdout)
+    );
+}
+
+#[test]
 fn waits_coverage_diff_lists_the_lines_that_differ() {
     let (repo, base, base_short) = changed_repo("crates/x.rs", "one\ntwo\n", "one\nchanged\n");
     let out = measured_run(
