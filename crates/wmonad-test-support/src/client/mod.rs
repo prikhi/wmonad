@@ -9,7 +9,7 @@
 //! With the headless compositor the client never blocks on a roundtrip,
 //! since the server runs in the same thread: each exchange lets the server
 //! and then the client handle what the other sent. With a compositor in
-//! another process, a roundtrip waits for it.
+//! another process, a round trip waits for it, up to the wait it is given.
 
 use std::os::fd::{AsRawFd as _, OwnedFd};
 use std::os::unix::net::UnixStream;
@@ -33,9 +33,9 @@ use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use wmonad_comp::headless::Headless;
 
+use crate::clock::RealDeadline;
 use crate::process::{Running, readable};
 use crate::socket::connect_at;
-use crate::turns::finished_within;
 
 mod dmabuf;
 mod output;
@@ -86,12 +86,13 @@ pub struct Seen {
     /// How many frame callbacks came: each says the compositor drew a
     /// frame after the commit that asked for it.
     pub frames: usize,
+    /// How many of the client's own `wl_display.sync` round trips the
+    /// compositor answered: [`Client::from_socket`]'s and
+    /// [`Client::roundtrip_within`]'s.
+    pub roundtrips: usize,
     /// The time, in milliseconds, of each frame callback's `done`, in
     /// the order they came.
     pub frame_times: Vec<u32>,
-    /// Whether a `wl_display.sync` callback's `done` has come. It
-    /// records a sync, not a frame, so it leaves `frames` alone.
-    pub sync_done: bool,
     /// What it has seen of the primary selection.
     pub primary: SelectionSeen<ZwpPrimarySelectionOfferV1>,
     /// What it has seen of the clipboard.
@@ -312,21 +313,22 @@ impl Dispatch<wl_callback::WlCallback, ()> for Seen {
     }
 }
 
-/// The user data of the callback a `wl_display.sync` made, so its
-/// `done` reads as a sync, not as a frame.
-struct SyncCallback;
+/// The user data of the `wl_display.sync` callback of the client's own
+/// round trips, whose `done` counts in [`Seen::roundtrips`], not as a frame.
+#[derive(Debug)]
+struct RoundTrip;
 
-impl Dispatch<wl_callback::WlCallback, SyncCallback> for Seen {
+impl Dispatch<wl_callback::WlCallback, RoundTrip> for Seen {
     fn event(
         state: &mut Self,
         _: &wl_callback::WlCallback,
         event: wl_callback::Event,
-        _: &SyncCallback,
+        _: &RoundTrip,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
         if let wl_callback::Event::Done { .. } = event {
-            state.sync_done = true;
+            state.roundtrips += 1;
         }
     }
 }
@@ -503,7 +505,7 @@ impl Client {
         client
             .conn
             .display()
-            .sync(&client.queue.handle(), SyncCallback);
+            .sync(&client.queue.handle(), RoundTrip);
         for _round in 0..16 {
             match client.one_round(&mut pump, false) {
                 Ok(()) => {}
@@ -518,7 +520,7 @@ impl Client {
                     assert_ok!("the client's dispatch", Result::<(), _>::Err(err));
                 }
             }
-            if client.seen.sync_done {
+            if client.seen.roundtrips > 0 {
                 return client;
             }
         }
@@ -529,54 +531,54 @@ impl Client {
     }
 
     /// A client of the compositor in another process whose Wayland socket
-    /// is at `path`, once it has seen the globals.
+    /// is at `path`, once it has seen the globals, which its first round
+    /// trip brings, waiting up to `wait` for them
+    /// ([`Client::roundtrip_within`]).
     ///
     /// # Panics
     ///
-    /// When the connection fails.
-    #[must_use]
-    #[track_caller]
-    pub fn connect_to(path: &Path) -> Self {
-        let socket = assert_ok!("the connection to the socket", connect_at(path));
-        let mut client = Self::on(socket);
-        client.roundtrip();
-        client
-    }
-
-    /// [`Client::connect_to`], giving up after `wait` for the first
-    /// roundtrip. The roundtrip polls without a bound, so a compositor
-    /// that never answers hangs it; the connection runs on a thread of
-    /// its own and this waits on it.
-    ///
-    /// # Panics
-    ///
-    /// At the deadline, naming the wait, or when the connection ends in
-    /// a panic of its thread.
+    /// At the deadline, naming the connection and its wait, with the
+    /// frames seen so far, or when the connection fails.
     #[must_use]
     #[track_caller]
     pub fn connect_to_waiting(path: &Path, wait: Duration) -> Self {
-        let owned = path.to_path_buf();
-        let what = format!("the Wayland connection to {}", path.display());
-        finished_within(
-            wait,
-            &what,
-            move || Self::connect_to(&owned),
-            || "no globals yet".to_owned(),
-        )
+        let socket = assert_ok!("the connection to the socket", connect_at(path));
+        let mut client = Self::on(socket);
+        client.round_trip_by(
+            RealDeadline::after(wait),
+            &format!(
+                "the Wayland connection to {} waited {wait:?} for the globals",
+                path.display()
+            ),
+        );
+        client
     }
 
-    /// Wait until the compositor in another process has handled what the
-    /// client sent, and handle what it sent back.
+    /// Wait up to `wait` until the compositor in another process has
+    /// handled what the client sent, and handle what it sent back: a
+    /// `wl_display.sync` whose `done` comes after the events of every
+    /// request sent before it, handled as [`Client::wait_until`] handles
+    /// them.
     ///
     /// # Panics
     ///
-    /// When the connection fails.
+    /// At the deadline, naming the round trip, with the frames seen so
+    /// far, or when the connection fails.
     #[track_caller]
-    pub fn roundtrip(&mut self) {
-        assert_ok!(
-            "the roundtrip to the compositor",
-            self.queue.roundtrip(&mut self.seen)
+    pub fn roundtrip_within(&mut self, wait: Duration) {
+        self.round_trip_by(
+            RealDeadline::after(wait),
+            &format!("the round trip waited {wait:?}"),
         );
+    }
+
+    /// The round trip behind [`Client::roundtrip_within`], ending at
+    /// `deadline`, whose message starts with `what`.
+    #[track_caller]
+    fn round_trip_by(&mut self, deadline: RealDeadline, what: &str) {
+        let answered = self.seen.roundtrips + 1;
+        let _sync = self.conn.display().sync(&self.queue.handle(), RoundTrip);
+        self.handle_until(deadline, what, |seen| seen.roundtrips >= answered);
     }
 
     /// Handle what the compositor in another process sends until `done`
@@ -588,7 +590,18 @@ impl Client {
     /// connection fails.
     #[track_caller]
     pub fn wait_until(&mut self, wait: Duration, done: impl Fn(&Seen) -> bool) {
-        let deadline = crate::clock::RealDeadline::after(wait);
+        self.handle_until(
+            RealDeadline::after(wait),
+            &format!("the client waited {wait:?}"),
+            done,
+        );
+    }
+
+    /// The wait behind [`Client::wait_until`] and the round trips,
+    /// ending at `deadline`: its message starts with `what`, which says
+    /// what waited and how long.
+    #[track_caller]
+    fn handle_until(&mut self, deadline: RealDeadline, what: &str, done: impl Fn(&Seen) -> bool) {
         loop {
             assert_ok!(
                 "the client's dispatch",
@@ -598,11 +611,7 @@ impl Client {
                 return;
             }
             let left = deadline.left();
-            assert!(
-                !left.is_zero(),
-                "the client waited {wait:?}; frames seen: {}",
-                self.seen.frames
-            );
+            assert!(!left.is_zero(), "{what}; frames seen: {}", self.seen.frames);
             assert_ok!("the flush", self.conn.flush());
             if let Some(guard) = self.queue.prepare_read()
                 && readable(&guard.connection_fd(), left)
@@ -615,17 +624,32 @@ impl Client {
     /// Open one xdg toplevel on the compositor in another process, wait
     /// for its configure, then show a buffer at the configured size (or
     /// `fallback` when the compositor leaves the size to the client) and
-    /// ask for a frame callback, as a terminal draws its first frame.
+    /// ask for a frame callback, as a terminal draws its first frame. Its
+    /// two round trips wait up to `wait` in all
+    /// ([`Client::roundtrip_within`]).
     ///
     /// # Panics
     ///
-    /// When the buffer's memory cannot be made, or the connection fails.
+    /// When the buffer's memory cannot be made, the connection fails, or
+    /// the compositor has not answered by the deadline, naming the round
+    /// trip and `wait`, with the frames seen so far.
     #[track_caller]
-    pub fn open_drawn_window(&mut self, fallback: (i32, i32)) -> DrawnWindow {
+    pub fn open_drawn_window(&mut self, fallback: (i32, i32), wait: Duration) -> DrawnWindow {
+        let deadline = RealDeadline::after(wait);
         let (surface, toplevel) = self.create_toplevel(None);
-        self.roundtrip();
+        self.round_trip_by(
+            deadline,
+            &format!(
+                "the window open's first round trip, for its configure, waited to the open's deadline of {wait:?}"
+            ),
+        );
         self.draw_first_buffer(&surface, fallback);
-        self.roundtrip();
+        self.round_trip_by(
+            deadline,
+            &format!(
+                "the window open's second round trip, for its first buffer, waited to the open's deadline of {wait:?}"
+            ),
+        );
         DrawnWindow { surface, toplevel }
     }
 
