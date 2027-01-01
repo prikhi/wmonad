@@ -115,12 +115,12 @@ const NAMED: usize = 8;
 fn refusal_advice(restart: Option<&str>) -> String {
     restart.map_or_else(
         || {
-            "If the config changed, restart the session to rebuild it and restart the WM. Compare the installed and the running compositor's versions with `wmonad version` and `wmonad msg version`."
+            "Restart the session, which starts an updated wmonad and rebuilds the config. Compare the installed and the running compositor's versions with `wmonad version` and `wmonad msg version`."
                 .to_owned()
         },
         |chord| {
             format!(
-                "If the config changed, press {chord} to rebuild it and restart the WM. If wmonad was updated, restart the session. Compare the installed and the running compositor's versions with `wmonad version` and `wmonad msg version`."
+                "If wmonad was updated, restart the session; otherwise press {chord} to rebuild the config and restart the WM. Compare the installed and the running compositor's versions with `wmonad version` and `wmonad msg version`."
             )
         },
     )
@@ -225,7 +225,11 @@ mod tests {
             "the WM speaks protocol major 2, 3 and this compositor speaks protocol major 1",
             &refused.reason
         );
-        assert_contains!("the refusal's reason", "press alt+q", &refused.reason);
+        assert_contains!(
+            "the refusal's reason",
+            "If wmonad was updated, restart the session; otherwise press alt+q",
+            &refused.reason
+        );
         assert_contains!(
             "the refusal's reason",
             "`wmonad version` and `wmonad msg version`",
@@ -249,7 +253,7 @@ mod tests {
         );
         assert_contains!(
             "the refusal's reason",
-            "restart the session to rebuild it and restart the WM",
+            "Restart the session, which starts an updated wmonad and rebuilds the config",
             &refused.reason
         );
         assert_contains!(

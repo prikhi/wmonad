@@ -99,7 +99,7 @@ localFailures = do
         ]
         $ \failure -> do
             let message = Text.unpack (failureMessage failure)
-            assertContains "a local hello failure" "the restart chord" message
+            assertContains "a local hello failure" "If wmonad was updated, restart the session; otherwise press the restart chord" message
             assertContains "a local hello failure" "`wmonad version` and `wmonad msg version`" message
             assertNotContains "a local hello failure" "wmonad doctor" message
             assertNotContains "a local hello failure" "wmonad build" message

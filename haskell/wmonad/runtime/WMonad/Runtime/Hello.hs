@@ -151,7 +151,7 @@ failureMessage failure = case failure of
     -- session covers an updated wmonad. The two version commands name
     -- the installed and the running compositor's versions.
     next :: Text
-    next = "Press the restart chord to rebuild the config and restart the WM, and restart the session if wmonad was updated. Compare the installed and the running compositor's versions with `wmonad version` and `wmonad msg version`."
+    next = "If wmonad was updated, restart the session; otherwise press the restart chord to rebuild the config and restart the WM. Compare the installed and the running compositor's versions with `wmonad version` and `wmonad msg version`."
     ours :: Text
     ours = "protocol " <> Text.intercalate ", " [version (helloVersionMajor v) (helloVersionMaxMinor v) | v <- ourVersions]
     version :: Word32 -> Word32 -> Text
