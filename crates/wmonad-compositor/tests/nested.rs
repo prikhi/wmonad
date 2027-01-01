@@ -181,15 +181,31 @@ fn waits_on_wayland_the_nested_compositor_reads_the_wm_answer_between_frames() {
 /// Draw two more frames of `window`, one after the other, each with its
 /// presentation feedback, and check that the second's refresh count is
 /// past the first's, as the nested frame timer keeps them a period apart.
-/// It waits as `budget` allows.
+/// It waits as `budget` allows; a failed wait says which frame it was,
+/// with `compositor`'s stderr.
 #[track_caller]
-fn two_frames_count_refreshes_apart(client: &mut Client, window: &DrawnWindow, budget: &Budget) {
+fn two_frames_count_refreshes_apart(
+    compositor: &mut Binary,
+    host: &Host,
+    client: &mut Client,
+    window: &DrawnWindow,
+    budget: &Budget,
+) {
     let presentation: wp_presentation::WpPresentation = client.bind("wp_presentation");
     let mut counts = Vec::new();
     for count in 1..=2 {
         let _feedback = presentation.feedback(&window.surface, &client.queue_handle(), ());
         client.draw_next_frame(window);
-        client.wait_until(budget.up_to(WAIT), |seen| seen.presented >= count);
+        compositor.with_failure_report(
+            Budget::exit(EXIT_WAIT),
+            || {
+                format!(
+                    "waiting for the presentation of extra frame {count} of 2\n{}",
+                    host_note(host)
+                )
+            },
+            || client.wait_until(budget.up_to(WAIT), |seen| seen.presented >= count),
+        );
         let frame = assert_some(&hint!("the presented frame"), client.seen().last_presented);
         counts.push(frame.seq);
     }
@@ -277,7 +293,16 @@ fn reads_the_wm_answer_between_frames(mut host: Host, budget: &Budget) {
     );
     let window = open_windows(&mut compositor, &host, budget, &mut control, &mut client);
     // The last window's frame comes with the next frame drawn.
-    client.wait_until(budget.up_to(WAIT), |seen| seen.frames >= WINDOWS);
+    compositor.with_failure_report(
+        Budget::exit(EXIT_WAIT),
+        || {
+            format!(
+                "all {WINDOWS} windows open; waiting for a frame callback of each\n{}",
+                host_note(&host)
+            )
+        },
+        || client.wait_until(budget.up_to(WAIT), |seen| seen.frames >= WINDOWS),
+    );
     let frames = client.seen().frames;
     // The two frames below draw without the trace, so their quick draws
     // stay out of the draw times checked against the cycles below.
@@ -286,7 +311,7 @@ fn reads_the_wm_answer_between_frames(mut host: Host, budget: &Budget) {
         ask(&mut compositor, &host, budget, &mut control, &quiet)["reply"],
         "log-level"
     );
-    two_frames_count_refreshes_apart(&mut client, &window, budget);
+    two_frames_count_refreshes_apart(&mut compositor, &host, &mut client, &window, budget);
     host.holds_the_nested_window(budget);
     assert_eq!(
         ask(
