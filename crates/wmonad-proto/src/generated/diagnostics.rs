@@ -15,7 +15,9 @@ use crate::wire::{self, DecodeError, EncodeError, Reader, Wire, Writer};
 pub enum Code {
     /// A step of the WM threw, so the WM dropped it whole, with its effects
     /// and its records, and went on from the model before it. The step guard
-    /// raises it, with the step as its subject.
+    /// raises it. When config code threw, its layout or choice is the
+    /// subject, with the place the config made it as the location. Otherwise
+    /// the step is the subject.
     StepThrew,
     /// The WM exited by itself while it was joined: no restart asked it to,
     /// and no stop of the compositor's ended it. The compositor raises it, and
@@ -42,10 +44,12 @@ pub enum Code {
     /// from the model before it. The step guard raises it, with the step as
     /// its subject.
     StepOverBudget,
-    /// The WM dropped as many steps of one subject as the config's fault
-    /// budget allows within its window, so it skips that subject's further
-    /// steps until the window ends. The step guard raises it once for each
-    /// window, with the step as its subject.
+    /// The config code of one layout or choice threw in as many steps as the
+    /// config's fault budget allows within its window. Until the window ends,
+    /// the WM drops each step that code throws in without a diagnostic, and
+    /// runs every other step. The step guard raises it once for each window,
+    /// with the layout or choice as its subject and the place the config made
+    /// it as its location.
     FaultBudgetSpent,
     /// A log record's message or field threw when the WM forced it, so the
     /// record went out with a stand-in text in its place, and the step it

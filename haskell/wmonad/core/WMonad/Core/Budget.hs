@@ -55,8 +55,9 @@ defaultStepBudget = StepBudget 50
 {- | How many steps one subject's config code may drop by throwing within
 a window of time. The window starts at the first drop. From the last
 drop the budget allows until the window ends, the WM drops each step the
-subject throws in without a diagnostic. The first drop after the window
-starts a new one.
+subject throws in without a diagnostic. Every other step runs. The WM
+skips no step before it runs, because it knows a step's subject only
+when the step throws. The first drop after the window starts a new one.
 -}
 type FaultBudget :: Type
 data FaultBudget = FaultBudget
@@ -68,7 +69,7 @@ data FaultBudget = FaultBudget
 -- | Why two numbers are no fault budget.
 type FaultBudgetError :: Type
 data FaultBudgetError
-    = -- | A budget of no drops would skip a subject before any of its steps failed.
+    = -- | A budget of no drops would drop a subject's first throw without a diagnostic.
       FaultBudgetNoDrops
     | -- | A window of no time never counts two drops together.
       FaultBudgetNoWindow

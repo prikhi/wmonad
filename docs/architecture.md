@@ -1059,9 +1059,11 @@ Around the core sits a small IO shell. It works like this:
    the next paragraphs say. The config's fault budget,
    `configFaultBudget`, counts the steps that each subject's throws
    dropped, 10 in 60 s by default. The drop that reaches it sends one
-   warning. Until 60 s after the first drop, a step that the subject
-   throws in is dropped without a diagnostic, and every other step runs,
-   whatever its event. A throw that blames no config code, and a step
+   warning. Once the budget is spent, a step in which the subject throws
+   is dropped without a diagnostic until the window ends, 60 s after the
+   first drop. Every other step runs, whatever its event. No step is
+   skipped before it runs, since the guard learns a step's subject only
+   when the step throws. A throw that blames no config code, and a step
    past its budget, are dropped alone and never counted. Both budgets are
    config values: ADR 0044 picked
    the defaults, unmeasured. A timeout stops a step only where it

@@ -168,7 +168,7 @@ data Config = Config
     , configFaultBudget :: !FaultBudget
     {- ^ How many throws of one layout's or choice's code may drop steps
     within a window of time before the WM drops that code's further throws
-    without a diagnostic until the window ends.
+    without a diagnostic until the window ends. Every other step runs.
     -}
     }
     deriving stock (Show, Generic)
