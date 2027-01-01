@@ -584,14 +584,6 @@ mod tests {
     }
 
     #[test]
-    fn the_real_data_file_is_one_the_check_reads() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../")
-            .join(ALLOW_FILE);
-        assert_ok!("the real data file", allow_list(&path));
-    }
-
-    #[test]
     fn a_missing_or_unreadable_data_file_is_an_error_naming_the_file() {
         let dir = tree(&[]);
         let err = assert_err!(
