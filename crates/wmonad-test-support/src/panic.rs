@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::panic;
 use std::sync::{Arc, Mutex};
 
-use test_assert::{assert_some, assert_that, hint};
+use test_assert::{assert_some, assert_that};
 
 /// What [`catching_place`] caught: what its body returned, and the
 /// place of its last panic, as its file and line.
@@ -29,11 +29,11 @@ pub struct Caught<R> {
 /// line outside `lines`.
 #[track_caller]
 pub fn assert_place_inside(place: Option<(String, u32)>, file: &str, lines: Range<u32>) {
-    let (actual_file, line) = assert_some(&hint!("the caught panic's place"), place);
+    let (actual_file, line) = assert_some!("the caught panic's place", place);
     assert_eq!(actual_file, file, "where the caught panic was");
-    assert_that(
-        &hint!("the caught panic's line"),
-        &hint!("a line inside the test"),
+    assert_that!(
+        "the caught panic's line",
+        "a line inside the test",
         &line,
         |line| lines.contains(line),
     );

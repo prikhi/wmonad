@@ -774,6 +774,39 @@ fn catching_place_restores_the_outer_hook_for_a_nested_panic() {
 }
 
 #[test]
+fn assert_place_inside_fails_for_a_none_place_and_names_the_calling_test() {
+    let here = line!();
+    let Caught { outcome, place } = catching_place(|| {
+        assert_place_inside(None, file!(), 0..1);
+    });
+    let end = line!();
+    assert_err!("assert_place_inside with a None place", outcome);
+    assert_place_inside(place, file!(), here..end);
+}
+
+#[test]
+fn assert_place_inside_fails_for_a_place_in_another_file_and_names_the_calling_test() {
+    let here = line!();
+    let Caught { outcome, place } = catching_place(|| {
+        assert_place_inside(Some(("another.rs".to_owned(), 1)), file!(), 0..2);
+    });
+    let end = line!();
+    assert_err!("assert_place_inside with a place in another file", outcome);
+    assert_place_inside(place, file!(), here..end);
+}
+
+#[test]
+fn assert_place_inside_fails_for_a_line_outside_the_range_and_names_the_calling_test() {
+    let here = line!();
+    let Caught { outcome, place } = catching_place(|| {
+        assert_place_inside(Some((file!().to_owned(), 1)), file!(), 2..3);
+    });
+    let end = line!();
+    assert_err!("assert_place_inside with a line outside the range", outcome);
+    assert_place_inside(place, file!(), here..end);
+}
+
+#[test]
 fn waits_binary_ask_waiting_fails_at_the_test_s_line() {
     let mut binary = Binary::spawn("/bin/sh", |command| {
         command.args(["-c", "exec sleep 60"]);
