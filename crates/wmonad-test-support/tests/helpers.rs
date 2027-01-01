@@ -782,7 +782,8 @@ fn assert_place_inside_fails_for_a_none_place_and_names_the_calling_test() {
     let end = line!();
     assert_err!("assert_place_inside with a None place", outcome);
     assert_place_inside(place, file!(), here..end);
-    assert_place_inside(Some((file!().to_owned(), 2)), file!(), 2..3);
+    // Positive control: the same range with a place passes.
+    assert_place_inside(Some((file!().to_owned(), 0)), file!(), 0..1);
 }
 
 #[test]
@@ -794,7 +795,8 @@ fn assert_place_inside_fails_for_a_place_in_another_file_and_names_the_calling_t
     let end = line!();
     assert_err!("assert_place_inside with a place in another file", outcome);
     assert_place_inside(place, file!(), here..end);
-    assert_place_inside(Some((file!().to_owned(), 2)), file!(), 2..3);
+    // Positive control: the same line and range in this file passes.
+    assert_place_inside(Some((file!().to_owned(), 1)), file!(), 0..2);
 }
 
 #[test]
