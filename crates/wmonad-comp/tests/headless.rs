@@ -37,7 +37,7 @@ use wmonad_test_support::client::Client;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::Fixture;
 use wmonad_test_support::keys::{A, ENTER, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q, chord};
-use wmonad_test_support::log::{capture, of_target};
+use wmonad_test_support::log::{capture, of_target, with_message};
 use wmonad_test_support::tap::RecordingTap;
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::log::{filter_set, record};
@@ -170,10 +170,9 @@ fn keys_held_when_focus_is_lost_are_released() {
     let records = capture("debug", || headless.focus_lost());
     let released = assert_some(
         &hint!("the record of the held keys' release, among").with(format_args!("{records:?}")),
-        records
-            .iter()
-            .map(|r| r.draft())
-            .find(|d| d.message == "releasing held keys"),
+        with_message(&records, "releasing held keys")
+            .first()
+            .copied(),
     );
     assert_eq!(released.level, Level::Debug);
     assert_eq!(released.target.as_str(), "comp.input");
