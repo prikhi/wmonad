@@ -11,7 +11,10 @@ module WMonad.Core.Model.Step (
     Direction (..),
     Steps (..),
     stepsFrom,
-    Stepping (..),
+    Stepping,
+    stepping,
+    steppingName,
+    steppingPick,
     stepWrapping,
     stepStopping,
     stepNonEmpty,
@@ -20,7 +23,9 @@ module WMonad.Core.Model.Step (
 import Data.Kind (Type)
 import Data.List (find)
 import Data.Maybe (listToMaybe)
+import GHC.Stack (HasCallStack, callStack)
 import WMonad.Core.ChoiceName (ChoiceName, builtIn)
+import WMonad.Core.ConfigCode (ChoiceKind (SteppingChoice), ConfigCode, Subject (ChoiceSubject), call, configCode, forcedEach)
 
 -- | Which way to step through an ordered list.
 type Direction :: Type
@@ -54,9 +59,20 @@ type Stepping :: Type
 data Stepping = Stepping
     { steppingName :: !ChoiceName
     -- ^ What a config check and the docs call the choice.
-    , steppingPick :: forall t. Steps t -> Maybe t
-    -- ^ The tag the step lands on, if any.
+    , steppingCode :: !(ConfigCode SteppingPick)
     }
+
+-- | A stepping's pick, as its config code holds it.
+type SteppingPick :: Type
+newtype SteppingPick = SteppingPick (forall t. Steps t -> Maybe t)
+
+-- | The stepping of this name, whose pick gives the one the step lands on, if any.
+stepping :: (HasCallStack) => ChoiceName -> (forall t. Steps t -> Maybe t) -> Stepping
+stepping name pick = Stepping{steppingName = name, steppingCode = configCode callStack (ChoiceSubject SteppingChoice name) (SteppingPick pick)}
+
+-- | The one the step lands on, if any, as the stepping picks.
+steppingPick :: Stepping -> Steps t -> Maybe t
+steppingPick choice steps = call (steppingCode choice) (\(SteppingPick pick) -> forcedEach (pick steps))
 
 {- | What a step in the direction sees from a start with @before@ the ones
 before it in the order and @after@ the ones after it, and with what has a
@@ -69,16 +85,16 @@ stepsFrom direction hasWindows before after = case direction of
 
 -- | A stepping shows as its name.
 instance Show Stepping where
-    showsPrec d stepping = showParen (d > 10) (showString "Stepping " . showsPrec 11 (steppingName stepping))
+    showsPrec d choice = showParen (d > 10) (showString "Stepping " . showsPrec 11 (steppingName choice))
 
 -- | The next one, and from the end on to the other end, visiting empty ones too, as xmonad's @moveTo@ and awesome's @viewnext@ step.
 stepWrapping :: Stepping
-stepWrapping = Stepping{steppingName = builtIn "wrapping", steppingPick = \steps -> listToMaybe (stepsAhead steps <> stepsAround steps)}
+stepWrapping = stepping (builtIn "wrapping") (\steps -> listToMaybe (stepsAhead steps <> stepsAround steps))
 
 -- | The next one, and no step past the end.
 stepStopping :: Stepping
-stepStopping = Stepping{steppingName = builtIn "stopping", steppingPick = listToMaybe . stepsAhead}
+stepStopping = stepping (builtIn "stopping") (listToMaybe . stepsAhead)
 
 -- | The next one that has a window, wrapping around, as xmonad-contrib's @NonEmptyWS@ steps.
 stepNonEmpty :: Stepping
-stepNonEmpty = Stepping{steppingName = builtIn "non-empty", steppingPick = \steps -> find (stepsHasWindows steps) (stepsAhead steps <> stepsAround steps)}
+stepNonEmpty = stepping (builtIn "non-empty") (\steps -> find (stepsHasWindows steps) (stepsAhead steps <> stepsAround steps))

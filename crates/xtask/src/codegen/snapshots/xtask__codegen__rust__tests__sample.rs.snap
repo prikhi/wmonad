@@ -39,6 +39,17 @@ impl Kind {
             Self::Dialog => 3,
         }
     }
+
+    /// The minor version this value arrived in. Send it only to a peer
+    /// whose agreed version has it, since a reader refuses a value its
+    /// schema lacks.
+    #[must_use]
+    pub(crate) const fn since(self) -> u32 {
+        match self {
+            Self::Unspecified | Self::Normal => 0,
+            Self::Dialog => 1,
+        }
+    }
 }
 
 impl Wire for Kind {

@@ -46,6 +46,13 @@ instance Wire.Numbered Level where
     number LevelDebug = 3
     number LevelTrace = 4
 
+instance Wire.Since Level where
+    since LevelError = 0
+    since LevelWarn = 0
+    since LevelInfo = 0
+    since LevelDebug = 0
+    since LevelTrace = 0
+
 instance Wire.Wire Level where
     encodeWire = Wire.enumValue . Wire.number
     decodeWire = Wire.enumeration "Level" $ \case
@@ -80,6 +87,14 @@ instance Wire.Numbered Threshold where
     number ThresholdInfo = 3
     number ThresholdDebug = 4
     number ThresholdTrace = 5
+
+instance Wire.Since Threshold where
+    since ThresholdOff = 0
+    since ThresholdError = 0
+    since ThresholdWarn = 0
+    since ThresholdInfo = 0
+    since ThresholdDebug = 0
+    since ThresholdTrace = 0
 
 instance Wire.Wire Threshold where
     encodeWire = Wire.enumValue . Wire.number

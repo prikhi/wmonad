@@ -12,7 +12,7 @@ import Test.Assert (assertJust, assertLeft, assertMatch, assertNothing, assertRi
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
-import WMonad.Core.Model
+import WMonad.Core.Model hiding (stepping)
 import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Window (WindowId)
 import WMonad.Test

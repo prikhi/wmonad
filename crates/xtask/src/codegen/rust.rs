@@ -334,7 +334,9 @@ impl Ctx<'_> {
             writeln!(out, "            Self::{} => {},", case(&v.name), v.number)
                 .unwrap_or_default();
         }
-        writeln!(out, "        }}\n    }}\n}}\n").unwrap_or_default();
+        writeln!(out, "        }}\n    }}\n").unwrap_or_default();
+        value_since(out, self.vis, e);
+        writeln!(out, "}}\n").unwrap_or_default();
         writeln!(out, "impl Wire for {name} {{").unwrap_or_default();
         writeln!(
             out,
@@ -548,6 +550,29 @@ fn since_impl(out: &mut String, name: &str, vis: &str, oneof: &Oneof) {
         writeln!(out, "            {} => {minor},", arms.join(" | ")).unwrap_or_default();
     }
     writeln!(out, "        }}\n    }}\n}}\n").unwrap_or_default();
+}
+
+/// `since` on an enum: the minor version each value arrived in, with the
+/// values of one minor in one arm.
+fn value_since(out: &mut String, vis: &str, e: &Enum) {
+    let mut minors: Vec<u32> = e.values.iter().map(|v| v.since).collect();
+    minors.sort_unstable();
+    minors.dedup();
+    writeln!(
+        out,
+        "    /// The minor version this value arrived in. Send it only to a peer\n    /// whose agreed version has it, since a reader refuses a value its\n    /// schema lacks.\n    #[must_use]\n    {vis} const fn since(self) -> u32 {{\n        match self {{"
+    )
+    .unwrap_or_default();
+    for minor in minors {
+        let arms: Vec<String> = e
+            .values
+            .iter()
+            .filter(|v| v.since == minor)
+            .map(|v| format!("Self::{}", value_case(&e.name, &v.name)))
+            .collect();
+        writeln!(out, "            {} => {minor},", arms.join(" | ")).unwrap_or_default();
+    }
+    writeln!(out, "        }}\n    }}").unwrap_or_default();
 }
 
 fn message_impl(out: &mut String, name: &str) {

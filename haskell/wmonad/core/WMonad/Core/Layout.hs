@@ -34,7 +34,10 @@ module WMonad.Core.Layout (
     -- * Stepping the master ratio
     RatioStep (..),
     Resized (..),
-    RatioEdge (..),
+    RatioEdge,
+    ratioEdge,
+    ratioEdgeName,
+    ratioEdgeStep,
     stayPut,
     RatioRange,
     ratioRange,
@@ -45,7 +48,10 @@ module WMonad.Core.Layout (
 
     -- * Stepping the master count
     CountStep (..),
-    CountEdge (..),
+    CountEdge,
+    countEdge,
+    countEdgeName,
+    countEdgeStep,
     countStaysPut,
     countClampsAtZero,
 
@@ -55,6 +61,7 @@ module WMonad.Core.Layout (
     layoutNameText,
     Shape (..),
     Layout,
+    layout,
     arrange,
     activeName,
     activeShape,
@@ -67,7 +74,10 @@ module WMonad.Core.Layout (
     noBorders,
 
     -- * Borders
-    Borders (..),
+    Borders,
+    borders,
+    bordersName,
+    bordersPick,
     Framing (..),
     alwaysBorders,
     smartBorders,
@@ -85,9 +95,11 @@ module WMonad.Core.Layout (
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Maybe (fromMaybe)
-import Data.Text (Text)
+import GHC.Generics (Generic)
+import GHC.Stack (HasCallStack, callStack, withFrozenCallStack)
 import WMonad.Core.ChoiceName (ChoiceName, builtIn)
-import WMonad.Core.Name (NameError, checkName)
+import WMonad.Core.ConfigCode (ChoiceKind (BordersChoice, CountEdgeChoice, RatioEdgeChoice), ConfigCode, Subject (ChoiceSubject, LayoutSubject), call, configCode, forcedEach)
+import WMonad.Core.LayoutName (LayoutName, builtInLayoutName, layoutNameText, mkLayoutName)
 
 -- | A rectangle in physical pixels.
 type Rect :: Type
@@ -128,7 +140,7 @@ rectHolds Point{pointX, pointY} Rect{rectX, rectY, rectWidth, rectHeight} = span
 -- | The share of the screen the master windows take, above 0 and below 1.
 type MasterRatio :: Type
 newtype MasterRatio = MasterRatio Rational
-    deriving stock (Eq, Show)
+    deriving stock (Eq, Show, Generic)
 
 -- | A master ratio, if the value is above 0 and below 1.
 masterRatio :: Rational -> Maybe MasterRatio
@@ -147,7 +159,7 @@ ratioValue (MasterRatio r) = r
 -- | How many windows are masters: zero or more.
 type MasterCount :: Type
 newtype MasterCount = MasterCount Int
-    deriving stock (Eq, Show)
+    deriving stock (Eq, Show, Generic)
 
 -- | A master count, if the number is not negative.
 masterCount :: Int -> Maybe MasterCount
@@ -173,7 +185,7 @@ data Tiling = Tiling
     , tilingMasters :: !MasterCount
     -- ^ How many windows are masters.
     }
-    deriving stock (Eq, Show)
+    deriving stock (Eq, Show, Generic)
 
 -- | 66% of the screen for one master.
 defaultTiling :: Tiling
@@ -209,9 +221,16 @@ type RatioEdge :: Type
 data RatioEdge = RatioEdge
     { ratioEdgeName :: !ChoiceName
     -- ^ What a config check and the docs call the choice.
-    , ratioEdgeStep :: RatioStep -> Resized
-    -- ^ Where the step lands.
+    , ratioEdgeCode :: !(ConfigCode (RatioStep -> Resized))
     }
+
+-- | The edge choice of this name, whose function gives where a step lands.
+ratioEdge :: (HasCallStack) => ChoiceName -> (RatioStep -> Resized) -> RatioEdge
+ratioEdge name step = RatioEdge{ratioEdgeName = name, ratioEdgeCode = configCode callStack (ChoiceSubject RatioEdgeChoice name) step}
+
+-- | Where the step lands, as the choice says.
+ratioEdgeStep :: RatioEdge -> RatioStep -> Resized
+ratioEdgeStep edge step = call (ratioEdgeCode edge) (\land -> let resized = land step in foldr seq () (resizedHeld resized) `seq` resized)
 
 -- | An edge choice shows as its name.
 instance Show RatioEdge where
@@ -224,14 +243,11 @@ are to take (#51).
 -}
 stayPut :: RatioEdge
 stayPut =
-    RatioEdge
-        { ratioEdgeName = builtIn "stay put"
-        , ratioEdgeStep = \step ->
-            Resized
-                { resizedRatio = fromMaybe (ratioStepFrom step) (masterRatio (ratioValue (ratioStepFrom step) + ratioStepBy step))
-                , resizedHeld = Nothing
-                }
-        }
+    ratioEdge (builtIn "stay put") $ \step ->
+        Resized
+            { resizedRatio = fromMaybe (ratioStepFrom step) (masterRatio (ratioValue (ratioStepFrom step) + ratioStepBy step))
+            , resizedHeld = Nothing
+            }
 
 -- | The least and the greatest master ratio that a clamp keeps to.
 type RatioRange :: Type
@@ -270,9 +286,16 @@ type CountEdge :: Type
 data CountEdge = CountEdge
     { countEdgeName :: !ChoiceName
     -- ^ What a config check and the docs call the choice.
-    , countEdgeStep :: CountStep -> MasterCount
-    -- ^ The count after the step.
+    , countEdgeCode :: !(ConfigCode (CountStep -> MasterCount))
     }
+
+-- | The edge choice of this name, whose function gives the count after a step.
+countEdge :: (HasCallStack) => ChoiceName -> (CountStep -> MasterCount) -> CountEdge
+countEdge name step = CountEdge{countEdgeName = name, countEdgeCode = configCode callStack (ChoiceSubject CountEdgeChoice name) step}
+
+-- | The count after the step, as the choice says.
+countEdgeStep :: CountEdge -> CountStep -> MasterCount
+countEdgeStep edge step = call (countEdgeCode edge) (\count -> count step)
 
 -- | An edge choice shows as its name.
 instance Show CountEdge where
@@ -284,11 +307,11 @@ back always returns to it. The choice the stock bindings are to take
 (#51).
 -}
 countStaysPut :: CountEdge
-countStaysPut = CountEdge{countEdgeName = builtIn "stay put", countEdgeStep = \step -> fromMaybe (countStepFrom step) (masterCount (countValue (countStepFrom step) + countStepBy step))}
+countStaysPut = countEdge (builtIn "stay put") (\step -> fromMaybe (countStepFrom step) (masterCount (countValue (countStepFrom step) + countStepBy step)))
 
 -- | A step that would go below 0 lands on 0, as xmonad's @IncMasterN@ does.
 countClampsAtZero :: CountEdge
-countClampsAtZero = CountEdge{countEdgeName = builtIn "clamp at zero", countEdgeStep = \step -> MasterCount (max 0 (countValue (countStepFrom step) + countStepBy step))}
+countClampsAtZero = countEdge (builtIn "clamp at zero") (\step -> MasterCount (max 0 (countValue (countStepFrom step) + countStepBy step)))
 
 -- | The ratio nearest to a number inside the range.
 clampTo :: RatioRange -> Rational -> MasterRatio
@@ -301,12 +324,10 @@ clampTo (RatioRange low high) r
 @Tall@ clamps. Stepping back from the edge may then miss every ratio
 reached before.
 -}
-clampWithin :: RatioRange -> RatioEdge
+clampWithin :: (HasCallStack) => RatioRange -> RatioEdge
 clampWithin range =
-    RatioEdge
-        { ratioEdgeName = builtIn "clamp"
-        , ratioEdgeStep = \step -> Resized{resizedRatio = clampTo range (ratioValue (ratioStepFrom step) + ratioStepBy step), resizedHeld = Nothing}
-        }
+    withFrozenCallStack ratioEdge (builtIn "clamp") $ \step ->
+        Resized{resizedRatio = clampTo range (ratioValue (ratioStepFrom step) + ratioStepBy step), resizedHeld = Nothing}
 
 {- | As 'clampWithin', but a step that the clamp cuts short keeps the
 ratio from before it, and the next step back returns to that ratio. A
@@ -315,8 +336,8 @@ outside the range, such as a config's ratio, only brings it inside, and
 a kept ratio outside the range, as another range's clamp may keep, comes
 back clamped.
 -}
-clampAndReturn :: RatioRange -> RatioEdge
-clampAndReturn range = RatioEdge{ratioEdgeName = builtIn "clamp and return", ratioEdgeStep = step}
+clampAndReturn :: (HasCallStack) => RatioRange -> RatioEdge
+clampAndReturn range = withFrozenCallStack ratioEdge (builtIn "clamp and return") step
   where
     step RatioStep{ratioStepFrom = from, ratioStepBy = by, ratioStepHeld = held} = case held of
         Just before
@@ -330,21 +351,6 @@ clampAndReturn range = RatioEdge{ratioEdgeName = builtIn "clamp and return", rat
         -- A ratio from outside the range, as the config's may be, is only brought inside: no step returns to it.
         inside = clampTo range (ratioValue from) == from
 
-{- | A layout's stable name, such as @tall@. Code and the status bar tell
-layouts apart by it. It is not empty and has no control character.
--}
-type LayoutName :: Type
-newtype LayoutName = LayoutName Text
-    deriving stock (Eq, Ord, Show)
-
--- | A layout name, or the reason the text cannot be one.
-mkLayoutName :: Text -> Either NameError LayoutName
-mkLayoutName = fmap LayoutName . checkName
-
--- | The name's text.
-layoutNameText :: LayoutName -> Text
-layoutNameText (LayoutName name) = name
-
 -- | Whether a layout's rectangles may lie on top of each other.
 type Shape :: Type
 data Shape
@@ -352,7 +358,7 @@ data Shape
       Tiles
     | -- | The rectangles may overlap, as when every window fills the screen.
       Stacks
-    deriving stock (Eq, Show)
+    deriving stock (Eq, Show, Generic)
 
 {- | A layout. Build one from the layouts wmonad ships and the functions
 that combine them. Each layout gives one rectangle for each window, inside
@@ -364,6 +370,7 @@ data Layout
       Single !Leaf
     | -- | One layout for a wide screen and another for a narrow one.
       ByWidth !Split
+    deriving stock (Generic)
 
 {- | Shown as the expression that builds it, with each layout as its name,
 and 'noBorders' on each layout it applies to, because a layout holds a
@@ -384,9 +391,10 @@ data Leaf = Leaf
     , leafShape :: !Shape
     , leafBordered :: !Bool
     -- ^ Whether the layout's windows may have a border.
-    , leafRects :: !(Tiling -> Rect -> Int -> [Rect])
+    , leafRects :: !(ConfigCode (Tiling -> Rect -> Int -> [Rect]))
     -- ^ The rectangles for this many windows, the master's first.
     }
+    deriving stock (Generic)
 
 type Split :: Type
 data Split = Split
@@ -394,12 +402,25 @@ data Split = Split
     , splitWider :: !Layout
     , splitNarrower :: !Layout
     }
+    deriving stock (Generic)
+
+{- | The layout of this name and shape, which places the windows as its
+function says: the tiling, the screen and how many windows to place give
+one rectangle for each window, the master's first. Its windows may have
+a border.
+-}
+layout :: (HasCallStack) => LayoutName -> Shape -> (Tiling -> Rect -> Int -> [Rect]) -> Layout
+layout name shape rects = Single Leaf{leafName = name, leafShape = shape, leafBordered = True, leafRects = configCode callStack (LayoutSubject name) rects}
+
+-- | The leaf's rectangles for this many windows, each forced.
+leafRectsFor :: Leaf -> Tiling -> Rect -> Int -> [Rect]
+leafRectsFor leaf tiling screen n = call (leafRects leaf) (\rects -> forcedEach (rects tiling screen n))
 
 {- | Place the windows in a rectangle. The first window is the master. Each
 window gets one rectangle.
 -}
 arrange :: Layout -> Tiling -> Rect -> [w] -> [(w, Rect)]
-arrange layout tiling screen = map (fmap frameRect) . arrangeFramed Bordering{borderingChoice = alwaysBorders, borderingOutputs = 1, borderingFullscreen = const False} layout tiling screen
+arrange placing tiling screen = map (fmap frameRect) . arrangeFramed Bordering{borderingChoice = alwaysBorders, borderingOutputs = 1, borderingFullscreen = const False} placing tiling screen
 
 {- | What a 'Borders' choice sees about one window as its layout places
 it.
@@ -416,7 +437,7 @@ data Framing = Framing
     , framingFullscreen :: !Bool
     -- ^ Whether the window is fullscreen.
     }
-    deriving stock (Eq, Show)
+    deriving stock (Eq, Show, Generic)
 
 {- | Which windows get a border: a named choice (ADR 0015). The compositor
 draws the border. A layout under 'noBorders' gives no window a border,
@@ -424,19 +445,36 @@ whatever the choice.
 -}
 type Borders :: Type
 data Borders = Borders
-    { bordersName :: !ChoiceName
-    -- ^ What a config check and the docs call the choice.
-    , bordersPick :: Framing -> Bool
-    -- ^ Whether the window has a border.
+    { bordersChoiceName :: !ChoiceName
+    {- ^ The name 'bordersName' reads. No public module exports a field
+    of this record, so no config can change the name apart from the
+    blame in 'bordersCode'.
+    -}
+    , bordersCode :: !(ConfigCode (Framing -> Bool))
     }
+    deriving stock (Generic)
 
 -- | A border choice shows as its name.
 instance Show Borders where
-    showsPrec d borders = showParen (d > 10) (showString "Borders " . showsPrec 11 (bordersName borders))
+    showsPrec d choice = showParen (d > 10) (showString "Borders " . showsPrec 11 (bordersName choice))
+
+-- | What a config check and the docs call the choice.
+bordersName :: Borders -> ChoiceName
+bordersName = bordersChoiceName
+
+{- | The border choice of this name, whose function says whether a window
+has a border.
+-}
+borders :: (HasCallStack) => ChoiceName -> (Framing -> Bool) -> Borders
+borders name pick = Borders{bordersChoiceName = name, bordersCode = configCode callStack (ChoiceSubject BordersChoice name) pick}
+
+-- | Whether the window has a border, as the choice says.
+bordersPick :: Borders -> Framing -> Bool
+bordersPick choice framing = call (bordersCode choice) (\pick -> pick framing)
 
 -- | Every window has a border, a fullscreen one too.
 alwaysBorders :: Borders
-alwaysBorders = Borders{bordersName = builtIn "always", bordersPick = const True}
+alwaysBorders = borders (builtIn "always") (const True)
 
 {- | A fullscreen window has no border. A window that is alone on its
 output has none when its output is the only one connected; alone on one
@@ -444,13 +482,13 @@ of two outputs, it keeps its border, which shows where the focus is.
 This is the default, and what xmonad's @smartBorders@ does.
 -}
 smartBorders :: Borders
-smartBorders = Borders{bordersName = builtIn "smart", bordersPick = \framing -> not (framingFullscreen framing) && not (framingAlone framing && framingOutputs framing == 1)}
+smartBorders = borders (builtIn "smart") (\framing -> not (framingFullscreen framing) && not (framingAlone framing && framingOutputs framing == 1))
 
 {- | A fullscreen window has no border, and neither has a window that is
 alone on its output, however many outputs are connected.
 -}
 noBorderWhenAlone :: Borders
-noBorderWhenAlone = Borders{bordersName = builtIn "none when alone", bordersPick = \framing -> not (framingFullscreen framing) && not (framingAlone framing)}
+noBorderWhenAlone = borders (builtIn "none when alone") (\framing -> not (framingFullscreen framing) && not (framingAlone framing))
 
 -- | Where a window goes, and whether it has a border.
 type Frame :: Type
@@ -481,10 +519,10 @@ or when the layout stacks its windows, because then only the one on top
 shows.
 -}
 arrangeFramed :: Bordering w -> Layout -> Tiling -> Rect -> [w] -> [(w, Frame)]
-arrangeFramed bordering layout tiling screen windows =
-    [(window, Frame{frameRect = rect, frameBorder = bordered window}) | (window, rect) <- zip windows (leafRects leaf tiling screen (length windows))]
+arrangeFramed bordering placing tiling screen windows =
+    [(window, Frame{frameRect = rect, frameBorder = bordered window}) | (window, rect) <- zip windows (leafRectsFor leaf tiling screen (length windows))]
   where
-    leaf = active screen layout
+    leaf = active screen placing
     alone = length windows == 1 || leafShape leaf == Stacks
     bordered window =
         leafBordered leaf
@@ -519,14 +557,16 @@ named name = onLeaves (\leaf -> leaf{leafName = name})
 
 {- | The layout turned by a quarter: what was left and right is top and
 bottom. A mirrored 'tall' has its masters on top. The name gets the prefix
-@mirror@ and a space.
+@mirror@ and a space. A throw in the layout it turns still names that
+layout.
 -}
-mirror :: Layout -> Layout
+mirror :: (HasCallStack) => Layout -> Layout
 mirror = onLeaves $ \leaf ->
-    leaf
-        { leafName = LayoutName ("mirror " <> layoutNameText (leafName leaf))
-        , leafRects = \tiling screen -> map transpose . leafRects leaf tiling (transpose screen)
-        }
+    let name = builtInLayoutName ("mirror " <> layoutNameText (leafName leaf))
+     in leaf
+            { leafName = name
+            , leafRects = configCode callStack (LayoutSubject name) (\tiling screen -> map transpose . leafRectsFor leaf tiling (transpose screen))
+            }
   where
     transpose (Rect x y width height) = Rect y x height width
 
@@ -553,7 +593,7 @@ on the right. The master ratio is the left column's share of the width.
 With no window on one side, the other side takes the whole screen.
 -}
 tall :: Layout
-tall = Single Leaf{leafName = LayoutName "tall", leafShape = Tiles, leafBordered = True, leafRects = tallRects}
+tall = layout (builtInLayoutName "tall") Tiles tallRects
 
 tallRects :: Tiling -> Rect -> Int -> [Rect]
 tallRects (Tiling (MasterRatio ratio) (MasterCount count)) screen@(Rect x y width height) n
@@ -580,7 +620,7 @@ shares total n =
 
 -- | Every window fills the screen, so only the one on top shows.
 full :: Layout
-full = Single Leaf{leafName = LayoutName "full", leafShape = Stacks, leafBordered = True, leafRects = \_ screen n -> replicate n screen}
+full = layout (builtInLayoutName "full") Stacks (\_ screen n -> replicate n screen)
 
 {- | Every layout wmonad ships. The tests hold each of them to the rules
 that the documentation of 'Layout' states.

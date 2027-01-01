@@ -11,10 +11,17 @@ step that ran, which are absolute, so the last set says it all; a cycle in
 which no step ran answers with the commands of the model as it stands.
 The cycle's log records follow in @LogBatch@ frames, after the answer, so
 logging never delays a command, and only the answer may wait for room on
-the way to the compositor. A step that throws is dropped with an
-error record and an error diagnostic that names the step, and the cycle
-goes on from the model before it. The diagnostic goes out in the
-answer, as a command, when the agreed minor has it.
+the way to the compositor. A step that throws, or runs past the config's
+step budget, is dropped with an error record and an error diagnostic
+that names the step, and the cycle goes on from the model before it. A
+throw in config code, or a step that the budget stopped in it, also
+names its layout or choice, its subject. A subject whose throws and
+steps past the budget drop steps as often as the config's fault budget
+allows gets one warning diagnostic, and until the budget's window ends,
+a step it throws in or runs past the budget in is dropped without a
+diagnostic. A throw that blames no config code, or a step that the
+budget stopped outside config code, is dropped alone and never counts. The diagnostics go out in the answer, as commands, when the
+agreed minor has them.
 @LogFilterSet@ replaces the filter the records are made under.
 -}
 module WMonad.Runtime.Manage (
@@ -44,14 +51,17 @@ import Data.Int (Int32)
 import Data.Kind (Type)
 import Data.List (nub, partition)
 import Data.List.NonEmpty (nonEmpty)
-import Data.Maybe (catMaybes, fromMaybe)
+import Data.Maybe (catMaybes, fromMaybe, isJust)
 import Data.Proxy (Proxy (Proxy))
 import Data.Semigroup (Max (Max, getMax), sconcat)
 import Data.Text qualified as Text
 import Data.Word (Word32, Word64)
 import Effectful (Eff, IOE, liftIO, (:>))
 import Effectful.Exception (try)
-import WMonad.Core (Config, Effect (Focus, Raise, SetBorder, SetGeometry, WarpPointer), Event (Event), EventKind (OutputConnected, PointerClicked, PointerClickedOutput, PointerEntered, PointerEnteredOutput, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), answerWarp, commands, savedState, update)
+import Effectful.State.Static.Local (State, modify, runState)
+import WMonad.Core (Config (configFaultBudget, configStepBudget), Effect (Focus, Raise, SetBorder, SetGeometry, WarpPointer), Event (Event), EventKind (OutputConnected, PointerClicked, PointerClickedOutput, PointerEntered, PointerEnteredOutput, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), answerWarp, commands, savedState, update)
+import WMonad.Core.Budget (faultBudgetDrops, faultBudgetWindow, stepBudgetMillis)
+import WMonad.Core.ConfigCode (Blame (blameSubject), Blamed (Blamed, blamedBy, blamedCause), blame, subjectText, timedOut)
 import WMonad.Core.Layout (Point (Point, pointX, pointY), Rect (Rect, rectHeight, rectWidth, rectX, rectY))
 import WMonad.Core.Log (
     Field (Field),
@@ -79,12 +89,14 @@ import WMonad.Protocol.Generated.Outputs qualified as O
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Protocol.Generated.Windows qualified as W
 import WMonad.Protocol.Wire (Framed (frameType), Since (since), toBytes)
-import WMonad.Runtime.Diagnostic (Diagnostic (diagnosticSubject), commandsThrew, errorThrew, stepThrew)
+import WMonad.Runtime.Diagnostic (Diagnostic (diagnosticCode), commandsOverBudget, commandsStep, commandsThrew, errorThrew, faultBudgetSpent, logRecordThrew, stepOverBudget, stepThrew)
+import WMonad.Runtime.Faults (Counted (Counted, Spent), Faults, countDrop, noFaults, skips)
 import WMonad.Runtime.Frame (Frame (frameNumber), FrameError, encodeFrame, frameMessage, takeFrame)
 import WMonad.Runtime.Hello (Agreed (agreedMinor, agreedStart))
 import WMonad.Runtime.Log (cutToFit, forced, guardRecord)
 import WMonad.Runtime.LogQueue (LogQueue, Packing, Placement (InBatch, InNextBatch, NextCycle, TooBig), closeBatch, countDropped, emptyQueue, enqueue, place, pop, pushFront, recordBudget, startPacking, takeDropped)
 import WMonad.Runtime.Socket (WmSocket, offerBytes, receive, sendBytes)
+import WMonad.Runtime.StepTimer (Budgeted (Ended, PastBudget), StepTimer, withinBudget)
 
 -- | Why serving the session ended.
 type ServeEnd :: Type
@@ -117,6 +129,12 @@ data Serving = Serving
     what the compositor holds and hands on the saved state, so its answer
     never warps.
     -}
+    , servingFaults :: !Faults
+    -- ^ The steps that each subject's throws dropped, for the fault budget.
+    , servingPending :: [Diagnostic]
+    {- ^ The log guard's diagnostics from the records the last cycle sent,
+    oldest first, for the next answer.
+    -}
     }
 
 {- | A record that waits to go out: the filter generation it was made
@@ -134,8 +152,8 @@ data Queued = Queued
 the answer, until the compositor closes its end or sends a frame that is
 not one. The model starts from the session's seed and clock.
 -}
-serve :: (IOE :> es, WmSocket :> es) => Config -> Agreed -> ByteString -> Eff es ServeEnd
-serve config agreed = go (Serving started quiet (agreedMinor agreed) 0 emptyQueue Nothing False True)
+serve :: (IOE :> es, StepTimer :> es, WmSocket :> es) => Config -> Agreed -> ByteString -> Eff es ServeEnd
+serve config agreed = go (Serving started quiet (agreedMinor agreed) 0 emptyQueue Nothing False True noFaults [])
   where
     start = agreedStart agreed
     -- No record can pass the filter before the compositor sends one.
@@ -159,7 +177,7 @@ serve config agreed = go (Serving started quiet (agreedMinor agreed) 0 emptyQueu
         | otherwise = pure (Left (UnexpectedFrame (fromIntegral (frameNumber frame))))
 
 -- | Run one cycle and send its answer, then its records.
-manage :: (IOE :> es, WmSocket :> es) => Config -> Serving -> S.ManageStart -> Eff es Serving
+manage :: (IOE :> es, StepTimer :> es, WmSocket :> es) => Config -> Serving -> S.ManageStart -> Eff es Serving
 manage config serving cycleStart = do
     let now = Time (S.manageStartNow cycleStart)
         (events, translated) = runLogW (servingFilter serving) (catMaybes <$> traverse (coreEvent now) (S.manageStartEvents cycleStart))
@@ -167,18 +185,30 @@ manage config serving cycleStart = do
         restored = [Event now (StateRestored saved) | Just saved <- [S.manageStartSavedState cycleStart]]
         -- Where the pointer is now holds for every step of the cycle.
         pointed = maybe id (\(I.Point x y) -> stampPointer Point{pointX = fromIntegral x, pointY = fromIntegral y}) (S.manageStartPointer cycleStart) (servingModel serving)
-    Stepped{steppedModel = model, steppedEffects = effects, steppedRecords = stepped, steppedDiagnostics = diagnostics} <- steps config (servingFilter serving) (not (servingFirst serving)) (events <> restored) pointed
+    Stepped{steppedModel = model, steppedEffects = effects, steppedRecords = stepped, steppedDiagnostics = diagnostics, steppedFaults = faults} <- steps config (servingFilter serving) (not (servingFirst serving)) now (servingFaults serving) (events <> restored) pointed
     -- A state handed on counts as sent, so a restore that changes nothing sends nothing back.
     let lastSent = S.manageStartSavedState cycleStart <|> servingSaved serving
         ((toSave, saved), saving) = runLogW (servingFilter serving) (stateToSend config model lastSent)
-        (gated, gateRecords) = runLogW (servingFilter serving) (gateValues (servingAgreed serving) (servingGateLogged serving) (map wireCommand effects <> map S.CommandDiagnostic diagnostics))
-    sendBytes (encodeFrame (S.ManageFinish (S.manageStartSeq cycleStart) (gatedKept gated) toSave))
+        (gated, gateRecords) = runLogW (servingFilter serving) (gateValues (servingAgreed serving) (servingGateLogged serving) (map Outgoing (map wireCommand effects <> map S.CommandDiagnostic (servingPending serving <> diagnostics))))
+    sendBytes (encodeFrame (S.ManageFinish (S.manageStartSeq cycleStart) (map outgoingCommand (gatedKept gated)) toSave))
     let generation = servingGeneration serving
     -- Every record of the cycle names it, so the compositor's log can show
     -- both sides of one cycle together.
     let cycleSeq = S.manageStartSeq cycleStart
-    rest <- sendRecords generation (enqueue (map (Queued generation cycleSeq) (translated <> stepped <> saving <> gateRecords)) (servingLog serving))
-    pure serving{servingModel = model, servingLog = rest, servingSaved = saved, servingGateLogged = gatedLogged gated, servingFirst = False}
+    (rest, pending) <- sendRecords generation (enqueue (map (Queued generation cycleSeq) (translated <> stepped <> saving <> gateRecords)) (servingLog serving))
+    pure serving{servingModel = model, servingLog = rest, servingSaved = saved, servingGateLogged = gatedLogged gated, servingFirst = False, servingFaults = faults, servingPending = pending}
+
+{- | A command as the gate weighs it: the minor of its variant, or, for a
+diagnostic, the newer of its variant's and its code's, since a reader
+refuses a code its schema lacks.
+-}
+type Outgoing :: Type
+newtype Outgoing = Outgoing {outgoingCommand :: S.Command}
+
+instance Since Outgoing where
+    since (Outgoing command) = case command of
+        S.CommandDiagnostic diagnostic -> max (since command) (since (diagnosticCode diagnostic))
+        _ -> since command
 
 {- | The result of 'gateValues'. It holds the values kept at the
 agreed minor and whether the withholding warning was tried, even if the filter dropped it.
@@ -240,20 +270,23 @@ goes in a batch of its own, under the @current@ generation. Each batch is
 offered, never sent: one that finds no room goes back to the front of the
 queue with its count, none of it dropped, and the cycle sends no more.
 Each record names the cycle it was made in as its event id, even when it
-goes out in a later one.
+goes out in a later one. Each record that throws when forced gives a
+warning diagnostic at its place in the source, one for each place, oldest
+first, for the next answer: this answer has gone already.
 -}
-sendRecords :: forall es. (IOE :> es, WmSocket :> es) => Word64 -> LogQueue Queued -> Eff es (LogQueue Queued)
-sendRecords current = go startPacking Nothing []
+sendRecords :: forall es. (IOE :> es, WmSocket :> es) => Word64 -> LogQueue Queued -> Eff es (LogQueue Queued, [Diagnostic])
+sendRecords current waiting = fmap (nub . reverse) <$> runState [] (go startPacking Nothing [] waiting)
   where
     -- A batch is newest first, each record with its wire form.
-    go :: Packing -> Maybe Word64 -> [(Queued, L.LogRecord)] -> LogQueue Queued -> Eff es (LogQueue Queued)
+    go :: Packing -> Maybe Word64 -> [(Queued, L.LogRecord)] -> LogQueue Queued -> Eff (State [Diagnostic] ': es) (LogQueue Queued)
     go packing generation batch queue = case pop queue of
         Nothing -> finish generation batch queue
         Just (queued, rest) -> do
             (guarded, warning) <- liftIO (guardRecord (queuedRecord queued))
+            when (isJust warning) $ modify (logRecordThrew (wireLocation guarded) :)
             fit packing generation batch rest (\record -> queued{queuedRecord = record}) (guarded : maybe [] pure warning)
     -- The records of one queued record, each to be queued as `queued` says.
-    fit :: Packing -> Maybe Word64 -> [(Queued, L.LogRecord)] -> LogQueue Queued -> (LogRecord -> Queued) -> [LogRecord] -> Eff es (LogQueue Queued)
+    fit :: Packing -> Maybe Word64 -> [(Queued, L.LogRecord)] -> LogQueue Queued -> (LogRecord -> Queued) -> [LogRecord] -> Eff (State [Diagnostic] ': es) (LogQueue Queued)
     fit packing generation batch queue queued = \case
         [] -> go packing generation batch queue
         records@(record : more)
@@ -271,14 +304,14 @@ sendRecords current = go startPacking Nothing []
                             Nothing -> fit packing generation batch (countDropped 1 queue) queued more
           where
             made = queuedGeneration (queued record)
-    finish :: Maybe Word64 -> [(Queued, L.LogRecord)] -> LogQueue Queued -> Eff es (LogQueue Queued)
+    finish :: Maybe Word64 -> [(Queued, L.LogRecord)] -> LogQueue Queued -> Eff (State [Diagnostic] ': es) (LogQueue Queued)
     finish generation batch queue
         | null batch, fst (takeDropped queue) == 0 = pure queue
         | otherwise = either id id <$> flush generation batch [] queue
     -- The queue after the batch went, or, when it found no room, the queue
     -- with the batch back in front, followed by @after@, the records
     -- taken out of the queue behind it.
-    flush :: Maybe Word64 -> [(Queued, L.LogRecord)] -> [Queued] -> LogQueue Queued -> Eff es (Either (LogQueue Queued) (LogQueue Queued))
+    flush :: Maybe Word64 -> [(Queued, L.LogRecord)] -> [Queued] -> LogQueue Queued -> Eff (State [Diagnostic] ': es) (Either (LogQueue Queued) (LogQueue Queued))
     flush generation batch after queue = do
         let (dropped, left) = takeDropped queue
             made = fromMaybe current generation
@@ -298,62 +331,132 @@ data Stepped = Stepped
     , steppedRecords :: [LogRecord]
     -- ^ The records of the steps that ran and of each throw, oldest first.
     , steppedDiagnostics :: [Diagnostic]
-    -- ^ An error diagnostic for each step that threw, oldest first.
+    {- ^ An error diagnostic for each step that was dropped, and a warning
+    diagnostic for each fault budget spent, oldest first.
+    -}
+    , steppedFaults :: !Faults
+    -- ^ The drops of each subject after the cycle.
     }
 
-{- | Run each event through 'update', in order, under the filter. A step
-that throws is dropped, with its records, and gives an error record and
-an error diagnostic that names it. The next step starts from the model
-before it. The commands are those of the last step that ran, or, when
-none ran, those of the model as it stands. When the answer may warp, it
-ends with the warp 'answerWarp' gives for the steps that ran. A warp
-that throws is dropped in the same way, and the answer goes without one.
+{- | Run each event through 'update', in order, under the filter, each
+step under the guard. A step that throws or runs past the config's step
+budget is dropped, with its records, and gives an error record and an
+error diagnostic that names it. The next step starts from the model
+before it. A throw that blames config code, and a step that the budget
+stopped in config code, count against the config's fault budget for the
+code's subject: the drop that spends it also gives a warning record and
+a warning diagnostic, and until the window ends, a step that the subject
+throws in or runs past the budget in is dropped with a debug record and
+no diagnostic. Any other drop counts against no budget. The commands are those of the last
+step that ran, or, when none ran, those of the model as it stands. When
+the answer may warp, it ends with the warp 'answerWarp' gives for the
+steps that ran. A warp that is dropped in the same way leaves the answer
+without one.
 -}
-steps :: (IOE :> es) => Config -> Filter -> Bool -> [Event] -> Model -> Eff es Stepped
-steps config logFilter mayWarp events start = go [] [] Nothing [] events start
+steps :: (IOE :> es, StepTimer :> es) => Config -> Filter -> Bool -> Time -> Faults -> [Event] -> Model -> Eff es Stepped
+steps config logFilter mayWarp now faults0 events start = go faults0 [] [] Nothing [] events start
   where
-    go records diagnostics latest ran [] model = case latest of
+    go faults records diagnostics latest ran [] model = case latest of
         Just effects
             | mayWarp -> do
-                warped <- guarded (stepThrew "the pointer move that follows the focus") "the answer's warp threw; the answer goes without it" (forceStep ((model, maybe [] pure (answerWarp config start (reverse ran))), []))
+                (faults', warped) <- guarded faults (eventGuard warpStep "the answer's warp threw; the answer goes without it") (forceStep ((model, maybe [] pure (answerWarp config start (reverse ran))), []))
                 pure $ case warped of
-                    Right ((_, warp), _) -> done model (effects <> warp) records diagnostics
-                    Left (threw, diagnostic) -> done model effects (threw <> records) (diagnostic : diagnostics)
-            | otherwise -> pure (done model effects records diagnostics)
+                    Right ((_, warp), _) -> done faults' model (effects <> warp) records diagnostics
+                    Left (dropped, raised) -> done faults' model effects (dropped <> records) (reverse raised <> diagnostics)
+            | otherwise -> pure (done faults model effects records diagnostics)
         Nothing -> do
-            current <- guarded commandsThrew eventThrew (forceStep ((model, commands config model), []))
+            (faults', current) <- guarded faults commandsGuard (forceStep ((model, commands config model), []))
             pure $ case current of
-                Right ((_, effects), _) -> done model effects records diagnostics
-                Left (threw, diagnostic) -> done model [] (threw <> records) (diagnostic : diagnostics)
-    go records diagnostics latest ran (event@(Event _ kind) : rest) model = do
-        stepped <- guarded (stepThrew (stepName kind)) eventThrew (forceStep (runLogW logFilter (update config event model)))
+                Right ((_, effects), _) -> done faults' model effects records diagnostics
+                Left (dropped, raised) -> done faults' model [] (dropped <> records) (reverse raised <> diagnostics)
+    go faults records diagnostics latest ran (event@(Event _ kind) : rest) model = do
+        (faults', stepped) <- guarded faults (eventGuard (stepName kind) eventThrew) (forceStep (runLogW logFilter (update config event model)))
         case stepped of
-            Right ((model', effects), made) -> go (reverse made <> records) diagnostics (Just effects) ((kind, model') : ran) rest model'
-            Left (threw, diagnostic) -> go (threw <> records) (diagnostic : diagnostics) latest ran rest model
-    done model effects records diagnostics = Stepped{steppedModel = model, steppedEffects = effects, steppedRecords = reverse records, steppedDiagnostics = reverse diagnostics}
+            Right ((model', effects), made) -> go faults' (reverse made <> records) diagnostics (Just effects) ((kind, model') : ran) rest model'
+            Left (dropped, raised) -> go faults' (dropped <> records) (reverse raised <> diagnostics) latest ran rest model
+    done faults model effects records diagnostics = Stepped{steppedModel = model, steppedEffects = effects, steppedRecords = reverse records, steppedDiagnostics = reverse diagnostics, steppedFaults = faults}
+    budget = configStepBudget config
+    faultsBudget = configFaultBudget config
     eventThrew :: Text.Text
     eventThrew = "an event's step threw; it is dropped"
-    {- The step's result, or, for its throw, the error record with the
-    message, newest first, and the diagnostic that names the step, which
-    'diagnose' makes from the error's text. -}
-    guarded diagnose message run = do
-        result <- try (liftIO run)
+    warpStep :: Text.Text
+    warpStep = "the pointer move that follows the focus"
+    eventGuard step message = Guard{guardStep = step, guardThrew = stepThrew step, guardOver = \by -> stepOverBudget step by budget, guardMessage = message}
+    commandsGuard = Guard{guardStep = commandsStep, guardThrew = commandsThrew, guardOver = (`commandsOverBudget` budget), guardMessage = eventThrew}
+    {- The step's result, or, when it is dropped, its records, newest
+    first, and its diagnostics, oldest first, with the faults after it. -}
+    guarded faults Guard{guardStep, guardThrew, guardOver, guardMessage} run = do
+        result <- try (withinBudget budget run)
         case result of
-            Right ok -> pure (Right ok)
+            Right (Ended ok) -> pure (faults, Right ok)
+            -- A step that passed its budget outside config code blames none: it is dropped alone.
+            Right (PastBudget Nothing) -> pure (faults, Left (overRecord [], [guardOver Nothing]))
+            Right (PastBudget (Just by)) -> counted by (\subjectField -> pure (overRecord [subjectField], guardOver (Just by)))
             Left (err :: SomeException)
-                | Just StackOverflow <- fromException err -> Left <$> onThrow diagnose message err
+                | Just StackOverflow <- fromException err -> unblamed err
+                {- The step's own budget exception never gets here:
+                'withinBudget' takes it back, by the step's number. One here is
+                an earlier step's. When the budget stopped an earlier step
+                inside config code's 'WMonad.Core.ConfigCode.call', the
+                value that step was forcing keeps the exception, blamed,
+                and throws it as a plain exception each time it is forced
+                again. So it is a throw that blames no config code. -}
+                | Just _ <- timedOut err -> unblamed err
                 | Just (_ :: SomeAsyncException) <- fromException err -> liftIO (throwIO err)
-                | otherwise -> Left <$> onThrow diagnose message err
-    onThrow diagnose message err = do
-        -- The error's message may throw too, so it is forced here, under a
-        -- guard of its own, and never later, in the answer's encoding.
-        shown <- liftIO (shownError err)
-        let diagnostic = diagnose shown
-        pure
-            ( reverse . snd . runLogW logFilter $
-                logWith Error (target "wm.runtime") [Field "error" (TextValue shown), Field "step" (TextValue (fromMaybe "" (diagnosticSubject diagnostic)))] message
-            , diagnostic
-            )
+                | Just Blamed{blamedBy, blamedCause} <- blame err -> counted blamedBy (threwBlamed blamedBy blamedCause)
+                | otherwise -> unblamed err
+      where
+        stepField = Field "step" (TextValue guardStep)
+        -- A throw that blames no config code drops its step alone, and never counts.
+        unblamed err = do
+            shown <- shownText err
+            pure (faults, Left (threwRecord [] shown, [guardThrew Nothing shown]))
+        threwBlamed by cause subjectField = do
+            shown <- shownText cause
+            pure (threwRecord [subjectField] shown, guardThrew (Just by) shown)
+        {- A drop that blames config code counts toward its subject's fault
+        budget. `dropped` gives the drop's records, newest first, and its
+        diagnostic, from the record field of the subject. -}
+        counted by dropped
+            | skips faultsBudget now subject faults =
+                pure (faults, Left (logged (logWith Debug (target "wm.runtime") [stepField, subjectField] "a step threw or ran past its time budget in config code whose fault budget is spent; it is dropped without a diagnostic until the budget's window ends"), []))
+            | otherwise = do
+                (made, diagnostic) <- dropped subjectField
+                pure $ case countDrop faultsBudget now subject faults of
+                    (faults', Counted) -> (faults', Left (made, [diagnostic]))
+                    (faults', Spent) ->
+                        ( faults'
+                        , Left
+                            ( logged (logWith Warn (target "wm.runtime") [stepField, subjectField, Field "drops" (UIntValue (fromIntegral (faultBudgetDrops faultsBudget))), Field "window_ms" (UIntValue (fromIntegral (faultBudgetWindow faultsBudget)))] "config code threw or ran past its time budget as often as the fault budget allows; each step it does so in is dropped without a diagnostic until the budget's window ends") <> made
+                            , [diagnostic, faultBudgetSpent by faultsBudget]
+                            )
+                        )
+          where
+            subject = blameSubject by
+            subjectField = Field "subject" (TextValue (subjectText subject))
+        overRecord fields = logged (logWith Error (target "wm.runtime") ([stepField, Field "budget_ms" (UIntValue (fromIntegral (stepBudgetMillis budget)))] <> fields) "a step ran past its time budget; it is dropped")
+        threwRecord fields shown = logged (logWith Error (target "wm.runtime") ([Field "error" (TextValue shown), stepField] <> fields) guardMessage)
+        -- The error's message may throw or loop too, so it is forced here,
+        -- under a guard and a step budget of its own, and never later, in
+        -- the answer's encoding.
+        shownText err = budgetedText <$> withinBudget budget (shownError err)
+        budgetedText = \case
+            Ended shown -> shown
+            PastBudget _ -> errorThrew
+    -- A step's records, newest first.
+    logged = reverse . snd . runLogW logFilter
+
+{- | What the guard says of a step it drops: the step's name, its
+diagnostic when it throws and when it runs past its budget, each blamed
+on config code or not, and the error record's message when it throws.
+-}
+type Guard :: Type
+data Guard = Guard
+    { guardStep :: Text.Text
+    , guardThrew :: Maybe Blame -> Text.Text -> Diagnostic
+    , guardOver :: Maybe Blame -> Diagnostic
+    , guardMessage :: Text.Text
+    }
 
 {- | An error's message, forced whole, or 'errorThrew' when forcing it
 throws, a stack overflow included. Another asynchronous exception is
@@ -443,7 +546,7 @@ wireRecord event record =
         , L.logRecordFields = [L.LogField name (wireValue value) | Field name value <- recordFields record]
         , L.logRecordEvent = Just event
         , L.logRecordWindows = nub [windowIdToWire window | Field _ (WindowValue window) <- recordFields record]
-        , L.logRecordLocation = fmap (\Location{locationFile, locationLine} -> L.LogLocation locationFile locationLine) (recordLocation record)
+        , L.logRecordLocation = wireLocation record
         }
   where
     wireValue value = case value of
@@ -452,6 +555,10 @@ wireRecord event record =
         UIntValue n -> L.LogValueUint n
         FlagValue b -> L.LogValueFlag b
         WindowValue window -> L.LogValueUint (windowIdToWire window)
+
+-- | A record's place in the source, on the wire.
+wireLocation :: LogRecord -> Maybe L.LogLocation
+wireLocation = fmap (\Location{locationFile, locationLine} -> L.LogLocation locationFile locationLine) . recordLocation
 
 wireLevel :: Level -> L.Level
 wireLevel level = case level of

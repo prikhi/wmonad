@@ -42,9 +42,9 @@ parameters = do
     fmap (\ratio -> defaultTiling{tilingRatio = ratio}) (masterRatio 0.55) @?= (Tiling <$> masterRatio 0.55 <*> Just defaultMasterCount)
     -- The library's border choices, and one written from the public names.
     map (choiceNameText . bordersName) [smartBorders, alwaysBorders, noBorderWhenAlone] @?= ["smart", "always", "none when alone"]
-    let onTwo = fmap (\name -> Borders{bordersName = name, bordersPick = \framing -> framingOutputs framing > 1}) (mkChoiceName "on two outputs")
+    let onTwo = fmap (\name -> borders name (\framing -> framingOutputs framing > 1)) (mkChoiceName "on two outputs")
         alone = Framing{framingAlone = True, framingOutputs = 2, framingFullscreen = False}
-    fmap (\borders -> map (bordersPick borders) [alone, alone{framingOutputs = 1}]) onTwo @?= Right [True, False]
+    fmap (\choice -> map (bordersPick choice) [alone, alone{framingOutputs = 1}]) onTwo @?= Right [True, False]
 
 names :: IO ()
 names = do

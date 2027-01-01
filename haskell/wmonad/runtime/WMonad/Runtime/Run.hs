@@ -35,6 +35,7 @@ import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Runtime.Manage (serve)
 import WMonad.Runtime.Socket (Replies, WmSocket, forkReader, newChunks, newReplies, offerChunk, repliesQueue, runQueuedSocket, runWmSocket, sendBytes)
 import WMonad.Runtime.Start (Session (Session, sessionAgreed, sessionRest, sessionSocket), startSession)
+import WMonad.Runtime.StepTimer (runStepTimer)
 
 {- | Run the WM with the config: join the session on standard input, serve
 it, and exit. Call it as the whole of @main@.
@@ -59,7 +60,7 @@ serveSession config Session{sessionSocket, sessionAgreed, sessionRest} = do
             forkIO (writer replies)
         -- 'serve' ends here only on a bad frame: the reader ends the WM at
         -- end of file before the queue could report one.
-        _ <- runQueuedSocket chunks replies (serve config sessionAgreed sessionRest)
+        _ <- runQueuedSocket chunks replies (runStepTimer (serve config sessionAgreed sessionRest))
         pure (ExitFailure 1)
 
 -- | Send what is queued, in order, dropping a send that fails.

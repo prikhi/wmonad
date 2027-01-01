@@ -19,7 +19,10 @@ module WMonad.Core.Focus (
 
     -- * Which window is nearest
     Toward (..),
-    Nearness (..),
+    Nearness,
+    nearness,
+    nearnessName,
+    nearnessPick,
     byLine,
     byCenter,
     bySide,
@@ -38,9 +41,11 @@ import Data.Maybe (listToMaybe)
 import Data.Ord (comparing)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import GHC.Stack (HasCallStack, callStack)
 import WMonad.Core (Config (configOutputOrder, configViewOrder), Shown (shownFrames, shownRaised), shownOn)
 import WMonad.Core.Act (Act, getConfig, getModel, putModel)
 import WMonad.Core.ChoiceName (ChoiceName, builtIn)
+import WMonad.Core.ConfigCode (ChoiceKind (NearnessChoice), ConfigCode, Subject (ChoiceSubject), call, configCode, forcedEach)
 import WMonad.Core.Layout (Frame (frameRect), Point (Point, pointX, pointY), Rect (rectHeight, rectWidth, rectX, rectY), rectMiddle, spanHolds)
 import WMonad.Core.Log (Field (Field), Level (Warn), Value (TextValue), logWith, target)
 import WMonad.Core.Model (
@@ -102,20 +107,31 @@ type Nearness :: Type
 data Nearness = Nearness
     { nearnessName :: !ChoiceName
     -- ^ What a config check and the docs call the choice.
-    , nearnessPick :: forall w. Toward w -> Maybe w
-    -- ^ Where the focus moves, if anywhere.
+    , nearnessCode :: !(ConfigCode NearnessPick)
     }
+
+-- | A nearness's pick, as its config code holds it.
+type NearnessPick :: Type
+newtype NearnessPick = NearnessPick (forall w. Toward w -> Maybe w)
 
 -- | A nearness shows as its name.
 instance Show Nearness where
-    showsPrec d nearness = showParen (d > 10) (showString "Nearness " . showsPrec 11 (nearnessName nearness))
+    showsPrec d choice = showParen (d > 10) (showString "Nearness " . showsPrec 11 (nearnessName choice))
+
+-- | The nearness of this name, whose pick gives where the focus moves, if anywhere.
+nearness :: (HasCallStack) => ChoiceName -> (forall w. Toward w -> Maybe w) -> Nearness
+nearness name pick = Nearness{nearnessName = name, nearnessCode = configCode callStack (ChoiceSubject NearnessChoice name) (NearnessPick pick)}
+
+-- | Where the focus moves, if anywhere, as the nearness picks.
+nearnessPick :: Nearness -> Toward w -> Maybe w
+nearnessPick choice toward = call (nearnessCode choice) (\(NearnessPick pick) -> forcedEach (pick toward))
 
 {- | Pick what the focus moves to from a rectangle, as the 'Nearness' says,
 with what comes before and after the focused one in the order.
 -}
 nearestToward :: Nearness -> Heading -> Rect -> [(w, Rect)] -> [(w, Rect)] -> Maybe w
-nearestToward nearness heading from before after =
-    nearnessPick nearness Toward{towardFrom = from, towardHeading = heading, towardBefore = before, towardAfter = after}
+nearestToward choice heading from before after =
+    nearnessPick choice Toward{towardFrom = from, towardHeading = heading, towardBefore = before, towardAfter = after}
 
 {- | Draw a line in the heading through the middle of the focused window.
 Of the windows wholly ahead whose range across the heading holds the
@@ -124,7 +140,7 @@ in the order on a tie. This is @Navigation2D@'s @lineNavigation@ and its
 default.
 -}
 byLine :: Nearness
-byLine = Nearness{nearnessName = builtIn "line", nearnessPick = pick}
+byLine = nearness (builtIn "line") pick
   where
     pick :: Toward w -> Maybe w
     pick toward = nearest (score toward) (towardBefore toward <> towardAfter toward)
@@ -150,7 +166,7 @@ or the last going left or up. This is @Navigation2D@'s
 @centerNavigation@.
 -}
 byCenter :: Nearness
-byCenter = Nearness{nearnessName = builtIn "center", nearnessPick = pick}
+byCenter = nearness (builtIn "center") pick
   where
     pick :: Toward w -> Maybe w
     pick toward = case filter (same . snd) next of
@@ -186,7 +202,7 @@ one way and then the other picks different windows of a split. This is
 @Navigation2D@'s @sideNavigation@.
 -}
 bySide :: Nearness
-bySide = Nearness{nearnessName = builtIn "side", nearnessPick = pick}
+bySide = nearness (builtIn "side") pick
   where
     pick :: Toward w -> Maybe w
     pick toward =
@@ -250,7 +266,7 @@ that the 'Nearness' picks among the outputs instead. When it picks
 nothing, nothing changes.
 -}
 focusToward :: Nearness -> Heading -> Act ()
-focusToward nearness heading = do
+focusToward choice heading = do
     config <- getConfig
     model <- getModel
     for_ (focusedOutput model) $ \output -> do
@@ -262,11 +278,11 @@ focusToward nearness heading = do
         case focused of
             Just (current, rect) ->
                 let (before, after) = drop 1 <$> break ((== current) . fst) windows
-                 in for_ (nearestToward nearness heading rect before after) (giveFocus "focusToward" config model . snd)
+                 in for_ (nearestToward choice heading rect before after) (giveFocus "focusToward" config model . snd)
             Nothing -> for_ (rectOf output model) $ \rect -> do
                 let outputs = [(other, otherRect) | (other, otherRect, _) <- shown]
                     (before, after) = drop 1 <$> break ((== output) . fst) outputs
-                for_ (nearestToward nearness heading rect before after) $ \other ->
+                for_ (nearestToward choice heading rect before after) $ \other ->
                     onOutputs other (focusOutput other model)
   where
     visible shown = case shownRaised shown of

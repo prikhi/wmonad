@@ -45,6 +45,11 @@ instance Wire.Numbered Kind where
     number KindNormal = 1
     number KindDialog = 3
 
+instance Wire.Since Kind where
+    since KindUnspecified = 0
+    since KindNormal = 0
+    since KindDialog = 1
+
 instance Wire.Wire Kind where
     encodeWire = Wire.enumValue . Wire.number
     decodeWire = Wire.enumeration "Kind" $ \case

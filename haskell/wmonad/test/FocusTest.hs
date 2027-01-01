@@ -22,7 +22,7 @@ import Test.Tasty.Hedgehog (testProperty)
 import WMonad.Core
 import WMonad.Core.Act (Acted (actedModel, actedResult), runAct)
 import WMonad.Core.ChoiceName
-import WMonad.Core.Focus
+import WMonad.Core.Focus hiding (nearness)
 import WMonad.Core.Layout
 import WMonad.Core.Log (Filter (Filter), Level (Warn), Threshold (Through))
 import WMonad.Core.Model

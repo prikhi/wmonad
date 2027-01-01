@@ -54,6 +54,7 @@ tests =
         , testCase "a framed message has its type and the schema its cap" framed
         , testCase "the schema defines its version, as in the Rust codecs" schemaVersion
         , testCase "a union variant's since is the minor it arrived in" variantSince
+        , testCase "an enum value's since is the minor it arrived in" valueSince
         , testCase "a record with every shape round-trips" everyShape
         , testCase "a record with every shape writes the bytes the Rust codecs write" sharedBytes
         , testCase "a record is a map with integer keys" integerKeys
@@ -233,6 +234,10 @@ variantSince :: Assertion
 variantSince = do
     since (ChoiceWord "w") @?= 1
     since (ChoiceNumber 4) @?= 0
+
+-- | The fixture's `KIND_DIALOG` arrived in minor 1, and `KIND_NORMAL` in 0.
+valueSince :: Assertion
+valueSince = map since [KindUnspecified, KindNormal, KindDialog] @?= [0, 0, 1]
 
 skipsUnknown :: Assertion
 skipsUnknown =

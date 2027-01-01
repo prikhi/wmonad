@@ -11,6 +11,7 @@ module WMonad.Core (
     -- * Config
     Config (..),
     defaultConfig,
+    configHoldsNoRawFunctions,
 
     -- * Events
     Time (..),
@@ -37,9 +38,12 @@ import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (listToMaybe)
+import Data.Proxy (Proxy (Proxy))
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Traversable (mapAccumM)
+import GHC.Generics (Generic)
+import WMonad.Core.Budget (FaultBudget, StepBudget, defaultFaultBudget, defaultStepBudget)
 import WMonad.Core.Layout (
     Bordering (Bordering, borderingChoice, borderingFullscreen, borderingOutputs),
     Borders,
@@ -102,16 +106,19 @@ import WMonad.Core.Model (
 import WMonad.Core.Model.Saved (SavedError (UnknownVersion, Unreadable), readSaved, restoreSaved, saveModel)
 import WMonad.Core.Model.Tag (OutputId, TagName, defaultTagNames, outputIdText)
 import WMonad.Core.Model.Window (WindowId, WindowProps)
+import WMonad.Core.NoRawFunctions (noRawFunctions)
 import WMonad.Core.Pointer (
     FocusClick (ClickPasses),
-    FocusStyle (focusStyleFocuses),
+    FocusStyle,
     PointerKind (Clicked, Entered),
     Pointing (Pointing, pointingKind, pointingUnder),
     Under (UnderOutput, UnderWindow),
-    Warp (warpPick),
+    Warp,
     Warping (Warping, warpingOutputChanged, warpingPointer, warpingTo),
     focusOnEnter,
+    focusStyleFocuses,
     noWarp,
+    warpPick,
  )
 import WMonad.Core.Random (Seed)
 import WMonad.Core.Time (Time (Time))
@@ -156,15 +163,32 @@ data Config = Config
     -- ^ Whether a click on a window that does not have the focus reaches its program.
     , configWarp :: !Warp
     -- ^ Where the pointer goes when the focus moves without it.
+    , configStepBudget :: !StepBudget
+    -- ^ The longest one step of the WM may run before the WM stops it and drops it.
+    , configFaultBudget :: !FaultBudget
+    {- ^ How many throws of one layout's or choice's code, and steps it
+    runs past the step budget, may drop steps within a window of time
+    before the WM drops that code's further ones without a diagnostic
+    until the window ends. Every other step runs.
+    -}
     }
-    deriving stock (Show)
+    deriving stock (Show, Generic)
+
+{- | The rule that a 'Config' holds its code only in config code, which its
+layouts and named choices make, checked while the library builds: a
+raw function in any of its types stops the build with an error that
+names the field (@docs\/architecture.md@, section 5.1).
+-}
+configHoldsNoRawFunctions :: Text
+configHoldsNoRawFunctions = noRawFunctions (Proxy @Config)
 
 {- | The settings with no changes: the tall layout, smart borders, tags @1@
 to @9@, a new window on the tag that holds the output's focus, a leaving
 window's focus passed to its neighbor, the focus that leaves the
 screen with its tag passed to the window now where it was, the focus
 on the window the pointer enters or the user clicks, the click that
-focuses a window passed to its program, and no pointer warp.
+focuses a window passed to its program, no pointer warp, a step budget
+of 50 ms, and a fault budget of 10 drops of one subject in 60 s.
 -}
 defaultConfig :: Config
 defaultConfig =
@@ -183,6 +207,8 @@ defaultConfig =
         , configFocusStyle = focusOnEnter
         , configFocusClick = ClickPasses
         , configWarp = noWarp
+        , configStepBudget = defaultStepBudget
+        , configFaultBudget = defaultFaultBudget
         }
 
 -- | One event from the compositor, with the time it happened.

@@ -65,7 +65,7 @@ tests =
             , testCase "a window on two viewed tags shows once, where the first tag has it" visibleOnce
             , testCase "a view order says whose windows come first when an output shows two tags" viewOrders
             , testCase "tags are numbered by the spec, then by name" numbering
-            , testCase "stepping wraps around, from a tag outside the spec too" stepping
+            , testCase "stepping wraps around, from a tag outside the spec too" steppingTags
             , testCase "a stepping can stop at the ends, or skip the tags with no window" steppingChoices
             , testCase "outputs step in an order by position, or the config's list first" outputOrders
             , testCase "the previous tag follows the views, the first one from connecting" previous
@@ -134,7 +134,7 @@ focus.
 -}
 connectionChoices :: IO ()
 connectionChoices = do
-    let byOutput = OutputStart{outputStartName = valid (mkChoiceName "by output"), outputStartPick = \new -> case newOutputTags new of first :| rest -> if newOutputId new == right then fromMaybe first (listToMaybe rest) else first}
+    let byOutput = outputStart (valid (mkChoiceName "by output")) (\new -> case newOutputTags new of first :| rest -> if newOutputId new == right then fromMaybe first (listToMaybe rest) else first)
         taking = Connection{connectionStart = byOutput, connectionFocus = True}
         two = connectOutput taking (term :| [www]) right screen base
     viewedOn right two @?= [TagId right www]
@@ -447,7 +447,7 @@ leavingPointed = do
     afterOne <- onWindow 1 withFive >>= offTerm
     pointing afterOne @?= (Just wwwTag, Just (window 2))
     -- A config's own refocus picks among every window still shown, in the order shown.
-    let lastShown = Refocus{refocusName = valid (mkChoiceName "last shown"), refocusPick = fst . NonEmpty.last . refocusingShown}
+    let lastShown = refocus (valid (mkChoiceName "last shown")) (fst . NonEmpty.last . refocusingShown)
     byLast <- onWindow 1 withFive >>= assertRight "the model after term leaves, with the last shown taking the focus" . viewToggle testHiding{hidingRefocus = lastShown} termTag
     pointing byLast @?= (Just wwwTag, Just (window 5))
     -- With no window left on screen, the output points at the first tag it still shows.
@@ -511,7 +511,7 @@ viewOrders = do
     visibleIn byLastViewed left both @?= [window 2, window 1]
     visibleOn left both @?= visibleIn byShownOrder left both
     -- A config's own order: by the tag's name, from the end.
-    let byName = ViewOrder{viewOrderName = valid (mkChoiceName "name"), viewOrderCompare = flip (comparing viewedTagId)}
+    let byName = viewOrder (valid (mkChoiceName "name")) (flip (comparing viewedTagId))
     viewedIn byName left both @?= [wwwTag, termTag]
 
 numbering :: IO ()
@@ -527,8 +527,8 @@ numbering = do
     numberedTags (ghost :| [term, ghost, www]) left base @?= ghostTag :| [termTag, wwwTag]
     numberedTags spec (outputNamed "portrait") base @?= TagId (outputNamed "portrait") term :| [TagId (outputNamed "portrait") www]
 
-stepping :: IO ()
-stepping = do
+steppingTags :: IO ()
+steppingTags = do
     let names = term :| [www, tagNamed "gfx"]
         gfx = TagId left (tagNamed "gfx")
     onGhost <- assertRight "the model after the view of ghost" (viewTag ghostTag base)
@@ -574,7 +574,7 @@ steppingChoices = do
     beside stepWrapping Forward bothShown @?= Just wwwTag
     beside stepNonEmpty Forward bothShown @?= Just gfx
     -- A config's own stepping: two tags on, wrapping.
-    let twoOn = Stepping{steppingName = valid (mkChoiceName "two on"), steppingPick = \steps -> listToMaybe (drop 1 (stepsAhead steps <> stepsAround steps))}
+    let twoOn = stepping (valid (mkChoiceName "two on")) (\steps -> listToMaybe (drop 1 (stepsAhead steps <> stepsAround steps)))
     beside twoOn Forward base @?= Just gfx
     beside twoOn Backward base @?= Just wwwTag
 
@@ -618,7 +618,7 @@ outputOrders = do
     outputsInOrder (byListed [center, rightmost, above]) model @?= [center, rightmost, above, leftmost]
     outputsInOrder (byListed []) model @?= outputsInOrder byPosition model
     -- A config's own order: by the id.
-    let byId = OutputOrder{outputOrderName = valid (mkChoiceName "id"), outputOrderCompare = comparing placeOutput, outputOrderPrimary = Nothing}
+    let byId = outputOrder (valid (mkChoiceName "id")) Nothing (comparing placeOutput)
     outputsInOrder byId model @?= outputIds model
     -- One output alone, or one that is not connected, has no output beside it.
     assertNothing "the output beside the only output" (outputBeside stepWrapping byPosition Forward center (connect (center, screen) emptyModel))

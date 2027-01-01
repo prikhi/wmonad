@@ -11,12 +11,13 @@ module WMonad.Core.ChoiceName (
 
 import Data.Kind (Type)
 import Data.Text (Text)
+import GHC.Generics (Generic)
 import WMonad.Core.Name (NameError, checkName)
 
 -- | A choice's name, such as @neighbor@. It is not empty and has no control character.
 type ChoiceName :: Type
 newtype ChoiceName = ChoiceName Text
-    deriving stock (Eq, Ord, Show)
+    deriving stock (Eq, Ord, Show, Generic)
 
 -- | A choice name, or the reason the text cannot be one.
 mkChoiceName :: Text -> Either NameError ChoiceName

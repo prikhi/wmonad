@@ -15,6 +15,9 @@ module WMonad.Test (
     tiling,
     unhex,
 
+    -- * Places in the source
+    madeAt,
+
     -- * Running the core
     acting,
     unlogged,
@@ -37,10 +40,11 @@ module WMonad.Test (
 
 import Data.ByteString (ByteString)
 import Data.Foldable (toList)
+import Data.Maybe (listToMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Word (Word64)
-import GHC.Stack (HasCallStack)
+import Data.Word (Word32, Word64)
+import GHC.Stack (HasCallStack, callStack, getCallStack, srcLocStartLine)
 import Hedgehog (Gen)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
@@ -58,6 +62,12 @@ knows is valid. A refusal stops the test with what was refused.
 -}
 valid :: (HasCallStack, Show e) => Either e a -> a
 valid = either (error . show) id
+
+{- | The value, and the line of the call: write the value on the line of
+the call, so the line is where the value was made.
+-}
+madeAt :: (HasCallStack) => a -> (a, Word32)
+madeAt value = (value, maybe 0 (fromIntegral . srcLocStartLine . snd) (listToMaybe (getCallStack callStack)))
 
 {- | The bytes that a test wrote as hexadecimal, two digits a byte. A pair
 that is not two hex digits stops the test, and so does an odd count of

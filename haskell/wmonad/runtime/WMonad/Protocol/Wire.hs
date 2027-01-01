@@ -104,12 +104,13 @@ class Wire a where
     -- | Read one value.
     decodeWire :: Reader s a
 
-{- | The minor version a value's variant arrived in. A sender withholds a
-value whose 'since' is newer than the minor agreed in the hello.
+{- | The minor version a union's variant, or an enum's value, arrived in.
+A sender withholds a value whose 'since' is newer than the minor agreed
+in the hello.
 -}
 type Since :: Type -> Constraint
 class Since a where
-    -- | The minor version the value's variant arrived in.
+    -- | The minor version the value's variant, or the enum value, arrived in.
     since :: a -> Word32
 
 {- | An enum whose values each carry the number the schema gives them,

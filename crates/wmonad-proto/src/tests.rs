@@ -67,6 +67,21 @@ fn a_union_variant_names_the_minor_it_arrived_in() {
     );
 }
 
+/// An enum names the minor each value arrived in, so a sender can keep a
+/// value from a peer whose agreed version lacks it.
+#[test]
+fn an_enum_value_names_the_minor_it_arrived_in() {
+    assert_eq!(
+        (
+            Kind::Unspecified.since(),
+            Kind::Normal.since(),
+            Kind::Dialog.since(),
+            SparseShade::Dark.since()
+        ),
+        (0, 0, 1, 0)
+    );
+}
+
 #[test]
 fn a_framed_message_has_its_type_and_the_schema_its_caps() {
     assert_eq!(<Everything as Framed>::FRAME_TYPE, 4);

@@ -335,6 +335,12 @@ impl Ctx<'_> {
             writeln!(out, "    number {} = {}", case(&v.name), v.number).unwrap_or_default();
         }
         writeln!(out).unwrap_or_default();
+        // A value's minor, so a sender can withhold one its peer lacks.
+        writeln!(out, "instance Wire.Since {name} where").unwrap_or_default();
+        for v in &e.values {
+            writeln!(out, "    since {} = {}", case(&v.name), v.since).unwrap_or_default();
+        }
+        writeln!(out).unwrap_or_default();
         writeln!(out, "instance Wire.Wire {name} where").unwrap_or_default();
         writeln!(out, "    encodeWire = Wire.enumValue . Wire.number").unwrap_or_default();
         writeln!(
