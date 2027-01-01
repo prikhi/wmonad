@@ -41,17 +41,14 @@ here are the design. Where the code differs, the code is the truth.
 - Config actions are pure: they return typed requests built with the
   library's constructors and command language. Never add an `IO` escape
   to the config monad.
-- Config code, such as a layout's placement or a named choice's pick,
-  lives only in `ConfigCode`. Make it only with its layout's or choice's
-  builder, which takes a name and a plain function and records where the
-  config called it (`HasCallStack`). A combinator that builds one from
-  another freezes the call stack, so the place is its caller's. A new kind
-  of choice adds a `ChoiceKind` constructor.
-- Run config code only with `call`, through a use whose result's head
-  holds all the code computes, such as `forcedEach` for a structure.
-- A public module exports a choice's name and parts as functions, never as
-  record fields: a record update would change the name and leave the
-  blame on the old one.
+- A layout's or named choice's builder takes a name and a plain function.
+  It records where the config called it, with `HasCallStack`. A
+  combinator records its caller's place, never its own.
+- A new kind of choice adds a `ChoiceKind` constructor.
+- A use of `call` forces everything the config code computes, such as
+  with `forcedEach` for a list.
+- A public module exports the name of a layout or choice as a function,
+  never as a record field.
 - Make invalid states unrepresentable. Values come from smart constructors in
   small type modules. Store each fact of the model once, so that no
   operation has an invariant to keep. A shape that could be invalid needs
@@ -102,4 +99,4 @@ here are the design. Where the code differs, the code is the truth.
   anything. Before that release, change it freely.
 - `WMonad.Unstable.*` carries a `WARNING` pragma and may change.
 - Config code never imports an `Internal` module.
-- A stable API change gets the `R-api` label.
+- A change to `WMonad.*` gets the `R-api` label.
