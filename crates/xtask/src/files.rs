@@ -442,20 +442,14 @@ mod tests {
         repo.git(&["checkout", "-q", "master"]);
         repo.commit(&[("x.txt", "three\n")], "moved");
         repo.git(&["checkout", "-q", "topic"]);
-        assert_eq!(
-            assert_ok!(
-                "whether master is an ancestor",
-                is_ancestor(repo.path(), "master")
-            ),
-            false
-        );
-        assert_eq!(
-            assert_ok!(
-                "whether the branch point is an ancestor",
-                is_ancestor(repo.path(), &branch_point)
-            ),
-            true
-        );
+        assert!(!assert_ok!(
+            "whether master is an ancestor",
+            is_ancestor(repo.path(), "master")
+        ));
+        assert!(assert_ok!(
+            "whether the branch point is an ancestor",
+            is_ancestor(repo.path(), &branch_point)
+        ));
         assert_err!(
             "whether a base that is not there is an ancestor",
             is_ancestor(repo.path(), "nope")

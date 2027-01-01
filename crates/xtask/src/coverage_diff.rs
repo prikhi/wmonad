@@ -681,30 +681,30 @@ mod tests {
 
     #[test]
     fn an_unclosed_file_record_is_an_error_naming_its_sf_line() {
-        let err = assert_err!(
+        let first = assert_err!(
             "the report with no end_of_record",
             parse_lcov("SF:/base/crates/x.rs\nDA:1,1\n", "/base")
         );
-        assert_eq!(err.line, 1);
-        assert_contains!("the error", "SF: /base/crates/x.rs", &err.to_string());
-        assert_contains!("the error", "end_of_record", &err.to_string());
-        let err = assert_err!(
+        assert_eq!(first.line, 1);
+        assert_contains!("the error", "SF: /base/crates/x.rs", &first.to_string());
+        assert_contains!("the error", "end_of_record", &first.to_string());
+        let second = assert_err!(
             "the report with a second record unclosed",
             parse_lcov(
                 "SF:/base/crates/a.rs\nDA:1,1\nend_of_record\nSF:/base/crates/b.rs\nDA:2,0\n",
                 "/base"
             )
         );
-        assert_eq!(err.line, 4);
-        assert_contains!("the error", "SF: /base/crates/b.rs", &err.to_string());
+        assert_eq!(second.line, 4);
+        assert_contains!("the error", "SF: /base/crates/b.rs", &second.to_string());
         // A record outside the root is still a record: one the
         // report ends without closing is an error too.
-        let err = assert_err!(
+        let outside = assert_err!(
             "the report with an unclosed outside-root record",
             parse_lcov("SF:/other/crates/x.rs\nDA:1,1\n", "/base")
         );
-        assert_eq!(err.line, 1);
-        assert_contains!("the error", "SF: /other/crates/x.rs", &err.to_string());
+        assert_eq!(outside.line, 1);
+        assert_contains!("the error", "SF: /other/crates/x.rs", &outside.to_string());
         // Positive control: an empty report has no records, and
         // no record left unclosed.
         assert_eq!(
