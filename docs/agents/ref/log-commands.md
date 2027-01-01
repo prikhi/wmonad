@@ -22,8 +22,7 @@ wmonad msg log-level --reset
   follower only while it is connected. It never changes what the file or
   journald keep.
 - `wmonad msg log-level` changes the levels live in the compositor. The
-  change survives mod+q but not a logout. Never restart the session to
-  change a level.
+  change survives mod+q but not a logout.
 - No file saves the levels. To start at a different level, set
   `WMONAD_LOG` in the service environment, or the config's default-level
   option.
@@ -42,6 +41,5 @@ Lines on stderr and in `wmonad log` look like this:
 `explain` and the CLI accept the same `ev=` and `win=` tokens.
 
 Stderr shows the local time of day, and the JSONL file's `wall` field is
-UTC in RFC 3339. Convert the zone before you match a stderr line with the
-file. Both are fixed. A person reads stderr against a local clock, and
+UTC in RFC 3339. Both are fixed. A person reads stderr against a local clock, and
 UTC sorts the same across time zones and clock changes.

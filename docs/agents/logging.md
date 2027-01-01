@@ -82,11 +82,12 @@ banned-call-locations` refuse printing anywhere else.
   (`win = id`). Give both ids as numbers: `win = %id` fills no id.
 - The hub fills `event` and `windows` from those spans, so do not repeat
   those ids by hand. A `win` or `event` field on a log line fills no id. Replay and `explain` use the same ids.
-- Nothing above `trace` on a per-frame path. `trace!` may be compiled out
-  of release builds. `debug!` must not be.
-- A failure that can repeat every frame or every input event logs through
-  the log module's `FailureWake`: the first failure of a run logs,
-  repeats are counted, and one line gives the count when the run ends.
+- Nothing above `trace` on a per-frame path. `trace!` may be compiled
+  out of release builds. `debug!` must not be.
+- The exception is a failure that can repeat every frame or every input
+  event. It logs through the compositor log module's `FailureWake`. The
+  first failure of a run logs, and repeats are counted. One line gives
+  the count when the run ends.
 
 The levels:
 
@@ -162,3 +163,7 @@ levels and the line format are in `ref/log-commands.md`.
    `wmonad log --event N`.
 4. Turn it into a test. See "Turning a bug into a test" in `testing.md`.
 5. Put the levels back: `wmonad msg log-level --reset`.
+
+Never restart the session to change a level. Convert the time zone before
+you match a stderr line with the session file: stderr shows local time,
+the file UTC.
