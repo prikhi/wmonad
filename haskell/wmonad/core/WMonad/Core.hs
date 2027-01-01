@@ -278,7 +278,9 @@ data Effect
       SetGeometry !WindowId !Rect
     | -- | Draw a window's border, or draw none.
       SetBorder !WindowId !Bool
-    | -- | Put a window above the other windows of its output.
+    | {- | Put a window above every other window, of every output: the
+      compositor keeps one stack for all outputs.
+      -}
       Raise !WindowId
     | {- | Give the keyboard to a window, or to no window, and say what a
       click on another window does.
@@ -359,18 +361,20 @@ apply config kind model = case kind of
         | otherwise = connection
 
 {- | The commands that place every window of the model, as each cycle's
-answer gives them: absolute, so they say where everything is. After each
-output's geometries and borders come its raises, in the order
-'stackRaises' gives, so the floating windows lie above the tiled layer
-in the order they were raised, whatever order the compositor held, a
-window that just opened included.
+answer gives them: absolute, so they say where everything is. After every
+output's geometries and borders come the raises of all outputs, in the
+one order 'stackRaises' gives, because a raise lifts a window above the
+windows of every output. So the floating windows lie above every tiled
+layer in the order they were raised, whatever order the compositor held,
+a window that just opened included.
 -}
 commands :: Config -> Model -> [Effect]
-commands config model = Focus (snd (focusOf config model)) (configFocusClick config) : concat [onOutput (shownOn config model output rect) | output <- outputIds model, Just rect <- [rectOf output model]]
+commands config model =
+    Focus (snd (focusOf config model)) (configFocusClick config)
+        : concat [[SetGeometry window (frameRect frame), SetBorder window (frameBorder frame)] | shown <- shownAll, (window, frame) <- shownFrames shown]
+            <> map Raise (stackRaises (map shownLayers shownAll))
   where
-    onOutput shown =
-        concat [[SetGeometry window (frameRect frame), SetBorder window (frameBorder frame)] | (window, frame) <- shownFrames shown]
-            <> map Raise (stackRaises (shownLayers shown))
+    shownAll = [shownOn config model output rect | output <- outputIds model, Just rect <- [rectOf output model]]
 
 {- | The focused output, if an output is connected, and its focused window,
 if it shows one.

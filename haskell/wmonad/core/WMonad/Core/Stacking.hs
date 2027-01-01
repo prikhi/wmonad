@@ -1,16 +1,15 @@
-{- | How an output's windows lie on each other where they overlap, and
-where a floating window shows on its output.
+{- | How the windows lie on each other where they overlap, and where a
+floating window shows on its output.
 
 An output shows two layers: the tiled layer, which its layout places, and
 the floating windows above it, always (@docs\/architecture.md@, section
-5.3). 'stacking' gives the order, the bottom window first, and
-'stackRaises' the raise commands that give that order. 'fitFloat' places
-a floating window so that all of it shows on its output where it fits.
+5.3). The compositor keeps one stack for all outputs, so 'stackRaises'
+gives the raise commands of all outputs in one order. 'fitFloat' places a
+floating window so that all of it shows on its output where it fits.
 -}
 module WMonad.Core.Stacking (
     -- * The order of an output's windows
     Layers (..),
-    stacking,
     stackRaises,
 
     -- * Where a floating window shows
@@ -42,26 +41,18 @@ data Layers w = Layers
     }
     deriving stock (Eq, Show)
 
-{- | The order of an output's windows, the bottom one first: the tiled
-layer, with its top window last, and then the floating windows, the one
-raised last on top. Of two floats raised at the same number, the one the
-output shows first lies lower.
+{- | The windows to raise, in this order, so that the windows of these
+outputs lie as the layers say, whatever order the compositor held. A
+raise puts a window above every other window, of every output. So each
+output's top tiled window comes first, and then every floating window of
+every output, the one raised longest ago first. A float that reaches
+onto another output so lies above that output's tiled windows too. Of
+two floats raised at the same number, the one given first lies lower.
+The other tiled windows need no raise: in a layout that tiles they do
+not overlap, and in one that stacks the top window hides them.
 -}
-stacking :: (Eq w) => Layers w -> [w]
-stacking layers = filter ((/= layersTop layers) . Just) (layersTiled layers) <> toList (layersTop layers) <> floatsByRaise layers
-
-{- | The windows to raise, in this order, so that an output's windows lie
-as 'stacking' says, whatever their order was: the tiled layer's top
-window, and then each floating window, the bottom one first. The other
-tiled windows need no raise: in a layout that tiles they do not overlap,
-and in one that stacks the top window hides them.
--}
-stackRaises :: Layers w -> [w]
-stackRaises layers = toList (layersTop layers) <> floatsByRaise layers
-
--- | The floating windows, the one raised last last.
-floatsByRaise :: Layers w -> [w]
-floatsByRaise = map fst . sortOn snd . layersFloats
+stackRaises :: [Layers w] -> [w]
+stackRaises outputs = concatMap (toList . layersTop) outputs <> map fst (sortOn snd (concatMap layersFloats outputs))
 
 {- | Where a floating window goes on an axis along which it is longer than
 its output: a config value (ADR 0015). The window keeps its size, because

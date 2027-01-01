@@ -12,12 +12,12 @@ module FloatTest (tests) where
 import Control.Monad (when)
 import Data.Either (fromRight)
 import Data.Foldable (for_, toList)
-import Data.List (nub, sort)
+import Data.List (nub, sort, sortOn)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Maybe (isJust)
 import Data.Text (Text)
 import GHC.Stack (HasCallStack)
-import Hedgehog (Gen, Property, assert, cover, forAll, property, (===))
+import Hedgehog (Gen, Property, PropertyT, assert, cover, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Test.Assert (assertJust, assertLeft, assertRight, assertRight_)
@@ -40,8 +40,8 @@ tests =
     testGroup
         "Float"
         [ testProperty "float then sink gives back every tag's order, and a floating window keeps its place there" floatAndSink
-        , testProperty "the stacking puts every float above every tiled window, the one raised last on top" stackingOrder
-        , testProperty "each output's floats lie above its tiled windows, and the cycle's raises give that order" modelStacking
+        , testProperty "the raises put every float above every tiled window of every output, the one raised last on top" stackingOrder
+        , testProperty "the cycle's raises put every output's floats above every tiled window" modelStacking
         , testProperty "floating a shown window gives it the focus, puts it on top, and keeps its rectangle" floatFocusesAndRaises
         , testProperty "a step through all shown windows visits each once a cycle, a float at its place" stepVisitsAll
         , testProperty "a step through one layer visits only that layer's windows, each once a cycle" stepVisitsLayer
@@ -56,6 +56,7 @@ tests =
         , testCase "each float, sink and move of a float to another output makes one debug record" floatRecords
         , testCase "a float of a hidden, a floating, an unknown or a waiting window is refused, and so is a sink of a tiled one" refusals
         , testCase "a window opened on a stacked output under a float stays below it" stackedUnderFloat
+        , testCase "a float spilling onto a stacked output lies above its top, and floats of two outputs lie by raise number" raisesAcrossOutputs
         ]
 
 -- | The config of the generated models: 'testLayouts', in the default view order.
@@ -107,44 +108,70 @@ floatAndSink = property $ do
         layerOf w sunk === Just TiledLayer
         [tiledIn byShownOrder o sunk | o <- outputIds sunk] === [tiledIn byShownOrder o model | o <- outputIds model]
 
+{- | One output's layers of these windows: some of them tiled, maybe one of
+those on top, and the rest floating, each raised at a small number, so
+that two floats often share one.
+-}
+genLayers :: [Int] -> Gen (Layers Int)
+genLayers ids = do
+    count <- Gen.int (Range.linear 0 (length ids))
+    let (tiled, floating) = splitAt count ids
+    top <- if null tiled then pure Nothing else Gen.maybe (Gen.element tiled)
+    floats <- traverse (\w -> (w,) <$> Gen.integral (Range.linear (0 :: Integer) 4)) floating
+    pure Layers{layersTiled = tiled, layersTop = top, layersFloats = floats}
+
+-- | A list cut into pieces where the cuts say, each cut a place in the whole list.
+piecesAt :: [Int] -> [a] -> [[a]]
+piecesAt cuts = go 0 (sort cuts)
+  where
+    go :: Int -> [Int] -> [b] -> [[b]]
+    go at (cut : rest) xs = let (piece, after) = splitAt (cut - at) xs in piece : go cut rest after
+    go _ [] xs = [xs]
+
+{- | How the windows lie after a cycle's raises: every float above every
+tiled window, of every output, each output's top tiled window above its
+other tiled windows, and the floats of all outputs by raise number.
+-}
+assertLying :: (HasCallStack, Monad m, Eq w, Show w) => [Layers w] -> [w] -> PropertyT m ()
+assertLying outputs held = do
+    let placeOf w = length (takeWhile (/= w) held)
+        floats = concatMap layersFloats outputs
+        tiled = concatMap layersTiled outputs
+        -- Of two floats raised at the same number, the one given first lies lower.
+        byRaise = map fst (sortOn (\(w, raisedAt) -> (raisedAt, length (takeWhile ((/= w) . fst) floats))) floats)
+    for_ floats $ \(f, _) -> for_ tiled $ \t -> assert (placeOf t < placeOf f)
+    for_ outputs $ \layers -> for_ (layersTop layers) $ \top -> for_ (filter (/= top) (layersTiled layers)) $ \t -> assert (placeOf t < placeOf top)
+    filter (`elem` byRaise) held === byRaise
+
 stackingOrder :: Property
 stackingOrder = property $ do
     ids <- forAll (Gen.shuffle [1 .. 12 :: Int])
-    count <- forAll (Gen.int (Range.linear 0 12))
-    let (tiled, floating) = splitAt count ids
-    top <- forAll (if null tiled then pure Nothing else Gen.maybe (Gen.element tiled))
-    floats <- forAll (traverse (\w -> (w,) <$> Gen.integral (Range.linear (0 :: Integer) 4)) floating)
-    let layers = Layers{layersTiled = tiled, layersTop = top, layersFloats = floats}
-        stacked = stacking layers
-        (lower, upper) = splitAt (length tiled) stacked
-        raisedAt w = lookup w floats
-        placeOf w = length (takeWhile (/= w) floating)
+    cuts <- forAll (Gen.list (Range.linear 0 3) (Gen.int (Range.linear 0 12)))
+    outputs <- forAll (traverse genLayers (piecesAt cuts ids))
+    start <- forAll (Gen.shuffle ids)
+    let floats = concatMap layersFloats outputs
+        raises = stackRaises outputs
+    cover 18 "floats on two outputs" (length (filter (not . null . layersFloats) outputs) >= 2)
     cover 20 "two floats raised at the same number" (length floats /= length (nub (map snd floats)))
-    sort stacked === sort ids
-    sort lower === sort tiled
-    -- The top tiled window is the last of the tiled layer.
-    for_ top $ \t -> drop (length lower - 1) lower === [t]
-    -- Each float lies below every float raised later, and two raised at the same number keep their order.
-    for_ (zip upper (drop 1 upper)) $ \(below, above) ->
-        assert ((raisedAt below, placeOf below) < (raisedAt above, placeOf above))
-    stackRaises layers === toList top <> upper
+    assertLying outputs (afterRaises start raises)
+    -- Only the tops of the tiled layers and the floats are raised.
+    sort raises === sort (concatMap (toList . layersTop) outputs <> map fst floats)
 
 modelStacking :: Property
 modelStacking = property $ do
     model <- forAll genWithFloats
+    start <- forAll (Gen.shuffle (windowIds model))
     let shown = shownEach config model
+        raises = [w | Raise w <- commands config model]
     cover 20 "an output shows a float beside a tiled window" (or [not (null (layersFloats (shownLayers s))) && not (null (layersTiled (shownLayers s))) | (_, _, s) <- shown])
     for_ shown $ \(output, _, s) -> do
         let layers = shownLayers s
             visible = visibleIn (configViewOrder config) output model
             floating = [w | w <- visible, layerOf w model == Just FloatLayer]
-            stacked = stacking layers
-            placeOf w = length (takeWhile (/= w) stacked)
         sort (map fst (layersFloats layers)) === sort floating
         sort (layersTiled layers) === sort [w | w <- visible, w `notElem` floating]
-        sort stacked === sort visible
-        for_ floating $ \f -> for_ (layersTiled layers) $ \t -> assert (placeOf t < placeOf f)
-    [w | Raise w <- commands config model] === concat [stackRaises (shownLayers s) | (_, _, s) <- shown]
+    assertLying [shownLayers s | (_, _, s) <- shown] (afterRaises start raises)
+    raises === stackRaises [shownLayers s | (_, _, s) <- shown]
 
 floatFocusesAndRaises :: Property
 floatFocusesAndRaises = property $ do
@@ -155,9 +182,10 @@ floatFocusesAndRaises = property $ do
         (output, rect, w, tile) <- forAll (Gen.element (first : drop 1 tiled))
         floated <- assertRight "the model after the window floats" (unlogged (floatTiled config w model))
         let after = shownOn config floated output rect
+            raises = [v | Raise v <- commands config floated]
         focusedOutput floated === Just output
         outputFocus (configViewOrder config) output floated === Just w
-        drop (length (stacking (shownLayers after)) - 1) (stacking (shownLayers after)) === [w]
+        drop (length raises - 1) raises === [w]
         fmap frameRect (lookup w (shownFrames after)) === Just tile
 
 stepVisitsAll :: Property
@@ -362,3 +390,29 @@ stackedUnderFloat = do
     raises floated @?= [window 1]
     -- Window 2 opens with the focus and tops the tiled layer, and the float is raised after it.
     raises opened @?= [window 2, window 1]
+
+{- | The order the compositor holds after these raises, the bottom window
+first. Each raise puts its window above every other window, of every
+output, as Smithay's `raise_element` does for the compositor's one space.
+-}
+afterRaises :: (Eq w) => [w] -> [w] -> [w]
+afterRaises = foldl (\held w -> filter (/= w) held <> [w])
+
+raisesAcrossOutputs :: Assertion
+raisesAcrossOutputs = do
+    let outputs = connectOutput defaultConnection spec right (Rect 1000 0 1000 800) (connectOutput defaultConnection spec left (Rect 0 0 1000 800) emptyModel)
+        onFull = valid (stepTagLayout stepWrapping Backward testLayouts (TagId right term) outputs)
+        opened = foldl (\m (n, tag) -> valid (insertWindow defaultArrival (window n) (plainProps "w") tag m)) onFull [(1, termTag), (2, TagId right term), (3, TagId right term), (4, TagId right term)]
+        -- Wider than the left output, window 1 floats from that output's middle onto the right one.
+        spilled = valid (unlogged (floatWindow byShownOrder (Rect 0 0 1200 400) (window 1) opened))
+        both = valid (unlogged (floatWindow byShownOrder (Rect 0 0 300 300) (window 4) spilled))
+        held m = afterRaises (windowIds m) [w | Raise w <- commands config m]
+        lying :: [WindowId] -> Model -> [WindowId]
+        lying ws m = filter (`elem` ws) (held m)
+    frameOf config left (window 1) spilled >>= (@?= Rect 500 0 1200 400)
+    top <- assertJust "the right output's top tiled window" (layersTop (shownLayers (shownOn config spilled right (Rect 1000 0 1000 800))))
+    lying [top, window 1] spilled @?= [top, window 1]
+    -- Window 4 floated last, so it lies on top. Raised again, window 1 lies above it, whatever its output.
+    bothTop <- assertJust "the right output's top tiled window with two floats" (layersTop (shownLayers (shownOn config both right (Rect 1000 0 1000 800))))
+    lying [bothTop, window 1, window 4] both @?= [bothTop, window 1, window 4]
+    lying [bothTop, window 1, window 4] (raiseWindow (window 1) both) @?= [bothTop, window 4, window 1]
