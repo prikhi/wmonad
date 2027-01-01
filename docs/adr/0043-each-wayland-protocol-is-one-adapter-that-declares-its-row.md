@@ -177,6 +177,10 @@ Smithay. The code behind the adapters is tested with wmonad's own types
 and needs no Wayland at all. The fake WM stays the stand-in at the WM's
 boundary.
 
+Some rows need a device for their newest version. The adapter's test
+gives it a device path and checks that version. The backend CI has
+checks the fallback to the version below.
+
 ## Evidence
 
 - Smithay at the pinned revision ac5991e, read 2026-12-26. Its handler
