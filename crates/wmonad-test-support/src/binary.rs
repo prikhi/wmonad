@@ -355,10 +355,17 @@ impl Binary {
         (self.folders.runtime.path().to_owned(), display)
     }
 
-    /// Run `work` and, when it panics, panic with its message, then this
-    /// compositor's state and its stderr, plus `extra`.
+    /// Run `work`, a wait on this compositor with a deadline of its own,
+    /// such as [`Client::roundtrip_within`], and return what it returns.
+    ///
+    /// # Panics
+    ///
+    /// When `work` panics: with its message, then this compositor's
+    /// state and its stderr, after waiting up to `exit_wait` for it to
+    /// exit and say why, then `extra`, such as how far the test got; an
+    /// empty string adds nothing.
     #[track_caller]
-    fn with_failure_report<T>(
+    pub fn with_failure_report<T>(
         &mut self,
         exit_wait: Duration,
         extra: impl FnOnce() -> String,

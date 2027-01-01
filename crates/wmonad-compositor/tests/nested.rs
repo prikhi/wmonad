@@ -44,11 +44,10 @@ const WINDOWS: usize = 20;
 /// bound of 1 ms.
 const DRAWS_PER_CYCLE: u64 = 2;
 
-/// How long a start or a reply may take: far above what each takes.
-/// Each wait with a deadline is cut to what is left of the test's
+/// How long a start, a reply or a Wayland round trip may take: far above
+/// what each takes. Each wait is cut to what is left of the test's
 /// [`Budget`]. Those waits and the exit wait after a failed one end below
-/// the harness's 30 s for a `waits_` test. A `Client::roundtrip` after
-/// the connection has no deadline and blocks until it returns.
+/// the harness's 30 s for a `waits_` test.
 const WAIT: Duration = Duration::from_secs(10);
 
 /// How long a compositor whose wait failed may take to exit and say why,
@@ -182,15 +181,31 @@ fn waits_on_wayland_the_nested_compositor_reads_the_wm_answer_between_frames() {
 /// Draw two more frames of `window`, one after the other, each with its
 /// presentation feedback, and check that the second's refresh count is
 /// past the first's, as the nested frame timer keeps them a period apart.
-/// It waits as `budget` allows.
+/// It waits as `budget` allows; a failed wait says which frame it was,
+/// with `compositor`'s stderr.
 #[track_caller]
-fn two_frames_count_refreshes_apart(client: &mut Client, window: &DrawnWindow, budget: &Budget) {
+fn two_frames_count_refreshes_apart(
+    compositor: &mut Binary,
+    host: &Host,
+    client: &mut Client,
+    window: &DrawnWindow,
+    budget: &Budget,
+) {
     let presentation: wp_presentation::WpPresentation = client.bind("wp_presentation");
     let mut counts = Vec::new();
     for count in 1..=2 {
         let _feedback = presentation.feedback(&window.surface, &client.queue_handle(), ());
         client.draw_next_frame(window);
-        client.wait_until(budget.up_to(WAIT), |seen| seen.presented >= count);
+        compositor.with_failure_report(
+            Budget::exit(EXIT_WAIT),
+            || {
+                format!(
+                    "waiting for the presentation of extra frame {count} of 2\n{}",
+                    host_note(host)
+                )
+            },
+            || client.wait_until(budget.up_to(WAIT), |seen| seen.presented >= count),
+        );
         let frame = assert_some(&hint!("the presented frame"), client.seen().last_presented);
         counts.push(frame.seq);
     }
@@ -202,12 +217,45 @@ fn two_frames_count_refreshes_apart(client: &mut Client, window: &DrawnWindow, b
     );
 }
 
+/// Open [`WINDOWS`] windows of `client` on `compositor`, which runs on
+/// `host`, one at a time, each with the manage cycle it brings settled,
+/// and return the last. Each window's round trips and each `settled` wait
+/// as `budget` allows; a failed round trip says how many windows were
+/// open before it.
+#[track_caller]
+fn open_windows(
+    compositor: &mut Binary,
+    host: &Host,
+    budget: &Budget,
+    control: &mut Control,
+    client: &mut Client,
+) -> DrawnWindow {
+    let settled = json!({"request": "settled"});
+    let mut last = None;
+    for opened in 0..WINDOWS {
+        last = Some(compositor.with_failure_report(
+            Budget::exit(EXIT_WAIT),
+            || {
+                format!(
+                    "windows open before this one: {opened} of {WINDOWS}\n{}",
+                    host_note(host)
+                )
+            },
+            || client.open_drawn_window((640, 480), budget.up_to(WAIT)),
+        ));
+        assert_eq!(
+            ask(compositor, host, budget, control, &settled),
+            json!({"reply": "settled"})
+        );
+    }
+    assert_some(&hint!("the last window"), last)
+}
+
 /// Open the nested compositor on `host` with this binary as its WM, open
 /// windows one at a time, and check from its session log that the WM's
 /// answers were read between frames and that it drew, and that two more
-/// frames of the last window count refreshes apart. Every wait with a
-/// deadline draws from `budget`. The round trips after the connection
-/// have no deadline.
+/// frames of the last window count refreshes apart. Every wait draws
+/// from `budget`, the Wayland round trips that open the windows included.
 fn reads_the_wm_answer_between_frames(mut host: Host, budget: &Budget) {
     let scratch = assert_ok!("a scratch folder", tempfile::tempdir());
     let state = scratch.path().join("state");
@@ -243,19 +291,19 @@ fn reads_the_wm_answer_between_frames(mut host: Host, budget: &Budget) {
         Budget::exit(EXIT_WAIT),
         || host_note(&host),
     );
-    let settled = json!({"request": "settled"});
-    let mut last = None;
-    for _ in 0..WINDOWS {
-        last = Some(client.open_drawn_window((640, 480)));
-        assert_eq!(
-            ask(&mut compositor, &host, budget, &mut control, &settled),
-            json!({"reply": "settled"})
-        );
-    }
+    let window = open_windows(&mut compositor, &host, budget, &mut control, &mut client);
     // The last window's frame comes with the next frame drawn.
-    client.wait_until(budget.up_to(WAIT), |seen| seen.frames >= WINDOWS);
+    compositor.with_failure_report(
+        Budget::exit(EXIT_WAIT),
+        || {
+            format!(
+                "all {WINDOWS} windows open; waiting for a frame callback of each\n{}",
+                host_note(&host)
+            )
+        },
+        || client.wait_until(budget.up_to(WAIT), |seen| seen.frames >= WINDOWS),
+    );
     let frames = client.seen().frames;
-    let window = assert_some(&hint!("the last window"), last);
     // The two frames below draw without the trace, so their quick draws
     // stay out of the draw times checked against the cycles below.
     let quiet = json!({"request": "log-level", "set": "comp.wm.cycle=debug,comp.nested=info"});
@@ -263,7 +311,7 @@ fn reads_the_wm_answer_between_frames(mut host: Host, budget: &Budget) {
         ask(&mut compositor, &host, budget, &mut control, &quiet)["reply"],
         "log-level"
     );
-    two_frames_count_refreshes_apart(&mut client, &window, budget);
+    two_frames_count_refreshes_apart(&mut compositor, &host, &mut client, &window, budget);
     host.holds_the_nested_window(budget);
     assert_eq!(
         ask(
