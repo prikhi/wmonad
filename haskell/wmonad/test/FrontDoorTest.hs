@@ -282,6 +282,10 @@ missingConfig = withScratch $ \(env, bin) -> do
         "the refusal"
         "~/config has no wmonad.hs"
         (messageText (describeFailure (envHome env) (layoutOf env) MissingConfig))
+    assertContains
+        "the refusal"
+        "import WMonad (defaultConfig, wmonad)"
+        (messageText (describeFailure (envHome env) (layoutOf env) MissingConfig))
 
 replaces :: Assertion
 replaces = withScratch $ \(env, bin) -> do
@@ -629,7 +633,7 @@ startsStock = withScratch $ \scratch@(_, bin) -> do
     startedNestedWith compositor [self, stockWmRole]
     fakeToolCalls ghc >>= (@?= [])
     assertContains "the stderr" "~/wmonad has no wmonad.hs and no executable build script, so wmonad is starting the stock WM" err
-    assertContains "the stderr" "write a wmonad.hs there, such as: main = wmonad defaultConfig" err
+    assertContains "the stderr" "import WMonad (defaultConfig, wmonad)" err
 
 -- | The front door's own main as the compositor starts the stock WM: it joins with its hello.
 runsStock :: Assertion
