@@ -16,7 +16,10 @@ use rustix::event::Timespec;
 use rustix::fs::inotify::WatchFlags;
 use serde_json::json;
 use tempfile::TempDir;
-use test_assert::{assert_contains, assert_err, assert_ok, assert_one, assert_some, hint};
+use test_assert::{
+    assert_contains, assert_err, assert_ok, assert_one, assert_same_elements, assert_some,
+    assert_that, hint,
+};
 use wmonad_comp::clock::Clock as _;
 use wmonad_comp::headless::Headless;
 use wmonad_proto::frame;
@@ -26,7 +29,7 @@ use wmonad_proto::generated::session::{Command, Event, FRAME_CAP, ManageFinish, 
 use wmonad_proto::generated::windows::SetGeometry;
 use wmonad_proto::wire::Framed;
 use wmonad_test_support::binary::Binary;
-use wmonad_test_support::clock::FakeClock;
+use wmonad_test_support::clock::{Budget, EXIT_RESERVE, FakeClock, WAITS_BUDGET};
 use wmonad_test_support::control::{Control, Fixture, WatchedRuntime};
 use wmonad_test_support::fs::{make_dir, make_fifo, mode, watch_folder};
 use wmonad_test_support::keys::{A, ENTER, Key, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
@@ -769,6 +772,152 @@ fn waits_a_binary_logs_at_info_with_no_wayland_display_unless_its_set_up_says() 
         "what the set-up set",
         "display=/run/host-socket log=debug",
         &socket_failure(&mut set, Duration::from_secs(10))
+    );
+}
+
+#[test]
+fn a_budget_cuts_each_wait_to_what_is_left() {
+    let budget = Budget::start();
+    // Positive control: a short wait is left as it is.
+    assert_eq!(budget.up_to(Duration::from_secs(1)), Duration::from_secs(1));
+    assert_that(
+        &hint!("a minute's wait from a new budget"),
+        &hint!("cut to at most the budget, and to most of it"),
+        &budget.up_to(Duration::from_secs(60)),
+        |wait| *wait <= WAITS_BUDGET && *wait + Duration::from_secs(5) > WAITS_BUDGET,
+    );
+}
+
+#[test]
+fn an_exit_wait_is_cut_to_the_reserve() {
+    assert_eq!(Budget::exit(Duration::from_secs(60)), EXIT_RESERVE);
+    // Positive control: a short exit wait is left as it is.
+    assert_eq!(Budget::exit(Duration::from_secs(1)), Duration::from_secs(1));
+}
+
+#[test]
+fn a_budget_and_its_exit_wait_end_before_nextest_ends_a_waits_test() {
+    let limit = waits_test_limit(&assert_ok!(
+        "nextest's config",
+        std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../.config/nextest.toml"
+        ))
+    ));
+    assert_that(
+        &hint!("the budget and the exit reserve, against the limit")
+            .with(format_args!("{limit:?}")),
+        &hint!("below the limit, with a second for the test's own work"),
+        &(WAITS_BUDGET + EXIT_RESERVE),
+        |waits| *waits + Duration::from_secs(1) < limit,
+    );
+}
+
+/// When nextest ends a `waits_` test, as `config`, the text of
+/// `.config/nextest.toml`, sets it: the slow period of the override for
+/// `waits_` tests times its `terminate-after`.
+#[track_caller]
+fn waits_test_limit(config: &str) -> Duration {
+    let mut lines = config
+        .lines()
+        .skip_while(|line| line.trim() != "filter = 'test(/(^|::)waits_/)'");
+    let timeout = assert_some!(
+        "the waits_ override's slow-timeout line",
+        lines.find(|line| line.starts_with("slow-timeout"))
+    );
+    let number_after = |key: &str| -> u64 {
+        let rest = timeout.split(key).nth(1).unwrap_or_default();
+        let digits: String = rest
+            .chars()
+            .skip_while(|c| !c.is_ascii_digit())
+            .take_while(char::is_ascii_digit)
+            .collect();
+        digits.parse().unwrap_or_default()
+    };
+    let period = number_after("period");
+    let after = number_after("terminate-after");
+    assert_that(
+        &hint!("the period and terminate-after of").with(timeout),
+        &hint!("both above zero"),
+        &(period, after),
+        |(period, after)| *period > 0 && *after > 0,
+    );
+    Duration::from_secs(period * after)
+}
+
+#[test]
+fn waits_host_connected_returns_once_the_host_holds_a_connection() {
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "exec sleep 60"]);
+    });
+    let host = Listening::start();
+    let _peer = assert_ok!("a connection to the host", connect_at(&host.path));
+    binary.host_connected(&host.listener, Duration::from_secs(10));
+}
+
+#[test]
+fn waits_host_connected_fails_at_its_deadline_while_the_host_holds_none() {
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "echo still-opening >&2; exec sleep 60"]);
+    });
+    let host = Listening::start();
+    let message = host_connected_failure(&mut binary, &host.listener, Duration::from_millis(300));
+    assert_contains!(
+        "the failure's message",
+        "the host holds no connection from the compositor",
+        &message
+    );
+    assert_contains!("the failure's message", "timed out after 300ms", &message);
+}
+
+#[test]
+fn waits_host_connected_stops_early_when_its_binary_exits() {
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "echo no-host >&2; exit 3"]);
+    });
+    let host = Listening::start();
+    let message = host_connected_failure(&mut binary, &host.listener, Duration::from_secs(10));
+    assert_contains!("the failure's message", "exit status: 3", &message);
+    assert_contains!("the failure's message", "no-host", &message);
+}
+
+/// What waiting `wait` for a connection to `host` from `binary`, which
+/// never makes one, failed with.
+#[track_caller]
+fn host_connected_failure(binary: &mut Binary, host: &UnixListener, wait: Duration) -> String {
+    let failed = assert_err!(
+        "the outcome of waiting for a connection that never comes",
+        panic::catch_unwind(panic::AssertUnwindSafe(|| binary.host_connected(host, wait)))
+    );
+    assert_some!(
+        "the failure's message, as a text",
+        failed.downcast_ref::<String>()
+    )
+    .clone()
+}
+
+#[test]
+fn waits_binary_sockets_lists_only_the_socket_files_of_its_folders() {
+    // A FIFO named as a control socket is, which the socket wait finds,
+    // so the test learns the folders; it is no socket.
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args([
+            "-c",
+            r#": > "$XDG_RUNTIME_DIR/wayland-9.lock" && mkfifo "$XDG_RUNTIME_DIR/wmonad/fifo.sock" && exec sleep 60"#,
+        ]);
+    });
+    let fifo = binary.socket(Duration::from_secs(10));
+    assert_eq!(binary.sockets(), Vec::<PathBuf>::new(), "no socket yet");
+    let control_dir = assert_some!("the control folder", fifo.parent());
+    let runtime = assert_some!("the runtime folder", control_dir.parent());
+    let control = control_dir.join("wayland-9.sock");
+    let wayland = runtime.join("wayland-9");
+    let _control = assert_ok!("the control socket", listen_at(&control));
+    let _wayland = assert_ok!("the Wayland socket", listen_at(&wayland));
+    assert_same_elements(
+        &hint!("both folders' sockets, without the FIFO or the lock file"),
+        &[wayland, control],
+        &binary.sockets(),
     );
 }
 
