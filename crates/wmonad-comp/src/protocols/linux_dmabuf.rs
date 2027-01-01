@@ -1,7 +1,7 @@
 //! `zwp_linux_dmabuf_v1`: buffers in GPU memory that a client shares with
 //! the compositor. Only a backend that draws offers it, since a buffer is
-//! imported into that backend's renderer: the backend gives its renderer's
-//! formats, its render node lookup and its import to
+//! imported into that backend's renderer. The backend gives its
+//! renderer's formats, its render node lookup and its import to
 //! [`Comp::offer_dmabuf`].
 
 use std::fmt::Display;
@@ -33,10 +33,10 @@ pub(crate) const ROW: Row = Row::smithay_for_every_client(
 
 /// Why a global is offered at version 3, with no default feedback.
 /// A backend's render node lookup hands this over when an EGL step
-/// gives no path, and the adapter adds a reason of its own when the
-/// path it was given names no usable device. A variant that carries
-/// error text holds the error's own text, so a warning says what
-/// failed on another driver.
+/// gives no path. The adapter adds a reason of its own when the path
+/// it was given names no usable device. A variant that carries error
+/// text holds the error's own text, so a warning says what failed on
+/// another driver.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum FallbackReason {
     /// EGL named no device for the display.
@@ -80,8 +80,8 @@ impl Display for FallbackReason {
 }
 
 /// The default feedback for `formats` on the render node `lookup`
-/// names, with the path it used, or the formats back with the reason
-/// no feedback can be made: the global is then offered at version 3,
+/// names, with the path it used. Or the formats back with the reason
+/// no feedback can be made. The global is then offered at version 3,
 /// with the formats. A `lookup` of `Err` is a backend's reason that
 /// no path came.
 fn default_feedback(
@@ -131,7 +131,7 @@ impl Comp {
     /// Advertise the global with `formats`, and import each client buffer
     /// through `import`: a backend that draws gives its renderer's.
     /// With a default feedback for `lookup`'s render node, Smithay
-    /// advertises version 6; else the global is offered at version 3
+    /// advertises version 6. Else the global is offered at version 3
     /// with the formats, and the reason is logged. `lookup` is the
     /// backend's render node path, or its reason that none came.
     pub(crate) fn offer_dmabuf(
@@ -421,6 +421,7 @@ mod tests {
 
     /// The one warning `offer_dmabuf` logs for `lookup` on a fresh
     /// session, with one format.
+    #[track_caller]
     fn warning_for(lookup: Result<PathBuf, FallbackReason>) -> Draft {
         capturing("warn", FakeClock::default(), |hub| {
             let (_event_loop, mut session) = test_session();
@@ -471,6 +472,7 @@ mod tests {
 
     /// The version a client sees for the dmabuf global when a fresh
     /// session offers it for `lookup`, with one format.
+    #[track_caller]
     fn dmabuf_version(lookup: Result<PathBuf, FallbackReason>) -> u32 {
         let (_event_loop, mut session) = test_session();
         session
