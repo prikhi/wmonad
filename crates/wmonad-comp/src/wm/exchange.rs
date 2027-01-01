@@ -25,6 +25,7 @@ use wmonad_proto::generated::session::{HelloAck, HelloRefused, HelloVersion, Ses
 use super::clock_timer::ClockTimer;
 use super::hello::{Answer, HelloError, agree, answer_bytes, read_hello};
 use super::tap::{Direction, Tap};
+use crate::chords::ReservedChords;
 use crate::clock::Clock;
 use crate::nonblocking::{self, Got, Sent};
 
@@ -100,6 +101,8 @@ pub struct HelloSide {
     pub start: SessionStart,
     /// Hears every byte the hello moves.
     pub tap: Rc<dyn Tap>,
+    /// This session's reserved chords, for a refusal's restart chord.
+    pub chords: ReservedChords,
 }
 
 /// The most bytes one read takes from the socket.
@@ -128,7 +131,12 @@ pub fn exchange<D: 'static>(
     socket
         .set_nonblocking(true)
         .map_err(ExchangeError::NonBlocking)?;
-    let HelloSide { ours, start, tap } = side;
+    let HelloSide {
+        ours,
+        start,
+        tap,
+        chords,
+    } = side;
     let shared = Rc::new_cyclic(|weak: &std::rc::Weak<RefCell<Exchange<D>>>| {
         let weak = std::rc::Weak::clone(weak);
         let timer = ClockTimer::new(handle, Arc::clone(clock), move |data, now| {
@@ -145,6 +153,7 @@ pub fn exchange<D: 'static>(
             ours,
             start,
             tap,
+            chords,
             done: Some(Box::new(done)),
             handle: handle.clone(),
             timer,
@@ -181,6 +190,8 @@ struct Exchange<D: 'static> {
     start: SessionStart,
     /// Hears every byte the hello moves.
     tap: Rc<dyn Tap>,
+    /// This session's reserved chords, for a refusal's restart chord.
+    chords: ReservedChords,
     /// Taken when the hello ends, so it runs once.
     done: Option<Done<D>>,
     handle: LoopHandle<'static, D>,
@@ -246,7 +257,7 @@ impl<D: 'static> Exchange<D> {
                 Err(err) => return Step::End(HelloEnd::Failed(err.into())),
                 Ok(Some((hello, rest))) => {
                     let rest = rest.to_vec();
-                    let answer = agree(&hello, &self.ours);
+                    let answer = agree(&hello, &self.ours, self.chords.restart_chord().as_deref());
                     let output = match answer_bytes(&answer, &self.start) {
                         Ok(output) => output,
                         Err(err) => return Step::End(HelloEnd::Failed(HelloFailure::Encode(err))),

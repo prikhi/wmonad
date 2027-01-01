@@ -264,7 +264,7 @@ describeEvent home layout = \case
             Notice
             ( short (layoutConfig layout)
                 <> " has no wmonad.hs and no executable build script, so wmonad is starting the stock WM."
-                <> " To use your own, write a wmonad.hs there, such as: main = wmonad defaultConfig"
+                <> " To use your own, write a wmonad.hs there, such as: import WMonad (defaultConfig, wmonad) and main = wmonad defaultConfig"
             )
   where
     short = shortPath home
@@ -283,7 +283,7 @@ describeFailure home layout =
             "no config to build: "
                 <> short config
                 <> " has no wmonad.hs and no executable build script."
-                <> " Write a wmonad.hs there, such as: main = wmonad defaultConfig"
+                <> " Write a wmonad.hs there, such as: import WMonad (defaultConfig, wmonad) and main = wmonad defaultConfig"
         MissingTool route tool ->
             "cannot build "
                 <> short config

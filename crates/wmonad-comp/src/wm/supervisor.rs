@@ -47,6 +47,7 @@ use super::start::{
     StartError, StartFailure, StartTimes, WmStart, kill_and_reap, start_wm, terminate, when_exited,
 };
 use super::tap::{Marker, Tap};
+use crate::chords::ReservedChords;
 use crate::clock::Clock;
 
 /// A WM program and its arguments: one link of the fallback chain.
@@ -202,6 +203,8 @@ pub struct SupervisorSettings {
     pub tap: Rc<dyn Tap>,
     /// Where each WM's stdout and stderr go.
     pub output: WmOutput,
+    /// This session's reserved chords, for a hello refusal's restart chord.
+    pub chords: ReservedChords,
 }
 
 /// Where the supervisor reports.
@@ -400,7 +403,7 @@ fn schedule<D: 'static>(supervisor: &Rc<Supervisor<D>>) {
 
 /// Start the current WM.
 fn start<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
-    let (handle, command, link, times, ours, tap, output, start, clock) = {
+    let (handle, command, link, times, ours, tap, output, start, clock, chords) = {
         let mut state = supervisor.state.borrow_mut();
         let Some(command) = state.chain.get(state.link).cloned() else {
             drop(state);
@@ -423,6 +426,7 @@ fn start<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
             state.settings.output.clone(),
             start,
             Arc::clone(&state.clock),
+            state.settings.chords.clone(),
         )
     };
     let ended = Rc::clone(supervisor);
@@ -438,6 +442,7 @@ fn start<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
             ours,
             start,
             tap: Rc::clone(&tap),
+            chords,
         },
         move |end, at_end| started(&ended, link, sent, end, at_end),
     );
@@ -703,7 +708,6 @@ fn take_planned<D: 'static>(supervisor: &Rc<Supervisor<D>>) -> bool {
 /// Report that no WM is left to start.
 fn give_up<D: 'static>(supervisor: &Rc<Supervisor<D>>, data: &mut D) {
     supervisor.state.borrow_mut().phase = Phase::GaveUp;
-    error!("no WM is left to start; the session goes on without one");
     let mut report = supervisor.report.borrow_mut();
     report(Supervised::GaveUp, data);
 }
@@ -762,6 +766,7 @@ mod tests {
                 },
                 tap: Rc::new(NoTap),
                 output: WmOutput::Inherited,
+                chords: ReservedChords::default(),
             },
             Arc::new(SystemClock::new()),
             || 7,

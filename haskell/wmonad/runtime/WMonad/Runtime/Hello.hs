@@ -139,13 +139,19 @@ far as it knows them, and what to do next.
 failureMessage :: HelloFailure -> Text
 failureMessage failure = case failure of
     -- The frame's fault is for the log, not for this message.
-    AnswerFrame _ -> "the compositor's answer to the hello cannot be read. This WM speaks " <> ours <> "; restart the session, and run `wmonad doctor` if it happens again."
+    AnswerFrame _ -> "the compositor's answer to the hello cannot be read. This WM speaks " <> ours <> ". " <> next
     -- The reason names both sides' versions and what to do next.
     Refused reason -> "the compositor refused this WM: " <> reason
-    NotListed major minor -> "the compositor agreed on protocol " <> version major minor <> ", which this WM, speaking " <> ours <> ", never offered. Restart the session, and run `wmonad doctor` if it happens again."
-    NoSessionStart _ -> "the compositor's answer to the hello has no session start after it. This WM speaks " <> ours <> "; restart the session, and run `wmonad doctor` if it happens again."
-    AnswerEnded -> "the compositor closed the WM's socket before it answered the hello. This WM speaks " <> ours <> "; restart the session, and run `wmonad doctor` if it happens again."
+    NotListed major minor -> "the compositor agreed on protocol " <> version major minor <> ", which this WM, speaking " <> ours <> ", never offered. " <> next
+    NoSessionStart _ -> "the compositor's answer to the hello has no session start after it. This WM speaks " <> ours <> ". " <> next
+    AnswerEnded -> "the compositor closed the WM's socket before it answered the hello. This WM speaks " <> ours <> ". " <> next
   where
+    -- The WM cannot know the restart chord, so it names it in words. The
+    -- chord rebuilds the config and restarts the WM. Restarting the
+    -- session covers an updated wmonad. The two version commands name
+    -- the installed and the running compositor's versions.
+    next :: Text
+    next = "If wmonad was updated, restart the session; otherwise press the restart chord to rebuild the config and restart the WM. Compare the installed and the running compositor's versions with `wmonad version` and `wmonad msg version`."
     ours :: Text
     ours = "protocol " <> Text.intercalate ", " [version (helloVersionMajor v) (helloVersionMaxMinor v) | v <- ourVersions]
     version :: Word32 -> Word32 -> Text

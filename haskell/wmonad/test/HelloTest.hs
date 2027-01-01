@@ -28,6 +28,7 @@ tests =
         , testCase "an Ack the WM did not offer is a failure" notListed
         , testCase "an Ack without a session start after it is a failure" noStart
         , testCase "a failure says what happened without internal numbers" refused
+        , testCase "local failures name the restart chord and the version compare, not doctor" localFailures
         , testCase "an answer that is not one is a failure" notAnAnswer
         , testCase "on the socket, the WM says hello first and reads the answer in pieces" exchanged
         , testCase "on the socket, an answer cut short is a failure" cutShort
@@ -84,6 +85,24 @@ refused = do
     let missing = failureMessage (NoSessionStart 1)
     assertContains "the message for a missing session start" ("protocol " <> spoken) (Text.unpack missing)
     assertNotContains "the message for a missing session start" "type" (Text.unpack missing)
+
+{- | Each failure the WM makes itself, not the compositor's refusal passed
+through, names a step that works today.
+-}
+localFailures :: Assertion
+localFailures = do
+    for_
+        [ AnswerFrame (BadMagic "wmnx")
+        , NotListed 2 0
+        , NoSessionStart 1
+        , AnswerEnded
+        ]
+        $ \failure -> do
+            let message = Text.unpack (failureMessage failure)
+            assertContains "a local hello failure" "If wmonad was updated, restart the session; otherwise press the restart chord" message
+            assertContains "a local hello failure" "`wmonad version` and `wmonad msg version`" message
+            assertNotContains "a local hello failure" "wmonad doctor" message
+            assertNotContains "a local hello failure" "wmonad build" message
 
 notAnAnswer :: Assertion
 notAnAnswer = do

@@ -20,6 +20,7 @@ use jiff::Timestamp;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{EventLoop, LoopHandle};
 use test_assert::assert_all;
+use wmonad_comp::chords::ReservedChords;
 use wmonad_comp::wm::WmOutput;
 use wmonad_comp::wm::hello::ours;
 use wmonad_comp::wm::start::StartTimes;
@@ -108,6 +109,7 @@ fn restarted(
             },
             tap,
             output: WmOutput::Inherited,
+            chords: ReservedChords::default(),
         },
         {
             let clock: Arc<dyn wmonad_comp::clock::Clock> = Arc::new(clock);
