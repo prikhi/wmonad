@@ -11,6 +11,7 @@
 //! This test binary, started again in the role test below, is the WM:
 //! it answers every cycle with the column layout.
 
+use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
@@ -110,24 +111,22 @@ fn took_us(records: &[Draft], message: &str) -> Vec<u64> {
 enum Host {
     /// An X server with no screen.
     X11(Xvfb),
-    /// wmonad's own compositor, headless, as a Wayland host.
-    Wayland(Binary),
+    /// wmonad's own compositor, headless, as a Wayland host, with its
+    /// control socket.
+    Wayland(Binary, PathBuf),
 }
 
 impl Host {
     /// Point the nested compositor's `command` at this host, and at no
-    /// other display, waiting for the host's socket as `budget` allows.
-    fn show_on(&mut self, command: &mut Command, budget: &Budget) {
+    /// other display.
+    fn show_on(&self, command: &mut Command) {
         match self {
             Self::X11(xvfb) => {
                 command.env("DISPLAY", xvfb.display());
             }
-            Self::Wayland(host) => {
+            Self::Wayland(_, socket) => {
                 command
-                    .env(
-                        "WAYLAND_DISPLAY",
-                        wayland_socket(&host.socket(budget.up_to(WAIT))),
-                    )
+                    .env("WAYLAND_DISPLAY", wayland_socket(socket))
                     .env_remove("DISPLAY");
             }
         }
@@ -138,8 +137,8 @@ impl Host {
     /// with no other display set. It waits as `budget` allows.
     #[track_caller]
     fn holds_the_nested_window(&mut self, budget: &Budget) {
-        if let Self::Wayland(host) = self {
-            let mut control = Control::connect(&host.socket(budget.up_to(WAIT)));
+        if let Self::Wayland(host, socket) = self {
+            let mut control = Control::connect(socket);
             let state = host.ask_waiting(
                 &mut control,
                 &json!({"request": "dump-state"}).to_string(),
@@ -161,7 +160,7 @@ impl Host {
     fn stderr(&self) -> String {
         match self {
             Self::X11(xvfb) => xvfb.stderr(),
-            Self::Wayland(host) => host.stderr(),
+            Self::Wayland(host, _) => host.stderr(),
         }
     }
 }
@@ -176,10 +175,8 @@ fn waits_on_x11_the_nested_compositor_reads_the_wm_answer_between_frames() {
 #[test]
 fn waits_on_wayland_the_nested_compositor_reads_the_wm_answer_between_frames() {
     let budget = Budget::start();
-    let host = Binary::spawn(env!("CARGO_BIN_EXE_wmonad-compositor"), |command| {
-        command.args(["--headless", "1"]);
-    });
-    reads_the_wm_answer_between_frames(Host::Wayland(host), &budget);
+    let (host, socket) = Binary::headless(env!("CARGO_BIN_EXE_wmonad-compositor"), &budget);
+    reads_the_wm_answer_between_frames(Host::Wayland(host, socket), &budget);
 }
 
 /// Draw two more frames of `window`, one after the other, each with its
@@ -216,7 +213,7 @@ fn reads_the_wm_answer_between_frames(mut host: Host, budget: &Budget) {
     let state = scratch.path().join("state");
     let wm = FakeWmProgram::this_test(ROLE, &scratch.path().join("pids")).command_under_child();
     let mut compositor = Binary::spawn(env!("CARGO_BIN_EXE_wmonad-compositor"), |command| {
-        host.show_on(command, budget);
+        host.show_on(command);
         command
             .arg("--nested")
             .arg("--wm")

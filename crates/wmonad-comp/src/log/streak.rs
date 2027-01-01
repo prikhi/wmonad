@@ -421,26 +421,15 @@ mod tests {
 
         use super::FailureWake;
         use crate::clock::fake::FakeClock;
-        use crate::log::capture::capturing;
+        use crate::log::capture::{capturing, fields_of};
         use crate::log::{Hub, Value};
         let clock = FakeClock::default();
         capturing("info", clock.clone(), |hub| {
             let mut event_loop: EventLoop<'static, ()> =
                 EventLoop::try_new().expect("make an event loop");
             let wake = FailureWake::new(&event_loop.handle(), Arc::new(clock.clone()), TEST_LOG);
-            let ended_sites = |seen: &Hub| -> Vec<Value> {
-                seen.ring()
-                    .iter()
-                    .map(|record| record.draft().clone())
-                    .filter(|draft| draft.message == "a run of failures ended")
-                    .filter_map(|draft| {
-                        draft
-                            .fields
-                            .iter()
-                            .find_map(|(name, value)| (name == "site").then(|| value.clone()))
-                    })
-                    .collect()
-            };
+            let ended_sites =
+                |seen: &Hub| -> Vec<Value> { fields_of(seen, "a run of failures ended", "site") };
             let mut at = |millis: u64| {
                 clock.advance(Duration::from_millis(millis));
                 event_loop
@@ -480,21 +469,19 @@ mod tests {
         use super::FailureWake;
         use crate::clock::fake::FakeClock;
         use crate::log::Level;
-        use crate::log::capture::capturing;
+        use crate::log::capture::{at_level_with, capturing, with_message};
         let clock = FakeClock::default();
         capturing("info", clock.clone(), |hub| {
             let event_loop: EventLoop<'static, ()> =
                 EventLoop::try_new().expect("make an event loop");
             let wake = FailureWake::new(&event_loop.handle(), Arc::new(clock.clone()), TEST_LOG);
             let warned = |seen: &crate::log::Hub| {
-                seen.ring()
-                    .iter()
-                    .filter(|record| {
-                        let draft = record.draft();
-                        draft.level == Level::Warn
-                            && draft.message == "could not wake for a run of failures to end"
-                    })
-                    .count()
+                at_level_with(
+                    seen,
+                    Level::Warn,
+                    "could not wake for a run of failures to end",
+                )
+                .len()
             };
             wake.warn_wake(&LoopError::InvalidToken);
             wake.warn_wake(&LoopError::InvalidToken);
@@ -503,10 +490,7 @@ mod tests {
             wake.check();
             let ended = assert_one!(
                 "the wake run ends after a quiet second",
-                hub.ring()
-                    .iter()
-                    .map(|record| record.draft().clone())
-                    .filter(|draft| draft.message == "a run of failures ended")
+                with_message(hub, "a run of failures ended")
             );
             let [site, failures] = assert_exactly!("the ended run's fields", ended.fields);
             assert_eq!(site.0, "site");

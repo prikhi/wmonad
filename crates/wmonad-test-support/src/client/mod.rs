@@ -89,6 +89,9 @@ pub struct Seen {
     /// The time, in milliseconds, of each frame callback's `done`, in
     /// the order they came.
     pub frame_times: Vec<u32>,
+    /// Whether a `wl_display.sync` callback's `done` has come. It
+    /// records a sync, not a frame, so it leaves `frames` alone.
+    pub sync_done: bool,
     /// What it has seen of the primary selection.
     pub primary: SelectionSeen<ZwpPrimarySelectionOfferV1>,
     /// What it has seen of the clipboard.
@@ -309,6 +312,25 @@ impl Dispatch<wl_callback::WlCallback, ()> for Seen {
     }
 }
 
+/// The user data of the callback a `wl_display.sync` made, so its
+/// `done` reads as a sync, not as a frame.
+struct SyncCallback;
+
+impl Dispatch<wl_callback::WlCallback, SyncCallback> for Seen {
+    fn event(
+        state: &mut Self,
+        _: &wl_callback::WlCallback,
+        event: wl_callback::Event,
+        _: &SyncCallback,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_callback::Event::Done { .. } = event {
+            state.sync_done = true;
+        }
+    }
+}
+
 wayland_client::delegate_noop!(Seen: ignore wp_viewporter::WpViewporter);
 wayland_client::delegate_noop!(Seen: ignore wl_subcompositor::WlSubcompositor);
 wayland_client::delegate_noop!(Seen: ignore wl_subsurface::WlSubsurface);
@@ -411,6 +433,20 @@ pub struct Client {
     buffers: Vec<(OwnedFd, wl_shm_pool::WlShmPool, wl_buffer::WlBuffer)>,
 }
 
+/// Why one round of an exchange did not finish, kept apart by step
+/// so each caller can name the step that failed in its own words.
+enum RoundFailure<E> {
+    /// Flushing what the client sent failed.
+    Flush(WaylandError),
+    /// The server's turn failed.
+    Server(E),
+    /// Reading what the server sent failed, other than nothing
+    /// being ready.
+    Read(WaylandError),
+    /// Dispatching what the server sent failed.
+    Dispatch(DispatchError),
+}
+
 impl Client {
     /// What it has seen so far.
     #[must_use]
@@ -446,6 +482,50 @@ impl Client {
             seen: Seen::default(),
             buffers: Vec::new(),
         }
+    }
+
+    /// A client on `socket`, whose other end the caller has given
+    /// to the compositor, after a `wl_display.sync` round trip.
+    ///
+    /// `pump` lets the compositor side handle what the client sends.
+    /// This function calls `pump` once in each round until the sync
+    /// callback's `done` arrives. The globals announced before the
+    /// sync have then arrived.
+    ///
+    /// # Panics
+    ///
+    /// When the connection fails, when `pump` fails, or when the
+    /// sync callback's `done` has not arrived after 16 rounds.
+    #[must_use]
+    #[track_caller]
+    pub fn from_socket(socket: UnixStream, mut pump: impl FnMut() -> std::io::Result<()>) -> Self {
+        let mut client = Self::on(socket);
+        client
+            .conn
+            .display()
+            .sync(&client.queue.handle(), SyncCallback);
+        for _round in 0..16 {
+            match client.one_round(&mut pump, false) {
+                Ok(()) => {}
+                Err(RoundFailure::Flush(err)) => {
+                    assert_ok!("the flush", Result::<(), _>::Err(err));
+                }
+                Err(RoundFailure::Server(err)) => {
+                    assert_ok!("the compositor's dispatch", Result::<(), _>::Err(err));
+                }
+                Err(RoundFailure::Read(err)) => panic!("read the connection: {err}"),
+                Err(RoundFailure::Dispatch(err)) => {
+                    assert_ok!("the client's dispatch", Result::<(), _>::Err(err));
+                }
+            }
+            if client.seen.sync_done {
+                return client;
+            }
+        }
+        panic!(
+            "the sync callback's done never arrived after 16 rounds; globals seen: {:?}",
+            client.seen.globals
+        );
     }
 
     /// A client of the compositor in another process whose Wayland socket
@@ -690,25 +770,62 @@ impl Client {
     #[track_caller]
     pub fn try_exchange(&mut self, headless: &mut Headless) -> Result<(), DispatchError> {
         for _ in 0..4 {
-            // A connection that a protocol error ended cannot flush; the
-            // dispatch below reports the error.
-            if let Err(err) = self.conn.flush()
-                && self.conn.protocol_error().is_none()
-            {
-                return Err(DispatchError::Backend(err));
-            }
-            assert_ok!("the server's dispatch", headless.dispatch());
-            if let Some(guard) = self.queue.prepare_read() {
-                match guard.read() {
-                    // Nothing to read is fine; the next round tries again.
-                    Err(WaylandError::Io(err)) if err.kind() == std::io::ErrorKind::WouldBlock => {}
-                    Err(err) => return Err(DispatchError::Backend(err)),
-                    Ok(_) => {}
+            match self.one_round(|| headless.dispatch(), true) {
+                Ok(()) => {}
+                Err(RoundFailure::Server(err)) => {
+                    assert_ok!("the server's dispatch", Result::<(), _>::Err(err));
                 }
+                Err(RoundFailure::Flush(err) | RoundFailure::Read(err)) => {
+                    return Err(DispatchError::Backend(err));
+                }
+                Err(RoundFailure::Dispatch(err)) => return Err(err),
             }
-            self.queue.dispatch_pending(&mut self.seen)?;
         }
         Ok(())
+    }
+
+    /// One round of an exchange: flush what the client sent, let the
+    /// server take its turn through `server`, read what it sent back
+    /// and dispatch it.
+    ///
+    /// The server's turn returns its error instead of asserting on it,
+    /// so the caller asserts it in its own body and the failure names
+    /// the caller's caller. When `tolerate_flush_error` holds, a flush
+    /// error on a connection a protocol error already ended is left to
+    /// the dispatch below, which reports the error; otherwise a flush
+    /// error is returned at once.
+    ///
+    /// # Errors
+    ///
+    /// When flushing what the client sent fails, when the server's
+    /// turn fails, when reading what the compositor sent fails for a
+    /// reason other than nothing being ready, or when dispatching what
+    /// the compositor sent fails.
+    fn one_round<E>(
+        &mut self,
+        mut server: impl FnMut() -> Result<(), E>,
+        tolerate_flush_error: bool,
+    ) -> Result<(), RoundFailure<E>> {
+        // A connection that a protocol error ended cannot flush; the
+        // dispatch below reports the error.
+        if let Err(err) = self.conn.flush()
+            && !(tolerate_flush_error && self.conn.protocol_error().is_some())
+        {
+            return Err(RoundFailure::Flush(err));
+        }
+        server().map_err(RoundFailure::Server)?;
+        if let Some(guard) = self.queue.prepare_read() {
+            match guard.read() {
+                // Nothing to read is fine; the next round tries again.
+                Err(WaylandError::Io(err)) if err.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(err) => return Err(RoundFailure::Read(err)),
+                Ok(_) => {}
+            }
+        }
+        self.queue
+            .dispatch_pending(&mut self.seen)
+            .map(|_| ())
+            .map_err(RoundFailure::Dispatch)
     }
 
     /// The handle that a request which makes an object, such as

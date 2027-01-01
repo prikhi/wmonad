@@ -4,11 +4,12 @@
 
 use jiff::Timestamp;
 use serde_json::{Value, json};
+use std::io::Write as _;
 use std::time::Duration;
 
 use test_assert::{
     assert_contains, assert_ends_with, assert_exactly, assert_not_contains, assert_ok, assert_some,
-    assert_starts_with,
+    assert_starts_with, assert_that,
 };
 use wmonad_comp::diag::{CUT_MARKER, RING_DIAGNOSTICS, TEXT_CAP, shown_path};
 use wmonad_proto::generated::diagnostics::{Code, Diagnostic, Severity};
@@ -26,6 +27,7 @@ use wmonad_comp::wm::supervisor::WmCommand;
 use wmonad_test_support::build::FakeBuild;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::{Control, Fixture, ROUNDS};
+use wmonad_test_support::fs::held_fifo;
 use wmonad_test_support::keys::{ENTER, Key, LEFT_ALT, LEFT_META, Q, chord};
 use wmonad_test_support::socket::short_temp_dir;
 use wmonad_test_support::wm::modes::{ModalWm, Mode};
@@ -333,12 +335,7 @@ fn stopped_after_the_grace(rest: &str, killed: bool) -> Value {
         folder.path().join("hold").display()
     );
     let (mut fixture, clock, mut control) = joined_then(&script);
-    until_filled("the WM's connection to end", &mut None, |ended| {
-        let reply = control.ask(&mut fixture.headless, VERSION);
-        if reply["wm"].is_null() {
-            *ended = Some(());
-        }
-    });
+    until_no_wm(&mut control, &mut fixture, "the WM's connection to end");
     assert_eq!(
         control.ask(&mut fixture.headless, ERRORS)["diagnostics"],
         json!([]),
@@ -374,6 +371,18 @@ fn joined_then(rest: &str) -> (Fixture, FakeClock, Control) {
     let mut control = fixture.connect();
     control.wait_joined(&mut fixture.headless);
     (fixture, clock, control)
+}
+
+/// Ask `version` until no WM is joined: the joined WM's connection
+/// ended. `what` names the end the test waits for.
+#[track_caller]
+fn until_no_wm(control: &mut Control, fixture: &mut Fixture, what: &str) {
+    until_filled(what, &mut None, |ended| {
+        let reply = control.ask(&mut fixture.headless, VERSION);
+        if reply["wm"].is_null() {
+            *ended = Some(());
+        }
+    });
 }
 
 /// The first diagnostic listed, once one is.
@@ -467,28 +476,95 @@ fn exited_three_times(rest: &str) -> Value {
 
 #[test]
 fn waits_a_wm_whose_child_holds_its_socket_after_it_exits_is_listed_as_exited_alone() {
+    let folder = short_temp_dir();
+    let gate = folder.path().join("gate");
+    let held = held_fifo(&gate);
     // The WM's socket is its stdin, which sh gives a background job as
-    // /dev/null, so fd 3 holds a copy: the child keeps the socket open
-    // past the WM's exit, and the connection closes after the exit is seen.
-    let entry = exited_three_times("exec 3<&0; sleep 0.3 >/dev/null 2>&1 & exit 3");
+    // /dev/null, so fd 3 holds a copy: each WM's child keeps the socket
+    // open past the WM's exit, until the test lets go of the gate. The
+    // child is a fork of sh that runs the builtin `read`, with no exec, so
+    // its fds can be read from /proc from the moment it starts.
+    let children = folder.path().join("children");
+    let (mut fixture, clock) = supervised_then(&format!(
+        "exec 3<&0 4<'{}'; read -r _ <&4 & echo $! >>'{}'; exit 3",
+        gate.display(),
+        children.display()
+    ));
+    let mut control = fixture.connect();
+    // The compositor does not settle while the last WM's session is open,
+    // so the list is read until it counts the third exit.
+    let listed = until_filled("the third exit listed", &mut None, |got| {
+        let reply = control.ask(&mut fixture.headless, ERRORS);
+        let listed = reply["diagnostics"].as_array().cloned().unwrap_or_default();
+        if listed.iter().any(|entry| entry["count"] == 3) {
+            *got = Some(listed);
+        }
+    });
+    let [entry] = assert_exactly!("the diagnostics listed at the third exit", listed);
+    assert_eq!(entry["code"], "WMONAD-0001");
     assert_contains!(
         "what the exit diagnostic says",
         "exit status: 3",
         entry["what"].as_str().unwrap_or_default()
     );
+    // Each exit was seen while the WM's child still held its socket, and
+    // the last WM's connection was still open.
+    let holders: Vec<String> = std::fs::read_to_string(&children)
+        .unwrap_or_default()
+        .lines()
+        .map(|pid| {
+            std::fs::read_link(format!("/proc/{pid}/fd/3"))
+                .map_or_else(|err| err.to_string(), |link| link.display().to_string())
+        })
+        .collect();
+    assert_that!(
+        "what fd 3 of each WM's child is once the third exit was listed",
+        "a socket, in each of three children",
+        &holders,
+        |links| links.len() == 3 && links.iter().all(|link| link.starts_with("socket:"))
+    );
+    assert_that!(
+        "the joined WM once the last exit was listed",
+        "the last WM, whose connection its child holds",
+        &control.ask(&mut fixture.headless, VERSION)["wm"],
+        |wm| !wm.is_null()
+    );
+    drop(held);
+    until_no_wm(
+        &mut control,
+        &mut fixture,
+        "the last WM's connection to end",
+    );
+    // Past the 500 ms the compositor waits after a connection closes.
+    clock.advance(Duration::from_millis(600));
+    assert_eq!(
+        only_entry(&mut fixture),
+        entry,
+        "the list once the connection closed and the wait passed"
+    );
 }
 
 /// A planned restart, by mod+q or, with `rebuilt`, by mod+q's rebuild,
 /// raises nothing, even once the wait after the old WM's closed
-/// connection passed before the next WM joined. The next WM's end is its
-/// own: killed from outside, it exited.
+/// connection passed before the next WM joined: the next WM waits at a
+/// gate until the wait passed, and the test checks that no WM joined in
+/// the meantime. The next WM's end is its own: killed from
+/// outside, it exited.
 #[track_caller]
 fn planned_restart_raises_nothing(rebuilt: bool) {
     let folder = short_temp_dir();
     let starts = folder.path().join("starts");
-    // The next start says hello only after a while, so the wait after the
-    // old WM's connection closed passes before it joins.
-    let prelude = format!("[ -s '{}' ] && sleep 0.5; ", starts.display());
+    assert_ok!("the empty list of starts", std::fs::write(&starts, ""));
+    let gate = folder.path().join("gate");
+    let mut held = held_fifo(&gate);
+    // The second start says hello only once the test writes a line to the
+    // gate, so the wait after the old WM's connection closed passes before
+    // it joins. The other starts do not wait.
+    let prelude = format!(
+        "[ \"$(wc -l <'{}')\" -eq 1 ] && read -r _ <'{}'; ",
+        starts.display(),
+        gate.display()
+    );
     let rest = format!("echo $$ >>'{}'; exec cat >/dev/null", starts.display());
     let wm = FakeWmProgram::starts_then(&prelude, vec![version(MAJOR, 0)], &rest).command();
     let clock = FakeClock::at(Timestamp::UNIX_EPOCH);
@@ -504,28 +580,32 @@ fn planned_restart_raises_nothing(rebuilt: bool) {
     control.wait_joined(&mut fixture.headless);
     starts_listed(&mut control, &mut fixture, &starts, 1);
     // mod+q: the restart ends the WM, whose connection then closes.
-    fixture.headless.key(LEFT_META.xkb(), true);
-    fixture.headless.key(Q.xkb(), true);
-    fixture.headless.key(Q.xkb(), false);
-    fixture.headless.key(LEFT_META.xkb(), false);
-    until_filled("the old WM's connection to end", &mut None, |ended| {
-        let reply = control.ask(&mut fixture.headless, VERSION);
-        if reply["wm"].is_null() {
-            *ended = Some(());
-        }
-    });
+    assert_eq!(
+        chord(&mut fixture.headless, &[LEFT_META], Q),
+        Some(ReservedAction::RestartWm(BusyPolicy::Queue)),
+        "the action of mod+q"
+    );
+    until_no_wm(&mut control, &mut fixture, "the old WM's connection to end");
     // Past the 500 ms the compositor waits after a connection closes,
     // with the next WM not yet joined.
     clock.advance(Duration::from_millis(600));
     for _ in 0..ROUNDS {
-        // The next WM never answers its cycles, so the compositor never
-        // settles: the list is read as it stands.
+        // The next WM waits at the gate, so the compositor never settles:
+        // the list is read as it stands.
         assert_eq!(
             control.ask(&mut fixture.headless, ERRORS)["diagnostics"],
             json!([]),
             "the diagnostics after mod+q and the wait"
         );
     }
+    // The wait passed while no WM was joined.
+    assert_that!(
+        "the joined WM once the wait passed",
+        "none: the next WM waits at the gate",
+        &control.ask(&mut fixture.headless, VERSION)["wm"],
+        Value::is_null
+    );
+    assert_ok!("the line that opens the gate", held.write_all(b"\n"));
     let pids = starts_listed(&mut control, &mut fixture, &starts, 2);
     control.wait_joined(&mut fixture.headless);
     let next: i32 = assert_ok!("the next WM's pid", pids[1].parse());

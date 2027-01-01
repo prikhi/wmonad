@@ -6,9 +6,11 @@ use std::cell::{Cell, RefCell};
 use std::ffi::OsStr;
 use std::fmt::{Debug, Display};
 use std::num::NonZeroU32;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
+use smithay::backend::egl::EGLDevice;
 use smithay::backend::input::InputTime;
 use smithay::backend::renderer::ImportDma as _;
 use smithay::backend::renderer::damage::OutputDamageTracker;
@@ -27,6 +29,7 @@ use crate::chords::{ReservedChords, parse_mod};
 use crate::error::{BackendError, NestedError, NestedModError};
 use crate::log::{FailureWake, StreakEnded, StreakLog};
 use crate::outputs::REFRESH_MHZ;
+use crate::protocols::linux_dmabuf::FallbackReason;
 use crate::protocols::output::output_period;
 use crate::protocols::presentation::Frame;
 use crate::serve::{self, Wiring, serve};
@@ -120,10 +123,12 @@ pub fn run(
     };
     info!("the nested window is open; reading its renderer's dmabuf formats");
     let formats = backend.renderer().dmabuf_formats();
+    let render_node = render_node_lookup(backend.renderer());
     let backend = Rc::new(RefCell::new(backend));
     let importing = Rc::clone(&backend);
     session.comp.offer_dmabuf(
         formats,
+        render_node,
         // A buffer that comes while the backend is drawing is refused, not
         // a panic on the event loop.
         Box::new(move |dmabuf| {
@@ -175,6 +180,19 @@ pub fn run(
     drop(served);
     run_result?;
     Ok(())
+}
+
+/// The render node's path, at path level, from the renderer's
+/// EGL device. Or the reason no path came, with the EGL error's
+/// own text when that step produced one.
+fn render_node_lookup(renderer: &GlesRenderer) -> Result<PathBuf, FallbackReason> {
+    match EGLDevice::device_for_display(renderer.egl_context().display()) {
+        Err(err) => Err(FallbackReason::NoDevice(Some(err.to_string()))),
+        Ok(device) => match device.render_device_path() {
+            Err(err) => Err(FallbackReason::NoRenderNodePath(Some(err.to_string()))),
+            Ok(path) => Ok(path),
+        },
+    }
 }
 
 /// The time of a focus loss, as Smithay's input time, until it
@@ -460,7 +478,7 @@ mod tests {
     use crate::clock::Clock;
     use crate::clock::fake::FakeClock;
     use crate::error::{BackendError, NestedError, NestedModError};
-    use crate::log::capture::capturing;
+    use crate::log::capture::{at_level_with, capturing, field, with_message};
     use crate::log::{Draft, FailureWake, Hub, Level, Value};
     use crate::outputs::frame_period;
     use crate::serve;
@@ -487,29 +505,14 @@ mod tests {
         capturing("info", FakeClock::default(), body);
     }
 
-    fn field<'a>(draft: &'a Draft, name: &str) -> Option<&'a Value> {
-        draft
-            .fields
-            .iter()
-            .find_map(|(known, value)| (known == name).then_some(value))
-    }
-
     /// The drafts of the runs `hub` has logged as ended.
     fn ended_runs(hub: &Hub) -> Vec<Draft> {
-        hub.ring()
-            .iter()
-            .map(|record| record.draft().clone())
-            .filter(|draft| draft.message == "a run of nested draw failures ended")
-            .collect()
+        with_message(hub, "a run of nested draw failures ended")
     }
 
     /// The drafts of `hub` logged at warn with `message`.
     fn warned(hub: &Hub, message: &str) -> Vec<Draft> {
-        hub.ring()
-            .iter()
-            .map(|record| record.draft().clone())
-            .filter(|draft| draft.level == Level::Warn && draft.message == message)
-            .collect()
+        at_level_with(hub, Level::Warn, message)
     }
 
     /// Drawing on a session's event loop, with its failures on `clock`.
