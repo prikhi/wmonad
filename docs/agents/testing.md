@@ -59,8 +59,8 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
 - A test never sleeps or reads the clock to wait for something: use the
   fake clock. Test timed production code, such as the step timer, through
   the real clock only where nothing can race it. A step that never ends
-  is such a case, bounded by the test's own deadline. A wait that only
-  real time can end takes the test's own deadline on the real clock.
+  is such a case. A wait that only real time can end takes the test's own
+  deadline. A test reads the real clock for nothing else.
 - Randomness in a test comes from the seeded generator.
 - Assert an order only where the code guarantees one. A hash map's or
   hash set's iteration, readiness order and concurrent arrivals have
