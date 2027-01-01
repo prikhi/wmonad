@@ -374,7 +374,12 @@ coverage:
     #!/usr/bin/env bash
     set -euo pipefail
     mkdir -p coverage
-    cargo llvm-cov nextest --workspace --locked --summary-only --output-path coverage/rust.txt
+    # Continuous mode keeps the counters of a child a test ends with a
+    # signal, such as a fake WM the compositor ends with SIGTERM. A child
+    # signaled while it still creates its profile leaves a partial file,
+    # which the merge skips, as it would fail the whole run: such a child
+    # has run almost nothing. cargo-llvm-cov warns for each file skipped.
+    cargo llvm-cov --continuous-mode --failure-mode all nextest --workspace --locked --summary-only --output-path coverage/rust.txt
     # A program that a test starts, such as `wmonad version`, reads no
     # earlier tix file: reading one writes a warning to its stderr, which
     # the tests check.
