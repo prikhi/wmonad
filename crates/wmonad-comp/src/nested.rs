@@ -157,7 +157,7 @@ pub fn run(
                 frames.next();
             }
             WinitEvent::CloseRequested => state.comp.loop_signal.stop(),
-            WinitEvent::Focus(false) => state.comp.release_held_keys(InputTime::now()),
+            WinitEvent::Focus(false) => state.comp.release_held_keys(focus_lost_time()),
             WinitEvent::Focus(true) => {}
         })
         .map_err(|e| BackendError::EventLoop(e.error))?;
@@ -167,6 +167,16 @@ pub fn run(
     drop(served);
     run_result?;
     Ok(())
+}
+
+/// The time of a focus loss, as Smithay's input time, until it
+/// moves onto the compositor's clock with #56.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "real time: Smithay's InputTime::now, which moves onto the compositor's clock with #56"
+)]
+fn focus_lost_time() -> InputTime {
+    InputTime::now()
 }
 
 /// End every open run of draw failures, then return the run's result,
@@ -362,7 +372,7 @@ fn redraw(
     comp: &mut Comp,
 ) {
     drawing.begin_frame();
-    let began = comp.started.elapsed();
+    let began = comp.time_clock.mono();
     // The back buffer's age lets the tracker draw only what changed since
     // that buffer was shown; 0, as when it is unknown, draws everything.
     let age = if drawing.bound {
@@ -404,7 +414,7 @@ fn redraw(
     };
     // A frame with nothing new shows what is already on screen.
     let presented = shown || matches!(drawn, Ok(None));
-    let elapsed = comp.started.elapsed();
+    let elapsed = comp.time_clock.mono();
     trace!(
         took_us = u64::try_from(elapsed.saturating_sub(began).as_micros()).unwrap_or(u64::MAX),
         shown, "drew the nested output"

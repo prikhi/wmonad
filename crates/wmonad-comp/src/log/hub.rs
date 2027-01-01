@@ -16,7 +16,7 @@ use std::ops::{Deref, DerefMut};
 use std::panic::{self, PanicHookInfo};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
@@ -26,7 +26,7 @@ use super::follow::{self, Follow, Follower};
 use super::record::{Draft, Level, Location, LogRecord, Process, Target, Value};
 use super::sink::{Item, Mailbox, QueueCaps, Shared, Sink, SinkThread, lock};
 
-use crate::clock::Clock;
+use crate::clock::{Clock, RealDeadline};
 
 /// The ring keeps at most this many records.
 pub const RING_RECORDS: usize = 10_000;
@@ -215,14 +215,13 @@ pub struct FlushTicket {
 
 impl FlushTicket {
     /// Wait until every sink wrote the records it was given before the
-    /// ticket, or `timeout` passed. A sink's own thread does not wait for
+    /// ticket, or `deadline` passed. A sink's own thread does not wait for
     /// itself.
     ///
     /// # Errors
     ///
-    /// Fails when `timeout` passed first.
-    pub fn wait(self, timeout: Duration) -> Result<(), FlushTimedOut> {
-        let deadline = Instant::now() + timeout;
+    /// Fails when `deadline` passed first.
+    pub fn wait(self, deadline: RealDeadline) -> Result<(), FlushTimedOut> {
         let mut done = true;
         for (shared, target) in &self.targets {
             if !shared.is_current_thread() {
@@ -516,7 +515,7 @@ impl Hub {
     ///
     /// Fails when `timeout` passed first.
     pub fn flush(&self, timeout: Duration) -> Result<(), FlushTimedOut> {
-        self.flush_ticket().wait(timeout)
+        self.flush_ticket().wait(RealDeadline::after(timeout))
     }
 
     /// Stop taking records into sinks and followers, let each write what it
@@ -539,7 +538,7 @@ impl Hub {
             drop(state);
             (threads, followers)
         };
-        let deadline = Instant::now() + timeout;
+        let deadline = RealDeadline::after(timeout);
         for thread in &threads {
             thread.shared.close();
         }
@@ -572,12 +571,12 @@ impl Hub {
         if HOLDING.with(Cell::get) == self.address() {
             return;
         }
-        let deadline = Instant::now() + PANIC_LOCK_WAIT;
+        let deadline = RealDeadline::after(PANIC_LOCK_WAIT);
         loop {
             let guard = match self.state.try_lock() {
                 Ok(guard) => guard,
                 Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-                Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                Err(TryLockError::WouldBlock) if !deadline.passed() => {
                     thread::yield_now();
                     continue;
                 }

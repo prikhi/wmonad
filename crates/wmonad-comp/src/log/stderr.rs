@@ -40,7 +40,7 @@ pub fn zone_or_utc(found: Result<TimeZone, jiff::Error>) -> (TimeZone, Option<St
 #[must_use]
 #[expect(
     clippy::disallowed_methods,
-    reason = "the log hub's stderr sink owns stderr"
+    reason = "console output: the log hub's stderr sink owns stderr"
 )]
 pub(super) fn stderr_is_terminal() -> bool {
     io::stderr().is_terminal()
@@ -51,7 +51,7 @@ impl StderrSink<io::Stderr> {
     #[must_use]
     #[expect(
         clippy::disallowed_methods,
-        reason = "the log hub's stderr sink owns stderr"
+        reason = "console output: the log hub's stderr sink owns stderr"
     )]
     pub fn stderr(color: bool, zone: TimeZone) -> Self {
         Self::new(io::stderr(), color, zone)

@@ -514,7 +514,10 @@ impl Comp {
                 output,
             },
             Arc::clone(&clock),
-            random_seed,
+            {
+                let seed_clock = Arc::clone(&clock);
+                move || random_seed(&*seed_clock)
+            },
             move |report, session: &mut Session| match report {
                 Supervised::Joined(joined) => {
                     session

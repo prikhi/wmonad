@@ -11,7 +11,7 @@ use std::io::{self, Write};
 /// Fails when stdout cannot be written.
 #[expect(
     clippy::disallowed_methods,
-    reason = "the mutation tally is xtask's output"
+    reason = "console output: the mutation tally is xtask's output"
 )]
 pub(crate) fn tally(text: &str) -> io::Result<()> {
     io::stdout().write_all(text.as_bytes())
@@ -25,7 +25,7 @@ pub(crate) fn tally(text: &str) -> io::Result<()> {
 /// Fails when stdout cannot be written.
 #[expect(
     clippy::disallowed_methods,
-    reason = "a question's answer is xtask's output"
+    reason = "console output: a question's answer is xtask's output"
 )]
 pub(crate) fn answer(text: &str) -> io::Result<()> {
     io::stdout().write_all(text.as_bytes())

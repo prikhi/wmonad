@@ -15,7 +15,7 @@ use wmonad_comp::log::push_escape;
 /// Fails when stdout cannot be written.
 #[expect(
     clippy::disallowed_methods,
-    reason = "the version line and the help are the compositor's output"
+    reason = "console output: the version line and the help are the compositor's output"
 )]
 pub(crate) fn show_line(text: &str) -> io::Result<()> {
     let mut out = io::stdout().lock();
@@ -27,7 +27,7 @@ pub(crate) fn show_line(text: &str) -> io::Result<()> {
 /// the color of `wmonad log`'s text.
 #[expect(
     clippy::disallowed_methods,
-    reason = "the session log is the output of wmonad log"
+    reason = "console output: the session log is the output of wmonad log"
 )]
 pub(crate) fn with_stdout<T>(write: impl FnOnce(&mut io::StdoutLock<'static>, bool) -> T) -> T {
     let stdout = io::stdout();
@@ -41,7 +41,7 @@ pub(crate) fn with_stdout<T>(write: impl FnOnce(&mut io::StdoutLock<'static>, bo
 /// other than a newline or a tab shows as an escape (see [`escaped`]).
 #[expect(
     clippy::disallowed_methods,
-    reason = "a refused command line and wmonad log's errors and notes are their output"
+    reason = "console output: a refused command line and wmonad log's errors and notes are their output"
 )]
 pub(crate) fn show_error(text: &str) {
     let mut err = io::stderr().lock();

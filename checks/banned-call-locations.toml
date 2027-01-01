@@ -1,0 +1,33 @@
+# Files allowed to make an exception to a banned call.
+# `xtask check banned-call-locations` reads this file. Each ban names
+# the files that may carry an `#[expect]` of the disallowed-methods
+# lint for it, each with its reason, whose reason starts with the
+# ban's name. `clippy.toml` names the method paths the ban covers,
+# with a reason naming the ban. Add a file only in the pull request
+# that makes the exception, with its reason, and remove it when the
+# exception goes.
+
+[[ban]]
+name = "console output"
+files = [
+    { path = "crates/check-engine/src/console.rs", reason = "the check engine's console module, which prints its reports for a person" },
+    { path = "crates/wmonad-comp/src/log/stderr.rs", reason = "the log hub's stderr sink, the only other writer to stdout or stderr" },
+    { path = "crates/wmonad-compositor/src/console.rs", reason = "the compositor binary's console module" },
+    { path = "crates/xtask/src/console.rs", reason = "xtask's console module, which prints its reports for a person" },
+]
+
+[[ban]]
+name = "real time"
+files = [
+    { path = "crates/wmonad-comp/src/clock.rs", reason = "the one home for real time: the real read happens here" },
+    { path = "crates/wmonad-comp/src/headless.rs", reason = "Smithay's InputTime::now, which moves onto the compositor's clock with #56" },
+    { path = "crates/wmonad-comp/src/nested.rs", reason = "Smithay's InputTime::now, which moves onto the compositor's clock with #56" },
+    { path = "crates/wmonad-comp/src/protocols/presentation.rs", reason = "Smithay's Clock::now, which moves onto the compositor's clock with #56" },
+    { path = "crates/wmonad-comp/src/protocols/seat.rs", reason = "Smithay's InputTime::now, which moves onto the compositor's clock with #56" },
+    { path = "crates/wmonad-compositor/tests/frames.rs", reason = "until #56, compares with Smithay's presentation times on CLOCK_MONOTONIC" },
+    { path = "crates/xtask/src/checks/budget.rs", reason = "xtask's one budget timer, which does not depend on wmonad-comp" },
+]
+
+[[ban]]
+name = "sleep"
+files = []

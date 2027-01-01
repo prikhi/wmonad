@@ -212,6 +212,18 @@ fn env(state: &Path) -> LogEnv {
     }
 }
 
+/// Show the latest log at a fixed clock, `wall0()` plus 12 minutes, as
+/// `run` uses for `show`.
+#[track_caller]
+fn latest(
+    query: &Query,
+    env: &LogEnv,
+    terminal: bool,
+    out: &mut impl Write,
+) -> Result<Vec<String>, LatestError> {
+    show_latest(query, env, terminal, out, &FakeClock::at(at(12)))
+}
+
 #[test]
 fn the_latest_log_shows_with_a_note_on_its_unreadable_lines() {
     let state = tempfile::tempdir().unwrap();
@@ -219,7 +231,7 @@ fn the_latest_log_shows_with_a_note_on_its_unreadable_lines() {
     let mut out = Vec::new();
     let notes = assert_ok!(
         "the latest log shown",
-        show_latest(&Query::default(), &env(state.path()), false, &mut out)
+        latest(&Query::default(), &env(state.path()), false, &mut out)
     );
     assert_eq!(
         String::from_utf8(out).unwrap(),
@@ -247,7 +259,7 @@ fn one_unreadable_line_is_named_alone() {
     write_session_log(state.path(), &contents);
     let notes = assert_ok!(
         "the latest log shown",
-        show_latest(
+        latest(
             &Query::default(),
             &env(state.path()),
             false,
@@ -269,7 +281,7 @@ fn a_terminal_gets_color_unless_no_color_is_set() {
     let mut colored = Vec::new();
     assert_ok!(
         "the log shown to a terminal",
-        show_latest(&Query::default(), &env(state.path()), true, &mut colored)
+        latest(&Query::default(), &env(state.path()), true, &mut colored)
     );
     assert!(colored.contains(&0x1b), "no escape in {colored:?}");
     let plain_env = LogEnv {
@@ -279,7 +291,7 @@ fn a_terminal_gets_color_unless_no_color_is_set() {
     let mut plain = Vec::new();
     assert_ok!(
         "the log shown to a terminal with NO_COLOR",
-        show_latest(&Query::default(), &plain_env, true, &mut plain)
+        latest(&Query::default(), &plain_env, true, &mut plain)
     );
     assert!(!plain.contains(&0x1b), "an escape in {plain:?}");
 }
@@ -294,7 +306,7 @@ fn a_utc_fallback_is_noted() {
     };
     let notes = assert_ok!(
         "an empty log shown in UTC",
-        show_latest(&Query::default(), &utc, false, &mut Vec::new())
+        latest(&Query::default(), &utc, false, &mut Vec::new())
     );
     assert_eq!(
         notes,
@@ -307,7 +319,7 @@ fn a_missing_log_names_where_it_looked() {
     let state = tempfile::tempdir().unwrap();
     let err = assert_matches!(
         "the latest log of a state folder with none",
-        show_latest(&Query::default(), &env(state.path()), false, &mut Vec::new()),
+        latest(&Query::default(), &env(state.path()), false, &mut Vec::new()),
         Err(err @ LatestError::Missing(_)) => err
     );
     assert_contains!(
@@ -324,7 +336,7 @@ fn a_log_that_cannot_be_read_names_its_path() {
     std::fs::create_dir_all(session_log_file(state.path())).unwrap();
     let err = assert_matches!(
         "the latest log when it is a folder",
-        show_latest(&Query::default(), &env(state.path()), false, &mut Vec::new()),
+        latest(&Query::default(), &env(state.path()), false, &mut Vec::new()),
         Err(err @ LatestError::Read { .. }) => err
     );
     assert_contains!("the error", "cannot read ", &err.to_string());
@@ -335,7 +347,7 @@ fn a_log_that_cannot_be_read_names_its_path() {
 fn no_state_folder_is_refused() {
     assert_matches!(
         "the latest log with no state folder",
-        show_latest(
+        latest(
             &Query::default(),
             &LogEnv::default(),
             false,
@@ -364,7 +376,7 @@ fn a_closed_pipe_ends_the_output_quietly_and_another_write_error_fails() {
     write_session_log(state.path(), &file());
     let notes = assert_ok!(
         "the latest log shown to a closed pipe",
-        show_latest(
+        latest(
             &Query::default(),
             &env(state.path()),
             false,
@@ -374,7 +386,7 @@ fn a_closed_pipe_ends_the_output_quietly_and_another_write_error_fails() {
     assert_eq!(notes, Vec::<String>::new());
     assert_matches!(
         "the latest log shown to a full disk",
-        show_latest(
+        latest(
             &Query::default(),
             &env(state.path()),
             false,

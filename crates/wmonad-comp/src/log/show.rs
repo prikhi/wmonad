@@ -17,6 +17,7 @@ use super::jsonl::{LATEST, log_dir};
 use super::read::{Stored, read_line};
 use super::start::LogEnv;
 use super::stderr::use_color;
+use crate::clock::Clock;
 
 /// Which records to show, and how.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -256,6 +257,7 @@ pub fn show_latest(
     env: &LogEnv,
     out_is_terminal: bool,
     out: &mut impl Write,
+    clock: &dyn Clock,
 ) -> Result<Vec<String>, LatestError> {
     let path = latest_log(env.xdg_state_home.as_deref(), env.home.as_deref())?;
     let file = match File::open(&path) {
@@ -274,7 +276,7 @@ pub fn show_latest(
         .iter()
         .map(|note| format!("{note}; wmonad log shows UTC too"))
         .collect();
-    match show(BufReader::new(file), query, Timestamp::now(), &style, out) {
+    match show(BufReader::new(file), query, clock.wall(), &style, out) {
         Ok(shown) => notes.extend(left_out(&path, shown)),
         Err(ShowError::Write(err)) if err.kind() == io::ErrorKind::BrokenPipe => {}
         Err(ShowError::Write(err)) => return Err(LatestError::Write(err)),

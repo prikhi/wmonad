@@ -31,7 +31,7 @@ use wmonad_comp::log::{
 use wmonad_proto::generated::log::{Level as WireLevel, LogBatch, LogFilterSet, Threshold};
 use wmonad_proto::generated::session::ManageStart;
 use wmonad_proto::generated::version::{MAJOR, MINOR};
-use wmonad_test_support::clock::FakeClock;
+use wmonad_test_support::clock::{FakeClock, RealDeadline};
 use wmonad_test_support::control::{Control, Fixture, ROUNDS, WatchedRuntime, follower_lines};
 use wmonad_test_support::fs::{make_dir, mode};
 use wmonad_test_support::keys::{LEFT_META, Q};
@@ -510,8 +510,8 @@ fn waits_a_client_that_writes_without_pause_cannot_hold_the_loop() {
         .expect("a write timeout");
     let writer = std::thread::spawn(move || {
         let batch = "{\"request\":\"version\"}\n".repeat(256);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while std::time::Instant::now() < deadline {
+        let deadline = RealDeadline::after(std::time::Duration::from_secs(10));
+        while !deadline.passed() {
             match stream.write_all(batch.as_bytes()) {
                 Ok(()) => {}
                 Err(err)
@@ -556,7 +556,7 @@ fn waits_a_client_that_writes_blank_lines_without_pause_lets_the_loop_turn() {
     // The writers stop once the loop has turned, or at the test's own
     // deadline, after which the count below fails.
     let stop = Arc::new(AtomicBool::new(false));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = RealDeadline::after(std::time::Duration::from_secs(10));
     // Several writers keep the socket full, so a read never finds it empty.
     let blank_writers: Vec<_> = (0..4)
         .map(|_| {
@@ -564,7 +564,7 @@ fn waits_a_client_that_writes_blank_lines_without_pause_lets_the_loop_turn() {
             let stop = Arc::clone(&stop);
             std::thread::spawn(move || {
                 let blanks = "\n".repeat(64 * 1024);
-                while !stop.load(Ordering::Relaxed) && std::time::Instant::now() < deadline {
+                while !stop.load(Ordering::Relaxed) && !deadline.passed() {
                     writer
                         .write_all(blanks.as_bytes())
                         .expect("write blank lines");
