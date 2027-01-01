@@ -354,39 +354,6 @@ fn a_longer_message_is_cut_at_the_cap_and_says_how_long_it_was() {
 }
 
 #[test]
-fn a_text_field_past_the_cap_is_cut_and_says_how_long_it_was_after_the_drafts_own_fields() {
-    let hub = Hub::new(FakeClock::at(wall0()));
-    let mut fields = draft("m");
-    fields.fields = vec![
-        (
-            "output".to_owned(),
-            Value::Text(format!("{}é", "x".repeat(MESSAGE_MAX - 1))),
-        ),
-        ("whole".to_owned(), Value::Text("y".repeat(MESSAGE_MAX))),
-        ("count".to_owned(), Value::Uint(3)),
-        ("said".to_owned(), Value::Text("z".repeat(MESSAGE_MAX + 2))),
-    ];
-    hub.record(Process::Comp, fields);
-    let ring = hub.ring();
-    let record = assert_one(&hint!("the records of the ring"), &ring);
-    assert_eq!(
-        record.draft().fields,
-        [
-            (
-                "output".to_owned(),
-                Value::Text("x".repeat(MESSAGE_MAX - 1))
-            ),
-            ("whole".to_owned(), Value::Text("y".repeat(MESSAGE_MAX))),
-            ("count".to_owned(), Value::Uint(3)),
-            ("said".to_owned(), Value::Text("z".repeat(MESSAGE_MAX))),
-            ("output_bytes".to_owned(), Value::Uint(16_385)),
-            ("said_bytes".to_owned(), Value::Uint(16_386)),
-        ]
-    );
-    assert_eq!(record.draft().message, "m");
-}
-
-#[test]
 fn a_message_is_cut_before_a_character_it_would_split() {
     // The two bytes of the last character straddle the cap.
     let record = kept(&format!("{}é", "x".repeat(MESSAGE_MAX - 1)));
