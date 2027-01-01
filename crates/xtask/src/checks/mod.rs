@@ -9,6 +9,7 @@ pub(crate) mod agent_files;
 pub(crate) mod ast_grep;
 pub(crate) mod banned_call_locations;
 pub(crate) mod budget;
+pub(crate) mod c_bindings;
 pub(crate) mod changelog;
 pub(crate) mod commit_msg;
 pub(crate) mod core_reexports;
@@ -202,6 +203,18 @@ pub(crate) const REGISTRY: &[Entry] = &[
                 "a full run takes 26 s of cargo-geiger, and CI reads reports that Nix builds once",
             ),
             check: |input, base| refusals(unsafe_crates::run(input, base)),
+        },
+    },
+    Entry {
+        name: "c-bindings",
+        description: "no C binding outside wmonad-backend's allowed set",
+        rules: section("docs/agents/rust.md", "Rules"),
+        options: &[],
+        kind: Kind::Tree {
+            hook: Hook::On(takes(
+                r"^(Cargo\.toml|Cargo\.lock|crates/[^/]+/Cargo\.toml|checks/c-bindings\.toml)$",
+            )),
+            check: |input, base| refusals(c_bindings::run(input, base)),
         },
     },
     Entry {
@@ -498,6 +511,13 @@ mod tests {
             "crates/check-engine-test-support/src/lib.rs",
             false,
         ),
+        ("c-bindings", "Cargo.toml", true),
+        ("c-bindings", "Cargo.lock", true),
+        ("c-bindings", "crates/wmonad-comp/Cargo.toml", true),
+        ("c-bindings", "checks/c-bindings.toml", true),
+        ("c-bindings", "crates/wmonad-comp/src/lib.rs", false),
+        ("c-bindings", "checks/unsafe-crates.toml", false),
+        ("c-bindings", "docs/agents/rust.md", false),
         ("hooks-file", "nix/checks.json.orig", false),
     ];
 
