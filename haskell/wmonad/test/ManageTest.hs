@@ -698,10 +698,6 @@ standInsAddUp = do
             , stoodIn opening leftBy squareSlot
             , stoodIn opening rightBy rightSlot
             ]
-  where
-    isDiagnostic = \case
-        S.CommandDiagnostic _ -> True
-        _ -> False
 
 {- | The square throws, so the step runs again with tall, and the crowded
 borders throw in that run: the step runs a third time, with the default
@@ -727,10 +723,6 @@ standInRunFailsElsewhere = do
                ]
     -- Every window opened, placed with both stand-ins in place.
     [c | c <- S.manageFinishCommands finish, not (isDiagnostic c)] @?= coreCommands (withStandIns [squareSlot, ChoiceSlot BordersChoice] config) (placedOne <> openings [2 .. 11])
-  where
-    isDiagnostic = \case
-        S.CommandDiagnostic _ -> True
-        _ -> False
 
 messageThrowsToo :: Assertion
 messageThrowsToo =
@@ -1125,6 +1117,12 @@ says text = mapM_ (\fragment -> assertContains "the diagnostic's text" (Text.unp
 diagnosticsIn :: S.ManageFinish -> [Diagnostic]
 diagnosticsIn finish = [d | S.CommandDiagnostic d <- S.manageFinishCommands finish]
 
+-- | Whether an answer's command is a diagnostic, not a command for the windows.
+isDiagnostic :: S.Command -> Bool
+isDiagnostic = \case
+    S.CommandDiagnostic _ -> True
+    _ -> False
+
 -- | The code and subject of each answer's diagnostics, an answer at a time.
 answerDiagnostics :: [Sent] -> [[(D.Code, Maybe Text.Text)]]
 answerDiagnostics sent = [map (D.diagnosticCode &&& D.diagnosticSubject) (diagnosticsIn finish) | Finish finish <- sent]
@@ -1200,10 +1198,6 @@ faultBudgetPerSubject = do
     finish <- assertMatch "the answers sent" (matching "an answer last" (\case [] -> Nothing; answers -> Just (last answers))) [f | Finish f <- sent]
     [c | c <- S.manageFinishCommands finish, not (isDiagnostic c)] @?= coreCommands (withStandIns [ChoiceSlot BordersChoice, ChoiceSlot FocusStyleChoice] config) (placedOne <> openings [2 .. 11] <> later)
     map (D.diagnosticCode &&& D.diagnosticSubject) (diagnosticsIn finish) @?= [(CodeStepThrew, Just "the focus style choice \"enter\"")]
-  where
-    isDiagnostic = \case
-        S.CommandDiagnostic _ -> True
-        _ -> False
 
 {- | The square throws on @DP-1@'s tag until its budget is spent there.
 Then tall places that tag's windows, and the square's code does not run
@@ -1508,10 +1502,6 @@ pastBudgetStocksAll = do
     [c | c <- S.manageFinishCommands first, not (isDiagnostic c)] @?= coreCommands (placeStandIns EveryStandIn config) placedTwo
     diagnosticsIn second @?= [stoodInThrew "a window's opening" bordersBy (ChoiceSlot BordersChoice) smartSubject "ThrownWhenForced", faultBudgetSpent bordersBy (ChoiceSlot BordersChoice) smartSubject Threw once]
     [c | c <- S.manageFinishCommands second, not (isDiagnostic c)] @?= coreCommands (withStandIns [squareSlot, ChoiceSlot BordersChoice] config) (placedTwo <> openings [3])
-  where
-    isDiagnostic = \case
-        S.CommandDiagnostic _ -> True
-        _ -> False
 
 {- | Under load the stock tall layout passes its budget at the second
 window, and passes it again in the step's attempt with the stock config.
@@ -1530,10 +1520,6 @@ stockAttemptPastBudget = do
     finish <- assertMatch "the answers sent" (matching "one answer" (\case [answer] -> Just answer; _ -> Nothing)) [f | Finish f <- sent]
     diagnosticsIn finish @?= [stoodInOverBudget "a window's opening" tallBy squareSlot (budgetOf 1000), stepOverBudget "a window's opening" Nothing (budgetOf 1000)]
     [c | c <- S.manageFinishCommands finish, not (isDiagnostic c)] @?= coreCommands config placedOne
-  where
-    isDiagnostic = \case
-        S.CommandDiagnostic _ -> True
-        _ -> False
 
 {- | Borders that pass the budget once a second window shares the screen:
 each opening after the first runs past the budget, runs again with the
