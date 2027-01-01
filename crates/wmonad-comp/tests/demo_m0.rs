@@ -28,7 +28,7 @@ use wmonad_test_support::client::{Client, start_program};
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::{Control, Fixture};
 use wmonad_test_support::keys::{LEFT_META, Q, chord};
-use wmonad_test_support::log::{capturing, fields_of};
+use wmonad_test_support::log::{capturing, field, fields_of};
 use wmonad_test_support::process::cleared_command;
 use wmonad_test_support::socket::short_temp_dir;
 use wmonad_test_support::turns::until_filled;
@@ -89,18 +89,6 @@ fn gave_up(hub: &Hub) -> Vec<wmonad_comp::log::Draft> {
         .map(|record| record.draft().clone())
         .filter(|draft| draft.message.contains("no WM is left"))
         .collect()
-}
-
-/// The text field `name` of `draft`, if it has one.
-fn field_of(draft: &wmonad_comp::log::Draft, name: &str) -> Option<String> {
-    for (key, value) in &draft.fields {
-        if key == name
-            && let Value::Text(text) = value
-        {
-            return Some(text.clone());
-        }
-    }
-    None
 }
 
 #[test]
@@ -193,8 +181,8 @@ fn waits_settled_replies_once_a_restart_s_wm_cannot_start_and_the_supervisor_giv
         );
         assert_contains!("the gave-up line", "wmonad log", &gave_up[0].message);
         assert_eq!(
-            field_of(&gave_up[0], "chord").as_deref(),
-            Some("super+q"),
+            field(&gave_up[0], "chord"),
+            Some(&Value::Text("super+q".to_owned())),
             "the gave-up line's chord field"
         );
     });
@@ -230,8 +218,8 @@ fn waits_the_gave_up_line_names_the_alt_restart_chord_and_the_log() {
         assert_eq!(gave_up.len(), 1, "the supervisor gave up");
         assert_contains!("the gave-up line", "wmonad log", &gave_up[0].message);
         assert_eq!(
-            field_of(&gave_up[0], "chord").as_deref(),
-            Some("alt+q"),
+            field(&gave_up[0], "chord"),
+            Some(&Value::Text("alt+q".to_owned())),
             "the gave-up line's chord field"
         );
     });
@@ -259,7 +247,7 @@ fn waits_the_gave_up_line_with_no_restart_chord_names_the_session_restart() {
             &gave_up[0].message
         );
         assert_contains!("the gave-up line", "wmonad log", &gave_up[0].message);
-        assert_eq!(field_of(&gave_up[0], "chord"), None, "no chord field");
+        assert_eq!(field(&gave_up[0], "chord"), None, "no chord field");
     });
 }
 

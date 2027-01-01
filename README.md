@@ -3,9 +3,10 @@
 A tiling window manager for Wayland, configured in Haskell.
 
 wmonad is for people who like xmonad and want to move to Wayland without
-giving up a config written in a real programming language. In the design,
-your config is a Haskell program, and mod+q reloads it without closing a
-window. A config that crashes rolls back to the last one that worked.
+giving up a config written in a real programming language. Your config is
+a Haskell program, and mod+q rebuilds and reloads it without closing a
+window. In the design, a config that crashes rolls back to the last one
+that worked.
 
 ## Status
 
@@ -36,8 +37,8 @@ The roadmap is the project's GitHub milestones.
 - **Predictable first.** The first builds draw a focus border only.
   Animations, blur, shadows and gaps are not a priority, but nothing in
   the design rules them out.
-- **Open to inspection.** `wmonad log` will show what the compositor and
-  your config did, and a recorded session can be replayed to find a bug.
+- **Open to inspection.** `wmonad log` shows what the compositor and your
+  config did. Replaying a recorded session to find a bug is still design.
 
 ## How it works
 
@@ -55,8 +56,8 @@ flowchart LR
 ```
 
 - **The compositor** (Rust, built on [Smithay]) owns the screen, input,
-  your windows, and XWayland, which runs X11 apps such as Steam and most
-  games. It runs for the whole session.
+  your windows, and, in the design, XWayland, which runs X11 apps such as
+  Steam and most games. It runs for the whole session.
 - **The window manager** (Haskell) is your compiled config: pure code that
   turns events into layout decisions. The compositor restarts it on
   mod+q, after a crash, or when it stops answering.
