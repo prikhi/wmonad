@@ -965,9 +965,11 @@ fn waits_wm_stderr_of_a_supervised_wm_reaches_the_hub() {
         .supervise_wm(FakeWmProgram::writes("", "it broke\n", 1).command());
     until_filled("the WM's stderr line in the hub", &mut None, |got| {
         fixture.headless.dispatch().expect("dispatch");
-        if hub.ring().iter().any(|record| {
-            record.draft().target.as_str() == "wm.stderr" && record.draft().message == "it broke"
-        }) {
+        let ring = hub.ring();
+        if with_message(&ring, "it broke")
+            .iter()
+            .any(|draft| draft.target.as_str() == "wm.stderr")
+        {
             *got = Some(());
         }
     });
