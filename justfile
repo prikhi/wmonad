@@ -10,9 +10,8 @@ default:
 # check`: rule files, prose, doc snippets and the rest), and the checks'
 # own tests and mutation runs for what the branch changes (pre-push). The
 # registry's run has a time budget of its own, the other steps that always
-# run share one, and each step that runs only for some branches has its
-# own, the mutation run's growing with the mutants in the diff
-# (checks/test-budgets.toml).
+# run share one, and the lint settings' run has its own
+# (checks/test-budgets.toml). The mutation run has none here; CI's does.
 check-fast:
     cargo run -q --locked -p xtask -- budget check-fast -- just _check-fast
     cargo run -q --locked -p xtask -- budget checks -- cargo run -q --locked -p xtask -- check --base origin/master
@@ -72,10 +71,10 @@ _mutants-xtask:
             packages+=(-p "$crate")
             tests+=(--test-package "$crate")
         done
-        # The budget grows with the mutants in the diff (checks/test-budgets.toml).
-        count=$(cargo mutants "${packages[@]}" --in-diff "$diff" --list | wc -l)
-        cargo run -q --locked -p xtask -- budget mutants --units "$count" -- \
-            cargo mutants "${packages[@]}" "${tests[@]}" --test-tool nextest --in-diff "$diff" --jobs "$(( jobs > 0 ? jobs : 1 ))"
+        # No time budget here: on a machine that other lanes share, the
+        # run's time follows their load. CI's run of the same mutants has
+        # one (checks/test-budgets.toml).
+        cargo mutants "${packages[@]}" "${tests[@]}" --test-tool nextest --in-diff "$diff" --jobs "$(( jobs > 0 ? jobs : 1 ))"
     fi
 
 # Everything CI runs on master: the flake checks and every mutant.
@@ -211,8 +210,9 @@ bench-compare BASE:
     # 23-27% with code elsewhere in its binary, and under 1% built this
     # way (#587). The standard library comes precompiled, so its code is
     # not aligned. Release builds keep their normal layout. The branch
-    # builds into its own folder beside BASE's, so `just bench` keeps its
-    # normal build.
+    # builds into a folder of this worktree's own git folder, so `just
+    # bench` keeps its normal build, and no other worktree's newer build
+    # can pass as this one's: cargo judges freshness by mtimes.
     export RUSTFLAGS='-C llvm-args=-align-all-functions=6 -C llvm-args=-align-all-nofallthru-blocks=6'
     # Each tree's Rust bench binaries, as "NAME PATH" lines in
     # $out/rust-SIDE: cargo names each one it builds on a line
@@ -227,7 +227,7 @@ bench-compare BASE:
         sed -n 's|^ *Executable benches/\(.*\)\.rs (\(.*\))$|\1 \2|p' "$out/build-$1.log" >"$out/rust-$1"
     }
     (cd "$tree" && CARGO_TARGET_DIR=$out/target binaries base)
-    CARGO_TARGET_DIR=$out/target-branch binaries branch
+    CARGO_TARGET_DIR=$(git rev-parse --absolute-git-dir)/compare-branch binaries branch
     # tango exits 1 when a benchmark is slower, marked `*`, and also when
     # it fails, such as when a benchmark panics or BASE has no tango
     # benchmarks. A failure prints an `Error:` line on stderr, as a Rust
