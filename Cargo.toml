@@ -110,8 +110,9 @@ verbose_file_reads = "warn"
 # code in one crate moved other functions between units and changed what
 # was inlined, so benchmark rows swung with unrelated code and the codec
 # ran up to half as fast. Fat LTO also inlines across crates: the decoders
-# ran faster than with one unit alone or with thin LTO. It costs about
-# 25 s more on a clean release build; dev and test builds are untouched.
+# ran faster than with one unit alone or with thin LTO. A clean release
+# build takes about 34 s more than with the default; dev and test builds
+# are untouched.
 [profile.release]
 codegen-units = 1
 lto = "fat"
