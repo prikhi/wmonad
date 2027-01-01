@@ -640,32 +640,58 @@ fn waits_binary_connect_waiting_returns_a_client_of_a_compositor_that_answers() 
     let mut binary = Binary::spawn("/bin/sh", |command| {
         command.args(["-c", "exec sleep 60"]);
     });
-    let dir = short_temp_dir();
-    let path = dir.path().join("wayland.sock");
-    let listener = assert_ok!("the listening socket", listen_at(&path));
-    let stop = Arc::new(AtomicBool::new(false));
-    let serving = Arc::clone(&stop);
-    // A headless compositor on a thread of its own answers the one client
-    // the socket takes, until the test is done with it.
-    let server = std::thread::spawn(move || {
-        let mut headless = Headless::new(1).expect("a headless compositor");
-        let (stream, _) = listener.accept().expect("the client's connection");
-        let _inserted = headless.insert_client(stream).expect("the client taken");
-        while !serving.load(Ordering::SeqCst) {
-            headless.dispatch().expect("the compositor's dispatch");
-        }
-    });
+    let peer = HeadlessPeer::start();
     let client = binary.connect_waiting(
-        &path,
+        &peer.path,
         Duration::from_secs(10),
         Duration::from_secs(1),
         String::new,
     );
     let (_, version) = client.seen().global("wl_compositor");
-    stop.store(true, Ordering::SeqCst);
+    peer.stop();
     drop(client);
-    server.join().expect("the server ran");
     assert!(version > 0, "the wl_compositor global's version: {version}");
+}
+
+/// A headless compositor on a thread of its own that answers the one
+/// client its Wayland socket takes, until the test stops it.
+struct HeadlessPeer {
+    /// The scratch folder, kept so that the socket's path stays.
+    _dir: TempDir,
+    /// Its Wayland socket.
+    path: PathBuf,
+    stop: Arc<AtomicBool>,
+    server: JoinHandle<()>,
+}
+
+impl HeadlessPeer {
+    fn start() -> Self {
+        let dir = short_temp_dir();
+        let path = dir.path().join("wayland.sock");
+        let listener = assert_ok!("the listening socket", listen_at(&path));
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
+        let server = std::thread::spawn(move || {
+            let mut headless = assert_ok!("a headless compositor", Headless::new(1));
+            let (stream, _) = assert_ok!("the client's connection", listener.accept());
+            let _inserted = assert_ok!("the client taken", headless.insert_client(stream));
+            while !stopped.load(Ordering::SeqCst) {
+                assert_ok!("the compositor's dispatch", headless.dispatch());
+            }
+        });
+        Self {
+            _dir: dir,
+            path,
+            stop,
+            server,
+        }
+    }
+
+    /// Stop answering, and wait for its thread to end.
+    fn stop(self) {
+        self.stop.store(true, Ordering::SeqCst);
+        assert_ok!("the server's thread", self.server.join());
+    }
 }
 
 #[test]
