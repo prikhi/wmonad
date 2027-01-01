@@ -240,7 +240,9 @@ fn untracked_rust(dir: &Path) -> Result<Vec<String>, GitError> {
 /// # Errors
 ///
 /// Fails on an `SF:`, `DA:` or `end_of_record` that does not parse,
-/// or on a `DA:` outside a file record. The error names its line.
+/// on a `DA:` outside a file record, or on a file record that the
+/// report ends without closing with `end_of_record`. The error
+/// names its line. An unclosed record's error names its `SF:` line.
 pub(crate) fn parse_lcov(text: &str, root: &str) -> Result<Coverage, LcovError> {
     let error = |line: usize, detail: String| LcovError { line, detail };
     let mut found: Coverage = BTreeMap::new();
@@ -248,6 +250,9 @@ pub(crate) fn parse_lcov(text: &str, root: &str) -> Result<Coverage, LcovError> 
     // is open. An inner `None` means the record is outside `root`:
     // its `DA:` lines still parse, but nothing is kept.
     let mut current: Option<Option<String>> = None;
+    // The `SF:` line and path of the open record, for the error a
+    // report that ends without closing it gets.
+    let mut open_record: Option<(usize, String)> = None;
     for (index, line) in text.lines().enumerate() {
         let number = index + 1;
         if let Some(path) = line.strip_prefix("SF:") {
@@ -257,6 +262,7 @@ pub(crate) fn parse_lcov(text: &str, root: &str) -> Result<Coverage, LcovError> 
             if path.is_empty() {
                 return Err(error(number, "SF: names no file".to_owned()));
             }
+            open_record = Some((number, path.to_owned()));
             current = Some(relative_to_root(path, root));
         } else if let Some(body) = line.strip_prefix("DA:") {
             let Some(target) = current.as_ref() else {
@@ -275,12 +281,19 @@ pub(crate) fn parse_lcov(text: &str, root: &str) -> Result<Coverage, LcovError> 
                     "end_of_record outside a file record".to_owned(),
                 ));
             }
+            open_record = None;
         } else if line.starts_with("end_of_record") {
             return Err(error(
                 number,
                 format!("end_of_record does not parse: {line:?}"),
             ));
         }
+    }
+    if let Some((line, path)) = open_record {
+        return Err(error(
+            line,
+            format!("SF: {path} record has no end_of_record"),
+        ));
     }
     Ok(found)
 }
@@ -662,6 +675,32 @@ mod tests {
         assert_eq!(format_lines(&BTreeSet::from([1, 2, 3])), "1-3");
         assert_eq!(format_lines(&BTreeSet::from([1, 3, 4, 6])), "1, 3-4, 6");
         assert_eq!(format_lines(&BTreeSet::new()), "");
+    }
+
+    #[test]
+    fn an_unclosed_file_record_is_an_error_naming_its_sf_line() {
+        let err = assert_err!(
+            "the report with no end_of_record",
+            parse_lcov("SF:/base/crates/x.rs\nDA:1,1\n", "/base")
+        );
+        assert_eq!(err.line, 1);
+        assert_contains!("the error", "SF: /base/crates/x.rs", &err.to_string());
+        assert_contains!("the error", "end_of_record", &err.to_string());
+        let err = assert_err!(
+            "the report with a second record unclosed",
+            parse_lcov(
+                "SF:/base/crates/a.rs\nDA:1,1\nend_of_record\nSF:/base/crates/b.rs\nDA:2,0\n",
+                "/base"
+            )
+        );
+        assert_eq!(err.line, 4);
+        assert_contains!("the error", "SF: /base/crates/b.rs", &err.to_string());
+        // Positive control: an empty report has no records, and
+        // no record left unclosed.
+        assert_eq!(
+            assert_ok!("the empty report", parse_lcov("", "/base")),
+            BTreeMap::new()
+        );
     }
 
     #[test]

@@ -470,6 +470,10 @@ coverage:
     # below go on without it.
     rm -f coverage/rust.lcov
     if ! cargo llvm-cov report --lcov --failure-mode all --output-path coverage/rust.lcov; then
+        # A failed report may leave a partial file at its output
+        # path. Remove it, so the comparison says this side has
+        # no report, instead of reading the partial file.
+        rm -f coverage/rust.lcov
         echo "coverage: the per-line Rust report could not be written; the totals and the Haskell half go on without it."
     fi
     # A program that a test starts, such as `wmonad version`, reads no
