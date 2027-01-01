@@ -10,35 +10,41 @@ use test_assert::{assert_ok, assert_some, assert_that, hint};
 use wayland_protocols::wp::presentation_time::client::wp_presentation;
 use wmonad_test_support::binary::{Binary, wayland_socket};
 use wmonad_test_support::client::Client;
+use wmonad_test_support::clock::Budget;
 
-/// How long the compositor may take to listen, the client to connect, and
-/// the client to see each frame; a failed connect waits this long again
-/// for the compositor to exit. The waits together stay below the
-/// harness's 30 s for a `waits_` test, so a stall reports itself.
+/// How long the client may take to connect and to see each frame; a
+/// failed connect waits this long again for the compositor to exit. These
+/// waits and the start's wait are cut to what is left of the test's
+/// [`Budget`], so with the exit wait after a failed one they end below
+/// the harness's 30 s for a `waits_` test, and a stall reports itself.
 const WAIT: Duration = Duration::from_secs(5);
 
 /// The compositor binary with one headless output, and a client of it,
-/// once the client has seen the globals. The compositor ends with the
-/// first value.
+/// once the client has seen the globals, its waits drawn from `budget`.
+/// The compositor ends with the first value.
 #[track_caller]
-fn headless_with_client() -> (Binary, Client) {
-    let mut compositor = Binary::spawn(env!("CARGO_BIN_EXE_wmonad-compositor"), |command| {
-        command.args(["--headless", "1"]);
-    });
-    let socket = compositor.socket(WAIT);
-    let client = compositor.connect_waiting(&wayland_socket(&socket), WAIT, WAIT, String::new);
+fn headless_with_client(budget: &Budget) -> (Binary, Client) {
+    let (mut compositor, socket) =
+        Binary::headless(env!("CARGO_BIN_EXE_wmonad-compositor"), budget);
+    let client = compositor.connect_waiting(
+        &wayland_socket(&socket),
+        budget.up_to(WAIT),
+        Budget::exit(WAIT),
+        String::new,
+    );
     (compositor, client)
 }
 
 #[test]
 fn waits_a_headless_client_gets_a_frame_callback_for_each_frame_it_asks_for() {
-    let (_compositor, mut client) = headless_with_client();
+    let budget = Budget::start();
+    let (_compositor, mut client) = headless_with_client(&budget);
     let window = client.open_drawn_window((640, 480));
-    client.wait_until(WAIT, |seen| seen.frames >= 1);
+    client.wait_until(budget.up_to(WAIT), |seen| seen.frames >= 1);
     // A second frame, asked for once the first came, as a client that
     // draws each frame when the last was shown does.
     client.draw_next_frame(&window);
-    client.wait_until(WAIT, |seen| seen.frames >= 2);
+    client.wait_until(budget.up_to(WAIT), |seen| seen.frames >= 2);
 }
 
 /// Now on `CLOCK_MONOTONIC`, the clock the compositor's presentation
@@ -56,7 +62,8 @@ fn monotonic_now() -> Duration {
 
 #[test]
 fn waits_a_headless_client_hears_when_each_frame_was_presented_on_the_monotonic_clock() {
-    let (_compositor, mut client) = headless_with_client();
+    let budget = Budget::start();
+    let (_compositor, mut client) = headless_with_client(&budget);
     let presentation: wp_presentation::WpPresentation = client.bind("wp_presentation");
     client.roundtrip();
     // CLOCK_MONOTONIC, as clock_gettime numbers it.
@@ -67,7 +74,7 @@ fn waits_a_headless_client_hears_when_each_frame_was_presented_on_the_monotonic_
         let before = monotonic_now();
         let _feedback = presentation.feedback(&window.surface, &client.queue_handle(), ());
         client.draw_next_frame(&window);
-        client.wait_until(WAIT, |seen| seen.presented >= count);
+        client.wait_until(budget.up_to(WAIT), |seen| seen.presented >= count);
         let after = monotonic_now();
         let frame = assert_some!("the presented frame", client.seen().last_presented);
         assert_that(

@@ -10,7 +10,7 @@ renames a borders choice.
 module ConfigCodeTest (tests) where
 
 import BadConfigs (rawField, rawInside, rawPositional, smartName, smartNameField)
-import Control.Exception (AsyncException (ThreadKilled), ErrorCall (ErrorCall), SomeException, TypeError (TypeError), evaluate, fromException, throw, toException, try)
+import Control.Exception (AsyncException (ThreadKilled), ErrorCall (ErrorCall), TypeError (TypeError), evaluate, fromException, throw, toException, try)
 import Data.Foldable (for_)
 import Data.Text qualified as Text
 import GHC.Stack (callStack)
@@ -22,7 +22,7 @@ import WMonad.Core.ChoiceName (mkChoiceName)
 import WMonad.Core.ConfigCode
 import WMonad.Core.Layout (Framing (Framing, framingAlone, framingFullscreen, framingOutputs), Rect (Rect), Shape (Tiles), arrange, borders, bordersPick, layout, mirror, mkLayoutName, named)
 import WMonad.Core.Log (Location (locationFile, locationLine))
-import WMonad.Test (madeAt, tiling, valid)
+import WMonad.Test (blamedOf, madeAt, tiling, valid)
 
 tests :: TestTree
 tests =
@@ -38,12 +38,6 @@ tests =
         , testCase "the config holds no raw function, and a record that holds one does not compile" rawFunctions
         , testCase "a config cannot rename a borders choice by record update" bordersNameIsNoField
         ]
-
--- | What forcing the value whole throws, as config code's blame.
-blamedOf :: a -> (a -> ()) -> IO (Maybe Blamed)
-blamedOf value force = do
-    result <- try (evaluate (force value))
-    pure (either (blame :: SomeException -> Maybe Blamed) (const Nothing) result)
 
 -- | Every rectangle of a list forced.
 forceRects :: [(Int, Rect)] -> ()

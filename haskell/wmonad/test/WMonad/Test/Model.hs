@@ -21,6 +21,7 @@ module WMonad.Test.Model (
     buildThreeShowingWww,
     buildTwoOutputs,
     accepted,
+    withBordersPick,
 
     -- * Generated models
     Op (..),
@@ -68,7 +69,7 @@ import Hedgehog (Gen)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Test.Assert (Matching, assertRight, matching)
-import WMonad.Core (Config (configLayouts, configViewOrder), defaultConfig, hidingOf)
+import WMonad.Core (Config (configBorders, configLayouts, configViewOrder), defaultConfig, hidingOf)
 import WMonad.Core.ChoiceName
 import WMonad.Core.Layout
 import WMonad.Core.Model
@@ -115,6 +116,12 @@ spec = term :| [www]
 -- | What an operation gave, or nothing if it was refused.
 accepted :: Either e a -> Maybe a
 accepted = either (const Nothing) Just
+
+{- | The default config with its borders pick replaced by @pick@, under
+the default borders' name.
+-}
+withBordersPick :: (Framing -> Bool) -> Config
+withBordersPick pick = defaultConfig{configBorders = borders (bordersName (configBorders defaultConfig)) pick}
 
 -- | The fixed model with window 2 on @www@, and window 3 above window 1 on @term@.
 buildThree :: (HasCallStack) => IO Model

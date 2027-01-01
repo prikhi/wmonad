@@ -8,7 +8,7 @@ use std::ffi::OsStr;
 use test_assert::{assert_one, hint};
 use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{Level, Value};
-use wmonad_test_support::log::capture;
+use wmonad_test_support::log::{capture, with_message};
 use wmonad_test_support::socket::short_temp_dir;
 
 /// The record a client or a test waits for: it names the socket's path in
@@ -26,11 +26,7 @@ fn control_logs_where_it_listens_as_a_record() {
         );
     });
     let path = path.expect("listening");
-    let listening: Vec<_> = records
-        .iter()
-        .map(|record| record.draft())
-        .filter(|draft| draft.message == "control socket listening")
-        .collect();
+    let listening = with_message(&records, "control socket listening");
     let listening = assert_one(
         &hint!("the records that the socket listens, among").with(format_args!("{records:?}")),
         listening,

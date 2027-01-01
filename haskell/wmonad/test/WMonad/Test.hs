@@ -18,6 +18,9 @@ module WMonad.Test (
     -- * Places in the source
     madeAt,
 
+    -- * Config code
+    blamedOf,
+
     -- * Running the core
     acting,
     unlogged,
@@ -38,6 +41,7 @@ module WMonad.Test (
     genProps,
 ) where
 
+import Control.Exception (SomeException, evaluate, try)
 import Data.ByteString (ByteString)
 import Data.Foldable (toList)
 import Data.Maybe (listToMaybe)
@@ -50,6 +54,7 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import WMonad.Core (Config, Effect, Event, run, update)
 import WMonad.Core.Act (Act, Acted (actedModel), runAct)
+import WMonad.Core.ConfigCode (Blamed, blame)
 import WMonad.Core.Layout
 import WMonad.Core.Log (Filter (Filter), LogW, Threshold (Off), runLogW)
 import WMonad.Core.Model (Model)
@@ -68,6 +73,15 @@ the call, so the line is where the value was made.
 -}
 madeAt :: (HasCallStack) => a -> (a, Word32)
 madeAt value = (value, maybe 0 (fromIntegral . srcLocStartLine . snd) (listToMaybe (getCallStack callStack)))
+
+{- | What forcing the value whole with @force@ throws, as config code's
+blame: 'Nothing' when it throws nothing, or a throw that blames no
+config code.
+-}
+blamedOf :: a -> (a -> ()) -> IO (Maybe Blamed)
+blamedOf value force = do
+    result <- try (evaluate (force value))
+    pure (either (blame :: SomeException -> Maybe Blamed) (const Nothing) result)
 
 {- | The bytes that a test wrote as hexadecimal, two digits a byte. A pair
 that is not two hex digits stops the test, and so does an odd count of
