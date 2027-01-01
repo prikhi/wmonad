@@ -104,3 +104,10 @@ verbose_file_reads = "warn"
 # - wildcard_enum_match_arm: Smithay's input and protocol enums are large
 #   and grow, and a wildcard arm is the intended default there.
 # - mod_module_files, self_named_module_files: either layout is fine.
+
+# The release profile, which the bench profile inherits. One codegen unit:
+# with cargo's default of 16, new code in one crate moved other functions
+# between units and changed what was inlined, so benchmark rows swung with
+# unrelated code, and the codec ran up to half as fast.
+[profile.release]
+codegen-units = 1
