@@ -47,7 +47,8 @@ module WMonad.Core.Key (
     mod3,
     mod4,
     mod5,
-    sessionMod,
+    modKey,
+    noModifiers,
 
     -- * Keysyms
     Keysym,
@@ -117,13 +118,26 @@ keyKeysym = keysymOf
 
 infix 4 #
 
-{- | A set of modifiers. Join two sets with '.|.', and write no modifier as
-'zeroBits'. Each set of the eight modifiers is a valid set.
+{- | A set of modifiers. Join two sets with '.|.' or '<>', and write no
+modifier as 'noModifiers' or 'mempty'. Each set of the eight modifiers is
+a valid set.
 -}
 type Modifiers :: Type
 newtype Modifiers = Modifiers Word8
     deriving stock (Show)
     deriving newtype (Eq, Ord, Bits)
+
+-- | The modifiers of both sets, as '.|.' joins them.
+instance Semigroup Modifiers where
+    (<>) = (.|.)
+
+-- | No modifier: 'noModifiers'.
+instance Monoid Modifiers where
+    mempty = noModifiers
+
+-- | No modifier: the empty set.
+noModifiers :: Modifiers
+noModifiers = Modifiers zeroBits
 
 -- | Shift, @S-@.
 shift :: Modifiers
@@ -160,8 +174,8 @@ mod5 = Modifiers (bit 6)
 {- | The session's mod, @M-@: Super on a session that owns the keyboard,
 and Super+Alt in a nested window.
 -}
-sessionMod :: Modifiers
-sessionMod = Modifiers (bit 7)
+modKey :: Modifiers
+modKey = Modifiers (bit 7)
 
 -- The bits of the modifiers, for the type-level parser. Each is the bit
 -- of its term above.
@@ -403,7 +417,7 @@ reason why = Text.pack (symbolVal (Proxy @why))
 parser for text that arrives at run time.
 -}
 parseKey :: Text -> Either KeyError Key
-parseKey text = mods zeroBits (Text.unpack text)
+parseKey text = mods noModifiers (Text.unpack text)
   where
     failing :: KeyProblem -> Either KeyError a
     failing = Left . KeyError text
@@ -418,7 +432,7 @@ parseKey text = mods zeroBits (Text.unpack text)
         [] -> Key acc <$> charKeysym letter
         _ -> failing MissingDash
     afterM acc = \case
-        '-' : after -> mods (acc .|. sessionMod) after
+        '-' : after -> mods (acc .|. modKey) after
         [] -> Key acc <$> charKeysym 'M'
         digit : '-' : after | Just modifier <- digitModifier digit -> mods (acc .|. modifier) after
         _ -> failing MissingDash

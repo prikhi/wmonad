@@ -1705,9 +1705,12 @@ Keys are a typed `Key` value: a set of modifiers plus an xkb keysym (the
 number of a key's symbol). They are checked at compile time wherever
 possible. There are three ways to write one:
 
-- The combinators, `mod4 .|. shift # xK_h`. Modifiers join with `.|.`,
-  and `#` joins them to a keysym. Each keysym has an `xK_` name, so an
-  unknown keysym name does not compile.
+- The combinators, `modKey .|. shift # xK_h`. `modKey` is the
+  session's mod, `mod1` to `mod5` are Mod1 to Mod5, and `ctrl`,
+  `shift` and `alt` (Mod1) are the rest. Modifiers join with `.|.` or
+  `<>`, and `#` joins them to a keysym. A key with no modifier takes
+  `noModifiers`, which is also `mempty`. Each keysym has an `xK_`
+  name, so an unknown keysym name does not compile.
 - A plain call, `key "M-S-h"` or `key "M-S-<Return>"`. GHC checks the
   string while it builds the config, so a typo is a compile error at the
   call (ADR 0032). The call needs no language extension in the config.
@@ -1722,21 +1725,21 @@ character or a keysym name in angle brackets. `M-` is the session's mod,
 `M1-` to `M5-` are Mod1 to Mod5, `C-` is Control and `S-` is Shift. A
 character is one of `!` to `~` or a Latin-1 character from U+00A0 to
 U+00FF, as in EZConfig. `parseKey` reads the same syntax from text at
-run time.
+run time, and `keyErrorMessage` says why text is no key.
 
-A key keeps `M-` as a modifier of its own. The mod is Super on a session
+A key keeps `M-` as a modifier of its own, `modKey`. The mod is Super on a session
 that owns the keyboard and Super+Alt in a nested window (section 2.4).
 A config does not know which session it runs in when it loads. So a
 binding on `M-` follows the session's mod, as the reserved chords do.
 
 wmonad differs from EZConfig on purpose in one way: the names in angle
 brackets are xkbcommon's, as Wayland's keymaps are, so a config writes
-`<space>`, `<BackSpace>` and `<Escape>` where EZConfig has `<Space>`,
-`<Backspace>` and `<Esc>`. A name of one character is refused, and a
-config writes the character itself. EZConfig reads `<L>`, `<U>`, `<R>`
-and `<D>` as the arrow keys, but xkbcommon's `L`, `U`, `R` and `D` are
-capital letters, so a config writes `<Left>`, `<Up>`, `<Right>` and
-`<Down>`.
+`<space>`, `<BackSpace>`, `<Escape>` and `<Scroll_Lock>` where EZConfig
+has `<Space>`, `<Backspace>`, `<Esc>` and `<Scroll_lock>`. A name of
+one character is refused, and a config writes the character itself.
+EZConfig reads `<L>`, `<U>`, `<R>` and `<D>` as the arrow keys, but
+xkbcommon's `L`, `U`, `R` and `D` are capital letters, so a config
+writes `<Left>`, `<Up>`, `<Right>` and `<Down>`.
 
 The keysym names come from libxkbcommon's `xkbcommon-keysyms.h`, which
 `just gen` turns into `WMonad.Core.Keysyms`. The plain call's check,

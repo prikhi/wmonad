@@ -49,26 +49,26 @@ data Written = Written
 formsAgree :: Assertion
 formsAgree =
     for_
-        [ Written "M-S-<Return>" (key "M-S-<Return>") (sessionMod .|. shift # xK_Return)
-        , Written "C-M-s" (key "C-M-s") (ctrl .|. sessionMod # xK_s)
+        [ Written "M-S-<Return>" (key "M-S-<Return>") (modKey .|. shift # xK_Return)
+        , Written "C-M-s" (key "C-M-s") (ctrl .|. modKey # xK_s)
         , Written "M1-M2-M3-M4-M5-x" (key "M1-M2-M3-M4-M5-x") (mod1 .|. mod2 .|. mod3 .|. mod4 .|. mod5 # xK_x)
         , Written "M4-p" (key "M4-p") (mod4 # xK_p)
         , Written "M1-<F1>" (key "M1-<F1>") (alt # xK_F1)
-        , Written "S-C-M-<XF86AudioMute>" (key "S-C-M-<XF86AudioMute>") (sessionMod .|. ctrl .|. shift # xK_XF86AudioMute)
+        , Written "S-C-M-<XF86AudioMute>" (key "S-C-M-<XF86AudioMute>") (modKey .|. ctrl .|. shift # xK_XF86AudioMute)
         , -- A modifier written twice is one modifier.
           Written "S-S-a" (key "S-S-a") (shift # xK_a)
-        , Written "M-M4-M-q" (key "M-M4-M-q") (sessionMod .|. mod4 # xK_q)
+        , Written "M-M4-M-q" (key "M-M4-M-q") (modKey .|. mod4 # xK_q)
         , -- A letter of a modifier with no dash after it is the key.
           Written "M" (key "M") (zeroBits # xK_M)
         , Written "C" (key "C") (zeroBits # xK_C)
         , Written "S" (key "S") (zeroBits # xK_S)
         , Written "C-M" (key "C-M") (ctrl # xK_M)
-        , Written "M--" (key "M--") (sessionMod # xK_minus)
-        , Written "M-<" (key "M-<") (sessionMod # xK_less)
-        , Written "M->" (key "M->") (sessionMod # xK_greater)
-        , Written "M-<space>" (key "M-<space>") (sessionMod # xK_space)
+        , Written "M--" (key "M--") (modKey # xK_minus)
+        , Written "M-<" (key "M-<") (modKey # xK_less)
+        , Written "M->" (key "M->") (modKey # xK_greater)
+        , Written "M-<space>" (key "M-<space>") (modKey # xK_space)
         , -- Two names of one keysym give one key.
-          Written "M-<Prior>" (key "M-<Prior>") (sessionMod # xK_Page_Up)
+          Written "M-<Prior>" (key "M-<Prior>") (modKey # xK_Page_Up)
         , -- The ends of the two ranges of characters.
           Written "!" (key "!") (zeroBits # xK_exclam)
         , Written "~" (key "~") (zeroBits # xK_asciitilde)
@@ -91,7 +91,7 @@ everyName = do
 -- | The text of each modifier, with its value.
 modifierTexts :: [(Text, Modifiers)]
 modifierTexts =
-    [("M-", sessionMod), ("M1-", mod1), ("M2-", mod2), ("M3-", mod3), ("M4-", mod4), ("M5-", mod5), ("C-", ctrl), ("S-", shift)]
+    [("M-", modKey), ("M1-", mod1), ("M2-", mod2), ("M3-", mod3), ("M4-", mod4), ("M5-", mod5), ("C-", ctrl), ("S-", shift)]
 
 parsedAsBuilt :: Property
 parsedAsBuilt = property $ do
