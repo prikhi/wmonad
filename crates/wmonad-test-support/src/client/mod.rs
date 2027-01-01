@@ -448,6 +448,49 @@ impl Client {
         }
     }
 
+    /// A client on `socket`, whose other end the caller has given
+    /// to the compositor, after a `wl_display.sync` round trip.
+    ///
+    /// `pump` lets the compositor side handle what the client sends.
+    /// Call it once for each round until the sync callback's `done`
+    /// arrives, so the globals it announced before the sync have
+    /// arrived.
+    ///
+    /// # Panics
+    ///
+    /// When the connection fails, when `pump` fails, or when the
+    /// sync callback's `done` arrives after 16 rounds.
+    #[must_use]
+    #[track_caller]
+    pub fn from_socket(socket: UnixStream, mut pump: impl FnMut() -> std::io::Result<()>) -> Self {
+        let mut client = Self::on(socket);
+        let callbacks_before = client.seen.frames;
+        client.conn.display().sync(&client.queue.handle(), ());
+        for _round in 0..16 {
+            assert_ok!("the flush", client.conn.flush());
+            assert_ok!("the compositor's dispatch", pump());
+            if let Some(guard) = client.queue.prepare_read() {
+                match guard.read() {
+                    // Nothing to read is fine; the next round tries again.
+                    Err(WaylandError::Io(err)) if err.kind() == std::io::ErrorKind::WouldBlock => {}
+                    Ok(_) => {}
+                    Err(err) => panic!("read the connection: {err}"),
+                }
+            }
+            assert_ok!(
+                "the client's dispatch",
+                client.queue.dispatch_pending(&mut client.seen)
+            );
+            if client.seen.frames > callbacks_before {
+                return client;
+            }
+        }
+        panic!(
+            "the sync callback's done never arrived after 16 rounds; globals seen: {:?}",
+            client.seen.globals
+        );
+    }
+
     /// A client of the compositor in another process whose Wayland socket
     /// is at `path`, once it has seen the globals.
     ///

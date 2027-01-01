@@ -203,101 +203,20 @@ mod tests {
     use test_assert::{
         assert_contains, assert_err, assert_matches, assert_ok, assert_one, assert_some,
     };
-    use wayland_client::backend::WaylandError;
-    use wayland_client::protocol::{wl_callback, wl_registry};
-    use wayland_client::{Connection, Dispatch, QueueHandle};
+    use wmonad_test_support::client::Client;
 
     use super::{FallbackReason, ROW, default_feedback};
     use crate::clock::fake::FakeClock;
     use crate::log::capture::{at_level_with, capturing, field};
     use crate::log::{Draft, Level, Value};
     use crate::serve::test_session;
-    use crate::state::{ClientState, Session};
+    use crate::state::ClientState;
 
     /// One dmabuf format, `Argb8888` with `modifier`.
     fn a_format(modifier: Modifier) -> smithay::backend::allocator::Format {
         smithay::backend::allocator::Format {
             code: Fourcc::Argb8888,
             modifier,
-        }
-    }
-
-    /// The globals a client of `session` sees, as interface and version.
-    /// A `wl_display.sync` round trip bounds the pumping: the client
-    /// waits until the compositor answers it, so every global it
-    /// announced before the sync has arrived.
-    fn seen_globals(session: &mut Session) -> Vec<(String, u32)> {
-        let (server, client) = UnixStream::pair().expect("a socket pair");
-        session
-            .display
-            .handle()
-            .insert_client(server, Arc::new(ClientState::default()))
-            .expect("insert the client");
-        let conn = Connection::from_socket(client).expect("the Wayland connection");
-        let mut queue = conn.new_event_queue::<Globals>();
-        let _registry = conn.display().get_registry(&queue.handle(), ());
-        let _sync = conn.display().sync(&queue.handle(), ());
-        let mut globals = Globals::default();
-        for _round in 0..16 {
-            conn.flush().expect("flush the connection");
-            session.dispatch_clients().expect("dispatch clients");
-            if let Some(guard) = queue.prepare_read() {
-                match guard.read() {
-                    Err(WaylandError::Io(err)) if err.kind() == std::io::ErrorKind::WouldBlock => {}
-                    Ok(_) => {}
-                    Err(err) => panic!("read the connection: {err}"),
-                }
-            }
-            queue
-                .dispatch_pending(&mut globals)
-                .expect("dispatch pending");
-            if globals.synced {
-                return globals.versions;
-            }
-        }
-        panic!(
-            "the sync callback's done never arrived after 16 rounds; globals seen: {:?}",
-            globals.versions
-        );
-    }
-
-    /// The globals one client of a session heard of.
-    #[derive(Default)]
-    struct Globals {
-        /// Each global's interface and version.
-        versions: Vec<(String, u32)>,
-        /// Whether a `wl_display.sync` callback's `done` arrived.
-        synced: bool,
-    }
-
-    impl Dispatch<wl_registry::WlRegistry, ()> for Globals {
-        fn event(
-            state: &mut Self,
-            _: &wl_registry::WlRegistry,
-            event: wl_registry::Event,
-            (): &(),
-            _: &Connection,
-            _: &QueueHandle<Self>,
-        ) {
-            if let wl_registry::Event::Global {
-                interface, version, ..
-            } = event
-            {
-                state.versions.push((interface, version));
-            }
-        }
-    }
-
-    impl Dispatch<wl_callback::WlCallback, ()> for Globals {
-        fn event(
-            state: &mut Self,
-            _: &wl_callback::WlCallback,
-            event: wl_callback::Event,
-            (): &(),
-            _: &Connection,
-            _: &QueueHandle<Self>,
-        ) {
-            state.synced = state.synced || matches!(event, wl_callback::Event::Done { .. });
         }
     }
 
@@ -478,13 +397,14 @@ mod tests {
         session
             .comp
             .offer_dmabuf(vec![a_format(Modifier::Linear)], lookup, Box::new(|_| true));
-        let seen = seen_globals(&mut session);
-        let versions: Vec<u32> = seen
-            .iter()
-            .filter(|(interface, _)| interface == "zwp_linux_dmabuf_v1")
-            .map(|(_, version)| *version)
-            .collect();
-        assert_one!("the dmabuf global", versions)
+        let (server, client_end) = UnixStream::pair().expect("a socket pair");
+        session
+            .display
+            .handle()
+            .insert_client(server, Arc::new(ClientState::default()))
+            .expect("insert the client");
+        let client = Client::from_socket(client_end, || session.dispatch_clients());
+        client.seen().global("zwp_linux_dmabuf_v1").1
     }
 
     #[test]
