@@ -80,9 +80,11 @@ pub fn read_hello(bytes: &[u8]) -> Result<Option<(Hello, &[u8])>, HelloError> {
 }
 
 /// The answer to `hello` from a compositor that speaks `ours`: the highest
-/// major both lists name, at the lower of their highest minors.
+/// major both lists name, at the lower of their highest minors. A refusal
+/// names `restart`, this session's restart chord as a user writes it, when
+/// one is reserved.
 #[must_use]
-pub fn agree(hello: &Hello, ours: &[HelloVersion]) -> Answer {
+pub fn agree(hello: &Hello, ours: &[HelloVersion], restart: Option<&str>) -> Answer {
     let shared = ours
         .iter()
         .filter_map(|o| {
@@ -96,7 +98,7 @@ pub fn agree(hello: &Hello, ours: &[HelloVersion]) -> Answer {
     match shared {
         Some((major, minor)) => Answer::Ack(HelloAck { major, minor }),
         None => Answer::Refused(HelloRefused {
-            reason: refusal(hello, ours),
+            reason: refusal(hello, ours, restart),
         }),
     }
 }
@@ -106,20 +108,31 @@ pub fn agree(hello: &Hello, ours: &[HelloVersion]) -> Answer {
 const NAMED: usize = 8;
 
 /// What a refusal's reason tells the WM to do, after the majors it names.
-const REFUSAL_ADVICE: &str =
-    "If wmonad was updated, restart the session; otherwise `wmonad doctor` names the fix.";
+/// The restart chord rebuilds the config and restarts the WM. Restarting
+/// the session covers an updated wmonad. The two version commands name the
+/// installed and the running compositor's versions.
+fn refusal_advice(restart: Option<&str>) -> String {
+    match restart {
+        Some(chord) => format!(
+            "If the config changed, press {chord} to rebuild it and restart the WM. If wmonad was updated, restart the session. Compare the installed and the running compositor's versions with `wmonad version` and `wmonad msg version`."
+        ),
+        None => "If the config changed, restart the session to rebuild it and restart the WM. Compare the installed and the running compositor's versions with `wmonad version` and `wmonad msg version`."
+            .to_owned(),
+    }
+}
 
 /// What a refusal's `reason` says the two sides speak, without its advice
-/// to the WM.
+/// to the WM: its first sentence.
 #[must_use]
 pub(crate) fn mismatch_of(reason: &str) -> &str {
-    reason
-        .strip_suffix(REFUSAL_ADVICE)
-        .map_or(reason, str::trim_end)
+    match reason.find(". ") {
+        Some(end) => &reason[..end + 1],
+        None => reason,
+    }
 }
 
 /// Why a hello was refused, naming both sides' majors and what to do next.
-fn refusal(hello: &Hello, ours: &[HelloVersion]) -> String {
+fn refusal(hello: &Hello, ours: &[HelloVersion], restart: Option<&str>) -> String {
     let majors = |versions: &[HelloVersion]| {
         let named: Vec<String> = versions
             .iter()
@@ -134,9 +147,10 @@ fn refusal(hello: &Hello, ours: &[HelloVersion]) -> String {
         }
     };
     format!(
-        "the WM speaks protocol major {} and this compositor speaks protocol major {}, so they share none. {REFUSAL_ADVICE}",
+        "the WM speaks protocol major {} and this compositor speaks protocol major {}, so they share none. {}",
         majors(&hello.versions),
-        majors(ours)
+        majors(ours),
+        refusal_advice(restart)
     )
 }
 
@@ -161,7 +175,9 @@ pub fn answer_bytes(answer: &Answer, start: &SessionStart) -> Result<Vec<u8>, En
 #[cfg(test)]
 mod tests {
     use test_assert::bytes::{hex, unhex};
-    use test_assert::{assert_contains, assert_matches, assert_ok, assert_some, hint};
+    use test_assert::{
+        assert_contains, assert_matches, assert_not_contains, assert_ok, assert_some, hint,
+    };
     use wmonad_test_support::wm::{FakeWm, session_start, version};
 
     use super::*;
@@ -177,23 +193,27 @@ mod tests {
     fn the_highest_shared_major_at_the_lower_minor_is_agreed() {
         let ours = [version(1, 4), version(2, 1)];
         let ack = |major, minor| Answer::Ack(HelloAck { major, minor });
-        assert_eq!(agree(&hello(vec![version(1, 2)]), &ours), ack(1, 2));
-        assert_eq!(agree(&hello(vec![version(1, 9)]), &ours), ack(1, 4));
+        assert_eq!(agree(&hello(vec![version(1, 2)]), &ours, None), ack(1, 2));
+        assert_eq!(agree(&hello(vec![version(1, 9)]), &ours, None), ack(1, 4));
         assert_eq!(
-            agree(&hello(vec![version(2, 0), version(1, 9)]), &ours),
+            agree(&hello(vec![version(2, 0), version(1, 9)]), &ours, None),
             ack(2, 0)
         );
         assert_eq!(
-            agree(&hello(vec![version(1, 9), version(3, 0)]), &ours),
+            agree(&hello(vec![version(1, 9), version(3, 0)]), &ours, None),
             ack(1, 4)
         );
     }
 
     #[test]
-    fn no_shared_major_is_refused_naming_both_sides() {
+    fn no_shared_major_is_refused_naming_both_sides_and_the_restart_chord() {
         let refused = assert_matches!(
             "the answer to a hello that shares no major",
-            agree(&hello(vec![version(2, 0), version(3, 1)]), &[version(1, 0)]),
+            agree(
+                &hello(vec![version(2, 0), version(3, 1)]),
+                &[version(1, 0)],
+                Some("alt+q")
+            ),
             Answer::Refused(refused) => refused
         );
         assert_contains!(
@@ -201,14 +221,46 @@ mod tests {
             "the WM speaks protocol major 2, 3 and this compositor speaks protocol major 1",
             &refused.reason
         );
-        assert_contains!("the refusal's reason", "wmonad doctor", &refused.reason);
+        assert_contains!("the refusal's reason", "press alt+q", &refused.reason);
+        assert_contains!(
+            "the refusal's reason",
+            "`wmonad version` and `wmonad msg version`",
+            &refused.reason
+        );
+        assert_contains!(
+            "the refusal's reason",
+            "installed and the running compositor's versions",
+            &refused.reason
+        );
+        assert_not_contains!("the refusal's reason", "wmonad doctor", &refused.reason);
+        assert_not_contains!("the refusal's reason", "wmonad build", &refused.reason);
+    }
+
+    #[test]
+    fn a_refusal_with_no_restart_chord_tells_the_user_to_restart_the_session() {
+        let refused = assert_matches!(
+            "the answer to a hello that shares no major with no restart chord",
+            agree(&hello(vec![version(2, 0)]), &[version(1, 0)], None),
+            Answer::Refused(refused) => refused
+        );
+        assert_contains!(
+            "the refusal's reason",
+            "restart the session to rebuild it and restart the WM",
+            &refused.reason
+        );
+        assert_contains!(
+            "the refusal's reason",
+            "`wmonad version` and `wmonad msg version`",
+            &refused.reason
+        );
+        assert_not_contains!("the refusal's reason", "wmonad doctor", &refused.reason);
     }
 
     #[test]
     fn a_refusals_mismatch_is_its_reason_without_the_advice() {
         let refused = assert_matches!(
             "the answer to a hello that shares no major",
-            agree(&hello(vec![version(2, 0)]), &[version(1, 0)]),
+            agree(&hello(vec![version(2, 0)]), &[version(1, 0)], Some("alt+q")),
             Answer::Refused(refused) => refused
         );
         assert_eq!(
@@ -224,7 +276,7 @@ mod tests {
         let many: Vec<HelloVersion> = (2..=20).map(|major| version(major, 0)).collect();
         let refused = assert_matches!(
             "the answer to a hello of nineteen majors that shares none",
-            agree(&hello(many), &[version(1, 0)]),
+            agree(&hello(many), &[version(1, 0)], None),
             Answer::Refused(refused) => refused
         );
         assert_contains!(

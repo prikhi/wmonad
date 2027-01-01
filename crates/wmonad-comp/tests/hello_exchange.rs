@@ -17,6 +17,7 @@ use jiff::Timestamp;
 
 use smithay::reexports::calloop::EventLoop;
 use test_assert::{assert_matches, assert_none, assert_that};
+use wmonad_comp::chords::ReservedChords;
 use wmonad_comp::wm::exchange::{HelloEnd, HelloFailure, HelloSide, exchange};
 use wmonad_comp::wm::hello::{HelloError, ours};
 use wmonad_comp::wm::tap::NoTap;
@@ -53,6 +54,7 @@ impl Run {
                 ours: ours(),
                 start: session_start(),
                 tap: Rc::new(NoTap),
+                chords: ReservedChords::default(),
             },
             &clock,
             deadline,

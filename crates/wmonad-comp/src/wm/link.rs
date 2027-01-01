@@ -512,6 +512,7 @@ impl Comp {
                 },
                 tap,
                 output,
+                chords: self.chords.clone(),
             },
             Arc::clone(&clock),
             {
