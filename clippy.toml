@@ -32,7 +32,7 @@ disallowed-methods = [
     { path = "std::time::SystemTime::elapsed", reason = "real time: read time only through the Clock you are handed; in a test, use the shared deadline helper" },
     { path = "jiff::Timestamp::now", reason = "real time: read wall time only through the Clock you are handed" },
     { path = "jiff::ZonedDateTime::now", reason = "real time: read wall time only through the Clock you are handed" },
-    { path = "rustix::time::clock_gettime", reason = "real time: read time only through the Clock you are handed; the input and presentation clocks move with #56" },
+    { path = "rustix::time::clock_gettime", allow-invalid = true, reason = "real time: read time only through the Clock you are handed; the input and presentation clocks move with #56" },
     { path = "libc::clock_gettime", reason = "real time: read time only through the Clock you are handed" },
     { path = "smithay::backend::input::InputTime::now", reason = "real time: Smithay's input time is CLOCK_MONOTONIC; it moves onto the compositor's clock with #56" },
     { path = "smithay::utils::Clock::now", reason = "real time: Smithay's monotonic clock moves onto the compositor's clock with #56" },
