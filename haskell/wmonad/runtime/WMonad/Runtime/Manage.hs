@@ -382,16 +382,18 @@ diagnostic that names it. A failure of a stand-in blames none, counts
 for no slot and drops the step. The next step starts from the model before
 a dropped one. The commands are those of the last step that ran, or,
 when none ran, those of the model as it stands. When the answer may
-warp, it ends with the warp 'answerWarp' gives for the steps that ran.
-A warp that is dropped in the same way leaves the answer without one.
+warp, it ends with the warp 'answerWarp' gives for the steps that ran,
+under the stand-ins that the last step that ran took: a slot that failed
+in that step stands in for the warp too, so that one failing step counts
+once. A warp that is dropped in the same way leaves the answer without one.
 -}
 steps :: (IOE :> es, StepTimer :> es) => Config -> Filter -> Bool -> Time -> Faults -> [Event] -> Model -> Eff es Stepped
 steps config logFilter mayWarp now faults0 events start = go faults0 [] [] Nothing [] events start
   where
     go faults records diagnostics latest ran [] model = case latest of
-        Just effects
+        Just (effects, stood)
             | mayWarp -> do
-                (faults', warped) <- guarded faults (eventGuard warpStep "the answer's warp threw; the answer goes without it") (\stood -> forceStep ((model, maybe [] pure (answerWarp stood start (reverse ran))), []))
+                (faults', warped) <- guarded faults stood (eventGuard warpStep "the answer's warp threw; the answer goes without it") (\stood -> forceStep ((model, maybe [] pure (answerWarp stood start (reverse ran))), []))
                 let records' = guardedRecords warped <> records
                     diagnostics' = reverse (guardedDiagnostics warped) <> diagnostics
                 pure $ case guardedResult warped of
@@ -399,18 +401,18 @@ steps config logFilter mayWarp now faults0 events start = go faults0 [] [] Nothi
                     Nothing -> done faults' model effects records' diagnostics'
             | otherwise -> pure (done faults model effects records diagnostics)
         Nothing -> do
-            (faults', current) <- guarded faults commandsGuard (\stood -> forceStep ((model, commands stood model), []))
+            (faults', current) <- guarded faults [] commandsGuard (\stood -> forceStep ((model, commands stood model), []))
             let records' = guardedRecords current <> records
                 diagnostics' = reverse (guardedDiagnostics current) <> diagnostics
             pure $ case guardedResult current of
                 Just ((_, effects), _) -> done faults' model effects records' diagnostics'
                 Nothing -> done faults' model [] records' diagnostics'
     go faults records diagnostics latest ran (event@(Event _ kind) : rest) model = do
-        (faults', stepped) <- guarded faults (eventGuard (stepName kind) eventThrew) (\stood -> forceStep (runLogW logFilter (update stood event model)))
+        (faults', stepped) <- guarded faults [] (eventGuard (stepName kind) eventThrew) (\stood -> forceStep (runLogW logFilter (update stood event model)))
         let records' = guardedRecords stepped <> records
             diagnostics' = reverse (guardedDiagnostics stepped) <> diagnostics
         case guardedResult stepped of
-            Just ((model', effects), made) -> go faults' (reverse made <> records') diagnostics' (Just effects) ((kind, model') : ran) rest model'
+            Just ((model', effects), made) -> go faults' (reverse made <> records') diagnostics' (Just (effects, guardedStandIns stepped)) ((kind, model') : ran) rest model'
             Nothing -> go faults' records' diagnostics' latest ran rest model
     done faults model effects records diagnostics = Stepped{steppedModel = model, steppedEffects = effects, steppedRecords = reverse records, steppedDiagnostics = reverse diagnostics, steppedFaults = faults}
     budget = configStepBudget config
@@ -421,11 +423,11 @@ steps config logFilter mayWarp now faults0 events start = go faults0 [] [] Nothi
     warpStep = "the pointer move that follows the focus"
     eventGuard step message = Guard{guardStep = step, guardThrew = stepThrew step, guardOver = \by -> stepOverBudget step by budget, guardMessage = message}
     commandsGuard = Guard{guardStep = commandsStep, guardThrew = commandsThrew, guardOver = (`commandsOverBudget` budget), guardMessage = eventThrew}
-    {- The step run under the config with the quarantined slots' stand-ins
-    in place, and again with the stand-in of each slot a run failed in
-    added, with the faults after it. -}
-    guarded :: forall a es. (IOE :> es, StepTimer :> es) => Faults -> Guard -> (Config -> IO a) -> Eff es (Faults, Guarded a)
-    guarded faults0' Guard{guardStep, guardThrew, guardOver, guardMessage} run = attempt (quarantined faultsBudget now faults0') faults0' [] []
+    {- The step run under the config with the stand-ins of the quarantined
+    slots and of the slots given in place, and again with the stand-in of
+    each slot a run failed in added, with the faults after it. -}
+    guarded :: forall a es. (IOE :> es, StepTimer :> es) => Faults -> [Slot] -> Guard -> (Config -> IO a) -> Eff es (Faults, Guarded a)
+    guarded faults0' given Guard{guardStep, guardThrew, guardOver, guardMessage} run = attempt (nub (quarantined faultsBudget now faults0' <> given)) faults0' [] []
       where
         stepField = Field "step" (TextValue guardStep)
         {- A run with the stand-ins of these slots, the faults so far, and
@@ -436,7 +438,7 @@ steps config logFilter mayWarp now faults0 events start = go faults0 [] [] Nothi
         attempt standing faults made raised = do
             result <- try (withinBudget budget (run (withStandIns standing config)))
             case result of
-                Right (Ended ok) -> pure (faults, Guarded{guardedResult = Just ok, guardedRecords = made, guardedDiagnostics = raised})
+                Right (Ended ok) -> pure (faults, Guarded{guardedResult = Just ok, guardedStandIns = standing, guardedRecords = made, guardedDiagnostics = raised})
                 Right (PastBudget by) -> failed RanOver by Nothing
                 Left (err :: SomeException)
                     | Just StackOverflow <- fromException err -> failed Threw Nothing (Just err)
@@ -473,7 +475,7 @@ steps config logFilter mayWarp now faults0 events start = go faults0 [] [] Nothi
                 let (record, diagnostic) = case shown of
                         Just text -> (failedRecord (Field "error" (TextValue text) : stepField : fields) guardMessage, guardThrew by text)
                         Nothing -> (failedRecord (stepField : budgetField : fields) "a step ran past its time budget; it is dropped", guardOver by)
-                 in pure (faults, Guarded{guardedResult = Nothing, guardedRecords = record <> made, guardedDiagnostics = raised <> [diagnostic]})
+                 in pure (faults, Guarded{guardedResult = Nothing, guardedStandIns = [], guardedRecords = record <> made, guardedDiagnostics = raised <> [diagnostic]})
         failedRecord fields message = logged (logWith Error (target "wm.runtime") fields message)
         budgetField = Field "budget_ms" (UIntValue (fromIntegral (stepBudgetMillis budget)))
         subjectField blamed = Field "subject" (TextValue (subjectText (blameSubject blamed)))
@@ -492,8 +494,9 @@ steps config logFilter mayWarp now faults0 events start = go faults0 [] [] Nothi
     -- A step's records, newest first.
     logged = reverse . snd . runLogW logFilter
 
-{- | How the guard came out of a step: its result, if a run of it ended,
-and the records and diagnostics of each failure on the way.
+{- | How the guard came out of a step: its result and the slots stood in
+for it, if a run of it ended, and the records and diagnostics of each
+failure on the way.
 -}
 type Guarded :: Type -> Type
 
@@ -501,6 +504,8 @@ type role Guarded representational
 data Guarded a = Guarded
     { guardedResult :: Maybe a
     -- ^ The result of the run that ended, or nothing when the step is dropped.
+    , guardedStandIns :: [Slot]
+    -- ^ The slots whose stand-ins the run that ended took, or none when the step is dropped.
     , guardedRecords :: [LogRecord]
     -- ^ The records of the failures, newest first.
     , guardedDiagnostics :: [Diagnostic]

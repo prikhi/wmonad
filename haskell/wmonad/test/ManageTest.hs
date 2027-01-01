@@ -24,7 +24,7 @@ import Numeric.Natural (Natural)
 import Test.Assert (assertAll, assertContains, assertDistinct, assertElem, assertJust, assertLeft, assertLength, assertMatch, assertMatch_, assertNotContains, assertNothing, assertPredicate, assertRight, matching, satisfying, throwsWhenForced, withDetail)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
-import WMonad.Core (Config (configBorders, configFaultBudget, configFocusStyle, configLayouts, configStepBudget, configTags), Effect, Event (Event), EventKind (OutputConnected, PointerClicked, PointerClickedOutput, PointerEntered, PointerEnteredOutput, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), defaultConfig, savedState, withStandIns)
+import WMonad.Core (Config (configBorders, configFaultBudget, configFocusStyle, configLayouts, configStepBudget, configTags, configWarp), Effect, Event (Event), EventKind (OutputConnected, PointerClicked, PointerClickedOutput, PointerEntered, PointerEnteredOutput, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), defaultConfig, savedState, withStandIns)
 import WMonad.Core.Budget (FaultBudgetError (FaultBudgetNoFailures, FaultBudgetNoWindow), StepBudget, StepBudgetError (StepBudgetZero), defaultFaultBudget, defaultStepBudget, faultBudget, faultBudgetFailures, faultBudgetWindow, stepBudget, stepBudgetMillis)
 import WMonad.Core.ChoiceName (mkChoiceName)
 import WMonad.Core.ConfigCode (Blame (Blame, blameLocation, blameSlot, blameSubject), Blamed (blamedBy), ChoiceKind (BordersChoice, FocusStyleChoice), Slot (ChoiceSlot, LayoutSlot), StepTimeout (StepTimeout), Subject (ChoiceSubject, LayoutSubject), timedOut)
@@ -33,7 +33,7 @@ import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Debug, Warn), Log
 import WMonad.Core.Log qualified as CoreLog
 import WMonad.Core.Model (emptyModel)
 import WMonad.Core.Model.Tag (TagId (TagId, tagName, tagOutput))
-import WMonad.Core.Pointer (focusStyle, focusStyleName)
+import WMonad.Core.Pointer (Fractions (Fractions, fractionAcross, fractionDown), focusStyle, focusStyleName, warpInto)
 import WMonad.Core.Random (Seed (Seed))
 import WMonad.Core.Time (Time (Time))
 import WMonad.Protocol.Fixture.Sample (Choice (..))
@@ -112,6 +112,7 @@ tests =
             , testCase "a slot's tenth throw in the window quarantines it with one warning, past the window, until the WM restarts" faultBudgetTrips
             , testCase "a quarantined choice stands in alone: another choice's throws still run it and have their diagnostics" faultBudgetPerSubject
             , testCase "a quarantined layout runs tall on its tag alone, without running its code, and the same layout on another tag runs" quarantineStandsIn
+            , testCase "a step that ran again with a stand-in gives its warp that stand-in: each failing step counts once, and the tenth spends the budget" warpStandsIn
             , testCase "two tags' layouts that share a name count their throws apart" slotsCountApart
             , testCase "a throw that blames no config code, or a step past its budget, never counts" untaggedNeverCounted
             , testCase "a fault budget's diagnostic is a warning naming the subject, where it runs, its stand-in and what ends the quarantine" faultBudgetSpentShape
@@ -1212,6 +1213,38 @@ quarantineStandsIn = do
     finish <- assertMatch "the answers sent" (matching "an answer last" (\case [] -> Nothing; answers -> Just (last answers))) [f | Finish f <- sent]
     S.manageFinishCommands finish @?= coreCommands (withStandIns [squareSlot] squareConfig) kinds
     assertElem "the last answer's commands" (S.CommandSetGeometry (W.SetGeometry 13 (O.Rect 1000 0 10 10))) (S.manageFinishCommands finish)
+
+{- | The square with a warp to the middle of the focused window, and the
+pointer away from every output, so that each answer after the first
+warps. Each opening from the second throws in the square and runs again
+with tall. The warp then measures the window as tall places it, without
+running the square's code again: each opening counts one throw and gives
+one diagnostic, and the tenth spends the budget.
+-}
+warpStandsIn :: Assertion
+warpStandsIn = do
+    let middle = Fractions{fractionAcross = 1 / 2, fractionDown = 1 / 2}
+        config = squareConfig{configWarp = warpInto middle Fractions{fractionAcross = 0, fractionDown = 0}}
+    (_, sent) <- served config (pointedCycle 1 [connected, opened 1] : [pointedCycle n [opened n] | n <- [2 .. 11]])
+    answerDiagnostics sent @?= [] : replicate 9 [squareDiagnostic "DP-1" CodeStepThrew] <> [[squareDiagnostic "DP-1" CodeStepThrew, (CodeFaultBudgetSpent, Just ("the throws of " <> squareSubject "DP-1"))]]
+    -- Each answer after the first warps into its focused window, as tall places it.
+    let warped = drop 1 [S.manageFinishCommands finish | Finish finish <- sent]
+    assertLength "the answers after the first" 10 warped
+    assertAll "the answers after the first" (satisfying "a warp into the focused window" warpsIntoFocus) warped
+
+{- | A cycle of this number at 5 ms with these events, the pointer away
+from every output when it starts.
+-}
+pointedCycle :: Word64 -> [S.Event] -> ByteString
+pointedCycle seq_ events = encodeFrame (S.ManageStart seq_ 5 events Nothing (Just (I.Point 5000 5000)))
+
+-- | Whether the commands focus one window and warp the pointer once, into that window's rectangle.
+warpsIntoFocus :: [S.Command] -> Bool
+warpsIntoFocus answer = case ([w | S.CommandFocus I.Focus{I.focusWindow = Just w} <- answer], [p | S.CommandWarpPointer (I.WarpPointer p) <- answer]) of
+    ([focused], [I.Point{I.pointX, I.pointY}]) -> or [inside pointX pointY rect | S.CommandSetGeometry (W.SetGeometry w rect) <- answer, w == focused]
+    _ -> False
+  where
+    inside x y O.Rect{O.rectX, O.rectY, O.rectWidth, O.rectHeight} = rectX <= x && x < rectX + fromIntegral rectWidth && rectY <= y && y < rectY + fromIntegral rectHeight
 
 {- | The square throws six times on each output's tag: a second window
 opens there and closes again, six times, so that each tag's square throws
