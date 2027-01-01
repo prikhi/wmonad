@@ -232,7 +232,9 @@ impl BuildOutput {
     #[must_use]
     pub fn excerpt(&self) -> (String, Option<LogLocation>) {
         let head: Vec<&str> = self.head.lines().collect();
-        if let Some(excerpt) = from_first_error(&head) {
+        // A head with a tail after it stops at its read's end.
+        let cut = self.tail.is_some();
+        if let Some(excerpt) = from_first_error(&head, cut) {
             return excerpt;
         }
         let tail: Vec<&str> = self
@@ -240,16 +242,17 @@ impl BuildOutput {
             .as_deref()
             .map_or_default(|tail| tail.lines().collect());
         let last = if self.tail.is_some() { &tail } else { &head };
-        from_first_error(last).unwrap_or_else(|| (lines_that_fit(last, End::Head), None))
+        from_first_error(last, false)
+            .unwrap_or_else(|| (lines_that_fit(last, End::Head, cut), None))
     }
 }
 
 /// The excerpt from the first GHC error of `lines`, and its place, if
-/// the lines hold one.
-fn from_first_error(lines: &[&str]) -> Option<(String, Option<LogLocation>)> {
+/// the lines hold one. With `more`, the log goes on past the last line.
+fn from_first_error(lines: &[&str], more: bool) -> Option<(String, Option<LogLocation>)> {
     let first = lines.iter().position(|line| is_ghc_error(line))?;
     Some((
-        lines_that_fit(lines.get(first..).unwrap_or_default(), End::Tail),
+        lines_that_fit(lines.get(first..).unwrap_or_default(), End::Tail, more),
         lines.get(first).and_then(|line| error_place(line)),
     ))
 }
@@ -300,14 +303,21 @@ fn error_place(error: &str) -> Option<LogLocation> {
     })
 }
 
-/// `lines` joined by newlines when they fit [`TEXT_CAP`] escaped bytes.
-/// Else the whole lines from the end that is kept that fit with
-/// [`CUT_MARKER`] on a line of its own at `cut`. When not even one line
+/// `lines` joined by newlines when they fit [`TEXT_CAP`] escaped bytes,
+/// without the blank lines at their end. Else the whole lines from the end
+/// that is kept that fit with [`CUT_MARKER`] on a line of its own at
+/// `cut`. With `more`, the log goes on past `cut`'s end of the lines, so
+/// the marker is there even when every line fits. When not even one line
 /// fits, the one line next to the cut is cut at a character: the first
 /// line keeps its start, the last its end.
-fn lines_that_fit(lines: &[&str], cut: End) -> String {
+fn lines_that_fit(lines: &[&str], cut: End, more: bool) -> String {
+    let shown = lines
+        .iter()
+        .rposition(|line| !line.trim().is_empty())
+        .map_or(0, |last| last + 1);
+    let lines = lines.get(..shown).unwrap_or_default();
     let whole = lines.join("\n");
-    if escaped(&whole) <= TEXT_CAP {
+    if !more && escaped(&whole) <= TEXT_CAP {
         return whole;
     }
     // Each kept line takes the two escaped bytes of one newline: the

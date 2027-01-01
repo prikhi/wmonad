@@ -61,8 +61,9 @@ const LINE_MAX: usize = MESSAGE_MAX;
 const LINES_IN_FLIGHT: usize = 64;
 
 /// The most bytes of a failed build's log that the reader reads of its
-/// start, and again of its end: past the log record's cap on a field,
-/// with room for an excerpt from a first error that comes late.
+/// start, and again of its end, when the log is longer than both: past
+/// the log record's cap on a field, with room for an excerpt from a first
+/// error that comes late.
 const LOG_READ_MAX: u64 = 1024 * 1024;
 
 /// One line of `wmonad build --json`.
@@ -155,24 +156,29 @@ fn failed_log(line: &str) -> Option<String> {
     }
 }
 
-/// The build log at `path`, as the reader reads it: its first
-/// [`LOG_READ_MAX`] bytes, and, when it is longer, its last ones from the
-/// first whole line among them, or all of them when no line starts among
-/// them, but none the first read read. A byte that
-/// is not UTF-8 shows as U+FFFD.
+/// The build log at `path`, as the reader reads it: whole when it
+/// holds two reads of [`LOG_READ_MAX`] bytes or fewer. A longer one gives
+/// its first read up to its last newline, and its last read from its first
+/// whole line, or the whole last read when no line starts in it. A byte
+/// that is not UTF-8 shows as U+FFFD.
 fn read_log(path: &str) -> io::Result<BuildOutput> {
     let mut file = File::open(path)?;
-    let mut head = Vec::new();
-    (&mut file).take(LOG_READ_MAX).read_to_end(&mut head)?;
     let length = file.metadata()?.len();
-    if length <= LOG_READ_MAX {
+    let mut head = Vec::new();
+    if length <= 2 * LOG_READ_MAX {
+        (&mut file).take(2 * LOG_READ_MAX).read_to_end(&mut head)?;
         return Ok(BuildOutput::whole(
             String::from_utf8_lossy(&head).into_owned(),
         ));
     }
+    (&mut file).take(LOG_READ_MAX).read_to_end(&mut head)?;
+    // The first read ends at its last whole line, when one ends in it.
+    if let Some(newline) = head.iter().rposition(|byte| *byte == b'\n') {
+        head.truncate(newline + 1);
+    }
     // From the byte before the end's first, to see whether a line starts
-    // there.
-    let start = length.saturating_sub(LOG_READ_MAX).max(LOG_READ_MAX);
+    // there. The log is longer than two reads, so the reads never meet.
+    let start = length - LOG_READ_MAX;
     file.seek(SeekFrom::Start(start - 1))?;
     let mut tail = Vec::new();
     file.take(LOG_READ_MAX + 1).read_to_end(&mut tail)?;
@@ -695,6 +701,10 @@ fn read_lines(pipe: impl Read, mut send: impl FnMut(String) -> bool) {
 
 #[cfg(test)]
 mod tests {
+    use test_assert::{
+        assert_ends_with, assert_not_contains, assert_ok, assert_some, assert_starts_with, hint,
+    };
+
     use super::*;
 
     #[test]
@@ -788,11 +798,25 @@ mod tests {
     }
 
     /// The build log `read_log` reads of a file holding `bytes`.
+    #[track_caller]
     fn read_of(bytes: &[u8]) -> BuildOutput {
-        let folder = tempfile::tempdir().expect("a folder for the log");
+        let folder = assert_ok!("a folder for the log", tempfile::tempdir());
         let path = folder.path().join("build-error.log");
-        std::fs::write(&path, bytes).expect("write the log");
-        read_log(path.to_str().expect("a UTF-8 path")).expect("read the log")
+        assert_ok!("the log's write", std::fs::write(&path, bytes));
+        let path = assert_some!("a UTF-8 path", path.to_str());
+        assert_ok!("the read of the log", read_log(path))
+    }
+
+    /// One read's bytes, as a size.
+    fn one_read() -> usize {
+        usize::try_from(LOG_READ_MAX).unwrap_or(usize::MAX)
+    }
+
+    /// Numbered lines of 8 bytes, `count` of them from `from`.
+    fn numbered(from: usize, count: usize) -> Vec<u8> {
+        (from..from + count)
+            .flat_map(|n| format!("{:07}\n", n % 10_000_000).into_bytes())
+            .collect()
     }
 
     #[test]
@@ -804,66 +828,88 @@ mod tests {
     }
 
     #[test]
-    fn a_long_log_reads_its_start_and_its_end_from_a_whole_line() {
-        let max = usize::try_from(LOG_READ_MAX).expect("a size");
-        let mut bytes = vec![b'a'; max];
-        bytes.extend_from_slice(b"bb\n");
-        let lines: Vec<u8> = (0..max / 8).flat_map(|_| *b"1234567\n").collect();
-        bytes.extend_from_slice(&lines);
-        bytes.extend_from_slice(b"the end\n");
+    fn a_log_of_two_reads_or_less_reads_whole() {
+        let mut bytes = b"abc".to_vec();
+        bytes.extend(numbered(0, (2 * one_read() - 3) / 8));
+        assert!(bytes.len() <= 2 * one_read(), "two reads or less");
+        assert!(bytes.len() > one_read() + 1000, "more than one read");
         let read = read_of(&bytes);
-        assert_eq!(read.head.len(), max);
-        let tail = read.tail.expect("the log's end");
-        // The end's read begins inside a line, which it leaves out.
-        assert!(
-            tail.starts_with("1234567\n"),
-            "the end starts at a whole line"
+        assert_eq!(
+            read,
+            BuildOutput::whole(String::from_utf8_lossy(&bytes).into_owned())
         );
-        assert!(tail.ends_with("1234567\nthe end\n"), "the end is the log's");
-        assert_eq!(tail.len() % 8, 0, "whole lines only");
-        assert!(tail.len() <= max, "at most one read");
     }
 
     #[test]
-    fn a_log_under_two_reads_reads_its_end_after_its_start() {
-        let max = usize::try_from(LOG_READ_MAX).expect("a size");
-        let lines: Vec<u8> = (0..max * 3 / 2 / 8)
-            .flat_map(|n| format!("{:07}\n", n % 10_000_000).into_bytes())
-            .collect();
-        let read = read_of(&lines);
-        let last_of_head = read.head.lines().last().expect("a line of the start");
-        let first_of_tail = read
-            .tail
-            .as_deref()
-            .and_then(|tail| tail.lines().next())
-            .expect("a line of the end");
-        // The end's read starts where the start's stopped, inside a line.
-        let number = |line: &str| line.parse::<usize>().expect("a numbered line");
-        assert_eq!(number(first_of_tail), number(last_of_head) + 1);
+    fn a_long_log_reads_its_start_to_a_whole_line_and_its_end_from_one() {
+        // Three bytes before the numbered lines, so no read ends at a line's end.
+        let mut bytes = b"ab\n".to_vec();
+        bytes.extend(numbered(0, 2 * one_read() / 8 + 1000));
+        bytes.extend_from_slice(b"the end\n");
+        let read = read_of(&bytes);
+        assert_ends_with!("the start", "\n", &read.head);
+        assert!(
+            read.head.len() <= one_read(),
+            "the start is at most one read"
+        );
+        let last_of_start = assert_some!("the start's last line", read.head.lines().last());
+        assert_eq!(last_of_start.len(), 7, "the start's last line is whole");
+        let tail = assert_some!("the log's end", read.tail);
+        assert_ends_with!("the end", "\nthe end\n", &tail);
+        assert!(tail.len() <= one_read(), "the end is at most one read");
+        let first_of_end = assert_some!("the end's first line", tail.lines().next());
+        assert_eq!(first_of_end.len(), 7, "the end's first line is whole");
     }
 
     #[test]
     fn a_last_line_longer_than_one_read_gives_its_end_read() {
-        let max = usize::try_from(LOG_READ_MAX).expect("a size");
-        let mut bytes = vec![b'a'; max];
-        bytes.extend(std::iter::repeat_n(b'b', max + 10));
+        let mut bytes = vec![b'a'; one_read()];
+        bytes.extend(std::iter::repeat_n(b'b', one_read() + 10));
         bytes.push(b'\n');
         let read = read_of(&bytes);
         // The one line has no start in the read: its end is kept, and no
         // byte of the read before it.
-        let tail = read.tail.expect("the log's end");
-        assert_eq!(tail.len(), max);
-        assert!(tail.ends_with("bb\n"), "the line's end");
-        assert!(!tail.contains('a'), "no byte of the start's read");
+        let tail = assert_some!("the log's end", read.tail);
+        assert_eq!(tail.len(), one_read());
+        assert_ends_with!("the line's end", "bb\n", &tail);
+        assert_not_contains!("the line's end", "a", &tail);
+    }
+
+    /// A GHC error of three lines, its header at line 5 of wmonad.hs.
+    const ERROR: &str = "wmonad.hs:5:9: error: [GHC-88464]\n    Variable not in scope: tal\n    Suggested fix: use tall\n";
+
+    #[test]
+    fn a_ghc_error_across_the_first_reads_end_is_found_whole() {
+        // The first read's end falls before the error's mark, just after
+        // it, and in its body.
+        for before_end in [3, 20, 40, 60] {
+            let hint = hint!("the excerpt").with(format_args!(
+                "{before_end} bytes before the first read's end"
+            ));
+            let mut bytes = vec![b'x'; one_read() - before_end - 1];
+            bytes.push(b'\n');
+            bytes.extend_from_slice(ERROR.as_bytes());
+            bytes.extend(numbered(0, 20_000));
+            let (excerpt, place) = read_of(&bytes).excerpt();
+            assert_starts_with(&hint, ERROR.trim_end(), &excerpt);
+            assert_eq!(
+                place.map(|at| at.line),
+                Some(5),
+                "{before_end} bytes before the end"
+            );
+        }
     }
 
     #[test]
-    fn a_log_just_past_one_read_reads_no_byte_twice() {
-        let max = usize::try_from(LOG_READ_MAX).expect("a size");
-        let mut bytes = vec![b'a'; max - 1];
-        bytes.extend_from_slice(b"\nlast line\n");
+    fn an_excerpt_that_stops_at_the_first_reads_end_is_marked_cut() {
+        let mut bytes = vec![b'x'; one_read() - 60];
+        bytes.push(b'\n');
+        bytes.extend_from_slice(ERROR.as_bytes());
+        bytes.extend(numbered(0, one_read() / 8 + 1000));
         let read = read_of(&bytes);
-        assert_eq!(read.tail.as_deref(), Some("last line\n"));
+        let (excerpt, _) = read.excerpt();
+        assert_starts_with!("the excerpt", "wmonad.hs:5:9: error:", &excerpt);
+        assert_ends_with!("the excerpt", &format!("\n{}", diag::CUT_MARKER), &excerpt);
     }
 
     #[test]

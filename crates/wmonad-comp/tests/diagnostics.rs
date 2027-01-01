@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use proptest::prelude::*;
-use test_assert::{assert_contains, assert_ends_with, assert_starts_with};
+use test_assert::{assert_contains, assert_ends_with, assert_not_contains, assert_starts_with};
 use wmonad_comp::clock::Clock;
 use wmonad_comp::diag::{
     BuildOutput, CUT_MARKER, DiagnosticRing, Kept, REPEAT_WINDOW, RING_DIAGNOSTICS, TEXT_CAP,
@@ -448,10 +448,7 @@ fn a_last_line_longer_than_the_cut_keeps_its_end_with_the_marker_in_front() {
     );
     // Not shorter than it must be: one more character would not fit.
     assert_eq!(escaped(&excerpt), TEXT_CAP);
-    assert!(
-        !excerpt.contains("first line"),
-        "the excerpt keeps no start: {excerpt:?}"
-    );
+    assert_not_contains!("the cut last line", "first line", &excerpt);
 }
 
 #[test]
@@ -477,7 +474,22 @@ fn a_log_read_in_two_parts_takes_its_first_error_from_the_head_then_the_tail() {
         head: "start\n".to_owned(),
         tail: Some("near the end\nthe end".to_owned()),
     };
-    assert_eq!(none.excerpt(), ("near the end\nthe end".to_owned(), None));
+    // The tail starts inside the log, so the excerpt shows the cut.
+    assert_eq!(
+        none.excerpt(),
+        (format!("{CUT_MARKER}\nnear the end\nthe end"), None)
+    );
+}
+
+#[test]
+fn a_long_last_line_before_blank_lines_keeps_its_end() {
+    let log = format!("first\nsecond\n{}\n\n \n", "y".repeat(900));
+    let (excerpt, _) = build_excerpt(&log);
+    assert_starts_with!("the cut last line", CUT_MARKER, &excerpt);
+    assert_ends_with!("the cut last line", "yyyy", &excerpt);
+    assert_eq!(escaped(&excerpt), TEXT_CAP);
+    // Blank lines after a short last line go too.
+    assert_eq!(build_excerpt("first\nlast\n\n\n").0, "first\nlast");
 }
 
 #[test]

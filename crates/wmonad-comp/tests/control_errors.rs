@@ -6,7 +6,10 @@ use jiff::Timestamp;
 use serde_json::{Value, json};
 use std::time::Duration;
 
-use test_assert::{assert_contains, assert_exactly, assert_not_contains, assert_ok, assert_some};
+use test_assert::{
+    assert_contains, assert_ends_with, assert_exactly, assert_not_contains, assert_ok, assert_some,
+    assert_starts_with,
+};
 use wmonad_comp::diag::{CUT_MARKER, RING_DIAGNOSTICS, TEXT_CAP};
 use wmonad_proto::generated::diagnostics::{Code, Diagnostic, Severity};
 use wmonad_proto::generated::log::LogLocation as Location;
@@ -748,26 +751,21 @@ fn waits_a_failed_build_on_mod_q_is_listed_with_its_first_ghc_error_and_its_logs
         &text("next")
     );
     let output = text("output");
-    assert!(
-        output.starts_with(GHC_FIRST_ERROR),
-        "the excerpt starts with the first error whole: {output:?}"
+    assert_starts_with!("the excerpt", GHC_FIRST_ERROR, &output);
+    assert_ends_with!(
+        "the excerpt, cut at a line",
+        &format!("\n{CUT_MARKER}"),
+        &output
     );
-    assert!(
-        output.ends_with(&format!("\n{CUT_MARKER}")),
-        "the excerpt is cut at a line: {output:?}"
-    );
-    assert!(
-        log.contains(output.trim_end_matches(CUT_MARKER)),
-        "the excerpt is the log's own words"
-    );
+    assert_contains!("the log", output.trim_end_matches(CUT_MARKER), &log);
 }
 
-/// Past one read of the log (1 MiB), lines of a build that says nothing
+/// Past two reads of the log (1 MiB each), lines of a build that says nothing
 /// GHC-shaped.
 fn long_noise() -> String {
     use std::fmt::Write as _;
     let mut noise = String::new();
-    for n in 0..32_000 {
+    for n in 0..64_000 {
         assert_ok!(
             "a line of the noise",
             writeln!(noise, "building part {n:05} of a dependency")
@@ -779,14 +777,17 @@ fn long_noise() -> String {
 #[test]
 fn waits_a_long_failed_build_with_no_ghc_error_is_listed_with_its_last_lines() {
     let log = format!("{}the final reason: the linker failed\n", long_noise());
-    assert!(log.len() > 1024 * 1024, "the log is longer than one read");
+    assert!(
+        log.len() > 2 * 1024 * 1024,
+        "the log is longer than two reads"
+    );
     let (entry, _build) =
         listed_after_failed_build("./build: failed with exit code 1 after 9s.", &log);
     let output = entry["output"].as_str().unwrap_or_default().to_owned();
-    assert!(
-        output
-            .ends_with("building part 31999 of a dependency\nthe final reason: the linker failed"),
-        "the excerpt keeps the log's last lines: {output:?}"
+    assert_ends_with!(
+        "the excerpt of the log's last lines",
+        "building part 63999 of a dependency\nthe final reason: the linker failed",
+        &output
     );
     assert_eq!(entry["file"], Value::Null);
 }
@@ -794,15 +795,15 @@ fn waits_a_long_failed_build_with_no_ghc_error_is_listed_with_its_last_lines() {
 #[test]
 fn waits_a_long_failed_build_whose_first_ghc_error_comes_late_is_listed_at_that_error() {
     let log = format!("{}{GHC_FIRST_ERROR}\n", long_noise());
-    assert!(log.len() > 1024 * 1024, "the log is longer than one read");
+    assert!(
+        log.len() > 2 * 1024 * 1024,
+        "the log is longer than two reads"
+    );
     let (entry, _build) = listed_after_failed_build("ghc: failed with exit code 1 after 9s.", &log);
     assert_eq!(
         (&entry["file"], &entry["line"]),
         (&json!("wmonad.hs"), &json!(5))
     );
     let output = entry["output"].as_str().unwrap_or_default().to_owned();
-    assert!(
-        output.starts_with(GHC_FIRST_ERROR),
-        "the excerpt starts at the late error: {output:?}"
-    );
+    assert_starts_with!("the excerpt of the late error", GHC_FIRST_ERROR, &output);
 }

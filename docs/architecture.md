@@ -1818,9 +1818,10 @@ tool ran (section 6.1). The compositor logs each step. On `built` it
 ends the old WM and starts the new one, and on `no-config` it starts
 the stock WM with a notice that says how to start a config.
 
-On `failed` the compositor keeps the old WM. Its reader thread reads the
-first MiB of the kept log, and the last MiB of a longer one, so the event
-loop never waits on the file.
+On `failed` the compositor keeps the old WM. Its reader thread reads a
+kept log of up to 2 MiB whole. Of a longer one it reads the first MiB up
+to its last whole line, and the last MiB from its first whole line. So
+the event loop never waits on the file.
 The compositor logs the failure with the log's whole output in the
 record's `output` field, cut only at the record's cap on a field
 (section 4.7). It raises an error diagnostic whose code names the kind:
@@ -1831,7 +1832,9 @@ first error line (`FILE:LINE:COL: error:`) and keeps as many whole
 lines as fit the ring's cut, so the first error stays whole where it
 fits. The first error is looked for in the first MiB, then in the last.
 The excerpt of a log with no GHC error keeps its last lines, and a last
-line too long for the cut keeps its end. The diagnostic
+line too long for the cut keeps its end. Blank lines at the end do not
+count. An excerpt that stops where a read of the log stops is marked as
+cut, as one cut to fit is. The diagnostic
 takes its place from that first error, and its next step names the kept
 log. A build that ends without a result, and one that cannot start,
 raise diagnostics of their own. The banner for these comes with #57, and

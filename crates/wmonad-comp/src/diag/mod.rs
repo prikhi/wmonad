@@ -71,7 +71,8 @@ pub fn render_code(code: Code) -> String {
 /// One diagnostic the ring keeps, and how many times it came.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Kept {
-    /// The diagnostic, as it first came.
+    /// The diagnostic: its code, place and subject as it first came, and
+    /// the texts of its newest repeat.
     pub diagnostic: Diagnostic,
     /// How many times it came, its repeats within [`REPEAT_WINDOW`]
     /// included: 1 or more.
